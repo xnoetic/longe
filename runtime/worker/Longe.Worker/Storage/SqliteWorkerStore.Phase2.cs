@@ -852,19 +852,6 @@ public sealed partial class SqliteWorkerStore
         return list;
     }
 
-    public async Task<IReadOnlyList<string>> ListAllEmbedOriginsAsync(CancellationToken ct = default)
-    {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT DISTINCT origin FROM tenant_embed_origins ORDER BY origin ASC";
-        var list = new List<string>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            list.Add(reader.GetString(0));
-        return list;
-    }
-
     public async Task<IReadOnlyList<string>> ReplaceEmbedOriginsAsync(
         string tenantId,
         IReadOnlyList<string> origins,
@@ -911,6 +898,17 @@ public sealed partial class SqliteWorkerStore
         }
     }
 
+    internal static readonly TimeSpan EmbedUsedTicketRetention = TimeSpan.FromMinutes(10);
+
+    internal async Task<int> CountEmbedUsedTicketsAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM embed_used_tickets";
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+    }
+
     public async Task<bool> TryConsumeEmbedTicketJtiAsync(
         string jti,
         string tenantId,
@@ -924,6 +922,17 @@ public sealed partial class SqliteWorkerStore
         {
             var now = clock.GetUtcNow();
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+            // S-14: opportunistically prune consumed jti rows long past expiry. An expired ticket is already rejected
+            // by its signed `exp` before reaching here, so its row no longer guards against replay. A safety margin
+            // (EmbedUsedTicketRetention) covers any configured clock skew.
+            await using (var prune = conn.CreateCommand())
+            {
+                prune.CommandText = "DELETE FROM embed_used_tickets WHERE expires_at_utc < $cutoff";
+                prune.Parameters.AddWithValue("$cutoff", FormatUtc(now - EmbedUsedTicketRetention));
+                await prune.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT OR IGNORE INTO embed_used_tickets (

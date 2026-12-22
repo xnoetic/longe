@@ -113,6 +113,53 @@
     }
   }
 
+  // S-14, R-1: a ticket for a different principal (tenant / client / account) must never show the previous
+  // principal's sessions, memories, routines, tools or draft — reset all in-memory state and DOM, then reload.
+  function samePrincipal(a, b) {
+    return !!a && !!b &&
+      a.tenantId === b.tenantId &&
+      a.clientAppId === b.clientAppId &&
+      a.accountId === b.accountId;
+  }
+
+  function resetWorkspaceForNewPrincipal() {
+    disconnectSse();
+    sessions = [];
+    activeSessionId = null;
+    activeSessionDetail = null;
+    models = [];
+    skillCatalog = { revision: 0, digest: '', alwaysOnSkills: [], manualSkills: [] };
+    selectedManualSkillId = null;
+    lastEventSeqBySession = new Map();
+    streamingAssistantEl = null;
+    streamingBuffer = '';
+    lastSavedMemoryId = null;
+    pendingRoutineDraft = null;
+    isStreaming = false;
+    el.sessionList.innerHTML = '';
+    el.timeline.innerHTML = '';
+    el.memoryList.innerHTML = '';
+    el.routineList.innerHTML = '';
+    el.personalMcpList.innerHTML = '';
+    el.byokList.innerHTML = '';
+    el.coldReviewResult.innerHTML = '';
+    el.memoryToast.hidden = true;
+    el.routineDraftCard.hidden = true;
+    el.crossClientBanner.hidden = true;
+    el.composerInput.value = '';
+    el.sessionSearchInput.value = '';
+  }
+
+  async function adoptTicket(ticket, hostOrigin) {
+    const previous = currentPrincipal;
+    await exchangeEmbedTicket(ticket, hostOrigin);
+    const switched = !!previous && !samePrincipal(previous, currentPrincipal);
+    if (switched) {
+      resetWorkspaceForNewPrincipal();
+    }
+    return !previous || switched;
+  }
+
   function isOriginAllowed(origin) {
     const norm = normalizeOrigin(origin);
     if (!norm) return false;
@@ -244,7 +291,12 @@
       const cfg = await cfgResp.json();
       allowedHostOrigins = Array.isArray(cfg.allowedHostOrigins) ? cfg.allowedHostOrigins : [];
     } catch {
-      allowedHostOrigins = [window.location.origin];
+      allowedHostOrigins = [];
+    }
+    // The page's own origin is always a legitimate peer (same-origin direct mode); the server no longer derives it
+    // from the request Host header (S-14).
+    if (!allowedHostOrigins.some(o => o.toLowerCase() === window.location.origin.toLowerCase())) {
+      allowedHostOrigins.push(window.location.origin);
     }
 
     if (isEmbedded) {
@@ -276,12 +328,11 @@
 
     if (msg.type === 'longe:embed-ticket' && typeof msg.ticket === 'string') {
       try {
-        const wasInitial = !currentPrincipal;
-        await exchangeEmbedTicket(msg.ticket, event.origin);
+        const needsBootstrap = await adoptTicket(msg.ticket, event.origin);
         if (pendingRenewalResolve) {
           pendingRenewalResolve(true);
         }
-        if (wasInitial) {
+        if (needsBootstrap) {
           await bootstrapWorkspace();
         }
       } catch (err) {
@@ -1041,10 +1092,24 @@
   }
 
   function bindEvents() {
+    // DESIGN.md: follow the system colour scheme (prefers-color-scheme) by default; once the user clicks the
+    // manual toggle, keep their choice for this page (memory only — no storage, S-14).
+    const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    let manualTheme = null;
+    const applyTheme = theme => {
+      document.documentElement.dataset.theme = theme;
+      el.themeToggle.textContent = theme === 'dark' ? '浅色' : '深色';
+    };
+    applyTheme(darkQuery && darkQuery.matches ? 'dark' : 'light');
+    if (darkQuery) {
+      darkQuery.addEventListener('change', e => {
+        if (!manualTheme) applyTheme(e.matches ? 'dark' : 'light');
+      });
+    }
     el.themeToggle.addEventListener('click', () => {
       const isDark = document.documentElement.dataset.theme === 'dark';
-      document.documentElement.dataset.theme = isDark ? 'light' : 'dark';
-      el.themeToggle.textContent = isDark ? '夜间主题' : '日间主题';
+      manualTheme = isDark ? 'light' : 'dark';
+      applyTheme(manualTheme);
     });
 
     for (const btn of document.querySelectorAll('[data-drawer-tab]')) {
@@ -1062,7 +1127,7 @@
       const ticket = el.directTicketInput.value.trim();
       if (!ticket) return;
       try {
-        await exchangeEmbedTicket(ticket, window.location.origin);
+        await adoptTicket(ticket, window.location.origin);
         el.directTicketInput.value = '';
         await bootstrapWorkspace();
       } catch (err) {

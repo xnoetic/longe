@@ -511,7 +511,6 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<bool> DeletePersonalByokModelAsync(string keyId, CancellationToken ct = default) => throw NotConfigured();
     public Task<int> DeletePersonalByokModelsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<string>> ListEmbedOriginsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<string>> ListAllEmbedOriginsAsync(CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<string>> ReplaceEmbedOriginsAsync(string tenantId, IReadOnlyList<string> origins, CancellationToken ct = default) => throw NotConfigured();
     public Task<bool> TryConsumeEmbedTicketJtiAsync(string jti, string tenantId, string accountId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw NotConfigured();
 }

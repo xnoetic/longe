@@ -144,6 +144,9 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   }
 
   const signingKey = randomBytes(32)
+  // S-14, R-1: embed tickets are signed by the registered host client's OWN secret (never the data-plane key),
+  // and that client is bound to tenant-e2e only.
+  const embedClientKey = randomBytes(32)
   const tenantId = 'tenant-e2e'
   const dbPath = join(tmpdir(), `longe-worker-e2e-${randomBytes(8).toString('hex')}.db`)
   t.after(() => {
@@ -277,6 +280,9 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
       ASPNETCORE_URLS: workerOrigin,
       LongeWorker__SqliteDbPath: dbPath,
       LongeWorker__SigningKeyBase64: signingKey.toString('base64'),
+      LongeWorker__PublicOrigin: workerOrigin,
+      'LongeWorker__EmbedClients__client-web__SecretBase64': embedClientKey.toString('base64'),
+      'LongeWorker__EmbedClients__client-web__Tenants': tenantId,
       LongeWorker__EmbedSessionLifetimeSeconds: '3',
       LongeWorker__TokenExchangeEndpointUrl: `http://127.0.0.1:${entServer.port}/token-exchange`,
       LongeWorker__ModelEndpointUrl: `http://127.0.0.1:${modelServer.port}/complete`
@@ -299,7 +305,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
     const url = new URL(req.url, hostOrigin)
     if (url.pathname === '/api/issue-ticket') {
       const account = url.searchParams.get('account') || 'emp-a'
-      const ticket = issueEmbedTicket(signingKey, tenantId, 'client-web', account, hostOrigin, 1)
+      const ticket = issueEmbedTicket(embedClientKey, tenantId, 'client-web', account, hostOrigin, 1)
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ticket }))
       return
@@ -312,7 +318,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
         return
       }
       const account = url.searchParams.get('account') || 'emp-a'
-      const ticket = issueEmbedTicket(signingKey, tenantId, 'client-web', account, hostOrigin, 1)
+      const ticket = issueEmbedTicket(embedClientKey, tenantId, 'client-web', account, hostOrigin, 1)
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ticket }))
       return
@@ -406,7 +412,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   assert.equal(leakUrlResp.status, 400)
   assert.equal((await leakUrlResp.json()).errorCode, 'TICKET_IN_URL_FORBIDDEN')
 
-  const evilTicket = issueEmbedTicket(signingKey, tenantId, 'client-web', 'emp-a', evilOrigin, 1)
+  const evilTicket = issueEmbedTicket(embedClientKey, tenantId, 'client-web', 'emp-a', evilOrigin, 1)
   const evilExResp = await fetch(`${workerOrigin}/v1/embed/exchange`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: evilOrigin },
@@ -414,6 +420,15 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   })
   assert.equal(evilExResp.status, 403)
   assert.equal((await evilExResp.json()).errorCode, 'EMBED_ORIGIN_DENIED')
+
+  // S-14, R-1: a ticket signed with the data-plane master key (no fallback) is rejected.
+  const masterKeyTicket = issueEmbedTicket(signingKey, tenantId, 'client-web', 'emp-a', hostOrigin, 1)
+  const masterKeyResp = await fetch(`${workerOrigin}/v1/embed/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticket: masterKeyTicket, hostOrigin })
+  })
+  assert.equal(masterKeyResp.status, 401)
 
   // 6. Launch REAL Headless Chromium with third-party cookie blocking!
   const browser = await chromium.launch({
@@ -440,7 +455,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   })
   await sameOriginPage.goto(`${workerOrigin}/workbench/?tenantId=${tenantId}`)
   await sameOriginPage.getByTestId('direct-auth-panel').waitFor({ state: 'visible' })
-  const sameOriginTicket = issueEmbedTicket(signingKey, tenantId, 'client-web', 'emp-a', workerOrigin, 1)
+  const sameOriginTicket = issueEmbedTicket(embedClientKey, tenantId, 'client-web', 'emp-a', workerOrigin, 1)
   await sameOriginPage.getByTestId('direct-ticket-input').fill(sameOriginTicket)
   await sameOriginPage.getByTestId('direct-ticket-submit').click()
   await sameOriginPage.getByTestId('principal-badge').filter({ hasText: 'emp-a @ client-web' }).waitFor()

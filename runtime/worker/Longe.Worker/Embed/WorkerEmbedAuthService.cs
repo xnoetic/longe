@@ -133,11 +133,11 @@ public sealed class WorkerEmbedAuthService(
 
     // --- Strict CSP Builder (S-14, A-18) ---
 
+    // S-14, A-18: Without a tenantId the page is NOT frameable by any tenant's host — CSP is 'self' only and the
+    // embed-config returns no tenant origins. Never expose or union all tenants' whitelists to anonymous callers.
     public async Task<string> BuildWorkbenchCspAsync(string? tenantId, CancellationToken ct = default)
     {
-        var origins = !string.IsNullOrWhiteSpace(tenantId)
-            ? await store.ListEmbedOriginsAsync(tenantId.Trim(), ct).ConfigureAwait(false)
-            : await store.ListAllEmbedOriginsAsync(ct).ConfigureAwait(false);
+        var origins = await GetAllowedHostOriginsForConfigAsync(tenantId, ct).ConfigureAwait(false);
 
         var ancestors = origins.Count == 0
             ? "'self'"
@@ -149,7 +149,11 @@ public sealed class WorkerEmbedAuthService(
     public async Task<IReadOnlyList<string>> GetAllowedHostOriginsForConfigAsync(string? tenantId, CancellationToken ct = default) =>
         !string.IsNullOrWhiteSpace(tenantId)
             ? await store.ListEmbedOriginsAsync(tenantId.Trim(), ct).ConfigureAwait(false)
-            : await store.ListAllEmbedOriginsAsync(ct).ConfigureAwait(false);
+            : [];
+
+    /// <summary>S-14: Configured Worker public origin (normalized), or null when the deployment did not set one.</summary>
+    public string? ConfiguredPublicOrigin =>
+        TryNormalizeOrigin(authOptions.WorkerPublicOrigin, out var norm) ? norm : null;
 
     // --- One-Time Cookieless Embed Ticket Exchange (S-14, A-18) ---
 
@@ -192,15 +196,37 @@ public sealed class WorkerEmbedAuthService(
             }
         }
 
-        // Determine self origin of Worker so same-origin embed & iframe self-fetch work cleanly.
-        var workerSelfOrigin = $"{httpContext.Request.Scheme}://{httpContext.Request.Host}".TrimEnd('/');
+        // S-14, A-18: The same-origin exemption is based ONLY on the configured Worker public origin — never on the
+        // spoofable request Host header — and only when the browser actually sent a matching Origin header.
+        // A missing (or "null") Origin header never counts as same-origin.
+        var publicOrigin = ConfiguredPublicOrigin;
+        string? headerOrigin = null;
+        if (httpContext.Request.Headers.TryGetValue("Origin", out var originHeaderValues))
+        {
+            var rawHeaderOrigin = originHeaderValues.ToString().Trim();
+            if (!string.IsNullOrEmpty(rawHeaderOrigin) &&
+                !string.Equals(rawHeaderOrigin, "null", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryNormalizeOrigin(rawHeaderOrigin, out var parsedHeaderOrigin))
+                {
+                    return ServiceOutcome<EmbedExchangeResponse>.Fail(
+                        StatusCodes.Status403Forbidden,
+                        "EMBED_ORIGIN_DENIED",
+                        "请求 Origin 头格式非法（S-14）。");
+                }
+                headerOrigin = parsedHeaderOrigin;
+            }
+        }
+
         var whitelistedOrigins = await store.ListEmbedOriginsAsync(claims.TenantId, ct).ConfigureAwait(false);
+        bool IsWhitelisted(string origin) =>
+            whitelistedOrigins.Any(o => string.Equals(o, origin, StringComparison.OrdinalIgnoreCase));
+        bool IsPublicOrigin(string? origin) =>
+            publicOrigin is not null && origin is not null &&
+            string.Equals(origin, publicOrigin, StringComparison.OrdinalIgnoreCase);
 
-        var isSameOriginEmbed = string.Equals(ticketOrigin, workerSelfOrigin, StringComparison.OrdinalIgnoreCase);
-        var isWhitelisted = isSameOriginEmbed ||
-                            whitelistedOrigins.Any(o => string.Equals(o, ticketOrigin, StringComparison.OrdinalIgnoreCase));
-
-        if (!isWhitelisted)
+        var isSameOriginEmbed = IsPublicOrigin(ticketOrigin) && IsPublicOrigin(headerOrigin);
+        if (!isSameOriginEmbed && !IsWhitelisted(ticketOrigin))
         {
             return ServiceOutcome<EmbedExchangeResponse>.Fail(
                 StatusCodes.Status403Forbidden,
@@ -208,31 +234,14 @@ public sealed class WorkerEmbedAuthService(
                 $"宿主站点 {ticketOrigin} 不在租户 {claims.TenantId} 的嵌入白名单内（S-14）。");
         }
 
-        // Also validate HTTP Origin header when sent cross-origin directly (e.g. non-whitelisted page calling fetch directly).
-        if (httpContext.Request.Headers.TryGetValue("Origin", out var originHeaderValues))
+        // Also validate HTTP Origin header when sent (e.g. a non-whitelisted page calling fetch directly). The iframe
+        // itself runs on the Worker's public origin, so that origin is accepted here only when configured.
+        if (headerOrigin is not null && !IsPublicOrigin(headerOrigin) && !IsWhitelisted(headerOrigin))
         {
-            var rawHeaderOrigin = originHeaderValues.ToString().Trim();
-            if (!string.IsNullOrEmpty(rawHeaderOrigin) &&
-                !string.Equals(rawHeaderOrigin, "null", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!TryNormalizeOrigin(rawHeaderOrigin, out var headerOrigin))
-                {
-                    return ServiceOutcome<EmbedExchangeResponse>.Fail(
-                        StatusCodes.Status403Forbidden,
-                        "EMBED_ORIGIN_DENIED",
-                        "请求 Origin 头格式非法（S-14）。");
-                }
-
-                var headerAllowed = string.Equals(headerOrigin, workerSelfOrigin, StringComparison.OrdinalIgnoreCase) ||
-                                    whitelistedOrigins.Any(o => string.Equals(o, headerOrigin, StringComparison.OrdinalIgnoreCase));
-                if (!headerAllowed)
-                {
-                    return ServiceOutcome<EmbedExchangeResponse>.Fail(
-                        StatusCodes.Status403Forbidden,
-                        "EMBED_ORIGIN_DENIED",
-                        $"请求来源 {headerOrigin} 未列入嵌入白名单（S-14）。");
-                }
-            }
+            return ServiceOutcome<EmbedExchangeResponse>.Fail(
+                StatusCodes.Status403Forbidden,
+                "EMBED_ORIGIN_DENIED",
+                $"请求来源 {headerOrigin} 未列入嵌入白名单（S-14）。");
         }
 
         // Verify live account active status & AuthGeneration (R-1, R-9).

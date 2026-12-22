@@ -53,6 +53,30 @@ builder.Services.AddLongeWorker(options =>
     if (!string.IsNullOrWhiteSpace(signingKeyB64))
         options.Auth.SigningKeyBytes = Convert.FromBase64String(signingKeyB64.Trim());
 
+    // S-14, A-18: Worker public origin (the only basis of the same-origin embed exemption; Host header is never trusted).
+    var publicOrigin = builder.Configuration["LongeWorker:PublicOrigin"];
+    if (!string.IsNullOrWhiteSpace(publicOrigin))
+    {
+        if (!Longe.Worker.Embed.WorkerEmbedAuthService.TryNormalizeOrigin(publicOrigin, out var normalizedPublicOrigin))
+            throw new InvalidOperationException("LongeWorker:PublicOrigin must be an exact http(s)://host[:port] origin.");
+        options.Auth.WorkerPublicOrigin = normalizedPublicOrigin;
+    }
+
+    // S-14, R-1: registered embed host clients — each with its own ticket secret and owned tenants:
+    //   LongeWorker:EmbedClients:<clientAppId>:SecretBase64 = <base64, >= 32 bytes>
+    //   LongeWorker:EmbedClients:<clientAppId>:Tenants      = "tenant-a,tenant-b" (or Tenants:0, Tenants:1, ...)
+    foreach (var clientSection in builder.Configuration.GetSection("LongeWorker:EmbedClients").GetChildren())
+    {
+        var secretB64 = clientSection["SecretBase64"];
+        if (string.IsNullOrWhiteSpace(secretB64))
+            throw new InvalidOperationException($"LongeWorker:EmbedClients:{clientSection.Key}:SecretBase64 is required.");
+        var tenantsSection = clientSection.GetSection("Tenants");
+        var tenants = tenantsSection.GetChildren().Any()
+            ? tenantsSection.GetChildren().Select(c => c.Value ?? string.Empty)
+            : (tenantsSection.Value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        options.Auth.RegisterEmbedClient(clientSection.Key, Convert.FromBase64String(secretB64.Trim()), tenants);
+    }
+
     if (int.TryParse(builder.Configuration["LongeWorker:EmbedSessionLifetimeSeconds"], out var embedSecs) && embedSecs > 0)
         options.Auth.EmbedSessionLifetime = TimeSpan.FromSeconds(embedSecs);
 

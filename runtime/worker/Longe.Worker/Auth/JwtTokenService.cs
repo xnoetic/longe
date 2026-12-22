@@ -151,7 +151,12 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
             ["exp"] = exp.ToUnixTimeSeconds()
         };
 
-        return Sign(payload, options.GetEmbedSigningKey(clientAppId));
+        if (!options.TryGetEmbedClient(clientAppId, out var registration))
+            throw new InvalidOperationException($"Embed client '{clientAppId}' is not registered (S-14).");
+        if (!registration.AllowedTenantIds.Contains(tenantId))
+            throw new InvalidOperationException($"Embed client '{clientAppId}' is not bound to tenant '{tenantId}' (S-14, R-1).");
+
+        return Sign(payload, registration.Secret);
     }
 
     /// <summary>
@@ -162,8 +167,12 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
         if (!TryParsePayloadUnverifiedForClientKey(ticket, out var clientHint, out var preCode, out var preMsg))
             return new(false, null, preCode, preMsg);
 
-        var signingKey = options.GetEmbedSigningKey(clientHint);
-        if (!TryVerifySignatureAndParse(ticket, signingKey, out var root, out var errCode, out var errMsg))
+        // S-14, R-1: the unverified `cid` only selects WHICH registered client key to try. An unregistered client
+        // is rejected outright — never fall back to the data-plane master key.
+        if (!options.TryGetEmbedClient(clientHint, out var registration))
+            return new(false, null, "UNKNOWN_EMBED_CLIENT", "嵌入票据的客户端未登记，拒绝（S-14）。");
+
+        if (!TryVerifySignatureAndParse(ticket, registration.Secret, out var root, out var errCode, out var errMsg))
             return new(false, null, errCode, errMsg);
 
         var plane = TryGetString(root, "typ");
@@ -189,6 +198,14 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
         {
             return new(false, null, "INVALID_TICKET_CLAIMS", "嵌入票据缺少必填声明（jti/tid/cid/sub/gen/orig/iat）。", plane);
         }
+
+        // R-1, S-14: after signature verification, the signed `cid` must be the client whose key verified it, and
+        // `tid` must be a tenant that client owns — a host holding client X's key cannot mint tickets for
+        // accounts of a tenant X is not bound to.
+        if (!string.Equals(cid, clientHint, StringComparison.Ordinal))
+            return new(false, null, "INVALID_TICKET_CLAIMS", "嵌入票据客户端声明不一致（S-14）。", plane);
+        if (!registration.AllowedTenantIds.Contains(tid))
+            return new(false, null, "EMBED_TENANT_NOT_ALLOWED", "该嵌入客户端无权为此租户签发票据（R-1、S-14）。", plane);
 
         var iatUtc = DateTimeOffset.FromUnixTimeSeconds(iatUnix);
         if (expUtc - iatUtc > options.MaxEmbedTicketLifetime || expUtc <= iatUtc)

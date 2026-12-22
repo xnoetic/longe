@@ -30,7 +30,7 @@ namespace Longe.Worker.Tests;
 //          so subsequent scheduled ticks do 0 enterprise reads & 0 model calls!
 public sealed class PersonalMcpAndByokTests
 {
-    private sealed class ScriptedDnsResolver : IDnsResolver
+    internal sealed class ScriptedDnsResolver : IDnsResolver
     {
         public Dictionary<string, IPAddress[]> Map { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -44,7 +44,7 @@ public sealed class PersonalMcpAndByokTests
         }
     }
 
-    private sealed class LoopbackRedirectSocketConnector(int localPort) : ITcpSocketConnector
+    internal sealed class LoopbackRedirectSocketConnector(int localPort) : ITcpSocketConnector
     {
         private readonly List<(IPAddress Ip, int Port)> dials = [];
         public IReadOnlyList<(IPAddress Ip, int Port)> Dials => dials;
@@ -60,7 +60,7 @@ public sealed class PersonalMcpAndByokTests
         }
     }
 
-    private sealed class MockPersonalMcpServer : IAsyncDisposable
+    internal sealed class MockPersonalMcpServer : IAsyncDisposable
     {
         private readonly WebApplication app;
         public int Port { get; }
@@ -68,6 +68,7 @@ public sealed class PersonalMcpAndByokTests
         public TaskCompletionSource? HoldEntered { get; private set; }
         public TaskCompletionSource? HoldRelease { get; private set; }
         public string? LastAuthHeader { get; private set; }
+        public string? ResponseBody { get; set; }
 
         private MockPersonalMcpServer(WebApplication app, int port)
         {
@@ -114,7 +115,7 @@ public sealed class PersonalMcpAndByokTests
                 }
 
                 ctx.Response.ContentType = "application/json";
-                await ctx.Response.WriteAsync("""{"ok":true,"result":"dept-tool-payload"}""", ct).ConfigureAwait(false);
+                await ctx.Response.WriteAsync(holder.ResponseBody ?? """{"ok":true,"result":"dept-tool-payload"}""", ct).ConfigureAwait(false);
             });
 
             await app.StartAsync().ConfigureAwait(false);

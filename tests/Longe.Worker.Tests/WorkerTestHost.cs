@@ -206,7 +206,8 @@ public sealed class WorkerTestHost : IAsyncDisposable
         IEmploymentStatusClient? employmentStatusClient = null,
         IDnsResolver? dnsResolver = null,
         ITcpSocketConnector? socketConnector = null,
-        TimeSpan? embedSessionLifetime = null)
+        TimeSpan? embedSessionLifetime = null,
+        Action<WorkerAuthOptions>? configureAuth = null)
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
@@ -236,6 +237,9 @@ public sealed class WorkerTestHost : IAsyncDisposable
             opt.EventBus.MaxBufferedEventsPerSession = maxBufferedEventsPerSession;
             if (embedSessionLifetime.HasValue)
                 opt.Auth.EmbedSessionLifetime = embedSessionLifetime.Value;
+            // S-14, R-1: default registered embed host client, bound to tenant-a only, with its own secret.
+            opt.Auth.RegisterEmbedClient("client-web", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ["tenant-a"]);
+            configureAuth?.Invoke(opt.Auth);
         });
 
         var app = builder.Build();

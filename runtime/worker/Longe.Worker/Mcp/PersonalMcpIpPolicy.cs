@@ -12,6 +12,9 @@ namespace Longe.Worker.Mcp;
 //   metadata.google.internal, metadata.goog), unspecified, multicast, and broadcast — NEVER allowed even with admin exception.
 // - Default-blocks private/internal ranges (RFC1918 10/8, 172.16/12, 192.168/16; CGNAT 100.64/10; IPv6 ULA fc00::/7),
 //   permitting ONLY explicit admin (domain, port, allowedCidr) exceptions evaluated at actual connect time!
+// - IPv6 translation prefixes that embed an IPv4 address (NAT64 well-known 64:ff9b::/96, 6to4 2002::/16) are
+//   canonicalized to the embedded IPv4 for policy evaluation (so 64:ff9b::7f00:1 is judged as 127.0.0.1);
+//   local-use NAT64 64:ff9b:1::/48 (variable embedding position) is forbidden outright.
 
 public enum IpPolicyDecision
 {
@@ -61,6 +64,16 @@ public static class PersonalMcpIpPolicy
         MustParse("fe80::/10"),          // Link-local
         MustParse("fd00:ec2::254/128"),  // Cloud metadata (AWS IMDSv2 IPv6)
         MustParse("ff00::/8"),           // Multicast
+        MustParse("64:ff9b:1::/48"),     // Local-use NAT64 (RFC 8215) — embedded IPv4 position not fixed, forbid outright
+    ];
+
+    // IPv6 ranges that embed an IPv4 address; an admin IPv6 exception must never cover them.
+    private static readonly CidrRange[] Ipv4EmbeddingV6 =
+    [
+        MustParse("::ffff:0:0/96"),      // IPv4-mapped
+        MustParse("64:ff9b::/96"),       // NAT64 well-known prefix (RFC 6052)
+        MustParse("64:ff9b:1::/48"),     // Local-use NAT64 (RFC 8215)
+        MustParse("2002::/16"),          // 6to4 (RFC 3056)
     ];
 
     // Default-blocked private/internal CIDRs (allowed ONLY with explicit admin (domain, port, allowedCidr) exception)
@@ -70,11 +83,14 @@ public static class PersonalMcpIpPolicy
         MustParse("172.16.0.0/12"),      // RFC1918
         MustParse("192.168.0.0/16"),     // RFC1918
         MustParse("100.64.0.0/10"),      // CGNAT (RFC6598)
+        MustParse("192.0.0.0/24"),       // IETF protocol assignments (RFC 6890)
+        MustParse("198.18.0.0/15"),      // Benchmarking (RFC 2544)
     ];
 
     private static readonly CidrRange[] DefaultBlockedPrivateV6 =
     [
         MustParse("fc00::/7"),           // IPv6 ULA
+        MustParse("fec0::/10"),          // Deprecated site-local (RFC 3879)
     ];
 
     public static string NormalizeHost(string? host) =>
@@ -127,6 +143,44 @@ public static class PersonalMcpIpPolicy
         }
 
         return ip;
+    }
+
+    /// <summary>
+    /// R-12, D-90 Q5: Canonical address used for POLICY EVALUATION ONLY (never for dialing). On top of
+    /// <see cref="UnwrapAddress"/> it extracts the IPv4 embedded in NAT64 well-known prefix 64:ff9b::/96
+    /// (last 32 bits) and 6to4 2002::/16 (bits 16..47), so IPv4 rules apply to them.
+    /// </summary>
+    public static IPAddress CanonicalizeForPolicy(IPAddress ip)
+    {
+        var unwrapped = UnwrapAddress(ip);
+        if (unwrapped.AddressFamily != AddressFamily.InterNetworkV6)
+            return unwrapped;
+
+        Span<byte> bytes = stackalloc byte[16];
+        if (!unwrapped.TryWriteBytes(bytes, out var written) || written != 16)
+            return unwrapped;
+
+        // 64:ff9b::/96 -> bytes 0..11 = 00 64 ff 9b 00 .. 00
+        if (bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b)
+        {
+            var zeros = true;
+            for (var i = 4; i < 12; i++)
+            {
+                if (bytes[i] != 0)
+                {
+                    zeros = false;
+                    break;
+                }
+            }
+            if (zeros)
+                return new IPAddress(bytes[12..]);
+        }
+
+        // 2002::/16 -> embedded IPv4 in bytes 2..5
+        if (bytes[0] == 0x20 && bytes[1] == 0x02)
+            return new IPAddress(bytes[2..6]);
+
+        return unwrapped;
     }
 
     public static bool TryParseCidr(string? cidrText, out CidrRange range, out string? error)
@@ -194,7 +248,7 @@ public static class PersonalMcpIpPolicy
 
     public static bool Contains(CidrRange range, IPAddress ip)
     {
-        var canonical = UnwrapAddress(ip);
+        var canonical = CanonicalizeForPolicy(ip);
         if (canonical.AddressFamily != range.Family)
             return false;
         var val = ToUInt128(canonical);
@@ -235,15 +289,20 @@ public static class PersonalMcpIpPolicy
             return new(false, ErrorCode: "INVALID_CIDR", ErrorMessage: parseErr ?? "CIDR 格式无效。");
         }
 
-        // Also reject IPv6 supernets that contain ::ffff:0:0/96 (IPv4-mapped IPv6 space) since they overlap loopback/metadata!
-        if (parsedRange.Family == AddressFamily.InterNetworkV6 &&
-            TryParseCidr("::ffff:0:0/96", out var mappedV6Space, out _) &&
-            Overlaps(parsedRange, mappedV6Space))
+        // Also reject IPv6 ranges overlapping any IPv4-embedding space (mapped, NAT64, 6to4): they can carry
+        // loopback/metadata IPv4 addresses (R-12, D-90 Q5).
+        if (parsedRange.Family == AddressFamily.InterNetworkV6)
         {
-            return new(
-                false,
-                ErrorCode: "FORBIDDEN_RESERVED_CIDR",
-                ErrorMessage: $"例外网段 {parsedRange.CanonicalText} 覆盖了 IPv4 映射地址段，包含回环与云元数据地址，永久禁止放行（R-12、D-90 Q5）。");
+            foreach (var embedding in Ipv4EmbeddingV6)
+            {
+                if (Overlaps(parsedRange, embedding))
+                {
+                    return new(
+                        false,
+                        ErrorCode: "FORBIDDEN_RESERVED_CIDR",
+                        ErrorMessage: $"例外网段 {parsedRange.CanonicalText} 覆盖了内嵌 IPv4 的地址段 {embedding.CanonicalText}，可能包含回环与云元数据地址，永久禁止放行（R-12、D-90 Q5）。");
+                }
+            }
         }
 
         var forbiddenList = parsedRange.Family == AddressFamily.InterNetwork
@@ -280,7 +339,7 @@ public static class PersonalMcpIpPolicy
         if (IsForbiddenHostname(normalizedHost))
             return IpPolicyDecision.DeniedReserved;
 
-        var canonical = UnwrapAddress(ip);
+        var canonical = CanonicalizeForPolicy(ip);
         var val = ToUInt128(canonical);
 
         // Step 1: Permanently forbidden ranges — NEVER allow even if an exception exists!

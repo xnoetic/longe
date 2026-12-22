@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
@@ -23,6 +24,12 @@ namespace Longe.Worker.Mcp;
 //   and opening the TCP Socket directly to the validated IP (immune to DNS Rebinding!).
 
 public sealed record SetPersonalMcpPolicyRequest(bool Enabled);
+
+internal static class PersonalMcpResponseLimits
+{
+    // R-12: Cap untrusted personal MCP response bodies so a hostile endpoint cannot exhaust Worker memory.
+    public const int MaxResponseBodyBytes = 1024 * 1024;
+}
 
 public sealed record AddPersonalMcpExceptionRequest(
     string Domain,
@@ -479,9 +486,15 @@ public sealed class PersonalMcpGateway(
     {
         // R-12, D-90 Q5 A, A-17: Build dedicated SocketsHttpHandler with AllowAutoRedirect = false
         // AND ConnectCallback validating EVERY DNS-resolved IP against LIVE exceptions AT CONNECT TIME!
+        // UseProxy = false / Proxy = null: with a system proxy (HTTP(S)_PROXY or HttpClient.DefaultProxy) the
+        // ConnectCallback would see the PROXY's host instead of the target, so the IP check would validate the
+        // wrong address (public proxy -> SSRF bypass; loopback proxy -> feature broken). Personal MCP egress must
+        // always dial the validated target IP directly (R-12, A-17).
         using var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
+            UseProxy = false,
+            Proxy = null,
             PooledConnectionLifetime = TimeSpan.Zero,
             ConnectCallback = async (context, connectCt) =>
             {
@@ -539,7 +552,7 @@ public sealed class PersonalMcpGateway(
         HttpResponseMessage resp;
         try
         {
-            resp = await client.SendAsync(httpReq, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+            resp = await client.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         }
         catch (HttpRequestException ex) when (ex.InnerException is AgentCoreException ace)
         {
@@ -582,7 +595,20 @@ public sealed class PersonalMcpGateway(
                     ErrorCode: "REDIRECT_FORBIDDEN");
             }
 
-            var rawBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            // R-12: Bounded read — never buffer more than MaxResponseBodyBytes of untrusted external data.
+            var rawBody = await ReadBoundedBodyAsync(resp.Content, PersonalMcpResponseLimits.MaxResponseBodyBytes, ct).ConfigureAwait(false);
+            if (rawBody is null)
+            {
+                return new PersonalMcpInvokeResult(
+                    Succeeded: false,
+                    HttpStatusCode: StatusCodes.Status502BadGateway,
+                    ServerId: server.ServerId,
+                    ToolName: request.ToolName,
+                    Output: $"个人 MCP 响应超过 {PersonalMcpResponseLimits.MaxResponseBodyBytes} 字节上限，已丢弃（R-12）。",
+                    UntrustedExternalData: true,
+                    ErrorCode: "PERSONAL_MCP_RESPONSE_TOO_LARGE");
+            }
+
             if (!resp.IsSuccessStatusCode)
             {
                 return new PersonalMcpInvokeResult(
@@ -590,13 +616,15 @@ public sealed class PersonalMcpGateway(
                     HttpStatusCode: statusCode,
                     ServerId: server.ServerId,
                     ToolName: request.ToolName,
-                    Output: string.IsNullOrWhiteSpace(rawBody) ? $"个人 MCP 返回 HTTP {statusCode}" : rawBody,
+                    Output: string.IsNullOrWhiteSpace(rawBody)
+                        ? $"个人 MCP 返回 HTTP {statusCode}"
+                        : WrapUntrustedExternal(server.Name, request.ToolName, rawBody),
                     UntrustedExternalData: true,
                     ErrorCode: $"PERSONAL_MCP_HTTP_{statusCode}");
             }
 
             // R-12: Tag ALL external personal MCP outputs explicitly as untrusted external data!
-            var taggedOutput = $"<untrusted_external_mcp server=\"{server.Name}\" tool=\"{request.ToolName}\">\n{rawBody}\n</untrusted_external_mcp>";
+            var taggedOutput = WrapUntrustedExternal(server.Name, request.ToolName, rawBody);
             return new PersonalMcpInvokeResult(
                 Succeeded: true,
                 HttpStatusCode: statusCode,
@@ -605,6 +633,46 @@ public sealed class PersonalMcpGateway(
                 Output: taggedOutput,
                 UntrustedExternalData: true);
         }
+    }
+
+    // R-12: Untrusted wrapper. server name, tool name and body are carried as JSON string fields, serialized with
+    // JavaScriptEncoder.Default so '<', '>' and '&' become \u003C / \u003E / \u0026: neither a hostile server name
+    // nor a hostile response body can close </untrusted_external_mcp> and inject text outside the wrapper.
+    private static readonly JsonSerializerOptions UntrustedWrapperJson = new()
+    {
+        Encoder = JavaScriptEncoder.Default
+    };
+
+    internal static string WrapUntrustedExternal(string? serverName, string? toolName, string body)
+    {
+        var inner = JsonSerializer.Serialize(new
+        {
+            server = serverName ?? string.Empty,
+            tool = toolName ?? string.Empty,
+            body
+        }, UntrustedWrapperJson);
+        return $"<untrusted_external_mcp>\n{inner}\n</untrusted_external_mcp>";
+    }
+
+    private static async Task<string?> ReadBoundedBodyAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } declared && declared > maxBytes)
+            return null;
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (read == 0)
+                break;
+            if (buffer.Length + read > maxBytes)
+                return null;
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     private async Task<(bool Allowed, int StatusCode, string? ErrorCode, string? ErrorMessage)> ValidateHostAndResolvedIpsAsync(

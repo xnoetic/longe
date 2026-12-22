@@ -18,6 +18,11 @@ namespace Longe.Worker.Byok;
 // - PERMANENTLY pinned to EgressTrustLevel.ExternalByok / SensitivityLevel.Public (NEVER elevatable!).
 // - Deterministically blocked by WorkerTaintPolicy.CanEgress whenever session watermark > Public
 //   (both mid-turn after ingesting enterprise sensitive data AND on any subsequent turn).
+// - NOT IMPLEMENTED (S-13, honest scope): real egress with the employee's own key. The decrypted BYOK secret is
+//   only proven to exist inside the vault callback; the call still goes to the shared ICoreModelClient (the
+//   enterprise transport), merely labelled ExternalByok in ModelSourceExecutionScope. No per-provider client
+//   receives the employee's key yet. Governance (switch, Public pin, watermark block, rate limit, kill-switch,
+//   offboarding destruction) is enforced; the provider dispatch itself is a known gap.
 
 public sealed record SetByokPolicyRequest(
     bool Enabled,
@@ -344,6 +349,8 @@ public sealed class WorkerByokService(
                 secretScope,
                 async (_, secretCt) =>
                 {
+                    // S-13 gap: the employee's key (`_`) is NOT forwarded — this still uses the shared enterprise
+                    // model client. Real BYOK egress needs a per-source client that takes the key; not implemented.
                     using var scope = ModelSourceExecutionScope.Enter(execInfo);
                     return await modelClient.CompleteAsync(coreReq, onTextDelta, secretCt).ConfigureAwait(false);
                 },

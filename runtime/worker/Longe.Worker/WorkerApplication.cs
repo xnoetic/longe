@@ -1573,9 +1573,13 @@ public static class WorkerApplication
             ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
             ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
 
+            // S-14, A-18: without tenantId no tenant origins are returned (never the union of all tenants). The
+            // self origin comes from the configured public origin only; the page adds its own location.origin.
             var origins = await embedAuth.GetAllowedHostOriginsForConfigAsync(tenantId, ct).ConfigureAwait(false);
-            var selfOrigin = $"{ctx.Request.Scheme}://{ctx.Request.Host}".TrimEnd('/');
-            var allAllowed = origins.Append(selfOrigin).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var selfOrigin = embedAuth.ConfiguredPublicOrigin;
+            var allAllowed = (selfOrigin is null ? origins : origins.Append(selfOrigin))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
             return Results.Json(new { tenantId, allowedHostOrigins = allAllowed }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
     }

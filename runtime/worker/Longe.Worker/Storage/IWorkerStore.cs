@@ -251,7 +251,6 @@ public interface IWorkerStore
 
     // Phase 2: Embeddable Web UI Cross-Site Origins & Atomic One-Time Ticket Consumption (F-5, S-14, A-18)
     Task<IReadOnlyList<string>> ListEmbedOriginsAsync(string tenantId, CancellationToken ct = default);
-    Task<IReadOnlyList<string>> ListAllEmbedOriginsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<string>> ReplaceEmbedOriginsAsync(string tenantId, IReadOnlyList<string> origins, CancellationToken ct = default);
     Task<bool> TryConsumeEmbedTicketJtiAsync(string jti, string tenantId, string accountId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
 }
