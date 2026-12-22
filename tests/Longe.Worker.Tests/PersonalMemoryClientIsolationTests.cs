@@ -37,7 +37,7 @@ public sealed class PersonalMemoryClientIsolationTests
             {
                 return Task.FromResult(new CoreModelResponse(
                     string.Empty,
-                    [new CoreToolCall("m1", "save_memory", """{"sourceSeq":1,"content":"CLIENT_A_ONLY_PREFERENCE_ALPHA"}""")],
+                    [new CoreToolCall("m1", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "CLIENT_A_ONLY_PREFERENCE_ALPHA"))],
                     new CoreModelUsage(10, 5)));
             }
             return Task.FromResult(new CoreModelResponse("CLIENT_A_SESSION_CONTENT_BETA", [], new CoreModelUsage(10, 5)));

@@ -18,6 +18,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Update="wwwroot\workbench\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- DESIGN.md: one source for the solar-term landscape, shared with the desktop host. -->
+    <Content Include="..\..\..\web\landscape.js" Link="wwwroot\workbench\landscape.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\web\season.js" Link="wwwroot\workbench\season.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Longe.Worker.Tests" />
     <InternalsVisibleTo Include="Formal.Replay.Tests" />
   </ItemGroup>

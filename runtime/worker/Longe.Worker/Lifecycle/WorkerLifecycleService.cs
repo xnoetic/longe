@@ -9,14 +9,15 @@ using Longe.Worker.Storage;
 
 namespace Longe.Worker.Lifecycle;
 
-// F-4, D-88, D-90 Q1 Option A, R-9, R-10, S-11, A-13a.
+// F-4, F-5, D-88, D-90 Q1 Option A, R-9, R-10, R-11, R-12, S-11, A-13a, A-13b.
 // Two-state account lifecycle service driven strictly by Lean-verified WorkerLifecyclePolicy.StepAccount:
-// - Suspend (reversible): stops active turns, voids pending cards, retains sessions & memories,
-//   collects in-flight already-dispatched writes as Unknown in reconciliation receipt.
+// - Suspend (reversible): stops active turns/routines/personal-MCP/BYOK, pauses active routines, voids pending cards,
+//   retains sessions, memories, configs & secrets, collects in-flight writes as Unknown in reconciliation receipt.
 // - Restore: rejects Offboarded with 409 ACCOUNT_OFFBOARDED_IRREVERSIBLE; transitions Suspended -> Active
 //   with AuthGeneration + 1 so pre-suspend tokens, cards, and callbacks stay permanently rejected!
 // - Offboard (irreversible): transitions to Offboarded (AuthGeneration + 1, DataRetained = false),
-//   cancels active turns, voids pending cards, purges sessions/memories/secrets, and returns reconciliation receipt.
+//   cancels active turns/routines/personal-MCP/BYOK, voids pending cards, purges sessions/memories/routines/
+//   personal-MCP/BYOK/secrets (A-13b), and returns reconciliation receipt.
 
 public sealed record UnknownWriteReconciliationItem(
     string DecisionId,
@@ -40,7 +41,10 @@ public sealed record AccountLifecycleReceipt(
     int DeletedMemories,
     int DeletedSecrets,
     IReadOnlyList<UnknownWriteReconciliationItem> UnknownWrites,
-    DateTimeOffset ProcessedAtUtc);
+    DateTimeOffset ProcessedAtUtc,
+    int DisabledRoutines = 0,
+    int DeletedPersonalMcpServers = 0,
+    int DeletedPersonalByokModels = 0);
 
 public sealed class WorkerLifecycleService(
     IWorkerStore store,
@@ -48,6 +52,7 @@ public sealed class WorkerLifecycleService(
     WorkerActiveCallRegistry activeCalls,
     WorkerConfirmationCardService confirmationCards,
     WorkerSessionService sessionService,
+    WorkerAccessChangeSignal accessChanges,
     TimeProvider? timeProvider = null)
 {
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
@@ -63,20 +68,19 @@ public sealed class WorkerLifecycleService(
         AuthenticatedAdminPrincipal actor,
         CancellationToken ct = default)
     {
-        var account = await store.GetAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
-        if (account is null)
-            return ServiceOutcome<AccountLifecycleReceipt>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "账号不存在。");
-
-        var prevRec = new WorkerAccountRecord(account.Status, account.AuthGeneration, account.DataRetained);
-        var nextRec = WorkerLifecyclePolicy.StepAccount(prevRec, WorkerLifecycleAction.Suspend);
-
+        // R-9: once started, it finishes. A closed admin page or a gateway timeout must not leave it half done.
+        ct = CancellationToken.None;
         // Persist transitioned status FIRST so concurrent dispatches fail closed immediately!
-        await store.UpdateAccountLifecycleAsync(
-            tenantId, accountId, nextRec.Status, nextRec.AuthGen, nextRec.DataRetained, ct).ConfigureAwait(false);
+        var step = await TransitionAsync(tenantId, accountId, WorkerLifecycleAction.Suspend, ct).ConfigureAwait(false);
+        if (step is null)
+            return ServiceOutcome<AccountLifecycleReceipt>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "账号不存在。");
+        var (prevRec, nextRec) = step.Value;
 
-        // Cancel all active turns & calls, void pending cards, mark executing writes Unknown — RETAIN data!
+        // Cancel all active turns & calls (incl. routines, personal MCP, BYOK), pause active routines,
+        // void pending cards, mark executing writes Unknown — RETAIN data!
         var cancelledCalls = activeCalls.CancelByAccount(tenantId, accountId, "ACCOUNT_SUSPENDED");
         var cancelledTurns = await sessionService.CancelActiveTurnsForAccountAsync(tenantId, accountId, "account_suspended", ct).ConfigureAwait(false);
+        var pausedRoutines = await store.PauseActiveRoutinesForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         var voidedPending = await store.VoidPendingDecisionsForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         var unknownDecisions = await store.MarkExecutingDecisionsUnknownForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         confirmationCards.InterruptInFlightWritesForAccount(tenantId, accountId);
@@ -101,6 +105,7 @@ public sealed class WorkerLifecycleService(
                 authGeneration = nextRec.AuthGen,
                 dataRetained = nextRec.DataRetained,
                 cancelledActiveTurns = Math.Max(cancelledTurns, cancelledCalls),
+                pausedRoutines,
                 voidedPendingCards = voidedPending,
                 unknownWrites = unknownItems
             }, CoreDigest.Json),
@@ -120,7 +125,8 @@ public sealed class WorkerLifecycleService(
             DeletedMemories: 0,
             DeletedSecrets: 0,
             UnknownWrites: unknownItems,
-            ProcessedAtUtc: now));
+            ProcessedAtUtc: now,
+            DisabledRoutines: pausedRoutines));
     }
 
     public async Task<ServiceOutcome<AccountLifecycleReceipt>> RestoreAccountAsync(
@@ -129,24 +135,19 @@ public sealed class WorkerLifecycleService(
         AuthenticatedAdminPrincipal actor,
         CancellationToken ct = default)
     {
-        var account = await store.GetAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
-        if (account is null)
+        var step = await TransitionAsync(tenantId, accountId, WorkerLifecycleAction.Restore, ct).ConfigureAwait(false);
+        if (step is null)
             return ServiceOutcome<AccountLifecycleReceipt>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "账号不存在。");
+        var (prevRec, nextRec) = step.Value;
 
-        // R-9 §2, D-90 Q1 A: Offboarded accounts are strictly irreversible!
-        if (account.Status == WorkerAccountStatus.Offboarded)
+        // R-9 §2, D-90 Q1 A: Offboarded accounts are strictly irreversible! The step above left such an account unchanged.
+        if (nextRec.Status == WorkerAccountStatus.Offboarded)
         {
             return ServiceOutcome<AccountLifecycleReceipt>.Fail(
                 StatusCodes.Status409Conflict,
                 "ACCOUNT_OFFBOARDED_IRREVERSIBLE",
                 $"账号 {accountId} 已永久离职清理，不可恢复（R-9、D-90 Q1）。");
         }
-
-        var prevRec = new WorkerAccountRecord(account.Status, account.AuthGeneration, account.DataRetained);
-        var nextRec = WorkerLifecyclePolicy.StepAccount(prevRec, WorkerLifecycleAction.Restore);
-
-        await store.UpdateAccountLifecycleAsync(
-            tenantId, accountId, nextRec.Status, nextRec.AuthGen, nextRec.DataRetained, ct).ConfigureAwait(false);
 
         var now = clock.GetUtcNow();
         await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
@@ -191,16 +192,13 @@ public sealed class WorkerLifecycleService(
         AuthenticatedAdminPrincipal actor,
         CancellationToken ct = default)
     {
-        var account = await store.GetAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
-        if (account is null)
-            return ServiceOutcome<AccountLifecycleReceipt>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "账号不存在。");
-
-        var prevRec = new WorkerAccountRecord(account.Status, account.AuthGeneration, account.DataRetained);
-        var nextRec = WorkerLifecyclePolicy.StepAccount(prevRec, WorkerLifecycleAction.Offboard);
-
+        // R-9: once started, it finishes. A closed admin page or a gateway timeout must not leave it half done.
+        ct = CancellationToken.None;
         // R-9 §2: Persist irreversible Offboarded state FIRST!
-        await store.UpdateAccountLifecycleAsync(
-            tenantId, accountId, nextRec.Status, nextRec.AuthGen, nextRec.DataRetained, ct).ConfigureAwait(false);
+        var step = await TransitionAsync(tenantId, accountId, WorkerLifecycleAction.Offboard, ct).ConfigureAwait(false);
+        if (step is null)
+            return ServiceOutcome<AccountLifecycleReceipt>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "账号不存在。");
+        var (prevRec, nextRec) = step.Value;
 
         // Cancel all active turns & calls, void pending cards, mark executing writes Unknown.
         var cancelledCalls = activeCalls.CancelByAccount(tenantId, accountId, "ACCOUNT_OFFBOARDED");
@@ -209,10 +207,14 @@ public sealed class WorkerLifecycleService(
         var unknownDecisions = await store.MarkExecutingDecisionsUnknownForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         confirmationCards.InterruptInFlightWritesForAccount(tenantId, accountId);
 
-        // Purge all sessions (cascading entries/drafts/attachments), personal memories, and personal secrets,
-        // and cancel any active vault leases for (TenantId, AccountId)!
+        var sessions = await store.ListSessionsForAccountAsync(tenantId, accountId, originClientAppId: null, ct).ConfigureAwait(false);
+        // A-13a + A-13b: Purge all sessions (cascading entries/drafts/attachments), personal memories,
+        // routines (cascading runs), personal MCP servers, personal BYOK models, and ALL personal vault secrets!
         var purge = await store.PurgeAccountDataAsync(tenantId, accountId, ct).ConfigureAwait(false);
         await secretVault.DeleteScopeAsync(tenantId, accountId, ct).ConfigureAwait(false);
+        // Message text must not outlive the rows either: drop the buffered events of every purged session.
+        foreach (var session in sessions)
+            sessionService.ForgetSession(session.SessionId);
 
         var unknownItems = unknownDecisions.Select(ToReconciliationItem).ToArray();
         var now = clock.GetUtcNow();
@@ -240,6 +242,9 @@ public sealed class WorkerLifecycleService(
                 deletedSessions = purge.DeletedSessions,
                 deletedMemories = purge.DeletedMemories,
                 deletedSecrets = purge.DeletedSecrets,
+                disabledRoutines = purge.DeletedRoutines,
+                deletedPersonalMcpServers = purge.DeletedPersonalMcpServers,
+                deletedPersonalByokModels = purge.DeletedPersonalByokModels,
                 unknownWrites = unknownItems
             }, CoreDigest.Json),
             CreatedAtUtc: now), ct).ConfigureAwait(false);
@@ -258,8 +263,45 @@ public sealed class WorkerLifecycleService(
             DeletedMemories: purge.DeletedMemories,
             DeletedSecrets: purge.DeletedSecrets,
             UnknownWrites: unknownItems,
-            ProcessedAtUtc: now));
+            ProcessedAtUtc: now,
+            DisabledRoutines: purge.DeletedRoutines,
+            DeletedPersonalMcpServers: purge.DeletedPersonalMcpServers,
+            DeletedPersonalByokModels: purge.DeletedPersonalByokModels));
     }
+
+    /// <summary>
+    /// R-9: finishes what a stopped process left undone. Repeating a step is harmless: neither changes an account that is
+    /// already in that state.
+    /// </summary>
+    public async Task ResumeUnfinishedTransitionsAsync(CancellationToken ct = default)
+    {
+        foreach (var account in await store.ListAccountsWithUnfinishedTransitionAsync(ct).ConfigureAwait(false))
+        {
+            if (account.Status == WorkerAccountStatus.Offboarded)
+            {
+                var system = new AuthenticatedAdminPrincipal(WorkerAdminKind.PlatformOps, "startup-recovery", account.TenantId);
+                await OffboardAccountAsync(account.TenantId, account.AccountId, system, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await store.PauseActiveRoutinesForAccountAsync(account.TenantId, account.AccountId, ct).ConfigureAwait(false);
+                await store.VoidPendingDecisionsForAccountAsync(account.TenantId, account.AccountId, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<(WorkerAccountRecord Previous, WorkerAccountRecord Next)?> TransitionAsync(
+        string tenantId, string accountId, WorkerLifecycleAction action, CancellationToken ct)
+    {
+        var step = await store.TransitionAccountAsync(tenantId, accountId, action, ct).ConfigureAwait(false);
+        if (step is null)
+            return null;
+        // R-1, R-9: open event streams check their right to stay open again, now.
+        accessChanges.Raise();
+        return (ToPolicyRecord(step.Previous), ToPolicyRecord(step.Current));
+    }
+
+    private static WorkerAccountRecord ToPolicyRecord(AccountRecord a) => new(a.Status, a.AuthGeneration, a.DataRetained);
 
     private async Task RecordUnknownWriteAuditsAsync(
         string tenantId,

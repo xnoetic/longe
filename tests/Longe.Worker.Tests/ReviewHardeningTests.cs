@@ -245,7 +245,7 @@ public sealed class ReviewHardeningTests
                 // but what gets stored is the user's original span, line break included.
                 return Task.FromResult(new CoreModelResponse(
                     string.Empty,
-                    [new CoreToolCall("sm-a", "save_memory", """{"sourceSeq":1,"content":"周报 先给结论"}""")],
+                    [new CoreToolCall("sm-a", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "周报 先给结论"))],
                     new CoreModelUsage(5, 5)));
             }
             return Task.FromResult(new CoreModelResponse("ok", [], new CoreModelUsage(5, 5)));

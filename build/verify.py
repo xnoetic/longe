@@ -250,8 +250,23 @@ def formal():
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
+    # D-88, D-90 (#184). Longe Worker isolation, config, taint and lifecycle decision cores.
+    worker_vectors = {}
+    for file, cls, expected in (("worker-isolation-vectors.json", "WorkerIsolationFormalVectorTests", 292),
+                                ("worker-config-vectors.json", "WorkerConfigFormalVectorTests", 300),
+                                ("worker-taint-vectors.json", "WorkerTaintFormalVectorTests", 221),
+                                ("worker-lifecycle-vectors.json", "WorkerLifecycleFormalVectorTests", 201)):
+        raw = (ROOT / "formal/vectors" / file).read_bytes()
+        rows = json.loads(raw)["vectors"]
+        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
+            raise ValueError(f"Incomplete or duplicate replay of {file}")
+        worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
+    worker_total = sum(x["vectors"] for x in worker_vectors.values())
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
-                               + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases) + 3),
+                               + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
+                               + worker_total + 3),
+            "worker":worker_vectors,
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
@@ -268,6 +283,29 @@ def formal():
             "turnCheckVectors":len(turn_check_cases), "turnCheckSha256":sha256(turn_check).hexdigest(),
             "coldReviewVectors":len(cold_review_cases), "coldReviewSha256":sha256(cold_review).hexdigest(),
             "m4":m4}
+
+
+def worker():
+    # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-18).
+    run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
+         "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
+    core = check_trx("agent-core.trx", 49)
+    run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
+         "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
+    server = check_trx("worker.trx", 339)
+    names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
+    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests"):
+        if not any(marker in name for name in names):
+            raise ValueError(f"Missing worker case: {marker}")
+    # S-14 / A-18. Runs on the node_modules the browser lane installed.
+    run(["node", "--test", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
+    run(["python3", "-B", "build/check-results.py", "worker-embed.xml"])
+    embed = len(list(ET.parse(output("worker-embed.xml")).iter("testcase")))
+    if embed < 11:
+        raise ValueError("Missing worker embed browser check")
+    return {"agentCore": core, "worker": server, "embedBrowser": embed,
+            "postgres": "adapter contract only, no live database (D-20)"}
 
 
 def python_suite(path, name):
@@ -590,6 +628,7 @@ step("formal-tools",lambda: python_suite("formal/tests","formal-tools.json"))
 step("lean-and-replay",formal)
 step("local-acceptance",lambda: python_suite("tests/host","acceptance.json"),requires="host-build")
 step("browser",browser,requires="host-build")
+step("worker",worker,requires="browser")
 step("workspace",workspace)
 step("cordis-runtime",cordis)
 step("dsh-output-retention",dsh_harness)
@@ -604,9 +643,10 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 Host, M2 Workbench and M3 semantic design entry offline development checks, plus unwired legacy reuse batches",
+    "scope": "M1 Host, M2 Workbench, M3 semantic design entry and M10 Longe Worker offline development checks, plus unwired legacy reuse batches",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
-                     "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence"],
+                     "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
+                     "Longe Worker on a live PostgreSQL database"],
     "steps": steps,
 }
 result["outsideScope"].extend(directory_exclusions().values())

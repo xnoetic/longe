@@ -178,6 +178,21 @@ public sealed class WorkerActiveCallRegistry
         return count;
     }
 
+    /// <summary>In-flight calls of one tenant that are bound to a tool name.</summary>
+    public IReadOnlyList<ActiveCallMetadata> ListToolCalls(string tenantId) =>
+        active.Values
+            .Select(l => l.Metadata)
+            .Where(m => m.ToolName is not null && string.Equals(m.TenantId, tenantId, StringComparison.Ordinal))
+            .ToArray();
+
+    public bool CancelCall(string callId, string reason)
+    {
+        if (!active.TryGetValue(callId, out var lease))
+            return false;
+        lease.CancelWithReason(reason);
+        return true;
+    }
+
     /// <summary>R-9, A-13a: Account suspend/offboard immediately cancels all active turns and calls for (T, A).</summary>
     public int CancelByAccount(string tenantId, string accountId, string reason = "ACCOUNT_INACTIVE")
     {
@@ -200,6 +215,56 @@ public sealed class WorkerActiveCallRegistry
         foreach (var lease in active.Values)
         {
             if (string.Equals(lease.Metadata.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                lease.CancelWithReason(reason);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>R-4 §2, R-12, S-13, A-17: Disabling tenant Personal MCP immediately aborts all in-flight personal MCP calls.</summary>
+    public int CancelByPersonalMcp(string tenantId, string reason = "PERSONAL_MCP_DISABLED")
+    {
+        var count = 0;
+        foreach (var lease in active.Values)
+        {
+            if (string.Equals(lease.Metadata.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(lease.Metadata.Kind, "personal_mcp", StringComparison.Ordinal))
+            {
+                lease.CancelWithReason(reason);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>R-12, A-17: Deleting a personal MCP server immediately aborts its in-flight calls.</summary>
+    public int CancelByPersonalMcpServer(string tenantId, string accountId, string serverId, string reason = "PERSONAL_MCP_DELETED")
+    {
+        var count = 0;
+        foreach (var lease in active.Values)
+        {
+            if (string.Equals(lease.Metadata.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(lease.Metadata.AccountId, accountId, StringComparison.Ordinal) &&
+                string.Equals(lease.Metadata.Kind, "personal_mcp", StringComparison.Ordinal) &&
+                string.Equals(lease.Metadata.ProviderId, serverId, StringComparison.Ordinal))
+            {
+                lease.CancelWithReason(reason);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>R-4 §2, R-12, S-13, A-17: Disabling tenant BYOK immediately aborts all in-flight BYOK model calls.</summary>
+    public int CancelByByok(string tenantId, string reason = "BYOK_DISABLED")
+    {
+        var count = 0;
+        foreach (var lease in active.Values)
+        {
+            if (string.Equals(lease.Metadata.TenantId, tenantId, StringComparison.Ordinal) &&
+                string.Equals(lease.Metadata.Kind, "personal_byok", StringComparison.Ordinal))
             {
                 lease.CancelWithReason(reason);
                 count++;

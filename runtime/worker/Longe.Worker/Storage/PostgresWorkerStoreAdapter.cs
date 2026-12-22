@@ -275,7 +275,122 @@ public static class PostgresWorkerStoreSchema
             requires_idempotency_key BOOLEAN NOT NULL DEFAULT FALSE,
             enabled BOOLEAN NOT NULL DEFAULT TRUE,
             updated_at_utc TIMESTAMPTZ NOT NULL,
+            input_schema_json TEXT NULL,
             PRIMARY KEY (tenant_id, tool_name)
+        );
+
+        CREATE TABLE IF NOT EXISTS tenant_routine_policies (
+            tenant_id TEXT PRIMARY KEY,
+            max_active_per_account INT NOT NULL DEFAULT 10,
+            min_interval_seconds INT NOT NULL DEFAULT 300,
+            max_consecutive_failures INT NOT NULL DEFAULT 3,
+            max_concurrent_runs INT NOT NULL DEFAULT 4,
+            timezone TEXT NOT NULL DEFAULT 'UTC',
+            updated_at_utc TIMESTAMPTZ NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS routines (
+            routine_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            client_app_id TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            target_session_id TEXT NULL,
+            name TEXT NOT NULL,
+            prompt_text TEXT NOT NULL,
+            precheck_tool_name TEXT NULL,
+            cron_or_interval_seconds INT NOT NULL,
+            timezone TEXT NOT NULL DEFAULT 'UTC',
+            freshness_window_seconds INT NOT NULL DEFAULT 3600,
+            jitter_seconds INT NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'draft',
+            consecutive_failures INT NOT NULL DEFAULT 0,
+            next_slot_utc TIMESTAMPTZ NULL,
+            last_slot_utc TIMESTAMPTZ NULL,
+            created_at_utc TIMESTAMPTZ NOT NULL,
+            updated_at_utc TIMESTAMPTZ NOT NULL,
+            schedule_json TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_routines_account
+            ON routines (tenant_id, account_id, status);
+
+        CREATE INDEX IF NOT EXISTS ix_routines_due
+            ON routines (status, next_slot_utc);
+
+        CREATE TABLE IF NOT EXISTS routine_runs (
+            run_id TEXT PRIMARY KEY,
+            routine_id TEXT NOT NULL REFERENCES routines(routine_id) ON DELETE CASCADE,
+            slot_time_utc TIMESTAMPTZ NOT NULL,
+            status TEXT NOT NULL,
+            model_calls INT NOT NULL DEFAULT 0,
+            enterprise_reads INT NOT NULL DEFAULT 0,
+            detail TEXT NOT NULL DEFAULT '',
+            created_at_utc TIMESTAMPTZ NOT NULL,
+            user_notice TEXT NULL,
+            UNIQUE (routine_id, slot_time_utc)
+        );
+
+        CREATE TABLE IF NOT EXISTS personal_mcp_servers (
+            server_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            transport TEXT NOT NULL,
+            endpoint_url TEXT NOT NULL,
+            secret_slot TEXT NOT NULL DEFAULT '',
+            enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at_utc TIMESTAMPTZ NOT NULL,
+            updated_at_utc TIMESTAMPTZ NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_personal_mcp_servers_account
+            ON personal_mcp_servers (tenant_id, account_id);
+
+        CREATE TABLE IF NOT EXISTS personal_mcp_exceptions (
+            exception_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            domain TEXT NOT NULL,
+            port INT NOT NULL,
+            allowed_cidr TEXT NOT NULL,
+            created_at_utc TIMESTAMPTZ NOT NULL,
+            UNIQUE (tenant_id, domain, port, allowed_cidr)
+        );
+
+        CREATE TABLE IF NOT EXISTS tenant_byok_policies (
+            tenant_id TEXT PRIMARY KEY,
+            enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            max_requests_per_minute_per_account INT NOT NULL DEFAULT 20,
+            updated_at_utc TIMESTAMPTZ NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS personal_byok_models (
+            key_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            provider_template TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            secret_slot TEXT NOT NULL,
+            enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at_utc TIMESTAMPTZ NOT NULL,
+            updated_at_utc TIMESTAMPTZ NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_personal_byok_models_account
+            ON personal_byok_models (tenant_id, account_id);
+
+        CREATE TABLE IF NOT EXISTS tenant_embed_origins (
+            tenant_id TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            created_at_utc TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (tenant_id, origin)
+        );
+
+        CREATE TABLE IF NOT EXISTS embed_used_tickets (
+            jti TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            expires_at_utc TIMESTAMPTZ NOT NULL,
+            consumed_at_utc TIMESTAMPTZ NOT NULL
         );
         """;
 }
@@ -302,9 +417,10 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<TenantRecord> SetCrossClientSessionReadAsync(string tenantId, bool enabled, CancellationToken ct = default) => throw NotConfigured();
     public Task<TenantRecord> SetPersonalMcpEnabledAsync(string tenantId, bool enabled, CancellationToken ct = default) => throw NotConfigured();
     public Task<AccountRecord?> GetAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<AccountRecord> UpsertAccountAsync(string tenantId, string accountId, WorkerAccountStatus status = WorkerAccountStatus.Active, long authGeneration = 1, bool autoSaveMemory = true, CancellationToken ct = default) => throw NotConfigured();
+    public Task<AccountProvisionResult> ProvisionAccountAsync(string tenantId, string accountId, bool? autoSaveMemory = null, CancellationToken ct = default) => throw NotConfigured();
     public Task<AccountRecord> SetAccountAutoSaveMemoryAsync(string tenantId, string accountId, bool autoSaveEnabled, CancellationToken ct = default) => throw NotConfigured();
-    public Task<AccountRecord> UpdateAccountLifecycleAsync(string tenantId, string accountId, WorkerAccountStatus status, long authGeneration, bool? dataRetained = null, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerAccountTransition?> TransitionAccountAsync(string tenantId, string accountId, WorkerLifecycleAction action, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<AccountRecord>> ListAccountsWithUnfinishedTransitionAsync(CancellationToken ct = default) => throw NotConfigured();
     public Task<AccountPurgeSummary> PurgeAccountDataAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerSessionRecord> CreateSessionAsync(WorkerSessionRecord session, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerSessionRecord?> GetSessionByIdAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
@@ -317,6 +433,8 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<IReadOnlyList<WorkerSessionEntryRecord>> GetEntriesAsync(string sessionId, long afterSeq = 0, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerSessionEntryRecord?> GetEntryBySeqAsync(string sessionId, long seq, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerEntryAppendResult> AppendEntryAsync(string sessionId, long? expectedRevision, string role, string kind, string content, string payloadJson, string? requestId = null, string? requestFingerprint = null, string? taskId = null, string? metadataJson = null, SensitivityLevel? raiseWatermark = null, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerTurnCommitResult> CommitTurnAsync(string sessionId, long? expectedRevision, IReadOnlyList<WorkerEntryDraft> entries, SensitivityLevel? raiseWatermark, Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt, bool newReceipt, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRequestReceiptRecord>> ListRunningRequestReceiptsAsync(CancellationToken ct = default) => throw NotConfigured();
     public Task VerifySessionHashChainAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerRequestReceiptRecord?> LookupRequestReceiptAsync(string sessionId, string requestId, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerRequestReceiptRecord> UpsertRequestReceiptAsync(WorkerRequestReceiptRecord receipt, CancellationToken ct = default) => throw NotConfigured();
@@ -338,6 +456,7 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<bool> UpdateDecisionOutcomeAsync(string decisionId, string status, string? lateResultJson, CancellationToken ct = default) => throw NotConfigured();
     public Task<int> VoidPendingDecisionsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerDecisionRecord>> MarkExecutingDecisionsUnknownForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerDecisionRecord>> MarkLeftoverExecutingDecisionsUnknownAsync(CancellationToken ct = default) => throw NotConfigured();
     public Task AppendAuditLogAsync(WorkerAuditLogRecord audit, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerAuditLogRecord>> ListAuditLogsAsync(string tenantId, int limit = 100, CancellationToken ct = default) => throw NotConfigured();
     public Task<(long Revision, string? SettingsJson)> GetProviderSettingsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
@@ -370,4 +489,41 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<WorkerEnterpriseMcpToolRecord> UpsertEnterpriseMcpToolAsync(WorkerEnterpriseMcpToolRecord tool, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerEnterpriseMcpToolRecord?> GetEnterpriseMcpToolAsync(string tenantId, string toolName, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerEnterpriseMcpToolRecord>> ListEnterpriseMcpToolsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<TenantRoutinePolicyRecord> GetOrDefaultTenantRoutinePolicyAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<TenantRoutinePolicyRecord> UpsertTenantRoutinePolicyAsync(TenantRoutinePolicyRecord policy, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerRoutineRecord> CreateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerRoutineRecord?> GetRoutineByIdAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(string tenantId, string clientAppId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRoutineRecord>> ListDueActiveRoutinesAsync(DateTimeOffset nowUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<RoutineActivationResult> TryActivateRoutineAsync(string routineId, IReadOnlyCollection<string> fromStatuses, DateTimeOffset nextSlotUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> TryPauseRoutineAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
+    public Task DisableRoutineAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerRoutineRecord?> RecordRoutineSlotAsync(string routineId, DateTimeOffset slotTimeUtc, DateTimeOffset nextSlotUtc, RoutineFailureEffect failures, int maxConsecutiveFailures, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRetryableRoutineRunsBeforeAsync(string routineId, DateTimeOffset beforeSlotUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<int> CloseAbandonedRoutineRunsAsync(string detail, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> DeleteRoutineAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<int> PauseActiveRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<int> DisableAndDeleteRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<RoutineSlotClaimResult> TryClaimRoutineSlotAsync(string routineId, DateTimeOffset slotTimeUtc, string runId, bool allowRetryOfNonTerminal, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerRoutineRunRecord> CompleteRoutineRunAsync(WorkerRoutineRunRecord run, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerRoutineRunRecord?> GetRoutineRunBySlotAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRoutineRunsAsync(string routineId, int limit = 50, CancellationToken ct = default) => throw NotConfigured();
+    public Task<PersonalMcpServerRecord> UpsertPersonalMcpServerAsync(PersonalMcpServerRecord server, CancellationToken ct = default) => throw NotConfigured();
+    public Task<PersonalMcpServerRecord?> GetPersonalMcpServerByIdAsync(string serverId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<PersonalMcpServerRecord>> ListPersonalMcpServersForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> DeletePersonalMcpServerAsync(string serverId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<int> DeletePersonalMcpServersForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<PersonalMcpExceptionRecord> AddPersonalMcpExceptionAsync(PersonalMcpExceptionRecord exception, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<PersonalMcpExceptionRecord>> ListPersonalMcpExceptionsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> DeletePersonalMcpExceptionAsync(string tenantId, string exceptionId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<TenantByokPolicyRecord> GetOrDefaultTenantByokPolicyAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<TenantByokPolicyRecord> UpsertTenantByokPolicyAsync(TenantByokPolicyRecord policy, CancellationToken ct = default) => throw NotConfigured();
+    public Task<PersonalByokModelRecord> CreatePersonalByokModelAsync(PersonalByokModelRecord model, CancellationToken ct = default) => throw NotConfigured();
+    public Task<PersonalByokModelRecord?> GetPersonalByokModelByIdAsync(string keyId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<PersonalByokModelRecord>> ListPersonalByokModelsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> DeletePersonalByokModelAsync(string keyId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<int> DeletePersonalByokModelsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<string>> ListEmbedOriginsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<string>> ReplaceEmbedOriginsAsync(string tenantId, IReadOnlyList<string> origins, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> TryConsumeEmbedTicketJtiAsync(string jti, string tenantId, string accountId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw NotConfigured();
 }

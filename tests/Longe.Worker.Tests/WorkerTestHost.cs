@@ -8,7 +8,14 @@ using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker;
 using Longe.Worker.Auth;
+using Longe.Worker.Byok;
+using Longe.Worker.ControlPlane;
+using Longe.Worker.Embed;
+using Longe.Worker.Mcp;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
+using Longe.Worker.Secrets;
+using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -30,9 +37,11 @@ public sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvide
     public void Advance(TimeSpan delta) => Interlocked.Add(ref utcTicks, delta.Ticks);
 }
 
-public sealed class ScriptedModelClient : ICoreModelClient
+// Stands in for both the deployment-wide endpoint and the per-source routed client.
+public sealed class ScriptedModelClient : ICoreModelClient, IRoutedModelClient
 {
     private readonly ConcurrentQueue<CoreModelRequest> captured = new();
+    private readonly ConcurrentQueue<ModelCallRoute> routes = new();
     private Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>> handler;
 
     public ScriptedModelClient(
@@ -42,6 +51,7 @@ public sealed class ScriptedModelClient : ICoreModelClient
     }
 
     public IReadOnlyList<CoreModelRequest> CapturedRequests => captured.ToArray();
+    public IReadOnlyList<ModelCallRoute> CapturedRoutes => routes.ToArray();
 
     public void SetHandler(
         Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>> nextHandler) =>
@@ -61,6 +71,16 @@ public sealed class ScriptedModelClient : ICoreModelClient
         return handler(request, onTextDelta, ct);
     }
 
+    public Task<CoreModelResponse> CompleteRoutedAsync(
+        CoreModelRequest request,
+        ModelCallRoute route,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken ct = default)
+    {
+        routes.Enqueue(route);
+        return CompleteAsync(request, onTextDelta, ct);
+    }
+
     private static async Task<CoreModelResponse> DefaultEchoHandler(
         CoreModelRequest req,
         Func<string, CancellationToken, Task> onDelta,
@@ -76,6 +96,7 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
 {
     private readonly ConcurrentQueue<TokenExchangeRequest> calls = new();
     private readonly ConcurrentDictionary<string, bool> revokedTargets = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> deniedRoutineAccounts = new(StringComparer.Ordinal);
     private int counter;
 
     public IReadOnlyList<TokenExchangeRequest> Calls => calls.ToArray();
@@ -86,7 +107,17 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
     public void RevokeToolForAccount(string tenantId, string accountId, string toolName) =>
         revokedTargets[$"{tenantId}\0{accountId}\0{toolName}"] = true;
 
-    public void RestoreAll() => revokedTargets.Clear();
+    public void DenyRoutinePurpose(string tenantId, string accountId) =>
+        deniedRoutineAccounts[$"{tenantId}\0{accountId}"] = true;
+
+    public void AllowRoutinePurpose(string tenantId, string accountId) =>
+        deniedRoutineAccounts.TryRemove($"{tenantId}\0{accountId}", out _);
+
+    public void RestoreAll()
+    {
+        revokedTargets.Clear();
+        deniedRoutineAccounts.Clear();
+    }
 
     /// <summary>Optional hook run inside every exchange (after recording, before issuing) to inject races (R-9).</summary>
     public Func<TokenExchangeRequest, CancellationToken, Task>? BeforeIssue { get; set; }
@@ -99,6 +130,12 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
         var hook = BeforeIssue;
         if (hook is not null)
             await hook(request, ct).ConfigureAwait(false);
+
+        if (request.Purpose == TokenExchangePurpose.Routine &&
+            deniedRoutineAccounts.ContainsKey($"{request.TenantId}\0{request.AccountId}"))
+        {
+            return TokenExchangeResult.Denied("ROUTINE_PURPOSE_DENIED", "企业侧拒绝例行用途委托换票");
+        }
 
         if (revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}") ||
             revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}\0{request.TargetTool}"))
@@ -161,13 +198,25 @@ public sealed class WorkerTestHost : IAsyncDisposable
         Store = app.Services.GetRequiredService<IWorkerStore>();
         Tokens = app.Services.GetRequiredService<JwtTokenService>();
         ToolGateway = app.Services.GetRequiredService<IToolGatewayPort>();
+        RoutineService = app.Services.GetRequiredService<WorkerRoutineService>();
+        PersonalMcp = app.Services.GetRequiredService<PersonalMcpGateway>();
+        ByokService = app.Services.GetRequiredService<WorkerByokService>();
+        EmbedAuth = app.Services.GetRequiredService<WorkerEmbedAuthService>();
+        SecretVault = app.Services.GetRequiredService<EnvelopeSecretVault>();
+        ActiveCalls = app.Services.GetRequiredService<WorkerActiveCallRegistry>();
     }
 
-    public HttpClient Client { get; }
     public IServiceProvider Services => app.Services;
+    public HttpClient Client { get; }
     public IWorkerStore Store { get; }
     public JwtTokenService Tokens { get; }
     public IToolGatewayPort ToolGateway { get; }
+    public WorkerRoutineService RoutineService { get; }
+    public PersonalMcpGateway PersonalMcp { get; }
+    public WorkerByokService ByokService { get; }
+    public WorkerEmbedAuthService EmbedAuth { get; }
+    public EnvelopeSecretVault SecretVault { get; }
+    public WorkerActiveCallRegistry ActiveCalls { get; }
     public MutableTimeProvider Clock { get; }
     public ScriptedModelClient ModelClient { get; }
     public RecordingTokenExchangeClient TokenExchange { get; }
@@ -175,7 +224,16 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
     public static async Task<WorkerTestHost> StartAsync(
         int maxBufferedEventsPerSession = 512,
-        IEnumerable<IToolProvider>? toolProviders = null)
+        IEnumerable<IToolProvider>? toolProviders = null,
+        IEmploymentStatusClient? employmentStatusClient = null,
+        IDnsResolver? dnsResolver = null,
+        ITcpSocketConnector? socketConnector = null,
+        TimeSpan? embedSessionLifetime = null,
+        Action<WorkerAuthOptions>? configureAuth = null,
+        Action<WorkerOptions>? configure = null,
+        bool scriptedModel = true,
+        Action<WorkerOptions>? configureWorker = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
@@ -190,12 +248,40 @@ public sealed class WorkerTestHost : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
         builder.Services.AddSingleton<TimeProvider>(clock);
-        builder.Services.AddSingleton<ICoreModelClient>(modelClient);
+        // scriptedModel = false keeps the production model client, for tests against real loopback providers.
+        if (scriptedModel)
+        {
+            builder.Services.AddSingleton<ICoreModelClient>(modelClient);
+            builder.Services.AddSingleton<IRoutedModelClient>(modelClient);
+        }
         builder.Services.AddSingleton<ITokenExchangeClient>(tokenExchange);
+        if (employmentStatusClient is not null)
+            builder.Services.AddSingleton(employmentStatusClient);
+        if (dnsResolver is not null)
+            builder.Services.AddSingleton(dnsResolver);
+        if (socketConnector is not null)
+            builder.Services.AddSingleton(socketConnector);
+
+        // Registrations made here win over the defaults (TryAddSingleton), e.g. an InterceptedStore.
+        configureServices?.Invoke(builder.Services);
         builder.Services.AddLongeWorker(opt =>
         {
             opt.Storage.SqliteDbPath = dbPath;
             opt.EventBus.MaxBufferedEventsPerSession = maxBufferedEventsPerSession;
+            // The scripted model runs in this process, so the built-in aliases keep their labels.
+            opt.Models.GlobalTrustLevel = EgressTrustLevel.InternalOnly;
+            opt.Models.ByokTemplates["openai"] = new Uri("https://byok.example.com/v1");
+            if (embedSessionLifetime.HasValue)
+                opt.Auth.EmbedSessionLifetime = embedSessionLifetime.Value;
+            // S-14, R-1: default registered embed host client, bound to tenant-a only, with its own secret.
+            opt.Auth.RegisterEmbedClient("client-web", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ["tenant-a"]);
+            configureAuth?.Invoke(opt.Auth);
+            // S-12, R-11: tests drive routine slots themselves unless they opt in to the background scheduler.
+            opt.Routines.Enabled = false;
+            opt.EmploymentStatus.AllowLocalAccountFallback = true;
+            configureWorker?.Invoke(opt);
+            configure?.Invoke(opt);
+            dbPath = opt.Storage.SqliteDbPath;
         });
 
         var app = builder.Build();
@@ -223,7 +309,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         long authGeneration = 1,
         WorkerAccountStatus status = WorkerAccountStatus.Active,
         bool autoSaveMemory = true) =>
-        Store.UpsertAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
+        ((SqliteWorkerStore)InterceptedStore.Unwrap(Store)).SeedAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
 
     public string IssueDataToken(
         string tenantId,
@@ -277,7 +363,8 @@ public sealed class WorkerTestHost : IAsyncDisposable
         long afterSeq,
         Func<SseEventFrame, bool> stopPredicate,
         TimeSpan? timeout = null) =>
-        ReadSseUntilAsync(bearerToken, sessionId, afterSeq.ToString(System.Globalization.CultureInfo.InvariantCulture), stopPredicate, timeout);
+        // R-2 §2: A bare number names no epoch and only yields a resync, which races with a turn that ends first.
+        ReadSseUntilAsync(bearerToken, sessionId, WorkerEventCursor.Format(Services.GetRequiredService<WorkerEventBus>().Epoch, afterSeq), stopPredicate, timeout);
 
     public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
         string bearerToken,
@@ -345,6 +432,20 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
         return frames;
     }
+
+    /// <summary>R-3: The number on the latest user message as the model received it; null when it was given none.</summary>
+    public static long? SourceSeqSeenByModel(CoreModelRequest req)
+    {
+        var last = req.Messages.Last(m => m.Role == "user").Content;
+        const string marker = "[sourceSeq=";
+        return last.StartsWith(marker, StringComparison.Ordinal) && last.IndexOf("]\n", StringComparison.Ordinal) is > 0 and var end
+            ? long.Parse(last[marker.Length..end], System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+    }
+
+    /// <summary>`save_memory` arguments that cite the message the way a model must: from what it was sent.</summary>
+    public static string SaveMemoryArgs(CoreModelRequest req, string content) =>
+        JsonSerializer.Serialize(new { sourceSeq = SourceSeqSeenByModel(req) ?? -1, content }, CoreDigest.Json);
 
     public static async Task<JsonDocument> ParseJsonAsync(HttpResponseMessage response)
     {

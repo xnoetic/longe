@@ -6,6 +6,7 @@ using Longe.Agent.Core.Ports;
 using Longe.Worker;
 using Longe.Worker.Auth;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
 using Longe.Worker.Secrets;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -34,23 +35,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddLongeWorker(options =>
 {
-    var dbPath = builder.Configuration["LongeWorker:SqliteDbPath"];
-    if (!string.IsNullOrWhiteSpace(dbPath))
-        options.Storage.SqliteDbPath = dbPath;
-
-    var mountedKey = builder.Configuration["LongeWorker:MountedKeyFilePath"];
-    if (!string.IsNullOrWhiteSpace(mountedKey))
-        options.KeyEncryption.MountedKeyFilePath = mountedKey;
-
-    if (bool.TryParse(builder.Configuration["LongeWorker:IsProduction"], out var isProd))
-        options.KeyEncryption.IsProduction = isProd;
-
-    // R-1: only a development host may fall back to an ephemeral random signing key;
-    // every other environment must supply LongeWorker:SigningKeyBase64 (>= 32 bytes) or startup fails.
-    options.Auth.RequireConfiguredSigningKey = !builder.Environment.IsDevelopment();
-    var signingKey = builder.Configuration["LongeWorker:SigningKeyBase64"];
-    if (!string.IsNullOrWhiteSpace(signingKey))
-        options.Auth.SigningKeyBytes = Convert.FromBase64String(signingKey.Trim());
+    options.ApplyDeploymentSettings(builder.Configuration, builder.Environment.IsDevelopment());
+    // S-12, R-11: employment verification and the routine scheduler.
+    WorkerRoutineConfiguration.Apply(options, builder.Configuration, builder.Environment.IsDevelopment());
 });
 
 var app = builder.Build();
@@ -129,6 +116,8 @@ internal static class WorkerLocalCli
             builder.Services.AddLongeWorker(opt =>
             {
                 opt.Storage.SqliteDbPath = dbPath;
+                // The stand-in model runs in this process.
+                opt.Models.GlobalTrustLevel = EgressTrustLevel.InternalOnly;
             });
 
             app = builder.Build();
@@ -145,7 +134,7 @@ internal static class WorkerLocalCli
             healthResp.EnsureSuccessStatusCode();
 
             // 2. Seed tenant account & issue tokens
-            await store.UpsertAccountAsync("smoke-tenant", "emp-smoke", WorkerAccountStatus.Active, authGeneration: 1).ConfigureAwait(false);
+            await store.ProvisionAccountAsync("smoke-tenant", "emp-smoke").ConfigureAwait(false);
             var jwt = app.Services.GetRequiredService<JwtTokenService>();
             var adminToken = jwt.IssueAdminPlaneToken(WorkerAdminKind.TenantAdmin, "admin-smoke", "smoke-tenant", TimeSpan.FromMinutes(5));
             var dataToken = jwt.IssueDataPlaneToken("smoke-tenant", "smoke-client", "emp-smoke", authGeneration: 1, TimeSpan.FromMinutes(5));

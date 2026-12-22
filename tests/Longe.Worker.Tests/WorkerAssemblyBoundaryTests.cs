@@ -61,6 +61,15 @@ public sealed class WorkerAssemblyBoundaryTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS model_sources", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS model_aliases", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS enterprise_mcp_tools", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_routine_policies", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS routines", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS routine_runs", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS personal_mcp_servers", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS personal_mcp_exceptions", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_byok_policies", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS personal_byok_models", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_embed_origins", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS embed_used_tickets", adapter.SchemaSql);
         await Assert.ThrowsAsync<NotSupportedException>(() => adapter.InitializeAsync());
     }
 

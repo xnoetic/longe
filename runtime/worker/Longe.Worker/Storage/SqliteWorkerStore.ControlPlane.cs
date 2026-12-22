@@ -88,6 +88,36 @@ public sealed partial class SqliteWorkerStore
                 deletedSecrets = await delSecrets.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            int deletedRoutines;
+            await using (var delRoutines = conn.CreateCommand())
+            {
+                delRoutines.Transaction = tx;
+                delRoutines.CommandText = "DELETE FROM routines WHERE tenant_id = $tid AND account_id = $aid";
+                delRoutines.Parameters.AddWithValue("$tid", tenantId);
+                delRoutines.Parameters.AddWithValue("$aid", accountId);
+                deletedRoutines = await delRoutines.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            int deletedPersonalMcp;
+            await using (var delMcp = conn.CreateCommand())
+            {
+                delMcp.Transaction = tx;
+                delMcp.CommandText = "DELETE FROM personal_mcp_servers WHERE tenant_id = $tid AND account_id = $aid";
+                delMcp.Parameters.AddWithValue("$tid", tenantId);
+                delMcp.Parameters.AddWithValue("$aid", accountId);
+                deletedPersonalMcp = await delMcp.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            int deletedByok;
+            await using (var delByok = conn.CreateCommand())
+            {
+                delByok.Transaction = tx;
+                delByok.CommandText = "DELETE FROM personal_byok_models WHERE tenant_id = $tid AND account_id = $aid";
+                delByok.Parameters.AddWithValue("$tid", tenantId);
+                delByok.Parameters.AddWithValue("$aid", accountId);
+                deletedByok = await delByok.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
             // R-9 §2, R-10, A-13a: Offboarding clears the business payload of every decision owned by (T, A)
             // while keeping redacted reconciliation fields (tool name, target ref, idempotency key, status).
             // Completed results (which embed enterprise output) are dropped; late_* reconciliation receipts only
@@ -123,7 +153,13 @@ public sealed partial class SqliteWorkerStore
             }
 
             await tx.CommitAsync(ct).ConfigureAwait(false);
-            return new AccountPurgeSummary(deletedSessions, deletedMemories, deletedSecrets);
+            return new AccountPurgeSummary(
+                deletedSessions,
+                deletedMemories,
+                deletedSecrets,
+                deletedRoutines,
+                deletedPersonalMcp,
+                deletedByok);
         }
         finally
         {
@@ -335,6 +371,35 @@ public sealed partial class SqliteWorkerStore
         }
     }
 
+    public async Task<IReadOnlyList<WorkerDecisionRecord>> MarkLeftoverExecutingDecisionsUnknownAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE decisions
+                SET status = 'unknown', updated_at_utc = $now
+                WHERE status = 'executing'
+                RETURNING decision_id, session_id, tenant_id, origin_client_app_id, account_id,
+                          tool_name, target_ref, expected_version, payload_json, payload_sha256,
+                          idempotency_key, status, created_at_utc, auth_generation, late_result_json, updated_at_utc
+                """;
+            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            var changed = new List<WorkerDecisionRecord>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                changed.Add(ReadDecision(reader));
+            return changed;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
     // --- Blind Secret Vault (R-8) ---
 
     public async Task UpsertEncryptedSecretAsync(EncryptedSecretRecord record, CancellationToken ct = default)
@@ -345,7 +410,10 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, record.TenantId, record.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO secrets (
                     tenant_id, account_id, slot, wrapped_dek, dek_nonce, dek_tag,
@@ -373,6 +441,7 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$ptag", record.PayloadTag);
             cmd.Parameters.AddWithValue("$now", FormatUtc(record.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1096,8 +1165,8 @@ public sealed partial class SqliteWorkerStore
             cmd.CommandText = """
                 INSERT INTO enterprise_mcp_tools (
                     tenant_id, tool_name, endpoint_url, description, is_write, default_sensitivity,
-                    requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc)
-                VALUES ($tid, $name, $url, $desc, $write, $sens, $reqVer, $noVer, $reqIdem, $enabled, $now)
+                    requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc, input_schema_json)
+                VALUES ($tid, $name, $url, $desc, $write, $sens, $reqVer, $noVer, $reqIdem, $enabled, $now, $schema)
                 ON CONFLICT(tenant_id, tool_name) DO UPDATE SET
                     endpoint_url = excluded.endpoint_url,
                     description = excluded.description,
@@ -1107,7 +1176,8 @@ public sealed partial class SqliteWorkerStore
                     no_version_applicable = excluded.no_version_applicable,
                     requires_idempotency_key = excluded.requires_idempotency_key,
                     enabled = excluded.enabled,
-                    updated_at_utc = excluded.updated_at_utc
+                    updated_at_utc = excluded.updated_at_utc,
+                    input_schema_json = excluded.input_schema_json
                 """;
             cmd.Parameters.AddWithValue("$tid", tool.TenantId);
             cmd.Parameters.AddWithValue("$name", tool.ToolName);
@@ -1120,6 +1190,7 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$reqIdem", tool.RequiresIdempotencyKey ? 1 : 0);
             cmd.Parameters.AddWithValue("$enabled", tool.Enabled ? 1 : 0);
             cmd.Parameters.AddWithValue("$now", FormatUtc(tool.UpdatedAtUtc));
+            cmd.Parameters.AddWithValue("$schema", (object?)tool.InputSchemaJson ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return tool;
         }
@@ -1139,7 +1210,7 @@ public sealed partial class SqliteWorkerStore
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT tenant_id, tool_name, endpoint_url, description, is_write, default_sensitivity,
-                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc
+                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc, input_schema_json
             FROM enterprise_mcp_tools
             WHERE tenant_id = $tid AND tool_name = $name
             """;
@@ -1158,7 +1229,7 @@ public sealed partial class SqliteWorkerStore
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT tenant_id, tool_name, endpoint_url, description, is_write, default_sensitivity,
-                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc
+                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc, input_schema_json
             FROM enterprise_mcp_tools
             WHERE tenant_id = $tid
             ORDER BY tool_name ASC
@@ -1169,6 +1240,18 @@ public sealed partial class SqliteWorkerStore
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
             list.Add(ReadEnterpriseMcpTool(reader));
         return list;
+    }
+
+    // Databases written before tools could be registered with a parameter schema.
+    private static async Task UpgradeEnterpriseMcpToolsAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        await using var probe = conn.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('enterprise_mcp_tools') WHERE name = 'input_schema_json'";
+        if ((long)(await probe.ExecuteScalarAsync(ct).ConfigureAwait(false))! > 0)
+            return;
+        await using var upgrade = conn.CreateCommand();
+        upgrade.CommandText = "ALTER TABLE enterprise_mcp_tools ADD COLUMN input_schema_json TEXT NULL";
+        await upgrade.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     // --- Readers ---
@@ -1289,5 +1372,6 @@ public sealed partial class SqliteWorkerStore
             NoVersionApplicable: reader.GetInt64(7) != 0,
             RequiresIdempotencyKey: reader.GetInt64(8) != 0,
             Enabled: reader.GetInt64(9) != 0,
-            UpdatedAtUtc: ParseUtc(reader.GetString(10)));
+            UpdatedAtUtc: ParseUtc(reader.GetString(10)),
+            InputSchemaJson: reader.IsDBNull(11) ? null : reader.GetString(11));
 }

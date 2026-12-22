@@ -4,12 +4,15 @@ using System.Text.Json.Serialization;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
+using Longe.Worker.Byok;
 using Longe.Worker.ColdReview;
 using Longe.Worker.ControlPlane;
+using Longe.Worker.Embed;
 using Longe.Worker.Lifecycle;
 using Longe.Worker.Mcp;
 using Longe.Worker.Memory;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
 using Longe.Worker.Secrets;
 using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
@@ -28,6 +31,9 @@ public sealed class WorkerOptions
     public TokenExchangeClientOptions TokenExchange { get; } = new();
     public WorkerEventBusOptions EventBus { get; } = new();
     public WorkerKeyEncryptionOptions KeyEncryption { get; } = new();
+    public WorkerModelOptions Models { get; } = new();
+    public EmploymentStatusOptions EmploymentStatus { get; } = new();
+    public RoutineSchedulerOptions Routines { get; } = new();
 }
 
 public sealed record SetCrossClientSessionReadRequest(bool Enabled);
@@ -35,6 +41,8 @@ public sealed record CreateManualMemoryRequest(string Content, SensitivityLevel?
 public sealed record UpdateMemoryRequest(string Content);
 public sealed record UpdateMemoryPreferencesRequest(bool AutoSaveEnabled);
 public sealed record WriteSecretRequest(string Value);
+// R-9: Status and AuthGeneration are accepted only to be refused: lifecycle changes go through suspend/restore/offboard.
+public sealed record UpsertAccountAdminRequest(bool? AutoSaveMemory = null, WorkerAccountStatus? Status = null, long? AuthGeneration = null);
 
 public static class WorkerApplication
 {
@@ -62,12 +70,13 @@ public static class WorkerApplication
         services.AddSingleton(options.TokenExchange);
         services.AddSingleton(options.EventBus);
         services.AddSingleton(options.KeyEncryption);
+        services.AddSingleton(options.Models);
 
         services.TryAddSingleton<IOperationAuthorizer>(DefaultOperationWhitelistAuthorizer.Instance);
         services.TryAddSingleton<IPromptAssemblerPort>(_ => new LayeredPromptAssembler());
         services.TryAddSingleton<IColdReviewPackageExtractor>(_ => new ServerColdReviewPackageExtractor());
         services.TryAddSingleton<IToolGatewayPort>(_ => new DefaultToolGateway());
-        services.TryAddSingleton<IWorkerModelRegistry, WorkerModelRegistry>();
+        services.TryAddSingleton<IWorkerModelRegistry>(_ => new WorkerModelRegistry(options.Models.GlobalTrustLevel));
 
         services.TryAddSingleton<IWorkerStore>(sp =>
             new SqliteWorkerStore(sp.GetRequiredService<WorkerStorageOptions>(), sp.GetRequiredService<TimeProvider>()));
@@ -86,7 +95,10 @@ public static class WorkerApplication
         services.TryAddSingleton<WorkerTokenAuthenticator>();
         services.TryAddSingleton<ITokenExchangeClient>(sp =>
             new HttpTokenExchangeClient(sp.GetRequiredService<TokenExchangeClientOptions>(), null, sp.GetRequiredService<TimeProvider>()));
-        services.TryAddSingleton<ICoreModelClient, UnconfiguredCoreModelClient>();
+        services.TryAddSingleton<IRoutedModelClient, HttpRoutedModelClient>();
+        services.TryAddSingleton<ICoreModelClient>(sp => options.Models.GlobalEndpoint is { } endpoint
+            ? new HttpCoreModelClient(endpoint, sp.GetRequiredService<IRoutedModelClient>())
+            : new UnconfiguredCoreModelClient());
 
         // F-3 Control Plane services (Model Pool, Unified Skills Catalog, Layered System Prompt Profiles)
         services.TryAddSingleton<WorkerModelPoolService>();
@@ -99,12 +111,27 @@ public static class WorkerApplication
         services.TryAddSingleton<WorkerEventBus>(sp =>
             new WorkerEventBus(sp.GetRequiredService<WorkerEventBusOptions>(), sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<WorkerConfirmationCardService>();
+        services.TryAddSingleton<WorkerAccessChangeSignal>();
+        services.TryAddSingleton<SessionOccupancy>();
+        services.AddHostedService<WorkerStartupRecoveryService>();
+        services.AddHostedService<WorkerEventBusSweeper>();
+
+        // F-5 Phase 2: Personal MCP Governance (connect-time IP check), Optional BYOK, Scheduled Routines & Embed Auth
+        services.TryAddSingleton<IDnsResolver, SystemDnsResolver>();
+        services.TryAddSingleton<ITcpSocketConnector, SystemTcpSocketConnector>();
+        services.TryAddSingleton<PersonalMcpGateway>();
+        services.TryAddSingleton<WorkerByokService>();
+        services.TryAddSingleton<IEmploymentStatusClient>(sp => options.EmploymentStatus.CreateClient(sp.GetRequiredService<IWorkerStore>()));
+        services.TryAddSingleton<WorkerEmbedAuthService>();
 
         // F-1 / F-2 Runtime services
         services.TryAddSingleton<WorkerMemoryService>();
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
+        services.TryAddSingleton(options.Routines);
+        services.TryAddSingleton<WorkerRoutineService>();
+        services.AddHostedService<WorkerRoutineScheduler>();
 
         return services;
     }
@@ -115,14 +142,34 @@ public static class WorkerApplication
 
         // Eagerly resolve WorkerProfileService so skill catalog capacity callback is wired at startup.
         _ = app.ServiceProvider.GetRequiredService<WorkerProfileService>();
+        // R-8 §1: Resolve the master key now, so an unusable or forbidden one stops startup rather than the first secret.
+        _ = app.ServiceProvider.GetRequiredService<IKekProvider>();
+
+        // R-9: the account was suspended or offboarded after the request was authorized; the store refused the late write.
+        var routes = app.MapGroup(string.Empty);
+        routes.AddEndpointFilter(async (ctx, next) =>
+        {
+            try
+            {
+                return await next(ctx).ConfigureAwait(false);
+            }
+            catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
+            {
+                return Results.Json(new { errorCode = ex.Code, message = ex.Message }, CoreDigest.Json, statusCode: StatusCodes.Status401Unauthorized);
+            }
+        });
 
         app.MapGet("/healthz", (IWorkerStore store) =>
             Results.Ok(new { status = "ok", provider = store.Provider.ToString().ToLowerInvariant() }));
 
-        MapDataPlaneEndpoints(app);
+        MapDataPlaneEndpoints(routes);
         MapAdminPlaneEndpoints(app);
+        MapEmbeddableWorkbenchEndpoints(app);
         return app;
     }
+
+    private static IResult ProfileNotFound() =>
+        Results.Json(new { errorCode = "PROFILE_NOT_FOUND", message = "配置不存在。" }, CoreDigest.Json, statusCode: StatusCodes.Status404NotFound);
 
     private static void MapDataPlaneEndpoints(IEndpointRouteBuilder app)
     {
@@ -288,6 +335,21 @@ public static class WorkerApplication
             return ToHttpResult(await sessions.SubmitDecisionAsync(a.Principal!, id, decisionId, body, ct).ConfigureAwait(false));
         });
 
+        // F-5, S-14, A-18: Structured `ask_user` choice interview answer
+        app.MapPost("/v1/sessions/{id}/interviews/{interviewId}/answer", async (
+            HttpContext ctx,
+            string id,
+            string interviewId,
+            SubmitInterviewAnswerRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.InterviewAnswer, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.SubmitInterviewAnswerAsync(a.Principal!, id, interviewId, body, ct).ConfigureAwait(false));
+        });
+
         // SSE event stream with HarnessProtocol AttachCursor (`Delta` vs `SnapshotResync`, R-2 §2, S-2, A-2)
         app.MapGet("/v1/sessions/{id}/events", async (
             HttpContext ctx,
@@ -295,6 +357,9 @@ public static class WorkerApplication
             string? afterSeq,
             WorkerTokenAuthenticator auth,
             WorkerSessionService sessions,
+            WorkerAccessChangeSignal accessChanges,
+            WorkerEventBusOptions busOptions,
+            TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionRead, ct).ConfigureAwait(false);
@@ -327,47 +392,84 @@ public static class WorkerApplication
             ctx.Response.Headers.CacheControl = "no-cache";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";
 
-            var cursorMode = subscription.Mode == WorkerCursorMode.SnapshotResync ? "SnapshotResync" : "Delta";
-            long lastSentSeq = 0;
-
-            if (subscription.Mode == WorkerCursorMode.SnapshotResync)
+            // R-1, R-9: Opening the stream proves nothing about later. The right to read is checked again before every frame;
+            // false ends the stream, and the page reconnects with its cursor after renewing its token.
+            async Task<bool> SendAsync(long? seq, string eventType, string dataJson)
             {
-                var resyncJson = JsonSerializer.Serialize(new
-                {
-                    mode = cursorMode,
-                    epoch = subscription.Epoch,
-                    headEventSeq = subscription.CurrentHeadSeq,
-                    snapshot = attached.Snapshot
-                }, CoreDigest.Json);
-                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, subscription.CurrentHeadSeq, "snapshot.resync", resyncJson, ct).ConfigureAwait(false);
-                lastSentSeq = subscription.CurrentHeadSeq;
-            }
-            else
-            {
-                var attachJson = JsonSerializer.Serialize(new
-                {
-                    mode = cursorMode,
-                    epoch = subscription.Epoch,
-                    afterSeq = cursor.Seq,
-                    headEventSeq = subscription.CurrentHeadSeq
-                }, CoreDigest.Json);
-                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, null, "cursor.attached", attachJson, ct).ConfigureAwait(false);
-
-                foreach (var evt in subscription.BackfillEvents)
-                {
-                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
-                    lastSentSeq = evt.EventSeq;
-                }
+                if (clock.GetUtcNow() > a.ValidUntilUtc || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
+                    return false;
+                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, seq, eventType, dataJson, ct).ConfigureAwait(false);
+                return true;
             }
 
             try
             {
-                await foreach (var evt in subscription.LiveEvents.ReadAllAsync(ct).ConfigureAwait(false))
+                long lastSentSeq = 0;
+                if (subscription.Mode == WorkerCursorMode.SnapshotResync)
                 {
-                    if (evt.EventSeq <= lastSentSeq)
-                        continue;
-                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
-                    lastSentSeq = evt.EventSeq;
+                    var resyncJson = JsonSerializer.Serialize(new
+                    {
+                        mode = "SnapshotResync",
+                        epoch = subscription.Epoch,
+                        headEventSeq = subscription.CurrentHeadSeq,
+                        snapshot = attached.Snapshot
+                    }, CoreDigest.Json);
+                    if (!await SendAsync(subscription.CurrentHeadSeq, "snapshot.resync", resyncJson).ConfigureAwait(false))
+                        return;
+                    lastSentSeq = subscription.CurrentHeadSeq;
+                }
+                else
+                {
+                    var attachJson = JsonSerializer.Serialize(new
+                    {
+                        mode = "Delta",
+                        epoch = subscription.Epoch,
+                        afterSeq = cursor.Seq,
+                        headEventSeq = subscription.CurrentHeadSeq
+                    }, CoreDigest.Json);
+                    if (!await SendAsync(null, "cursor.attached", attachJson).ConfigureAwait(false))
+                        return;
+
+                    foreach (var evt in subscription.BackfillEvents)
+                    {
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                            return;
+                        lastSentSeq = evt.EventSeq;
+                    }
+                }
+
+                while (true)
+                {
+                    // Taken before the checks below, so a change during them ends the wait at once.
+                    var accessChanged = accessChanges.Next;
+                    while (subscription.LiveEvents.TryRead(out var evt))
+                    {
+                        if (evt.EventSeq <= lastSentSeq)
+                            continue;
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                            return;
+                        lastSentSeq = evt.EventSeq;
+                    }
+                    var remaining = a.ValidUntilUtc - clock.GetUtcNow();
+                    if (remaining < TimeSpan.Zero || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
+                        return;
+
+                    // Wakes for the next event, an access change, the heartbeat or the end of the token, whichever is first.
+                    var heartbeat = busOptions.StreamHeartbeatInterval;
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var hasEvent = subscription.LiveEvents.WaitToReadAsync(wait.Token).AsTask();
+                    var timer = Task.Delay(remaining < heartbeat ? remaining + TimeSpan.FromMilliseconds(10) : heartbeat, wait.Token);
+                    var woken = await Task.WhenAny(hasEvent, accessChanged, timer).ConfigureAwait(false);
+                    var ended = woken == hasEvent && !await hasEvent.ConfigureAwait(false);
+                    await wait.CancelAsync().ConfigureAwait(false);
+                    if (ended)
+                        return;
+                    if (woken == timer)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await ctx.Response.Body.WriteAsync(": ping\n\n"u8.ToArray(), ct).ConfigureAwait(false);
+                        await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
+                    }
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -577,9 +679,197 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SelectLogicalModelAlias, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var profile = await profiles.GetEffectiveProfileAsync(a.Principal!.Principal.TenantId, profileId ?? "default", ct).ConfigureAwait(false);
-            var view = await skills.GetDataPlaneCatalogViewAsync(a.Principal.Principal.TenantId, profile.AlwaysOnSkillIds, ct).ConfigureAwait(false);
+            var profile = await profiles.FindEffectiveProfileAsync(a.Principal!.Principal.TenantId, profileId, ct).ConfigureAwait(false);
+            if (profile is null)
+                return ProfileNotFound();
+            var view = await skills.GetDataPlaneCatalogViewAsync(profile, ct).ConfigureAwait(false);
             return Results.Json(view, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // --- F-5 Phase 2: Cookieless Cross-Site One-Time Embed Ticket Exchange (S-14, A-18) ---
+        app.MapPost("/v1/embed/exchange", async (
+            HttpContext ctx,
+            EmbedExchangeRequest body,
+            WorkerEmbedAuthService embedAuth,
+            CancellationToken ct) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers.Pragma = "no-cache";
+            var outcome = await embedAuth.ExchangeTicketAsync(ctx, body, ct).ConfigureAwait(false);
+            return ToHttpResult(outcome);
+        });
+
+        // --- F-5 Phase 2: Scheduled Routines (S-12, R-11, A-15, A-16) ---
+        app.MapPost("/v1/routines/draft", async (
+            HttpContext ctx,
+            DraftRoutineRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.DraftAsync(a.Principal!, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/routines/{id}/confirm", async (
+            HttpContext ctx,
+            string id,
+            ConfirmRoutineRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.ConfirmAsync(a.Principal!, id, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/routines", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = await routines.ListAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/v1/routines/{id}/pause", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.PauseAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/routines/{id}/resume", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.ResumeAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapDelete("/v1/routines/{id}", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.DeleteAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/routines/{id}/runs", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.RoutineManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.ListRunsAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        // --- F-5 Phase 2: Employee Self-Service Personal MCP (S-13, R-12, D-90 Q5 A, A-17) ---
+        app.MapGet("/v1/personal-mcp/servers", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = await personalMcp.ListServersAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/v1/personal-mcp/servers", async (
+            HttpContext ctx,
+            RegisterPersonalMcpServerRequest body,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await personalMcp.RegisterServerAsync(a.Principal!, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapDelete("/v1/personal-mcp/servers/{serverId}", async (
+            HttpContext ctx,
+            string serverId,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await personalMcp.DeleteServerAsync(a.Principal!, serverId, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/personal-mcp/servers/{serverId}/invoke", async (
+            HttpContext ctx,
+            string serverId,
+            InvokePersonalMcpRequest body,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await personalMcp.InvokeAsync(a.Principal!, serverId, body, explicitWatermark: null, ct).ConfigureAwait(false));
+        });
+
+        // --- F-5 Phase 2: Optional Employee BYOK (S-13, R-12, A-17, A-13b) ---
+        app.MapGet("/v1/byok", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerByokService byok,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = await byok.ListForAccountAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/v1/byok", async (
+            HttpContext ctx,
+            RegisterByokModelRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerByokService byok,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await byok.RegisterAsync(a.Principal!, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapDelete("/v1/byok/{id}", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerByokService byok,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.PersonalMcpManageOwn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await byok.DeleteAsync(a.Principal!, id, ct).ConfigureAwait(false));
         });
 
         // Explicit data-plane whitelist denial gates for desktop-host-only / provider / secret ops (A-1, R-1 §5)
@@ -643,12 +933,14 @@ public static class WorkerApplication
             SetCrossClientSessionReadRequest body,
             WorkerTokenAuthenticator auth,
             IWorkerStore store,
+            WorkerAccessChangeSignal accessChanges,
             TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
             var tenant = await store.SetCrossClientSessionReadAsync(tenantId, body.Enabled, ct).ConfigureAwait(false);
+            accessChanges.Raise();
             await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
                 AuditId: $"aud_{Guid.NewGuid():N}",
                 TenantId: tenantId,
@@ -687,7 +979,8 @@ public static class WorkerApplication
                 return Results.Json(new { errorCode = "EMPTY_SECRET", message = "凭据内容不能为空。" }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
 
             var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
-            await vault.SetSecretAsync(scope, CoreDigest.Utf8.GetBytes(body.Value), ct).ConfigureAwait(false);
+            // R-4 §2, R-8: Overwriting a key in use counts as rotating it; calls still using the old one stop.
+            var cancelled = await vault.RotateSecretAsync(scope, CoreDigest.Utf8.GetBytes(body.Value), ct).ConfigureAwait(false);
 
             await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
                 AuditId: $"aud_{Guid.NewGuid():N}",
@@ -697,7 +990,7 @@ public static class WorkerApplication
                 Action: "secret.write",
                 TargetRef: $"secret:{slot}",
                 Outcome: "stored",
-                DetailsJson: JsonSerializer.Serialize(new { slot, stored = true }, CoreDigest.Json),
+                DetailsJson: JsonSerializer.Serialize(new { slot, stored = true, cancelledActiveCalls = cancelled }, CoreDigest.Json),
                 CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
 
             return Results.Json(new { slot, configured = true }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
@@ -742,12 +1035,24 @@ public static class WorkerApplication
             string slot,
             WorkerTokenAuthenticator auth,
             EnvelopeSecretVault vault,
+            IWorkerStore store,
+            TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSecretWrite).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
             var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
             await vault.DeleteSecretAsync(scope, ct).ConfigureAwait(false);
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: "secret.delete",
+                TargetRef: $"secret:{slot}",
+                Outcome: "deleted",
+                DetailsJson: JsonSerializer.Serialize(new { slot }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
             return Results.Json(new { slot, deleted = true }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
@@ -789,7 +1094,9 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminProfileManage).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var profile = await profiles.GetEffectiveProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
+            var profile = await profiles.FindEffectiveProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
+            if (profile is null)
+                return ProfileNotFound();
             return Results.Json(profile, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
@@ -1075,7 +1382,61 @@ public static class WorkerApplication
             return ToHttpResult(await gateway.SetToolEnabledAsync(tenantId, toolName, body.Enabled, a.Principal!, ct).ConfigureAwait(false));
         });
 
-        // --- F-4 Two-State Account Lifecycle (Suspend / Restore / Offboard, R-9, D-90 Q1 A, A-13a) ---
+        // --- F-4 Two-State Account Lifecycle (Suspend / Restore / Offboard, R-9, D-90 Q1 A, A-13a, A-13b) ---
+        app.MapPut("/admin/v1/tenants/{tenantId}/accounts/{accountId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string accountId,
+            UpsertAccountAdminRequest? body,
+            WorkerTokenAuthenticator auth,
+            IWorkerStore store,
+            TimeProvider clock,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.AccountManage, AgentOperationKind.AdminAccountSuspendOrRestore).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var req = body ?? new UpsertAccountAdminRequest();
+            if (req.Status.HasValue || req.AuthGeneration.HasValue)
+            {
+                return Results.Json(new
+                {
+                    errorCode = "ACCOUNT_LIFECYCLE_READONLY",
+                    message = "账号状态与代次不能在此填写，请使用停用、恢复或离职操作（R-9）。"
+                }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var (outcome, account) = await store.ProvisionAccountAsync(tenantId, accountId, req.AutoSaveMemory, ct).ConfigureAwait(false);
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: outcome == AccountProvisionOutcome.Created ? "account.create" : "account.update",
+                TargetRef: $"account:{accountId}",
+                Outcome: outcome == AccountProvisionOutcome.RefusedOffboarded ? "refused_offboarded" : "ok",
+                DetailsJson: JsonSerializer.Serialize(new { accountId, autoSaveMemory = req.AutoSaveMemory }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
+
+            if (outcome == AccountProvisionOutcome.RefusedOffboarded)
+            {
+                return Results.Json(new
+                {
+                    errorCode = "ACCOUNT_OFFBOARDED",
+                    message = "账号已离职，离职不可撤销（R-9）。"
+                }, CoreDigest.Json, statusCode: StatusCodes.Status409Conflict);
+            }
+
+            return Results.Json(new
+            {
+                tenantId = account.TenantId,
+                accountId = account.AccountId,
+                status = account.Status.ToString().ToLowerInvariant(),
+                authGeneration = account.AuthGeneration,
+                dataRetained = account.DataRetained,
+                updatedAtUtc = account.UpdatedAtUtc
+            }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
         app.MapGet("/admin/v1/tenants/{tenantId}/accounts/{accountId}", async (
             HttpContext ctx,
             string tenantId,
@@ -1140,6 +1501,151 @@ public static class WorkerApplication
             return ToHttpResult(await lifecycle.OffboardAccountAsync(tenantId, accountId, a.Principal!, ct).ConfigureAwait(false));
         });
 
+        // --- F-5 Phase 2 Admin Policies: Routines, Personal MCP, BYOK, Embed Origins (R-4, R-11, R-12, S-12..S-14) ---
+        app.MapGet("/admin/v1/tenants/{tenantId}/policies/routines", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var policy = await routines.GetPolicyAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(policy, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/policies/routines", async (
+            HttpContext ctx,
+            string tenantId,
+            SetTenantRoutinePolicyRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerRoutineService routines,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await routines.SetPolicyAsync(tenantId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/policies/personal-mcp", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var policy = await personalMcp.GetPolicyAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(policy, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/policies/personal-mcp", async (
+            HttpContext ctx,
+            string tenantId,
+            SetPersonalMcpPolicyRequest body,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var updated = await personalMcp.SetPolicyAsync(tenantId, body.Enabled, a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(updated, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/personal-mcp/exceptions", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = await personalMcp.ListExceptionsAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/personal-mcp/exceptions", async (
+            HttpContext ctx,
+            string tenantId,
+            AddPersonalMcpExceptionRequest body,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await personalMcp.AddExceptionAsync(tenantId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapDelete("/admin/v1/tenants/{tenantId}/personal-mcp/exceptions/{exceptionId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string exceptionId,
+            WorkerTokenAuthenticator auth,
+            PersonalMcpGateway personalMcp,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await personalMcp.DeleteExceptionAsync(tenantId, exceptionId, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/policies/byok", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerByokService byok,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var policy = await byok.GetPolicyAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(policy, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/policies/byok", async (
+            HttpContext ctx,
+            string tenantId,
+            SetByokPolicyRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerByokService byok,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await byok.SetPolicyAsync(tenantId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/policies/embed-origins", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerEmbedAuthService embedAuth,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var origins = await embedAuth.ListOriginsAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(new { tenantId, origins }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/policies/embed-origins", async (
+            HttpContext ctx,
+            string tenantId,
+            SetEmbedOriginsRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerEmbedAuthService embedAuth,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await embedAuth.ReplaceOriginsAsync(tenantId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
         // R-1 §2 / R-10 / A-14: Sanitized tenant-scoped audit metadata ONLY
         app.MapGet("/admin/v1/tenants/{tenantId}/audit", async (
             HttpContext ctx,
@@ -1185,6 +1691,95 @@ public static class WorkerApplication
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ReadUserMemory).ConfigureAwait(false);
             return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "ADMIN_PRIVACY_DENIED", "禁止管理员读取用户个人记忆（R-10）。"));
         });
+    }
+
+    // --- F-5, S-14, A-18: Embeddable Browser Workbench static UI + strict CSP + zero Set-Cookie ---
+    private static void MapEmbeddableWorkbenchEndpoints(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/workbench", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+            await ServeWorkbenchAssetAsync(ctx, "index.html", "text/html; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
+
+        app.MapGet("/workbench/index.html", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+            await ServeWorkbenchAssetAsync(ctx, "index.html", "text/html; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
+
+        app.MapGet("/workbench/workbench.css", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+            await ServeWorkbenchAssetAsync(ctx, "workbench.css", "text/css; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
+
+        app.MapGet("/workbench/workbench.js", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+            await ServeWorkbenchAssetAsync(ctx, "workbench.js", "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
+
+        // DESIGN.md: decoration only; the page works without these two.
+        foreach (var script in new[] { "season.js", "landscape.js" })
+        {
+            app.MapGet($"/workbench/{script}", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+                await ServeWorkbenchAssetAsync(ctx, script, "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
+        }
+
+        app.MapGet("/workbench/embed-config", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+        {
+            if (WorkerEmbedAuthService.HasForbiddenTicketInQuery(ctx.Request.Query))
+            {
+                return Results.Json(
+                    new { errorCode = "TICKET_IN_URL_FORBIDDEN", message = "严禁将嵌入票据或令牌放入 URL 查询串（S-14、A-18）。" },
+                    CoreDigest.Json,
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+
+            // S-14, A-18: without tenantId no tenant origins are returned (never the union of all tenants). The
+            // self origin comes from the configured public origin only; the page adds its own location.origin.
+            var origins = await embedAuth.GetAllowedHostOriginsForConfigAsync(tenantId, ct).ConfigureAwait(false);
+            var selfOrigin = embedAuth.ConfiguredPublicOrigin;
+            var allAllowed = (selfOrigin is null ? origins : origins.Append(selfOrigin))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            return Results.Json(new { tenantId, allowedHostOrigins = allAllowed }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+    }
+
+    private static async Task<IResult> ServeWorkbenchAssetAsync(
+        HttpContext ctx,
+        string fileName,
+        string contentType,
+        string? tenantId,
+        WorkerEmbedAuthService embedAuth,
+        CancellationToken ct)
+    {
+        // S-14, A-18: Strictly reject `?ticket=` or `?token=` in URL query string!
+        if (WorkerEmbedAuthService.HasForbiddenTicketInQuery(ctx.Request.Query))
+        {
+            return Results.Json(
+                new { errorCode = "TICKET_IN_URL_FORBIDDEN", message = "严禁将嵌入票据或令牌放入 URL 查询串（S-14、A-18）。" },
+                CoreDigest.Json,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var path = ResolveWorkbenchAssetPath(fileName);
+        if (path is null || !File.Exists(path))
+            return Results.NotFound(new { errorCode = "ASSET_NOT_FOUND", message = $"静态资源 {fileName} 未找到。" });
+
+        var csp = await embedAuth.BuildWorkbenchCspAsync(tenantId, ct).ConfigureAwait(false);
+        ctx.Response.Headers["Content-Security-Policy"] = csp;
+        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+        ctx.Response.Headers.CacheControl = "no-store";
+
+        var bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+        return Results.Bytes(bytes, contentType);
+    }
+
+    internal static string? ResolveWorkbenchAssetPath(string fileName)
+    {
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "wwwroot", "workbench", fileName),
+            Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "workbench", fileName),
+            Path.Combine(Directory.GetCurrentDirectory(), "runtime", "worker", "Longe.Worker", "wwwroot", "workbench", fileName)
+        };
+        return candidates.FirstOrDefault(File.Exists);
     }
 
     // R-8 / A-10: Never echo upstream secrets OR raw internal endpoint URLs in admin API responses.

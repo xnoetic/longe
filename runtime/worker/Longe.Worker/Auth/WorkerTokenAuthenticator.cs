@@ -25,7 +25,8 @@ public sealed record AuthFailure(
 public sealed record DataAuthResult(
     bool Succeeded,
     AuthenticatedDataPrincipal? Principal,
-    AuthFailure? Failure);
+    AuthFailure? Failure,
+    DateTimeOffset ValidUntilUtc = default);
 
 public sealed record AdminAuthResult(
     bool Succeeded,
@@ -103,7 +104,7 @@ public sealed class WorkerTokenAuthenticator(
             AccountId: claims.AccountId,
             AuthGeneration: claims.AuthGeneration);
 
-        return new DataAuthResult(true, new AuthenticatedDataPrincipal(principal, account), null);
+        return new DataAuthResult(true, new AuthenticatedDataPrincipal(principal, account), null, tokenService.ValidUntil(claims.ExpiresAtUtc));
     }
 
     public Task<AdminAuthResult> AuthenticateAdminPlaneAsync(

@@ -15,6 +15,15 @@ namespace Longe.Worker.Sessions;
 public sealed class WorkerEventBusOptions
 {
     public int MaxBufferedEventsPerSession { get; set; } = 512;
+
+    /// <summary>How often an open stream sends a comment line, so both ends notice a half-open connection.</summary>
+    public TimeSpan StreamHeartbeatInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Buffered events of a session nobody watches are dropped this long after its last activity.</summary>
+    public TimeSpan IdleStreamRetention { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>At most this many unwatched sessions keep buffered events; the longest idle ones go first.</summary>
+    public int MaxIdleStreams { get; set; } = 1000;
 }
 
 public enum WorkerCursorMode
@@ -80,42 +89,136 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
 {
     private readonly int maxBuffered = Math.Max(1, options?.MaxBufferedEventsPerSession ?? 512);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private readonly TimeSpan idleRetention = options?.IdleStreamRetention ?? TimeSpan.FromMinutes(15);
+    private readonly int maxIdleStreams = Math.Max(0, options?.MaxIdleStreams ?? 1000);
     private readonly ConcurrentDictionary<string, SessionStreamState> streams = new(StringComparer.Ordinal);
+
+    // Highest sequence of any dropped stream. A stream created later continues above it, so a cursor from the dropped
+    // one can only match when nothing was missed, and resyncs otherwise.
+    private long droppedThroughSeq;
 
     /// <summary>Random per-process epoch; changes on every restart because sequences are not persisted (R-2 §2).</summary>
     public string Epoch { get; } = Guid.NewGuid().ToString("N")[..12];
 
     public WorkerSessionEvent Publish(string sessionId, string eventType, string dataJson, WorkerEventAudience? audience = null)
     {
-        var state = streams.GetOrAdd(sessionId, _ => new SessionStreamState(maxBuffered));
-        return state.Publish(sessionId, eventType, dataJson, clock.GetUtcNow(), audience);
+        while (true)
+        {
+            var state = Open(sessionId);
+            if (state.Publish(sessionId, eventType, dataJson, clock.GetUtcNow(), audience) is { } published)
+                return published;
+            streams.TryRemove(new KeyValuePair<string, SessionStreamState>(sessionId, state));
+        }
     }
+
+    /// <summary>Sessions that currently hold buffered events or subscribers.</summary>
+    public int StreamCount => streams.Count;
+
+    /// <summary>Drops a session's buffered events and ends its subscriptions (R-9 §2).</summary>
+    public void Remove(string sessionId)
+    {
+        if (streams.TryGetValue(sessionId, out var state))
+            Drop(sessionId, state, onlyIfUnwatched: false);
+    }
+
+    /// <summary>Drops the buffered events of idle, unwatched sessions, so message text does not stay in memory.</summary>
+    public void DropIdleStreams()
+    {
+        var cutoff = clock.GetUtcNow() - idleRetention;
+        var idle = streams
+            .Select(s => (s.Key, State: s.Value, Activity: s.Value.LastActivityIfUnwatched))
+            .Where(s => s.Activity.HasValue)
+            .OrderByDescending(s => s.Activity)
+            .ToArray();
+        for (var i = 0; i < idle.Length; i++)
+        {
+            if (i >= maxIdleStreams || idle[i].Activity <= cutoff)
+                Drop(idle[i].Key, idle[i].State, onlyIfUnwatched: true);
+        }
+    }
+
+    private void Drop(string sessionId, SessionStreamState state, bool onlyIfUnwatched)
+    {
+        if (state.Close(onlyIfUnwatched, RaiseDroppedThrough))
+            streams.TryRemove(new KeyValuePair<string, SessionStreamState>(sessionId, state));
+    }
+
+    private void RaiseDroppedThrough(long seq)
+    {
+        var current = Interlocked.Read(ref droppedThroughSeq);
+        while (seq > current)
+        {
+            var seen = Interlocked.CompareExchange(ref droppedThroughSeq, seq, current);
+            if (seen == current)
+                return;
+            current = seen;
+        }
+    }
+
+    private SessionStreamState Open(string sessionId) =>
+        streams.GetOrAdd(sessionId, _ => new SessionStreamState(maxBuffered, Interlocked.Read(ref droppedThroughSeq), clock.GetUtcNow()));
 
     /// <summary>
     /// Attaches a cursor at <paramref name="afterSeq"/> per HarnessProtocol R-2 §2:
     /// returns <see cref="WorkerCursorMode.Delta"/> with missed events when the cursor falls inside
     /// the retained window, or <see cref="WorkerCursorMode.SnapshotResync"/> when the cursor is ahead
-    /// of head or older than the retained buffer, or when a non-zero cursor does not carry this process's
-    /// <see cref="Epoch"/> (sequence numbers from another epoch are meaningless here).
+    /// of head or older than the retained buffer, or when the cursor names another <see cref="Epoch"/>, whatever its
+    /// sequence, or is a bare non-zero number (sequence numbers from another epoch are meaningless here). An empty or
+    /// bare zero cursor is a first attach.
     /// </summary>
     public WorkerEventSubscription Subscribe(string sessionId, WorkerEventCursor cursor, WorkerEventAudience subscriber)
     {
         ArgumentNullException.ThrowIfNull(subscriber);
-        var state = streams.GetOrAdd(sessionId, _ => new SessionStreamState(maxBuffered));
-        var epochMismatch = cursor.Seq != 0 && !string.Equals(cursor.Epoch, Epoch, StringComparison.Ordinal);
-        return state.Subscribe(cursor.Seq, epochMismatch, Epoch, subscriber);
+        var epochMismatch = cursor.Epoch is null ? cursor.Seq != 0 : !string.Equals(cursor.Epoch, Epoch, StringComparison.Ordinal);
+        while (true)
+        {
+            var state = Open(sessionId);
+            if (state.Subscribe(cursor.Seq, epochMismatch, Epoch, subscriber, clock) is { } subscription)
+                return subscription;
+            streams.TryRemove(new KeyValuePair<string, SessionStreamState>(sessionId, state));
+        }
     }
 
     public long GetCurrentHeadSeq(string sessionId) =>
-        streams.TryGetValue(sessionId, out var state) ? state.CurrentHeadSeq : 0;
+        streams.TryGetValue(sessionId, out var state) ? state.CurrentHeadSeq : Interlocked.Read(ref droppedThroughSeq);
 
-    private sealed class SessionStreamState(int maxBuffered)
+    private sealed class SessionStreamState(int maxBuffered, long firstSeqAfter, DateTimeOffset createdAtUtc)
     {
         private readonly object sync = new();
         private readonly LinkedList<WorkerSessionEvent> buffer = new();
         private readonly Dictionary<Guid, (Channel<WorkerSessionEvent> Channel, WorkerEventAudience Identity)> subscribers = new();
-        private long nextSeq;
-        private long evictedThroughSeq;
+        private long nextSeq = firstSeqAfter;
+        private long evictedThroughSeq = firstSeqAfter;
+        private DateTimeOffset lastActivityUtc = createdAtUtc;
+        private bool closed;
+
+        public DateTimeOffset? LastActivityIfUnwatched
+        {
+            get
+            {
+                lock (sync)
+                    return subscribers.Count == 0 ? lastActivityUtc : null;
+            }
+        }
+
+        /// <summary>False when the stream was already closed or is being watched. The sequence is reported before anyone can open a successor.</summary>
+        public bool Close(bool onlyIfUnwatched, Action<long> reportHead)
+        {
+            Channel<WorkerSessionEvent>[] channels;
+            lock (sync)
+            {
+                if (closed || (onlyIfUnwatched && subscribers.Count > 0))
+                    return false;
+                closed = true;
+                reportHead(nextSeq);
+                buffer.Clear();
+                channels = [..subscribers.Values.Select(s => s.Channel)];
+                subscribers.Clear();
+            }
+            foreach (var channel in channels)
+                channel.Writer.TryComplete();
+            return true;
+        }
 
         public long CurrentHeadSeq
         {
@@ -126,13 +229,15 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
             }
         }
 
-        public WorkerSessionEvent Publish(string sessionId, string eventType, string dataJson, DateTimeOffset timestampUtc, WorkerEventAudience? audience)
+        public WorkerSessionEvent? Publish(string sessionId, string eventType, string dataJson, DateTimeOffset timestampUtc, WorkerEventAudience? audience)
         {
             WorkerSessionEvent evt;
-            List<Channel<WorkerSessionEvent>> targets;
 
             lock (sync)
             {
+                if (closed)
+                    return null;
+                lastActivityUtc = timestampUtc;
                 nextSeq++;
                 evt = new WorkerSessionEvent(nextSeq, sessionId, eventType, timestampUtc, dataJson, audience);
                 buffer.AddLast(evt);
@@ -143,16 +248,15 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                     evictedThroughSeq = dropped.EventSeq;
                 }
 
-                targets = [..subscribers.Values.Where(sub => evt.IsVisibleTo(sub.Identity)).Select(sub => sub.Channel)];
+                // Inside the lock: a reader drops an event that arrives behind a later number. Writing never blocks.
+                foreach (var sub in subscribers.Values.Where(sub => evt.IsVisibleTo(sub.Identity)))
+                    sub.Channel.Writer.TryWrite(evt);
             }
-
-            foreach (var ch in targets)
-                ch.Writer.TryWrite(evt);
 
             return evt;
         }
 
-        public WorkerEventSubscription Subscribe(long afterSeq, bool forceResync, string epoch, WorkerEventAudience subscriber)
+        public WorkerEventSubscription? Subscribe(long afterSeq, bool forceResync, string epoch, WorkerEventAudience subscriber, TimeProvider clock)
         {
             var id = Guid.NewGuid();
             var channel = Channel.CreateUnbounded<WorkerSessionEvent>(new UnboundedChannelOptions
@@ -167,6 +271,8 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
 
             lock (sync)
             {
+                if (closed)
+                    return null;
                 headSeq = nextSeq;
                 var needsResync = forceResync ||
                                   afterSeq < 0 ||
@@ -198,24 +304,44 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                 CurrentHeadSeq: headSeq,
                 BackfillEvents: backfill,
                 LiveEvents: channel.Reader,
-                UnsubscribeHandle: new Unsubscriber(this, id, channel));
+                UnsubscribeHandle: new Unsubscriber(this, id, channel, clock));
         }
 
-        private void Unsubscribe(Guid id, Channel<WorkerSessionEvent> channel)
+        private void Unsubscribe(Guid id, Channel<WorkerSessionEvent> channel, DateTimeOffset now)
         {
             lock (sync)
+            {
                 subscribers.Remove(id);
+                lastActivityUtc = now;
+            }
             channel.Writer.TryComplete();
         }
 
-        private sealed class Unsubscriber(SessionStreamState state, Guid id, Channel<WorkerSessionEvent> channel) : IDisposable
+        private sealed class Unsubscriber(SessionStreamState state, Guid id, Channel<WorkerSessionEvent> channel, TimeProvider clock) : IDisposable
         {
             private int disposed;
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref disposed, 1) == 0)
-                    state.Unsubscribe(id, channel);
+                    state.Unsubscribe(id, channel, clock.GetUtcNow());
             }
+        }
+    }
+}
+
+/// <summary>Runs <see cref="WorkerEventBus.DropIdleStreams"/> once a minute.</summary>
+public sealed class WorkerEventBusSweeper(WorkerEventBus bus) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+                bus.DropIdleStreams();
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
         }
     }
 }

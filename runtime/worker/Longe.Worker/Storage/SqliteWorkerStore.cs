@@ -339,10 +339,127 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     requires_idempotency_key INTEGER NOT NULL DEFAULT 0,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     updated_at_utc TEXT NOT NULL,
+                    input_schema_json TEXT NULL,
                     PRIMARY KEY (tenant_id, tool_name)
+                );
+
+                CREATE TABLE IF NOT EXISTS tenant_routine_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    max_active_per_account INTEGER NOT NULL DEFAULT 10,
+                    min_interval_seconds INTEGER NOT NULL DEFAULT 300,
+                    max_consecutive_failures INTEGER NOT NULL DEFAULT 3,
+                    max_concurrent_runs INTEGER NOT NULL DEFAULT 4,
+                    timezone TEXT NOT NULL DEFAULT 'UTC',
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS routines (
+                    routine_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    client_app_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    target_session_id TEXT NULL,
+                    name TEXT NOT NULL,
+                    prompt_text TEXT NOT NULL,
+                    precheck_tool_name TEXT NULL,
+                    cron_or_interval_seconds INTEGER NOT NULL,
+                    timezone TEXT NOT NULL DEFAULT 'UTC',
+                    freshness_window_seconds INTEGER NOT NULL DEFAULT 3600,
+                    jitter_seconds INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'draft',
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                    next_slot_utc TEXT NULL,
+                    last_slot_utc TEXT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    schedule_json TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_routines_account
+                    ON routines (tenant_id, account_id, status);
+
+                CREATE INDEX IF NOT EXISTS ix_routines_due
+                    ON routines (status, next_slot_utc);
+
+                CREATE TABLE IF NOT EXISTS routine_runs (
+                    run_id TEXT PRIMARY KEY,
+                    routine_id TEXT NOT NULL REFERENCES routines(routine_id) ON DELETE CASCADE,
+                    slot_time_utc TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    model_calls INTEGER NOT NULL DEFAULT 0,
+                    enterprise_reads INTEGER NOT NULL DEFAULT 0,
+                    detail TEXT NOT NULL DEFAULT '',
+                    created_at_utc TEXT NOT NULL,
+                    user_notice TEXT NULL,
+                    UNIQUE (routine_id, slot_time_utc)
+                );
+
+                CREATE TABLE IF NOT EXISTS personal_mcp_servers (
+                    server_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    transport TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    secret_slot TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_personal_mcp_servers_account
+                    ON personal_mcp_servers (tenant_id, account_id);
+
+                CREATE TABLE IF NOT EXISTS personal_mcp_exceptions (
+                    exception_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    port INTEGER NOT NULL,
+                    allowed_cidr TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    UNIQUE (tenant_id, domain, port, allowed_cidr)
+                );
+
+                CREATE TABLE IF NOT EXISTS tenant_byok_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    max_requests_per_minute_per_account INTEGER NOT NULL DEFAULT 20,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS personal_byok_models (
+                    key_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    provider_template TEXT NOT NULL,
+                    model_name TEXT NOT NULL,
+                    secret_slot TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_personal_byok_models_account
+                    ON personal_byok_models (tenant_id, account_id);
+
+                CREATE TABLE IF NOT EXISTS tenant_embed_origins (
+                    tenant_id TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, origin)
+                );
+
+                CREATE TABLE IF NOT EXISTS embed_used_tickets (
+                    jti TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    expires_at_utc TEXT NOT NULL,
+                    consumed_at_utc TEXT NOT NULL
                 );
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await UpgradeRoutineTablesAsync(conn, ct).ConfigureAwait(false);
+            await UpgradeEnterpriseMcpToolsAsync(conn, ct).ConfigureAwait(false);
             initialized = true;
         }
         finally
@@ -438,7 +555,69 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         return await ReadAccountByConnAsync(conn, tenantId, accountId, ct).ConfigureAwait(false);
     }
 
-    public async Task<AccountRecord> UpsertAccountAsync(
+    public async Task<AccountProvisionResult> ProvisionAccountAsync(
+        string tenantId,
+        string accountId,
+        bool? autoSaveMemory = null,
+        CancellationToken ct = default)
+    {
+        await EnsureTenantAsync(tenantId, false, ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var insert = conn.CreateCommand();
+            insert.Transaction = tx;
+            insert.CommandText = """
+                INSERT INTO accounts (tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc)
+                VALUES ($tid, $aid, $active, 1, $autoSave, $now)
+                ON CONFLICT(tenant_id, account_id) DO NOTHING
+                """;
+            insert.Parameters.AddWithValue("$tid", tenantId);
+            insert.Parameters.AddWithValue("$aid", accountId);
+            insert.Parameters.AddWithValue("$active", FormatAccountStatus(WorkerAccountStatus.Active));
+            insert.Parameters.AddWithValue("$autoSave", autoSaveMemory ?? true ? 1 : 0);
+            insert.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            var created = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+
+            if (!created && autoSaveMemory.HasValue)
+            {
+                await using var update = conn.CreateCommand();
+                update.Transaction = tx;
+                update.CommandText = """
+                    UPDATE accounts
+                    SET auto_save_memory = $autoSave, updated_at_utc = $now
+                    WHERE tenant_id = $tid AND account_id = $aid AND status <> $offboarded
+                    """;
+                update.Parameters.AddWithValue("$autoSave", autoSaveMemory.Value ? 1 : 0);
+                update.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+                update.Parameters.AddWithValue("$tid", tenantId);
+                update.Parameters.AddWithValue("$aid", accountId);
+                update.Parameters.AddWithValue("$offboarded", FormatAccountStatus(WorkerAccountStatus.Offboarded));
+                await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            var account = (await ReadAccountByConnAsync(conn, tenantId, accountId, ct).ConfigureAwait(false))!;
+            var outcome = created
+                ? AccountProvisionOutcome.Created
+                : account.Status == WorkerAccountStatus.Offboarded
+                    ? AccountProvisionOutcome.RefusedOffboarded
+                    : AccountProvisionOutcome.Updated;
+            return new AccountProvisionResult(outcome, account);
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes an account row with an arbitrary status and generation. Test fixtures only: it bypasses the R-9 lifecycle,
+    /// so it stays off <see cref="IWorkerStore"/> and out of every request path.
+    /// </summary>
+    internal async Task<AccountRecord> SeedAccountAsync(
         string tenantId,
         string accountId,
         WorkerAccountStatus status = WorkerAccountStatus.Active,
@@ -526,53 +705,85 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         }
     }
 
-    public async Task<AccountRecord> UpdateAccountLifecycleAsync(
+    /// <summary>
+    /// R-9 §2, D-90 Q1: Reads the current state, applies <see cref="WorkerLifecyclePolicy.StepAccount"/> and stores the
+    /// result in one write transaction, so a transition is never computed from a state another one already replaced.
+    /// </summary>
+    public async Task<WorkerAccountTransition?> TransitionAccountAsync(
         string tenantId,
         string accountId,
-        WorkerAccountStatus status,
-        long authGeneration,
-        bool? dataRetained = null,
+        WorkerLifecycleAction action,
         CancellationToken ct = default)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var now = clock.GetUtcNow();
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            if (dataRetained.HasValue)
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            var previous = await ReadAccountByConnAsync(conn, tenantId, accountId, ct, tx).ConfigureAwait(false);
+            if (previous is null)
+                return null;
+
+            var next = WorkerLifecyclePolicy.StepAccount(
+                new WorkerAccountRecord(previous.Status, previous.AuthGeneration, previous.DataRetained), action);
+            var now = clock.GetUtcNow();
+            await using (var cmd = conn.CreateCommand())
             {
+                cmd.Transaction = tx;
                 cmd.CommandText = """
                     UPDATE accounts
                     SET status = $status, auth_generation = $gen, data_retained = $retained, updated_at_utc = $now
                     WHERE tenant_id = $tid AND account_id = $aid
                     """;
-                cmd.Parameters.AddWithValue("$retained", dataRetained.Value ? 1 : 0);
+                cmd.Parameters.AddWithValue("$status", FormatAccountStatus(next.Status));
+                cmd.Parameters.AddWithValue("$gen", next.AuthGen);
+                cmd.Parameters.AddWithValue("$retained", next.DataRetained ? 1 : 0);
+                cmd.Parameters.AddWithValue("$now", FormatUtc(now));
+                cmd.Parameters.AddWithValue("$tid", tenantId);
+                cmd.Parameters.AddWithValue("$aid", accountId);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
-            else
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return new WorkerAccountTransition(previous, previous with
             {
-                cmd.CommandText = """
-                    UPDATE accounts
-                    SET status = $status, auth_generation = $gen, updated_at_utc = $now
-                    WHERE tenant_id = $tid AND account_id = $aid
-                    """;
-            }
-            cmd.Parameters.AddWithValue("$status", FormatAccountStatus(status));
-            cmd.Parameters.AddWithValue("$gen", authGeneration);
-            cmd.Parameters.AddWithValue("$now", FormatUtc(now));
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
-            var changed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            if (changed == 0)
-                throw new AgentCoreException("ACCOUNT_NOT_FOUND", "账号不存在。");
-
-            return (await ReadAccountByConnAsync(conn, tenantId, accountId, ct).ConfigureAwait(false))!;
+                Status = next.Status,
+                AuthGeneration = next.AuthGen,
+                DataRetained = next.DataRetained,
+                UpdatedAtUtc = now
+            });
         }
         finally
         {
             writeGate.Release();
         }
+    }
+
+    /// <summary>
+    /// R-9: accounts whose state was stored but whose cleanup may not have finished (the process stopped in between):
+    /// suspended ones, and offboarded ones without the audit entry that ends a purge.
+    /// </summary>
+    public async Task<IReadOnlyList<AccountRecord>> ListAccountsWithUnfinishedTransitionAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc, data_retained
+            FROM accounts a
+            WHERE status = $suspended
+               OR (status = $offboarded AND NOT EXISTS (
+                    SELECT 1 FROM audit_logs l
+                    WHERE l.tenant_id = a.tenant_id AND l.action = 'account.offboard' AND l.target_ref = 'account:' || a.account_id))
+            ORDER BY tenant_id, account_id
+            """;
+        cmd.Parameters.AddWithValue("$suspended", FormatAccountStatus(WorkerAccountStatus.Suspended));
+        cmd.Parameters.AddWithValue("$offboarded", FormatAccountStatus(WorkerAccountStatus.Offboarded));
+        var list = new List<AccountRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadAccount(reader));
+        return list;
     }
 
     public async Task<WorkerSessionRecord> CreateSessionAsync(WorkerSessionRecord session, CancellationToken ct = default)
@@ -583,7 +794,10 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, session.TenantId, session.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO sessions (
                     session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
@@ -612,6 +826,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.Parameters.AddWithValue("$created", FormatUtc(session.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(session.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return session;
         }
         finally
@@ -862,6 +1077,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
 
             var source = await ReadSessionByConnAsync(conn, sourceSessionId, ct, tx).ConfigureAwait(false)
                 ?? throw new AgentCoreException("NO_SESSION", "源会话不存在。");
+            await EnsureAccountAcceptsWritesAsync(conn, tx, source.TenantId, source.AccountId, ct).ConfigureAwait(false);
             var sourceEntries = await ReadEntriesByConnAsync(conn, sourceSessionId, 0, ct, tx).ConfigureAwait(false);
             var maxSeq = sourceEntries.Count == 0 ? 0 : sourceEntries[^1].Seq;
             var effectiveThroughSeq = throughSeq ?? maxSeq;
@@ -1016,6 +1232,49 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         SensitivityLevel? raiseWatermark = null,
         CancellationToken ct = default)
     {
+        var result = await CommitEntriesAsync(
+            sessionId,
+            expectedRevision,
+            [new WorkerEntryDraft(role, kind, content, payloadJson, requestId, requestFingerprint, taskId, metadataJson)],
+            raiseWatermark,
+            receipt: null,
+            newReceipt: false,
+            ct).ConfigureAwait(false);
+        return new WorkerEntryAppendResult(
+            result.Committed,
+            result.FailureCode == "STALE_REVISION",
+            result.Entries.Count == 0 ? null : result.Entries[^1],
+            result.CurrentSeq,
+            result.CurrentHeadHash,
+            result.CurrentRevision,
+            result.CurrentWatermark,
+            result.FailureCode);
+    }
+
+    /// <inheritdoc />
+    public Task<WorkerTurnCommitResult> CommitTurnAsync(
+        string sessionId,
+        long? expectedRevision,
+        IReadOnlyList<WorkerEntryDraft> entries,
+        SensitivityLevel? raiseWatermark,
+        Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt,
+        bool newReceipt,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        return CommitEntriesAsync(sessionId, expectedRevision, entries, raiseWatermark, receipt, newReceipt, ct);
+    }
+
+    // Entries, session head and (for a turn) its receipt are committed together or not at all (R-2 §1).
+    private async Task<WorkerTurnCommitResult> CommitEntriesAsync(
+        string sessionId,
+        long? expectedRevision,
+        IReadOnlyList<WorkerEntryDraft> drafts,
+        SensitivityLevel? raiseWatermark,
+        Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord>? receipt,
+        bool newReceipt,
+        CancellationToken ct)
+    {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -1025,10 +1284,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
 
             var session = await ReadSessionByConnAsync(conn, sessionId, ct, tx).ConfigureAwait(false);
             if (session is null)
-            {
-                await tx.RollbackAsync(ct).ConfigureAwait(false);
-                return new WorkerEntryAppendResult(false, false, null, 0, SessionHashChain.GenesisHash, 0, SensitivityLevel.Public, "NO_SESSION");
-            }
+                return new WorkerTurnCommitResult(false, [], 0, SessionHashChain.GenesisHash, 0, SensitivityLevel.Public, "NO_SESSION");
 
             long lastSeq = 0;
             string prevHash = SessionHashChain.GenesisHash;
@@ -1051,61 +1307,39 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             }
 
             if (expectedRevision.HasValue && expectedRevision.Value != session.Revision)
+                return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "STALE_REVISION");
+
+            var now = clock.GetUtcNow();
+            var committed = new List<WorkerSessionEntryRecord>(drafts.Count);
+            foreach (var draft in drafts)
             {
-                await tx.RollbackAsync(ct).ConfigureAwait(false);
-                return new WorkerEntryAppendResult(
-                    Committed: false,
-                    OptimisticConcurrencyConflict: true,
-                    Entry: null,
-                    CurrentSeq: lastSeq,
-                    CurrentHeadHash: prevHash,
-                    CurrentRevision: session.Revision,
-                    CurrentWatermark: session.WatermarkLevel,
-                    FailureCode: "STALE_REVISION");
+                var seq = lastSeq + 1;
+                var entryHash = SessionHashChain.ComputeEntryHash(
+                    sessionId, seq, prevHash, draft.Kind, draft.PayloadJson, draft.RequestId, draft.TaskId);
+                var entry = new WorkerSessionEntryRecord(
+                    SessionId: sessionId,
+                    Seq: seq,
+                    Role: draft.Role,
+                    Kind: draft.Kind,
+                    Content: draft.Content,
+                    PayloadJson: draft.PayloadJson,
+                    RequestId: draft.RequestId,
+                    RequestFingerprint: draft.RequestFingerprint,
+                    TaskId: draft.TaskId,
+                    PrevHash: prevHash,
+                    EntryHash: entryHash,
+                    MetadataJson: draft.MetadataJson,
+                    CreatedAtUtc: now);
+                await InsertEntryAsync(conn, tx, entry, ct).ConfigureAwait(false);
+                committed.Add(entry);
+                lastSeq = seq;
+                prevHash = entryHash;
             }
 
-            var nextSeq = lastSeq + 1;
-            var entryHash = SessionHashChain.ComputeEntryHash(
-                sessionId,
-                nextSeq,
-                prevHash,
-                kind,
-                payloadJson,
-                requestId,
-                taskId);
-            var now = clock.GetUtcNow();
             var nextWatermark = raiseWatermark.HasValue
                 ? WorkerTaintPolicy.SessionIngest(session.WatermarkLevel, raiseWatermark.Value)
                 : session.WatermarkLevel;
-            var nextRevision = session.Revision + 1;
-
-            await using (var insertCmd = conn.CreateCommand())
-            {
-                insertCmd.Transaction = tx;
-                insertCmd.CommandText = """
-                    INSERT INTO session_entries (
-                        session_id, seq, role, kind, content, payload_json,
-                        request_id, request_fingerprint, task_id, prev_hash, entry_hash, metadata_json, created_at_utc)
-                    VALUES (
-                        $sid, $seq, $role, $kind, $content, $payload,
-                        $reqId, $reqFp, $taskId, $prevHash, $entryHash, $meta, $created)
-                    """;
-                insertCmd.Parameters.AddWithValue("$sid", sessionId);
-                insertCmd.Parameters.AddWithValue("$seq", nextSeq);
-                insertCmd.Parameters.AddWithValue("$role", role);
-                insertCmd.Parameters.AddWithValue("$kind", kind);
-                insertCmd.Parameters.AddWithValue("$content", content);
-                insertCmd.Parameters.AddWithValue("$payload", payloadJson);
-                insertCmd.Parameters.AddWithValue("$reqId", (object?)requestId ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("$reqFp", (object?)requestFingerprint ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("$taskId", (object?)taskId ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("$prevHash", prevHash);
-                insertCmd.Parameters.AddWithValue("$entryHash", entryHash);
-                insertCmd.Parameters.AddWithValue("$meta", (object?)metadataJson ?? DBNull.Value);
-                insertCmd.Parameters.AddWithValue("$created", FormatUtc(now));
-                await insertCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-
+            var nextRevision = session.Revision + drafts.Count;
             await using (var updateCmd = conn.CreateCommand())
             {
                 updateCmd.Transaction = tx;
@@ -1121,36 +1355,44 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                 await updateCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            if (receipt is not null)
+                await WriteReceiptAsync(conn, tx, receipt(committed), newReceipt, ct).ConfigureAwait(false);
+
             await tx.CommitAsync(ct).ConfigureAwait(false);
-
-            var entry = new WorkerSessionEntryRecord(
-                SessionId: sessionId,
-                Seq: nextSeq,
-                Role: role,
-                Kind: kind,
-                Content: content,
-                PayloadJson: payloadJson,
-                RequestId: requestId,
-                RequestFingerprint: requestFingerprint,
-                TaskId: taskId,
-                PrevHash: prevHash,
-                EntryHash: entryHash,
-                MetadataJson: metadataJson,
-                CreatedAtUtc: now);
-
-            return new WorkerEntryAppendResult(
-                Committed: true,
-                OptimisticConcurrencyConflict: false,
-                Entry: entry,
-                CurrentSeq: nextSeq,
-                CurrentHeadHash: entryHash,
-                CurrentRevision: nextRevision,
-                CurrentWatermark: nextWatermark);
+            return new WorkerTurnCommitResult(true, committed, lastSeq, prevHash, nextRevision, nextWatermark);
         }
         finally
         {
             writeGate.Release();
         }
+    }
+
+    private static async Task InsertEntryAsync(SqliteConnection conn, SqliteTransaction tx, WorkerSessionEntryRecord entry, CancellationToken ct)
+    {
+        await using var insertCmd = conn.CreateCommand();
+        insertCmd.Transaction = tx;
+        insertCmd.CommandText = """
+            INSERT INTO session_entries (
+                session_id, seq, role, kind, content, payload_json,
+                request_id, request_fingerprint, task_id, prev_hash, entry_hash, metadata_json, created_at_utc)
+            VALUES (
+                $sid, $seq, $role, $kind, $content, $payload,
+                $reqId, $reqFp, $taskId, $prevHash, $entryHash, $meta, $created)
+            """;
+        insertCmd.Parameters.AddWithValue("$sid", entry.SessionId);
+        insertCmd.Parameters.AddWithValue("$seq", entry.Seq);
+        insertCmd.Parameters.AddWithValue("$role", entry.Role);
+        insertCmd.Parameters.AddWithValue("$kind", entry.Kind);
+        insertCmd.Parameters.AddWithValue("$content", entry.Content);
+        insertCmd.Parameters.AddWithValue("$payload", entry.PayloadJson);
+        insertCmd.Parameters.AddWithValue("$reqId", (object?)entry.RequestId ?? DBNull.Value);
+        insertCmd.Parameters.AddWithValue("$reqFp", (object?)entry.RequestFingerprint ?? DBNull.Value);
+        insertCmd.Parameters.AddWithValue("$taskId", (object?)entry.TaskId ?? DBNull.Value);
+        insertCmd.Parameters.AddWithValue("$prevHash", entry.PrevHash);
+        insertCmd.Parameters.AddWithValue("$entryHash", entry.EntryHash);
+        insertCmd.Parameters.AddWithValue("$meta", (object?)entry.MetadataJson ?? DBNull.Value);
+        insertCmd.Parameters.AddWithValue("$created", FormatUtc(entry.CreatedAtUtc));
+        await insertCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     public async Task VerifySessionHashChainAsync(string sessionId, CancellationToken ct = default)
@@ -1189,15 +1431,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
             return null;
 
-        return new WorkerRequestReceiptRecord(
-            SessionId: reader.GetString(0),
-            RequestId: reader.GetString(1),
-            Fingerprint: reader.GetString(2),
-            TaskId: reader.GetString(3),
-            AcceptedSeq: reader.GetInt64(4),
-            Status: reader.GetString(5),
-            ResultJson: reader.IsDBNull(6) ? null : reader.GetString(6),
-            CreatedAtUtc: ParseUtc(reader.GetString(7)));
+        return ReadReceipt(reader);
     }
 
     public async Task<WorkerRequestReceiptRecord> UpsertRequestReceiptAsync(
@@ -1210,24 +1444,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO session_requests (
-                    session_id, request_id, fingerprint, task_id, accepted_seq, status, result_json, created_at_utc)
-                VALUES ($sid, $reqId, $fp, $taskId, $aseq, $status, $res, $created)
-                ON CONFLICT(session_id, request_id) DO UPDATE SET
-                    status = excluded.status,
-                    result_json = excluded.result_json
-                """;
-            cmd.Parameters.AddWithValue("$sid", receipt.SessionId);
-            cmd.Parameters.AddWithValue("$reqId", receipt.RequestId);
-            cmd.Parameters.AddWithValue("$fp", receipt.Fingerprint);
-            cmd.Parameters.AddWithValue("$taskId", receipt.TaskId);
-            cmd.Parameters.AddWithValue("$aseq", receipt.AcceptedSeq);
-            cmd.Parameters.AddWithValue("$status", receipt.Status);
-            cmd.Parameters.AddWithValue("$res", (object?)receipt.ResultJson ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$created", FormatUtc(receipt.CreatedAtUtc));
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await WriteReceiptAsync(conn, null, receipt, newReceipt: false, ct).ConfigureAwait(false);
             return receipt;
         }
         finally
@@ -1235,6 +1452,65 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             writeGate.Release();
         }
     }
+
+    // A new request must not replace an existing receipt: the primary key makes that insert, and its transaction, fail.
+    private static async Task WriteReceiptAsync(
+        SqliteConnection conn, SqliteTransaction? tx, WorkerRequestReceiptRecord receipt, bool newReceipt, CancellationToken ct)
+    {
+        const string insert = """
+            INSERT INTO session_requests (
+                session_id, request_id, fingerprint, task_id, accepted_seq, status, result_json, created_at_utc)
+            VALUES ($sid, $reqId, $fp, $taskId, $aseq, $status, $res, $created)
+            """;
+        const string upsert = insert + """
+
+            ON CONFLICT(session_id, request_id) DO UPDATE SET
+                status = excluded.status,
+                result_json = excluded.result_json
+            """;
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = newReceipt ? insert : upsert;
+        cmd.Parameters.AddWithValue("$sid", receipt.SessionId);
+        cmd.Parameters.AddWithValue("$reqId", receipt.RequestId);
+        cmd.Parameters.AddWithValue("$fp", receipt.Fingerprint);
+        cmd.Parameters.AddWithValue("$taskId", receipt.TaskId);
+        cmd.Parameters.AddWithValue("$aseq", receipt.AcceptedSeq);
+        cmd.Parameters.AddWithValue("$status", receipt.Status);
+        cmd.Parameters.AddWithValue("$res", (object?)receipt.ResultJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$created", FormatUtc(receipt.CreatedAtUtc));
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<WorkerRequestReceiptRecord>> ListRunningRequestReceiptsAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT session_id, request_id, fingerprint, task_id, accepted_seq, status, result_json, created_at_utc
+            FROM session_requests
+            WHERE status = 'running'
+            ORDER BY created_at_utc, session_id
+            """;
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var list = new List<WorkerRequestReceiptRecord>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadReceipt(reader));
+        return list;
+    }
+
+    private static WorkerRequestReceiptRecord ReadReceipt(SqliteDataReader reader) =>
+        new(
+            SessionId: reader.GetString(0),
+            RequestId: reader.GetString(1),
+            Fingerprint: reader.GetString(2),
+            TaskId: reader.GetString(3),
+            AcceptedSeq: reader.GetInt64(4),
+            Status: reader.GetString(5),
+            ResultJson: reader.IsDBNull(6) ? null : reader.GetString(6),
+            CreatedAtUtc: ParseUtc(reader.GetString(7)));
 
     public async Task<WorkerAttachmentRecord> PutAttachmentAsync(
         WorkerAttachmentRecord attachment,
@@ -1360,7 +1636,10 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, memory.TenantId, memory.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO memories (
                     memory_id, tenant_id, client_app_id, account_id, content,
@@ -1384,6 +1663,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.Parameters.AddWithValue("$created", FormatUtc(memory.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(memory.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return memory;
         }
         finally
@@ -1754,13 +2034,28 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadTenant(reader) : null;
     }
 
+    internal const string AccountInactiveCode = "ACCOUNT_INACTIVE";
+
+    /// <summary>
+    /// R-9: a write that was authorized before a suspension or purge must not land after it. Runs inside the write's own
+    /// transaction. The `_tenant` scope has no account row and is not subject to this check.
+    /// </summary>
+    private static async Task EnsureAccountAcceptsWritesAsync(
+        SqliteConnection conn, SqliteTransaction tx, string tenantId, string accountId, CancellationToken ct)
+    {
+        if (await ReadAccountByConnAsync(conn, tenantId, accountId, ct, tx).ConfigureAwait(false) is { Status: not WorkerAccountStatus.Active })
+            throw new AgentCoreException(AccountInactiveCode, "账号已停用或离职，本次没有保存（R-9）。");
+    }
+
     private static async Task<AccountRecord?> ReadAccountByConnAsync(
         SqliteConnection conn,
         string tenantId,
         string accountId,
-        CancellationToken ct)
+        CancellationToken ct,
+        SqliteTransaction? tx = null)
     {
         await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc, data_retained
             FROM accounts WHERE tenant_id = $tid AND account_id = $aid

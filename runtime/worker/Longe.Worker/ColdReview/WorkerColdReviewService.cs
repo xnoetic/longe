@@ -34,13 +34,13 @@ public sealed class WorkerColdReviewService(
     IWorkerStore store,
     WorkerModelPoolService modelPool,
     IColdReviewPackageExtractor coldReviewExtractor,
-    ICoreModelClient modelClient,
+    WorkerActiveCallRegistry activeCalls,
     TimeProvider? timeProvider = null)
 {
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly WorkerModelPoolService modelPool = modelPool ?? throw new ArgumentNullException(nameof(modelPool));
     private readonly IColdReviewPackageExtractor coldReviewExtractor = coldReviewExtractor ?? throw new ArgumentNullException(nameof(coldReviewExtractor));
-    private readonly ICoreModelClient modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
+    private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     public async Task<WorkerColdReviewOutcome> RunColdReviewAsync(
@@ -96,7 +96,7 @@ public sealed class WorkerColdReviewService(
         // Load session entries and isolate strictly ONLY the target/latest turn (ZERO prior turns, ZERO personal memory).
         var entries = await store.GetEntriesAsync(sessionId, afterSeq: 0, ct).ConfigureAwait(false);
         var userEntries = entries
-            .Where(e => string.Equals(e.Role, "user", StringComparison.Ordinal) && string.Equals(e.Kind, "turn_accepted", StringComparison.Ordinal))
+            .Where(e => WorkerEntryKinds.OpensTurn(e.Kind))
             .ToArray();
 
         if (userEntries.Length == 0)
@@ -155,7 +155,7 @@ public sealed class WorkerColdReviewService(
         // Delegate clean package extraction to Longe.Agent.Core's ServerColdReviewPackageExtractor.
         // Strictly ZERO ExcludedChatHistory and ZERO ExcludedPersonalMemory are ever forwarded to the model.
         var extracted = coldReviewExtractor.Extract(new ColdReviewExtractionRequest(
-            TurnQuestion: targetUserEntry.Content,
+            TurnQuestion: string.Join('\n', turnEntries.Where(e => e == targetUserEntry || e.Kind == WorkerEntryKinds.InterviewFreeText).Select(e => e.Content)),
             ConclusionUnderReview: conclusion,
             CurrentTurnToolOutputs: toolEvidence,
             CurrentTurnObjectRefs: objectRefs,
@@ -176,17 +176,65 @@ public sealed class WorkerColdReviewService(
         var reviewTaskId = $"cr_{Guid.NewGuid():N}"[..24];
 
         // D-90 Q3 A / A-6: Call reviewer model with strictly isolated single-message cold review package.
-        var modelResponse = await modelClient.CompleteAsync(
-            new CoreModelRequest(
+        // Registered for the account before its status is re-read, so a suspend or offboard at any point stops the review (R-9).
+        using var lease = activeCalls.Register(
+            new ActiveCallMetadata(
+                CallId: reviewTaskId,
+                TenantId: session.TenantId,
+                AccountId: session.AccountId,
                 SessionId: sessionId,
                 TaskId: reviewTaskId,
-                ModelAlias: resolvedModel.AliasId,
-                ModelMaxSensitivity: resolvedModel.EffectiveMaxSensitivity,
-                SystemPrompt: ServerColdReviewPackageExtractor.ColdReviewSystemPrompt,
-                Messages: [new CoreModelMessage("user", extracted.FormattedPrompt)],
-                Tools: []),
-            static (_, _) => Task.CompletedTask,
-            ct).ConfigureAwait(false);
+                Kind: "cold_review",
+                CurrentWatermark: effectiveWatermark),
+            ct);
+
+        CoreModelResponse modelResponse;
+        try
+        {
+            if (!await IsAccountCurrentAsync(principal, lease.Token).ConfigureAwait(false))
+                return AccountInactive();
+
+            var routed = await modelPool.CompleteWithRoutingAsync(
+                new RoutedModelCallRequest(
+                    TenantId: session.TenantId,
+                    AccountId: session.AccountId,
+                    SessionId: sessionId,
+                    TaskId: reviewTaskId,
+                    ModelAliasId: resolvedModel.AliasId,
+                    TurnWatermark: effectiveWatermark,
+                    AcceptedBoundary: new WorkerBoundaryPolicy(
+                        ToolAllowed: false,
+                        ProviderEnabled: true,
+                        SourceEgressCap: (int)resolvedModel.EffectiveMaxSensitivity,
+                        CrossClientSessionRead: tenant.CrossClientSessionRead,
+                        PersonalMcpEnabled: false),
+                    SystemPrompt: ServerColdReviewPackageExtractor.ColdReviewSystemPrompt,
+                    Messages: [new CoreModelMessage("user", extracted.FormattedPrompt)],
+                    Tools: [],
+                    AcceptedSources: resolvedModel.UsableSourceTrust),
+                static (_, _) => Task.CompletedTask,
+                lease.Token).ConfigureAwait(false);
+            modelResponse = routed.Response;
+
+            if (!await IsAccountCurrentAsync(principal, lease.Token).ConfigureAwait(false))
+                return AccountInactive();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is not null)
+        {
+            return await IsAccountCurrentAsync(principal, ct).ConfigureAwait(false)
+                ? new(false, StatusCodes.Status409Conflict, ErrorCode: lease.CancellationReason, ErrorMessage: "冷复核已中止。")
+                : AccountInactive();
+        }
+        catch (AgentCoreException ex)
+        {
+            if (!await IsAccountCurrentAsync(principal, ct).ConfigureAwait(false))
+                return AccountInactive();
+            return new(false, StatusCodes.Status502BadGateway,
+                ReviewerModelAlias: resolvedModel.AliasId,
+                EffectiveWatermark: effectiveWatermark,
+                ErrorCode: ex.Code,
+                ErrorMessage: ex.Message);
+        }
 
         await store.AppendEntryAsync(
             sessionId: sessionId,
@@ -230,6 +278,16 @@ public sealed class WorkerColdReviewService(
             EffectiveWatermark: effectiveWatermark,
             Package: extracted.ServerPackage);
     }
+
+    /// <summary>R-9: Same generation and still active, read from the store rather than from the request's own snapshot.</summary>
+    private async Task<bool> IsAccountCurrentAsync(AuthenticatedDataPrincipal principal, CancellationToken ct)
+    {
+        var account = await store.GetAccountAsync(principal.Principal.TenantId, principal.Principal.AccountId, ct).ConfigureAwait(false);
+        return account is { Status: WorkerAccountStatus.Active } && account.AuthGeneration == principal.Principal.AuthGeneration;
+    }
+
+    private static WorkerColdReviewOutcome AccountInactive() =>
+        new(false, StatusCodes.Status403Forbidden, ErrorCode: "ACCOUNT_INACTIVE", ErrorMessage: "账号已停用或离职，冷复核已中止（R-9）。");
 
     private static void ExtractToolEvidence(
         WorkerSessionEntryRecord entry,
