@@ -243,7 +243,7 @@ function render(){
   nameModel(s)
   const agentBtn=$('agent'),targetHost=has?$('agentSlot'):$('scope')
   if(agentBtn.parentNode!==targetHost){
-    const focused=document.activeElement===agentBtn
+    const focused=document.hasFocus()&&document.activeElement===agentBtn
     targetHost.append(agentBtn)
     if(focused)agentBtn.focus({preventScroll:true})
   }
@@ -546,8 +546,9 @@ async function send(){
 }
 // R-23. These run when a read or a send has finished. By then someone may be typing in the Host's
 // terminal, so this page takes the keyboard only if it has it already or the Host agrees.
+const hasKeyboard=()=>document.hasFocus()||!Longe.focus
 function takeFocus(){
-  if(document.hasFocus()||!Longe.focus)input.focus({preventScroll:true})
+  if(hasKeyboard())input.focus({preventScroll:true})
   else Longe.focus()
 }
 async function present(view,material,targetTask){

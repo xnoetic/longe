@@ -1,13 +1,13 @@
 // S-2, S-9, S-11, S-17. Append messages once. Polls and streaming do not
 // replace the transcript, steal a text selection, or reset expanded evidence.
-function goMessage(seq){
+function goMessage(seq,focus=true){
   const target=$('event-'+seq)
   if(!target)return
   if(view!=='chat')showView('chat',false)
   pinned=false
   const fold=target.closest('.retries')
   if(fold){fold.hidden=false;fold.open=true}
-  target.focus({preventScroll:true})
+  if(focus)target.focus({preventScroll:true})
   target.scrollIntoView({block:'start'})
   $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 }
