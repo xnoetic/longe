@@ -15,7 +15,7 @@ using Longe.PluginArtifacts;
 //     F-12, A-80 to A-85. Applications that came with Longe and bring a worker. Each subfolder has a
 //     longe-plugin.json, the page it names and program/*.dll.
 //   dotnet Longe.WiringFixture.dll <folder> beside
-//     F-13, A-91 to A-93. The same ones next to the real workbench.
+//     F-13, A-91 to A-93. The same ones after everything this build of Longe brings.
 var home = DevelopmentProfile.Home();
 using var lease = DevelopmentProfile.Acquire(home);
 using var endpoint = new LocalEndpoint(home);

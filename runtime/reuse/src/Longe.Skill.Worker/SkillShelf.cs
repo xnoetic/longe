@@ -103,7 +103,7 @@ internal sealed class SkillShelf
         if (state.Revision != revision || Enabled(state).FirstOrDefault(e => e.Identity == id && e.Current.Digest == digest) is not { } entry ||
             await StoredAsync(entry,entry.Current,stop) is not { } reading) return new { current=false };
         var (text,next) = Piece(reading.Body,from);
-        return new { current=true,name=reading.Name,version=reading.Version,text,next };
+        return new { current=true,name=reading.Name,version=reading.Version,others=reading.Files.Count,text,next };
     }
 
     private static LibraryEntry[] Enabled(SkillLibrarySnapshot state)

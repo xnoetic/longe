@@ -220,6 +220,7 @@ public sealed class SkillLibraryTests : IAsyncLifetime
         Assert.Equal(["写周报 1.0"],await Offered());
         var (id,digest,revision) = (Said(kept,"id"),Said(kept,"digest"),(await Kept()).Revision);
         Assert.Equal("# 写周报\n\n" + Text,await Read("read",from => new { id,digest,revision,from },Wired));
+        Assert.Equal(2,(await Wired("read",new { id,digest,revision,from=0 })).GetProperty("others").GetInt32());
         foreach (var operation in new[] { "state","scan","import","remove" })
             Assert.Equal("INTERFACE_NOT_DECLARED",(await Assert.ThrowsAsync<HostError>(() => Wired(operation,new { }))).Code);
         var loaded = AssemblyLoadContext.All.SelectMany(c => c.Assemblies).Select(a => a.GetName().Name).ToHashSet();

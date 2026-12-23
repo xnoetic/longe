@@ -29,7 +29,11 @@ internal sealed class BuiltinServices : IApplicationServices
         params string[] Wired);
     // Source: digest of the sources the program was built from. build/PrepareBundledApp compares it.
     internal sealed record Parcel(byte[] PublicKey,SignedBundle Bundle,string? Source=null);
-    private static readonly Supply[] Supplies=[];
+    private static readonly Supply[] Supplies=
+    [
+        // D-78. The skill library.
+        new(()=>Resource("Longe.SkillLibraryCatalog"),()=>Resource("Longe.SkillLibraryProgram"),()=>Resource("Longe.RetiredSkillLibraryIdentities"))
+    ];
 
     private readonly string homeDir;
     private readonly StorageHealth? storage;

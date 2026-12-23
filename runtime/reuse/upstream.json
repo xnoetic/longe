@@ -2565,7 +2565,7 @@
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：按答复的大小上限把正文切成段，摘要短写、说明截短、位置写成 ~ 开头"
     },
     "src/Longe.Skill.Worker/SkillShelf.cs": {
-      "sha256": "1590fbcac4471a93edf79e2fd62d1f4b42efaaf51eb55de4b6962bcdccabeff4",
+      "sha256": "d2f21d67b849f5bdce3f56f9aae432f527abaeae62abb4fa8dc3c70e60636b44",
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：一座库的读写和拒收原因的代码"
     },
     "tests/Longe.Skill.Library.Local.Tests/LibraryApplicationTests.cs": {
@@ -2577,7 +2577,7 @@
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：只引用 host/Longe.Core，后台程序只编译、不引用，好核对 Longe 的进程里实际加载了什么"
     },
     "tests/Longe.Skill.Worker.Tests/SkillLibraryTests.cs": {
-      "sha256": "72f1b0ddd6e2621e433220ed74202400d7ce33986bf74e574c65889b905960b3",
+      "sha256": "f0c87213a791a676b3fd19963e7bd702f80771b101200e583d5a88c77b38fc42",
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：真实的宿主核心、签名包和进程，走一遍技能库的验收样例"
     }
   },

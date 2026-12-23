@@ -11,7 +11,7 @@
       "interface": "ai.longe.skills.library@1",
       "operations": [
         { "name": "list", "effect": "read", "input": ["from"], "output": ["revision", "skills", "next"] },
-        { "name": "read", "effect": "read", "input": ["id", "digest", "revision", "from"], "output": ["current", "name", "version", "text", "next"] }
+        { "name": "read", "effect": "read", "input": ["id", "digest", "revision", "from"], "output": ["current", "name", "version", "others", "text", "next"] }
       ]
     }
   ],

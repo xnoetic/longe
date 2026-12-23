@@ -22,7 +22,7 @@ public sealed partial class CenterScenarios
         await center.ApplyAsync(active);
         var page=await center.OpenAsync(active.Key);
         var original=page;
-        var other=Choose(center,Assert.Single(services.Included).Bundle);
+        var other=Choose(center,Assert.Single(services.Included,b=>b.Home).Bundle);
         await center.ApplyAsync(other);
         var independent=await center.OpenAsync(other.Key);
         var session=Guid.NewGuid().ToString("N");

@@ -1,9 +1,33 @@
 # 随附应用
 
-`workbench/` 是可审查的源文件。随附目录 `development-catalog.json` 包含已签名的双文件归档、公钥、文档服务的签名摘要和随附技能目录的签名。Host 构建时嵌入目录。首次打开 Longe 时，宿主只为指定的工作台完成验签、试启动和预装。独立管理入口只读取状态。安装器不接受本机任意文件自带的信任根。
+和 Longe 一起来的应用有两款。源文件和签名产物都在这里，宿主构建时嵌进去，启动时逐款验签，坏了的那款自己缺席，不影响另一款（宿主 R-44）。
 
-- `dotnet run --project build/PrepareBundledApp` 按固定清单把同目录的脚本和样式内联到 `index.html`，核对归档中的清单和 HTML 与组装结果一致，并检查签名和文档服务摘要。技能签名绑定工作台包摘要以及内嵌技能的标识、版本、原文摘要和候选产物。签名不符时不向应用提供该目录。只做验证，不创建签名。
-- 开发样例首次签名使用 `-- --write`。只在明确需要替换开发样例时才用 `-- --write --rotate-development-fixture`。临时私钥不落盘，重新生成会改变发布者身份，现有用户历史按原身份独立保留。主干旧开发包只在受信指纹匹配时提供单独导出，新的身份不能继承旧会话和授予的能力。随附工作台的模型提供方设置和密钥按本机用户档案保存，不受重新签名影响（[D-41](../semantics/decisions.md)）。普通构建和启动不会重新签名。
-- 项目只随附开发样例。正式发行需要独立受控的稳定发布者身份，不能把本工具当作升级签名或许可签发服务。
+| 应用 | 源文件 | 签名产物 | 换签前的身份 |
+| --- | --- | --- | --- |
+| Agent 工作台 | `workbench/` | `development-catalog.json`：签名包、公钥、文档服务的签名摘要和随附技能目录的签名 | `retired-workbench-identities.json` |
+| 技能库 | 页面在 `skills/`，后台程序在 `runtime/reuse/src/Longe.Skill.Worker/` | `skills-catalog.json`：签名包、公钥和后台程序的源码摘要；`skills-program.zip`：编译好的后台程序 | `retired-skills-identities.json` |
 
-[从桌面开始](../docs/agent.md) · [服务边界](../delivery/README.md) · [选择与批准](../semantics/workbench/03-rules.md)
+首次打开 Longe 时，宿主只为指定的工作台完成验签、试启动和预装。工作台打开以后再安静地装上技能库，用户停用或卸载过的不再装回来。独立管理入口只读取状态。安装器不接受本机任意文件自带的信任根。
+
+## 核对
+
+`dotnet run --project build/PrepareBundledApp` 核对两款，不创建签名，也不写文件：
+
+- 按固定名单把同目录的脚本和样式内联到 `index.html`，签名包里的清单和页面要和组装结果逐字相同。
+- 工作台另查文档服务的摘要，以及随附技能目录的签名。这个签名绑定工作台包的摘要和内嵌技能的标识、版本、原文摘要与候选产物，不符时不向应用提供该目录。
+- 技能库另查后台程序：压缩包的摘要要和清单里写的一样，源码摘要要和现在的源码一样。源码改了而没有重新签名，会报「The program of the skill library is older than its sources」。
+
+后台程序连同签名一起提交，不在构建时现编：清单里写死了它的摘要，不同的 SDK 编出来的字节不一定相同。压缩包里的文件名、顺序和时间都是固定的，不带调试信息，也不带编译那台电脑上的路径。里面两份第三方程序集的许可见[声明](THIRD_PARTY_NOTICES.md)。
+
+## 签名
+
+| 要做的事 | 命令（接在 `dotnet run --project build/PrepareBundledApp` 后面） |
+| --- | --- |
+| 第一次签 | `-- workbench --write`、`-- skills --write` |
+| 改过源码，换掉开发样例 | `-- workbench --write --rotate-development-fixture`、`-- skills --write --rotate-development-fixture` |
+
+临时私钥不落盘，每签一次就换一个发布者身份，旧身份记进上表最后一列的文件。工作台的旧身份只在指纹匹配时提供单独导出，新的身份不能继承旧会话和授予的能力，模型提供方设置和密钥按本机用户档案保存，不受影响（[D-41](../semantics/decisions.md)）。技能库收进来的技能放在本机用户档案里固定的位置，换签以后还在（宿主 R-45）。普通构建和启动不会重新签名。
+
+项目只随附开发样例。正式发行需要独立受控的稳定发布者身份，不能把本工具当作升级签名或许可签发服务。
+
+[从桌面开始](../docs/agent.md) · [服务边界](../delivery/README.md) · [选择与批准](../semantics/workbench/03-rules.md) · [技能库](../semantics/skills/02-scenarios.md)

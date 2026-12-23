@@ -60,6 +60,46 @@ public sealed partial class CenterScenarios
 
     private static BundledView Shelved(ApplicationCenter center, string key) => Assert.Single(center.State().Bundled,b => b.Key == key);
 
+    // D-78, T-55. What this build really brings, started by the product's own composition root. The program is the
+    // signed one in the repository, so a package that no longer fits it or this Host fails here, not at a first click.
+    [Fact]
+    public async Task T55_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary()
+    {
+        const string library = "ai.longe.skills";
+        var services = new BuiltinServices(home);
+        Assert.Equal([("ai.longe.workbench",true,false),(library,false,true)],services.Included.Select(b =>
+            (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null)));
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime,services) { WorkerLimits=Quick };
+        await center.StartAsync();
+        await center.ApplyAsync(Choose(center,services.Included[0].Bundle));
+        var key = Assert.Single(center.State().Bundled,b => b.Prepare).Key;
+        await center.ApplyAsync(Choose(center,services.Included[1].Bundle));
+        Assert.Equal((true,false),(App(center,key).Running,App(center,key).Files));
+
+        var page = await Visit(center,key,ready:false);
+        async Task<JsonElement> Call(string operation, object input) =>
+            await center.CallWorkerAsync(page.Page,operation,JsonSerializer.SerializeToElement(input));
+        var state = await Call("state",new { from=0 });
+        Assert.Empty(state.GetProperty("skills").EnumerateArray());
+
+        // A folder the owner points at. Nothing here looks into the home folder of whoever runs the tests.
+        var folder = Directory.CreateDirectory(Path.Combine(home,"mine","weekly")).FullName;
+        const string text = "---\nname: weekly\ndescription: 写周报时用。\n---\n先写结论。\n";
+        File.WriteAllText(Path.Combine(folder,"SKILL.md"),text);
+        var found = await Call("look",new { path=folder });
+        await Call("import",new { source=found.GetProperty("source").GetString(),digest=found.GetProperty("digest").GetString(),
+            enable=true,revision=state.GetProperty("revision") });
+        var kept = Assert.Single((await Call("state",new { from=0 })).GetProperty("skills").EnumerateArray());
+        Assert.Equal(("weekly","写周报时用。",true),(kept.GetProperty("name").GetString(),
+            kept.GetProperty("description").GetString(),kept.GetProperty("enabled").GetBoolean()));
+        // R-43, R-45. What it keeps lies in the folder of its own that this profile gives it, and can be taken out.
+        Assert.True(App(center,key).Files);
+        Assert.Contains(Directory.EnumerateFiles(Path.Combine(home,"bundled-" + library + "-v1"),"SKILL.md",SearchOption.AllDirectories),
+            f => File.ReadAllText(f) == text);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -258,6 +298,28 @@ public sealed partial class CenterScenarios
         Assert.Equal(("open",false),(host.Center.State().Home.Action,Shelved(host.Center,AppKey(edition.BoxId)).Prepare));
         Assert.False((await health.RecheckAsync()).AdmissionPaused);
         Assert.Equal([AppKey(edition.BoxId)],await Launch(host.Center,edition));
+        await Close(host);
+    }
+
+    // R-9, R-44. A folder nobody can read may be the very application, under an earlier signature. So nothing is
+    // installed without asking, and its owner still can.
+    [Fact]
+    public async Task A93_AnUnreadableProfileInstallsNothingByItself()
+    {
+        using var deskKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var shelf = NewShelf();
+        var edition = Ships(deskKey,shelf);
+        var box = AppKey(edition.BoxId);
+        var host = await Host(edition);
+        await host.Center.ApplyAsync(Choose(host.Center,edition.Desk));
+        await Close(host);
+        Directory.CreateDirectory(Path.Combine(home,"applications",new string('a',64)));
+        host = await Host(edition);
+        Assert.Equal(("open","PARTIAL"),(host.Center.State().Home.Action,host.Center.State().Diagnostic));
+        Assert.Equal(("install",false),(Shelved(host.Center,box).Offer,Shelved(host.Center,box).Prepare));
+        Assert.Empty(await Launch(host.Center,edition));
+        await Put(host.Center,edition.Box);
+        Assert.True(App(host.Center,box).Running);
         await Close(host);
     }
 
