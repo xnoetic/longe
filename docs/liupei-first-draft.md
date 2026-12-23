@@ -1,6 +1,6 @@
 # 六辔方法论草案第一版（存档）
 
-> **存档说明**　这是 [#75](https://github.com/xnoetic/longe/issues/75) 的第一版正文，所有者 2026-12-15 02:54（UTC+8）发出。#75 的正文此后改写过六次，这一版只留在 GitHub 的编辑历史里。这里原样存一份。它的每一节现在落在哪里，见[六辔设计总览](liupei-agent.md) §14。
+> **存档说明**　这是 [#75](https://github.com/xnoetic/longe/issues/75) 的第一版正文，所有者 2026-12-15 02:54（UTC+8）发出。#75 的正文此后改写过六次，这一版只留在 GitHub 的编辑历史里。这里原样存一份。它逐条的去处见[第二版设计总览](https://github.com/xnoetic/longe/blob/74145c0/docs/liupei-agent.md) §14；第三版接回了哪些，见[设计总览](liupei-agent.md)第 6 节。
 
 ---
 
