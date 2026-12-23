@@ -124,16 +124,18 @@
       "skips": []
     },
     "skills": {
-      "title": "M8 技能库的中央库、本机发现、外部副本与 Git 来源",
+      "title": "M8 技能库的中央库、本机发现、外部副本、Git 来源与技能库应用的后台程序",
       "milestone": "M8",
       "projects": [
         "Longe.Skill",
         "Longe.Skill.Library",
         "Longe.Skill.Library.Local",
-        "Longe.Workspace.Contracts"
+        "Longe.Workspace.Contracts",
+        "Longe.Skill.Worker"
       ],
       "tests": {
-        "Longe.Skill.Library.Local.Tests": 59
+        "Longe.Skill.Library.Local.Tests": 68,
+        "Longe.Skill.Worker.Tests": 11
       },
       "skips": []
     },
@@ -176,8 +178,8 @@
     },
     "Directory.Build.targets": {
       "upstream": "1147f4ae90939cde11084c4cd845e8120ad7fe98ed7737cddfa6f0fdc1996edb",
-      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标只把指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的旧相对引用改指 runtime/cordis，其余找不到的引用报错，工程文件不改；新增 UseEnvironmentScope 选项，把取自旧仓 tests/TestSupport 的进程环境变量快照夹具编进声明它的测试（技能库的 Git 来源测试要用）",
-      "local": "7f55ba59a2b75c9fe00216fa387bb5d655e254a7da74a9fcc0f31f8ea21deee0"
+      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标只把指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的旧相对引用改指 runtime/cordis，其余找不到的引用报错，工程文件不改；新增 UseEnvironmentScope 选项，把取自旧仓 tests/TestSupport 的进程环境变量快照夹具编进声明它的测试（技能库的 Git 来源测试要用）；改写引用的目标多挂在两个还原目标之前，单独还原或编译一个工程（打包随附的后台程序要用）时也能改指 runtime/cordis",
+      "local": "72b29161eb90df9a362c311205e3d69da7743f6bb8fc7bb7d25854f4642f81f9"
     },
     "Directory.Packages.props": {
       "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
@@ -1744,8 +1746,8 @@
     },
     "src/Longe.Skill.Library.Local/LocalSkillDiscovery.cs": {
       "upstream": "9a0c660541578aa982782441f9c597ab85c610d9021d51ee2652fa2a38f1276c",
-      "reason": "本机发现只留绝对路径的根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突（D-78）。ExplicitRootTests 覆盖",
-      "local": "fc9d35a4038b504a51b4a5b8fdd2b2b1d2d6aacab1e824ee1eb92a092779d620"
+      "reason": "本机发现只留绝对路径的根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突（D-78）。ExplicitRootTests 覆盖；发现时填上文档声明的名称和没列出来的原因种类（技能库 R-1）",
+      "local": "7290547f2e236eff8d4831296fadc9cce3d9fe590801a35fae7a4b82ef9b8dcb"
     },
     "src/Longe.Skill.Library.Local/LocalSkillExports.cs": {
       "upstream": "d201c8d6be7bb0638a431f6b1b24c9513685ff0e681c93c30c8209ccc3ee8f8c",
@@ -1754,8 +1756,8 @@
     },
     "src/Longe.Skill.Library.Local/LocalSkillLibrary.cs": {
       "upstream": "393154c08f01ea322d7d22cdc03616edee2f9e9e86deb6d3ee3faf48296e8d8e",
-      "reason": "#122：库目录只收宿主显式传入的绝对路径，相对路径会跟着进程的当前工作目录走，一律拒绝；空白旧实现已拒绝。ExplicitRootTests 覆盖",
-      "local": "08d57f82deb3b641c8ecc2934508062e4399f59d68aa47ac996c732be2d3ff29"
+      "reason": "#122：库目录只收宿主显式传入的绝对路径，相对路径会跟着进程的当前工作目录走，一律拒绝；空白旧实现已拒绝。ExplicitRootTests 覆盖；给技能库应用加四处，旧方法的行为不变：收进来时核对用户看过的摘要、可以同时启用；移出和恢复；清掉登记里不再引用的旧内容（没有登记或读不了登记时什么都不删）；来源没变而存着的坏了时重新存一份（技能库 R-1、R-3，D-100）。LibraryApplicationTests 覆盖",
+      "local": "8120d9762475103e42ce364c91cba9ffa5582a67eb6e026aa67d2f4dfe293242"
     },
     "src/Longe.Skill.Library.Local/Longe.Skill.Library.Local.csproj": {
       "upstream": "ae0061f654d6abda158c6fc04d919ebbe39d9fb9810f7e5b461721e3b7a58b84"
@@ -1770,13 +1772,17 @@
       "upstream": "5cc078df10c48eaa9157bf2784700833887eded25ca66ff6ffe0b4fa15ac0cac"
     },
     "src/Longe.Skill.Library/ISkillLibrary.cs": {
-      "upstream": "a4439dc7c2ef4c2a2fa5c8226b7f759c568bbdfc6c4009790ea1c198a0aead9b"
+      "upstream": "a4439dc7c2ef4c2a2fa5c8226b7f759c568bbdfc6c4009790ea1c198a0aead9b",
+      "reason": "只加不改：登记多一个「已移出」标记，旧登记读出来是没有移出（技能库 T-9、R-3）",
+      "local": "ceeee3688b1d7e9d882f8f834d5b08d2e6572438946cac8e70b5a9c57ee43813"
     },
     "src/Longe.Skill.Library/Longe.Skill.Library.csproj": {
       "upstream": "146bd230f00ed9c6092a5d4ab0ebd40848c44834a41add873f47eb144e5b706f"
     },
     "src/Longe.Skill.Library/SkillDiscovery.cs": {
-      "upstream": "6915a7fb3aa30d3e15fb089236611e917b50b821af3ae0f4e3e81ed580436d12"
+      "upstream": "6915a7fb3aa30d3e15fb089236611e917b50b821af3ae0f4e3e81ed580436d12",
+      "reason": "只加不改：发现的技能带上文档声明的名称，没列出来的条目带上原因的种类，界面按种类写说明，不解析文字（技能库 R-1）",
+      "local": "b22b60e91e58b01b4101d1ccf555f3152149f2163a90a8e0f55551aa7cad5b5e"
     },
     "src/Longe.Skill/Longe.Skill.csproj": {
       "upstream": "3842073a7d809d2f7419c8b563fc425c90e08fbf7a2f275690a673089054a09d",
@@ -1787,7 +1793,9 @@
       "upstream": "55a64908f7d9de200f65b97c70a7070ae81d24512429807615713e23ec00b1ad"
     },
     "src/Longe.Skill/SkillDocument.cs": {
-      "upstream": "cef012a0fe74a0a8d9e58def21018dbe4b41b8cd5ad25209301bd2875eeff590"
+      "upstream": "cef012a0fe74a0a8d9e58def21018dbe4b41b8cd5ad25209301bd2875eeff590",
+      "reason": "只加不改：把文档自己声明的名称、说明和版本读出来（版本取 version，没有时取 metadata.version），技能库的名称和版本按它们显示（技能库 R-1、T-2，D-100 第六点）。SkillWorker 与 LibraryApplicationTests 覆盖",
+      "local": "a02248665749e36c59b9a02bf5d3ed91e288925813ecca38dfe7d9779016898a"
     },
     "src/Longe.Skill/SkillModel.cs": {
       "upstream": "10d42063c28e9ed0dbc42367aef2ef3313ce2c0918d2e03187530cff7be08dd0"
@@ -2429,8 +2437,8 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "4e490f015947cfb5a567327a9d0cfd515fde909d6cb9ec9a5e3137bbdf8ce68b",
-      "reason": "复用批次独立解决方案（与宿主隔离），加入 sandbox 与 office-to-pdf 工程"
+      "sha256": "1a606d0cfbdec21ae279a68ce3f467b51c86666552ca9dbd45e15af0c380f016",
+      "reason": "复用批次独立解决方案（与宿主隔离），加入 sandbox、office-to-pdf 与技能库后台程序的工程"
     },
     "src/Longe.Meeting.Worker/Longe.Meeting.Worker.csproj": {
       "sha256": "8bdb0876be52033bd00cb9f7ab1340749c09624dbbe21df7bc0391bccb53e111",
@@ -2543,6 +2551,34 @@
     "tests/Longe.Skill.Library.Local.Tests/ExplicitRootTests.cs": {
       "sha256": "53f2af7413928bae3700e9c298051874a2804020845ecb3765b6a89f23e62b3c",
       "reason": "新增：#122 与技能库 R-1 的反例。库目录、导出记录目录拒绝空白和相对路径，本机发现在主目录不是绝对路径时不留相对的根；换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录"
+    },
+    "src/Longe.Skill.Worker/Longe.Skill.Worker.csproj": {
+      "sha256": "f919901e685222deea5b3a02a62eb526d29b70964a6f355bacebcff2bed28b1e",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：技能库的后台程序，只引用技能库引擎和 sdk/AppWorker，不带旧插件外壳和 Cordis"
+    },
+    "src/Longe.Skill.Worker/Program.cs": {
+      "sha256": "b1a7d116a1ebf69be2b0d72e1fbe5b363bd3c9b2b2bc3634170eaf0b62691315",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：清单里的操作怎样落到引擎上，以及给工作台的 list、read"
+    },
+    "src/Longe.Skill.Worker/Reading.cs": {
+      "sha256": "7bf7a26b34d4dca82ad371e4b9b6392518b81898f7fa192faf4146fb8dd99267",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：按答复的大小上限把正文切成段，摘要短写、说明截短、位置写成 ~ 开头"
+    },
+    "src/Longe.Skill.Worker/SkillShelf.cs": {
+      "sha256": "1590fbcac4471a93edf79e2fd62d1f4b42efaaf51eb55de4b6962bcdccabeff4",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：一座库的读写和拒收原因的代码"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/LibraryApplicationTests.cs": {
+      "sha256": "d675db0aceaf415884567ac2ca62be0f2a15526e453e5b7add76fb514cbd2e0f",
+      "reason": "新增：技能库应用给引擎加的部分（技能库 R-1、R-3、R-5）。名称和版本的读法、看过的摘要对不上时不收、移出和恢复、只留两版、存坏了重新取"
+    },
+    "tests/Longe.Skill.Worker.Tests/Longe.Skill.Worker.Tests.csproj": {
+      "sha256": "87d35f700e515a2f90bebc76167b4bd4a10b448e2be83af20b1a75f9cc820f42",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：只引用 host/Longe.Core，后台程序只编译、不引用，好核对 Longe 的进程里实际加载了什么"
+    },
+    "tests/Longe.Skill.Worker.Tests/SkillLibraryTests.cs": {
+      "sha256": "72f1b0ddd6e2621e433220ed74202400d7ce33986bf74e574c65889b905960b3",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：真实的宿主核心、签名包和进程，走一遍技能库的验收样例"
     }
   },
   "lean": {
