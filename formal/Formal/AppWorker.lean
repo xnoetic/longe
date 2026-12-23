@@ -10,12 +10,13 @@ Longe Host · M8 带工作进程的应用：R-38 至 R-40、R-43 对工作进程
   answers              → ApplicationCenter.Side 里 `Serving` 的取值，即 `Formal.Wiring.App.serving`
 
 方向前提：
-  * 一款应用一份状态。看管者在一把锁内依次处理事件，照次序做完给出的事再处理下一件。
+  * 一款应用一份状态。看管者在一把锁内依次处理事件，给出的事排进一条队列，照次序做。
   * 计时在模型外：`late` 是拉起满 10 秒还没有就绪，`idle` 是没有在途的调用满 5 分钟，`patience` 是请它
     停下满 3 秒，`expire` 是一次调用从受理起满 30 秒。过时的计时由编号认出来，不起作用。
   * `exit` 只在操作系统报告这个进程已经退出之后发生。连同子进程一起强行结束、Longe 被强行结束后它
     自己退出、私有目录上的锁，都在集成测试里核对。
-  * 应用在不在运行、是第几代，来自安装记录（R-3、R-31），`on`、`off` 是它的变化。
+  * 应用在不在运行、是第几代，来自安装记录（R-3、R-31），`on`、`off` 是它的变化。有结果待核对的操作时
+    算没在运行，所以升级没有成功会先 `off`，再对同一代 `on`。
   * 试启动（R-2）用另一个进程和一个空目录，不经过这台状态机。
   * 谁能带（R-37）在 `Admission.lean`。环境变量、私有目录和压缩包的内容（R-41 至 R-43）按集成测试。
 -/
@@ -116,12 +117,14 @@ def settle (s : State) : State × List Effect :=
 
 /-- 一件事本身。认不出编号的都不起作用。 -/
 def apply (s : State) : Event → State × List Effect
-  | .on g => if s.live then (s, []) else ({ s with live := true, gen := g, fails := 0 }, [])
+  | .on g =>
+    if s.live then (s, [])
+    else ({ s with live := true, gen := g, fails := if g = s.gen then s.fails else 0 }, [])
   | .off =>
     match s.proc with
-    | none => ({ s with live := false, fails := 0, waiting := [] }, s.waiting.map .dropped)
+    | none => ({ s with live := false, waiting := [] }, s.waiting.map .dropped)
     | some p =>
-      ({ s with live := false, fails := 0, waiting := [], proc := some { p with phase := .stopping, calls := [] } },
+      ({ s with live := false, waiting := [], proc := some { p with phase := .stopping, calls := [] } },
        (s.waiting ++ p.calls).map .dropped ++ if p.phase = .stopping then [] else [.stop p.run])
   | .call =>
     if serving s then ({ s with calls := s.calls + 1, waiting := s.waiting ++ [s.calls] }, [])
@@ -567,12 +570,19 @@ def failed (s : State) (e : Event) : Bool :=
   | .late r, some p => p.run == r && p.phase == .starting
   | _, _ => false
 
-/-- 次数从零算起，或多给一次机会：答复过一次、应用换了一代、用户点「重试」。 -/
-def clears : Event → Bool
-  | .answer _ _ | .on _ | .off | .retry => true
+/-- 次数从零算起，或多给一次机会：答复过一次、应用换了一代、用户点「重试」。停下又回到同一代的不算，
+例如升级没有成功。`g` 是现在这一代。 -/
+def clears (g : Nat) : Event → Bool
+  | .answer _ _ | .retry => true
+  | .on g' => g' != g
   | _ => false
 
-theorem step_fails (s : State) (e : Event) (h : clears e = false) :
+theorem step_gen (s : State) (e : Event) (h : ∀ g, e = .on g → g = s.gen) : (step s e).1.gen = s.gen := by
+  have a := (settle_keeps (apply s e).1).2.1
+  simp only [step, a]
+  cases e <;> cases s.proc <;> simp only [apply, begun] <;> (repeat' split) <;> simp_all
+
+theorem step_fails (s : State) (e : Event) (h : clears s.gen e = false) :
     (step s e).1.fails = s.fails + if failed s e then 1 else 0 := by
   have a := (settle_keeps (apply s e).1).2.2.2.1
   simp only [step, a]
@@ -585,41 +595,54 @@ def failures (s : State) : List Event → Nat
   | e :: es => (if failed s e then 1 else 0) + failures (step s e).1 es
 
 /-- 没有答复、「重试」或新的一代时，启动失败至多连续三次。 -/
-theorem failures_bounded (es : List Event) : ∀ s, Settled s → (∀ e ∈ es, clears e = false) →
+theorem failures_bounded (es : List Event) : ∀ s, Settled s → (∀ e ∈ es, clears s.gen e = false) →
     s.fails + failures s es ≤ limit := by
   induction es with
   | nil => intro s g _; simpa [failures] using g.fails
   | cons e es ih =>
     intro s g h
-    have a := step_fails s e (h e (by simp))
-    have b := ih _ (settled_step s e g.toSound) fun e' m => h e' (by simp [m])
+    have he := h e (by simp)
+    have a := step_fails s e he
+    have k := step_gen s e fun g' q => by subst q; simpa [clears] using he
+    have b := ih _ (settled_step s e g.toSound) fun e' m => k ▸ h e' (by simp [m])
     simp only [failures]
     omega
 
-/-- 停在「起不来」以后，只有「重试」和新的一代能让它再拉起，在那之前来的调用都当场答复。 -/
+theorem held_keeps (s : State) (e : Event) (g : Settled s) (h : held s = true) (n : e ≠ .retry)
+    (o : ∀ g', e = .on g' → g' = s.gen) : (step s e).1.fails = s.fails := by
+  have a := (settle_keeps (apply s e).1).2.2.2.1
+  have park := g.parked h
+  have idle := g.stopping
+  simp only [step, a]
+  clear a g h
+  cases e with
+  | retry => exact absurd rfl n
+  | on g' =>
+    have k := o g' rfl
+    simp only [apply, k, if_true]
+    split <;> rfl
+  | _ =>
+    clear n o
+    cases k : s.proc <;> simp only [apply, begun, k] at * <;> (repeat' split) <;> simp_all
+
+/-- 停在「起不来」以后，只有「重试」和新的一代能让它再拉起，在那之前来的调用都当场答复。停下又回到
+同一代也不行。 -/
 theorem held_stays (es : List Event) : ∀ s, Settled s → held s = true →
-    (∀ e ∈ es, e = .retry ∨ (∃ g, e = .on g) ∨ e = .off → False) →
+    (∀ e ∈ es, e ≠ .retry ∧ ∀ g, e = .on g → g = s.gen) →
     held (run s es).1 = true ∧ starts (run s es).2 = [] := by
   induction es with
   | nil => intro s _ h _; exact ⟨h, rfl⟩
   | cons e es ih =>
     intro s g h q
     have qe := q e (by simp)
-    have k : (step s e).1.fails = s.fails := by
-      have a := (settle_keeps (apply s e).1).2.2.2.1
-      have park := g.parked h
-      have idle := g.stopping
-      simp only [step, a]
-      obtain ⟨live, gen, exporting, fails, proc, waiting, runs, calls⟩ := s
-      cases e <;> cases proc <;> simp only [apply] at * <;> (repeat' split) <;> simp_all
-    have h' : held (step s e).1 = true := by simpa [held, k] using h
+    have h' : held (step s e).1 = true := by simpa [held, held_keeps s e g h qe.1 qe.2] using h
     have n : starts (step s e).2 = [] := by
       rw [List.eq_nil_iff_forall_not_mem]
       intro r m
       have := (start_needs s e r m).2.2.2.2
       simp [held] at h'
       omega
-    have r := ih _ (settled_step s e g.toSound) h' fun e' m => q e' (by simp [m])
+    have r := ih _ (settled_step s e g.toSound) h' fun e' m => (step_gen s e qe.2) ▸ q e' (by simp [m])
     exact ⟨r.1, by simp only [run, starts_append, n, r.2, List.nil_append]⟩
 
 /-- 点「重试」马上拉起一个，再失败一次就仍停着。 -/

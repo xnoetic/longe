@@ -73,7 +73,7 @@ def states : List State :=
 
 /-- 每一种事件，编号都对得上。 -/
 def events : List Event :=
-  [.on 8, .off, .call, .ready 4, .answer 4 20, .answer 4 22, .exit 4, .late 4, .idle 4 2, .idle 4 1, .patience 4,
+  [.on 8, .on 7, .off, .call, .ready 4, .answer 4 20, .answer 4 22, .exit 4, .late 4, .idle 4 2, .idle 4 1, .patience 4,
    .expire 20, .expire 22, .retry, .hold, .release]
 
 /-- 过时的编号，每种阶段各取一个状态。 -/
@@ -119,6 +119,8 @@ def paths : List (String × List Event) :=
       [.on 1, .call, .exit 0, .exit 1, .ready 2, .answer 2 0, .call, .exit 2, .call, .exit 3, .exit 4]),
     ("S-42 起不来以后升级，新的一代能拉起",
       [.on 1, .call, .exit 0, .exit 1, .exit 2, .off, .on 2, .call, .ready 3, .answer 3 1]),
+    ("S-42 升级没有成功，还是原来那一代，仍停着",
+      [.on 1, .call, .exit 0, .exit 1, .exit 2, .off, .on 1, .call, .retry]),
     ("S-42 重试成功",
       [.on 1, .call, .exit 0, .exit 1, .exit 2, .retry, .ready 3, .call, .answer 3 1]),
     ("S-43 停用，在途和在等的都结束，不理会就强行结束",

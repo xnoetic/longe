@@ -469,8 +469,10 @@ import Formal
 #print axioms Formal.AppWorker.step_handed
 #print axioms Formal.AppWorker.run_handed
 #print axioms Formal.AppWorker.sent_once
+#print axioms Formal.AppWorker.step_gen
 #print axioms Formal.AppWorker.step_fails
 #print axioms Formal.AppWorker.failures_bounded
+#print axioms Formal.AppWorker.held_keeps
 #print axioms Formal.AppWorker.held_stays
 #print axioms Formal.AppWorker.retry_once
 #print axioms Formal.AppWorker.watched
