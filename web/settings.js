@@ -1303,7 +1303,7 @@ export function createSettingsPage(ctx) {
         const glyph = ctx.glyph(app)
         const meta = node('div', null, 'spAppMeta')
         const caption = st.state === 'removed'
-          ? (!st.data.readable ? '无法读取已保存的内容' : st.data.saved ? '已保存的内容仍在本机' : '尚无内容')
+          ? (!st.data.readable ? '无法读取已保存的内容' : ctx.canExportApp(app) ? '已保存的内容仍在本机' : '尚无内容')
           : [st.publisher, st.version].filter(Boolean).join(' · ')
         // T-32, T-37. The same marks beside the name as on the main list.
         const name = node('div', null, 'spAppName')
@@ -1318,7 +1318,7 @@ export function createSettingsPage(ctx) {
         const pill = node('span', statusText, 'spPill ' + statusTone)
 
         const actions = node('div', null, 'spAppActions')
-        if (st.state === 'removed' && st.data.readable && st.data.saved) {
+        if (st.state === 'removed' && ctx.canExportApp(app)) {
           actions.append(actionBtn('导出数据', () => ctx.exportApp(app), 'secondary'))
         }
         if (waiting) {

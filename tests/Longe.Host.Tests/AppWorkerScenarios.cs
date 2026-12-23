@@ -473,9 +473,9 @@ public sealed partial class CenterScenarios
         var host = await Host(shelf);
         var center = host.Center;
         var (box,user) = await Pair(center,package);
-        // It was never needed, and there is already a folder to take away.
-        Assert.True(App(center,box).Files);
-        Assert.Empty(await Unpack(center,box));
+        // Nothing is offered while there is nothing in it.
+        Assert.False(App(center,box).Files);
+        Assert.Equal("NO_DATA",(await Assert.ThrowsAsync<HostError>(() => center.ExportFilesAsync(box,() => new MemoryStream()))).Code);
         Assert.Equal("ok",await AskBox(center,user,"put",new { name="笔记",text="第一篇" }));
         Directory.CreateDirectory(Path.Combine(Private(box),"图","深"));
         var random = RandomNumberGenerator.GetBytes(300_000);
@@ -517,6 +517,14 @@ public sealed partial class CenterScenarios
             Assert.Equal(2,Starts(box));
         }
         Assert.Equal("别人的",File.ReadAllText(outside));
+
+        // Its worker was never needed, but its page saved something: an archive with that alone.
+        var second = await Put(center,Ship(shelf,id:"second"));
+        opened = await center.OpenAsync(second);
+        await center.CallAsync(new AppCall(second,opened.Generation,opened.Token,"data.write",new DraftEdit("只有字",0,opened.Generation)));
+        Assert.True(App(center,second).Files);
+        Assert.Equal("只有字",Encoding.UTF8.GetString(Assert.Single(await Unpack(center,second)).Value));
+        Assert.Empty(Log(second,"starts"));
 
         // Without a worker nothing changes: there is text, and there are no files.
         var other = await Put(center,Make("other"));

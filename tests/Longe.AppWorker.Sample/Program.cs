@@ -17,7 +17,8 @@ return await WorkerConnection.RunAsync((home,_) =>
     if (real)
     {
         Append(home,"starts",Environment.ProcessId.ToString());
-        if (modes.Contains("exit")) Environment.Exit(7);
+        // `flaky` comes up once a file named ok is there.
+        if (modes.Contains("exit") || modes.Contains("flaky") && !File.Exists(Path.Combine(home,"ok"))) Environment.Exit(7);
     }
     return Task.FromResult<WorkerAnswer>(async (request,stop) =>
     {
@@ -25,7 +26,10 @@ return await WorkerConnection.RunAsync((home,_) =>
         if (modes.Contains("crash")) Environment.Exit(8);
         return request.Operation switch
         {
-            "list" => Items(Directory.GetFiles(home,"*.note").Select(f => File.ReadAllText(f)).Order(StringComparer.Ordinal).ToArray()),
+            "list" => Items(Notes(home)),
+            // What tests/applications/worker-notes opens to others.
+            "find" => JsonSerializer.SerializeToElement(new { lines=Notes(home).Where(n => n.Contains(request.Input.GetProperty("query").GetString()!)) }),
+            "count" => JsonSerializer.SerializeToElement(new { total=Notes(home).Length }),
             "put" => Put(home,request.Input),
             // Released by a file, so a test decides when it goes on.
             "wait" => await Wait(home,request.Input,stop),
@@ -36,6 +40,8 @@ return await WorkerConnection.RunAsync((home,_) =>
         };
     });
 });
+
+static string[] Notes(string home) => Directory.GetFiles(home,"*.note").Select(f => File.ReadAllText(f)).Order(StringComparer.Ordinal).ToArray();
 
 static JsonElement Items(params string[] items) => JsonSerializer.SerializeToElement(new { items });
 
@@ -54,7 +60,17 @@ static async Task<JsonElement> Wait(string home, JsonElement input, Cancellation
 {
     var name = input.GetProperty("name").GetString()!;
     File.WriteAllText(Path.Combine(home,name + ".waiting"),"");
-    while (!File.Exists(Path.Combine(home,name + ".go"))) await Task.Delay(10,stop);
+    while (!File.Exists(Path.Combine(home,name + ".go")))
+    {
+        // `late` is still writing when it is asked to stop, and finishes that first.
+        if (name == "late" && stop.IsCancellationRequested)
+        {
+            await Task.Delay(1500,CancellationToken.None);
+            File.WriteAllText(Path.Combine(home,"late.done"),"");
+        }
+        stop.ThrowIfCancellationRequested();
+        await Task.Delay(10,CancellationToken.None);
+    }
     return Items(name);
 }
 

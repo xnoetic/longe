@@ -30,7 +30,7 @@ public sealed partial class ApplicationCenter
     }
 
     // R-38, R-42. After the record settled. The folder is there from the moment the application is enabled, so
-    // its owner can export it even when the worker was never needed.
+    // what its owner exports is an archive even when the worker was never needed.
     private void Supervise(string key, Slot slot)
     {
         var lease = CurrentLease(key,slot,slot.Service.State());
@@ -99,7 +99,9 @@ public sealed partial class ApplicationCenter
         return worker.View() ?? throw new HostError("NO_APP",404);
     }
 
-    private bool Keeps(string key) => new DirectoryInfo(Path.Combine(directory,key,AppWorker.Folder)) is { Exists:true,LinkTarget:null };
+    // R-43. Its private folder holds something, or there is one and its page saved text to go with it.
+    private bool Keeps(string key, bool saved) => new DirectoryInfo(Path.Combine(directory,key,AppWorker.Folder)) is { Exists:true,LinkTarget:null } folder &&
+        (saved || folder.EnumerateFileSystemInfos().Any());
 
     /// <summary>R-43. Everything the worker stored, as it is, with the saved text beside it. Never starts the
     /// worker. A running one first finishes what it has in hand and stops. <c>open</c> is called when the files
@@ -107,8 +109,8 @@ public sealed partial class ApplicationCenter
     public async Task ExportFilesAsync(string key, Func<Stream> open, CancellationToken token = default)
     {
         var slot = Resolve(key);
-        if (!Keeps(key)) throw new HostError("NO_DATA",404);
-        var text = slot.Service.Export().Text;
+        var draft = slot.Service.Export();
+        if (!Keeps(key,draft.Revision > 0)) throw new HostError("NO_DATA",404);
         await slot.Exporting.WaitAsync(token);
         try
         {
@@ -123,9 +125,9 @@ public sealed partial class ApplicationCenter
                 await using var target = await entry.OpenAsync(token);
                 await source.CopyToAsync(target,token);
             }
-            if (text.Length == 0) return;
+            if (draft.Text.Length == 0) return;
             await using var content = await archive.CreateEntry("content.txt",CompressionLevel.Fastest).OpenAsync(token);
-            await content.WriteAsync(Encoding.UTF8.GetBytes(text),token);
+            await content.WriteAsync(Encoding.UTF8.GetBytes(draft.Text),token);
         }
         finally
         {

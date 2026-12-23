@@ -363,7 +363,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                     meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
                     extensions != null && Directory.Exists(Owner(pair.Key,slot).Store),
                     Statuses(nodes,node.Id,Split(node.Id).Publisher,node.Deps,node.Dev),Dependents(nodes,node.Id),node.Dev)
-                    { Worker=lease == null ? null : slot.Worker.View(),Files=Keeps(pair.Key) });
+                    { Worker=lease == null ? null : slot.Worker.View(),Files=Keeps(pair.Key,state.Data.Saved) });
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }
