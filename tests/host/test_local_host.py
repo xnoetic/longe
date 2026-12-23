@@ -547,6 +547,61 @@ class LocalHost(unittest.TestCase):
                 self.assertEqual(refused["result"]["detail"], source["detail"])
             self.assertFalse(out.exists())
 
+    # Host R-6, R-31 to R-36, S-28 to S-35. The demo samples, and what lg why call says about each state.
+    def test_m4_wired_samples_and_why_a_call_is_refused(self):
+        self.start()
+        self.developer()
+        why = lambda *names: self.command("./lg", "why", "call", *names)["result"]
+        self.assertEqual((why()["allowed"], why()["code"]), (False, "INTERFACE_NOT_DECLARED"))
+        seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]
+        self.addCleanup(shutil.rmtree, seeded["folder"], True)
+        package = {p["name"]: read_json(Path(p["file"])) for p in seeded["packages"]}
+        name = "dev.longe.wired.notes.lines@1"
+        tasks = self.install(package["wired-tasks"])
+        self.assertNotIn("candidates", why("dev.longe.wired.tasks"))
+        notes = self.install(package["wired-notes"])
+        missing = why("dev.longe.wired.tasks")
+        self.assertEqual((missing["code"], missing["provider"], missing["interface"]), ("WIRING_MISSING", None, name))
+        self.assertEqual([d["reason"] for d in missing["detail"]], ["unconfirmed"])
+        self.assertEqual([c["app"] for c in missing["candidates"]], ["dev.longe.wired.notes"])
+
+        def change(user, provider):
+            return dict(user=user, provider=provider, interface=name,
+                        userRevision=self.status(user)["revision"], providerRevision=self.status(provider)["revision"])
+        # lg explains and never decides. Only the owner's window confirms.
+        self.request("/api/wiring/confirm", change(tasks, notes), 403)
+        self.assertEqual(why()["code"], "WIRING_MISSING")
+        self.request("/api/wiring/confirm", change(tasks, notes), auth=False, headers=self.ui())
+        stopped = why()
+        self.assertEqual((stopped["code"], stopped["provider"]["app"]), ("PROVIDER_STOPPED", "dev.longe.wired.notes"))
+        self.assertEqual({(d["side"], d["reason"]) for d in stopped["detail"]}, {("provider", "closed"), ("user", "closed")})
+        self.apply(notes, "disable")
+        self.assertIn("提供方已停用", [d["text"] for d in why()["detail"]])
+        self.apply(notes, "enable")
+        # S-31. The new version asks for one more operation than the owner agreed to.
+        self.install(package["wired-tasks-wider"])
+        wider = why()
+        self.assertEqual((wider["code"], wider["detail"]), ("WIRING_RECONFIRM",
+            [{"side": "user", "reason": "scope", "items": ["count"], "text": "使用方多用了操作：count"}]))
+        self.request("/api/wiring/confirm", change(tasks, notes), auth=False, headers=self.ui())
+        # S-35. Installed without the list that was shown, it changes nothing. With it, it takes over.
+        memo = self.request("/api/preview", package["wired-memo"])
+        self.assertEqual([(t["by"]["packageId"], t["from"]["packageId"]) for t in memo["takeover"]],
+                         [("dev.longe.wired.tasks", "dev.longe.wired.notes")])
+        choice = self.choose(package["wired-memo"])
+        self.assertEqual(self.request("/api/actions", choice, 409)["code"], "TAKEOVER_CHANGED")
+        self.assertEqual(why()["provider"]["app"], "dev.longe.wired.notes")
+        self.request("/api/actions", dict(choice, takeover=[{n: t[n] for n in ("user", "interface")} for t in memo["takeover"]]))
+        self.assertEqual(why()["provider"]["app"], "dev.longe.wired.memo")
+        # S-32. Back to the first one, which then withdraws the interface.
+        self.request("/api/wiring/confirm", change(tasks, notes), auth=False, headers=self.ui())
+        self.assertEqual([x["user"]["packageId"] for x in self.request("/api/preview", package["wired-notes-withdrawn"])["losing"]],
+                         ["dev.longe.wired.tasks"])
+        self.install(package["wired-notes-withdrawn"])
+        withdrawn = why()
+        self.assertEqual((withdrawn["code"], withdrawn["detail"][0]["text"]), ("WIRING_MISSING", "提供方撤掉过这个接口"))
+        self.assertEqual([c["app"] for c in withdrawn["candidates"]], ["dev.longe.wired.memo"])
+
     def test_s1_unreadable_registry_never_reinitialized(self):
         self.start()
         ka = self.install(self.samples()[0])

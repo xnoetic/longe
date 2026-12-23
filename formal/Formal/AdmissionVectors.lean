@@ -7,6 +7,7 @@ import Formal.VectorKit
 * `range`：契约版本范围和依赖版本范围的写法（R-14、R-16）；
 * `select`：本机支持的契约版本登记表上取范围内的那一项，含以后不再支持某个版本的登记表；
 * `caps`：契约版本的封闭能力集合；
+* `interface`：接口名的写法和 `longe.` 前缀（R-29）；
 * `inspect`：完整的单包判定，依次覆盖每一项拒绝、它们之间的次序和开发者模式的放宽；
 * `update`：升级、恢复不改数据版本（R-15）；
 * `pack`：打包的发起者、开关和同一判定（R-24）。
@@ -109,6 +110,23 @@ def capVectors : List String :=
       vec "caps" s!"{v.render}-{i}" [("version", strJson v.render), ("capabilities", strs caps)]
         (boolJson (allowed v caps))
 
+/-! ## 接口名（R-29） -/
+
+def interfaceSamples : List String :=
+  [ "dev.longe.notes.read@1", "dev.longe.notes.read@12", "a.b.c@1", "dev.longe.notes-2.read-all@1",
+    "longe.files@1", "longe.models.catalog@1", "longe-x.notes.read@1", "longer.notes.read@1",
+    "notes.read@1", "read@1", "longe@1", "dev.longe.notes.read", "dev.longe.notes.read@", "@1", "",
+    "dev.longe.notes.read@0", "dev.longe.notes.read@01", "dev.longe.notes.read@-1", "dev.longe.notes.read@1.0",
+    "dev.longe.notes.read@v1", "dev.longe.notes.read@1@2", "dev.longe.notes.read@1000000000",
+    "Dev.longe.notes.read@1", "dev..notes.read@1", ".dev.notes.read@1", "dev.notes.read.@1", "dev.-notes.read@1",
+    "dev.notes-.read@1", "dev.notes_x.read@1", "dev.longe.笔记@1", "dev.longe.notes.read @1", " dev.longe.notes.read@1",
+    "".pushn 'a' 152 ++ ".bcd.e@1", "".pushn 'a' 153 ++ ".bcd.e@1" ]
+
+def interfaceVectors : List String :=
+  interfaceSamples.zipIdx.map fun (text, i) =>
+    vec "interface" s!"name-{i}" [("text", strJson text)]
+      (strJson (if !interfaceName text then "invalid" else if reserved text then "reserved" else "named"))
+
 /-! ## 单包判定 -/
 
 def factsJson (h : HostFacts) (p : Facts) : List (String × String) :=
@@ -116,7 +134,9 @@ def factsJson (h : HostFacts) (p : Facts) : List (String × String) :=
    ("declarations", strs (declNames p.declarations)), ("outdated", boolJson p.outdated),
    ("fields", boolJson p.fields), ("contract", strJson p.contract),
    ("capabilities", strs p.capabilities), ("experimental", strs p.experimental),
-   ("mode", boolJson h.mode), ("registered", strs h.registered), ("contracts", contractsJson h.contracts)]
+   ("provides", strs p.provides), ("consumes", strs p.consumes), ("supersedes", strs p.supersedes),
+   ("mode", boolJson h.mode), ("registered", strs h.registered), ("contracts", contractsJson h.contracts),
+   ("interfaces", strs h.interfaces)]
 
 def baseline : Facts :=
   { envelope := true, signer := .bundled, declarations := [], outdated := false, fields := true,
@@ -143,6 +163,30 @@ def contentVariants : List (String × Facts) :=
     ("caps-2", { v2 with capabilities := ["agent@1"] }),
     ("incompatible-before-caps", { baseline with contract := ">=3.0.0 <4.0.0", capabilities := ["x"] }) ]
 
+/-- 三个接口字段（R-29），连同本机登记过的 `longe.` 接口。 -/
+def interfaceVariants : List (String × List String × Facts) :=
+  let read := "dev.longe.notes.read@1"
+  let files := "longe.files@1"
+  [ ("provides", [], { baseline with provides := [read] }),
+    ("consumes", [], { baseline with consumes := [read] }),
+    ("supersedes", [], { baseline with provides := [read], supersedes := [read] }),
+    ("both-sides", [], { baseline with provides := [read], consumes := [read, "dev.longe.notes.read@2"] }),
+    ("supersedes-not-provided", [], { baseline with provides := ["dev.longe.notes.read@2"], supersedes := [read] }),
+    ("supersedes-only-consumed", [], { baseline with consumes := [read], supersedes := [read] }),
+    ("provides-twice", [], { baseline with provides := [read, read] }),
+    ("consumes-twice", [], { baseline with consumes := [read, read] }),
+    ("supersedes-twice", [], { baseline with provides := [read], supersedes := [read, read] }),
+    ("bad-name", [], { baseline with provides := ["notes.read@1"] }),
+    ("bad-name-consumed", [], { baseline with consumes := ["dev.longe.notes.read"] }),
+    ("reserved-provided", [], { baseline with provides := [files] }),
+    ("reserved-consumed", [], { baseline with consumes := [files] }),
+    ("reserved-superseded", [], { baseline with provides := [files], supersedes := [files] }),
+    ("reserved-registered", [files], { baseline with consumes := [files] }),
+    ("reserved-other-major", [files], { baseline with consumes := ["longe.files@2"] }),
+    ("bad-name-before-reserved", [], { baseline with provides := ["notes.read@1"], consumes := [files] }),
+    ("incompatible-before-reserved", [], { baseline with contract := ">=3.0.0 <4.0.0", consumes := [files] }),
+    ("replaces-before-interfaces", [], { baseline with declarations := [.replaces], provides := ["notes.read@1"] }) ]
+
 /-- 签名者、开发者模式和试验接口的组合。 -/
 def trustContexts : List (String × Signer × Bool × List String × List String) :=
   [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s =>
@@ -166,7 +210,11 @@ def inspectVectors : List String :=
   let dropped := [("ok-1", baseline), ("ok-2", v2)].map fun (cname, p) =>
     let h : HostFacts := { mode := false, registered := [], contracts := withoutFirst }
     vec "inspect" s!"without-1-{cname}" (factsJson h p) (strJson (verdictText (inspect h p)))
-  main ++ envelope ++ dropped
+  -- R-29。开发者模式不放宽接口声明：两种开关答复相同。
+  let interfaces := [false, true].flatMap fun m => interfaceVariants.map fun (cname, known, p) =>
+    let h : HostFacts := { mode := m, registered := [], contracts := registry, interfaces := known }
+    vec "inspect" s!"interface-{if m then "on" else "off"}-{cname}" (factsJson h p) (strJson (verdictText (inspect h p)))
+  main ++ envelope ++ dropped ++ interfaces
 
 /-! ## 升级与恢复 -/
 
@@ -236,7 +284,7 @@ def packVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "admission-vectors.json"
-    vectors := rangeVectors ++ selectVectors ++ capVectors ++ inspectVectors ++ updateVectors ++ reinstallVectors ++
+    vectors := rangeVectors ++ selectVectors ++ capVectors ++ interfaceVectors ++ inspectVectors ++ updateVectors ++ reinstallVectors ++
       packVectors }
 
 end Formal.Admission

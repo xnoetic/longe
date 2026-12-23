@@ -19,7 +19,11 @@ public sealed record Dependency(string Publisher, string PackageId, string Versi
 public sealed record ApplicationManifest(string PackageId, string Name, string Version,
     string Kind, string Entry, string Contract, string[] Capabilities,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dependency[]? Dependencies = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Experimental = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Experimental = null,
+    // R-29. Interfaces opened to others, interfaces wanted, and the opened ones that take over.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProvidedInterface[]? Provides = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConsumedInterface[]? Consumes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Supersedes = null);
 
 /// <summary>What the folder or archive bytes say, before any signature: the facts R-11 needs apart
 /// from the envelope and the signer, and the parsed application when its fields are well formed.</summary>
@@ -36,7 +40,8 @@ public sealed partial class VerifiedPackage
 
     // R-11. The only top-level fields. Names are exact and case-sensitive.
     private static readonly HashSet<string> Fields =
-        ["packageId", "name", "version", "kind", "entry", "contract", "capabilities", "dependencies", "experimental"];
+        ["packageId", "name", "version", "kind", "entry", "contract", "capabilities", "dependencies", "experimental",
+         "provides", "consumes", "supersedes"];
     private static readonly string[] RequiredFields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities"];
 
@@ -178,7 +183,7 @@ public sealed partial class VerifiedPackage
         return items.ToArray();
     }
 
-    // R-11, R-16. Exactly the known fields, each with its type. Unknown, repeated or mistyped is BAD_PACKAGE.
+    // R-11, R-16, R-29. Exactly the known fields, each with its type. Unknown, repeated or mistyped is BAD_PACKAGE.
     private static ApplicationManifest? Strict(JsonElement root, string fingerprint)
     {
         var names = root.EnumerateObject().Select(p => p.Name).ToArray();
@@ -219,7 +224,15 @@ public sealed partial class VerifiedPackage
             experimental = Strings(trial);
             if (experimental == null) return null;
         }
-        return new ApplicationManifest(packageId!,name!,version!,kind,entry,contract,capabilities,dependencies,experimental);
+        // R-29. Structure, scope and one-or-many here; the interface names in Admission.Formed.
+        ProvidedInterface[]? provides = null;
+        if (root.TryGetProperty("provides",out var open) && (provides = Interfaces.Provides(open)) == null) return null;
+        ConsumedInterface[]? consumes = null;
+        if (root.TryGetProperty("consumes",out var wanted) && (consumes = Interfaces.Consumes(wanted)) == null) return null;
+        string[]? supersedes = null;
+        if (root.TryGetProperty("supersedes",out var taking) && (supersedes = Interfaces.Supersedes(taking)) == null) return null;
+        return new ApplicationManifest(packageId!,name!,version!,kind,entry,contract,capabilities,dependencies,experimental,
+            provides,consumes,supersedes);
     }
 
     // R-11..R-16, R-22. Everything the bytes say, independent of who signed them. `outer` is the
@@ -273,7 +286,12 @@ public sealed partial class VerifiedPackage
             }
             var fields = app != null && archive != null;
             return new Examined(new PackageFacts(true,Signer.Unknown,declarations,outdated,fields,contract,
-                    app?.Capabilities ?? [],app?.Experimental ?? []),
+                    app?.Capabilities ?? [],app?.Experimental ?? [])
+                {
+                    Provides=(app?.Provides ?? []).Select(x => x.Interface).ToArray(),
+                    Consumes=(app?.Consumes ?? []).Select(x => x.Interface).ToArray(),
+                    Supersedes=app?.Supersedes ?? []
+                },
                 fields ? app : null,archive,html);
         }
     }

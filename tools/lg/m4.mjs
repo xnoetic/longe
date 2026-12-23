@@ -7,7 +7,8 @@ import { pack } from './local.mjs'
 
 // S-12 to S-25. Synthetic M4 samples in a fresh temp folder, never installed. Signed packages show a
 // dependency, a same-version reinstall and an upgrade past a dependent's range. The unsigned folders
-// are refused by packing with an itemized reason. Signing needs developer mode, like lg pack (R-24).
+// are refused by packing with an itemized reason. S-28 to S-39: two applications that can be wired, a third
+// that takes over, and versions that change what was agreed. Signing needs developer mode, like lg pack (R-24).
 const sample = name => join(root,'tests','applications',name)
 
 function copy(folder, from, name, change, html = text => text) {
@@ -42,6 +43,18 @@ export function m4Seed() {
     // S-17. A newer notes leaves the range tasks accepts: refused while tasks is enabled.
     sign('notes-2.0.0','notebook',m => ({ ...m,version:'2.0.0' }),
       { action:'upgrade',refusedWhileTasksEnabled:'DEPENDED_ON' })
+    // S-28, S-39. One opens an interface, the other wants it. Nothing works until the owner confirms.
+    const lines = 'dev.longe.wired.notes.lines@1'
+    sign('wired-notes','wired-notes',m => m,{ action:'install',opens:lines })
+    sign('wired-tasks','wired-tasks',m => m,{ action:'install',wants:lines,refusedUntilConfirmed:'WIRING_MISSING' })
+    // S-35. A third one with the same structure takes over whoever is wired to the first.
+    const memo = m => ({ ...m,packageId:'dev.longe.wired.memo',name:'接线便签',supersedes:[lines] })
+    sign('wired-memo','wired-notes',memo,{ action:'install',takesOver:lines },text => text.replaceAll('接线随记','接线便签'))
+    // S-31, S-32. Wider than what was agreed, and an interface that is withdrawn.
+    sign('wired-tasks-wider','wired-tasks',m => ({ ...m,version:'1.1.0',consumes:[{ ...m.consumes[0],scope:['find','count'] }] }),
+      { action:'upgrade',refusedAfterwards:'WIRING_RECONFIRM' })
+    sign('wired-notes-withdrawn','wired-notes',({ provides,...m }) => ({ ...m,version:'2.0.0' }),
+      { action:'upgrade',refusedAfterwards:'WIRING_MISSING' })
     // S-12 to S-14. Packing refuses these folders, signs nothing and says why.
     const sources = [
       ['themed',m => ({ ...m,themes:[] }),{ refused:'UNSUPPORTED_DECLARATION',detail:['themes'] }],

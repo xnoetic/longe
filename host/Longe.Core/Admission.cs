@@ -78,6 +78,8 @@ internal sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEn
 /// supported contract versions. Never another application's state.</summary>
 public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered, IReadOnlyList<Contract> Contracts)
 {
+    /// <summary>R-29. Interfaces named by Longe itself. None is registered yet.</summary>
+    public IReadOnlyCollection<string> Interfaces { get; init; } = Admission.Interfaces;
     /// <summary>R-22. Developer mode off, with this Longe's registries.</summary>
     public static HostFacts Closed => new(false, Admission.Registered, Admission.Registry);
     public static HostFacts Open => new(true, Admission.Registered, Admission.Registry);
@@ -85,7 +87,13 @@ public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered
 
 /// <summary>What the bytes say, as established by the envelope, signature and strict JSON checks.</summary>
 public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<Declaration> Declarations,
-    bool Outdated, bool Fields, string Contract, IReadOnlyList<string> Capabilities, IReadOnlyList<string> Experimental);
+    bool Outdated, bool Fields, string Contract, IReadOnlyList<string> Capabilities, IReadOnlyList<string> Experimental)
+{
+    // R-29. The interface names in the three optional fields.
+    public IReadOnlyList<string> Provides { get; init; } = [];
+    public IReadOnlyList<string> Consumes { get; init; } = [];
+    public IReadOnlyList<string> Supersedes { get; init; } = [];
+}
 
 /// <summary>Accepted with its contract, or rejected with a code and its itemized detail.</summary>
 public sealed record AdmissionVerdict(Contract? Accepted, string Code, IReadOnlyList<string> Detail)
@@ -94,7 +102,7 @@ public sealed record AdmissionVerdict(Contract? Accepted, string Code, IReadOnly
     internal static AdmissionVerdict Reject(string code, IReadOnlyList<string>? detail = null) => new(null, code, detail ?? []);
 }
 
-/// <summary>R-11..R-15, R-22, R-24. The single admission decision shared by preview, commit, trial,
+/// <summary>R-11..R-15, R-22, R-24, R-29. The single admission decision shared by preview, commit, trial,
 /// startup re-check, enable, the bundled catalogue and packing. Mapping: Formal.Admission.</summary>
 public static class Admission
 {
@@ -103,6 +111,9 @@ public static class Admission
 
     /// <summary>M4-25 is open: no experimental interface is registered yet.</summary>
     public static readonly IReadOnlyCollection<string> Registered = [];
+
+    /// <summary>R-29, D-74 first point. No interface of Longe's own is registered yet.</summary>
+    public static readonly IReadOnlyCollection<string> Interfaces = [];
 
     public static readonly IReadOnlyList<Declaration> Order =
         [Declaration.Patches, Declaration.Replaces, Declaration.Assembly, Declaration.Sensors,
@@ -158,15 +169,30 @@ public static class Admission
     public static bool ExperimentalAllowed(HostFacts host, IReadOnlyList<string> experimental) =>
         experimental.Count == 0 || host.Mode && experimental.All(host.Registered.Contains);
 
+    private static bool Distinct(IReadOnlyList<string> names) =>
+        names.Distinct(StringComparer.Ordinal).Count() == names.Count;
+
+    /// <summary>R-29 (formed). Every interface name is well written, none twice in one field, and the
+    /// application only supersedes what it provides.</summary>
+    public static bool Formed(PackageFacts p) =>
+        p.Provides.Concat(p.Consumes).Concat(p.Supersedes).All(Core.Interfaces.Named) &&
+        Distinct(p.Provides) && Distinct(p.Consumes) && Distinct(p.Supersedes) &&
+        p.Supersedes.All(p.Provides.Contains);
+
+    /// <summary>R-29 (known). Names starting with <c>longe.</c> must be registered by this Longe.</summary>
+    public static bool Known(IReadOnlyCollection<string> interfaces, PackageFacts p) =>
+        p.Provides.Concat(p.Consumes).All(name => !Core.Interfaces.Reserved(name) || interfaces.Contains(name));
+
     // Mapping: formalCheck. Independent of developer mode and of the experimental registry.
-    private static AdmissionVerdict FormalCheck(IReadOnlyList<Contract> contracts, PackageFacts p)
+    private static AdmissionVerdict FormalCheck(HostFacts host, PackageFacts p)
     {
         if (p.Declarations.Count > 0)
             return AdmissionVerdict.Reject("UNSUPPORTED_DECLARATION", Listed(p.Declarations).Select(Name).ToArray());
         if (p.Outdated) return AdmissionVerdict.Reject("OUTDATED_MANIFEST");
-        if (VersionRange.ParseContract(p.Contract) is not { } range || !p.Fields) return AdmissionVerdict.Reject("BAD_PACKAGE");
-        if (Select(contracts, range) is not { } contract) return AdmissionVerdict.Reject("INCOMPATIBLE");
-        return Allowed(contract.Version, p.Capabilities) ? AdmissionVerdict.Accept(contract) :
+        if (VersionRange.ParseContract(p.Contract) is not { } range || !p.Fields || !Formed(p))
+            return AdmissionVerdict.Reject("BAD_PACKAGE");
+        if (Select(host.Contracts, range) is not { } contract) return AdmissionVerdict.Reject("INCOMPATIBLE");
+        return Allowed(contract.Version, p.Capabilities) && Known(host.Interfaces, p) ? AdmissionVerdict.Accept(contract) :
             AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
     }
 
@@ -176,7 +202,7 @@ public static class Admission
     {
         if (!p.Envelope) return AdmissionVerdict.Reject("BAD_PACKAGE");
         if (!Trusted(host, p.Signer)) return AdmissionVerdict.Reject("BAD_SIGNATURE");
-        var middle = FormalCheck(host.Contracts, p);
+        var middle = FormalCheck(host, p);
         if (middle.Accepted == null) return middle;
         return ExperimentalAllowed(host, p.Experimental) ? middle : AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
     }

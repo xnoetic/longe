@@ -192,6 +192,8 @@ import Formal
 #print axioms Formal.LiupeiReins.drift_withdraws
 #print axioms Formal.Admission.formalCheck_accept
 #print axioms Formal.Admission.accepted_iff
+#print axioms Formal.Admission.accepted_interfaces
+#print axioms Formal.Admission.interfaces_relax_nothing
 #print axioms Formal.Admission.declarations_dominate
 #print axioms Formal.Admission.declarations_never_accepted
 #print axioms Formal.Admission.listed_exact
@@ -354,6 +356,8 @@ import Formal
 #print axioms Formal.Wiring.unmarked_keeps_direction
 #print axioms Formal.Wiring.undeclared_takes_nothing
 #print axioms Formal.Wiring.upgrade_takes_nothing
+#print axioms Formal.Wiring.failed_first_install_is_an_install
+#print axioms Formal.Wiring.restore_takes_nothing
 #print axioms Formal.Wiring.taken_is_declared
 #print axioms Formal.Wiring.stale_preview_changes_nothing
 #print axioms Formal.Wiring.grant_points
@@ -362,6 +366,9 @@ import Formal
 #print axioms Formal.Wiring.revoked_other
 #print axioms Formal.Wiring.boot_keeps_settled
 #print axioms Formal.Wiring.only_the_user_redirects
+#print axioms Formal.Wiring.step_settled
+#print axioms Formal.Wiring.step_isMany_false
+#print axioms Formal.Wiring.revoked_default_stays_revoked_any
 #print axioms Formal.Wiring.revoked_default_stays_revoked
 #print axioms Formal.Wiring.grant_dropped
 #print axioms Formal.Wiring.step_dropped
@@ -387,6 +394,12 @@ import Formal
 #print axioms Formal.Wiring.user_withdrawal_voids
 #print axioms Formal.Wiring.pruneVoid_keeps_status
 #print axioms Formal.Wiring.pruneVoid_keeps_current
+#print axioms Formal.Wiring.answered_by_current_or_itself
+#print axioms Formal.Wiring.own_part_answers_while_laid_off
+#print axioms Formal.Wiring.own_part_answers_after_taker_uninstall
+#print axioms Formal.Wiring.without_own_part_nobody_steps_in
+#print axioms Formal.Wiring.current_answers_unless_laid_off
+#print axioms Formal.Wiring.pruneVoid_keeps_answering
 #print axioms Formal.Wiring.pruneVoid_keeps_taken
 #print axioms Formal.Wiring.pruneVoid_keeps_begin
 #print axioms Formal.Wiring.pruneVoid_keeps_delivers
@@ -407,6 +420,9 @@ import Formal
 #print axioms Formal.Wiring.delivered_is_current
 #print axioms Formal.Wiring.step_passed
 #print axioms Formal.Wiring.run_passed
+#print axioms Formal.Wiring.step_gen
+#print axioms Formal.Wiring.run_gen
+#print axioms Formal.Wiring.installed_once_restores_quietly
 #print axioms Formal.Wiring.late_result_is_dropped
 #print axioms Formal.Wiring.step_forgets
 #print axioms Formal.Wiring.dropped_consent_never_delivers

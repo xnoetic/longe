@@ -20,15 +20,25 @@ public sealed record CenterView(string View, AppSummary[] Applications, RuntimeV
 // contract version, who signed it and the experimental interfaces it uses.
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
     string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal,
-    DependencyStatus[]? Dependencies=null, string? Contract=null, Signer Signer=Signer.Bundled, string[]? Experimental=null);
+    DependencyStatus[]? Dependencies=null, string? Contract=null, Signer Signer=Signer.Bundled, string[]? Experimental=null)
+{
+    // R-34. Which applications this install takes over an interface of, and from whom.
+    public TakeoverLine[] Takeover { get; init; } = [];
+    // R-33. Which applications lose an interface with this version.
+    public LosingLine[] Losing { get; init; } = [];
+}
+// R-34. Takeover repeats the list the preview showed. The commit compares it with the list at that moment.
 public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
-    TrialResult? Trial = null);
+    TrialResult? Trial = null, WiringMark[]? Takeover = null);
 public sealed record TrialResult(string Stamp, bool Ready);
 // R-10. The original window sends back exactly the command it confirmed.
 public sealed record VoidRequest(string Key, Command Change);
 public sealed record TrialPage(string Stamp, string Html, string[] Capabilities, string? Text, long Revision);
 public sealed record OpenedApplication(string Key, string Html, string Version, long Generation,
-    string Token, string[] Capabilities);
+    string Token, string[] Capabilities,
+    // R-31. It opens or wants interfaces, so its page takes part in wiring.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool Wired = false);
 public sealed record AppCall(string Key, long Generation, string Token, string Operation, DraftEdit? Edit = null);
 
 // S-1..S-9. One process lease, independent application journals. The directory is a projection,
@@ -177,6 +187,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 }
             }
             if (unavailable) return;
+            LoadWiring();
             // R-23, R-28. An interrupted close of developer mode finishes before any re-check,
             // unless storage is paused (then start stays read-only and ResumeAsync finishes it).
             if (storage?.Snapshot.AdmissionPaused != true)
@@ -197,6 +208,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                     damaged = true;
                 }
             }
+            lock (crossApp) GiveDefaults();
         }
         finally
         {
@@ -238,6 +250,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 // One unreadable application must not hold back the others. It stays in the list.
                 catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException) { }
             }
+            lock (crossApp) GiveDefaults();
         }
         finally { resuming.Release(); }
     }
@@ -250,34 +263,42 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     private async Task SynchronizeAsync(string key, Slot slot)
     {
-        var current = slot.Service.State();
-        bool live = current.State == "active" && current.Pending == null;
-        if (live && slot.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
-            runtime.Lookup(key)?.Info.Generation == current.Generation) return;
-        await UnmountSlotAsync(slot,SlotRuntime.Empty);
-        if (!live)
-        {
-            var reason = current.State switch
-            {
-                "disabled" => "disabled",
-                "removed" => "uninstalled",
-                "repair" => "damaged",
-                _ => "generation_changed"
-            };
-            views.RevokeApp(key, null, reason);
-            return;
-        }
         try
         {
-            var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
-            slot.Runtime = new SlotRuntime.Mounted(handle,null);
-            views.RevokeApp(key, current.Generation!.Value, "generation_changed");
+            var current = slot.Service.State();
+            bool live = current.State == "active" && current.Pending == null;
+            if (live && slot.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
+                runtime.Lookup(key)?.Info.Generation == current.Generation) return;
+            await UnmountSlotAsync(slot,SlotRuntime.Empty);
+            if (!live)
+            {
+                var reason = current.State switch
+                {
+                    "disabled" => "disabled",
+                    "removed" => "uninstalled",
+                    "repair" => "damaged",
+                    _ => "generation_changed"
+                };
+                views.RevokeApp(key, null, reason);
+                return;
+            }
+            try
+            {
+                var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
+                slot.Runtime = new SlotRuntime.Mounted(handle,null);
+                views.RevokeApp(key, current.Generation!.Value, "generation_changed");
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // Keep the confirmed journal; do not report a missing provider as a running application.
+                slot.Runtime = new SlotRuntime.MountFailed("NOT_READY");
+                views.RevokeApp(key, null, "not_ready");
+            }
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        finally
         {
-            // Keep the confirmed journal; do not report a missing provider as a running application.
-            slot.Runtime = new SlotRuntime.MountFailed("NOT_READY");
-            views.RevokeApp(key, null, "not_ready");
+            // R-34, R-36. A re-enabled taker or changed generation ends any in-flight call that is no longer valid.
+            lock (crossApp) SweepFlights();
         }
     }
 
@@ -366,10 +387,12 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         if (Judge(candidate.Owner,action,candidate) is { } refused) throw refused;
         var rev = state?.Revision ?? 0;
         var generation = state?.Generation ?? 0;
+        var (takeover,losing) = WiringPreview(candidate,action,rev);
         return new Preview(key,candidate.Application!,Included(candidate.Owner)?.Publisher ?? VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
             action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation),
             Statuses(Nodes(),candidate.Owner,candidate.KeyFingerprint,candidate.Requires,candidate.ReliesOnMode),
-            candidate.Contract.Version.ToString(),candidate.Signer,candidate.Experimental.ToArray());
+            candidate.Contract.Version.ToString(),candidate.Signer,candidate.Experimental.ToArray())
+            { Takeover=takeover,Losing=losing };
     }
 
     private Receipt? VoidedInstall(string key, Command command)
@@ -392,6 +415,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             var path = Path.Combine(directory,input.Key);
             if (Directory.Exists(path) || new DirectoryInfo(path).LinkTarget != null)
                 throw new HostError("READ_ONLY");
+            // R-34. A changed takeover list writes nothing, not even the application's directory.
+            lock (crossApp)
+                if (TakeoverChanged(selected.Owner,"install",selected,input.Takeover,out _) is { } refused) throw refused;
             storage?.Require(StorageWork.Change);
             try { DevelopmentProfile.InitializeApp(path,label); }
             catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }
@@ -469,9 +495,13 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         {
             // R-21. The cross-application decision and this application's intent are one update. The
             // lock covers only that synchronous prefix; the trial runs after it is released.
+            // R-34. The takeover list is part of the same decision; what it takes over is committed with the trial's end.
             Task<Receipt> started;
+            TakeoverRow[] rows = [];
             lock (crossApp)
-                started = slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null,CrossCheck(slot));
+                started = slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null,(action,candidate) =>
+                    CrossCheck(slot)(action,candidate) ??
+                    AcceptTakeover(slot.Label.Identity,action,candidate,input.Takeover,out rows),Committing(() => rows));
             var result = await started;
             await SynchronizeAsync(input.Key,slot);
             return result;
@@ -526,7 +556,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             var active = slot.Service.Active();
             var lease = CurrentLease(key,slot,slot.Service.State()) ?? throw new HostError("NO_APP");
             return new OpenedApplication(key,active.Html,active.Version,lease.Info.Generation,lease.Token,
-                lease.Capabilities.ToArray());
+                lease.Capabilities.ToArray(),lease.Provides.Count + lease.Consumes.Count > 0);
         }
         finally { slot.Gate.Release(); }
     }
@@ -679,8 +709,12 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             await modeGate.WaitAsync();
             try
             {
-                var all = slots.Values.ToArray();
-                slots.Clear();
+                Slot[] all;
+                lock (crossApp)
+                {
+                    all = slots.Values.ToArray();
+                    slots.Clear();
+                }
                 foreach (var slot in all)
                 {
                     await slot.Gate.WaitAsync();

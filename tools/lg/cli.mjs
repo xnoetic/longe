@@ -3,6 +3,7 @@ import { meetingSeed } from './meeting.mjs'
 import { m3Ids, m3Seed } from './m3.mjs'
 import { liupeiAgentSeed, liupeiSeed } from './liupei.mjs'
 import { m4Seed } from './m4.mjs'
+import { explainCalls } from './wiring.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 
@@ -43,7 +44,7 @@ async function run() {
   const needsArg = ['api','code','why','data'].includes(cmd)
   if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 ? 2 : Number(needsArg))) usage()
   const [arg] = values
-  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','code NAME','why ACTION','login'],
+  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','code NAME','why ACTION','why call','login'],
     change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
@@ -94,6 +95,8 @@ async function run() {
   const session = await connect()
   if (cmd === 'login' && flags.has('--open'))
     return reply('OK', await openApp(entry, session))
+  // R-6, R-31. The answer a call would get now, read from the same decision.
+  if (cmd === 'why' && arg === 'call') return reply('OK',explainCalls(await session.api('/api/wiring'),values[1]))
   if (cmd === 'why') {
     const state = await session.api('/api/state')
     if (!['install','upgrade','replace','disable','enable','restore','reinstall','uninstall'].includes(arg))
