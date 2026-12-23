@@ -120,9 +120,9 @@ const { lines } = await window.Longe.call('dev.example.notes.lines@1', 'find', {
 程序引用 [Longe.AppWorker](../runtime/app-worker/Longe.AppWorker/WorkerConnection.cs)，告诉它怎样打开私有目录、怎样答复一次请求：
 
 ```csharp
-return await WorkerConnection.RunAsync((home, stop) =>
+return await WorkerConnection.RunAsync((home, _) =>
 {
-    // home 是这款应用自己的目录，已经锁好，别的应用读不到。升级、停用和卸载都不动里面的文件。
+    // home 是这款应用自己的目录，已经锁好，同时只有一个后台程序在用。升级、停用和卸载都不动里面的文件。
     var library = Library.Open(home);
     return Task.FromResult<WorkerAnswer>((request, stop) => library.AnswerAsync(request, stop));
 });
