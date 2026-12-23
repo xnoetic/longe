@@ -36,7 +36,7 @@
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M8 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 清单准入 | 曾迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，已按 [#111](https://github.com/xnoetic/longe/issues/111) 条件 3 删除。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主另写封闭准入，只取纯逻辑：包 ID 规则（[VerifiedPackage](../host/Longe.Core/ArchivePackage.cs)，总长仍以 128 为限，旧规则是 214）和版本范围比较（[Version3、VersionRange](../host/Longe.Core/Admission.cs)）。旧测试和旧模型 Packages/Admission、Packages/SemVer 里适用于宿主格式的用例移进了宿主测试，之后两个工程、它们的原测试和这两个模型一并删除。ABI 判定 `RequireAbi`（`runtime/reuse/src/Longe.PluginPackages/PackageAdmission.Abi.cs`）和能力词表的 `http:<origin>` 规范化（`runtime/reuse/src/Longe.Evolution/CapabilityTypes.cs` 的 `CapabilityVocabulary.HttpCapabilityFor`、`TryParseHttpOrigin`、`SuggestHttpCapability`）M4 用不上，没有移，原样留在 git 历史里，可从迁入它们的提交 `8a66ad5` 取（此后到删除前没有改动）。源规范化留给以后凭证盲注入的代理绑定目的地时再取。Evolution 其余部件归入「不能」 |
 | 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M8 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
-| 技能库：Skill.Library、Skill.Library.Local（中央库、本机发现、外部副本、Git 来源），Longe.Skill 的 SkillDocument、SkillModel、SkillContent，Workspace.Contracts（引擎用它的路径规整） | M8 技能库（D-78） | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。按 #122 收紧了库目录、导出记录目录和本机发现的路径 |
+| 技能库：Skill.Library、Skill.Library.Local（中央库、本机发现、外部副本、Git 来源），Longe.Skill 的 SkillDocument、SkillModel、SkillContent，Workspace.Contracts（引擎用它的路径规整） | M8 技能库（D-78） | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，编进技能库应用的后台程序，随 Longe 一起装上（D-100）。外部副本和 Git 来源还没有接。面板页面照 DESIGN.md 重写，旧的静态页和预览器 SkillMarkdown 没有用：全文照原样显示，不加 Markdig。按 #122 收紧了库目录、导出记录目录和本机发现的路径 |
 | 上面各批与「最好搬」中已迁入沙箱批次对应的旧 Lean 模型 52 个（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征、技能库、沙箱 7 个）及 M1 LocalStorage 的 5 个，共 57 个，连同锚点。清单准入与语义版本两个模型随 M4 批次删除 | M1、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考。配套的缺陷记录没有搬，原件留在旧仓 |
 
 ### 还要搬
@@ -50,7 +50,6 @@
 | 会议：会议主持的七个工具、meeting-web、client-meeting | M8 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
 | 远征：Expedition.Logbook 的账本服务与插件、会话事件摄取、月报与交叉统计、蓝图提交工具和插件目录适配器，Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M8 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
 | 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M8 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
-| 技能库：Skill.Library.Web 的 SkillMarkdown 与面板静态页 | M8 | [D-78](../semantics/decisions.md)、[技能库界面](../semantics/skills/05-ui.md) | 引擎已迁入复用区。预览器 SkillMarkdown 要新加 Markdig 依赖，放在界面一侧还是工作进程一侧等界面定。面板静态页约 820 行只取栏目和交互，按 DESIGN.md 重画 |
 
 M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程；技能库四个工程只另需 Core.Contracts、Http、Subprocess 和 LocalStorage 四个工程。旧 Lean 模型只作建模参考：随代码迁入、现在留下的 57 个（含写作 26 个、沙箱 7 个、远征 5 个、技能库 2 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁，技能另外 4 个模型对应的运行时部件按 D-78 不迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 

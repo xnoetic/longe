@@ -17,7 +17,7 @@ public sealed partial class CenterScenarios
     public async Task D27_OnlyFreshCanPrepareAndOnlyLiveCanOpen(string action)
     {
         var services=new BuiltinServices(home);
-        var bundle=Assert.Single(services.Included).Bundle;
+        var bundle=Assert.Single(services.Included,b=>b.Home).Bundle;
         await using var runtime=new HostRuntime();
         await runtime.StartAsync();
         await using var center=new ApplicationCenter(home,runtime,services);
@@ -44,7 +44,7 @@ public sealed partial class CenterScenarios
         await using var runtime=new HostRuntime();
         await runtime.StartAsync();
         await using var center=new ApplicationCenter(home,runtime,services);
-        var key=center.Inspect(Assert.Single(services.Included).Bundle).Key;
+        var key=center.Inspect(Assert.Single(services.Included,b=>b.Home).Bundle).Key;
         Directory.CreateDirectory(Path.Combine(home,"applications",key));
         await center.StartAsync();
         Assert.Equal("PARTIAL",center.State().Diagnostic);
@@ -69,7 +69,7 @@ public sealed partial class CenterScenarios
         Assert.True(services.Retired("ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd"));
         Assert.True(services.Retired("ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5"));
         Assert.True(services.Retired("ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102"));
-        var current=Assert.Single(services.Included);
+        var current=Assert.Single(services.Included,b=>b.Home);
         Assert.True(services.Retired("ai.longe.workbench@5abaa60304f77f7fec6619ec89b0fe7969c11f44158ccb8b63dddd15c1c2da57"));
         Assert.True(services.Retired("ai.longe.workbench@38a3b94713df6714d686e580c5510d60d8d9d4dc3239fb5ebefc851a1a078926"));
         Assert.True(services.Retired("ai.longe.workbench@07eca7b6a0da8f33a5aef35d182a8813198f6a4d06862c67e56a0c57cf1950cc"));
@@ -133,8 +133,7 @@ public sealed partial class CenterScenarios
             case "mismatch": catalog["skillsSignature"]=catalog["editorSignature"]!.DeepClone(); break;
         }
         var services=new BuiltinServices(home,()=>new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(catalog)));
-        var included=Assert.Single(services.Included);
-        Assert.True(included.Home);
+        var included=Assert.Single(services.Included,b=>b.Home);
         await CheckWorkspaceBinding(services,included.Bundle,workbench:true,skills:proof=="valid");
     }
 
@@ -198,7 +197,7 @@ public sealed partial class CenterScenarios
     public async Task S21_WorkbenchRequiresBothPublisherAndCurrentDigest(bool samePublisher)
     {
         var services=new BuiltinServices(home);
-        var bundled=Assert.Single(services.Included);
+        var bundled=Assert.Single(services.Included,b=>b.Home);
         var package=VerifiedPackage.Inspect(bundled.Bundle,bundled.PublicKey);
         var other=VerifiedPackage.Inspect(Make("other"),author.ExportSubjectPublicKeyInfo());
         var identity=samePublisher ? package.Owner : "ai.longe.workbench@"+other.KeyFingerprint;
@@ -227,7 +226,7 @@ public sealed partial class CenterScenarios
     public async Task D27_RetiredIdentityCanOnlyExportItsOwnHistory(string? action,string expected)
     {
         var services=new BuiltinServices(home);
-        var package=Make("previous",scopes:["sessions@1"],api:2,data:2);
+        var package=Make("previous",scopes:["sessions@1"],api:2,data:2,package:"ai.longe.workbench");
         var identity=VerifiedPackage.Inspect(package,author.ExportSubjectPublicKeyInfo()).Owner;
         var session=Guid.NewGuid().ToString("N");
         const string text="prior-edition-draft";
@@ -258,7 +257,7 @@ public sealed partial class CenterScenarios
         Assert.Equal(archive,await next.ExportSessionsAsync(prior.Key));
         await Assert.ThrowsAsync<HostError>(()=>next.OpenAsync(prior.Key));
         await Assert.ThrowsAsync<HostError>(()=>next.InvokeAsync(Message(prior)));
-        var fresh=Choose(next,Assert.Single(services.Included).Bundle);
+        var fresh=Choose(next,Assert.Single(services.Included,b=>b.Home).Bundle);
         Assert.NotEqual(prior.Key,fresh.Key);
         await next.ApplyAsync(fresh);
         var page=await next.OpenAsync(fresh.Key);
@@ -275,7 +274,7 @@ public sealed partial class CenterScenarios
     {
         var services=new BuiltinServices(home);
         string[] scopes=["sessions@1","agent@1","models@1"];
-        var package=Make("previous",scopes:scopes,api:2,data:2);
+        var package=Make("previous",scopes:scopes,api:2,data:2,package:"ai.longe.workbench");
         var identity=VerifiedPackage.Inspect(package,author.ExportSubjectPublicKeyInfo()).Owner;
         var session=Guid.NewGuid().ToString("N");
         ServiceRequest Owner(OpenedApplication page,string operation,object input)=>
@@ -299,7 +298,7 @@ public sealed partial class CenterScenarios
         await engine.StartAsync();
         await using var next=new ApplicationCenter(home,engine,new NextEdition(services,identity));
         await next.StartAsync();
-        var bundled=Choose(next,Assert.Single(services.Included).Bundle);
+        var bundled=Choose(next,Assert.Single(services.Included,b=>b.Home).Bundle);
         await next.ApplyAsync(bundled);
         var page=await next.OpenAsync(bundled.Key);
         Assert.Equal(["deepseek"],await Routes(next,page));
@@ -356,10 +355,10 @@ public sealed partial class CenterScenarios
             await runtime.StartAsync();
             await using var center=new ApplicationCenter(home,runtime,services);
             await center.StartAsync();
-            var bundled=Choose(center,Assert.Single(services.Included).Bundle);
+            var bundled=Choose(center,Assert.Single(services.Included,b=>b.Home).Bundle);
             bundledKey=bundled.Key;
-            currentOwner=VerifiedPackage.Inspect(Assert.Single(services.Included).Bundle,
-                Assert.Single(services.Included).PublicKey).Owner;
+            currentOwner=VerifiedPackage.Inspect(Assert.Single(services.Included,b=>b.Home).Bundle,
+                Assert.Single(services.Included,b=>b.Home).PublicKey).Owner;
             await center.ApplyAsync(bundled);
             var page=await center.OpenAsync(bundled.Key);
             var list=(JsonElement)await center.InvokeAsync(Message(page));
@@ -445,7 +444,7 @@ public sealed partial class CenterScenarios
             await runtime.StartAsync();
             await using var center=new ApplicationCenter(home,runtime,services);
             await center.StartAsync();
-            var bundled=Choose(center,Assert.Single(services.Included).Bundle);
+            var bundled=Choose(center,Assert.Single(services.Included,b=>b.Home).Bundle);
             await center.ApplyAsync(bundled);
             var page=await center.OpenAsync(bundled.Key);
             var routes=((JsonElement)await center.DecideAsync(Message(page,"providers") with
@@ -506,7 +505,7 @@ public sealed partial class CenterScenarios
             if (damaged) File.CreateSymbolicLink(Path.Combine(sessions,"link"),events);
         }
         var services=new BuiltinServices(home);
-        var bundle=Assert.Single(services.Included);
+        var bundle=Assert.Single(services.Included,b=>b.Home);
         var owner=VerifiedPackage.Inspect(bundle.Bundle,bundle.PublicKey).Owner;
         var failure=Assert.Throws<HostError>(()=>services.Store(home,owner,Path.Combine(home,"fallback")));
         Assert.Equal("UNAVAILABLE",failure.Code);

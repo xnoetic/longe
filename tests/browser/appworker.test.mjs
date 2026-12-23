@@ -2,34 +2,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { root } from '../../tools/lg/client.mjs'
-import { act, app, begin, fixture, install, manage, modal, press, row, shots, stands, trusted, visit, wire, wireAct } from './apps-harness.mjs'
+import { act, app, begin, fixture, install, manage, modal, press, row, shelf, shelved, ship, shots, stands, take, trusted, until, visit, wire, wireAct } from './apps-harness.mjs'
 
 // S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it: real pages, the
 // real Host and a real process. What goes wrong inside a call is in tests/Longe.Host.Tests/AppWorkerScenarios.cs.
-const name = '后台随记'
-const program = join(root,'tests/Longe.AppWorker.Sample/bin/Debug/net10.0')
-
-// One version in the folder the fixture reads as Longe's own catalogue. `mode` makes it fail in one way.
-function ship(own,version,mode) {
-  const folder = join(own.dir,'shelf','notes'), source = join(root,'tests/applications/worker-notes')
-  assert.ok(existsSync(join(program,'Longe.AppWorker.Sample.dll')),'Build tests/Longe.AppWorker.Sample first')
-  mkdirSync(join(folder,'program'),{ recursive:true })
-  for (const file of readdirSync(program).filter(f => f.endsWith('.dll'))) cpSync(join(program,file),join(folder,'program',file))
-  if (mode) writeFileSync(join(folder,'program','mode.' + mode + '.dll'),mode)
-  const manifest = JSON.parse(readFileSync(join(source,'longe-plugin.json'),'utf8'))
-  writeFileSync(join(folder,'longe-plugin.json'),JSON.stringify({ ...manifest,version }))
-  cpSync(join(source,'notes.html'),join(folder,'notes.html'))
-}
+const name = shelved
 const alive = pid => { try { process.kill(pid,0); return true } catch { return false } }
-async function until(done,what) {
-  for (let i = 0; !await done(); i++) {
-    assert.ok(i < 300,'Still waiting: ' + what)
-    await new Promise(go => setTimeout(go,50))
-  }
-}
 const detail = async page => {
   await row(page,name).getByRole('button',{ name:'管理' + name }).click()
   await modal(page).getByRole('heading',{ name }).waitFor()
@@ -42,19 +23,11 @@ async function turn(page,to) {
   await row(page,to).getByRole('button',{ name:'打开',exact:true }).click()
   await app(page).getByRole('heading',{ name:to }).waitFor()
 }
-// From the bundled list, as the owner would.
-async function take(page) {
-  await page.locator('#firstBundled:visible,#bundled:visible').first().click()
-  await modal(page).locator('#actions .primary').waitFor().catch(async error => {
-    throw new Error('No preview: ' + await page.locator('#note').textContent() + ' / ' + await modal(page).textContent(),{ cause:error })
-  })
-}
 
 test('S-40, S-43, S-44 / a background program answers with its page closed, and its files are the owner\'s to take', { timeout:240000 }, async t => {
   const own = await begin(t)
-  mkdirSync(join(own.dir,'shelf'))
   ship(own,'1.0.0')
-  const host = await fixture(t,own,[join(own.dir,'shelf')])
+  const host = await fixture(t,own,[shelf(own)])
   let page = await host.start()
 
   // R-37. What it adds is said before anything is installed.
@@ -195,7 +168,6 @@ test('S-40, S-43, S-44 / a background program answers with its page closed, and 
 
 test('S-42, S-45 / a background program that does not come up says why and waits for the owner', { timeout:240000 }, async t => {
   const own = await begin(t)
-  mkdirSync(join(own.dir,'shelf'))
   // It comes up once a file named ok is in its folder. The trial runs somewhere else and passes.
   ship(own,'1.0.0','flaky')
   // S-45, R-37. Packing one of the owner's own is refused before anything is signed.
@@ -206,7 +178,7 @@ test('S-42, S-45 / a background program that does not come up says why and waits
   assert.throws(() => own.run('./lg','pack',mine,join(own.dir,'mine.longe'),'--write'),e => JSON.parse(e.stdout).code === 'WORKER_NOT_ALLOWED')
   assert.equal(existsSync(join(own.dir,'mine.longe')),false)
 
-  const host = await fixture(t,own,[join(own.dir,'shelf')])
+  const host = await fixture(t,own,[shelf(own)])
   const page = await host.start()
   await take(page)
   await modal(page).locator('#actions .primary').click()

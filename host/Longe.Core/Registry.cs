@@ -32,6 +32,11 @@ public sealed record Registry(
     public static Registry NewProfile(string identity) =>
         new(1, identity, "fresh", 0, 0, null, null, []);
 
+    // R-31, R-33. This record as wiring sees it. Whether anything is there to answer is not recorded.
+    internal WiringNode Node(string fingerprint, bool serving = false) =>
+        new(Identity,State,Pending != null,serving,Generation,Revision,fingerprint,Wiring,
+            Receipts.LastOrDefault(x => x is { Action:"uninstall",Phase:"applied" })?.Revision ?? 0);
+
     internal static string HashCopy(SignedBundle? bundle) =>
         VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(bundle, DevelopmentProfile.Json));
 

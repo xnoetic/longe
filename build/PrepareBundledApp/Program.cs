@@ -1,84 +1,240 @@
+using System.Diagnostics;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Longe.Agent;
 using Longe.Core;
 using Longe.LocalStorage;
 using Longe.PluginArtifacts;
 
-// Development fixture only. The private part exists only in this process. Recreating a
-// fixture changes its publisher, so ordinary builds verify the existing archive instead.
-const string file="apps/development-catalog.json";
-const string retiredFile="apps/retired-workbench-identities.json";
-const string folder="apps/workbench";
-// D-28. Keep sources reviewable and deliver exactly the same two signed files.
-// Only named local modules are allowed. No runtime loader or extra sandbox origin.
-var source=await PluginArtifactArchive.ReadDirectoryAsync(folder);
-string[] modules=["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","render.js","projection.js","trajectory.js",
-    "conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","workbench.js"];
-var html=source.ReadText("index.html");
-if (source.Paths.Count!=modules.Length+2) throw new InvalidDataException("Unexpected workbench source.");
-foreach (var name in modules)
+// D-28, D-100. The applications that come with Longe. Their sources stay reviewable, and what is delivered is exactly
+// the two signed files of each, plus the program of the one that brings one.
+//   dotnet run --project build/PrepareBundledApp
+//     compares what is signed with the sources. Ordinary builds do this and never sign.
+//   dotnet run --project build/PrepareBundledApp -- workbench|skills --write [--rotate-development-fixture]
+//     signs one of them. Development fixtures only: the private part of the key exists only in this process, so
+//     signing again changes the publisher, and that has to be asked for.
+var (which,write,rotate) = args switch
 {
-    var marker="/* @"+name+" */";
-    var module=source.ReadText(name);
-    if (html.Split(marker,StringSplitOptions.None).Length!=2 ||
-        module.Contains("</script",StringComparison.OrdinalIgnoreCase) ||
-        module.Contains("</style",StringComparison.OrdinalIgnoreCase))
-        throw new InvalidDataException("Invalid inline module: "+name);
-    html=html.Replace(marker,module,StringComparison.Ordinal);
-}
-var snapshot=LocalContentSnapshot.FromFiles(new Dictionary<string,byte[]>
+    [] => ((string?)null,false,false),
+    ["workbench" or "skills","--write"] => (args[0],true,false),
+    ["workbench" or "skills","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills --write [--rotate-development-fixture]"),
+};
+if (which is null or "workbench") await WorkbenchAsync();
+if (which is null or "skills") await SkillLibraryAsync();
+
+async Task WorkbenchAsync()
 {
-    [PluginArtifactArchive.ManifestPath]=source.ReadBytes(PluginArtifactArchive.ManifestPath),
-    ["index.html"]=Encoding.UTF8.GetBytes(html)
-});
-var manifest=snapshot.ReadText(PluginArtifactArchive.ManifestPath);
-var editor=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
-var descriptor=Encoding.UTF8.GetBytes("documents@1/"+editor);
-if (args is ["--write"] || args is ["--write","--rotate-development-fixture"])
-{
-    if (File.Exists(file) && args.Length<2) throw new InvalidOperationException("A new fixture changes the development publisher.");
-    using var signer=ECDsa.Create(ECCurve.NamedCurves.nistP256);
-    byte[] Sign(byte[] value)=>signer.SignData(value,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-    var bytes=PluginArtifactArchive.Encode(snapshot);
-    var bundle=new SignedBundle(manifest,Convert.ToBase64String(Sign(bytes)),Archive:Convert.ToBase64String(bytes));
-    var publicKey=signer.ExportSubjectPublicKeyInfo();
-    var package=VerifiedPackage.Inspect(bundle,publicKey);
-    var built=new Distribution(publicKey,bundle,editor,Sign(descriptor),Sign(AgentDesk.BundledSkillDescriptor(package.Digest)));
-    if (args.Length==2 && File.Exists(file))
+    const string file = "apps/development-catalog.json";
+    var (snapshot,manifest) = await AssembleAsync("apps/workbench",["workbench.css","trajectory.css","liupei.css","files.css","attachments.css",
+        "render.js","projection.js","trajectory.js","conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js",
+        "files.js","skills.js","liupei.js","workbench.js"]);
+    var editor = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
+    var descriptor = Encoding.UTF8.GetBytes("documents@1/" + editor);
+    if (write)
     {
-        using var previous=JsonDocument.Parse(File.ReadAllBytes(file));
-        var previousKey=Convert.FromBase64String(previous.RootElement.GetProperty("publicKey").GetString()!);
-        var previousBundle=previous.RootElement.GetProperty("bundle").Deserialize<SignedBundle>(DevelopmentProfile.Json)!;
+        using var signer = Signer(file);
+        var (package,bundle) = Seal(signer,snapshot,manifest);
+        Retire(file,"apps/retired-workbench-identities.json",package.Owner);
+        Save(file,new Distribution(signer.ExportSubjectPublicKeyInfo(),bundle,editor,Sign(signer,descriptor),
+            Sign(signer,AgentDesk.BundledSkillDescriptor(package.Digest))));
+    }
+    var expected = Load<Distribution>(file);
+    var actual = Compare(expected.Bundle,expected.PublicKey,snapshot,manifest,file);
+    using var verifier = ECDsa.Create();
+    verifier.ImportSubjectPublicKeyInfo(expected.PublicKey,out _);
+    bool Signed(byte[] value,byte[]? signature) => signature != null &&
+        verifier.VerifyData(value,signature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+    if (expected.Editor != editor || !Signed(descriptor,expected.EditorSignature)) throw new InvalidDataException("Stale bundled editor.");
+    if (!Signed(AgentDesk.BundledSkillDescriptor(actual.Digest),expected.SkillsSignature)) throw new InvalidDataException("Stale bundled skills.");
+    Console.WriteLine("Verified bundled application, skills and document service");
+}
+
+// D-78, D-99, R-37. Its page and its background program. The program is compiled once, when it is signed: compiling it
+// again need not give the same bytes, and the manifest names the ones that were signed. What it was compiled from is
+// recorded beside it, so sources that moved on are noticed.
+async Task SkillLibraryAsync()
+{
+    const string file = "apps/skills-catalog.json", archive = "apps/skills-program.zip";
+    const string project = "runtime/reuse/src/Longe.Skill.Worker/Longe.Skill.Worker.csproj";
+    var (source,manifest) = await AssembleAsync("apps/skills",["skills.css","compare.js","skills.js"]);
+    var sources = Sources(project);
+    if (write)
+    {
+        using var signer = Signer(file);
+        var program = await CompileAsync(project);
+        var (snapshot,named) = Name(source,manifest,program);
+        var (package,bundle) = Seal(signer,snapshot,named);
+        Retire(file,"apps/retired-skills-identities.json",package.Owner);
+        File.WriteAllBytes(archive,program);
+        Save(file,new Parcel(signer.ExportSubjectPublicKeyInfo(),bundle,sources));
+    }
+    var expected = Load<Parcel>(file);
+    var (delivered,stated) = Name(source,manifest,File.ReadAllBytes(archive));
+    Compare(expected.Bundle,expected.PublicKey,delivered,stated,file);
+    if (expected.Source != sources) throw new InvalidDataException("The program of the skill library is older than its sources. Sign it again.");
+    Console.WriteLine("Verified skill library and its program");
+
+    // The digest belongs to one archive, so it is not in the reviewed manifest.
+    static (LocalContentSnapshot,string) Name(LocalContentSnapshot page,string manifest,byte[] program)
+    {
+        var node = JsonNode.Parse(manifest)!;
+        node["worker"]!["digest"] = Convert.ToHexStringLower(SHA256.HashData(program));
+        var text = node.ToJsonString(new() { Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        return (LocalContentSnapshot.FromFiles(new Dictionary<string,byte[]>
+        {
+            [PluginArtifactArchive.ManifestPath] = Encoding.UTF8.GetBytes(text),["index.html"] = page.ReadBytes("index.html")
+        }),text);
+    }
+}
+
+// Only named local modules are allowed. No runtime loader or extra sandbox origin.
+static async Task<(LocalContentSnapshot,string)> AssembleAsync(string folder,string[] modules)
+{
+    var source = await PluginArtifactArchive.ReadDirectoryAsync(folder);
+    var html = source.ReadText("index.html");
+    if (source.Paths.Count != modules.Length + 2) throw new InvalidDataException("Unexpected source in " + folder + ".");
+    foreach (var name in modules)
+    {
+        var marker = "/* @" + name + " */";
+        var module = source.ReadText(name);
+        if (html.Split(marker,StringSplitOptions.None).Length != 2 ||
+            module.Contains("</script",StringComparison.OrdinalIgnoreCase) ||
+            module.Contains("</style",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Invalid inline module: " + name);
+        html = html.Replace(marker,module,StringComparison.Ordinal);
+    }
+    var snapshot = LocalContentSnapshot.FromFiles(new Dictionary<string,byte[]>
+    {
+        [PluginArtifactArchive.ManifestPath] = source.ReadBytes(PluginArtifactArchive.ManifestPath),
+        ["index.html"] = Encoding.UTF8.GetBytes(html)
+    });
+    return (snapshot,snapshot.ReadText(PluginArtifactArchive.ManifestPath));
+}
+
+ECDsa Signer(string file) => File.Exists(file) && !rotate ? throw new InvalidOperationException("A new fixture changes the development publisher.") :
+    ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+static byte[] Sign(ECDsa signer,byte[] value) => signer.SignData(value,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+static (VerifiedPackage,SignedBundle) Seal(ECDsa signer,LocalContentSnapshot snapshot,string manifest)
+{
+    var bytes = PluginArtifactArchive.Encode(snapshot);
+    var bundle = new SignedBundle(manifest,Convert.ToBase64String(Sign(signer,bytes)),Archive:Convert.ToBase64String(bytes));
+    return (VerifiedPackage.Inspect(bundle,signer.ExportSubjectPublicKeyInfo()),bundle);
+}
+
+static VerifiedPackage Compare(SignedBundle bundle,byte[] publicKey,LocalContentSnapshot snapshot,string manifest,string file)
+{
+    var actual = VerifiedPackage.Inspect(bundle,publicKey);
+    if (bundle.Manifest != manifest || actual.Html != snapshot.ReadText(actual.Application!.Entry))
+        throw new InvalidDataException("Stale bundled application: " + file);
+    return actual;
+}
+
+// D-27, D-59. Who signed it before is kept, so what that one saved can still be exported.
+static void Retire(string file,string retiredFile,string owner)
+{
+    var retired = File.Exists(retiredFile) ? Load<List<string>>(retiredFile) : [];
+    if (File.Exists(file))
+    {
+        using var previous = JsonDocument.Parse(File.ReadAllBytes(file));
+        var key = Convert.FromBase64String(previous.RootElement.GetProperty("publicKey").GetString()!);
+        var bundle = previous.RootElement.GetProperty("bundle").Deserialize<SignedBundle>(DevelopmentProfile.Json)!;
         // R-13. The previous fixture may use a manifest form this build no longer admits. Its owner is
         // still its package ID and publisher key.
-        using var previousManifest=JsonDocument.Parse(previousBundle.Manifest);
-        var previousOwner=previousManifest.RootElement.GetProperty("packageId").GetString()+"@"+
-            Convert.ToHexStringLower(SHA256.HashData(previousKey));
-        var retired=File.Exists(retiredFile)
-            ? JsonSerializer.Deserialize<List<string>>(File.ReadAllBytes(retiredFile),DevelopmentProfile.Json) ?? []
-            : [];
-        if (previousOwner!=package.Owner && !retired.Contains(previousOwner))
+        using var manifest = JsonDocument.Parse(bundle.Manifest);
+        var earlier = manifest.RootElement.GetProperty("packageId").GetString() + "@" + Convert.ToHexStringLower(SHA256.HashData(key));
+        if (earlier != owner && !retired.Contains(earlier)) retired.Add(earlier);
+    }
+    retired.Sort(StringComparer.Ordinal);
+    File.WriteAllText(retiredFile,JsonSerializer.Serialize(retired,new JsonSerializerOptions(DevelopmentProfile.Json) { WriteIndented=true }) + "\n");
+}
+
+static T Load<T>(string file) => JsonSerializer.Deserialize<T>(File.ReadAllBytes(file),DevelopmentProfile.Json)!;
+static void Save<T>(string file,T value) => File.WriteAllText(file,JsonSerializer.Serialize(value,DevelopmentProfile.Json) + "\n");
+
+// R-37. A program archive holds assemblies and nothing else, all at the top level.
+static async Task<byte[]> CompileAsync(string project)
+{
+    // One by one: whatever a reference brings along is delivered to the user and runs as the user.
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Core.Contracts.dll","Longe.Http.dll","Longe.LocalStorage.dll","Longe.Skill.dll","Longe.Skill.Library.dll",
+        "Longe.Skill.Library.Local.dll","Longe.Skill.Worker.dll","Longe.Subprocess.dll","Longe.Workspace.Contracts.dll","Microsoft.Extensions.AI.Abstractions.dll","YamlDotNet.dll"];
+    var output = Directory.CreateTempSubdirectory("longe-program-");
+    try
+    {
+        // No symbols and no paths of this computer in what is committed, and no commit either: that would make every
+        // commit a different program.
+        var root = Directory.GetCurrentDirectory() + Path.DirectorySeparatorChar;
+        var info = new ProcessStartInfo(Environment.ProcessPath is { } own && Path.GetFileNameWithoutExtension(own) == "dotnet" ? own : "dotnet")
         {
-            retired.Add(previousOwner);
-            retired.Sort(StringComparer.Ordinal);
-            var indented=new JsonSerializerOptions(DevelopmentProfile.Json){WriteIndented=true};
-            File.WriteAllText(retiredFile,JsonSerializer.Serialize(retired,indented)+"\n");
+            UseShellExecute=false
+        };
+        foreach (var argument in new[] { "build",project,"--nologo","--no-incremental","-c","Release","-o",output.FullName,"-v","quiet","-p:DebugType=none",
+            "-p:DebugSymbols=false","-p:PathMap=" + root + "=/_/","-p:IncludeSourceRevisionInInformationalVersion=false" }) info.ArgumentList.Add(argument);
+        using var build = Process.Start(info)!;
+        await build.WaitForExitAsync();
+        if (build.ExitCode != 0) throw new InvalidOperationException("The program does not compile.");
+        var built = output.GetFiles("*.dll").Select(f => f.Name).ToArray();
+        if (!built.ToHashSet(StringComparer.Ordinal).SetEquals(wanted))
+            throw new InvalidDataException("Unexpected assemblies: " + string.Join(", ",built.Order(StringComparer.Ordinal)));
+        using var bytes = new MemoryStream();
+        using (var zip = new ZipArchive(bytes,ZipArchiveMode.Create,leaveOpen:true))
+            foreach (var name in wanted.Order(StringComparer.Ordinal))
+            {
+                var content = File.ReadAllBytes(Path.Combine(output.FullName,name));
+                if (Mentions(content,root) || Mentions(content,Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+                    throw new InvalidDataException("A path of this computer is in " + name);
+                var item = zip.CreateEntry(name,CompressionLevel.SmallestSize);
+                item.LastWriteTime = new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero);
+                using var target = item.Open();
+                target.Write(content);
+            }
+        return bytes.ToArray();
+    }
+    finally { output.Delete(recursive:true); }
+
+    static bool Mentions(byte[] content,string path) =>
+        content.AsSpan().IndexOf(Encoding.UTF8.GetBytes(path)) >= 0 || content.AsSpan().IndexOf(Encoding.Unicode.GetBytes(path)) >= 0;
+}
+
+// Everything the program is compiled from: the projects it refers to, with every source in their folders, and the
+// settings that apply to them.
+static string Sources(string project)
+{
+    var root = Directory.GetCurrentDirectory();
+    var files = new SortedSet<string>(StringComparer.Ordinal);
+    var projects = new HashSet<string>(StringComparer.Ordinal);
+    void Visit(string path)
+    {
+        if (!projects.Add(path)) return;
+        files.Add(path);
+        var folder = Path.GetDirectoryName(path)!;
+        foreach (var file in Directory.EnumerateFiles(folder,"*.cs",SearchOption.AllDirectories))
+            if (!Path.GetRelativePath(folder,file).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj")) files.Add(file);
+        for (var above = folder; above.Length >= root.Length; above = Path.GetDirectoryName(above)!)
+            foreach (var name in new[] { "Directory.Build.props","Directory.Build.targets","Directory.Packages.props" })
+                if (File.Exists(Path.Combine(above,name))) files.Add(Path.Combine(above,name));
+        foreach (var item in XDocument.Load(path).Descendants().Where(e => e.Name.LocalName is "ProjectReference" or "Compile" && e.Attribute("Include") != null))
+        {
+            var target = Path.GetFullPath(Path.Combine(folder,item.Attribute("Include")!.Value.Replace('\\','/')));
+            // runtime/reuse/Directory.Build.targets sends these to runtime/cordis.
+            if (!File.Exists(target)) target = Path.Combine(root,"runtime/cordis/src",Path.GetFileNameWithoutExtension(target),Path.GetFileName(target));
+            if (!File.Exists(target)) throw new InvalidDataException("Unknown reference in " + path + ": " + item.Attribute("Include")!.Value);
+            if (item.Name.LocalName == "ProjectReference") Visit(target);
+            else files.Add(target);
         }
     }
-    File.WriteAllText(file,JsonSerializer.Serialize(built,DevelopmentProfile.Json)+"\n");
+    Visit(Path.GetFullPath(project));
+    using var all = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    foreach (var file in files)
+        all.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(root,file).Replace('\\','/') + "\n" + Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file))) + "\n"));
+    return Convert.ToHexStringLower(all.GetHashAndReset());
 }
-else if (args.Length!=0) throw new ArgumentException("Expected a verification or an explicit development fixture update.");
-var expected=JsonSerializer.Deserialize<Distribution>(File.ReadAllBytes(file),DevelopmentProfile.Json)!;
-var actual=VerifiedPackage.Inspect(expected.Bundle,expected.PublicKey);
-using var verifier=ECDsa.Create();
-verifier.ImportSubjectPublicKeyInfo(expected.PublicKey,out _);
-if (expected.Bundle.Manifest!=manifest || actual.Html!=snapshot.ReadText(actual.Application!.Entry) ||
-    expected.Editor!=editor || !verifier.VerifyData(descriptor,expected.EditorSignature,HashAlgorithmName.SHA256,
-    DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) throw new InvalidDataException("Stale bundled application or editor.");
-if (expected.SkillsSignature==null || !verifier.VerifyData(AgentDesk.BundledSkillDescriptor(actual.Digest),
-    expected.SkillsSignature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-    throw new InvalidDataException("Stale bundled skills.");
-Console.WriteLine("Verified bundled application, skills and document service");
+
 internal sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature,byte[] SkillsSignature);
+internal sealed record Parcel(byte[] PublicKey,SignedBundle Bundle,string Source);

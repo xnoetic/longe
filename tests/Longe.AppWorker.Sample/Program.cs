@@ -6,9 +6,11 @@ using Longe.AppWorker;
 // A-80..A-90. The worker of a test application. It never ships. It writes down every start and every request in
 // its private folder, so a test counts what really reached a process instead of what the Host says it sent.
 // A file named mode.<name>.dll in the program archive makes a version fail in one particular way. A trial runs
-// in a folder that is thrown away, and there every version behaves, except `never`.
+// in a folder that is thrown away, and there every version behaves, except `never`, which quits, and `mute`, which
+// says nothing for as long as Longe waits.
 var modes = Directory.GetFiles(AppContext.BaseDirectory,"mode.*.dll").Select(f => Path.GetFileName(f).Split('.')[1]).ToHashSet();
 if (modes.Contains("never")) return 9;
+if (modes.Contains("mute")) { Console.In.ReadToEnd(); return 0; }
 if (modes.Overlaps(["silent","stubborn","odd"])) return Raw(modes.Contains("stubborn"),modes.Contains("odd"));
 
 return await WorkerConnection.RunAsync((home,_) =>

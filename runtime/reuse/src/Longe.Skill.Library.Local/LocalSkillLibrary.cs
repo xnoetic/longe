@@ -95,6 +95,40 @@ public sealed class LocalSkillLibrary : ISkillLibrary, IDisposable, IAsyncDispos
             }, token).ConfigureAwait(false);
         }, cancellation);
 
+    /// <summary>
+    /// 技能库 R-1：只收用户看过的那一份，要不要启用和导入一次写成。来源在这之间变了、或者已经在库里（移出的也算），按冲突拒绝。
+    /// </summary>
+    /// <param name="source">来源。</param>
+    /// <param name="alias">库内调用名称，也是用户级启用用的别名。</param>
+    /// <param name="expectedDigest">用户看过的内容摘要。</param>
+    /// <param name="enable">导入后是否在用户级启用。</param>
+    /// <param name="expectedRevision">用户看到的管理版本。</param>
+    /// <param name="intent">可信入口。</param>
+    /// <param name="cancellation">协作取消。</param>
+    /// <returns>导入后的管理记录。</returns>
+    public ValueTask<SkillLibrarySnapshot> AddAsync(SkillSource source, string alias, string expectedDigest, bool enable,
+        long expectedRevision, SkillManagementIntent intent, CancellationToken cancellation = default)
+        => RunAsync(async token =>
+        {
+            ValidateIntent(intent);
+            ValidateName(alias);
+            ValidateDigest(expectedDigest);
+            source = NormalizeSource(source);
+            var identity = Identity(source);
+            var content = await AcquireAsync(source, token).ConfigureAwait(false);
+            if (content.Content.Digest != expectedDigest) throw Conflict("Source changed since it was looked at; look again.");
+            return await MutateAsync(expectedRevision, async (state, ct) =>
+            {
+                if (state.Entries.Any(entry => entry.Identity == identity)) throw Conflict("Source is already imported.");
+                var revision = await StoreContentAsync(content, ct).ConfigureAwait(false);
+                return state with
+                {
+                    Entries = [.. state.Entries, new LibraryEntry(identity, alias, source, revision, null)],
+                    Activations = enable ? [.. state.Activations, new(null, alias, identity)] : state.Activations,
+                };
+            }, token).ConfigureAwait(false);
+        }, cancellation);
+
     /// <inheritdoc />
     public ValueTask<SkillLibrarySnapshot> EnableAsync(string identity, string alias, bool userLevel, long expectedRevision,
         SkillManagementIntent intent, CancellationToken cancellation = default)
@@ -157,9 +191,11 @@ public sealed class LocalSkillLibrary : ISkillLibrary, IDisposable, IAsyncDispos
             return await MutateAsync(expectedRevision, async (current, ct) =>
             {
                 var previous = RequireEntry(current, identity);
-                if (previous.Current.Digest == acquired.Content.Digest) return current;
+                var same = previous.Current.Digest == acquired.Content.Digest;
+                if (same && await IntactAsync(previous.Current, ct).ConfigureAwait(false)) return current;
                 var next = await StoreContentAsync(acquired, ct).ConfigureAwait(false);
-                return Replace(current, previous with { Current = next, Previous = previous.Current });
+                // 技能库 R-3：来源没变而存着的那一份坏了，就重新存一份，上一版不动。
+                return Replace(current, same ? previous with { Current = next } : previous with { Current = next, Previous = previous.Current });
             }, token).ConfigureAwait(false);
         }, cancellation);
 
@@ -189,6 +225,41 @@ public sealed class LocalSkillLibrary : ISkillLibrary, IDisposable, IAsyncDispos
             // 逻辑移除不回收历史内容；仍在 turn 中的不可变快照绝不受影响。
             return state with { Entries = state.Entries.Where(item => item.Identity != identity).ToArray() };
         }, cancellation);
+
+    /// <summary>技能库 R-3：移出只是隐藏，恢复以后和移出前一样；内容、两版和启用记录都不动。</summary>
+    /// <param name="identity">目标条目。</param>
+    /// <param name="removed">移出还是恢复。</param>
+    /// <param name="expectedRevision">用户看到的管理版本。</param>
+    /// <param name="intent">可信入口。</param>
+    /// <param name="cancellation">协作取消。</param>
+    /// <returns>改动后的管理记录。</returns>
+    public ValueTask<SkillLibrarySnapshot> SetRemovedAsync(string identity, bool removed, long expectedRevision,
+        SkillManagementIntent intent, CancellationToken cancellation = default)
+        => ChangeAsync(expectedRevision, intent, state =>
+        {
+            var entry = RequireEntry(state, identity);
+            return entry.Removed == removed ? state : Replace(state, entry with { Removed = removed });
+        }, cancellation);
+
+    /// <summary>
+    /// 技能库 R-3：只留登记着的当前版和上一版，其余内容从磁盘上删掉。没有登记文件、或登记读不了时什么都不删。
+    /// </summary>
+    /// <param name="cancellation">协作取消。</param>
+    public async ValueTask PruneAsync(CancellationToken cancellation = default)
+        => await RunAsync(async token =>
+        {
+            using var lease = await LeaseAsync(token).ConfigureAwait(false);
+            var (document, identity, _) = await ReadDocumentAsync(token).ConfigureAwait(false);
+            var root = Path.Combine(_directory, "revisions");
+            if (identity is null || !Directory.Exists(root)) return false;
+            var wanted = document.Entries.SelectMany(entry => new[] { entry.Current.StorageId, entry.Previous?.StorageId }).ToHashSet(PathComparer);
+            foreach (var path in Directory.EnumerateDirectories(root).Where(path => !wanted.Contains(Path.GetFileName(path))).ToArray())
+            {
+                token.ThrowIfCancellationRequested();
+                OwnerOnlyPath.DeletePrivateTree(path, OwnerOnlyPath.CaptureDirectory(path, tightenPermissions: false));
+            }
+            return true;
+        }, cancellation).ConfigureAwait(false);
 
     /// <inheritdoc />
     public ValueTask<LocalContentSnapshot> ReadContentAsync(string identity, string digest, CancellationToken cancellation = default)
@@ -380,6 +451,12 @@ public sealed class LocalSkillLibrary : ISkillLibrary, IDisposable, IAsyncDispos
         var snapshot = await LocalContentSnapshot.CaptureDirectoryAsync(Path.Combine(_directory, "revisions", revision.StorageId), token).ConfigureAwait(false);
         if (snapshot.Digest != revision.Digest) throw new InvalidDataException("Skill library revision content is corrupt.");
         return snapshot;
+    }
+
+    private async ValueTask<bool> IntactAsync(SkillRevision revision, CancellationToken token)
+    {
+        try { await CaptureRevisionAsync(revision, token).ConfigureAwait(false); return true; }
+        catch (Exception exception) when (exception is not OperationCanceledException) { return false; }
     }
 
     private void SyncDirectory(string directory)

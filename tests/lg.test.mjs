@@ -205,6 +205,29 @@ test('m4 seed previews by default and needs a profile to write', t => {
   assert.deepEqual(readdirSync(dir),[])
 })
 
+// F-1, F-2 of semantics/skills. Synthetic skills go to a fresh temp folder, never to where the user keeps their own.
+// What each of them brings up on the page is checked in tests/browser/skills.test.mjs.
+test('skills seed previews by default and writes only to a fresh folder', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-skills-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','skills'],0).status,'preview')
+  assert.equal(cli(dir,['data','seed','skills','extra','--write'],2).code,'USAGE')
+  const { result } = cli(dir,['data','seed','skills','--write'],0)
+  t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+  assert.deepEqual(readdirSync(dir),[])
+  assert.equal(dirname(result.folder),resolve(tmpdir()))
+  assert.equal(result.installed,0)
+  assert.equal(new Set(result.samples.map(s => s.sample)).size,result.samples.length)
+  for (const { sample,folder,says } of result.samples) {
+    assert.equal(folder,join(result.folder,sample))
+    assert.equal(existsSync(join(folder,'SKILL.md')),sample !== 'absent',sample)
+    assert.ok(says)
+  }
+  const [from,to] = [result.update.of,result.update.with].map(f => readFileSync(join(f,'SKILL.md'),'utf8').split('\n'))
+  assert.equal(from.filter(line => !to.includes(line)).length,2)
+  assert.equal(to.filter(line => !from.includes(line)).length,2)
+})
+
 // F-9 / S-33 to S-35. Synthetic dependency tables live in a fresh temp folder, never a profile.
 test('liupei seed previews by default and writes all six synthetic tables', t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-liupei-test-'))

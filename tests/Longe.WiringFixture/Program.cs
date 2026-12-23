@@ -14,6 +14,8 @@ using Longe.PluginArtifacts;
 //   dotnet Longe.WiringFixture.dll <folder>
 //     F-12, A-80 to A-85. Applications that came with Longe and bring a worker. Each subfolder has a
 //     longe-plugin.json, the page it names and program/*.dll.
+//   dotnet Longe.WiringFixture.dll <folder> beside
+//     F-13, A-91 to A-93. The same ones after everything this build of Longe brings.
 var home = DevelopmentProfile.Home();
 using var lease = DevelopmentProfile.Acquire(home);
 using var endpoint = new LocalEndpoint(home);
@@ -22,7 +24,8 @@ await using var health = new StorageHealth(home);
 await using var runtime = new HostRuntime();
 await runtime.StartAsync();
 await using var center = new ApplicationCenter(home,runtime,new Supplied(new BuiltinServices(home,health),
-    args.Length == 1 ? Shelf(args[0]) : [],args.Length == 3 ? [new WiringLink(args[0],args[1],args[2])] : []),health);
+    args.Length is 1 or 2 ? Shelf(args[0]) : [],args.Length == 2,
+    args.Length == 3 ? [new WiringLink(args[0],args[1],args[2])] : []),health);
 access.BindViewLiveness(center.IsViewLive);
 await center.StartAsync();
 await using var app = LocalServer.Create(access,DevelopmentProfile.Port(home),health);
@@ -44,6 +47,8 @@ app.MapPost("/api/call",async (AppCall input) =>
     var data = await center.CallAsync(input);
     return Results.Json(new { data.Text,data.Revision });
 });
+// The workbench page.
+app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
 await LocalServer.RunAsync(app,access,endpoint);
 
 static BundledPackage[] Shelf(string folder)
@@ -79,13 +84,15 @@ static BundledPackage[] Shelf(string folder)
     }).ToArray();
 }
 
-internal sealed class Supplied(BuiltinServices current, BundledPackage[] shelf, WiringLink[] plan) : IApplicationServices
+internal sealed class Supplied(BuiltinServices current, BundledPackage[] shelf, bool beside, WiringLink[] plan) : IApplicationServices
 {
-    // Without the workbench: 「随附应用」 offers only that one while it is there.
-    public IReadOnlyList<BundledPackage> Included => shelf.Length > 0 ? shelf : current.Included;
+    // Alone on the shelf nothing installs itself: that waits for the workbench (R-44).
+    public IReadOnlyList<BundledPackage> Included { get; } = shelf.Length == 0 ? current.Included :
+        beside ? [..current.Included,..shelf] : shelf;
     public IReadOnlyList<WiringLink> DefaultWirings => plan;
     public bool Retired(string identity) => current.Retired(identity);
     public string Store(string home, string identity, string fallback) => current.Store(home,identity,fallback);
+    public string Place(string home, string identity, string fallback) => current.Place(home,identity,fallback);
     public IScopedServices Bind(ServiceBinding binding) => current.Bind(binding);
     public string? Export(AppOwner owner) => current.Export(owner);
 }

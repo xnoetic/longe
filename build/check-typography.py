@@ -502,7 +502,7 @@ def check_repository(root: Path = ROOT) -> dict[str, object]:
             if token not in doc_text:
                 violations.append(f"DESIGN.md: missing canonical token {token}")
 
-    css_files = sorted([*root.glob("web/*.css"), *root.glob("apps/workbench/*.css"),
+    css_files = sorted([*root.glob("web/*.css"), *root.glob("apps/*/*.css"),
                         *root.glob("runtime/worker/Longe.Worker/wwwroot/workbench/*.css")])
     required_token_sources = {
         "web/shell.css": True,

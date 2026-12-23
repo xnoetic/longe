@@ -776,7 +776,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   const {launch,down,run,temp,outside,errors}=await entry(t)
   const page=await launch()
   const desk=await openApp(page)
-  const state=()=>run('./lg','api','state').applications
+  const state=()=>run('./lg','api','state').applications.filter(item=>item.name===appName)
   assert.equal(state().length,1)
   assert.equal(state()[0].installation.receiptCount,1)
   assert.equal(state()[0].installation.state,'active')
@@ -799,7 +799,9 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await shot(page,'home-1440')
   await page.locator('#openApps').press('Enter')
   await page.locator('#appsMenu').waitFor()
-  assert.equal(await page.locator('#appsMenu .appLink').count(),1)
+  // Host S-46. What else came with Longe joins the menu by itself, after the workbench.
+  await page.locator('#appsMenu .appLink').filter({hasText:'技能库'}).waitFor({timeout:30000})
+  assert.equal(await page.locator('#appsMenu .appLink').count(),2)
   await shot(page,'apps-menu')
   await page.keyboard.press('Escape')
   const first='整理发布清单，先核对变更范围'
@@ -1565,9 +1567,9 @@ test('D-27 / simultaneous first launch, deliberate disable and removal never rev
   const [left,right]=await Promise.all([launch(),launch()])
   await Promise.all([app(left).locator('#input').waitFor(),app(right).locator('#input').waitFor()])
   const installation=()=>{
-    const state=run('./lg','api','state')
-    assert.equal(state.applications.length,1)
-    return state.applications[0].installation
+    const found=run('./lg','api','state').applications.filter(item=>item.name===appName)
+    assert.equal(found.length,1)
+    return found[0].installation
   }
   assert.equal(installation().receiptCount,1)
   assert.equal(installation().generation,1)

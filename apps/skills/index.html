@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>技能库</title>
+<style>/* @skills.css */</style>
+<script>document.documentElement.dataset.theme = window.Longe?.theme ?? 'light'</script>
+</head>
+<body>
+<header id="top">
+  <h1>技能库</h1>
+  <div role="tablist" aria-label="栏目">
+    <button type="button" role="tab" id="tabLibrary" aria-controls="side" aria-selected="false">技能库<small id="count"></small></button>
+    <button type="button" role="tab" id="tabDiscover" aria-controls="side" aria-selected="false">发现</button>
+  </div>
+  <button type="button" id="rescan" class="quiet" hidden></button>
+</header>
+<main>
+  <section id="side" role="tabpanel">
+    <div id="field"><input id="filter" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+    <div id="rows"></div>
+  </section>
+  <section id="detail" aria-label="详情">
+    <div id="sheet" tabindex="0"></div>
+    <footer id="bar"></footer>
+  </section>
+</main>
+<div id="note" role="status"></div>
+<script>
+'use strict'
+/* @compare.js */
+/* @skills.js */
+</script>
+</body>
+</html>

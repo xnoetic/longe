@@ -122,6 +122,10 @@ def unit():
     programs = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(8\d|90)_", name))]
     if set(programs) != set(range(80, 91)) or len(programs) < 24:
         raise ValueError(f"Missing background program cases: {sorted(set(range(80, 91)) - set(programs))}, {len(programs)}")
+    # Host F-13, R-44 and R-45. What came with Longe, on real installations: A-91 to A-94.
+    bundled = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(9[1-4])_", name))]
+    if set(bundled) != set(range(91, 95)) or len(bundled) < 21:
+        raise ValueError(f"Missing bundled application cases: {sorted(set(range(91, 95)) - set(bundled))}, {len(bundled)}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -142,7 +146,7 @@ def unit():
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
-            "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs)}
+            "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs), "bundled": len(bundled)}
 
 
 def workbench():
@@ -382,14 +386,29 @@ def browser():
     run(["python3","-B","build/check-results.py","wiring.xml"])
     if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing wiring checks between real pages")
-    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. The product has
-    # none yet, so the same Host gets one from outside.
+    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. This one also has
+    # to fail on purpose, so the same Host gets it from outside.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "appworker.xml"),"tests/browser/appworker.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","appworker.xml"])
     if len(list(ET.parse(output("appworker.xml")).iter("testcase"))) < 2:
         raise ValueError("Missing background program checks in real pages")
+    # S-46, S-47 / R-44. The real workbench, and a second application that came with the same Longe.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "bundled.xml"),"tests/browser/bundled.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","bundled.xml"])
+    if len(list(ET.parse(output("bundled.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing bundled application checks in real pages")
+    # semantics/skills F-1, F-2. The signed skill library that comes with this build, in the product's own Host. The
+    # home folder it looks into is a throwaway one.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "skills.xml"),"tests/browser/skills.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","skills.xml"])
+    if len(list(ET.parse(output("skills.xml")).iter("testcase"))) < 6:
+        raise ValueError("Missing skill library checks in real pages")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -430,7 +449,12 @@ def browser():
                  # F-12, S-40 to S-45. What the owner reads about a background program.
                  *(f"appworker-{name}{tone}-{width}" for name in ("preview","detail","held","problem","refused")
                    for tone in ("","-dark") for width in (1120,390)),
-                 *(f"appworker-{name}{tone}-390" for name in ("export","retried") for tone in ("","-dark"))):
+                 *(f"appworker-{name}{tone}-390" for name in ("export","retried") for tone in ("","-dark")),
+                 # F-13, S-47. The list behind 「随附应用」 when more than one can be taken.
+                 *(f"bundled-list{tone}-{width}" for tone in ("","-dark") for width in (1120,390)),
+                 # semantics/skills S-1, S-3. What the owner reads before a skill comes in or changes.
+                 *(f"skills-{name}{tone}-{width}" for name in ("discover","library","compare")
+                   for tone in ("","-dark") for width in (1120,390))):
         output(name + ".png")
     if sys.platform == "darwin":
         for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",

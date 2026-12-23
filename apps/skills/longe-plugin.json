@@ -1,0 +1,35 @@
+{
+  "packageId": "ai.longe.skills",
+  "name": "技能库",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [],
+  "provides": [
+    {
+      "interface": "ai.longe.skills.library@1",
+      "operations": [
+        { "name": "list", "effect": "read", "input": ["from"], "output": ["revision", "skills", "next"] },
+        { "name": "read", "effect": "read", "input": ["id", "digest", "revision", "from"], "output": ["current", "name", "version", "others", "text", "next"] }
+      ]
+    }
+  ],
+  "worker": {
+    "entry": "Longe.Skill.Worker.dll",
+    "operations": [
+      { "name": "state", "effect": "read", "input": ["from"], "output": ["revision", "skills", "next", "refused", "detail"] },
+      { "name": "scan", "effect": "read", "input": ["from"], "output": ["skills", "next", "issues", "refused", "detail"] },
+      { "name": "look", "effect": "read", "input": ["path"], "output": ["source", "place", "name", "description", "version", "digest", "others", "size", "known", "taken", "refused", "detail"] },
+      { "name": "text", "effect": "read", "input": ["digest", "from"], "output": ["text", "next", "refused", "detail"] },
+      { "name": "check", "effect": "read", "input": ["id"], "output": ["digest", "name", "version", "others", "added", "removed", "changed", "more", "refused", "detail"] },
+      { "name": "import", "effect": "write", "input": ["source", "digest", "enable", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "enable", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "disable", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "update", "effect": "write", "input": ["id", "digest", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "rollback", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "remove", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "restore", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] }
+    ]
+  }
+}

@@ -1,7 +1,8 @@
 /-
 Longe Host · R-1～R-5. Model compiled before the host implementation.
 Mapping: startup → Lifecycle.Startup, change → Lifecycle.Transition,
-eligible → Lifecycle.Eligible, gate → Lifecycle.RequestGate, advance → Lifecycle.Advance.
+eligible → Lifecycle.Eligible, gate → Lifecycle.RequestGate, advance → Lifecycle.Advance,
+home → Lifecycle.Home, beside → Lifecycle.Beside.
 Assumptions: identity / revision / evidence are supplied by the trusted writer. A generation
 is a monotone natural number. Files, signature verification, process lifetime and storage
 atomicity need separate integration tests. Failure is confirmed; unknown is a separate case.
@@ -99,6 +100,37 @@ theorem disable_survives_boots (attempts : List Bool) :
   induction attempts with
   | nil => rfl
   | cons _ _ ih => exact ih
+
+-- R-44, D-100. A bundled application besides the workbench. Longe installs it by itself only while the
+-- workbench is open, and only if it was never installed. Like "prepare", it authorizes the normal trial flow.
+def beside (home : String) (s : Option Slot) (trusted : Bool) : Bool :=
+  home == "open" && decide (s = some .fresh) && trusted
+
+theorem beside_iff (h : String) (s : Option Slot) (trusted : Bool) :
+    beside h s trusted = true ↔ h = "open" ∧ s = some .fresh ∧ trusted = true := by
+  simp [beside, and_assoc]
+
+-- Any commands and boots, by anyone, in any order and with any outcome. A refused one changes nothing.
+def steps : Slot → List (Action × Actor × Bool) → Slot
+  | s, [] => s
+  | s, (a, w, ok) :: rest => steps ((change s a w ok).getD s) rest
+
+theorem never_fresh_again (s : Slot) (h : s ≠ .fresh) (later : List (Action × Actor × Bool)) :
+    steps s later ≠ .fresh := by
+  induction later generalizing s with
+  | nil => exact h
+  | cons x rest ih =>
+    obtain ⟨a, w, ok⟩ := x
+    refine ih _ ?_
+    cases s <;> cases a <;> cases w <;> cases ok <;> simp_all [change]
+
+-- R-44. One attempt, whether it succeeds or not, is the last one Longe makes by itself. What the owner
+-- does afterwards, disabling and uninstalling included, never brings another.
+theorem prepared_at_most_once (home : String) (ok trusted : Bool) (later : List (Action × Actor × Bool)) :
+    beside home (some (steps ((change .fresh .install .user ok).getD .fresh) later)) trusted = false := by
+  have h := never_fresh_again ((change .fresh .install .user ok).getD .fresh)
+    (by cases ok <;> simp [change]) later
+  simp [beside, h]
 
 theorem agent_cannot_manage (s : Slot) (a : Action) (ok : Bool) :
     change s a .agent ok = none := by

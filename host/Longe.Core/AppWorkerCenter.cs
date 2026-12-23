@@ -17,7 +17,8 @@ public sealed partial class ApplicationCenter
     /// <summary>R-31, R-39 (answers). With a worker, whether a page is open does not matter.</summary>
     public static bool Answers(WorkerState? worker, bool paged) => worker?.Serving ?? paged;
 
-    private AppWorker Watch(string key, Func<HostService> record) => new(Path.Combine(directory,key),
+    private AppWorker Watch(string key, string identity, Func<HostService> record) => new(Path.Combine(directory,key),
+        extensions?.Place(home,identity,Path.Combine(directory,key)) ?? Path.Combine(directory,key),
         digest => extensions?.Included.Select(p => p.Program).FirstOrDefault(p => p != null && VerifiedPackage.Hash(p) == digest),
         () => record().Programs(),WorkerLimits,error => storage?.Report(error,"applications"));
 
@@ -37,7 +38,7 @@ public sealed partial class ApplicationCenter
         slot.Worker.Follow(lease?.Info.Generation ?? 0,lease?.Worker);
         slot.Worker.Settle();
         if (lease?.Worker == null || storage?.Snapshot.AdmissionPaused == true) return;
-        try { DevelopmentProfile.EnsureFolder(Path.Combine(directory,key,AppWorker.Folder)); }
+        try { slot.Worker.Furnish(); }
         catch (Exception error) when (BadFile(error)) { storage?.Report(error,"applications"); }
     }
 
@@ -100,9 +101,9 @@ public sealed partial class ApplicationCenter
     }
 
     // R-43. Its private folder holds something, or there is one and its page saved text to go with it.
-    private bool Keeps(string key, bool saved)
+    private static bool Keeps(Slot slot, bool saved)
     {
-        if (new DirectoryInfo(Path.Combine(directory,key,AppWorker.Folder)) is not { Exists:true,LinkTarget:null } folder) return false;
+        if (new DirectoryInfo(slot.Worker.Home) is not { Exists:true,LinkTarget:null } folder) return false;
         try { return saved || folder.EnumerateFileSystemInfos().Any(); }
         // Nobody can look into it. The export says so, and the application stays on its owner's list.
         catch (Exception error) when (BadFile(error)) { return true; }
@@ -115,14 +116,14 @@ public sealed partial class ApplicationCenter
     {
         var slot = Resolve(key);
         var draft = slot.Service.Export();
-        if (!Keeps(key,draft.Revision > 0)) throw new HostError("NO_DATA",404);
+        if (!Keeps(slot,draft.Revision > 0)) throw new HostError("NO_DATA",404);
         await slot.Exporting.WaitAsync(token);
         try
         {
             await slot.Worker.HoldAsync().WaitAsync(token);
-            await using var rest = await RestAsync(Path.Combine(directory,key,AppWorker.LockFile),token);
+            await using var rest = await RestAsync(slot.Worker.LockFile,token);
             await using var archive = await ZipArchive.CreateAsync(open(),ZipArchiveMode.Create,leaveOpen:true,entryNameEncoding:null,token);
-            foreach (var (path,name) in Files(Path.Combine(directory,key,AppWorker.Folder),"files/"))
+            foreach (var (path,name) in Files(slot.Worker.Home,"files/"))
             {
                 var entry = archive.CreateEntry(name,CompressionLevel.Fastest);
                 if (File.GetLastWriteTime(path) is { Year: >= 1980 and <= 2107 } written) entry.LastWriteTime = written;

@@ -18,6 +18,10 @@ public static class Lifecycle
         _ => "management"
     };
 
+    // R-44, D-100. Longe installs another bundled application by itself only while the workbench is open, and
+    // only one that was never installed. It authorizes the same trial flow as "prepare", once.
+    public static bool Beside(string home, string? state, bool trusted) => home == "open" && state == "fresh" && trusted;
+
     // R-1/R-2. A null target is an unauthorized command, not an unsuccessful attempt.
     public static string? Transition(string state, string action, string actor, bool ok)
     {

@@ -291,7 +291,6 @@ flowchart LR
 | 看门狗退出期间付费步骤走不走 | 做 [#72](https://github.com/xnoetic/longe/issues/72) 时 | D-70 第七点 |
 | 应用包里页面那一份的大小上限提高到多少 | 改那条规则时，写明依据 | D-69 第六点，[宿主待裁定](../semantics/host/open-questions.md) |
 | 桌面客户端什么时候开工、排进哪个里程碑 | 所有者在里程碑安排里定 | [D-76](../semantics/decisions.md) 第五点，[桌面客户端规划](desktop-app-plan.md) |
-| 技能库给工作台的技能目录接口长什么样 | M4 的接线落地、技能库开工时 | D-78，[技能库规则](../semantics/skills/03-rules.md) R-2 |
 | 贴 Git 链接导入技能 | Longe 能代发出站请求时 | D-78 第④点、D-72 第一点 |
 | Longe 的 Agent 读技能里的参考文件、运行脚本 | 有真实需求时另立规则，权限仍按工作台 R-22 | D-78 第⑤点 |
 

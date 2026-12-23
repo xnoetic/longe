@@ -22,8 +22,7 @@ public sealed record WorkerView(string State, string? Problem);
 /// done by a single loop, in order and holding no lock, so a callback may take the cross-application lock.</summary>
 internal sealed class AppWorker : IAsyncDisposable
 {
-    /// <summary>R-42, inside the application's own folder. The lock lies beside it, not in it.</summary>
-    internal const string Folder = "private", LockFile = "private.lock";
+    private const string Folder = "private";
 
     private sealed record Asked(string? Interface, string Operation, JsonElement Input, Action<WorkerEnd,JsonElement?> Done, Timer Expiry);
 
@@ -50,13 +49,25 @@ internal sealed class AppWorker : IAsyncDisposable
     private WorkerProcess? process;
     private Timer? clock;
 
-    internal AppWorker(string application, Func<string,byte[]?> supplied, Func<IEnumerable<string>> recorded,
+    /// <summary><c>place</c>: where its private folder is, the application's own folder or a fixed one (R-45).</summary>
+    internal AppWorker(string application, string place, Func<string,byte[]?> supplied, Func<IEnumerable<string>> recorded,
         WorkerLimits limits, Action<Exception> report)
     {
-        home = Path.Combine(application,Folder);
-        program = new WorkerProgram(Path.Combine(application,"program"),supplied,recorded);
+        home = Path.Combine(place,Folder);
+        program = new WorkerProgram(Path.Combine(application,WorkerProgram.Folder),supplied,recorded);
         (this.limits,this.report) = (limits,report);
         loop = Task.Run(RunAsync);
+    }
+
+    /// <summary>R-42. Its private folder. A worker holds the lock beside it while it runs.</summary>
+    internal string Home => home;
+    internal string LockFile => home + ".lock";
+
+    /// <summary>R-42, R-45. Creates the private folder when it is missing.</summary>
+    internal void Furnish()
+    {
+        DevelopmentProfile.EnsureFolder(Path.GetDirectoryName(home)!);
+        DevelopmentProfile.EnsureFolder(home);
     }
 
     /// <summary>R-38. Follows the installation record: the generation that is enabled and the worker it brings.
@@ -267,7 +278,7 @@ internal sealed class AppWorker : IAsyncDisposable
             else if (program.Prepare(brings) is not { } files) cause = "program";
             else
             {
-                DevelopmentProfile.EnsureFolder(home);
+                Furnish();
                 var started = WorkerProcess.Start(runtime.Starter,program.Settings(runtime.Settings),Path.Combine(files,brings.Entry),
                     home,() => Tell(new WorkerEvent.Ready(run)),(number,output) => Tell(new WorkerEvent.Answer(run,number),output));
                 process = started;
