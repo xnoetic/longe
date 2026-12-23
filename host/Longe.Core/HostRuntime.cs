@@ -9,7 +9,12 @@ public sealed record RuntimeView(bool Ready, long Revision, int Active, int Pend
     string[] Services, IReadOnlyList<RunningApp> Applications);
 public sealed record RunningApp(string Key, long Generation, string Fiber);
 // Cooperative cancellation for trusted in-process consumers only. Never serialize this lease.
-internal sealed record AppLease(RunningApp Info, string Token, string[] Capabilities, CancellationToken Stopping);
+internal sealed record AppLease(RunningApp Info, string Token, string[] Capabilities, CancellationToken Stopping)
+{
+    // R-36. The interfaces of the verified package this generation runs, with their structure.
+    public IReadOnlyList<ProvidedInterface> Provides { get; init; } = [];
+    public IReadOnlyList<ConsumedInterface> Consumes { get; init; } = [];
+}
 
 public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
 {
@@ -159,12 +164,13 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
 
     internal async Task<PluginHandle> MountAsync(string key, long generation, VerifiedPackage package)
     {
-        var capabilities = package.Application?.Capabilities ?? throw new HostError("BAD_PACKAGE");
+        var application = package.Application ?? throw new HostError("BAD_PACKAGE");
         var handle = root.Plugin(Plugin.From(ctx =>
         {
             var directory = ctx.Require<DirectoryService>();
             var entry = new AppLease(new RunningApp(key,generation,ctx.FiberId!),
-                DevelopmentProfile.Secret(),capabilities,ctx.Scope.Cancellation);
+                DevelopmentProfile.Secret(),application.Capabilities,ctx.Scope.Cancellation)
+                { Provides=application.Provides ?? [],Consumes=application.Consumes ?? [] };
             ctx.On<Inspection>(InspectEvent,query =>
             {
                 if (query.Key == key) query.Count++;

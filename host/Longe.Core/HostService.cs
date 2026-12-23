@@ -194,6 +194,32 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         }
     }
 
+    // R-31, R-33. This application's own record as wiring sees it. Whether a page is there is not recorded.
+    internal WiringNode WiringNode(bool serving = false)
+    {
+        lock (gate)
+        {
+            var r = Snapshot();
+            return r == null ? Core.WiringNode.Blank(source.Identity) with { State="unknown" } :
+                new WiringNode(source.Identity,r.State,r.Pending != null,serving,r.Generation,r.Revision,source.Fingerprint,r.Wiring,
+                    r.Receipts.LastOrDefault(x => x is { Action:"uninstall",Phase:"applied" })?.Revision ?? 0);
+        }
+    }
+
+    // R-29, D-92 sixth point. What the owner reads before agreeing. Null when there is no package to read it from.
+    internal string[]? Changes(string name)
+    {
+        lock (gate)
+            return Snapshot() is { } r && Installed(r)?.Application?.Provides?.FirstOrDefault(p => p.Interface == name) is { } offer ?
+                offer.Operations.Where(o => o.Effect == "write").Select(o => o.Name).ToArray() : null;
+    }
+
+    // R-34. The takeovers this application's installs committed, for a consent file that missed one.
+    internal WiringConsent[] Takeovers()
+    {
+        lock (gate) return (Snapshot()?.Receipts ?? []).SelectMany(x => x.Takeover ?? []).ToArray();
+    }
+
     internal static string? Requirements(IReadOnlyList<Requirement> requires) =>
         requires.Count == 0 ? null : string.Join("\n",requires.Select(q => q.Target + " " + q.Range));
 

@@ -51,6 +51,7 @@ const SEARCH_CATALOG = [
   { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
+  { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
   { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
   { id: 'help-cover', tab: 'help', helpTopic: 'cover', title: '帮助与教程简介', section: '帮助与教程', keywords: '帮助 教程 文档 说明书 指南 help tutorial manual' },
   { id: 'help-start', tab: 'help', helpTopic: 'start', title: '第一次使用 Longe', section: '帮助与教程', keywords: '入门 新手 安装 签名包 添加应用 start' },
@@ -210,6 +211,18 @@ export function createSettingsPage(ctx) {
   let mobileNavOpen = false
   let appsFilter = 'installed'
   let appsSearch = ''
+  let appsNotice = ''
+  let appsNoticeBad = false
+  const appsNoticeEl = node('p', '', 'spAppsNotice')
+  appsNoticeEl.id = 'settingsAppsNotice'
+  appsNoticeEl.setAttribute('role', 'status')
+  const paintAppsNotice = () => {
+    appsNoticeEl.textContent = appsNotice
+    appsNoticeEl.className = 'spAppsNotice' + (appsNoticeBad ? ' bad' : '')
+    appsNoticeEl.setAttribute('role', appsNoticeBad ? 'alert' : 'status')
+    appsNoticeEl.hidden = !appsNotice
+  }
+  paintAppsNotice()
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
@@ -565,6 +578,7 @@ export function createSettingsPage(ctx) {
     unmountHeavyTabs(activeTab)
     if (changed) {
       mainEl.scrollTop = 0
+      if (activeTab !== 'apps') { appsNotice = ''; appsNoticeBad = false; paintAppsNotice() }
       if (activeTab === 'about') storageOverviewPhase = 'idle'
     }
     renderActiveTab({ focusProvider, helpTopic, helpGap, focusHelp, resetScroll: changed })
@@ -1205,7 +1219,8 @@ export function createSettingsPage(ctx) {
 
     const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
 
-    const blocks = [head]
+    paintAppsNotice()
+    const blocks = [head, appsNoticeEl]
     const s = ctx.getStorage()
     if (s?.admissionPaused) {
       const note = node('div', null, 'spStorageNote')
@@ -1336,7 +1351,7 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), developerSection())
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection())
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }
@@ -1347,6 +1362,16 @@ export function createSettingsPage(ctx) {
       input?.focus({ preventScroll: true })
       if (input && activeSearch.from != null) input.setSelectionRange(activeSearch.from, activeSearch.to)
     }
+  }
+
+  // S-28 to S-38. The same wirings and decisions as the main 应用管理.
+  function wiringSection() {
+    const content = ctx.wiringContent({ leave: () => close() })
+    if (!content.length) return []
+    const body = card(...content)
+    body.classList.add('spWirings')
+    body.dataset.settingId = 'wirings'
+    return [section('接线', body, { desc: '哪款应用用哪款应用的接口。在这里确认过，才能互相调用。' })]
   }
 
   // S-19, R-22. The owner's switch for developer mode. It opens the same trusted dialogs as the
@@ -2057,6 +2082,9 @@ export function createSettingsPage(ctx) {
     const focusHostId = activeEl && contentEl.contains(activeEl)
       ? activeEl.closest('[data-setting-id]')?.dataset.settingId || null
       : null
+    const wireFocus = activeEl && contentEl.contains(activeEl) && activeEl.dataset?.wire
+      ? { row: activeEl.closest('[data-row]')?.dataset.row || null, word: activeEl.dataset.wire }
+      : null
     switch (activeTab) {
       case 'general': renderGeneral(); break
       case 'appearance': renderAppearance(); break
@@ -2070,7 +2098,13 @@ export function createSettingsPage(ctx) {
     }
     if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help') {
       mainEl.scrollTop = prevTop
-      if (focusKey) {
+      if (wireFocus) {
+        const box = contentEl.querySelector('.spWirings')
+        const line = [...(box?.querySelectorAll('[data-row]') ?? [])].find(item => item.dataset.row === wireFocus.row)
+        const target = [...(line?.querySelectorAll('[data-wire]') ?? [])].find(b => b.dataset.wire === wireFocus.word) ??
+          line?.querySelector('[data-wire]')
+        if (target && !target.disabled) target.focus({ preventScroll: true })
+      } else if (focusKey) {
         const scope = focusHostId ? contentEl.querySelector(`[data-setting-id="${CSS.escape(focusHostId)}"]`) || contentEl : contentEl
         const target = scope.querySelector(focusKey)
         if (target && !target.disabled) target.focus({ preventScroll: true })
@@ -2099,6 +2133,9 @@ export function createSettingsPage(ctx) {
     }
     mobileNavOpen = false
     storageMessage = ''
+    appsNotice = ''
+    appsNoticeBad = false
+    paintAppsNotice()
     prefMessage = ''
     prefMessageBad = false
     if (tab === 'about') storageOverviewPhase = 'idle'
@@ -2116,6 +2153,9 @@ export function createSettingsPage(ctx) {
   function close(restoreFocus = true) {
     if (!isOpen) return
     isOpen = false
+    appsNotice = ''
+    appsNoticeBad = false
+    paintAppsNotice()
     cancelPendingHighlight()
     activeConfirmClose?.()
     clearSearch()
@@ -2213,6 +2253,12 @@ export function createSettingsPage(ctx) {
     openModelsAuthority,
     get openState() { return isOpen },
     get activeTab() { return activeTab },
+    setAppsNotice(text = '', bad = false) {
+      if (!isOpen || activeTab !== 'apps') return
+      appsNotice = text || ''
+      appsNoticeBad = !!bad
+      paintAppsNotice()
+    },
     setUsageSummary(summary) {
       usageSummary = summary
       updateNavBadges()

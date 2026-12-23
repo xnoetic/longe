@@ -1,5 +1,5 @@
 /-
-Longe Host · M4 清单准入：R-11～R-15、R-22、R-24 的单包判定。先于实现写成，照语义包写。
+Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29 的单包判定。先于实现写成，照语义包写。
 
 实现到模型的映射表（实现名在 `host/Longe.Core/Admission.cs`）：
   Ver、Ver.lt                → ContractVersion、ContractVersion.CompareTo
@@ -9,6 +9,8 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24 的单包判定。先�
   select                     → Admission.Select（本机契约版本登记表上取范围内的那一项）
   allowed                    → Admission.Allowed（契约版本的封闭能力集合）
   listed                     → Admission.Listed（不支持的声明按固定次序列出）
+  interfaceName、reserved     → Interfaces.Named、Interfaces.Reserved（接口名的写法，`longe.` 前缀）
+  formed、known               → Admission.Formed、Admission.Known（三个接口字段的写法，本机登记过的接口）
   trusted、experimentalOk     → Admission.Trusted、Admission.ExperimentalAllowed
   inspect                    → Admission.Inspect（预检、提交、试运行、启动复核、启用、随附目录和打包共用）
   sameData、update            → Admission.SameData、Admission.Update（升级、恢复不改数据版本）
@@ -19,6 +21,7 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24 的单包判定。先�
   * 外层信封、签名校验、JSON 严格解析、六类声明的识别和过时字段的识别在实现里按字节做；
     这里只取它们的结果：`envelope`、`signer`、`declarations`、`outdated`、`fields`。
     `fields` 含字段集合、重复、类型、依赖写法（R-16）和不能依赖自己，都答复 BAD_PACKAGE。
+    三个接口字段里除接口名以外的写法（结构、范围、只接一个还是可以接多个）也算在 `fields` 里。
   * 版本三段各不超过九位十进制数字，与清单 `version` 字段现有的整数上限一致；更长的写法按字段不符拒绝。
   * 本机支持的契约版本登记表每个主版本至多一项，且形如 X.0.0（`selection_unique` 的前提）。
   * 应用的能力在 1.0.0 下取原 api 1 的读写集合，在 2.0.0 下取原 api 2 的版本化服务集合（R-14 末句）。
@@ -133,16 +136,37 @@ def Decl.name : Decl → String
 /-- 答复里逐项列出包里出现的声明，按固定次序，不重复。 -/
 def listed (present : List Decl) : List Decl := declOrder.filter (present.contains ·)
 
+/-- 接口名里的一段：非空，只含小写字母、数字和连字符，首尾不是连字符。与包 ID 的一段写法相同。 -/
+def label (s : String) : Bool :=
+  !s.isEmpty && s.front != '-' && s.back != '-' && s.all fun c => c.isLower || c.isDigit || c == '-'
+
+/-- R-29。`<前缀>.<名字>@<主版本>`。前缀是起名的应用的包 ID（至少两段）或 `longe`，
+主版本是不带前导零的正整数。 -/
+def interfaceName (s : String) : Bool :=
+  decide (s.length ≤ 160) &&
+  match s.splitOn "@" with
+  | [path, major] =>
+    let labels := path.splitOn "."
+    labels.all label &&
+      (decide (3 ≤ labels.length) || (labels.length == 2 && labels.head? == some "longe")) &&
+      (match parseNum major with | some n => decide (0 < n) | none => false)
+  | _ => false
+
+/-- R-29。`longe.` 开头的接口由 Longe 起名，只认本机登记过的。 -/
+def reserved (s : String) : Bool := s.startsWith "longe."
+
 /-- 签名验证的结果：随附的信任根、本机开发密钥、都不是。 -/
 inductive Signer where
   | bundled | localKey | unknown
   deriving DecidableEq, Repr
 
-/-- 本机 Longe 的事实（R-11）：开发者模式、登记的试验接口、支持的契约版本。不看其他应用。 -/
+/-- 本机 Longe 的事实（R-11）：开发者模式、登记的试验接口、支持的契约版本、登记的 `longe.` 接口。
+不看其他应用。 -/
 structure HostFacts where
   mode : Bool
   registered : List String
   contracts : List Contract
+  interfaces : List String := []
 
 /-- 从包字节得出的事实。 -/
 structure Facts where
@@ -154,6 +178,19 @@ structure Facts where
   contract : String
   capabilities : List String
   experimental : List String
+  provides : List String := []
+  consumes : List String := []
+  supersedes : List String := []
+
+/-- R-29。三个接口字段的写法：接口名都对，同一字段里不重复，接替的只能是自己开放的。 -/
+def formed (p : Facts) : Bool :=
+  p.provides.all interfaceName && p.consumes.all interfaceName && p.supersedes.all interfaceName &&
+  decide p.provides.Nodup && decide p.consumes.Nodup && decide p.supersedes.Nodup &&
+  p.supersedes.all (p.provides.contains ·)
+
+/-- R-29。写到的 `longe.` 接口都登记过。接替的都在开放的里面，不用另查。 -/
+def known (interfaces : List String) (p : Facts) : Bool :=
+  (p.provides ++ p.consumes).all fun i => !reserved i || interfaces.contains i
 
 inductive Reason where
   | badPackage | badSignature | unsupported (kinds : List Decl) | outdated | incompatible
@@ -184,23 +221,30 @@ def trusted (h : HostFacts) : Signer → Bool
 def experimentalOk (h : HostFacts) (xs : List String) : Bool :=
   xs.isEmpty || (h.mode && xs.all (h.registered.contains ·))
 
-/-- R-11 的中段：不支持的声明、写法、契约版本范围、字段和能力。不看开发者模式，也不看试验接口。 -/
-def formalCheck (contracts : List Contract) (p : Facts) : Verdict :=
+/-- 各字段写法都对，含三个接口字段（R-29）。 -/
+def written (p : Facts) : Bool := p.fields && formed p
+
+/-- 能力在契约版本的封闭集合里，写到的 `longe.` 接口都登记过。 -/
+def permitted (v : Ver) (interfaces : List String) (p : Facts) : Bool :=
+  allowed v p.capabilities && known interfaces p
+
+/-- R-11 的中段：不支持的声明、写法、契约版本范围、字段、能力和接口。不看开发者模式，也不看试验接口。 -/
+def formalCheck (contracts : List Contract) (interfaces : List String) (p : Facts) : Verdict :=
   if !p.declarations.isEmpty then .reject (.unsupported (listed p.declarations))
   else if p.outdated then .reject .outdated
   else match contractRange p.contract with
     | none => .reject .badPackage
     | some r =>
-      if !p.fields then .reject .badPackage
+      if !written p then .reject .badPackage
       else match select contracts r with
         | none => .reject .incompatible
-        | some c => if allowed c.version p.capabilities then .accept c else .reject .permission
+        | some c => if permitted c.version interfaces p then .accept c else .reject .permission
 
 /-- R-11：依次检查外层、签名、中段和试验接口，答复第一项不过的原因。 -/
 def inspect (h : HostFacts) (p : Facts) : Verdict :=
   if !p.envelope then .reject .badPackage
   else if !trusted h p.signer then .reject .badSignature
-  else match formalCheck h.contracts p with
+  else match formalCheck h.contracts h.interfaces p with
     | .reject r => .reject r
     | .accept c => if experimentalOk h p.experimental then .accept c else .reject .experimental
 
@@ -253,11 +297,11 @@ def pack (h : HostFacts) (who : Actor) (folder : Facts) : PackResult :=
 /-! ## 性质 -/
 
 /-- 中段通过当且仅当它的各项都通过。 -/
-theorem formalCheck_accept (contracts : List Contract) (p : Facts) (c : Contract) :
-    formalCheck contracts p = .accept c ↔
+theorem formalCheck_accept (contracts : List Contract) (interfaces : List String) (p : Facts) (c : Contract) :
+    formalCheck contracts interfaces p = .accept c ↔
       p.declarations = [] ∧ p.outdated = false ∧
-      (∃ r, contractRange p.contract = some r ∧ p.fields = true ∧ select contracts r = some c) ∧
-      allowed c.version p.capabilities = true := by
+      (∃ r, contractRange p.contract = some r ∧ written p = true ∧ select contracts r = some c) ∧
+      permitted c.version interfaces p = true := by
   unfold formalCheck
   constructor
   · intro e
@@ -268,11 +312,11 @@ theorem formalCheck_accept (contracts : List Contract) (p : Facts) (c : Contract
       cases hr : contractRange p.contract with
       | none => simp [hr] at e
       | some r =>
-        cases hf : p.fields <;> simp [hr, hf] at e
+        cases hf : written p <;> simp [hr, hf] at e
         cases hs : select contracts r with
         | none => simp [hs] at e
         | some c' =>
-          cases ha : allowed c'.version p.capabilities <;> simp [hs, ha] at e
+          cases ha : permitted c'.version interfaces p <;> simp [hs, ha] at e
           subst e
           exact ⟨rfl, rfl, ⟨r, rfl, rfl, hs⟩, ha⟩
   · rintro ⟨hd, ho, ⟨r, hr, hf, hs⟩, ha⟩
@@ -281,12 +325,12 @@ theorem formalCheck_accept (contracts : List Contract) (p : Facts) (c : Contract
 -- R-11. 准入当且仅当各项都通过。
 theorem accepted_iff (h : HostFacts) (p : Facts) (c : Contract) :
     inspect h p = .accept c ↔
-      p.envelope = true ∧ trusted h p.signer = true ∧ formalCheck h.contracts p = .accept c ∧
+      p.envelope = true ∧ trusted h p.signer = true ∧ formalCheck h.contracts h.interfaces p = .accept c ∧
       experimentalOk h p.experimental = true := by
   unfold inspect
   cases he : p.envelope <;> simp
   cases ht : trusted h p.signer <;> simp
-  cases hm : formalCheck h.contracts p with
+  cases hm : formalCheck h.contracts h.interfaces p with
   | reject r => simp
   | accept c' =>
     cases hx : experimentalOk h p.experimental <;> simp
@@ -295,7 +339,7 @@ theorem accepted_iff (h : HostFacts) (p : Facts) (c : Contract) :
 theorem declarations_dominate (h : HostFacts) (p : Facts)
     (he : p.envelope = true) (ht : trusted h p.signer = true) (hd : p.declarations ≠ []) :
     inspect h p = .reject (.unsupported (listed p.declarations)) := by
-  have hm : formalCheck h.contracts p = .reject (.unsupported (listed p.declarations)) := by
+  have hm : formalCheck h.contracts h.interfaces p = .reject (.unsupported (listed p.declarations)) := by
     unfold formalCheck
     cases hds : p.declarations with
     | nil => exact absurd hds hd
@@ -306,7 +350,7 @@ theorem declarations_dominate (h : HostFacts) (p : Facts)
 theorem declarations_never_accepted (h : HostFacts) (p : Facts) (c : Contract)
     (hd : p.declarations ≠ []) : inspect h p ≠ .accept c := by
   intro e
-  exact hd ((formalCheck_accept _ p c).mp ((accepted_iff h p c).mp e).2.2.1).1
+  exact hd ((formalCheck_accept _ _ p c).mp ((accepted_iff h p c).mp e).2.2.1).1
 
 -- R-12. 答复列出的恰好是包里出现的那几类，按固定次序。
 theorem listed_exact (present : List Decl) (k : Decl) : k ∈ listed present ↔ k ∈ present := by
@@ -318,7 +362,8 @@ theorem listed_in_order (present : List Decl) : (listed present).Sublist declOrd
 
 /-- 中段与开发者模式、登记的试验接口都无关。 -/
 theorem formalCheck_ignores_mode (h : HostFacts) (m : Bool) (xs : List String) (p : Facts) :
-    formalCheck { h with mode := m, registered := xs }.contracts p = formalCheck h.contracts p := rfl
+    formalCheck { h with mode := m, registered := xs }.contracts { h with mode := m, registered := xs }.interfaces p =
+      formalCheck h.contracts h.interfaces p := rfl
 
 -- R-22. 开发者模式只放宽，不收紧：模式关闭时准入的包，打开后照样准入，推出同一契约版本。
 theorem mode_monotone (h : HostFacts) (p : Facts) (c : Contract)
@@ -343,7 +388,7 @@ theorem mode_relaxes_only_signer_and_experimental (h : HostFacts) (p : Facts) (r
   · cases hsg : p.signer
     all_goals
       simp only [trusted, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
-    · cases hm : formalCheck h.contracts p with
+    · cases hm : formalCheck h.contracts h.interfaces p with
       | reject r' => simp
       | accept c =>
         simp only
@@ -370,6 +415,32 @@ theorem closed_mode_accepts_only_formal (h : HostFacts) (p : Facts) (c : Contrac
   constructor
   · intro hs; simp [hs, trusted, hm] at ht
   · simp [experimentalOk, hm] at hx; exact hx
+
+-- R-29. 准入的包，三个接口字段写法都对，接替的都是自己开放的，写到的 `longe.` 接口都登记过。
+theorem accepted_interfaces (h : HostFacts) (p : Facts) (c : Contract) (e : inspect h p = .accept c) :
+    formed p = true ∧ (∀ i ∈ p.supersedes, i ∈ p.provides) ∧
+      ∀ i ∈ p.provides ++ p.consumes, reserved i = true → i ∈ h.interfaces := by
+  obtain ⟨_, _, ⟨r, _, hf, _⟩, ha⟩ := (formalCheck_accept _ _ p c).mp ((accepted_iff h p c).mp e).2.2.1
+  simp only [written, permitted, Bool.and_eq_true] at hf ha
+  refine ⟨hf.2, ?_, ?_⟩
+  · intro i hi
+    have := hf.2
+    simp only [formed, Bool.and_eq_true, List.all_eq_true] at this
+    simpa using this.2 i hi
+  · intro i hi hr
+    have := ha.2
+    simp only [known, List.all_eq_true] at this
+    simpa [hr] using this i hi
+
+-- R-29. 封闭准入不放宽：去掉三个接口字段后不能准入的包，写上它们也不能准入，推出的契约版本也不变。
+theorem interfaces_relax_nothing (h : HostFacts) (p : Facts) (c : Contract) (e : inspect h p = .accept c) :
+    inspect h { p with provides := [], consumes := [], supersedes := [] } = .accept c := by
+  obtain ⟨he, ht, hm, hx⟩ := (accepted_iff h p c).mp e
+  obtain ⟨hd, ho, ⟨r, hr, hf, hs⟩, ha⟩ := (formalCheck_accept _ _ p c).mp hm
+  simp only [written, permitted, Bool.and_eq_true] at hf ha
+  refine (accepted_iff h _ c).mpr ⟨he, ht, (formalCheck_accept _ _ _ c).mpr ⟨hd, ho, ⟨r, hr, ?_, hs⟩, ?_⟩, hx⟩
+  · simp [written, formed, hf.1]
+  · simp [permitted, known, ha.1]
 
 /-- 两个版本都在范围里时主版本相同。 -/
 theorem lt_major_le (a b : Ver) (e : a.lt b = true) : a.major ≤ b.major := by

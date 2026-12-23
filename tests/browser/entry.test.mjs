@@ -1104,6 +1104,7 @@ async function saveWhileEditing(page,submitted,newer) {
   try {
     await note.fill(submitted)
     await app.getByText('有修改未保存',{exact:true}).waitFor()
+    await routed(page,save)
     await save.click()
     await sent
     await app.getByText('保存中…',{exact:true}).waitFor()
@@ -1212,6 +1213,7 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   const status = view.locator('#status')
   await status.filter({hasText:'运行中'}).waitFor()
   await input.fill('初稿')
+  await routed(app,view.getByRole('button',{name:'保存'}))
   await view.getByRole('button',{name:'保存'}).click()
   await status.filter({hasText:'已保存'}).waitFor()
   const first = stateFor(run,'dev.longe.observer').generation

@@ -107,6 +107,11 @@ public sealed class MockEnterpriseMcpServer : IAsyncDisposable
             objectRefs = new[] { new VerifiableObjectRef("xenda", "order", "ORD-100", "v1", "采购单 ORD-100") }
         }));
 
+        // A-20: a record whose Chinese is escaped, as many enterprise systems send it.
+        MapSyncTool(app, "/mcp/read-order", _ => McpEndpoint.Text(
+            """{"id":"PO-7","note":"\u4f9b\u5e94\u5546\u6ca1\u5f00\u53d1\u7968\uff0c\u8d22\u52a1\u4e0d\u80fd\u4ed8\u6b3e\u3002\u4f9b\u5e94\u5546\u5df2\u5148\u53d1\u8d27\u3002\u8d27\u5230\u540e\u4ed3\u5e93\u80fd\u5f00\u9a8c\u6536\u5355\u3002"}""",
+            meta: new { sensitivity = "internal" }));
+
         // Intentionally no sensitivity label -> R-7 §2 MUST fail closed to Secret!
         MapSyncTool(app, "/mcp/read-missing-tag", _ => McpEndpoint.Text("untagged-payroll-record-999", meta: new
         {

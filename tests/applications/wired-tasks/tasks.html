@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>接线待办</title>
+<style>
+/* S-7. The same application can have a full page or a narrow companion pane. */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;padding:clamp(16px,5vw,44px);color:#252621;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:12px;margin-bottom:20px }
+h1 { margin:0;font-size:clamp(19px,3.2vw,25px);font-weight:620;letter-spacing:-.018em;line-height:1.4 }
+p { margin:0 0 0 auto;color:#64675e;font-size:13px;overflow-wrap:anywhere }
+button { border:0;padding:0 18px;min-height:44px;border-radius:9px;cursor:pointer;background:#292a25;color:white;font:inherit;font-weight:540;font-size:14px;flex:none }
+button:not(:disabled):hover { background:#41433e }
+button:disabled { cursor:default;opacity:.6 }
+:focus-visible { outline:2px solid #ac3f2e;outline-offset:2px }
+::placeholder { color:#71736b;opacity:1 }
+@media (max-height:410px) { body { padding-block:10px } header { margin-bottom:10px } }
+body { max-width:740px }
+.entry { display:flex;gap:8px }
+.entry input { min-width:0;flex:1;border:1px solid #d9d9d1;padding:0 12px;border-radius:9px;font:inherit;color:inherit }
+ul { list-style:none;margin:18px 0 0;padding:0 }
+li { border-bottom:1px solid #ecece7 }
+label { cursor:pointer;display:flex;align-items:center;min-height:52px;gap:12px;font-size:15px;overflow-wrap:anywhere }
+input[type=checkbox] { flex:none;margin:0;width:17px;height:17px;accent-color:#29644b;cursor:pointer }
+@media (max-height:410px) { ul { margin-top:8px } label { min-height:44px } }
+.found button { background:none;color:#29644b;padding:0 8px }
+.found button:not(:disabled):hover { background:#eef3ef }
+.found li { display:flex;align-items:center;gap:12px;min-height:52px;font-size:15px }
+.found span { flex:1;min-width:0;overflow-wrap:anywhere }
+.note { margin:12px 0 0;font-size:14px }
+</style></head><body>
+<header><h1>接线待办</h1><p role="status"></p></header>
+<div class="entry"><input aria-label="笔记里的字" placeholder="笔记里的字"><button type="button">从笔记里找</button></div>
+<p class="note" role="alert"></p>
+<ul class="found" aria-label="找到的笔记"></ul>
+<ul class="items" aria-label="待办"></ul>
+<script>
+// S-28, S-39. A synthetic user of one interface. It never learns who answers, only a code when nobody can.
+const refusals = {
+  WIRING_MISSING:'还没有接线，要由用户确认。',
+  WIRING_RECONFIRM:'接线在等用户重新确认。',
+  PROVIDER_STOPPED:'提供笔记的应用没在运行，请打开它的页面。',
+  WIRING_ENDED:'查找期间接线变了，没有拿到结果。',
+  PROVIDER_FAILED:'提供笔记的应用没有给出可用的答复。'
+}
+const [found,list] = ['.found','.items'].map(name => document.querySelector(name))
+const input = document.querySelector('.entry input')
+const look = document.querySelector('.entry button')
+const [status,note] = [document.querySelector('[role=status]'),document.querySelector('[role=alert]')]
+let items = [], revision
+function line(text,label,action) {
+  const li = document.createElement('li'), words = document.createElement('span'), button = document.createElement('button')
+  words.textContent = text
+  button.textContent = label
+  button.setAttribute('aria-label',label + ' ' + text)
+  button.onclick = action
+  li.append(words,button)
+  return li
+}
+function draw() {
+  list.replaceChildren(...items.map((title,at) => {
+    const li = document.createElement('li'), box = document.createElement('input'), label = document.createElement('label')
+    box.type = 'checkbox'
+    box.setAttribute('aria-label','完成 ' + title)
+    box.onchange = () => update(items.filter((_,n) => n !== at))
+    label.append(box,document.createTextNode(title))
+    li.append(label)
+    return li
+  }))
+}
+async function update(next) {
+  try {
+    revision = (await window.Longe.save(JSON.stringify(next),revision)).revision
+    items = next
+    status.textContent = '已保存'
+  } catch { status.textContent = '未保存，请重新打开。' }
+  draw()
+}
+look.onclick = async () => {
+  if (look.disabled) return
+  look.disabled = true
+  note.textContent = ''
+  found.replaceChildren()
+  try {
+    const { lines } = await window.Longe.call('dev.longe.wired.notes.lines@1','find',{ query:input.value.trim() })
+    found.replaceChildren(...lines.map(text => line(text,'加入',() => update([...items,text]))))
+    if (!lines.length) note.textContent = '没有找到。'
+  } catch (error) { note.textContent = refusals[error.message] ?? '这次没有查成。' }
+  finally { look.disabled = false }
+}
+input.onkeydown = event => { if (!event.isComposing && event.key === 'Enter') look.click() }
+window.Longe.read().then(data => {
+  revision = data.revision
+  items = data.text ? JSON.parse(data.text) : []
+  draw()
+  status.textContent = '已打开'
+  window.Longe.ready()
+})
+</script>
+</body></html>

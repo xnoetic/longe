@@ -11,7 +11,10 @@ public sealed record Receipt(
     string? Reason = null,
     // R-15, D-74 second point. The data version of the content an uninstall leaves. Only on uninstall receipts.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    int? Data = null);
+    int? Data = null,
+    // R-34. The wirings this install took over, as committed with it. Only on install and reinstall receipts.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    WiringConsent[]? Takeover = null);
 
 public sealed record Offer(string Action, bool Allowed, string Code, string? TargetVersion, string? Digest,
     // R-6, M4 code table. The itemized reason behind a refusal, shared by the screen and lg why.

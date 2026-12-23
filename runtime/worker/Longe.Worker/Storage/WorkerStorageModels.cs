@@ -170,6 +170,9 @@ public static class WorkerEntryKinds
     /// <summary>Free text the user typed into an `ask_user` card.</summary>
     public const string InterviewFreeText = "interview_free_text";
 
+    /// <summary>What the 六辔 kernel computed from the table in the user's message (R-13).</summary>
+    public const string LiupeiResult = "liupei_result";
+
     public static bool IsTypedByUser(string kind) => kind is TurnAccepted or InterviewFreeText;
 
     public static bool OpensTurn(string kind) => kind is TurnAccepted or InterviewAnswer;

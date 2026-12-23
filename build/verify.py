@@ -66,6 +66,8 @@ def step(name, fn, *, requires=None):
 
 def build():
     run(["dotnet","build","host/Longe.slnx","--nologo","-c","Debug","-m:1"])
+    # S-38, R-35. Only the browser checks start it. It never ships and is not in the solution.
+    run(["dotnet","build","tests/Longe.WiringFixture","--nologo","-c","Debug","-m:1"])
     dll = ROOT / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll"
     if not dll.is_file() or not (dll.parent / "Cordis.dll").is_file():
         raise ValueError("Host or runtime missing")
@@ -107,6 +109,11 @@ def unit():
               "versions": sum(name.startswith("Longe.Host.Tests.VersionRuleTests.") for name in names)}
     if ported["packageIds"] < 26 or ported["versions"] < 23:
         raise ValueError(f"Missing the package-ID or version cases taken from the reuse batch: {ported}")
+    # Host R-29 to R-36. The model's whole sequences on real installations, and one held call per way it can end.
+    wired = {"sequences": sum(".CenterScenarios.FormalSequencesHoldOnRealInstallations(" in name for name in names),
+             "ended": sum(".CenterScenarios.A76_ACallThatOutlivesItsWiringIsNotDelivered(" in name for name in names)}
+    if wired != {"sequences": 49, "ended": 12}:
+        raise ValueError(f"Missing wiring sequences or in-flight cases: {wired}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -119,14 +126,15 @@ def unit():
                 "A33_HandoffCancelsTheOldConsumerOnly",
                 "A33_HandoffSharesEventInputsWithDsh",
                 "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure",
-                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation"}
+                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation",
+                "A64_OnlyTheOwnersWindowConfirmsAndOnlyItsOwnPagesReachTheSocket"}
     actual = {row.attrib["testName"].split(".")[-1] for row in records
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
-            "takenFromReuse": ported}
+            "takenFromReuse": ported, "wired": wired}
 
 
 def workbench():
@@ -227,9 +235,10 @@ def formal():
     if len(reins_cases) != 1422 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 538),
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 610),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
-                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154)):
+                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154),
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -286,23 +295,23 @@ def formal():
 
 
 def worker():
-    # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-18).
+    # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-20).
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
     core = check_trx("agent-core.trx", 49)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
-    server = check_trx("worker.trx", 339)
+    server = check_trx("worker.trx", 364)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
-    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests"):
+    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests"):
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
-    # S-14 / A-18. Runs on the node_modules the browser lane installed.
+    # S-14 / A-18, A-19, A-20. Runs on the node_modules the browser lane installed.
     run(["node", "--test", "--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "worker-embed.xml"])
     embed = len(list(ET.parse(output("worker-embed.xml")).iter("testcase")))
-    if embed < 11:
+    if embed < 13:
         raise ValueError("Missing worker embed browser check")
     return {"agentCore": core, "worker": server, "embedBrowser": embed,
             "postgres": "adapter contract only, no live database (D-20)"}
@@ -356,6 +365,14 @@ def browser():
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
     if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 4:
         raise ValueError("Missing S-10 detached window checks")
+    # S-28 to S-39 / R-29 to R-36. Two applications calling each other in real pages, and every decision the
+    # owner takes about it, on the prebuilt Host. S-38 runs the same Host with a plan supplied from outside.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "wiring.xml"),"tests/browser/wiring.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","wiring.xml"])
+    if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
+        raise ValueError("Missing wiring checks between real pages")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -386,7 +403,13 @@ def browser():
                  "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
                  # D-81. The full-screen settings page carries the mark beside its own title.
                  "developer-settings-title-1120","developer-settings-title-390",
-                 "agent-usage-empty"):
+                 "wiring-tasks-1120","wiring-tasks-390","wiring-tasks-window",
+                 "agent-usage-empty",
+                 # M4, S-28 to S-38. What the owner reads and decides about wiring, at both widths, light and dark.
+                 *(f"wiring-{name}{tone}-{width}" for name in ("confirm","list","settings","takeover","retry","own",
+                   "upgraded","widened","reconfirm","losing","rekeyed","rekeyed-confirm","default")
+                   for tone in ("","-dark") for width in (1120,390)),
+                 *(f"wiring-{name}{tone}-390" for name in ("change","takeover-changed") for tone in ("","-dark"))):
         output(name + ".png")
     if sys.platform == "darwin":
         for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",
@@ -645,6 +668,7 @@ result = {
     **CONTEXT,
     "scope": "M1 Host, M2 Workbench, M3 semantic design entry and M10 Longe Worker offline development checks, plus unwired legacy reuse batches",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
+                     "wiring after a real signing key change (D-15)", "default wirings shipped with the product",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
                      "Longe Worker on a live PostgreSQL database"],
     "steps": steps,

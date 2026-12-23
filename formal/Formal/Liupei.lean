@@ -11,7 +11,7 @@ Formal specification of 六辔 Agent core invariants:
 
 实现到模型的映射表
 
-| 实现（`runtime/workbench/Longe.Agent/LiupeiDecisions.cs`） | 模型（`Formal.Liupei`） |
+| 实现（`runtime/workbench/Longe.Agent.Core/Liupei/LiupeiDecisions.cs`） | 模型（`Formal.Liupei`） |
 | --- | --- |
 | `LiupeiDecisions.AcceptEvidence` | `acceptEvidence` |
 | `LiupeiDecisions.RouteKernel` | `routeKernel` |

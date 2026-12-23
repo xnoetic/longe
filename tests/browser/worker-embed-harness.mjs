@@ -191,6 +191,7 @@ export async function startWorkbench(t) {
   const state = { account: 'emp-a', renew: 'ok', conflictVersion: null }
   const writes = []
   const erp = enterpriseMcp(params => {
+    if (params.name === 'purchase_order') return toolText(order, { sensitivity: 'internal' })
     const conflict = state.conflictVersion
     state.conflictVersion = null
     if (conflict) return toolText('对象已被改版', { errorCode: 'VERSION_CONFLICT', currentVersion: conflict }, true)
@@ -205,6 +206,19 @@ export async function startWorkbench(t) {
   })
   t.after(() => ent.server.close())
 
+  // A-20: the user asks in plain words; the agent reads the order, lists relations and the program checks each passage.
+  const order = '采购单 PO-7：供应商没开发票，财务不能付款。供应商已先发货，货到后仓库能开验收单。有验收单就能走付款。'
+  const analysis = {
+    goal: '采购单 PO-7 付款',
+    factors: [{ id: 'a', name: '供应商先发货' }, { id: 'b', name: '仓库验收单' }, { id: 'c', name: '部门主管出差' }],
+    links: [
+      { from: 'a', to: 'goal', effect: 'hinders', quote: '供应商没开发票，财务不能付款' },
+      { from: 'a', to: 'b', effect: 'helps', quote: '货到后仓库能开验收单' },
+      { from: 'b', to: 'goal', effect: 'helps', quote: '有验收单就能走付款' },
+      { from: 'c', to: 'goal', effect: 'hinders' }
+    ],
+    remedies: [{ factor: 'a', via: 'b', action: '先验收，发票到了再付款' }]
+  }
   const writeArguments = {
     targetRef: 'contract/c-2026', expectedVersion: 'v1', action: 'approve', amount: 98000,
     approver: { name: '<img src=x onerror=alert(1)>', tags: ['加急', '年度'] },
@@ -218,6 +232,15 @@ export async function startWorkbench(t) {
       // The big number is written by hand: JSON.stringify would already round it.
       const argumentsJson = JSON.stringify(writeArguments).replace(/}$/, ',"ledgerId":12345678901234567890}')
       res.end(JSON.stringify({ text: '', toolCalls: [{ callId: `c_${randomBytes(4).toString('hex')}`, toolName: 'erp_update_contract', argumentsJson }] }))
+      return
+    }
+    if (user.includes('卡住') || user.startsWith('<原文 ')) {
+      const tools = messages.filter(m => m.role === 'tool').length
+      const call = [['purchase_order', { id: 'PO-7' }], ['analyze_relations', analysis]][tools]
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(user.startsWith('<原文 ') ? { text: '成立' } : call
+        ? { text: '', toolCalls: [{ callId: `q${tools}`, toolName: call[0], argumentsJson: JSON.stringify(call[1]) }] }
+        : { text: '卡在发票：供应商还没开，财务付不了款。\n\n先让仓库验收，发票到了再付款，不用退货重来。\n\n主管出差有没有影响还不确定，单据里没有写。' }))
       return
     }
     if (user.includes('慢慢说')) {
@@ -310,6 +333,14 @@ export async function startWorkbench(t) {
     defaultSensitivity: 'internal',
     requiresExpectedVersion: true,
     requiresIdempotencyKey: true
+  })
+
+  await admin('POST', '/enterprise-mcp/tools', {
+    toolName: 'purchase_order',
+    endpointUrl: `http://127.0.0.1:${ent.port}/mcp/read`,
+    description: '查询采购单',
+    isWrite: false,
+    defaultSensitivity: 'internal'
   })
 
   const browser = await chromium.launch({

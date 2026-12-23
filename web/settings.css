@@ -676,6 +676,15 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spAppName { display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0 }
 .spDevStrip { display:flex;align-items:center;justify-content:space-between;gap:12px }
 .spDevStrip button.secondary { min-height:36px;padding-inline:14px;font-size:var(--text-sm) }
+.spWirings { padding:0 18px }
+.spCard.spWirings > :not(:first-child)::before { display:none }
+.spWirings .relations { margin:0;border-top:0 }
+.spWirings .relation:last-child { border-bottom:0 }
+.spWirings .flagNote,.spWirings .warning { margin:14px 0 6px }
+.spWirings .wireActions button { min-height:36px;padding-inline:12px;font-size:var(--text-sm) }
+.spAppsNotice { margin:0;padding:10px 14px;border-radius:var(--r);border:1px solid var(--line);background:var(--soft);color:var(--ink);font-size:var(--text-sm);overflow-wrap:anywhere }
+.spAppsNotice.bad { background:var(--rose);color:var(--red);border-color:color-mix(in srgb,var(--red) 18%,transparent) }
+.spAppsNotice:empty { display:none }
 .spAppActions button.icon { width:36px;min-height:36px;height:36px }
 
 /* About & Runtime */

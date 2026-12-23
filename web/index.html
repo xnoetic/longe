@@ -396,6 +396,11 @@
             </div>
           </div>
           <div id="list"></div>
+          <!-- S-28 to S-38. Decisions about wiring exist only here and in Settings, never in an application page. -->
+          <section id="wirings" aria-labelledby="wiringTitle" hidden>
+            <h2 id="wiringTitle" tabindex="-1">接线</h2><p>哪款应用用哪款应用的接口。在这里确认过，才能互相调用。</p>
+            <div id="wiringList"></div>
+          </section>
           <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
           <!-- S-19, R-22. The switch lives in management, reachable when the workbench is not. -->
           <section id="developer" aria-labelledby="developerTitle">

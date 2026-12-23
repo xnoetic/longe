@@ -340,7 +340,7 @@ theorem recheck_drops_outdated (h : HostFacts) (factsOf : App → Facts) (w : Wo
   cases e : inspect h (factsOf a) with
   | reject r => simp [e] at hp
   | accept c =>
-    exact ((formalCheck_accept _ _ c).mp ((accepted_iff h _ c).mp e).2.2.1).2.1
+    exact ((formalCheck_accept _ _ _ c).mp ((accepted_iff h _ c).mp e).2.2.1).2.1
 
 -- R-25. 试验接口转正或取消后，启动复核之后没有一款列着未登记试验接口的应用处于启用。
 theorem recheck_drops_unregistered (h : HostFacts) (factsOf : App → Facts) (w : World) (a : App)

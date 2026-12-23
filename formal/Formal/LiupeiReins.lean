@@ -19,7 +19,7 @@ Workbench R-34、R-36 第 6 款、R-40、R-41、R-42 第 2 款、R-43 · D-46、
 
 实现到模型的映射表
 
-| 实现（`runtime/workbench/Longe.Agent/LiupeiReins.cs`） | 模型（`Formal.LiupeiReins`） |
+| 实现（`runtime/workbench/Longe.Agent.Core/Liupei/LiupeiReins.cs`） | 模型（`Formal.LiupeiReins`） |
 | --- | --- |
 | `LiupeiReins.Triage` | `triage` |
 | `LiupeiReins.KernelMayRun` | `kernelMayRun` |
