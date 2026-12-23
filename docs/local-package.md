@@ -4,7 +4,7 @@
 
 本页描述 M1 调试版的第一份本机契约。只处理用户自己在当前档案下明确打包的内容。它还没有第三方信任、跨机器分发、原生程序或远程安装能力。
 
-> **M4 的写法**　按 [D-51 至 D-53、D-61 至 D-64、D-68、D-92 与 D-93](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，可以声明依赖 `dependencies`、试验接口 `experimental` 及接口与接线字段 `provides`、`consumes`、`supersedes`，本机开发密钥签的包要在开发者模式下才受信。下文的示例和字段表已按 M4 改写，判定见[宿主规则](../semantics/host/03-rules.md) R-11 至 R-36。调试版已按这套写法实现，以前的调试档案怎样升级见[运行开发版](m1-start.md#从-m4-之前的调试档案升级)。
+> **M4 的写法**　按 [D-51 至 D-53、D-61 至 D-64、D-68、D-92 与 D-93](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，可以声明依赖 `dependencies`、试验接口 `experimental` 及接口与接线字段 `provides`、`consumes`、`supersedes`，本机开发密钥签的包要在开发者模式下才受信。下文的示例和字段表已按 M4 改写，判定见[宿主规则](../semantics/host/03-rules.md) R-11 至 R-36。M8 另加了 `worker`，只供 Longe 自己出的应用用（D-99，R-37）。调试版已按这套写法实现，以前的调试档案怎样升级见[运行开发版](m1-start.md#从-m4-之前的调试档案升级)。
 
 ## 从两个文件开始
 
@@ -36,6 +36,7 @@
 | `provides` | 可省略。开放给其他应用的接口，每项写 `interface` 和 `operations`。接口名是 `<命名者的包 ID>.<名字>@<主版本>`，可以是别人起的名字，`longe.` 开头的留给 Longe。每个操作写 `name`、`effect`（`read` 或 `write`）和 `input`、`output` 两组字段名（宿主 R-29）。 | 全部操作合起来是接口的结构，由 Longe 算出摘要。改了结构或撤掉接口，用着它的接线作废，要用户重新接。不改结构的升级自动沿用。 |
 | `consumes` | 可省略。要用的接口，每项写 `interface`、`scope`（用到的操作名）和 `providers`（只接一个写 `one`，可以接多个写 `many`）。不能点名是谁，要点名写 `dependencies`。 | 装上不等于能用，每条接线都要用户在应用管理里确认。升级后多用了操作或多要了能力，接线停下来等用户重新确认。 |
 | `supersedes` | 可省略。写在 `provides` 里的接口名，表示安装时接替现在的提供方。 | 只有安装时生效，预检逐款列出会被改接的应用。升级、启用和恢复都不接替（D-92）。第一次没装成、再装一次的仍算安装（D-93）。使用方自己也开放这个接口时，接替它的应用停用、需修复或卸载后，使用方用回自己的（D-71）。 |
+| `worker` | 可省略。带一个后台程序，写三项：入口程序集 `entry`、程序归档的 SHA-256 `digest`、自己的页面能向它要什么 `operations`（写法同 `provides` 的操作，宿主 R-37）。只有随 Longe 附带、由 Longe 签名的应用能带。 | 你自己打包的写了它就拒绝，代码 `WORKER_NOT_ALLOWED`，开发者模式打开时也一样，打包时不签名：后台程序以用户的身份运行，Longe 拦不住它读写别的文件。 |
 
 ## 打包与确认
 
@@ -112,6 +113,31 @@ const { lines } = await window.Longe.call('dev.example.notes.lines@1', 'find', {
 
 `./lg data seed m4 --write` 能造出这里用到的全部签名包，不会安装。画面取自 macOS arm64 上的浏览器用例。
 
+### Longe 自己出的应用怎样带后台程序
+
+要在页面以外干活的应用，例如读写一批文件，把这部分放进后台程序（宿主[带工作进程的应用](../semantics/host/03-rules.md#带工作进程的应用)）。它是单独的进程，用到时由 Longe 拉起，闲 5 分钟自动停，页面没打开也能答复别的应用。这种应用的 `provides` 都由后台程序答复，页面里不用写 `provide`。
+
+程序引用 [Longe.AppWorker](../runtime/app-worker/Longe.AppWorker/WorkerConnection.cs)，告诉它怎样打开私有目录、怎样答复一次请求：
+
+```csharp
+return await WorkerConnection.RunAsync((home, stop) =>
+{
+    // home 是这款应用自己的目录，已经锁好，别的应用读不到。升级、停用和卸载都不动里面的文件。
+    var library = Library.Open(home);
+    return Task.FromResult<WorkerAnswer>((request, stop) => library.AnswerAsync(request, stop));
+});
+```
+
+页面用 `window.Longe.worker(操作, 输入)` 找自己的后台程序，只能要清单 `worker.operations` 里写的操作，也只能找自己的那一个。
+
+```js
+const { items } = await window.Longe.worker('put', { name: 'milk', text: '周二 买牛奶' })
+```
+
+输入、答复和 30 秒的时限与接线调用相同。后台程序起不来时答复 `PROVIDER_STOPPED`，做到一半退出了答复 `PROVIDER_FAILED`，Longe 不会替你重发。`./lg why worker` 说明眼下为什么不答复。`request.Interface` 为空表示来自自己的页面，否则是经哪个接口来的，不写是哪款应用。完整的例子见[后台随记](../tests/applications/worker-notes/notes.html)和它的[程序](../tests/Longe.AppWorker.Sample/Program.cs)，两样都只供测试。
+
+程序编译出来的 `.dll` 打成一份 ZIP，都放在第一层，不超过 64 个，压缩后和展开后都不超过 8 MiB。它的 SHA-256 写进清单，归档本身随 Longe 附带，不放进应用包。运行时用 Longe 正在用的那一份，不要自己带。
+
 ### 如何停止页面中的任务
 
 `window.Longe.signal` 是当前页面的 `AbortSignal`。可以在应用内用 `input.addEventListener('input', update, { signal: window.Longe.signal })` 管理监听。长任务还需监听 `abort` 并执行自己的清理。停用、卸载或切换版本后，管理页获知原实例失效时通知旧页面。重新打开会获得独立的信号。旧页面的输入仍可复制。试运行失败且原实例没有被替换时，不应停止原实例的任务。
@@ -124,7 +150,7 @@ const { lines } = await window.Longe.call('dev.example.notes.lines@1', 'find', {
 | --- | --- |
 | 谁定义格式 | 应用作者定义文本含义和数据版本。Host 按应用 ID 和发布者身份保存文本及修订号，管理页只读取摘要。 |
 | 停用或卸载后 | 停用保留安装包，卸载移除程序及恢复副本。两者均撤销原应用的调用权限。用户可直接取回已保存的可读内容，无需再次启用或安装。 |
-| 怎样导出 | 选择「已卸载」行上的「导出数据」或详情中的同名操作。Host 下载 UTF-8 文本，文件名为应用 ID 加 `.txt`。已保存的空文本同样可以导出。未保存的编辑、完整版本历史、授权与安装包不在文件里。 |
+| 怎样导出 | 选择「已卸载」行上的「导出数据」或详情中的同名操作。Host 下载 UTF-8 文本，文件名为应用 ID 加 `.txt`。已保存的空文本同样可以导出。未保存的编辑、完整版本历史、授权与安装包不在文件里。带后台程序的应用得到的是应用 ID 加 `.zip`：后台程序存的文件原样放在 `files/` 下，页面保存过文字的另有一份 `content.txt`（宿主 R-43）。 |
 | 作者停止维护 | 已保存的文本可以离线取回。结构化内容可能是应用自定义格式。作者应说明如何解读，Host 不保证其他软件能无损还原。 |
 | 升级和迁移 | 当前只接受兼容的数据版本。候选在副本上试运行，成功切换或重装同一身份才使用原数据。M1 禁止不可逆迁移，也不接管发布者换钥后的数据，见 [D-15、D-16](../semantics/decisions.md)。 |
 | 另一款应用接手 | 用户可以自行保存导出文件。同名应用、不同发布者或不同 ID 均不自动接手数据。跨应用导入、撤销与回滚尚未提供。 |
