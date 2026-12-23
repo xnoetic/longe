@@ -2428,6 +2428,193 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// R-12. The stop button works as soon as the message is accepted, and Escape has to work with it.
+// The page is then still finishing the send, so hold its next read of the list to stay in that moment.
+test('S-36 / two presses of Escape stop a task from the moment the stop button can be used',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  const input=desk.locator('#input'),stop=desk.locator('#stop:enabled'),phase=desk.locator('#phase')
+  const hint=desk.locator('#toast').filter({hasText:'再按一次 Esc'})
+  const stops=[]
+  await page.route('**/api/service',route=>{
+    const sent=route.request().postDataJSON()
+    if(sent.operation==='stop')stops.push(sent.input.task)
+    return route.fallback()
+  })
+  const sending=async text=>{
+    let submitted=false
+    const read=await hold(page,'service',sent=>{
+      if(sent.operation==='submit')submitted=true
+      return submitted&&sent.operation==='list'
+    })
+    await say(page,text,false)
+    await read.held
+    await stop.waitFor()
+    // Settings stay locked until the send has finished, so this is the moment under test.
+    assert.equal(await desk.locator('#permissions').isDisabled(),true)
+    return read
+  }
+  await say(page,'先记一件事')
+  await stop.waitFor({state:'hidden'})
+  // Both presses arrive before the send has finished.
+  let read=await sending('慢慢写第一份')
+  await input.press('Shift+Escape')
+  assert.equal(await hint.isVisible(),false)
+  await input.press('Escape')
+  await hint.waitFor()
+  assert.ok(await stop.isVisible())
+  assert.deepEqual(stops,[])
+  await input.press('Escape')
+  await expectSoon(()=>stops.length===1)
+  read.release()
+  await phase.filter({hasText:'已终止'}).waitFor()
+  await stop.waitFor({state:'hidden'})
+  // The first press arrives before the send has finished and the second one after it.
+  read=await sending('慢慢写第二份')
+  await input.press('Escape')
+  await hint.waitFor()
+  read.release()
+  await desk.locator('#permissions:enabled').waitFor()
+  assert.ok(await stop.isVisible())
+  assert.equal(stops.length,1)
+  await input.press('Escape')
+  await phase.filter({hasText:'已终止'}).waitFor()
+  assert.equal(new Set(stops).size,2)
+  // A question waits for an answer. Escape neither answers it nor stops the task.
+  read=await sending('分步写一份通知')
+  read.release()
+  await desk.locator('#ask').getByText('这份通知发给谁？').waitFor()
+  await input.press('Escape')
+  await input.press('Escape')
+  assert.equal(await hint.isVisible(),false)
+  assert.ok(await stop.isVisible())
+  assert.equal(stops.length,2)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-25. The page refuses nothing it can take a moment later. Each case holds one read, so the paste
+// always lands while the page is still settling.
+test('S-54 / files pasted while the page is settling wait for it and stay with that conversation',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  const rail=page.locator('#projects'),start=page.locator('#newSession'),input=desk.locator('#input')
+  const files=desk.locator('#fileRail .file:not(.adding)'),adding=desk.locator('#fileRail .adding')
+  const ready=desk.locator('#add:enabled'),current=()=>desk.locator('body').evaluate(()=>session)
+  const stored=[]
+  await page.route('**/api/service',route=>{
+    const sent=route.request().postDataJSON()
+    if(sent.operation==='attach')stored.push([sent.input.session,sent.input.name])
+    return route.fallback()
+  })
+  const paste=name=>input.evaluate((el,name)=>{
+    const data=new DataTransfer()
+    data.items.add(new File(['周五前交齐'],name,{type:'text/plain'}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  },name)
+  await input.fill('先放在这里的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  const chat=await current(),folder=join(temp,'周报')
+  mkdirSync(folder)
+  await button(rail,'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await rail.locator('.projectHead.currentProject').waitFor()
+  await ready.waitFor()
+  const project=await current()
+  assert.notEqual(project,chat)
+  // The old conversation is still on screen. Its file must not turn up in the one that opens next.
+  let read=await hold(page,'service',sent=>sent.operation==='list')
+  await start.click()
+  await read.held
+  await paste('留在原处.txt')
+  await adding.filter({hasText:'留在原处.txt'}).waitFor()
+  read.release()
+  await ready.waitFor()
+  await desk.locator('#toast').filter({hasText:'未添加完的附件没有保留'}).waitFor()
+  assert.equal(await current(),chat)
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.deepEqual([await files.count(),await adding.count(),stored],[0,0,[]])
+  // The new conversation is on screen, and the page is still reading the list behind it.
+  await rail.locator('.projectAdd').press('Enter')
+  await rail.locator('.projectHead.currentProject').waitFor()
+  await ready.waitFor()
+  assert.equal(await current(),project)
+  let opened=false
+  read=await hold(page,'service',sent=>{
+    if(sent.operation==='snapshot'&&sent.input.session===chat)opened=true
+    return opened&&sent.operation==='list'
+  })
+  await start.click()
+  await read.held
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.equal(await desk.locator('#add').isDisabled(),true)
+  await paste('提醒.txt')
+  await adding.filter({hasText:'提醒.txt'}).waitFor()
+  assert.deepEqual(stored,[])
+  read.release()
+  await files.filter({hasText:'提醒.txt'}).waitFor()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.deepEqual(stored,[[chat,'提醒.txt']])
+  // A file pasted during a send belongs to the next message, not to the one on its way.
+  let submitted=false
+  read=await hold(page,'service',sent=>{
+    if(sent.operation==='submit')submitted=true
+    return submitted&&sent.operation==='list'
+  })
+  await say(page,'慢慢整理一下',false)
+  await read.held
+  await paste('下一条.txt')
+  await adding.filter({hasText:'下一条.txt'}).waitFor()
+  read.release()
+  await files.filter({hasText:'下一条.txt'}).waitFor()
+  assert.equal(await files.count(),1)
+  assert.deepEqual(stored[1],[chat,'下一条.txt'])
+  const sent=desk.locator('#record [data-kind=accepted]')
+  assert.deepEqual([await sent.getByText('提醒.txt').count(),await sent.getByText('下一条.txt').count()],[1,0])
+  await expectSoon(()=>model.waiting()===1)
+  model.release()
+  await desk.locator('#record [data-kind=answer]').waitFor()
+  // Two rapid pastes while settling must keep FIFO order and share the real room budget
+  // (waiting entries from the second paste must not eat the first batch's room).
+  let batchSubmitted=false
+  read=await hold(page,'service',sent=>{
+    if(sent.operation==='submit')batchSubmitted=true
+    return batchSubmitted&&sent.operation==='list'
+  })
+  const pasteMany=names=>input.evaluate((el,names)=>{
+    const data=new DataTransfer()
+    for(const name of names)data.items.add(new File(['周五前交齐'],name,{type:'text/plain'}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  },names)
+  await say(page,'慢慢再整理一轮',false)
+  await read.held
+  await pasteMany(['批1-1.txt','批1-2.txt','批1-3.txt','批1-4.txt','批1-5.txt','批1-6.txt'])
+  await pasteMany(['批2-1.txt','批2-2.txt','批2-3.txt','批2-4.txt','批2-5.txt','批2-6.txt'])
+  await adding.filter({hasText:'批2-6.txt'}).waitFor()
+  read.release()
+  await desk.locator('#banner').filter({hasText:'批2-5.txt'}).waitFor()
+  await desk.locator('#banner').filter({hasText:'批2-6.txt'}).waitFor()
+  await files.nth(9).waitFor()
+  await adding.first().waitFor({state:'detached'})
+  assert.equal(await files.count(),10)
+  const kept=(await files.locator('.fileFacts b').allTextContents()).sort()
+  assert.deepEqual(kept,['批1-1.txt','批1-2.txt','批1-3.txt','批1-4.txt','批1-5.txt','批1-6.txt',
+    '批2-1.txt','批2-2.txt','批2-3.txt','批2-4.txt'])
+  await expectSoon(()=>model.waiting()===1)
+  model.release()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('S-44 S-38 / a running task shows its to-do list, asks and continues with the answer',
   {timeout:90000},async t=>{
   const {launch,errors,outside}=await entry(t)

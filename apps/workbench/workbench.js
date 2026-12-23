@@ -201,7 +201,11 @@ function restoreUnsaved(){
   resize();actions()
   if(!spacePaused())guard(flush)()
 }
+// R-12. The stop button and Escape answer to this one test. A send that is still finishing does not
+// matter here: the task has been accepted and can be stopped.
+const stoppable=()=>!!state?.busy&&state.phase!=='stopping'&&!aborted&&!opening
 function actions(){
+  if(!unsettled()&&!presenting)for(const go of settling.splice(0))go()
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
   const locked=aborted||opening||starting||sending||!!presenting
@@ -211,7 +215,7 @@ function actions(){
   input.readOnly=aborted||opening||state.readOnly
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
-  $('stop').disabled=state.phase==='stopping'||aborted||opening
+  $('stop').disabled=!stoppable()
   $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
@@ -710,6 +714,7 @@ async function compact(){
 }
 Longe.signal.addEventListener('abort',()=>{
   aborted=true
+  for(const go of settling.splice(0))go()
   queuedOpen=null
   queuedStart=null
   listEpoch++
