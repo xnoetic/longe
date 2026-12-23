@@ -397,6 +397,24 @@ test('S-28, S-30, S-36, S-37 / the owner agrees, withdraws and changes the provi
   await settings.locator('.spWirings .wire').first().waitFor()
   assert.deepEqual(await settings.locator('.spWirings .wire .wireState').allTextContents(),await page.locator('#wiringList .wireState').allTextContents())
   await shots(page,'settings','#settingsPage .spWirings')
+  // Feedback from actions inside full-screen Settings stays visible inside Settings → 应用管理, and
+  // R-27: while storage admission is paused, confirm/replace stay disabled while revoke still works.
+  await page.route('**/api/storage',route => route.fulfill({ json:{
+    status:'paused',admissionPaused:true,automaticPaused:true,freeBytes:0,totalBytes:1024,
+    checkedAt:new Date().toISOString(),reason:'threshold',operationGeneration:1,snapshotRevision:99
+  } }))
+  await page.reload()
+  await page.locator('#openSettings').click()
+  await settings.getByRole('tab',{ name:'应用管理' }).or(settings.getByRole('button',{ name:'应用管理',exact:true })).first().click()
+  await settings.locator('.spStorageNote').waitFor()
+  await settings.locator('.spWirings .wire').first().waitFor()
+  const pausedRow = settings.locator('.spWirings .wire').filter({ has:page.locator('.relationName span:first-child',{ hasText:/^接线待办$/ }) })
+  assert.equal(await pausedRow.getByRole('button',{ name:/^更换，/ }).isDisabled(),true)
+  assert.equal(await pausedRow.getByRole('button',{ name:/^撤回，/ }).isDisabled(),false)
+  await pausedRow.getByRole('button',{ name:/^撤回，/ }).click()
+  await settings.locator('#settingsAppsNotice').filter({ hasText:'已撤回：「接线待办」不再用「接线随记」。需要时可以重新接线。' }).waitFor()
+  assert.equal(await settings.locator('#settingsAppsNotice').isVisible(),true)
+  await page.unroute('**/api/storage')
   assert.deepEqual(own.outside,[])
   assert.deepEqual(own.errors,[])
 })
@@ -455,6 +473,7 @@ test('S-35, S-37 / the preview says whom it takes over from, and a list that cha
   await act(page,'确认卸载')
   await stands(page,'接线待办','已断开')
   await wire(page,'接线待办').getByText('「接线便签」卸载过，原来的同意已经作废。').waitFor()
+  assert.equal(await wireAct(page,'接线待办','更换').count(),0)
   assert.equal(own.why().code,'WIRING_MISSING')
   await wireAct(page,'接线待办','接线').click()
   await modal(page).getByRole('heading',{ name:'让「接线待办」用「接线随记」？' }).waitFor()
@@ -621,7 +640,7 @@ test('M4 exit, S-30, S-39 / stopping, upgrading or removing the provider, or sto
   await modal(page).getByText('已撤回：「接线待办」不再用「接线随记」。').waitFor()
   await act(page,'知道了')
   await stands(page,'接线待办','还没有接线')
-  await dropped('WIRING_MISSING','closed')
+  await dropped('WIRING_MISSING','generation')
   await wireAct(page,'接线待办','接线').click()
   await act(page,'确认接线')
   await stands(page,'接线待办','对方没在运行')
@@ -659,6 +678,7 @@ test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and a
   await press(page,look())
   await says('接线在等用户重新确认。')
   await manage(page)
+  await wire(page,'接线待办').getByText('上一次调用没有交付：有一边多要了操作。').waitFor()
   await shots(page,'reconfirm','#wirings')
   await wireAct(page,'接线待办','重新确认').click()
   await modal(page).getByText('「接线待办」多要了操作：count。确认之前这条接线不能用。').waitFor()
@@ -746,9 +766,9 @@ test('S-34 / a changed signing key: every wiring waits, and one confirmation cov
   await page.locator('#note').getByText('已重新确认 2 条接线。').waitFor()
   assert.deepEqual(sent.map(s => s.user).sort(),real.rows.map(r => r.user.key).sort())
   assert.equal(await page.getByRole('button',{ name:'一次确认完',exact:true }).count(),0)
-  // R-30. The consent file cannot be read: nothing can be decided until it can.
+  // R-30. The consent file cannot be read: nothing can be decided until it can (even with empty rows).
   await page.unroute('**/api/wiring')
-  await page.route('**/api/wiring',route => route.fulfill({ json:{ ...real,readable:false } }))
+  await page.route('**/api/wiring',route => route.fulfill({ json:{ readable:false,rows:[] } }))
   await page.reload()
   await page.locator('#wiringList').getByText('接线的同意读不出来，现在都不能用。原文件没有改动，应用照常运行。').waitFor()
   assert.equal(await page.locator('#wiringList button').count(),0)
@@ -779,6 +799,13 @@ test('S-38 / a default wiring works without asking, and once withdrawn does not 
     }
     const context = await own.browser.newContext({ viewport:{ width:1120,height:700 },locale:'zh-CN',reducedMotion:'reduce' })
     context.setDefaultTimeout(12000)
+    const fixtureOrigin = new URL(entry).origin
+    context.on('page',p => p.on('pageerror',e => own.errors.push(e.message)))
+    await context.route('**/*',route => {
+      if (new URL(route.request().url()).origin === fixtureOrigin) return route.continue()
+      own.outside.push(route.request().url())
+      return route.abort()
+    })
     const page = await context.newPage()
     await page.goto(entry)
     await page.locator('#add:visible,#first:visible').first().waitFor()
@@ -819,6 +846,8 @@ test('S-38 / a default wiring works without asking, and once withdrawn does not 
   await stands(page,'接线待办','对方没在运行')
   assert.equal(await wire(page,'接线待办').getByText('默认',{ exact:true }).count(),0)
   await page.context().close()
+  assert.deepEqual(own.outside,[])
+  assert.deepEqual(own.errors,[])
 })
 
 // R-36. The window's side of a lost connection, with a socket and clock the test controls.

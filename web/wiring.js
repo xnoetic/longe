@@ -83,6 +83,7 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
       fail(page, frame.error)
       if (frame.error === 'DENIED') {
         pages.delete(frame.page)
+        changed()
         if (!pages.size) closeIdle()
       }
       return

@@ -169,6 +169,7 @@ function notice(text = '',bad = false) {
   el('note').textContent = text
   el('note').className = bad ? 'warning' : ''
   el('note').hidden = !text
+  settingsPage?.setAppsNotice?.(text,bad)
 }
 function report(error) {
   if (connection.ended) return
@@ -199,6 +200,7 @@ function stopped(error) {
   mutationPhase = 'idle'
   connection.end()
   storage.dispose()
+  wirings.dispose()
   for (const cancelTrial of [...activeTrials]) cancelTrial(false)
   activeTrials.clear()
   clearInterval(usagePollTimer)
@@ -989,12 +991,13 @@ function savePreferences(patch) {
 // R-31, R-36. Application pages here that open or want interfaces share one connection.
 const wiring = createWiring({ session: () => token, ended: () => connection.ended || !token, changed: () => { if (!isDetachedWindow) wirings.soon() } })
 // S-28 to S-38. The owner's side: what is wired, why it does not work now, and every decision about it.
-const wirings = createWirings({ api, node, button, icon, rows, modal, close, notice, report, permissions,
+const wirings = createWirings({ api, node, button, icon, rows, modal, close, notice, report, message, permissions,
   publisherOf: fingerprint => publisherOf(fingerprint),
   find: key => snapshot?.applications.find(app => app.key === key),
   openApp: app => activeEntry(app) ? openApp(app) : detail(app), detail: app => detail(app),
   isBusy, isPaused: () => storage.paused, isUnavailable: () => connection.unavailable,
-  isFree: () => !connection.ended && !el('modal').open,
+  isEnded: () => connection.ended,
+  isFree: () => !connection.ended && !el('modal').open && !isBusy(),
   announce: () => changes.postMessage('changed'),
   onChange() {
     if (current === 'library' && !connection.ended && snapshot) renderWirings()
@@ -2047,7 +2050,7 @@ async function commit(input,name,source) {
     renderPending()
     await refresh()
   }
-  if (connection.ended || el('modal').open) return
+  if (connection.ended || el('modal').open || isBusy()) return
   // S-30, R-32. An upgrade says which wirings carried on, and each can be withdrawn there.
   if (applied && input.change.action === 'upgrade') await wirings.upgraded(input.key,name)
   // S-35, R-34. Back to the preview with the list as it is now. Nothing was installed.

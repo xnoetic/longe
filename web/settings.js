@@ -211,6 +211,18 @@ export function createSettingsPage(ctx) {
   let mobileNavOpen = false
   let appsFilter = 'installed'
   let appsSearch = ''
+  let appsNotice = ''
+  let appsNoticeBad = false
+  const appsNoticeEl = node('p', '', 'spAppsNotice')
+  appsNoticeEl.id = 'settingsAppsNotice'
+  appsNoticeEl.setAttribute('role', 'status')
+  const paintAppsNotice = () => {
+    appsNoticeEl.textContent = appsNotice
+    appsNoticeEl.className = 'spAppsNotice' + (appsNoticeBad ? ' bad' : '')
+    appsNoticeEl.setAttribute('role', appsNoticeBad ? 'alert' : 'status')
+    appsNoticeEl.hidden = !appsNotice
+  }
+  paintAppsNotice()
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
@@ -566,6 +578,7 @@ export function createSettingsPage(ctx) {
     unmountHeavyTabs(activeTab)
     if (changed) {
       mainEl.scrollTop = 0
+      if (activeTab !== 'apps') { appsNotice = ''; appsNoticeBad = false; paintAppsNotice() }
       if (activeTab === 'about') storageOverviewPhase = 'idle'
     }
     renderActiveTab({ focusProvider, helpTopic, helpGap, focusHelp, resetScroll: changed })
@@ -1206,7 +1219,8 @@ export function createSettingsPage(ctx) {
 
     const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
 
-    const blocks = [head]
+    paintAppsNotice()
+    const blocks = [head, appsNoticeEl]
     const s = ctx.getStorage()
     if (s?.admissionPaused) {
       const note = node('div', null, 'spStorageNote')
@@ -2068,6 +2082,9 @@ export function createSettingsPage(ctx) {
     const focusHostId = activeEl && contentEl.contains(activeEl)
       ? activeEl.closest('[data-setting-id]')?.dataset.settingId || null
       : null
+    const wireFocus = activeEl && contentEl.contains(activeEl) && activeEl.dataset?.wire
+      ? { row: activeEl.closest('[data-row]')?.dataset.row || null, word: activeEl.dataset.wire }
+      : null
     switch (activeTab) {
       case 'general': renderGeneral(); break
       case 'appearance': renderAppearance(); break
@@ -2081,7 +2098,13 @@ export function createSettingsPage(ctx) {
     }
     if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help') {
       mainEl.scrollTop = prevTop
-      if (focusKey) {
+      if (wireFocus) {
+        const box = contentEl.querySelector('.spWirings')
+        const line = [...(box?.querySelectorAll('[data-row]') ?? [])].find(item => item.dataset.row === wireFocus.row)
+        const target = [...(line?.querySelectorAll('[data-wire]') ?? [])].find(b => b.dataset.wire === wireFocus.word) ??
+          line?.querySelector('[data-wire]')
+        if (target && !target.disabled) target.focus({ preventScroll: true })
+      } else if (focusKey) {
         const scope = focusHostId ? contentEl.querySelector(`[data-setting-id="${CSS.escape(focusHostId)}"]`) || contentEl : contentEl
         const target = scope.querySelector(focusKey)
         if (target && !target.disabled) target.focus({ preventScroll: true })
@@ -2110,6 +2133,9 @@ export function createSettingsPage(ctx) {
     }
     mobileNavOpen = false
     storageMessage = ''
+    appsNotice = ''
+    appsNoticeBad = false
+    paintAppsNotice()
     prefMessage = ''
     prefMessageBad = false
     if (tab === 'about') storageOverviewPhase = 'idle'
@@ -2127,6 +2153,9 @@ export function createSettingsPage(ctx) {
   function close(restoreFocus = true) {
     if (!isOpen) return
     isOpen = false
+    appsNotice = ''
+    appsNoticeBad = false
+    paintAppsNotice()
     cancelPendingHighlight()
     activeConfirmClose?.()
     clearSearch()
@@ -2224,6 +2253,12 @@ export function createSettingsPage(ctx) {
     openModelsAuthority,
     get openState() { return isOpen },
     get activeTab() { return activeTab },
+    setAppsNotice(text = '', bad = false) {
+      if (!isOpen || activeTab !== 'apps') return
+      appsNotice = text || ''
+      appsNoticeBad = !!bad
+      paintAppsNotice()
+    },
     setUsageSummary(summary) {
       usageSummary = summary
       updateNavBadges()

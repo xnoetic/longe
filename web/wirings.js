@@ -16,8 +16,15 @@ const reasons = {
   closed:n => n + '的页面没有打开。'
 }
 // R-36. Why the last accepted call was dropped, in this run of the Host.
-const drops = { revoked:'接线被撤回了', reconfirmed:'接线重新确认过', replaced:'换了提供方', generation:'有一边停用、升级或重新启用过',
-  closed:'有一边的页面关闭了', disabled:'有一边停用了', repair:'有一边需修复', uninstalled:'有一边卸载了' }
+const drops = {
+  revoked:'接线被撤回了', reconfirmed:'接线重新确认过', replaced:'换了提供方',
+  generation:'有一边停用、升级或重新启用过', closed:'有一边的页面关闭了',
+  disabled:'有一边停用了', repair:'有一边需修复', uninstalled:'有一边卸载了',
+  scope:'有一边多要了操作', capabilities:'有一边多了能力', key:'有一边换了签名密钥',
+  pending:'有一边有结果待核对的操作', withdrawn:'提供方撤掉了接口',
+  changed:'接口的结构改了', undeclared:'使用方清单不再声明这个接口',
+  narrowed:'使用方改成了只接一个提供方'
+}
 
 const quoted = party => '「' + party.name + '」'
 // The provider that was agreed to. While an application uses its own part, that is the one that is out (R-34).
@@ -33,8 +40,8 @@ function standing(row) {
   return row.provider ? [ '已断开','bad' ] : [ '还没有接线','' ]
 }
 
-export function createWirings({ api,node,button,icon,rows,modal,close,notice,report,publisherOf,permissions,
-  find,openApp,detail,exclusive,isBusy,isPaused,isUnavailable,isFree,announce,onChange }) {
+export function createWirings({ api,node,button,icon,rows,modal,close,notice,report,message,publisherOf,permissions,
+  find,openApp,detail,exclusive,isBusy,isPaused,isUnavailable,isEnded,isFree,announce,onChange }) {
   let view = null, seen = '', reading = 0, timer = 0, stale = true
 
   // R-31. Read again whenever the state is. Only a different answer redraws, so a poll never takes the focus.
@@ -63,12 +70,17 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
   // A page here opened, left or began to answer. The Host hears it on another connection, a moment later.
   function soon() {
     clearTimeout(timer)
-    timer = setTimeout(() => { outdated(); onChange() },200)
+    timer = setTimeout(() => { timer = 0; if (isEnded?.()) return; outdated(); onChange() },200)
+  }
+  function dispose() {
+    clearTimeout(timer)
+    timer = 0
   }
 
   const words = (row,list = row.reasons) => list.map(({ side,reason,items }) => {
+    if (!Object.hasOwn(reasons,reason)) return null
     const party = side === 'user' ? row.user : agreed(row) ?? row.provider
-    return reasons[reason]?.(party ? quoted(party) : '对方',items ?? [],permissions)
+    return reasons[reason](party ? quoted(party) : '对方',items ?? [],permissions)
   }).filter(Boolean)
   const others = row => {
     const taken = row.many ? view.rows.filter(r => sameParty(r.user,row.user) && r.interface === row.interface).map(agreed) : [agreed(row)]
@@ -109,7 +121,9 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     content.push(rows([['使用方',named(row.user)],['提供方',named(provider)],['接口',row.interface,true],['操作',operations(row,provider)]]))
     if (!row.interface.startsWith(provider.packageId + '.'))
       content.push(node('p','这个接口的名字不是' + quoted(provider) + '起的，实际给出内容的是' + quoted(provider) + '。'))
-    if (from && !sameParty(from,provider)) content.push(node('p','现在用的是' + quoted(from) + '，确认后换成' + quoted(provider) +
+    if (row.own && row.idle && !sameParty(row.idle,provider))
+      content.push(node('p','现在暂用' + quoted(row.user) + '自己带着的（接替它的' + quoted(row.idle) + '未运行），确认后换成' + quoted(provider) + '。' + quoted(row.idle) + '照常不变。'))
+    else if (from && !sameParty(from,provider)) content.push(node('p','现在用的是' + quoted(from) + '，确认后换成' + quoted(provider) +
       '，正在办的调用作废。' + quoted(from) + '照常运行。'))
     else if (row.own) content.push(node('p','现在用的是' + quoted(row.user) + '自己带着的，确认后换成' + quoted(provider) + '。'))
     else if (!again) content.push(node('p','确认后' + quoted(row.user) + '可以调用上面的操作，读不到' + quoted(provider) + '的其他内容。随时可以撤回。'))
@@ -118,7 +132,8 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
       [button('取消',close,'secondary'),button(label,() => confirm(row,[provider],() => '已接上：' + quoted(row.user) + '用' + quoted(provider) + '。'),'primary')])
   }
   async function confirm(row,providers,said,all = [row]) {
-    let stale = false, made = 0
+    if (isBusy() || isPaused()) return
+    let stale = false, made = 0, failed = null
     await exclusive(async () => {
       try {
         for (const [i,target] of all.entries()) {
@@ -126,12 +141,20 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
           made++
         }
       } catch (error) {
-        if (error.code !== 'STALE') throw error
-        stale = true
+        if (error.code === 'STALE') stale = true
+        else failed = error
       } finally { if (made) announce() }
+      if (stale) await refresh()
     })
+    if (isEnded?.()) return
+    if (failed) {
+      if (made) {
+        close()
+        return notice('已重新确认 ' + made + ' 条，其余未能完成：' + (message?.(failed.code) || failed.code),true)
+      }
+      return report(failed)
+    }
     if (stale) {
-      await refresh()
       const next = current(row)
       const provider = next?.candidates.find(c => sameParty(c,providers[0]))
       if (all.length === 1 && provider) return ask(next,provider,'刚才有一边变了，还没有接上。请再看一次。')
@@ -142,14 +165,15 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     close()
     notice(said())
   }
-  // S-30, S-38. One click. A wiring that was withdrawn stays withdrawn until the owner makes it again.
+  // S-30, S-38, R-27. One click. Revoking stays available even while storage admission is paused.
   async function revoke(row,after) {
-    if (isBusy() || isPaused()) return
+    if (isBusy()) return
     const provider = agreed(row)
     await exclusive(async () => {
       accept(await api('wiring/revoke',change(row,provider)))
       announce()
     })
+    if (isEnded?.()) return
     const said = row.carries ? quoted(row.user) + '用回自己带着的了。' :
       '已撤回：' + quoted(row.user) + '不再用' + quoted(provider) + '。需要时可以重新接线。'
     notice(said)
@@ -174,7 +198,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
       line(provider.name,meta,() => ask(row,provider))
     }
     if (row.carries && agreed(row)) line(row.user.name + '自己带着的',node('div','不用别的应用','relationMeta'),async () => { await revoke(row); close() })
-    const now = agreed(row) ?? (row.own ? row.provider : null)
+    const now = row.code === 'WIRING_MISSING' ? null : (agreed(row) ?? (row.own ? row.provider : null))
     modal((row.many ? '再接一个给' : now ? '更换' : '选一个给') + quoted(row.user) + (now && !row.many ? '的提供方' : ''),
       [node('p',now && !row.many ? '现在用的是' + (row.own && !row.idle ? '自己带着的' : quoted(now)) + '。下列应用也开放这个接口：' : '下列应用开放这个接口：'),list],
       [button('取消',close,'secondary')])
@@ -206,10 +230,10 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
         else if (row.candidates.length) decide('接线',about,() => pick(row))
       }
       const last = !row.many || view.rows.findLast(r => sameParty(r.user,row.user) && r.interface === row.interface) === row
-      if (last && (provider || row.own) && (others(row).length || row.carries && provider && !row.idle))
+      if (last && (row.code !== 'WIRING_MISSING' || present) && (provider || row.own) && (others(row).length || row.carries && provider && !row.idle))
         decide(row.many ? '再接一个' : '更换',about,() => pick(row))
     }
-    if (provider) decide('撤回',about,() => revoke(row,after))
+    if (provider && (!compact || row.code !== 'WIRING_MISSING')) add('撤回',about,() => revoke(row,after))
     return out
   }
   function item(row,options = {}) {
@@ -230,7 +254,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     else if (!options.compact || !['OK','PROVIDER_STOPPED','NO_APP'].includes(row.code)) why.push(...words(row))
     if (!provider && !row.own && !only) why.push(row.candidates.length ? '可以接：' + row.candidates.map(c => c.name).join('、') + '。' :
       '还没有安装开放这个接口的应用。')
-    if (!options.compact && row.ended) why.push('上一次调用没有交付：' + (drops[row.ended.reason] ?? '接线中途变了') + '。')
+    if (!options.compact && row.ended) why.push('上一次调用没有交付：' + (Object.hasOwn(drops,row.ended.reason) ? drops[row.ended.reason] : '接线中途变了') + '。')
     if (why.length) body.append(node('p',why.join(''),'wireWhy'))
     line.append(body)
     if (!options.compact) {
@@ -240,7 +264,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
       state.append(node('span',text))
       line.append(state)
     }
-    const controls = view.readable || options.compact ? actions(row,options) : []
+    const controls = view.readable ? actions(row,options) : []
     if (controls.length) {
       const box = node('div',null,'wireActions')
       box.append(...controls)
@@ -260,7 +284,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
       if (row.code !== 'WIRING_RECONFIRM') continue
       for (const { side,reason } of row.reasons) {
         const party = side === 'user' ? row.user : agreed(row)
-        if (reason === 'key' && row.candidates.some(c => sameParty(c,agreed(row))))
+        if (reason === 'key' && party && row.candidates.some(c => sameParty(c,agreed(row))))
           groups.set(party.key,{ party,rows:[...(groups.get(party.key)?.rows ?? []),row] })
       }
     }
@@ -272,11 +296,15 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     const lines = node('ul',null,'relations')
     waiting.forEach((row,i) => {
       const line = node('li',null,'relation'), body = node('div',null,'relationBody'), head = node('div',null,'relationName')
-      head.append(node('span',row.user.name),node('span','用','wireVerb'),node('span',providers[i].name))
+      const provider = providers[i]
+      head.append(node('span',row.user.name),node('span','用','wireVerb'),node('span',provider.name))
       const meta = node('div',null,'relationMeta')
-      meta.append('接口 ',node('span',row.interface,'mono'))
+      const other = sameParty(row.user,party) ? provider : row.user
+      meta.append((sameParty(row.user,party) ? '提供方的发布者 ' : '使用方的发布者 '),publisherOf(other.publisher),' · 接口 ',node('span',row.interface,'mono'))
       const more = words(row,row.reasons.filter(r => r.reason !== 'key'))
-      body.append(head,meta,operations(row,providers[i]))
+      if (!row.interface.startsWith(provider.packageId + '.'))
+        more.push('这个接口的名字不是' + quoted(provider) + '起的，实际给出内容的是' + quoted(provider) + '。')
+      body.append(head,meta,operations(row,provider))
       if (more.length) body.append(node('p',more.join(''),'wireWhy'))
       line.append(body)
       lines.append(line)
@@ -289,11 +317,11 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
   }
 
   return {
-    outdated,soon,
+    outdated,soon,dispose,
     // The same content in the main 应用管理 and in Settings. Only called for a list that is on screen.
     content(options) {
       if (stale) refresh().catch(report)
-      if (!view?.rows.length) return []
+      if (!view || (view.readable && !view.rows.length)) return []
       const out = []
       if (!view.readable) out.push(node('p','接线的同意读不出来，现在都不能用。原文件没有改动，应用照常运行。','warning'))
       else for (const group of rekeyed()) {
@@ -306,7 +334,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
         strip.append(icon('alert'),copy)
         out.push(strip)
       }
-      out.push(list(view.rows,options))
+      if (view.rows.length) out.push(list(view.rows,options))
       return out
     },
     // S-35, R-34. The install's own line for each application it takes over.
