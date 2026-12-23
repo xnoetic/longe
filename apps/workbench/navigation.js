@@ -288,7 +288,10 @@ async function workspaceAction(selection){
   if(selection.action==='search'){
     return call('search',{query:selection.query,tag:selection.tag})
   }
-  if(selection.action==='focus')return input.focus({preventScroll:true})
+  if(selection.action==='focus'){
+    if(!document.querySelector('dialog[open],:popover-open'))input.focus({preventScroll:true})
+    return
+  }
   if(selection.action==='compose')return state?.tutorial?resumeWork():takeFocus()
   if(selection.action==='tutorial'){
     if(unsettled()){queuedOpen=selection;return}

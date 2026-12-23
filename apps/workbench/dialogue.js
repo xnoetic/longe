@@ -506,7 +506,7 @@ function renderAsk(){
     if(!viewAll){
       const cur=panels[activeIdx]
       const focusTarget=cur?.querySelector('.askRow,textarea:not([hidden])')
-      if(focusTarget&&box.contains(document.activeElement))focusTarget.focus({preventScroll:true})
+      if(document.hasFocus()&&focusTarget&&box.contains(document.activeElement))focusTarget.focus({preventScroll:true})
     }
   }
 

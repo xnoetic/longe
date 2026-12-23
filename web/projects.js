@@ -20,7 +20,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   // Explicit rail interaction mode: 'normal' | 'searching' | 'multiSelect'
   // Explicit search lifecycle: 'idle' | 'debouncing' | 'awaiting' | 'matched'
   let railMode='normal',searchPhase='idle'
-  let owner,previous,previousRows,current,rows=[],tag=0,query='',waiting=0,pressed=null,dragging=null
+  let owner,previous,previousRows,current,rows=[],tag=0,query='',waiting=0,pressed=null,dragging=null,pendingOpen=null
   let order=[],projectOrder=[],shownProjects=[]
   const limits=new Map(),finished=new Set()
   let running=new Set(),shown=false
@@ -329,7 +329,8 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     const box=node('div',null,'sessionRow')
     const b=button(null,e=>{
       if(!isMulti()){
-        if(query){reveal(row.workspace);toggleSearch(false,false)}
+        if(query){pendingOpen=row.session;reveal(row.workspace)}
+        if(query||railMode==='searching'||!searchBox.hidden)toggleSearch(false,false)
         // Opening can redraw the row between the two clicks of a double click.
         const now=performance.now(),twice=e?.detail>0&&pressed?.session===row.session&&now-pressed.at<420
         pressed=twice||!(e?.detail>0)?null:{session:row.session,at:now}
@@ -454,6 +455,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     // R-12, D-33. A conversation without a sent message is not history. Only the one open
     // right now has a row, always first. The others wait behind 「新会话」 with their drafts.
     const here=owner.selected,unsent=rows.find(r=>r.blank&&r.session===here)
+    if(pendingOpen&&(here===pendingOpen||(focus!==pendingOpen&&focus!=='more-'+pendingOpen&&!(restoreMenu&&anchor?.dataset.ref==='more-'+pendingOpen))))pendingOpen=null
     const placeholder=!query&&!multi&&view.archive!=='only'&&(here===null||!!unsent)
     const placed=new Set()
     const groupOf=row=>view.grouping==='single'||!row.workspace||meta.get(row.workspace)?.removed?'':row.workspace
@@ -520,9 +522,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
       }
       for(const child of children.get(id)||[])place(child,entries,level+1)
       // The classic quota. Five idle rows, while running work and the open row always stay.
+      // A row opened from search stays visible across closing search until the workbench confirms it.
       const limit=query||multi||view.grouping==='single'?Infinity:limits.get(id)||visibleRows
       let idle=0
-      const pinnedOpen=row=>row.busy||row.session===here
+      const pinnedOpen=row=>row.busy||row.session===here||row.session===pendingOpen
       const surplus=group.filter(r=>!pinnedOpen(r)).length
       for(const row of group){
         if(!pinnedOpen(row)&&++idle>limit)continue
@@ -550,9 +553,12 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     items.replaceChildren(content)
     if(restoreMenu){
       // Selection and draft updates can arrive while the keyboard menu is open.
+      const menuFocused=menu.contains(document.activeElement)
       const replacement=[...items.querySelectorAll('button')].find(b=>b.dataset.ref===anchor.dataset.ref)
-      if(!replacement||replacement.dataset.version!==anchor.dataset.version)menu.hidePopover()
-      else anchor=replacement
+      if(!replacement||replacement.dataset.version!==anchor.dataset.version){
+        menu.hidePopover()
+        if(menuFocused)replacement?.focus({preventScroll:true})
+      }else anchor=replacement
     }
     status.hidden=!!groups.size
     status.textContent=query?(searchPhase!=='matched'?'正在查找…':'未找到会话'):
@@ -570,7 +576,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     if(owner===page&&previous===signature)return
     if(owner!==page){
       collapsed.clear();chosen.clear();limits.clear();finished.clear();running.clear()
-      railMode='normal';searchPhase='idle';pressed=null;dragging=null;anchor=null;previousRows=null
+      railMode='normal';searchPhase='idle';pressed=null;dragging=null;anchor=null;previousRows=null;pendingOpen=null
       selector.setAttribute('aria-pressed','false')
       clearTimeout(waiting);waiting=0;search.value=query='';searchBox.hidden=batch.hidden=true
       finder.setAttribute('aria-expanded','false')

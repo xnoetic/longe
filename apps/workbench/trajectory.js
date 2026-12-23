@@ -99,7 +99,7 @@ function renderTimeline(rows,hits,query){
     b.classList.toggle('faint',!!query&&!marked.has(row))
     frag.append(b);x+=width
   }
-  const old=box.querySelector(':focus')?.dataset.key
+  const old=document.hasFocus()?box.querySelector(':focus')?.dataset.key:null
   box.replaceChildren(frag)
   if(old)box.querySelector('[data-key="'+old+'"]')?.focus({preventScroll:true})
   const selected=box.querySelector('[aria-pressed=true]')
@@ -204,7 +204,7 @@ function renderTrace(){
   $('found').textContent=(index<0?'':index+1+'/')+shown.length
   $('noHits').hidden=!!shown.length
   $('loadRows').hidden=traceUI.limit>=shown.length
-  const focusRow=$('evidence').querySelector(':focus')?.closest('tr')?.dataset.key
+  const focusRow=document.hasFocus()?$('evidence').querySelector(':focus')?.closest('tr')?.dataset.key:null
   $('evidence').replaceChildren(...shown.slice(0,traceUI.limit).map(r=>traceLine(r,term)))
   if(focusRow)$('evidence').querySelector('[data-key="'+focusRow+'"]')?.focus({preventScroll:true})
   renderTimeline(rows,matching,term)
@@ -361,7 +361,7 @@ function inspectRow(row){
     content.replaceChildren(...sections.get(label)())
     content.scrollTop=0
   }
-  const oldFocus=tabsBox.contains(document.activeElement)
+  const oldFocus=document.hasFocus()&&tabsBox.contains(document.activeElement)
   const oldScroll=content.dataset.key===row.key?content.scrollTop:0
   tabsBox.replaceChildren(...[...sections.keys()].map(label=>{
     const tab=button(label,()=>open(label))

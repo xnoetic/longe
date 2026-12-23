@@ -247,7 +247,7 @@ export function createLayout(onSide,onPages) {
     if (!drawer) return
     drawer=false
     arrange()
-    if (restore) navButton.focus()
+    if (restore) navButton.focus({preventScroll:true})
   }
   function setFocus(value, moveFocus = true) {
     focus = !!value

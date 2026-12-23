@@ -243,7 +243,7 @@ function render(){
   nameModel(s)
   const agentBtn=$('agent'),targetHost=has?$('agentSlot'):$('scope')
   if(agentBtn.parentNode!==targetHost){
-    const focused=document.activeElement===agentBtn
+    const focused=document.hasFocus()&&document.activeElement===agentBtn
     targetHost.append(agentBtn)
     if(focused)agentBtn.focus({preventScroll:true})
   }

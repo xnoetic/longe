@@ -452,7 +452,7 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     return
   }
   if (!page) {
-    if (selection.action==='new') openApp(app,false,true).catch(report)
+    if (selection.action==='new') openApp(app,false,true,railKeys.held).catch(report)
     return
   }
   if (!page.sessions || page.expired || !page.port) return
@@ -460,7 +460,7 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     page.searchTag=selection.tag
     page.matches=undefined
   } else if (active!==page || current!=='surface') {
-    activate(page)
+    activate(page,false,railKeys.held)
   } else if (['open','new','compose','addProject','batch'].includes(selection.action) ||
       selection.action==='manage' && ['rename','projectName','ungroup','fork','restore'].includes(selection.verb)) {
     workspace.dismissDrawer(railKeys.held)
@@ -511,18 +511,23 @@ const railKeys=(()=>{
   const place=node=>inside(node) ? node.dataset.ref || node : null
   document.addEventListener('pointerdown',({target})=>{
     mouse=true
+    clicking=false
     held=false
-    at=place(target.closest('button'))
+    at=place(target?.closest?.('button,input'))
   },true)
   // The Host moves the focus itself while it answers a click, for example back from a menu.
   document.addEventListener('click',({detail})=>{
     clicking=detail>0
-    if (clicking) setTimeout(()=>{ clicking=false })
+    if (clicking) queueMicrotask(()=>{ clicking=false })
   },true)
-  document.addEventListener('keydown',()=>{ mouse=false },true)
+  document.addEventListener('keydown',()=>{ mouse=false;clicking=false },true)
   // Focus went into a page. The keys pressed there are not heard here, so only a new press counts as the mouse.
-  window.addEventListener('blur',()=>{
+  const leftToFrame=()=>{
     if (document.activeElement?.tagName==='IFRAME') { mouse=held=false;at=null }
+  }
+  window.addEventListener('blur',()=>{
+    leftToFrame()
+    queueMicrotask(leftToFrame)
   })
   document.addEventListener('focusin',({target})=>{
     const next=place(target)
@@ -2282,10 +2287,10 @@ function toggleSide(visible) {
   renderPages()
   if (visible) el('sideTitle').focus({preventScroll:true})
 }
-function activate(page,side=false) {
+function activate(page,side=false,keepRailFocus=false) {
   if (!pages.has(page)) return
   el('pagesMenu').hidePopover()
-  workspace.dismissDrawer()
+  workspace.dismissDrawer(!side && keepRailFocus)
   if (side) {
     if (active===page) return
     sideRequest++
@@ -2305,22 +2310,22 @@ function activate(page,side=false) {
   }
   draw()
   if (side) el('sideTitle').focus({preventScroll:true})
-  else el('title').focus({preventScroll:true})
+  else if (!keepRailFocus) el('title').focus({preventScroll:true})
 }
-async function openApp(app,side=false,startNew=false) {
+async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   if (isBusy() || waiting(app)) return
   const seq = side ? ++sideRequest : ++navigationId
   const outdated = () => seq!==(side ? sideRequest:navigationId)
   const existing = () => [...pages].find(p=>!p.expired && p.key===app.key &&
     p.generation===app.installation.generation)
   const shown = existing()
-  if (shown) return activate(shown,side)
+  if (shown) return activate(shown,side,keepRailFocus && railKeys.held)
   let payload
   try { payload = await api('open/'+app.key) }
   catch (error) { if (!outdated()) throw error;return }
   if (outdated()) return
   const same = existing()
-  if (same) return activate(same,side)
+  if (same) return activate(same,side,keepRailFocus && railKeys.held)
   const live = snapshot.applications.find(a=>a.key===app.key)
   if (!live || !activeEntry(live) || live.installation.generation!==payload.generation ||
       app.installation.generation!==payload.generation) {
@@ -2446,7 +2451,7 @@ async function openApp(app,side=false,startNew=false) {
   frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key)
   pane.append(banner,frame)
   el('surface').append(pane)
-  activate(target,side)
+  activate(target,side,keepRailFocus && railKeys.held)
 }
 el('pickSide').onclick = () => {
   sideRequest++
