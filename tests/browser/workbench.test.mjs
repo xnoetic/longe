@@ -2581,6 +2581,35 @@ test('S-54 / files pasted while the page is settling wait for it and stay with t
   await expectSoon(()=>model.waiting()===1)
   model.release()
   await desk.locator('#record [data-kind=answer]').waitFor()
+  // Two rapid pastes while settling must keep FIFO order and share the real room budget
+  // (waiting entries from the second paste must not eat the first batch's room).
+  let batchSubmitted=false
+  read=await hold(page,'service',sent=>{
+    if(sent.operation==='submit')batchSubmitted=true
+    return batchSubmitted&&sent.operation==='list'
+  })
+  const pasteMany=names=>input.evaluate((el,names)=>{
+    const data=new DataTransfer()
+    for(const name of names)data.items.add(new File(['周五前交齐'],name,{type:'text/plain'}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  },names)
+  await say(page,'慢慢再整理一轮',false)
+  await read.held
+  await pasteMany(['批1-1.txt','批1-2.txt','批1-3.txt','批1-4.txt','批1-5.txt','批1-6.txt'])
+  await pasteMany(['批2-1.txt','批2-2.txt','批2-3.txt','批2-4.txt','批2-5.txt','批2-6.txt'])
+  await adding.filter({hasText:'批2-6.txt'}).waitFor()
+  read.release()
+  await desk.locator('#banner').filter({hasText:'批2-5.txt'}).waitFor()
+  await desk.locator('#banner').filter({hasText:'批2-6.txt'}).waitFor()
+  await files.nth(9).waitFor()
+  await adding.first().waitFor({state:'detached'})
+  assert.equal(await files.count(),10)
+  const kept=(await files.locator('.fileFacts b').allTextContents()).sort()
+  assert.deepEqual(kept,['批1-1.txt','批1-2.txt','批1-3.txt','批1-4.txt','批1-5.txt','批1-6.txt',
+    '批2-1.txt','批2-2.txt','批2-3.txt','批2-4.txt'])
+  await expectSoon(()=>model.waiting()===1)
+  model.release()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
   assert.deepEqual([errors,outside],[[],[]])
 })
 

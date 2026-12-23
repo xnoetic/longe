@@ -10,6 +10,7 @@ const isErased=f=>!!state?.erased?.includes(f.id)
 const isImage=f=>f.type!=='text/plain'
 const byteLabel=n=>n<1024?n+' B':n<1024*1024?Math.round(n/1024)+' KB':(n/1024/1024).toFixed(1)+' MB'
 const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!spacePaused()&&!state.readOnly
+const canWait=()=>!!state&&!aborted&&!presenting&&!pending&&!conflict&&!spacePaused()&&!state.readOnly&&unsettled()
 // A model that has not been chosen yet cannot refuse anything.
 const imageRefused=()=>!!state?.model&&!state.images&&draftFiles().some(isImage)
 
@@ -123,20 +124,22 @@ function base64(data){
 async function attachFiles(files,folders=new Set()){
   if(!files.length)return
   const turn=fileTurn,failed=[],fail=(name,e)=>failed.push('「'+name+'」'+msg(e))
-  const rows=files.map(file=>({id:id(),name:file.name||'附件',size:file.size,file}))
+  const rows=files.map(file=>({id:id(),name:file.name||'附件',size:file.size,file,waiting:false}))
   // Opening a conversation and sending end by themselves, so these files wait instead of being refused.
-  // They stay with the conversation they were given to.
-  if(unsettled()){
+  // They stay with the conversation they were given to. Waiting entries do not consume another batch's room.
+  if(canWait()){
+    for(const row of rows)row.waiting=true
     adding.push(...rows)
     actions()
     while((unsettled()||presenting)&&!aborted)await new Promise(done=>settling.push(done))
     if(aborted)return
     if(turn!==fileTurn)return toast('未添加完的附件没有保留')
     adding=adding.filter(a=>!rows.includes(a))
+    for(const row of rows)row.waiting=false
     actions()
   }
   if(!canAttach())return toast('现在不能添加附件')
-  const room=fileLimits.count-draftFiles().length-adding.length
+  const room=fileLimits.count-draftFiles().length-adding.filter(a=>!a.waiting).length
   const accepted=[]
   for(const row of rows){
     if(folders.has(row.file))failed.push('「'+row.name+'」是文件夹，请选择其中的文件。')
@@ -173,7 +176,8 @@ async function storeFile(row){
   if(turn!==fileTurn||aborted)throw Error('STALE')
   const target=session
   while(saving)await saving
-  if(turn!==fileTurn||session!==target||aborted)throw Error('STALE')
+  if(turn!==fileTurn||session!==target||conflict||pending||aborted)throw Error('STALE')
+  if(spacePaused())throw Error('STORAGE_PAUSED')
   let error
   saving=(async()=>{
     for(let at=0;at<row.data.length;at+=fileLimits.piece)
@@ -405,7 +409,7 @@ async function eraseFile(){
 // ---- Three ways in
 function dropped(event){return event.dataTransfer?.types.includes('Files')}
 function showDrop(on){
-  const hint=$('dropHint'),can=canAttach()
+  const hint=$('dropHint'),can=canAttach()||canWait()
   hint.hidden=!on
   hint.classList.toggle('refused',!can)
   hint.firstElementChild.textContent=can?'松开即可添加':'现在不能添加附件'
@@ -440,7 +444,7 @@ function initFiles(){
   })
   window.addEventListener('blur',resetDragDrop)
   document.addEventListener('dragenter',e=>{if(dropped(e)){e.preventDefault();dragDepth++;showDrop(true)}})
-  document.addEventListener('dragover',e=>{if(dropped(e)){e.preventDefault();e.dataTransfer.dropEffect=canAttach()?'copy':'none'}})
+  document.addEventListener('dragover',e=>{if(dropped(e)){e.preventDefault();e.dataTransfer.dropEffect=canAttach()||canWait()?'copy':'none'}})
   document.addEventListener('dragleave',e=>{if(dropped(e)&&--dragDepth<=0)resetDragDrop()})
   document.addEventListener('drop',e=>{
     if(!dropped(e))return

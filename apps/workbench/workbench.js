@@ -714,6 +714,7 @@ async function compact(){
 }
 Longe.signal.addEventListener('abort',()=>{
   aborted=true
+  for(const go of settling.splice(0))go()
   queuedOpen=null
   queuedStart=null
   listEpoch++
