@@ -79,6 +79,18 @@ window.Longe.ready()
 
 Host 持有管理会话与应用调用凭据。应用页无权指定另一个应用、修改代次或执行管理命令。管理用户能单独导出自己的数据。停用、卸载、版本替换、进程重新启动后，旧调用一律重新校验。
 
+### 跟着 Longe 的深浅色换
+
+`window.Longe.theme` 是页面打开那一刻的 `light` 或 `dark`。用户后来换了，页面会收到 `longe:workspace` 事件，新的值在 `event.detail.preferences.theme`。`prefers-color-scheme` 跟的是系统，和用户在 Longe 里选的可能不一样。
+
+```js
+const paint = theme => { document.documentElement.dataset.theme = theme }
+paint(window.Longe.theme)
+window.addEventListener('longe:workspace', ({ detail }) => {
+  if (detail.preferences?.theme) paint(detail.preferences.theme)
+})
+```
+
 ### 如何经接线调用另一款应用
 
 清单里写了 `provides` 的应用，页面打开后用 `window.Longe.provide` 承接调用。写了 `consumes` 的应用用 `window.Longe.call` 发起。完整的例子见[接线随记](../tests/applications/wired-notes/notes.html)和[接线待办](../tests/applications/wired-tasks/tasks.html)。

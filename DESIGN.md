@@ -1,6 +1,6 @@
 # Longe 宿主与工作台的视觉系统
 
-Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景、应用管理与运行状态、全屏设置页、模型配置中心、用量与额度、确认与受信决定弹窗）、内置帮助以及随附 Agent 工作台按办事类界面组织。本文是设计令牌与视觉口径的唯一出处；修改界面先核对本文。实现位于 [web/shell.css](web/shell.css)、[web/settings.css](web/settings.css)、[web/controls.css](web/controls.css)、[web/authority.css](web/authority.css)、[web/models.css](web/models.css)、[web/usage.css](web/usage.css)、[web/help.css](web/help.css)、[web/help-cover.css](web/help-cover.css)、[web/index.html](web/index.html)（`#workbenchAppearance`）、[apps/workbench/](apps/workbench/) 与 [web/landscape.js](web/landscape.js)。
+Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景、应用管理与运行状态、全屏设置页、模型配置中心、用量与额度、确认与受信决定弹窗）、内置帮助以及随附的 Agent 工作台和技能库按办事类界面组织。本文是设计令牌与视觉口径的唯一出处；修改界面先核对本文。实现位于 [web/shell.css](web/shell.css)、[web/settings.css](web/settings.css)、[web/controls.css](web/controls.css)、[web/authority.css](web/authority.css)、[web/models.css](web/models.css)、[web/usage.css](web/usage.css)、[web/help.css](web/help.css)、[web/help-cover.css](web/help-cover.css)、[web/index.html](web/index.html)（`#workbenchAppearance`）、[apps/workbench/](apps/workbench/)、[apps/skills/](apps/skills/) 与 [web/landscape.js](web/landscape.js)。
 
 2026-12-15（D-32）在 D-29（中国风二十四节气 + 毛玻璃 + 跨窗应用横栏）的基础上给出三版实渲染方向（A 宣纸清琉、B 墨玉窗棂、C 素绢无界），所有者选定 **方向 A「宣纸清琉」**，并采用 **方向 C 的一体无框窗口结构** 与 **方向 A 的输入框上下文条**，同时将应用管理页、运行状态页与确认/受信决定弹窗统一对齐至本套令牌（深色模式同步覆盖宿主弹窗，帮助阅读器保持独立封面主题）。
 
@@ -69,7 +69,7 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 
 ## 字体排版规则（六条硬约束）
 
-本节约束全应用所有界面的字体与排版（含 `web/*.css`、`web/index.html` 的 `#workbenchAppearance` 与 `apps/workbench/*.css`；文档站 `docs-site/` 同步沿用同一套无衬线与等宽字体栈）。任何新增样式必须遵守以下六条，由 `python3 -B build/check-typography.py` 在 `build/verify.sh` 与 `build/check-workspace.sh` 中自动校验。
+本节约束全应用所有界面的字体与排版（含 `web/*.css`、`web/index.html` 的 `#workbenchAppearance` 与 `apps/*/*.css`；文档站 `docs-site/` 同步沿用同一套无衬线与等宽字体栈）。任何新增样式必须遵守以下六条，由 `python3 -B build/check-typography.py` 在 `build/verify.sh` 与 `build/check-workspace.sh` 中自动校验。
 
 ### 1. 字体家族：两套主栈 + 严格限定的衬线与节气行书边界
 
@@ -129,7 +129,7 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 
 ### 6. 单一契约与静态门禁
 
-- 宿主（[web/shell.css](web/shell.css)）、工作台（[apps/workbench/workbench.css](apps/workbench/workbench.css)）与宿主注入外观（[web/index.html](web/index.html) `#workbenchAppearance`）必须定义完全一致的 `--font-*`、`--text-*`、`--weight-*`、`--leading-*` 令牌。
+- 宿主（[web/shell.css](web/shell.css)）、工作台（[apps/workbench/workbench.css](apps/workbench/workbench.css)）与宿主注入外观（[web/index.html](web/index.html) `#workbenchAppearance`）必须定义完全一致的 `--font-*`、`--text-*`、`--weight-*`、`--leading-*` 令牌。其余随附应用只定义用得到的那几个，取值相同。
 - 运行 `python3 -B build/check-typography.py` 校验所有受控样式文件；门禁同时接入 `build/verify.sh` 与 `build/check-workspace.sh`，并在 `build/tests/test_typography.py` 提供正反例回归测试。
 
 ## 间距、圆角、点击区与动效
@@ -154,6 +154,11 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 - **顶栏右上角、Cindy 风格项目右侧栏与 Otty 风格终端（D-42、D-44、D-67）**：应用横栏右上角仅保留「外观与布局」（`#arrange`，直达全屏设置的「外观与布局」分类）与顶住最右上角的「应用管理」（不留多余空位，移除顶栏「刷新」「新窗口打开」与全局「终端」按钮；「刷新」移入运行状态弹窗及设置的「运行状态与关于」内）。工作台项目右侧栏由宿主受信面承载（`web/rightpanel.css` / `web/rightpanel.js`），采用 Cindy 风格 `44px` 动态贴合标签栏、`+` 新增菜单、空态清单、最大化与拖拽调宽，按项目工作区隔离「终端」「文件」「会话详情」「交付物」。终端（`web/terminal.css` / `web/terminal.js`）采用 Otty 风格命令块架构（OSC 7 实时目录 + OSC 133 命令块）、滚动吸顶 `30px` 命令头、左侧状态标、右键块菜单、行内查找条与 `30px` 底部状态栏，浅色画布沿用宣纸 `#faf8f5`、深色画布对齐月夜青墨 `#0c1116`，所有终端设置控件统一使用 `web/controls.js`。
 - **模型提供方编目台与模型选择器（D-35、D-66、`web/models.css` / `web/models.js` / `web/controls.css`）**：嵌入式全屏设置页破除双层侧栏套框，左侧 `228px` 来源目录栏直接落于 `var(--paper)` 宣纸画布，与标题轴线齐平（智能路由未选中态同样无框，拖拽手柄收于右内槽），仅当前选中项浮起为纸面片并配 `3px` 朱砂竖向定位标；右侧承载单层升起纸笺工作区（`var(--card)` + `1px` 发丝全周边框 + `--glassRim` 顶光 + `--shadow-lift`，短内容贴合自然高度、长内容内部滚动并给吸顶栏投下轻柔滚动影）；提供方首字徽标沿用六组宋瓷釉色令牌（`--glyph-0..5`，暗色模式提升釉面明色度确保六色可辨），智能路由改用分叉流向线框图标、墨黑实底主操作钮「新建路由」与无框发丝流向链（配明确状态文字与停用删除线标注），编辑页各节取消套框改用满宽发丝分隔与对齐来源列头（底层已停用来源弱化开关并附行内「去启用」直达），仅试算轨迹使用微沉纸笺单块；右侧模型区以一体化仪器栏（含微刻度水墨比例条与行内搜索）、严格列对齐表头与发丝编目表区分「模型 / 上下文 / 推理 / 选择器显示」，默认隐藏采用行内次要注记而非多行重复胶囊，停用模型锚定沉底微沉纸面分区，行内直接提供一键「启用」与分区头「全部启用」；深色模式开关统一亮面滑块配深玉绿开启轨道与静灰关闭态，避免极性反转；输入框旁 `dialog.modelPicker` 采用宣纸浮笺与四列对齐网格，配宋瓷釉色微标、右对齐等宽上下文数字、当前选中朱砂勾选与带发丝分隔的底部推理强度/管理操作栏，全部动效仅驱动 `transform` / `opacity` / 色彩并支持减少动态效果降级。
 - **左栏底栏入口、悬停说明与 Cindy 风格全屏「设置」（D-43、D-44、D-67、D-75）**：`#rail` 底栏（`.railBottom`）从左到右排列连接状态、`#openUsage`（用量与额度纯图标，柱状图 `16px / 1.5px`，有耗尽/提醒时角标紧凑状态点，仅工作台开启时显示，点击直达全屏设置「用量与额度」）、`#runtime`（运行状态，点击打开 `#runtimeDialog` 弹窗，点背景可关闭）与 `#openSettings`（设置齿轮图标，打开全屏设置「通用」，亦支持 `⌘ ,` / `Ctrl ,` 全局快捷键）；底栏每个纯图标按钮均配备即时悬停/聚焦说明气泡（`#railTooltip`，固定定位逃出侧栏滚动裁剪，浅色深墨反白、暗色提亮纸面，`--text-xs` 12px 字号，动态反映告警状态与快捷键）。全屏设置页（`#settingsPage`，实现于 `web/settings.css` / `web/settings.js`）覆盖主视口且保持底层 `#layout` 挂载不重载：左栏 `260px`（`var(--rail)`）含返回键、标题、跨分类实时搜索框与分组垂直导航（窄屏折叠为顶栏下拉导航与右侧独立搜索入口），右栏（`var(--paper)` 画布，统一左侧阅读轴线，常规向右收敛至 `860px`，模型提供方与用量向右延展至 `1200px`，「帮助与教程」完整铺满右侧画布作为内置页面并按容器宽度响应三栏/两栏/单栏，主页面右上角永远不出现教程按钮）以纸面卡片（`var(--card)` + `1px solid var(--line)` + `--shadow-lift`，内部分隔采用 `1px` 发丝线，禁套卡片）组织「通用」「外观与布局」「模型提供方」「用量与额度」「终端」「快捷键」「应用管理」「帮助与教程」「运行状态与关于」九个分类；全部交互控件沿用 `web/controls.js`，无浏览器原生表单长相。「用量与额度」分类（D-75）是单屏一页式面板 `.usageCentre.embedded`：设置右栏按填满方式承载（与模型提供方相同），面板顶栏固定、不设多页签，卡片超出可见高度时在面板内容区自动出现细纵向滚轮；按看板类低彩度与渐进披露原则采用双列固定 `88px` 等高紧凑白面纸笺卡片（`var(--card)` + `1px` 发丝全周边框）、素色纸墨平台首字徽标，静息态仅留账号名 + 单条水墨炭灰主进度条配尾随 `20×20px` 微型进度圆环，正常态隐藏冗余胶囊，单卡操作按钮与次要重置倒计时仅在鼠标悬停/聚焦时渐现，点击卡片或圆环弹出完整额度详情浮层 `.ucDetail`（Esc 或点外部只关浮层、不退出设置）；色彩仅收敛于异常状态圆点与阈值突破处，禁用圆角卡片左侧竖色条、`tabular-nums` 等宽数字、结构化骨架屏加载态，以及仅由 `transform` / `opacity` 驱动的进度条平滑展开、清琉流光微动效与巡检呼吸脉搏，支持减少动态效果完整降级。
+- **技能库（D-78，`apps/skills/`）**：随附应用，跟着 Longe 的深浅色换，不跟系统。
+  - **两栏**：左边的列表直接落在 `--paper` 上，发丝分隔，不套卡片，选中的一行用 `--soft`；右边先是事实，再是升起的一张纸，放全文或改动。窄于 `760px` 只显示一边，左上角「返回」。
+  - **全文照原样排**：标题加粗，声明和代码块用等宽字体，看不见的字符换成写着名称的小标签，不渲染 Markdown，链接不可点。
+  - **颜色**：墨黑实底只给「导入」「更新」「恢复」这一步，开关和勾选用绿色，朱红只用在当前栏目的下划线、焦点和文字按钮。改动里的「加」「删」除了底色还写字。
+  - **做完说一句**：结果浮在操作栏上方，不挪动按钮，8 秒后消失；没有做成的一直留着。
 - **Longe Worker 嵌入工作台（F-5、S-14，`runtime/worker/Longe.Worker/wwwroot/workbench/`）**：与桌面同一套宣纸清琉令牌，只有「侧栏、对话、面板」三个面。
   - **颜色**：朱砂填充只给「发送」和「批准执行」，输入框空着时发送钮为中性灰；面板里的提交用墨黑实底，次级为白面描边，其余为纯文字。暗色下填充按钮用 `--color-accent-fill`（`oklch(0.54 0.17 27)` 配白字），亮朱红只用于线条与小标记。
   - **对话**：正文列宽 `760px`，助手回答直接排在纸面上不加框，员工消息为微沉圆角片；工具调用收成一行可展开；只有等人决定的确认卡和访谈卡是升起的纸笺，决定之后落回纸面。回答只识别标题、列表、表格、引用、代码和粗体，全部由 DOM 节点拼出；链接和图片保持原文，不可点击、不会加载。

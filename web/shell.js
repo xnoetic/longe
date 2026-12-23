@@ -594,9 +594,15 @@ try {
 const resolveDark=()=>themeMode==='dark' || (themeMode==='system' && systemDarkMedia.matches)
 let dark=resolveDark()
 function syncWorkbenchChrome(){
-  const page=homePage()
+  const home=homePage(), mode=dark?'dark':'light'
+  // D-100. Every open application may know this much, and nothing else about the user's preferences.
+  for (const page of pages) {
+    if (page===home || !page.port || page.theme===mode) continue
+    page.theme=mode
+    page.port.postMessage({preferences:{theme:mode}})
+  }
+  const page=home
   if (!page?.port) return
-  const mode=dark?'dark':'light'
   const chrome=rightPanel?.triggersVisible?76:0
   if (page.theme===mode && page.chrome===chrome) return
   page.theme=mode
@@ -1984,7 +1990,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
       document.addEventListener('pointerdown',()=>notifyPointer(true),{passive:true})
       document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
-        signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
+        signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
         chatWidth:'${preferences.chatWidth==='wide'?'wide':'standard'}',
         service:(operation,input={})=>call('service',operation,input),
