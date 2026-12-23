@@ -199,10 +199,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     {
         lock (gate)
         {
-            var r = Snapshot();
-            return r == null ? Core.WiringNode.Blank(source.Identity) with { State="unknown" } :
-                new WiringNode(source.Identity,r.State,r.Pending != null,serving,r.Generation,r.Revision,source.Fingerprint,r.Wiring,
-                    r.Receipts.LastOrDefault(x => x is { Action:"uninstall",Phase:"applied" })?.Revision ?? 0);
+            return Snapshot()?.Node(source.Fingerprint,serving) ?? Core.WiringNode.Blank(source.Identity) with { State="unknown" };
         }
     }
 

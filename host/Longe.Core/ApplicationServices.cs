@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -20,6 +22,9 @@ public sealed record ServiceBinding(AppOwner Owner, long Generation, string Dige
 public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBundle Bundle, bool Home=false,
     byte[]? Program=null);
 public sealed record LaunchPlan(string? Key, string Action);
+// T-55, R-44. One application that came with this Longe. Offer: what its owner can do with that copy now
+// (install, reinstall, restore, upgrade), null when nothing. Prepare: Longe installs it by itself this once.
+public sealed record BundledView(string Key, string Name, string Version, string? Offer, bool Prepare);
 public sealed record RetainedHistory(string Key, string Name);
 
 public interface IApplicationServices
@@ -30,6 +35,8 @@ public interface IApplicationServices
     // D-59. The composition root may place a bundled application's saved user content in a
     // profile-fixed store. A file-installed application always keeps its own partition.
     string Store(string home, string identity, string fallback) => fallback;
+    // R-45. The same for the folder its worker keeps its files in. `fallback` is the application's own partition.
+    string Place(string home, string identity, string fallback) => fallback;
     // R-35. Wirings between bundled applications, given once when both are installed.
     IReadOnlyList<WiringLink> DefaultWirings => [];
     IScopedServices Bind(ServiceBinding binding);
@@ -136,45 +143,85 @@ public sealed partial class ApplicationCenter
         return VerifiedPackage.Inspect(bundle,key,Signer.Local,facts);
     }
 
-    // R-11. A bundled package that does not pass admission makes the catalogue unavailable for it only.
-    public object[] Catalogue() => extensions?.Included.Select(p =>
-    {
-        try
-        {
-            var package = Complete(p,Facts());
-            return (object?)new { key=Key(package.Owner), name=package.Application!.Name, package.Version,
-                package.KeyFingerprint, p.Publisher, p.Bundle };
-        }
-        catch (HostError) { return null; }
-    }).OfType<object>().ToArray() ?? [];
+    private readonly ConditionalWeakTable<BundledPackage,ConcurrentDictionary<bool,VerifiedPackage?>> admitted=[];
 
-    // D-27. Never infer a fresh installation from an absent lease, an unreadable slot or a
-    // retired publisher's explicit stop. Only the Host composition root can designate Home.
-    private LaunchPlan Plan(List<AppSummary> apps, bool diagnostic)
+    // R-11. A bundled package that does not pass admission is unavailable itself, and only it: null. What it says
+    // never changes while Longe runs, and the state is read often, so each answer is worked out once.
+    private VerifiedPackage? Admitted(BundledPackage item)
     {
-        var item=extensions?.Included.SingleOrDefault(p=>p.Home);
-        if (item==null) return new(null,"management");
-        var key=Key(VerifiedPackage.Inspect(item.Bundle,item.PublicKey).Owner);
-        var current=apps.SingleOrDefault(a=>a.Key==key);
-        var state=current?.Installation.State;
-        if (current==null && !diagnostic && !slots.ContainsKey(key) &&
-            !Directory.Exists(Path.Combine(directory,key)) && retired.Values.All(x=>x.State=="active"))
-            state="fresh";
-        else if (state=="fresh") state=null; // Pre-existing record, possibly awaiting reconciliation.
-        var next=Lifecycle.Home(state,!unavailable,current?.Running==true);
-        // R-27. Preparing the bundled workbench is an installation like any other.
-        return new(key,next=="prepare" && storage?.Snapshot.AdmissionPaused==true ? "management" : next);
+        var facts=Facts();
+        return admitted.GetValue(item,_=>new()).GetOrAdd(facts.Mode,_=>
+        {
+            try { return Complete(item,facts); }
+            catch (HostError) { return null; }
+        });
     }
 
-    private readonly Dictionary<string,(AppLabel Label,string State)> retired=new();
+    public object[] Catalogue() => extensions?.Included.Select(p => Admitted(p) is { } package ?
+        (object)new { key=Key(package.Owner), name=package.Application!.Name, package.Version,
+            package.KeyFingerprint, p.Publisher, p.Bundle } : null).OfType<object>().ToArray() ?? [];
+
+    // D-27, R-44. What came with this Longe. Only the Host composition root can designate Home, and only that one
+    // may be opened. The others wait until it is open.
+    private (LaunchPlan Home,BundledView[] Bundled) Plan(List<AppSummary> apps, bool diagnostic)
+    {
+        // Never infer a fresh installation from an absent lease, an unreadable slot or a retired publisher's
+        // explicit stop. "fresh" on record is an install that may still await reconciliation.
+        string? Settled(string key, string owner) => apps.SingleOrDefault(a=>a.Key==key)?.Installation.State switch
+        {
+            null => !diagnostic && !slots.ContainsKey(key) && !Directory.Exists(Path.Combine(directory,key)) &&
+                retired.Values.All(x=>x.Node.State=="active" || !SamePackage(x.Label.Identity,owner)) ? "fresh" : null,
+            "fresh" => null,
+            var state => state
+        };
+        var paused=storage?.Snapshot.AdmissionPaused==true;
+        var home=new LaunchPlan(null,"management");
+        if (extensions?.Included.SingleOrDefault(p=>p.Home) is { } first && Admitted(first) is { } workbench)
+        {
+            var key=Key(workbench.Owner);
+            var next=Lifecycle.Home(Settled(key,workbench.Owner),!unavailable,apps.SingleOrDefault(a=>a.Key==key)?.Running==true);
+            // R-27. Preparing the bundled workbench is an installation like any other.
+            home=new(key,next=="prepare" && paused ? "management" : next);
+        }
+        return (home,(extensions?.Included ?? []).Select(item=>(item.Home,Package:Admitted(item))).Where(x=>x.Package!=null).Select(x=>
+        {
+            var key=Key(x.Package!.Owner);
+            return new BundledView(key,x.Package.Application!.Name,x.Package.Version,
+                Offer(key,x.Package,apps.SingleOrDefault(a=>a.Key==key)?.Installation),
+                !x.Home && !paused && Lifecycle.Beside(home.Action,Settled(key,x.Package.Owner),!unavailable));
+        }).ToArray());
+    }
+
+    // R-44. What the owner can still do with a bundled copy. The preview has the last word, and says why not.
+    private string? Offer(string key, VerifiedPackage package, HostState? state) => state switch
+    {
+        _ when unavailable => null,
+        null => slots.ContainsKey(key) || Directory.Exists(Path.Combine(directory,key)) ? null : "install",
+        { Pending: not null } => null,
+        { State: "fresh" } => "install",
+        { State: "removed" } => "reinstall",
+        { State: "repair" } => "restore",
+        { State: "active" } => Version3.Parse(state.Version) is { } now && now < package.Semantic ? "upgrade" : null,
+        _ => null
+    };
+
+    private static bool SamePackage(string left, string right) =>
+        left.Split('@')[0].Equals(right.Split('@')[0],StringComparison.Ordinal);
+
+    // D-27, R-45. What an earlier development signature of a bundled application left. It never runs again.
+    private readonly Dictionary<string,(AppLabel Label,WiringNode Node)> retired=new();
 
     private bool Retain(string key, AppLabel label)
     {
         if (label.Identity==null || extensions?.Retired(label.Identity)!=true) return false;
-        var registry=DevelopmentProfile.Load<Registry>(Path.Combine(directory,key),DevelopmentProfile.Registry,16*1024*1024);
+        var path=Path.Combine(directory,key);
+        var registry=DevelopmentProfile.Load<Registry>(path,DevelopmentProfile.Registry,16*1024*1024);
         if (key!=Key(label.Identity) || !registry.Valid(label.Identity) || registry.Pending!=null ||
             label.Name is not {Length:>0 and <=48}) throw new HostError("READ_ONLY");
-        retired.Add(key,(label,registry.State));
+        retired.Add(key,(label,registry.Node(label.Identity.Split('@')[^1])));
+        // R-45. The program files are copies Longe made of what it once shipped. What the owner saved stays.
+        try { WorkerProgram.Discard(path); }
+        catch (Exception error) when (BadFile(error)) { }
         return true;
     }
 
@@ -269,7 +316,8 @@ public sealed partial class ApplicationCenter
             {
                 scope = extensions.Bind(new ServiceBinding(Owner(call.Key,slot),call.Generation,
                     state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token))
-                    { Earlier=[..retired.Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
+                    { Earlier=[..retired.Where(x => SamePackage(x.Value.Label.Identity,slot.Label.Identity))
+                        .Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
                 slot.Runtime = mounted with { Extensions = scope };
             }
             var result = action(scope);

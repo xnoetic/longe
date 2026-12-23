@@ -56,6 +56,7 @@ internal static class WorkerArchive
 /// archive that came with Longe; <c>recorded</c> reads the digests the installation record refers to.</summary>
 internal sealed class WorkerProgram(string folder, Func<string,byte[]?> supplied, Func<IEnumerable<string>> recorded)
 {
+    internal const string Folder = "program";
     private readonly Lock gate = new();
     private string? candidate;
 
@@ -123,6 +124,13 @@ internal sealed class WorkerProgram(string folder, Func<string,byte[]?> supplied
                     !wanted.Contains(entry.Name.EndsWith(".zip",StringComparison.Ordinal) ? entry.Name[..^4] : entry.Name))
                     Remove(entry.FullName);
         }
+    }
+
+    /// <summary>R-45. The programs of an application that never runs again, in its own folder.</summary>
+    internal static void Discard(string application)
+    {
+        var folder = Path.Combine(application,Folder);
+        if (Directory.Exists(folder) || new FileInfo(folder).LinkTarget != null) Remove(folder);
     }
 
     private static byte[]? Stored(string path)

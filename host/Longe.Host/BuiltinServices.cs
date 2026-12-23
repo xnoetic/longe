@@ -22,6 +22,15 @@ internal sealed class BuiltinServices : IApplicationServices
             key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),bytes,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     }
+    // T-55, R-44. Another application that comes with Longe: its signed package, the program that package names,
+    // the identities of its earlier development signatures, and the interfaces the workbench uses of it without
+    // the owner having to agree to each (R-35).
+    internal sealed record Supply(Func<Stream?> Catalog,Func<Stream?>? Program=null,Func<Stream?>? Earlier=null,
+        params string[] Wired);
+    // Source: digest of the sources the program was built from. build/PrepareBundledApp compares it.
+    internal sealed record Parcel(byte[] PublicKey,SignedBundle Bundle,string? Source=null);
+    private static readonly Supply[] Supplies=[];
+
     private readonly string homeDir;
     private readonly StorageHealth? storage;
     private readonly Func<string?>? userInstructionsDir;
@@ -92,8 +101,11 @@ internal sealed class BuiltinServices : IApplicationServices
 
     private readonly object storeGate=new();
     private BoundDesk? activeWorkbench;
-    private static readonly HashSet<string> Historical=LoadHistorical();
-    public IReadOnlyList<BundledPackage> Included { get; }=[];
+    private static readonly HashSet<string> Historical=LoadHistorical(()=>Resource("Longe.RetiredWorkbenchIdentities"));
+    private readonly HashSet<string> earlier=new(StringComparer.Ordinal);
+    private readonly HashSet<string> current=new(StringComparer.Ordinal);
+    public IReadOnlyList<BundledPackage> Included { get; }
+    public IReadOnlyList<WiringLink> DefaultWirings { get; }
 
     internal string WorkbenchStore=>Path.Combine(homeDir,"workbench-sessions-v1");
     internal AgentDesk? ActiveWorkbenchDesk { get { lock (storeGate) return activeWorkbench?.Desk; } }
@@ -117,9 +129,10 @@ internal sealed class BuiltinServices : IApplicationServices
     }
 
     internal BuiltinServices(string home,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
-        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health,userInstructionsDir) { }
+        : this(home,()=>Resource("Longe.BundledCatalog"),health,userInstructionsDir) { }
 
-    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
+    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,
+        IReadOnlyList<Supply>? supplies=null)
     {
         homeDir=home;
         storage=health;
@@ -127,40 +140,73 @@ internal sealed class BuiltinServices : IApplicationServices
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
         applications=Path.Combine(home,"applications");
+        var included=new List<BundledPackage>();
         try
         {
-            var assembly=typeof(BuiltinServices).Assembly;
             using var input=openCatalog();
-            if (input==null) return;
-            var signed=JsonSerializer.Deserialize<Distribution>(input,DevelopmentProfile.Json);
-            if (signed is not {PublicKey.Length:>0,Bundle:not null}) return;
-            var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
-            Included=[new(signed.PublicKey,"Longe · 开发版",signed.Bundle,
-                Home:package.Application?.PackageId=="ai.longe.workbench")];
-            // R-22. The signed workbench stands on its own, even if the optional skill proof fails.
-            if (Included[0].Home) (workbench,workbenchDigest)=(package.Owner,package.Digest);
-            var current=assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-                .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
-            using var key=ECDsa.Create();
-            key.ImportSubjectPublicKeyInfo(signed.PublicKey,out _);
-            if (current!=null && current==signed.Editor && signed.EditorSignature!=null &&
-                key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+current),signed.EditorSignature,
-                HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-                editor="1.0.0+"+current.ToLowerInvariant();
-            skillsVerified=workbench!=null && signed.VerifySkills(package,key);
+            if (input!=null && JsonSerializer.Deserialize<Distribution>(input,DevelopmentProfile.Json) is
+                {PublicKey.Length:>0,Bundle:not null} signed)
+            {
+                var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
+                var first=new BundledPackage(signed.PublicKey,Publisher,signed.Bundle,Home:package.Application?.PackageId=="ai.longe.workbench");
+                included.Add(first);
+                current.Add(package.Owner);
+                // R-22. The signed workbench stands on its own, even if the optional skill proof fails.
+                if (first.Home) (workbench,workbenchDigest)=(package.Owner,package.Digest);
+                var built=typeof(BuiltinServices).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                    .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
+                using var key=ECDsa.Create();
+                key.ImportSubjectPublicKeyInfo(signed.PublicKey,out _);
+                if (built!=null && built==signed.Editor && signed.EditorSignature!=null &&
+                    key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+built),signed.EditorSignature,
+                    HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                    editor="1.0.0+"+built.ToLowerInvariant();
+                skillsVerified=workbench!=null && signed.VerifySkills(package,key);
+            }
         }
-        catch (Exception error) when (error is HostError or JsonException or CryptographicException or
-            InvalidDataException or IOException or ArgumentException or InvalidOperationException)
+        catch (Exception error) when (Unreadable(error))
         {
             // A damaged optional catalogue must not make management, recovery or other apps unavailable.
         }
+        // R-44. Each on its own, so a damaged one is missing alone.
+        var wirings=new List<WiringLink>();
+        foreach (var supply in supplies ?? Supplies)
+        {
+            if (supply.Earlier!=null) earlier.UnionWith(LoadHistorical(supply.Earlier));
+            try
+            {
+                using var input=supply.Catalog();
+                if (input==null || JsonSerializer.Deserialize<Parcel>(input,DevelopmentProfile.Json) is not
+                    {PublicKey.Length:>0,Bundle:not null} signed) continue;
+                var owner=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey).Owner;
+                if (!current.Add(owner)) continue;
+                included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program)));
+                if (workbench!=null) wirings.AddRange(supply.Wired.Select(name=>new WiringLink(workbench,owner,name)));
+            }
+            catch (Exception error) when (Unreadable(error)) { }
+        }
+        (Included,DefaultWirings)=(included,wirings);
     }
 
-    private static HashSet<string> LoadHistorical()
+    private const string Publisher="Longe · 开发版";
+    private static Stream? Resource(string name)=>typeof(BuiltinServices).Assembly.GetManifestResourceStream(name);
+    private static bool Unreadable(Exception error)=>error is HostError or JsonException or CryptographicException or
+        InvalidDataException or IOException or ArgumentException or InvalidOperationException;
+
+    private static byte[]? ReadProgram(Func<Stream?>? open)
+    {
+        using var input=open?.Invoke();
+        if (input==null) return null;
+        using var bytes=new MemoryStream();
+        input.CopyTo(bytes);
+        return bytes.ToArray();
+    }
+
+    private static HashSet<string> LoadHistorical(Func<Stream?> open)
     {
         try
         {
-            using var input=typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.RetiredWorkbenchIdentities");
+            using var input=open();
             if (input==null) return new(StringComparer.Ordinal);
             var values=JsonSerializer.Deserialize<string[]>(input,DevelopmentProfile.Json) ?? [];
             return new(values.Where(v=>v is {Length:>0}),StringComparer.Ordinal);
@@ -173,7 +219,7 @@ internal sealed class BuiltinServices : IApplicationServices
 
     // D-27, D-59. Known public development fixture fingerprints. Export and bundled session
     // history only. No application code, editor capability, grants or approvals are carried.
-    public bool Retired(string identity)=>identity!=workbench && Historical.Contains(identity);
+    public bool Retired(string identity)=>!current.Contains(identity) && (Historical.Contains(identity) || earlier.Contains(identity));
 
     private static string[] Accepted(string identity,IEnumerable<string>? earlier=null)
     {
@@ -194,6 +240,11 @@ internal sealed class BuiltinServices : IApplicationServices
         lock (storeGate) TakeOver(home,fixedStore);
         return fixedStore;
     }
+
+    // R-45. What a bundled application's worker keeps lies in one place of this profile, whichever development
+    // key the application was last signed with. Only what this Host's own catalogue vouches for gets there.
+    public string Place(string home,string identity,string fallback)=>
+        current.Contains(identity) ? Path.Combine(home,"bundled-"+identity.Split('@')[0]+"-v1") : fallback;
 
     private sealed record Candidate(string Sessions,string Key);
 
@@ -219,7 +270,7 @@ internal sealed class BuiltinServices : IApplicationServices
                 OwnerOnlyPath.ValidateFile(identityFile,false);
                 var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
                 if (label.Identity is not {Length: >65 and <=193} identity) continue;
-                if (identity!=workbench && !Retired(identity)) continue;
+                if (identity!=workbench && !Historical.Contains(identity)) continue;
                 if (key!=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))) continue;
                 var sessions=Path.Combine(path,"sessions-v1");
                 if (!PrivateDirectory(sessions)) continue;

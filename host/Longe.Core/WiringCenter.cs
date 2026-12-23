@@ -120,10 +120,25 @@ public sealed partial class ApplicationCenter
     private void GiveDefaults()
     {
         if (wiring == null || extensions?.DefaultWirings is not { Count: > 0 } plan || storage?.Snapshot.AdmissionPaused == true) return;
-        var value = Wiring.Boot(WiringWorld(),wiring,plan);
+        var world = WiringWorld();
+        var value = wiring;
+        foreach (var link in plan)
+        {
+            // R-45. To its owner, a bundled application with a new development key is the same one. What stood under
+            // the key before carries on. What had ended there, withdrawn or by an uninstall, is not given again.
+            var before = value.Settled.Contains(link) ? null : value.Settled.LastOrDefault(l =>
+                l.Interface == link.Interface && Earlier(l.User,link.User) && Earlier(l.Provider,link.Provider));
+            if (before == null) value = Wiring.Boot(world,value,[link]);
+            else if (value.Consents.FirstOrDefault(c => c.Link == before) is { } stood &&
+                Wiring.Live(Then(stood.User),Then(stood.Provider),stood))
+                value = Wiring.Confirm(world,value,link,stood.Given) ?? value;
+        }
         if (ReferenceEquals(value,wiring)) return;
         try { StoreWiring(value); }
         catch (Exception error) when (BadFile(error)) { }
+
+        bool Earlier(string id, string now) => id == now || SamePackage(id,now) && extensions.Retired(id);
+        WiringNode Then(string id) => retired.Values.FirstOrDefault(r => r.Label.Identity == id).Node ?? Side(id,provider:false);
     }
 
     private List<WiringNode> WiringWorld() => slots.OrderBy(p => p.Key,StringComparer.Ordinal)

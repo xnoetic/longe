@@ -227,7 +227,7 @@ public sealed partial class CenterScenarios
     public async Task D27_RetiredIdentityCanOnlyExportItsOwnHistory(string? action,string expected)
     {
         var services=new BuiltinServices(home);
-        var package=Make("previous",scopes:["sessions@1"],api:2,data:2);
+        var package=Make("previous",scopes:["sessions@1"],api:2,data:2,package:"ai.longe.workbench");
         var identity=VerifiedPackage.Inspect(package,author.ExportSubjectPublicKeyInfo()).Owner;
         var session=Guid.NewGuid().ToString("N");
         const string text="prior-edition-draft";
@@ -275,7 +275,7 @@ public sealed partial class CenterScenarios
     {
         var services=new BuiltinServices(home);
         string[] scopes=["sessions@1","agent@1","models@1"];
-        var package=Make("previous",scopes:scopes,api:2,data:2);
+        var package=Make("previous",scopes:scopes,api:2,data:2,package:"ai.longe.workbench");
         var identity=VerifiedPackage.Inspect(package,author.ExportSubjectPublicKeyInfo()).Owner;
         var session=Guid.NewGuid().ToString("N");
         ServiceRequest Owner(OpenedApplication page,string operation,object input)=>
