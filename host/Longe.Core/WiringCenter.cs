@@ -62,7 +62,10 @@ public sealed partial class ApplicationCenter
     // R-36. How long a provider's page may take. An answer after that is not delivered.
     internal TimeSpan WiringLimit { get; init; } = TimeSpan.FromSeconds(30);
 
-    private sealed record Flight(long Id, string User, WiringPage Caller, WiringPage Callee, WiringCall? Call, string Interface, InterfaceOperation Operation)
+    // Either a page or a worker answers. `Call` is null within one application; `Interface` is empty when its
+    // page asks its own worker (R-39).
+    private sealed record Flight(long Id, string User, WiringPage Caller, WiringPage? Callee, AppWorker? Worker,
+        WiringCall? Call, string Interface, InterfaceOperation Operation)
     {
         internal TaskCompletionSource<JsonElement> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -129,14 +132,16 @@ public sealed partial class ApplicationCenter
     private WiringPage? ReadyPage(string key, long generation) =>
         pages.LastOrDefault(p => p.Key == key && p.Generation == generation && p.Ready);
 
-    // R-31. A provider is running when a page of its current generation answers calls; a user when one is open.
+    // R-31, R-39. A provider is running when its worker or a page of its current generation answers calls; a user
+    // when a page is open.
     private WiringNode Side(string identity, bool provider)
     {
         var key = Key(identity);
         if (!slots.TryGetValue(key,out var slot)) return WiringNode.Blank(identity);
         var node = slot.Service.WiringNode();
-        return node with { Serving = provider ? ReadyPage(key,node.Generation) != null :
-            pages.Any(p => p.Key == key && p.Generation == node.Generation) };
+        if (!provider) return node with { Serving = pages.Any(p => p.Key == key && p.Generation == node.Generation) };
+        var worker = slot.Worker.Current(node.Generation);
+        return node with { Serving = Answers(worker,ReadyPage(key,node.Generation) != null), Held = worker is { Held:true } };
     }
 
     private WiringParty Party(string identity, long revision = 0)
@@ -375,7 +380,8 @@ public sealed partial class ApplicationCenter
     /// <summary>R-31. This page answers calls from now on.</summary>
     public void ReadyWiring(WiringPage page)
     {
-        lock (crossApp) page.Ready = !page.Closed && page.Lease.Provides.Count > 0;
+        // R-39. An application with a worker is answered by it, also while its page is open.
+        lock (crossApp) page.Ready = !page.Closed && page.Lease is { Provides.Count: > 0,Worker: null };
     }
 
     /// <summary>R-36. The page is gone. What it was asked, and what it asked for, ends undelivered.</summary>
@@ -424,12 +430,29 @@ public sealed partial class ApplicationCenter
     public async Task<JsonElement> CallWiringAsync(WiringPage page, string name, string operation, JsonElement input, string? connection = null)
     {
         Flight flight;
-        lock (crossApp)
-        {
-            flight = Accept(page,name,operation,input,connection);
-            flights.Add(flight.Id,flight);
-            flight.Callee.Deliver(new WiringRequest(flight.Id,name,operation,input.Clone()));
-        }
+        lock (crossApp) flight = Accept(page,name,operation,input,connection);
+        return await LandAsync(flight);
+    }
+
+    // The last checks, then it is on its way. The caller holds the cross-application lock.
+    private Flight Fly(WiringPage page, string user, WiringPage? callee, AppWorker? worker, WiringCall? call, string name,
+        InterfaceOperation operation, JsonElement input)
+    {
+        if (!Shaped(input,operation.Input)) throw new HostError("BAD_INPUT",400);
+        // R-27. A worker writes its files itself, so a change is refused before it hears of it. A page saves
+        // through Longe and is refused there.
+        if (worker != null && operation.Effect == "write") storage?.Require(StorageWork.Change);
+        if (flights.Values.Count(f => f.Caller == page) >= MaxFlights) throw new HostError("UNAVAILABLE",429);
+        var flight = new Flight(++flightSequence,user,page,callee,worker,call,name,operation);
+        flights.Add(flight.Id,flight);
+        if (worker != null) worker.Call(name.Length == 0 ? null : name,operation.Name,input.Clone(),WiringLimit,
+            (end,output) => AnswerWorker(flight,end,output));
+        else callee!.Deliver(new WiringRequest(flight.Id,name,operation.Name,input.Clone()));
+        return flight;
+    }
+
+    private async Task<JsonElement> LandAsync(Flight flight)
+    {
         try { return await flight.Done.Task.WaitAsync(WiringLimit); }
         catch (TimeoutException)
         {
@@ -450,13 +473,16 @@ public sealed partial class ApplicationCenter
         if (connection != null) consents = consents.Where(x => Connection(x.Consent) == connection).ToArray();
         // R-34. The application that took over this part is out: its user answers itself.
         else if (consents is [var only] && Wiring.OwnMeanwhile(user,only.Provider,name)) consents = [];
-        WiringPage callee;
+        WiringPage? callee = null;
         WiringCall? call = null;
+        (AppWorker Worker,AppLease Lease)? worker;
         if (consents.Length == 0)
         {
             // T-43. Its own interface needs no wiring.
             if (connection != null || page.Lease.Provides.All(p => p.Interface != name)) throw new HostError("WIRING_MISSING");
-            callee = page.Ready ? page : ReadyPage(page.Key,page.Generation) ?? throw new HostError("PROVIDER_STOPPED");
+            if ((worker = Worker(page.Key,page.Generation)) is not { } own)
+                callee = page.Ready ? page : ReadyPage(page.Key,page.Generation) ?? throw new HostError("PROVIDER_STOPPED");
+            else if (!Answers(own.Worker.Current(page.Generation),false)) throw new HostError("PROVIDER_STOPPED");
         }
         else
         {
@@ -465,13 +491,12 @@ public sealed partial class ApplicationCenter
             var (consent,provider) = consents[0];
             call = Wiring.Begin(user,provider,ledger,consent) ??
                 throw new HostError(Refusal(Wiring.Status(user,provider,consent),provider));
-            callee = ReadyPage(Key(provider.Id),provider.Generation) ?? throw new HostError("PROVIDER_STOPPED");
+            if ((worker = Worker(Key(provider.Id),provider.Generation)) == null)
+                callee = ReadyPage(Key(provider.Id),provider.Generation) ?? throw new HostError("PROVIDER_STOPPED");
         }
-        var structure = callee.Lease.Provides.First(p => p.Interface == name).Operations.FirstOrDefault(o => o.Name == operation) ??
-            throw new HostError("INTERFACE_NOT_DECLARED");
-        if (!Shaped(input,structure.Input)) throw new HostError("BAD_INPUT",400);
-        if (flights.Values.Count(f => f.Caller == page) >= MaxFlights) throw new HostError("UNAVAILABLE",429);
-        return new Flight(++flightSequence,user.Id,page,callee,call,name,structure);
+        var structure = (worker?.Lease ?? callee!.Lease).Provides.First(p => p.Interface == name).Operations
+            .FirstOrDefault(o => o.Name == operation) ?? throw new HostError("INTERFACE_NOT_DECLARED");
+        return Fly(page,user.Id,callee,worker?.Worker,call,name,structure,input);
     }
 
     // R-29. Only the fields the structure names, within 64 KiB UTF-8.
@@ -499,7 +524,7 @@ public sealed partial class ApplicationCenter
     private void End(Flight flight, WiringReason reason)
     {
         flights.Remove(flight.Id);
-        ended[(flight.User,flight.Interface)] = reason;
+        if (flight.Interface.Length > 0) ended[(flight.User,flight.Interface)] = reason;
         flight.Done.TrySetException(new HostError("WIRING_ENDED"));
         // The caller may be gone with its page. Its failure is expected and already recorded.
         _ = flight.Done.Task.Exception;
@@ -508,19 +533,24 @@ public sealed partial class ApplicationCenter
     // R-36 (delivers). Null while the result may still be handed over.
     private WiringReason? Why(Flight flight)
     {
-        if (wiring == null) return new("user","revoked",[]);
         // Its own part answered. Dropped when the user changed generation/state or another application is in place by now.
         if (flight.Call is not { } call)
         {
-            if (flight.Caller.Closed || flight.Callee.Closed) return new("user","closed",[]);
+            if (flight.Caller.Closed || flight.Callee is { Closed:true }) return new("user","closed",[]);
             var ownUser = Side(flight.User,provider:false);
-            if (ownUser.Generation != flight.Caller.Generation || ownUser.Generation != flight.Callee.Generation)
+            if (ownUser.Generation != flight.Caller.Generation || flight.Callee is { } own && ownUser.Generation != own.Generation)
                 return new("user","generation",[]);
             if (!ownUser.Up) return new("user",ownUser.Pending ? "pending" : ownUser.State == "disabled" ? "disabled" :
                 ownUser.State == "repair" ? "repair" : "closed",[]);
+            // R-39. Its page asked its own worker. No wiring is part of that.
+            if (flight.Interface.Length == 0) return null;
+            if (wiring == null) return new("user","revoked",[]);
             return Wiring.Answering(WiringWorld(),wiring,flight.User,flight.Interface) == flight.User ? null : new("user","replaced",[]);
         }
+        if (wiring == null) return new("user","revoked",[]);
         var (user,provider) = (Side(call.Consent.User,provider:false),Side(call.Consent.Provider,provider:true));
+        // R-40. Its supervisor ends the calls of a worker that failed, and says how. Here only the wiring counts.
+        if (flight.Worker != null) provider = provider with { Serving = true };
         if (Wiring.Delivers(user,provider,wiring,call)) return null;
         if (!wiring.Consents.Any(c => c.Serial == call.Consent.Serial))
             return new("user",wiring.Consents.FirstOrDefault(c => c.User == user.Id && c.Interface == call.Consent.Interface) is { } other ?

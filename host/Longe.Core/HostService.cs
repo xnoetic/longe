@@ -7,7 +7,7 @@ namespace Longe.Core;
 /// snapshot reads, never waiting on application code while held. All reads are side-effect free.
 /// </summary>
 public sealed partial class HostService(string home, PackageSource source, IStartupProbe probe,
-    StorageHealth? storage = null)
+    StorageHealth? storage = null, Func<VerifiedPackage,Task<bool>>? background = null)
 {
     private readonly object gate = new();
     private static readonly string[] Actions = ["install","upgrade","replace","enable","reinstall","restore","disable","uninstall"];
@@ -212,6 +212,16 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         lock (gate)
             return Snapshot() is { } r && Installed(r)?.Application?.Provides?.FirstOrDefault(p => p.Interface == name) is { } offer ?
                 offer.Operations.Where(o => o.Effect == "write").Select(o => o.Name).ToArray() : null;
+    }
+
+    // R-2, R-37. The programs this record refers to: the package in use and the recovery copy.
+    internal string[] Programs()
+    {
+        lock (gate)
+        {
+            var r = Required();
+            return new[] { r.Active,r.Recovery }.Select(VerifiedPackage.ProgramDigest).OfType<string>().ToArray();
+        }
     }
 
     // R-34. The takeovers this application's installs committed, for a consent file that missed one.
