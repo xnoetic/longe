@@ -44,7 +44,7 @@ window.Longe.read().then(data => {
   status.textContent = '已打开'
   // Only what is saved is given out. Who asks is not known here.
   window.Longe.provide({ 'dev.longe.wired.notes.lines@1': {
-    find: async ({ query = '' }) => ({ lines: lines().filter(line => line.includes(query)).slice(0,20) }),
+    find: async ({ query = '' }) => ({ lines: lines().filter(line => line.includes(typeof query === 'string' ? query : '')).slice(0,20) }),
     count: async () => ({ total: lines().length })
   } })
   window.Longe.ready()

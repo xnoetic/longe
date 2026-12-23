@@ -24,7 +24,8 @@ const reasons = {
 }
 
 function explain({ side,reason,items }) {
-  const text = reasons[reason]?.(sides[side] ?? side,items ?? [])
+  const label = Object.hasOwn(sides,side) ? sides[side] : side
+  const text = Object.hasOwn(reasons,reason) ? reasons[reason](label,items ?? []) : null
   return { side,reason,...(items?.length ? { items } : {}),...(text ? { text } : {}) }
 }
 const party = p => p && { app:p.packageId,name:p.name,publisher:p.publisher }
@@ -41,7 +42,7 @@ export function explainCalls(view, app) {
     ...(row.idle ? { idle:party(row.idle) } : {}),
     reason:row.idle ? '接替它的应用停用了或需修复，现在用自己带着的那一块。' :
       row.code === 'OK' ? (row.own ? '用的是自己开放的接口，不用接线。' : '当前可以调用。') :
-      row.code === 'NO_APP' ? '使用方的页面没有打开。' : errors[row.code],
+      row.code === 'NO_APP' ? (row.reasons.some(r => r.side === 'user' && r.reason === 'closed') ? '使用方的页面没有打开。' : errors.NO_APP) : errors[row.code],
     ...(row.reasons.length ? { detail:row.reasons.map(explain) } : {}),
     ...(row.code === 'WIRING_MISSING' && row.candidates.length ? { candidates:row.candidates.map(party) } : {}),
     // The last call that was accepted and then dropped, in this run of the Host.

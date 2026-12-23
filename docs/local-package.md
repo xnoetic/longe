@@ -4,7 +4,7 @@
 
 本页描述 M1 调试版的第一份本机契约。只处理用户自己在当前档案下明确打包的内容。它还没有第三方信任、跨机器分发、原生程序或远程安装能力。
 
-> **M4 的写法**　按 [D-51 至 D-53 和 D-61 至 D-64](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，可以声明依赖 `dependencies` 和试验接口 `experimental`，本机开发密钥签的包要在开发者模式下才受信。下文的示例和字段表已按 M4 改写，判定见[宿主规则](../semantics/host/03-rules.md) R-11 至 R-25。调试版已按这套写法实现，以前的调试档案怎样升级见[运行开发版](m1-start.md#从-m4-之前的调试档案升级)。
+> **M4 的写法**　按 [D-51 至 D-53、D-61 至 D-64、D-68、D-92 与 D-93](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，可以声明依赖 `dependencies`、试验接口 `experimental` 及接口与接线字段 `provides`、`consumes`、`supersedes`，本机开发密钥签的包要在开发者模式下才受信。下文的示例和字段表已按 M4 改写，判定见[宿主规则](../semantics/host/03-rules.md) R-11 至 R-36。调试版已按这套写法实现，以前的调试档案怎样升级见[运行开发版](m1-start.md#从-m4-之前的调试档案升级)。
 
 ## 从两个文件开始
 
@@ -78,7 +78,7 @@ window.Longe.ready()
 
 Host 持有管理会话与应用调用凭据。应用页无权指定另一个应用、修改代次或执行管理命令。管理用户能单独导出自己的数据。停用、卸载、版本替换、进程重新启动后，旧调用一律重新校验。
 
-### 如何停止页面中的任务
+### 如何经接线调用另一款应用
 
 清单里写了 `provides` 的应用，页面打开后用 `window.Longe.provide` 承接调用。写了 `consumes` 的应用用 `window.Longe.call` 发起。完整的例子见[接线随记](../tests/applications/wired-notes/notes.html)和[接线待办](../tests/applications/wired-tasks/tasks.html)。
 
@@ -92,7 +92,9 @@ window.Longe.provide({ 'dev.example.notes.lines@1': {
 const { lines } = await window.Longe.call('dev.example.notes.lines@1', 'find', { query: '周三' })
 ```
 
-输入和答复都是对象，只能带清单里写的字段，各不超过 64 KiB。提供方要在 30 秒内答复。调用期间任一边停用、升级，或用户撤回了接线，答复 `WIRING_ENDED`，结果不交付，重试是一次新的调用。可以接多个提供方时，先用 `window.Longe.connections(接口名)` 取得编号，再作为 `call` 的第四个参数传入。各个代码的含义见[宿主规则](../semantics/host/03-rules.md) R-29 至 R-36，`./lg why call` 说明眼下为什么被拒。确认、撤回和接替清单的界面随 [#134](https://github.com/xnoetic/longe/issues/134)，在那之前应用管理里还不能接线。
+输入和答复都是对象，只能带清单里写的字段，各不超过 64 KiB（UTF-8 字节）。提供方要在 30 秒内答复。调用期间任一边停用、升级，或用户撤回了接线，答复 `WIRING_ENDED`，结果不交付，重试是一次新的调用。可以接多个提供方时，先用 `window.Longe.connections(接口名)` 取得编号，再作为 `call` 的第四个参数传入。各个代码的含义见[宿主规则](../semantics/host/03-rules.md) R-29 至 R-36，`./lg why call` 说明眼下为什么被拒。确认、撤回和接替清单的界面随 [#134](https://github.com/xnoetic/longe/issues/134)，在那之前应用管理里还不能接线。
+
+### 如何停止页面中的任务
 
 `window.Longe.signal` 是当前页面的 `AbortSignal`。可以在应用内用 `input.addEventListener('input', update, { signal: window.Longe.signal })` 管理监听。长任务还需监听 `abort` 并执行自己的清理。停用、卸载或切换版本后，管理页获知原实例失效时通知旧页面。重新打开会获得独立的信号。旧页面的输入仍可复制。试运行失败且原实例没有被替换时，不应停止原实例的任务。
 

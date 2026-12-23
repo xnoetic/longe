@@ -3,6 +3,9 @@
 // window's pages; they are announced again on the next connection. No call is ever repeated.
 const NAME = /^[\w.@-]{1,200}$/
 const LIMIT = 64 * 1024
+const MAX_CALLS = 256
+const MAX_WAITING = 64
+const encoder = new TextEncoder()
 
 const refusal = (code, name) => Object.assign(new Error(code), { code }, name ? { interface: name } : {})
 
@@ -10,7 +13,7 @@ function text(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
   let result
   try { result = JSON.stringify(value) } catch { return null }
-  return typeof result === 'string' && result.length <= LIMIT ? result : null
+  return typeof result === 'string' && encoder.encode(result).length <= LIMIT ? result : null
 }
 
 export function createWiring({ session, ended, open = url => new WebSocket(url),
@@ -18,12 +21,24 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
   const pages = new Map()
   let socket = null, live = false, attempts = 0, timer = null, sequence = 0
 
-  const send = message => socket.send(JSON.stringify(message))
+  function send(message) {
+    if (!socket || (socket.readyState != null && socket.readyState !== 1)) return false
+    try { socket.send(JSON.stringify(message)); return true } catch { return false }
+  }
+
+  function closeIdle() {
+    if (timer != null) { clock.clearTimeout?.(timer); timer = null }
+    attempts = 0
+    const idle = socket
+    socket = null
+    live = false
+    try { idle?.close() } catch { /* already closed */ }
+  }
 
   function connect() {
-    if (socket || timer != null || ended()) return
+    if (!pages.size || socket || timer != null || ended()) return
     const current = socket = open(address)
-    current.onopen = () => send({ op: 'hello', session: session() })
+    current.onopen = () => { if (socket === current) send({ op: 'hello', session: session() }) }
     current.onmessage = ({ data }) => { if (socket === current) receive(JSON.parse(data)) }
     current.onclose = () => { if (socket === current) dropped() }
   }
@@ -62,7 +77,15 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
     }
     const page = pages.get(frame.page)
     if (!page) return
-    if (frame.kind === 'refused') return fail(page, frame.error)
+    if (frame.kind === 'refused') {
+      page.waiting = []
+      fail(page, frame.error)
+      if (frame.error === 'DENIED') {
+        pages.delete(frame.page)
+        if (!pages.size) closeIdle()
+      }
+      return
+    }
     if (frame.kind === 'call') {
       page.deliver({ id: frame.id, interface: frame.interface, operation: frame.operation, input: JSON.parse(frame.input) })
       return
@@ -84,6 +107,8 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
       const name = message.interface
       if (!pages.has(page.id)) return Promise.reject(refusal('DENIED', name))
       if (ended()) return Promise.reject(refusal('OFFLINE', name))
+      if (page.calls.size >= MAX_CALLS || (!live && page.waiting.length >= MAX_WAITING))
+        return Promise.reject(refusal('UNAVAILABLE', name))
       return new Promise((resolve, reject) => {
         const id = ++page.next
         page.calls.set(id, { resolve, reject, name })
@@ -117,14 +142,12 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
       },
       leave() {
         if (!pages.delete(page.id)) return
+        page.waiting = []
         fail(page, 'WIRING_ENDED')
         if (live) send({ op: 'leave', page: page.id })
         if (pages.size) return
         // The last page here is gone. A page that opens next gets a connection of its own.
-        const idle = socket
-        socket = null
-        live = false
-        idle?.close()
+        closeIdle()
       }
     }
   }
@@ -134,9 +157,11 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
 
 // What an application page may send about wiring, in this window or a detached one. True when it was about wiring.
 export function relayWiring(page, data, reply) {
+  if (data?.leaving === true) { page?.leave(); return true }
   if (data?.provide === true) { page?.ready(); return true }
   if (Number.isSafeInteger(data?.answer)) { page?.answer(data.answer, data.failed === true ? null : data.output); return true }
   if (data?.operation !== 'wiring') return false
+  if (!Number.isSafeInteger(data?.id)) return true
   if (!page) { reply({ error: 'INTERFACE_NOT_DECLARED' }); return true }
   const { interface: name, operation, input, connection } = data.text ?? {}
   const answered = data.revision === 'connections' ? page.connections(name) : page.call(name, operation, input, connection)

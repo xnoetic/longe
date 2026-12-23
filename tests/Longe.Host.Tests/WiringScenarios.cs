@@ -818,6 +818,7 @@ public sealed partial class CenterScenarios
         if (why == "") Assert.Null(ended);
         else Assert.NotNull(ended);
         if (why is "revoked" or "reconfirmed" or "replaced") Assert.Equal(why,ended!.Reason);
+        if (during is "upgrade provider" or "upgrade user") Assert.Equal("generation",ended!.Reason);
         await Close(host);
     }
 
@@ -1020,19 +1021,156 @@ public sealed partial class CenterScenarios
         Assert.Equal(expected[0],string.Join(",",outcomes));
         // Rows taken over together are numbered in the order of the applications, which here is that of their keys.
         static string Unnumbered(string text) => text[..text.IndexOf('#')] + text[text.IndexOf('=')..];
-        var rows = host.Center.WiringState().Rows.Where(r => r.Provider != null && !r.Own).ToArray();
+        var rows = host.Center.WiringState().Rows.ToArray();
         string State(WiringRow r) => r.Code switch
         {
             "OK" => "usable", "WIRING_RECONFIRM" => "reconfirm", "WIRING_MISSING" => "void", _ => "stopped"
         };
+        string ConsentState(WiringConsent c)
+        {
+            if (rows.SingleOrDefault(r => !r.Own && r.Provider?.Key == AppKey(c.Provider) &&
+                r.User.Key == AppKey(c.User) && r.Interface == c.Interface) is { } direct) return State(direct);
+            if (rows.SingleOrDefault(r => r.Own && r.Idle?.Key == AppKey(c.Provider) &&
+                r.User.Key == AppKey(c.User) && r.Interface == c.Interface) is { } idle)
+                return idle.Reasons.Any(x => x.Reason is "key" or "capabilities" or "scope") ? "reconfirm" : "stopped";
+            return "void";
+        }
         var consents = File.Exists(Path.Combine(home,WiringLedger.File)) ? Kept().Consents : [];
         // An application that is gone has no row of its own. Its consents still end as the model says.
         string Name(string identity) => identity.Split('.')[1];
         Assert.Equal(expected[1].Split(',',StringSplitOptions.RemoveEmptyEntries).Select(Unnumbered).Order(StringComparer.Ordinal),
-            consents.Select(c => $"{Name(c.User)}>{Name(c.Provider)}:{c.Interface}=" + (rows.SingleOrDefault(r => r.User.Key == AppKey(c.User) &&
-                r.Provider!.Key == AppKey(c.Provider) && r.Interface == c.Interface) is { } row ? State(row) : "void")).Order(StringComparer.Ordinal));
+            consents.Select(c => $"{Name(c.User)}>{Name(c.Provider)}:{c.Interface}={ConsentState(c)}").Order(StringComparer.Ordinal));
         if (expected[1].Split(',') is [{ Length: > 0 } single])
             Assert.Equal(single[(single.IndexOf('#') + 1)..single.IndexOf('=')],Assert.Single(consents).Serial.ToString());
+        await Close(host);
+    }
+
+    [Fact]
+    public async Task R27_RevokeWiringWorksWhileStoragePausedAndEndsInFlightCalls()
+    {
+        var disk = new FakeVolume();
+        await using var storage = new StorageHealth(home,disk);
+        var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        var center = new ApplicationCenter(home,runtime,storage:storage);
+        await center.StartAsync();
+        var (tasks,notes) = (await Put(center,UserApp()),await Put(center,NotesApp()));
+        var reader = await Put(center,UserApp("reader"));
+        Confirm(center,tasks,notes);
+        var provider = await Visit(center,notes);
+        var user = await Visit(center,tasks);
+        var pending = Ask(center,user);
+        await provider.First.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Inject ENOSPC -> STORAGE_PAUSED. Confirming a new wiring is blocked, but revoking is allowed (R-27).
+        storage.Report(new DiskFull(),"applications");
+        Assert.True(storage.Snapshot.AdmissionPaused);
+        Assert.Equal("STORAGE_PAUSED",Refused(() => center.ConfirmWiring(Between(center,reader,notes))).Code);
+        center.RevokeWiring(Between(center,tasks,notes));
+        Assert.Equal("WIRING_ENDED",await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("WIRING_MISSING",await Ask(center,user));
+        await Close((runtime,center));
+    }
+
+    [Fact]
+    public async Task R36_OwnPartInFlightEndsImmediatelyWhenTakerReenabledOrUserUpgraded()
+    {
+        var host = await Open();
+        var center = host.Center;
+        var bench = await Put(center,Wired("workbench",provides:[Opens(Models)],consumes:[Wants(Models)]));
+        var models = await Put(center,Wired("models",provides:[Opens(Models)],supersedes:[Models]));
+        await Do(center,models,"disable");
+        var slow = await Visit(center,bench);
+        var waiting = Ask(center,slow,name:Models);
+        await slow.First.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Re-enabling the taker ends the in-flight own-part call right away, without waiting for a late answer or timeout.
+        await Do(center,models,"enable");
+        Assert.Equal("WIRING_ENDED",await waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(("user","replaced"),(Row(center,bench).Ended!.Side,Row(center,bench).Ended!.Reason));
+
+        // Own-part in-flight call during user upgrade is also ended and late answer is dropped.
+        await Do(center,models,"uninstall");
+        var own = await Visit(center,bench);
+        var call = Ask(center,own,name:Models);
+        var req = await own.First.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Put(center,Wired("workbench","1.1.0",provides:[Opens(Models)],consumes:[Wants(Models)]));
+        own.Release(req,new { items=new[] { "旧代次" } });
+        Assert.Equal("WIRING_ENDED",await call.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Close(host);
+    }
+
+    [Fact]
+    public async Task R31_OwnMeanwhileExplainsDisabledTakerEvenWhenAlsoWidened()
+    {
+        var host = await Open();
+        var center = host.Center;
+        var bench = await Put(center,Wired("workbench",provides:[Opens(Models)],consumes:[Wants(Models)]));
+        var models = await Put(center,Wired("models",provides:[Opens(Models)],supersedes:[Models]));
+        await Put(center,Wired("models","1.1.0",provides:[Opens(Models)],supersedes:[Models],scopes:["data.read","data.write"]));
+        await Do(center,models,"disable");
+        var row = Row(center,bench);
+        Assert.Equal((true,"OK",bench,models),(row.Own,row.Code,row.Provider!.Key,row.Idle?.Key));
+        var why = Why(row);
+        Assert.Contains("provider:disabled",why);
+        Assert.Contains("provider:capabilities=data.write",why);
+        await Close(host);
+    }
+
+    [Fact]
+    public async Task R29_BodyLimitCountsUtf8Bytes()
+    {
+        var host = await Open();
+        var center = host.Center;
+        var (tasks,notes) = (await Put(center,UserApp()),await Put(center,NotesApp()));
+        Confirm(center,tasks,notes);
+        // 30,000 CJK characters = 30,000 UTF-16 code units (< 65,536), but 90,000 UTF-8 bytes (> 64 KiB).
+        var cjk = new string('记',30_000);
+        var provider = await Visit(center,notes,_ => new { items=new[] { cjk } });
+        var user = await Visit(center,tasks);
+        Assert.Equal("BAD_INPUT",await Ask(center,user,input:new { query=cjk }));
+        Assert.Equal(0,provider.Count);
+        Assert.Equal("PROVIDER_FAILED",await Ask(center,user,input:new { query="小" }));
+        Assert.Equal(1,provider.Count);
+        await Close(host);
+    }
+
+    [Fact]
+    public async Task R34_UnreadableLedgerHidesOwnRowsAndSettledSelfUserStillTakesOver()
+    {
+        var host = await Open();
+        var center = host.Center;
+        var notes = await Put(center,NotesApp());
+        var tasks = await Put(center,UserApp());
+        var bench = await Put(center,Wired("workbench",provides:[Opens()],consumes:[Wants()]));
+        var alt = await Put(center,Wired("alt",provides:[Opens()]));
+        Confirm(center,tasks,notes);
+        var memoPkg = MemoApp();
+        var choice = Agree(center,memoPkg);
+        Assert.Equal(2,choice.Takeover!.Length);
+        await Close(host);
+
+        // Unreadable wiring.json exposes Readable=false and empty rows (never an own code="OK" row).
+        var ledgerPath = Path.Combine(home,WiringLedger.File);
+        var backup = File.ReadAllBytes(ledgerPath);
+        File.WriteAllText(ledgerPath,"{");
+        host = await Open();
+        Assert.False(host.Center.WiringState().Readable);
+        Assert.Empty(host.Center.WiringState().Rows);
+        await Close(host);
+        File.WriteAllBytes(ledgerPath,backup);
+
+        // After confirming alt and revoking alt (Settled changes while Latest returns to null),
+        // bench uses its own part and a fresh install of memo still previews and takes over both.
+        host = await Open();
+        center = host.Center;
+        Confirm(center,bench,alt);
+        center.RevokeWiring(Between(center,bench,alt));
+        Assert.Equal("OK",Row(center,bench).Code);
+        Assert.True(Row(center,bench).Own);
+        var memo = await Put(center,memoPkg);
+        Assert.Equal(memo,Row(center,bench).Provider!.Key);
+        Assert.Equal(memo,Row(center,tasks).Provider!.Key);
         await Close(host);
     }
 }

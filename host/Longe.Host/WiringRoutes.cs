@@ -121,6 +121,7 @@ internal static class WiringRoutes
 
         void Attend(string id, Message message)
         {
+            foreach (var closed in pages.Where(p => p.Value.IsClosed).Select(p => p.Key).ToArray()) pages.Remove(closed);
             if (pages.ContainsKey(id) || pages.Count >= MaxPages) return;
             try
             {

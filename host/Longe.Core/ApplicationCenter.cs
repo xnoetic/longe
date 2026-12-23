@@ -263,34 +263,42 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     private async Task SynchronizeAsync(string key, Slot slot)
     {
-        var current = slot.Service.State();
-        bool live = current.State == "active" && current.Pending == null;
-        if (live && slot.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
-            runtime.Lookup(key)?.Info.Generation == current.Generation) return;
-        await UnmountSlotAsync(slot,SlotRuntime.Empty);
-        if (!live)
-        {
-            var reason = current.State switch
-            {
-                "disabled" => "disabled",
-                "removed" => "uninstalled",
-                "repair" => "damaged",
-                _ => "generation_changed"
-            };
-            views.RevokeApp(key, null, reason);
-            return;
-        }
         try
         {
-            var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
-            slot.Runtime = new SlotRuntime.Mounted(handle,null);
-            views.RevokeApp(key, current.Generation!.Value, "generation_changed");
+            var current = slot.Service.State();
+            bool live = current.State == "active" && current.Pending == null;
+            if (live && slot.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
+                runtime.Lookup(key)?.Info.Generation == current.Generation) return;
+            await UnmountSlotAsync(slot,SlotRuntime.Empty);
+            if (!live)
+            {
+                var reason = current.State switch
+                {
+                    "disabled" => "disabled",
+                    "removed" => "uninstalled",
+                    "repair" => "damaged",
+                    _ => "generation_changed"
+                };
+                views.RevokeApp(key, null, reason);
+                return;
+            }
+            try
+            {
+                var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
+                slot.Runtime = new SlotRuntime.Mounted(handle,null);
+                views.RevokeApp(key, current.Generation!.Value, "generation_changed");
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // Keep the confirmed journal; do not report a missing provider as a running application.
+                slot.Runtime = new SlotRuntime.MountFailed("NOT_READY");
+                views.RevokeApp(key, null, "not_ready");
+            }
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        finally
         {
-            // Keep the confirmed journal; do not report a missing provider as a running application.
-            slot.Runtime = new SlotRuntime.MountFailed("NOT_READY");
-            views.RevokeApp(key, null, "not_ready");
+            // R-34, R-36. A re-enabled taker or changed generation ends any in-flight call that is no longer valid.
+            lock (crossApp) SweepFlights();
         }
     }
 
@@ -701,8 +709,12 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             await modeGate.WaitAsync();
             try
             {
-                var all = slots.Values.ToArray();
-                slots.Clear();
+                Slot[] all;
+                lock (crossApp)
+                {
+                    all = slots.Values.ToArray();
+                    slots.Clear();
+                }
                 foreach (var slot in all)
                 {
                     await slot.Gate.WaitAsync();

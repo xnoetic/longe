@@ -2,7 +2,7 @@ import Formal.Wiring
 import Formal.AdmissionVectors
 
 /-!
-接线模型的向量。期望值都由 `Formal.Wiring` 算出，不手写。实现随 #133 写，回放那时接上。
+接线模型的向量。期望值都由 `Formal.Wiring` 算出，不手写，在 `formal/dotnet/Formal.Replay.Tests/WiringFormalVectorTests.cs` 与 `tests/Longe.Host.Tests/WiringScenarios.cs` 上回放。
 
 * `status`：一条同意在两边各种记录下当前能不能用；
 * `taken`：安装预检的接替清单；
@@ -369,8 +369,9 @@ def deliverCase (name : String) (after : List Do) : String :=
     match begin w c with
     | some k =>
       let (v, log) := play w after
-      vec "deliver" name (worldFields v ++ [("call", objJson [("consent", consentJson k.consent),
-          ("userGeneration", natJson k.userGen), ("providerGeneration", natJson k.providerGen)]),
+      vec "deliver" name (worldFields v ++ [("before", objJson (worldFields w)),
+          ("call", objJson [("consent", consentJson k.consent),
+            ("userGeneration", natJson k.userGen), ("providerGeneration", natJson k.providerGen)]),
           ("after", listJson (fun (a, _) => actJson a) log)])
         (boolJson (delivers v k))
     | none => vec "deliver" name [] (strJson "not-accepted")

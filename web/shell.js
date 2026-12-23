@@ -1798,7 +1798,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         return new Promise((resolve,reject) => {
           const id = ++sequence
           pending.set(id,{resolve,reject})
-          port.postMessage({ id,operation,text,revision })
+          try { port.postMessage({ id,operation,text,revision }) }
+          catch (error) { pending.delete(id); reject(error) }
         })
       }
       // R-36. Another application's call, as far as this one may know it: which operation, with what input.
@@ -1808,9 +1809,12 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           const table = Object.hasOwn(handlers ?? {},request.interface) ? handlers[request.interface] : {}
           if (!Object.hasOwn(table,request.operation)) throw new Error('INTERFACE_NOT_DECLARED')
           const output = await table[request.operation](request.input)
-          if (!lifetime.signal.aborted) port.postMessage({ answer:request.id,output:output ?? {} })
+          if (!lifetime.signal.aborted) port.postMessage({ answer:request.id,output:output === undefined ? null : output })
         } catch { if (!lifetime.signal.aborted) port.postMessage({ answer:request.id,failed:true }) }
       }
+      addEventListener('pagehide',() => {
+        available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ leaving:true }) })
+      })
       const checking = ${checking}
       let announced = false
       const announce = ready => {
@@ -2435,6 +2439,14 @@ async function openApp(app,side=false,startNew=false) {
     }
   }
   window.addEventListener('message',target.bind)
+  let frameLoads = 0
+  frame.addEventListener('load',() => {
+    if (++frameLoads <= 1 || !pages.has(target)) return
+    target.wiring?.leave()
+    target.wiring = null
+    target.port?.close()
+    target.port = null
+  })
   frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key)
   pane.append(banner,frame)
   el('surface').append(pane)
