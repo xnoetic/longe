@@ -136,6 +136,10 @@ public sealed class WorkerColdReviewService(
         foreach (var entry in turnEntries.Where(e => string.Equals(e.Kind, "tool_result", StringComparison.Ordinal)))
             ExtractToolEvidence(entry, toolEvidence, objectRefs);
 
+        // R-13: the kernel's result is evidence too. It is computed from the question itself, so it is no more sensitive.
+        foreach (var entry in turnEntries.Where(e => e.Kind == WorkerEntryKinds.LiupeiResult))
+            toolEvidence.Add(new ColdReviewToolEvidence($"call_{entry.Seq}", "六辔内核", entry.Content, session.WatermarkLevel));
+
         var effectiveWatermark = session.WatermarkLevel;
         foreach (var ev in toolEvidence)
             effectiveWatermark = WorkerTaintPolicy.SessionIngest(effectiveWatermark, ev.Sensitivity);

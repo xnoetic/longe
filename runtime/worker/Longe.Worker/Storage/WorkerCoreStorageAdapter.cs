@@ -309,6 +309,9 @@ public sealed class WorkerCoreStorageAdapter : IAgentStoragePort
                         return ("tool", outProp.GetString()!);
                     return ("tool", payloadJson);
                 }
+
+                if (kind == WorkerEntryKinds.LiupeiResult)
+                    return ("tool", payloadJson);
             }
             catch (JsonException)
             {

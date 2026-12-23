@@ -30,6 +30,7 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
     <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.6 6.6a4 4 0 0 0-5.3 5L4 16.9 7.1 20l5.3-5.3a4 4 0 0 0 5-5.3l-2.6 2.5-2.7-2.6z"/></symbol>
+    <symbol id="i-reins" viewBox="0 0 24 24"><path d="M4 6h6m4 0h6M4 12h16M4 18h6m4 0h6"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16zM13.5 6.5l4 4"/></symbol>
     <symbol id="i-incognito" viewBox="0 0 24 24"><path d="M3 12h18M6.5 12l1.6-6.2A1.4 1.4 0 0 1 9.7 4.8L12 5.4l2.3-.6a1.4 1.4 0 0 1 1.6 1l1.6 6.2"/><circle cx="7.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/><path d="M10 16c1.2-.8 2.8-.8 4 0"/></symbol>
     <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
@@ -127,6 +128,11 @@
               <label class="sr-only" for="composerInput">消息</label>
               <textarea id="composerInput" class="composer-input" rows="1" placeholder="输入消息，或输入 / 选择手工技能" data-testid="composer-input" disabled></textarea>
               <div class="composer-actions">
+                <label class="sr-only" for="executorSelect">Agent</label>
+                <select id="executorSelect" class="picker" data-testid="executor-select" data-needs-auth disabled>
+                  <option value="longe">Longe Agent</option>
+                  <option value="liupei">六辔 Agent</option>
+                </select>
                 <label class="sr-only" for="modelSelect">模型</label>
                 <select id="modelSelect" class="picker" data-testid="model-select" data-needs-auth disabled></select>
                 <button type="button" id="selectedSkillBadge" class="chip" data-testid="selected-skill-badge" hidden></button>

@@ -25,6 +25,16 @@ import {
   startWorkbench, toolText, waitForHealthz, withoutSourceSeq
 } from './worker-embed-harness.mjs'
 
+// The help-index table of workbench S-33.
+const liupeiTable = `\`\`\`liupei-graph
+{"goal":{"id":"U","name":"新旧标题都只找到新页"},
+ "factors":[{"id":"K","name":"旧条目"},{"id":"G","name":"别名表"},{"id":"N","name":"新页"}],
+ "links":[{"from":"K","to":"U","effect":"hinders","state":"effective"},{"from":"K","to":"G","effect":"helps","state":"effective"},
+  {"from":"G","to":"U","effect":"helps","state":"effective"},{"from":"N","to":"U","effect":"helps","state":"effective"},
+  {"from":"U","to":"G","effect":"unknown","state":"unknown"}],
+ "remedies":[{"factor":"K","via":"G","action":"旧标题留作指向新页的别名，撤下旧正文"}],"protect":["旧正文不得出现"],"budget":3}
+\`\`\``
+
 test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming, interview, confirm, memory undo, read-only cross-client, renewal & isolation', async t => {
   assert.ok(chrome, 'System Chrome/Chromium executable is required for A-18 browser verification')
 
@@ -872,6 +882,132 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     const detail = await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)
     assert.equal(detail.entries.filter(e => e.role === 'user').length, 1)
     assert.equal(await ui.locator('.msg.user').count(), 1)
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-19 / 六辔 Agent is chosen beside the model, shows the kernel steps and survives a refresh', async t => {
+    // Create the cross-client session first so later client-web sessions remain newest for subsequent subtests.
+    const foreign = await createSession('他端六辔会话', token('emp-a', 'client-other'))
+    await api('POST', `/v1/sessions/${foreign.sessionId}/turns`, token('emp-a', 'client-other'), {
+      requestId: `ro_${randomBytes(4).toString('hex')}`, userText: '旧条目能不能直接删？\n' + liupeiTable, executor: 'liupei'
+    })
+    await poll(async () => (await api('GET', `/v1/sessions/${foreign.sessionId}`, token('emp-a', 'client-other'))).turnRunning === false, 'Foreign turn did not finish')
+
+    const session = await createSession('六辔会话')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    const agent = ui.getByTestId('executor-select')
+    assert.equal(await agent.inputValue(), 'longe')
+    await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
+    await agent.selectOption('liupei')
+    assert.match(await ui.getByTestId('composer-input').getAttribute('placeholder'), /说说遇到的事/)
+
+    // Delay the /turns HTTP response so SSE `turn.liupei` arrives first; the user message must still land above the kernel result.
+    await page.route(`**/v1/sessions/${session.sessionId}/turns`, async route => {
+      const resp = await route.fetch()
+      await new Promise(r => setTimeout(r, 250))
+      await route.fulfill({ response: resp })
+    }, { times: 1 })
+
+    await send(ui, '旧条目能不能直接删？\n'+liupeiTable)
+    const kernel = ui.getByTestId('kernel-result')
+    await kernel.waitFor()
+    assert.match(await kernel.locator('summary').innerText(), /六辔内核 · 已入场/)
+    assert.match(await kernel.innerText(), /保留通路：只断「旧条目」对目标的直接妨碍/)
+    assert.match(await kernel.innerText(), /撤回条件[\s\S]*撤回此案/)
+    assert.match(await kernel.innerText(), /改后要回查[\s\S]*复测保护项「旧正文不得出现」/)
+    // Terms stand only beside steps that changed the next action.
+    assert.ok(await kernel.locator('small').filter({ hasText: '忌神、元神' }).count())
+    await ui.locator('.msg.assistant .msg-text:not(:empty)').waitFor()
+    await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Turn did not finish')
+    await ui.locator('.msg.user').waitFor()
+    assert.ok(await ui.locator('.timeline').evaluate(line => {
+      const nodes = [...line.children]
+      const u = nodes.findIndex(n => n.matches('.msg.user'))
+      const k = nodes.findIndex(n => n.matches('.kernel'))
+      const a = nodes.findIndex(n => n.matches('.msg.assistant'))
+      return u >= 0 && u < k && k < a
+    }), 'Order must stay user -> kernel -> assistant even when SSE arrives before /turns resolves')
+
+    // Reconnecting with a snapshot resync must never duplicate the kernel card.
+    await page.route('**/events?*', route => {
+      const url = new URL(route.request().url())
+      url.searchParams.set('afterSeq', 'another-epoch:1')
+      return route.continue({ url: url.href })
+    }, { times: 1 })
+    const beforeStreams = await frame.evaluate(() => window.__streams.length)
+    await frame.evaluate(() => window.__endStream('close'))
+    await poll(async () => (await frame.evaluate(() => window.__streams.length)) > beforeStreams, 'Did not reconnect for resync')
+    await page.waitForTimeout(200)
+    assert.equal(await kernel.count(), 1, 'Kernel result must not duplicate after SSE resync')
+
+    // Refused topic reaches neither the kernel nor the model.
+    await send(ui, '这只股票该不该买？')
+    await ui.locator('.msg.assistant').nth(1).filter({ hasText: '六辔 Agent 不替你判断' }).waitFor()
+    assert.equal(await kernel.count(), 1)
+    await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Refusal turn did not finish')
+
+    // Creating a new empty session resets the selector back to Longe Agent; coming back restores 六辔 Agent.
+    await ui.getByTestId('new-session-btn').click()
+    await poll(async () => await agent.inputValue() === 'longe', 'A new session must default back to Longe Agent')
+    await select(ui, session.sessionId)
+    await kernel.waitFor()
+    await poll(async () => await agent.inputValue() === 'liupei', 'The Agent of the last turn was not restored')
+
+    // Full page reload restores both the stored kernel card and the last turn's Agent.
+    await page.reload()
+    await ui.getByTestId('principal-badge').filter({ hasText: '@ client-web' }).waitFor({ state: 'attached' })
+    await select(ui, session.sessionId)
+    await ui.getByTestId('kernel-result').waitFor()
+    await poll(async () => await ui.getByTestId('executor-select').inputValue() === 'liupei', 'Reload did not restore 六辔 Agent')
+
+    // Cross-client read-only session disables the Agent picker while still showing the stored kernel result.
+    await select(ui, foreign.sessionId)
+    await ui.getByTestId('cross-client-banner').waitFor({ state: 'visible' })
+    await ui.getByTestId('kernel-result').waitFor()
+    assert.equal(await ui.getByTestId('executor-select').isDisabled(), true, 'Read-only session must disable executor-select')
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-20 / plain words are enough: the page shows the steps, the checked passages and what is still open', async t => {
+    const session = await createSession('采购单')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
+    await ui.getByTestId('executor-select').selectOption('liupei')
+    await send(ui, '采购单 PO-7 为什么卡住？')
+    const kernel = ui.getByTestId('kernel-result')
+    await kernel.waitFor()
+    await ui.locator('.msg.assistant .msg-text').filter({ hasText: '卡在发票' }).waitFor()
+    await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Plain-word turn did not finish')
+    // The answer comes first; the reasoning is one click away.
+    assert.equal(await kernel.evaluate(node => node.open), false)
+    assert.match(await kernel.locator('summary').innerText(), /3 条已核对，1 条不确定/)
+    await kernel.locator('summary').press('Enter')
+    const text = await kernel.innerText()
+    assert.match(text, /保留通路/)
+    assert.match(text, /撤回条件[\s\S]*撤回此案/)
+    assert.match(text, /purchase_order：「货到后仓库能开验收单」/)
+    assert.match(text, /「部门主管出差」妨碍「采购单 PO-7 付款」\s*没有原文/)
+    assert.doesNotMatch(text, /依赖表|表中/)
+    assert.equal(await kernel.locator('li[data-status="confirmed"]').count(), 3)
+    // Snapshot resync must not duplicate the plain-word kernel card either.
+    await page.route('**/events?*', route => {
+      const url = new URL(route.request().url())
+      url.searchParams.set('afterSeq', 'another-epoch:1')
+      return route.continue({ url: url.href })
+    }, { times: 1 })
+    const beforeStreams = await frame.evaluate(() => window.__streams.length)
+    await frame.evaluate(() => window.__endStream('close'))
+    await poll(async () => (await frame.evaluate(() => window.__streams.length)) > beforeStreams, 'Did not reconnect for A-20 resync')
+    await page.waitForTimeout(200)
+    assert.equal(await kernel.count(), 1, 'Plain-word kernel result must not duplicate after SSE resync')
+    // The stored session shows the same.
+    await page.reload()
+    const again = page.frameLocator('#workerFrame')
+    await again.getByTestId(`session-item-${session.sessionId}`).click()
+    await again.getByTestId('kernel-result').waitFor()
+    assert.equal(await again.locator('.kernel li[data-status="confirmed"]').count(), 3)
     assert.deepEqual(errors, [])
   })
 
