@@ -92,7 +92,25 @@ window.Longe.provide({ 'dev.example.notes.lines@1': {
 const { lines } = await window.Longe.call('dev.example.notes.lines@1', 'find', { query: '周三' })
 ```
 
-输入和答复都是对象，只能带清单里写的字段，各不超过 64 KiB（UTF-8 字节）。提供方要在 30 秒内答复。调用期间任一边停用、升级，或用户撤回了接线，答复 `WIRING_ENDED`，结果不交付，重试是一次新的调用。可以接多个提供方时，先用 `window.Longe.connections(接口名)` 取得编号，再作为 `call` 的第四个参数传入。各个代码的含义见[宿主规则](../semantics/host/03-rules.md) R-29 至 R-36，`./lg why call` 说明眼下为什么被拒。确认、撤回和接替清单的界面随 [#134](https://github.com/xnoetic/longe/issues/134)，在那之前应用管理里还不能接线。
+输入和答复都是对象，只能带清单里写的字段，各不超过 64 KiB（UTF-8 字节）。提供方要在 30 秒内答复。调用期间任一边停用、升级，或用户撤回了接线，答复 `WIRING_ENDED`，结果不交付，重试是一次新的调用。可以接多个提供方时，先用 `window.Longe.connections(接口名)` 取得编号，再作为 `call` 的第四个参数传入。各个代码的含义见[宿主规则](../semantics/host/03-rules.md) R-29 至 R-36，`./lg why call` 说明眼下为什么被拒。
+
+### 在应用管理里接线
+
+装好以后，应用管理的「接线」列出谁要用谁的接口。点「接线」核对两边的发布者、接口和每个操作会不会改动内容，再确认。应用页和 `lg` 都不能替用户确认。
+
+![接线列表写明谁用谁、现在能不能用和原因](assets/wiring-list-1120.png)
+
+写了 `supersedes` 的应用，安装预检会逐款列出它要接替谁。
+
+![安装预检逐款列出会改接的应用](assets/wiring-takeover-1120.png)
+
+升级没有多要什么，结果里可以当场撤回。多要了一项，接线停下来等重新确认。
+
+| 升级后继续沿用 | 升级后等重新确认 |
+| --- | --- |
+| ![列出沿用的接线，可以撤回](assets/wiring-upgraded-390.png) | ![写明多要了哪个操作](assets/wiring-reconfirm-dark-390.png) |
+
+`./lg data seed m4 --write` 能造出这里用到的全部签名包，不会安装。画面取自 macOS arm64 上的浏览器用例。
 
 ### 如何停止页面中的任务
 

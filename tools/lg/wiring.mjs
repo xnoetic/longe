@@ -37,7 +37,7 @@ export function explainCalls(view, app) {
   if (!rows.length) return { action:'call',allowed:false,code:'INTERFACE_NOT_DECLARED',reason:errors.INTERFACE_NOT_DECLARED }
   const calls = rows.map(row => ({
     action:'call',app:row.user.packageId,interface:row.interface,scope:row.scope,
-    provider:party(row.provider),...(row.own ? { own:true } : {}),
+    provider:party(row.provider),...(row.own ? { own:true } : {}),...(row.default ? { default:true } : {}),
     allowed:row.code === 'OK',code:row.code,
     ...(row.idle ? { idle:party(row.idle) } : {}),
     reason:row.idle ? '接替它的应用停用了或需修复，现在用自己带着的那一块。' :
