@@ -88,10 +88,15 @@ static int Raw(bool stubborn)
 {
     using var input = new StreamReader(Console.OpenStandardInput(),Encoding.UTF8);
     using var output = Console.OpenStandardOutput();
-    var home = JsonDocument.Parse(input.ReadLine()!).RootElement.GetProperty("home").GetString()!;
+    var first = input.ReadLine()!;
+    var home = JsonDocument.Parse(first).RootElement.GetProperty("home").GetString()!;
     var real = !home.Contains("longe-trial-",StringComparison.Ordinal);
     void Say(object message) { output.Write([..JsonSerializer.SerializeToUtf8Bytes(message),(byte)'\n']); output.Flush(); }
-    if (real) Append(home,"starts",Environment.ProcessId.ToString());
+    if (real)
+    {
+        Append(home,"starts",Environment.ProcessId.ToString());
+        Append(home,"told",first);
+    }
     if (stubborn || !real) Say(new { ready=true });
     if (stubborn && real)
     {

@@ -372,6 +372,48 @@ public sealed partial class CenterScenarios
         await Close(host);
     }
 
+    // The one way into repair while Longe runs (R-28): it came up with storage paused, the recorded page did not
+    // pass, and the record waits for the recheck. Until then the application is enabled and answers. Nothing Longe
+    // installed gets there, so the recorded copy is replaced here.
+    [Fact]
+    public async Task A83_OneThatEntersRepairWhileItAnswersIsStoppedAtOnce()
+    {
+        using var shelf = NewShelf();
+        var package = Ship(shelf);
+        var host = await Host(shelf);
+        var (box,user) = await Pair(host.Center,package);
+        Assert.Equal("ok",await AskBox(host.Center,user,"put",new { name="a",text="留着" }));
+        await Close(host);
+        var path = Path.Combine(home,"applications",box);
+        var record = DevelopmentProfile.Load<Registry>(path,DevelopmentProfile.Registry,1 << 24);
+        var broken = Raw(package.Manifest,"box.html",shelf.Publisher,"<html><body>no doctype</body></html>");
+        var digest = VerifiedPackage.Inspect(broken,shelf.Publisher.ExportSubjectPublicKeyInfo()).Digest;
+        DevelopmentProfile.Store(path,DevelopmentProfile.Registry,record with
+            { Active=broken,Receipts=[..record.Receipts[..^1],record.Receipts[^1] with { Digest=digest }] });
+
+        await using var health = new StorageHealth(home,new FakeVolume());
+        health.Report(new DiskFull(),"applications");
+        host = await Host(shelf,health:health);
+        var center = host.Center;
+        Assert.Equal(("active","idle"),(App(center,box).Installation.State,Now(center,box).State));
+        user = await Visit(center,user.Page.Key,ready:false);
+        var held = await Hang(center,box,user,"b");
+        var process = LastProcess(box);
+        var kept = Contents(box);
+        Assert.False((await health.RecheckAsync()).AdmissionPaused);
+        await center.ResumeAsync();
+        Assert.Equal("repair",App(center,box).Installation.State);
+        Assert.Equal("WIRING_ENDED",await held.WaitAsync(Soon));
+        await Eventually(() => !Alive(process),"the old process is gone");
+        Assert.Equal("PROVIDER_STOPPED",await AskBox(center,user));
+        Assert.Equal(kept,Contents(box));
+        Assert.Equal(2,Starts(box));
+        // Repaired, it reads what it kept.
+        await Put(center,package);
+        Assert.Equal("留着",await AskBox(center,user));
+        await Close(host);
+    }
+
     [Fact]
     public async Task A83_OneThatDoesNotStopIsEndedWithWhatItStartedBeforeTheNextComes()
     {
@@ -384,6 +426,8 @@ public sealed partial class CenterScenarios
         Assert.Equal("stubborn",await AskBox(center,user));
         var (process,child) = (LastProcess(box),int.Parse(Assert.Single(Log(box,"children"))));
         Assert.True(Alive(process) && Alive(child));
+        // A-88. The first message, as it was read. After it come only requests.
+        Assert.Equal(JsonSerializer.Serialize(new { longe=1,home=Private(box) }),Assert.Single(Log(box,"told")));
 
         // R-38. Never two at once, the trial of the new version included. The folder of the programs is in the
         // command line of each, so the system's own list says how many there are.
