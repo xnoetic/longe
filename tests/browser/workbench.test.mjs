@@ -332,7 +332,7 @@ async function propose(page,question,replace=false){
   await owner.getByText(replace?'核对文档修改':'核对新文档').waitFor()
   return owner.locator('.after pre').textContent()
 }
-async function entry(t,extra={}){
+async function entry(t,extra={},flags=[]){
   assert.ok(chrome,'A local Chrome installation is required')
   mkdirSync(output,{recursive:true})
   const temp=mkdtempSync(join(tmpdir(),'longe-workbench-'))
@@ -346,7 +346,7 @@ async function entry(t,extra={}){
     assert.equal(proc.status,0,'Local launcher failed')
     return JSON.parse(proc.stdout).result
   }
-  const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking',...flags]})
   const context=await browser.newContext({locale:'zh-CN',viewport:{width:1024,height:768},acceptDownloads:true})
   context.setDefaultTimeout(10000)
   let origin,started=false
@@ -1623,7 +1623,9 @@ test('D-29 / local term boundaries, including spring rain and the previous winte
 
 test('D-29 / the seasons yield to work and navigation keeps the same signed document',
   {timeout:90000},async t=>{
-  const {launch,errors,outside}=await entry(t)
+  // The prints below are compared byte for byte. On a GPU canvas the same strokes can round
+  // differently, depending on where Chrome cuts them into submissions. A CPU canvas has one result.
+  const {launch,errors,outside}=await entry(t,{},['--disable-accelerated-2d-canvas'])
   const page=await launch(),desk=await openApp(page)
   const input=desk.locator('#input'),trigger=page.locator('#almanac')
   const dial=page.locator('#seasonDial'),wheel=page.locator('#termWheel'),rail=page.locator('#rail')
