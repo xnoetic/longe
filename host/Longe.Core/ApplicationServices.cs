@@ -28,6 +28,8 @@ public interface IApplicationServices
     // D-59. The composition root may place a bundled application's saved user content in a
     // profile-fixed store. A file-installed application always keeps its own partition.
     string Store(string home, string identity, string fallback) => fallback;
+    // R-35. Wirings between bundled applications, given once when both are installed.
+    IReadOnlyList<WiringLink> DefaultWirings => [];
     IScopedServices Bind(ServiceBinding binding);
     string? Export(AppOwner owner);
 }

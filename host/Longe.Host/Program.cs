@@ -28,6 +28,7 @@ try
     await using var app = LocalServer.Create(access,port,health);
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
+    WiringRoutes.Map(app,access,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));

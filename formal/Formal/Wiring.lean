@@ -1,16 +1,18 @@
 /-
 Longe Host · M4 接线：R-29～R-36 对接线的判定。先于实现写成，照语义包写。
 
-实现到模型的映射表（实现随 #133 写，这里先写对应的规则编号）：
-  App                 → 一款应用自己的安装记录里与接线有关的部分（R-31、R-33）
-  Consent             → 一条同意，由单一写入者落盘（R-30）
-  live                → 同意没有作废（R-33）
-  widened             → 有一项变宽，等重新确认（R-32）
-  status              → 每次调用时现算的「当前能不能用」（R-31）
-  taken               → 安装预检列出的接替清单（R-34）
-  judge、apply、step   → 单一写入者的一步
-  Act.boot            → 启动时按随附目录的默认计划补接线（R-35）
-  begin、delivers      → 一次调用的受理和结果交付（R-36）
+实现到模型的映射表（实现在 `host/Longe.Core/Wiring.cs`、`WiringCenter.cs`）：
+  App                 → WiringNode（一款应用自己的安装记录里与接线有关的部分，R-31、R-33）
+  Consent             → WiringConsent（一条同意，由单一写入者落盘，R-30）
+  live                → Wiring.Live（同意没有作废，R-33）
+  widened             → Wiring.Widened（有一项变宽，等重新确认，R-32）
+  status              → Wiring.Status（每次调用时现算的「当前能不能用」，R-31）
+  taken               → Wiring.Taken（安装预检列出的接替清单，R-34）
+  installs            → Wiring.Installs（这一次算不算安装，R-34、D-93）
+  answering           → Wiring.Answering（一次调用由谁承接，含用回自己带着的那一块，R-34）
+  judge、apply、step   → ApplicationCenter 跨应用互斥内的 WiringCenter 单一写入步骤
+  Act.boot            → Wiring.Boot / ApplicationCenter.GiveDefaults（启动时按随附目录的默认计划补接线，R-35）
+  begin、delivers      → Wiring.Begin、Wiring.Delivers（一次调用的受理和结果交付，R-36）
 
 方向前提：
   * 应用由身份区分，这里写成字符串 `id`；`key` 是当前发布者公钥。D-15 的轮换证明实现之前，
@@ -21,6 +23,7 @@ Longe Host · M4 接线：R-29～R-36 对接线的判定。先于实现写成，
   * 范围、能力写成自然数的列表，只用到「包含」。范围是使用方要用的操作名的集合（D-92 第六点）。
   * 接替只在安装时发生、换掉全部只接一个提供方的使用方、变回原范围即可用，这三处照
     D-92 第二、三、五点写。`unmarked_keeps_direction` 不依赖它们。
+  * 第一次安装没有成功的应用写成 `damage`：停在需修复，仍是第 0 代。
   * 页面关掉时，它承接的在途调用由运行作用域结束，跨应用调用期间不持锁、结果只交付一次、
     存储原子性，都在集成测试里核对。
   * 清单准入（R-11、R-29）和依赖复核（R-16 至 R-21）先于本模型判定。
@@ -214,15 +217,34 @@ def current (w : World) (u i : String) : Option (String × Nat) :=
   | some c => some (c.provider, c.digest)
   | none => ((w.apps u).offers i).map fun o => (u, o.digest)
 
+/-- 停用或需修复。页面没有打开、有结果待核对不算；卸载的同意已经作废，`current` 里就没有它。 -/
+def laidOff (a : App) : Bool := a.st == .disabled || a.st == .repair
+
+/-- R-34、D-71 第二点. 一次调用由谁承接：现任。现任停用或需修复，而使用方只接一个、自己又带着这一块时，由它自己。 -/
+def answering (w : World) (u i : String) : Option String :=
+  (current w u i).map fun (q, _) =>
+    if laidOff (w.apps q) && ((w.apps u).offers i).isSome && !isMany w u i then u else q
+
 /-- 装上 `x` 会不会接替 `u` 的接口 `i`：包里写了接替、`u` 只接一个、现任是别人、结构与现任相同。 -/
 def takes (w : World) (x : String) (p : Pkg) (u i : String) : Bool :=
   u != x && p.supersedes i &&
     (match (w.apps u).uses i with | some s => !s.many | none => false) &&
     (match current w u i with | some (q, d) => q != x && p.offers i == some d | none => false)
 
-/-- R-34. 安装预检列出的接替清单。升级、启用、恢复和重装同一版本不接替。 -/
-def taken (w : World) (x : String) (p : Pkg) (install : Bool) : List Mark :=
-  if install then
+/-- 怎样换上这一代。`replace` 是重装同一版本，`reinstall` 是卸载后重装。 -/
+inductive How where
+  | install | reinstall | upgrade | replace | enable | restore
+  deriving DecidableEq, Repr
+
+/-- R-34、D-93. 算不算安装。还是第 0 代的应用从来没有装成过，再装一次走的是恢复，也算。 -/
+def installs (a : App) : How → Bool
+  | .install | .reinstall => true
+  | .restore => a.gen == 0
+  | .upgrade | .replace | .enable => false
+
+/-- R-34. 安装预检列出的接替清单。只有安装能接替。 -/
+def taken (w : World) (x : String) (p : Pkg) (how : How) : List Mark :=
+  if installs (w.apps x) how then
     w.ids.flatMap fun u => (w.ifaces.filter fun i => takes w x p u i).map fun i => ⟨u, i⟩
   else []
 
@@ -233,7 +255,7 @@ def fresh (w : World) (l : Link) : Bool :=
 
 inductive Act where
   /-- `seen` 是用户确认时预检里列着的接替清单。 -/
-  | activate (x : String) (p : Pkg) (install : Bool) (seen : List Mark)
+  | activate (x : String) (p : Pkg) (how : How) (seen : List Mark)
   | deactivate (x : String) (removed : Bool)
   | damage (x : String)
   | page (x : String) (on : Bool)
@@ -246,7 +268,7 @@ inductive Out where
   deriving DecidableEq, Repr
 
 def judge (w : World) : Act → Out
-  | .activate x p install seen => if seen = taken w x p install then .ok else .takeoverChanged
+  | .activate x p how seen => if seen = taken w x p how then .ok else .takeoverChanged
   | .confirm l => if (mint w l).isSome then .ok else .notDeclared
   | _ => .ok
 
@@ -361,9 +383,9 @@ theorem grant_other (w : World) (l : Link) (u i : String) (h : ¬(l.user = u ∧
 
 -- R-34. 预检里没有标出的使用方和接口，装上任何包之后指向谁都不变。
 -- 不论清单怎样算出来、包里声明了什么、这次是安装还是升级，都成立。
-theorem unmarked_keeps_direction (w : World) (x : String) (p : Pkg) (install : Bool) (seen : List Mark)
+theorem unmarked_keeps_direction (w : World) (x : String) (p : Pkg) (how : How) (seen : List Mark)
     (u i : String) (h : (⟨u, i⟩ : Mark) ∉ seen) :
-    pointsTo (step w (.activate x p install seen)) u i = pointsTo w u i := by
+    pointsTo (step w (.activate x p how seen)) u i = pointsTo w u i := by
   unfold step
   split
   · simp only [apply]
@@ -384,19 +406,31 @@ theorem unmarked_keeps_direction (w : World) (x : String) (p : Pkg) (install : B
   · rfl
 
 -- R-34. 没写接替的包，预检的接替清单是空的。
-theorem undeclared_takes_nothing (w : World) (x : String) (p : Pkg) (install : Bool)
-    (h : ∀ i, p.supersedes i = false) : taken w x p install = [] := by
+theorem undeclared_takes_nothing (w : World) (x : String) (p : Pkg) (how : How)
+    (h : ∀ i, p.supersedes i = false) : taken w x p how = [] := by
   unfold taken
   split
   · simp [takes, h]
   · rfl
 
--- R-34. 升级、启用、恢复和重装同一版本都不接替。
-theorem upgrade_takes_nothing (w : World) (x : String) (p : Pkg) : taken w x p false = [] := rfl
+-- R-34. 升级、启用和重装同一版本都不接替。
+theorem upgrade_takes_nothing (w : World) (x : String) (p : Pkg) :
+    taken w x p .upgrade = [] ∧ taken w x p .replace = [] ∧ taken w x p .enable = [] := ⟨rfl, rfl, rfl⟩
+
+-- R-34、D-93. 从来没有装成过的，再装一次列出的清单和第一次安装时算出来的一样。
+theorem failed_first_install_is_an_install (w : World) (x : String) (p : Pkg) (h : (w.apps x).gen = 0) :
+    taken w x p .restore = taken w x p .install := by
+  simp [taken, installs, h]
+
+-- R-34、D-93. 装成过的，恢复不接替。
+theorem restore_takes_nothing (w : World) (x : String) (p : Pkg) (h : 0 < (w.apps x).gen) :
+    taken w x p .restore = [] := by
+  have e : installs (w.apps x) .restore = false := by simpa [installs] using Nat.ne_of_gt h
+  simp [taken, e]
 
 -- R-34. 清单列着的每一行：使用方不是自己、只接一个提供方、包里写了接替，也开放着这个接口。
-theorem taken_is_declared (w : World) (x : String) (p : Pkg) (install : Bool) (m : Mark)
-    (h : m ∈ taken w x p install) :
+theorem taken_is_declared (w : World) (x : String) (p : Pkg) (how : How) (m : Mark)
+    (h : m ∈ taken w x p how) :
     m.user ≠ x ∧ p.supersedes m.iface = true ∧ isMany w m.user m.iface = false ∧
       (p.offers m.iface).isSome = true := by
   unfold taken at h
@@ -418,8 +452,8 @@ theorem taken_is_declared (w : World) (x : String) (p : Pkg) (install : Bool) (m
   · simp at h
 
 -- R-34. 用户看过的接替清单和提交时算出来的不一样，就不安装，什么都不变。
-theorem stale_preview_changes_nothing (w : World) (x : String) (p : Pkg) (install : Bool) (seen : List Mark)
-    (h : seen ≠ taken w x p install) : step w (.activate x p install seen) = w := by
+theorem stale_preview_changes_nothing (w : World) (x : String) (p : Pkg) (how : How) (seen : List Mark)
+    (h : seen ≠ taken w x p how) : step w (.activate x p how seen) = w := by
   simp [step, judge, h]
 
 theorem grant_points (w : World) (l : Link) (c : Consent) (h : mint w l = some c)
@@ -435,11 +469,11 @@ theorem grant_points (w : World) (l : Link) (c : Consent) (h : mint w l = some c
   simp [hu, hi]
 
 -- R-34. 用户确认了标着接替的安装，清单上每一行随即只指向新装的这一款。
-theorem takeover_moves (w : World) (x : String) (p : Pkg) (install : Bool) (m : Mark)
-    (h : m ∈ taken w x p install) :
-    ∃ c, pointsTo (step w (.activate x p install (taken w x p install))) m.user m.iface = [c] ∧
+theorem takeover_moves (w : World) (x : String) (p : Pkg) (how : How) (m : Mark)
+    (h : m ∈ taken w x p how) :
+    ∃ c, pointsTo (step w (.activate x p how (taken w x p how))) m.user m.iface = [c] ∧
       c.provider = x := by
-  obtain ⟨hne, _, hmany, hoff⟩ := taken_is_declared w x p install m h
+  obtain ⟨hne, _, hmany, hoff⟩ := taken_is_declared w x p how m h
   have huse : ((w.apps m.user).uses m.iface).isSome = true := by
     unfold taken at h
     split at h
@@ -488,7 +522,7 @@ theorem takeover_moves (w : World) (x : String) (p : Pkg) (install : Bool) (m : 
           · exact h.1
           · rintro ⟨e1, e2⟩
             exact e (by cases n; cases m; simp_all)
-  have := go (taken w x p install) (setApp w x (turnOn p)) rfl (Or.inl h)
+  have := go (taken w x p how) (setApp w x (turnOn p)) rfl (Or.inl h)
   simpa [step, judge, apply] using this
 
 /-- 这一步由用户决定了 `u` 的接口 `i`：确认、撤回，或确认了标着它的安装。 -/
@@ -554,7 +588,7 @@ theorem only_the_user_redirects (w : World) (a : Act) (u i : String) (h : ¬deci
     (hs : settledFor w u i) (hm : isMany w u i = false) :
     pointsTo (step w a) u i = pointsTo w u i := by
   cases a with
-  | activate x p install seen => exact unmarked_keeps_direction w x p install seen u i h
+  | activate x p how seen => exact unmarked_keeps_direction w x p how seen u i h
   | deactivate x r => rfl
   | damage x => rfl
   | page x on => rfl
@@ -565,44 +599,130 @@ theorem only_the_user_redirects (w : World) (a : Act) (u i : String) (h : ¬deci
   | revoke l => exact revoked_other w l u i h
   | boot plan => exact boot_keeps_settled plan u i w hs hm
 
--- R-35. 只接一个提供方的接口，撤回默认接线之后，再重启多少次，计划里的别的提供方也不会自动补上来。
-theorem revoked_default_stays_revoked (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
+/-- 这一步不把 `u` 对 `i` 的声明改成可以接多个提供方。 -/
+def keepsSingle (u i : String) : Act → Prop
+  | .activate x p _ _ => x = u → match p.uses i with | some (true, _) => False | _ => True
+  | _ => True
+
+theorem step_settled (w : World) (a : Act) (u i : String) (h : settledFor w u i) :
+    settledFor (step w a) u i := by
+  unfold step
+  split
+  · cases a with
+    | activate x p how seen =>
+      have go : ∀ (ms : List Mark) (v : World), settledFor v u i →
+          settledFor (ms.foldl (fun w m => grant w ⟨m.user, x, m.iface⟩) v) u i := by
+        intro ms
+        induction ms with
+        | nil => intro v hv; exact hv
+        | cons m ms ih => intro v hv; exact ih _ (grant_settled v _ u i hv)
+      exact go seen _ h
+    | deactivate x r => exact h
+    | damage x => exact h
+    | page x on => exact h
+    | confirm l => exact grant_settled w l u i h
+    | revoke l =>
+      obtain ⟨t, ht, e⟩ := h
+      exact ⟨t, List.mem_append_left _ ht, e⟩
+    | boot plan =>
+      have go : ∀ (ps : List Link) (v : World), settledFor v u i →
+          settledFor (ps.foldl (fun w l => if fresh w l then grant w l else w) v) u i := by
+        intro ps
+        induction ps with
+        | nil => intro v hv; exact hv
+        | cons l ps ih =>
+          intro v hv
+          rw [List.foldl_cons]
+          apply ih
+          split
+          · exact grant_settled v l u i hv
+          · exact hv
+      exact go plan w h
+  · exact h
+
+theorem step_isMany_false (w : World) (a : Act) (u i : String)
+    (hm : isMany w u i = false) (hk : keepsSingle u i a) :
+    isMany (step w a) u i = false := by
+  unfold step
+  split
+  · cases a with
+    | activate x p how seen =>
+      simp only [apply, isMany, grants_apps]
+      by_cases e : u = x
+      · subst e
+        rw [setApp_same]
+        have hp := hk rfl
+        simp only [turnOn]
+        cases hpu : p.uses i with
+        | none => rfl
+        | some ms =>
+          obtain ⟨m, s⟩ := ms
+          cases m
+          · cases (w.apps u).uses i with
+            | none => rfl
+            | some o => simp only [Option.map_some]; split <;> rfl
+          · simp [hpu] at hp
+      · rw [setApp_other w x u _ e]; exact hm
+    | deactivate x r =>
+      simp only [apply, isMany]
+      by_cases e : u = x
+      · subst e; rw [setApp_same]; cases r
+        · simpa [turnOff, isMany] using hm
+        · simp [turnOff]
+      · rw [setApp_other w x u _ e]; exact hm
+    | damage x =>
+      simp only [apply, isMany]
+      by_cases e : u = x
+      · subst e; rw [setApp_same]; simpa [broken, isMany] using hm
+      · rw [setApp_other w x u _ e]; exact hm
+    | page x on =>
+      simp only [apply, isMany]
+      by_cases e : u = x
+      · subst e; rw [setApp_same]; simpa [paged, isMany] using hm
+      · rw [setApp_other w x u _ e]; exact hm
+    | confirm l => simpa [apply, isMany, grant_apps] using hm
+    | revoke l => exact hm
+    | boot plan => simpa [apply, isMany, boots_apps] using hm
+  · exact hm
+
+-- R-35. 只接一个提供方的接口，撤回默认接线之后，穿插任意次升级、停用、卸载重装和重启，
+-- 只要用户不再自己决定且不改成接多个，计划里的另一款也不会自动补上来。
+theorem revoked_default_stays_revoked_any (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
     (h1 : ∀ c ∈ w.consents, c.user = l.user → c.iface = l.iface → c.provider = l.provider)
-    (plans : List (List Link)) :
-    pointsTo (run (step w (.revoke l)) (plans.map Act.boot)) l.user l.iface = [] := by
+    (as : List Act) (hnd : ∀ a ∈ as, ¬decides l.user l.iface a)
+    (hks : ∀ a ∈ as, keepsSingle l.user l.iface a) :
+    pointsTo (run (step w (.revoke l)) as) l.user l.iface = [] := by
   have start : pointsTo (step w (.revoke l)) l.user l.iface = [] := by
     simp only [step, judge, ↓reduceIte, apply, pointsTo, revoked, List.filter_filter, List.filter_eq_nil_iff,
       replaced, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', not_and]
     intro c hc e hr
     simp [e.1, e.2, h1 c hc e.1 e.2] at hr
-  have key : ∀ (ps : List (List Link)) (w' : World), settledFor w' l.user l.iface →
+  have key : ∀ (bs : List Act) (w' : World), (∀ a ∈ bs, ¬decides l.user l.iface a) →
+      (∀ a ∈ bs, keepsSingle l.user l.iface a) → settledFor w' l.user l.iface →
       isMany w' l.user l.iface = false → pointsTo w' l.user l.iface = [] →
-      pointsTo (run w' (ps.map Act.boot)) l.user l.iface = [] := by
-    intro ps
-    induction ps with
-    | nil => intro w' _ _ h; exact h
-    | cons p ps ih =>
-      intro w' hs hm' h
-      simp only [List.map_cons, run, List.foldl_cons]
-      apply ih
-      · have : ∀ (q : List Link) (v : World), settledFor v l.user l.iface →
-            settledFor (q.foldl (fun w l => if fresh w l then grant w l else w) v) l.user l.iface := by
-          intro q
-          induction q with
-          | nil => intro v h; exact h
-          | cons m q ih' =>
-            intro v h
-            rw [List.foldl_cons]
-            apply ih'
-            split
-            · exact grant_settled v m _ _ h
-            · exact h
-        exact this p w' hs
-      · simpa [isMany, step, judge, apply, boots_apps] using hm'
-      · rw [show step w' (.boot p) = apply w' (.boot p) from rfl]
-        simp only [apply]
-        rw [boot_keeps_settled p l.user l.iface w' hs hm', h]
-  exact key plans _ ⟨l, by simp [step, judge, apply, revoked], rfl, rfl⟩ hm start
+      pointsTo (run w' bs) l.user l.iface = [] := by
+    intro bs
+    induction bs with
+    | nil => intro w' _ _ _ _ h; exact h
+    | cons a bs ih =>
+      intro w' hnd' hks' hs hm' hp
+      simp only [run, List.foldl_cons]
+      have ha : ¬decides l.user l.iface a := hnd' a List.mem_cons_self
+      have hk : keepsSingle l.user l.iface a := hks' a List.mem_cons_self
+      apply ih (step w' a) (fun b hb => hnd' b (List.mem_cons_of_mem _ hb))
+        (fun b hb => hks' b (List.mem_cons_of_mem _ hb))
+        (step_settled w' a _ _ hs) (step_isMany_false w' a _ _ hm' hk)
+      rw [only_the_user_redirects w' a l.user l.iface ha hs hm', hp]
+  exact key as _ hnd hks ⟨l, by simp [step, judge, apply, revoked], rfl, rfl⟩ hm start
+
+-- R-35. 只接一个提供方的接口，撤回默认接线之后，再重启多少次，计划里的别的提供方也不会自动补上来。
+theorem revoked_default_stays_revoked (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
+    (h1 : ∀ c ∈ w.consents, c.user = l.user → c.iface = l.iface → c.provider = l.provider)
+    (plans : List (List Link)) :
+    pointsTo (run (step w (.revoke l)) (plans.map Act.boot)) l.user l.iface = [] :=
+  revoked_default_stays_revoked_any w l hm h1 (plans.map Act.boot)
+    (by intro a ha; simp only [List.mem_map] at ha; obtain ⟨_, _, rfl⟩ := ha; simp [decides])
+    (by intro a ha; simp only [List.mem_map] at ha; obtain ⟨_, _, rfl⟩ := ha; trivial)
 
 /-- 用户自己又接上了 `l`：确认它，或确认了一次让它的提供方接替的安装。 -/
 def reconnects (l : Link) : Act → Prop
@@ -636,7 +756,7 @@ theorem step_dropped (w : World) (a : Act) (l : Link) (ha : ¬reconnects l a) (h
   unfold step
   split
   · cases a with
-    | activate x p install seen =>
+    | activate x p how seen =>
       have key : ∀ (ms : List Mark) (v : World), (∀ m ∈ ms, (⟨m.user, x, m.iface⟩ : Link) ≠ l) → dropped v l →
           dropped (ms.foldl (fun w m => grant w ⟨m.user, x, m.iface⟩) v) l := by
         intro ms
@@ -806,7 +926,7 @@ theorem step_apps (w : World) (a : Act) :
   unfold step
   split
   · cases a with
-    | activate x p install seen => exact Or.inr ⟨x, _, turnOn_honest p, grants_apps x seen _⟩
+    | activate x p how seen => exact Or.inr ⟨x, _, turnOn_honest p, grants_apps x seen _⟩
     | deactivate x r => exact Or.inr ⟨x, _, turnOff_honest r, rfl⟩
     | damage x => exact Or.inr ⟨x, _, broken_honest, rfl⟩
     | page x on => exact Or.inr ⟨x, _, paged_honest on, rfl⟩
@@ -912,8 +1032,67 @@ theorem pruneVoid_keeps_current (w : World) (u i : String) :
   simp only [hlive]
   simp only [pruneVoid, h]
 
-theorem pruneVoid_keeps_taken (w : World) (x : String) (p : Pkg) (install : Bool) :
-    taken (pruneVoid w) x p install = taken w x p install := by
+-- R-34. 承接的不是现任就是使用方自己，不会替用户另选一款。
+theorem answered_by_current_or_itself (w : World) (u i q : String) (h : answering w u i = some q) :
+    q = u ∨ ∃ d, current w u i = some (q, d) := by
+  unfold answering at h
+  cases hc : current w u i with
+  | none => simp [hc] at h
+  | some o =>
+    obtain ⟨p, d⟩ := o
+    simp only [hc, Option.map_some, Option.some.injEq] at h
+    split at h
+    · exact .inl h.symm
+    · exact .inr ⟨d, by rw [h]⟩
+
+-- R-34、D-71 第二点. 接替的应用停用或需修复时，自己带着这一块的使用方用回自己的。
+theorem own_part_answers_while_laid_off (w : World) (u i q : String) (d : Nat) (hc : current w u i = some (q, d))
+    (hq : laidOff (w.apps q) = true) (ho : ((w.apps u).offers i).isSome = true) (hm : isMany w u i = false) :
+    answering w u i = some u := by
+  simp [answering, hc, hq, ho, hm]
+
+-- R-34、D-71 第二点. 接替的应用卸载后，原来的同意当场作废，自己带着这一块的使用方用回自己的。
+theorem own_part_answers_after_taker_uninstall (w : World) (u i q : String)
+    (hne : q ≠ u) (ho : ((w.apps u).offers i).isSome = true)
+    (h1 : ∀ c ∈ w.consents, c.user = u → c.iface = i → c.provider = q) :
+    answering (step w (.deactivate q true)) u i = some u := by
+  have hcur : current (step w (.deactivate q true)) u i =
+      ((w.apps u).offers i).map fun o => (u, o.digest) := by
+    unfold current
+    have hnone : ((step w (.deactivate q true)).consents.find? fun c =>
+        c.user == u && c.iface == i && live (step w (.deactivate q true)) c) = none := by
+      rw [List.find?_eq_none]
+      intro c hc
+      simp only [Bool.and_eq_true, beq_iff_eq, not_and]
+      intro ⟨hu, hi⟩
+      have hq : c.provider = q := h1 c hc hu hi
+      have hdead := uninstall_voids w c q (Or.inr hq.symm)
+      simp [hdead]
+    rw [hnone]
+    simp [step, judge, apply, setApp, hne.symm]
+  obtain ⟨o, hof⟩ := Option.isSome_iff_exists.mp ho
+  unfold answering
+  rw [hcur, hof]
+  simp only [Option.map_some]
+  split <;> rfl
+
+-- R-34. 自己没带这一块的，提供方停用了也不改由别人承接。
+theorem without_own_part_nobody_steps_in (w : World) (u i : String) (ho : (w.apps u).offers i = none) :
+    answering w u i = (current w u i).map (·.1) := by
+  simp [answering, ho]
+
+-- R-34. 接替的应用重新启用，下一次调用又由它承接，不用再确认。
+theorem current_answers_unless_laid_off (w : World) (u i q : String) (d : Nat) (hc : current w u i = some (q, d))
+    (hq : laidOff (w.apps q) = false) : answering w u i = some q := by
+  simp [answering, hc, hq]
+
+theorem pruneVoid_keeps_answering (w : World) (u i : String) : answering (pruneVoid w) u i = answering w u i := by
+  unfold answering
+  rw [pruneVoid_keeps_current]
+  rfl
+
+theorem pruneVoid_keeps_taken (w : World) (x : String) (p : Pkg) (how : How) :
+    taken (pruneVoid w) x p how = taken w x p how := by
   have htakes : ∀ u i, takes (pruneVoid w) x p u i = takes w x p u i := by
     intro u i
     unfold takes
@@ -1151,7 +1330,7 @@ theorem step_inv (w : World) (a : Act) (h : Inv w) : Inv (step w a) := by
   unfold step
   split
   · cases a with
-    | activate x p install seen =>
+    | activate x p how seen =>
       exact grants_inv x seen _ (setApp_inv w x _ (turnOn_honest p) (turnOn_keepsMany p) h)
     | deactivate x r =>
       refine setApp_inv w x _ (turnOff_honest r) ?_ h
@@ -1205,7 +1384,7 @@ theorem step_passed (w : World) (a : Act) (x : String) (g : Nat) (h : passed (w.
   unfold step
   split
   · cases a with
-    | activate y p install seen =>
+    | activate y p how seen =>
       simp only [apply, grants_apps]
       refine on y _ fun b hb => Or.inl ?_
       simp only [turnOn]
@@ -1231,6 +1410,38 @@ theorem run_passed (as : List Act) (x : String) (g : Nat) : ∀ w, passed (w.app
   induction as with
   | nil => intro w h; exact h
   | cons a as ih => intro w h; exact ih _ (step_passed w a x g h)
+
+theorem step_gen (w : World) (a : Act) (x : String) : (w.apps x).gen ≤ ((step w a).apps x).gen := by
+  have on (y : String) (f : App → App) (hf : ∀ b, b.gen ≤ (f b).gen) :
+      (w.apps x).gen ≤ ((setApp w y f).apps x).gen := by
+    by_cases e : x = y
+    · subst e; rw [setApp_same]; exact hf _
+    · rw [setApp_other w y x f e]; exact Nat.le_refl _
+  unfold step
+  split
+  · cases a with
+    | activate y p how seen =>
+      simp only [apply, grants_apps]
+      exact on y _ fun b => by simp [turnOn]
+    | deactivate y r => exact on y _ fun _ => Nat.le_refl _
+    | damage y => exact on y _ fun _ => Nat.le_refl _
+    | page y b => exact on y _ fun _ => Nat.le_refl _
+    | confirm l => simp [apply, grant_apps]
+    | revoke l => exact Nat.le_refl _
+    | boot plan => simp [apply, boots_apps]
+  · exact Nat.le_refl _
+
+theorem run_gen (as : List Act) (x : String) : ∀ w, (w.apps x).gen ≤ ((run w as).apps x).gen := by
+  induction as with
+  | nil => intro w; exact Nat.le_refl _
+  | cons a as ih => intro w; exact Nat.le_trans (step_gen w a x) (ih _)
+
+-- R-34、D-93. 装成过一次以后，再过任意多步，恢复都不接替：停用、卸载、损坏、重启都不会让它重新算作没装过。
+theorem installed_once_restores_quietly (w : World) (x : String) (p q : Pkg) (how : How) (as : List Act) :
+    taken (run (step w (.activate x p how (taken w x p how))) as) x q .restore = [] := by
+  have h : 0 < ((step w (.activate x p how (taken w x p how))).apps x).gen := by
+    simp [step, judge, apply, grants_apps, setApp_same, turnOn]
+  exact restore_takes_nothing _ x q (Nat.lt_of_lt_of_le h (run_gen as x _))
 
 -- R-36. 任一边停用、卸载、升级或进入修复之后，受理在先的调用永远不再交付结果，
 -- 重新启用、恢复、重新确认也一样。
@@ -1271,7 +1482,7 @@ theorem step_forgets (w : World) (a : Act) (c : Consent) (hn : c ∉ w.consents)
   unfold step
   split
   · cases a with
-    | activate x p install seen =>
+    | activate x p how seen =>
       simp only [apply]
       have : ∀ (ms : List Mark) (v : World), c ∉ v.consents → c.serial < v.next →
           c ∉ (ms.foldl (fun w m => grant w ⟨m.user, x, m.iface⟩) v).consents ∧
@@ -1320,8 +1531,8 @@ theorem wiring_never_blocks_stopping (w : World) (x : String) (r : Bool) :
     judge w (.deactivate x r) = .ok := rfl
 
 -- 接线也不拦升级、启用和恢复，唯一会被退回的是接替清单已经变了的安装。
-theorem wiring_only_refuses_stale_takeover (w : World) (x : String) (p : Pkg) (install : Bool) :
-    judge w (.activate x p install (taken w x p install)) = .ok := by simp [judge]
+theorem wiring_only_refuses_stale_takeover (w : World) (x : String) (p : Pkg) (how : How) :
+    judge w (.activate x p how (taken w x p how)) = .ok := by simp [judge]
 
 /-! ## 反例：把作废写成第二次写入 -/
 
@@ -1338,12 +1549,12 @@ def notes : Pkg := ⟨2, [], fun i => if i = "n" then some 7 else none, fun _ =>
 
 def wired : World :=
   run ⟨["r", "n"], ["n"], fun _ => blank, [], [], 0⟩
-    [.activate "r" reader true [], .activate "n" notes true [], .page "r" true, .page "n" true,
+    [.activate "r" reader .install [], .activate "n" notes .install [], .page "r" true, .page "n" true,
      .confirm ⟨"r", "n", "n"⟩]
 
 /-- 卸载后中断在删除同意之前，再重装同一份包。 -/
 def reinstalled : World :=
-  run wired [.deactivate "n" true, .activate "n" notes true [], .page "n" true]
+  run wired [.deactivate "n" true, .activate "n" notes .reinstall [], .page "n" true]
 
 -- D-8 的反例：只看声明在不在，重装之后旧同意又算有效；照 R-33 推出的作废不受中断影响。
 theorem second_write_revives : (reinstalled.consents.map (naiveLive reinstalled) = [true]) ∧

@@ -39,6 +39,7 @@ internal static class LocalServer
         });
         var app = builder.Build();
 
+        app.UseWebSockets();
         app.Use(async (context, next) =>
         {
             var request = context.Request;
@@ -51,7 +52,7 @@ internal static class LocalServer
             response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
             response.Headers["Content-Security-Policy"] =
                 "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data:; connect-src 'self'; frame-src 'self'; worker-src 'none'; " +
+                "img-src 'self' data:; connect-src 'self' ws://127.0.0.1:" + context.Connection.LocalPort + "; frame-src 'self'; worker-src 'none'; " +
                 "frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
             var endpoint = "127.0.0.1:" + context.Connection.LocalPort;
             var origin = request.Headers.Origin.ToString();
@@ -61,7 +62,7 @@ internal static class LocalServer
                 await Error("INVALID_TARGET", 403).ExecuteAsync(context);
                 return;
             }
-            if (request.Path.StartsWithSegments("/api"))
+            if (request.Path.StartsWithSegments("/api") && !WiringRoutes.Opening(context,"http://" + endpoint))
             {
                 var path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
                 var isUi = request.Headers["X-Longe-Client"] == "ui";
@@ -171,6 +172,7 @@ internal static class LocalServer
             ("/brand/day-orb.svg", "brand/day-orb.svg", "image/svg+xml"),
             ("/mark.svg", "mark.svg", "image/svg+xml"),
             ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
+            ("/wiring.js", "wiring.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
             ("/storage.js", "storage.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),

@@ -2,10 +2,11 @@ import Formal.Wiring
 import Formal.AdmissionVectors
 
 /-!
-接线模型的向量。期望值都由 `Formal.Wiring` 算出，不手写。实现随 #133 写，回放那时接上。
+接线模型的向量。期望值都由 `Formal.Wiring` 算出，不手写，在 `formal/dotnet/Formal.Replay.Tests/WiringFormalVectorTests.cs` 与 `tests/Longe.Host.Tests/WiringScenarios.cs` 上回放。
 
 * `status`：一条同意在两边各种记录下当前能不能用；
 * `taken`：安装预检的接替清单；
+* `answer`：一次调用由谁承接，没有人时是空的；
 * `play`：从新档案起的一串动作，逐步的答复和最后每条同意的指向、编号与能不能用；
 * `deliver`：受理一次调用之后再经过一串动作，结果还交不交付。
 
@@ -23,6 +24,10 @@ def statusName : Status → String
 
 def outName : Out → String
   | .ok => "OK" | .takeoverChanged => "TAKEOVER_CHANGED" | .notDeclared => "INTERFACE_NOT_DECLARED"
+
+def howName : How → String
+  | .install => "install" | .reinstall => "reinstall" | .upgrade => "upgrade"
+  | .replace => "replace" | .enable => "enable" | .restore => "restore"
 
 /-! ## 编码 -/
 
@@ -66,8 +71,8 @@ def pkgJson (p : Pkg) : String :=
     ("supersedes", listJson strJson (interfaces.filter p.supersedes))]
 
 def actJson : Act → String
-  | .activate x p install seen => objJson [("act", strJson "activate"), ("app", strJson x),
-      ("package", pkgJson p), ("install", boolJson install), ("seen", listJson markJson seen)]
+  | .activate x p how seen => objJson [("act", strJson "activate"), ("app", strJson x),
+      ("package", pkgJson p), ("how", strJson (howName how)), ("seen", listJson markJson seen)]
   | .deactivate x r => objJson [("act", strJson "deactivate"), ("app", strJson x), ("removed", boolJson r)]
   | .damage x => objJson [("act", strJson "damage"), ("app", strJson x)]
   | .page x on => objJson [("act", strJson "page"), ("app", strJson x), ("open", boolJson on)]
@@ -165,8 +170,13 @@ def empty : World := ⟨names, interfaces, fun _ => blank, [], [], 0⟩
 /-- 一步：接替清单取当时预检算出来的那一份。 -/
 abbrev Do := World → Act
 
-def install (x : String) (p : Pkg) : Do := fun w => .activate x p true (taken w x p true)
-def upgrade (x : String) (p : Pkg) : Do := fun w => .activate x p false (taken w x p false)
+def turn (how : How) (x : String) (p : Pkg) : Do := fun w => .activate x p how (taken w x p how)
+/-- 第一次安装，或卸载后重装。 -/
+def fromAbsent (w : World) (x : String) : How := if (w.apps x).rev == 0 then .install else .reinstall
+def install (x : String) (p : Pkg) : Do := fun w => turn (fromAbsent w x) x p w
+def upgrade : String → Pkg → Do := turn .upgrade
+def enable : String → Pkg → Do := turn .enable
+def restore : String → Pkg → Do := turn .restore
 def on (x : String) : Do := fun _ => .page x true
 def off (x : String) : Do := fun _ => .page x false
 def stop (x : String) : Do := fun _ => .deactivate x false
@@ -175,7 +185,7 @@ def damaged (x : String) : Do := fun _ => .damage x
 def agree (u p i : String) : Do := fun _ => .confirm ⟨u, p, i⟩
 def undo (u p i : String) : Do := fun _ => .revoke ⟨u, p, i⟩
 def start (plan : List Link) : Do := fun _ => .boot plan
-def stale (x : String) (p : Pkg) (seen : List Mark) : Do := fun _ => .activate x p true seen
+def stale (x : String) (p : Pkg) (seen : List Mark) : Do := fun w => .activate x p (fromAbsent w x) seen
 
 def play (w : World) : List Do → World × List (Act × Out)
   | [] => (w, [])
@@ -204,11 +214,11 @@ def playVectors : List String :=
     playCase "confirm-again-replaces-serial" (joined ++ [agree "tasks" "notes" notesRead]),
     -- 停用、修复、关页面
     playCase "provider-disabled" (joined ++ [stop "notes"]),
-    playCase "provider-enabled-again" (joined ++ [stop "notes", upgrade "notes" notesPkg, on "notes"]),
+    playCase "provider-enabled-again" (joined ++ [stop "notes", enable "notes" notesPkg, on "notes"]),
     playCase "provider-page-closed" (joined ++ [off "notes"]),
     playCase "user-disabled" (joined ++ [stop "tasks"]),
     playCase "provider-damaged" (joined ++ [damaged "notes"]),
-    playCase "provider-restored" (joined ++ [damaged "notes", upgrade "notes" notesPkg, on "notes"]),
+    playCase "provider-restored" (joined ++ [damaged "notes", restore "notes" notesPkg, on "notes"]),
     -- 升级
     playCase "upgrade-same-claims" (joined ++ [upgrade "notes" notesPkg, on "notes"]),
     playCase "upgrade-provider-wider" (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 7)] [] [] [1, 2]), on "notes"]),
@@ -244,6 +254,14 @@ def playVectors : List String :=
     playCase "back-then-upgrade-does-not-take"
       (joined ++ [install "memo" memoPkg, on "memo", agree "tasks" "notes" notesRead, upgrade "memo" memoPkg, on "memo"]),
     playCase "taken-over-then-taker-disabled" (joined ++ [install "memo" memoPkg, on "memo", stop "memo"]),
+    -- D-93：第一次没装成的停在需修复，仍是第 0 代，再装算安装；装成过的，恢复不接替。
+    playCase "first-install-failed" (joined ++ [damaged "memo"]),
+    playCase "first-install-failed-then-again" (joined ++ [damaged "memo", restore "memo" memoPkg, on "memo"]),
+    playCase "first-install-failed-then-removed"
+      (joined ++ [damaged "memo", remove "memo", install "memo" memoPkg, on "memo"]),
+    playCase "back-then-restore-does-not-take"
+      (joined ++ [install "memo" memoPkg, on "memo", agree "tasks" "notes" notesRead, damaged "memo",
+        restore "memo" memoPkg, on "memo"]),
     -- 预检时待办还没接线，清单是空的；提交前用户在另一扇窗口确认了接线。
     playCase "preview-went-stale" (joined ++ [stale "memo" memoPkg [], on "memo"]),
     playCase "several-users-taken-over"
@@ -282,32 +300,65 @@ def playVectors : List String :=
 
 /-! ## 接替清单 -/
 
-def takenCase (name : String) (before : List Do) (x : String) (p : Pkg) (isInstall : Bool) : String :=
+def takenCase (name : String) (before : List Do) (x : String) (p : Pkg) (how : How := .install) : String :=
   let w := (play empty before).1
-  vec "taken" name (worldFields w ++ [("app", strJson x), ("package", pkgJson p), ("install", boolJson isInstall)])
-    (strJson (String.intercalate "," ((taken w x p isInstall).map markText)))
+  vec "taken" name (worldFields w ++ [("app", strJson x), ("package", pkgJson p), ("how", strJson (howName how))])
+    (strJson (String.intercalate "," ((taken w x p how).map markText)))
 
 def takenVectors : List String :=
+  -- 便签接替过，用户又把待办换回随记。
+  let wiredBack := joined ++ [install "memo" memoPkg, agree "tasks" "notes" notesRead]
   let two := joined ++ [install "reader" tasksPkg, agree "reader" "notes" notesRead]
   let many := [install "agent" agentPkg, install "notes" notesPkg, agree "agent" "notes" notesRead]
   let own := [install "workbench" workbenchPkg]
-  [ takenCase "declared" joined "memo" memoPkg true,
-    takenCase "undeclared" joined "memo" plainPkg true,
-    takenCase "other-shape" joined "memo" otherShape true,
-    takenCase "upgrade" joined "memo" memoPkg false,
-    takenCase "never-wired" pair "memo" memoPkg true,
-    takenCase "wiring-already-void" (joined ++ [remove "notes"]) "memo" memoPkg true,
-    takenCase "current-provider-disabled" (joined ++ [stop "notes"]) "memo" memoPkg true,
-    takenCase "user-disabled" (joined ++ [stop "tasks"]) "memo" memoPkg true,
-    takenCase "waiting-for-reconfirm" (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 7)] [] [] [1, 2])]) "memo" memoPkg true,
-    takenCase "two-users" two "memo" memoPkg true,
-    takenCase "one-user-revoked" (two ++ [undo "tasks" "notes" notesRead]) "memo" memoPkg true,
-    takenCase "many-providers" many "memo" memoPkg true,
-    takenCase "built-in" own "models" modelsPkg true,
-    takenCase "built-in-and-client" (own ++ [install "writer" writerPkg, agree "writer" "workbench" models]) "models" modelsPkg true,
-    takenCase "second-taker" (own ++ [install "models" modelsPkg]) "memo" modelsPkg true,
-    takenCase "built-in-after-taker-removed" (own ++ [install "models" modelsPkg, remove "models"]) "memo" modelsPkg true,
-    takenCase "declares-but-does-not-offer" joined "memo" (pkg 3 [] [] [notesRead]) true ]
+  [ takenCase "declared" joined "memo" memoPkg,
+    takenCase "undeclared" joined "memo" plainPkg,
+    takenCase "other-shape" joined "memo" otherShape,
+    takenCase "upgrade" wiredBack "memo" memoPkg .upgrade,
+    takenCase "same-version" wiredBack "memo" memoPkg .replace,
+    takenCase "enable" (wiredBack ++ [stop "memo"]) "memo" memoPkg .enable,
+    takenCase "restore" (wiredBack ++ [damaged "memo"]) "memo" memoPkg .restore,
+    takenCase "reinstall" (wiredBack ++ [remove "memo"]) "memo" memoPkg .reinstall,
+    takenCase "first-install-failed" (joined ++ [damaged "memo"]) "memo" memoPkg .restore,
+    takenCase "never-wired" pair "memo" memoPkg,
+    takenCase "wiring-already-void" (joined ++ [remove "notes"]) "memo" memoPkg,
+    takenCase "current-provider-disabled" (joined ++ [stop "notes"]) "memo" memoPkg,
+    takenCase "user-disabled" (joined ++ [stop "tasks"]) "memo" memoPkg,
+    takenCase "waiting-for-reconfirm" (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 7)] [] [] [1, 2])]) "memo" memoPkg,
+    takenCase "two-users" two "memo" memoPkg,
+    takenCase "one-user-revoked" (two ++ [undo "tasks" "notes" notesRead]) "memo" memoPkg,
+    takenCase "many-providers" many "memo" memoPkg,
+    takenCase "built-in" own "models" modelsPkg,
+    takenCase "built-in-and-client" (own ++ [install "writer" writerPkg, agree "writer" "workbench" models]) "models" modelsPkg,
+    takenCase "second-taker" (own ++ [install "models" modelsPkg]) "memo" modelsPkg,
+    takenCase "built-in-after-taker-removed" (own ++ [install "models" modelsPkg, remove "models"]) "memo" modelsPkg,
+    takenCase "declares-but-does-not-offer" joined "memo" (pkg 3 [] [] [notesRead]) ]
+
+/-! ## 由谁承接 -/
+
+def answerCase (name : String) (before : List Do) (u i : String) : String :=
+  let w := (play empty before).1
+  vec "answer" name (worldFields w ++ [("user", strJson u), ("interface", strJson i)])
+    (strJson ((answering w u i).getD ""))
+
+def answerVectors : List String :=
+  let own := [install "workbench" workbenchPkg, on "workbench"]
+  let taken := own ++ [install "models" modelsPkg, on "models"]
+  let wider := pkg 6 [(models, 9)] [] [models] [1, 2]
+  [ answerCase "nobody-wired" pair "tasks" notesRead,
+    answerCase "wired" joined "tasks" notesRead,
+    answerCase "wired-provider-disabled" (joined ++ [stop "notes"]) "tasks" notesRead,
+    answerCase "wired-provider-damaged" (joined ++ [damaged "notes"]) "tasks" notesRead,
+    answerCase "wired-provider-removed" (joined ++ [remove "notes"]) "tasks" notesRead,
+    answerCase "own-part" own "workbench" models,
+    answerCase "own-part-taken-over" taken "workbench" models,
+    answerCase "own-part-taker-page-closed" (taken ++ [off "models"]) "workbench" models,
+    answerCase "own-part-taker-disabled" (taken ++ [stop "models"]) "workbench" models,
+    answerCase "own-part-taker-damaged" (taken ++ [damaged "models"]) "workbench" models,
+    answerCase "own-part-taker-removed" (taken ++ [remove "models"]) "workbench" models,
+    answerCase "own-part-taker-enabled-again" (taken ++ [stop "models", enable "models" modelsPkg, on "models"]) "workbench" models,
+    answerCase "own-part-taker-wider" (taken ++ [upgrade "models" wider, on "models"]) "workbench" models,
+    answerCase "own-part-taker-wider-and-disabled" (taken ++ [upgrade "models" wider, stop "models"]) "workbench" models ]
 
 /-! ## 结果交不交付 -/
 
@@ -318,8 +369,9 @@ def deliverCase (name : String) (after : List Do) : String :=
     match begin w c with
     | some k =>
       let (v, log) := play w after
-      vec "deliver" name (worldFields v ++ [("call", objJson [("consent", consentJson k.consent),
-          ("userGeneration", natJson k.userGen), ("providerGeneration", natJson k.providerGen)]),
+      vec "deliver" name (worldFields v ++ [("before", objJson (worldFields w)),
+          ("call", objJson [("consent", consentJson k.consent),
+            ("userGeneration", natJson k.userGen), ("providerGeneration", natJson k.providerGen)]),
           ("after", listJson (fun (a, _) => actJson a) log)])
         (boolJson (delivers v k))
     | none => vec "deliver" name [] (strJson "not-accepted")
@@ -331,8 +383,8 @@ def deliverVectors : List String :=
     deliverCase "provider-page-closed" [off "notes"],
     deliverCase "provider-disabled" [stop "notes"],
     deliverCase "user-disabled" [stop "tasks"],
-    deliverCase "provider-disabled-and-back" [stop "notes", upgrade "notes" notesPkg, on "notes"],
-    deliverCase "user-disabled-and-back" [stop "tasks", upgrade "tasks" tasksPkg, on "tasks"],
+    deliverCase "provider-disabled-and-back" [stop "notes", enable "notes" notesPkg, on "notes"],
+    deliverCase "user-disabled-and-back" [stop "tasks", enable "tasks" tasksPkg, on "tasks"],
     deliverCase "provider-upgraded" [upgrade "notes" notesPkg, on "notes"],
     deliverCase "user-upgraded" [upgrade "tasks" tasksPkg, on "tasks"],
     deliverCase "provider-damaged" [damaged "notes"],
@@ -348,6 +400,6 @@ def deliverVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "wiring-vectors.json"
-    vectors := statusVectors ++ takenVectors ++ playVectors ++ deliverVectors }
+    vectors := statusVectors ++ takenVectors ++ answerVectors ++ playVectors ++ deliverVectors }
 
 end Formal.Wiring

@@ -107,6 +107,11 @@ def unit():
               "versions": sum(name.startswith("Longe.Host.Tests.VersionRuleTests.") for name in names)}
     if ported["packageIds"] < 26 or ported["versions"] < 23:
         raise ValueError(f"Missing the package-ID or version cases taken from the reuse batch: {ported}")
+    # Host R-29 to R-36. The model's whole sequences on real installations, and one held call per way it can end.
+    wired = {"sequences": sum(".CenterScenarios.FormalSequencesHoldOnRealInstallations(" in name for name in names),
+             "ended": sum(".CenterScenarios.A76_ACallThatOutlivesItsWiringIsNotDelivered(" in name for name in names)}
+    if wired != {"sequences": 49, "ended": 12}:
+        raise ValueError(f"Missing wiring sequences or in-flight cases: {wired}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -119,14 +124,15 @@ def unit():
                 "A33_HandoffCancelsTheOldConsumerOnly",
                 "A33_HandoffSharesEventInputsWithDsh",
                 "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure",
-                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation"}
+                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation",
+                "A64_OnlyTheOwnersWindowConfirmsAndOnlyItsOwnPagesReachTheSocket"}
     actual = {row.attrib["testName"].split(".")[-1] for row in records
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
-            "takenFromReuse": ported}
+            "takenFromReuse": ported, "wired": wired}
 
 
 def workbench():
@@ -227,9 +233,10 @@ def formal():
     if len(reins_cases) != 1422 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 538),
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 610),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
-                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154)):
+                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154),
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -356,6 +363,13 @@ def browser():
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
     if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 4:
         raise ValueError("Missing S-10 detached window checks")
+    # S-28, S-29, S-39 / R-36. Two applications calling each other in real pages, on the prebuilt Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "wiring.xml"),"tests/browser/wiring.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","wiring.xml"])
+    if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing wiring checks between real pages")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -386,6 +400,7 @@ def browser():
                  "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
                  # D-81. The full-screen settings page carries the mark beside its own title.
                  "developer-settings-title-1120","developer-settings-title-390",
+                 "wiring-tasks-1120","wiring-tasks-390","wiring-tasks-window",
                  "agent-usage-empty"):
         output(name + ".png")
     if sys.platform == "darwin":
@@ -645,6 +660,7 @@ result = {
     **CONTEXT,
     "scope": "M1 Host, M2 Workbench, M3 semantic design entry and M10 Longe Worker offline development checks, plus unwired legacy reuse batches",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
+                     "wiring after a signing key change (D-15)", "wiring screens in application management (#134)",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
                      "Longe Worker on a live PostgreSQL database"],
     "steps": steps,

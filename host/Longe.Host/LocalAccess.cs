@@ -50,6 +50,13 @@ internal sealed class LocalAccess
         lock (sync) return sessions.TryGetValue(token, out var expires) && clock.GetUtcNow() < expires;
     }
 
+    /// <summary>R-36. The same UI session as a request's bearer credential, for a socket that cannot carry one.</summary>
+    public bool Admits(string? session)
+    {
+        if (!IsSecret(session)) return false;
+        lock (sync) return sessions.TryGetValue(session!, out var expires) && clock.GetUtcNow() < expires;
+    }
+
     public string? Issue()
     {
         lock (sync) return AddTicket(TimeSpan.FromMinutes(1), null);
