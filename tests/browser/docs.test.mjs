@@ -37,7 +37,8 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
   await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
   await heading('应用管理的八条路径')
   for (const [path,title] of [['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
-    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['storage','空间不足与写满后的恢复'],['windows','把视图拆到独立系统窗口'],
+    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['storage','空间不足与写满后的恢复'],['developer','开发者模式、打包与应用之间的依赖'],
+    ['wiring','一款应用经用户同意调用另一款'],['windows','把视图拆到独立系统窗口'],
     ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['liupei','用六辔查一件事的两面'],['liupei-agent','用六辔 Agent 白话办一件事']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)

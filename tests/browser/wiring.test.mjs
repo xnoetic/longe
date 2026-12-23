@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
-import { createWiring } from '../../web/wiring.js'
+import { createWiring, relayWiring } from '../../web/wiring.js'
 
 // S-28 to S-39 / R-29 to R-36. Real application pages, the real shell, Host and socket. Every decision is
 // taken on the owner's own screens, as the owner would.
@@ -17,6 +17,14 @@ const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYW
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 const lines = 'dev.longe.wired.notes.lines@1'
 const app = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+async function fitWindow(page) {
+  if (process.platform !== 'darwin') return
+  const session = await page.context().newCDPSession(page)
+  try {
+    const { windowId } = await session.send('Browser.getWindowForTarget')
+    await session.send('Browser.setWindowBounds',{ windowId,bounds:page.viewportSize() })
+  } finally { await session.detach() }
+}
 const trusted = (page,path,body) => page.evaluate(async ([path,body]) => {
   const reply = await fetch(path,{ method:body ? 'POST' : 'GET',credentials:'omit',body:body && JSON.stringify(body),
     headers:{ 'Content-Type':'application/json','X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session') } })
@@ -206,6 +214,7 @@ test('S-28, S-29, S-39 / two applications call each other through the owner, in 
     await page.screenshot({ path:join(report,'wiring-tasks-'+width+'.png') })
   }
   await page.setViewportSize({ width:1120,height:700 })
+  await fitWindow(page)
 
   // S-10. The provider moves to a window of its own: another page, another connection, the same wiring.
   await tab('接线随记').click()
@@ -213,12 +222,16 @@ test('S-28, S-29, S-39 / two applications call each other through the owner, in 
   const [alone] = await Promise.all([context.waitForEvent('page'),
     page.locator('.uiPopup [role=menuitem]').filter({ hasText:'在新窗口打开' }).click()])
   await app(alone).getByText('已打开',{ exact:true }).waitFor()
+  // Mark the detached provider so we verify it is the one answering before it closes.
+  await app(alone).locator('body').evaluate(() => {
+    window.Longe.provide({ 'dev.longe.wired.notes.lines@1':{ find:async () => ({ lines:['独立窗口 买牛奶'] }) } })
+  })
   const main = await trusted(page,'/api/wiring')
   assert.equal(main.rows[0].code,'OK')
   await tab('接线待办').click()
   await tasks.locator('.entry input').fill('牛奶')
   await press(page,look)
-  await tasks.locator('.found span').filter({ hasText:'周二 买牛奶' }).waitFor()
+  await tasks.locator('.found span').filter({ hasText:'独立窗口 买牛奶' }).waitFor()
 
   // The user's page in its own window calls as well.
   await page.locator('#opened .place.selected .placeName').click({ button:'right' })
@@ -228,16 +241,20 @@ test('S-28, S-29, S-39 / two applications call each other through the owner, in 
   await away.getByText('已打开',{ exact:true }).waitFor()
   await away.locator('.entry input').fill('会议室')
   await press(caller,away.getByRole('button',{ name:'从笔记里找' }))
-  await away.locator('.found span').filter({ hasText:'周三 订会议室' }).waitFor()
+  await away.locator('.found span').filter({ hasText:'独立窗口 买牛奶' }).waitFor()
   await caller.screenshot({ path:join(report,'wiring-tasks-window.png') })
 
   // S-39. One of the provider's two pages goes away: the other one answers. Then the last one goes too.
   const again = away.getByRole('button',{ name:'从笔记里找' })
   const told = text => away.getByRole('alert').filter({ hasText:text }).waitFor()
   const settled = async code => {
-    for (let i = 0; run('./lg','why','call').code !== code; i++) assert.ok(i < 40,'Still not ' + code)
+    for (let i = 0; run('./lg','why','call').code !== code; i++) {
+      assert.ok(i < 40,'Still not ' + code)
+      await page.waitForTimeout(100)
+    }
   }
   await alone.close()
+  await page.waitForTimeout(150)
   await away.locator('.entry input').fill('牛奶')
   await press(caller,again)
   await away.locator('.found span').filter({ hasText:'周二 买牛奶' }).waitFor()
@@ -250,6 +267,13 @@ test('S-28, S-29, S-39 / two applications call each other through the owner, in 
   await visit(page,'接线随记')
   await press(caller,again)
   await away.locator('.found span').filter({ hasText:'周二 买牛奶' }).waitFor()
+
+  // R-36. A provider handler that returns null is refused as PROVIDER_FAILED, never silently turned into {}.
+  await app(page).locator('body').evaluate(() => {
+    window.Longe.provide({ 'dev.longe.wired.notes.lines@1':{ find:async () => null } })
+  })
+  await press(caller,again)
+  await told('提供笔记的应用没有给出可用的答复。')
 
   // A request that is still open when the owner withdraws the wiring is not answered later.
   await app(page).locator('body').evaluate(() => {
@@ -266,6 +290,7 @@ test('S-28, S-29, S-39 / two applications call each other through the owner, in 
   await told('查找期间接线变了，没有拿到结果。')
   await tab('接线随记').click()
   await app(page).locator('body').evaluate(() => window.held.resolve())
+  await caller.waitForTimeout(150)
   assert.equal(await away.locator('.found li').count(),0)
   await press(caller,again)
   await told('还没有接线，要由用户确认。')
@@ -798,13 +823,14 @@ test('S-38 / a default wiring works without asking, and once withdrawn does not 
 
 // R-36. The window's side of a lost connection, with a socket and clock the test controls.
 test('R-36 / a dropped connection fails open calls once, repeats nothing and announces its pages again', async () => {
-  const opened = [], timers = []
+  const opened = [], timers = [], cleared = []
   let over = false
   const wiring = createWiring({ session:() => 's',ended:() => over,address:'ws://x',open:() => {
-    const socket = { sent:[],send(text) { this.sent.push(JSON.parse(text)) },close() { this.closed = true } }
+    const socket = { readyState:1,sent:[],send(text) { this.sent.push(JSON.parse(text)) },close() { this.closed = true; this.readyState = 3 } }
     opened.push(socket)
     return socket
-  },clock:{ setTimeout:(work,delay) => { timers.push({ work,delay }); return timers.length } } })
+  },clock:{ setTimeout:(work,delay) => { timers.push({ work,delay }); return timers.length },
+    clearTimeout:id => cleared.push(id) } })
   const say = (socket,frame) => socket.onmessage({ data:JSON.stringify(frame) })
   const page = wiring.attend({ key:'k',generation:1,token:'t' },() => {})
   page.ready()
@@ -827,7 +853,8 @@ test('R-36 / a dropped connection fails open calls once, repeats nothing and ann
   say(opened[0],{ kind:'result',page:'page-1',id:3,output:'{"lines":["旧"]}' })
   say(opened[1],{ kind:'result',page:'page-1',id:3,error:'WIRING_ENDED' })
   await assert.rejects(now,{ code:'WIRING_ENDED' })
-  for (const bad of [[1,'find'],[lines,'x y'],[lines,'find',[]],[lines,'find',{ a:'x'.repeat(70000) }],[lines,'find',{},'']])
+  for (const bad of [[1,'find'],[lines,'x y'],[lines,'find',[]],[lines,'find',{ a:'x'.repeat(70000) }],
+    [lines,'find',{ a:'记'.repeat(30000) }],[lines,'find',{},'']])
     await assert.rejects(page.call(...bad),{ code:'BAD_INPUT' })
   const last = page.call(lines,'find')
   page.leave()
@@ -835,10 +862,43 @@ test('R-36 / a dropped connection fails open calls once, repeats nothing and ann
   assert.ok(opened[1].closed)
   opened[1].onclose()
   assert.equal(timers.length,1)
+  // Leaving while a reconnect timer is pending cancels that timer and prevents an idle reconnect.
+  const retryPage = wiring.attend({ key:'k',generation:2,token:'t' },() => {})
+  opened[2].onclose()
+  assert.equal(timers.length,2)
+  retryPage.leave()
+  assert.deepEqual(cleared,[2])
+  // A late onopen from a closed socket does not throw or send.
+  opened[2].onopen()
+  assert.deepEqual(opened[2].sent,[])
+  // A refused (DENIED) attend removes the page and closes the idle connection.
+  const refusedPage = wiring.attend({ key:'k',generation:2,token:'bad' },() => {})
+  const pendingRefused = refusedPage.call(lines,'find')
+  opened[3].onopen()
+  say(opened[3],{ kind:'hello' })
+  say(opened[3],{ kind:'refused',page:'page-3',error:'DENIED' })
+  await assert.rejects(pendingRefused,{ code:'DENIED',interface:lines })
+  assert.ok(opened[3].closed)
+  // Waiting queue limit prevents unbounded buffering before hello.
+  const flooded = wiring.attend({ key:'k',generation:2,token:'t' },() => {})
+  const queued = []
+  for (let i = 0; i < 64; i++) queued.push(flooded.call(lines,'find'))
+  await assert.rejects(flooded.call(lines,'find'),{ code:'UNAVAILABLE',interface:lines })
+  // Leaving never throws even if socket.send throws.
+  opened[4].send = () => { throw new Error('closed') }
+  flooded.leave()
+  await Promise.allSettled(queued)
+  // relayWiring ignores wiring requests without a safe integer id and honors leaving.
+  let replied = false, left = false
+  assert.equal(relayWiring({ call:() => assert.fail(),leave:() => { left = true } },
+    { operation:'wiring',id:'bad',text:{ interface:lines,operation:'find' } },() => { replied = true }),true)
+  assert.equal(replied,false)
+  assert.equal(relayWiring({ leave:() => { left = true } },{ leaving:true },() => {}),true)
+  assert.equal(left,true)
   // The session is over: nothing reconnects.
   const next = wiring.attend({ key:'k',generation:2,token:'t' },() => {})
   over = true
-  opened[2].onclose()
-  assert.equal(timers.length,1)
+  opened[5].onclose()
+  assert.equal(timers.length,2)
   await assert.rejects(next.call(lines,'find'),{ code:'OFFLINE' })
 })

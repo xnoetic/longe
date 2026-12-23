@@ -1,18 +1,18 @@
 /-
 Longe Host · M4 接线：R-29～R-36 对接线的判定。先于实现写成，照语义包写。
 
-实现到模型的映射表（实现随 #133 写，这里先写对应的规则编号）：
-  App                 → 一款应用自己的安装记录里与接线有关的部分（R-31、R-33）
-  Consent             → 一条同意，由单一写入者落盘（R-30）
-  live                → 同意没有作废（R-33）
-  widened             → 有一项变宽，等重新确认（R-32）
-  status              → 每次调用时现算的「当前能不能用」（R-31）
-  taken               → 安装预检列出的接替清单（R-34）
-  installs            → 这一次算不算安装（R-34、D-93）
-  answering           → 一次调用由谁承接，含用回自己带着的那一块（R-34）
-  judge、apply、step   → 单一写入者的一步
-  Act.boot            → 启动时按随附目录的默认计划补接线（R-35）
-  begin、delivers      → 一次调用的受理和结果交付（R-36）
+实现到模型的映射表（实现在 `host/Longe.Core/Wiring.cs`、`WiringCenter.cs`）：
+  App                 → WiringNode（一款应用自己的安装记录里与接线有关的部分，R-31、R-33）
+  Consent             → WiringConsent（一条同意，由单一写入者落盘，R-30）
+  live                → Wiring.Live（同意没有作废，R-33）
+  widened             → Wiring.Widened（有一项变宽，等重新确认，R-32）
+  status              → Wiring.Status（每次调用时现算的「当前能不能用」，R-31）
+  taken               → Wiring.Taken（安装预检列出的接替清单，R-34）
+  installs            → Wiring.Installs（这一次算不算安装，R-34、D-93）
+  answering           → Wiring.Answering（一次调用由谁承接，含用回自己带着的那一块，R-34）
+  judge、apply、step   → ApplicationCenter 跨应用互斥内的 WiringCenter 单一写入步骤
+  Act.boot            → Wiring.Boot / ApplicationCenter.GiveDefaults（启动时按随附目录的默认计划补接线，R-35）
+  begin、delivers      → Wiring.Begin、Wiring.Delivers（一次调用的受理和结果交付，R-36）
 
 方向前提：
   * 应用由身份区分，这里写成字符串 `id`；`key` 是当前发布者公钥。D-15 的轮换证明实现之前，
@@ -599,44 +599,130 @@ theorem only_the_user_redirects (w : World) (a : Act) (u i : String) (h : ¬deci
   | revoke l => exact revoked_other w l u i h
   | boot plan => exact boot_keeps_settled plan u i w hs hm
 
--- R-35. 只接一个提供方的接口，撤回默认接线之后，再重启多少次，计划里的别的提供方也不会自动补上来。
-theorem revoked_default_stays_revoked (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
+/-- 这一步不把 `u` 对 `i` 的声明改成可以接多个提供方。 -/
+def keepsSingle (u i : String) : Act → Prop
+  | .activate x p _ _ => x = u → match p.uses i with | some (true, _) => False | _ => True
+  | _ => True
+
+theorem step_settled (w : World) (a : Act) (u i : String) (h : settledFor w u i) :
+    settledFor (step w a) u i := by
+  unfold step
+  split
+  · cases a with
+    | activate x p how seen =>
+      have go : ∀ (ms : List Mark) (v : World), settledFor v u i →
+          settledFor (ms.foldl (fun w m => grant w ⟨m.user, x, m.iface⟩) v) u i := by
+        intro ms
+        induction ms with
+        | nil => intro v hv; exact hv
+        | cons m ms ih => intro v hv; exact ih _ (grant_settled v _ u i hv)
+      exact go seen _ h
+    | deactivate x r => exact h
+    | damage x => exact h
+    | page x on => exact h
+    | confirm l => exact grant_settled w l u i h
+    | revoke l =>
+      obtain ⟨t, ht, e⟩ := h
+      exact ⟨t, List.mem_append_left _ ht, e⟩
+    | boot plan =>
+      have go : ∀ (ps : List Link) (v : World), settledFor v u i →
+          settledFor (ps.foldl (fun w l => if fresh w l then grant w l else w) v) u i := by
+        intro ps
+        induction ps with
+        | nil => intro v hv; exact hv
+        | cons l ps ih =>
+          intro v hv
+          rw [List.foldl_cons]
+          apply ih
+          split
+          · exact grant_settled v l u i hv
+          · exact hv
+      exact go plan w h
+  · exact h
+
+theorem step_isMany_false (w : World) (a : Act) (u i : String)
+    (hm : isMany w u i = false) (hk : keepsSingle u i a) :
+    isMany (step w a) u i = false := by
+  unfold step
+  split
+  · cases a with
+    | activate x p how seen =>
+      simp only [apply, isMany, grants_apps]
+      by_cases e : u = x
+      · subst e
+        rw [setApp_same]
+        have hp := hk rfl
+        simp only [turnOn]
+        cases hpu : p.uses i with
+        | none => rfl
+        | some ms =>
+          obtain ⟨m, s⟩ := ms
+          cases m
+          · cases (w.apps u).uses i with
+            | none => rfl
+            | some o => simp only [Option.map_some]; split <;> rfl
+          · simp [hpu] at hp
+      · rw [setApp_other w x u _ e]; exact hm
+    | deactivate x r =>
+      simp only [apply, isMany]
+      by_cases e : u = x
+      · subst e; rw [setApp_same]; cases r
+        · simpa [turnOff, isMany] using hm
+        · simp [turnOff]
+      · rw [setApp_other w x u _ e]; exact hm
+    | damage x =>
+      simp only [apply, isMany]
+      by_cases e : u = x
+      · subst e; rw [setApp_same]; simpa [broken, isMany] using hm
+      · rw [setApp_other w x u _ e]; exact hm
+    | page x on =>
+      simp only [apply, isMany]
+      by_cases e : u = x
+      · subst e; rw [setApp_same]; simpa [paged, isMany] using hm
+      · rw [setApp_other w x u _ e]; exact hm
+    | confirm l => simpa [apply, isMany, grant_apps] using hm
+    | revoke l => exact hm
+    | boot plan => simpa [apply, isMany, boots_apps] using hm
+  · exact hm
+
+-- R-35. 只接一个提供方的接口，撤回默认接线之后，穿插任意次升级、停用、卸载重装和重启，
+-- 只要用户不再自己决定且不改成接多个，计划里的另一款也不会自动补上来。
+theorem revoked_default_stays_revoked_any (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
     (h1 : ∀ c ∈ w.consents, c.user = l.user → c.iface = l.iface → c.provider = l.provider)
-    (plans : List (List Link)) :
-    pointsTo (run (step w (.revoke l)) (plans.map Act.boot)) l.user l.iface = [] := by
+    (as : List Act) (hnd : ∀ a ∈ as, ¬decides l.user l.iface a)
+    (hks : ∀ a ∈ as, keepsSingle l.user l.iface a) :
+    pointsTo (run (step w (.revoke l)) as) l.user l.iface = [] := by
   have start : pointsTo (step w (.revoke l)) l.user l.iface = [] := by
     simp only [step, judge, ↓reduceIte, apply, pointsTo, revoked, List.filter_filter, List.filter_eq_nil_iff,
       replaced, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', not_and]
     intro c hc e hr
     simp [e.1, e.2, h1 c hc e.1 e.2] at hr
-  have key : ∀ (ps : List (List Link)) (w' : World), settledFor w' l.user l.iface →
+  have key : ∀ (bs : List Act) (w' : World), (∀ a ∈ bs, ¬decides l.user l.iface a) →
+      (∀ a ∈ bs, keepsSingle l.user l.iface a) → settledFor w' l.user l.iface →
       isMany w' l.user l.iface = false → pointsTo w' l.user l.iface = [] →
-      pointsTo (run w' (ps.map Act.boot)) l.user l.iface = [] := by
-    intro ps
-    induction ps with
-    | nil => intro w' _ _ h; exact h
-    | cons p ps ih =>
-      intro w' hs hm' h
-      simp only [List.map_cons, run, List.foldl_cons]
-      apply ih
-      · have : ∀ (q : List Link) (v : World), settledFor v l.user l.iface →
-            settledFor (q.foldl (fun w l => if fresh w l then grant w l else w) v) l.user l.iface := by
-          intro q
-          induction q with
-          | nil => intro v h; exact h
-          | cons m q ih' =>
-            intro v h
-            rw [List.foldl_cons]
-            apply ih'
-            split
-            · exact grant_settled v m _ _ h
-            · exact h
-        exact this p w' hs
-      · simpa [isMany, step, judge, apply, boots_apps] using hm'
-      · rw [show step w' (.boot p) = apply w' (.boot p) from rfl]
-        simp only [apply]
-        rw [boot_keeps_settled p l.user l.iface w' hs hm', h]
-  exact key plans _ ⟨l, by simp [step, judge, apply, revoked], rfl, rfl⟩ hm start
+      pointsTo (run w' bs) l.user l.iface = [] := by
+    intro bs
+    induction bs with
+    | nil => intro w' _ _ _ _ h; exact h
+    | cons a bs ih =>
+      intro w' hnd' hks' hs hm' hp
+      simp only [run, List.foldl_cons]
+      have ha : ¬decides l.user l.iface a := hnd' a List.mem_cons_self
+      have hk : keepsSingle l.user l.iface a := hks' a List.mem_cons_self
+      apply ih (step w' a) (fun b hb => hnd' b (List.mem_cons_of_mem _ hb))
+        (fun b hb => hks' b (List.mem_cons_of_mem _ hb))
+        (step_settled w' a _ _ hs) (step_isMany_false w' a _ _ hm' hk)
+      rw [only_the_user_redirects w' a l.user l.iface ha hs hm', hp]
+  exact key as _ hnd hks ⟨l, by simp [step, judge, apply, revoked], rfl, rfl⟩ hm start
+
+-- R-35. 只接一个提供方的接口，撤回默认接线之后，再重启多少次，计划里的别的提供方也不会自动补上来。
+theorem revoked_default_stays_revoked (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
+    (h1 : ∀ c ∈ w.consents, c.user = l.user → c.iface = l.iface → c.provider = l.provider)
+    (plans : List (List Link)) :
+    pointsTo (run (step w (.revoke l)) (plans.map Act.boot)) l.user l.iface = [] :=
+  revoked_default_stays_revoked_any w l hm h1 (plans.map Act.boot)
+    (by intro a ha; simp only [List.mem_map] at ha; obtain ⟨_, _, rfl⟩ := ha; simp [decides])
+    (by intro a ha; simp only [List.mem_map] at ha; obtain ⟨_, _, rfl⟩ := ha; trivial)
 
 /-- 用户自己又接上了 `l`：确认它，或确认了一次让它的提供方接替的安装。 -/
 def reconnects (l : Link) : Act → Prop
@@ -964,6 +1050,31 @@ theorem own_part_answers_while_laid_off (w : World) (u i q : String) (d : Nat) (
     (hq : laidOff (w.apps q) = true) (ho : ((w.apps u).offers i).isSome = true) (hm : isMany w u i = false) :
     answering w u i = some u := by
   simp [answering, hc, hq, ho, hm]
+
+-- R-34、D-71 第二点. 接替的应用卸载后，原来的同意当场作废，自己带着这一块的使用方用回自己的。
+theorem own_part_answers_after_taker_uninstall (w : World) (u i q : String)
+    (hne : q ≠ u) (ho : ((w.apps u).offers i).isSome = true)
+    (h1 : ∀ c ∈ w.consents, c.user = u → c.iface = i → c.provider = q) :
+    answering (step w (.deactivate q true)) u i = some u := by
+  have hcur : current (step w (.deactivate q true)) u i =
+      ((w.apps u).offers i).map fun o => (u, o.digest) := by
+    unfold current
+    have hnone : ((step w (.deactivate q true)).consents.find? fun c =>
+        c.user == u && c.iface == i && live (step w (.deactivate q true)) c) = none := by
+      rw [List.find?_eq_none]
+      intro c hc
+      simp only [Bool.and_eq_true, beq_iff_eq, not_and]
+      intro ⟨hu, hi⟩
+      have hq : c.provider = q := h1 c hc hu hi
+      have hdead := uninstall_voids w c q (Or.inr hq.symm)
+      simp [hdead]
+    rw [hnone]
+    simp [step, judge, apply, setApp, hne.symm]
+  obtain ⟨o, hof⟩ := Option.isSome_iff_exists.mp ho
+  unfold answering
+  rw [hcur, hof]
+  simp only [Option.map_some]
+  split <;> rfl
 
 -- R-34. 自己没带这一块的，提供方停用了也不改由别人承接。
 theorem without_own_part_nobody_steps_in (w : World) (u i : String) (ho : (w.apps u).offers i = none) :

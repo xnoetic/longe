@@ -45,9 +45,11 @@ public sealed class WiringPage
     internal AppLease Lease { get; }
     internal Action<WiringRequest> Deliver { get; }
     internal long Generation => Lease.Info.Generation;
-    // Both guarded by the cross-application lock.
+    // Both guarded by the cross-application lock; IsClosed is readable without it by transport cleanup.
+    private volatile bool closed;
     internal bool Ready { get; set; }
-    internal bool Closed { get; set; }
+    internal bool Closed { get => closed; set => closed = value; }
+    public bool IsClosed => closed;
     internal CancellationTokenRegistration Ending { get; set; }
 }
 
@@ -65,7 +67,7 @@ public sealed partial class ApplicationCenter
         internal TaskCompletionSource<JsonElement> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed record TakeoverRow(WiringNode User, string Interface, long? Serial);
+    private sealed record TakeoverRow(WiringNode User, string Interface, long? Serial, int Settled);
 
     // Guarded by crossApp. Null: the consent file cannot be read, so nothing is wired and nothing is written.
     private WiringLedger? wiring;
@@ -151,6 +153,8 @@ public sealed partial class ApplicationCenter
         if (unavailable) throw new HostError("READ_ONLY");
         lock (crossApp)
         {
+            if (unavailable) throw new HostError("READ_ONLY");
+            if (wiring == null) return new WiringView(false,[]);
             var rows = new List<WiringRow>();
             var world = WiringWorld();
             foreach (var node in world)
@@ -158,12 +162,15 @@ public sealed partial class ApplicationCenter
             {
                 var user = Side(node.Id,provider:false);
                 var candidates = world.Where(n => n.Id != node.Id && n.Offer(use.Interface) != null)
-                    .Select(n => Party(n.Id,n.Revision) with { Changes=slots[Key(n.Id)].Service.Changes(use.Interface) }).ToArray();
+                    .Select(n => Party(n.Id,n.Revision) with
+                    {
+                        Changes = slots.TryGetValue(Key(n.Id),out var slot) ? slot.Service.Changes(use.Interface) : null
+                    }).ToArray();
                 ended.TryGetValue((node.Id,use.Interface),out var last);
                 WiringRow Row(WiringParty? provider, bool own, string code, WiringReason[] reasons) =>
                     new(Party(node.Id,node.Revision),use.Interface,use.Many,use.Scope,provider,own,code,reasons,candidates,last,
                         Carries:!use.Many && node.Offer(use.Interface) != null);
-                var consents = (wiring?.Consents ?? []).Where(c => c.User == node.Id && c.Interface == use.Interface).ToArray();
+                var consents = wiring.Consents.Where(c => c.User == node.Id && c.Interface == use.Interface).ToArray();
                 if (node.Offer(use.Interface) != null && !consents.Any(c => Wiring.Live(user,Side(c.Provider,provider:true),c)))
                     rows.Add(Row(Party(node.Id,node.Revision),true,"OK",[]));
                 else if (consents.Length == 0)
@@ -174,11 +181,15 @@ public sealed partial class ApplicationCenter
                     var reasons = Wiring.Explain(user,provider,c);
                     // R-34. It uses its own meanwhile. The owner still sees who took it over and why that one is out.
                     if (Wiring.Live(user,provider,c) && Wiring.OwnMeanwhile(user,provider,use.Interface))
-                        return Row(Party(node.Id,node.Revision),true,"OK",reasons) with { Idle=Party(c.Provider,provider.Revision),Default=c.Given };
+                    {
+                        var outReason = new WiringReason("provider",provider.State,[]);
+                        var ownReasons = new[] { outReason }.Concat(reasons.Where(r => r.Side == "provider" && r.Reason != provider.State)).ToArray();
+                        return Row(Party(node.Id,node.Revision),true,"OK",ownReasons) with { Idle=Party(c.Provider,provider.Revision),Default=c.Given };
+                    }
                     return Row(Party(c.Provider,provider.Revision),false,Refusal(Wiring.Status(user,provider,c),provider),reasons) with { Default=c.Given };
                 }));
             }
-            return new WiringView(wiring != null,rows.ToArray());
+            return new WiringView(true,rows.ToArray());
         }
     }
 
@@ -221,8 +232,11 @@ public sealed partial class ApplicationCenter
             // Also for a side that was uninstalled since: its identity is still in the consent.
             var link = ledger.Consents.Select(c => c.Link).FirstOrDefault(l => Key(l.User) == input.User &&
                 Key(l.Provider) == input.Provider && l.Interface == input.Interface) ?? throw new HostError("WIRING_MISSING",404);
-            storage?.Require(StorageWork.Change);
-            StoreWiring(Wiring.Revoke(ledger,link));
+            var revoked = Wiring.Revoke(ledger,link);
+            // R-27, R-30. Withdrawal is never held back by STORAGE_PAUSED and takes effect in memory at once.
+            wiring = revoked;
+            SweepFlights();
+            StoreWiring(revoked);
         }
         return WiringState();
     }
@@ -238,25 +252,23 @@ public sealed partial class ApplicationCenter
         (package.Application?.Provides ?? []).Select(p => (p.Interface,Interfaces.Digest(p))).ToArray();
 
     // R-34. The list the preview shows and the commit computes again.
-    private WiringMark[] Taken(string id, string action, VerifiedPackage? candidate) =>
+    private WiringMark[] Taken(IReadOnlyList<WiringNode> world, string id, string action, VerifiedPackage? candidate) =>
         wiring == null || candidate?.Application is not { Supersedes: { Length: > 0 } supersedes } ? [] :
-            Wiring.Taken(WiringWorld(),wiring,id,Offers(candidate),supersedes,action);
+            Wiring.Taken(world,wiring,id,Offers(candidate),supersedes,action);
 
-    private TakeoverLine[] TakeoverLines(WiringMark[] marks)
-    {
-        var world = WiringWorld();
-        return marks.Select(m =>
+    private TakeoverLine[] TakeoverLines(IReadOnlyList<WiringNode> world, WiringMark[] marks) =>
+        marks.Select(m =>
         {
             var now = Wiring.Current(world,wiring!,m.User,m.Interface)!.Value.Provider;
             return new TakeoverLine(m.User,m.Interface,Party(m.User),Party(now),now == m.User);
         }).ToArray();
-    }
 
     private (TakeoverLine[] Takeover,LosingLine[] Losing) WiringPreview(VerifiedPackage candidate, string action, long revision)
     {
         lock (crossApp)
         {
-            var taken = TakeoverLines(Taken(candidate.Owner,action,candidate));
+            var world = WiringWorld();
+            var taken = TakeoverLines(world,Taken(world,candidate.Owner,action,candidate));
             // R-33. Withdrawing or changing an interface does not stop the upgrade. It says who loses it.
             var before = Side(candidate.Owner,provider:true);
             var after = before with { Claims=Wiring.Carry(before.Claims,candidate.Application,revision + 1) };
@@ -269,27 +281,34 @@ public sealed partial class ApplicationCenter
     }
 
     // R-34. The user confirms the install for the list they saw. Any difference goes back to the preview.
-    private HostError? TakeoverChanged(string id, string action, VerifiedPackage? candidate, WiringMark[]? seen, out WiringMark[] marks)
+    private HostError? TakeoverChanged(string id, string action, VerifiedPackage? candidate, WiringMark[]? seen,
+        out WiringMark[] marks, out List<WiringNode> world)
     {
-        marks = Taken(id,action,candidate);
-        return marks.ToHashSet().SetEquals(seen ?? []) ? null : new HostError("TAKEOVER_CHANGED",409,TakeoverLines(marks));
+        world = WiringWorld();
+        marks = Taken(world,id,action,candidate);
+        return marks.ToHashSet().SetEquals(seen ?? []) ? null : new HostError("TAKEOVER_CHANGED",409,TakeoverLines(world,marks));
     }
 
+    private HostError? TakeoverChanged(string id, string action, VerifiedPackage? candidate, WiringMark[]? seen, out WiringMark[] marks) =>
+        TakeoverChanged(id,action,candidate,seen,out marks,out _);
+
     // R-21, R-34. Decided with the intent of the install, under the same lock. The rows remember what each user
-    // declared and which consent it had, so whatever the owner decides during the trial still comes after this.
+    // declared and which decision count it had, so whatever the owner decides during the trial still comes after this.
     private HostError? AcceptTakeover(string id, string action, VerifiedPackage? candidate, WiringMark[]? seen, out TakeoverRow[] rows)
     {
         rows = [];
-        if (TakeoverChanged(id,action,candidate,seen,out var marks) is { } refused) return refused;
+        if (TakeoverChanged(id,action,candidate,seen,out var marks,out var world) is { } refused) return refused;
         if (marks.Length == 0) return null;
-        if (!File.Exists(WiringPath)) StoreWiring(wiring!);
-        var world = WiringWorld();
-        rows = marks.Select(m => new TakeoverRow(world.First(n => n.Id == m.User),m.Interface,Latest(m.User,m.Interface))).ToArray();
+        rows = marks.Select(m => new TakeoverRow(world.First(n => n.Id == m.User),m.Interface,
+            Latest(m.User,m.Interface),SettledCount(m.User,m.Interface))).ToArray();
         return null;
     }
 
     private long? Latest(string user, string name) =>
         wiring?.Consents.LastOrDefault(c => c.User == user && c.Interface == name)?.Serial;
+
+    private int SettledCount(string user, string name) =>
+        wiring?.Settled.Count(s => s.User == user && s.Interface == name) ?? 0;
 
     // R-34, R-35. The end of a trial and what it takes over are one step for everyone else. The receipt is the
     // commit; the consent file follows it and can be completed from it.
@@ -300,9 +319,22 @@ public sealed partial class ApplicationCenter
             WiringConsent[] taken = [];
             var receipt = finish(node =>
             {
-                var next = wiring?.Next ?? 0;
-                return taken = wiring == null ? [] : rows().Where(r => Latest(r.User.Id,r.Interface) == r.Serial)
-                    .Select(r => Wiring.Mint(r.User,node,r.Interface,next++)!).ToArray();
+                if (wiring == null) return taken = [];
+                var next = wiring.Next;
+                var list = new List<WiringConsent>();
+                foreach (var r in rows())
+                {
+                    if (Latest(r.User.Id,r.Interface) != r.Serial || SettledCount(r.User.Id,r.Interface) != r.Settled) continue;
+                    if (Side(r.User.Id,provider:false).Use(r.Interface) is not { Many: false }) continue;
+                    if (Wiring.Mint(r.User,node,r.Interface,next) is { } consent)
+                    {
+                        list.Add(consent);
+                        next++;
+                    }
+                }
+                // R-34. Ensure wiring.json exists before committing a receipt with takeovers, never on failed trials.
+                if (list.Count > 0 && !File.Exists(WiringPath)) StoreWiring(wiring);
+                return taken = list.ToArray();
             });
             if (receipt.Phase != "applied") return receipt;
             if (taken.Length > 0)
@@ -442,9 +474,9 @@ public sealed partial class ApplicationCenter
         return new Flight(++flightSequence,user.Id,page,callee,call,name,structure);
     }
 
-    // R-29. Only the fields the structure names.
+    // R-29. Only the fields the structure names, within 64 KiB UTF-8.
     private static bool Shaped(JsonElement value, string[] fields) =>
-        value.ValueKind == JsonValueKind.Object && value.GetRawText().Length <= MaxBody &&
+        value.ValueKind == JsonValueKind.Object && Encoding.UTF8.GetByteCount(value.GetRawText()) <= MaxBody &&
         value.EnumerateObject().All(p => fields.Contains(p.Name));
 
     /// <summary>R-36. The provider's page answers once. Null: its code failed. A call that is no longer
@@ -477,15 +509,25 @@ public sealed partial class ApplicationCenter
     private WiringReason? Why(Flight flight)
     {
         if (wiring == null) return new("user","revoked",[]);
-        // Its own part answered. Dropped when another application is in place by now.
-        if (flight.Call is not { } call) return flight.Caller.Closed || flight.Callee.Closed ? new("user","closed",[]) :
-            Wiring.Answering(WiringWorld(),wiring,flight.User,flight.Interface) == flight.User ? null : new("user","replaced",[]);
+        // Its own part answered. Dropped when the user changed generation/state or another application is in place by now.
+        if (flight.Call is not { } call)
+        {
+            if (flight.Caller.Closed || flight.Callee.Closed) return new("user","closed",[]);
+            var ownUser = Side(flight.User,provider:false);
+            if (ownUser.Generation != flight.Caller.Generation || ownUser.Generation != flight.Callee.Generation)
+                return new("user","generation",[]);
+            if (!ownUser.Up) return new("user",ownUser.Pending ? "pending" : ownUser.State == "disabled" ? "disabled" :
+                ownUser.State == "repair" ? "repair" : "closed",[]);
+            return Wiring.Answering(WiringWorld(),wiring,flight.User,flight.Interface) == flight.User ? null : new("user","replaced",[]);
+        }
         var (user,provider) = (Side(call.Consent.User,provider:false),Side(call.Consent.Provider,provider:true));
         if (Wiring.Delivers(user,provider,wiring,call)) return null;
         if (!wiring.Consents.Any(c => c.Serial == call.Consent.Serial))
             return new("user",wiring.Consents.FirstOrDefault(c => c.User == user.Id && c.Interface == call.Consent.Interface) is { } other ?
                 other.Provider == provider.Id ? "reconfirmed" : "replaced" : "revoked",[]);
-        if (Wiring.Explain(user,provider,call.Consent) is [var first,..]) return first;
+        if (Wiring.Explain(user,provider,call.Consent) is [var first,..] &&
+            (first.Reason != "closed" || user.Generation == call.UserGeneration && provider.Generation == call.ProviderGeneration))
+            return first;
         return new(user.Generation != call.UserGeneration ? "user" : "provider","generation",[]);
     }
 

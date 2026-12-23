@@ -275,5 +275,12 @@ test('why call puts every wiring reason into words and never invents one', () =>
     reasons:[{ side:'provider',reason:'disabled',items:[] }] })] })
   assert.deepEqual([meanwhile.allowed,meanwhile.idle.app,meanwhile.detail[0].text],[true,'dev.longe.models','提供方已停用'])
   assert.match(meanwhile.reason,/自己带着/)
+  // NO_APP distinguishes closed page vs disabled user, and prototype property names never throw.
+  const closedUser = explainCalls({ readable:true,rows:[row({ code:'NO_APP',reasons:[{ side:'user',reason:'closed',items:[] }] })] })
+  const disabledUser = explainCalls({ readable:true,rows:[row({ code:'NO_APP',reasons:[{ side:'user',reason:'disabled',items:[] }] })] })
+  assert.equal(closedUser.reason,'使用方的页面没有打开。')
+  assert.notEqual(disabledUser.reason,'使用方的页面没有打开。')
+  assert.deepEqual(explainCalls({ readable:true,rows:[row({ reasons:[{ side:'toString',reason:'constructor',items:[] }] })] }).detail,
+    [{ side:'toString',reason:'constructor' }])
   assert.equal(explainCalls({ readable:true,rows:[row({})] },'dev.longe.other').code,'INTERFACE_NOT_DECLARED')
 })

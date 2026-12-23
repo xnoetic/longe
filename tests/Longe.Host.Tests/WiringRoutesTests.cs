@@ -144,4 +144,71 @@ public sealed partial class CenterScenarios
         static (string?,string?) Kind(JsonElement? frame) => (frame!.Value.GetProperty("kind").GetString(),
             frame.Value.TryGetProperty("error",out var code) ? code.GetString() : null);
     }
+
+    [Fact]
+    public async Task A64_WiringRoutesHandlesConnectionsLeaveNonWebSocketAndMalformedFrames()
+    {
+        var host = await Open();
+        var center = host.Center;
+        var (agent,notes) = (await Put(center,Wired("agent",consumes:[Wants(many:true)])),await Put(center,NotesApp()));
+        Confirm(center,agent,notes);
+        var access = new LocalAccess(home,TimeProvider.System);
+        await using var app = LocalServer.Create(access,0);
+        WiringRoutes.Map(app,access,center);
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        var session = access.Exchange(access.Issue()!)!;
+        using var client = new HttpClient { BaseAddress=new Uri(address) };
+
+        // Plain HTTP GET to the WebSocket route returns 400 BAD_INPUT.
+        using (var req = new HttpRequestMessage(HttpMethod.Get,WiringRoutes.Follow))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer",session);
+            req.Headers.Add("X-Longe-Client","ui");
+            using var res = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.BadRequest,res.StatusCode);
+        }
+
+        var (user,provider) = (await center.OpenAsync(agent),await center.OpenAsync(notes));
+        using var win = await Window.Open(address,address);
+        await win.Send(new { op="hello",session });
+        Assert.Equal("hello",(await win.Next())!.Value.GetProperty("kind").GetString());
+        await win.Send(new { op="attend",page="a",key=agent,generation=user.Generation,token=user.Token });
+        await win.Send(new { op="attend",page="n1",key=notes,generation=provider.Generation,token=provider.Token });
+        await win.Send(new { op="ready",page="n1" });
+        await win.Send(new { op="attend",page="n2",key=notes,generation=provider.Generation,token=provider.Token });
+        await win.Send(new { op="ready",page="n2" });
+
+        // connections over WebSocket returns opaque handle and usable status.
+        await win.Send(new { op="connections",page="a",id=1,@interface=Reading });
+        var connFrame = (await win.Next())!.Value;
+        Assert.Equal("result",connFrame.GetProperty("kind").GetString());
+        var list = JsonDocument.Parse(connFrame.GetProperty("output").GetString()!).RootElement;
+        var handle = Assert.Single(list.EnumerateArray()).GetProperty("connection").GetString()!;
+
+        // Closing the newest provider page falls back to the remaining open page.
+        await win.Send(new { op="leave",page="n2" });
+        await win.Send(new { op="call",page="a",id=2,@interface=Reading,operation="list",input="{}",connection=handle });
+        var delivered = (await win.Next())!.Value;
+        Assert.Equal(("call","n1"),(delivered.GetProperty("kind").GetString(),delivered.GetProperty("page").GetString()));
+        await win.Send(new { op="answer",page="n1",id=delivered.GetProperty("id").GetInt64(),output="not-json" });
+        var failed = (await win.Next())!.Value;
+        Assert.Equal(("result","PROVIDER_FAILED"),(failed.GetProperty("kind").GetString(),failed.GetProperty("error").GetString()));
+
+        // Calling from a page that has left returns DENIED.
+        await win.Send(new { op="leave",page="a" });
+        await win.Send(new { op="call",page="a",id=3,@interface=Reading,operation="list",input="{}" });
+        var denied = (await win.Next())!.Value;
+        Assert.Equal(("result","DENIED"),(denied.GetProperty("kind").GetString(),denied.GetProperty("error").GetString()));
+
+        // Malformed JSON closes the socket cleanly.
+        using var bad = await Window.Open(address,address);
+        await bad.Send(new { op="hello",session });
+        Assert.Equal("hello",(await bad.Next())!.Value.GetProperty("kind").GetString());
+        await bad.Send(new { op="attend",page="" });
+        Assert.Null(await bad.Next());
+
+        await app.StopAsync();
+        await Close(host);
+    }
 }

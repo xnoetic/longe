@@ -366,6 +366,9 @@ import Formal
 #print axioms Formal.Wiring.revoked_other
 #print axioms Formal.Wiring.boot_keeps_settled
 #print axioms Formal.Wiring.only_the_user_redirects
+#print axioms Formal.Wiring.step_settled
+#print axioms Formal.Wiring.step_isMany_false
+#print axioms Formal.Wiring.revoked_default_stays_revoked_any
 #print axioms Formal.Wiring.revoked_default_stays_revoked
 #print axioms Formal.Wiring.grant_dropped
 #print axioms Formal.Wiring.step_dropped
@@ -393,6 +396,7 @@ import Formal
 #print axioms Formal.Wiring.pruneVoid_keeps_current
 #print axioms Formal.Wiring.answered_by_current_or_itself
 #print axioms Formal.Wiring.own_part_answers_while_laid_off
+#print axioms Formal.Wiring.own_part_answers_after_taker_uninstall
 #print axioms Formal.Wiring.without_own_part_nobody_steps_in
 #print axioms Formal.Wiring.current_answers_unless_laid_off
 #print axioms Formal.Wiring.pruneVoid_keeps_answering

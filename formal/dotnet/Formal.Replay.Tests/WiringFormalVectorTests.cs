@@ -151,10 +151,25 @@ public sealed class WiringFormalVectorTests
                 break;
             case "deliver":
                 var call = v.Get("call");
-                var accepted = new WiringCall(Consent(call.GetProperty("consent")), Number(call, "userGeneration"), Number(call, "providerGeneration"));
+                var expectedCall = new WiringCall(Consent(call.GetProperty("consent")), Number(call, "userGeneration"), Number(call, "providerGeneration"));
+                var before = v.Get("before");
+                var appsBefore = before.GetProperty("apps").EnumerateArray().Select(Node).ToList();
+                var consentsBefore = before.GetProperty("consents").EnumerateArray().Select(Consent).ToArray();
+                var ledgerBefore = new WiringLedger(consentsBefore.Select(c => c.Serial + 1).DefaultIfEmpty(0).Max(), consentsBefore, []);
+                // R-36. Replay both Wiring.Begin on the accepting state and every subsequent step in `after`.
+                var started = Wiring.Begin(appsBefore.Single(n => n.Id == expectedCall.Consent.User),
+                    appsBefore.Single(n => n.Id == expectedCall.Consent.Provider), ledgerBefore, expectedCall.Consent);
+                Assert.NotNull(started);
+                Assert.Equal((expectedCall.Consent.Serial, expectedCall.UserGeneration, expectedCall.ProviderGeneration),
+                    (started!.Consent.Serial, started.UserGeneration, started.ProviderGeneration));
+                foreach (var act in v.Get("after").EnumerateArray())
+                    (_, ledgerBefore) = Step(appsBefore, ledgerBefore, act);
+                var expectedDeliver = v.GetBoolean("expected");
+                Assert.Equal(expectedDeliver, Wiring.Delivers(appsBefore.Single(n => n.Id == started.Consent.User),
+                    appsBefore.Single(n => n.Id == started.Consent.Provider), ledgerBefore, started));
                 var now = World(v);
-                Assert.Equal(v.GetBoolean("expected"), Wiring.Delivers(now.Single(n => n.Id == accepted.Consent.User),
-                    now.Single(n => n.Id == accepted.Consent.Provider), Ledger(v), accepted));
+                Assert.Equal(expectedDeliver, Wiring.Delivers(now.Single(n => n.Id == expectedCall.Consent.User),
+                    now.Single(n => n.Id == expectedCall.Consent.Provider), Ledger(v), expectedCall));
                 break;
             default:
                 throw new InvalidDataException("Case has no implementation replay: " + op);

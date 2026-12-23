@@ -126,14 +126,15 @@ def unit():
                 "A33_HandoffCancelsTheOldConsumerOnly",
                 "A33_HandoffSharesEventInputsWithDsh",
                 "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure",
-                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation"}
+                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation",
+                "A64_OnlyTheOwnersWindowConfirmsAndOnlyItsOwnPagesReachTheSocket"}
     actual = {row.attrib["testName"].split(".")[-1] for row in records
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
-            "takenFromReuse": ported}
+            "takenFromReuse": ported, "wired": wired}
 
 
 def workbench():
@@ -402,6 +403,7 @@ def browser():
                  "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
                  # D-81. The full-screen settings page carries the mark beside its own title.
                  "developer-settings-title-1120","developer-settings-title-390",
+                 "wiring-tasks-1120","wiring-tasks-390","wiring-tasks-window",
                  "agent-usage-empty",
                  # M4, S-28 to S-38. What the owner reads and decides about wiring, at both widths, light and dark.
                  *(f"wiring-{name}{tone}-{width}" for name in ("confirm","list","settings","takeover","retry","own",

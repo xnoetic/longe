@@ -554,7 +554,11 @@ export async function startDetachedWindow({
       if (phase !== 'active') return
       if (data?.blank === true) return
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
-      if (relayWiring(wired, data, reply)) return
+      const wiringReply = result => {
+        if (result?.error === 'DENIED') verifyLiveGeneration()
+        reply(result)
+      }
+      if (relayWiring(wired, data, wiringReply)) return
       if (!Number.isSafeInteger(data?.id)) return
       const operation = data.operation
       if (operation === 'storage') {
@@ -643,6 +647,16 @@ export async function startDetachedWindow({
     }
   }
   window.addEventListener('message', bindHandler)
+  let frameLoads = 0
+  frame.addEventListener('load', () => {
+    if (++frameLoads <= 1 || phase !== 'active') return
+    wired?.leave()
+    wired = null
+    if (port) {
+      try { port.close() } catch { /* already closed */ }
+      port = null
+    }
+  })
   frame.srcdoc = applicationDocument(payload.html, nonce, false, false, view.objectKind === 'session')
   pane.append(frame)
   el('surface').replaceChildren(pane)
