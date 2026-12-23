@@ -120,7 +120,7 @@ def unit():
     # Host F-12, R-37 to R-43. Every acceptance case of A-80 to A-90 on a real process. The meeting code itself runs
     # in legacy-reuse.
     programs = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(8\d|90)_", name))]
-    if set(programs) != set(range(80, 91)) or len(programs) < 22:
+    if set(programs) != set(range(80, 91)) or len(programs) < 24:
         raise ValueError(f"Missing background program cases: {sorted(set(range(80, 91)) - set(programs))}, {len(programs)}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",

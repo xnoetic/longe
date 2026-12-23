@@ -100,8 +100,13 @@ public sealed partial class ApplicationCenter
     }
 
     // R-43. Its private folder holds something, or there is one and its page saved text to go with it.
-    private bool Keeps(string key, bool saved) => new DirectoryInfo(Path.Combine(directory,key,AppWorker.Folder)) is { Exists:true,LinkTarget:null } folder &&
-        (saved || folder.EnumerateFileSystemInfos().Any());
+    private bool Keeps(string key, bool saved)
+    {
+        if (new DirectoryInfo(Path.Combine(directory,key,AppWorker.Folder)) is not { Exists:true,LinkTarget:null } folder) return false;
+        try { return saved || folder.EnumerateFileSystemInfos().Any(); }
+        // Nobody can look into it. The export says so, and the application stays on its owner's list.
+        catch (Exception error) when (BadFile(error)) { return true; }
+    }
 
     /// <summary>R-43. Everything the worker stored, as it is, with the saved text beside it. Never starts the
     /// worker. A running one first finishes what it has in hand and stops. <c>open</c> is called when the files

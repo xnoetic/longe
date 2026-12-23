@@ -134,7 +134,7 @@ return await WorkerConnection.RunAsync((home, _) =>
 const { items } = await window.Longe.worker('put', { name: 'milk', text: '周二 买牛奶' })
 ```
 
-输入、答复和 30 秒的时限与接线调用相同。后台程序起不来时答复 `PROVIDER_STOPPED`，做到一半退出了答复 `PROVIDER_FAILED`，Longe 不会替你重发。`./lg why worker` 说明眼下为什么不答复。`request.Interface` 为空表示来自自己的页面，否则是经哪个接口来的，不写是哪款应用。完整的例子见[后台随记](../tests/applications/worker-notes/notes.html)和它的[程序](../tests/Longe.AppWorker.Sample/Program.cs)，两样都只供测试。
+输入、答复和 30 秒的时限与接线调用相同，各不超过 64 KiB。答复更大时这一次算失败，内容多的要分几次给。后台程序起不来时答复 `PROVIDER_STOPPED`，做到一半退出了答复 `PROVIDER_FAILED`，Longe 不会替你重发。`./lg why worker` 说明眼下为什么不答复。`request.Interface` 为空表示来自自己的页面，否则是经哪个接口来的，不写是哪款应用。完整的例子见[后台随记](../tests/applications/worker-notes/notes.html)和它的[程序](../tests/Longe.AppWorker.Sample/Program.cs)，两样都只供测试。
 
 程序编译出来的 `.dll` 打成一份 ZIP，都放在第一层，不超过 64 个，压缩后和展开后都不超过 8 MiB。它的 SHA-256 写进清单，归档本身随 Longe 附带，不放进应用包。运行时用 Longe 正在用的那一份，不要自己带。
 

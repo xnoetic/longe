@@ -438,7 +438,7 @@ public sealed partial class ApplicationCenter
     private Flight Fly(WiringPage page, string user, WiringPage? callee, AppWorker? worker, WiringCall? call, string name,
         InterfaceOperation operation, JsonElement input)
     {
-        if (!Shaped(input,operation.Input)) throw new HostError("BAD_INPUT",400);
+        if (!Shaped(input,operation.Input) || worker != null && !Written(input)) throw new HostError("BAD_INPUT",400);
         // R-27. A worker writes its files itself, so a change is refused before it hears of it. A page saves
         // through Longe and is refused there.
         if (worker != null && operation.Effect == "write") storage?.Require(StorageWork.Change);
@@ -500,9 +500,24 @@ public sealed partial class ApplicationCenter
     }
 
     // R-29. Only the fields the structure names, within 64 KiB UTF-8.
-    private static bool Shaped(JsonElement value, string[] fields) =>
-        value.ValueKind == JsonValueKind.Object && Encoding.UTF8.GetByteCount(value.GetRawText()) <= MaxBody &&
-        value.EnumerateObject().All(p => fields.Contains(p.Name));
+    private static bool Shaped(JsonElement value, string[] fields)
+    {
+        try
+        {
+            return value.ValueKind == JsonValueKind.Object && Encoding.UTF8.GetByteCount(value.GetRawText()) <= MaxBody &&
+                value.EnumerateObject().All(p => fields.Contains(p.Name));
+        }
+        // A name with half of a character in it is none of them.
+        catch (InvalidOperationException) { return false; }
+    }
+
+    // R-39. A page gets the text as it was sent. For a worker it is written again as UTF-8, and half of a
+    // character, which a page gets by cutting a text, cannot be.
+    private static bool Written(JsonElement value)
+    {
+        try { return JsonSerializer.SerializeToUtf8Bytes(value).Length > 0; }
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { return false; }
+    }
 
     /// <summary>R-36. The provider's page answers once. Null: its code failed. A call that is no longer
     /// waiting, or was never this page's, changes nothing.</summary>

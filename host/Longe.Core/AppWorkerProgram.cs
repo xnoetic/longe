@@ -87,6 +87,8 @@ internal sealed class WorkerProgram(string folder, Func<string,byte[]?> supplied
             var path = Path.Combine(folder,WorkerRuntime.File);
             if (Stored(path) is not { } current || !current.AsSpan().SequenceEqual(settings))
                 DevelopmentProfile.Write(folder,WorkerRuntime.File,settings);
+            // The runtime would read this one as well. Longe never writes it.
+            Remove(Path.ChangeExtension(path,".dev.json"));
             return path;
         }
     }

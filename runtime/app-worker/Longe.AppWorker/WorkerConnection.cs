@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
 namespace Longe.AppWorker;
@@ -8,8 +10,9 @@ namespace Longe.AppWorker;
 /// interface it came through. It never says which application is asking.</summary>
 public sealed record WorkerRequest(string? Interface, string Operation, JsonElement Input);
 
-/// <summary>Answers one request with exactly the output fields the manifest names. Requests may overlap. An
-/// exception ends that request as failed, and nothing else.</summary>
+/// <summary>Answers one request with exactly the output fields the manifest names, in at most 64 KiB of JSON
+/// (R-36). Requests may overlap. An exception, or an answer that is larger, ends that request as failed, and
+/// nothing else.</summary>
 public delegate Task<JsonElement> WorkerAnswer(WorkerRequest request, CancellationToken stop);
 
 /// <summary>D-99, R-38..R-42. The worker's side of its connection with Longe: one JSON document a line over
@@ -19,6 +22,11 @@ public static class WorkerConnection
 {
     // Longe gives a worker 10 seconds to get ready and 3 to stop.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(6), Leave = TimeSpan.FromSeconds(3);
+    private const int MaxAnswer = 64 * 1024;
+    private static readonly JsonSerializerOptions Relaxed = new() { Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly Regex Escapes = new(@"\\(?:u([0-9A-Fa-f]{4})|.)");
+    // R-38. Only the end of the process gives it back: a request that was not finished may still be writing.
+    private static FileStream? held;
 
     /// <summary>Runs until Longe closes the connection, also because Longe itself is gone. <c>open</c> receives
     /// the private folder, already locked for this process, and prepares whatever answering needs.</summary>
@@ -34,10 +42,9 @@ public static class WorkerConnection
         new Thread(() => Listen(lines.Writer,stop)) { IsBackground=true,Name="Longe" }.Start();
 
         if (Folder(await FirstAsync(lines.Reader)) is not { } home) return 2;
-        using var held = await HoldAsync(home + ".lock",stop.Token);
-        if (held == null) return 3;
+        if ((held = await HoldAsync(home + ".lock",stop.Token)) == null) return 3;
         var answer = await open(home,stop.Token);
-        Write(output,new { ready=true });
+        Write(output,"{\"ready\":true}");
         var running = new List<Task>();
         await foreach (var line in lines.Reader.ReadAllAsync())
         {
@@ -94,21 +101,29 @@ public static class WorkerConnection
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
             id = root.GetProperty("id").GetInt64();
-            var value = await answer(new WorkerRequest(root.GetProperty("interface").GetString(),
-                root.GetProperty("operation").GetString()!,root.GetProperty("input").Clone()),stop);
-            Write(output,new { id,output=value });
+            var text = Text(await answer(new WorkerRequest(root.GetProperty("interface").GetString(),
+                root.GetProperty("operation").GetString()!,root.GetProperty("input").Clone()),stop));
+            if (Encoding.UTF8.GetByteCount(text) > MaxAnswer) throw new InvalidOperationException("An answer holds at most 64 KiB.");
+            Write(output,"{\"id\":" + id + ",\"output\":" + text + "}");
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Longe discards this. It helps when the program is started by hand.
             Console.Error.WriteLine(error);
-            if (id != null) Write(output,new { id,failed=true });
+            if (id != null) Write(output,"{\"id\":" + id + ",\"failed\":true}");
         }
     }
 
-    private static void Write<T>(Stream output, T message)
+    // Longe counts bytes, and a page escapes only what JSON itself asks for. Every encoder that comes with .NET
+    // escapes more, by a list that changes: wide spaces and all characters beyond the basic plane are on it. So
+    // what need not be escaped is put back, and a text that fitted into a request fits into the answer.
+    private static string Text(JsonElement answer) => Escapes.Replace(JsonSerializer.Serialize(answer,Relaxed),found =>
+        found.Groups[1].Success && (char)Convert.ToInt32(found.Groups[1].Value,16) is >= ' ' and not ('"' or '\\') and var plain ?
+            plain.ToString() : found.Value);
+
+    private static void Write(Stream output, string message)
     {
-        byte[] line = [..JsonSerializer.SerializeToUtf8Bytes(message),(byte)'\n'];
+        var line = Encoding.UTF8.GetBytes(message + "\n");
         try
         {
             lock (output)

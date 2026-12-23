@@ -65,7 +65,13 @@ internal sealed class WorkerProcess
     internal void Kill()
     {
         try { process.Kill(entireProcessTree:true); }
-        catch (Exception error) when (error is InvalidOperationException or Win32Exception or AggregateException) { }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or AggregateException)
+        {
+            // It is gone already, or what it started could not be listed. Then at least the process itself ends:
+            // it was halted for the listing and would never leave by itself.
+            try { process.Kill(); }
+            catch (Exception again) when (again is InvalidOperationException or Win32Exception) { }
+        }
     }
 
     // A worker that does not read keeps this waiting, and nothing else.
@@ -147,6 +153,7 @@ internal sealed class WorkerProcess
             else if (root.TryGetProperty("id",out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var number))
                 answered(number,root.TryGetProperty("output",out var output) ? output.Clone() : null);
         }
-        catch (JsonException) { }
+        // The second is a name or a text with half of a character in it.
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { }
     }
 }

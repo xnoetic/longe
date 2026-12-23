@@ -9,7 +9,7 @@ using Longe.AppWorker;
 // in a folder that is thrown away, and there every version behaves, except `never`.
 var modes = Directory.GetFiles(AppContext.BaseDirectory,"mode.*.dll").Select(f => Path.GetFileName(f).Split('.')[1]).ToHashSet();
 if (modes.Contains("never")) return 9;
-if (modes.Contains("silent") || modes.Contains("stubborn")) return Raw(modes.Contains("stubborn"));
+if (modes.Overlaps(["silent","stubborn","odd"])) return Raw(modes.Contains("stubborn"),modes.Contains("odd"));
 
 return await WorkerConnection.RunAsync((home,_) =>
 {
@@ -36,6 +36,7 @@ return await WorkerConnection.RunAsync((home,_) =>
             "facts" => Items(Facts(home,args)),
             "wrong" => JsonSerializer.SerializeToElement(new { items=new[] { "x" },extra=1 }),
             "large" => Items(new string('长',70_000)),
+            "huge" => Items(new string('长',400_000)),
             _ => throw new InvalidOperationException(request.Operation)
         };
     });
@@ -83,21 +84,23 @@ static string[] Facts(string home, string[] args) =>
     "runtime " + Environment.Version
 ];
 
-// Without the library: it reads and answers, but never says it is ready, or never stops when asked to.
-static int Raw(bool stubborn)
+// Without the library: it reads and answers, but never says it is ready, never stops when asked to, or writes
+// lines that are no answers.
+static int Raw(bool stubborn, bool odd)
 {
     using var input = new StreamReader(Console.OpenStandardInput(),Encoding.UTF8);
     using var output = Console.OpenStandardOutput();
     var first = input.ReadLine()!;
     var home = JsonDocument.Parse(first).RootElement.GetProperty("home").GetString()!;
     var real = !home.Contains("longe-trial-",StringComparison.Ordinal);
-    void Say(object message) { output.Write([..JsonSerializer.SerializeToUtf8Bytes(message),(byte)'\n']); output.Flush(); }
+    void Line(string text) { output.Write(Encoding.UTF8.GetBytes(text + "\n")); output.Flush(); }
+    void Say(object message) => Line(JsonSerializer.Serialize(message));
     if (real)
     {
         Append(home,"starts",Environment.ProcessId.ToString());
         Append(home,"told",first);
     }
-    if (stubborn || !real) Say(new { ready=true });
+    if (stubborn || odd || !real) Say(new { ready=true });
     if (stubborn && real)
     {
         using var child = Process.Start(new ProcessStartInfo("/bin/sleep") { ArgumentList={ "600" } })!;
@@ -105,10 +108,18 @@ static int Raw(bool stubborn)
     }
     while (input.ReadLine() is { } line)
     {
-        var id = JsonDocument.Parse(line).RootElement.GetProperty("id").GetInt64();
+        var request = JsonDocument.Parse(line).RootElement;
+        var id = request.GetProperty("id").GetInt64();
         Append(home,"requests",line);
-        Say(new { id,output=new { items=new[] { "stubborn" } } });
+        if (odd)
+        {
+            foreach (var other in new[] { "","x","[]","{}","{\"id\":\"1\"}","{\"\\ud83d\":1}" }) Line(other);
+            var asked = request.GetProperty("operation").GetString();
+            if (asked == "wrong") Line("{\"id\":" + id + ",\"output\":{\"\\ud83d\":1}}");
+            else Say(new { id,output=new { items=new[] { asked switch { "large" => new string('a',70_000),"huge" => new string('a',1_200_000),_ => "odd" } } } });
+        }
+        else Say(new { id,output=new { items=new[] { "stubborn" } } });
     }
-    if (real) Thread.Sleep(Timeout.Infinite);
+    if (real && !odd) Thread.Sleep(Timeout.Infinite);
     return 0;
 }

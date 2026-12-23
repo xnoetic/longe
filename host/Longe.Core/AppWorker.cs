@@ -146,8 +146,7 @@ internal sealed class AppWorker : IAsyncDisposable
                 empty,() => ready.TrySetResult(),(_,_) => { });
             var first = await Task.WhenAny(ready.Task,trial.Exited,Task.Delay(limits.Ready));
             trial.Stop();
-            if (await Task.WhenAny(trial.Exited,Task.Delay(limits.Stop)) != trial.Exited) trial.Kill();
-            await trial.Exited;
+            while (await Task.WhenAny(trial.Exited,Task.Delay(limits.Stop)) != trial.Exited) trial.Kill();
             return first == ready.Task;
         }
         catch (Exception error) when (Expected(error))
@@ -235,7 +234,11 @@ internal sealed class AppWorker : IAsyncDisposable
                 process?.Stop();
                 Clock(limits.Stop,new WorkerEvent.Patience(stop.Run));
                 break;
-            case WorkerEffect.Kill: process?.Kill(); break;
+            case WorkerEffect.Kill kill:
+                process?.Kill();
+                // Once more if it is still there. Everything that waits for it waits for its exit.
+                Clock(limits.Stop,new WorkerEvent.Patience(kill.Run));
+                break;
             case WorkerEffect.Deliver deliver: Finish(deliver.Number,WorkerEnd.Answered,output); break;
             case WorkerEffect.Lost lost: Finish(lost.Number,WorkerEnd.Failed); break;
             case WorkerEffect.Refused refused: Finish(refused.Number,WorkerEnd.Refused); break;

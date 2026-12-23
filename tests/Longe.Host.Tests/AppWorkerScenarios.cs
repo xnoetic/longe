@@ -20,7 +20,7 @@ public sealed partial class CenterScenarios
     private static readonly InterfaceOperation[] Boxed =
     [
         new("list","read",[],["items"]),new("put","write",["name","text"],["items"]),new("wait","read",["name"],["items"]),
-        new("wrong","read",[],["items"]),new("large","read",[],["items"])
+        new("wrong","read",[],["items"]),new("large","read",[],["items"]),new("huge","read",[],["items"])
     ];
 
     // What came with Longe. The owner's own packages are signed by `author` and never carry a worker.
@@ -114,7 +114,7 @@ public sealed partial class CenterScenarios
     private async Task<(string Box,Peer User)> Pair(ApplicationCenter center, SignedBundle package)
     {
         var box = await Put(center,package);
-        var tasks = await Put(center,Wired("tasks",consumes:[Wants(Box,scope:["list","put","wait","wrong","large"])]));
+        var tasks = await Put(center,Wired("tasks",consumes:[Wants(Box,scope:["list","put","wait","wrong","large","huge"])]));
         Confirm(center,tasks,box,Box);
         return (box,await Visit(center,tasks,ready:false));
     }
@@ -564,6 +564,13 @@ public sealed partial class CenterScenarios
 
         // Its worker was never needed, but its page saved something: an archive with that alone.
         var second = await Put(center,Ship(shelf,id:"second"));
+        // A folder nobody can look into does not take the application off the list. Its owner can still act on it.
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Private(second),UnixFileMode.None);
+            Assert.True(App(center,second).Files);
+            File.SetUnixFileMode(Private(second),UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         opened = await center.OpenAsync(second);
         await center.CallAsync(new AppCall(second,opened.Generation,opened.Token,"data.write",new DraftEdit("只有字",0,opened.Generation)));
         Assert.True(App(center,second).Files);
@@ -686,12 +693,15 @@ public sealed partial class CenterScenarios
             () => File.Delete(Path.Combine(files,"Longe.AppWorker.dll")),
             () => { Directory.Delete(files,true); Directory.CreateSymbolicLink(files,SamplePath); },
             () => File.WriteAllText(archive,"x"),
-            () => { File.Delete(archive); Directory.Delete(files,true); }
+            () => { File.Delete(archive); Directory.Delete(files,true); },
+            // The runtime would read this beside its settings, unasked.
+            () => File.WriteAllText(Path.Combine(folder,"runtime.dev.json"),"{}")
         })
         {
             await Eventually(() => Now(center,box).State == "idle","it stopped");
             change();
             Assert.Equal("一样",await AskBox(center,user));
+            Assert.Equal([name,name + ".zip","runtime.json"],Directory.GetFileSystemEntries(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
             Assert.Equal(signed,Unpacked());
             Assert.Equal(program,File.ReadAllBytes(archive));
         }
@@ -816,6 +826,7 @@ public sealed partial class CenterScenarios
         // An answer that is not what the manifest says fails that call. The process is fine.
         Assert.Equal("PROVIDER_FAILED",await AskBox(center,user,"wrong"));
         Assert.Equal("PROVIDER_FAILED",await AskBox(center,user,"large"));
+        Assert.Equal("PROVIDER_FAILED",await AskBox(center,user,"huge"));
         Assert.Equal("own",await AskBox(center,user));
         Assert.Equal(1,Starts(box));
 
@@ -830,6 +841,49 @@ public sealed partial class CenterScenarios
         // The page goes away with a request of its own still open.
         center.LeaveWiring(page.Page);
         Assert.Equal("DENIED",await Own(page,"facts"));
+        await Close(host);
+    }
+
+    // R-36, R-39. Both ways the same bytes are counted, so what a page could store it can also read again.
+    [Fact]
+    public async Task A89_WhatFitsInARequestFitsInTheAnswer()
+    {
+        using var shelf = NewShelf();
+        var host = await Host(shelf);
+        var center = host.Center;
+        var (box,user) = await Pair(center,Ship(shelf));
+        // Three bytes a character, four for the last one, and what JSON has to escape.
+        var text = string.Concat(Enumerable.Repeat("把这周的提交　整理成周报🚀",1630)) + "\"\\\n\u0001<&>";
+        var input = "{\"name\":\"a\",\"text\":\"" + text.Replace("\\","\\\\").Replace("\"","\\\"").Replace("\n","\\n").Replace("\u0001","\\u0001") + "\"}";
+        Assert.InRange(Encoding.UTF8.GetByteCount(input),64 * 1024 - 1000,64 * 1024);
+        Assert.Equal("ok",await AskBox(center,user,"put",JsonDocument.Parse(input).RootElement));
+        Assert.Equal(text,await AskBox(center,user));
+
+        // Half of a character cannot be written as UTF-8. It is refused before the worker hears of it.
+        var waited = Stopwatch.StartNew();
+        Assert.Equal("BAD_INPUT",await AskBox(center,user,"put",JsonDocument.Parse("""{"name":"b","text":"\ud83d"}""").RootElement));
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5));
+        Assert.Single(Log(box,"requests"),r => r.Contains("/put ",StringComparison.Ordinal));
+        await Close(host);
+    }
+
+    // R-39. Whatever a program writes, only the call it concerns fails. More than a line may hold ends the program.
+    [Fact]
+    public async Task A89_LinesThatAreNoAnswersFailOnlyTheirOwnCall()
+    {
+        using var shelf = NewShelf();
+        var host = await Host(shelf);
+        var center = host.Center;
+        var (box,user) = await Pair(center,Ship(shelf,"1.0.0",SampleProgram("odd")));
+        var waited = Stopwatch.StartNew();
+        foreach (var (operation,said) in new[] { ("list","odd"),("large","PROVIDER_FAILED"),("wrong","PROVIDER_FAILED"),("list","odd") })
+            Assert.Equal(said,await AskBox(center,user,operation));
+        Assert.Equal(1,Starts(box));
+        Assert.Equal("PROVIDER_FAILED",await AskBox(center,user,"huge"));
+        Assert.Equal("odd",await AskBox(center,user));
+        Assert.Equal(2,Starts(box));
+        // None of them waited for a time limit.
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20));
         await Close(host);
     }
 
