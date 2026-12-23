@@ -386,8 +386,8 @@ def browser():
     run(["python3","-B","build/check-results.py","wiring.xml"])
     if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing wiring checks between real pages")
-    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. The product has
-    # none yet, so the same Host gets one from outside.
+    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. This one also has
+    # to fail on purpose, so the same Host gets it from outside.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "appworker.xml"),"tests/browser/appworker.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
@@ -401,6 +401,14 @@ def browser():
     run(["python3","-B","build/check-results.py","bundled.xml"])
     if len(list(ET.parse(output("bundled.xml")).iter("testcase"))) < 2:
         raise ValueError("Missing bundled application checks in real pages")
+    # semantics/skills F-1, F-2. The signed skill library that comes with this build, in the product's own Host. The
+    # home folder it looks into is a throwaway one.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "skills.xml"),"tests/browser/skills.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","skills.xml"])
+    if len(list(ET.parse(output("skills.xml")).iter("testcase"))) < 6:
+        raise ValueError("Missing skill library checks in real pages")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -443,7 +451,10 @@ def browser():
                    for tone in ("","-dark") for width in (1120,390)),
                  *(f"appworker-{name}{tone}-390" for name in ("export","retried") for tone in ("","-dark")),
                  # F-13, S-47. The list behind 「随附应用」 when more than one can be taken.
-                 *(f"bundled-list{tone}-{width}" for tone in ("","-dark") for width in (1120,390))):
+                 *(f"bundled-list{tone}-{width}" for tone in ("","-dark") for width in (1120,390)),
+                 # semantics/skills S-1, S-3. What the owner reads before a skill comes in or changes.
+                 *(f"skills-{name}{tone}-{width}" for name in ("discover","library","compare")
+                   for tone in ("","-dark") for width in (1120,390))):
         output(name + ".png")
     if sys.platform == "darwin":
         for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",

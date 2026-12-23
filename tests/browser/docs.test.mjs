@@ -40,7 +40,7 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
     ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['storage','空间不足与写满后的恢复'],['developer','开发者模式、打包与应用之间的依赖'],
     ['wiring','一款应用经用户同意调用另一款'],['background','一款应用的后台程序怎样起、答复和停'],['bundled','随 Longe 带来的应用怎样装上'],
     ['windows','把视图拆到独立系统窗口'],
-    ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['liupei','用六辔查一件事的两面'],['liupei-agent','用六辔 Agent 白话办一件事']]) {
+    ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['skill-library','把自己的技能收进技能库'],['liupei','用六辔查一件事的两面'],['liupei-agent','用六辔 Agent 白话办一件事']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)
     assert.equal(new URL(page.url()).hash,'#/flows/'+path)

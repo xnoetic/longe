@@ -4,10 +4,10 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, app, begin, bench, fixture, manage, modal, press, row, shelf, shelved, ship, shots, take, until, visit } from './apps-harness.mjs'
 
-// F-13, S-46, S-47 / R-44. The real workbench and, beside it, an application with a background program that came with
-// the same Longe, as their owner meets them. What the Host decides about them is in
-// tests/Longe.Host.Tests/BundledScenarios.cs (A-91 to A-94).
-const desk = 'Agent 工作台', name = shelved
+// F-13, S-46, S-47 / R-44. What this build of Longe brings (the workbench and the skill library) and, after them, an
+// application with a background program that came with the same Longe, as their owner meets them. What the Host decides
+// about them is in tests/Longe.Host.Tests/BundledScenarios.cs (A-91 to A-94).
+const desk = 'Agent 工作台', library = '技能库', name = shelved
 const offers = page => page.locator('#firstBundled:visible,#bundled:visible')
 const confirm = async page => {
   await modal(page).locator('#actions .primary').click()
@@ -16,7 +16,7 @@ const confirm = async page => {
 // Each application once: its state, version, receipts and generation.
 const records = own => Object.fromEntries(own.run('./lg','api','state').applications.map(({ name,installation:i }) =>
   [name,[i.pending ? 'pending' : i.state,i.version,i.receiptCount,i.generation]]))
-const settled = (own,state) => until(() => records(own)[name]?.[0] === state,name + ' is ' + state)
+const settled = (own,state,which = name) => until(() => records(own)[which]?.[0] === state,which + ' is ' + state)
 const installs = own => own.posts.filter(path => ['/api/preview','/api/trial','/api/actions'].includes(path))
 
 test('S-46, A-91 / what else came with Longe follows the workbench once, without a question', { timeout:240000 }, async t => {
@@ -32,8 +32,9 @@ test('S-46, A-91 / what else came with Longe follows the workbench once, without
   // From the Longe icon, in two windows at the same moment. Neither shows more than the workbench.
   const pages = await host.again('SIGTERM',{ home:true,windows:2 })
   await settled(own,'active')
-  assert.deepEqual(records(own),{ [desk]:['active',records(own)[desk][1],1,1],[name]:['active','1.0.0',1,1] })
-  assert.deepEqual(own.posts.filter(path => path === '/api/actions').length,2)
+  const [first,second] = [desk,library].map(which => records(own)[which][1])
+  assert.deepEqual(records(own),{ [desk]:['active',first,1,1],[library]:['active',second,1,1],[name]:['active','1.0.0',1,1] })
+  assert.deepEqual(own.posts.filter(path => path === '/api/actions').length,3)
   for (page of pages) {
     await page.locator('#openApps').click()
     await page.locator('#pinned').getByRole('button',{ name,exact:true }).waitFor()
@@ -65,12 +66,13 @@ test('S-46, A-91 / what else came with Longe follows the workbench once, without
 
 test('S-46, S-47, A-92, A-93 / one that did not come up, was uninstalled or has a new version waits for its owner', { timeout:300000 }, async t => {
   const own = await begin(t)
-  // Someone who has worked with the workbench since before Longe brought a second application.
+  // Someone who has worked with the workbench since before Longe brought one more application.
   await own.page.locator('#firstBundled').click()
   const input = bench(own.page).locator('#input')
   await input.waitFor({ timeout:60000 })
   await input.fill('先把周会的草稿写完')
   await bench(own.page).locator('#draft').filter({ hasText:'草稿已保存' }).waitFor()
+  await settled(own,'active',library)
   const workbench = records(own)[desk]
 
   // Its background program says nothing, so the trial takes as long as Longe waits for one.

@@ -823,11 +823,12 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
 
   const expired=await context.newPage()
   const catalogue=Promise.withResolvers(), preparing=Promise.withResolvers()
-  let exchanges=0, installs=0
+  let exchanges=0
+  const installs=[]
   expired.on('request',request=>{
     const path=new URL(request.url()).pathname
     if(path==='/api/session')exchanges++
-    if(path==='/api/actions')installs++
+    if(path==='/api/actions')installs.push(request.postDataJSON().key)
   })
   await expired.route('**/api/state',route=>route.abort('failed'),{times:1})
   await expired.route('**/api/catalogue',async route=>{
@@ -845,7 +846,14 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
     assert.match(await expired.locator('#opening').innerText(),/正在打开/)
   } finally {catalogue.resolve()}
   await expired.locator('#surface iframe').waitFor()
-  assert.deepEqual([exchanges,installs],[1,1])
+  // The workbench once, and what else came with this Longe once (S-46).
+  const settled=()=>run('./lg','api','state').applications.filter(item=>item.installation.state==='active').map(item=>item.key).sort()
+  for (let i=0; settled().length<2; i++) {
+    assert.ok(i<100,'The other bundled application did not come up')
+    await expired.waitForTimeout(100)
+  }
+  assert.equal(exchanges,1)
+  assert.deepEqual(installs.toSorted(),settled())
   const draft=frame(expired).locator('#input')
   await draft.waitFor()
   const unsent='只在这个窗口里，保留给我复制。'
@@ -1386,7 +1394,9 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
   await row(second.page,'随记').getByText('已停用',{exact:true}).waitFor()
   assert.deepEqual(stateFor(run),disabled)
   const live=run('./lg','api','state')
-  assert.deepEqual(live.runtime.applications.map(app=>app.key),[live.home.key])
+  const alive=live.runtime.applications.map(app=>app.key)
+  assert.ok(alive.includes(live.home.key))
+  assert.ok(!alive.includes(live.applications.find(app=>app.id==='dev.longe.notes').key))
   assert.equal(live.applications.find(app=>app.key===live.home.key).installation.receiptCount,1)
   await row(second.page,'随记').getByRole('button',{name:'启用'}).click()
   await approve(second.page,'启用')

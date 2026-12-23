@@ -15,12 +15,14 @@ export const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.en
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 export const app = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 export const bench = page => page.frameLocator('#surface iframe[title="Agent 工作台"]')
+// After a resize, headless Chrome on macOS keeps a window lower than the page, and the pointer below it never reaches
+// a sandboxed application. The outer height includes about 88 pixels that the page does not get.
 export async function fitWindow(page) {
   if (process.platform !== 'darwin') return
   const session = await page.context().newCDPSession(page)
   try {
-    const { windowId } = await session.send('Browser.getWindowForTarget')
-    await session.send('Browser.setWindowBounds',{ windowId,bounds:page.viewportSize() })
+    const { windowId } = await session.send('Browser.getWindowForTarget'), { width,height } = page.viewportSize()
+    await session.send('Browser.setWindowBounds',{ windowId,bounds:{ width,height:height + 120 } })
   } finally { await session.detach() }
 }
 export const trusted = (page,path,body) => page.evaluate(async ([path,body]) => {
@@ -28,22 +30,24 @@ export const trusted = (page,path,body) => page.evaluate(async ([path,body]) => 
     headers:{ 'Content-Type':'application/json','X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session') } })
   return reply.json()
 },[path,body])
-// Chrome routes the pointer into a new sandbox a few frames after it is painted.
-export async function press(page,target) {
+// Chrome routes the pointer into a new sandbox a few frames after it is painted. `x`: where to meet it. The first few
+// pixels of a page belong to the divider beside it.
+export async function press(page,target,x = 4) {
   for (let i = 0; i < 100; i++) {
-    await target.hover({ position:{ x:4 + i % 2,y:4 } })
+    await target.hover({ position:{ x:x + i % 2,y:4 } })
     if (await target.evaluate(el => el.matches(':hover'))) return target.click()
     await page.waitForTimeout(50)
   }
   assert.fail('The application frame never received the pointer')
 }
 
-// A throwaway profile with developer mode on and the M4 samples signed, in one owner window.
-export async function begin(t) {
+// A throwaway profile with developer mode on and the M4 samples signed, in one owner window. `extra`: more of the
+// environment the Host starts in. `samples:false`: as Longe comes, without either.
+export async function begin(t,{ extra = {},samples = true } = {}) {
   assert.ok(chrome,'The local machine needs a system Chrome or Chromium binary')
   mkdirSync(report,{ recursive:true })
   const dir = mkdtempSync(join(tmpdir(),'longe-wiring-'))
-  const env = { ...process.env,LONGE_DEV_HOME:join(dir,'profile'),LONGE_TEST_FILE:join(dir,'entry'),LONGE_DEV_PREBUILT:'1',PATH:dir+':'+process.env.PATH }
+  const env = { ...process.env,...extra,LONGE_DEV_HOME:join(dir,'profile'),LONGE_TEST_FILE:join(dir,'entry'),LONGE_DEV_PREBUILT:'1',PATH:dir+':'+process.env.PATH }
   // The only test adapter: the system opener writes the one-time address here instead of starting a browser.
   writeFileSync(join(dir,process.platform === 'darwin' ? 'open' : 'xdg-open'),'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n',{ mode:0o700 })
   const run = (...args) => JSON.parse(execFileSync(args[0],args.slice(1),{ cwd:root,env,encoding:'utf8' })).result
@@ -71,6 +75,7 @@ export async function begin(t) {
   })
   own.page = await own.context.newPage()
   await own.page.goto(readFileSync(env.LONGE_TEST_FILE,'utf8'))
+  if (!samples) return own
   await own.page.getByRole('switch',{ name:'开发者模式',exact:true }).click()
   await modal(own.page).getByRole('button',{ name:'打开开发者模式',exact:true }).click()
   await modal(own.page).waitFor({ state:'hidden' })
@@ -173,7 +178,7 @@ export async function until(done,what) {
     await new Promise(go => setTimeout(go,50))
   }
 }
-// The product ships no wiring plan and no application with a worker yet. The same Host, records and page run with
+// The product ships no wiring plan yet, and nothing in it fails on purpose. The same Host, records and page run with
 // what is supplied from outside, on the profile `begin` made.
 export async function fixture(t,own,args) {
   if (own.up) own.run('bash','build/local.sh','down')
