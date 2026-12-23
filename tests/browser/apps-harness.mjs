@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -14,6 +14,7 @@ export const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.en
   '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 export const app = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+export const bench = page => page.frameLocator('#surface iframe[title="Agent 工作台"]')
 export async function fitWindow(page) {
   if (process.platform !== 'darwin') return
   const session = await page.context().newCDPSession(page)
@@ -143,6 +144,35 @@ export async function shots(page,name,scope,widths = [1120,390]) {
   await page.evaluate(() => { document.getElementById('layout').classList.remove('dark'); document.documentElement.style.colorScheme = '' })
   await page.setViewportSize({ width:1120,height:700 })
 }
+// The application with a background program, one version of it, in the folder the fixture reads as Longe's own
+// catalogue. `mode` makes that version fail in one way.
+export const shelved = '后台随记'
+export const shelf = own => join(own.dir,'shelf')
+export function ship(own,version,mode) {
+  const program = join(root,'tests/Longe.AppWorker.Sample/bin/Debug/net10.0')
+  const folder = join(shelf(own),'notes'), source = join(root,'tests/applications/worker-notes')
+  assert.ok(existsSync(join(program,'Longe.AppWorker.Sample.dll')),'Build tests/Longe.AppWorker.Sample first')
+  rmSync(folder,{ recursive:true,force:true })
+  mkdirSync(join(folder,'program'),{ recursive:true })
+  for (const file of readdirSync(program).filter(f => f.endsWith('.dll'))) cpSync(join(program,file),join(folder,'program',file))
+  if (mode) writeFileSync(join(folder,'program','mode.' + mode + '.dll'),mode)
+  const manifest = JSON.parse(readFileSync(join(source,'longe-plugin.json'),'utf8'))
+  writeFileSync(join(folder,'longe-plugin.json'),JSON.stringify({ ...manifest,version }))
+  cpSync(join(source,'notes.html'),join(folder,'notes.html'))
+}
+// 「随附应用」, as the owner presses it. With one on offer that is its preview, with more it is the list.
+export async function take(page) {
+  await page.locator('#firstBundled:visible,#bundled:visible').first().click()
+  await modal(page).locator('#actions button').first().waitFor().catch(async error => {
+    throw new Error('Nothing opened: ' + await page.locator('#note').textContent() + ' / ' + await modal(page).textContent(),{ cause:error })
+  })
+}
+export async function until(done,what) {
+  for (let i = 0; !await done(); i++) {
+    assert.ok(i < 300,'Still waiting: ' + what)
+    await new Promise(go => setTimeout(go,50))
+  }
+}
 // The product ships no wiring plan and no application with a worker yet. The same Host, records and page run with
 // what is supplied from outside, on the profile `begin` made.
 export async function fixture(t,own,args) {
@@ -159,30 +189,48 @@ export async function fixture(t,own,args) {
     if (host && host.exitCode === null && host.signalCode === null) { host.kill(signal); await exited }
   }
   t.after(() => end())
-  const start = async () => {
+  // `home`: opened from the Longe icon. Otherwise from the one for 应用管理. More windows open at the same moment.
+  const start = async ({ home = false,windows = 1 } = {}) => {
     const out = openSync(log,'a',0o600)
     host = spawn('dotnet',[dll,...args],{ cwd:root,env:{ ...own.env,DOTNET_ENVIRONMENT:'Development',ASPNETCORE_ENVIRONMENT:'Development' },stdio:['ignore',out,out] })
     exited = new Promise(done => host.once('exit',done))
-    let entry
-    for (let i = 0; !entry; i++) {
+    const entries = []
+    const enter = () => {
+      own.run('./lg','login','--open',...(home ? [] : ['--apps']),'--write')
+      entries.push(readFileSync(own.env.LONGE_TEST_FILE,'utf8'))
+    }
+    for (let i = 0; !entries.length; i++) {
       assert.ok(i < 100 && host.exitCode === null,'The fixture host did not start: ' + readFileSync(log,'utf8').slice(-600))
       await new Promise(done => setTimeout(done,150))
-      try { own.run('./lg','login','--open','--apps','--write'); entry = readFileSync(own.env.LONGE_TEST_FILE,'utf8') } catch { /* still starting */ }
+      try { enter() } catch { /* still starting */ }
     }
+    while (entries.length < windows) enter()
     context = await own.browser.newContext({ viewport:{ width:1120,height:700 },locale:'zh-CN',reducedMotion:'reduce',acceptDownloads:true })
     context.setDefaultTimeout(12000)
-    const origin = new URL(entry).origin
+    const origin = new URL(entries[0]).origin
+    own.posts = []
     context.on('page',p => p.on('pageerror',e => own.errors.push(e.message)))
+    context.on('request',request => { if (request.method() === 'POST') own.posts.push(new URL(request.url()).pathname) })
+    // Every dialog a page opens, from the first moment on.
+    await context.addInitScript(() => {
+      const show = HTMLDialogElement.prototype.showModal
+      window.asked = []
+      HTMLDialogElement.prototype.showModal = function() { window.asked.push(this.id); return show.call(this) }
+    })
     await context.route('**/*',route => {
       if (new URL(route.request().url()).origin === origin) return route.continue()
       own.outside.push(route.request().url())
       return route.abort()
     })
-    const page = await context.newPage()
-    await page.goto(entry)
-    await page.locator('#add:visible,#first:visible').first().waitFor()
-    return page
+    const pages = await Promise.all(entries.map(async entry => {
+      const page = await context.newPage()
+      await page.goto(entry)
+      if (home) await bench(page).locator('#input').waitFor({ timeout:60000 })
+      else await page.locator('#add:visible,#first:visible').first().waitFor()
+      return page
+    }))
+    return windows > 1 ? pages : pages[0]
   }
   // `signal`: how the one before it ends.
-  return { start,end,again:async signal => { await end(signal); return start() } }
+  return { start,end,again:async (signal,options) => { await end(signal); return start(options) } }
 }
