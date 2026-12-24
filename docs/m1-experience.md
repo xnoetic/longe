@@ -2,7 +2,7 @@
 
 [本机操作](m1-start.md) · [验收记录](m1-verification.md) · [应用契约](local-package.md) · [M1 规划](build-order.md)
 
-此页保留 M1 当时的截图和操作名称。M2 打开 Longe 直接进入预装工作台，左栏是项目与会话，应用从顶栏进入，布局在「设置」中调整。查看[当前的操作步骤](m1-start.md)和[经典工作台](workbench-classic.md)。
+此页保留 M1 当时的截图和操作名称。M2 打开 Longe 直接进入预装工作台，左栏是项目与会话，应用从窗口底部的案头进入，布局在「设置」中调整。查看[当前的操作步骤](m1-start.md)和[经典工作台](workbench-classic.md)。
 
 ## 写随记时，顺手记待办
 

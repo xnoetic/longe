@@ -36,7 +36,8 @@
 | `Formal/LiupeiReins.lean`、`Formal/LiupeiReinsVectors.lean` | 工作台 D-47、D-58 与 R-34、R-36 第 6 款、R-40 至 R-43 的六辔 Agent 只读办事模型：第零关分流、八格与六辔读数、约定卡确认、升格门槛、留余与收束、交付卡徽章、察传与察今。对应的条文按 D-98 撤回，代码拆掉之前照旧回放 |
 | `Formal/Admission.lean`、`Formal/AdmissionVectors.lean` | 宿主 R-11 至 R-15、R-22、R-24、R-29 的单包准入模型：各项都过才准入、答复原因的次序、不支持的声明逐项列出、开发者模式只放宽受信签名者和试验接口、契约版本范围不跨主版本且推出的版本唯一、接口声明写法与未登记 `longe.` 接口拒收、升级不改数据版本、卸载后重装与升级判定相同且数据版本不明又保存过内容时不生效（D-74）、打包与安装用同一判定 |
 | `Formal/Dependencies.lean`、`Formal/DependenciesVectors.lean` | 宿主 R-16 至 R-21 的依赖模型：跨应用复核通过的每一步都保持依赖在场、无环、普通应用不依赖靠开发者模式安装的应用；冲突的两个动作任意次序至多一方生效；启动复核不让依赖它的应用失去依赖 |
-| `Formal/DeveloperMode.lean`、`Formal/DeveloperModeVectors.lean` | 宿主 R-22、R-23、R-25 的开发者模式模型：只有本机用户确认才打开、关闭时停用靠它安装的应用且不让其他应用失去依赖、任意次开关都不让应用自行启用、同版本重装只在模式打开时可以、启动复核清掉过时写法和未登记的试验接口 |
+| `Formal/DeveloperMode.lean`、`Formal/DeveloperModeVectors.lean` | 宿主 R-22、R-23、R-25、R-47 的开发者模式模型：关掉以后只有本机用户确认才再打开、关闭时停用靠它安装的应用且不让其他应用失去依赖、没有选过时默认打开而关过的任意次重启都还是关着、记录读不出来不放宽（R-47）、任意次开关都不让应用自行启用、同版本重装只在模式打开时可以、启动复核清掉过时写法和未登记的试验接口 |
+| `Formal/LocalAgent.lean`、`Formal/LocalAgentVectors.lean` | 工作台 R-50、R-51、R-53 的本机 Agent 模型：由它做的回合，去向、许可和点名都是同一位，外壳在、程序在；这样的回合从不带写文件、技能、规则和计划；页面自己点不了名，受信界面点的只用一次；换回 Longe Agent 时许可收回。启动参数是不是真的只给了只读能力不在模型里 |
 | `Formal/Wiring.lean`、`Formal/WiringVectors.lean` | 宿主 R-30 至 R-36 的接线模型：没有经用户确认的安装和启动都不改变接线指向谁、确认了的接替只指向新装的那一款、能不能用只由同意和两边当前的记录推出、作废的同意不复活、变宽就停下、迟到的结果不交付、接线不拦停用。向量在 `Longe.Core` 的接线判定上回放 |
 | `Formal/TurnCheck.lean`、`Formal/TurnCheckVectors.lean` | 工作台 T-94 至 T-98、D-89 的回合核对决策模型：不碰范围优先警示红、改后失败与无命令不落中性、计划内验证须改后退出 0 且无 Shell 降级或收窄参数包装、永不输出「通过」/标绿 |
 | `Formal/ColdReview.lean`、`Formal/ColdReviewVectors.lean` | 工作台 R-22、D-85、D-89 的独立冷复核准入与隔离模型：协议层在所有访问模式下仅放行三只读探针、按端点与模型家族三档判跨源且同家族必判同源、智能路由/阻塞/未确认降级/未确认跨目的地/未确认同源一律拒绝 |

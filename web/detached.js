@@ -630,6 +630,8 @@ export async function startDetachedWindow({
       try {
         const value = await api('call', { key: view.appKey, generation: view.generation, token: payload.token, operation, edit })
         reply({ value })
+        // R-46. The desk in the main window shows what was just stored.
+        if (edit) changes.postMessage({ type: 'saved', key: view.appKey })
       } catch (error) {
         if (error.code === 'DENIED' || error.code === 'STALE') verifyLiveGeneration()
         reply({ error: error.code || 'DENIED' })

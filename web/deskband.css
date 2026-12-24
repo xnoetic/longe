@@ -218,7 +218,7 @@
 .deskFacts dt { font-size:var(--text-xs);color:var(--muted) }
 .deskFacts dd { margin:2px 0 0;font-size:var(--text-base) }
 #modal.apart { width:min(860px,calc(100vw - 32px));max-width:none }
-#modal.apart textarea { width:100%;height:min(46dvh,460px);padding:12px;resize:vertical;font-family:var(--font-mono);font-size:var(--text-xs);line-height:1.6;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--r);tab-size:2;white-space:pre;overflow:auto }
+#modal.apart textarea { width:100%;height:min(46dvh,460px);padding:12px;resize:vertical;font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--r);tab-size:2;white-space:pre;overflow:auto }
 .apartName { display:flex;align-items:center;gap:12px;font-size:var(--text-sm) }
 .apartName input { flex:1;min-width:0;height:36px;padding:0 10px;color:var(--ink);background:var(--card,var(--paper));border:1px solid var(--line);border-radius:var(--r) }
 .apartManifest summary { cursor:pointer;font-size:var(--text-sm) }

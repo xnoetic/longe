@@ -10,12 +10,14 @@ internal static class DeskRoutes
 {
     private sealed record Item(string Id,string PackageId,string Name,string Version,string[] Capabilities,string? Agent,bool? Ready,string? Destination);
     internal sealed record Pick(string Id);
+    // Applications first, then the Agents as the desk lists them.
+    private static readonly string[] Order=["notes","tasks",..LocalAgents.All.Select(k=>k.Id)];
 
     internal static void Map(WebApplication app,ApplicationCenter center)
     {
         // Built once from the files this Longe was built with. A request names an entry; it never names a folder.
         var root=Path.Combine(AppContext.BaseDirectory,"web","shelf");
-        var shelf=Directory.GetDirectories(root).Order(StringComparer.Ordinal).Select(folder=>(Id:Path.GetFileName(folder),
+        var shelf=Directory.GetDirectories(root).OrderBy(folder=>Array.IndexOf(Order,Path.GetFileName(folder))).Select(folder=>(Id:Path.GetFileName(folder),
             Manifest:JsonSerializer.Deserialize<ApplicationManifest>(File.ReadAllText(Path.Combine(folder,"longe-plugin.json")),
                 DevelopmentProfile.Json)!)).ToArray();
         app.MapGet("/api/shelf",(HttpRequest request)=>

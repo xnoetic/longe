@@ -120,11 +120,7 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   page.off('request',watch)
   await context.setOffline(false)
 
-  // R-22 (A-49, M4-22). The debug build starts with developer mode off; lg cannot turn it on.
-  // Open it the way the owner does, in 应用管理, before lg signs with the local development key.
-  await page.getByRole('switch',{name:'开发者模式',exact:true}).click()
-  await page.locator('#modal').getByRole('button',{name:'打开开发者模式',exact:true}).click()
-  await page.locator('#modal').waitFor({state:'hidden'})
+  // R-47 (A-49, D-101). A profile that never chose starts with developer mode on, so lg may sign.
   await page.locator('#developerBadge').waitFor()
   const [notes] = run('./lg','data','seed','--write').files
   const chooser = page.waitForEvent('filechooser')

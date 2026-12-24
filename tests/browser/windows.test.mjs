@@ -439,11 +439,7 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await page.locator('#first').waitFor()
   const mainWin = await windowInfo(page)
 
-  // R-22, M4-22 (A-49). The debug build starts with developer mode off and lg cannot open it.
-  // The owner opens it in 应用管理, through its one trusted confirmation, before lg signs.
-  await page.getByRole('switch', { name: '开发者模式', exact: true }).click()
-  await button(page.locator('#modal'), '打开开发者模式').click()
-  await page.locator('#modal').waitFor({ state: 'hidden' })
+  // R-47 (A-49, D-101). A profile that never chose starts with developer mode on, so lg may sign.
   await page.locator('#developerBadge').waitFor()
 
   // Install two signed apps: 随记 (notes) and 待办 (tasks).
@@ -496,6 +492,9 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   const storageDump = await notesPop.evaluate(() =>
     JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]))
   assert.equal(storageDump.includes(secretDraft), false, 'Shell storage must never store application content')
+
+  // R-46. The desk in the main window shows it without being opened again.
+  await page.locator('#deskTop').getByText(secretDraft, { exact: true }).waitFor()
 
   // Capture viewId before disable so we can verify late attach callback cannot resurrect it.
   const viewId = new URL(notesPop.url()).searchParams.get('view')

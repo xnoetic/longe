@@ -114,8 +114,8 @@ class LocalHost(unittest.TestCase):
                                                             headers=headers)["session"]
         return headers
 
-    # R-22, M4-22. The debug build starts with developer mode off. Locally signed packages need it on,
-    # and only the management UI switches it, after its own confirmation.
+    # R-22, R-47. On in a profile that never chose. Locally signed packages need it on, and only the
+    # management UI switches it back on, after its own confirmation.
     def developer(self):
         if not self.request("/api/developer")["enabled"]:
             mode = self.request("/api/developer", {"enabled": True, "confirmed": True}, auth=False, headers=self.ui())

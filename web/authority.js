@@ -495,7 +495,9 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       node('p','接下来这段会话由 '+seat.label+' 来做。它只看不写，改法会写给你。','ownerNote'),
       info('内容交给',seat.destination),
       info('一起交过去',data.history.length?'这段会话里你说过的话和已有的答复':'没有，这段会话还没开始'),
-      info('它能看的地方',state.bound?'这个项目的文件夹':'还没选项目，它在一个空文件夹里做'),
+      info('它在哪里做',state.bound?'这个项目的文件夹里':'还没选项目，它在一个空文件夹里做'),
+      // T-107. Longe keeps it from writing. It does not keep it from reading elsewhere.
+      node('p','Longe 拦得住它改文件，拦不住它读这个文件夹以外的文件。它读到的也会交过去。','ownerNote'),
       !seat.ready&&node('p','这台电脑上还没有找到 '+seat.label+'。可以先交给它，装好之后才能发送。','ownerWarning')
     ],[back(),commit('交给 '+seat.label,'route',{session,expected:data.seq,model:id,external:true,references:[],all:data.history.length>0})])
   }

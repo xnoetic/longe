@@ -19,7 +19,7 @@ export function createDeskband(ctx) {
   const canvas = band.querySelector('canvas'), toggle = document.getElementById('deskToggle')
   const line = document.getElementById('deskLine'), top = document.getElementById('deskTop')
   const panel = document.getElementById('deskStyles')
-  const previews = new Map()
+  const previews = new Map(), wrote = new Set()
   const roomy = () => innerHeight >= SHORT && innerWidth >= 480
   let tall = roomy(), wanted = true, hints = true, open = null, style = 'lacquer', steward = 'longe', ready = false, signature = '', painted = '', shelf = null, shelfRead = 0, passed = []
 
@@ -150,11 +150,13 @@ export function createDeskband(ctx) {
   async function look(app) {
     const stamp = app.installation.data?.revision ?? app.installation.revision
     const had = previews.get(app.key)
-    if (!app.installation.data?.saved || had?.stamp === stamp && Date.now()-had.at < 4000) return
-    previews.set(app.key,{ stamp,at:Date.now(),text:had?.text || '' })
+    if (!app.installation.data?.saved && !wrote.has(app.key) || had?.stamp === stamp && Date.now()-had.at < 4000) return
+    const reading = { stamp,at:Date.now(),text:had?.text || '' }
+    previews.set(app.key,reading)
     try {
       const { text } = await api('export/'+app.key)
-      if (had?.text === text) return
+      // A later read has taken over, or nothing changed.
+      if (previews.get(app.key) !== reading || had?.text === text) return
       previews.set(app.key,{ stamp,at:Date.now(),text })
       draw(true)
     } catch { /* 没有内容可看，磁贴照常能打开。 */ }
@@ -412,7 +414,7 @@ export function createDeskband(ctx) {
     const fact = (name,text) => { const row = node('div');row.append(node('dt',name),node('dd',text));facts.append(row) }
     fact('以后的新会话','默认由 '+a.label+' 来做，内容会交给 '+({ longe:'你在 Longe 里接的模型',codex:'OpenAI',claude:'Anthropic',pi:'你在 pi 里选的那家' })[id])
     fact('已有的会话','不动，还是原来那位接着做')
-    fact('动手之前',id === 'longe' ? '按你选的访问权限问你' : '它只看不写，改法写给你')
+    fact('动手之前',id === 'longe' ? '按你选的访问权限问你' : '它只看不写，改法写给你。Longe 拦不住它读项目以外的文件')
     fact(from,'留在案头上当帮手，随时可以换回来')
     modal('请 '+a.label+' 来管案头',[facts],[button('先不换',close,'secondary'),button('请它来管',async () => {
       close()
@@ -463,6 +465,13 @@ export function createDeskband(ctx) {
 
   return {
     addAgent, addApp, stylePicker,
+    // R-46. Something was just stored, here or in a window of its own. Only this tile reads again.
+    saved(key) {
+      const app = present().find(a => a.key === key), had = previews.get(key)
+      wrote.add(key)
+      if (had) had.stamp = null
+      if (app && open && !band.hidden) look(app)
+    },
     update() {
       const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing()
       if (band.hidden === show) { band.hidden = !show;if (show) shape() }

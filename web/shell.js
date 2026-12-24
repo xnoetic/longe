@@ -2598,6 +2598,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       try {
         const value = await api('call',{ key:target.key,generation:target.generation,token:payload.token,operation,edit })
         reply({ value })
+        if (edit) {
+          if (!isDetachedWindow) deskband.saved(target.key)
+          changes.postMessage({ type:'saved',key:target.key })
+        }
       } catch (error) { reply({ error:error.code || 'DENIED' }) }
     }
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
@@ -2886,6 +2890,7 @@ if (!isDetachedWindow) {
     if (connection.ended) return
     if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
     if (event.data?.type === 'storage') { storage.accept(event.data.snapshot);return }
+    if (event.data?.type === 'saved') { deskband.saved(event.data.key);return }
     if (event.data==='preferences') { readPreferences();return }
     if (event.data==='developer') { readDeveloper().catch(report);return }
     if (event.data==='rail') { readRail();return }
