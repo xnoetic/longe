@@ -121,6 +121,14 @@ class LocalHost(unittest.TestCase):
             mode = self.request("/api/developer", {"enabled": True, "confirmed": True}, auth=False, headers=self.ui())
             self.assertTrue(mode["enabled"])
 
+    # R-47, D-101. On without a record of any choice. The owner closes it once in the management UI.
+    def closed(self):
+        self.assertTrue(self.request("/api/developer")["enabled"])
+        self.assertFalse((self.home / "developer-mode.json").exists())
+        mode = self.request("/api/developer", {"enabled": False, "confirmed": True}, auth=False, headers=self.ui())
+        self.assertFalse(mode["enabled"])
+        self.assertTrue((self.home / "developer-mode.json").exists())
+
     def samples(self):
         self.developer()
         result = self.command("./lg", "data", "seed", "--write")["result"]
@@ -484,7 +492,7 @@ class LocalHost(unittest.TestCase):
 
     def test_r22_r24_developer_mode_belongs_to_the_management_ui(self):
         self.start()
-        self.assertFalse(self.request("/api/developer")["enabled"])
+        self.closed()
         src = self.root / "tests/applications/notebook"
         out = self.home.parent / "closed.longe"
         # M4-16, R-24. With the mode off, lg packs nothing and creates no key.
@@ -520,6 +528,7 @@ class LocalHost(unittest.TestCase):
 
     def test_m4_seed_reproduces_dependency_and_refusal_samples(self):
         self.start()
+        self.closed()
         self.assertEqual(self.command("./lg", "data", "seed", "m4", "--write", expected=1)["code"], "DENIED")
         self.developer()
         seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]
