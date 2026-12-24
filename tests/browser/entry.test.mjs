@@ -1529,6 +1529,13 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   // UI item 4. A filled half marks the page in the side panel. An outline offers the panel.
   for (const list of ['#deskband','#opened'])
     assert.equal(await at(list+' [aria-label="待办，在辅助栏"] use').getAttribute('href'),'#i-beside')
+  // S-49 / R-46. No Agent is installed here: no empty card on the desk, and no divider in front of the names.
+  assert.equal(await at('#deskTop .deskCrew').count(),0)
+  await click('#deskToggle')
+  await at('#deskband .deskName').first().waitFor()
+  assert.equal(await at('#deskband .deskGap').count(),0)
+  await click('#deskToggle')
+  await at('#deskTop .deskTile').first().waitFor()
   await panelEdges('left','right')
   await image('pair-1440')
   // S-6 / A-34 / D-67. Help & Tutorial embeds directly inside full-screen Settings (#settingsPage → 帮助与教程), leaving live panes untouched.

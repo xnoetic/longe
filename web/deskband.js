@@ -275,10 +275,10 @@ export function createDeskband(ctx) {
     } else {
       const group = node('span',null,'deskAgents')
       for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
-      names.append(group)
+      if (group.childElementCount) names.append(group)
     }
     if (!open && apps.length) {
-      names.append(node('i',null,'deskGap'))
+      if (names.childElementCount) names.append(node('i',null,'deskGap'))
       for (const app of apps) names.append(appButton(app))
     }
     const place = button(null,() => showPanel(),'icon deskPlace')
@@ -296,7 +296,8 @@ export function createDeskband(ctx) {
     plus.setAttribute('aria-label',plus.title)
     add.append(plus)
     const scroll = top.querySelector('.deskTiles')?.scrollLeft || 0
-    top.replaceChildren(crew(),list,add)
+    // 一位 Agent 都没有时，不留一张空卡片。
+    top.replaceChildren(...(roster().length ? [crew()] : []),list,add)
     list.scrollLeft = scroll
     const { waiting,busy } = activity()
     band.dataset.state = waiting.length ? 'asks' : busy.length ? 'busy' : ''
