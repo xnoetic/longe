@@ -99,6 +99,7 @@ async function review(page,file) {
   const trigger = page.locator('#first:visible,#add:visible').first()
   const chooser = page.waitForEvent('filechooser')
   await trigger.click()
+  await modal(page).getByRole('button',{ name:'从文件添加',exact:true }).click()
   await (await chooser).setFiles(file)
   await modal(page).locator('#actions button').first().waitFor()
 }
@@ -109,7 +110,6 @@ async function install(own,name,heading,page = own.page) {
 }
 async function manage(page) {
   await page.locator('#openApps').click()
-  await page.locator('#manage').click()
   await page.locator('#list').waitFor()
 }
 async function visit(page,name) {

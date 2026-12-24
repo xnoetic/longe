@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Codex</title>
+<style>
+/* 这一页就是这位 Agent 的名片。改完重新装上，案头上就是你改过的样子。 */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;max-width:720px;padding:clamp(20px,5vw,48px);color:#252621;background:#fff;
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:18px;padding-bottom:22px;border-bottom:1px solid #e6e5de }
+header svg { width:44px;height:44px;flex:none;fill:#0f6f69 }
+h1 { margin:0;font-size:24px;font-weight:620;line-height:1.35 }
+header p { margin:2px 0 0;color:#64675e;font-size:14px }
+dl { margin:0 }
+dl > div { display:grid;grid-template-columns:7em 1fr;gap:16px;padding:14px 0;border-bottom:1px solid #efeee9 }
+dt { color:#64675e;font-size:14px }
+dd { margin:0 }
+h2 { margin:28px 0 8px;font-size:14px;font-weight:600 }
+code { display:block;padding:12px 14px;border-radius:8px;background:#f6f5f1;font:13px/1.65 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all }
+p.note { margin:8px 0 0;color:#64675e;font-size:13px }
+@media (max-width:520px) { dl > div { grid-template-columns:1fr;gap:2px } }
+@media (prefers-color-scheme:dark) {
+  :root { color-scheme:dark;background:#0f1418 }
+  body { color:#e5eaee;background:#0f1418 }
+  header p,dt,p.note { color:#aeb5bb }
+  code { background:#1a2127 }
+  * { border-color:#28313a !important }
+}
+</style></head><body>
+<header><svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="sky" x1="9" y1="1" x2="14" y2="23" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#b9a4ff"/><stop offset=".5" stop-color="#6f7dff"/><stop offset="1" stop-color="#3b3ff2"/></linearGradient></defs><path fill="url(#sky)" d="M6.2 5.6a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM12.2 8a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM13.1 14.4a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM8 18.4a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM2 16a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM1.1 9.6a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM4.6 12a7.4 7.4 0 1 0 14.8 0a7.4 7.4 0 1 0 -14.8 0z"/><path fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M7.6 8.2l2.7 3.8-2.7 3.8M13 15.8h4.2"/></svg><div><h1>Codex</h1><p>OpenAI 做的编程 Agent。</p></div></header>
+<dl><div><dt>源码</dt><dd>github.com/openai/codex，Apache-2.0，可以看、可以改。</dd></div><div><dt>用谁的账号</dt><dd>用你在这台电脑上登录好的 Codex。Longe 不读取也不保存你的登录信息。</dd></div><div><dt>内容交给谁</dt><dd>你交代的话，和它为了做事读到的文件，会发给 OpenAI。</dd></div><div><dt>能做什么</dt><dd>只看不写。它在只读沙箱里跑，改法写给你，由你决定。</dd></div><div><dt>要留意</dt><dd>只读沙箱挡得住改文件，挡不住它读这个项目以外的文件。你给 Codex 写过的设置、规则和外接工具，这里一律不加载，因为它们会自己跑命令。</dd></div></dl>
+<h2>Longe 是这样叫它起来的</h2>
+<code>codex exec --json --ephemeral --skip-git-repo-check -s read-only --ignore-user-config --ignore-rules --disable apps --disable plugins --disable hooks --disable browser_use --disable computer_use -</code>
+<p class="note">这一行写死在 Longe 里，改这一页不会改变它。</p>
+<h2>还没装过它</h2>
+<code>npm install -g @openai/codex</code>
+<h2>还没登录</h2>
+<code>codex login</code>
+</body></html>

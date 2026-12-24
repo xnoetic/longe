@@ -14,6 +14,9 @@ public sealed record PackageSource(string Identity, string Publisher, string Fin
 {
     // R-11, R-22. This Longe's facts at the moment of each check: developer mode and the registries.
     public Func<HostFacts> Facts { get; init; } = () => HostFacts.Closed;
+    // R-48. The same checks and the same key, as if developer mode were on: only for showing the owner what is inside.
+    // Nothing is installed, enabled or run on its answer.
+    public Func<SignedBundle?, VerifiedPackage?> Look { get; init; } = _ => null;
     // R-13, R-25. Why a recorded copy no longer passes admission: the repair reason. Null when it passes.
     public Func<SignedBundle?, string?> Diagnose { get; init; } = _ => "BAD_PACKAGE";
 }

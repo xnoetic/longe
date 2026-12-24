@@ -15,7 +15,14 @@ internal sealed record ShellPreferences(
     string? UserInstructionsDir=null,
     bool AutoCleanupArtifacts=false,
     DateTimeOffset? LastCleanupAt=null,
-    long? LastCleanupBytes=null);
+    long? LastCleanupBytes=null,
+    // R-46, R-50, workbench R-53: how the desk looks, whether it is open, the reminder, and who keeps it.
+    string DeskStyle="lacquer",
+    bool DeskOpen=true,
+    bool DeskHints=true,
+    string Steward="longe",
+    // R-50. What the owner does not want to be reminded of again. Marks computed in the window, never a title.
+    string[]? DeskPassed=null);
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -28,7 +35,12 @@ internal sealed record ShellPreferencesPatch(
     bool? ShowSolarTermName=null,
     string? UserInstructionsDir=null,
     bool ClearUserInstructionsDir=false,
-    bool? AutoCleanupArtifacts=null);
+    bool? AutoCleanupArtifacts=null,
+    string? DeskStyle=null,
+    bool? DeskOpen=null,
+    bool? DeskHints=null,
+    string? Steward=null,
+    string? DeskPass=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -37,6 +49,7 @@ internal sealed record ShellPreferencesPatch(
 internal sealed class ShellSettings(string home)
 {
     private const string Name="shell-preferences-v1.json";
+    private const int MaxPassed=60;
     private readonly Lock gate=new();
 
     internal ShellPreferences Read()
@@ -45,7 +58,7 @@ internal sealed class ShellSettings(string home)
         {
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(false,0);
-            var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,4096);
+            var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,8192);
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
@@ -90,7 +103,13 @@ internal sealed class ShellSettings(string home)
                 nextUserDir,
                 patch.AutoCleanupArtifacts ?? current.AutoCleanupArtifacts,
                 current.LastCleanupAt,
-                current.LastCleanupBytes);
+                current.LastCleanupBytes,
+                patch.DeskStyle ?? current.DeskStyle,
+                patch.DeskOpen ?? current.DeskOpen,
+                patch.DeskHints ?? current.DeskHints,
+                patch.Steward ?? current.Steward,
+                patch.DeskPass is not { } pass || current.DeskPassed?.Contains(pass)==true ? current.DeskPassed :
+                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass]);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
@@ -136,6 +155,8 @@ internal sealed class ShellSettings(string home)
         a.ChatWidth==b.ChatWidth && a.SendShortcut==b.SendShortcut && a.TerminalFontSize==b.TerminalFontSize &&
         a.ShowSolarTermName==b.ShowSolarTermName && a.UserInstructionsDir==b.UserInstructionsDir &&
         a.AutoCleanupArtifacts==b.AutoCleanupArtifacts &&
+        a.DeskStyle==b.DeskStyle && a.DeskOpen==b.DeskOpen && a.DeskHints==b.DeskHints && a.Steward==b.Steward &&
+        (a.DeskPassed ?? []).SequenceEqual(b.DeskPassed ?? []) &&
         a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
 
     private static bool Valid(ShellPreferences value) =>
@@ -143,6 +164,10 @@ internal sealed class ShellSettings(string home)
         value.ChatWidth is "standard" or "wide" &&
         value.SendShortcut is "enter" or "mod-enter" &&
         value.TerminalFontSize is >=12 and <=16 &&
+        value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo" &&
+        value.Steward is "longe" or "codex" or "claude" or "pi" &&
+        (value.DeskPassed==null || value.DeskPassed.Length<=MaxPassed &&
+            value.DeskPassed.All(p=>p is {Length:14} && p.All(char.IsAsciiHexDigitLower))) &&
         (value.UserInstructionsDir==null || (value.UserInstructionsDir.Length<=1024 &&
             !value.UserInstructionsDir.Contains('\0') && Path.IsPathRooted(value.UserInstructionsDir) &&
             !value.UserInstructionsDir.Split('/').Any(p=>p is ".git" or ".ssh" or ".gnupg" or ".aws" or ".config" or ".kube")));

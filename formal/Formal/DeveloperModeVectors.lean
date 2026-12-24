@@ -6,7 +6,8 @@ import Formal.DependenciesVectors
 
 * `switch`：打开、关闭开发者模式。期望值写成「结果|模式|各应用状态」；
 * `version`：升级、同版本重装或版本冲突；
-* `relies`：一个包是否靠开发者模式安装。
+* `relies`：一个包是否靠开发者模式安装；
+* `boot`：启动时从没有、写着开或关、读不出来的记录推出的模式。
 -/
 namespace Formal.DeveloperMode
 
@@ -75,8 +76,14 @@ def reliesVectors : List String :=
       vec "relies" s!"{signerName s}-{if xs.isEmpty then "formal" else "experimental"}"
         [("signer", strJson (signerName s)), ("experimental", listJson strJson xs)] (boolJson (reliesOnMode p))
 
+def storedCases : List (String × Stored) :=
+  [("missing", .missing), ("on", .written true), ("off", .written false), ("unreadable", .unreadable)]
+
+def bootVectors : List String :=
+  storedCases.map fun (n, s) => vec "boot" n [("stored", strJson n)] (boolJson (boot s))
+
 def vectorFile : VectorFile :=
   { fileName := "developer-mode-vectors.json"
-    vectors := switchVectors ++ versionVectors ++ reliesVectors }
+    vectors := switchVectors ++ versionVectors ++ reliesVectors ++ bootVectors }
 
 end Formal.DeveloperMode

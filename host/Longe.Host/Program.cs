@@ -17,7 +17,9 @@ try
     await runtime.StartAsync();
     var settings=new ShellSettings(home);
     var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir);
+    services.Steward=()=>settings.Read().Steward;
     await using var center = new ApplicationCenter(home,runtime,services,health);
+    services.RunningApps=center.RunningPackages;
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
     await using var cleaner=new StorageCleaner(home,health,settings,
@@ -29,6 +31,7 @@ try
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
     WiringRoutes.Map(app,access,center);
+    DeskRoutes.Map(app,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));

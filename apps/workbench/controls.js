@@ -239,7 +239,7 @@ async function chooseExcerpt(row){
   const data=await call('reference',{session,source:row.session})
   if(aborted||session!==current||input.value!==draft)throw Error('STALE')
   const choices=data.items.map(item=>{
-    const label=item.kind==='accepted'?'你':item.kind==='plan'?'计划':'Longe Agent'
+    const label=item.kind==='accepted'?'你':item.kind==='plan'?'计划':'Agent'
     const choice=node('details',null,'excerpt')
     const insert=button('插入这段原文',()=>{
       if(aborted||current!==session||input.value!==draft)throw Error('STALE')
@@ -255,7 +255,7 @@ function commands(){
   return [
     ['plan','切换到计划模式或调整访问权限',()=>present('access')],
     ['permission','切换访问权限（计划 / 默认 / 允许编辑 / 完全访问）',()=>present('access')],
-    ['agent','切换执行者（Longe Agent / 六辔 Agent）',agentMenu],
+    ['agent','换一位 Agent',agentMenu],
     ['model','选择这段会话使用的模型',()=>present('model')],
     ['models','管理模型提供方和智能路由',()=>present('models')],
     ['compact','整理上下文，保留原始记录',compact],

@@ -244,6 +244,9 @@ public sealed partial class AgentDesk
             hasProviders=providers?.HasProviders ?? false,
             models=available.Select(DescribeRouteModel),
             snapshots=available.Select(m=>ResolveSnapshot(m,grant,false,editor)),
+            // R-51. Read by the trusted page that asks the owner before a conversation changes hands.
+            seats=adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
+                .Select(a=>new {a.Profile.Id,a.Profile.Label,a.Profile.Destination,ready=a.Found}),
             history=ContextView.Candidates(s),
             kept=grant.External ? History(s,View(s)).Select(h=>h.Seq) : null,
             sources=grant.Materials.Select(m=>m.Source)
@@ -272,8 +275,8 @@ public sealed partial class AgentDesk
                 reasoningEfforts=rm.Descriptor.ReasoningEfforts,defaultReasoningEffort=rm.Descriptor.DefaultReasoningEffort,
                 key=rm.KeyState,disabled=rm.Disabled,suspended=rm.Suspended,hidden=!rm.Visible
             };
-        var source=model is PracticeModel ? "practice" : "opencode-go";
-        var group=model is PracticeModel ? "本机练习" : "OpenCode Go（计量验收）";
+        var source=model is PracticeModel ? "practice" : model is LocalAgent ? "local-agent" : "opencode-go";
+        var group=model is PracticeModel ? "本机练习" : model is LocalAgent ? "本机 Agent" : "OpenCode Go（计量验收）";
         return new
         {
             p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
@@ -281,6 +284,14 @@ public sealed partial class AgentDesk
             description=(string?)null,reasoningEfforts=Array.Empty<string>(),
             defaultReasoningEffort=(string?)null,key=(string?)null
         };
+    }
+
+    // R-51. The owner named this one on the desk, where its destination was shown. The page then opens the
+    // conversation; without this it cannot hand anything to a local agent by itself.
+    private object Nod(NodInput input)
+    {
+        nod=Local(input.Agent)?.Kind.Id ?? throw new DeskError("BAD_INPUT");
+        return new {agent=nod};
     }
 
     private object Route(RouteInput input)
@@ -294,9 +305,9 @@ public sealed partial class AgentDesk
         var effort=input.SetReasoningEffort ? input.ReasoningEffort ?? "" : null;
         var model=adapters.GetValueOrDefault(input.Model) ?? providers?.Find(input.Model,effort,forNew:input.Model!=s.Model) ??
             throw new DeskError("MODEL");
-        if (!s.Tutorial && model is PracticeModel) throw new DeskError("NO_ROUTE");
+        if (!s.Tutorial && model is PracticeModel || s.Tutorial && model is LocalAgent) throw new DeskError("NO_ROUTE");
         // D-66: hidden models may be named explicitly; disabled ones only remain on their existing session.
-        if (input.Model!=s.Model && providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
+        if (input.Model!=s.Model && providers!=null && model is not LocalAgent && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
         if (model is RouteModel checkedRoute && input.SetReasoningEffort && input.ReasoningEffort!=null &&
             !checkedRoute.SupportsEffort(input.ReasoningEffort)) throw new DeskError("UNSUPPORTED");

@@ -453,6 +453,7 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
     await trigger.waitFor({ state: 'visible' })
     const chooser = page.waitForEvent('filechooser')
     await trigger.click()
+    await button(page.locator('#modal'), '从文件添加').click()
     await (await chooser).setFiles(pkg)
     await button(page.locator('#modal'), '确认安装').click()
     await page.locator('#modal').waitFor({ state: 'hidden' })
@@ -466,8 +467,8 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await notesFrame.getByRole('status').filter({ hasText: '已保存' }).waitFor()
 
   // Open 待办 in main window too so both apps are mounted.
-  await page.locator('#openApps').click()
-  await page.locator('#pinned').getByRole('button', { name: '待办', exact: true }).click()
+  if (await page.locator('#deskband').getAttribute('data-open') === 'false') await page.locator('#deskToggle').press('Enter')
+  await page.locator('#deskTop').getByRole('button', { name: '打开待办', exact: true }).click()
   const tasksFrame = appFrame(page)
   await tasksFrame.getByText('已打开', { exact: true }).waitFor()
 

@@ -150,7 +150,10 @@ async function sizes(page, name, widths=[1120,390,320]) {
 }
 async function selectFile(page,path,heading,button) {
   const pick = page.waitForEvent('filechooser')
+  // 「添加应用」 asks where from. 「重装」 and 「选择安装包」 already know it is a file.
+  const adding = await button.evaluate(b=>['first','add'].includes(b.id))
   await button.click()
+  if (adding) await page.locator('#modal').getByRole('button',{name:'从文件添加',exact:true}).click()
   await (await pick).setFiles(path)
   await page.locator('#modal[open]').waitFor()
   await text(page,'#heading',heading)
@@ -180,15 +183,36 @@ async function openNote(page,name = '随记') {
 async function library(page) {
   if (await page.locator('#rail[aria-modal=true]').isVisible()) await page.keyboard.press('Escape')
   await page.locator('#openApps').click()
-  await page.locator('#manage').click()
 }
-// R-22, M4-22 (A-49). The debug build starts with developer mode off, and lg neither opens it nor
-// signs while it is off. The owner opens it here, in 应用管理, through its one trusted confirmation.
-async function developerMode(page) {
+// The band opens applications. In 应用管理 it steps aside and the list opens them. A small window folds
+// the band to one line of names. A name that does not fit there is one unfold away.
+async function fromBand(page,name,side=false) {
+  if (!side && await page.locator('#library').isVisible()) return row(page,name).getByRole('button',{name:'打开'}).click()
+  const band = page.locator('#deskband')
+  await band.waitFor()
+  const folded = await band.getAttribute('data-open')==='false', fold = async open => {
+    await page.locator('#deskToggle').press('Enter')
+    await page.locator('#deskband[data-open='+open+']').waitFor()
+  }
+  const short = band.locator('.deskName').getByText(name,{exact:true})
+  if (folded && !side && await short.isVisible()) return short.click()
+  if (folded) await fold(true)
+  const tile = band.locator('.deskTile').filter({has:page.locator('.deskOpen b').getByText(name,{exact:true})})
+  if (side) {
+    await tile.hover()
+    await tile.locator('.deskMore').click()
+    await page.getByRole('menuitem',{name:'并排打开',exact:true}).click()
+  } else await tile.locator('.deskOpen').click()
+  if (folded) await fold(false)
+}
+// R-47 (A-49). A profile that never chose starts with developer mode on, and says so. lg signs only then.
+const developerMode = page => page.locator('#developerBadge').waitFor()
+// R-22. Once closed, only the owner opens it again, in 应用管理, through its one trusted confirmation.
+async function reopenDeveloper(page) {
   await page.getByRole('switch',{name:'开发者模式',exact:true}).click()
   await dialogAction(page,'打开开发者模式')
   await page.locator('#modal').waitFor({state:'hidden'})
-  await page.locator('#developerBadge').waitFor()
+  await developerMode(page)
 }
 // A newly attached sandbox can paint before headless Chrome routes the pointer into it.
 // A click in that gap lands on the Host's iframe element and is lost. The same gap, a few
@@ -1503,7 +1527,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await pair()
   assert.ok(!await at('#pickSide').isVisible())
   // UI item 4. A filled half marks the page in the side panel. An outline offers the panel.
-  for (const list of ['#pinned','#opened'])
+  for (const list of ['#deskband','#opened'])
     assert.equal(await at(list+' [aria-label="待办，在辅助栏"] use').getAttribute('href'),'#i-beside')
   await panelEdges('left','right')
   await image('pair-1440')
@@ -1539,26 +1563,23 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   assert.ok(await at('#pickSide').isVisible())
   assert.equal((await at('#pickSide').innerText()).trim(),'更换')
-  // D-27, D-67. The apps icon only marks the apps menu, its management entry, and Settings → 应用管理.
+  // D-27, D-67. The apps icon only marks the way into 应用管理 and Settings → 应用管理.
   assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps','manage','settingsTab-apps'])
-  assert.equal(await at('#manage use[href="#i-adjust"]').count(),0)
-  assert.equal(await at('#rail .appLink,#rail #manage').count(),0)
+    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps','settingsTab-apps'])
+  assert.equal(await at('#rail .appLink').count(),0)
   await click('#runtime')
   await at('#runtimeDialog').waitFor()
   assert.ok(await at('#runtimeDialog').isVisible() && await at(side).isVisible())
   assert.equal(await at('#runtimeDialog #reload').isVisible(),true)
   await page.mouse.click(8, 8)
   await at('#runtimeDialog').waitFor({state:'hidden'})
-  await click('#openApps')
-  await at('#pinned .appLink').getByText('随记',{exact:true}).click()
+  await fromBand(page,'随记')
   await pair()
   assert.equal(opens,2)
   await click('#pickSide')
   await at('#sideChoices').getByRole('button',{name:'选择资料摘录并排打开'}).click()
   await beside(page).getByLabel('正文').fill('另一份摘录')
-  await click('#openApps')
-  await at('#pinned').getByRole('button',{name:'在辅助栏打开待办'}).click()
+  await fromBand(page,'待办',true)
   await pair()
   assert.equal(await at('#surface iframe').count(),3)
   await at('#hideRail').press('Enter')
@@ -1702,8 +1723,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
       await page.keyboard.press('Escape')
       assert.equal(await at('#toggleNav').getAttribute('aria-expanded'),'false')
       assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
-      await click('#openApps')
-      await at('#pinned .appLink').getByText('随记',{exact:true}).click()
+      await fromBand(page,'随记')
       assert.ok(!await at('#rail').isVisible())
       await click('#showPages')
       await at('#pageList').getByRole('button',{name:'随记',exact:true}).click()
@@ -1754,8 +1774,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     await install(page,another(run,dir,'dev.longe.'+id,name),name)
   await at('#search').fill('访谈')
   assert.equal(await at('#list article').count(),1)
-  assert.equal(await at('#pinned .appLink').count(),5)
+  // 应用管理 already lists everything, so the band steps aside.
+  assert.equal(await at('#deskband').isVisible(),false)
   await at('#search').clear()
+  assert.equal(await at('#list article').count(),6)
   await click('#runtime')
   await at('#runtimeDialog').waitFor()
   await page.mouse.click(8, 8)
@@ -1764,8 +1786,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await image('library-1440')
   await page.setViewportSize({width:820,height:800})
   for (const name of ['待办','资料摘录','访谈纪要','项目周报','选题草稿']) {
-    await click('#openApps')
-    await at('#pinned .appLink').getByText(name,{exact:true}).click()
+    await fromBand(page,name)
     await at(main+' iframe[title="'+name+'"]').waitFor()
     await frame(page).getByText('已打开',{exact:true}).waitFor()
   }
@@ -1783,8 +1804,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await image('pages-820')
   await at('#pageList .placeName').filter({hasText:'待办'}).click()
   await frame(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
-  await click('#openApps')
-  await at('#pinned .appLink').getByText('选题草稿',{exact:true}).click()
+  await fromBand(page,'选题草稿')
   assert.equal(await frame(page).getByLabel('正文').inputValue(),'只在当前窗口保留的输入')
   await click('#showPages')
   await at('#pageList').getByRole('button',{name:'关闭选题草稿的页面'}).click()
@@ -2186,7 +2206,17 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
 
   const page = await open('#first')
   const toggle = page.getByRole('switch',{name:'开发者模式',exact:true})
-  // M4-22. Off by default: no mark anywhere, no packing, and the switch is in management.
+  // R-47 (A-49, D-101). On from the first start, marked, and only looking leaves no record of a choice.
+  const record = join(dir,'profile/developer-mode.json')
+  await developerMode(page)
+  assert.equal((await mode(page)).enabled,true)
+  assert.equal(await toggle.getAttribute('aria-checked'),'true')
+  assert.equal(existsSync(record),false)
+  // The owner closes it once. It stays closed: no mark anywhere, no packing, and the switch is in management.
+  await toggle.click()
+  await dialogAction(page,'关闭开发者模式')
+  await page.locator('#developerBadge').waitFor({state:'hidden'})
+  assert.equal(existsSync(record),true)
   assert.equal((await mode(page)).enabled,false)
   assert.equal(await toggle.getAttribute('aria-checked'),'false')
   assert.equal(await page.locator('#developerBadge').isVisible(),false)
@@ -2412,7 +2442,7 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   assert.equal(readFileSync(await (await download).path(),'utf8'),'开发版里写的草稿')
   await page.keyboard.press('Escape')
   // Opening it again enables nothing by itself. Each one is enabled from its own row, in order.
-  await developerMode(page)
+  await reopenDeveloper(page)
   for (const name of ['随记','读书笔记']) await row(page,name).getByText('已停用',{exact:true}).waitFor()
   assert.equal(stateFor(run).state,'disabled')
   // R-17. The dependent cannot come back before what it depends on, and says so first.

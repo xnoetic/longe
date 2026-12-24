@@ -9,20 +9,24 @@ public sealed record DeveloperModeRecord(bool Enabled, string[] Closing)
 {
     public const string File = "developer-mode.json";
 
-    /// <summary>R-22. A missing or unreadable switch is closed: the default never relaxes anything.</summary>
+    /// <summary>R-47, D-101. A profile that never chose starts with the mode on. An unreadable record is closed: a
+    /// damaged file never relaxes anything. Reading writes nothing.</summary>
     public static DeveloperModeRecord Read(string home)
     {
         try
         {
+            if (!DevelopmentProfile.Stored(home,File)) return new(DeveloperMode.Boot(DeveloperModeStored.Missing),[]);
             var value = DevelopmentProfile.Load<DeveloperModeRecord>(home,File,64 * 1024);
             if (value.Closing is not { } closing ||
                 !closing.All(key => key is { Length: 64 } && key.All(char.IsAsciiHexDigitLower)))
-                return new(false,[]);
+                return new(DeveloperMode.Boot(DeveloperModeStored.Unreadable),[]);
             // Normalize any corrupted (Enabled: false, Closing: non-empty) record into the explicit Closing state.
-            return closing.Length > 0 ? new(true,closing) : new(value.Enabled,[]);
+            return closing.Length > 0 ? new(true,closing) :
+                new(DeveloperMode.Boot(value.Enabled ? DeveloperModeStored.On : DeveloperModeStored.Off),[]);
         }
         catch (Exception error) when (error is IOException or System.Text.Json.JsonException or
-            UnauthorizedAccessException or InvalidDataException or ArgumentException) { return new(false,[]); }
+            UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        { return new(DeveloperMode.Boot(DeveloperModeStored.Unreadable),[]); }
     }
 
     /// <summary>Explicit 3-state phase: Off (false, []), On (true, []), Closing (true, non-empty).

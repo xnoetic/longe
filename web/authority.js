@@ -483,6 +483,22 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     await call(method,typeof args==='function'?args():args)
     finish(true)
   },cls,true)
+  // Workbench R-51, S-85. Content leaves its present destination here, so only the owner does this.
+  async function agent(){
+    resetViewClass()
+    const id='agent:'+material
+    const state=await snapshot()
+    const data=await call('handoff',{session})
+    const seat=data.seats?.find(s=>s.id===id)
+    if(!seat)throw {code:'AGENT_AWAY'}
+    page('交给 '+seat.label,[
+      node('p','接下来这段会话由 '+seat.label+' 来做。它只看不写，改法会写给你。','ownerNote'),
+      info('内容交给',seat.destination),
+      info('一起交过去',data.history.length?'这段会话里你说过的话和已有的答复':'没有，这段会话还没开始'),
+      info('它能看的地方',state.bound?'这个项目的文件夹':'还没选项目，它在一个空文件夹里做'),
+      !seat.ready&&node('p','这台电脑上还没有找到 '+seat.label+'。可以先交给它，装好之后才能发送。','ownerWarning')
+    ],[back(),commit('交给 '+seat.label,'route',{session,expected:data.seq,model:id,external:true,references:[],all:data.history.length>0})])
+  }
   async function editor(){
     resetViewClass()
     const value=await call('editor',{action:'inspect'})
@@ -1083,6 +1099,6 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     ])
   }
   // Not awaited: a view closed during its first read is over at once, however long that read takes.
-  run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
+  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
   return result
 }

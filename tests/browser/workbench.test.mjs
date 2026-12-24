@@ -272,7 +272,6 @@ async function say(page,text,wait=true){
 }
 async function management(page){
   await page.locator('#openApps').click()
-  await page.locator('#manage').click()
   await page.locator('#library').waitFor()
 }
 async function checkGeometry(page,width,height,owner=false){
@@ -780,7 +779,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal(state().length,1)
   assert.equal(state()[0].installation.receiptCount,1)
   assert.equal(state()[0].installation.state,'active')
-  assert.equal(await page.locator('#rail .appLink,#rail #manage').count(),0)
+  assert.equal(await page.locator('#rail .appLink').count(),0)
   assert.equal(await page.locator('#projects .session').count(),0)
   assert.equal(await page.locator('#newSession').isEnabled(),true)
   assert.doesNotMatch(await page.locator('#projects').innerText(),/正在读取/)
@@ -797,11 +796,13 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   })
   await checkGeometry(page,1440,900)
   await shot(page,'home-1440')
+  // The top entry goes straight to 应用管理. Applications open from the band, which steps aside there.
   await page.locator('#openApps').press('Enter')
-  await page.locator('#appsMenu').waitFor()
-  assert.equal(await page.locator('#appsMenu .appLink').count(),1)
+  await page.locator('#library').waitFor()
+  assert.equal(await page.locator('#deskband').isVisible(),false)
   await shot(page,'apps-menu')
-  await page.keyboard.press('Escape')
+  await openApp(page)
+  assert.equal(await page.locator('#deskband').isVisible(),true)
   const first='整理发布清单，先核对变更范围'
   await input.fill(first)
   await input.press('Enter')
@@ -1589,7 +1590,7 @@ test('D-27 / simultaneous first launch, deliberate disable and removal never rev
       await page.locator('#library').waitFor()
       assert.equal(await page.locator('#surface iframe').count(),0)
       assert.deepEqual(installation(),original)
-      assert.equal(await page.locator('#rail .appLink,#rail #manage').count(),0)
+      assert.equal(await page.locator('#rail .appLink').count(),0)
     }
     return page
   }
@@ -1627,13 +1628,13 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   // differently, depending on where Chrome cuts them into submissions. A CPU canvas has one result.
   const {launch,errors,outside}=await entry(t,{},['--disable-accelerated-2d-canvas'])
   const page=await launch(),desk=await openApp(page)
-  const input=desk.locator('#input'),trigger=page.locator('#almanac')
+  const input=desk.locator('#input'),trigger=page.locator('#termTop')
   const dial=page.locator('#seasonDial'),wheel=page.locator('#termWheel'),rail=page.locator('#rail')
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
   // Host S-6 / D-44. Small chips keep a 44px target, including one extended by ::after.
-  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#almanac','#openUsage','#runtime','#openSettings']
+  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#termTop','#openUsage','#runtime','#openSettings']
     .filter(selector=>{
       const el=document.querySelector(selector),box=el.getBoundingClientRect()
       const x=box.x+box.width/2,y=box.y+box.height/2
@@ -1694,20 +1695,21 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     assert.ok(h>0 && h<height*.29 && Math.abs(w/h-5)<.02)
   }
   const original=await picture(horizon)
-  // D-34. The entry is bare vertical lettering, with no icon, date or plate.
+  // D-34. The entry is bare lettering in the top-left corner, with no icon or date.
   const railPrint=page.locator('#railPainting'),railOriginal=await picture(railPrint)
   await trigger.hover()
   assert.deepEqual(await trigger.evaluate(el=>{
     const {writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle}=getComputedStyle(el)
     return [el.children.length,writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle]
-  }),[0,'vertical-rl','rgba(0, 0, 0, 0)','none','none','none'])
+  }),[0,'horizontal-tb','rgba(0, 0, 0, 0)','none','none','none'])
   // The whole window follows the dial: rail lettering, rail print and horizon.
   const tone=()=>page.locator('#layout').evaluate(el=>el.style.getPropertyValue('--tone'))
   const springTone=await tone()
   const borrowed=async name=>{
     await page.locator('#layout[data-term="'+name+'"]').waitFor()
     assert.equal(await page.locator('#dialName').textContent(),name)
-    assert.equal(await trigger.textContent(),name)
+    // The corner keeps the day's own term. The dial only previews.
+    assert.equal(await trigger.textContent(),'雨水')
     assert.match(await wheel.getAttribute('aria-valuetext'),new RegExp('^'+name+' \\d{4}\\.'))
   }
   const restored=async()=>{
@@ -1900,13 +1902,15 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await page.keyboard.press('Escape')
   await dial.waitFor({state:'hidden'})
   await page.setViewportSize({width:980,height:340})
-  await trigger.waitFor({state:'hidden'})
+  // The corner entry does not depend on how much room the rail has left.
+  assert.equal(await trigger.isVisible(),true)
   assert.ok(await page.locator('#navigator').evaluate(n=>n.scrollHeight<=n.clientHeight+1))
-  await page.setViewportSize({width:390,height:844})
-  await page.locator('#toggleNav').click()
-  // Escape folds one thing at a time: the dial first, then the drawer.
+  // The narrowest bar has no room for the entry. The dial itself still fits.
+  await page.setViewportSize({width:500,height:844})
   await trigger.click()
   await dial.waitFor()
+  await page.setViewportSize({width:390,height:844})
+  await trigger.waitFor({state:'hidden'})
   const small=await wheel.boundingBox()
   assert.ok(small.x>0 && small.x+small.width<390 && Math.abs(small.y+small.height/2-422)<1)
   await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
@@ -1914,6 +1918,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
   await page.keyboard.press('Escape')
   await dial.waitFor({state:'hidden'})
+  await page.locator('#toggleNav').click()
   await rail.waitFor()
   await page.keyboard.press('Escape')
   await rail.waitFor({state:'hidden'})
@@ -2062,7 +2067,6 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   assert.equal(await focused(),'甲的交接安排')
   // Opening a conversation from the rail with the keyboard while viewing management stays in the rail.
   await page.locator('#openApps').click()
-  await page.locator('#manage').click()
   await page.locator('#library').waitFor()
   await two.tab('甲的交接安排')
   await page.keyboard.press('Enter')
@@ -2108,7 +2112,6 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
   // Narrow window + management -> opening from the keyboard drawer also lands on #toggleNav.
   await page.locator('#openApps').click()
-  await page.locator('#manage').click()
   await page.locator('#library').waitFor()
   await page.locator('#toggleNav').press('Enter')
   await two.tab('乙要分步整理')
@@ -2223,11 +2226,6 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   assert.notEqual(await page.evaluate(()=>document.activeElement?.id),'title')
   await setTheme(page,true)
   await desk.locator('html[data-theme=dark]').waitFor()
-  await page.locator('#openApps').click()
-  await page.locator('#appsMenu').waitFor()
-  const activeBg=await page.locator('#appsMenu .railItem:has([aria-current])').evaluate(n=>getComputedStyle(n).backgroundColor)
-  assert.notEqual(activeBg,'rgb(229, 228, 221)')
-  await page.keyboard.press('Escape')
   await shot(page,'classic-dark')
   await setTheme(page,false)
   await desk.locator('html[data-theme=light]').waitFor()
@@ -5294,8 +5292,8 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   const desk=await openApp(page)
   await checkGeometry(page,1280,800)
 
-  // Left-rail 24 solar term name (#almanac) is visible by default; top-right never shows tutorial button.
-  await page.locator('#almanac').waitFor({state:'visible'})
+  // The 24 solar term name in the top-left corner (#termTop) is visible by default; top-right never shows tutorial button.
+  await page.locator('#termTop').waitFor({state:'visible'})
   assert.equal(await desk.locator('#tutorial').count(),0)
   assert.equal(await page.locator('#workbar #openHelp, #workbar #tutorial').count(),0)
   assert.equal(await page.locator('#health').count(),0)
@@ -5370,18 +5368,18 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await sp.locator('#showLandscape').check()
   await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('noLandscape'))
 
-  // Toggle left-rail 24 solar term name off: hides #almanac and disables solar dial entry while keeping landscape visible.
+  // Toggle the 24 solar term name off: hides #termTop and disables solar dial entry while keeping landscape visible.
   assert.equal(await sp.locator('#showSolarTermName').isChecked(),true)
   assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
   await sp.locator('#showSolarTermName').uncheck()
-  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  await page.waitForFunction(()=>document.getElementById('termTop').hidden===true)
   assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),true)
   assert.equal(await page.evaluate(()=>document.getElementById('layout').classList.contains('noLandscape')),false)
   await sp.locator('#showSolarTermName').check()
-  await page.waitForFunction(()=>document.getElementById('almanac').hidden===false)
+  await page.waitForFunction(()=>document.getElementById('termTop').hidden===false)
   assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
   await sp.locator('#showSolarTermName').uncheck()
-  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  await page.waitForFunction(()=>document.getElementById('termTop').hidden===true)
 
   await sp.locator('#chatWidthControl').getByRole('button',{name:'宽屏'}).click()
   await desk.locator('html[data-chat-width=wide]').waitFor()
@@ -5435,10 +5433,10 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await shot(page,'settings-mobile-390')
   await checkGeometry(page,1280,800)
 
-  // Exit Settings via Esc -> workbench draft preserved, #almanac hidden (dial unreachable), and bare Enter inserts newline under mod-enter mode!
+  // Exit Settings via Esc -> workbench draft preserved, #termTop hidden (dial unreachable), and bare Enter inserts newline under mod-enter mode!
   await page.keyboard.press('Escape')
   await sp.waitFor({state:'hidden'})
-  assert.equal(await page.locator('#almanac').isVisible(),false)
+  assert.equal(await page.locator('#termTop').isVisible(),false)
   assert.equal(await page.locator('#seasonDial').evaluate(d=>d.open),false)
   assert.equal(await input.inputValue(),'设置验证草稿')
   await input.focus()
@@ -5453,8 +5451,8 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   const fresh=await launch()
   const nextDesk=await openApp(fresh)
   await nextDesk.locator('html[data-chat-width=wide]').waitFor()
-  await fresh.waitForFunction(()=>document.getElementById('almanac').hidden===true)
-  assert.equal(await fresh.locator('#almanac').isVisible(),false)
+  await fresh.waitForFunction(()=>document.getElementById('termTop').hidden===true)
+  assert.equal(await fresh.locator('#termTop').isVisible(),false)
   await fresh.locator('#openSettings').click()
   await fresh.locator('#settingsPage').waitFor()
   assert.equal(await fresh.locator('#sendShortcutControl button').nth(1).getAttribute('aria-pressed'),'true')

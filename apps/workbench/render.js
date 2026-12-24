@@ -29,7 +29,38 @@ const glyphs={
   sparkle:'M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z',
   check:'m4 12 5 5L20 6',wrap:'M3 6h18M3 12h14a3 3 0 0 1 0 6h-6m2-3-3 3 3 3M3 18h3'
 }
+// T-106. Drawn after the marks of Codex, Claude Code and pi, only to tell which one it is.
+const brands={
+  brandCodex:[['M6.2 5.6a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM12.2 8a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM13.1 14.4a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM8 18.4a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM2 16a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM1.1 9.6a4.9 4.9 0 1 0 9.8 0a4.9 4.9 0 1 0 -9.8 0zM4.6 12a7.4 7.4 0 1 0 14.8 0a7.4 7.4 0 1 0 -14.8 0z',['#b9a4ff','#6f7dff','#3b3ff2']],['M7.6 8.2l2.7 3.8-2.7 3.8M13 15.8h4.2',null]],
+  brandClaude:[['M12.9 11.6L8.6 1.4L7.4 .9L6.1 1.6L5.9 3L11.1 12.4zM12.9 12.2L15.3 2L14.8 .9L13.5 .8L12.6 1.7L11.1 11.8zM12.7 12.6L19.8 5.1L19.9 3.8L18.8 3L17.5 3.4L11.3 11.4zM12.2 12.9L22.4 11.1L23.2 10.3L22.9 9.1L21.7 8.7L11.8 11.1zM11.8 12.9L22 15.7L23.2 15.1L23.4 13.8L22.4 12.9L12.2 11.1zM11.4 12.7L19.3 19.9L20.4 20L21.1 19.1L20.7 17.9L12.6 11.3zM11.1 12.4L15.4 21.7L16.4 22.3L17.4 21.7L17.5 20.5L12.9 11.6zM11.1 11.9L10.1 22.2L10.8 23.3L12.1 23.2L12.9 22.2L12.9 12.1zM11.2 11.5L5.4 20L5.5 21.2L6.6 21.8L7.7 21.2L12.8 12.5zM11.5 11.2L3.1 16.4L2.6 17.5L3.3 18.4L4.6 18.3L12.5 12.8zM12 11.1L1.6 10.5L.6 11.1L.7 12.3L1.8 13L12 12.9zM12.5 11.2L4 4.9L2.8 5L2.1 6.1L2.6 7.3L11.5 12.8z','#d97757']],
+  brandPi:[['M2 2h15v10h-5v5H7v5H2zM7 7v5h5V7zM17 12h5v10h-5z','currentColor']]
+}
+let skies=0
+function brand(name){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg')
+  const add=(parent,tag,values)=>{
+    const item=document.createElementNS(ns,tag)
+    for(const [key,value] of Object.entries(values))item.setAttribute(key,value)
+    parent.append(item)
+    return item
+  }
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  svg.dataset.glyph=name
+  for(const [d,paint] of brands[name]){
+    if(!paint){add(svg,'path',{d,fill:'none',stroke:'#fff','stroke-width':1.9});continue}
+    let fill=paint
+    if(Array.isArray(paint)){
+      const sky=add(add(svg,'defs',{}),'linearGradient',{id:'agentSky'+(++skies),x1:9,y1:1,x2:14,y2:23,gradientUnits:'userSpaceOnUse'})
+      paint.forEach((color,i)=>add(sky,'stop',{offset:[0,.5,1][i],'stop-color':color}))
+      fill='url(#'+sky.id+')'
+    }
+    add(svg,'path',{d,fill,stroke:'none','fill-rule':name==='brandPi'?'evenodd':'nonzero'})
+  }
+  return svg
+}
 function symbol(name){
+  if(Object.hasOwn(brands,name))return brand(name)
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
   const path=document.createElementNS(svg.namespaceURI,'path')
   svg.setAttribute('viewBox','0 0 24 24')

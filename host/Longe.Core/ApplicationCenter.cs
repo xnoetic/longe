@@ -329,6 +329,13 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             lease : null;
     }
 
+    /// <summary>Workbench R-50. Package ids of the applications running now. Takes no application's Gate, so a
+    /// service may ask while its own application is being served.</summary>
+    public string[] RunningPackages() => slots.Where(p =>
+            p.Value.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
+            runtime.Lookup(p.Key) is { Stopping.IsCancellationRequested:false })
+        .Select(p => p.Value.Label.Identity.Split('@')[0]).ToArray();
+
     public CenterView State()
     {
         var summary = new List<AppSummary>();

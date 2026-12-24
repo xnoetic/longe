@@ -124,7 +124,7 @@ public sealed partial class CenterScenarios
             (true, "agent@1", "review decide access coldReviewPreview coldReviewStart hostVerifyPreview hostVerify normsCheckupPreview normsCheckupStart"),
             (true, "materials@1", "select grant revoke picker practice project folder material artifact preview"),
             (true, "documents@1", "editor publication"),
-            (true, "models@1", "providers provider handoff route suggest usage"),
+            (true, "models@1", "providers provider handoff route suggest usage nod"),
         };
         var count = 0;
         foreach (var (owner, service, methods) in expected)

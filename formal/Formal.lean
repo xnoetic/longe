@@ -36,3 +36,5 @@ import Formal.WorkerLifecycle
 import Formal.WorkerLifecycleVectors
 import Formal.Wiring
 import Formal.WiringVectors
+import Formal.LocalAgent
+import Formal.LocalAgentVectors

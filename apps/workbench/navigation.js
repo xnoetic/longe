@@ -106,15 +106,17 @@ async function startSession(request={}){
     if(projectSession&&!workspace)throw Error('STALE')
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
     const filled=!!input.value||!!draftFiles().length
-    const blanks=rows.filter(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
-    if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
+    const blanks=rows.filter(r=>r.blank&&(!nextSeat||(r.agent||'longe')===nextSeat)&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
+    if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))&&
+      (!nextSeat||session&&nextSeat===activeAgentId())){
       takeFocus()
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
     const from=carry&&unsent&&session&&filled&&!spare?.hasDraft?{session,version,text:input.value,files:draftFiles()}:null
     if(spare)await choose(spare.session)
-    else await choose(null,projectSession?{projectSession}:{empty:true})
+    // R-51. The owner's word covers this one conversation, so it is created now and not when the first words are sent.
+    else await choose(null,projectSession||nextSeat?{projectSession}:{empty:true})
     if(from&&session!==from.session&&!input.value){
       // Keep the original until the new place has saved the same text.
       input.value=from.text
@@ -127,6 +129,7 @@ async function startSession(request={}){
     }else if(spare?.hasDraft&&session===spare.session)toast('已找回这里未发送的草稿')
   }finally{
     starting=false
+    nextSeat=null
     actions()
     const next=queuedStart
     queuedStart=null
@@ -345,7 +348,13 @@ async function workspaceAction(selection){
   }
   if(selection.action==='new'){
     if(unsettled()){ queuedOpen=selection; return }
-    await startSession({projectSession:selection.projectSession})
+    // S-85, R-53. The owner named one on the desk: a new conversation with that agent.
+    if(selection.agent){
+      await list()
+      nextSeat=agentChoices().some(a=>a.id===selection.agent)?selection.agent:null
+    }
+    await startSession({projectSession:selection.projectSession,clean:!!selection.text})
+    if(selection.text&&!input.value)insertText(selection.text)
   }
 }
 function sessionOptions(){

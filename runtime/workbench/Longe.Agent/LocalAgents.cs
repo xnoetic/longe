@@ -1,0 +1,305 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace Longe.Agent;
+
+/// <summary>D-101, R-50..R-53. The person's own Codex, Claude Code or pi, seated as the Agent of a conversation.
+/// They read and answer and never write: Longe cannot yet ask before each of their changes (#125). Longe neither
+/// reads nor keeps their sign-in.</summary>
+public static class LocalAgents
+{
+    public const string Prefix="agent:";
+    public sealed record Kind(string Id,string Package,string Label,string Program,string Destination,string Description);
+    public static readonly Kind[] All=
+    [
+        new("codex","ai.longe.agent.codex","Codex","codex","OpenAI，经你本机登录的 Codex","用你本机登录的 Codex，只看不写"),
+        new("claude","ai.longe.agent.claude","Claude Code","claude","Anthropic，经你本机登录的 Claude Code","用你本机登录的 Claude Code，只看不写"),
+        new("pi","ai.longe.agent.pi","pi","pi","你在 pi 里选定的模型提供方","用你本机装好的 pi，只看不写")
+    ];
+    /// <summary>The local agent a conversation's destination names, or null for Longe's own agents.</summary>
+    public static string? Seat(string? model)=>model?.StartsWith(Prefix,StringComparison.Ordinal)==true ? model[Prefix.Length..] : null;
+    public static Kind? Named(string? id)=>All.FirstOrDefault(k=>k.Id==id);
+
+    // A launch from the desktop has a short PATH. These are the usual places a person installs such tools.
+    private static readonly Lazy<string[]> Folders=new(()=>
+    {
+        var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return [..(Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator,StringSplitOptions.RemoveEmptyEntries)
+            .Where(Path.IsPathFullyQualified),"/opt/homebrew/bin","/usr/local/bin",Path.Combine(home,".local/bin"),
+            Path.Combine(home,".bun/bin"),Path.Combine(home,".cargo/bin"),"/usr/bin","/bin"];
+    });
+    internal static string SearchPath=>string.Join(Path.PathSeparator,Folders.Value.Distinct(StringComparer.Ordinal));
+    public static string? Find(string program)=>Folders.Value.Select(f=>Path.Combine(f,program)).FirstOrDefault(File.Exists);
+}
+
+/// <summary>R-50, R-51, R-53. Who does a message or a new conversation, as pure decisions. Modelled in
+/// <c>formal/Formal/LocalAgent.lean</c>; the vectors replay on these two functions and on the desk itself.</summary>
+public static class LocalAgentRules
+{
+    private static bool Local(string? id)=>LocalAgents.Named(id)!=null;
+
+    /// <summary>R-50. Null when the message may go ahead: to the local agent in the seat, or, without one, to the
+    /// rules of Longe's own agents. Otherwise the first reason it may not.</summary>
+    public static string? Judge(string? seat,string? consent,string? named,bool write,bool skill,bool rules,bool plan,
+        Func<string,bool> running,Func<string,bool> found)
+    {
+        if (seat==null) return Local(named) ? "BAD_INPUT" : null;
+        if (named!=null && named!=seat || write || skill || rules || plan) return "BAD_INPUT";
+        if (consent!=seat) return "NO_ROUTE";
+        return !running(seat) ? "AGENT_AWAY" : !found(seat) ? "AGENT_MISSING" : null;
+    }
+
+    /// <summary>R-51, R-53. Who does a new conversation. Naming a local agent only counts when the owner has just
+    /// named it on the trusted surface, or chose it to keep the desk.</summary>
+    public static (string? Seat,string? Refused) Open(string? steward,string? nod,string? named,Func<string,bool> running)
+    {
+        if (named is "longe" or "liupei") return (null,null);
+        if (named!=null)
+            return named!=nod && named!=steward ? (null,"NO_ROUTE") : running(named) ? (named,null) : (null,"AGENT_AWAY");
+        return (Local(steward) && running(steward!) ? steward : null,null);
+    }
+}
+
+internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<string>>? present,
+    Func<string,string?>? find=null,string? folder=null,TimeSpan? limit=null) : IModel
+{
+    private readonly Func<string,string?> locate=find ?? LocalAgents.Find;
+    internal LocalAgents.Kind Kind=>kind;
+    public ModelProfile Profile { get; }=new(LocalAgents.Prefix+kind.Id,kind.Label,kind.Destination,true,200000,16384,
+        SupportsTools:false,MaxInput:512*1024);
+    // R-9. It has already used the person's own account. Longe never repeats the call by itself.
+    public bool AllowRetry=>false;
+    internal bool Running=>present?.Invoke().Contains(kind.Package)==true;
+    internal bool Found=>locate(kind.Program)!=null;
+    internal LocalAgent In(string? root)=>new(kind,present,find,root,limit);
+
+    // R-52. Fixed here: an installed application, a message or a project cannot change what is started or with which
+    // rights. None of the three loads the settings, hooks, rules, extensions or outside tools written for it elsewhere:
+    // those run commands of their own, and then reading only would not hold. A version that does not know one of these
+    // arguments stops at once, and Longe reports AGENT_VERSION instead of trying with fewer.
+    internal static string[] Arguments(string id)=>id switch
+    {
+        "codex"=>["exec","--json","--ephemeral","--skip-git-repo-check","-s","read-only","--ignore-user-config","--ignore-rules",
+            "--disable","apps","--disable","plugins","--disable","hooks","--disable","browser_use","--disable","computer_use","-"],
+        "claude"=>["-p","--output-format","stream-json","--verbose","--include-partial-messages","--no-session-persistence",
+            "--restricted","--strict-mcp-config","--tools","Read,Grep,Glob"],
+        _=>["--mode","json","--no-session","--no-extensions","--no-mcp","--no-approve","--tools","read,grep,find,ls","--print"]
+    };
+
+    private static readonly string[] Passed=["HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","LC_CTYPE","TMPDIR",
+        "HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy",
+        "CODEX_HOME","CLAUDE_CONFIG_DIR","PI_CODING_AGENT_DIR"];
+
+    private static string Prompt(Turn turn)
+    {
+        var text=new StringBuilder("""
+            你在用户的 Longe 工作台里做事，这次只看不写：可以读当前文件夹里的内容，不要改文件，也不要运行会改动东西的命令。
+            需要改动时，把改法写清楚交给用户。用用户说话的语言，先说结论，用大白话。
+
+            """);
+        var past=turn.Messages.Skip(1).ToArray();
+        foreach (var line in past)
+        {
+            if (line.Role is not ("user" or "assistant") || line.Content.Length==0) continue;
+            text.Append('\n').Append(ReferenceEquals(line,past[^1]) ? "用户这次说：" : line.Role=="user" ? "用户之前说：" : "之前的答复：")
+                .Append('\n').Append(line.Content).Append('\n');
+            foreach (var file in line.Files ?? [])
+                if (!file.Stamp.Image && file.Data is { } data)
+                    text.Append("\n附件「").Append(file.Stamp.Name).Append("」：\n").Append(Wire.Utf8.GetString(data)).Append('\n');
+        }
+        return text.ToString();
+    }
+
+    public async Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+    {
+        var program=locate(kind.Program) ?? throw new ModelError("AGENT_MISSING",true);
+        // Without a project it works in a new empty folder, not in the person's home folder.
+        var spare=folder==null ? Directory.CreateTempSubdirectory("longe-agent-") : null;
+        var start=new ProcessStartInfo(program)
+        {
+            WorkingDirectory=folder ?? spare!.FullName,UseShellExecute=false,
+            RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardInputEncoding=Wire.Utf8,StandardOutputEncoding=Wire.Utf8,StandardErrorEncoding=Wire.Utf8
+        };
+        foreach (var item in Arguments(kind.Id)) start.ArgumentList.Add(item);
+        start.Environment.Clear();
+        foreach (var name in Passed)
+            if (Environment.GetEnvironmentVariable(name) is { Length:>0 } value) start.Environment[name]=value;
+        start.Environment["PATH"]=LocalAgents.SearchPath;
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
+        stop.CancelAfter(limit ?? TimeSpan.FromMinutes(15));
+        Process? process=null;
+        try
+        {
+            try { process=Process.Start(start); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { throw new ModelError("AGENT_MISSING",true); }
+            if (process==null) throw new ModelError("AGENT_MISSING",true);
+            using var stopping=stop.Token.Register(()=>Kill(process));
+            var problem=Tail(process.StandardError);
+            try
+            {
+                await process.StandardInput.WriteAsync(Prompt(turn).AsMemory(),stop.Token).ConfigureAwait(false);
+                process.StandardInput.Close();
+            }
+            catch (IOException) { }
+            var reading=new Reading(onText);
+            while (await process.StandardOutput.ReadLineAsync(stop.Token).ConfigureAwait(false) is { } line)
+                if (line.Length>1 && line[0]=='{') reading.Take(kind.Id,line);
+            await process.WaitForExitAsync(stop.Token).ConfigureAwait(false);
+            // A program it left behind may still hold this pipe. It must not hold up the answer.
+            var said=await problem.WaitAsync(stop.Token).ConfigureAwait(false);
+            var answer=reading.Answer.Trim();
+            if (reading.Failed!=null || process.ExitCode!=0 || answer.Length==0)
+                throw new ModelError(Cause(reading.Failed+"\n"+said,reading.Started),true,usage:reading.Used);
+            return new(answer,[],reading.Used ?? new(0,0));
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ModelError("AGENT_SLOW",true); }
+        finally
+        {
+            if (process!=null) { Kill(process); process.Dispose(); }
+            try { spare?.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // R-52. The program's own words only tell the cases apart. They are never shown, logged or stored.
+    private static string Cause(string text,bool started)=>
+        !started && Says(text,"unknown option","unexpected argument","unknown feature flag","unrecognized option","unknown argument") ? "AGENT_VERSION" :
+        Says(text,"not logged in","please log in","/login","login required","codex login",
+        "unauthorized","401","no api key","authentication") ? "AGENT_LOGIN" : "AGENT_FAILED";
+
+    private static bool Says(string text,params string[] words)=>words.Any(w=>text.Contains(w,StringComparison.OrdinalIgnoreCase));
+
+    private static void Kill(Process process)
+    {
+        try { if (!process.HasExited) process.Kill(entireProcessTree:true); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+    }
+
+    private static async Task<string> Tail(StreamReader from)
+    {
+        var kept="";
+        var buffer=new char[2048];
+        try
+        {
+            for (int n;(n=await from.ReadAsync(buffer).ConfigureAwait(false))>0;)
+                kept=(kept+new string(buffer,0,n)) is var all && all.Length>8192 ? all[^8192..] : all;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+        return kept;
+    }
+
+    // The three programs report one JSON object per line. Unknown lines are skipped.
+    private sealed class Reading(Action<string> onText)
+    {
+        // A line in its own format means it accepted the arguments and began.
+        internal bool Started { get; private set; }
+        internal string Answer { get; private set; }="";
+        internal string? Failed { get; private set; }
+        internal Usage? Used { get; private set; }
+        private bool fresh=true;
+
+        private void Say(string text) { if (text.Length==0) return; onText(text); fresh=text[^1]=='\n'; }
+        private void Look(string text)
+        {
+            text=string.Join(' ',text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
+            Say((fresh ? "" : "\n\n")+"› 在看 "+(text.Length>96 ? text[..96]+"…" : text)+"\n\n");
+        }
+        private static string Text(JsonElement e,string name)=>e.ValueKind==JsonValueKind.Object &&
+            e.TryGetProperty(name,out var v) && v.ValueKind==JsonValueKind.String ? v.GetString()! : "";
+        private static JsonElement Part(JsonElement e,string name)=>e.ValueKind==JsonValueKind.Object &&
+            e.TryGetProperty(name,out var v) ? v : default;
+        private static int Count(JsonElement e,params string[] names)
+        {
+            foreach (var name in names)
+                if (Part(e,name) is {ValueKind:JsonValueKind.Number} v && v.TryGetInt32(out var n) && n>=0) return n;
+            return 0;
+        }
+
+        internal void Take(string agent,string line)
+        {
+            JsonDocument document;
+            try { document=JsonDocument.Parse(line); }
+            catch (JsonException) { return; }
+            using (document)
+            {
+                var e=document.RootElement;
+                Started=true;
+                if (agent=="codex") Codex(e);
+                else if (agent=="claude") Claude(e);
+                else Pi(e);
+            }
+        }
+
+        private void Codex(JsonElement e)
+        {
+            var item=Part(e,"item");
+            switch (Text(e,"type"),Text(item,"type"))
+            {
+                case ("item.started","command_execution"): Look(Text(item,"command")); break;
+                case ("item.completed","agent_message"):
+                    Answer=Text(item,"text");
+                    Say(Answer+"\n\n");
+                    break;
+                case ("turn.completed",_):
+                    var used=Part(e,"usage");
+                    Used=new(Count(used,"input_tokens"),Count(used,"output_tokens"),Count(used,"reasoning_output_tokens"),
+                        CacheRead:Count(used,"cached_input_tokens"));
+                    break;
+                case ("turn.failed",_): Failed=Text(Part(e,"error"),"message")+" "; break;
+            }
+        }
+
+        private void Claude(JsonElement e)
+        {
+            switch (Text(e,"type"))
+            {
+                case "stream_event":
+                    if (Text(Part(Part(e,"event"),"delta"),"type")=="text_delta") Say(Text(Part(Part(e,"event"),"delta"),"text"));
+                    break;
+                case "assistant":
+                    if (Part(Part(e,"message"),"content") is {ValueKind:JsonValueKind.Array} parts)
+                        foreach (var part in parts.EnumerateArray())
+                            if (Text(part,"type")=="tool_use")
+                            {
+                                var asked=Part(part,"input");
+                                Look(Text(asked,"file_path") is {Length:>0} path ? Path.GetFileName(path) : Text(asked,"pattern"));
+                            }
+                    break;
+                case "result":
+                    var used=Part(e,"usage");
+                    var read=Count(used,"cache_read_input_tokens");
+                    Used=new(Count(used,"input_tokens")+read+Count(used,"cache_creation_input_tokens"),Count(used,"output_tokens"),CacheRead:read);
+                    if (Part(e,"is_error").ValueKind==JsonValueKind.True) Failed=Text(e,"result")+" ";
+                    else Answer=Text(e,"result");
+                    break;
+            }
+        }
+
+        private void Pi(JsonElement e)
+        {
+            switch (Text(e,"type"))
+            {
+                case "message_update":
+                    var update=Part(e,"assistantMessageEvent");
+                    if (Text(update,"type")=="text_delta") Say(Text(update,"delta"));
+                    break;
+                case "tool_execution_start":
+                    var asked=Part(e,"args");
+                    Look(Text(asked,"path") is {Length:>0} path ? path : Text(asked,"pattern"));
+                    break;
+                case "message_end":
+                    var message=Part(e,"message");
+                    if (Text(message,"role")!="assistant") break;
+                    // It may try again by itself. Only how the last message ended counts.
+                    Failed=Text(message,"errorMessage") is {Length:>0} error ? error : null;
+                    if (Part(message,"content") is {ValueKind:JsonValueKind.Array} parts &&
+                        string.Concat(parts.EnumerateArray().Where(p=>Text(p,"type")=="text").Select(p=>Text(p,"text"))) is {Length:>0} said)
+                        Answer=said;
+                    var used=Part(message,"usage");
+                    Used=new(Count(used,"input"),Count(used,"output"),CacheRead:Count(used,"cacheRead"));
+                    break;
+            }
+        }
+    }
+}

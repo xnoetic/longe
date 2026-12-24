@@ -129,6 +129,7 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   const [notes] = run('./lg','data','seed','--write').files
   const chooser = page.waitForEvent('filechooser')
   await page.locator('#first').click()
+  await page.locator('#modal').getByRole('button',{name:'从文件添加',exact:true}).click()
   await (await chooser).setFiles(notes)
   await page.locator('#modal').getByRole('button',{name:'确认安装',exact:true}).click()
   await page.locator('#list article').getByRole('button',{name:'打开',exact:true}).click()

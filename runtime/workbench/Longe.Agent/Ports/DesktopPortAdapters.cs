@@ -309,6 +309,7 @@ internal static class DesktopOperationPolicy
             (true, "credential") => AgentOperationKind.DesktopSecretLocalEdit,
             (true, "handoff") => AgentOperationKind.SelectLogicalModelAlias,
             (true, "route") => AgentOperationKind.SelectLogicalModelAlias,
+            (true, "nod") => AgentOperationKind.SelectLogicalModelAlias,
             (true, "suggest") => AgentOperationKind.DesktopTerminalAccess,
             _ => null
         };

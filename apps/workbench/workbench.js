@@ -35,6 +35,10 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源',
   STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
   UNSUPPORTED:'当前模型暂不支持这项操作。',
+  AGENT_AWAY:'这位 Agent 现在不在案头上。请先把它装上或启用，或者换一位。',AGENT_MISSING:'这台电脑上还没有找到它的程序。装好后再发，或者换一位 Agent。',
+  AGENT_LOGIN:'它在这台电脑上还没有登录。请在终端里打开它登录一次，再回来发送。',AGENT_VERSION:'这台电脑上的版本不认识 Longe 用来保证它只看不写的参数，所以没有启动它。请先更新它，或者换一位 Agent。',
+  AGENT_FAILED:'它这次没有做完，也没有留下答复。可以再发一次，或者换一位 Agent。',
+  AGENT_SLOW:'它做了十五分钟还没有结束，已经停下。可以把事情拆小一点再交代。',
   MODEL_ERROR:'模型服务拒绝了这次请求。请另选模型，或在模型提供方里核对设置。',FORBIDDEN:'账户无权使用这个模型。请另选模型，或核对提供方账户。',
   MODEL:'这个模型当前不可用，请在输入框旁重新选择。',TIMEOUT:'等待模型服务超时，请稍后再试。',TRANSPORT:'连不上模型服务，请检查网络后再试。',
   REDIRECT:'模型服务要求跳转到其他地址，已拒绝。请核对提供方地址。',UNEXPECTED_ROUTE:'返回结果的模型与所选不符，已停止。',
@@ -222,7 +226,7 @@ function actions(){
   if($('clearPlanCarry'))$('clearPlanCarry').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('agent').disabled=locked||state.readOnly||state.busy||!!pending
-  $('permissions').disabled=locked||spacePaused()||state.readOnly||!!pending
+  $('permissions').disabled=isLocalAgent(activeAgentId())||locked||spacePaused()||state.readOnly||!!pending
   $('add').disabled=$('chooseProject').disabled=locked||spacePaused()||state.readOnly||!!pending
   $('contextRing').disabled=locked||!!pending
   $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''
@@ -232,6 +236,7 @@ function updatePlaceholder(){
   const first=!state.hasTurns
   if(skill)input.placeholder=skillHints[skill.id]||'使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
   else if(activeAgentId()==='liupei')input.placeholder='用白话交代一件事，六辔 Agent 先请你确认约定卡，再只读取证'
+  else if(isLocalAgent(activeAgentId()))input.placeholder='交代一件事，'+activeAgent().label+' 只看不写，改法会写给你'
   else input.placeholder=first?'描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话':'发消息，/ 调用技能或指令，@ 文件或对话'
 }
 function render(){
@@ -311,6 +316,7 @@ function nameModel(s){
   $('effort').textContent=again?'待确认':n?.effort?effortNames[n.effort]||n.effort:''
   $('effort').hidden=!$('effort').textContent
   $('model').classList.toggle('again',again)
+  $('model').hidden=isLocalAgent(activeAgentId())
   const full=n?.id?[n.name,n.provider,again?'需重新选择后才能发送':n.effort&&'推理强度 '+$('effort').textContent].filter(Boolean).join(' · '):'选择这段会话使用的模型'
   $('model').title=full
   $('model').setAttribute('aria-label','选择模型'+(n?.id?'，当前 '+full:''))
@@ -328,13 +334,21 @@ function blank() {
 }
 async function list() {
   const epoch=++listEpoch
-  const {sessions,model}=await call('list',{})
+  const {sessions,model,locals,steward:keeper}=await call('list',{})
   if(aborted)return directory
   // The caller acts on the answer it asked for. The page only ever moves on to a newer one.
   if(epoch<listShown)return sessions
   listShown=epoch
   directory=sessions
   preferredModel=model||null
+  localAgents=locals||[]
+  if(steward!==(keeper||'longe')){
+    if(!session&&preferredAgent===steward){
+      preferredAgent=keeper||'longe'
+      if(state){state.agent=state.executor=preferredAgent;render()}
+    }
+    steward=keeper||'longe'
+  }
   if(!session&&state){state.naming=preferredModel;nameModel(state)}
   if(state?.bound){
     $('projectLabel').textContent=projectTitle(state)
@@ -349,7 +363,7 @@ async function ensureSession() {
   if(session)return
   if(!creating)creating=(async()=>{
     const target=id()
-    await call('create',{session:target,...(preferredAgent!=='longe'?{agent:preferredAgent}:{})})
+    await call('create',{session:target,...(preferredAgent!==steward&&!isLocalAgent(preferredAgent)?{agent:preferredAgent}:{})})
     session=target
     await fresh()
   })().finally(()=>{creating=null})
@@ -512,7 +526,7 @@ async function send(){
     }
     pinned=true
     const exec=activeAgentId()
-    const writeMode=exec!=='liupei'&&!!state.canWrite&&!skill
+    const writeMode=exec!=='liupei'&&!isLocalAgent(exec)&&!!state.canWrite&&!skill
     const carry=continuePlanSeq!=null&&exec==='longe'&&!writeMode&&!skill&&state.bound?continuePlanSeq:null
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:writeMode,
@@ -614,7 +628,10 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     await refreshing
     const target=next||id()
     let preview
-    if(!next&&!empty)await call('create',{session:target,tutorial,exercise,projectSession,...(!tutorial&&preferredAgent!=='longe'?{agent:preferredAgent}:{})})
+    // R-53. Whoever the owner has just named, or the one who keeps the desk. The agent of the conversation that was
+    // open here is not a choice for the next one. Longe's own two still carry over while Longe Agent keeps the desk.
+    const seat=nextSeat||(steward==='longe'&&preferredAgent==='liupei'?preferredAgent:null)
+    if(!next&&!empty)await call('create',{session:target,tutorial,exercise,projectSession,...(!tutorial&&seat?{agent:seat}:{})})
     if(next&&!empty){
       preview=await call('snapshot',{session:target,after:0})
     }
@@ -625,7 +642,8 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
       dirty=false
     }
     session=empty?null:target
-    if(empty)preferredAgent='longe'
+    if(empty)preferredAgent=steward
+    nextSeat=null
     through=version=0
     listed=null
     input.value=''

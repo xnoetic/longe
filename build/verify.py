@@ -237,7 +237,8 @@ def formal():
     m4 = {}
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 610),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
-                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154),
+                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
+                                ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
                                 ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]

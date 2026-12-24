@@ -1,0 +1,488 @@
+// R-46..R-50, D-101. The desk is for using: open, side by side, add. Versions, stopping, uninstalling, export and
+// connections are in application management.
+// 整条就是一个按钮：点空白处收起或展开。它不读应用页面，只取应用已经保存在本机的内容做预览。
+import { DESK_STYLES, agentMark, paintDesk } from './deskart.js'
+
+const PACKAGE = 'ai.longe.agent.'
+const AGENTS = {
+  longe:{ label:'Longe Agent', who:'Longe 自带', account:'你在 Longe 里接的模型' },
+  codex:{ label:'Codex', who:'OpenAI', account:'你本机登录的 Codex' },
+  claude:{ label:'Claude Code', who:'Anthropic', account:'你本机登录的 Claude Code' },
+  pi:{ label:'pi', who:'earendil-works', account:'你在 pi 里配好的账号' }
+}
+// 窗口不到 840 高时默认收着：展开会把工作台里的推荐技能和证据挤没。用户自己点开的照旧。
+const LINE = () => innerHeight < 640 ? 32 : 48, WIDE = 240, SHORT = 840
+
+export function createDeskband(ctx) {
+  const { root, api, node, button, icon, modal, close, menu, report } = ctx
+  const band = document.getElementById('deskband')
+  const canvas = band.querySelector('canvas'), toggle = document.getElementById('deskToggle')
+  const line = document.getElementById('deskLine'), top = document.getElementById('deskTop')
+  const panel = document.getElementById('deskStyles')
+  const previews = new Map()
+  const roomy = () => innerHeight >= SHORT && innerWidth >= 480
+  let tall = roomy(), wanted = true, hints = true, open = null, style = 'lacquer', steward = 'longe', ready = false, signature = '', painted = '', shelf = null, shelfRead = 0, passed = []
+
+  const agentOf = app => app.id === ctx.snapshot()?.home?.id || app.key === ctx.snapshot()?.home?.key ? 'longe' :
+    app.id.startsWith(PACKAGE) && AGENTS[app.id.slice(PACKAGE.length)] ? app.id.slice(PACKAGE.length) : null
+  const present = () => (ctx.snapshot()?.applications || []).filter(a => !['removed','fresh'].includes(a.installation.state))
+  const order = Object.keys(AGENTS)
+  const agents = () => present().map(app => ({ app,id:agentOf(app) })).filter(a => a.id).sort((a,b) => order.indexOf(a.id)-order.indexOf(b.id))
+  const seated = () => agents().some(a => a.id === steward && a.app.running) ? steward : 'longe'
+  const agentName = id => id === 'longe' && agents().length < 2 ? 'Agent' : AGENTS[id].label
+  const height = () => Math.round(Math.max(196,Math.min(WIDE,innerHeight*.42)))
+  // 管案头的排第一，其余按固定次序。
+  const roster = () => { const id = seated();return agents().sort((a,b) => (b.id === id)-(a.id === id)) }
+  const sessions = () => (ctx.homePage()?.sessions || []).filter(s => !s.tutorial && !s.archived && !s.broken)
+
+  // ── 收起与展开 ───────────────────────────────
+  function shape() {
+    band.dataset.open = String(open)
+    toggle.setAttribute('aria-expanded',String(open))
+    band.style.setProperty('--desk-line',LINE()+'px')
+    band.style.setProperty('--desk-full',height()+'px')
+    top.inert = !open
+  }
+  toggle.onclick = () => {
+    open = wanted = !open
+    shape()
+    ctx.save({ deskOpen:open }).catch(report)
+    draw()
+  }
+
+  // ── 底子 ────────────────────────────────────
+  function paint() {
+    if (band.hidden || !band.clientWidth) return
+    const dark = root.classList.contains('dark'), width = band.clientWidth, full = height()
+    const key = [style,dark,width,full,LINE()].join()
+    if (key === painted) return
+    painted = key
+    band.dataset.style = style
+    canvas.style.height = full+'px'
+    paintDesk(canvas,{ style,dark,width,height:full,line:LINE() })
+  }
+  let across = 0
+  new ResizeObserver(() => requestAnimationFrame(() => {
+    paint()
+    if (across !== band.clientWidth) { across = band.clientWidth;fit() }
+  })).observe(band)
+  addEventListener('resize',() => {
+    if (!ready) return
+    const now = roomy()
+    // 窗口大小变了就直接到位，不放收展的动画。
+    band.classList.add('still')
+    setTimeout(() => band.classList.remove('still'),300)
+    if (now !== tall) { tall = now;open = tall && wanted;draw() }
+    shape()
+    paint()
+    fit()
+  })
+
+  // ── 那一条 ───────────────────────────────────
+  function activity() {
+    const rows = sessions()
+    return { waiting:rows.filter(s => s.pending), busy:rows.filter(s => s.busy && !s.pending) }
+  }
+  function work(id) {
+    const { waiting,busy } = activity(), mine = s => (s.agent || 'longe').replace('liupei','longe') === id
+    return { asks:waiting.find(mine),works:busy.find(mine) }
+  }
+  function agentButton(id,lead) {
+    const { asks,works } = work(id)
+    const b = button(null,() => asks || works ? ctx.openSession((asks || works).session) : lead ? ctx.openAgent() : ctx.openAgent(id),'deskAgent')
+    b.append(agentMark(id))
+    // 收着的时候只有管案头的露名字，别的留个标记，有事才把名字露出来。
+    if (lead || asks || works) b.append(node('span',agentName(id)))
+    if (lead) b.classList.add('lead')
+    if (asks) { b.dataset.state = 'asks';b.append(node('small','等你拍板')) }
+    else if (works) { b.dataset.state = 'busy';b.append(node('small','在做')) }
+    b.title = asks ? '等你拍板：'+asks.title : works ? '在做：'+works.title : lead ? '打开 '+agentName(id) : '和 '+agentName(id)+' 开一段新会话'
+    b.setAttribute('aria-label',b.title)
+    return b
+  }
+  // 放不下的名字先不露，末尾说还有几款。这句话不是按钮，点它就是点这一条，案头展开后都在。
+  function fit() {
+    const names = line.querySelector('.deskNames'), left = names?.querySelector('.deskLeft')
+    if (!names) return
+    left?.remove()
+    const all = [...names.querySelectorAll('.deskAgent:not(.lead),.deskName')], gap = names.querySelector('.deskGap')
+    for (const b of all) b.hidden = false
+    if (gap) gap.hidden = false
+    if (open || names.scrollWidth <= names.clientWidth) return
+    const more = node('span',null,'deskLeft')
+    names.append(more)
+    let hidden = 0
+    for (const b of all.reverse()) {
+      if (hidden && names.scrollWidth <= names.clientWidth) break
+      b.hidden = true
+      more.textContent = '还有 '+(++hidden)+' 款'
+    }
+    if (gap) gap.hidden = !names.querySelector('.deskName:not([hidden])')
+  }
+  // 已经在主区或辅助栏里的，在案头上标出来。
+  function shown(b,holder,app) {
+    const at = ctx.showing(app)
+    if (at === 'main') b.setAttribute('aria-current','page')
+    if (at !== 'side') return
+    b.title = app.name+'，在辅助栏'
+    holder.append(icon('beside'))
+  }
+  function appButton(app) {
+    const b = button(null,() => ctx.openApp(app),'deskName')
+    b.append(node('span',app.name))
+    if (!app.running) { b.classList.add('away');b.title = app.name+'，没有在运行' }
+    else b.title = '打开'+app.name
+    shown(b,b,app)
+    b.setAttribute('aria-label',b.title)
+    return b
+  }
+
+  // ── 展开后的案面 ─────────────────────────────
+  function lines(text) {
+    if (!text?.trim()) return []
+    try {
+      const value = JSON.parse(text)
+      const items = Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value).flat() : [value]
+      return items.map(v => typeof v === 'string' ? v : v?.title || v?.text || v?.name).filter(v => typeof v === 'string' && v.trim()).slice(0,5)
+        .map(v => ({ text:v.trim(),item:true }))
+    } catch { return text.trim().split(/\n+/).slice(0,5).map(v => ({ text:v.trim() })) }
+  }
+  async function look(app) {
+    const stamp = app.installation.data?.revision ?? app.installation.revision
+    const had = previews.get(app.key)
+    if (!app.installation.data?.saved || had?.stamp === stamp && Date.now()-had.at < 4000) return
+    previews.set(app.key,{ stamp,at:Date.now(),text:had?.text || '' })
+    try {
+      const { text } = await api('export/'+app.key)
+      if (had?.text === text) return
+      previews.set(app.key,{ stamp,at:Date.now(),text })
+      draw(true)
+    } catch { /* 没有内容可看，磁贴照常能打开。 */ }
+  }
+  function tile(app) {
+    const item = node('li',null,'deskTile'), b = button(null,() => ctx.openApp(app),'deskOpen')
+    const title = node('b')
+    title.append(node('span',app.name,'truncate'))
+    b.append(title)
+    const seen = lines(previews.get(app.key)?.text), body = node('div',null,'deskPeek')
+    if (!app.running) body.append(node('p',app.installation.state === 'repair' ? '需要修一下' : '已停用','quiet'))
+    else if (seen.length) for (const row of seen) body.append(node('p',row.text,row.item ? 'entry' : ''))
+    else body.append(node('p','还是空的','quiet'))
+    b.append(body)
+    b.title = '打开'+app.name
+    shown(b,title,app)
+    b.setAttribute('aria-label',b.title)
+    const more = button(null,() => menu(more,[
+      ['打开',() => ctx.openApp(app)],
+      ['并排打开',() => ctx.openApp(app,true),{ disabled:!app.running || !!ctx.showing(app) }],
+      ['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }],
+      null,
+      ['管理…',() => ctx.detail(app)]
+    ]),'icon deskMore')
+    more.append(icon('more'))
+    more.title = app.name+'的操作'
+    more.setAttribute('aria-label',more.title)
+    item.append(b,more)
+    look(app)
+    return item
+  }
+  // ── 常做的事 ─────────────────────────────────
+  // 只在本机按会话标题数：去掉日期、数字和标点以后一样，就算同一件事。回绝过的不再提。
+  // R-50. A turned-down one is remembered on this computer by a mark of its words, never by the words.
+  function markOf(key) {
+    let a = 0xdeadbeef, b = 0x41c6ce57
+    for (const c of key) { const n = c.codePointAt(0);a = Math.imul(a^n,2654435761);b = Math.imul(b^n,1597334677) }
+    a = Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909)
+    b = Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909)
+    return ((b>>>0).toString(16).padStart(8,'0')+(a>>>0).toString(16).padStart(8,'0')).slice(2)
+  }
+  function habit() {
+    if (!hints) return null
+    const seen = new Map()
+    for (const s of sessions()) {
+      const key = !s.blank && s.title?.replace(/[\p{P}\p{S}\p{N}\s]|[月日号周年]/gu,'')
+      if (!key || key.length < 2 || passed.includes(markOf(key))) continue
+      const row = seen.get(key) || { key,title:s.title.replace(/[\s，,、:：-]*\p{N}.*$/u,'') || s.title,times:0 }
+      row.times++
+      seen.set(key,row)
+    }
+    return [...seen.values()].filter(r => r.times >= 3).sort((a,b) => b.times-a.times)[0] || null
+  }
+  function hint(found) {
+    const box = node('span',null,'deskHint')
+    const go = button(null,() => ctx.openAgent(null,'把「'+found.title+'」这件事做成一款 Longe 应用，下次我直接打开用：'),'deskHintGo')
+    go.append(node('span','「'+found.title+'」','truncate'),node('span','做过 '+found.times+' 次，留在案头？'))
+    go.title = '让 Agent 把它做成一款应用'
+    const no = button(null,() => {
+      passed = [...passed,markOf(found.key)]
+      ctx.save({ deskPass:markOf(found.key) }).catch(report)
+      draw()
+    },'icon')
+    no.append(icon('close'))
+    no.title = '不用提了'
+    no.setAttribute('aria-label',no.title)
+    box.append(go,no)
+    return box
+  }
+  // 所有 Agent 在同一张卡片里，一位一行。点名字就去找它，其余的事在这一行的「更多」里。
+  function crew() {
+    const card = node('ul',null,'deskCrew'), rows = roster(), lead = seated()
+    card.setAttribute('aria-label','Agent')
+    for (const { app,id } of rows) {
+      const { asks,works } = work(id), name = AGENTS[id].label, first = id === lead, on = app.running
+      const missing = shelf?.find(s => s.agent === id)?.ready === false
+      const item = node('li',null,'crewRow'), b = button(null,() => !on ? ctx.detail(app) : asks || works ? ctx.openSession((asks || works).session) :
+        first ? ctx.openAgent() : ctx.openAgent(id),'crewOpen')
+      b.append(agentMark(id),node('span',name,'truncate'))
+      if (first) item.classList.add('lead')
+      if (!on || missing) item.classList.add('away')
+      if (asks || works) item.dataset.state = asks ? 'asks' : 'busy'
+      b.title = !on ? name+'，已停用' : asks ? '等你拍板：'+asks.title : works ? '在做：'+works.title : missing ? name+'，本机还没装它的程序' :
+        first ? '打开 '+name+(rows.length > 1 ? '，它管着案头' : '') : '和 '+name+' 开一段新会话'
+      b.setAttribute('aria-label',b.title)
+      const more = button(null,() => menu(more,[
+        ['开一段新会话',() => ctx.openAgent(id),{ disabled:!on }],
+        first ? ['换一位来管案头',() => chooseSteward()] : ['请它来管案头',() => handOver(id),{ disabled:!on }],
+        ...(id === 'longe' ? [] : [['看它的名片',() => ctx.openApp(app),{ disabled:!on }],['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }]]),
+        ['装一个 Agent',() => addAgent().catch(report)],
+        null,['管理…',() => ctx.detail(app)]]),'icon deskMore')
+      more.append(icon('more'))
+      more.title = name+'的操作'
+      more.setAttribute('aria-label',more.title)
+      item.append(b,more)
+      card.append(item)
+    }
+    return card
+  }
+  function draw(force = false) {
+    if (!ready || band.hidden) return
+    const apps = present().filter(a => !agentOf(a)), id = seated()
+    const now = JSON.stringify([open,style,id,hints,passed.length,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
+      sessions().slice(0,12).map(s => [s.session,s.title,s.busy,s.pending,s.agent,s.blank])])
+    if (!force && now === signature) { if (open) apps.forEach(look);return }
+    signature = now
+    const held = document.activeElement?.closest?.('#deskLine,#deskTop') ? document.activeElement.getAttribute('aria-label') || document.activeElement.textContent : null
+    const names = node('div',null,'deskNames')
+    // 展开以后名字都在案面上，这一条只留「案头」两个字，其余地方点了就收起。
+    // 有人在做、在等你，或者有件事常做，也写在这里。
+    if (open) {
+      names.append(node('span','案头','deskTitle'))
+      for (const { id:each,app } of roster()) { const { asks,works } = work(each);if (app.running && (asks || works)) names.append(agentButton(each,false)) }
+      const found = habit()
+      if (found) names.append(hint(found))
+    } else {
+      const group = node('span',null,'deskAgents')
+      for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
+      names.append(group)
+    }
+    if (!open && apps.length) {
+      names.append(node('i',null,'deskGap'))
+      for (const app of apps) names.append(appButton(app))
+    }
+    const place = button(null,() => showPanel(),'icon deskPlace')
+    place.id = 'deskPlace'
+    place.append(icon('palette'))
+    place.title = '案头的样式'
+    place.setAttribute('aria-label','案头的样式')
+    line.replaceChildren(names,place)
+    fit()
+    const list = node('ul',null,'deskTiles')
+    list.append(...apps.map(tile))
+    const add = node('div',null,'deskTile empty'), plus = button(null,() => addApp().catch(report),'deskOpen')
+    plus.append(icon('plus'),node('span','添加应用'))
+    plus.title = '添加应用'
+    plus.setAttribute('aria-label',plus.title)
+    add.append(plus)
+    const scroll = top.querySelector('.deskTiles')?.scrollLeft || 0
+    top.replaceChildren(crew(),list,add)
+    list.scrollLeft = scroll
+    const { waiting,busy } = activity()
+    band.dataset.state = waiting.length ? 'asks' : busy.length ? 'busy' : ''
+    if (held) [...band.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === held)?.focus({ preventScroll:true })
+  }
+
+  // ── 样式 ────────────────────────────────────
+  function stylePicker() {
+    const box = node('div',null,'deskStyleList')
+    box.setAttribute('role','radiogroup')
+    box.setAttribute('aria-label','案头样式')
+    const dark = root.classList.contains('dark')
+    for (const item of DESK_STYLES) {
+      const b = node('button',null,'deskStyle')
+      b.type = 'button'
+      b.dataset.deskStyle = item.id
+      b.setAttribute('role','radio')
+      b.setAttribute('aria-checked',String(style === item.id))
+      const sample = node('canvas')
+      paintDesk(sample,{ style:item.id,dark,width:132,height:62,line:16 })
+      const text = node('span')
+      text.append(node('b',item.name),node('small',item.note))
+      b.append(sample,text)
+      b.onclick = () => {
+        for (const other of box.children) other.setAttribute('aria-checked',String(other === b))
+        ctx.save({ deskStyle:item.id }).catch(report)
+      }
+      box.append(b)
+    }
+    box.onkeydown = e => {
+      const step = { ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1 }[e.key]
+      if (!step) return
+      e.preventDefault()
+      const all = [...box.children], next = all[(all.indexOf(document.activeElement)+step+all.length)%all.length]
+      next.focus()
+      next.click()
+    }
+    return box
+  }
+  function showPanel() {
+    if (panel.matches(':popover-open')) return panel.hidePopover()
+    panel.replaceChildren(node('h2','案头的样式'),stylePicker())
+    panel.showPopover()
+    const at = document.getElementById('deskPlace').getBoundingClientRect()
+    panel.style.left = Math.max(8,Math.min(innerWidth-panel.offsetWidth-8,at.right-panel.offsetWidth))+'px'
+    panel.style.top = Math.max(8,at.top-panel.offsetHeight-10)+'px'
+    panel.querySelector('[aria-checked=true]')?.focus({ preventScroll:true })
+  }
+
+  // ── 放应用、装 Agent ─────────────────────────
+  async function readShelf(fresh) {
+    if (!fresh && shelf && Date.now()-shelfRead < 15000) return shelf
+    shelf = await api('shelf')
+    shelfRead = Date.now()
+    return shelf
+  }
+  async function takeFromShelf(item) {
+    close()
+    const packed = await api('shelf',{ id:item.id })
+    ctx.review(packed.preview,packed.package,item.agent ? 'Longe 随带的 Agent 外壳' : 'Longe 随带的样例')
+  }
+  // R-49. Packing here needs developer mode. The owner closed it, so say that first and leave the choice to them.
+  const modeClosed = () => {
+    if (ctx.packable()) return []
+    const row = node('div',null,'shelfClosed')
+    row.append(node('p','开发者模式关着。随带的应用要在这台电脑上打包，先打开它才能装。','deskNote'),
+      button('打开开发者模式',() => { close();ctx.openMode() },'secondary'))
+    return [row]
+  }
+  const installed = item => present().find(a => a.id === item.packageId)
+  function shelfRow(item) {
+    const row = node('div',null,'shelfRow'), text = node('div'), had = installed(item)
+    const title = node('b',item.name)
+    text.append(title,node('small',item.agent ? AGENTS[item.agent].who+' 做的，用'+AGENTS[item.agent].account+'，只看不写' :
+      { notes:'写几句话，存在本机', tasks:'记下一件件要做的事' }[item.id] || ''))
+    if (item.agent && !item.ready) text.append(node('small','这台电脑上还没找到它的程序。可以先装上外壳，名片里写着怎么装。','warn'))
+    const newer = had && item.version.localeCompare(had.installation.version || '',undefined,{ numeric:true }) > 0
+    const act = had && !newer ? node('span','已装上','shelfDone') : button(newer ? '更新' : '装上',() => takeFromShelf(item).catch(report),'secondary')
+    if (act.tagName === 'BUTTON') act.disabled = !ctx.packable()
+    row.append(item.agent ? agentMark(item.agent) : ctx.glyph({ name:item.name,key:'00' }),text,act)
+    return row
+  }
+  async function addApp() {
+    const items = await readShelf(true).catch(() => []), own = node('div',null,'shelfOwn')
+    own.append(
+      button('让 Agent 做一款',() => { close();ctx.openAgent(null,'帮我做一款 Longe 应用：') },'secondary'),
+      button('从文件添加',() => { close();ctx.choose() },'secondary'),
+      ...(ctx.packable() ? [button('从文件夹打包',() => { close();ctx.pack() },'secondary')] : []))
+    const rows = (title,list) => list.length ? [node('h3',title),...list.map(shelfRow)] : []
+    modal('添加应用',[own,...modeClosed(),...rows('Longe 随带的应用',items.filter(i => !i.agent)),...rows('Agent',items.filter(i => i.agent)),
+      node('p','装上的都能拆开看、照自己的意思改。Longe 只收开源的应用。','deskNote')],[])
+  }
+  async function addAgent() {
+    const items = (await readShelf(true)).filter(i => i.agent)
+    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...modeClosed(),...items.map(shelfRow),
+      node('p','Claude Code 本体不是开源软件，这里开源的是它的外壳。','deskNote')],[button('谁来管案头',() => chooseSteward(),'secondary')])
+  }
+
+  // ── 谁来管案头 ───────────────────────────────
+  function chooseSteward() {
+    const now = seated()
+    const rows = agents().map(({ app,id }) => {
+      const row = node('div',null,'shelfRow'), text = node('div'), a = AGENTS[id]
+      text.append(node('b',a.label),node('small',id === 'longe' ? 'Longe 自带，用你在 Longe 里接的模型，动手前按访问权限问你' : a.who+' 做的，用'+a.account+'，只看不写'))
+      row.append(agentMark(id),text,id === now ? node('span','正在管','shelfDone') :
+        button('换它来',() => handOver(id),'secondary'))
+      if (!app.running) row.lastChild.replaceWith(node('span','已停用','shelfDone'))
+      return row
+    })
+    modal('谁来管案头',rows,[button('装一个 Agent',() => addAgent().catch(report),'secondary')])
+  }
+  function handOver(id) {
+    const a = AGENTS[id], from = AGENTS[seated()].label
+    const facts = node('dl',null,'deskFacts')
+    const fact = (name,text) => { const row = node('div');row.append(node('dt',name),node('dd',text));facts.append(row) }
+    fact('以后的新会话','默认由 '+a.label+' 来做，内容会交给 '+({ longe:'你在 Longe 里接的模型',codex:'OpenAI',claude:'Anthropic',pi:'你在 pi 里选的那家' })[id])
+    fact('已有的会话','不动，还是原来那位接着做')
+    fact('动手之前',id === 'longe' ? '按你选的访问权限问你' : '它只看不写，改法写给你')
+    fact(from,'留在案头上当帮手，随时可以换回来')
+    modal('请 '+a.label+' 来管案头',[facts],[button('先不换',close,'secondary'),button('请它来管',async () => {
+      close()
+      await ctx.save({ steward:id })
+      ctx.told('以后由 '+a.label+' 管案头。')
+    },'danger')])
+  }
+
+  // ── 拆开 ────────────────────────────────────
+  // R-48. Looking runs nothing, so a stopped one can be looked at as well. One under repair has no package to trust.
+  const whole = app => ['active','disabled'].includes(app.installation.state)
+  async function takeApart(app) {
+    const source = await api('source/'+app.key), mine = source.own && ctx.packable()
+    const name = node('input'), text = node('textarea'), problem = node('p',null,'dialogProblem')
+    name.value = source.name
+    name.maxLength = 48
+    name.setAttribute('aria-label','名字')
+    text.value = source.text
+    text.spellcheck = false
+    text.setAttribute('aria-label',source.entry)
+    text.readOnly = name.readOnly = !mine
+    problem.setAttribute('role','alert')
+    problem.hidden = true
+    const label = node('label',null,'apartName')
+    label.append(node('span','名字'),name)
+    const manifest = node('details',null,'apartManifest')
+    manifest.append(node('summary','它的清单'),node('pre',source.manifest))
+    const save = button('装上改过的',async () => {
+      save.disabled = true
+      problem.hidden = true
+      try {
+        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version })
+        close()
+        ctx.review(packed.preview,packed.package,'你改过的「'+source.name+'」')
+      } catch (e) {
+        problem.textContent = e.message
+        problem.hidden = false
+        save.disabled = false
+      }
+    },'primary')
+    modal('拆开「'+source.name+'」',[label,node('p',source.entry+'，第 '+source.version+' 版','deskNote'),text,manifest,
+      node('p','它不联网：Longe 现在不让应用自己上网，所以这里没有外部请求可看。','deskNote'),
+      ...(mine ? [] : [node('p',source.own ? '开发者模式关着，先只能看。打开它以后就能改。' : '这一份不是在这台电脑上打的包，先只能看。','deskNote')]),problem],
+    [button('合上',close,'secondary'),...(mine ? [save] : [])])
+    document.getElementById('modal').classList.add('apart')
+  }
+  document.getElementById('modal').addEventListener('close',e => e.currentTarget.classList.remove('apart'))
+
+  return {
+    addAgent, addApp, stylePicker,
+    update() {
+      const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing()
+      if (band.hidden === show) { band.hidden = !show;if (show) shape() }
+      paint()
+      draw()
+    },
+    apply(preferences) {
+      style = preferences.deskStyle
+      steward = preferences.steward
+      wanted = preferences.deskOpen
+      hints = preferences.deskHints
+      passed = preferences.deskPassed || []
+      if (open === null || tall) open = tall && wanted
+      if (!ready) {
+        ready = true
+        readShelf().then(() => draw()).catch(() => {})
+      }
+      shape()
+      paint()
+      draw()
+    }
+  }
+}

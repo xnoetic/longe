@@ -478,7 +478,7 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A49_A52_DeveloperModeSwitchClosesWhatReliesOnIt()
     {
-        File.Delete(Path.Combine(home,DeveloperModeRecord.File));
+        Mode(false);
         var (runtime,center) = await Open();
         Assert.False(center.DeveloperState().Enabled);
         Assert.Equal("BAD_SIGNATURE",Refused(() => center.Inspect(Make("diary"))).Code);
