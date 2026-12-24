@@ -36,7 +36,7 @@
 | M4 · 应用清单与应用间调用 | `PluginPackages` 里的版本范围比较和包 ID 规则，按 D-51 只取纯逻辑 | 清单只认契约版本范围的新写法，依赖按在场拦，作者在开发者模式里打包试装。两款本地应用经用户同意完成一次调用，任一边停用、升级或卸载即失效。 |
 | M5 · 可替换的工作台模块 | 不从旧仓另取，沿用工作台现有的模型配置、用量和终端 | 工作台的三块挂到接口后面。一款不碰密钥的测试应用接替其中一块，停用或卸载后回到工作台自带的。密钥仍只在受信界面录，终端先不开放接替。 |
 | M6 · 开放分发与笔记 | `Longe.PluginArtifacts`、`PluginRegistry`、`PluginPublishing.Local` 的签名、清单、暂存和版本检查 | 先做拾页的本地闭环，再把本地包契约扩展到来源 URL。作者直链与第三方店同一确认。单本只读，拒绝跨本、写入和重装继承。无官方目录。 |
-| M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见，遵循[演进护栏](agent-evolution-guardrails.md)。 |
+| M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见，遵循[演进护栏](agent-evolution-guardrails.md)。第一步按 [D-101](../semantics/decisions.md) 只看不写，逐次批准接上以后再说能不能动手。 |
 | M8 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*`、`Longe.Skill.Library*`（D-78） | 复用领域实现与测试，先拿会议的代码做工作进程的边界验证，接着做技能库（D-99）。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理和技能库各自拥有可升级包和数据边界。 |
 | M9 · Agent 协作与狗粮闭环 | `AgentTeams`、`Takeover`、`ExecutionPolicy`、`Longe.Eval`，见[旧仓模块的去留](legacy-modules.md) | 只依赖 M2 的 #60 至 #64 的部分先做。看门狗的视图和异构对照等 M7，前置防线见[演进护栏](agent-evolution-guardrails.md)。 |
 | M10 · Longe Worker 服务端运行时 | 不搬旧仓私有客户托管代码，直接复用并抽离本仓 `Longe.Agent` 核心的 6 个端口，见[Longe Worker 设计](longe-worker.md)（D-88、D-90） | 跨账户与个人记忆硬隔离（含跨客户端会话只读管理员开关）、服务端统一配置（文案冻结与边界收紧即刻生效）、按实际来源重判的会话级高敏水位、停用可恢复与离职单调禁行四条核心性质先经 Lean 证明，再推进一期后端服务与二期例行/自助 MCP/嵌入工作台。 |
