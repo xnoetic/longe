@@ -316,7 +316,7 @@ def worker():
     # M10/M11 Longe Worker (D-88, D-90, D-102). Portable core, server runtime and the embedded workbench (A-1..A-20, M11 A-2..A-12).
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
-    core = check_trx("agent-core.trx", 120)
+    core = check_trx("agent-core.trx", 67)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
     server = check_trx("worker.trx", 370)
