@@ -2,7 +2,7 @@
 
 [全局规划](global-plan.md) · [经典工作台](workbench-classic.md) · [默认 Agent](agent.md) · [设计令牌](../DESIGN.md) · [裁定记录](../semantics/decisions.md) · [工作台语义包](../semantics/workbench/02-scenarios.md) · [工作台规则](../semantics/workbench/03-rules.md)
 
-> **文档性质**　本文记录 [D-106](../semantics/decisions.md) 定稿的工作台组织能力 **「会话组与会话标签」**（主线 `F-14`，归属 `M2`，追踪 [#261](https://github.com/xnoetic/longe/issues/261)）的领域模型、存储与接口契约、界面交互、形式化先证性质及分步实施路线，并已吸收 [#261](https://github.com/xnoetic/longe/issues/261) 首轮评审的全部 8 项修订。所有者已明确裁定四项核心边界（**1A 会话组 + 自定义标签两层配合**、**2A 每组独立首选标签 + 对话顶栏同组切换条**、**3A 同项目内允许并入未绑定项目的「对话」会话，禁止跨不同项目混组**、**4A 允许同组跨未绑定/项目双向 `@` 手选摘录**）；其余十项工程与交互默认由 agent 代定记入 [D-106](../semantics/decisions.md)，可随时修订。当前处于语义定稿阶段，运行时代码与界面尚未改动；词表、场景、规则与验收样例以[工作台语义包](../semantics/workbench/03-rules.md)为准，进度见[工作台进度](../semantics/workbench/progress.md)。
+> **文档性质**　本文记录 [D-106](../semantics/decisions.md) 定稿的工作台组织能力 **「会话组与会话标签」**（主线 `F-14`，归属 `M2`，追踪 [#261](https://github.com/xnoetic/longe/issues/261)）的领域模型、存储与接口契约、界面交互、形式化先证性质及分步实施路线，并已吸收 [#261](https://github.com/xnoetic/longe/issues/261) 首轮评审的全部 8 项修订。所有者已明确裁定四项核心边界（**1A 会话组 + 自定义标签两层配合**、**2A 每组独立首选标签 + 对话顶栏同组切换条**、**3A 同项目内允许并入未绑定项目的「对话」会话，禁止跨不同项目混组**、**4A 允许同组跨未绑定/项目双向 `@` 手选摘录**）；其余十项工程与交互默认由 agent 代定记入 [D-106](../semantics/decisions.md)，可随时修订。当前已完成四步实施，涵盖 Lean 形式化先证、后端与宿主契约、左栏/顶栏/设置/独立窗界面与端到端浏览器验收；词表、场景、规则与验收样例以[工作台语义包](../semantics/workbench/03-rules.md)为准，进度见[工作台进度](../semantics/workbench/progress.md)。
 
 ## 1. 背景与痛点
 
