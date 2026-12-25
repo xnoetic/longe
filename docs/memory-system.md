@@ -2,7 +2,7 @@
 
 [全局规划](global-plan.md) · [应用架构 v2](app-architecture.md) · [构建顺序](build-order.md) · [默认 Agent](agent.md) · [Longe Worker 设计](longe-worker.md) · [演进护栏](agent-evolution-guardrails.md) · [裁定记录](../semantics/decisions.md) · [里程碑](../semantics/milestones.md) · [记忆系统语义包](../semantics/memory/02-scenarios.md)
 
-> **文档性质**　本文记录 [D-102](../semantics/decisions.md) 立项的新里程碑 **M11 · 统一记忆系统** 的架构、边界、数据模型、安全门禁与分期实施路线。所有者已确认三项核心裁定（**1A 桌面与服务端共享内核**、**2A 逐字直存与待确认队列双轨写入**、**3A 默认零依赖词法检索加可选受控向量增强**）；其余工程默认细项记入 [D-102](../semantics/decisions.md) 并可随时修订。当前处于语义定稿与建模准备阶段，尚未改动运行时代码；词表、场景、规则与验收样例以[记忆系统语义包](../semantics/memory/03-rules.md)为准，现状见[进度](../semantics/memory/progress.md)。
+> **文档性质**　本文记录 [D-102](../semantics/decisions.md) 立项的新里程碑 **M11 · 统一记忆系统** 的架构、边界、数据模型、安全门禁与分期实施路线，并已吸收 [#209](https://github.com/xnoetic/longe/issues/209) 至 [#217](https://github.com/xnoetic/longe/issues/217) 的全部首轮评审修订。所有者已确认三项核心裁定（**1A 桌面与服务端共享内核**、**2A 逐字直存与待确认队列双轨写入**、**3A 默认零依赖词法检索加可选受控向量增强**）；其余工程默认细项记入 [D-102](../semantics/decisions.md) 并可随时修订。当前处于语义定稿与建模准备阶段，尚未改动运行时代码；词表、场景、规则与验收样例以[记忆系统语义包](../semantics/memory/03-rules.md)为准，现状见[进度](../semantics/memory/progress.md)。
 
 ## 1. 背景、现状诊断与边界
 
@@ -100,7 +100,8 @@ flowchart LR
 | --- | --- | --- |
 | **硬隔离主键** | `(LocalProfile, Scope)`，其中 `Scope` 为 `Global` 或 `Project(ProjectIdentity)` | `(TenantId, ClientAppId, AccountId)`（严格延续 Worker R-1 与 D-90 Q2，任何开关下永不跨客户端） |
 | **单轮允许读取范围** | 绑定项目 P 时：`Global ∪ Project(P)`；未绑定项目时：仅 `Global`。**项目 Q 的记忆绝不召回进项目 P** | 仅当前 `(TenantId, ClientAppId, AccountId)` 内记忆；分区内允许附带可选业务域标签做排序加权，不做跨端穿透 |
-| **项目身份绑定** | 沿用工作台 R-12 / D-24 的项目目录身份（目录路径与文件系统身份），删除项目授权后对应项目记忆不再自动召回，用户可在记忆页查看、导出或删除 | 不适用（由 `ClientAppId` 与会话来源标识承担域隔离） |
+| **项目身份绑定** | 严格复用工作台 R-12 / D-24 项目身份摘要（[ProjectFiles.cs](../runtime/workbench/Longe.Agent/ProjectFiles.cs) 按规范化目录路径与 `LocalPathProbe` 文件系统身份算出的稳定摘要）：移除项目授权后停止自动召回，用户仍可在记忆页查看、导出或删除；**重新授权同一目录时自动重新挂回原项目记忆，不产生孤儿域** | 不适用（由 `ClientAppId` 与会话来源标识承担域隔离） |
+| **模型出域信任级别映射** | 接入 `Longe.Agent.Core` 同一套 `EgressTrustLevel` 契约：本机练习或回环端点（`!External` 或 `IsLoopback`）映射为 `InternalOnly`（收至绝密）；外部云端提供方默认映射为 `ExternalByok`（仅收公开），用户可在模型配置页为受信任私有/企业云显式标注 `StandardCloud`（收至内部）或 `InternalOnly`；智能路由模型组取全部底层来源最低级别，每次发送前按实际选中来源重判。桌面记忆默认 `Public`，显式标高或源自高敏会话的记忆按同一水位门禁拦截 | 沿用 Worker R-7（D-91）：各实际来源标 `internal-only` / `standard-cloud` / `external-byok`，逻辑别名取最低值并按实际来源重判 |
 | **无痕会话** | 不读、不写、不产生待确认建议、不被过往会话检索命中 | 沿用 Worker R-3 §1：不读、不写、不产生待确认建议、不被过往会话检索命中 |
 | **冷复核与六辔冷读** | 沿用 D-85 / D-98：剥离全部置顶记忆、历史召回快照与待确认建议 | 沿用 D-90 Q3 / R-3 §4 / R-13：剥离全部置顶记忆、历史召回快照与待确认建议 |
 
@@ -133,13 +134,14 @@ flowchart LR
 ```
 
 核心状态约束：
-- `PendingCandidate` 与 `Active` 严格分表/分状态隔离，**任何查询注入接口在存储层与策略层双重过滤，绝不返回 `PendingCandidate` 与 `ArchivedSuperseded`**。
-- **可逆与物理删除分清边界**：只有「整理合并替换下来的旧条目」进 30 天软归档可一键还原；用户主动删除、对自动保存点「一键撤销」、以及服务端离职清理（Worker R-9）一律**立即物理删除**（连同关联向量缓存与待确认建议一并清除）。
+- **仅 `Active` 可进入注入集**：`PendingCandidate` 与 `ArchivedSuperseded` 在存储层、策略层与形式化模型中均硬排除，绝不参与任何回合的置顶或动态召回。
+- **可逆与物理删除分清边界**：只有「整理合并替换下来的旧条目」进 30 天软归档可一键还原；用户主动删除、对自动保存点「一键撤销」、以及服务端离职清理（Worker R-9）一律**立即物理删除**（连同关联向量缓存与待确认建议一并清除；且因会话日志快照不存记忆正文，磁盘不残留可读取原文）。
 
 ### 3.3 时间锚定（`OriginAnchors`）
 
-- 每条记忆落盘时记录精确的 `created_at_utc`、来源时区（或 UTC）以及 `origin_anchors_json`。
-- 程序在落盘时用确定性规则扫描正文中的常见中英文相对时间表达（如「今天 / 明天 / 后天 / 昨天 / 本周五 / 下周三 / 本月底 / 下个月 / today / tomorrow / yesterday / next Friday」），按保存当时的日期算出对应绝对日期写入 `origin_anchors_json`（如 `[{"phrase":"本周五","resolvedDate":"2026-12-25"}]`），**不改写 `content` 本身**，从而与逐字原文校验完全兼容。
+- 每条记忆落盘时记录精确的 `created_at_utc`、显式用户时区 `time_zone_id`（桌面取本机 IANA 时区，服务端取 Profile/请求 `timezone` 变量、缺省为 `UTC`）以及 `origin_anchors_json`。
+- 程序解析器显式接收 `(anchorBaseUtc, timeZoneId)`，按用户本地日历日期（避免 UTC+8 凌晨 00:00–08:00 用 UTC 算错一天）用确定性规则扫描正文中的常见中英文相对时间表达（如「今天 / 明天 / 后天 / 昨天 / 本周五 / 下周三 / 本月底 / 下个月 / today / tomorrow / yesterday / next Friday」），将基准日期、时区与解析出的绝对日期一并写入 `origin_anchors_json`（如 `{"baseDate":"2026-12-25","timeZoneId":"Asia/Shanghai","anchors":[{"phrase":"本周五","resolvedDate":"2026-12-25"}]}`），**不改写 `content` 本身**，从而与逐字原文校验兼容。
+- 对轨道二待确认建议（`PendingCandidate`），时间锚定以**提出时刻 `proposed_at_utc` 与当时时区**为基准解析并固化进候选记录（例如周一提出「明天发布」、周三才确认，仍锚定为周二而非周四），转正后沿用该锚定元数据（仅当用户在确认前改写了该相对时间短语时才重新解析）。
 - 注入给模型时，每条记忆统一带记入日期前缀与锚定注记，例如：
   `- [mem_xxx | preference | 记于 2026-12-25] 以后发布说明先写影响面再列改动`
   `- [mem_yyy | status | 记于 2026-12-25，锚定：本周五=2026-12-25] 本周五前先冻结支付接口`
@@ -162,11 +164,11 @@ flowchart LR
 
 解决「跨多句偏好归纳」「多轮讨论定下的项目结论」「排障总结出的经验与避坑清单」无法逐字匹配单条用户发言的痛点，同时守住零静默投毒红线：
 
-1. **触发与约束**：模型在会话中调用 `propose_memory(content, category, scope, sourceSeqs, reason)`，可引用多条用户消息或本回合工具回执；单回合默认最多提交 3 条建议，待确认队列按分区设上限（默认 50 条，超限拒收并提示先清理），防止噪声刷屏。
-2. **水位与溯源**：待确认建议落盘时自动继承**当前会话敏感水位**（若会话已摄入高敏工具输出，建议条即为高敏），并完整记录来源会话、消息序号与拟存理由。
-3. **绝对隔离**：建议条写入 `memory_candidates`，状态固定为 `PendingCandidate`。**程序硬约束：模型、例行任务或整理器永远不能自行把 `PendingCandidate` 提升为 `Active`，且 `PendingCandidate` 永不参与任何回合的召回与注入。**
-4. **不打断对话的确认交互**：随当轮事件发出轻提示 `memoryProposed`（如界面角标或消息底部小条「有 1 条建议记住」），不弹阻断模态框。用户点开查看拟存正文、分类、作用域、出处与敏感级别后，可：
-   - **一键「记住」**（也可修改正文/分类/是否置顶后记住）：经用户显式动作提升为 `Active`；
+1. **触发、配额与队列满策略**：模型在会话中调用 `propose_memory(content, category, scope, sourceSeqs, reason)`，可引用多条用户消息或本回合工具回执；单回合默认最多提交 3 条建议，待确认队列按分区设上限 **50 条**。达到 50 条上限时**确定性拒绝新提案并返回明确错误码 `CANDIDATE_QUEUE_FULL`（提示用户先清理），绝不静默淘汰未审旧提案**（防止恶意工具刷屏顶掉正常建议）。
+2. **水位、来源类型与时间锚定**：待确认建议落盘时自动继承**当前会话敏感水位**，按 `proposed_at_utc` 与用户时区固化 `origin_anchors_json`，并由程序确定性标出 `source_origin_kind`（`user_multi_turn` / `tool_or_external` / `mixed`），完整记录来源会话、消息序号与拟存理由。
+3. **绝对隔离与转正水位下限**：建议条写入 `memory_candidates`，状态固定为 `PendingCandidate`。**程序硬约束：模型、例行任务或整理器永远不能自行把 `PendingCandidate` 提升为 `Active`，且 `PendingCandidate` 永不参与任何回合的召回与注入。** 用户编辑并确认转正时，程序强制锁定敏感水位下限：`confirmed.SensitivityLevel = max(requestedLevel ?? Public, candidate.SensitivityLevel)`，绝不因 UI 默认值或编辑操作静默降敏。
+4. **不打断对话的确认交互与外部来源警示**：随当轮事件发出轻提示 `memoryProposed`（如界面角标或消息底部小条「有 1 条建议记住」），不弹阻断模态框。确认卡片须展示拟存正文、分类、作用域、出处与敏感级别；**凡 `source_origin_kind` 包含工具、外部 MCP、网页或附件来源者，卡片必须醒目标出「来自外部/工具输出，非你原话」警示**，降低用户疲劳误点风险。用户可：
+   - **一键「记住」**（也可修改正文/分类/是否置顶后记住，水位受下限约束）：经用户显式动作提升为 `Active`；
    - **一键「忽略」**：立即物理删除该建议条。
 5. 无痕会话下禁用 `propose_memory`；用户关闭「自动保存记忆」开关时，可单独控制是否仍允许产生「建议记住」（默认随自动记忆总开关一并关闭，不打扰不希望记忆功能介入的用户）。
 
@@ -193,27 +195,28 @@ flowchart LR
    - 服务端固定为「第 0 层不可改安全底座 + 第 1 层管理员业务提示词 + 第 2 层常驻技能」（发布前容量试算仍按 R-5 对该固定头校验，与记忆体量解耦）；
    - 桌面端固定为底座指令与会话锁定快照（钉固指令 D-83 规则不变）。
 2. **置顶核心层（Pinned Core，上限 `2 KiB`，占总记忆预算内）**：
-   - 仅包含用户显式标记「置顶」的高频铁律（按置顶优先级与更新时间截断）；
-   - 在会话第 1 轮开始时作为首条非授权 `<pinned_memory authoritative="false">` 参考块固化写入首轮快照；会话中途用户新置顶或取消置顶时，**不回头改写第 1 轮已发前缀**，而是在变更后的当轮按需追加差量或按下方 5.3 安全规则剔除已删/超水位项。
+   - 仅包含用户显式标记「置顶」的 `Active` 铁律（按置顶优先级与更新时间截断）；
+   - 在会话第 1 轮开始时，将其有序引用列表记入首条 `pinned_memory_snapshot`（与下方召回快照共用同一种「仅存引用、不存正文」格式），作为首条非授权 `<pinned_memory authoritative="false">` 参考块发送；
+   - 会话中途用户新置顶条目时，**不回头改写第 1 轮已发前缀**，而是在变更后的当轮按差量补充；若首轮固化的置顶条目被删除、撤销、取消置顶、编辑或超出当前模型出域水位，则**与动态快照共用同一套实时剔除门**（见 5.3）。
 3. **按轮动态召回层（Per-Turn Recalled Context，占用总记忆预算余量，单轮默认最多 8 条）**：
-   - 每轮收到用户消息后，检索器排除已在置顶核心层与本会话最近 K 轮已召回且未变更的重复条目，选出与本轮问题最相关的 Top-K 记忆；
+   - 每轮收到用户消息后，检索器排除已在置顶核心层与**最近一次压缩摘要之后**的本会话近期轮次中已召回且 `contentSha256` 未变更的重复条目，选出与本轮问题最相关的 Top-K 记忆；
    - 将本轮召回条目装入显式非授权围栏 `<personal_memory authoritative="false" ...>`，**紧贴在当轮用户消息之前发送**（与现有 `WorkerSessionService` 放置 `compaction_summary` 和 `decision_result` 的非授权参考块模式一致）；
-   - 同时将当轮实际注入的有序条目清单（`memoryId`、`updatedAt`、`contentSha256`、`sensitivityLevel`、`renderedLine`）持久化为一条会话日志事件 `memory_recall_snapshot`。
+   - **会话哈希链快照仅存引用、不存记忆正文**：持久化写入会话哈希链日志的 `pinned_memory_snapshot` 与 `memory_recall_snapshot` **只记录有序条目引用 `[{memoryId, updatedAtUtc, contentSha256, sensitivityLevel}]`，绝不把记忆正文或 `rendered_text` 写进会话日志**。由此既保证单条物理删除或一键撤销后磁盘日志零原文残留，又不破坏会话哈希链 `VerifyChain` 完整性。
 
-### 5.3 历史快照回放与安全优先剔除
+### 5.3 历史快照回放、已编辑口径与安全优先剔除
 
-构建第 $N$ 轮的发模消息序列时：
+构建第 $N$ 轮的发模消息序列时，置顶快照（`pinned_memory_snapshot`）与全部历史召回快照（`memory_recall_snapshot`）统一过同一实时核验门：
 
-1. **常态原样回放（保 KV Cache）**：对于第 $1 \dots N-1$ 轮中各自记录的 `memory_recall_snapshot`，只要其中的每条记忆此刻**仍处于 `Active` 且未超当前目标实际模型来源的敏感水位**，就逐字节原样回放当时的渲染文本——前 $N-1$ 轮的完整消息前缀与 System Prompt 完全不变，最大化前缀缓存命中。
-2. **安全优先剔除（Hard Override）**：回放前程序逐条核对历史快照中每个 `memoryId` 的实时状态：
-   - 若该条记忆已被用户物理删除、一键撤销，或所在分区因离职清理已清空；
-   - 或用户在本轮切换了信任级别更低的模型来源，使该条记忆的 `sensitivityLevel > targetModelMaxLevel`；
-   - 或该条记忆归属项目已不再匹配当前会话绑定项目（防御性校验）；
-   程序**确定性剔除该条记忆正文**（若整块清空则省去该参考块，并累计 `skippedHighSensitivityCount` 向界面提示「少带了 N 条」）。此时明确接受一次前缀缓存重算，绝不以缓存命中为由泄露已删或超水位记忆。
+1. **常态原样回放（保 KV Cache）**：对历史快照中的每条引用，程序按 `memoryId` 查实时 `memories` 表；只要该条此刻**仍为 `Active`、`live.contentSha256 == snapshot.contentSha256`、仍归属当前合法分区与项目，且 `live.SensitivityLevel <= targetModelMaxLevel`**（对置顶快照另要求仍处于 `pinned = true`），就用确定性纯函数渲染出逐字节一致的围栏文本——新增记忆或编辑未在本会话前序召回过的记忆时，前 $N-1$ 轮的消息前缀与 System Prompt 完全不变，最大化前缀缓存命中。
+2. **安全优先剔除与已编辑条目口径（Hard Override）**：实时核验不通过时，程序**确定性剔除该条引用**（若整块清空则省去该参考块，绝不留空壳或旧正文）：
+   - **已删除 / 一键撤销 / 离职清空 / 软归档**：活库已无该条或非 `Active`，立即剔除；因日志未存正文，磁盘亦零残留；
+   - **模型降级超水位**：`live.SensitivityLevel > targetModelMaxLevel` 时立即剔除，并累计 `skippedHighSensitivityCount` 向界面提示「少带了 N 条」；
+   - **已编辑（`live.contentSha256 != snapshot.contentSha256`）**：因日志不留旧正文，程序**确定性剔除历史快照中的旧引用**（接受一次缓存重算，确保被用户改掉或删去的旧字句绝不残留在上下文中），同时解除该条的去重屏蔽，使新编辑后的正文可从当轮起按相关度（或置顶差量）重新召回生效；
+   - **跨项目不匹配（防御性校验）**：桌面会话绑定项目与记忆项目不一致时立即剔除。
 3. **与会话水位、压缩及冷复核的联动**：
    - 新回合起始水位沿用 `WorkerTaintPolicy.TurnStartLevel`：`max(会话历史水位, 本轮实际注入置顶与召回记忆的最高水位, 附件最高水位)`；
-   - 压缩摘要（`compaction_summary`）发生时，旧轮次的 `memory_recall_snapshot` 随旧消息一并被摘要折叠，但会话敏感水位保持单调不降；
-   - 服务端独立冷复核（D-90 Q3）、桌面独立冷复核（D-85）与六辔冷读（D-58/D-79/R-13）强制剥离全部 `pinned_memory` 与 `memory_recall_snapshot`。
+   - **压缩摘要后重置去重状态**：压缩摘要（`compaction_summary`）折叠旧轮次后，旧轮次的 `<personal_memory>` 正文已不在上下文中；因此动态召回的去重集合仅统计**最新一次 `compaction_summary` 序号之后**的 `memory_recall_snapshot`，压缩前的记忆在后续相关时可再次被召回，同时会话敏感水位保持单调不降；
+   - 服务端独立冷复核（D-90 Q3）、桌面独立冷复核（D-85）与六辔冷读（D-58/D-79/R-13）强制剥离全部 `pinned_memory_snapshot` 与 `memory_recall_snapshot`。
 
 ## 6. 零依赖词法检索、过往会话回查与可选向量增强（D-102 3A）
 
@@ -239,34 +242,34 @@ flowchart LR
   2. **已授权模型提供方的向量端点**（每个实际来源标注 `EgressTrustLevel`，与对话模型共用同一套水位规则）。
 - **出域水位硬门禁**：
   - 写入/回填记忆向量前，程序校验 `canEgress(memory.SensitivityLevel, embeddingSource.MaxSensitivity)`；不够级别的记忆**绝不发送至向量端点**，保持无向量状态，仅靠词法检索命中；
-  - 查询向量化前，校验当前会话水位与查询文本所属密级；超水位时跳过向量查询，直接走纯词法检索；
+  - **查询向量化须纳入当轮输入与附件密级**：计算 `queryLevel = max(session.WatermarkLevel, currentTurnUserInputSensitivity, maxCurrentAttachmentsSensitivity)`，并校验 `canEgress(queryLevel, embeddingSource.MaxSensitivity)`；即使新会话第 1 轮历史水位为公开，若当轮用户输入或附件属于高敏，仍拒绝发往低信任外部向量端点并直接走纯词法检索；
   - 当向量端点不可达、超时（预算默认 800 ms）或连续失败（触发短时熔断）时，自动回退到纯词法检索，不阻塞对话回合。
-- **混合融合**：同时具备词法分与余弦相似度时，采用 Reciprocal Rank Fusion（RRF）融合排序，确保精准关键词（错误码、函数名、缩写）与近义语义召回兼得。
+- **版本隔离与混合融合**：`memory_vectors` 强制记录 `embedding_provider`、`embedding_model_id` 与 `vector_dim`（及可选模型版本），向量检索只比对与当前激活向量配置三元组完全匹配的向量行，严禁混算不同模型或不同维度的余弦相似度；切换向量模型后，对满足水位的 `Active` 记忆按需后台重建向量，未就绪条目自动退回词法分。同时具备词法分与余弦相似度时，采用 Reciprocal Rank Fusion（RRF）融合排序，确保精准关键词（错误码、函数名、缩写）与近义语义召回兼得。
 
 ### 6.3 过往会话只读检索工具（`search_past_sessions`）
 
 把「找上周聊过的具体细节」与「个人长期记忆」拆开，向 Agent 提供只读工具 `search_past_sessions(query, limit?)`：
 
-- **只读与非授权**：返回命中会话的标题、时间、来源标识与受控截断摘录，包裹在非授权参考数据围栏内，永不计入用户原文来源（不能直接传给 `save_memory` 的 `sourceSeq`）。
+- **只读、非授权与输出长度上限**：参数仅接受 `query` 与有界 `limit`（默认 5，上限 10）；单条摘录按 UTF-8 符文边界截断至最多 **1 KiB**，单次工具输出总量上限 **8 KiB**，防止单次历史回查撑爆当前上下文。返回结果包裹在非授权参考数据围栏内，永不计入用户原文来源（不能直接传给 `save_memory` 的 `sourceSeq`）。
 - **强制边界校验**：
   - 无痕会话永不建索引、永不返回；
-  - 桌面端默认仅检索「当前绑定项目 + 未绑定项目会话」，不跨项目泄露（除非用户显式勾选跨项目范围）；
+  - **桌面项目范围不由模型参数控制**：默认仅检索「当前绑定项目 + 未绑定项目会话」；是否允许跨项目回查**只能由用户在界面/会话设置中显式勾选并由宿主策略注入，绝不暴露为 `search_past_sessions` 的工具参数让模型自行开启**；
   - 服务端严格受 Worker R-1 / D-90 Q2 约束：`crossClientSessionRead == false` 时仅查本客户端会话；开启时可只读返回他端会话并显式标明 `originClientAppId` 与 `readOnly: true`；
-  - **敏感水位过滤**：仅返回 `session.WatermarkLevel <= currentModel.EffectiveMaxSensitivity` 的会话，跳过的数量通过 `skippedHighSensitivitySessions` 如实告知，绝不把高敏历史会话摘录交给低信任模型。
+  - **敏感水位过滤与分区内计数**：仅返回 `session.WatermarkLevel <= currentModel.EffectiveMaxSensitivity` 的会话，跳过的数量通过 `skippedHighSensitivitySessions` 如实告知；该计数**仅统计当前已授权分区与作用域内因水位被跳过的会话数**，绝不统计他项目、他客户端或他账户的会话以防泄露存在性。
 
 ## 7. 保守整理、冲突消解与 30 天软归档还原链
 
 避免后台黑盒重写篡改用户原意或造成密级漂移，整理机制遵循「同分区、守水位、可还原」三原则：
 
-1. **触发方式**：支持用户在记忆管理页手动点击「整理记忆」，也可开启保守闲时整理（仅在无在途回合、距上次整理满足冷却间隔时运行）。
+1. **触发方式与显式排除项**：支持用户在记忆管理页手动点击「整理记忆」，也可开启保守闲时整理（仅在无在途回合、距上次整理满足冷却间隔时运行）。自动与批量整理**仅扫描 `status = Active && pinned = false` 的记忆**，显式排除全部 `PendingCandidate` 待确认建议与用户手动置顶（`Pinned`）核心记忆，避免整理改动待审项或悄悄取消置顶。
 2. **两阶段整理**：
    - **第一阶段（确定性规则，0 模型调用）**：空白归一化完全重复条目去重（保留最新时间戳，合并后敏感水位取 `max`）；标出已超期的 `status` 类记忆供用户确认归档。
    - **第二阶段（可选模型辅助合并/冲突消解）**：按分区内词法/向量高相似度聚成小簇，识别矛盾（例如旧条「汇报别用表格」与新条「以后汇报一律用表格」）或高度重叠条目。**调用整理模型前必须逐簇校验 `canEgress(max(cluster.sensitivities), consolidatorModel.MaxSensitivity)`**，任何包含高敏条目的簇绝不发往低信任模型。
 3. **敏感水位单调不降**：任何合并产生的新条目，`SensitivityLevel = max(所有来源条目的 SensitivityLevel)`，绝不允许通过整理把机密/绝密记忆洗白为公开或内部。
-4. **软归档与一键原子还原**：
-   - 合并生效时（或用户确认整理建议后），原条目不物理消失，而是移入 `memory_archive`（状态 `ArchivedSuperseded`，记录 `superseded_by = mergedMemoryId`、`consolidation_batch_id` 与 `archived_at_utc`），保留 30 天；
-   - 用户在「整理记录 / 回收归档」中点「还原」时，在同一数据库事务内撤销合并产物并把全部来源条目恢复为 `Active`；
-   - 满 30 天由例行清理任务物理清除；服务端账户离职清理（Worker R-9）立即物理清空 `memories`、`memory_candidates`、`memory_archive` 与 `memory_vectors`。
+4. **软归档、向量清理与还原前置校验**：
+   - 合并生效时（或用户确认整理建议后），原条目移入软归档（状态 `ArchivedSuperseded`，记录 `superseded_by = mergedMemoryId`、`consolidation_batch_id` 与 `archived_at_utc`），保留 30 天；**转入 `ArchivedSuperseded` 时立即删除该条目的 `memory_vectors` 向量行**（且向量查询亦绑定 `memories.status = 'active'`），避免误扫归档向量，若后续还原再按需重建；
+   - **还原前置校验（LIFO 与人工修改保护）**：用户对批次 A 点「还原」时，若批次 A 的合并产物 M 已被更晚批次 B 再次合并（`M.status == ArchivedSuperseded`），程序拒绝跳过批次 B 直接还原 A，并提示须按逆序先还原批次 B；若 M 在批次 A 之后已被用户手动编辑或删除，还原前须显式提示差异并经用户确认，再在同一事务内原子撤销/处理 M 并恢复全部来源条目为 `Active`；
+   - 满 30 天由例行清理任务物理清除；服务端账户离职清理（Worker R-9）立即物理清空会话（含快照记录）、`memories`、`memory_candidates`、`memory_archive` 与 `memory_vectors`。
 
 ## 8. 存储模式与向后兼容迁移
 
@@ -275,15 +278,16 @@ flowchart LR
 在现有 `Longe.Worker` `memories` 表基础上前向演进，桌面工作台复用同一套模式（桌面 `tenant_id = "local-desktop"`、`client_app_id = "desktop-workbench"`、`account_id = <localProfileId>`）：
 
 - **`memories`（正式记忆表）**：保留既有 `memory_id`、`tenant_id`、`client_app_id`、`account_id`、`content`、`source_session_id`、`source_seq`、`sensitivity_level`、`auto_saved`、`created_at_utc`、`updated_at_utc`，新增：
-  - `scope_kind`（`global` / `project`）、`scope_id`（桌面项目身份哈希或空串，服务端可留空或存子域标签）；
+  - `scope_kind`（`global` / `project`）、`scope_id`（桌面严格复用 R-12 项目身份摘要或空串，服务端可留空或存子域标签）；
   - `category`（`preference` / `context` / `lesson` / `status`）；
   - `pinned`（`0` / `1`）、`pin_order`；
-  - `origin_anchors_json`（相对时间锚定元数据）；
+  - `time_zone_id`、`origin_anchors_json`（含基准日期、时区与锚定绝对日期的结构化元数据）；
+  - `content_sha256`（正文归一化摘要，供快照回放一致性核对与向量失效检测）；
   - `status`（`active` / `archived_superseded`）、`superseded_by`、`consolidation_batch_id`、`archived_at_utc`；
   - `tokens_text`（预计算归一化词元与 CJK 二元组，支撑快速倒排/词法扫描）。
-- **`memory_candidates`（待确认建议表）**：`candidate_id`、分区键、作用域、`content`、`category`、`reason`、`source_session_id`、`source_refs_json`、`sensitivity_level`、`origin_anchors_json`、`created_at_utc`。
-- **`memory_vectors`（可选向量缓存表）**：`memory_id`（外键级联删除）、`provider_key`、`model_id`、`dims`、`vector_blob`、`content_sha256`、`updated_at_utc`。
-- **会话日志新增条目类型**：`memory_recall_snapshot`（记录当轮 `pinned` 与 `recalled` 条目的有序 ID、摘要、敏感级别与渲染文本，纳入会话哈希链，供 KV Cache 稳定回放）。
+- **`memory_candidates`（待确认建议表）**：`candidate_id`、分区键、作用域、`content`、`category`、`reason`、`source_origin_kind`（`user_multi_turn` / `tool_or_external` / `mixed`）、`source_session_id`、`source_refs_json`、`sensitivity_level`、`time_zone_id`、`origin_anchors_json`、`proposed_at_utc`。
+- **`memory_vectors`（可选向量缓存表）**：`memory_id`（外键级联删除）、`embedding_provider`、`embedding_model_id`、`vector_dim`、`vector_blob`、`content_sha256`、`updated_at_utc`（按 `(embedding_provider, embedding_model_id, vector_dim)` 严格隔离检索，进入软归档或物理删除时立即删除）。
+- **会话日志新增条目类型**：`pinned_memory_snapshot` 与 `memory_recall_snapshot`（**仅存有序引用 `[{memoryId, updatedAtUtc, contentSha256, sensitivityLevel}]`，不存记忆正文或 `rendered_text`**，纳入会话哈希链，兼顾 KV Cache 稳定回放与单条物理删除零原文残留）。
 
 ### 8.2 兼容性与存储健康保护
 
@@ -295,22 +299,22 @@ flowchart LR
 沿用 [AGENTS.md](../AGENTS.md)「先模型、后实现」纪律，在改动运行时代码前先在 `formal/Formal/` 新增 `MemoryPolicy.lean`（并与现有 `WorkerIsolation.lean`、`WorkerTaint.lean` 对齐），完成以下四条核心性质的 Lean 证明与确定性向量生成：
 
 1. **分区与项目硬隔离（记忆 R-1）**：不同租户、账户、客户端应用之间恒不可读写；桌面端绑定项目 P 时仅允许访问 `Global ∪ Project(P)`，任意其他项目 Q 的记忆恒不可见、不可注入、不可跨项目合并。
-2. **待确认队列隔离与防静默提升（记忆 R-2）**：`PendingCandidate` 恒不进入任何回合的注入集合；非人工显式确认动作（模型工具、例行任务、整理器）恒不能把候选建议提升为 `Active`。
-3. **保守整理敏感水位单调不降（记忆 R-7）**：合并产物的敏感水位恒不低于任一来源条目的敏感水位；跨分区/跨项目合并恒被拒；整理模型出域级别低于簇内最高水位时恒拒发。
-4. **全路径出域水位门禁与安全优先回放（记忆 R-4）**：可选向量嵌入、过往会话检索与历史召回快照回放均受目标实际模型出域级别约束；已删除或超水位的历史召回条目在后续轮次回放时恒被剔除；冷复核与冷读恒剥离全部记忆。
+2. **待确认与归档隔离、防静默提升及转正水位下限（记忆 R-2）**：仅 `Active` 可进入注入集，`PendingCandidate` 与 `ArchivedSuperseded` 恒不进入任何回合的置顶或动态召回集合；非人工显式确认动作（模型工具、例行任务、整理器）恒不能将候选提升为 `Active`；人工编辑并转正时 `confirmed.level >= candidate.level` 恒成立。
+3. **保守整理敏感水位单调不降（记忆 R-7）**：合并产物的敏感水位恒不低于任一来源条目的敏感水位；跨分区/跨项目合并及对 `PendingCandidate`/`Pinned` 的自动整理恒被拒；整理模型出域级别低于簇内最高水位时恒拒发；物理删除与离职清理后四类表均不可达。
+4. **全路径出域水位门禁与置顶/快照统一实时剔除（记忆 R-4）**：置顶快照与历史召回快照共用同一实时剔除门，已删除、撤销、已编辑失配或超水位的条目在后续轮次回放时恒被剔除；可选向量嵌入（含当轮输入与附件水位）与过往会话检索均受目标出域级别约束；冷复核与冷读恒剥离全部记忆。
 
-### 里程碑 M11 分步实施切片
+### 里程碑 M11 分步实施切片（任务索引 [#217](https://github.com/xnoetic/longe/issues/217)）
 
 | 切片 | 目标与交付 | 对应主线 / 规则 | 直接依赖 |
 | --- | --- | --- | --- |
-| **01 · 形式化先证** | `formal/Formal/MemoryPolicy.lean` 四组性质证明、公理审计与确定性向量集 | R-1、R-2、R-4、R-7 | 无，可立即启动 |
-| **02 · 共享记忆内核与端口** | 在 `Longe.Agent.Core` 落定记忆数据模型、端口、时间锚定器与零依赖词法检索引擎（含 CJK 二元组 / BM25 / 衰减 / 项目硬隔离） | F-1、F-3 | 01 |
-| **03 · 双轨写入与待确认队列** | 统一 `save_memory` 逐字门禁与 `propose_memory` 待确认队列、水位继承、配额限制、确认提升与一键撤销 | F-2、R-2 | 01、02 |
-| **04 · KV Cache 友好注入与安全回放** | 置顶 2 KiB + 按轮非授权围栏 + `memory_recall_snapshot` 持久化回放 + 删除/超水位安全优先剔除 + 冷复核剥离 | F-1、R-3、R-4 | 01、02 |
-| **05 · 过往会话只读检索工具** | `search_past_sessions` 工具实现，打通无痕过滤、桌面项目隔离、Worker `crossClientSessionRead` 与会话水位过滤 | F-3、R-6 | 01、02 |
-| **06 · 保守整理与软归档还原链** | 同分区确定性去重、受水位门禁的模型冲突消解、水位单调合并、30 天软归档原子还原与物理删除边界 | F-4、R-7 | 01、02、03 |
-| **07 · 桌面工作台接入与界面** | 桌面 `Longe.Agent` 本机 SQLite 记忆库（受 `IStorageGate` 保护）、项目/全局分域、`ContextView` 接线与记忆管理/待确认/整理界面 | F-1 至 F-4 | 02 至 06 |
-| **08 · 服务端 Worker 升级与可选向量开关** | `Longe.Worker` 平滑迁移、检索/快照回放升级、离职全表物理清理回验、嵌入式工作台待确认交互与可选 `IEmbeddingProviderPort`（带水位门禁与回退） | F-1 至 F-5 | 02 至 06 |
+| [**01 · 形式化先证**](https://github.com/xnoetic/longe/issues/209) | `formal/Formal/MemoryPolicy.lean` 四组性质证明（含仅 `Active` 注入、置顶与快照共用实时剔除门、转正水位下限）、公理审计与确定性向量集 | R-1、R-2、R-4、R-7 | 无，可立即启动 |
+| [**02 · 共享记忆内核与端口**](https://github.com/xnoetic/longe/issues/210) | 在 `Longe.Agent.Core` 落定记忆数据模型、端口、显式时区相对时间锚定器与零依赖词法检索引擎（CJK 二元组 / BM25 / 衰减 / 项目硬隔离） | F-1、F-3 | 01 |
+| [**03 · 双轨写入与待确认队列**](https://github.com/xnoetic/longe/issues/211) | 统一 `save_memory` 逐字门禁与 `propose_memory` 待确认队列（满 50 拒收、按 `proposed_at_utc` 锚定、外部来源警示、转正水位下限）与一键撤销 | F-2、R-2 | 01、02（可与 04、05 并行） |
+| [**04 · KV Cache 友好注入与安全回放**](https://github.com/xnoetic/longe/issues/212) | 置顶 2 KiB + 按轮非授权围栏 + 仅存引用的哈希链快照 + 置顶/快照统一实时剔除（含已编辑失配）+ 压缩重置去重 + 冷复核剥离 | F-1、R-3、R-4 | 01、02（可与 03、05 并行） |
+| [**05 · 过往会话只读检索工具**](https://github.com/xnoetic/longe/issues/213) | `search_past_sessions` 工具实现（无痕排除、桌面跨项目不由模型参数控制、分区内跳过计数、1 KiB/8 KiB 上限与水位过滤） | F-3、R-6 | 01、02（可与 03、04 并行） |
+| [**06 · 保守整理与软归档还原链**](https://github.com/xnoetic/longe/issues/214) | 同分区整理（排除 `PendingCandidate` 与 `Pinned`）、受水位门禁冲突消解、水位单调合并、软归档清向量与 LIFO/手改还原前置校验 | F-4、R-7 | 01、02、03 |
+| [**07 · 桌面工作台接入与界面**](https://github.com/xnoetic/longe/issues/215) | 桌面 `Longe.Agent` 本机 SQLite 记忆库（受 `IStorageGate` 保护）、R-12 项目身份复挂、`EgressTrustLevel` 映射与记忆管理/待确认/整理界面 | F-1 至 F-4 | 02 至 06 |
+| [**08 · 服务端 Worker 升级与可选向量开关**](https://github.com/xnoetic/longe/issues/216) | `Longe.Worker` 平滑迁移、离职全表与快照清理回验、嵌入式工作台交互与可选 `IEmbeddingProviderPort`（按模型/维度隔离、查询含当轮输入与附件水位） | F-1 至 F-5 | 02 至 06 |
 
 ### 本里程碑明确不做（留待后续）
 
