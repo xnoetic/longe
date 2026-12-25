@@ -6338,3 +6338,96 @@ test('#175-#179 requisite variety: 3-tier plan, pre-approval cold review, amend_
   assert.ok(overflow<=2,`unexpected horizontal overflow: ${overflow}px`)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, SendKey DOM reuse & STORAGE_PAUSED fallback',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const model=await loopbackModel(t)
+  model.tools.reply='双窗流式回复完整内容'
+
+  const w1=await launch()
+  const desk1=await openApp(w1)
+  await model.connect(w1)
+
+  // Verify no BroadcastChannel is callable/used from the opaque null-origin srcdoc workbench.
+  assert.equal(await desk1.locator('body').evaluate(()=>document.defaultView.origin),'null')
+
+  // Hold submit briefly so we can verify honest R-5 pending state + exact same DOM node reuse on accepted.
+  let releaseSubmit
+  const submitSeen=new Promise(resolve=>{
+    w1.route('**/api/service',async route=>{
+      const body=route.request().postDataJSON()
+      if(body?.operation==='submit'&&String(body.input?.text||'').includes('慢首轮')){
+        resolve(body.input.request)
+        await new Promise(r=>{releaseSubmit=r})
+      }
+      await route.fallback()
+    })
+  })
+
+  await desk1.locator('#input').fill('慢首轮消息')
+  await desk1.locator('#send').click()
+  const sendKey=await submitSeen
+  assert.match(sendKey,/^[a-f0-9]{32}$/)
+
+  const pendingRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
+  await pendingRow.waitFor()
+  assert.equal(await pendingRow.getAttribute('data-delivery-state'),'pending')
+  assert.match(await pendingRow.innerText(),/待确认发送/)
+  // Tag the exact DOM element before server acceptance to prove zero destroy/recreate.
+  await pendingRow.evaluate(el=>{el.dataset.testIdentity='kept'})
+
+  releaseSubmit()
+  await desk1.locator('#phase').filter({hasText:'运行中'}).waitFor()
+  const acceptedRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
+  assert.equal(await acceptedRow.getAttribute('data-delivery-state'),null)
+  assert.equal(await acceptedRow.getAttribute('data-test-identity'),'kept')
+  assert.equal(await desk1.locator('[data-kind=accepted]').count(),1)
+
+  // Open a second window on the exact same session while Window 1 is streaming!
+  const sessionId=await desk1.locator('body').evaluate(()=>session)
+  const w2=await launch('应用管理')
+  const desk2=await openApp(w2)
+  await desk2.locator('body').evaluate((_,sid)=>{void window.choose(sid)},sessionId)
+  await desk2.locator('#record > article[data-kind=accepted]').waitFor({timeout:15000})
+  await desk2.locator('#phase').filter({hasText:'运行中'}).waitFor({timeout:15000})
+
+  // Simulate one dropped snapshot (disconnect) on Window 1 while streaming, then recover.
+  let droppedOnce=false
+  await w1.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(!droppedOnce&&body?.operation==='snapshot'){
+      droppedOnce=true
+      await route.abort('failed')
+      return
+    }
+    await route.fallback()
+  })
+
+  model.release()
+  await desk1.locator('#phase').filter({hasText:'已完成'}).waitFor()
+  await desk2.locator('#phase').filter({hasText:'已完成'}).waitFor()
+  assert.equal(await desk1.locator('[data-kind=accepted]').count(),1)
+  assert.equal(await desk1.locator('[data-kind=answer]').count(),1)
+  assert.equal(await desk1.locator('[data-kind=answer]').innerText(),'双窗流式回复完整内容')
+  assert.equal(await desk2.locator('[data-kind=accepted]').count(),1)
+  assert.equal(await desk2.locator('[data-kind=answer]').count(),1)
+  assert.equal(await desk2.locator('[data-kind=answer]').innerText(),'双窗流式回复完整内容')
+
+  // Simulate STORAGE_PAUSED refusal on submit: pending row removed and draft preserved losslessly.
+  await w1.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(body?.operation==='submit'&&String(body.input?.text||'').includes('暂停测试')){
+      await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({code:'STORAGE_PAUSED'})})
+      return
+    }
+    await route.fallback()
+  })
+  await desk1.locator('#input').fill('暂停测试草稿')
+  await desk1.locator('#send').click()
+  await desk1.locator('#storageNotice[data-status="paused"]').waitFor()
+  assert.equal(await desk1.locator('[data-delivery-state]').count(),0)
+  assert.equal(await desk1.locator('#input').inputValue(),'暂停测试草稿')
+  assert.equal(await desk1.locator('[data-kind=accepted]').count(),1)
+  assert.deepEqual([errors,outside],[[],[]])
+})

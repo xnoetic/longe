@@ -121,6 +121,8 @@ public sealed partial class AgentDesk
         internal readonly Dictionary<Line,ArtifactRef> ToolArtifacts=new(ReferenceEqualityComparer.Instance);
         internal int IneffectiveCheckpoints;
         internal int ConsecutiveToolErrors;
+        // #224: Set ONLY on intra-turn auto-compaction continuation (never on idle manual compress).
+        internal bool AutoCompacted;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
         internal readonly StringBuilder Visible=new();
@@ -156,7 +158,8 @@ public sealed partial class AgentDesk
                 : sent;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
-            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
+                ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor);
@@ -205,7 +208,10 @@ public sealed partial class AgentDesk
             !ResolveSnapshot(adapter,view.Grant,false,ReadEditor()).AllowsCompaction)
             throw new DeskError("UNSUPPORTED");
         view.Grant.Check();
-        var result=ContextView.Compact(s,History(s,view));
+        var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+        var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var sidecar=ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
+        var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased);
         Summarize(s,result);
         return new {s.Seq,result.Before,result.After,result.References};
     }
@@ -215,9 +221,11 @@ public sealed partial class AgentDesk
         // Pure local projection, separate from provider usage. References preserve the original order.
         log.Append(s,new Note("summary",result.Text,Code:"LOCAL_BYTES",References:result.References,
             Usage:new Usage(result.Before,result.After)));
+        if (result.ActiveWork!=null)
+            ActiveWorkSidecar.TrySave(log.DirectoryPath,s.Id,result.ActiveWork,binding.Space);
     }
 
-    // R-2, R-10. Only builds the context. The caller persists the summary after every
+    // R-2, R-10, #224. Only builds the context. The caller persists the summary after every
     // admission check has passed, so a refused submission leaves the journal unchanged.
     private Condensed? Prepare(Job job,Access view,bool ignoreBusy=false)
     {
@@ -226,11 +234,15 @@ public sealed partial class AgentDesk
         SetHistory(job,rows);
         if (Fits(job,job.NextTurn())) return null;
         if (!job.Snapshot.AllowsCompaction) throw new DeskError("CAPACITY");
+        var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+        var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var sidecar=ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
         Condensed result;
-        try { result=ContextView.Compact(s,rows,ignoreBusy); }
+        try { result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased); }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^2..]]);
-        if (!Fits(job,job.NextTurn())) throw new DeskError("CAPACITY");
+        job.AutoCompacted=true;
+        if (!Fits(job,job.NextTurn())) { job.AutoCompacted=false; throw new DeskError("CAPACITY"); }
         return result;
     }
 
@@ -665,6 +677,10 @@ public sealed partial class AgentDesk
             job.Messages.Clear();
             job.Messages.AddRange(proposedMessages);
             job.IneffectiveCheckpoints=0;
+            // #224: Append ephemeral continuation hint only when the post-checkpoint turn still fits the window.
+            job.AutoCompacted=true;
+            if (!Fits(job,job.NextTurn()))
+                job.AutoCompacted=false;
             return true;
         }
     }
@@ -920,9 +936,22 @@ public sealed partial class AgentDesk
             log.Append(job.Session,new Note("tool",text,job.Id,Step:key,Todos:items,Generation:binding.Generation));
             log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
             log.Append(job.Session,new Note("toolResult",text,job.Id,Step:key,Generation:binding.Generation));
+            SaveTodoSidecar(job.Session,items);
             said[call.Id]=text;
         }
         return said;
+    }
+
+    private void SaveTodoSidecar(Conversation s,TodoItem[] items)
+    {
+        if (!binding.Space.AllowsChange) return;
+        var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+        var prev=ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
+        var awTodos=items.Select(i=>new Longe.Agent.Core.ActiveWorkTodoItem(i.Text,i.Status,s.Seq)).ToArray();
+        var res=Longe.Agent.Core.ActiveWorkCompactor.Compact([],new Longe.Agent.Core.ActiveWorkOptions(
+            RedactedThroughSeq:redacted,ThroughSeq:s.Seq,ErasedAttachmentIds:erased,PreviousSidecar:prev,Todos:awTodos));
+        ActiveWorkSidecar.TrySave(log.DirectoryPath,s.Id,res.Snapshot,binding.Space);
     }
 
     private async Task ReadAsync(Job job,Turn turn,Completion reply)

@@ -10,7 +10,8 @@ internal sealed record ModelProfile(string Id,string Label,string Destination,bo
     ModelCapabilities? Capabilities=null,string? ProtocolId=null,string? ProviderId=null,string? AdapterBuild=null);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
-    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,LineFile[]? Files=null);
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,LineFile[]? Files=null,
+    [property:System.Text.Json.Serialization.JsonIgnore] bool CacheBreakpoint=false);
 internal sealed record Turn(string Session,string Task,string Step,Stage Stage,string Question,Line[] Messages,
     SourceStamp[] Sources,string? Target,string[] Tools,SkillUse? Skill=null,MethodStamp? Method=null,
     string Executor="longe");
@@ -51,18 +52,25 @@ internal static class Contracts
         +"再用白话向用户汇报结果、依据、还不确定的事和下一步。不能增删关系、修改立法选类、绕过对照排序、篡改退路核验或名实核对结论。"
         +"内核弃权、仅研究或未接入时照实说明，绝不以提示词或占辞代替规则驱动。默认只读；仅在用户显式开启起草、先验退路已验、名实核对无越界并经计划确认后，才可用 propose_document 提交完整文档候选。";
 
-    // R-18, R-28, D-40. Kernel/harness tools exist when explicitly opted into 六辔 or 六辔 Agent with a table source.
+    // R-18, R-28, D-40, #227. Kernel/harness tools exist when explicitly opted into 六辔 or 六辔 Agent with a table source.
+    // TurnToolGate returns a fresh copy and TurnSkillGate enforces zero model-callable load_skill tools (R-13/D-70/D-78/D-88).
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
-        ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false)=>[
-        ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
-        ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
-        ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
-        ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
-        ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
-        ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
-        ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
-        ..executor=="longe" ? project?.Offered ?? [] : []
-    ];
+        ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false)
+    {
+        string[] raw=[
+            ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
+            ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
+            ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
+            ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
+            ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
+            ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
+            ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
+            ..executor=="longe" ? project?.Offered ?? [] : []
+        ];
+        var filtered=Longe.Agent.Core.TurnToolGate.FilterToolNames(raw);
+        Longe.Agent.Core.TurnSkillGate.AssertNoSkillLoaderTools(filtered);
+        return filtered;
+    }
 
     // #62, #63. Canonical digest over the exact serialized tool schemas available to a turn or tool.
     internal static string ToolSchemaDigest(string toolName) => Wire.Digest(GoModel.Tool(toolName));

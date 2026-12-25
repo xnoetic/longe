@@ -158,7 +158,8 @@ public sealed class ProviderTests
         };
         using var body=JsonDocument.Parse(AnthropicMessagesWire.Serialize(Call(s,"deepseek","deepseek-flash"),turn));
         var root=body.RootElement;
-        Assert.Equal("policy",root.GetProperty("system").GetString());
+        Assert.Equal("policy",root.GetProperty("system")[0].GetProperty("text").GetString());
+        Assert.Equal("ephemeral",root.GetProperty("system")[0].GetProperty("cache_control").GetProperty("type").GetString());
         Assert.Equal("enabled",root.GetProperty("thinking").GetProperty("type").GetString());
         Assert.Equal("high",root.GetProperty("output_config").GetProperty("effort").GetString());
         var assistant=root.GetProperty("messages")[1].GetProperty("content");
