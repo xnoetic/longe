@@ -174,6 +174,7 @@ internal static class LocalServer
             ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
             ("/wiring.js", "wiring.js", "text/javascript; charset=utf-8"),
             ("/wirings.js", "wirings.js", "text/javascript; charset=utf-8"),
+            ("/references.js", "references.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
             ("/storage.js", "storage.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),

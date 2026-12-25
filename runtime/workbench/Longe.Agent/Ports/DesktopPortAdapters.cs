@@ -256,6 +256,7 @@ internal static class DesktopOperationPolicy
             // Sandboxed workbench app page operations -> AccountDataPlane owner whitelist.
             (false, "list") => AgentOperationKind.SessionList,
             (false, "reference") => AgentOperationKind.SessionRead,
+            (false, "resolveReference") => AgentOperationKind.SessionRead,
             (false, "search") => AgentOperationKind.SessionSearch,
             (false, "find") => AgentOperationKind.SessionSearch,
             (false, "files") => AgentOperationKind.SessionRead,

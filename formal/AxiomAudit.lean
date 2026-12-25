@@ -462,3 +462,22 @@ import Formal
 #print axioms Formal.ResourceGrant.unauthorized_book_never_listed
 #print axioms Formal.ResourceGrant.mismatched_book_never_listed
 #print axioms Formal.ResourceGrant.exposeContainer_iff
+#print axioms Formal.References.revoked_or_stale_collapses_to_missing
+#print axioms Formal.References.replayRefs_unauthorized_fold_missing
+#print axioms Formal.References.replay_after_revoke_collapses_every_card
+#print axioms Formal.References.unauthorized_indistinguishable
+#print axioms Formal.References.provider_stopped_requires_active_auth
+#print axioms Formal.References.cross_project_collapses_to_missing
+#print axioms Formal.References.incognito_target_isolated_across_sessions
+#print axioms Formal.References.incognito_caller_blocks_private_kinds
+#print axioms Formal.References.over_watermark_never_emits_card
+#print axioms Formal.References.over_watermark_running_collapses_to_missing
+#print axioms Formal.References.card_injection_monotone_raises_watermark
+#print axioms Formal.References.replayRefs_fold_watermark_monotone
+#print axioms Formal.References.replay_watermark_monotone
+#print axioms Formal.References.rearview_always_public_only
+#print axioms Formal.References.slot_never_crosses_fork_session
+#print axioms Formal.References.slot_stable_under_retry_append
+#print axioms Formal.References.slot_stable_under_compaction_flag
+#print axioms Formal.References.slot_fork_copy_isolated
+>>>>>>> origin/feat/m4-pointer-references

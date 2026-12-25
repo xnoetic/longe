@@ -239,7 +239,8 @@ def formal():
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
-                                ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 274),
+                                ("references-vectors.json", "ReferencesFormalVectorTests", 292)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -279,10 +280,18 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    # #228 / R-51 / A-102: shared C#/JS reference parser parity vectors.
+    run(["node", "--test", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "references-js.xml"), "tests/references.test.mjs"])
+    run(["python3", "-B", "build/check-results.py", "references-js.xml"])
+    ref_js = len(list(ET.parse(output("references-js.xml")).iter("testcase")))
+    if ref_js < 5:
+        raise ValueError("Missing JS reference parser parity tests")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
                                + len(resource_grant_cases) + worker_total + 3),
             "resourceGrantVectors":len(resource_grant_cases), "resourceGrantSha256":sha256(resource_grant).hexdigest(),
+            "referencesJsParity": ref_js,
             "worker":worker_vectors,
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
