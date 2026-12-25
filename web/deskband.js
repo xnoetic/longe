@@ -21,7 +21,7 @@ export function createDeskband(ctx) {
   const panel = document.getElementById('deskStyles')
   const previews = new Map(), wrote = new Set()
   const roomy = () => innerHeight >= SHORT && innerWidth >= 480
-  let tall = roomy(), wanted = true, hints = true, open = null, style = 'lacquer', steward = 'longe', ready = false, signature = '', painted = '', shelf = null, shelfRead = 0, passed = []
+  let tall = roomy(), wanted = true, hints = true, open = null, style = 'lacquer', steward = 'longe', ready = false, signature = '', painted = '', shelf = null, shelfRead = 0, passed = [], dialogEpoch = 0
 
   const agentOf = app => app.id === ctx.snapshot()?.home?.id || app.key === ctx.snapshot()?.home?.key ? 'longe' :
     app.id.startsWith(PACKAGE) && AGENTS[app.id.slice(PACKAGE.length)] ? app.id.slice(PACKAGE.length) : null
@@ -142,15 +142,19 @@ export function createDeskband(ctx) {
     if (!text?.trim()) return []
     try {
       const value = JSON.parse(text)
-      const items = Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value).flat() : [value]
-      return items.map(v => typeof v === 'string' ? v : v?.title || v?.text || v?.name).filter(v => typeof v === 'string' && v.trim()).slice(0,5)
-        .map(v => ({ text:v.trim(),item:true }))
-    } catch { return text.trim().split(/\n+/).slice(0,5).map(v => ({ text:v.trim() })) }
+      if (value && typeof value === 'object') {
+        const items = Array.isArray(value) ? value : Object.values(value).flat()
+        return items.map(v => typeof v === 'string' ? v : v?.title || v?.text || v?.name).filter(v => typeof v === 'string' && v.trim()).slice(0,5)
+          .map(v => ({ text:v.trim(),item:true }))
+      }
+    } catch { /* plain text below */ }
+    return text.trim().split(/\n+/).slice(0,5).map(v => ({ text:v.trim() }))
   }
   async function look(app) {
+    if (!app.running) return
     const stamp = app.installation.data?.revision ?? app.installation.revision
     const had = previews.get(app.key)
-    if (!app.installation.data?.saved && !wrote.has(app.key) || had?.stamp === stamp && Date.now()-had.at < 4000) return
+    if (!app.installation.data?.saved && !wrote.has(app.key) || had?.stamp === stamp) return
     const reading = { stamp,at:Date.now(),text:had?.text || '' }
     previews.set(app.key,reading)
     try {
@@ -198,13 +202,21 @@ export function createDeskband(ctx) {
     b = Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909)
     return ((b>>>0).toString(16).padStart(8,'0')+(a>>>0).toString(16).padStart(8,'0')).slice(2)
   }
+  const DATE_PARTS = /\b\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?\b|\b\d{1,2}[-/.]\d{1,2}\b|\d{2,4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?|\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?|\d{1,2}\s*[日号]|第\s*[0-9一二三四五六七八九十百]+\s*[周年月日号天期次]|[上下本]?(?:星期|礼拜)[一二三四五六日天]|(?:星期|礼拜|周)[一二三四五六日天]|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/giu
+  function normalizeHabit(raw) {
+    const stripped = raw.replace(DATE_PARTS,' ')
+    const key = stripped.replace(/[\p{P}\p{S}\p{N}\s]+/gu,'').toLocaleLowerCase()
+    const title = stripped.replace(/\p{N}+/gu,' ').replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu,'').replace(/\s+/g,' ')
+    return { key,title:title || raw }
+  }
   function habit() {
     if (!hints) return null
     const seen = new Map()
     for (const s of sessions()) {
-      const key = !s.blank && s.title?.replace(/[\p{P}\p{S}\p{N}\s]|[月日号周年]/gu,'')
+      if (s.blank || !s.title) continue
+      const { key,title } = normalizeHabit(s.title)
       if (!key || key.length < 2 || passed.includes(markOf(key))) continue
-      const row = seen.get(key) || { key,title:s.title.replace(/[\s，,、:：-]*\p{N}.*$/u,'') || s.title,times:0 }
+      const row = seen.get(key) || { key,title,times:0 }
       row.times++
       seen.set(key,row)
     }
@@ -216,9 +228,11 @@ export function createDeskband(ctx) {
     go.append(node('span','「'+found.title+'」','truncate'),node('span','做过 '+found.times+' 次，留在案头？'))
     go.title = '让 Agent 把它做成一款应用'
     const no = button(null,() => {
+      const hadFocus = document.activeElement === no
       passed = [...passed,markOf(found.key)]
       ctx.save({ deskPass:markOf(found.key) }).catch(report)
       draw()
+      if (hadFocus) toggle.focus({ preventScroll:true })
     },'icon')
     no.append(icon('close'))
     no.title = '不用提了'
@@ -258,8 +272,8 @@ export function createDeskband(ctx) {
   }
   function draw(force = false) {
     if (!ready || band.hidden) return
-    const apps = present().filter(a => !agentOf(a)), id = seated()
-    const now = JSON.stringify([open,style,id,hints,passed.length,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
+    const apps = present().filter(a => !agentOf(a)), id = seated(), foundHabit = habit()
+    const now = JSON.stringify([open,style,id,hints,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
       sessions().slice(0,12).map(s => [s.session,s.title,s.busy,s.pending,s.agent,s.blank])])
     if (!force && now === signature) { if (open) apps.forEach(look);return }
     signature = now
@@ -270,8 +284,7 @@ export function createDeskband(ctx) {
     if (open) {
       names.append(node('span','案头','deskTitle'))
       for (const { id:each,app } of roster()) { const { asks,works } = work(each);if (app.running && (asks || works)) names.append(agentButton(each,false)) }
-      const found = habit()
-      if (found) names.append(hint(found))
+      if (foundHabit) names.append(hint(foundHabit))
     } else {
       const group = node('span',null,'deskAgents')
       for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
@@ -286,6 +299,9 @@ export function createDeskband(ctx) {
     place.append(icon('palette'))
     place.title = '案头的样式'
     place.setAttribute('aria-label','案头的样式')
+    place.setAttribute('aria-haspopup','dialog')
+    place.setAttribute('aria-controls','deskStyles')
+    place.setAttribute('aria-expanded',String(panel.matches(':popover-open')))
     line.replaceChildren(names,place)
     fit()
     const list = node('ul',null,'deskTiles')
@@ -337,6 +353,13 @@ export function createDeskband(ctx) {
     }
     return box
   }
+  panel.addEventListener('toggle',e => {
+    const place = document.getElementById('deskPlace')
+    const opened = e.newState === 'open'
+    place?.setAttribute('aria-expanded',String(opened))
+    if (!opened && (document.activeElement === document.body || panel.contains(document.activeElement)))
+      place?.focus({ preventScroll:true })
+  })
   function showPanel() {
     if (panel.matches(':popover-open')) return panel.hidePopover()
     panel.replaceChildren(node('h2','案头的样式'),stylePicker())
@@ -354,10 +377,17 @@ export function createDeskband(ctx) {
     shelfRead = Date.now()
     return shelf
   }
-  async function takeFromShelf(item) {
-    close()
-    const packed = await api('shelf',{ id:item.id })
-    ctx.review(packed.preview,packed.package,item.agent ? 'Longe 随带的 Agent 外壳' : 'Longe 随带的样例')
+  async function takeFromShelf(item,trigger,epoch) {
+    if (trigger) trigger.disabled = true
+    try {
+      const packed = await api('shelf',{ id:item.id })
+      if (epoch !== dialogEpoch || !document.getElementById('modal').open) return
+      close()
+      ctx.review(packed.preview,packed.package,item.agent ? 'Longe 随带的 Agent 外壳' : 'Longe 随带的样例')
+    } catch (error) {
+      if (trigger && epoch === dialogEpoch) trigger.disabled = !ctx.packable()
+      throw error
+    }
   }
   // R-49. Packing here needs developer mode. The owner closed it, so say that first and leave the choice to them.
   const modeClosed = () => {
@@ -368,31 +398,35 @@ export function createDeskband(ctx) {
     return [row]
   }
   const installed = item => present().find(a => a.id === item.packageId)
-  function shelfRow(item) {
+  function shelfRow(item,epoch) {
     const row = node('div',null,'shelfRow'), text = node('div'), had = installed(item)
     const title = node('b',item.name)
     text.append(title,node('small',item.agent ? AGENTS[item.agent].who+' 做的，用'+AGENTS[item.agent].account+'，只看不写' :
       { notes:'写几句话，存在本机', tasks:'记下一件件要做的事' }[item.id] || ''))
     if (item.agent && !item.ready) text.append(node('small','这台电脑上还没找到它的程序。可以先装上外壳，名片里写着怎么装。','warn'))
     const newer = had && item.version.localeCompare(had.installation.version || '',undefined,{ numeric:true }) > 0
-    const act = had && !newer ? node('span','已装上','shelfDone') : button(newer ? '更新' : '装上',() => takeFromShelf(item).catch(report),'secondary')
+    const act = had && !newer ? node('span','已装上','shelfDone') : button(newer ? '更新' : '装上',() => takeFromShelf(item,act,epoch).catch(report),'secondary')
     if (act.tagName === 'BUTTON') act.disabled = !ctx.packable()
     row.append(item.agent ? agentMark(item.agent) : ctx.glyph({ name:item.name,key:'00' }),text,act)
     return row
   }
   async function addApp() {
+    const epoch = ++dialogEpoch
     const items = await readShelf(true).catch(() => []), own = node('div',null,'shelfOwn')
+    if (epoch !== dialogEpoch) return
     own.append(
       button('让 Agent 做一款',() => { close();ctx.openAgent(null,'帮我做一款 Longe 应用：') },'secondary'),
       button('从文件添加',() => { close();ctx.choose() },'secondary'),
       ...(ctx.packable() ? [button('从文件夹打包',() => { close();ctx.pack() },'secondary')] : []))
-    const rows = (title,list) => list.length ? [node('h3',title),...list.map(shelfRow)] : []
+    const rows = (title,list) => list.length ? [node('h3',title),...list.map(item => shelfRow(item,epoch))] : []
     modal('添加应用',[own,...modeClosed(),...rows('Longe 随带的应用',items.filter(i => !i.agent)),...rows('Agent',items.filter(i => i.agent)),
       node('p','装上的都能拆开看、照自己的意思改。Longe 只收开源的应用。','deskNote')],[])
   }
   async function addAgent() {
+    const epoch = ++dialogEpoch
     const items = (await readShelf(true)).filter(i => i.agent)
-    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...modeClosed(),...items.map(shelfRow),
+    if (epoch !== dialogEpoch) return
+    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...modeClosed(),...items.map(item => shelfRow(item,epoch)),
       node('p','Claude Code 本体不是开源软件，这里开源的是它的外壳。','deskNote')],[button('谁来管案头',() => chooseSteward(),'secondary')])
   }
 
@@ -419,7 +453,7 @@ export function createDeskband(ctx) {
     fact(from,'留在案头上当帮手，随时可以换回来')
     modal('请 '+a.label+' 来管案头',[facts],[button('先不换',close,'secondary'),button('请它来管',async () => {
       close()
-      await ctx.save({ steward:id })
+      await ctx.save({ steward:id,stewardConfirmed:true })
       ctx.told('以后由 '+a.label+' 管案头。')
     },'danger')])
   }
@@ -428,8 +462,11 @@ export function createDeskband(ctx) {
   // R-48. Looking runs nothing, so a stopped one can be looked at as well. One under repair has no package to trust.
   const whole = app => ['active','disabled'].includes(app.installation.state)
   async function takeApart(app) {
-    const source = await api('source/'+app.key), mine = source.own && ctx.packable()
-    const name = node('input'), text = node('textarea'), problem = node('p',null,'dialogProblem')
+    const epoch = ++dialogEpoch
+    const source = await api('source/'+app.key)
+    if (epoch !== dialogEpoch) return
+    const mine = source.own && source.active !== false && ctx.packable()
+    const name = node('input'), text = node('textarea'), problem = node('p',null,'warning')
     name.value = source.name
     name.maxLength = 48
     name.setAttribute('aria-label','名字')
@@ -448,21 +485,29 @@ export function createDeskband(ctx) {
       problem.hidden = true
       try {
         const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version })
+        if (epoch !== dialogEpoch || !document.getElementById('modal').open) return
         close()
         ctx.review(packed.preview,packed.package,'你改过的「'+source.name+'」')
       } catch (e) {
+        if (epoch !== dialogEpoch) return
         problem.textContent = e.message
         problem.hidden = false
         save.disabled = false
       }
     },'primary')
+    const whyReadOnly = !source.own ? '这一份不是在这台电脑上打的包，先只能看。' :
+      !ctx.packable() ? '开发者模式关着，先只能看。打开它以后就能改。' :
+      '这款应用现在没有启用，先只能看。在应用管理里启用它以后就能改。'
     modal('拆开「'+source.name+'」',[label,node('p',source.entry+'，第 '+source.version+' 版','deskNote'),text,manifest,
       node('p','它不联网：Longe 现在不让应用自己上网，所以这里没有外部请求可看。','deskNote'),
-      ...(mine ? [] : [node('p',source.own ? '开发者模式关着，先只能看。打开它以后就能改。' : '这一份不是在这台电脑上打的包，先只能看。','deskNote')]),problem],
+      ...(mine ? [] : [node('p',whyReadOnly,'deskNote')]),problem],
     [button('合上',close,'secondary'),...(mine ? [save] : [])])
     document.getElementById('modal').classList.add('apart')
   }
-  document.getElementById('modal').addEventListener('close',e => e.currentTarget.classList.remove('apart'))
+  document.getElementById('modal').addEventListener('close',e => {
+    dialogEpoch++
+    e.currentTarget.classList.remove('apart')
+  })
 
   return {
     addAgent, addApp, stylePicker,

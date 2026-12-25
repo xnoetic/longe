@@ -17,10 +17,9 @@ public sealed record DeveloperModeRecord(bool Enabled, string[] Closing)
         {
             if (!DevelopmentProfile.Stored(home,File)) return new(DeveloperMode.Boot(DeveloperModeStored.Missing),[]);
             var value = DevelopmentProfile.Load<DeveloperModeRecord>(home,File,64 * 1024);
-            if (value.Closing is not { } closing ||
+            if (value.Closing is not { } closing || (!value.Enabled && closing.Length > 0) ||
                 !closing.All(key => key is { Length: 64 } && key.All(char.IsAsciiHexDigitLower)))
                 return new(DeveloperMode.Boot(DeveloperModeStored.Unreadable),[]);
-            // Normalize any corrupted (Enabled: false, Closing: non-empty) record into the explicit Closing state.
             return closing.Length > 0 ? new(true,closing) :
                 new(DeveloperMode.Boot(value.Enabled ? DeveloperModeStored.On : DeveloperModeStored.Off),[]);
         }
@@ -361,6 +360,11 @@ public sealed partial class ApplicationCenter
         try { snapshot = await PluginArtifactArchive.ReadDirectoryAsync(folder); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
             ArgumentException) { throw new HostError("BAD_PACKAGE",400); }
+        return PackSnapshot(snapshot,facts);
+    }
+
+    private Packed PackSnapshot(LocalContentSnapshot snapshot, HostFacts facts)
+    {
         SignedBundle package;
         try { package = LocalKey.Pack(home,snapshot,facts,owner:true); }
         catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }

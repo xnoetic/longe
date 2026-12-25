@@ -551,6 +551,9 @@ dd .hint { display:block;color:var(--muted);font-size:var(--text-xs);margin-top:
   overflow:auto;overscroll-behavior:contain;
 }
 dialog { width:min(480px,calc(100% - 32px));max-height:min(82dvh,640px);padding:24px;border-radius:14px }
+#modal[open] { display:flex;flex-direction:column;overflow:hidden;max-height:min(86dvh,720px) }
+#modal .dialogTop,#modal #dialogError,#modal #actions { flex:none }
+#modal #body { flex:1;min-height:0;overflow:auto;padding-bottom:4px }
 dialog::backdrop { background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px) }
 .dialogTop { justify-content:space-between;margin:-4px 0 16px;padding-bottom:12px;border-bottom:1px solid var(--line) }
 .dialogTop .icon { margin-right:-8px }
@@ -715,7 +718,7 @@ footer:empty { display:none }
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-#layout.dark,#layout.dark ~ :is(#pagesMenu,#settingsPage,#modal,#runtimeDialog,#railTooltip,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
+#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPage,#modal,#runtimeDialog,#railTooltip,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;

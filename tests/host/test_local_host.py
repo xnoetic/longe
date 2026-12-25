@@ -891,3 +891,41 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.request(f"/api/views/{opened_b['view']['viewId']}")["phase"], "active")
         self.request(f"/api/views/{opened_b['view']['viewId']}/close", {"reason": "window_closed"}, headers=ui)
         self.assertEqual(self.request("/api/views")["active"], 0)
+
+    def test_d101_desk_http_boundaries_and_seed(self):
+        # R-46..R-53. Trusted UI boundaries for /api/shelf, /api/source/{key}, and steward confirmation.
+        self.start()
+        ticket = self.request("/api/ticket", {})["ticket"]
+        ui = {"X-Longe-Client": "ui", "Origin": self.origin}
+        ui["Authorization"] = "Bearer " + self.request("/api/session", {"ticket": ticket}, auth=False, headers=ui)["session"]
+        # Non-UI client (lg) is denied on every desk route.
+        self.assertEqual(self.request("/api/shelf", expected=403)["code"], "DENIED")
+        self.assertEqual(self.request("/api/shelf", {"id": "notes"}, expected=403)["code"], "DENIED")
+        # Cross-origin / opaque null origin (app iframe) is rejected.
+        self.request("/api/shelf", expected=403, headers={**ui, "Origin": "null"})
+        self.request("/api/shelf", expected=403, headers={**ui, "Origin": "https://evil.example"})
+        # Trusted UI reads shelf allowlist and rejects traversal/unknown ids.
+        items = self.request("/api/shelf", headers=ui)
+        self.assertEqual([x["id"] for x in items], ["notes", "tasks", "codex", "claude", "pi"])
+        for bad in ("../", "notes/../tasks", "", "unknown"):
+            self.assertEqual(self.request("/api/shelf", {"id": bad}, expected=404, headers=ui)["code"], "NO_APP")
+        # Pack and install notes, then verify /api/source/{key} rejects non-UI client.
+        packed = self.request("/api/shelf", {"id": "notes"}, headers=ui)
+        key = self.install(packed["package"])
+        self.assertEqual(self.request(f"/api/source/{key}", expected=403)["code"], "DENIED")
+        self.assertEqual(self.request(f"/api/source/{key}", {"text": "<p>x</p>", "name": "x", "version": "1.0.0"}, expected=403)["code"], "DENIED")
+        source = self.request(f"/api/source/{key}", headers=ui)
+        self.assertEqual((source["own"], source["active"]), (True, True))
+        # Unconfirmed steward change is denied on /api/preferences.
+        prefs = self.request("/api/preferences", headers=ui)
+        self.assertEqual(self.request("/api/preferences", {"revision": prefs["revision"], "steward": "codex"}, expected=403, headers=ui)["code"], "DENIED")
+        # End-to-end ./lg data seed desk --write produces valid synthetic samples and stand-ins.
+        shutil.copytree(ROOT / "web/shelf", self.root / "web/shelf")
+        seeded = self.command("./lg", "data", "seed", "desk", "--write")["result"]
+        try:
+            self.assertEqual(len(seeded["packages"]), 3)
+            self.assertEqual(len(seeded["agents"]), 2)
+            for pkg in seeded["packages"]:
+                self.assertTrue(Path(pkg["file"]).is_file())
+        finally:
+            shutil.rmtree(seeded["folder"], ignore_errors=True)

@@ -44,8 +44,9 @@ public sealed class LocalAgentTests
     [InlineData("codex","exec --json --ephemeral --skip-git-repo-check -s read-only --ignore-user-config --ignore-rules "+
         "--disable apps --disable plugins --disable hooks --disable browser_use --disable computer_use -")]
     [InlineData("claude","-p --output-format stream-json --verbose --include-partial-messages --no-session-persistence "+
-        "--restricted --strict-mcp-config --tools Read,Grep,Glob")]
-    [InlineData("pi","--mode json --no-session --no-extensions --no-mcp --no-approve --tools read,grep,find,ls --print")]
+        "--restricted --safe-mode --permission-prompts none --strict-mcp-config --tools Read,Grep,Glob")]
+    [InlineData("pi","--mode json --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files "+
+        "--no-mcp --no-approve --tools read,grep,find,ls --print")]
     public async Task R52_StartsEachProgramWithFixedReadOnlyArguments(string id,string expected)
     {
         using var bench=new Bench();
@@ -91,6 +92,11 @@ public sealed class LocalAgentTests
         await Run(bench.Agent("codex","cat >/dev/null").In(project));
         Assert.EndsWith("/project",bench.Read("cwd").Trim());
         Assert.True(Directory.Exists(project));
+        // A deleted project directory fails as FOLDER, never AGENT_MISSING.
+        var goneProject=Path.Combine(bench.Root,"missing-project");
+        Assert.Equal("FOLDER",(await Assert.ThrowsAsync<DeskError>(() =>
+            bench.Agent("codex","cat >/dev/null").In(goneProject).BeginAsync(
+                Ask(new("system","规则"),new("user","看看")),_ => {},CancellationToken.None))).Code);
     }
 
     [Theory]
@@ -238,5 +244,103 @@ public sealed class LocalAgentTests
         Assert.Equal("好",Assert.Single(t.Notes("answer")).GetProperty("text").GetString());
         // A repeated request is still answered from the journal, whoever sits there now.
         Assert.Equal("accepted",t.Call("submit",sent).GetProperty("state").GetString());
+    }
+
+    // R-25, R-52. A UTF-8 text attachment without message text must still reach the local agent.
+    [Fact]
+    public async Task R52_TextAttachmentOnlyTurnIsPassedInPrompt()
+    {
+        using var bench=new Bench();
+        var fileBytes="文件内容 42"u8.ToArray();
+        var stamp=new AttachmentStamp("a1","note.txt","text/plain",fileBytes.Length,"sha256:test");
+        var turn=Ask(new("system","规则"),new("user","",Files:[new(stamp,fileBytes)]));
+        await Run(bench.Agent("codex","cat >'"+bench.At("asked")+"'"),turn);
+        var asked=bench.Read("asked");
+        Assert.Contains("附件「note.txt」",asked);
+        Assert.Contains("文件内容 42",asked);
+    }
+
+    // R-52. A background child that inherited stderr must not stall a finished answer.
+    [Fact]
+    public async Task R52_LeftoverStderrHolderDoesNotDelayFinishedAnswer()
+    {
+        using var bench=new Bench();
+        var agent=bench.Agent("codex",
+            "cat >/dev/null\n(sleep 30 >&2) &\necho $! >'"+bench.At("holder")+"'\necho '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"快答\"}}'",
+            limit:TimeSpan.FromSeconds(15));
+        var sw=Stopwatch.StartNew();
+        var (said,code,_)=await Run(agent);
+        sw.Stop();
+        Assert.Null(code);
+        Assert.Equal("快答",said!.Text);
+        Assert.True(sw.Elapsed<TimeSpan.FromSeconds(8),$"Took {sw.Elapsed}");
+    }
+
+    // R-52. An oversized JSON line (>4 MiB) is skipped safely without crashing or losing the final answer.
+    [Fact]
+    public async Task R52_OversizedStdoutLineIsSkippedCleanly()
+    {
+        using var bench=new Bench();
+        var big=bench.At("big.jsonl");
+        File.WriteAllText(big,"{\"type\":\"huge\",\"data\":\""+new string('x',2_200_000)+"\"}\n"+
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"稳住\"}}\n");
+        var (said,code,_)=await Run(bench.Agent("codex","cat >/dev/null; cat '"+big+"'"));
+        Assert.Null(code);
+        Assert.Equal("稳住",said!.Text);
+    }
+
+    // R-50. Local-agent sessions lock access mode to read-only (snapshot access null, ChangeAccess denied).
+    [Fact]
+    public async Task R50_LocalAgentLocksAccessMode()
+    {
+        using var bench=new Bench();
+        var agent=bench.Agent("codex","cat >/dev/null; echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"好\"}}'");
+        await using var t=new TestSession([new PracticeModel(),agent]);
+        t.Call("nod",new {agent="codex"},true);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id,agent="codex"});
+        Assert.False(t.Snapshot().TryGetProperty("access",out var acc) && acc.ValueKind!=JsonValueKind.Null);
+        Assert.Equal("DENIED",Assert.Throws<DeskError>(()=>t.Call("access",new {session=t.Id,expected=t.Seq,mode="full"},true)).Code);
+    }
+
+    // R-50, R-52. Stopping a local agent shell cancels its in-flight turn immediately.
+    [Fact]
+    public async Task R50_StoppingShellCancelsRunningTurn()
+    {
+        using var bench=new Bench();
+        var live=true;
+        var kind=LocalAgents.Named("codex")!;
+        File.WriteAllText(bench.At("codex"),"#!/bin/sh\n: >'"+bench.At("ready")+"'\nsleep 300\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(bench.At("codex"),(UnixFileMode)0b111_000_000);
+        var agent=new LocalAgent(kind,()=>live ? [kind.Package] : [],_=>bench.At("codex"));
+        await using var t=new TestSession([new PracticeModel(),agent]);
+        t.Call("nod",new {agent="codex"},true);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id,agent="codex"});
+        t.Send("开始");
+        for (var i=0;i<300 && !bench.Has("ready");i++) await Task.Delay(10);
+        Assert.True(bench.Has("ready"));
+        live=false;
+        t.Desk.PackageStopped(kind.Package);
+        await t.Wait();
+        Assert.False(t.Snapshot().GetProperty("busy").GetBoolean());
+        Assert.Empty(t.Notes("answer"));
+    }
+
+    // R-51. A duplicate create for an already-existing conversation must not wipe a pending nod.
+    [Fact]
+    public async Task R51_DuplicateCreatePreservesPendingNod()
+    {
+        using var bench=new Bench();
+        var agent=bench.Agent("codex","cat >/dev/null");
+        await using var t=new TestSession([new PracticeModel(),agent]);
+        var existing=Wire.Id();
+        t.Call("create",new {session=existing});
+        t.Call("nod",new {agent="codex"},true);
+        t.Call("create",new {session=existing});
+        var next=Wire.Id();
+        t.Call("create",new {session=next,agent="codex"});
+        t.Id=next;
+        Assert.Equal("codex",t.Snapshot().GetProperty("agent").GetString());
     }
 }

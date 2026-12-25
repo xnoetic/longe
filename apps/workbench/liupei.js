@@ -464,9 +464,9 @@ async function selectAgent(nextId){
   if(nextId===prevId)return
   // R-51, S-85. Handing over sends the content somewhere else, so the owner confirms it on the trusted surface.
   if(isLocalAgent(nextId)){
-    await flush()
-    await ensureSession()
-    if(await Longe.present('agent',session,null,nextId))await fresh()
+    if(skill)pick(null)
+    if(continuePlanSeq!=null)setContinuePlan(null)
+    await present('agent',nextId)
     if(!aborted)takeFocus()
     return
   }
@@ -475,6 +475,9 @@ async function selectAgent(nextId){
   preferredAgent=nextId
   if(state){state.executor=state.agent=nextId}
   renderAgent()
+  nameModel(state)
+  renderMode()
+  renderSkill()
   updatePlaceholder()
   renderPanel()
   actions()
@@ -487,6 +490,9 @@ async function selectAgent(nextId){
       preferredAgent=prevId
       if(state){state.executor=state.agent=prevId}
       renderAgent()
+      nameModel(state)
+      renderMode()
+      renderSkill()
       updatePlaceholder()
       renderPanel()
       actions()

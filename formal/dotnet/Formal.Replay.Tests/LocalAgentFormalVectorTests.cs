@@ -121,10 +121,11 @@ public sealed class LocalAgentFormalVectorTests(LocalAgentFormalVectorTests.Prog
             switch (Name(e, "do"))
             {
                 case "choose":
-                    // The Host keeps this choice in its own settings. The desk has no operation for it, trusted or not.
-                    if (!owner || !e.GetProperty("confirmed").GetBoolean())
-                        return Try(() => Call("steward", new { agent = Name(e, "agent") }));
-                    steward = Name(e, "agent");
+                    // Replays the exact production steward rule called by ShellSettings.Apply (R-53).
+                    var (nextSteward, chooseRefused) = LocalAgentRules.Choose(steward, owner,
+                        e.GetProperty("confirmed").GetBoolean(), Name(e, "agent"));
+                    if (chooseRefused != null) return "refused";
+                    steward = nextSteward;
                     return "done";
                 case "nod":
                     return Try(() => Call("nod", new { agent = Name(e, "agent") }, owner));

@@ -106,9 +106,10 @@ async function startSession(request={}){
     if(projectSession&&!workspace)throw Error('STALE')
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
     const filled=!!input.value||!!draftFiles().length
-    const blanks=rows.filter(r=>r.blank&&(!nextSeat||(r.agent||'longe')===nextSeat)&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
+    const want=nextSeat||(steward==='longe'&&preferredAgent==='liupei'?'liupei':steward)
+    const blanks=rows.filter(r=>r.blank&&(r.agent||'longe')===want&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
     if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))&&
-      (!nextSeat||session&&nextSeat===activeAgentId())){
+      activeAgentId()===want&&(!nextSeat||session)){
       takeFocus()
       return
     }
@@ -318,7 +319,7 @@ async function workspaceAction(selection){
   if(selection.action==='quoteFile')return quoteFilePath(selection.path,selection.folder)
   if(selection.action==='panelAction'){
     if(selection.kind==='model')return present('model')
-    if(selection.kind==='access')return present('access')
+    if(selection.kind==='access')return isLocalAgent(activeAgentId())?undefined:present('access')
     if(selection.kind==='normsCheckup')return present('normsCheckup')
     if(selection.kind==='trace')return state?.hasTurns?showView('trace'):undefined
     if(selection.kind==='locateTrace'){

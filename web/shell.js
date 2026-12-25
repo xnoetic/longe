@@ -595,14 +595,22 @@ try {
 const resolveDark=()=>themeMode==='dark' || (themeMode==='system' && systemDarkMedia.matches)
 let dark=resolveDark()
 function syncWorkbenchChrome(){
-  const page=homePage()
-  if (!page?.port) return
   const mode=dark?'dark':'light'
-  const chrome=rightPanel?.triggersVisible?76:0
-  if (page.theme===mode && page.chrome===chrome) return
-  page.theme=mode
-  page.chrome=chrome
-  page.port.postMessage({preferences:{chrome,theme:mode}})
+  const page=homePage()
+  if (page?.port) {
+    const chrome=rightPanel?.triggersVisible?76:0
+    if (page.theme!==mode || page.chrome!==chrome) {
+      page.theme=mode
+      page.chrome=chrome
+      page.port.postMessage({preferences:{chrome,theme:mode}})
+    }
+  }
+  // R-46. Application pages follow Longe's own light/dark theme, not the OS color scheme.
+  for (const other of pages.values()) {
+    if (other===page || !other.port || other.expired || other.theme===mode) continue
+    other.theme=mode
+    other.port.postMessage({preferences:{theme:mode}})
+  }
 }
 function syncChrome(){
   dark=resolveDark()
@@ -834,7 +842,10 @@ async function readPreferences() {
   } catch { /* Settings page reports save/read failures inline when open. */ }
 }
 function optimisticPreferences(patch) {
-  applyPreferences({ ...preferences, ...patch, revision: preferences.revision })
+  const next = { ...preferences, ...patch, revision: preferences.revision }
+  if (patch.deskPass && !preferences.deskPassed.includes(patch.deskPass))
+    next.deskPassed = [...preferences.deskPassed.slice(-59), patch.deskPass]
+  applyPreferences(next)
 }
 // S-19..S-24, R-22..R-24. Developer mode is the owner's switch in this trusted page. No application
 // page, Agent or lg can turn it on or off or pack: the Host takes only this UI client, after the
@@ -1920,6 +1931,7 @@ async function scoped(target,payload,data) {
 function applicationDocument(html,nonce,checking,startNew=false,workbench=false) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
+      document.documentElement.dataset.theme = '${dark ? 'dark' : 'light'}'
       const pending = new Map()
       // S-5, A-33. Cooperative cleanup belongs to this document. Host access still
       // goes through R-7 on every call, independently of whether the page cooperates.
@@ -1946,6 +1958,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
+            if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
             if (data.selection || data.preferences || data.storage) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
@@ -2712,6 +2725,11 @@ async function start() {
       present, dismissAuthority, changes, storage,
       onUnauthorized: fn => { onUnauthorized = fn },
       getDark: () => dark,
+      syncTheme(mode) {
+        if (!['light','dark','system'].includes(mode)) return
+        themeMode = mode
+        dark = resolveDark()
+      },
       setDark(next) {
         dark = !!next
         themeMode = dark ? 'dark' : 'light'
@@ -2891,6 +2909,7 @@ if (!isDetachedWindow) {
     if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
     if (event.data?.type === 'storage') { storage.accept(event.data.snapshot);return }
     if (event.data?.type === 'saved') { deskband.saved(event.data.key);return }
+    if (event.data?.type === 'desk' && event.data.name === 'agents') { window.focus();deskband.addAgent().catch(report);return }
     if (event.data==='preferences') { readPreferences();return }
     if (event.data==='developer') { readDeveloper().catch(report);return }
     if (event.data==='rail') { readRail();return }

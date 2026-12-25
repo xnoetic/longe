@@ -15,10 +15,10 @@ internal static class DeskRoutes
 
     internal static void Map(WebApplication app,ApplicationCenter center)
     {
-        // Built once from the files this Longe was built with. A request names an entry; it never names a folder.
+        // Built once from the files this Longe was built with. Iterate the explicit allowlist only.
         var root=Path.Combine(AppContext.BaseDirectory,"web","shelf");
-        var shelf=Directory.GetDirectories(root).OrderBy(folder=>Array.IndexOf(Order,Path.GetFileName(folder))).Select(folder=>(Id:Path.GetFileName(folder),
-            Manifest:JsonSerializer.Deserialize<ApplicationManifest>(File.ReadAllText(Path.Combine(folder,"longe-plugin.json")),
+        var shelf=Order.Select(id=>(Id:id,
+            Manifest:JsonSerializer.Deserialize<ApplicationManifest>(File.ReadAllText(Path.Combine(root,id,"longe-plugin.json")),
                 DevelopmentProfile.Json)!)).ToArray();
         app.MapGet("/api/shelf",(HttpRequest request)=>
         {

@@ -44,6 +44,7 @@ public sealed partial class CenterScenarios
     [InlineData("null")]
     [InlineData("""{"enabled":true}""")]
     [InlineData("""{"enabled":true,"closing":["not-a-key"]}""")]
+    [InlineData("""{"enabled":false,"closing":["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]}""")]
     public async Task A49_ADamagedChoiceIsClosed(string content)
     {
         File.WriteAllText(ModeFile,content);
@@ -64,6 +65,13 @@ public sealed partial class CenterScenarios
         Assert.False(DeveloperModeRecord.Read(home).On);
         Directory.Delete(ModeFile);
         Assert.True(DeveloperModeRecord.Read(home).On);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(ModeFile,"""{"enabled":true,"closing":[]}""");
+            File.SetUnixFileMode(ModeFile,UnixFileMode.None);
+            try { Assert.False(DeveloperModeRecord.Read(home).On); }
+            finally { File.SetUnixFileMode(ModeFile,UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+        }
     }
 
     // The private half of the profile's key, for the scenarios in which Longe itself packs.
@@ -134,15 +142,41 @@ public sealed partial class CenterScenarios
 
         var own = Choose(center,Make("own"));
         await center.ApplyAsync(own);
-        foreach (var bad in new AppRewrite[] { new("","x","1.0.0"), new("<p>x</p>","","1.0.0"), new("<p>x</p>",new string('字',49),"1.0.0"),
+        foreach (var bad in new AppRewrite[] { new("","x","1.0.0"), new("   ","x","1.0.0"), new("<p>x</p>","","1.0.0"),
+            new("<p>x</p>","   ","1.0.0"), new("<p>x</p>",new string('字',49),"1.0.0"),
             new(new string('a',400_001),"x","1.0.0"), new("<p>x</p>","x",null!) })
             Assert.Equal("BAD_INPUT",(await Assert.ThrowsAsync<HostError>(() => center.RewriteAsync(own.Key,bad))).Code);
+        // Disabled app can still be inspected, but Source reports Active == false and Rewrite refuses with DISABLED.
+        await center.ApplyAsync(Request(center,own.Key,"disable"));
+        Assert.False(center.Source(own.Key).Active);
+        Assert.Equal("DISABLED",(await Assert.ThrowsAsync<HostError>(() => center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0")))).Code);
+        await center.ApplyAsync(Request(center,own.Key,"enable"));
+        Assert.True(center.Source(own.Key).Active);
         // R-48, R-49. With the mode closed one can still look, but nothing is packed.
         await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
         Assert.Equal("own.html",center.Source(own.Key).Entry);
         Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0")))).Code);
         Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes"))))).Code);
         await Close((runtime,center));
+    }
+
+    // R-27, R-48, R-49. Under STORAGE_PAUSED, RewriteAsync and shelf PackAsync fail closed with zero disk writes.
+    [Fact]
+    public async Task R27_DeskPackingAndRewriteRefuseWhenStoragePaused()
+    {
+        KeepKey();
+        await using var health = new StorageHealth(home);
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime,null,health);
+        await center.StartAsync();
+        var own = Choose(center,Make("own"));
+        await center.ApplyAsync(own);
+        Assert.True(health.Report(new IOException("No space left on device",28),"applications"));
+        Assert.Equal("STORAGE_PAUSED",(await Assert.ThrowsAsync<HostError>(() =>
+            center.RewriteAsync(own.Key,new("<p>new</p>","own","1.0.0")))).Code);
+        Assert.Equal("STORAGE_PAUSED",(await Assert.ThrowsAsync<HostError>(() =>
+            center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes"))))).Code);
     }
 
     // A-98, R-49, workbench T-106. Every source that comes with Longe passes the same admission as anyone's folder.
@@ -197,10 +231,16 @@ public sealed partial class CenterScenarios
         Assert.Equal(("lacquer",true,true,"longe"),(first.DeskStyle,first.DeskOpen,first.DeskHints,first.Steward));
         foreach (var patch in new ShellPreferencesPatch[] { new(0,DeskStyle:"wood"), new(0,DeskStyle:""), new(0,Steward:"liupei"), new(0,Steward:"someone") })
             Assert.Equal("BAD_INPUT",Refused(() => settings.Apply(patch)).Code);
+        // R-53. Changing who keeps the desk requires explicit confirmation.
+        Assert.Equal("DENIED",Refused(() => settings.Apply(new(0,Steward:"codex"))).Code);
         Assert.Equal(first,settings.Read());
-        var saved = settings.Apply(new(0,DeskStyle:"scroll",DeskOpen:false,DeskHints:false,Steward:"codex"));
+        var saved = settings.Apply(new(0,DeskStyle:"scroll",DeskOpen:false,DeskHints:false,Steward:"codex",StewardConfirmed:true));
         Assert.Equal(("scroll",false,false,"codex"),(saved.DeskStyle,saved.DeskOpen,saved.DeskHints,saved.Steward));
         Assert.Equal(saved,new ShellSettings(home).Read());
+        // Bulk Save cannot silently change Steward either.
+        var bulk = settings.Save(saved with { DeskOpen = true, Steward = "claude" });
+        Assert.Equal("codex",bulk.Steward);
+        saved = bulk;
         Assert.Equal("STALE",Refused(() => settings.Apply(new(0,DeskStyle:"lacquer"))).Code);
         // R-50. Turned down once, remembered across restarts, sixty at most, and never as words.
         var revision = saved.Revision;

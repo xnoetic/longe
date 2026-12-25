@@ -26,16 +26,14 @@ textarea:focus-visible { outline:0 }
 header:has(+ textarea:focus-visible) { border-color:#9f3427 }
 @media (max-width:440px) { header { flex-wrap:wrap;gap:8px } button { padding:0 14px } }
 @media (max-height:410px) { header { padding-bottom:10px } }
-@media (prefers-color-scheme:dark) {
-  :root { color-scheme:dark;background:#0f1418 }
-  body { color:#e5eaee;background:#0f1418 }
-  p { color:#aeb5bb }
-  button { background:#e5eaee;color:#14191d }
-  button:not(:disabled):hover { background:#cfd6dc }
-  ::placeholder { color:#97a0a6 }
-  textarea,input { background:#0f1418 }
-  * { border-color:#28313a !important }
-}
+:root[data-theme=dark] { color-scheme:dark;background:#0f1418 }
+:root[data-theme=dark] body { color:#e5eaee;background:#0f1418 }
+:root[data-theme=dark] p { color:#aeb5bb }
+:root[data-theme=dark] button { background:#e5eaee;color:#14191d }
+:root[data-theme=dark] button:not(:disabled):hover { background:#cfd6dc }
+:root[data-theme=dark] ::placeholder { color:#97a0a6 }
+:root[data-theme=dark] textarea,:root[data-theme=dark] input { background:#0f1418 }
+:root[data-theme=dark] * { border-color:#28313a !important }
 </style></head><body>
 <header><h1>随记</h1><p role="status"></p><button id="save">保存</button></header>
 <textarea aria-label="正文" placeholder="写下第一行…" rows="9"></textarea>

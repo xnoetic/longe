@@ -87,8 +87,7 @@
 #deskband .deskOpen { width:100%;height:100%;min-height:0;padding:11px 12px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;text-align:left;border-radius:inherit;font-weight:var(--weight-regular) }
 .deskOpen b { display:flex;align-items:center;gap:8px;min-width:0;padding-right:26px;font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:var(--leading-tight) }
 .deskPeek { flex:1;min-height:0;overflow:hidden;font-size:var(--text-sm);line-height:var(--leading-ui);color:var(--d-quiet);mask-image:linear-gradient(#000 70%,transparent) }
-.deskPeek p { color:inherit }
-.deskPeek p { margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.deskPeek p { margin:0;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
 .deskPeek p:only-child { white-space:normal }
 .deskPeek .entry::before { content:"";display:inline-block;width:4px;height:4px;margin-right:8px;border-radius:50%;background:currentColor;vertical-align:middle;opacity:.7 }
 #deskband .deskMore { width:30px;height:30px;min-height:30px;color:var(--d-quiet);border-radius:6px }
@@ -138,7 +137,7 @@
 /* 青石：格子和名字都是刻下去的。 */
 #deskband[data-style=stone] {
   --d-ink:#1f2b2c;--d-quiet:#465354;--d-hover:rgb(255 255 255 / .26);--d-face:rgb(48 68 68 / .055);--d-edge:rgb(48 68 68 / .2);
-  --d-agent:#17665d;--d-asks:#962020;--d-focus:#17665d
+  --d-agent:#0f574f;--d-asks:#962020;--d-focus:#0f574f
 }
 .dark #deskband[data-style=stone] {
   --d-ink:#e3e9e8;--d-quiet:#aeb9b9;--d-hover:rgb(255 255 255 / .06);--d-face:rgb(0 0 0 / .17);--d-edge:rgb(0 0 0 / .34);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4
@@ -150,24 +149,25 @@
 
 /* 竹简：一款应用一根简，名字竖着写，两道编绳横穿过去。 */
 #deskband[data-style=bamboo] {
-  --d-ink:#2d2b18;--d-quiet:#5e5a3c;--d-hover:rgb(104 96 44 / .1);--d-face:transparent;--d-edge:rgb(98 90 44 / .26);
-  --d-agent:#226a5c;--d-asks:#a22626;--d-focus:#226a5c;--slip:#ddd7b8;--slip-2:#d0c8a2;--cord:#8d3a2c
+  --d-ink:#2d2b18;--d-quiet:#4e4a30;--d-hover:rgb(104 96 44 / .1);--d-face:transparent;--d-edge:rgb(98 90 44 / .26);
+  --d-agent:#18584c;--d-asks:#8f1d1d;--d-focus:#18584c;--slip:#ddd7b8;--slip-2:#d5cea9;--cord:#8d3a2c
 }
 .dark #deskband[data-style=bamboo] {
-  --d-ink:#ece7ce;--d-quiet:#b3ad8b;--d-hover:rgb(236 228 180 / .07);--d-edge:rgb(236 228 180 / .16);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4;
+  --d-ink:#ece7ce;--d-quiet:#c2bc9b;--d-hover:rgb(236 228 180 / .07);--d-edge:rgb(236 228 180 / .16);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4;
   --slip:#3b3a28;--slip-2:#323122;--cord:#8f5245
 }
 [data-style=bamboo] .deskTiles { gap:3px;position:relative }
 #deskband[data-style=bamboo] .deskTile:not(.empty) { flex:none;width:74px;min-width:0 }
 [data-style=bamboo] .deskTile { border-radius:3px;box-shadow:none }
-[data-style=bamboo] .deskCrew { width:128px;border-radius:3px;box-shadow:none;background:linear-gradient(90deg,var(--slip-2),var(--slip) 14%,var(--slip) 86%,var(--slip-2)) }
+[data-style=bamboo] .deskCrew { border-radius:3px;box-shadow:none;background:linear-gradient(90deg,var(--slip-2),var(--slip) 14%,var(--slip) 86%,var(--slip-2)) }
 [data-style=bamboo] .deskTile:not(.empty) {
   background:linear-gradient(var(--cord),var(--cord)) 0 18px/100% 2px no-repeat,linear-gradient(var(--cord),var(--cord)) 0 calc(100% - 18px)/100% 2px no-repeat,
     linear-gradient(90deg,var(--slip-2),var(--slip) 22%,var(--slip) 74%,var(--slip-2))
 }
 [data-style=bamboo] .deskTile:not(.empty):hover { filter:brightness(1.05) }
-#deskband[data-style=bamboo] .deskTile:not(.empty) .deskOpen { writing-mode:vertical-rl;padding:30px 11px 26px;gap:3px }
-[data-style=bamboo] .deskOpen b { padding:0;font-family:var(--font-serif);font-size:var(--text-md);white-space:nowrap }
+#deskband[data-style=bamboo] .deskTile:not(.empty) .deskOpen { writing-mode:vertical-rl;padding:30px 11px 34px;gap:3px }
+[data-style=bamboo] .deskOpen b { min-height:0;max-height:100%;overflow:hidden;padding:0;font-family:var(--font-serif);font-size:var(--text-md);white-space:nowrap }
+[data-style=bamboo] .deskOpen b .truncate { min-height:0 }
 [data-style=bamboo] .deskPeek { mask-image:linear-gradient(#000 60%,transparent);font-size:var(--text-xs) }
 [data-style=bamboo] .deskPeek p { white-space:nowrap }
 [data-style=bamboo] .deskPeek p+p { display:none }
@@ -218,7 +218,7 @@
 .deskFacts dt { font-size:var(--text-xs);color:var(--muted) }
 .deskFacts dd { margin:2px 0 0;font-size:var(--text-base) }
 #modal.apart { width:min(860px,calc(100vw - 32px));max-width:none }
-#modal.apart textarea { width:100%;height:min(46dvh,460px);padding:12px;resize:vertical;font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--r);tab-size:2;white-space:pre;overflow:auto }
+#modal.apart textarea { width:100%;height:min(40dvh,360px);padding:12px;resize:vertical;font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--r);tab-size:2;white-space:pre;overflow:auto }
 .apartName { display:flex;align-items:center;gap:12px;font-size:var(--text-sm) }
 .apartName input { flex:1;min-width:0;height:36px;padding:0 10px;color:var(--ink);background:var(--card,var(--paper));border:1px solid var(--line);border-radius:var(--r) }
 .apartManifest summary { cursor:pointer;font-size:var(--text-sm) }

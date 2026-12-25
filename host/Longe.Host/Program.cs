@@ -17,9 +17,18 @@ try
     await runtime.StartAsync();
     var settings=new ShellSettings(home);
     var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir);
-    services.Steward=()=>settings.Read().Steward;
+    services.Steward=()=>
+    {
+        try { return settings.Read().Steward; }
+        catch (Exception ex) when (ex is HostError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return null; }
+    };
     await using var center = new ApplicationCenter(home,runtime,services,health);
     services.RunningApps=center.RunningPackages;
+    center.OnPackageStopped=packageId=>
+    {
+        var (desk,deskLease)=services.BorrowWorkbenchDesk();
+        using (deskLease) desk?.PackageStopped(packageId);
+    };
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
     await using var cleaner=new StorageCleaner(home,health,settings,

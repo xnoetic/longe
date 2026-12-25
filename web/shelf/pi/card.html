@@ -19,18 +19,16 @@ h2 { margin:28px 0 8px;font-size:14px;font-weight:600 }
 code { display:block;padding:12px 14px;border-radius:8px;background:#f6f5f1;font:13px/1.65 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all }
 p.note { margin:8px 0 0;color:#64675e;font-size:13px }
 @media (max-width:520px) { dl > div { grid-template-columns:1fr;gap:2px } }
-@media (prefers-color-scheme:dark) {
-  :root { color-scheme:dark;background:#0f1418 }
-  body { color:#e5eaee;background:#0f1418 }
-  header p,dt,p.note { color:#aeb5bb }
-  code { background:#1a2127 }
-  * { border-color:#28313a !important }
-}
+:root[data-theme=dark] { color-scheme:dark;background:#0f1418 }
+:root[data-theme=dark] body { color:#e5eaee;background:#0f1418 }
+:root[data-theme=dark] header p,:root[data-theme=dark] dt,:root[data-theme=dark] p.note { color:#aeb5bb }
+:root[data-theme=dark] code { background:#1a2127 }
+:root[data-theme=dark] * { border-color:#28313a !important }
 </style></head><body>
 <header><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 2h15v10h-5v5H7v5H2zM7 7v5h5V7zM17 12h5v10h-5z"/></svg><div><h1>pi</h1><p>earendil-works 做的极简 Agent。</p></div></header>
 <dl><div><dt>源码</dt><dd>github.com/earendil-works/pi，MIT，可以看、可以改。</dd></div><div><dt>用谁的账号</dt><dd>用你在 pi 里配好的账号和模型。Longe 不读取也不保存你的登录信息。</dd></div><div><dt>内容交给谁</dt><dd>你交代的话，和它为了做事读到的文件，会发给你在 pi 里选的那家。</dd></div><div><dt>能做什么</dt><dd>只看不写。pi 自己动手前不会问你，所以只给它读文件和搜索的工具。</dd></div><div><dt>要留意</dt><dd>它读文件不限于这个项目。你给 pi 写过的扩展和外接工具，这里一律不加载，因为它们会自己跑命令。Longe 照 pi 的说明写了启动方式，还没有在装了 pi 的电脑上跑过。</dd></div></dl>
 <h2>Longe 是这样叫它起来的</h2>
-<code>pi --mode json --no-session --no-extensions --no-mcp --no-approve --tools read,grep,find,ls --print</code>
+<code>pi --mode json --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files --no-mcp --no-approve --tools read,grep,find,ls --print</code>
 <p class="note">这一行写死在 Longe 里，改这一页不会改变它。</p>
 <h2>还没装过它</h2>
 <code>npm install -g --ignore-scripts @earendil-works/pi-coding-agent</code>

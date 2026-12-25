@@ -37,7 +37,8 @@ const errors={
   REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。',
   POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。',
   SAME_ORIGIN:'所选复核模型与作者同源（同模型或同家族），请先明确勾选确认同源复核。',
-  NO_TURN:'没有可供核对的轮次或规范文件。'
+  NO_TURN:'没有可供核对的轮次或规范文件。',
+  AGENT_AWAY:'这位 Agent 现在不在案头上，请先把它装上或启用。'
 }
 export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function group(...children){

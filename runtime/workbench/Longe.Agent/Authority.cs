@@ -366,6 +366,8 @@ public sealed partial class AgentDesk
             throw new OperationCanceledException();
         if (s.Model!=job.Selection || View(s).Grant.Revision!=job.Grant.Revision)
             throw new DeskError("REVOKED");
+        if (job.Model is LocalAgent local && !local.Running)
+            throw new DeskError("AGENT_AWAY");
         if (job.Write && (ReadEditor() is not {State:EditorState.Enabled} editor || editor.Revision!=job.Editor))
             throw new DeskError("NO_EDITOR");
         if (files) job.Grant.Check();

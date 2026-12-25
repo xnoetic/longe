@@ -345,6 +345,10 @@ async function list() {
   if(steward!==(keeper||'longe')){
     if(!session&&preferredAgent===steward){
       preferredAgent=keeper||'longe'
+      if(isLocalAgent(preferredAgent)){
+        if(skill)pick(null)
+        if(continuePlanSeq!=null)setContinuePlan(null)
+      }
       if(state){state.agent=state.executor=preferredAgent;render()}
     }
     steward=keeper||'longe'
@@ -363,7 +367,7 @@ async function ensureSession() {
   if(session)return
   if(!creating)creating=(async()=>{
     const target=id()
-    await call('create',{session:target,...(preferredAgent!==steward&&!isLocalAgent(preferredAgent)?{agent:preferredAgent}:{})})
+    await call('create',{session:target,agent:preferredAgent})
     session=target
     await fresh()
   })().finally(()=>{creating=null})
@@ -706,6 +710,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
     if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
     if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
+    if(preferences.steward&&preferences.steward!==steward)await list()
     return
   }
   await workspaceAction(selection)

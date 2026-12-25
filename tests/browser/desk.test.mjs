@@ -282,6 +282,27 @@ test('S-52 / A-97 five desk styles stay readable by day and night at every width
   const styles = await page.locator('#deskStyles [data-desk-style]').evaluateAll(all => all.map(x => x.dataset.deskStyle))
   assert.deepEqual(styles,['lacquer','water','scroll','stone','bamboo'])
   await page.keyboard.press('Escape')
+  await settings(page,'appearance',at => at.locator('#themeDark').click())
+  await page.locator('#deskPlace').click()
+  const popBg = await page.locator('#deskStyles').evaluate(el => getComputedStyle(el).backgroundColor)
+  assert.notEqual(popBg,'rgb(255, 255, 255)','Dark mode #deskStyles popover must not render white')
+  await page.keyboard.press('Escape')
+  // Bamboo crew card must not truncate "Longe Agent" at 1440px.
+  await page.locator('#deskPlace').click()
+  await page.locator('#deskStyles [data-desk-style=bamboo]').click()
+  await page.locator('#deskband[data-style=bamboo]').waitFor()
+  await page.keyboard.press('Escape')
+  const crewOverflow = await band(page).locator('.crewRow.lead .crewOpen .truncate').evaluate(el => el.scrollWidth - el.clientWidth)
+  assert.ok(crewOverflow <= 1,'Longe Agent should not truncate in bamboo mode at 1440px, overflow=' + crewOverflow)
+  // Shelf app follows Longe dark theme (not OS color scheme), and numeric text is never shown as empty.
+  await tile(page,'随记').locator('.deskOpen').click()
+  await app(page).locator('textarea[aria-label="正文"]').waitFor()
+  assert.equal(await app(page).locator(':root').evaluate(el => el.dataset.theme),'dark')
+  await app(page).locator('textarea[aria-label="正文"]').fill('13800138000')
+  await button(app(page),'保存').click()
+  await tile(page,'随记').getByText('13800138000').waitFor()
+  // Switch back to workbench before the full theme loop.
+  await band(page).locator('.crewRow.lead .crewOpen').click()
   const found = []
   for (const theme of ['light','dark']) {
     await page.setViewportSize({ width:1440,height:900 })
@@ -512,6 +533,16 @@ test('S-53 / A-100 a thing done three times is offered once, on this computer on
   const { value:saved } = await ask(page,'preferences')
   assert.match(saved.deskPassed[0],/^[0-9a-f]{14}$/)
   assert.ok(!JSON.stringify(saved).includes('周报'))
+  // R-50. 2-char date-bearing titles ("周报 12月10日") normalize cleanly and do not collide with "日报".
+  for (const day of ['12月10日','12月17日','12月24日']) {
+    await newWith(page,'Codex')
+    await say(page,'周报 '+day)
+  }
+  await hint(page).filter({ hasText:'「周报」做过 3 次' }).waitFor()
+  await button(hint(page),'不用提了').click()
+  await hint(page).waitFor({ state:'detached' })
+  await page.waitForFunction(async () => (await (await fetch('/api/preferences',{ credentials:'omit',
+    headers:{ 'X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session') } })).json()).deskPassed?.length === 2)
   await page.close()
   down()
   page = await launch()
@@ -629,13 +660,20 @@ test('S-85..S-88 / handing a conversation to a local Agent, who looks and never 
     await row(page,'Claude Code').getByText(to,{ exact:true }).waitFor()
     await home(page)
   }
+  // S-86. Changing steward while a blank session is open updates the blank composer immediately.
   await toggle('停用','已停用')
   await fresh('Longe Agent')
   await toggle('启用','运行中')
   await fresh('Claude Code')
+  // Switching back from a local steward on a blank session restores model selector & permissions immediately.
+  await switchTo(page,'Longe Agent')
+  await label(page).filter({ hasText:'Longe Agent' }).waitFor()
+  assert.equal(await desk.locator('#model').isVisible(),true)
+  assert.equal(await desk.locator('#permissions').isDisabled(),false)
   const { value:now } = await ask(page,'preferences')
   assert.equal(now.steward,'claude')
   assert.notEqual((await ask(page,'preferences',{ revision:now.revision,steward:'someone' })).status,200)
+  assert.notEqual((await ask(page,'preferences',{ revision:now.revision,steward:'longe' })).status,200)
   assert.equal((await ask(page,'preferences')).value.steward,'claude')
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])

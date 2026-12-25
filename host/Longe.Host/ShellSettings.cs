@@ -40,6 +40,7 @@ internal sealed record ShellPreferencesPatch(
     bool? DeskOpen=null,
     bool? DeskHints=null,
     string? Steward=null,
+    bool StewardConfirmed=false,
     string? DeskPass=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
@@ -70,8 +71,8 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             if (input.Revision!=current.Revision) throw new HostError("STALE");
-            // The cleanup record belongs to the Host, not to the tab that sends the whole set back.
-            input=input with {LastCleanupAt=current.LastCleanupAt,LastCleanupBytes=current.LastCleanupBytes};
+            // The cleanup record and steward choice belong to confirmed paths, never a bulk Save.
+            input=input with {LastCleanupAt=current.LastCleanupAt,LastCleanupBytes=current.LastCleanupBytes,Steward=current.Steward};
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
@@ -91,6 +92,14 @@ internal sealed class ShellSettings(string home)
                 : patch.UserInstructionsDir!=null
                     ? ValidateTrustedUserDir(patch.UserInstructionsDir)
                     : current.UserInstructionsDir;
+            var nextSteward=current.Steward;
+            if (patch.Steward!=null)
+            {
+                var (chosen,refused)=Longe.Agent.LocalAgentRules.Choose(current.Steward,owner:true,
+                    patch.Steward==current.Steward || patch.StewardConfirmed,patch.Steward);
+                if (refused!=null) throw new HostError(refused,refused=="DENIED" ? 403 : 400);
+                nextSteward=chosen ?? "longe";
+            }
             var merged=new ShellPreferences(
                 patch.ShowTutorial ?? current.ShowTutorial,
                 patch.Revision,
@@ -107,7 +116,7 @@ internal sealed class ShellSettings(string home)
                 patch.DeskStyle ?? current.DeskStyle,
                 patch.DeskOpen ?? current.DeskOpen,
                 patch.DeskHints ?? current.DeskHints,
-                patch.Steward ?? current.Steward,
+                nextSteward,
                 patch.DeskPass is not { } pass || current.DeskPassed?.Contains(pass)==true ? current.DeskPassed :
                     [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass]);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");

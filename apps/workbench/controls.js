@@ -34,8 +34,8 @@ function renderPanel(){
     ...(s.destination?[['提供方',s.destination]]:[]),
     ...(s.capacity?[['上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')]]:[]),
     ...(s.reserve?[['输出预留',s.reserve.toLocaleString()]]:[]),
-    ['访问权限',modeText()],
-    ...(!s.readOnly?[['__accessAction__','']]:[]),
+    ['访问权限',isLocalAgent(activeAgentId())?'只看不写':modeText()],
+    ...(!s.readOnly&&!isLocalAgent(activeAgentId())?[['__accessAction__','']]:[]),
     ['在线发送',s.external&&s.authorized?'已确认目的地':'未授权']
   ]
   const run=[
@@ -252,9 +252,12 @@ async function chooseExcerpt(row){
   modal('从对话引用',[node('p',choices.length?'选择原文插入草稿，发送时会随任务交给所选模型。':'这段对话没有可供交接的内容。'),...choices],null)
 }
 function commands(){
+  const local=isLocalAgent(activeAgentId())
   return [
-    ['plan','切换到计划模式或调整访问权限',()=>present('access')],
-    ['permission','切换访问权限（计划 / 默认 / 允许编辑 / 完全访问）',()=>present('access')],
+    ...(!local?[
+      ['plan','切换到计划模式或调整访问权限',()=>present('access')],
+      ['permission','切换访问权限（计划 / 默认 / 允许编辑 / 完全访问）',()=>present('access')]
+    ]:[]),
     ['agent','换一位 Agent',agentMenu],
     ['model','选择这段会话使用的模型',()=>present('model')],
     ['models','管理模型提供方和智能路由',()=>present('models')],
@@ -318,13 +321,13 @@ function suggestions(update){
       if(d.includes(query))return 4
       return 0
     }
-    // D-40. Grouped slash palette: Skills first, Commands second (future App scopes slot cleanly between them).
+    // D-40, R-50. Grouped slash palette: Skills first (omitted for local agents), Commands second.
     const groups=[
-      {heading:'技能',items:(catalog?.skills||[]).map(item=>({
+      ...(!isLocalAgent(activeAgentId())?[{heading:'技能',items:(catalog?.skills||[]).map(item=>({
         display:'/'+item.label,subtitle:skillSummary(item),
         score:rank(item.id,item.label,item.description),
         action:()=>{pick(item);input.focus({preventScroll:true})}
-      }))},
+      }))}]:[]),
       {heading:'指令',items:commands().map(([name,subtitle,action])=>({
         display:'/'+name,subtitle,
         score:rank(name,name==='file'?'files':'',subtitle),

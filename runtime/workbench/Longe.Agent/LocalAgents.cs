@@ -59,11 +59,20 @@ public static class LocalAgentRules
             return named!=nod && named!=steward ? (null,"NO_ROUTE") : running(named) ? (named,null) : (null,"AGENT_AWAY");
         return (Local(steward) && running(steward!) ? steward : null,null);
     }
+
+    /// <summary>R-53. Changing who keeps the desk requires the owner's explicit confirmation on the trusted surface.</summary>
+    public static (string? Steward,string? Refused) Choose(string? current,bool owner,bool confirmed,string? agent)
+    {
+        if (agent is not null and not "longe" && !Local(agent)) return (current,"BAD_INPUT");
+        if (!owner || !confirmed) return (current,"DENIED");
+        return (agent=="longe" ? null : agent,null);
+    }
 }
 
 internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<string>>? present,
     Func<string,string?>? find=null,string? folder=null,TimeSpan? limit=null) : IModel
 {
+    private const int MaxOutputLineChars=2*1024*1024;
     private readonly Func<string,string?> locate=find ?? LocalAgents.Find;
     internal LocalAgents.Kind Kind=>kind;
     public ModelProfile Profile { get; }=new(LocalAgents.Prefix+kind.Id,kind.Label,kind.Destination,true,200000,16384,
@@ -73,6 +82,11 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
     internal bool Running=>present?.Invoke().Contains(kind.Package)==true;
     internal bool Found=>locate(kind.Program)!=null;
     internal LocalAgent In(string? root)=>new(kind,present,find,root,limit);
+    // R-50. Re-check shell liveness at task execution boundary (Route uses task == null and may still confirm).
+    public void Check(string session,string? task)
+    {
+        if (task!=null && !Running) throw new DeskError("AGENT_AWAY");
+    }
 
     // R-52. Fixed here: an installed application, a message or a project cannot change what is started or with which
     // rights. None of the three loads the settings, hooks, rules, extensions or outside tools written for it elsewhere:
@@ -83,8 +97,9 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
         "codex"=>["exec","--json","--ephemeral","--skip-git-repo-check","-s","read-only","--ignore-user-config","--ignore-rules",
             "--disable","apps","--disable","plugins","--disable","hooks","--disable","browser_use","--disable","computer_use","-"],
         "claude"=>["-p","--output-format","stream-json","--verbose","--include-partial-messages","--no-session-persistence",
-            "--restricted","--strict-mcp-config","--tools","Read,Grep,Glob"],
-        _=>["--mode","json","--no-session","--no-extensions","--no-mcp","--no-approve","--tools","read,grep,find,ls","--print"]
+            "--restricted","--safe-mode","--permission-prompts","none","--strict-mcp-config","--tools","Read,Grep,Glob"],
+        _=>["--mode","json","--no-session","--no-extensions","--no-skills","--no-prompt-templates","--no-context-files",
+            "--no-mcp","--no-approve","--tools","read,grep,find,ls","--print"]
     };
 
     private static readonly string[] Passed=["HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","LC_CTYPE","TMPDIR",
@@ -101,12 +116,13 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
         var past=turn.Messages.Skip(1).ToArray();
         foreach (var line in past)
         {
-            if (line.Role is not ("user" or "assistant") || line.Content.Length==0) continue;
-            text.Append('\n').Append(ReferenceEquals(line,past[^1]) ? "用户这次说：" : line.Role=="user" ? "用户之前说：" : "之前的答复：")
-                .Append('\n').Append(line.Content).Append('\n');
-            foreach (var file in line.Files ?? [])
-                if (!file.Stamp.Image && file.Data is { } data)
-                    text.Append("\n附件「").Append(file.Stamp.Name).Append("」：\n").Append(Wire.Utf8.GetString(data)).Append('\n');
+            if (line.Role is not ("user" or "assistant")) continue;
+            var files=(line.Files ?? []).Where(f=>!f.Stamp.Image && f.Data!=null).ToArray();
+            if (line.Content.Length==0 && files.Length==0) continue;
+            text.Append('\n').Append(ReferenceEquals(line,past[^1]) ? "用户这次说：" : line.Role=="user" ? "用户之前说：" : "之前的答复：");
+            if (line.Content.Length>0) text.Append('\n').Append(line.Content).Append('\n');
+            foreach (var file in files)
+                text.Append("\n附件「").Append(file.Stamp.Name).Append("」：\n").Append(Wire.Utf8.GetString(file.Data!)).Append('\n');
         }
         return text.ToString();
     }
@@ -114,6 +130,7 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
     public async Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
     {
         var program=locate(kind.Program) ?? throw new ModelError("AGENT_MISSING",true);
+        if (folder!=null && !Directory.Exists(folder)) throw new DeskError("FOLDER");
         // Without a project it works in a new empty folder, not in the person's home folder.
         var spare=folder==null ? Directory.CreateTempSubdirectory("longe-agent-") : null;
         var start=new ProcessStartInfo(program)
@@ -133,32 +150,44 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
         try
         {
             try { process=Process.Start(start); }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { throw new ModelError("AGENT_MISSING",true); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+            {
+                if (folder!=null && !Directory.Exists(folder)) throw new DeskError("FOLDER");
+                throw new ModelError("AGENT_MISSING",true);
+            }
             if (process==null) throw new ModelError("AGENT_MISSING",true);
             using var stopping=stop.Token.Register(()=>Kill(process));
-            var problem=Tail(process.StandardError);
-            try
-            {
-                await process.StandardInput.WriteAsync(Prompt(turn).AsMemory(),stop.Token).ConfigureAwait(false);
-                process.StandardInput.Close();
-            }
-            catch (IOException) { }
+            var stderr=new StderrTail();
+            var problem=stderr.DrainAsync(process.StandardError);
+            var stdinTask=WriteInputAsync(process.StandardInput,Prompt(turn),stop.Token);
             var reading=new Reading(onText);
-            while (await process.StandardOutput.ReadLineAsync(stop.Token).ConfigureAwait(false) is { } line)
-                if (line.Length>1 && line[0]=='{') reading.Take(kind.Id,line);
+            await ReadJsonLinesAsync(process.StandardOutput,line=>reading.Take(kind.Id,line),stop.Token).ConfigureAwait(false);
+            await stdinTask.ConfigureAwait(false);
             await process.WaitForExitAsync(stop.Token).ConfigureAwait(false);
-            // A program it left behind may still hold this pipe. It must not hold up the answer.
-            var said=await problem.WaitAsync(stop.Token).ConfigureAwait(false);
             var answer=reading.Answer.Trim();
-            if (reading.Failed!=null || process.ExitCode!=0 || answer.Length==0)
-                throw new ModelError(Cause(reading.Failed+"\n"+said,reading.Started),true,usage:reading.Used);
-            return new(answer,[],reading.Used ?? new(0,0));
+            if (reading.Failed==null && process.ExitCode==0 && answer.Length>0)
+                return new(answer,[],reading.Used ?? new(0,0));
+            // A program it left behind may still hold stderr open. Wait briefly so normal stderr flushes, then move on.
+            await Task.WhenAny(problem,Task.Delay(TimeSpan.FromMilliseconds(500),stop.Token)).ConfigureAwait(false);
+            throw new ModelError(Cause(reading.Failed+"\n"+stderr.Value,reading.Started),true,usage:reading.Used);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ModelError("AGENT_SLOW",true); }
         finally
         {
-            if (process!=null) { Kill(process); process.Dispose(); }
-            try { spare?.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            try
+            {
+                if (process!=null)
+                {
+                    Kill(process);
+                    try { process.WaitForExit(1000); }
+                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    process.Dispose();
+                }
+            }
+            finally
+            {
+                try { spare?.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
         }
     }
 
@@ -173,20 +202,82 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
     private static void Kill(Process process)
     {
         try { if (!process.HasExited) process.Kill(entireProcessTree:true); }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException) { }
     }
 
-    private static async Task<string> Tail(StreamReader from)
+    private static async Task WriteInputAsync(StreamWriter stdin,string prompt,CancellationToken token)
     {
-        var kept="";
-        var buffer=new char[2048];
         try
         {
-            for (int n;(n=await from.ReadAsync(buffer).ConfigureAwait(false))>0;)
-                kept=(kept+new string(buffer,0,n)) is var all && all.Length>8192 ? all[^8192..] : all;
+            await stdin.WriteAsync(prompt.AsMemory(),token).ConfigureAwait(false);
+            stdin.Close();
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { }
-        return kept;
+    }
+
+    private static async Task ReadJsonLinesAsync(StreamReader reader,Action<string> onLine,CancellationToken token)
+    {
+        var buffer=new char[8192];
+        var line=new StringBuilder();
+        var skip=false;
+        while (true)
+        {
+            var count=await reader.ReadAsync(buffer.AsMemory(),token).ConfigureAwait(false);
+            if (count==0)
+            {
+                if (!skip && line.Length>1 && line[0]=='{') onLine(line.ToString().TrimEnd('\r'));
+                return;
+            }
+            var start=0;
+            for (var i=0;i<count;i++)
+            {
+                if (buffer[i]!='\n') continue;
+                if (!skip)
+                {
+                    var len=i-start;
+                    if (line.Length==0 && (len<=1 || buffer[start]!='{')) { }
+                    else if (line.Length+len<=MaxOutputLineChars)
+                    {
+                        line.Append(buffer,start,len);
+                        if (line.Length>1 && line[0]=='{') onLine(line.ToString().TrimEnd('\r'));
+                    }
+                }
+                line.Clear();
+                skip=false;
+                start=i+1;
+            }
+            if (start<count && !skip)
+            {
+                var rem=count-start;
+                if (line.Length==0 && buffer[start]!='{') skip=true;
+                else if (line.Length+rem>MaxOutputLineChars) { line.Clear(); skip=true; }
+                else line.Append(buffer,start,rem);
+            }
+        }
+    }
+
+    private sealed class StderrTail
+    {
+        private readonly Lock gate=new();
+        private string kept="";
+        internal string Value { get { lock (gate) return kept; } }
+        internal async Task DrainAsync(StreamReader from)
+        {
+            var buffer=new char[2048];
+            try
+            {
+                for (int n;(n=await from.ReadAsync(buffer).ConfigureAwait(false))>0;)
+                {
+                    var chunk=new string(buffer,0,n);
+                    lock (gate)
+                    {
+                        var all=kept+chunk;
+                        kept=all.Length>8192 ? all[^8192..] : all;
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+        }
     }
 
     // The three programs report one JSON object per line. Unknown lines are skipped.
@@ -200,10 +291,17 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
         private bool fresh=true;
 
         private void Say(string text) { if (text.Length==0) return; onText(text); fresh=text[^1]=='\n'; }
+        private static string Clip(string text,int max)
+        {
+            if (text.Length<=max) return text;
+            var cut=max;
+            if (cut>0 && char.IsHighSurrogate(text[cut-1])) cut--;
+            return text[..cut]+"…";
+        }
         private void Look(string text)
         {
             text=string.Join(' ',text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
-            Say((fresh ? "" : "\n\n")+"› 在看 "+(text.Length>96 ? text[..96]+"…" : text)+"\n\n");
+            Say((fresh ? "" : "\n\n")+"› 在看 "+Clip(text,96)+"\n\n");
         }
         private static string Text(JsonElement e,string name)=>e.ValueKind==JsonValueKind.Object &&
             e.TryGetProperty(name,out var v) && v.ValueKind==JsonValueKind.String ? v.GetString()! : "";

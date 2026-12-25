@@ -289,6 +289,25 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (s.ReadOnly) throw new DeskError("READ_ONLY");
     }
 
+    private string? ReadSteward()
+    {
+        try { return binding.Steward?.Invoke(); }
+        catch { return null; }
+    }
+
+    /// <summary>R-50, R-52. Called when a local-agent shell stops running (disabled, removed, repair, or dev-mode close).
+    /// Cancels in-flight tasks for that shell immediately while keeping idle session records untouched.</summary>
+    public void PackageStopped(string packageId)
+    {
+        lock (sync)
+        {
+            if (closed) return;
+            foreach (var job in active.Values.ToArray())
+                if (job.Model is LocalAgent local && local.Kind.Package==packageId)
+                    Cancel(job,"DISABLED");
+        }
+    }
+
     private object Create(CreateInput request)
     {
         var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
@@ -296,15 +315,17 @@ public sealed partial class AgentDesk : IAsyncDisposable
             throw new DeskError("WORKSPACE");
         if (request.Agent!=null && request.Agent is not ("longe" or "liupei") &&
             (request.Tutorial || Local(request.Agent)==null)) throw new DeskError("BAD_INPUT");
+        var sessionId=Wire.RequireId(request.Session);
+        var existed=log.Exists(sessionId);
         string? seat=null;
         // A repeated create finds its conversation already seated.
-        if (!request.Tutorial && !log.Exists(Wire.RequireId(request.Session)))
+        if (!request.Tutorial && !existed)
         {
-            (seat,var refused)=LocalAgentRules.Open(binding.Steward?.Invoke(),nod,request.Agent,RunningLocal);
+            (seat,var refused)=LocalAgentRules.Open(ReadSteward(),nod,request.Agent,RunningLocal);
             if (refused!=null) throw new DeskError(refused);
         }
-        var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
-        if (!request.Tutorial) nod=null;
+        var s=log.Create(sessionId,request.Tutorial,source);
+        if (!request.Tutorial && !existed) nod=null;
         if (request.Agent is "liupei" && s.Seq==1) log.Append(s,new Note("agent","liupei",Code:"liupei"));
         if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s,seat);
         // D-40. Tutorial exercises bind and read their own local practice files automatically without a picker modal.
@@ -384,7 +405,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             try { initial.Check("",null); } catch (DeskError) { initial=null; }
         return new {locals=adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
                 .Select(a=>new {id=a.Kind.Id,label=a.Kind.Label,description=a.Kind.Description,ready=a.Found}),
-            steward=LocalAgentRules.Open(binding.Steward?.Invoke(),null,null,RunningLocal).Seat ?? "longe",
+            steward=LocalAgentRules.Open(ReadSteward(),null,null,RunningLocal).Seat ?? "longe",
             model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
             projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child})};
     }
@@ -450,7 +471,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             // ordinary task (which is not held to the old plan unless continuePlanSeq was explicitly requested).
             activePlan=ActivePlanFor(s),
             action=job?.Pending?.Action?.Subject,
-            access=projectTools ? s.Mode : (AccessMode?)null,
+            access=projectTools && LocalAgents.Seat(s.Model)==null ? s.Mode : (AccessMode?)null,
             agent=Seated(s),
             folder=HasPresentWorkspace(s.Workspace,s.Tutorial),
             stream=job?.Visible.ToString() ?? "",
@@ -739,11 +760,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
     }
 
     // R-52. The project's folder, or none: then it works in a new empty one that is deleted afterwards.
+    // Re-verifies directory identity on disk every time so a swapped/moved/symlinked folder is caught as FOLDER.
     private string? LocalFolder(Conversation s)
     {
         if (s.Workspace.Length==0) return null;
         Reopen(s.Workspace);
-        return TryGetPresentWorkspace(s.Workspace,false,out var root) ? root : throw new DeskError("FOLDER");
+        if (!TryGetPresentWorkspace(s.Workspace,false,out var root)) throw new DeskError("FOLDER");
+        if (new ProjectBrowser(root,s.Workspace).Present()) return root;
+        MarkWorkspaceMoved(s.Workspace,false,root);
+        throw new DeskError("FOLDER");
     }
 
     private static ProjectPlanRecord? ActivePlanFor(Conversation s)
