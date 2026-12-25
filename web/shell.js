@@ -486,7 +486,7 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     page.matches=undefined
   } else if (active!==page || current!=='surface') {
     activate(page,false,railKeys.held)
-  } else if (['open','new','compose','addProject','batch'].includes(selection.action) ||
+  } else if (['open','new','compose','addProject','batch','org'].includes(selection.action) ||
       selection.action==='manage' && ['rename','projectName','ungroup','fork','restore'].includes(selection.verb)) {
     workspace.dismissDrawer(railKeys.held)
   }
@@ -494,6 +494,9 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
 },keep:value=>{
   railSync.queued=value
   if (railSync.phase==='idle') saveRail()
+},keepGroups:collapsedGroups=>{
+  railGroupsSync.queued={collapsedGroups}
+  if (railGroupsSync.phase==='idle') saveRailGroups()
 },onViewChange:()=>{
   settingsPage?.sync({reason:'rail'})
 }})
@@ -526,6 +529,36 @@ async function readRail() {
     railSync.revision=value.revision
     projectRail.view(value)
   } catch { /* The view stays in this window. Conversations remain reachable. */ }
+}
+// D-106 / D-16 / D-103. Additive collapse state for session groups (shell-rail-groups-v1.json).
+const railGroupsSync={phase:'idle',revision:-1,queued:null}
+async function saveRailGroups() {
+  if (railGroupsSync.phase!=='idle') return
+  railGroupsSync.phase='saving'
+  try {
+    while (railGroupsSync.queued && !connection.ended) {
+      const value=railGroupsSync.queued
+      railGroupsSync.queued=null
+      try {
+        if (railGroupsSync.revision<0) railGroupsSync.revision=(await api('rail/groups')).revision
+        railGroupsSync.revision=(await api('rail/groups',{...value,revision:railGroupsSync.revision})).revision
+        changes.postMessage('railGroups')
+      } catch {
+        railGroupsSync.queued=null
+        await readRailGroups()
+      }
+    }
+  } finally {
+    railGroupsSync.phase='idle'
+  }
+}
+async function readRailGroups() {
+  try {
+    const value=await api('rail/groups')
+    if (railGroupsSync.queued || value.revision<=railGroupsSync.revision) return
+    railGroupsSync.revision=value.revision
+    projectRail.groupsView?.(value)
+  } catch { /* Collapse state falls back to current window memory. */ }
 }
 // R-23, D-96. Is the rail worked from the keyboard right now? A press of the mouse says no, also when letters
 // follow it. Focus that moves without one says yes, whether Tab or a screen reader moved it. The button that
@@ -766,6 +799,7 @@ function openHostProjectPicker() {
     call:(method,args={})=>req(method==='picker'?'picker':'authority',method,args)})
     .then(changed=>{
       if (changed) {
+        if (changed.detached) notice('已绑定新项目；会话已自动移出「'+(changed.detachedFromGroupName||'会话组')+'」，原有标签已保留。')
         adoptProject(ctx.page,ctx.session)
         rightPanel.invalidateFiles()
         ctx.page.port?.postMessage({selection:{action:'refresh'}})
@@ -1192,6 +1226,23 @@ const settingsPage=createSettingsPage({
   resetLayout:()=>workspace.resetLayout(),
   getRailView:()=>projectRail.getView(),
   setRailView:(k,v)=>projectRail.setView(k,v),
+  getOrganizationState:()=>{
+    const page=homePage()
+    return page?.org ? {...page.org,sessions:page.sessions||[]} : null
+  },
+  getOrganizationBridge:()=>{
+    const page=homePage()
+    if (!page?.lease || page.expired || connection.ended || connection.unavailable) return null
+    const { key, generation, token: leaseToken }=page.lease
+    return {
+      call:input=>api('service',{key,generation,token:leaseToken,operation:'organization',input}),
+      list:()=>api('service',{key,generation,token:leaseToken,operation:'list',input:{}})
+    }
+  },
+  onOrganizationChanged:()=>{
+    homePage()?.port?.postMessage({selection:{action:'refresh'}})
+    changes.postMessage('sessions')
+  },
   homePage,
   canOpenWorkbench:()=>!!homeApp() || snapshot?.home?.action==='prepare',
   openWorkbench:()=>{
@@ -1905,10 +1956,10 @@ async function scoped(target,payload,data) {
     }
     return result
   }
-  if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
+  if (data.operation!=='service' || (!valid && !['list','search','skills','organization'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','skills','files','find','coldReviewStop','attributeDeviation','triageColdReview'].includes(op))
+  if (!['list','search','organize','organization','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','skills','files','find','coldReviewStop','attributeDeviation','triageColdReview'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -1926,13 +1977,22 @@ async function scoped(target,payload,data) {
       if (op==='list') {
         target.sessions=result.sessions
         target.projectTree=result.projectTree
+        target.org={
+          orgRevision:result.orgRevision??0,
+          organizationBroken:!!result.organizationBroken,
+          tags:result.tags||[],
+          groups:result.groups||[]
+        }
+        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
+          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
+        }
         renderNavigation()
         wakeAdopt?.()
         settingsPage?.sync({reason:'sessions'})
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
         renderNavigation()
-      } else if (['create','draft','attach','detach','erase','submit','fork','organize','answer'].includes(op)) {
+      } else if (['create','draft','attach','detach','erase','submit','fork','organize','organization','answer'].includes(op)) {
         changes.postMessage('sessions')
       } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
@@ -2814,7 +2874,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   windowPhase = home ? 'launching' : 'booting'
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readDeveloper()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper()])
     if (connection.ended) return
     // Preparing the home app can take longer than the read. Retire the
     // recovery action before the first launch or it could start a second one.
@@ -2948,6 +3008,7 @@ if (!isDetachedWindow) {
     if (event.data==='preferences') { readPreferences();return }
     if (event.data==='developer') { readDeveloper().catch(report);return }
     if (event.data==='rail') { readRail();return }
+    if (event.data==='railGroups') { readRailGroups();return }
     if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
     pollUsageBadges()
     autoRefresh(true)

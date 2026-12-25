@@ -758,6 +758,40 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spEmptyActions { display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;justify-content:center }
 .spEmptyActions :is(button.primary,button.secondary) { min-height:38px;padding-inline:16px;font-size:var(--text-sm) }
 
+/* D-106. Global custom session tags management inside Settings -> General */
+.spTagAddRow {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:14px 18px;
+}
+.spTagInput {
+  flex:1;
+  min-width:0;
+  min-height:36px;
+  padding:0 12px;
+  border-radius:var(--r);
+  border:1px solid var(--control);
+  background:var(--paper);
+  color:var(--ink);
+  font-size:var(--text-sm);
+}
+.spTagInput:focus { outline:2px solid var(--focus);outline-offset:1px }
+.spTagSuggest {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  padding:12px 18px;
+}
+.spTagSuggestBtn { min-height:30px;padding:0 10px;font-size:var(--text-xs) }
+.spTagRow { gap:12px }
+.spTagActions { display:flex;align-items:center;gap:6px;flex-wrap:wrap }
+.spTagActions button.secondary,.spTagActions button.danger { min-height:32px;padding-inline:10px;font-size:var(--text-xs) }
+.spTagActions button.icon { width:32px;min-height:32px;height:32px }
+.spTagEditBar { display:flex;align-items:center;gap:8px;width:100% }
+.spTagEditBar :is(button.primary,button.secondary) { min-height:34px;padding-inline:12px;font-size:var(--text-xs) }
+
 /* Search Jump Highlight (inset pill avoids clashing with rounded card corners) */
 .spHighlight {
   background:color-mix(in srgb,var(--rose) 52%,transparent);

@@ -1,6 +1,6 @@
-// D-27 / D-28. The host owns the rail. The app flushes its own draft and
+// D-27 / D-28 / D-106. The host owns the rail. The app flushes its own draft and
 // validates the version before changing selection or session metadata.
-let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null,preparing=false
+let directory=[],orgState={orgRevision:0,organizationBroken:false,tags:[],groups:[]},forking=false,queuedOpen=null,starting=false,queuedStart=null,preparing=false
 // The rail is in the host's document, so it stays clickable while this page is still busy.
 // What it asks for then waits for its turn. Only the newest request is kept.
 const unsettled=()=>opening||starting||applying||sending
@@ -89,10 +89,11 @@ async function editSession(action,fields={}){
   await call('organize',{session,expected,action,...fields})
   await fresh();await list()
 }
-// R-12, D-33. One unsent conversation per project is enough. Starting again returns to
-// it, with its draft, instead of leaving another empty row behind.
+// R-12, D-33, D-106. One unsent conversation per (workspace, agent, pendingGroupId) is enough.
+// Different groups and standalone sessions never share or bleed unsent drafts.
 async function startSession(request={}){
-  const {projectSession,clean=false,carry=false}=request
+  const {projectSession,clean=false,carry=false,pendingGroupId='',pendingTagIds=[]}=request
+  const wantGroup=pendingGroupId||''
   // A click while the last one is still saving its draft is a request, not noise.
   if(starting){queuedStart=request;return}
   if(sending||opening||aborted||composing||(presenting&&!applying))return
@@ -107,17 +108,29 @@ async function startSession(request={}){
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
     const filled=!!input.value||!!draftFiles().length
     const want=nextSeat||(steward==='longe'&&preferredAgent==='liupei'?'liupei':steward)
-    const blanks=rows.filter(r=>r.blank&&(r.agent||'longe')===want&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
-    if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))&&
-      activeAgentId()===want&&(!nextSeat||session)){
+    const curRow=session?rows.find(r=>r.session===session):null
+    const curGroup=curRow?.pendingGroupId||''
+    const blanks=rows.filter(r=>r.blank&&(r.agent||'longe')===want&&!r.tutorial&&r.session!==session&&
+      r.workspace===workspace&&(r.pendingGroupId||'')===wantGroup&&!(clean&&r.hasDraft))
+    if(unsent&&(state.workspace||'')===workspace&&curGroup===wantGroup&&!(clean&&filled)&&
+      (session||clean||carry||!blanks.some(r=>r.hasDraft))&&
+      activeAgentId()===want&&(!nextSeat||session)&&(!wantGroup||session)){
       takeFocus()
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
     const from=carry&&unsent&&session&&filled&&!spare?.hasDraft?{session,version,text:input.value,files:draftFiles()}:null
     if(spare)await choose(spare.session)
-    // R-51. The owner's word covers this one conversation, so it is created now and not when the first words are sent.
-    else await choose(null,projectSession||nextSeat?{projectSession}:{empty:true})
+    // R-51 / D-106. Persisted blank session is created upfront when projectSession, local agent nod or pendingGroupId is set.
+    else await choose(null,projectSession||nextSeat||wantGroup?{projectSession}:{empty:true})
+    if(wantGroup&&session){
+      const afterRow=directory.find(r=>r.session===session)
+      const needIntent=(afterRow?.pendingGroupId||'')!==wantGroup||
+        (pendingTagIds.length&&JSON.stringify(afterRow?.pendingTagIds||[])!==JSON.stringify(pendingTagIds))
+      if(needIntent&&!orgState.organizationBroken){
+        await callOrg({action:'setPendingIntent',session,groupId:wantGroup,tagIds:pendingTagIds})
+      }
+    }
     if(from&&session!==from.session&&!input.value){
       // Keep the original until the new place has saved the same text.
       input.value=from.text
@@ -153,9 +166,10 @@ async function forkSession(parent,through){
     if(!source||!source.boundary)throw Error('NO_TURN')
     if(active&&parent!==session)return
     const child=id()
-    await call('fork',{session:parent,expected:source.seq,child,through:through||source.boundary})
+    const forked=await call('fork',{session:parent,expected:source.seq,child,through:through||source.boundary})
     await choose(child,{tutorial:source.tutorial})
-    toast('已分支 · 按需重新选择交接内容')
+    if(forked?.groupAttachSkipped==='LIMIT')toast('已分支 · 原会话组已满 50 条上限，未自动入组',null,null,4200)
+    else toast('已分支 · 按需重新选择交接内容')
   }finally{forking=false}
 }
 async function changeSession(selection){
@@ -270,17 +284,406 @@ async function projectMenu(){
   if(!state)return
   if(state.tutorial)return openPanel('files')
   const items=(await list()).filter(t=>!t.tutorial&&!t.readOnly&&!t.archived&&t.workspace)
+  const curRow=session&&!state.hasTurns?directory.find(r=>r.session===session):null
+  const pg=curRow?.pendingGroupId||'',pt=curRow?.pendingTagIds||[]
+  const pgGroup=pg?orgState.groups.find(g=>g.id===pg):null
   const unique=[...new Map(items.map(t=>[t.workspace,t])).values()]
   const options=unique.map(row=>{
     const name=projectTitle(row)
     const clash=unique.filter(t=>projectTitle(t)===name).length>1
+    const keepGroup=pgGroup&&(!pgGroup.anchoredWorkspace||pgGroup.anchoredWorkspace===row.workspace)?pg:''
     return [name+(clash?' · '+row.workspace.slice(0,6):''),
-      ()=>row.workspace===state.workspace?openPanel('files'):startSession({projectSession:row.session,carry:true}),row.workspace===state.workspace]
+      ()=>row.workspace===state.workspace?openPanel('files'):startSession({projectSession:row.session,carry:true,pendingGroupId:keepGroup,pendingTagIds:keepGroup?pt:[]}),row.workspace===state.workspace]
   })
   pop($('chooseProject'),[
-    ['对话',()=>state.bound?startSession({carry:true}):input.focus(),!state.bound],...options,
+    ['对话',()=>state.bound?startSession({carry:true,pendingGroupId:pg,pendingTagIds:pt}):input.focus(),!state.bound],...options,
     ['添加项目…',()=>addProject(true)]
   ])
+}
+// D-106 (#261). Session organization helpers, top sibling switcher bar, pending intent chip & lightweight tag/group modals.
+async function callOrg(payload){
+  if(spacePaused())throw Error('STORAGE_PAUSED')
+  try{
+    const res=await call('organization',{expectedOrgRevision:orgState.orgRevision,...payload})
+    await list()
+    return res
+  }catch(e){
+    if(e?.message==='STALE')await list().catch(()=>{})
+    throw e
+  }
+}
+function renderPendingOrgChip(){
+  const chip=$('pendingOrgChip')
+  if(!chip)return
+  const curRow=session&&state&&!state.hasTurns?directory.find(r=>r.session===session):null
+  const pg=curRow?.pendingGroupId||''
+  const group=pg?orgState.groups.find(g=>g.id===pg):null
+  chip.hidden=!group
+  if(group){
+    const tagMap=new Map(orgState.tags.map(t=>[t.id,t.name]))
+    const names=(curRow.pendingTagIds||[]).map(tid=>tagMap.get(tid)).filter(Boolean)
+    $('pendingOrgName').textContent=names.length?group.name+' · '+names.join('、'):'将加入「'+group.name+'」'
+    chip.title='首次发送后自动加入会话组「'+group.name+'」'+(names.length?'并贴上标签：'+names.join('、'):'（点击可预选标签）')
+  }
+  syncActiveTags()
+}
+async function clearPendingOrg(){
+  if(!session||orgState.organizationBroken)return
+  await callOrg({action:'setPendingIntent',session,groupId:null,tagIds:[]})
+  renderPendingOrgChip()
+  input.focus({preventScroll:true})
+}
+function renderGroupBar(){
+  const bar=$('groupBar')
+  if(!bar)return
+  const curRow=session?directory.find(r=>r.session===session):null
+  const gid=curRow?.groupId||null
+  const group=gid?orgState.groups.find(g=>g.id===gid):null
+  bar.hidden=!group
+  if(!group){bar.replaceChildren();return}
+  const tagMap=new Map(orgState.tags.map(t=>[t.id,t]))
+  const members=directory.filter(r=>!r.blank&&r.groupId===group.id&&(!r.archived||r.session===session)).sort((a,b)=>{
+    const ap=Number(!!a.pinned&&!a.archived),bp=Number(!!b.pinned&&!b.archived)
+    if(ap!==bp)return bp-ap
+    const apr=group.preferredTagId&&a.tagIds?.includes(group.preferredTagId)?1:0
+    const bpr=group.preferredTagId&&b.tagIds?.includes(group.preferredTagId)?1:0
+    if(apr!==bpr)return bpr-apr
+    const dt=(Date.parse(b.updated)||0)-(Date.parse(a.updated)||0)
+    if(dt!==0)return dt
+    return a.session<b.session?-1:a.session>b.session?1:0
+  })
+
+  const head=node('span',null,'gbGroupName')
+  if(group.pinned)head.append(symbol('pin'))
+  head.append(node('span',group.name,'gbGroupText'))
+  head.title='会话组：'+group.name+'（'+members.length+' 条会话）'
+
+  const track=node('div',null,'gbTrack')
+  track.setAttribute('role','list')
+  for(const row of members){
+    const pill=node('button',null,'gbPill')
+    pill.type='button'
+    pill.dataset.session=row.session
+    if(row.session===session)pill.setAttribute('aria-current','page')
+    if(row.pending)pill.append(node('span',null,'gbDot waiting'))
+    else if(row.busy)pill.append(node('span',null,'gbDot active'))
+    if(row.agent&&localIcons[row.agent])pill.append(symbol(localIcons[row.agent]))
+    const rowTags=(row.tagIds||[]).filter(tid=>tagMap.has(tid))
+    const primaryTid=(group.preferredTagId&&rowTags.includes(group.preferredTagId))?group.preferredTagId:rowTags[0]
+    if(primaryTid){
+      const isPref=primaryTid===group.preferredTagId
+      pill.append(node('span',tagMap.get(primaryTid).name,'gbTag'+(isPref?' pref':'')))
+    }
+    pill.append(node('span',row.title||'新会话','gbTitle'))
+    const agentLabel=localNames[row.agent]||(row.agent==='liupei'?'六辔 Agent':'Longe Agent')
+    const place=row.workspace?projectTitle(row):'未绑定项目'
+    const tagList=rowTags.map(tid=>tagMap.get(tid).name).join('、')
+    pill.title=[row.title||'新会话',agentLabel,row.modelLabel,tagList?'标签：'+tagList:'',place].filter(Boolean).join('\n')
+    pill.disabled=!!row.broken
+    pill.onclick=guard(async()=>{
+      if(row.session!==session)await choose(row.session)
+      else takeFocus()
+    })
+    track.append(pill)
+  }
+
+  const acts=node('div',null,'gbActions')
+  const addBtn=button('在此会话组新建会话',()=>newInGroup(group.id),'gbIconBtn','plus')
+  addBtn.disabled=orgState.organizationBroken||spacePaused()
+  const moreBtn=button('会话组操作',()=>{
+    const can=!orgState.organizationBroken&&!spacePaused()
+    pop(moreBtn,[
+      ['管理当前会话标签…',()=>openTagDialog([session]),false,!can||!session||!!state?.archived||!!state?.readOnly],
+      ['设为首选标签…',()=>setPreferredTagDialog(group.id),false,!can],
+      ['重命名组',()=>renameGroupDialog(group.id),false,!can],
+      [group.pinned?'取消置顶':'置顶分组',()=>callOrg({action:'pinGroup',groupId:group.id,pinned:!group.pinned}),false,!can],
+      null,
+      ['移出当前会话',()=>removeFromGroupAction(session),false,!can||!session||!!state?.archived],
+      ['拆散分组',()=>disbandGroupAction(group.id),false,!can],
+      ['归档整组',()=>archiveGroupDialog(group.id),false,!can||!directory.some(r=>r.groupId===group.id&&!r.archived&&!r.broken&&!r.blank)]
+    ])
+  },'gbIconBtn','more')
+  moreBtn.setAttribute('aria-haspopup','menu')
+  acts.append(addBtn,moreBtn)
+  bar.replaceChildren(head,track,acts)
+}
+async function newInGroup(groupId){
+  await list()
+  const group=orgState.groups.find(g=>g.id===groupId)
+  if(!group)throw Error('STALE')
+  let projectSession
+  if(group.anchoredWorkspace){
+    projectSession=directory.find(r=>!r.tutorial&&!r.broken&&!r.archived&&!r.readOnly&&r.workspace===group.anchoredWorkspace)?.session
+  }
+  await startSession({projectSession,pendingGroupId:groupId})
+}
+async function removeFromGroupAction(targetSession){
+  await callOrg({action:'removeFromGroup',session:targetSession})
+  toast('已移出会话组，原有标签已保留')
+}
+async function restoreDisbandedGroup(snapshot){
+  if(!snapshot)return
+  await callOrg({action:'restoreGroup',snapshot})
+  toast('已恢复会话组「'+snapshot.name+'」')
+}
+async function disbandGroupAction(groupId){
+  const res=await callOrg({action:'disbandGroup',groupId})
+  toast('已拆散会话组，成员标签已保留','撤销',()=>restoreDisbandedGroup(res.snapshot),7000)
+}
+async function renameGroupDialog(groupId){
+  await list()
+  const group=orgState.groups.find(g=>g.id===groupId)
+  if(!group)throw Error('STALE')
+  const field=node('input')
+  field.maxLength=128;field.value=group.name;field.setAttribute('aria-label','会话组名称')
+  modal('重命名会话组',[field],'保存',async()=>{
+    if(!field.value.trim())throw Error('BAD_INPUT')
+    await callOrg({action:'renameGroup',groupId,name:field.value.trim()})
+    toast('已重命名会话组')
+  })
+  const save=$('organizerActions').lastChild
+  const check=()=>{save.disabled=!field.value.trim()}
+  field.oninput=check
+  field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()}
+  check();field.focus();field.select()
+}
+async function setPreferredTagDialog(groupId){
+  await list()
+  const group=orgState.groups.find(g=>g.id===groupId)
+  if(!group)throw Error('STALE')
+  const box=node('div',null,'orgChoiceList')
+  let picked=group.preferredTagId||''
+  const btns=[]
+  const paint=()=>{for(const [val,b] of btns)b.setAttribute('aria-pressed',String(val===picked))}
+  const addOpt=(val,label)=>{
+    const b=node('button',label,'outline orgGroupChoice')
+    b.type='button'
+    b.onclick=()=>{picked=val;paint()}
+    btns.push([val,b])
+    box.append(b)
+  }
+  addOpt('','不设首选标签（按最近更新直达）')
+  for(const t of orgState.tags)addOpt(t.id,t.name)
+  paint()
+  const note=orgState.tags.length?node('p','收起会话组时，单击组行会优先直达带有首选标签的活跃会话。'):
+    node('p','还没有自定义标签。先给会话打标签或在「设置 → 通用」中新建标签。')
+  modal('设置首选标签 · '+group.name,[note,box],'保存',async()=>{
+    await callOrg({action:'setPreferredTag',groupId,tagId:picked||null})
+    toast(picked?'已更新首选标签':'已取消首选标签')
+  })
+}
+async function createGroupDialog(sessionIds){
+  await list()
+  const unique=[...new Set(sessionIds||[])]
+  const rows=unique.map(sid=>directory.find(r=>r.session===sid)).filter(Boolean)
+  if(!rows.length)throw Error('STALE')
+  const workspaces=new Set(rows.map(r=>r.workspace).filter(Boolean))
+  if(workspaces.size>1)throw Error('CROSS_PROJECT')
+  const field=node('input')
+  field.maxLength=128
+  field.value=(rows[0].title||'新会话组').slice(0,32)
+  field.setAttribute('aria-label','会话组名称')
+  const prefWrap=node('div',null,'orgField')
+  let prefSelect=null
+  if(orgState.tags.length){
+    prefWrap.append(node('label','首选标签（可选）'))
+    prefSelect=node('select')
+    const none=node('option','不设首选标签');none.value='';prefSelect.append(none)
+    for(const t of orgState.tags){
+      const opt=node('option',t.name);opt.value=t.id;prefSelect.append(opt)
+    }
+    prefWrap.append(prefSelect)
+  }
+  const summary=node('p','将 '+rows.length+' 条会话聚成一组（同项目或未绑定对话；不共享目录权限与隐藏历史）。')
+  modal('新建会话组',[summary,field,...(prefSelect?[prefWrap]:[])],'创建会话组',async()=>{
+    if(!field.value.trim())throw Error('BAD_INPUT')
+    const res=await callOrg({action:'createGroup',name:field.value.trim(),sessions:unique,preferredTagId:prefSelect?.value||null})
+    toast('已创建会话组「'+res.group.name+'」')
+  })
+  const save=$('organizerActions').lastChild
+  const check=()=>{save.disabled=!field.value.trim()}
+  field.oninput=check
+  field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()}
+  check();field.focus();field.select()
+}
+async function joinGroupDialog(targetSession){
+  await list()
+  const row=directory.find(r=>r.session===targetSession)
+  if(!row)throw Error('STALE')
+  const compatible=orgState.groups.filter(g=>{
+    const members=directory.filter(r=>r.groupId===g.id)
+    if(members.length>=50)return false
+    if(!row.workspace)return true
+    if(g.anchoredWorkspace)return g.anchoredWorkspace===row.workspace
+    return !members.some(m=>m.broken)
+  })
+  const box=node('div',null,'orgChoiceList')
+  for(const g of compatible){
+    const b=button(g.name+'（'+directory.filter(r=>r.groupId===g.id&&!r.archived).length+' 条）',async()=>{
+      $('organizer').close()
+      await callOrg({action:'addToGroup',groupId:g.id,sessions:[targetSession]})
+      toast('已加入会话组「'+g.name+'」')
+    },'outline orgGroupChoice')
+    box.append(b)
+  }
+  const createBtn=button('+ 新建会话组…',()=>{
+    $('organizer').close()
+    return createGroupDialog([targetSession])
+  },'outline orgGroupChoice')
+  box.append(createBtn)
+  modal('加入会话组',[node('p',compatible.length?'选择一个兼容的会话组，或新建分组：':'当前没有兼容的会话组，可直接新建分组：'),box],null)
+}
+async function openTagDialog(sessionIds,{pending=false}={}){
+  await list()
+  const unique=[...new Set(sessionIds||[])]
+  const rows=unique.map(sid=>directory.find(r=>r.session===sid)).filter(Boolean)
+  if(!rows.length)throw Error('STALE')
+  const single=rows.length===1
+  const initial=single?(pending?(rows[0].pendingTagIds||[]):(rows[0].tagIds||[])):[]
+  const picked=new Set(initial)
+  const body=node('div',null,'orgTagModal')
+  const countEl=node('p','','orgTagCount')
+  const grid=node('div',null,'orgTagGrid')
+  const quickRow=node('div',null,'orgQuickAdd')
+  const quickInput=node('input')
+  quickInput.type='text';quickInput.maxLength=24;quickInput.placeholder='新建标签（1–24 字）'
+  quickInput.setAttribute('aria-label','新建标签名称')
+  const quickBtn=button('新建',async()=>{
+    const clean=quickInput.value.trim()
+    if(!clean)return
+    const res=await callOrg({action:'createTag',name:clean})
+    quickInput.value=''
+    if(picked.size<5)picked.add(res.tag.id)
+    paintTags()
+  },'outline')
+  quickInput.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&quickInput.value.trim()){e.preventDefault();quickBtn.click()}}
+  quickRow.append(quickInput,quickBtn)
+  const suggestWrap=node('div',null,'orgSuggestRow')
+
+  const paintTags=()=>{
+    countEl.textContent=single?'已选 '+picked.size+' / 5 枚标签':'将为 '+rows.length+' 条会话追加/同步所选标签（最多 5 枚）'
+    grid.replaceChildren()
+    for(const t of orgState.tags){
+      const on=picked.has(t.id)
+      const b=node('button',t.name,'outline orgTagBtn')
+      b.type='button'
+      b.setAttribute('aria-pressed',String(on))
+      b.disabled=!on&&picked.size>=5
+      b.onclick=()=>{
+        if(picked.has(t.id))picked.delete(t.id)
+        else if(picked.size<5)picked.add(t.id)
+        paintTags()
+      }
+      grid.append(b)
+    }
+    suggestWrap.hidden=orgState.tags.length>0
+    if(!orgState.tags.length){
+      suggestWrap.replaceChildren(node('span','首次使用可一键创建：','secondary'))
+      for(const word of ['设计','实现','Review','验证']){
+        const chip=button('+ '+word,async()=>{
+          const res=await callOrg({action:'createTag',name:word})
+          if(picked.size<5)picked.add(res.tag.id)
+          paintTags()
+        },'outline orgSuggestChip')
+        suggestWrap.append(chip)
+      }
+    }
+  }
+  paintTags()
+  body.append(countEl,grid,quickRow,suggestWrap)
+  modal(single?'管理会话标签':'批量打标签',[body],'保存',async()=>{
+    const ordered=orgState.tags.map(t=>t.id).filter(tid=>picked.has(tid))
+    if(pending&&single){
+      const cur=directory.find(r=>r.session===unique[0])
+      await callOrg({action:'setPendingIntent',session:unique[0],groupId:cur?.pendingGroupId||null,tagIds:ordered})
+      renderPendingOrgChip()
+      toast('已更新待贴标签')
+      return
+    }
+    if(single){
+      await callOrg({action:'setSessionTags',session:unique[0],tagIds:ordered})
+      toast('已更新会话标签')
+      return
+    }
+    let done=0
+    for(const sid of unique){
+      if(aborted)break
+      const r=directory.find(x=>x.session===sid)
+      if(!r||r.archived||r.broken||r.readOnly)continue
+      const merged=[...new Set([...(r.tagIds||[]),...ordered])].slice(0,5)
+      await callOrg({action:'setSessionTags',session:sid,tagIds:merged})
+      done++
+    }
+    toast('已为 '+done+' 条会话更新标签')
+  })
+}
+async function undoArchiveGroup(archivedIds){
+  if(!archivedIds?.length)return
+  const rows=await list()
+  let restored=0
+  for(const sid of archivedIds){
+    const r=rows.find(x=>x.session===sid)
+    if(!r?.archived)continue
+    await call('organize',{session:sid,expected:r.seq,action:'restore'})
+    restored++
+  }
+  await list()
+  toast('已恢复 '+restored+' 条会话')
+}
+async function archiveGroupDialog(groupId){
+  await list()
+  const group=orgState.groups.find(g=>g.id===groupId)
+  if(!group)throw Error('STALE')
+  const members=directory.filter(r=>r.groupId===groupId&&!r.archived&&!r.broken&&!r.blank)
+  if(!members.length){toast('组内没有可归档的活跃会话');return}
+  if(members.some(r=>r.busy||r.orphan)){
+    alertBox('组内仍有正在执行或已中断的会话，请先停止或处理后再归档整组。')
+    return
+  }
+  const ul=node('ul')
+  for(const r of members)ul.append(node('li',r.title||'新会话'))
+  modal('归档整组「'+group.name+'」？',[node('p','将依次归档组内 '+members.length+' 条活跃会话（保留标签与分组归属，可一键撤销）：'),ul],'归档整组',async()=>{
+    const payloadMembers=members.map(r=>({session:r.session,expected:r.seq}))
+    const res=await callOrg({action:'archiveGroup',groupId,members:payloadMembers})
+    const archived=res.archived||[],failed=res.failed||[],remaining=res.remaining||[]
+    if(session&&archived.includes(session))await resumeWork()
+    else if(session)await fresh()
+    if(failed.length){
+      const reason=msg(failed[0].code)
+      toast('已归档 '+archived.length+' 条，失败 '+failed.length+' 条（'+reason+'），剩余 '+remaining.length+' 条未处理',
+        archived.length?'撤销已归档':null,archived.length?()=>undoArchiveGroup(archived):null,8000)
+    }else{
+      toast('已归档整组（'+archived.length+' 条会话）','撤销',()=>undoArchiveGroup(archived),7000)
+    }
+  })
+}
+async function handleOrgSelection(selection){
+  if(sending||pending||opening||aborted||composing)return
+  if(spacePaused())throw Error('STORAGE_PAUSED')
+  await flush()
+  if(dirty||conflict||aborted)return
+  switch(selection.op){
+    case 'newInGroup':return newInGroup(selection.groupId)
+    case 'createGroup':return createGroupDialog(selection.sessions)
+    case 'joinGroup':return joinGroupDialog(selection.session)
+    case 'addToGroup':{
+      await callOrg({action:'addToGroup',groupId:selection.groupId,sessions:selection.sessions})
+      toast('已加入会话组')
+      return
+    }
+    case 'removeFromGroup':return removeFromGroupAction(selection.session)
+    case 'renameGroup':return renameGroupDialog(selection.groupId)
+    case 'pinGroup':{
+      await callOrg({action:'pinGroup',groupId:selection.groupId,pinned:!!selection.pinned})
+      toast(selection.pinned?'已置顶会话组':'已取消置顶')
+      return
+    }
+    case 'setPreferredTag':return setPreferredTagDialog(selection.groupId)
+    case 'disbandGroup':return disbandGroupAction(selection.groupId)
+    case 'archiveGroup':return archiveGroupDialog(selection.groupId)
+    case 'manageTags':return openTagDialog([selection.session])
+    case 'batchTag':return openTagDialog(selection.sessions)
+  }
 }
 async function workspaceAction(selection){
   if(!selection||aborted)return
@@ -314,6 +717,10 @@ async function workspaceAction(selection){
     // A double click opens the row first. Rename it once that switch has finished.
     if(unsettled()){queuedOpen=selection;return}
     return changeSession(selection)
+  }
+  if(selection.action==='org'){
+    if(unsettled()){queuedOpen=selection;return}
+    return handleOrgSelection(selection)
   }
   if(selection.action==='addProject')return addProject(true)
   if(selection.action==='quoteFile')return quoteFilePath(selection.path,selection.folder)
@@ -360,9 +767,15 @@ async function workspaceAction(selection){
 }
 function sessionOptions(){
   const can=session&&!state.readOnly,sent=can&&(state.hasTurns||state.tutorial)
+  const curRow=session?directory.find(r=>r.session===session):null
+  const canOrg=sent&&!state.tutorial&&!state.archived&&!orgState.organizationBroken&&!spacePaused()
   const change=verb=>changeSession({session,verb})
   pop($('more'),[
     state.archived&&['恢复会话',()=>change('restore')],
+    canOrg&&['管理标签…',()=>openTagDialog([session])],
+    canOrg&&!curRow?.groupId&&orgState.groups.length>0&&['加入会话组…',()=>joinGroupDialog(session)],
+    canOrg&&!curRow?.groupId&&['新建会话组…',()=>createGroupDialog([session])],
+    canOrg&&!!curRow?.groupId&&['移出会话组',()=>removeFromGroupAction(session)],
     sent&&['重命名会话',()=>change('rename')],
     sent&&[state.pinned?'取消置顶':'置顶会话',()=>change(state.pinned?'unpin':'pin')],
     can&&state.hasTurns&&['分叉会话',()=>forkSession(session)],

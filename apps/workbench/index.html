@@ -41,6 +41,7 @@ SOFTWARE.
   <button id="backToWork" hidden>返回工作</button>
   <button id="more" aria-label="更多操作" title="更多操作" aria-haspopup="menu"><i data-icon="more"></i></button>
 </header>
+<nav id="groupBar" class="row" aria-label="同组会话切换" hidden></nav>
 <div id="surface">
   <main id="desk">
     <nav role="tablist" id="tabs" aria-label="会话视图" hidden>
@@ -106,6 +107,7 @@ SOFTWARE.
           <div id="activeTags" hidden>
             <span id="skillChip" class="skillChip" hidden><i data-icon="sparkle"></i><span id="skillName"></span><button id="clearSkill" type="button" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></span>
             <span id="planCarryChip" class="skillChip planCarryChip" hidden><span id="planCarryName"></span><button id="clearPlanCarry" type="button" aria-label="取消沿用计划契约" title="取消沿用计划契约"><i data-icon="close"></i></button></span>
+            <span id="pendingOrgChip" class="skillChip pendingOrgChip" hidden><button id="pendingOrgEdit" type="button" class="pendingOrgBtn"><i data-icon="tag"></i><span id="pendingOrgName"></span></button><button id="clearPendingOrg" type="button" aria-label="取消待归组设置" title="取消待归组设置"><i data-icon="close"></i></button></span>
             <div id="liupeiBar" hidden></div>
           </div>
           <div id="fileRail" role="group" aria-label="待发送附件" hidden></div>
