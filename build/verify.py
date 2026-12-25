@@ -283,10 +283,18 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    # D-106 / F-14 (#261). Session groups & custom tags formal decision core.
+    org_bytes = (ROOT / "formal/vectors/session-organization-vectors.json").read_bytes()
+    org_cases = json.loads(org_bytes)["vectors"]
+    org_runs = [r.attrib["testName"] for r in cases if "SessionOrganizationFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(org_cases) != 140 or len(org_runs) != len(org_cases) or len(set(org_runs)) != len(org_cases):
+        raise ValueError("Incomplete or duplicate session-organization replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + 3),
+                               + worker_total + len(org_cases) + 3),
             "worker":worker_vectors,
+            "sessionOrganizationVectors":len(org_cases),
+            "sessionOrganizationSha256":sha256(org_bytes).hexdigest(),
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
@@ -399,7 +407,16 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # D-106 / F-14 / S-91..S-94 (#261). Session groups, custom tags, preferred target, top bar, @ cross-quoting,
+    # pending intent, detached window, two-window STALE and broken catalog degradation on the prebuilt Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "session-groups.xml"),"tests/browser/session-groups.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","session-groups.xml"])
+    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing D-106 session groups browser checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
+                 "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
                  "agent-rightbar-empty","agent-terminal-start","agent-terminal-sticky","agent-terminal-1360","agent-terminal-702","agent-terminal-suggestion",
