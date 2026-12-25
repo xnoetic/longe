@@ -16,6 +16,9 @@ internal sealed record ShellPreferences(
     bool AutoCleanupArtifacts=false,
     DateTimeOffset? LastCleanupAt=null,
     long? LastCleanupBytes=null,
+    // R-55 (#230). Default-off automatic cleanup for archived Longe-managed Git worktrees.
+    bool AutoCleanupWorktrees=false,
+    int WorktreeQuietMinutes=60,
     // R-46, R-50, workbench R-53: how the desk looks, whether it is open, the reminder, and who keeps it.
     string DeskStyle="lacquer",
     bool DeskOpen=true,
@@ -36,6 +39,8 @@ internal sealed record ShellPreferencesPatch(
     string? UserInstructionsDir=null,
     bool ClearUserInstructionsDir=false,
     bool? AutoCleanupArtifacts=null,
+    bool? AutoCleanupWorktrees=null,
+    int? WorktreeQuietMinutes=null,
     string? DeskStyle=null,
     bool? DeskOpen=null,
     bool? DeskHints=null,
@@ -113,6 +118,8 @@ internal sealed class ShellSettings(string home)
                 patch.AutoCleanupArtifacts ?? current.AutoCleanupArtifacts,
                 current.LastCleanupAt,
                 current.LastCleanupBytes,
+                patch.AutoCleanupWorktrees ?? current.AutoCleanupWorktrees,
+                patch.WorktreeQuietMinutes ?? current.WorktreeQuietMinutes,
                 patch.DeskStyle ?? current.DeskStyle,
                 patch.DeskOpen ?? current.DeskOpen,
                 patch.DeskHints ?? current.DeskHints,
@@ -164,6 +171,8 @@ internal sealed class ShellSettings(string home)
         a.ChatWidth==b.ChatWidth && a.SendShortcut==b.SendShortcut && a.TerminalFontSize==b.TerminalFontSize &&
         a.ShowSolarTermName==b.ShowSolarTermName && a.UserInstructionsDir==b.UserInstructionsDir &&
         a.AutoCleanupArtifacts==b.AutoCleanupArtifacts &&
+        a.AutoCleanupWorktrees==b.AutoCleanupWorktrees &&
+        a.WorktreeQuietMinutes==b.WorktreeQuietMinutes &&
         a.DeskStyle==b.DeskStyle && a.DeskOpen==b.DeskOpen && a.DeskHints==b.DeskHints && a.Steward==b.Steward &&
         (a.DeskPassed ?? []).SequenceEqual(b.DeskPassed ?? []) &&
         a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
@@ -173,6 +182,7 @@ internal sealed class ShellSettings(string home)
         value.ChatWidth is "standard" or "wide" &&
         value.SendShortcut is "enter" or "mod-enter" &&
         value.TerminalFontSize is >=12 and <=16 &&
+        value.WorktreeQuietMinutes is >=Longe.Agent.WorktreeAutoCleanup.MinQuietMinutes and <=Longe.Agent.WorktreeAutoCleanup.MaxQuietMinutes &&
         value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo" &&
         value.Steward is "longe" or "codex" or "claude" or "pi" &&
         (value.DeskPassed==null || value.DeskPassed.Length<=MaxPassed &&

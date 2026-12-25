@@ -33,6 +33,7 @@ static class FakeAcpAgent
         var terminalCap = false;
         var fsReadCap = false;
         var fsWriteCap = false;
+        System.Diagnostics.Process? baselineChild = null;
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
         {
@@ -103,6 +104,14 @@ static class FakeAcpAgent
             {
                 case "initialize" when id is { } iid:
                     Audit("initialize");
+                    if (scenario == "orphan-grandchild" && baselineChild is null)
+                    {
+                        baselineChild = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("sleep")
+                        {
+                            UseShellExecute = false,
+                            ArgumentList = { "300" },
+                        });
+                    }
                     terminalCap = @params?["clientCapabilities"]?["terminal"]?.GetValue<bool>() ?? false;
                     fsReadCap = @params?["clientCapabilities"]?["fs"]?["readTextFile"]?.GetValue<bool>() ?? false;
                     fsWriteCap = @params?["clientCapabilities"]?["fs"]?["writeTextFile"]?.GetValue<bool>() ?? false;
@@ -131,6 +140,12 @@ static class FakeAcpAgent
                                 ["promptCapabilities"] = new JsonObject
                                 {
                                     ["embeddedContext"] = true,
+                                },
+                                ["availableCommands"] = scenario switch
+                                {
+                                    "compact-command" => new JsonArray(new JsonObject { ["name"] = "/compact" }),
+                                    "compact-compress" => new JsonArray(new JsonObject { ["name"] = "/compress" }),
+                                    _ => new JsonArray(),
                                 },
                             },
                             ["agentInfo"] = new JsonObject { ["name"] = "fake-acp", ["version"] = "1.0.0" },
@@ -428,6 +443,61 @@ static class FakeAcpAgent
                             if (!posted || !read || cross || clarify || !inbox || !privateSent)
                                 throw new InvalidOperationException("Room MCP callback identity/lead/room authorization check failed.");
                             EmitUpdate(sessionId, "ROOM_MCP_STARTUP_AND_CALLBACK_PASS");
+                        }
+
+                        if (scenario == "orphan-grandchild" && session.Turn == 0)
+                        {
+                            // Wait briefly while the intermediate wrapper is still alive so the harvester's
+                            // sampler observes the new PGID, then exit the wrapper so grandchild reparents to PPID=1.
+                            var wrapper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("python3")
+                            {
+                                UseShellExecute = false,
+                                RedirectStandardOutput = true,
+                                ArgumentList =
+                                {
+                                    "-c",
+                                    "import os, subprocess, sys, time\n" +
+                                    "if os.fork() == 0:\n" +
+                                    "  os.setsid()\n" +
+                                    "  p = subprocess.Popen(['sleep', '300'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n" +
+                                    "  print(f'{p.pid} {os.getpgid(p.pid)}', flush=True)\n" +
+                                    "  time.sleep(0.45)\n" +
+                                    "  os._exit(0)\n" +
+                                    "os.wait()\n"
+                                }
+                            });
+                            var ids = wrapper?.StandardOutput.ReadLine()?.Trim() ?? "";
+                            EmitUpdate(sessionId, $"orphan:{ids}");
+                            EmitUpdate(sessionId, $"baseline:{baselineChild?.Id ?? 0}");
+                            session.Turn++;
+                            break;
+                        }
+
+                        if (scenario is "compact-command" or "compact-compress" or "compact-rebuild")
+                        {
+                            EmitUpdate(sessionId, $"seen:{prompt}");
+                            EmitUpdate(sessionId, $"pid:{Environment.ProcessId}");
+                            EmitUpdate(sessionId, $"sid:{sessionId}");
+                            var used = prompt is "/compact" or "/compress" ? 1000 : 90000;
+                            Write(new JsonObject
+                            {
+                                ["jsonrpc"] = "2.0",
+                                ["method"] = "session/update",
+                                ["params"] = new JsonObject
+                                {
+                                    ["sessionId"] = sessionId,
+                                    ["update"] = new JsonObject
+                                    {
+                                        ["sessionUpdate"] = "usage_update",
+                                        ["used"] = used,
+                                        ["size"] = 100000,
+                                    },
+                                },
+                            });
+                            session.Turn++;
+                            inFlight.Remove(sessionId);
+                            SendResponse(pid, new JsonObject { ["stopReason"] = "end_turn" });
+                            break;
                         }
 
                         if (scenario != "hang")

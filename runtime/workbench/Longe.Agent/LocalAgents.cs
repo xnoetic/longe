@@ -106,25 +106,21 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
         "HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy",
         "CODEX_HOME","CLAUDE_CONFIG_DIR","PI_CODING_AGENT_DIR"];
 
-    private static string Prompt(Turn turn)
+    // R-54 (#231). Dual-budget replay (25% token share + 160 KB UTF-8 bytes) keeping the latest
+    // user message verbatim, trimming old oversized tool outputs first, and dropping earliest whole
+    // user-message boundaries so long histories never blow the external CLI window.
+    internal static string Prompt(Turn turn, AcpReplayBudgetOptions? options = null)
     {
-        var text=new StringBuilder("""
-            你在用户的 Longe 工作台里做事，这次只看不写：可以读当前文件夹里的内容，不要改文件，也不要运行会改动东西的命令。
-            需要改动时，把改法写清楚交给用户。用用户说话的语言，先说结论，用大白话。
-
-            """);
-        var past=turn.Messages.Skip(1).ToArray();
-        foreach (var line in past)
-        {
-            if (line.Role is not ("user" or "assistant")) continue;
-            var files=(line.Files ?? []).Where(f=>!f.Stamp.Image && f.Data!=null).ToArray();
-            if (line.Content.Length==0 && files.Length==0) continue;
-            text.Append('\n').Append(ReferenceEquals(line,past[^1]) ? "用户这次说：" : line.Role=="user" ? "用户之前说：" : "之前的答复：");
-            if (line.Content.Length>0) text.Append('\n').Append(line.Content).Append('\n');
-            foreach (var file in files)
-                text.Append("\n附件「").Append(file.Stamp.Name).Append("」：\n").Append(Wire.Utf8.GetString(file.Data!)).Append('\n');
-        }
-        return text.ToString();
+        var past = turn.Messages.Skip(1).ToArray();
+        var systemReserve = turn.Messages.Length > 0 && turn.Messages[0].Role == "system"
+            ? Wire.Utf8.GetByteCount(AcpReplayBudget.LocalAgentHeader) + Wire.Utf8.GetByteCount(turn.Messages[0].Content)
+            : Wire.Utf8.GetByteCount(AcpReplayBudget.LocalAgentHeader);
+        return AcpReplayBudget.Fit(
+            AcpReplayBudget.LocalAgentHeader,
+            past,
+            options ?? new AcpReplayBudgetOptions(ContextWindowTokens: 200_000),
+            includeHeaderInPrompt: true,
+            systemPromptReserveBytes: systemReserve).Prompt;
     }
 
     public async Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)

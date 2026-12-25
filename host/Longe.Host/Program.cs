@@ -31,11 +31,12 @@ try
     };
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
-    await using var cleaner=new StorageCleaner(home,health,settings,
-        ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners,
-        borrowDesk:services.BorrowWorkbenchDesk);
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
+    await using var cleaner=new StorageCleaner(home,health,settings,
+        ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners,
+        borrowDesk:services.BorrowWorkbenchDesk,
+        getActiveTerminalFolders:terminals.ActiveFolders);
     await using var app = LocalServer.Create(access,port,health);
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
@@ -68,6 +69,8 @@ try
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(cleaner.Audit());
     });
+    // R-55 (#230). Read-only dry-run preview of Longe-managed worktrees (for ./lg worktree preview).
+    app.MapGet("/api/storage/worktrees/preview", () => Results.Json(new { worktrees=cleaner.PreviewWorktrees(), dryRun=true }));
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
     app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
     {

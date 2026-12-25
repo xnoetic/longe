@@ -98,5 +98,5 @@
 | S-86 | 完成 | #208　换一位来管案头只影响以后的新会话，停用它的外壳时新会话回到 Longe Agent，再启用又由它来管。 |
 | S-87 | 完成 | #208　没装、没登录、版本旧、中途退出、超过十五分钟和用户停止都用替身核对过，不自动重发，程序自己报的原文不显示也不存。 |
 | S-88 | 完成 | #208　换回时收回许可，模型由用户重新选，再交过去要重新点头。 |
-| S-89 | 进行中 | #231　M7 01：双预算重放接入 `LocalAgents.Prompt` 与 ACP，POSIX 进程树基线 Stop 收割与 90% 压缩守卫在 `runtime/reuse/` 闭环实现。 |
-| S-90 | 进行中 | #230　M7 02：托管工作树五重保守自动清理守卫、元数据层回挂、解档续写二选一与 `STORAGE_PAUSED` 逃生放行。 |
+| S-89 | 完成 | #231　M7 01：双预算重放接入 `LocalAgents.Prompt` 与 ACP，POSIX 进程树基线 Stop 收割（含 `PPID=1` 孤儿孙进程与 PID 回绕防护）及 90% 压缩守卫在 `runtime/reuse/` 闭环实现，离线替身桩接入 `desk.mjs`。Windows 边界入 `outsideScope`。 |
+| S-90 | 完成 | #230　M7 02：托管工作树五重保守准入、严格非强制 `git worktree remove`、元数据层回挂（零改 `.events`）、解档续写显式二选一、`STORAGE_PAUSED` 逃生放行、默认关闭开关与 `./lg worktree preview` 已实现。 |

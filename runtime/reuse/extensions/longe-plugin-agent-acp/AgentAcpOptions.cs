@@ -17,4 +17,13 @@ public sealed class AgentAcpOptions
 
     /// <summary>追加放行环境变量名。</summary>
     public List<string>? ExtraEnvironmentAllowlist { get; set; }
+
+    /// <summary>R-54 (#231): 默认上下文窗口（用于 25% Token 重放预算与 90% 压缩阈值）。</summary>
+    public int ContextWindowTokens { get; set; } = 200_000;
+
+    /// <summary>R-54 (#231): 重建会话重放单条 prompt 的 UTF-8 字节预算。</summary>
+    public int MaxReplayUtf8Bytes { get; set; } = 160 * 1024;
+
+    /// <summary>R-54 (#231): Stop 后 SIGTERM → SIGKILL 宽限期。</summary>
+    public TimeSpan HarvestGracePeriod { get; set; } = TimeSpan.FromSeconds(2);
 }

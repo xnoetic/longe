@@ -1498,7 +1498,7 @@ export function createSettingsPage(ctx) {
   let storageOverview = null, storageOverviewPhase = 'idle', storageOverviewEpoch = 0
   let storageScope = 'expired', storageScan = null, storageScanning = false, storageConfirming = false, storageCleaning = false, storageArchOpen = false
   let storageScanEpoch = 0
-  let storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set() }
+  let storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set(), worktrees: new Set() }
   let storageCleanMessage = '', storageCleanError = false
   let autoPreviewData = null, autoPreviewLoading = false, autoPreviewPendingEnable = false, autoPreviewError = '', autoPreviewEpoch = 0
   let storageAuditData = null, storageAuditing = false, storageAuditEpoch = 0
@@ -1540,9 +1540,11 @@ export function createSettingsPage(ctx) {
           safe: data.safeResiduals.count > 0,
           artifacts: data.artifacts.count > 0,
           practice: data.practice.count > 0,
-          archived: new Set()
+          archived: new Set(),
+          worktrees: new Set()
         }
-        storageCleanMessage = data.totalCandidateBytes === 0 && data.archivedAttachments.length === 0
+        const wtEligibleCount = data.worktreesEligibleCount ?? 0
+        storageCleanMessage = data.totalCandidateBytes === 0 && data.archivedAttachments.length === 0 && wtEligibleCount === 0
           ? '扫描完成，当前没有可清理的冗余文件。' : ''
       },
       () => {
@@ -1567,6 +1569,9 @@ export function createSettingsPage(ctx) {
     for (const a of storageScan.archivedAttachments) {
       if (storageCleanSel.archived.has(a.id)) total += a.sizeBytes
     }
+    for (const w of (storageScan.worktrees || [])) {
+      if (w.eligible && storageCleanSel.worktrees.has(w.workspaceId)) total += w.sizeBytes
+    }
     return total
   }
 
@@ -1577,6 +1582,7 @@ export function createSettingsPage(ctx) {
     if (storageCleanSel.artifacts) count += storageScan.artifacts.count
     if (storageCleanSel.practice) count += storageScan.practice.count
     count += storageCleanSel.archived.size
+    count += storageCleanSel.worktrees.size
     return count
   }
 
@@ -1629,7 +1635,8 @@ export function createSettingsPage(ctx) {
       safe: storageCleanSel.safe,
       artifacts: storageCleanSel.artifacts,
       practice: storageCleanSel.practice,
-      archivedIds: [...storageCleanSel.archived]
+      archivedIds: [...storageCleanSel.archived],
+      worktreeWorkspaceIds: [...storageCleanSel.worktrees]
     }
     if (selectedCleanupCount() === 0) return
     let confirmDestructive = false
@@ -1661,12 +1668,13 @@ export function createSettingsPage(ctx) {
         includeArtifacts: selSnapshot.artifacts,
         includePractice: selSnapshot.practice,
         archivedAttachmentIds: selSnapshot.archivedIds,
-        confirmDestructive
+        confirmDestructive,
+        worktreeWorkspaceIds: selSnapshot.worktreeWorkspaceIds
       })
       storageOverview = res.overview
       storageOverviewPhase = 'loaded'
       storageScan = null
-      storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set() }
+      storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set(), worktrees: new Set() }
       storageCleanMessage = res.message
       updateNavBadges()
     } catch (err) {
@@ -1742,7 +1750,8 @@ export function createSettingsPage(ctx) {
 
     // 1. Overview breakdown (no flicker, tabular-nums)
     const breakdownText = ov
-      ? `受控产物 ${detailedSize(ov.artifactsBytes)} · 附件 ${detailedSize(ov.attachmentsBytes)} · 练习副本 ${detailedSize(ov.practiceBytes)} · 会话与回执 ${detailedSize(ov.sessionsAndReceiptsBytes)}`
+      ? `受控产物 ${detailedSize(ov.artifactsBytes)} · 附件 ${detailedSize(ov.attachmentsBytes)} · 练习副本 ${detailedSize(ov.practiceBytes)} · 会话与回执 ${detailedSize(ov.sessionsAndReceiptsBytes)}` +
+        (ov.worktreesCount > 0 ? ` · 托管工作树 ${detailedSize(ov.worktreesBytes || 0)}` : '')
       : '正在统计 Longe 本机档案占用…'
     const totalControl = node('div', null, 'spCleanupOverviewVal')
     totalControl.append(node('span', ov ? detailedSize(ov.totalBytes) : '—', 'spInfoValue spNums'))
@@ -1835,6 +1844,37 @@ export function createSettingsPage(ctx) {
         archWrap.append(archList)
       }
       list.append(archWrap)
+
+      // R-55 (#230): Archived Longe-managed Git worktrees (default unchecked, non-forced, branch preserved).
+      const wtAll = sc.worktrees || []
+      if (wtAll.length > 0) {
+        const wtEligible = wtAll.filter(w => w.eligible)
+        const wtProtected = wtAll.filter(w => !w.eligible && w.reason !== 'AlreadyCleaned')
+        const wtWrap = node('details', null, 'spCleanupArchived')
+        wtWrap.open = true
+        const wtSum = node('summary', null, 'spCleanupArchivedHead')
+        wtSum.append(
+          node('span', '已归档的托管工作树（保留分支，绝不强制删除脏改动）'),
+          node('span', `${wtEligible.length} 项可清理 · ${detailedSize(sc.worktreesEligibleBytes || 0)}`, 'spCleanupMeta spNums')
+        )
+        wtWrap.append(wtSum)
+        if (wtEligible.length === 0) {
+          wtWrap.append(node('p', '当前没有满足五重保守准入条件的可清理托管工作树。', 'spCleanupHint'))
+        } else {
+          const wtList = node('div', null, 'spCleanupArchList')
+          for (const wt of wtEligible) {
+            wtList.append(makeCheck(storageCleanSel.worktrees.has(wt.workspaceId), false,
+              `分支 ${wt.branchName || '（未命名）'} · ${wt.worktreePath}`,
+              detailedSize(wt.sizeBytes),
+              v => { if (v) storageCleanSel.worktrees.add(wt.workspaceId); else storageCleanSel.worktrees.delete(wt.workspaceId) }))
+          }
+          wtWrap.append(wtList)
+        }
+        if (wtProtected.length > 0) {
+          wtWrap.append(node('p', `另有 ${wtProtected.length} 个托管工作树未满足五重准入条件（活跃会话、静默期未满、分离头指针或终端/工具占用），已自动保护跳过。`, 'spCleanupHint'))
+        }
+        list.append(wtWrap)
+      }
 
       if (sc.protectedCount > 0) {
         const forkNote = sc.protectedForkAttachmentCount > 0
@@ -1944,6 +1984,30 @@ export function createSettingsPage(ctx) {
       box.append(rowBtns)
       blocks.push(box)
     }
+
+    // 3b. Default-off managed worktree auto-cleanup switch (R-55, #230)
+    const wtAutoOn = !!(prefs?.autoCleanupWorktrees ?? ov?.autoCleanupWorktrees)
+    const wtQuiet = prefs?.worktreeQuietMinutes ?? ov?.worktreeQuietMinutes ?? 60
+    const wtAutoSw = switcher('自动清理已归档的托管工作树', wtAutoOn, next => {
+      savePref({ autoCleanupWorktrees: next }, next ? '已开启托管工作树自动清理' : '已关闭托管工作树自动清理').then(ok => {
+        if (!ok) return
+        storageCleanError = false
+        storageCleanMessage = next
+          ? '已开启托管工作树自动清理（五重保守准入、非强制移除、保留分支与会话日志）。'
+          : '已关闭托管工作树自动清理（不再后台扫描工作树）。'
+        refreshStorageOverview(true)
+        paintStorageCleanup()
+      })
+    })
+    wtAutoSw.id = 'settingsAutoCleanWorktreesToggle'
+    wtAutoSw.disabled = ctx.isUnavailable() || paused
+    blocks.push(row({
+      title: '自动清理已归档的托管工作树（默认关闭）',
+      hint: paused
+        ? '暂停保护期间无法修改设置；仍可在上方手动勾选清理托管工作树释放空间。'
+        : `关闭时零后台扫描。开启后仅清理满足五重准入（托管登记、全部归档空闲、静默满 ${wtQuiet} 分钟、非分离头指针、无终端/工具占用）且干净的工作树，绝不加 --force 或删除分支。`,
+      control: wtAutoSw
+    }))
 
     // 4. Read-only storage audit
     const auditBtn = node('button', storageAuditing ? '体检中…' : '开始体检', 'secondary')

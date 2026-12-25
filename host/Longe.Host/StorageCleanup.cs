@@ -21,7 +21,18 @@ internal sealed record StorageCleanInput(
     bool IncludeArtifacts=false,
     bool IncludePractice=false,
     string[]? ArchivedAttachmentIds=null,
-    bool ConfirmDestructive=false);
+    bool ConfirmDestructive=false,
+    string[]? WorktreeWorkspaceIds=null);
+
+internal sealed record WorktreeCandidateView(
+    string WorkspaceId,
+    string WorktreePath,
+    string ParentRootPath,
+    string BranchName,
+    bool Eligible,
+    string Reason,
+    long SizeBytes,
+    string Detail);
 
 internal sealed record StorageLastCleanup(
     DateTimeOffset At,
@@ -45,7 +56,12 @@ internal sealed record StorageOverview(
     bool AutoCleanupEnabled,
     int DefaultRetentionDays,
     int AutoRetentionDays,
-    StorageLastCleanup? LastCleanup);
+    StorageLastCleanup? LastCleanup,
+    long WorktreesBytes=0,
+    int WorktreesCount=0,
+    int WorktreesEligibleCount=0,
+    bool AutoCleanupWorktrees=false,
+    int WorktreeQuietMinutes=WorktreeAutoCleanup.DefaultQuietMinutes);
 
 internal sealed record StorageCategorySummary(int Count,long Bytes);
 
@@ -73,7 +89,11 @@ internal sealed record StorageScanResult(
     int ProtectedCount,
     int ProtectedForkAttachmentCount,
     long DefaultSelectedBytes,
-    long TotalCandidateBytes);
+    long TotalCandidateBytes,
+    WorktreeCandidateView[]? Worktrees=null,
+    long WorktreesEligibleBytes=0,
+    int WorktreesEligibleCount=0,
+    int WorktreesProtectedCount=0);
 
 internal sealed record StorageCleanResult(
     long FreedBytes,
@@ -112,6 +132,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
     private readonly Func<AgentDesk?> getDesk;
     private readonly Func<(AgentDesk? Desk,IDisposable? Lease)>? borrowDesk;
     private readonly Func<IReadOnlyList<string>> getOwners;
+    private readonly Func<IReadOnlyList<string>> getActiveTerminalFolders;
+    private readonly IGitWorktreeRunner? worktreeRunner;
     private readonly TimeProvider time;
     private readonly long softCapBytes;
     private readonly TimeSpan tempGrace;
@@ -181,7 +203,9 @@ internal sealed class StorageCleaner : IAsyncDisposable
         TimeSpan? tempGrace=null,
         TimeSpan? draftGrace=null,
         bool enableAutoTimer=true,
-        Func<(AgentDesk? Desk,IDisposable? Lease)>? borrowDesk=null)
+        Func<(AgentDesk? Desk,IDisposable? Lease)>? borrowDesk=null,
+        Func<IReadOnlyList<string>>? getActiveTerminalFolders=null,
+        IGitWorktreeRunner? worktreeRunner=null)
     {
         this.home=home;
         this.health=health;
@@ -190,6 +214,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
         this.getDesk=getDesk;
         this.borrowDesk=borrowDesk;
         this.getOwners=getOwners;
+        this.getActiveTerminalFolders=getActiveTerminalFolders ?? (()=>[]);
+        this.worktreeRunner=worktreeRunner;
         this.time=time ?? TimeProvider.System;
         this.softCapBytes=softCapBytes;
         this.tempGrace=tempGrace ?? TimeSpan.FromHours(24);
@@ -214,7 +240,9 @@ internal sealed class StorageCleaner : IAsyncDisposable
 
         // Quick reclaimable estimate (Layer 1 + Layer 2 with default 14d retention) without caching a scanId.
         var quick=BuildScan(new StorageScanInput("expired",DefaultRetentionDays,false),cache:false);
-        var reclaimable=quick.Result.SafeResiduals.Bytes+quick.Result.Artifacts.Bytes+quick.Result.Practice.Bytes;
+        var reclaimable=quick.Result.SafeResiduals.Bytes+quick.Result.Artifacts.Bytes+quick.Result.Practice.Bytes+quick.Result.WorktreesEligibleBytes;
+        var wtAll=quick.Result.Worktrees ?? [];
+        var wtBytes=wtAll.Sum(w=>w.SizeBytes);
 
         return new StorageOverview(
             artBytes+attBytes+pracBytes+sessionsBytes,
@@ -226,7 +254,12 @@ internal sealed class StorageCleaner : IAsyncDisposable
             prefs?.AutoCleanupArtifacts ?? false,
             DefaultRetentionDays,
             DefaultAutoRetentionDays,
-            last);
+            last,
+            WorktreesBytes:wtBytes,
+            WorktreesCount:wtAll.Length,
+            WorktreesEligibleCount:quick.Result.WorktreesEligibleCount,
+            AutoCleanupWorktrees:prefs?.AutoCleanupWorktrees ?? false,
+            WorktreeQuietMinutes:prefs?.WorktreeQuietMinutes ?? WorktreeAutoCleanup.DefaultQuietMinutes);
     }
 
     internal StorageScanResult Scan(StorageScanInput? input=null)
@@ -247,6 +280,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(input.ScanId)) throw new HostError("BAD_INPUT");
 
         var wantedArchived=(input.ArchivedAttachmentIds ?? []).Where(id=>!string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var wantedWorktrees=(input.WorktreeWorkspaceIds ?? []).Where(id=>!string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.Ordinal).ToArray();
         if (wantedArchived.Length>0)
         {
@@ -269,32 +304,39 @@ internal sealed class StorageCleaner : IAsyncDisposable
                     throw new HostError("STALE");
             }
             return ExecuteCore(staged,input.IncludeSafeResiduals,input.IncludeArtifacts,input.IncludePractice,
-                wantedArchived,"manual");
+                wantedArchived,"manual",wantedWorktrees);
         }
     }
 
-    // D-86 (Candidate B): default-off automatic cleanup of Layer 1 residuals + Layer 2a expired (>30d)
-    // or oldest-first over-cap (>1GB) non-active artifacts. Never touches attachments, sessions, or receipts.
+    // D-86 (Candidate B) & R-55 (#230): default-off automatic cleanup. Zero background scan or git probe when disabled.
     internal StorageCleanResult? TryRunAutoCleanup()
     {
         if (CurrentPhase!=CleanerPhase.Active) return null;
         try
         {
             var prefs=SafeReadPrefs();
-            if (prefs is not {AutoCleanupArtifacts:true}) return null;
+            var doArtifacts=prefs is {AutoCleanupArtifacts:true};
+            var doWorktrees=prefs is {AutoCleanupWorktrees:true};
+            if (!doArtifacts && !doWorktrees) return null;
             if (!health.Admits(StorageWork.Automatic)) return null;
             lock (runGate)
             {
                 if (CurrentPhase!=CleanerPhase.Active) return null;
                 StagedScan staged;
+                string[] eligibleWorktrees=[];
                 lock (gate)
                 {
-                    var built=BuildScan(new StorageScanInput("expired",DefaultAutoRetentionDays,AutoPreview:true),cache:false);
-                    if (built.Result.SafeResiduals.Count==0 && built.Result.Artifacts.Count==0) return null;
+                    var built=BuildScan(new StorageScanInput("expired",DefaultAutoRetentionDays,AutoPreview:true),cache:false,
+                        includeWorktrees:doWorktrees);
+                    eligibleWorktrees=doWorktrees
+                        ? (built.Result.Worktrees ?? []).Where(w=>w.Eligible).Select(w=>w.WorkspaceId).ToArray()
+                        : [];
+                    var hasArtifacts=doArtifacts && (built.Result.SafeResiduals.Count>0 || built.Result.Artifacts.Count>0);
+                    if (!hasArtifacts && eligibleWorktrees.Length==0) return null;
                     staged=built.Staged;
                 }
-                return ExecuteCore(staged,includeSafeResiduals:true,includeArtifacts:true,includePractice:false,
-                    wantedArchived:[],mode:"auto");
+                return ExecuteCore(staged,includeSafeResiduals:doArtifacts,includeArtifacts:doArtifacts,includePractice:false,
+                    wantedArchived:[],mode:"auto",wantedWorktrees:eligibleWorktrees);
             }
         }
         // A timer callback that throws takes the whole Host down. The next tick tries again.
@@ -303,6 +345,13 @@ internal sealed class StorageCleaner : IAsyncDisposable
         {
             return null;
         }
+    }
+
+    // R-55 (#230). Read-only dry-run preview of Longe-managed worktrees (for ./lg worktree preview).
+    internal WorktreeCandidateView[] PreviewWorktrees()
+    {
+        var evals=EvaluateWorktrees();
+        return evals.Select(ToWorktreeView).ToArray();
     }
 
     // Read-only audit: reports counts only, NEVER deletes or modifies any file.
@@ -355,7 +404,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
     }
 
     private StorageCleanResult ExecuteCore(StagedScan staged,bool includeSafeResiduals,bool includeArtifacts,
-        bool includePractice,string[] wantedArchived,string mode)
+        bool includePractice,string[] wantedArchived,string mode,string[]? wantedWorktrees=null)
     {
         // Cindy recycler.ts pattern: re-collect live references immediately before deleting!
         var live=CollectLiveRefs();
@@ -497,6 +546,32 @@ internal sealed class StorageCleaner : IAsyncDisposable
             });
         }
 
+        if (wantedWorktrees is {Length:>0})
+        {
+            // R-55, D-86 (#230): zero-Journal cleanup stays open under STORAGE_PAUSED. Re-verifies all 5 checks
+            // immediately before non-forced `git worktree remove <path>` (NEVER --force).
+            var quiet=TimeSpan.FromMinutes(SafeReadPrefs()?.WorktreeQuietMinutes ?? WorktreeAutoCleanup.DefaultQuietMinutes);
+            var terminals=getActiveTerminalFolders();
+            var owners=getOwners();
+            var persistMeta=!health.Snapshot.AdmissionPaused;
+            WithDesk(desk =>
+            {
+                foreach (var wsId in wantedWorktrees)
+                {
+                    try
+                    {
+                        var outcome=desk!=null
+                            ? desk.CleanManagedWorktree(wsId,terminals,quiet,persistMetadata:persistMeta,now:now,runner:worktreeRunner)
+                            : AgentDesk.CleanManagedWorktreeOffline(live.Store,wsId,terminals,quiet,persistMetadata:persistMeta,owners:owners,now:now,runner:worktreeRunner);
+                        if (outcome.Removed) { freed+=outcome.FreedBytes; removed++; }
+                        else skipped++;
+                    }
+                    catch { failed++; }
+                }
+                return true;
+            });
+        }
+
         var finishedAt=time.GetUtcNow();
         Volatile.Write(ref memoryLastCleanup,new StorageLastCleanup(finishedAt,freed,removed,skipped,mode));
         // Zero disk writes while STORAGE_PAUSED! Persist last cleanup timestamp only when not paused.
@@ -521,7 +596,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
             GetOverview(),health.Snapshot);
     }
 
-    private (StorageScanResult Result,StagedScan Staged) BuildScan(StorageScanInput input,bool cache)
+    private (StorageScanResult Result,StagedScan Staged) BuildScan(StorageScanInput input,bool cache,bool includeWorktrees=true)
     {
         var scope=input.ArtifactScope is "archived_or_revoked" or "all_inactive" ? input.ArtifactScope : "expired";
         var retention=Math.Clamp(input.RetentionDays ?? (input.AutoPreview ? DefaultAutoRetentionDays : DefaultRetentionDays),1,365);
@@ -719,6 +794,11 @@ internal sealed class StorageCleaner : IAsyncDisposable
             scans[scanId]=staged;
         }
 
+        var wtViews=includeWorktrees ? EvaluateWorktrees().Select(ToWorktreeView).ToArray() : [];
+        var wtEligible=wtViews.Where(w=>w.Eligible).ToArray();
+        var wtEligibleBytes=wtEligible.Sum(w=>w.SizeBytes);
+        var wtProtected=wtViews.Count(w=>!w.Eligible && w.Reason!=nameof(WorktreeBlockReason.AlreadyCleaned));
+
         var safeBytes=safeList.Sum(x=>x.Bytes);
         var pracBytes=practiceCandidates.Sum(x=>x.Bytes);
         var archBytes=archivedAttachments.Sum(x=>x.SizeBytes);
@@ -733,9 +813,35 @@ internal sealed class StorageCleaner : IAsyncDisposable
             protectedCount,
             protectedForkCount,
             defaultSel,
-            defaultSel+archBytes);
+            defaultSel+archBytes,
+            wtViews,
+            wtEligibleBytes,
+            wtEligible.Length,
+            wtProtected);
         return (result,staged);
     }
+
+    private WorktreeEvaluation[] EvaluateWorktrees()
+    {
+        var store=getStore();
+        var quiet=TimeSpan.FromMinutes(SafeReadPrefs()?.WorktreeQuietMinutes ?? WorktreeAutoCleanup.DefaultQuietMinutes);
+        var terminals=getActiveTerminalFolders();
+        var owners=getOwners();
+        var now=time.GetUtcNow();
+        return WithDesk(desk => desk!=null
+            ? desk.ScanManagedWorktrees(terminals,quiet,now,worktreeRunner)
+            : AgentDesk.ScanManagedWorktreesOffline(store,terminals,quiet,owners,now,worktreeRunner));
+    }
+
+    private static WorktreeCandidateView ToWorktreeView(WorktreeEvaluation eval)=>new(
+        eval.Entry.WorkspaceId,
+        eval.Entry.WorktreePath,
+        eval.Entry.ParentRootPath,
+        eval.CurrentBranch ?? eval.Entry.BranchName,
+        eval.Eligible,
+        eval.Reason.ToString(),
+        eval.EstimatedBytes,
+        eval.Detail);
 
     private LiveRefs CollectLiveRefs()
     {

@@ -157,6 +157,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         log=journal ?? new Journal(app.Store,app.Identity,time,owners,app.Storage);
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
         artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity,owners);
+        managedWorktrees=new ManagedWorktreeStore(app.Store);
         inlineToolOutputBytes=inlineToolBytes;
         inlineToolOutputLines=inlineToolLines;
         checkpointSummarizer=summarizer;
@@ -223,6 +224,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
                     (true,"publication")=>Publication(input.Input<SessionInput>()),
                     (true,"project")=>LinkProject(input.Input<ProjectLink>()),
+                    (true,"worktreeChoice")=>ChooseWorktreeResume(input.Input<WorktreeChoiceInput>()),
                     (true,"folder")=>CurrentFolder(input.Input<SessionInput>()),
                     (true,"material")=>ViewMaterial(input.Input<MaterialRef>()),
                     (true,"artifact")=>ViewArtifact(input.Input<ArtifactInput>()),
@@ -385,8 +387,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
                         if (entry.Item.Links is { } edges) links.UnionWith(edges);
                 var naming=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="projectName");
                 var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group" or "project");
+                var wt=managedWorktrees.FindByWorkspace(s.Workspace);
                 rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,created=s.Events[0].Time,
                     s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,agent=Seated(s),
+                    parentWorkspace=wt?.CleanedAt!=null ? wt.ParentWorkspaceId : null,
+                    worktreeState=wt==null ? null : wt.CleanedAt!=null ? "cleaned" : "active",
+                    worktreeBranch=wt?.BranchName,
                     task=s.Task,orphan=s.Busy && !active.ContainsKey(id),
                     boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
                     alias=naming?.Item.Text,aliasTime=naming?.Time,
@@ -474,6 +480,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
             access=projectTools && LocalAgents.Seat(s.Model)==null ? s.Mode : (AccessMode?)null,
             agent=Seated(s),
             folder=HasPresentWorkspace(s.Workspace,s.Tutorial),
+            worktreeCleaned=NeedsWorktreeChoice(s) is { } cleanedWt ? new
+            {
+                parentWorkspace=cleanedWt.ParentWorkspaceId,
+                parentRoot=cleanedWt.ParentRootPath,
+                branch=cleanedWt.BranchName,
+                worktreePath=cleanedWt.WorktreePath
+            } : null,
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
             attempt=job?.Step,generation=binding.Generation,
@@ -679,6 +692,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         // Host R-27. Only a request that would start now is refused. A replay was answered above.
         binding.Space.RequireRequest();
+        // R-55 (#230). After unarchiving a session whose managed worktree was cleaned, never silently
+        // execute or write in parent main; require explicit rebuild or switch confirmation first.
+        if (NeedsWorktreeChoice(s)!=null) throw new DeskError("WORKTREE_CLEANED");
         var model=Resolve(s) ?? throw new DeskError("MODEL");
         if (verdict!=null) throw new DeskError(verdict);
         var editor=ReadEditor();
@@ -759,11 +775,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return Lookup(new(s.Id,input.Request));
     }
 
-    // R-52. The project's folder, or none: then it works in a new empty one that is deleted afterwards.
+    // R-52, R-55. The project's folder, or none: then it works in a new empty one that is deleted afterwards.
     // Re-verifies directory identity on disk every time so a swapped/moved/symlinked folder is caught as FOLDER.
+    // Never silently falls back to a cleaned worktree's parent directory without explicit owner confirmation.
     private string? LocalFolder(Conversation s)
     {
         if (s.Workspace.Length==0) return null;
+        if (TryResolveManagedWorktree(s,out var wtRoot,out _)) return wtRoot;
         Reopen(s.Workspace);
         if (!TryGetPresentWorkspace(s.Workspace,false,out var root)) throw new DeskError("FOLDER");
         if (new ProjectBrowser(root,s.Workspace).Present()) return root;

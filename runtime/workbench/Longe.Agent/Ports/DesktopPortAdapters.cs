@@ -296,6 +296,7 @@ internal static class DesktopOperationPolicy
             (true, "picker") => AgentOperationKind.DesktopProjectDirectoryGrant,
             (true, "publication") => AgentOperationKind.SessionRead,
             (true, "project") => AgentOperationKind.DesktopProjectDirectoryGrant,
+            (true, "worktreeChoice") => AgentOperationKind.DesktopProjectDirectoryGrant,
             (true, "folder") => AgentOperationKind.DesktopProjectDirectoryGrant,
             (true, "material") => AgentOperationKind.DesktopProjectDirectoryGrant,
             (true, "artifact") => AgentOperationKind.SessionRead,

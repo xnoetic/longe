@@ -30,7 +30,10 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   ERASED:'附件内容已由用户删除。',
   ATTACHMENT_BROKEN:'内容为空或不完整，无法读取。',NO_IMAGES:'当前模型不支持图片，请换用支持图片的模型或移除图片。',
   ATTACHMENT_LIMIT:'超出上限。图片 20 MB，文本 256 KB，每条消息最多 10 个附件，合计 16 MB。',
-  FOLDER:'项目文件夹已移动或改变。请重新选择文件夹后再发送。',TOOL_FAILED:'工具没有完成这次操作。',
+  FOLDER:'项目文件夹已移动或改变。请重新选择文件夹后再发送。',
+  WORKTREE_CLEANED:'原隔离工作树已清理。为避免误写父项目主目录，请选择重建隔离工作树或确认切换目录。',
+  WORKTREE_REBUILD_FAILED:'未能从保留分支重建隔离工作树，请确认父项目和保留分支仍在。',
+  TOOL_FAILED:'工具没有完成这次操作。',
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
   MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源',
   STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
@@ -551,6 +554,9 @@ async function send(){
     }
     else if(e?.message==='FOLDER'){
       alertBox(msg(e),'重新选择项目文件夹',()=>present('project'))
+    }
+    else if(e?.message==='WORKTREE_CLEANED'){
+      alertBox(msg(e),'选择继续方式',()=>present('worktree'))
     }
     else alertBox(msg(e))
   } finally{

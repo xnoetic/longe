@@ -5674,6 +5674,10 @@ test('#160 storage cleanup UI, paused escape hatch, auto-cleanup preview and aud
   await cleanupSec.locator('#settingsAutoCleanConfirm').click()
   await page.waitForFunction(()=>document.querySelector('#settingsAutoCleanToggle')?.getAttribute('aria-checked')==='true')
 
+  // R-55 (#230): Managed worktree auto-cleanup toggle defaults to OFF.
+  const wtAutoToggle=cleanupSec.locator('#settingsAutoCleanWorktreesToggle')
+  assert.equal(await wtAutoToggle.getAttribute('aria-checked'),'false')
+
   // Read-only storage audit runs cleanly.
   await cleanupSec.locator('#settingsStorageAudit').click()
   await cleanupSec.getByText(/账实一致/).waitFor()

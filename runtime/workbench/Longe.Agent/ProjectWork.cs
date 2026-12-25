@@ -388,6 +388,8 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         if (!projectTools || !Enum.IsDefined(input.Mode) || LocalAgents.Seat(s.Model)!=null) throw new DeskError("DENIED");
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
+        if (NeedsWorktreeChoice(s)!=null && input.Mode is AccessMode.AcceptEdits or AccessMode.Full)
+            throw new DeskError("WORKTREE_CLEANED");
         if (input.Expected<0 || input.Expected>s.Seq ||
             s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive"))
             throw new DeskError("STALE");
@@ -453,14 +455,25 @@ public sealed partial class AgentDesk
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0) return null;
-        Reopen(s.Workspace);
-        if (!TryGetPresentWorkspace(s.Workspace,false,out var root))
+        string root;
+        string effectiveWorkspace;
+        if (TryResolveManagedWorktree(s,out var wtRoot,out var wtWorkspace))
         {
-            // A bound folder that is away right now is reported, not silently left out of the task.
-            if (probesOnly && !workspaces.ContainsKey((s.Workspace,false))) return null;
-            throw new DeskError("FOLDER");
+            root=wtRoot;
+            effectiveWorkspace=wtWorkspace;
         }
-        var tools=new ProjectTools(root,s.Workspace,modeOverride ?? s.Mode,
+        else
+        {
+            Reopen(s.Workspace);
+            if (!TryGetPresentWorkspace(s.Workspace,false,out root))
+            {
+                // A bound folder that is away right now is reported, not silently left out of the task.
+                if (probesOnly && !workspaces.ContainsKey((s.Workspace,false))) return null;
+                throw new DeskError("FOLDER");
+            }
+            effectiveWorkspace=s.Workspace;
+        }
+        var tools=new ProjectTools(root,effectiveWorkspace,modeOverride ?? s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
@@ -468,7 +481,11 @@ public sealed partial class AgentDesk
             Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal
         };
         try { tools.Check(); }
-        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,false,root);throw; }
+        catch (DeskError)
+        {
+            if (effectiveWorkspace==s.Workspace) MarkWorkspaceMoved(s.Workspace,false,root);
+            throw;
+        }
         return tools;
     }
 

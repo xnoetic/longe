@@ -27,6 +27,8 @@ const errors={
   BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
   EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
   FOLDER:'项目文件夹已移动或改变，请重新选择。',
+  WORKTREE_CLEANED:'原隔离工作树已清理。请从保留分支重建隔离工作树，或确认切换到父项目当前目录。',
+  WORKTREE_REBUILD_FAILED:'未能从保留分支重建隔离工作树，请确认父项目和保留分支仍在。',
   STORAGE_PAUSED:'本机存储空间不足，已暂停新的写入。请释放空间后重新检查。',
   UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
   AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。',
@@ -201,6 +203,7 @@ export async function present(request) {
           ? await openModelsCentre({call,explain,register,focus})
           : await centre({call,explain,register,focus})):
         view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
+        view==='worktree'?await chooseWorktree({call,explain,register,session,snapshot:request.snapshot}):
         await show({...request,view,register})
       next=result?.view?result:null
       if(!next)return result
@@ -209,6 +212,69 @@ export async function present(request) {
   }finally{
     if(sessions.get(owner)===controller)sessions.delete(owner)
   }
+}
+
+// R-55 (#230). Explicit two-choice prompt before unarchived writes may run on a cleaned managed worktree.
+// Never silently falls back to the parent repository directory (main).
+function chooseWorktree({call,explain,register,session,snapshot}){
+  return new Promise(resolve=>{
+    const dlg=node('dialog',null,'spConfirmDialog')
+    dlg.setAttribute('aria-label','原隔离工作树已清理')
+    const problem=node('p',null,'spCleanupStatus bad')
+    problem.setAttribute('role','alert')
+    problem.hidden=true
+    const load=async()=>{
+      const snap=await snapshot(0)
+      const info=snap?.worktreeCleaned
+      if(!info){finish(false);return}
+      const h=node('h3','原隔离工作树已清理')
+      const p=node('p',`保留分支「${info.branch||'（未命名）'}」仍在父项目中。为避免直接写入父项目主目录，请选择继续方式：`)
+      const foot=node('div',null,'spConfirmFoot')
+      const cancel=node('button','暂不决定','secondary')
+      cancel.type='button'
+      const switchBtn=node('button','确认切换到父项目当前目录','secondary')
+      switchBtn.type='button'
+      const rebuildBtn=node('button','从保留分支重建隔离工作树','primary')
+      rebuildBtn.type='button'
+      const run=async choice=>{
+        problem.hidden=true
+        cancel.disabled=switchBtn.disabled=rebuildBtn.disabled=true
+        try{
+          await call('worktreeChoice',{session,expected:snap.seq,choice})
+          finish(true)
+        }catch(err){
+          problem.textContent=explain(err)
+          problem.hidden=false
+          cancel.disabled=switchBtn.disabled=rebuildBtn.disabled=false
+        }
+      }
+      cancel.onclick=()=>finish(false)
+      rebuildBtn.onclick=()=>run('rebuild')
+      switchBtn.onclick=()=>run('parent')
+      foot.append(cancel,switchBtn,rebuildBtn)
+      dlg.replaceChildren(h,p,problem,foot)
+      // Default focus stays on rebuild (isolated branch), never silent parent main.
+      rebuildBtn.focus({preventScroll:true})
+    }
+    let settled=false
+    const finish=val=>{
+      if(settled)return
+      settled=true
+      register(null)
+      if(dlg.open)dlg.close()
+      dlg.remove()
+      resolve(val)
+    }
+    dlg.addEventListener('cancel',e=>{e.preventDefault();finish(false)})
+    dlg.addEventListener('click',e=>{if(e.target===dlg)finish(false)})
+    document.body.append(dlg)
+    dlg.showModal()
+    register(()=>finish(false))
+    load().catch(err=>{
+      problem.textContent=explain(err)
+      problem.hidden=false
+    })
+  })
 }
 
 // D-40, R-22. Cindy-style 4-tier permission popover anchored to the composer trigger.
