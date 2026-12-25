@@ -106,6 +106,9 @@ public sealed partial class AgentDesk
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
         internal Longe.Agent.Core.Memory.MemoryProjectionResult? MemoryProjection;
+        internal HistoryItem[] PreTurnHistoryRows=[];
+        internal long TurnStartSeq;
+        internal Longe.Agent.Core.Ports.SensitivityLevel PreTurnWatermark;
         internal long AcceptedUserSeq;
         internal int TurnProposalCount;
         internal bool TurnHadExternalOrToolOutput;
@@ -184,9 +187,12 @@ public sealed partial class AgentDesk
 
     private void SetHistory(Job job,HistoryItem[] rows)
     {
+        job.PreTurnHistoryRows=rows;
         job.MemoryProjection=ProjectMemoryForJob(job);
         job.Messages.Clear();
-        job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(rows,job.MemoryProjection,job.Question,job.Files));
+        job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(
+            rows,job.MemoryProjection,job.Question,job.Files,
+            tagSourceSeq:job.MemoryToolsEnabled,currentAcceptedSeq:job.AcceptedUserSeq,session:job.Session));
         Materialize(job);
         job.HistoryPrefixCount=job.Messages.Count;
     }
@@ -696,12 +702,9 @@ public sealed partial class AgentDesk
                 job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
         job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled);
-        // M11 R-1 §2 / R-4 §3: Re-evaluate desktop EgressTrustLevel & unified live eviction gate on failover!
-        if (job.MemoryProjection!=null)
-        {
-            var rows=History(job.Session,View(job.Session));
-            SetHistory(job,rows);
-        }
+        // M11 R-1 §2 / R-4 §3 / D-107 #1: Re-evaluate desktop EgressTrustLevel & unified live eviction gate on failover
+        // without duplicating job.Question or wiping in-turn assistant/tool messages!
+        ReprojectMemoryOnHandover(job);
         log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
     }
 
@@ -761,7 +764,7 @@ public sealed partial class AgentDesk
                         {
                             // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
                             var refreshed=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
+                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled);
                             if (refreshed.ToolCatalogDigest!=job.Snapshot.ToolCatalogDigest)
                                 job.Snapshot=refreshed;
                         }
@@ -988,6 +991,8 @@ public sealed partial class AgentDesk
             }
         }
         if (calls.Length==0) return;
+        // Reading external materials, dependency graphs, or harness outputs taints subsequent propose_memory calls (R-2 §2).
+        job.TurnHadExternalOrToolOutput=true;
         // Run independent reads concurrently. Never let completion order reassign a correlation.
         var token=job.Cancel.Token;
         var tasks=calls.Select(call=>Task.Run<(SourceStamp Source,Material? Item,MethodFact? Fact)>(()=>

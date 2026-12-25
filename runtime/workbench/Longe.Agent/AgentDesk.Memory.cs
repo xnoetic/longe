@@ -74,16 +74,35 @@ public sealed partial class AgentDesk
         return MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId);
     }
 
-    private MemoryPartition TargetPartitionForTool(Conversation s, string? requestedScope)
+    private static bool TryResolveToolTargetPartition(
+        MemoryPartition active, string? requestedScope, out MemoryPartition target, out string? errorCode, out string? errorMessage)
     {
-        var active = ActiveMemoryPartition(s);
+        errorCode = null;
+        errorMessage = null;
         if (string.Equals(requestedScope, "global", StringComparison.OrdinalIgnoreCase))
-            return MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId);
-        if (string.Equals(requestedScope, "project", StringComparison.OrdinalIgnoreCase) &&
-            active.ScopeKind == MemoryScopeKind.Project)
-            return active;
-        return active;
+        {
+            target = MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId);
+            return true;
+        }
+        if (string.Equals(requestedScope, "project", StringComparison.OrdinalIgnoreCase))
+        {
+            if (active.ScopeKind != MemoryScopeKind.Project)
+            {
+                target = active;
+                errorCode = "PROJECT_NOT_BOUND";
+                errorMessage = "当前会话未绑定有效项目目录，不能写入 project 作用域记忆；请改用 global 或先绑定项目目录。";
+                return false;
+            }
+            target = active;
+            return true;
+        }
+        target = active;
+        return true;
     }
+
+    private static bool HasExternalOrToolContext(Conversation s, AttachmentStamp[]? files) =>
+        (files is { Length: > 0 }) ||
+        s.OwnEvents.Any(e => e.Item.Kind == "toolResult" || e.Item.Attachments is { Length: > 0 });
 
     private bool MemoryToolsEnabledFor(Conversation s, IModel model, string executor) =>
         executor == "longe" &&
@@ -93,7 +112,10 @@ public sealed partial class AgentDesk
         model.Profile.Dialogue &&
         LocalAgents.Seat(s.Model) == null;
 
-    private MemoryProjectionResult? ProjectMemoryForJob(Job job)
+    private MemoryProjectionResult? ProjectMemoryForJob(
+        Job job,
+        IReadOnlyList<MemorySnapshotRecord>? priorSnapshotsOverride = null,
+        SensitivityLevel? sessionWatermarkOverride = null)
     {
         var s = job.Session;
         if (job.Executor != "longe" || s.Tutorial || s.Incognito || LocalAgents.Seat(s.Model) != null)
@@ -113,17 +135,76 @@ public sealed partial class AgentDesk
             CurrentTurnQuery: job.Question,
             EffectiveMaxInputBytes: effectiveMaxInput,
             TargetModelMaxLevel: targetMaxLevel,
-            PriorSnapshots: s.MemorySnapshots,
+            PriorSnapshots: priorSnapshotsOverride ?? s.MemorySnapshots,
             LastCompactionSummarySeq: s.LastSummarySeq,
             AsOfUtc: Now,
-            SessionWatermark: s.WatermarkLevel)).GetAwaiter().GetResult();
+            SessionWatermark: sessionWatermarkOverride ?? s.WatermarkLevel)).GetAwaiter().GetResult();
+    }
+
+    private void ReprojectMemoryOnHandover(Job job)
+    {
+        var s = job.Session;
+        if (job.Executor != "longe" || s.Tutorial || s.Incognito || LocalAgents.Seat(s.Model) != null)
+            return;
+
+        var newTargetMax = DesktopEgressTrustMapper.MaxAllowedSensitivity(job.Model);
+        var midTurnProgress = job.Messages.Count > job.HistoryPrefixCount;
+        var effectiveWatermark = midTurnProgress ? s.WatermarkLevel : job.PreTurnWatermark;
+
+        // D-107 #1: Reject failover to a lower-trust source once prior turns or mid-turn steps already carry higher sensitivity.
+        if (effectiveWatermark > newTargetMax)
+            throw new DeskError("WATERMARK_EXCEEDED");
+
+        if (job.MemoryProjection is null) return;
+
+        // Rebuild ONLY the prefix [0..HistoryPrefixCount) from PreTurnHistoryRows + snapshots <= TurnStartSeq,
+        // preserving any in-turn assistant/tool messages [HistoryPrefixCount..] and never duplicating job.Question.
+        var suffix = job.Messages.Skip(job.HistoryPrefixCount).ToList();
+        var preTurnSnapshots = s.MemorySnapshots.Where(snap => snap.SequenceNumber <= job.TurnStartSeq).ToArray();
+        job.MemoryProjection = ProjectMemoryForJob(job, preTurnSnapshots, effectiveWatermark);
+
+        job.Messages.Clear();
+        job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(
+            job.PreTurnHistoryRows,
+            job.MemoryProjection,
+            job.Question,
+            job.Files,
+            tagSourceSeq: job.MemoryToolsEnabled,
+            currentAcceptedSeq: job.AcceptedUserSeq,
+            session: s));
+        Materialize(job);
+        job.HistoryPrefixCount = job.Messages.Count;
+        if (suffix.Count > 0) job.Messages.AddRange(suffix);
+    }
+
+    private static bool IsGenuineUserTypedEntry(Conversation? session, long seq)
+    {
+        if (session is null || seq < 1 || seq > session.Events.Count) return false;
+        var item = session.Events[(int)seq - 1].Item;
+        // Authority.cs appends program-generated plan-acceptance `accepted` frames with ProjectPlan != null;
+        // only entries with ProjectPlan == null were typed directly by the user.
+        return item.Kind == "accepted" && item.ProjectPlan == null;
+    }
+
+    private static void TagCurrentTurnUserMessage(Job job)
+    {
+        if (!job.MemoryToolsEnabled || job.AcceptedUserSeq < 1 || job.HistoryPrefixCount < 1) return;
+        var idx = job.HistoryPrefixCount - 1;
+        if (idx >= job.Messages.Count) return;
+        var line = job.Messages[idx];
+        var prefix = $"[sourceSeq={job.AcceptedUserSeq}]\n";
+        if (line.Role == "user" && !line.Content.StartsWith("[sourceSeq=", StringComparison.Ordinal))
+            job.Messages[idx] = line with { Content = prefix + line.Content };
     }
 
     private static List<Line> BuildHistoryLinesWithMemorySnapshots(
         HistoryItem[] rows,
         MemoryProjectionResult? projection,
         string question,
-        LineFile[]? files)
+        LineFile[]? files,
+        bool tagSourceSeq = false,
+        long currentAcceptedSeq = 0,
+        Conversation? session = null)
     {
         var lines = new List<Line>(rows.Length + 6);
         var replayed = projection?.ReplayedSnapshots
@@ -140,9 +221,14 @@ public sealed partial class AgentDesk
                 lines.Add(new Line("user", replayed[snapIdx].RenderedBlock));
                 snapIdx++;
             }
+            var role = row.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend"
+                ? "user" : "assistant";
+            var content = tagSourceSeq && row.Kind == "accepted" && IsGenuineUserTypedEntry(session, row.Seq)
+                ? $"[sourceSeq={row.Seq}]\n{row.Text}"
+                : row.Text;
             lines.Add(new Line(
-                row.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend" ? "user" : "assistant",
-                row.Text,
+                role,
+                content,
                 Files: row.Files?.Select(f => new LineFile(f)).ToArray()));
         }
 
@@ -157,7 +243,10 @@ public sealed partial class AgentDesk
         if (!string.IsNullOrEmpty(projection?.NewRecallBlock))
             lines.Add(new Line("user", projection.NewRecallBlock));
 
-        lines.Add(new Line("user", question, Files: files));
+        var currentText = tagSourceSeq && currentAcceptedSeq > 0
+            ? $"[sourceSeq={currentAcceptedSeq}]\n{question}"
+            : question;
+        lines.Add(new Line("user", currentText, Files: files));
         return lines;
     }
 
@@ -166,6 +255,7 @@ public sealed partial class AgentDesk
         var proj = job.MemoryProjection;
         if (proj is null || s.Incognito) return;
 
+        var watermarkPersisted = false;
         if (proj.NewPinnedSnapshotRefs.Count > 0)
         {
             // Reference-only snapshot: NEVER writes memory prose into session .events file (R-4 §2, A-5).
@@ -175,6 +265,7 @@ public sealed partial class AgentDesk
                 Generation: binding.Generation,
                 Watermark: proj.HighestInjectedSensitivity,
                 MemorySnapshot: proj.NewPinnedSnapshotRefs.ToArray()));
+            watermarkPersisted = true;
         }
 
         if (proj.NewRecallSnapshotRefs.Count > 0)
@@ -185,6 +276,16 @@ public sealed partial class AgentDesk
                 Generation: binding.Generation,
                 Watermark: proj.HighestInjectedSensitivity,
                 MemorySnapshot: proj.NewRecallSnapshotRefs.ToArray()));
+            watermarkPersisted = true;
+        }
+
+        if (!watermarkPersisted && proj.HighestInjectedSensitivity > s.WatermarkLevel)
+        {
+            log.Append(s, new Note(
+                "memoryWatermark",
+                Task: job.Id,
+                Generation: binding.Generation,
+                Watermark: proj.HighestInjectedSensitivity));
         }
 
         if (proj.SkippedHighSensitivityCount > 0)
@@ -198,13 +299,25 @@ public sealed partial class AgentDesk
         }
     }
 
-    private IReadOnlyList<PastSessionRecord> CollectPastSessionsForArchiveSearch()
+    private IReadOnlyList<PastSessionRecord> CollectPastSessionsForArchiveSearch(string? excludeSessionId)
     {
-        var results = new List<PastSessionRecord>();
-        foreach (var id in log.List())
+        string[] sessionIds;
+        lock (sync)
         {
+            sessionIds = log.List();
+        }
+
+        // Read past session journals outside `sync` using a read-only Journal instance so disk I/O
+        // never blocks live workbench operations and never mutates the writer's cache.
+        using var archiveLog = new Journal(binding.Store, binding.Identity, time, binding.Owners, binding.Space);
+        var results = new List<PastSessionRecord>();
+        foreach (var id in sessionIds)
+        {
+            if (!string.IsNullOrEmpty(excludeSessionId) && string.Equals(id, excludeSessionId, StringComparison.Ordinal))
+                continue;
+
             Conversation s;
-            try { s = log.Read(id); }
+            try { s = archiveLog.Read(id); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError or JsonException)
             { continue; }
 
@@ -214,14 +327,24 @@ public sealed partial class AgentDesk
                 ? MemoryPartition.ForDesktopProject(DesktopMemoryEngine.LocalProfileId, s.Workspace)
                 : MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId);
 
+            // Respect fork redaction & revoke boundaries so redacted/revoked history never leaks into archive search.
+            var visibleAfterSeq = Math.Max(
+                s.Origin?.RedactedThrough ?? 0,
+                s.Events.LastOrDefault(e => e.Item.Kind == "revoke")?.Seq ?? 0);
+
             var snippets = s.Events
-                .Where(e => e.Item.Kind is "accepted" or "answer" or "plan" or "summary" && !string.IsNullOrWhiteSpace(e.Item.Text))
+                .Where(e => e.Seq > visibleAfterSeq &&
+                            e.Item.Kind is "accepted" or "answer" or "plan" or "summary" &&
+                            !string.IsNullOrWhiteSpace(e.Item.Text))
                 .Select(e => new PastSessionMessageSnippet(
                     e.Seq,
                     e.Item.Kind == "accepted" ? "user" : "assistant",
                     e.Item.Text,
                     e.Time))
                 .ToArray();
+
+            // Skip sessions with no surviving unredacted messages so auto-titles derived from revoked turns never leak.
+            if (snippets.Length == 0) continue;
 
             var updated = s.Events.Count > 0 ? s.Events[^1].Time : Now;
             results.Add(new PastSessionRecord(
@@ -248,6 +371,7 @@ public sealed partial class AgentDesk
             bool allowCrossProject;
             bool incognito;
             SensitivityLevel targetMax;
+            string currentSessionId;
             lock (sync)
             {
                 Check(job);
@@ -255,20 +379,28 @@ public sealed partial class AgentDesk
                 allowCrossProject = s.CrossProjectArchiveSearch;
                 incognito = s.Incognito;
                 targetMax = DesktopEgressTrustMapper.MaxAllowedSensitivity(job.Model);
+                currentSessionId = s.Id;
                 job.TurnHadExternalOrToolOutput = true;
             }
 
-            PastSessionSearchResult searchResult;
+            // Execute disk-backed session scan OUTSIDE `lock (sync)`.
+            var searchResult = await Memory.ArchiveSearch.SearchAsync(new PastSessionSearchRequest(
+                ActorPartition: actorPartition,
+                Query: args.Query,
+                Limit: args.Limit,
+                CurrentSessionIncognito: incognito,
+                TargetModelMaxLevel: targetMax,
+                CrossClientSessionRead: false,
+                AllowCrossProjectFromHostPolicy: allowCrossProject,
+                CurrentSessionId: currentSessionId)).ConfigureAwait(false);
+
             lock (sync)
             {
-                searchResult = Memory.ArchiveSearch.SearchAsync(new PastSessionSearchRequest(
-                    ActorPartition: actorPartition,
-                    Query: args.Query,
-                    Limit: args.Limit,
-                    CurrentSessionIncognito: incognito,
-                    TargetModelMaxLevel: targetMax,
-                    CrossClientSessionRead: false,
-                    AllowCrossProjectFromHostPolicy: allowCrossProject)).GetAwaiter().GetResult();
+                Check(job);
+                // D-107 #1 / Probe W2/P8: Monotonically raise session watermark when search matches higher-sensitivity sessions.
+                var nextWatermark = searchResult.MaxMatchedSensitivityLevel > s.WatermarkLevel
+                    ? searchResult.MaxMatchedSensitivityLevel
+                    : (SensitivityLevel?)null;
                 log.Append(s, new Note(
                     "toolResult",
                     $"过往会话检索命中 {searchResult.Matches.Count} 条" +
@@ -277,7 +409,8 @@ public sealed partial class AgentDesk
                             : ""),
                     job.Id,
                     Step: stepKey,
-                    Generation: binding.Generation));
+                    Generation: binding.Generation,
+                    Watermark: nextWatermark));
             }
             return searchResult.RenderedFenceOutput;
         }
@@ -292,40 +425,46 @@ public sealed partial class AgentDesk
                 binding.Space.RequireChange();
                 var settings = Memory.Store.GetSettings(DesktopMemoryEngine.LocalProfileId);
                 var actorPartition = ActiveMemoryPartition(s);
-                var targetPartition = TargetPartitionForTool(s, args.Scope);
-
-                // Strictly resolve committed sourceSeq from the session journal.
-                // ONLY `Kind == "accepted"` represents text typed directly by the user (`IsTypedByUser = true`).
-                MemorySourceMessageFact? sourceFact = null;
-                if (args.SourceSeq >= 1 && args.SourceSeq <= s.Events.Count)
+                if (!TryResolveToolTargetPartition(actorPartition, args.Scope, out var targetPartition, out var scopeErrCode, out var scopeErrMsg))
                 {
-                    var entry = s.Events[(int)args.SourceSeq - 1];
-                    var kind = entry.Item.Kind;
-                    var isUserTyped = kind == "accepted";
-                    var srcKind = kind switch
-                    {
-                        "accepted" => MemoryWriteSourceKind.UserTyped,
-                        "answered" => MemoryWriteSourceKind.InterviewOption,
-                        "toolResult" => MemoryWriteSourceKind.ToolOutput,
-                        "answer" or "plan" => MemoryWriteSourceKind.AssistantReply,
-                        _ => MemoryWriteSourceKind.ToolOutput
-                    };
-                    var role = kind is "accepted" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
-                    sourceFact = new MemorySourceMessageFact(s.Id, entry.Seq, role, isUserTyped, srcKind, entry.Item.Text);
+                    outcome = new MemoryWriteOutcome(false, 422, ErrorCode: scopeErrCode, ErrorMessage: scopeErrMsg);
                 }
+                else
+                {
+                    // Strictly resolve committed sourceSeq from the session journal.
+                    // ONLY `Kind == "accepted" && ProjectPlan == null` represents text typed directly by the user (`IsTypedByUser = true`).
+                    MemorySourceMessageFact? sourceFact = null;
+                    if (args.SourceSeq >= 1 && args.SourceSeq <= s.Events.Count)
+                    {
+                        var entry = s.Events[(int)args.SourceSeq - 1];
+                        var kind = entry.Item.Kind;
+                        var isUserTyped = kind == "accepted" && entry.Item.ProjectPlan == null;
+                        var srcKind = isUserTyped
+                            ? MemoryWriteSourceKind.UserTyped
+                            : kind switch
+                            {
+                                "answered" => MemoryWriteSourceKind.InterviewOption,
+                                "toolResult" => MemoryWriteSourceKind.ToolOutput,
+                                "answer" or "plan" => MemoryWriteSourceKind.AssistantReply,
+                                _ => MemoryWriteSourceKind.ToolOutput
+                            };
+                        var role = kind is "accepted" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
+                        sourceFact = new MemorySourceMessageFact(s.Id, entry.Seq, role, isUserTyped, srcKind, entry.Item.Text);
+                    }
 
-                outcome = Memory.ProvenanceGate.DirectSaveAsync(new DirectSaveMemoryRequest(
-                    ActorPartition: actorPartition,
-                    TargetPartition: targetPartition,
-                    SessionId: s.Id,
-                    SourceSeq: args.SourceSeq,
-                    CommittedSourceMessage: sourceFact,
-                    ProposedContent: args.Content,
-                    Category: DesktopMemoryTools.ParseCategory(args.Category, MemoryCategory.Preference),
-                    SessionIncognito: s.Incognito,
-                    AutoSaveEnabled: settings.AutoSaveEnabled,
-                    SessionWatermark: s.WatermarkLevel,
-                    TimeZoneId: DesktopMemoryEngine.LocalTimeZoneId())).GetAwaiter().GetResult();
+                    outcome = Memory.ProvenanceGate.DirectSaveAsync(new DirectSaveMemoryRequest(
+                        ActorPartition: actorPartition,
+                        TargetPartition: targetPartition,
+                        SessionId: s.Id,
+                        SourceSeq: args.SourceSeq,
+                        CommittedSourceMessage: sourceFact,
+                        ProposedContent: args.Content,
+                        Category: DesktopMemoryTools.ParseCategory(args.Category, MemoryCategory.Preference),
+                        SessionIncognito: s.Incognito,
+                        AutoSaveEnabled: settings.AutoSaveEnabled,
+                        SessionWatermark: s.WatermarkLevel,
+                        TimeZoneId: DesktopMemoryEngine.LocalTimeZoneId())).GetAwaiter().GetResult();
+                }
 
                 if (outcome.Succeeded && outcome.Memory is { } saved)
                 {
@@ -347,6 +486,16 @@ public sealed partial class AgentDesk
                 }
                 else
                 {
+                    // Zero-prose rejection audit note for provenance / policy denials (R-2 §1, Probe D2).
+                    log.Append(s, new Note(
+                        "memoryRejected",
+                        Task: job.Id,
+                        Step: stepKey,
+                        Code: outcome.ErrorCode,
+                        Generation: binding.Generation,
+                        MemoryNotice: new MemoryNoticeRecord(
+                            Kind: "rejected",
+                            SourceSeq: args.SourceSeq)));
                     log.Append(s, new Note("toolResult", $"直存拒收：{outcome.ErrorCode}", job.Id, Step: stepKey, Code: outcome.ErrorCode, Generation: binding.Generation));
                 }
             }
@@ -371,31 +520,62 @@ public sealed partial class AgentDesk
                 binding.Space.RequireChange();
                 var settings = Memory.Store.GetSettings(DesktopMemoryEngine.LocalProfileId);
                 var actorPartition = ActiveMemoryPartition(s);
-                var targetPartition = TargetPartitionForTool(s, args.Scope);
+                if (!TryResolveToolTargetPartition(actorPartition, args.Scope, out var targetPartition, out var scopeErrCode, out var scopeErrMsg))
+                {
+                    outcome = new MemoryWriteOutcome(false, 422, ErrorCode: scopeErrCode, ErrorMessage: scopeErrMsg);
+                }
+                else
+                {
+                    var seqs = args.SourceSeqs ?? [job.AcceptedUserSeq > 0 ? job.AcceptedUserSeq : s.Seq];
+                    var sourceFacts = new List<MemorySourceMessageFact>(seqs.Length);
+                    var refsIncludeNonUser = false;
+                    foreach (var seq in seqs)
+                    {
+                        if (seq < 1 || seq > s.Events.Count)
+                        {
+                            refsIncludeNonUser = true;
+                            continue;
+                        }
+                        var entry = s.Events[(int)seq - 1];
+                        var kind = entry.Item.Kind;
+                        var isUserTyped = kind == "accepted" && entry.Item.ProjectPlan == null;
+                        if (!isUserTyped) refsIncludeNonUser = true;
+                        var srcKind = isUserTyped
+                            ? MemoryWriteSourceKind.UserTyped
+                            : kind switch
+                            {
+                                "answered" => MemoryWriteSourceKind.InterviewOption,
+                                "toolResult" => MemoryWriteSourceKind.ToolOutput,
+                                "answer" or "plan" => MemoryWriteSourceKind.AssistantReply,
+                                _ => MemoryWriteSourceKind.ToolOutput
+                            };
+                        var role = kind is "accepted" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
+                        sourceFacts.Add(new MemorySourceMessageFact(s.Id, entry.Seq, role, isUserTyped, srcKind, entry.Item.Text));
+                    }
 
-                var seqs = args.SourceSeqs ?? [job.AcceptedUserSeq > 0 ? job.AcceptedUserSeq : s.Seq];
-                var refsIncludeNonUser = seqs.Any(seq =>
-                    seq < 1 || seq > s.Events.Count || s.Events[(int)seq - 1].Item.Kind != "accepted");
-                var originKind = job.TurnHadExternalOrToolOutput && refsIncludeNonUser
-                    ? MemorySourceOriginKind.ToolOrExternal
-                    : job.TurnHadExternalOrToolOutput || refsIncludeNonUser
-                        ? MemorySourceOriginKind.Mixed
-                        : MemorySourceOriginKind.UserMultiTurn;
+                    var originKind = job.TurnHadExternalOrToolOutput && refsIncludeNonUser
+                        ? MemorySourceOriginKind.ToolOrExternal
+                        : job.TurnHadExternalOrToolOutput || refsIncludeNonUser
+                            ? MemorySourceOriginKind.Mixed
+                            : MemorySourceOriginKind.UserMultiTurn;
 
-                outcome = Memory.ProvenanceGate.ProposeAsync(new ProposeMemoryRequest(
-                    ActorPartition: actorPartition,
-                    TargetPartition: targetPartition,
-                    SessionId: s.Id,
-                    ProposedContent: args.Content,
-                    Category: DesktopMemoryTools.ParseCategory(args.Category, MemoryCategory.Lesson),
-                    Reason: args.Reason ?? "总结自当前对话",
-                    SourceOriginKind: originKind,
-                    SourceSeqs: seqs,
-                    SessionIncognito: s.Incognito,
-                    AutoSaveEnabled: settings.AutoSaveEnabled,
-                    CurrentTurnProposalCount: job.TurnProposalCount,
-                    SessionWatermark: s.WatermarkLevel,
-                    TimeZoneId: DesktopMemoryEngine.LocalTimeZoneId())).GetAwaiter().GetResult();
+                    outcome = Memory.ProvenanceGate.ProposeAsync(new ProposeMemoryRequest(
+                        ActorPartition: actorPartition,
+                        TargetPartition: targetPartition,
+                        SessionId: s.Id,
+                        ProposedContent: args.Content,
+                        Category: DesktopMemoryTools.ParseCategory(args.Category, MemoryCategory.Lesson),
+                        Reason: args.Reason ?? "总结自当前对话",
+                        SourceOriginKind: originKind,
+                        SourceSeqs: seqs,
+                        SessionIncognito: s.Incognito,
+                        AutoSaveEnabled: settings.AutoSaveEnabled,
+                        CurrentTurnProposalCount: job.TurnProposalCount,
+                        SessionWatermark: s.WatermarkLevel,
+                        TimeZoneId: DesktopMemoryEngine.LocalTimeZoneId(),
+                        SourceMessages: sourceFacts,
+                        SessionHadExternalOrToolOutput: job.TurnHadExternalOrToolOutput)).GetAwaiter().GetResult();
+                }
 
                 if (outcome.Succeeded && outcome.Candidate is { } cand)
                 {
@@ -564,7 +744,7 @@ public sealed partial class AgentDesk
                     ContentSha256: MemoryContentDigest.ComputeSha256(content),
                     Pinned: input.Pinned ?? false,
                     PinOrder: 0,
-                    SourceSessionId: s?.Id,
+                    SourceSessionId: s is { Incognito: false } ? s.Id : null,
                     SourceSeq: null,
                     SensitivityLevel: requestedSens,
                     AutoSaved: false,
@@ -596,17 +776,33 @@ public sealed partial class AgentDesk
                 var nextSens = input.SensitivityLevel != null
                     ? ParseSensitivityOrDefault(input.SensitivityLevel, existing.SensitivityLevel)
                     : existing.SensitivityLevel;
+                // D-107 #3: Editing a committed memory cannot lower its sensitivity level.
+                if (!MemoryPolicyDecisions.CanEditSensitivity(existing.SensitivityLevel, nextSens))
+                    return new
+                    {
+                        ok = false,
+                        errorCode = MemoryPolicyDecisions.ErrorSensitivityDowngradeDenied,
+                        error = "已提交的高敏记忆不可在原地降敏；如需降敏，请彻底删除该条目后重新创建。"
+                    };
 
                 var anchorsJson = existing.OriginAnchorsJson;
                 var tz = existing.TimeZoneId;
-                if (!string.Equals(nextContent, existing.Content, StringComparison.Ordinal) &&
-                    MemoryTimeAnchorParser.RelativePhrasesChanged(existing.Content, nextContent))
+                if (!string.Equals(nextContent, existing.Content, StringComparison.Ordinal))
                 {
-                    var recomputed = MemoryTimeAnchorParser.Parse(nextContent, Now, input.TimeZoneId ?? existing.TimeZoneId);
-                    anchorsJson = recomputed.ToJson();
-                    tz = recomputed.TimeZoneId;
+                    var prevAnchors = OriginAnchorMetadata.TryParseJson(existing.OriginAnchorsJson);
+                    var mergedAnchors = MemoryTimeAnchorParser.MergeAnchorsPreservingUnchanged(
+                        prevAnchors,
+                        additionalPriorAnchors: null,
+                        nextContent,
+                        Now,
+                        input.TimeZoneId ?? existing.TimeZoneId);
+                    anchorsJson = mergedAnchors.ToJson();
+                    tz = mergedAnchors.TimeZoneId;
                 }
 
+                // Guarantee strictly monotonic updated_at_utc even within the same clock tick so manual edits
+                // on a consolidation product always trigger diff confirmation (R-7 §3).
+                var nextUpdatedAt = Now > existing.UpdatedAtUtc ? Now : existing.UpdatedAtUtc.AddTicks(1);
                 var updated = existing with
                 {
                     Content = nextContent,
@@ -617,7 +813,7 @@ public sealed partial class AgentDesk
                     TimeZoneId = tz,
                     OriginAnchorsJson = anchorsJson,
                     TokensText = MemoryTokenizer.BuildTokensText(nextContent),
-                    UpdatedAtUtc = Now
+                    UpdatedAtUtc = nextUpdatedAt
                 };
                 if (updated.Pinned && WouldExceedPinnedBudget(activePartition, updated))
                     return new { ok = false, errorCode = "PINNED_BUDGET_EXCEEDED", error = "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。" };
@@ -633,6 +829,44 @@ public sealed partial class AgentDesk
                 var actorForPromote = existingCand != null && existingCand.ScopeKind == MemoryScopeKind.Project
                     ? MemoryPartition.ForDesktopProject(DesktopMemoryEngine.LocalProfileId, existingCand.ScopeId)
                     : activePartition;
+
+                // Probe D2: Enforce the 2 KiB Pinned Core budget before promoting with Pinned=true.
+                if (input.Pinned == true && existingCand != null)
+                {
+                    var previewContent = string.IsNullOrWhiteSpace(input.Content)
+                        ? existingCand.Content
+                        : Wire.Plain(input.Content, 8000).Trim();
+                    var previewCategory = input.Category != null
+                        ? DesktopMemoryTools.ParseCategory(input.Category, existingCand.Category)
+                        : existingCand.Category;
+                    var previewRecord = new MemoryRecord(
+                        MemoryId: $"preview_{Guid.NewGuid():N}",
+                        TenantId: existingCand.TenantId,
+                        ClientAppId: existingCand.ClientAppId,
+                        AccountId: existingCand.AccountId,
+                        ScopeKind: existingCand.ScopeKind,
+                        ScopeId: existingCand.ScopeId,
+                        Category: previewCategory,
+                        Content: previewContent,
+                        ContentSha256: MemoryContentDigest.ComputeSha256(previewContent),
+                        Pinned: true,
+                        PinOrder: 0,
+                        SourceSessionId: existingCand.SourceSessionId,
+                        SourceSeq: null,
+                        SensitivityLevel: existingCand.SensitivityLevel,
+                        AutoSaved: false,
+                        TimeZoneId: existingCand.TimeZoneId,
+                        OriginAnchorsJson: existingCand.OriginAnchorsJson,
+                        Status: MemoryLifecycleStatus.Active,
+                        SupersededBy: null,
+                        ConsolidationBatchId: null,
+                        ArchivedAtUtc: null,
+                        TokensText: string.Empty,
+                        CreatedAtUtc: Now,
+                        UpdatedAtUtc: Now);
+                    if (WouldExceedPinnedBudget(actorForPromote, previewRecord))
+                        return new { ok = false, errorCode = "PINNED_BUDGET_EXCEEDED", error = "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。" };
+                }
 
                 var outcome = Memory.ProvenanceGate.PromoteCandidateAsync(new PromoteCandidateRequest(
                     ActorPartition: actorForPromote,
@@ -658,7 +892,7 @@ public sealed partial class AgentDesk
 
     private object MemoryDelete(MemoryDeleteInput input)
     {
-        binding.Space.RequireChange();
+        // Host R-27 / R-7 §3: Physical deletion & candidate ignore remain open even when storage is paused.
         switch (input.Action)
         {
             case "delete":
@@ -678,7 +912,7 @@ public sealed partial class AgentDesk
                 var existing = Memory.Store.GetCandidateByIdAsync(input.CandidateId).GetAwaiter().GetResult();
                 if (existing is null) return new { ok = false, errorCode = "CANDIDATE_NOT_FOUND" };
                 var owner = existing.ToPartition(MemoryHostKind.Desktop);
-                var outcome = Memory.ProvenanceGate.IgnoreCandidateAsync(owner, input.CandidateId).GetAwaiter().GetResult();
+                var outcome = Memory.ProvenanceGate.IgnoreCandidateAsync(owner, input.CandidateId, MemoryPromoteActor.UserExplicit).GetAwaiter().GetResult();
                 return new { ok = outcome.Succeeded, candidateId = input.CandidateId, errorCode = outcome.ErrorCode };
             }
 
@@ -721,6 +955,9 @@ public sealed partial class AgentDesk
             case "consolidate":
             {
                 binding.Space.RequireChange();
+                // Purge expired 30-day soft archives opportunistically on user-initiated consolidation (R-7 §3).
+                Memory.Store.PurgeExpiredArchivesAsync(Now.AddDays(-MemoryPolicyDecisions.SoftArchiveRetentionDays)).GetAwaiter().GetResult();
+
                 var target = string.Equals(input.ScopeKind, "project", StringComparison.OrdinalIgnoreCase) &&
                              !string.IsNullOrWhiteSpace(input.ScopeId)
                     ? MemoryPartition.ForDesktopProject(DesktopMemoryEngine.LocalProfileId, input.ScopeId.Trim())
@@ -728,12 +965,25 @@ public sealed partial class AgentDesk
                         ? MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId)
                         : activePartition;
 
-                var result = Memory.Consolidator.ConsolidateAsync(new ConsolidationRequest(
+                // D-107 #5 / A-11: Phase 2 conflict consolidation runs ONLY on explicit user "整理记忆",
+                // gated strictly by the active dialogue model's EgressTrustLevel.
+                IModel? consolidationModel = s != null && !s.Tutorial && !s.Incognito ? Resolve(s) : null;
+                if (consolidationModel != null && (!consolidationModel.Profile.Dialogue || LocalAgents.Seat(consolidationModel.Selection) != null))
+                    consolidationModel = null;
+
+                var consolidator = consolidationModel != null
+                    ? Memory.CreateConsolidator(new DesktopMemoryClusterMerger(consolidationModel, s?.Id ?? "consolidate"))
+                    : Memory.Consolidator;
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var result = consolidator.ConsolidateAsync(new ConsolidationRequest(
                     ActorPartition: target,
                     TargetPartition: target,
                     SessionIncognito: s?.Incognito ?? false,
-                    AllowModelAssistedMerge: false,
-                    AsOfUtc: Now)).GetAwaiter().GetResult();
+                    AllowModelAssistedMerge: consolidationModel != null,
+                    ConsolidatorModelMaxSensitivity: consolidationModel != null
+                        ? DesktopEgressTrustMapper.MaxAllowedSensitivity(consolidationModel)
+                        : SensitivityLevel.Public,
+                    AsOfUtc: Now), cts.Token).GetAwaiter().GetResult();
                 return new
                 {
                     ok = result.Succeeded,

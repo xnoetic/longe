@@ -2,11 +2,13 @@ using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Memory;
 
-// M11 (#215), D-102, Memory R-1 §2, docs/memory-system.md §2.2, A-5, A-10.
+// M11 (#215), D-102, D-107 #6, Memory R-1 §2, docs/memory-system.md §2.2, A-5, A-10.
 // Desktop EgressTrustLevel mapping adapter unifying desktop model profiles with Longe.Agent.Core's
 // sensitivity watermark contract:
-// - Local practice or loopback endpoints (!Profile.External || EffectiveBaseUrl().IsLoopback) -> InternalOnly (Secret).
-// - External cloud providers -> ExternalByok (Public) by default, unless explicitly marked StandardCloud or InternalOnly.
+// - Explicit user-configured `profile.EgressTrustLevel` ALWAYS takes precedence (e.g. a loopback
+//   LiteLLM proxy explicitly downgraded to `external-byok`).
+// - When unset: local practice or loopback endpoints (`!Profile.External || EffectiveBaseUrl().IsLoopback`)
+//   default to `InternalOnly` (`Secret`); remote providers default to `ExternalByok` (`Public`).
 // - Smart-routing GroupModel -> minimum trust level across all backing sources; GroupTask re-evaluates per actual Current source.
 
 internal static class DesktopEgressTrustMapper
@@ -29,6 +31,10 @@ internal static class DesktopEgressTrustMapper
     internal static EgressTrustLevel ResolveForProfile(ProviderProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        // D-107 #6 / Probe D1: Explicit user override ALWAYS takes precedence, including on loopback endpoints.
+        if (profile.EgressTrustLevel.HasValue)
+            return profile.EgressTrustLevel.Value;
+
         try
         {
             if (profile.EffectiveBaseUrl().IsLoopback)
@@ -39,7 +45,7 @@ internal static class DesktopEgressTrustMapper
             return EgressTrustLevel.ExternalByok;
         }
 
-        return profile.EgressTrustLevel ?? EgressTrustLevel.ExternalByok;
+        return EgressTrustLevel.ExternalByok;
     }
 
     internal static EgressTrustLevel ResolveForModel(IModel? model)

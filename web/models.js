@@ -540,7 +540,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         pair.append(field('协议',api),field('自动重试',retries))
         body.append(pair,field('出域信任级别',trust,
           p.isLoopback
-            ?'本机回环地址默认按「本机/内网专有」对待，可携带全部敏感级别记忆。'
+            ?'本机回环地址未显式配置时默认按「本机/内网专有」对待；若该端口实际代理到外部云端（如 LiteLLM Proxy），请显式下调为「外部公开」。'
             :'远程服务默认按「外部公开」对待（仅携带公开记忆）；受信任的企业或私有云端点可显式标高。'))
         const buildProfile=()=>{
           const next=structuredClone(p.profile||{})

@@ -189,13 +189,11 @@ function fillInlineMemoryCard(block){
       return openMemoryDialog()
     },'outline')
     const undoBtn=button('一键撤销',async()=>{
-      if(spacePaused())throw Error('STORAGE_PAUSED')
       const res=await call('memoryDelete',{action:'undo',session,memoryId:memId})
       if(!res.ok)throw Error(res.errorCode||'STORAGE')
       await refreshMemoryCache(true)
       toast('已撤销并彻底删除这条记忆')
     },'outline')
-    undoBtn.disabled=spacePaused()
     acts.append(editBtn,undoBtn)
     block.append(acts)
     return
@@ -245,13 +243,12 @@ function fillInlineMemoryCard(block){
       return openMemoryDialog()
     },'outline')
     const ignoreBtn=button('忽略',async()=>{
-      if(spacePaused())throw Error('STORAGE_PAUSED')
       const res=await call('memoryDelete',{action:'ignore',session,candidateId:candId})
       if(!res.ok)throw Error(res.errorCode||'STORAGE')
       await refreshMemoryCache(true)
       toast('已忽略并删除该建议')
     },'outline')
-    acceptBtn.disabled=editBtn.disabled=ignoreBtn.disabled=spacePaused()
+    acceptBtn.disabled=editBtn.disabled=spacePaused()
     acts.append(acceptBtn,editBtn,ignoreBtn)
     block.append(acts)
   }
@@ -311,7 +308,7 @@ function renderMemoryDialog(){
   body.replaceChildren()
 
   if(spacePaused()){
-    body.append(node('div','本机存储空间不足，已暂停新的写入、转正与整理；你仍可以查看和导出全部记忆。','memNoticeBanner'))
+    body.append(node('div','本机存储空间不足，已暂停新的写入、转正与整理；你仍可以查看、导出以及删除或撤销已有记忆。','memNoticeBanner'))
   }
   if(memoryCache.sessionIncognito){
     body.append(node('div','当前处于无痕会话：不会向模型注入任何记忆，也不允许模型自动写入或提交建议。','memNoticeBanner'))
@@ -374,6 +371,9 @@ function renderActiveMemoriesTab(body){
   })
   settingsRow.append(node('span','允许模型经逐字核验直存或提交「建议记住」'),autoBtn)
   quota.append(qTop,track,settingsRow)
+  if(memoryCache.activeScopeKind==='project'){
+    quota.append(node('p','项目记忆按授权目录身份绑定（绝不写入项目文件夹）；若移动或重命名项目目录，请重新授权该目录以挂回原项目记忆。','memRowSub'))
+  }
   body.append(quota)
 
   // Manual add form (collapsible; uses div + button onclick because workbench iframe runs under sandbox="allow-scripts" without allow-forms)
@@ -522,9 +522,9 @@ function renderActiveMemoryRows(){
         const res=await call('memoryDelete',{action:'delete',session,memoryId:m.memoryId})
         if(!res.ok){setMemStatus(msg(res.errorCode),true);return}
         await refreshMemoryCache(false)
-        setMemStatus('已彻底删除该记忆（正文不残留）。')
+        setMemStatus('已彻底删除该记忆及其所取代的软归档来源（正文与向量不残留）。')
       },'outline memDanger')
-      pinBtn.disabled=editBtn.disabled=delBtn.disabled=spacePaused()
+      pinBtn.disabled=editBtn.disabled=spacePaused()
       acts.append(pinBtn,editBtn,delBtn)
       row.append(acts)
     }
@@ -537,9 +537,12 @@ function buildInlineEditForm(m){
   const ta=node('textarea')
   ta.maxLength=8000
   ta.value=m.content
+  const minRank=memSensRank(m.sensitivityLevel)
   const row=node('div',null,'memFormRow')
   const catSel=makeSelect('memEditCat-'+m.memoryId,'分类',Object.entries(memCatLabels),m.category)
-  const sensSel=makeSelect('memEditSens-'+m.memoryId,'敏感级别',memSensOrder.map(s=>[s,memSensLabels[s]]),m.sensitivityLevel)
+  // D-107 #3: Editing a committed memory cannot lower its sensitivity level.
+  const allowedSens=memSensOrder.filter((_,idx)=>idx>=minRank).map(s=>[s,memSensLabels[s]+(s===m.sensitivityLevel&&minRank>0?'（最低下限）':'')])
+  const sensSel=makeSelect('memEditSens-'+m.memoryId,minRank>0?'敏感级别（不可降敏；如需降敏请删除后重建）':'敏感级别',allowedSens,m.sensitivityLevel)
   row.append(catSel.box,sensSel.box)
   const foot=node('div',null,'memRowActions')
   const cancelBtn=button('取消',()=>{memEditingId=null;renderActiveMemoryRows()},'outline')
@@ -611,7 +614,7 @@ function renderCandidatesTab(body){
         await refreshMemoryCache(false)
         setMemStatus('已忽略并物理删除该建议。')
       },'outline memDanger')
-      promoteBtn.disabled=editBtn.disabled=ignoreBtn.disabled=spacePaused()
+      promoteBtn.disabled=editBtn.disabled=spacePaused()
       acts.append(promoteBtn,editBtn,ignoreBtn)
       row.append(acts)
     }

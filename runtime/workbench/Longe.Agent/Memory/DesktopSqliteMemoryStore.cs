@@ -63,7 +63,7 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
 
         var conn = new SqliteConnection(connectionString);
         conn.Open();
-        ApplyPragmas(conn);
+        ApplyReadPragmas(conn);
         EnsureSchemaIfNeeded(conn, allowCreate: false);
         return conn;
     }
@@ -87,10 +87,38 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
+    private SqliteConnection? TryOpenDelete()
+    {
+        RequireDirectorySafe(forWrite: false);
+        if (LocalPathProbe.InspectKind(databasePath) is null)
+            return null;
+
+        var conn = new SqliteConnection(connectionString);
+        conn.Open();
+        ApplyPragmas(conn);
+        EnsureSchemaIfNeeded(conn, allowCreate: false);
+        return conn;
+    }
+
+    private static void ApplyReadPragmas(SqliteConnection conn)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA busy_timeout = 5000;";
+        cmd.ExecuteNonQuery();
+    }
+
     private static void ApplyPragmas(SqliteConnection conn)
     {
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;";
+        // R-7 §3 / S-9: Zero deleted B-tree pages and overflow pages immediately.
+        cmd.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON; PRAGMA busy_timeout = 5000;";
+        cmd.ExecuteNonQuery();
+    }
+
+    private static void CheckpointTruncate(SqliteConnection conn)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
         cmd.ExecuteNonQuery();
     }
 
@@ -412,28 +440,53 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         ct.ThrowIfCancellationRequested();
         lock (sync)
         {
-            var deleted = ExecuteWrite(conn =>
+            // Host R-27 / R-7 §3 / D-107 #4: Deletion stays open even when storage is paused;
+            // deleting a merged product cascades to transitively superseded ArchivedSuperseded sources and their vectors.
+            using var conn = TryOpenDelete();
+            if (conn is null) return Task.FromResult(false);
+            using var tx = conn.BeginTransaction();
+            int rootExists;
+            using (var check = conn.CreateCommand())
             {
-                using var tx = conn.BeginTransaction();
-                using (var vcmd = conn.CreateCommand())
-                {
-                    vcmd.Transaction = tx;
-                    vcmd.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
-                    vcmd.Parameters.AddWithValue("$id", memoryId);
-                    vcmd.ExecuteNonQuery();
-                }
-                int rows;
-                using (var mcmd = conn.CreateCommand())
-                {
-                    mcmd.Transaction = tx;
-                    mcmd.CommandText = "DELETE FROM memories WHERE memory_id = $id;";
-                    mcmd.Parameters.AddWithValue("$id", memoryId);
-                    rows = mcmd.ExecuteNonQuery();
-                }
-                tx.Commit();
-                return rows > 0;
-            });
-            return Task.FromResult(deleted);
+                check.Transaction = tx;
+                check.CommandText = "SELECT COUNT(*) FROM memories WHERE memory_id = $id;";
+                check.Parameters.AddWithValue("$id", memoryId);
+                rootExists = Convert.ToInt32(check.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+            if (rootExists == 0)
+            {
+                tx.Rollback();
+                return Task.FromResult(false);
+            }
+
+            const string cascadeCte = """
+                WITH RECURSIVE cascade_ids(id) AS (
+                    SELECT $id
+                    UNION
+                    SELECT m.memory_id
+                    FROM memories m
+                    INNER JOIN cascade_ids c ON m.superseded_by = c.id
+                    WHERE m.status = 'archived_superseded'
+                )
+                """;
+            using (var vcmd = conn.CreateCommand())
+            {
+                vcmd.Transaction = tx;
+                vcmd.CommandText = cascadeCte + " DELETE FROM memory_vectors WHERE memory_id IN (SELECT id FROM cascade_ids);";
+                vcmd.Parameters.AddWithValue("$id", memoryId);
+                vcmd.ExecuteNonQuery();
+            }
+            int rows;
+            using (var mcmd = conn.CreateCommand())
+            {
+                mcmd.Transaction = tx;
+                mcmd.CommandText = cascadeCte + " DELETE FROM memories WHERE memory_id IN (SELECT id FROM cascade_ids);";
+                mcmd.Parameters.AddWithValue("$id", memoryId);
+                rows = mcmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+            if (rows > 0) CheckpointTruncate(conn);
+            return Task.FromResult(rows > 0);
         }
     }
 
@@ -532,39 +585,81 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         {
             ExecuteWrite(conn =>
             {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = """
-                    INSERT INTO memory_candidates (
-                        candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                        category, content, reason, source_origin_kind, source_session_id, source_refs_json,
-                        sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
-                    ) VALUES (
-                        $id, $t, $c, $a, $sk, $si,
-                        $cat, $content, $reason, $origin, $sess, $refs,
-                        $sens, $tz, $anc, $prop
-                    );
-                    """;
-                cmd.Parameters.AddWithValue("$id", candidate.CandidateId);
-                cmd.Parameters.AddWithValue("$t", candidate.TenantId);
-                cmd.Parameters.AddWithValue("$c", candidate.ClientAppId);
-                cmd.Parameters.AddWithValue("$a", candidate.AccountId);
-                cmd.Parameters.AddWithValue("$sk", FormatScope(candidate.ScopeKind));
-                cmd.Parameters.AddWithValue("$si", candidate.ScopeId);
-                cmd.Parameters.AddWithValue("$cat", FormatCategory(candidate.Category));
-                cmd.Parameters.AddWithValue("$content", candidate.Content);
-                cmd.Parameters.AddWithValue("$reason", candidate.Reason);
-                cmd.Parameters.AddWithValue("$origin", FormatSourceOrigin(candidate.SourceOriginKind));
-                cmd.Parameters.AddWithValue("$sess", (object?)candidate.SourceSessionId ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$refs", (object?)candidate.SourceRefsJson ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$sens", candidate.SensitivityLevel.ToString());
-                cmd.Parameters.AddWithValue("$tz", candidate.TimeZoneId);
-                cmd.Parameters.AddWithValue("$anc", (object?)candidate.OriginAnchorsJson ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$prop", FormatUtc(candidate.ProposedAtUtc));
-                cmd.ExecuteNonQuery();
+                InsertCandidate(conn, null, candidate);
                 return true;
             });
             return Task.CompletedTask;
         }
+    }
+
+    public Task<bool> CreateCandidateAtomicAsync(MemoryCandidateRecord candidate, int maxPerPartition, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (sync)
+        {
+            var created = ExecuteWrite(conn =>
+            {
+                using var tx = conn.BeginTransaction();
+                using (var countCmd = conn.CreateCommand())
+                {
+                    countCmd.Transaction = tx;
+                    countCmd.CommandText = """
+                        SELECT COUNT(*) FROM memory_candidates
+                        WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a
+                          AND scope_kind = $sk AND scope_id = $si;
+                        """;
+                    countCmd.Parameters.AddWithValue("$t", candidate.TenantId);
+                    countCmd.Parameters.AddWithValue("$c", candidate.ClientAppId);
+                    countCmd.Parameters.AddWithValue("$a", candidate.AccountId);
+                    countCmd.Parameters.AddWithValue("$sk", FormatScope(candidate.ScopeKind));
+                    countCmd.Parameters.AddWithValue("$si", candidate.ScopeId);
+                    var current = Convert.ToInt32(countCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+                    if (current >= maxPerPartition)
+                    {
+                        tx.Rollback();
+                        return false;
+                    }
+                }
+                InsertCandidate(conn, tx, candidate);
+                tx.Commit();
+                return true;
+            });
+            return Task.FromResult(created);
+        }
+    }
+
+    private static void InsertCandidate(SqliteConnection conn, SqliteTransaction? tx, MemoryCandidateRecord candidate)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO memory_candidates (
+                candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                category, content, reason, source_origin_kind, source_session_id, source_refs_json,
+                sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
+            ) VALUES (
+                $id, $t, $c, $a, $sk, $si,
+                $cat, $content, $reason, $origin, $sess, $refs,
+                $sens, $tz, $anc, $prop
+            );
+            """;
+        cmd.Parameters.AddWithValue("$id", candidate.CandidateId);
+        cmd.Parameters.AddWithValue("$t", candidate.TenantId);
+        cmd.Parameters.AddWithValue("$c", candidate.ClientAppId);
+        cmd.Parameters.AddWithValue("$a", candidate.AccountId);
+        cmd.Parameters.AddWithValue("$sk", FormatScope(candidate.ScopeKind));
+        cmd.Parameters.AddWithValue("$si", candidate.ScopeId);
+        cmd.Parameters.AddWithValue("$cat", FormatCategory(candidate.Category));
+        cmd.Parameters.AddWithValue("$content", candidate.Content);
+        cmd.Parameters.AddWithValue("$reason", candidate.Reason);
+        cmd.Parameters.AddWithValue("$origin", FormatSourceOrigin(candidate.SourceOriginKind));
+        cmd.Parameters.AddWithValue("$sess", (object?)candidate.SourceSessionId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$refs", (object?)candidate.SourceRefsJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$sens", candidate.SensitivityLevel.ToString());
+        cmd.Parameters.AddWithValue("$tz", candidate.TimeZoneId);
+        cmd.Parameters.AddWithValue("$anc", (object?)candidate.OriginAnchorsJson ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$prop", FormatUtc(candidate.ProposedAtUtc));
+        cmd.ExecuteNonQuery();
     }
 
     public Task<bool> DeleteCandidatePermanentlyAsync(string candidateId, CancellationToken ct = default)
@@ -572,82 +667,121 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         ct.ThrowIfCancellationRequested();
         lock (sync)
         {
-            var deleted = ExecuteWrite(conn =>
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "DELETE FROM memory_candidates WHERE candidate_id = $id;";
-                cmd.Parameters.AddWithValue("$id", candidateId);
-                return cmd.ExecuteNonQuery() > 0;
-            });
+            using var conn = TryOpenDelete();
+            if (conn is null) return Task.FromResult(false);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM memory_candidates WHERE candidate_id = $id;";
+            cmd.Parameters.AddWithValue("$id", candidateId);
+            var deleted = cmd.ExecuteNonQuery() > 0;
+            if (deleted) CheckpointTruncate(conn);
             return Task.FromResult(deleted);
         }
     }
 
-    public Task<MemoryRecord> PromoteCandidateAtomicallyAsync(
+    public Task<MemoryRecord?> PromoteCandidateAtomicallyAsync(
         string candidateId, MemoryRecord promotedMemory, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         lock (sync)
         {
-            ExecuteWrite(conn =>
+            var won = ExecuteWrite(conn =>
             {
                 using var tx = conn.BeginTransaction();
+                int deleted;
                 using (var del = conn.CreateCommand())
                 {
                     del.Transaction = tx;
                     del.CommandText = "DELETE FROM memory_candidates WHERE candidate_id = $id;";
                     del.Parameters.AddWithValue("$id", candidateId);
-                    del.ExecuteNonQuery();
+                    deleted = del.ExecuteNonQuery();
+                }
+                if (deleted != 1)
+                {
+                    tx.Rollback();
+                    return false;
                 }
                 InsertMemory(conn, tx, promotedMemory);
                 tx.Commit();
                 return true;
             });
-            return Task.FromResult(promotedMemory);
+            return Task.FromResult<MemoryRecord?>(won ? promotedMemory : null);
         }
     }
 
-    public Task CommitConsolidationBatchAsync(ConsolidationBatchCommit commit, CancellationToken ct = default)
+    public Task CommitConsolidationBatchAsync(ConsolidationBatchCommit commit, CancellationToken ct = default) =>
+        CommitConsolidationBatchesAsync([commit], ct);
+
+    public Task<bool> CommitConsolidationBatchesAsync(
+        IReadOnlyList<ConsolidationBatchCommit> commits, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (commits.Count == 0) return Task.FromResult(true);
         lock (sync)
         {
-            ExecuteWrite(conn =>
+            var ok = ExecuteWrite(conn =>
             {
                 using var tx = conn.BeginTransaction();
-                InsertMemory(conn, tx, commit.MergedRecord);
-                foreach (var srcId in commit.SupersededMemoryIds)
+                foreach (var commit in commits)
                 {
-                    using (var upd = conn.CreateCommand())
+                    if (commit.ExpectedSources is { Count: > 0 } expectations)
                     {
-                        upd.Transaction = tx;
-                        // Preserve updated_at_utc during archival lifecycle transition (R-7 §3 LIFO/manual-edit accuracy).
-                        upd.CommandText = """
-                            UPDATE memories
-                            SET status = 'archived_superseded',
-                                superseded_by = $sup,
-                                consolidation_batch_id = $batch,
-                                archived_at_utc = $arch
-                            WHERE memory_id = $id;
-                            """;
-                        upd.Parameters.AddWithValue("$sup", commit.MergedRecord.MemoryId);
-                        upd.Parameters.AddWithValue("$batch", commit.BatchId);
-                        upd.Parameters.AddWithValue("$arch", FormatUtc(commit.ArchivedAtUtc));
-                        upd.Parameters.AddWithValue("$id", srcId);
-                        upd.ExecuteNonQuery();
+                        foreach (var exp in expectations)
+                        {
+                            using var check = conn.CreateCommand();
+                            check.Transaction = tx;
+                            check.CommandText = "SELECT status, pinned, content_sha256 FROM memories WHERE memory_id = $id;";
+                            check.Parameters.AddWithValue("$id", exp.MemoryId);
+                            using var r = check.ExecuteReader();
+                            if (!r.Read() ||
+                                !string.Equals(r.GetString(0), "active", StringComparison.OrdinalIgnoreCase) ||
+                                r.GetInt32(1) != 0 ||
+                                !string.Equals(r.GetString(2), exp.ExpectedContentSha256, StringComparison.Ordinal))
+                            {
+                                r.Close();
+                                tx.Rollback();
+                                return false;
+                            }
+                        }
                     }
-                    using (var vec = conn.CreateCommand())
+
+                    InsertMemory(conn, tx, commit.MergedRecord);
+                    foreach (var srcId in commit.SupersededMemoryIds)
                     {
-                        vec.Transaction = tx;
-                        vec.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
-                        vec.Parameters.AddWithValue("$id", srcId);
-                        vec.ExecuteNonQuery();
+                        using (var upd = conn.CreateCommand())
+                        {
+                            upd.Transaction = tx;
+                            // Preserve updated_at_utc during archival lifecycle transition (R-7 §3 LIFO/manual-edit accuracy).
+                            upd.CommandText = """
+                                UPDATE memories
+                                SET status = 'archived_superseded',
+                                    superseded_by = $sup,
+                                    consolidation_batch_id = $batch,
+                                    archived_at_utc = $arch
+                                WHERE memory_id = $id AND status = 'active' AND pinned = 0;
+                                """;
+                            upd.Parameters.AddWithValue("$sup", commit.MergedRecord.MemoryId);
+                            upd.Parameters.AddWithValue("$batch", commit.BatchId);
+                            upd.Parameters.AddWithValue("$arch", FormatUtc(commit.ArchivedAtUtc));
+                            upd.Parameters.AddWithValue("$id", srcId);
+                            if (upd.ExecuteNonQuery() != 1)
+                            {
+                                tx.Rollback();
+                                return false;
+                            }
+                        }
+                        using (var vec = conn.CreateCommand())
+                        {
+                            vec.Transaction = tx;
+                            vec.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                            vec.Parameters.AddWithValue("$id", srcId);
+                            vec.ExecuteNonQuery();
+                        }
                     }
                 }
                 tx.Commit();
                 return true;
             });
-            return Task.CompletedTask;
+            return Task.FromResult(ok);
         }
     }
 
@@ -661,20 +795,28 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             if (conn is null) return Task.FromResult<IReadOnlyList<MemoryRecord>>([]);
 
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
+            var scopeClause = ownerPartition.HostKind == MemoryHostKind.Desktop
+                ? " AND scope_kind = $sk AND scope_id = $si"
+                : "";
+            cmd.CommandText = $"""
                 SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
                        category, content, content_sha256, pinned, pin_order, source_session_id,
                        source_seq, sensitivity_level, auto_saved, time_zone_id, origin_anchors_json,
                        status, superseded_by, consolidation_batch_id, archived_at_utc, tokens_text,
                        created_at_utc, updated_at_utc
                 FROM memories
-                WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a
+                WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a{scopeClause}
                   AND status = 'archived_superseded' AND consolidation_batch_id = $batch
                 ORDER BY created_at_utc ASC, memory_id ASC;
                 """;
             cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
             cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
             cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+            if (ownerPartition.HostKind == MemoryHostKind.Desktop)
+            {
+                cmd.Parameters.AddWithValue("$sk", FormatScope(ownerPartition.ScopeKind));
+                cmd.Parameters.AddWithValue("$si", ownerPartition.NormalizedScopeId);
+            }
             cmd.Parameters.AddWithValue("$batch", batchId);
 
             var list = new List<MemoryRecord>();
@@ -685,46 +827,54 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
-    public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default)
+    public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
+        CommitConsolidationRestoresAsync([restore], ct);
+
+    public Task CommitConsolidationRestoresAsync(
+        IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (restores.Count == 0) return Task.CompletedTask;
         lock (sync)
         {
             ExecuteWrite(conn =>
             {
                 using var tx = conn.BeginTransaction();
-                if (restore.DeleteMergedProduct)
+                foreach (var restore in restores)
                 {
-                    using (var v = conn.CreateCommand())
+                    if (restore.DeleteMergedProduct)
                     {
-                        v.Transaction = tx;
-                        v.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
-                        v.Parameters.AddWithValue("$id", restore.MergedMemoryId);
-                        v.ExecuteNonQuery();
+                        using (var v = conn.CreateCommand())
+                        {
+                            v.Transaction = tx;
+                            v.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                            v.Parameters.AddWithValue("$id", restore.MergedMemoryId);
+                            v.ExecuteNonQuery();
+                        }
+                        using (var del = conn.CreateCommand())
+                        {
+                            del.Transaction = tx;
+                            del.CommandText = "DELETE FROM memories WHERE memory_id = $id;";
+                            del.Parameters.AddWithValue("$id", restore.MergedMemoryId);
+                            del.ExecuteNonQuery();
+                        }
                     }
-                    using (var del = conn.CreateCommand())
+                    foreach (var srcId in restore.RestoreSourceMemoryIds)
                     {
-                        del.Transaction = tx;
-                        del.CommandText = "DELETE FROM memories WHERE memory_id = $id;";
-                        del.Parameters.AddWithValue("$id", restore.MergedMemoryId);
-                        del.ExecuteNonQuery();
+                        using var upd = conn.CreateCommand();
+                        upd.Transaction = tx;
+                        // Preserve original updated_at_utc so LIFO chained restores never false-positive as manual edits.
+                        upd.CommandText = """
+                            UPDATE memories
+                            SET status = 'active',
+                                superseded_by = NULL,
+                                consolidation_batch_id = NULL,
+                                archived_at_utc = NULL
+                            WHERE memory_id = $id;
+                            """;
+                        upd.Parameters.AddWithValue("$id", srcId);
+                        upd.ExecuteNonQuery();
                     }
-                }
-                foreach (var srcId in restore.RestoreSourceMemoryIds)
-                {
-                    using var upd = conn.CreateCommand();
-                    upd.Transaction = tx;
-                    // Preserve original updated_at_utc so LIFO chained restores never false-positive as manual edits.
-                    upd.CommandText = """
-                        UPDATE memories
-                        SET status = 'active',
-                            superseded_by = NULL,
-                            consolidation_batch_id = NULL,
-                            archived_at_utc = NULL
-                        WHERE memory_id = $id;
-                        """;
-                    upd.Parameters.AddWithValue("$id", srcId);
-                    upd.ExecuteNonQuery();
                 }
                 tx.Commit();
                 return true;
@@ -746,7 +896,9 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                     WHERE status = 'archived_superseded' AND archived_at_utc IS NOT NULL AND archived_at_utc <= $cut;
                     """;
                 cmd.Parameters.AddWithValue("$cut", FormatUtc(cutoffUtc));
-                return cmd.ExecuteNonQuery();
+                var purged = cmd.ExecuteNonQuery();
+                if (purged > 0) CheckpointTruncate(conn);
+                return purged;
             });
             return Task.FromResult(count);
         }
@@ -818,12 +970,26 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             if (conn is null) return Task.FromResult<IReadOnlyList<MemoryVectorRecord>>([]);
 
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
+            var scopeClause = "";
+            if (ownerPartition.HostKind == MemoryHostKind.Desktop)
+            {
+                if (ownerPartition.ScopeKind == MemoryScopeKind.Project)
+                {
+                    scopeClause = " AND (m.scope_kind = 'global' OR (m.scope_kind = 'project' AND m.scope_id = $sid))";
+                    cmd.Parameters.AddWithValue("$sid", ownerPartition.NormalizedScopeId);
+                }
+                else
+                {
+                    scopeClause = " AND m.scope_kind = 'global'";
+                }
+            }
+
+            cmd.CommandText = $"""
                 SELECT v.memory_id, v.embedding_provider, v.embedding_model_id, v.vector_dim,
                        v.vector_blob, v.content_sha256, v.updated_at_utc
                 FROM memory_vectors v
                 INNER JOIN memories m ON m.memory_id = v.memory_id
-                WHERE m.tenant_id = $t AND m.client_app_id = $c AND m.account_id = $a
+                WHERE m.tenant_id = $t AND m.client_app_id = $c AND m.account_id = $a{scopeClause}
                   AND m.status = 'active'
                   AND v.embedding_provider = $p AND v.embedding_model_id = $m AND v.vector_dim = $d;
                 """;
@@ -883,6 +1049,7 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                 var delMem = CountAndDelete($"DELETE FROM memories WHERE tenant_id = $t AND account_id = $a{clientClause};");
                 var delCand = CountAndDelete($"DELETE FROM memory_candidates WHERE tenant_id = $t AND account_id = $a{clientClause};");
                 tx.Commit();
+                CheckpointTruncate(conn);
                 return new MemoryPurgeReceipt(tenantId, clientAppId, accountId, delMem, delCand, delArch, delVec, DateTimeOffset.UtcNow);
             });
             return Task.FromResult(receipt);

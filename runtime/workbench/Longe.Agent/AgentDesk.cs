@@ -698,6 +698,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var memoryToolsEnabled=MemoryToolsEnabledFor(s,model,executor);
         var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
+        // M11 D-107 #1: Once a session has injected high-sensitivity memory or matched a high-sensitivity past session,
+        // switching to a lower-trust model in the same session rejects the turn to prevent assistant-reply leakage.
+        if (executor=="longe" && !s.Tutorial && !s.Incognito && model is not GroupModel &&
+            s.WatermarkLevel > Longe.Agent.Memory.DesktopEgressTrustMapper.MaxAllowedSensitivity(model))
+            throw new DeskError("WATERMARK_EXCEEDED");
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
@@ -726,6 +731,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
             snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
+            if (executor=="longe" && !s.Tutorial && !s.Incognito &&
+                s.WatermarkLevel > Longe.Agent.Memory.DesktopEgressTrustMapper.MaxAllowedSensitivity(model))
+                throw new DeskError("WATERMARK_EXCEEDED");
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
         var userInstructionsDir=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue
@@ -737,7 +745,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled)
+        {
+            PreTurnWatermark=s.WatermarkLevel,
+            TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files)
+        };
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
         if (loading)
@@ -752,6 +764,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         model.Preflight(job.NextTurn());
         (model as GroupTask)?.Commit();
         if (summary!=null) Summarize(s,summary);
+        job.TurnStartSeq=s.Seq;
         CommitTurnMemorySnapshots(s,job);
         var acceptedEntry=log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
@@ -760,6 +773,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
             ProjectPlan:carriedPlan));
         job.AcceptedUserSeq=acceptedEntry.Seq;
+        TagCurrentTurnUserMessage(job);
         freshGroups.Remove(s.Id);
         ClearUploadsForSession(s.Id);
         active.Add(s.Id,job);
