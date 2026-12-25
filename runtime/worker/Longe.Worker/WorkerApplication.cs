@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Longe.Agent.Core;
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
 using Longe.Worker.Byok;
@@ -34,11 +35,30 @@ public sealed class WorkerOptions
     public WorkerModelOptions Models { get; } = new();
     public EmploymentStatusOptions EmploymentStatus { get; } = new();
     public RoutineSchedulerOptions Routines { get; } = new();
+    public WorkerMemoryVectorOptions MemoryVector { get; } = new();
 }
 
 public sealed record SetCrossClientSessionReadRequest(bool Enabled);
-public sealed record CreateManualMemoryRequest(string Content, SensitivityLevel? SensitivityLevel = null, string? SourceSessionId = null);
-public sealed record UpdateMemoryRequest(string Content);
+public sealed record CreateManualMemoryRequest(
+    string Content,
+    SensitivityLevel? SensitivityLevel = null,
+    string? SourceSessionId = null,
+    MemoryCategory? Category = null,
+    bool Pinned = false,
+    string? TimeZoneId = null);
+public sealed record UpdateMemoryRequest(
+    string? Content = null,
+    MemoryCategory? Category = null,
+    bool? Pinned = null,
+    SensitivityLevel? SensitivityLevel = null,
+    string? TimeZoneId = null);
+public sealed record PromoteCandidateHttpRequest(
+    string? Content = null,
+    MemoryCategory? Category = null,
+    bool? Pinned = null,
+    SensitivityLevel? SensitivityLevel = null,
+    string? TimeZoneId = null);
+public sealed record RestoreArchiveBatchHttpRequest(bool ConfirmModifiedDiff = false);
 public sealed record UpdateMemoryPreferencesRequest(bool AutoSaveEnabled);
 public sealed record WriteSecretRequest(string Value);
 // R-9: Status and AuthGeneration are accepted only to be refused: lifecycle changes go through suspend/restore/offboard.
@@ -71,6 +91,7 @@ public static class WorkerApplication
         services.AddSingleton(options.EventBus);
         services.AddSingleton(options.KeyEncryption);
         services.AddSingleton(options.Models);
+        services.AddSingleton(options.MemoryVector);
 
         services.TryAddSingleton<IOperationAuthorizer>(DefaultOperationWhitelistAuthorizer.Instance);
         services.TryAddSingleton<IPromptAssemblerPort>(_ => new LayeredPromptAssembler());
@@ -124,8 +145,15 @@ public static class WorkerApplication
         services.TryAddSingleton<IEmploymentStatusClient>(sp => options.EmploymentStatus.CreateClient(sp.GetRequiredService<IWorkerStore>()));
         services.TryAddSingleton<WorkerEmbedAuthService>();
 
-        // F-1 / F-2 Runtime services
-        services.TryAddSingleton<WorkerMemoryService>();
+        // F-1 / F-2 / M11 Runtime services (with optional sensitivity-gated vector provider, disabled by default)
+        services.TryAddSingleton<IEmbeddingProviderPort>(sp =>
+            new HttpEmbeddingProvider(sp.GetRequiredService<WorkerMemoryVectorOptions>()));
+        services.TryAddSingleton<WorkerMemoryService>(sp => new WorkerMemoryService(
+            sp.GetRequiredService<IWorkerStore>(),
+            sp.GetRequiredService<WorkerEventBus>(),
+            sp.GetService<IEmbeddingProviderPort>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<WorkerMemoryVectorOptions>()));
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
@@ -578,7 +606,15 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var res = await memories.CreateManualAsync(a.Principal!, body.Content, body.SensitivityLevel, body.SourceSessionId, ct).ConfigureAwait(false);
+            var res = await memories.CreateManualAsync(
+                a.Principal!,
+                body.Content,
+                body.SensitivityLevel,
+                body.SourceSessionId,
+                body.Category,
+                body.Pinned,
+                body.TimeZoneId,
+                ct).ConfigureAwait(false);
             return res.Succeeded
                 ? Results.Json(res.Memory, CoreDigest.Json, statusCode: res.StatusCode)
                 : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
@@ -594,7 +630,15 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var res = await memories.UpdateAsync(a.Principal!, id, body.Content, ct).ConfigureAwait(false);
+            var res = await memories.UpdateAsync(
+                a.Principal!,
+                id,
+                body.Content,
+                body.Category,
+                body.Pinned,
+                body.SensitivityLevel,
+                body.TimeZoneId,
+                ct).ConfigureAwait(false);
             return res.Succeeded
                 ? Results.Json(res.Memory, CoreDigest.Json, statusCode: res.StatusCode)
                 : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
@@ -653,6 +697,94 @@ public static class WorkerApplication
             if (!a.Succeeded) return FailResult(a.Failure!);
             var updated = await memories.SetAutoSavePreferenceAsync(a.Principal!, body.AutoSaveEnabled, ct).ConfigureAwait(false);
             return Results.Json(new { autoSaveEnabled = updated.AutoSaveMemory }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // M11 (#216): Pending candidate queue, conservative consolidation, and 30-day soft archive restore (strictly (T, C, A)).
+        app.MapGet("/v1/memories/candidates", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryList, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = await memories.ListCandidatesAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/v1/memories/candidates/{id}/promote", async (
+            HttpContext ctx,
+            string id,
+            PromoteCandidateHttpRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var req = body ?? new PromoteCandidateHttpRequest();
+            var res = await memories.PromoteCandidateAsync(
+                a.Principal!, id, req.Content, req.Category, req.Pinned, req.SensitivityLevel, req.TimeZoneId, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(res.PromotedMemory, CoreDigest.Json, statusCode: res.StatusCode)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapDelete("/v1/memories/candidates/{id}", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryDelete, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.IgnoreCandidateAsync(a.Principal!, id, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(new { ignored = true, candidateId = id }, CoreDigest.Json, statusCode: StatusCodes.Status200OK)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapPost("/v1/memories/consolidate", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.ConsolidateAsync(a.Principal!, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(res, CoreDigest.Json, statusCode: StatusCodes.Status200OK)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
+        });
+
+        app.MapGet("/v1/memories/archive", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryList, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var batches = await memories.ListArchivedBatchesAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(batches, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/v1/memories/archive/{batchId}/restore", async (
+            HttpContext ctx,
+            string batchId,
+            RestoreArchiveBatchHttpRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.RestoreBatchAsync(a.Principal!, batchId, body?.ConfirmModifiedDiff == true, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(res, CoreDigest.Json, statusCode: StatusCodes.Status200OK)
+                : Results.Json(res, CoreDigest.Json, statusCode: StatusCodes.Status409Conflict);
         });
 
         // Visible logical model catalog (R-1, R-7, R-8, A-10 — NEVER exposes upstream keys or internal URLs!)

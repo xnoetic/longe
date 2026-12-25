@@ -97,8 +97,11 @@ public sealed class PersonalMemoryProvenanceTests
         await host.ReadSseUntilAsync(token, session2, 0, f => f.EventType == "turn.completed");
 
         var s2ModelReq = Assert.Single(host.ModelClient.CapturedRequests);
-        Assert.Contains("以后汇报一律先给三行结论再给表格", s2ModelReq.SystemPrompt);
-        Assert.Contains("<personal_memory authoritative=\"false\"", s2ModelReq.SystemPrompt);
+        // M11 R-4 §1: System Prompt stays decoupled; recalled memory is placed in a non-authoritative turn message block.
+        Assert.DoesNotContain("<personal_memory", s2ModelReq.SystemPrompt);
+        var s2Messages = string.Join("\n", s2ModelReq.Messages.Select(m => m.Content));
+        Assert.Contains("以后汇报一律先给三行结论再给表格", s2Messages);
+        Assert.Contains("<personal_memory authoritative=\"false\"", s2Messages);
 
         // Open an INCOGNITO session: must NEITHER read existing personal memory NOR allow auto-save!
         host.ModelClient.ClearCaptured();
@@ -124,7 +127,11 @@ public sealed class PersonalMemoryProvenanceTests
         var incFrames = await host.ReadSseUntilAsync(token, incognitoSession, 0, f => f.EventType == "turn.completed");
 
         Assert.DoesNotContain(incFrames, f => f.EventType == "memorySaved");
-        Assert.All(host.ModelClient.CapturedRequests, r => Assert.DoesNotContain("以后汇报一律先给三行结论再给表格", r.SystemPrompt));
+        Assert.All(host.ModelClient.CapturedRequests, r =>
+        {
+            Assert.DoesNotContain("以后汇报一律先给三行结论再给表格", r.SystemPrompt);
+            Assert.DoesNotContain("以后汇报一律先给三行结论再给表格", string.Join("\n", r.Messages.Select(m => m.Content)));
+        });
 
         // Turn OFF autoSaveEnabled -> model save_memory blocked, while manual add/edit/export/delete still work!
         using (var prefOff = await host.SendAsync(HttpMethod.Put, "/v1/memories/preferences", token, new { autoSaveEnabled = false }))

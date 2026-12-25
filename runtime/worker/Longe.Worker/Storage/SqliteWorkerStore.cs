@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
 using Microsoft.Data.Sqlite;
@@ -460,6 +461,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await UpgradeRoutineTablesAsync(conn, ct).ConfigureAwait(false);
             await UpgradeEnterpriseMcpToolsAsync(conn, ct).ConfigureAwait(false);
+            await UpgradeMemoryV2TablesAsync(conn, ct).ConfigureAwait(false);
             initialized = true;
         }
         finally
@@ -1642,24 +1644,39 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO memories (
-                    memory_id, tenant_id, client_app_id, account_id, content,
+                    memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                    category, content, content_sha256, pinned, pin_order,
                     source_session_id, source_seq, sensitivity_level, auto_saved, undone,
-                    created_at_utc, updated_at_utc)
+                    time_zone_id, origin_anchors_json, status, superseded_by, consolidation_batch_id,
+                    archived_at_utc, tokens_text, created_at_utc, updated_at_utc)
                 VALUES (
-                    $mid, $tid, $cid, $aid, $content,
+                    $mid, $tid, $cid, $aid, 'global', '',
+                    $cat, $content, $sha, $pin, $po,
                     $ssid, $sseq, $sens, $auto, $undone,
-                    $created, $updated)
+                    $tz, $anc, $status, $sup, $batch,
+                    $arch, $tok, $created, $updated)
                 """;
             cmd.Parameters.AddWithValue("$mid", memory.MemoryId);
             cmd.Parameters.AddWithValue("$tid", memory.TenantId);
             cmd.Parameters.AddWithValue("$cid", memory.ClientAppId);
             cmd.Parameters.AddWithValue("$aid", memory.AccountId);
+            cmd.Parameters.AddWithValue("$cat", SqliteUnifiedMemoryPort.FormatCategory(memory.Category));
             cmd.Parameters.AddWithValue("$content", memory.Content);
+            cmd.Parameters.AddWithValue("$sha", MemoryContentDigest.ComputeSha256(memory.Content));
+            cmd.Parameters.AddWithValue("$pin", memory.Pinned ? 1 : 0);
+            cmd.Parameters.AddWithValue("$po", memory.PinOrder);
             cmd.Parameters.AddWithValue("$ssid", (object?)memory.SourceSessionId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$sseq", (object?)memory.SourceSeq ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$sens", (int)memory.SensitivityLevel);
             cmd.Parameters.AddWithValue("$auto", memory.AutoSaved ? 1 : 0);
             cmd.Parameters.AddWithValue("$undone", memory.Undone ? 1 : 0);
+            cmd.Parameters.AddWithValue("$tz", memory.TimeZoneId);
+            cmd.Parameters.AddWithValue("$anc", (object?)memory.OriginAnchorsJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$status", SqliteUnifiedMemoryPort.FormatStatus(memory.Status));
+            cmd.Parameters.AddWithValue("$sup", (object?)memory.SupersededBy ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$batch", (object?)memory.ConsolidationBatchId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$arch", memory.ArchivedAtUtc.HasValue ? FormatUtc(memory.ArchivedAtUtc.Value) : DBNull.Value);
+            cmd.Parameters.AddWithValue("$tok", MemoryTokenizer.BuildTokensText(memory.Content));
             cmd.Parameters.AddWithValue("$created", FormatUtc(memory.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(memory.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -1680,7 +1697,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = """
             SELECT memory_id, tenant_id, client_app_id, account_id, content,
                    source_session_id, source_seq, sensitivity_level, auto_saved, undone,
-                   created_at_utc, updated_at_utc
+                   created_at_utc, updated_at_utc, category, pinned, pin_order,
+                   time_zone_id, origin_anchors_json, status, superseded_by, consolidation_batch_id, archived_at_utc
             FROM memories
             WHERE memory_id = $mid AND undone = 0
             """;
@@ -1701,9 +1719,10 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = """
             SELECT memory_id, tenant_id, client_app_id, account_id, content,
                    source_session_id, source_seq, sensitivity_level, auto_saved, undone,
-                   created_at_utc, updated_at_utc
+                   created_at_utc, updated_at_utc, category, pinned, pin_order,
+                   time_zone_id, origin_anchors_json, status, superseded_by, consolidation_batch_id, archived_at_utc
             FROM memories
-            WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid AND undone = 0
+            WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid AND undone = 0 AND status = 'active'
             ORDER BY created_at_utc ASC, memory_id ASC
             """;
         cmd.Parameters.AddWithValue("$tid", tenantId);
@@ -1730,10 +1749,12 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE memories
-                SET content = $content, updated_at_utc = $now
+                SET content = $content, content_sha256 = $sha, tokens_text = $tok, updated_at_utc = $now
                 WHERE memory_id = $mid AND undone = 0
                 """;
             cmd.Parameters.AddWithValue("$content", newContent);
+            cmd.Parameters.AddWithValue("$sha", MemoryContentDigest.ComputeSha256(newContent));
+            cmd.Parameters.AddWithValue("$tok", MemoryTokenizer.BuildTokensText(newContent));
             cmd.Parameters.AddWithValue("$now", FormatUtc(now));
             cmd.Parameters.AddWithValue("$mid", memoryId);
             if (await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
@@ -1743,7 +1764,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             select.CommandText = """
                 SELECT memory_id, tenant_id, client_app_id, account_id, content,
                        source_session_id, source_seq, sensitivity_level, auto_saved, undone,
-                       created_at_utc, updated_at_utc
+                       created_at_utc, updated_at_utc, category, pinned, pin_order,
+                       time_zone_id, origin_anchors_json, status, superseded_by, consolidation_batch_id, archived_at_utc
                 FROM memories WHERE memory_id = $mid
                 """;
             select.Parameters.AddWithValue("$mid", memoryId);
@@ -1762,12 +1784,26 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            // R-3 §2 / D-90 Q4: One-click undo and delete physically delete the personal memory row.
+            // R-3 §2 / R-7 §3 / D-90 Q4: One-click undo and delete physically delete the personal memory row AND its vectors.
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM memories WHERE memory_id = $mid";
-            cmd.Parameters.AddWithValue("$mid", memoryId);
-            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using (var vcmd = conn.CreateCommand())
+            {
+                vcmd.Transaction = tx;
+                vcmd.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $mid";
+                vcmd.Parameters.AddWithValue("$mid", memoryId);
+                await vcmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            int removed;
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM memories WHERE memory_id = $mid";
+                cmd.Parameters.AddWithValue("$mid", memoryId);
+                removed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return removed > 0;
         }
         finally
         {
@@ -2196,7 +2232,16 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             AutoSaved: reader.GetInt64(8) != 0,
             Undone: reader.GetInt64(9) != 0,
             CreatedAtUtc: ParseUtc(reader.GetString(10)),
-            UpdatedAtUtc: ParseUtc(reader.GetString(11)));
+            UpdatedAtUtc: ParseUtc(reader.GetString(11)),
+            Category: SqliteUnifiedMemoryPort.ParseCategory(reader.GetString(12)),
+            Pinned: reader.GetInt64(13) != 0,
+            PinOrder: reader.GetInt32(14),
+            TimeZoneId: reader.GetString(15),
+            OriginAnchorsJson: reader.IsDBNull(16) ? null : reader.GetString(16),
+            Status: SqliteUnifiedMemoryPort.ParseStatus(reader.GetString(17)),
+            SupersededBy: reader.IsDBNull(18) ? null : reader.GetString(18),
+            ConsolidationBatchId: reader.IsDBNull(19) ? null : reader.GetString(19),
+            ArchivedAtUtc: reader.IsDBNull(20) ? null : ParseUtc(reader.GetString(20)));
 
     private static string FormatUtc(DateTimeOffset utc) =>
         utc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);

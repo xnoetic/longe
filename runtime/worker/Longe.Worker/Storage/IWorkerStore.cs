@@ -1,3 +1,4 @@
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
 
@@ -10,6 +11,7 @@ namespace Longe.Worker.Storage;
 public interface IWorkerStore
 {
     WorkerDatabaseProvider Provider { get; }
+    IMemoryStorePort UnifiedMemories { get; }
 
     Task InitializeAsync(CancellationToken ct = default);
 
