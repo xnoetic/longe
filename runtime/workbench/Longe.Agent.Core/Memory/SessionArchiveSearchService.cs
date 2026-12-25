@@ -3,17 +3,19 @@ using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Core.Memory;
 
-// M11 (#213), D-102 (3A), Memory R-6, S-7, A-10.
+// M11 (#213), D-102 (3A), D-107, Memory R-6, S-7, A-10.
 // On-demand read-only past-session search tool (`search_past_sessions`) decoupled from personal memory.
 // Enforces:
 // 1. Strict tool parameter schema: `search_past_sessions(query, limit?)` — NEVER exposes cross-project
 //    or cross-client flags to the model (host policy injects desktop cross-project opt-in and server
 //    `crossClientSessionRead`).
-// 2. Incognito exclusion: incognito sessions are NEVER indexed or returned.
+// 2. Incognito & current-session exclusion: incognito sessions and `CurrentSessionId` are NEVER returned (Probe P8).
 // 3. Partition-scoped `skippedHighSensitivitySessions`: counts ONLY high-sensitivity matches inside
 //    the caller's authorized partition/scope (never leaks existence of other projects/clients/accounts).
-// 4. UTF-8 rune-safe truncation: <= 1 KiB per excerpt, <= 8 KiB total tool output, wrapped inside an
-//    explicit non-authoritative `tool_output` fence that CANNOT serve as `save_memory` user provenance.
+// 4. Watermark feedback (Probe P8/W2, D-107 #1): returns `MaxMatchedSensitivityLevel` so callers
+//    monotonically raise the current session's watermark immediately.
+// 5. Context-window snippet extraction around best match (Probe P7), XML fence escaping (Probe P11),
+//    and low-allocation substring prefiltering before tokenization (Probe P13).
 
 public sealed record PastSessionMessageSnippet(
     long Seq,
@@ -37,6 +39,7 @@ public interface ISessionArchiveSource
         MemoryPartition actorPartition,
         bool includeCrossClient,
         bool includeCrossProject,
+        string? excludeSessionId = null,
         CancellationToken ct = default);
 }
 
@@ -73,14 +76,21 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
         if (request.CurrentSessionIncognito || string.IsNullOrWhiteSpace(request.Query))
         {
             var emptyRendered = OpenFence + "（无匹配过往会话）\n" + CloseFence;
-            return new PastSessionSearchResult([], 0, emptyRendered, CoreDigest.Utf8ByteCount(emptyRendered), false);
+            return new PastSessionSearchResult([], 0, emptyRendered, CoreDigest.Utf8ByteCount(emptyRendered), false, SensitivityLevel.Public);
         }
 
-        var queryTokens = MemoryTokenizer.Tokenize(request.Query);
-        if (queryTokens.Count == 0)
+        var rawQueryTokens = MemoryTokenizer.Tokenize(request.Query);
+        var rawHasBigram = rawQueryTokens.Any(MemoryTokenizer.IsCjkBigram);
+        var rawHasAscii = rawQueryTokens.Any(t => t.Length > 0 && !MemoryTokenizer.IsCjkChar(t[0]));
+        var uniqueQueryTerms = rawQueryTokens
+            .Distinct(StringComparer.Ordinal)
+            .Where(t => !MemoryTokenizer.IsQueryStopToken(t))
+            .ToArray();
+
+        if (uniqueQueryTerms.Length == 0)
         {
             var emptyRendered = OpenFence + "（无匹配过往会话）\n" + CloseFence;
-            return new PastSessionSearchResult([], 0, emptyRendered, CoreDigest.Utf8ByteCount(emptyRendered), false);
+            return new PastSessionSearchResult([], 0, emptyRendered, CoreDigest.Utf8ByteCount(emptyRendered), false, SensitivityLevel.Public);
         }
 
         var effectiveLimit = Math.Clamp(
@@ -92,20 +102,24 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             request.ActorPartition,
             includeCrossClient: request.ActorPartition.HostKind == MemoryHostKind.Server && request.CrossClientSessionRead,
             includeCrossProject: request.ActorPartition.HostKind == MemoryHostKind.Desktop && request.AllowCrossProjectFromHostPolicy,
-            ct).ConfigureAwait(false);
+            excludeSessionId: request.CurrentSessionId,
+            ct: ct).ConfigureAwait(false);
 
-        var uniqueQueryTerms = queryTokens.Distinct(StringComparer.Ordinal).ToArray();
         var scoredAuthorized = new List<(PastSessionRecord Session, double Score, string BestSnippet)>();
         var skippedHighSensitivityInPartition = 0;
 
         foreach (var session in candidates)
         {
-            // R-6 §1: Incognito past sessions are NEVER visible and NEVER counted.
+            // R-6 §1 / Probe P8: Current session and incognito past sessions are NEVER visible and NEVER counted.
             if (session.Incognito)
                 continue;
+            if (!string.IsNullOrWhiteSpace(request.CurrentSessionId) &&
+                string.Equals(session.SessionId, request.CurrentSessionId, StringComparison.Ordinal))
+            {
+                continue;
+            }
 
             // R-1 / R-6 §2–§3: Partition / project / cross-client hard boundary check FIRST.
-            // Unauthorized sessions are dropped silently without incrementing skippedHighSensitivitySessions!
             var partitionAllowed = MemoryPolicyDecisions.CanAccessPartition(
                 request.ActorPartition,
                 session.OwnerPartition,
@@ -117,7 +131,7 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             if (!partitionAllowed)
                 continue;
 
-            var (score, bestSnippet) = ScoreSession(session, uniqueQueryTerms);
+            var (score, bestSnippet) = ScoreSession(session, uniqueQueryTerms, rawHasBigram, rawHasAscii);
             if (score <= 0.0)
                 continue;
 
@@ -151,6 +165,7 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
         var remainingTotalBytes = Math.Max(0, MemoryPolicyDecisions.PastSessionTotalMaxBytes - fenceOverhead - skipNoticeBytes);
 
         var matches = new List<PastSessionExcerpt>(ordered.Length);
+        var matchedWatermarks = new List<SensitivityLevel>(ordered.Length);
         var body = new StringBuilder();
         var truncated = false;
 
@@ -159,26 +174,28 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             var isCrossClientReadOnly = request.ActorPartition.HostKind == MemoryHostKind.Server &&
                 !string.Equals(request.ActorPartition.ClientAppId, session.OwnerPartition.ClientAppId, StringComparison.Ordinal);
 
-            var clippedExcerpt = ClipUtf8ByRune(rawSnippet, MemoryPolicyDecisions.PastSessionExcerptMaxBytes, out var excerptClipped);
+            // Probe P7 + P11: Extract context window around matched terms first, then sanitize against fence breakout!
+            var safeTitle = MemoryPromptProjector.SanitizeFenceText(session.Title);
+            var safeRawSnippet = MemoryPromptProjector.SanitizeFenceText(rawSnippet);
+            var windowed = ExtractMatchWindowUtf8(safeRawSnippet, uniqueQueryTerms, MemoryPolicyDecisions.PastSessionExcerptMaxBytes, out var excerptClipped);
             if (excerptClipped) truncated = true;
 
             var scopeKindStr = session.OwnerPartition.ScopeKind == MemoryScopeKind.Project ? "project" : "global";
             var header = isCrossClientReadOnly
-                ? $"- [session={session.SessionId} | title={session.Title} | originClientAppId={session.OwnerPartition.ClientAppId} | readOnly=true | updated={session.UpdatedAtUtc:yyyy-MM-dd}]\n  "
-                : $"- [session={session.SessionId} | title={session.Title} | originClientAppId={session.OwnerPartition.ClientAppId} | readOnly=true | scope={scopeKindStr} | updated={session.UpdatedAtUtc:yyyy-MM-dd}]\n  ";
+                ? $"- [session={session.SessionId} | title={safeTitle} | originClientAppId={session.OwnerPartition.ClientAppId} | readOnly=true | updated={session.UpdatedAtUtc:yyyy-MM-dd}]\n  "
+                : $"- [session={session.SessionId} | title={safeTitle} | originClientAppId={session.OwnerPartition.ClientAppId} | readOnly=true | scope={scopeKindStr} | updated={session.UpdatedAtUtc:yyyy-MM-dd}]\n  ";
 
-            var fullEntry = header + clippedExcerpt + "\n";
+            var fullEntry = header + windowed + "\n";
             var entryBytes = CoreDigest.Utf8ByteCount(fullEntry);
 
             if (entryBytes > remainingTotalBytes)
             {
-                // Try clipping the excerpt further to fit the remaining total budget if enough room remains for header + meaningful text.
                 var headerBytes = CoreDigest.Utf8ByteCount(header) + 1;
                 var availForExcerpt = remainingTotalBytes - headerBytes;
                 if (availForExcerpt >= 32)
                 {
-                    clippedExcerpt = ClipUtf8ByRune(clippedExcerpt, availForExcerpt, out _);
-                    fullEntry = header + clippedExcerpt + "\n";
+                    windowed = ExtractMatchWindowUtf8(safeRawSnippet, uniqueQueryTerms, availForExcerpt, out _);
+                    fullEntry = header + windowed + "\n";
                     entryBytes = CoreDigest.Utf8ByteCount(fullEntry);
                     truncated = true;
                 }
@@ -198,6 +215,7 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             body.Append(fullEntry);
             remainingTotalBytes -= entryBytes;
 
+            matchedWatermarks.Add(session.WatermarkLevel);
             matches.Add(new PastSessionExcerpt(
                 SessionId: session.SessionId,
                 Title: session.Title,
@@ -206,7 +224,7 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
                 ScopeKind: scopeKindStr,
                 ScopeId: session.OwnerPartition.NormalizedScopeId,
                 UpdatedAtUtc: session.UpdatedAtUtc,
-                Excerpt: clippedExcerpt));
+                Excerpt: windowed));
         }
 
         if (matches.Count == 0 && body.Length == 0)
@@ -224,12 +242,68 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             truncated = true;
         }
 
+        var maxMatchedWatermark = MemoryPolicyDecisions.PastSessionSearchWatermark(SensitivityLevel.Public, matchedWatermarks);
         return new PastSessionSearchResult(
             Matches: matches,
             SkippedHighSensitivitySessions: skippedHighSensitivityInPartition,
             RenderedFenceOutput: rendered,
             TotalOutputBytes: totalBytes,
-            Truncated: truncated);
+            Truncated: truncated,
+            MaxMatchedSensitivityLevel: maxMatchedWatermark);
+    }
+
+    /// <summary>
+    /// Probe P7: Extracts a UTF-8 rune-safe context window centered around the highest-priority matched
+    /// query term inside <paramref name="text"/>, guaranteeing hits near the end of long messages stay visible.
+    /// </summary>
+    public static string ExtractMatchWindowUtf8(
+        string text,
+        IReadOnlyList<string> queryTerms,
+        int maxBytes,
+        out bool wasTruncated)
+    {
+        wasTruncated = false;
+        if (string.IsNullOrEmpty(text) || maxBytes <= 0)
+        {
+            wasTruncated = !string.IsNullOrEmpty(text);
+            return string.Empty;
+        }
+
+        if (CoreDigest.Utf8ByteCount(text) <= maxBytes)
+            return text;
+
+        var matchPos = FindBestMatchCharIndex(text, queryTerms);
+        if (matchPos <= 0)
+            return ClipUtf8ByRune(text, maxBytes, out wasTruncated);
+
+        wasTruncated = true;
+        const string ellipsis = "…";
+        var ellipsisBytes = CoreDigest.Utf8ByteCount(ellipsis);
+
+        // Walk back ~25% of maxBytes in UTF-8 bytes before matchPos (aligned on Rune boundary).
+        var targetLeadBytes = Math.Max(32, (maxBytes - ellipsisBytes * 2) / 4);
+        var startIdx = matchPos;
+        var leadBytes = 0;
+        while (startIdx > 0)
+        {
+            var prev = startIdx - 1;
+            if (char.IsLowSurrogate(text[prev]) && prev > 0 && char.IsHighSurrogate(text[prev - 1]))
+                prev--;
+
+            var runeLen = Rune.TryGetRuneAt(text, prev, out var r) ? r.Utf8SequenceLength : 1;
+            if (leadBytes + runeLen > targetLeadBytes)
+                break;
+
+            leadBytes += runeLen;
+            startIdx = prev;
+        }
+
+        if (startIdx == 0)
+            return ClipUtf8ByRune(text, maxBytes, out wasTruncated);
+
+        var availAfterLeadEllipsis = Math.Max(0, maxBytes - ellipsisBytes);
+        var tail = ClipUtf8ByRune(text[startIdx..], availAfterLeadEllipsis, out _);
+        return ellipsis + tail;
     }
 
     /// <summary>
@@ -270,36 +344,74 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
         return sb.ToString();
     }
 
+    private static int FindBestMatchCharIndex(string text, IReadOnlyList<string> queryTerms)
+    {
+        // Prefer longest/strongest terms first (e.g. full error codes / CJK bigrams before single CJK chars).
+        foreach (var term in queryTerms
+                     .OrderByDescending(t => t.Length)
+                     .ThenBy(t => t, StringComparer.Ordinal))
+        {
+            if (term.Length == 0) continue;
+            var idx = text.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+                return idx;
+        }
+        return -1;
+    }
+
     private static (double Score, string BestSnippet) ScoreSession(
         PastSessionRecord session,
-        string[] uniqueQueryTerms)
+        string[] uniqueQueryTerms,
+        bool queryHasBigram,
+        bool queryHasAscii)
     {
-        var queryHasBigram = uniqueQueryTerms.Any(MemoryTokenizer.IsCjkBigram);
-        var queryHasAscii = uniqueQueryTerms.Any(t => t.Length > 0 && !MemoryTokenizer.IsCjkChar(t[0]));
+        double bestMsgScore = 0.0;
+        string? bestMsgContent = null;
 
-        double bestScore = 0.0;
-        string bestSnippet = session.Title;
-
-        // Score title
-        var titleScore = ScoreText(session.Title, uniqueQueryTerms, queryHasBigram, queryHasAscii) * 1.2;
-        if (titleScore > bestScore)
-        {
-            bestScore = titleScore;
-            bestSnippet = session.Messages.Count > 0 ? session.Messages[^1].Content : session.Title;
-        }
-
-        // Score each message and pick the highest-scoring excerpt
         foreach (var msg in session.Messages)
         {
             var msgScore = ScoreText(msg.Content, uniqueQueryTerms, queryHasBigram, queryHasAscii);
-            if (msgScore > bestScore)
+            if (msgScore > bestMsgScore)
             {
-                bestScore = msgScore;
-                bestSnippet = msg.Content;
+                bestMsgScore = msgScore;
+                bestMsgContent = msg.Content;
             }
         }
 
+        var titleScore = ScoreText(session.Title, uniqueQueryTerms, queryHasBigram, queryHasAscii) * 1.2;
+        var bestScore = Math.Max(titleScore, bestMsgScore);
+        if (bestScore <= 0.0)
+            return (0.0, string.Empty);
+
+        // Probe P7: Always prefer the highest-scoring message when any message matched;
+        // if ONLY the title matched, pick the first substantial user message (NOT the trailing "好的，谢谢"!).
+        string bestSnippet;
+        if (bestMsgContent is not null)
+        {
+            bestSnippet = bestMsgContent;
+        }
+        else
+        {
+            var firstSubstantial = session.Messages.FirstOrDefault(m =>
+                string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(m.Content))
+                ?? session.Messages.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.Content));
+            bestSnippet = firstSubstantial is not null
+                ? $"{session.Title}：{firstSubstantial.Content}"
+                : session.Title;
+        }
+
         return (bestScore, MemoryContentDigest.NormalizeWhitespace(bestSnippet));
+    }
+
+    private static bool QuickPrefilterContainsAnyTerm(string text, string[] uniqueQueryTerms)
+    {
+        foreach (var q in uniqueQueryTerms)
+        {
+            if (q.Length > 0 && text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+        }
+        return false;
     }
 
     private static double ScoreText(
@@ -308,6 +420,13 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
         bool queryHasBigram,
         bool queryHasAscii)
     {
+        if (string.IsNullOrWhiteSpace(text))
+            return 0.0;
+
+        // Probe P13: Zero-allocation prefilter skips tokenizing unrelated long messages!
+        if (!QuickPrefilterContainsAnyTerm(text, uniqueQueryTerms))
+            return 0.0;
+
         var tokens = MemoryTokenizer.Tokenize(text);
         if (tokens.Count == 0) return 0.0;
 
@@ -336,7 +455,7 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             }
         }
 
-        if (!matchedStrong && (queryHasBigram || queryHasAscii) && matchedUnigrams < 2)
+        if (!matchedStrong && (queryHasBigram || queryHasAscii) && matchedUnigrams < 3)
             return 0.0;
 
         return score;

@@ -5,20 +5,25 @@ using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Core.Memory;
 
-// M11 (#212), D-102, Memory R-3, R-4, S-2, S-3, A-3, A-4, A-5, A-6.
+// M11 (#212), D-102, D-107, Memory R-3, R-4, S-2, S-3, A-3, A-4, A-5, A-6.
 // KV-cache-friendly two-layer memory projector:
 // - Decouples dynamic memory from System Prompt Layer 3 so the fixed System Prompt prefix stays static.
-// - Persists ONLY reference-only snapshots (`[{memoryId, updatedAtUtc, contentSha256, sensitivityLevel}]`)
+// - Persists ONLY reference-only snapshots (`[{memoryId, updatedAtUtc, contentSha256, renderSha256, sensitivityLevel}]`)
 //   in session hash chains (`pinned_memory_snapshot` & `memory_recall_snapshot`), NEVER writing memory prose
 //   or rendered text to session logs (zero residual prose after physical delete / one-click undo).
 // - Runs BOTH pinned and recall snapshots through the single unified live eviction gate
 //   (`MemoryPolicyDecisions.CanReplaySnapshotItem`) on every turn before sending to a model.
-// - Resets dynamic recall deduplication at the latest `compaction_summary` sequence number.
+// - Discards pre-compaction snapshots at `LastCompactionSummarySeq` and re-freezes Pinned Core cleanly (Probes P3 & W1).
+// - Emits mid-session newly pinned / edited pinned deltas as `MemorySnapshotKind.Pinned` snapshots so they
+//   NEVER duplicate across turns and are evicted immediately on unpin (Probe P1).
+// - Enforces cumulative total memory budget `min(32 KiB, 10%)` across ALL surviving replayed snapshots +
+//   new pinned + new recall blocks (Probe P2, D-107 #2).
+// - Sanitizes memory prose against XML fence breakout and newline list-item spoofing (Probe P11).
 // - Strips ALL memory layers (0 items) for desktop cold review, server cold review, and Liupei cold read.
 
 /// <summary>
 /// Reference-only serializer for session log snapshots (`pinned_memory_snapshot` &amp; `memory_recall_snapshot`).
-/// Strictly emits only `{memoryId, updatedAtUtc, contentSha256, sensitivityLevel}` and NEVER memory prose.
+/// Strictly emits only references &amp; digests and NEVER memory prose.
 /// </summary>
 public static class MemorySnapshotCodec
 {
@@ -76,6 +81,35 @@ public sealed class MemoryPromptProjector(
     }
 
     /// <summary>
+    /// Probe P11: Sanitizes untrusted memory prose so closing tags (`&lt;/personal_memory&gt;`, `&lt;system&gt;`)
+    /// or raw newlines (`\n- [mem_...]`) can never break out of the non-authoritative fence or spoof entries.
+    /// </summary>
+    public static string SanitizeFenceText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        var trimmed = text.Trim();
+        var sb = new StringBuilder(trimmed.Length);
+        var lastWasNewline = false;
+        foreach (var ch in trimmed)
+        {
+            if (ch is '\r' or '\n')
+            {
+                if (!lastWasNewline && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    lastWasNewline = true;
+                }
+                continue;
+            }
+            lastWasNewline = false;
+            if (ch == '<') sb.Append("&lt;");
+            else if (ch == '>') sb.Append("&gt;");
+            else sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
     /// Pure deterministic renderer for a single memory line (R-3 §2–§3).
     /// Produces byte-for-byte identical output for an unchanged live memory record, preserving KV Cache.
     /// </summary>
@@ -104,12 +138,21 @@ public sealed class MemoryPromptProjector(
             for (var i = 0; i < anchorMeta.Anchors.Count; i++)
             {
                 if (i > 0) sb.Append("、");
-                sb.Append(anchorMeta.Anchors[i].Phrase).Append('=').Append(anchorMeta.Anchors[i].ResolvedDate);
+                sb.Append(SanitizeFenceText(anchorMeta.Anchors[i].Phrase))
+                  .Append('=')
+                  .Append(SanitizeFenceText(anchorMeta.Anchors[i].ResolvedDate));
             }
         }
-        sb.Append("] ").Append(mem.Content.Trim()).Append('\n');
+        sb.Append("] ").Append(SanitizeFenceText(mem.Content)).Append('\n');
         return sb.ToString();
     }
+
+    /// <summary>Probe P12: Deterministic digest of the exact rendered memory line (covers category, anchors, and formatting).</summary>
+    public static string ComputeRenderSha256(MemoryRecord mem) =>
+        CoreDigest.Sha256Hex(FormatMemoryLine(mem));
+
+    public static MemorySnapshotRef ToSnapshotRefWithRender(MemoryRecord mem) =>
+        new(mem.MemoryId, mem.UpdatedAtUtc, mem.ContentSha256, mem.SensitivityLevel, ComputeRenderSha256(mem));
 
     public async Task<MemoryProjectionResult> ProjectTurnAsync(
         MemoryProjectionRequest request,
@@ -139,8 +182,15 @@ public sealed class MemoryPromptProjector(
         var pinnedBudget = Math.Min(MemoryPolicyDecisions.PinnedCoreMaxBytes, totalBudget);
         var nowUtc = request.AsOfUtc ?? clock.GetUtcNow();
 
-        // Collect all IDs referenced in prior snapshots and load their current live states in one batch.
-        var allPriorIds = request.PriorSnapshots
+        // Probes P3 & W1 / R-4 §5: Drop ALL snapshots at or before LastCompactionSummarySeq!
+        // Pre-compaction recalls are gone after compaction, and Pinned Core will be cleanly re-frozen in Step 2.
+        var activeSnapshots = request.PriorSnapshots
+            .Where(s => !request.LastCompactionSummarySeq.HasValue || s.SequenceNumber > request.LastCompactionSummarySeq.Value)
+            .OrderBy(s => s.SequenceNumber)
+            .ToArray();
+
+        // Collect all IDs referenced in active post-compaction snapshots and load their current live states in one batch.
+        var allPriorIds = activeSnapshots
             .SelectMany(s => s.Entries.Select(e => e.MemoryId))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
@@ -150,25 +200,13 @@ public sealed class MemoryPromptProjector(
             : new Dictionary<string, MemoryRecord>(StringComparer.Ordinal);
 
         // ====================================================================
-        // Step 1: Replay prior pinned & recall snapshots via unified live gate
+        // Step 1: Replay active post-compaction pinned & recall snapshots via unified live gate
         // ====================================================================
-        var replayedBlocks = new List<ReplayedSnapshotBlock>(request.PriorSnapshots.Count);
-        var replayedPinnedIds = new HashSet<string>(StringComparer.Ordinal);
-        var dedupIds = new HashSet<string>(StringComparer.Ordinal);
+        var replayedBlocks = new List<ReplayedSnapshotBlock>(activeSnapshots.Length);
         var skippedHighSensIds = new HashSet<string>(StringComparer.Ordinal);
-        var highestSensitivity = SensitivityLevel.Public;
-        var hasPriorPinnedSnapshot = false;
-        var pinnedBytesUsed = 0;
 
-        var orderedSnapshots = request.PriorSnapshots
-            .OrderBy(s => s.SequenceNumber)
-            .ToArray();
-
-        foreach (var snap in orderedSnapshots)
+        foreach (var snap in activeSnapshots)
         {
-            if (snap.Kind == MemorySnapshotKind.Pinned)
-                hasPriorPinnedSnapshot = true;
-
             var surviving = new List<MemoryRecord>(snap.Entries.Count);
             var evictedCount = 0;
             var blockSkippedHighSens = 0;
@@ -183,8 +221,12 @@ public sealed class MemoryPromptProjector(
                     incognito: request.SessionIncognito,
                     crossClientSessionRead: false,
                     allowCrossProjectArchiveSearch: false);
+
+                // Probe P12: Verify BOTH normalized ContentSha256 and RenderSha256 (when stored) so category/whitespace edits evict!
                 var hashMatches = existsLive &&
-                    string.Equals(live!.ContentSha256, entry.ContentSha256, StringComparison.Ordinal);
+                    string.Equals(live!.ContentSha256, entry.ContentSha256, StringComparison.Ordinal) &&
+                    (string.IsNullOrEmpty(entry.RenderSha256) ||
+                     string.Equals(ComputeRenderSha256(live), entry.RenderSha256, StringComparison.Ordinal));
 
                 var check = new MemorySnapshotReplayCheck(
                     Kind: snap.Kind,
@@ -200,26 +242,10 @@ public sealed class MemoryPromptProjector(
                 if (MemoryPolicyDecisions.CanReplaySnapshotItem(request.Mode, check))
                 {
                     surviving.Add(live!);
-                    highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, live!.SensitivityLevel);
-
-                    if (snap.Kind == MemorySnapshotKind.Pinned)
-                    {
-                        replayedPinnedIds.Add(live.MemoryId);
-                        dedupIds.Add(live.MemoryId);
-                    }
-                    else
-                    {
-                        // R-4 §5 / A-4: Dynamic recall deduplication resets at the latest compaction_summary!
-                        var afterCompaction = !request.LastCompactionSummarySeq.HasValue ||
-                                              snap.SequenceNumber > request.LastCompactionSummarySeq.Value;
-                        if (afterCompaction)
-                            dedupIds.Add(live.MemoryId);
-                    }
                 }
                 else
                 {
                     evictedCount++;
-                    // Track over-watermark skips specifically for user notification ("少带了 N 条").
                     if (existsLive &&
                         partitionAllowed &&
                         MemoryPolicyDecisions.IsStatusInjectable(live!.Status) &&
@@ -234,9 +260,6 @@ public sealed class MemoryPromptProjector(
             }
 
             var rendered = surviving.Count > 0 ? RenderFenceBlock(snap.Kind, surviving) : string.Empty;
-            if (snap.Kind == MemorySnapshotKind.Pinned && rendered.Length > 0)
-                pinnedBytesUsed += CoreDigest.Utf8ByteCount(rendered);
-
             replayedBlocks.Add(new ReplayedSnapshotBlock(
                 SequenceNumber: snap.SequenceNumber,
                 Kind: snap.Kind,
@@ -246,9 +269,67 @@ public sealed class MemoryPromptProjector(
                 SkippedHighSensitivityCount: blockSkippedHighSens));
         }
 
+        // Probe P2 / D-107 #2: Enforce cumulative total memory budget across ALL surviving replayed snapshots!
+        // If prior snapshots exceed totalBudget (e.g. switched to smaller context window), evict oldest Recall blocks first,
+        // then oldest Pinned blocks if still needed.
+        var replayedBytes = replayedBlocks.Sum(b => b.RenderedBlock.Length > 0 ? CoreDigest.Utf8ByteCount(b.RenderedBlock) : 0);
+        var skippedBudgetCount = 0;
+
+        if (replayedBytes > totalBudget)
+        {
+            for (var i = 0; i < replayedBlocks.Count && replayedBytes > totalBudget; i++)
+            {
+                var blk = replayedBlocks[i];
+                if (blk.Kind != MemorySnapshotKind.Recall || blk.RenderedBlock.Length == 0) continue;
+                replayedBytes -= CoreDigest.Utf8ByteCount(blk.RenderedBlock);
+                skippedBudgetCount += blk.SurvivingMemories.Count;
+                replayedBlocks[i] = blk with
+                {
+                    SurvivingMemories = [],
+                    RenderedBlock = string.Empty,
+                    EvictedCount = blk.EvictedCount + blk.SurvivingMemories.Count
+                };
+            }
+
+            for (var i = 0; i < replayedBlocks.Count && replayedBytes > totalBudget; i++)
+            {
+                var blk = replayedBlocks[i];
+                if (blk.Kind != MemorySnapshotKind.Pinned || blk.RenderedBlock.Length == 0) continue;
+                replayedBytes -= CoreDigest.Utf8ByteCount(blk.RenderedBlock);
+                skippedBudgetCount += blk.SurvivingMemories.Count;
+                replayedBlocks[i] = blk with
+                {
+                    SurvivingMemories = [],
+                    RenderedBlock = string.Empty,
+                    EvictedCount = blk.EvictedCount + blk.SurvivingMemories.Count
+                };
+            }
+        }
+
+        var replayedPinnedIds = new HashSet<string>(StringComparer.Ordinal);
+        var dedupIds = new HashSet<string>(StringComparer.Ordinal);
+        var highestSensitivity = SensitivityLevel.Public;
+        var pinnedBytesUsed = 0;
+
+        foreach (var blk in replayedBlocks)
+        {
+            if (blk.RenderedBlock.Length == 0) continue;
+            var blkBytes = CoreDigest.Utf8ByteCount(blk.RenderedBlock);
+            if (blk.Kind == MemorySnapshotKind.Pinned)
+                pinnedBytesUsed += blkBytes;
+
+            foreach (var mem in blk.SurvivingMemories)
+            {
+                highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, mem.SensitivityLevel);
+                dedupIds.Add(mem.MemoryId);
+                if (blk.Kind == MemorySnapshotKind.Pinned)
+                    replayedPinnedIds.Add(mem.MemoryId);
+            }
+        }
+
         // ====================================================================
-        // Step 2: Pinned Core (Turn 1 freezes pinned_memory_snapshot; later turns
-        //         inject newly pinned / edited pinned deltas into this turn)
+        // Step 2: Pinned Core (Turn 1 / post-compaction freezes pinned_memory_snapshot;
+        //         Turn 2+ emits newly pinned / edited pinned deltas as Pinned snapshots — Probe P1)
         // ====================================================================
         var livePinnedCandidates = await store.ListMemoriesAsync(
             new MemoryQueryFilter(
@@ -284,59 +365,42 @@ public sealed class MemoryPromptProjector(
             eligiblePinned.Add(m);
         }
 
+        var remainingTotalBudget = Math.Max(0, totalBudget - replayedBytes);
         var newPinnedMemories = new List<MemoryRecord>();
-        var deltaPinnedForCurrentTurn = new List<MemoryRecord>();
-        var skippedBudgetCount = 0;
+        var pinnedFenceOverhead = CoreDigest.Utf8ByteCount(PinnedOpenFence) + CoreDigest.Utf8ByteCount(PinnedCloseFence);
+        var maxNewPinnedBlockBytes = Math.Min(Math.Max(0, pinnedBudget - pinnedBytesUsed), remainingTotalBudget);
+        var remainingPinnedContentBytes = Math.Max(0, maxNewPinnedBlockBytes - pinnedFenceOverhead);
 
-        if (!hasPriorPinnedSnapshot)
+        foreach (var pin in eligiblePinned)
         {
-            // Turn 1: pack pinned core strictly within 2 KiB cap (and total budget).
-            var pinnedFenceOverhead = CoreDigest.Utf8ByteCount(PinnedOpenFence) + CoreDigest.Utf8ByteCount(PinnedCloseFence);
-            var remainingPinned = Math.Max(0, pinnedBudget - pinnedFenceOverhead);
+            if (replayedPinnedIds.Contains(pin.MemoryId))
+                continue;
 
-            foreach (var pin in eligiblePinned)
+            var lineBytes = CoreDigest.Utf8ByteCount(FormatMemoryLine(pin));
+            if (lineBytes > remainingPinnedContentBytes)
             {
-                var lineBytes = CoreDigest.Utf8ByteCount(FormatMemoryLine(pin));
-                if (lineBytes > remainingPinned)
-                {
-                    skippedBudgetCount++;
-                    continue;
-                }
-                newPinnedMemories.Add(pin);
-                dedupIds.Add(pin.MemoryId);
-                remainingPinned -= lineBytes;
-                highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, pin.SensitivityLevel);
+                skippedBudgetCount++;
+                continue;
             }
-        }
-        else
-        {
-            // Turn 2+: DO NOT rewrite Turn 1 pinned snapshot prefix; feed newly pinned or edited pinned items as turn deltas.
-            var remainingPinnedDelta = Math.Max(0, pinnedBudget - pinnedBytesUsed);
-            foreach (var pin in eligiblePinned)
-            {
-                if (replayedPinnedIds.Contains(pin.MemoryId))
-                    continue;
 
-                var lineBytes = CoreDigest.Utf8ByteCount(FormatMemoryLine(pin));
-                if (lineBytes > remainingPinnedDelta)
-                {
-                    skippedBudgetCount++;
-                    continue;
-                }
-                deltaPinnedForCurrentTurn.Add(pin);
-                dedupIds.Add(pin.MemoryId);
-                remainingPinnedDelta -= lineBytes;
-            }
+            newPinnedMemories.Add(pin);
+            dedupIds.Add(pin.MemoryId);
+            remainingPinnedContentBytes -= lineBytes;
+            highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, pin.SensitivityLevel);
         }
 
         string? newPinnedBlock = newPinnedMemories.Count > 0
             ? RenderFenceBlock(MemorySnapshotKind.Pinned, newPinnedMemories)
             : null;
-        if (newPinnedBlock is not null)
-            pinnedBytesUsed += CoreDigest.Utf8ByteCount(newPinnedBlock);
+        var newPinnedBytes = newPinnedBlock is not null ? CoreDigest.Utf8ByteCount(newPinnedBlock) : 0;
+        pinnedBytesUsed += newPinnedBytes;
+        remainingTotalBudget = Math.Max(0, remainingTotalBudget - newPinnedBytes);
 
         // ====================================================================
-        // Step 3: Per-turn dynamic recall Top-K within remaining total budget
+        // Step 3: Per-turn dynamic recall Top-K within remaining cumulative total budget
+        // Note (#212 item 5): ExcludePinned = false so pinned items that overflowed the 2 KiB
+        // pinned cap can still be dynamically recalled by relevance; already-included pinned items
+        // are already excluded via `dedupIds`.
         // ====================================================================
         var retrieval = await retriever.RetrieveAsync(new MemoryRetrievalRequest(
             ActorPartition: request.ActorPartition,
@@ -345,31 +409,33 @@ public sealed class MemoryPromptProjector(
             SessionIncognito: request.SessionIncognito,
             TopK: request.RecallTopK,
             ExcludeMemoryIds: dedupIds,
-            ExcludePinned: true,
+            ExcludePinned: false,
             AsOfUtc: nowUtc,
             CurrentTurnUserInputSensitivity: request.CurrentTurnUserInputSensitivity,
             CurrentTurnMaxAttachmentSensitivity: request.CurrentTurnMaxAttachmentSensitivity,
             SessionWatermark: request.SessionWatermark), ct).ConfigureAwait(false);
 
-        var combinedCurrentTurnCandidates = new List<MemoryRecord>(deltaPinnedForCurrentTurn.Count + retrieval.Hits.Count);
-        combinedCurrentTurnCandidates.AddRange(deltaPinnedForCurrentTurn);
-        foreach (var hit in retrieval.Hits)
-            combinedCurrentTurnCandidates.Add(hit.Record);
+        if (retrieval.SkippedHighSensitivityMemoryIds is not null)
+        {
+            foreach (var id in retrieval.SkippedHighSensitivityMemoryIds)
+                skippedHighSensIds.Add(id);
+        }
 
         var recallFenceOverhead = CoreDigest.Utf8ByteCount(RecallOpenFence) + CoreDigest.Utf8ByteCount(RecallCloseFence);
-        var remainingTotalForRecall = Math.Max(0, totalBudget - pinnedBytesUsed - recallFenceOverhead);
-        var selectedRecall = new List<MemoryRecord>(combinedCurrentTurnCandidates.Count);
+        var remainingRecallContentBytes = Math.Max(0, remainingTotalBudget - recallFenceOverhead);
+        var selectedRecall = new List<MemoryRecord>(retrieval.Hits.Count);
 
-        foreach (var mem in combinedCurrentTurnCandidates)
+        foreach (var hit in retrieval.Hits)
         {
+            var mem = hit.Record;
             var lineBytes = CoreDigest.Utf8ByteCount(FormatMemoryLine(mem));
-            if (lineBytes > remainingTotalForRecall)
+            if (lineBytes > remainingRecallContentBytes)
             {
                 skippedBudgetCount++;
                 continue;
             }
             selectedRecall.Add(mem);
-            remainingTotalForRecall -= lineBytes;
+            remainingRecallContentBytes -= lineBytes;
             highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, mem.SensitivityLevel);
         }
 
@@ -378,21 +444,18 @@ public sealed class MemoryPromptProjector(
             : null;
         var newRecallBytes = newRecallBlock is not null ? CoreDigest.Utf8ByteCount(newRecallBlock) : 0;
 
-        // Avoid double-counting high-sensitivity skips between retrieval and pinned/replay checks
-        var totalSkippedHighSens = Math.Max(skippedHighSensIds.Count, retrieval.SkippedHighSensitivityCount);
-        if (skippedHighSensIds.Count > 0 && retrieval.SkippedHighSensitivityCount > 0)
-        {
-            // Retrieval excluded pinned & dedupIds, so non-pinned high-sens items skipped during retrieval are disjoint from live surviving replay items.
-            totalSkippedHighSens = skippedHighSensIds.Count + retrieval.SkippedHighSensitivityCount;
-        }
+        // Deduplicated high-sensitivity skip count across replay + pinned + dynamic retrieval (#212 item 5).
+        var totalSkippedHighSens = retrieval.SkippedHighSensitivityMemoryIds is not null
+            ? skippedHighSensIds.Count
+            : Math.Max(skippedHighSensIds.Count, retrieval.SkippedHighSensitivityCount);
 
         return new MemoryProjectionResult(
             ReplayedSnapshots: replayedBlocks,
-            NewPinnedSnapshotRefs: newPinnedMemories.Select(m => m.ToSnapshotRef()).ToArray(),
+            NewPinnedSnapshotRefs: newPinnedMemories.Select(ToSnapshotRefWithRender).ToArray(),
             NewPinnedBlock: newPinnedBlock,
-            NewRecallSnapshotRefs: selectedRecall.Select(m => m.ToSnapshotRef()).ToArray(),
+            NewRecallSnapshotRefs: selectedRecall.Select(ToSnapshotRefWithRender).ToArray(),
             NewRecallBlock: newRecallBlock,
-            TotalMemoryBytesUsed: pinnedBytesUsed + newRecallBytes,
+            TotalMemoryBytesUsed: replayedBytes + newPinnedBytes + newRecallBytes,
             TotalMemoryBudgetBytes: totalBudget,
             PinnedBytesUsed: pinnedBytesUsed,
             SkippedHighSensitivityCount: totalSkippedHighSens,
