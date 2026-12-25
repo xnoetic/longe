@@ -62,6 +62,7 @@ internal static class ServiceProtocol
             [(false, "search")] = "sessions@1",
             [(false, "reference")] = "sessions@1",
             [(false, "organize")] = "sessions@1",
+            [(false, "organization")] = "sessions@1",
             [(false, "fork")] = "sessions@1",
             [(false, "create")] = "sessions@1",
             [(false, "snapshot")] = "sessions@1",

@@ -166,10 +166,10 @@ internal sealed record OrganizationSnapshot(
 internal sealed record GroupDisbandSnapshot(
     string GroupId,
     string Name,
-    string? PreferredTagId,
-    bool Pinned,
-    string[] MemberSessionIds,
-    DateTimeOffset CreatedAt);
+    string? PreferredTagId = null,
+    bool Pinned = false,
+    string[]? MemberSessionIds = null,
+    DateTimeOffset CreatedAt = default);
 
 internal sealed record LinkProjectOrgSyncResult(
     bool Detached,

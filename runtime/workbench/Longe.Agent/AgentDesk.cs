@@ -96,6 +96,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly DeskBinding binding;
     private readonly TimeProvider time;
     private readonly Journal log;
+    private readonly SessionOrganization org;
     private readonly DocumentService documents;
     private readonly ArtifactStore artifacts;
     private readonly Dictionary<string,IModel> adapters;
@@ -142,7 +143,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
         int? inlineToolBytes=null,int? inlineToolLines=null,
         Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null,
-        UsageService? usageService=null)
+        UsageService? usageService=null,
+        Action<string>? orgFault=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
@@ -155,6 +157,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         IReadOnlyList<string> owners=app.Owners is null ? new[]{app.Identity} :
             [..app.Owners.Append(app.Identity).Distinct(StringComparer.Ordinal)];
         log=journal ?? new Journal(app.Store,app.Identity,time,owners,app.Storage);
+        org=new SessionOrganization(log.DirectoryPath,log.Own,binding.Space,time){ Fault=orgFault };
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
         artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity,owners);
         inlineToolOutputBytes=inlineToolBytes;
@@ -190,6 +193,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"reference")=>Reference(input.Input<ReferenceInput>()),
                     (false,"search")=>Search(input.Input<SearchInput>()),
                     (false,"organize")=>Organize(input.Input<OrganizeInput>()),
+                    (false,"organization")=>Organization(input.Input<OrganizationInput>()),
                     (false,"fork")=>Fork(input.Input<ForkInput>()),
                     (false,"create")=>Create(input.Input<CreateInput>()),
                     (false,"snapshot")=>Snapshot(input.Input<PageInput>()),
@@ -369,9 +373,64 @@ public sealed partial class AgentDesk : IAsyncDisposable
         effort=model switch {RouteModel r=>r.Effort,GroupModel g=>g.Efforts.Count==0 ? null : string.IsNullOrEmpty(effort) ? g.Group.Effort : effort,_=>null}
     };
 
+    private string? ModelLabelFor(Conversation s)
+    {
+        if (string.IsNullOrEmpty(s.Model)) return null;
+        return Resolve(s) switch
+        {
+            RouteModel r=>r.Descriptor.Name,
+            GroupModel g=>g.Profile.Label,
+            LocalAgent a=>a.Kind.Label,
+            { } m=>m.Profile.Label,
+            null=>null
+        };
+    }
+
+    private OrganizationSessionFact FactFrom(string id,Conversation s,DateTimeOffset? updated=null)
+    {
+        var stamp=updated ?? s.Events.Last(e=>e.Item.Kind is not ("read" or "unread")).Time;
+        var boundAt=s.OwnEvents.FirstOrDefault(e=>e.Item.Kind=="project")?.Time;
+        return new OrganizationSessionFact(
+            id,
+            s.Workspace,
+            s.Archived,
+            s.Tutorial,
+            Broken:false,
+            Blank:s.Blank,
+            Busy:IsSessionBusy(id) || s.Busy,
+            Pending:active.GetValueOrDefault(id)?.Pending!=null,
+            Updated:stamp,
+            WorkspaceBoundAt:boundAt);
+    }
+
+    private Dictionary<string,OrganizationSessionFact> CollectOrganizationFacts(
+        Dictionary<string,long>? seqs=null,
+        HashSet<string>? orphans=null)
+    {
+        var facts=new Dictionary<string,OrganizationSessionFact>(StringComparer.Ordinal);
+        foreach (var id in log.List())
+        {
+            try
+            {
+                var s=log.Read(id);
+                var stamp=s.Events.Last(e=>e.Item.Kind is not ("read" or "unread")).Time;
+                facts[id]=FactFrom(id,s,stamp);
+                seqs?.Add(id,s.Seq);
+                if (s.Busy && !active.ContainsKey(id)) orphans?.Add(id);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
+            {
+                facts[id]=new OrganizationSessionFact(id,"",false,false,Broken:true,Blank:false,Busy:false,Pending:false,DateTimeOffset.MinValue);
+            }
+        }
+        return facts;
+    }
+
     private object ListSessions()
     {
-        var rows=new List<(DateTimeOffset Updated,object Row)>();
+        var entries=new List<(string Id,DateTimeOffset Updated,Conversation? Conv,Note? Naming,DateTimeOffset? NamingTime,
+            string? Grouped,DateTimeOffset? GroupTime,bool Broken)>();
+        var facts=new Dictionary<string,OrganizationSessionFact>(StringComparer.Ordinal);
         var links=new HashSet<ProjectRelation>();
         foreach (var id in log.List())
         {
@@ -385,18 +444,49 @@ public sealed partial class AgentDesk : IAsyncDisposable
                         if (entry.Item.Links is { } edges) links.UnionWith(edges);
                 var naming=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="projectName");
                 var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group" or "project");
-                rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,created=s.Events[0].Time,
-                    s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,agent=Seated(s),
-                    task=s.Task,orphan=s.Busy && !active.ContainsKey(id),
-                    boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
-                    alias=naming?.Item.Text,aliasTime=naming?.Time,
-                    grouped=grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
-                    groupTime=grouping?.Time,
-                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length+s.DraftFiles.Length!=0,blank=s.Blank,
-                    pending=active.GetValueOrDefault(id)?.Pending?.Kind}));
+                facts[id]=FactFrom(id,s,stamp);
+                entries.Add((id,stamp,s,naming?.Item,naming?.Time,
+                    grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
+                    grouping?.Time,false));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
-            { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }
+            {
+                facts[id]=new OrganizationSessionFact(id,"",false,false,Broken:true,Blank:false,Busy:false,Pending:false,DateTimeOffset.MinValue);
+                entries.Add((id,DateTimeOffset.MinValue,null,null,null,null,null,true));
+            }
+        }
+        var orgSnap=org.ReadSnapshot(facts,persistReconcile:true,consumeDetachNotice:true);
+        var rows=new List<(DateTimeOffset Updated,object Row)>(entries.Count);
+        foreach (var item in entries)
+        {
+            orgSnap.Memberships.TryGetValue(item.Id,out var groupId);
+            var tagIds=orgSnap.SessionTags.GetValueOrDefault(item.Id) ?? [];
+            if (item.Broken || item.Conv==null)
+            {
+                rows.Add((DateTimeOffset.MinValue,new
+                {
+                    session=item.Id,title="会话记录损坏",readOnly=true,broken=true,
+                    groupId,tagIds,pendingGroupId=(string?)null,pendingTagIds=Array.Empty<string>(),modelLabel=(string?)null
+                }));
+                continue;
+            }
+            var s=item.Conv;
+            orgSnap.PendingIntents.TryGetValue(item.Id,out var pendingIntent);
+            rows.Add((item.Updated,new
+            {
+                session=item.Id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=item.Updated,created=s.Events[0].Time,
+                s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,agent=Seated(s),
+                task=s.Task,orphan=s.Busy && !active.ContainsKey(item.Id),
+                boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
+                alias=item.Naming?.Text,aliasTime=item.NamingTime,
+                grouped=item.Grouped,groupTime=item.GroupTime,
+                busy=active.ContainsKey(item.Id),hasDraft=s.Draft.Length+s.DraftFiles.Length!=0,blank=s.Blank,
+                pending=active.GetValueOrDefault(item.Id)?.Pending?.Kind,
+                groupId,tagIds,
+                pendingGroupId=pendingIntent?.GroupId,
+                pendingTagIds=pendingIntent?.TagIds ?? [],
+                modelLabel=ModelLabelFor(s)
+            }));
         }
         var preferred=providers?.Default;
         var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort,forNew:true);
@@ -406,8 +496,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return new {locals=adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
                 .Select(a=>new {id=a.Kind.Id,label=a.Kind.Label,description=a.Kind.Description,ready=a.Found}),
             steward=LocalAgentRules.Open(ReadSteward(),null,null,RunningLocal).Seat ?? "longe",
-            model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
-            projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child})};
+            model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),
+            sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
+            projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child}),
+            orgRevision=orgSnap.OrgRevision,
+            organizationBroken=orgSnap.OrganizationBroken,
+            reconciledDetachments=orgSnap.ReconciledDetachments.Select(d=>new {session=d.SessionId,groupId=d.GroupId,groupName=d.GroupName}),
+            tags=orgSnap.Tags.Select(t=>new {t.Id,t.Name,t.Order}),
+            groups=orgSnap.Groups.Select(g=>new {g.Id,g.Name,g.AnchoredWorkspace,g.PreferredTagId,g.Pinned,g.CreatedAt,g.UpdatedAt})};
     }
 
     private object Snapshot(PageInput input)
@@ -598,13 +694,26 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return new {s.DraftVersion,s.Seq};
     }
 
-    private object Lookup(RequestRef input)
+    private object Lookup(RequestRef input,SubmitOrgSyncResult? orgSync=null)
     {
         var s=log.Read(input.Session);
         var request=Wire.RequireId(input.Request);
         var note=s.Requests.GetValueOrDefault(request);
         var turn=note?.Task!=null ? s.Turns.GetValueOrDefault(note.Task) : null;
         var unresolved=note?.Task!=null ? s.UnresolvedFor(note.Task) : [];
+        if (orgSync!=null && (orgSync.Promoted || orgSync.GroupAttachSkipped!=null))
+        {
+            return new
+            {
+                request,state=note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
+                acceptedSeq=turn?.AcceptedSeq,phase=turn?.Phase,terminalSeq=turn?.TerminalSeq,
+                terminalCode=turn?.TerminalCode,generation=turn?.Generation,snapshotId=turn?.SnapshotId,
+                unresolved,
+                promotedGroupId=orgSync.GroupId,
+                groupAttachSkipped=orgSync.GroupAttachSkipped,
+                orgRevision=orgSync.OrgRevision
+            };
+        }
         return new
         {
             request,state=note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
@@ -742,6 +851,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var summary=Prepare(job,view);
         model.Preflight(job.NextTurn());
         (model as GroupTask)?.Commit();
+        var wasBlank=s.Blank;
         if (summary!=null) Summarize(s,summary);
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
@@ -752,11 +862,19 @@ public sealed partial class AgentDesk : IAsyncDisposable
         freshGroups.Remove(s.Id);
         ClearUploadsForSession(s.Id);
         active.Add(s.Id,job);
+        // R-58 §3 & §4. Primary accepted record is already durable; pending intent promotion runs
+        // only on initial blank -> first accepted transition (never on Replay) and must never fail Submit.
+        SubmitOrgSyncResult? orgSync=null;
+        if (wasBlank)
+        {
+            try { orgSync=org.PromotePendingIntentOnSubmit(s.Id,CollectOrganizationFacts()); }
+            catch { orgSync=new SubmitOrgSyncResult(false,null,[],"STORAGE",0); }
+        }
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);
         _=worker.ContinueWith(t=>{lock(sync) workers.Remove(t);},CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
-        return Lookup(new(s.Id,input.Request));
+        return Lookup(new(s.Id,input.Request),orgSync);
     }
 
     // R-52. The project's folder, or none: then it works in a new empty one that is deleted afterwards.

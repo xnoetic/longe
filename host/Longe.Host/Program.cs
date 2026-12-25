@@ -88,6 +88,13 @@ try
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(health.Save(()=>rail.Save(input)));
     });
+    var railGroups=new RailGroupSettings(home);
+    app.MapGet("/api/rail/groups", () => Results.Json(railGroups.Read()));
+    app.MapPost("/api/rail/groups", (RailGroupView input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(health.Save(()=>railGroups.Save(input)));
+    });
     app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
     app.MapGet("/api/history/{key}", async (string key) =>
         Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));
