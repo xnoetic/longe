@@ -1,0 +1,357 @@
+// #228, Host R-51, T-61, T-62. Zero-IO pure JS URI syntax, kind registry, and inline token parser.
+// Strict parity with runtime/workbench/Longe.Agent.Core/References/ReferenceProtocol.cs.
+
+export const SCHEME = 'longe://'
+export const MAX_KIND_LENGTH = 32
+export const MAX_SEGMENT_LENGTH = 128
+export const MAX_LABEL_LENGTH = 200
+export const MAX_CARD_CHARS = 600
+export const MAX_CURRENT_TURN_CARDS = 24
+export const MAX_PRIOR_TURN_CARDS = 16
+export const MISSING_PLACEHOLDER = '(MISSING)'
+export const PROVIDER_STOPPED_CODE = 'PROVIDER_STOPPED'
+
+export const REARVIEW_PUBLIC_FIELDS = Object.freeze(['bucket', 'kind', 'code', 'receipt'])
+
+export const BUILTIN_KINDS = Object.freeze([
+  Object.freeze({
+    kind: 'session',
+    label: '会话',
+    prefix: 'longe://session/',
+    scope: 'session',
+    modelHint: '会话指针；用 resolve 按需读取授权摘要。slotId 仅定位同 sessionId 内逻辑轮次。',
+    builtIn: true,
+    publicOnly: false
+  }),
+  Object.freeze({
+    kind: 'message',
+    label: '消息',
+    prefix: 'longe://message/',
+    scope: 'session',
+    modelHint: '消息指针；用 resolve 按需读取授权正文。',
+    builtIn: true,
+    publicOnly: false
+  }),
+  Object.freeze({
+    kind: 'file',
+    label: '文件',
+    prefix: 'longe://file/',
+    scope: 'project',
+    modelHint: '项目文件指针；仅限当前已授权项目范围。',
+    builtIn: true,
+    publicOnly: false
+  }),
+  Object.freeze({
+    kind: 'project',
+    label: '项目',
+    prefix: 'longe://project/',
+    scope: 'project',
+    modelHint: '项目指针；用 resolve 按需读取项目范围与元信息。',
+    builtIn: true,
+    publicOnly: false
+  }),
+  Object.freeze({
+    kind: 'memory',
+    label: '记忆',
+    prefix: 'longe://memory/',
+    scope: 'project',
+    modelHint: '记忆条目指针；渲染与解析均受 EffectiveMaxSensitivity 水位限制。',
+    builtIn: true,
+    publicOnly: false
+  }),
+  Object.freeze({
+    kind: 'rearview',
+    label: '足迹',
+    prefix: 'longe://rearview/',
+    scope: 'global',
+    modelHint: '倒后镜公开记录；强制仅暴露公开四列（bucket/kind/code/receipt），不含本地关联列。',
+    builtIn: true,
+    publicOnly: true
+  }),
+  Object.freeze({
+    kind: 'app',
+    label: '应用',
+    prefix: 'longe://app/',
+    scope: 'global',
+    modelHint: '已安装应用指针；按当前接线与代次实时鉴权。',
+    builtIn: true,
+    publicOnly: false
+  })
+])
+
+export function isValidKindSyntax(kind) {
+  if (typeof kind !== 'string' || kind.length === 0 || kind.length > MAX_KIND_LENGTH) return false
+  const first = kind.charCodeAt(0)
+  if (first < 97 || first > 122) return false
+  for (let i = 1; i < kind.length; i++) {
+    const c = kind.charCodeAt(i)
+    if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45)) return false
+  }
+  return true
+}
+
+function isSegmentChar(ch) {
+  const c = ch.charCodeAt(0)
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+    ch === '.' || ch === '_' || ch === ':' || ch === '-'
+}
+
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x20 || c === 0x7f) return true
+  }
+  return false
+}
+
+function hasForbiddenUriChar(rest) {
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i]
+    if (ch === '?' || ch === '#' || ch === '\\' || ch === '%' || ch === '@' || /\s/.test(ch)) return true
+  }
+  return false
+}
+
+function validateIdSegment(segment) {
+  if (segment.length === 0) return 'EMPTY_SEGMENT'
+  if (segment === '.' || segment === '..') return 'PATH_TRAVERSAL'
+  if (segment.length > MAX_SEGMENT_LENGTH) return 'INVALID_ID'
+  for (let i = 0; i < segment.length; i++) {
+    if (!isSegmentChar(segment[i])) return 'FORBIDDEN_CHAR'
+  }
+  return null
+}
+
+function countCodePoints(text) {
+  let count = 0
+  for (let i = 0; i < text.length; i++) {
+    count++
+    const code = text.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) i++
+    }
+  }
+  return count
+}
+
+function isPrecededByOddBackslashes(text, index) {
+  let count = 0
+  for (let pos = index - 1; pos >= 0 && text[pos] === '\\'; pos--) count++
+  return (count & 1) === 1
+}
+
+export function createReferenceRegistry(extensions = []) {
+  const map = new Map()
+  for (const spec of BUILTIN_KINDS) map.set(spec.kind, spec)
+  for (const ext of extensions) {
+    if (!ext || !isValidKindSyntax(ext.kind)) {
+      throw new Error(`Invalid reference extension kind: '${ext?.kind}'`)
+    }
+    const existing = map.get(ext.kind)
+    if (existing?.builtIn) {
+      throw new Error(`Built-in reference kind cannot be overridden: '${ext.kind}'`)
+    }
+    map.set(ext.kind, Object.freeze({
+      kind: ext.kind,
+      label: String(ext.label ?? ext.kind),
+      prefix: `longe://${ext.kind}/`,
+      scope: ext.scope ?? 'project',
+      modelHint: String(ext.modelHint ?? ''),
+      builtIn: false,
+      publicOnly: Boolean(ext.publicOnly)
+    }))
+  }
+  return Object.freeze({
+    all: () => [...map.values()],
+    get: kind => map.get(kind) ?? null,
+    has: kind => map.has(kind)
+  })
+}
+
+export const DEFAULT_REGISTRY = createReferenceRegistry()
+
+export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return { ok: false, reference: null, error: 'EMPTY' }
+  }
+  if (hasControlChar(raw)) {
+    return { ok: false, reference: null, error: 'CONTROL_CHAR' }
+  }
+  if (!raw.startsWith(SCHEME)) {
+    return { ok: false, reference: null, error: 'INVALID_SCHEME' }
+  }
+  const rest = raw.slice(SCHEME.length)
+  if (rest.length === 0) {
+    return { ok: false, reference: null, error: 'EMPTY_SEGMENT' }
+  }
+  if (hasForbiddenUriChar(rest)) {
+    return { ok: false, reference: null, error: 'FORBIDDEN_CHAR' }
+  }
+  const parts = rest.split('/')
+  for (const part of parts) {
+    if (part.length === 0) return { ok: false, reference: null, error: 'EMPTY_SEGMENT' }
+  }
+  if (parts.length !== 2 && parts.length !== 4) {
+    return { ok: false, reference: null, error: 'INVALID_PATH' }
+  }
+  const kind = parts[0]
+  if (!isValidKindSyntax(kind)) {
+    return { ok: false, reference: null, error: 'INVALID_KIND' }
+  }
+  if (!registry.has(kind)) {
+    return { ok: false, reference: null, error: 'UNKNOWN_KIND' }
+  }
+  const idError = validateIdSegment(parts[1])
+  if (idError) return { ok: false, reference: null, error: idError }
+
+  if (parts.length === 4) {
+    if (kind !== 'session' || parts[2] !== 'slot') {
+      return { ok: false, reference: null, error: 'INVALID_PATH' }
+    }
+    const slotError = validateIdSegment(parts[3])
+    if (slotError) return { ok: false, reference: null, error: slotError }
+    return {
+      ok: true,
+      reference: { raw, kind, id: parts[1], slotId: parts[3], isSlotAddress: true },
+      error: null
+    }
+  }
+  return {
+    ok: true,
+    reference: { raw, kind, id: parts[1], slotId: null, isSlotAddress: false },
+    error: null
+  }
+}
+
+export function parseInlineReferences(text, registry = DEFAULT_REGISTRY) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return { tokens: [], rejected: [], uniqueUris: [] }
+  }
+  const tokens = []
+  const rejected = []
+  const uniqueUris = []
+  const seen = new Set()
+
+  let i = 0
+  while (i < text.length) {
+    if (text[i] !== '@' || i + 1 >= text.length || text[i + 1] !== '[' ||
+        isPrecededByOddBackslashes(text, i)) {
+      i++
+      continue
+    }
+
+    let label = ''
+    let j = i + 2
+    let labelError = null
+    let closedLabel = false
+
+    while (j < text.length) {
+      const ch = text[j]
+      if (ch === '\\') {
+        if (j + 1 >= text.length) {
+          labelError = 'UNCLOSED_TOKEN'
+          break
+        }
+        const next = text[j + 1]
+        if (next === '\\' || next === '[' || next === ']') {
+          label += next
+          j += 2
+          continue
+        }
+        labelError = 'FORBIDDEN_CHAR'
+        j += 2
+        break
+      }
+      const code = ch.charCodeAt(0)
+      if (code < 0x20 || code === 0x7f) {
+        labelError = 'UNESCAPED_CONTROL'
+        break
+      }
+      if (ch === '[') {
+        labelError = 'FORBIDDEN_CHAR'
+        break
+      }
+      if (ch === ']') {
+        closedLabel = true
+        break
+      }
+      label += ch
+      j++
+    }
+
+    if (labelError !== null) {
+      if (j < text.length && text[j] === '\n') j++
+      const end = Math.min(text.length, Math.max(j, i + 2))
+      rejected.push({ raw: text.slice(i, end), error: labelError, start: i, length: end - i })
+      i = end
+      continue
+    }
+    if (!closedLabel) {
+      rejected.push({ raw: text.slice(i), error: 'UNCLOSED_TOKEN', start: i, length: text.length - i })
+      break
+    }
+    if (j + 1 >= text.length || text[j + 1] !== '(') {
+      i = j + 1
+      continue
+    }
+
+    let k = j + 2
+    let closeParen = -1
+    while (k < text.length) {
+      const c = text[k]
+      if (c === ')') {
+        closeParen = k
+        break
+      }
+      if (c === '\n' || c === '\r') break
+      k++
+    }
+    if (closeParen < 0) {
+      rejected.push({ raw: text.slice(i, k), error: 'UNCLOSED_TOKEN', start: i, length: k - i })
+      i = k
+      continue
+    }
+
+    const rawToken = text.slice(i, closeParen + 1)
+    const uriText = text.slice(j + 2, closeParen)
+
+    if (label.trim().length === 0) {
+      rejected.push({ raw: rawToken, error: 'EMPTY_LABEL', start: i, length: rawToken.length })
+      i = closeParen + 1
+      continue
+    }
+    if (countCodePoints(label) > MAX_LABEL_LENGTH) {
+      rejected.push({ raw: rawToken, error: 'LABEL_TOO_LONG', start: i, length: rawToken.length })
+      i = closeParen + 1
+      continue
+    }
+    const parsed = parseReferenceUri(uriText, registry)
+    if (!parsed.ok || !parsed.reference) {
+      rejected.push({ raw: rawToken, error: parsed.error ?? 'INVALID_PATH', start: i, length: rawToken.length })
+      i = closeParen + 1
+      continue
+    }
+    tokens.push({ raw: rawToken, label, reference: parsed.reference, start: i, length: rawToken.length })
+    if (!seen.has(parsed.reference.raw)) {
+      seen.add(parsed.reference.raw)
+      uniqueUris.push(parsed.reference.raw)
+    }
+    i = closeParen + 1
+  }
+
+  return { tokens, rejected, uniqueUris }
+}
+
+export function extractReferencedUris(text, registry = DEFAULT_REGISTRY) {
+  return parseInlineReferences(text, registry).uniqueUris
+}
+
+export function stripLocalCorrelationFields(fields) {
+  const out = {}
+  if (!fields || typeof fields !== 'object') return out
+  for (const key of REARVIEW_PUBLIC_FIELDS) {
+    if (Object.hasOwn(fields, key) && fields[key] != null) out[key] = String(fields[key])
+  }
+  return out
+}

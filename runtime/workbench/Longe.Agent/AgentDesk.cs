@@ -188,6 +188,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 {
                     (false,"list")=>ListSessions(),
                     (false,"reference")=>Reference(input.Input<ReferenceInput>()),
+                    (false,"resolveReference")=>ResolveReference(input.Input<ResolveReferenceInput>()),
                     (false,"search")=>Search(input.Input<SearchInput>()),
                     (false,"organize")=>Organize(input.Input<OrganizeInput>()),
                     (false,"fork")=>Fork(input.Input<ForkInput>()),
@@ -728,7 +729,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan);
+        var referencedUris=ReferenceContext.ExtractUris(input.Text,binding.ReferenceRegistry);
+        var modelMaxSens=binding.ModelMaxSensitivity?.Invoke(model.Profile.Id,model.Profile.External)
+            ?? (model.Profile.External ? Longe.Agent.Core.Ports.SensitivityLevel.Public : Longe.Agent.Core.Ports.SensitivityLevel.Secret);
+        var referencesBlock=ReferenceContext.BuildForTurn(s,referencedUris,modelMaxSens,binding.ReferenceResolver,binding.ReferenceRegistry);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,referencesBlock);
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
         if (loading)
@@ -743,12 +748,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
         model.Preflight(job.NextTurn());
         (model as GroupTask)?.Commit();
         if (summary!=null) Summarize(s,summary);
+        // R-53 (#228). Persist ONLY ordered URI pointers and raised watermark tag — never 600-char card summaries.
+        Longe.Agent.Core.Ports.SensitivityLevel? raisedWatermark=referencesBlock.UpdatedWatermark>s.ReferenceWatermark
+            ? referencesBlock.UpdatedWatermark
+            : null;
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
             Skill:skill==null ? null : skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
-            ProjectPlan:carriedPlan));
+            ProjectPlan:carriedPlan,
+            ReferencedUris:referencedUris.Length==0 ? null : referencedUris,
+            ReferenceWatermark:raisedWatermark));
         freshGroups.Remove(s.Id);
         ClearUploadsForSession(s.Id);
         active.Add(s.Id,job);
@@ -757,6 +768,37 @@ public sealed partial class AgentDesk : IAsyncDisposable
         _=worker.ContinueWith(t=>{lock(sync) workers.Remove(t);},CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return Lookup(new(s.Id,input.Request));
+    }
+
+    // R-52, R-54, R-55 (#228). Structured read-only pointer resolution channel (never Bash).
+    private object ResolveReference(ResolveReferenceInput input)
+    {
+        var s=log.Read(input.Session);
+        var parsed=Longe.Agent.Core.References.ReferenceParser.ParseUri(input.Uri,binding.ReferenceRegistry);
+        if (!parsed.Ok || parsed.Reference is not { } reference)
+            return new Longe.Agent.Core.References.ReferenceResolveResponse("missing",Longe.Agent.Core.References.ReferencePolicy.MissingPlaceholder);
+        if (reference.IsSlotAddress)
+        {
+            if (!long.TryParse(reference.SlotId,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var slotId) ||
+                ReferenceContext.ResolveSlot(s,reference.Id,slotId) is not { } slot)
+                return new Longe.Agent.Core.References.ReferenceResolveResponse("missing",Longe.Agent.Core.References.ReferencePolicy.MissingPlaceholder);
+            var accepted=s.Events.FirstOrDefault(e=>e.Seq==slot.Seq);
+            return new Longe.Agent.Core.References.ReferenceResolveResponse(
+                "card","OK",Kind:reference.Kind,Title:$"逻辑槽位 {slot.SlotId}",
+                Content:accepted==null ? "" : $"seq={slot.Seq} slot={slot.SlotId} session={slot.SessionId}",
+                PublicOnly:false);
+        }
+        if (binding.ReferenceResolver is null)
+            return new Longe.Agent.Core.References.ReferenceResolveResponse("missing",Longe.Agent.Core.References.ReferencePolicy.MissingPlaceholder);
+        var resolved=binding.ReferenceResolver(reference);
+        if (resolved is null)
+            return new Longe.Agent.Core.References.ReferenceResolveResponse("missing",Longe.Agent.Core.References.ReferencePolicy.MissingPlaceholder);
+        var model=Resolve(s);
+        var modelMax=binding.ModelMaxSensitivity?.Invoke(model?.Profile.Id ?? s.Model,model?.Profile.External ?? true)
+            ?? (model?.Profile.External ?? true ? Longe.Agent.Core.Ports.SensitivityLevel.Public : Longe.Agent.Core.Ports.SensitivityLevel.Secret);
+        var effectiveMax=resolved.Value.Context.ModelMaxSensitivity<modelMax ? resolved.Value.Context.ModelMaxSensitivity : modelMax;
+        var ctx=resolved.Value.Context with { ModelMaxSensitivity=effectiveMax, SessionWatermark=s.ReferenceWatermark };
+        return Longe.Agent.Core.References.ReferencePolicy.ToResponse(reference,ctx,resolved.Value.Target,input.Full);
     }
 
     // R-52. The project's folder, or none: then it works in a new empty one that is deleted afterwards.
