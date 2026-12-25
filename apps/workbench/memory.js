@@ -37,6 +37,7 @@ let memStatusMsg=''
 let memStatusError=false
 let memDiffConfirmBatchId=null
 let memDiffConfirmSummary=''
+let memExportState=null
 
 function memSensRank(level){
   const i=memSensOrder.indexOf(level||'Public')
@@ -58,10 +59,10 @@ function formatMemDate(iso){
 
 function formatAnchorLine(item){
   const a=item?.originAnchors
-  if(!a||!a.baseLocalDate)return ''
-  const parts=['记于 '+a.baseLocalDate+(a.timeZoneId?' ('+a.timeZoneId+')':'')]
+  if(!a||!a.baseDate)return ''
+  const parts=['记于 '+a.baseDate+(a.timeZoneId?' ('+a.timeZoneId+')':'')]
   if(a.anchors?.length){
-    parts.push('锚定：'+a.anchors.map(x=>x.phrase+' → '+x.resolvedLocalDate).join('，'))
+    parts.push('锚定：'+a.anchors.map(x=>x.phrase+' → '+x.resolvedDate).join('，'))
   }
   return parts.join(' · ')
 }
@@ -262,11 +263,13 @@ async function openMemoryDialog(initialTab){
   memStatusError=false
   memDiffConfirmBatchId=null
   memDiffConfirmSummary=''
+  memExportState=null
   const dlg=$('memoryDialog')
   if(!dlg)return
-  if(!dlg.open)dlg.showModal()
-  renderMemoryDialog()
   await refreshMemoryCache(false)
+  if(aborted)return
+  renderMemoryDialog()
+  if(!dlg.open)dlg.showModal()
 }
 
 function renderMemoryDialog(){
@@ -319,6 +322,22 @@ function renderMemoryDialog(){
   statusLine.setAttribute('role','status')
   body.append(statusLine)
 
+  if(memExportState){
+    const panel=node('section',null,'memExportPanel')
+    panel.id='memExportPanel'
+    const head=node('div',null,'memExportHead')
+    head.append(node('strong','导出个人记忆'))
+    const acts=node('div',null,'memRowActions')
+    const mdBtn=button('Markdown',()=>exportMemories('markdown'),memExportState.format==='markdown'?'primary':'outline')
+    const jsonBtn=button('JSON',()=>exportMemories('json'),memExportState.format==='json'?'primary':'outline')
+    const copyBtn=button('复制全文',()=>copyValue(memExportState.text),'outline')
+    const closeBtn=button('收起',()=>{memExportState=null;renderMemoryDialog()},'outline')
+    acts.append(mdBtn,jsonBtn,copyBtn,closeBtn)
+    head.append(acts)
+    panel.append(head,node('pre',memExportState.text,'memExportPre'))
+    body.append(panel)
+  }
+
   if(memDialogTab==='active')renderActiveMemoriesTab(body)
   else if(memDialogTab==='candidates')renderCandidatesTab(body)
   else renderArchivedTab(body)
@@ -357,12 +376,12 @@ function renderActiveMemoriesTab(body){
   quota.append(qTop,track,settingsRow)
   body.append(quota)
 
-  // Manual add form (collapsible)
+  // Manual add form (collapsible; uses div + button onclick because workbench iframe runs under sandbox="allow-scripts" without allow-forms)
   const addFold=node('details',null,'memFold')
   addFold.id='memAddFold'
   const addSum=node('summary')
   addSum.append(symbol('plus'),node('span','手动添加记忆'))
-  const form=node('form',null,'memForm')
+  const form=node('div',null,'memForm')
   const ta=node('textarea')
   ta.id='memAddContent'
   ta.maxLength=8000
@@ -391,35 +410,32 @@ function renderActiveMemoriesTab(body){
   pinToggle.disabled=spacePaused()
   pinToggle.onclick=()=>{pinToggle.setAttribute('aria-checked',String(pinToggle.getAttribute('aria-checked')!=='true'))}
   const submitBtn=node('button','保存记忆','primary')
-  submitBtn.type='submit'
+  submitBtn.type='button'
   submitBtn.id='memAddSubmit'
   submitBtn.disabled=spacePaused()
+  submitBtn.onclick=guard(async()=>{
+    const content=ta.value.trim()
+    if(!content){setMemStatus('请先填写记忆内容。',true);return}
+    const res=await call('memorySave',{
+      action:'create',
+      session,
+      content,
+      category:catSel.select.value,
+      scopeKind:scopeSel.select.value,
+      scopeId:scopeSel.select.value==='project'?memoryCache.activeScopeId:'',
+      sensitivityLevel:sensSel.select.value,
+      pinned:pinToggle.getAttribute('aria-checked')==='true'
+    })
+    if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
+    ta.value=''
+    pinToggle.setAttribute('aria-checked','false')
+    addFold.open=false
+    await refreshMemoryCache(false)
+    setMemStatus('已保存这条个人记忆。')
+  })
   foot.append(pinToggle,submitBtn)
 
   form.append(ta,row,foot)
-  form.onsubmit=e=>{
-    e.preventDefault()
-    guard(async()=>{
-      const content=ta.value.trim()
-      if(!content){setMemStatus('请先填写记忆内容。',true);return}
-      const res=await call('memorySave',{
-        action:'create',
-        session,
-        content,
-        category:catSel.select.value,
-        scopeKind:scopeSel.select.value,
-        scopeId:scopeSel.select.value==='project'?memoryCache.activeScopeId:'',
-        sensitivityLevel:sensSel.select.value,
-        pinned:pinToggle.getAttribute('aria-checked')==='true'
-      })
-      if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
-      ta.value=''
-      pinToggle.setAttribute('aria-checked','false')
-      addFold.open=false
-      await refreshMemoryCache(false)
-      setMemStatus('已保存这条个人记忆。')
-    })()
-  }
   addFold.append(addSum,form)
   body.append(addFold)
 
@@ -517,7 +533,7 @@ function renderActiveMemoryRows(){
 }
 
 function buildInlineEditForm(m){
-  const form=node('form',null,'memForm')
+  const form=node('div',null,'memForm')
   const ta=node('textarea')
   ta.maxLength=8000
   ta.value=m.content
@@ -527,25 +543,20 @@ function buildInlineEditForm(m){
   row.append(catSel.box,sensSel.box)
   const foot=node('div',null,'memRowActions')
   const cancelBtn=button('取消',()=>{memEditingId=null;renderActiveMemoryRows()},'outline')
-  const saveBtn=node('button','保存修改','primary')
-  saveBtn.type='submit'
+  const saveBtn=button('保存修改',async()=>{
+    const text=ta.value.trim()
+    if(!text){setMemStatus('记忆内容不能为空。',true);return}
+    const res=await call('memorySave',{
+      action:'update',session,memoryId:m.memoryId,content:text,
+      category:catSel.select.value,sensitivityLevel:sensSel.select.value
+    })
+    if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
+    memEditingId=null
+    await refreshMemoryCache(false)
+    setMemStatus('已更新记忆，本轮及后续将按新正文重新召回。')
+  },'primary')
   foot.append(cancelBtn,saveBtn)
   form.append(ta,row,foot)
-  form.onsubmit=e=>{
-    e.preventDefault()
-    guard(async()=>{
-      const text=ta.value.trim()
-      if(!text){setMemStatus('记忆内容不能为空。',true);return}
-      const res=await call('memorySave',{
-        action:'update',session,memoryId:m.memoryId,content:text,
-        category:catSel.select.value,sensitivityLevel:sensSel.select.value
-      })
-      if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
-      memEditingId=null
-      await refreshMemoryCache(false)
-      setMemStatus('已更新记忆，本轮及后续将按新正文重新召回。')
-    })()
-  }
   return form
 }
 
@@ -610,7 +621,7 @@ function renderCandidatesTab(body){
 }
 
 function buildPromoteForm(c){
-  const form=node('form',null,'memForm')
+  const form=node('div',null,'memForm')
   const ta=node('textarea')
   ta.maxLength=8000
   ta.value=c.content
@@ -623,25 +634,20 @@ function buildPromoteForm(c){
   row.append(catSel.box,sensSel.box)
   const foot=node('div',null,'memRowActions')
   const cancelBtn=button('取消',()=>{memPromotingCandId=null;renderMemoryDialog()},'outline')
-  const okBtn=node('button','确认转正为正式记忆','primary')
-  okBtn.type='submit'
+  const okBtn=button('确认转正为正式记忆',async()=>{
+    const text=ta.value.trim()
+    if(!text){setMemStatus('转正内容不能为空。',true);return}
+    const res=await call('memorySave',{
+      action:'promote',session,candidateId:c.candidateId,content:text,
+      category:catSel.select.value,sensitivityLevel:sensSel.select.value
+    })
+    if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
+    memPromotingCandId=null
+    await refreshMemoryCache(false)
+    setMemStatus('已按编辑后的内容转正为正式记忆。')
+  },'primary')
   foot.append(cancelBtn,okBtn)
   form.append(ta,row,foot)
-  form.onsubmit=e=>{
-    e.preventDefault()
-    guard(async()=>{
-      const text=ta.value.trim()
-      if(!text){setMemStatus('转正内容不能为空。',true);return}
-      const res=await call('memorySave',{
-        action:'promote',session,candidateId:c.candidateId,content:text,
-        category:catSel.select.value,sensitivityLevel:sensSel.select.value
-      })
-      if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
-      memPromotingCandId=null
-      await refreshMemoryCache(false)
-      setMemStatus('已按编辑后的内容转正为正式记忆。')
-    })()
-  }
   return form
 }
 
@@ -734,11 +740,8 @@ async function runMemoryConsolidation(){
 async function exportMemories(format){
   const res=await call('memoryMaintain',{action:'export',session,format})
   const text=format==='markdown'?res.content:JSON.stringify(res,null,2)
-  const pre=node('pre',text,'memExportPre')
-  modal('导出个人记忆（'+(format==='markdown'?'Markdown':'JSON')+'）',[
-    node('p','以下内容为当前本机个人记忆库完整导出，可在存储暂停状态下照常读取与复制。'),
-    pre
-  ],'复制全文',()=>copyValue(text))
+  memExportState={format,text}
+  renderMemoryDialog()
 }
 
 function makeSelect(idName,labelText,options,selectedValue){
@@ -765,12 +768,7 @@ function initMemory(){
   click('openMemory',()=>openMemoryDialog())
   click('closeMemoryDialog',()=>dlg.close())
   click('memConsolidateBtn',runMemoryConsolidation)
-  click('memExportBtn',()=>{
-    pop($('memExportBtn'),[
-      ['导出为 JSON',()=>exportMemories('json')],
-      ['导出为 Markdown',()=>exportMemories('markdown')]
-    ])
-  })
+  click('memExportBtn',()=>memExportState?(memExportState=null,renderMemoryDialog()):exportMemories('markdown'))
   for(const tab of ['active','candidates','archived']){
     const btn=$('memTab-'+tab)
     if(btn)btn.onclick=()=>{memDialogTab=tab;memEditingId=null;memPromotingCandId=null;renderMemoryDialog()}
