@@ -41,6 +41,8 @@ public interface IScopedServices : IAsyncDisposable
     Task<string?> SuggestAsync(string grant, string line, CancellationToken token) => Task.FromResult<string?>(null);
     // D-43 / R-33. Read-only provider usage queries run outside the slot gate after generation and capability checks.
     Task<object> UsageAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    // M6 #136. Trusted owner-only container listing runs outside the slot gate so waiting on a provider page never deadlocks.
+    Task<object> ResourceContainersAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
 }
 
 // Version 1 remains the original two-method draft API. No implicit fallthrough.
@@ -78,6 +80,7 @@ internal static class ServiceProtocol
             [(false, "reconcile")] = "agent@1",
             [(false, "skills")] = "agent@1",
             [(false, "reattach")] = "agent@1",
+            [(false, "resourceState")] = "agent@1",
             [(false, "coldReviewStop")] = "agent@1",
             [(false, "attributeDeviation")] = "agent@1",
             [(false, "triageColdReview")] = "agent@1",
@@ -92,6 +95,11 @@ internal static class ServiceProtocol
             [(true, "hostVerify")] = "agent@1",
             [(true, "normsCheckupPreview")] = "agent@1",
             [(true, "normsCheckupStart")] = "agent@1",
+            [(true, "resourceProviders")] = "agent@1",
+            [(true, "resourceContainers")] = "agent@1",
+            [(true, "resourceGrant")] = "agent@1",
+            [(true, "resourceRevoke")] = "agent@1",
+            [(true, "resourceStatus")] = "agent@1",
             [(true, "project")] = "materials@1",
             [(true, "folder")] = "materials@1",
             [(true, "material")] = "materials@1",
@@ -243,6 +251,13 @@ public sealed partial class ApplicationCenter
     {
         if (call.Operation != "usage") throw new HostError("DENIED",403);
         return await await EnterAsync(call,true,scope => scope.UsageAsync(call.Input,token));
+    }
+
+    // M6 #136. Trusted container listing runs outside slot.Gate after identity/generation/capability checks.
+    public async Task<object> ResourceContainersAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "resourceContainers") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,true,scope => scope.ResourceContainersAsync(call.Input,token));
     }
 
     private async Task<T> EnterAsync<T>(ServiceRequest call, bool trusted, Func<IScopedServices,T> action)

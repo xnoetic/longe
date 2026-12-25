@@ -8,6 +8,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
 import { explainCalls } from '../tools/lg/wiring.mjs'
 import { standIns } from '../tools/lg/desk.mjs'
+import { shiyeSeedData } from '../tools/lg/shiye.mjs'
 
 const record = { port: 19231, instance: '9'.repeat(32) }
 const health = { ok: true, instance: record.instance, environment: 'development' }
@@ -303,4 +304,22 @@ test('why call puts every wiring reason into words and never invents one', () =>
   assert.deepEqual(explainCalls({ readable:true,rows:[row({ reasons:[{ side:'toString',reason:'constructor',items:[] }] })] }).detail,
     [{ side:'toString',reason:'constructor' }])
   assert.equal(explainCalls({ readable:true,rows:[row({})] },'dev.longe.other').code,'INTERFACE_NOT_DECLARED')
+})
+
+// M6 #136, D-105. ./lg data seed shiye previews without writing and generates the pure-page package + dual same-name books.
+// M6 #136, D-105. ./lg data seed shiye previews without writing and needs a profile to sign; seed data keeps two same-name books distinct by opaque ID.
+test('data seed shiye previews without writing and seed data isolates two same-name books', () => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-lg-shiye-'))
+  try {
+    assert.equal(cli(dir,['data','seed','shiye'],0).status,'preview')
+    assert.equal(cli(dir,['data','seed','shiye','extra','--write'],2).code,'USAGE')
+    assert.deepEqual(readdirSync(dir),[])
+    const data = shiyeSeedData()
+    const sameName = data.books.filter(b => b.name === '山谷书店')
+    assert.equal(sameName.length,2)
+    assert.notEqual(sameName[0].id,sameName[1].id)
+    assert.ok(sameName[1].notes.some(n => n.body.includes('SHIYEX-UNAUTH-BETA-99142')))
+  } finally {
+    rmSync(dir,{ recursive:true,force:true })
+  }
 })

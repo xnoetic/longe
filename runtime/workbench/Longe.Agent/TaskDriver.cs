@@ -145,7 +145,7 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan);
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,Snapshot.ExternalTools);
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
         }
@@ -158,8 +158,8 @@ public sealed partial class AgentDesk
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null),
-            Skill==null ? null : Contracts.Use(Skill),Method,Executor);
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,Snapshot.ExternalTools),
+            Skill==null ? null : Contracts.Use(Skill),Method,Executor,Snapshot.ExternalTools);
 
         // R-40. Only the tools of the move the program allows this round.
         private Turn LoadingTurn(LiupeiCase c,Line[]? overrideMessages)
@@ -311,7 +311,7 @@ public sealed partial class AgentDesk
                     if (await WorkAsync(job,turn,reply).ConfigureAwait(false)) left=steps;
                     continue;
                 }
-                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo))
+                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceGrantPolicy.ToolName))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -929,12 +929,21 @@ public sealed partial class AgentDesk
     {
         var all=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
+        var externalCalls=all.Where(c=>c.Call.Name==ResourceGrantPolicy.ToolName).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && c.Call.Name!=ResourceGrantPolicy.ToolName && !ProjectTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         lock (sync)
         {
             Check(job);
+            foreach (var ext in externalCalls)
+            {
+                log.Append(job.Session,new Note("tool","读取外部资料",job.Id,
+                    Step:ext.Key,Code:ResourceGrantPolicy.ToolName,Generation:binding.Generation));
+                job.PendingTools.Add(ext.Key);
+            }
+            foreach (var ext in externalCalls)
+                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:ext.Key,Generation:binding.Generation));
             foreach (var call in calls)
             {
                 var source=turn.Sources.Single(m=>m.Id==call.Id);
@@ -958,6 +967,28 @@ public sealed partial class AgentDesk
                 job.Messages.Add(new("tool",text,Correlation:note.Call.Id));
             }
         }
+        // M6 #136. Execute single-resource read-only tool calls with strict pre- & post-await checks.
+        foreach (var ext in externalCalls)
+        {
+            var (output,stamps,failed)=await ExecuteResourceReadAsync(job,ext.Call,job.Cancel.Token).ConfigureAwait(false);
+            lock (sync)
+            {
+                var alive=!closed && job.Session.Task==job.Id && !job.Session.ReadOnly &&
+                    active.TryGetValue(job.Session.Id,out var cur) && ReferenceEquals(cur,job) &&
+                    job.Session.Phase==JobState.Running;
+                if (alive && job.PendingTools.Contains(ext.Key))
+                {
+                    log.Append(job.Session,new Note("toolResult",
+                        failed ? "外部只读资料读取未通过" : "已读取 "+(stamps.Length>0 ? stamps[0].Name : "外部资料"),
+                        job.Id,Sources:stamps.Length>0 ? stamps : null,Step:ext.Key,
+                        Code:failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
+                    job.PendingTools.Remove(ext.Key);
+                    job.Messages.Add(new("tool",output,Correlation:ext.Call.Id));
+                    if (!failed) job.ReceivedEvidence=true;
+                }
+            }
+        }
+        if (calls.Length==0) return;
         // Run independent reads concurrently. Never let completion order reassign a correlation.
         var token=job.Cancel.Token;
         var tasks=calls.Select(call=>Task.Run<(SourceStamp Source,Material? Item,MethodFact? Fact)>(()=>

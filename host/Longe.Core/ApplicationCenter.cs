@@ -288,6 +288,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
                 slot.Runtime = new SlotRuntime.Mounted(handle,null);
                 views.RevokeApp(key, current.Generation!.Value, "generation_changed");
+                OnPackageGenerationChanged?.Invoke(slot.Label.Identity, current.Generation!.Value);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -333,6 +334,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     /// <summary>R-50, R-52. Notified when an application stops running (disabled, removed, repair, or pending) so
     /// the bundled workbench can cancel any in-flight local-agent turn tied to that shell.</summary>
     public Action<string>? OnPackageStopped { get; set; }
+    /// <summary>M6 #136, R-5. Notified when an application mounts a new generation so stale resource grants expire.</summary>
+    public Action<string, long>? OnPackageGenerationChanged { get; set; }
 
     /// <summary>Workbench R-50. Package ids of the applications running now. Takes no application's Gate, so a
     /// service may ask while its own application is being served.</summary>

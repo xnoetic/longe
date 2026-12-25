@@ -207,6 +207,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"compress")=>Compress(input.Input<SessionVersion>()),
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (false,"reattach")=>Reattach(input.Input<ReattachInput>()),
+                    (false,"resourceState")=>ResourceStateFor(input.Input<ResourceStatusInput>()),
                     (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
                     (false,"attributeDeviation")=>AttributeDeviation(input.Input<DeviationAttributionInput>()),
                     (false,"triageColdReview")=>TriageColdReview(input.Input<ColdReviewTriageInput>()),
@@ -218,6 +219,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"hostVerify")=>StartHostVerify(input.Input<HostVerifyInput>()),
                     (true,"normsCheckupPreview")=>PreviewNormsCheckup(input.Input<NormsCheckupPreviewInput>()),
                     (true,"normsCheckupStart")=>StartNormsCheckup(input.Input<NormsCheckupStartInput>()),
+                    (true,"resourceProviders")=>ResourceProviders(input.Input<ResourceProvidersInput>()),
+                    (true,"resourceGrant")=>GrantResource(input.Input<ResourceGrantInput>()),
+                    (true,"resourceRevoke")=>RevokeResource(input.Input<ResourceRevokeInput>()),
+                    (true,"resourceStatus")=>ResourceStateFor(input.Input<ResourceStatusInput>()),
                     (true,"access")=>ChangeAccess(input.Input<AccessInput>()),
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
                     (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
@@ -306,6 +311,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 if (job.Model is LocalAgent local && local.Kind.Package==packageId)
                     Cancel(job,"DISABLED");
         }
+        StopResourcesForPackage(packageId);
     }
 
     private object Create(CreateInput request)
@@ -478,6 +484,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
+            resource=DescribeResourceState(s),
             turn=activeTurn,
             turnChecks,
             hostVerifying=activeHostVerifies.ContainsKey(s.Id),
@@ -508,17 +515,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false,bool hasActivePlan=false)
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",
+        bool loading=false,bool hasActivePlan=false,ExternalToolCapability[]? externalResources=null)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan);
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,externalResources);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
-        return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
+        var baseSnap=RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
             hasEditor ? editor.Version : "",catalogDigest,Now);
+        return externalResources is { Length:>0 } && executor=="longe"
+            ? RuntimeCapabilitySnapshot.FreezeWithExternal(baseSnap,externalResources)
+            : baseSnap;
     }
 
     // #61. Pure read-only reattachment using (resourceId, generation, cursor). Never mutates or cancels.
@@ -687,7 +698,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var files=s.DraftFiles;
         var graphInputs=method==null && executor!="liupei" ? null : CollectGraphInputs(files,input.Text,!model.Profile.External,executor=="liupei");
         var hasExtraGraph=graphInputs is {Count:>0};
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor);
+        var extResources=executor=="longe" ? ResourceCapabilitiesFor(s,executor) : [];
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,externalResources:extResources);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
@@ -702,20 +714,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ProjectFor(s,model,grant,input.Write || method!=null);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,extResources);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null)
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources));
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,extResources)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,extResources);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }

@@ -224,6 +224,7 @@ function actions(){
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
   if($('clearPlanCarry'))$('clearPlanCarry').disabled=locked||state.readOnly||state.busy||!!pending
+  if($('clearResource'))$('clearResource').disabled=locked||state.readOnly||!!pending
   $('confirm').disabled=locked||!!pending
   $('agent').disabled=locked||state.readOnly||state.busy||!!pending
   $('permissions').disabled=isLocalAgent(activeAgentId())||locked||spacePaused()||state.readOnly||!!pending
@@ -259,6 +260,7 @@ function render(){
   $('agentSlot').hidden=!has
   renderAgent()
   renderSkill()
+  renderResourceChip()
   if(first&&!s.tutorial&&!s.readOnly&&!catalog)loadSkills().then(()=>{if(!aborted)renderSkillSuggestions()}).catch(()=>{})
   $('intro').hidden=$('scope').hidden=has
   $('tabs').hidden=$('thread').hidden=first

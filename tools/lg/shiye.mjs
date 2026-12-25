@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -72,8 +72,13 @@ export function shiyeSeed() {
   const folder = mkdtempSync(join(tmpdir(), 'longe-shiye-'))
   try {
     const appDir = join(root, 'apps', 'shiye')
+    const stage = join(folder, 'stage')
+    mkdirSync(stage, { recursive: true, mode: 0o700 })
+    copyFileSync(join(appDir, 'longe-plugin.json'), join(stage, 'longe-plugin.json'))
+    copyFileSync(join(appDir, 'shiye.html'), join(stage, 'shiye.html'))
     const pkgFile = join(folder, 'shiye-1.0.0.longe')
-    const packed = pack(appDir, pkgFile)
+    const packed = pack(stage, pkgFile)
+    rmSync(stage, { recursive: true, force: true })
     const data = shiyeSeedData()
     const seedFile = join(folder, 'shiye-seed-books.json')
     writeFileSync(seedFile, JSON.stringify(data, null, 2) + '\n')

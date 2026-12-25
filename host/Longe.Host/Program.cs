@@ -24,10 +24,16 @@ try
     };
     await using var center = new ApplicationCenter(home,runtime,services,health);
     services.RunningApps=center.RunningPackages;
+    services.ResourceBridge=(userKey,userGeneration)=>new HostResourceBridge(center,userKey,userGeneration);
     center.OnPackageStopped=packageId=>
     {
         var (desk,deskLease)=services.BorrowWorkbenchDesk();
         using (deskLease) desk?.PackageStopped(packageId);
+    };
+    center.OnPackageGenerationChanged=(appIdentity,generation)=>
+    {
+        var (desk,deskLease)=services.BorrowWorkbenchDesk();
+        using (deskLease) desk?.ResourceGenerationChanged(appIdentity,generation);
     };
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
@@ -90,9 +96,10 @@ try
     app.MapGet("/api/history/{key}", async (string key) =>
         Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));
     app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
-    app.MapPost("/api/authority",async (ServiceRequest call,HttpRequest request) =>
+    app.MapPost("/api/authority",async (ServiceRequest call,HttpRequest request,CancellationToken token) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui" || call.Operation is "picker" or "usage") throw new HostError("DENIED",403);
+        if (call.Operation=="resourceContainers") return Results.Json(await center.ResourceContainersAsync(call,token));
         return Results.Json(await center.DecideAsync(call));
     });
     app.MapPost("/api/picker", (ServiceRequest call,HttpRequest request,CancellationToken token) =>

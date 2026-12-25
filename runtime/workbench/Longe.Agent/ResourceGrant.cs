@@ -151,10 +151,10 @@ internal sealed record ReadResourceArgs(string ResourceId, string? Action = null
     internal string EffectiveAction => string.IsNullOrWhiteSpace(Action) ? ResourceGrantPolicy.ReadAction : Action.Trim();
 }
 
-internal static class ResourceGrantTools
+public static class ResourceGrantTools
 {
     // Safe opaque resource identifier check (accepts bk_... / nt_... / hex / simple alnum-_ up to 80 chars).
-    internal static bool ValidResourceId(string? id) =>
+    public static bool ValidResourceId(string? id) =>
         id is { Length: > 0 and <= 80 } &&
         id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 

@@ -35,6 +35,8 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
         var outputs=t.Messages.Where(l=>l.Role=="tool").Select(l=>l.Content).ToArray();
         if (t.Executor=="liupei") return Harness(t,outputs);
         if (t.Method!=null) return Kernel(t,outputs);
+        if (t.ExternalResources is { Length:>0 } resources && t.Tools.Contains(ResourceGrantPolicy.ToolName))
+            return SummarizeExternalResource(resources[0],outputs);
         if (t.Sources.Length>0 && outputs.Length==0)
             return new("",t.Sources.Select((s,n)=>new ToolCall("read-"+n,Contracts.Read,
                 Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
@@ -161,6 +163,54 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             "\n依据　"+(read.Length==0 ? "只用输入的内容" : string.Join("、",read))+
             "\n\n这次练习没有写入任何文件。配置在线模型后，可以用同一技能重新发送，那时按会话的访问权限读写。";
         return new(text,[],new(0,0),true);
+    }
+
+    // M6 #136. Offline deterministic summary over a single authorized external resource container.
+    private static Completion SummarizeExternalResource(ExternalToolCapability res,string[] outputs)
+    {
+        if (outputs.Length==0)
+            return new("",[new("res-0",ResourceGrantPolicy.ToolName,
+                Wire.Text(new { resourceId=res.ResourceId, action=ResourceGrantPolicy.ReadAction }))],new(0,0));
+        var raw=outputs[^1];
+        try
+        {
+            using var doc=System.Text.Json.JsonDocument.Parse(raw);
+            var root=doc.RootElement;
+            if (!root.TryGetProperty("ok",out var okProp) || okProp.ValueKind!=System.Text.Json.JsonValueKind.True)
+            {
+                var errMsg=root.TryGetProperty("error",out var e) && e.ValueKind==System.Text.Json.JsonValueKind.String
+                    ? e.GetString() ?? "读取被拒绝。" : "读取被拒绝。";
+                return new(errMsg,[],new(0,0),true);
+            }
+            var src=root.GetProperty("source");
+            var provider=src.GetProperty("provider").GetString() ?? res.AppName;
+            var bookId=src.GetProperty("bookId").GetString() ?? res.ResourceId;
+            var bookName=src.GetProperty("bookName").GetString() ?? res.ResourceLabel;
+            var digest=src.GetProperty("digest").GetString() ?? "";
+            var items=root.GetProperty("items").EnumerateArray().ToArray();
+            var sb=new System.Text.StringBuilder();
+            sb.Append($"已按单本只读授权总结「{bookName}」（编号 `{bookId}`，共 {items.Length} 篇）。\n\n");
+            if (items.Length==0)
+                sb.Append("这本笔记目前没有已保存条目。\n");
+            else
+            {
+                foreach (var item in items)
+                {
+                    var title=item.TryGetProperty("title",out var tv) ? tv.GetString() ?? "无标题" : "无标题";
+                    var id=item.TryGetProperty("id",out var iv) ? iv.GetString() ?? "" : "";
+                    var body=item.TryGetProperty("body",out var bv) ? (bv.GetString() ?? "").Replace('\n',' ').Trim() : "";
+                    var brief=Longe.Core.SurrogateSafeClip.KeepHead(body,140);
+                    sb.Append($"- **{title}**（`{id}`）：{(brief.Length==0 ? "（空正文）" : brief)}\n");
+                }
+            }
+            var shortDigest=digest.Length>12 ? digest[..12] : digest;
+            sb.Append($"\n来源：{provider} · {bookName}（`{bookId}`，摘要 `{shortDigest}`，接口 `{res.InterfaceId}`，仅只读未改写原件）");
+            return new(sb.ToString(),[],new(0,0));
+        }
+        catch
+        {
+            return new("外部只读资源返回无法解析，未生成摘要。",[],new(0,0),true);
+        }
     }
 }
 internal sealed record ReadResult(SourceStamp Source,string Text);

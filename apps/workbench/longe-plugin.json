@@ -11,5 +11,17 @@
     "materials@1",
     "documents@1",
     "models@1"
+  ],
+  "consumes": [
+    {
+      "interface": "longe.resource.read@1",
+      "scope": [
+        "listContainers",
+        "listItems",
+        "readContainer",
+        "readItem"
+      ],
+      "providers": "many"
+    }
   ]
 }

@@ -513,7 +513,7 @@ svg.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColo
   const currentNote = () => currentBook()?.notes.find(n => n.id === selectedNoteId) || null
 
   function shortId(id) {
-    return id.replace(/^(bk_|nt_)/, '').slice(0, 6)
+    return id.length > 8 ? id.slice(-6) : id
   }
 
   function renderBooks() {
@@ -817,6 +817,12 @@ svg.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColo
     selectedBookId,
     selectedNoteId,
     books: savedStore.books.map(b => ({ id: b.id, name: b.name, noteIds: b.notes.map(n => n.id), count: b.notes.length }))
+  })
+
+  // Follow Longe's own light/dark theme (Host R-46), not OS color scheme.
+  window.addEventListener('longe:workspace', ({ detail }) => {
+    const theme = detail?.preferences?.theme
+    if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
   })
 
   window.Longe.read().then(data => {
