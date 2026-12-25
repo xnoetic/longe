@@ -23,9 +23,16 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | CA-13 | CR-9、CR-11 | 执行者自批、执行者改验收策略/夹具、监督者越权写/发布、影子发布/写/批、缺证据审批、首期远端发布均被拒 | Lean 定理 + 回放向量 + `ExecutableCharterGateTests` |
 | CA-14 | CR-10 | 元数据、任务正文、Agent 产出技能、图谱边与项目说明均不赋权；合成 App 声明数据类型后，未授权对象、跨 App 读取、外发与写入仍分别拒收 | Lean 定理 + 回放向量 + `ExecutableCharterGateTests` |
 
-## PR 2 预留验收项（#69）
+## PR 2 验收项（#69）
 
-将在 PR 2 补充回放零外发、受控重执行合成夹具、故障注入、只读影子禁写与防篡改证据包验收项。
+| 编号 | 规则 | 场景与反例 | 验证方式 |
+| --- | --- | --- | --- |
+| CA-15 | CR-14 | 只读事件回放消费权威回执，外发请求数恒为 0；重复或乱序/缺回执被显式标记 | `CollaborationPr2Tests` |
+| CA-16 | CR-14 | 受控重执行仅接受独立合成夹具，拒绝从轨迹还原原文；记录输入版本、固定时钟、种子、预期语义、实际动作与输出摘要，不含原始敏感正文 | `CollaborationPr2Tests` |
+| CA-17 | CR-15 | 真实 `127.0.0.1` 回环连接断开、真实隔离子进程终止（零孤儿）、依赖超时三类故障注入均显式返回故障态，不伪报成功 | `CollaborationPr2Tests` |
+| CA-18 | CR-16 | 影子旁跑基线与新版本；主动尝试写正式资源被程序硬拒绝（`SHADOW_WRITE_FORBIDDEN`） | `CollaborationPr2Tests` |
+| CA-19 | CR-16 | 客观输出摘要不同但模型自述「无差异」时，比较器拒收并标 `SELF_ASSERTED_DIFF_REJECTED` | `CollaborationPr2Tests` |
+| CA-20 | CR-17 | 证据包绑定候选 SHA、输入摘要、权限版本、环境、负例与执行范围；缺证、换候选、断言失败、摘要篡改或含敏感原文金丝雀一律判不通过 | `CollaborationPr2Tests` |
 
 ## PR 3 预留验收项（#72、#68、#70）
 
