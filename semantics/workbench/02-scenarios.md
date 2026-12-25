@@ -353,3 +353,7 @@ F-11（S-66 至 S-76）是第二版的场景，按 [D-98](../decisions.md) 撤�
 ### S-88 换回 Longe Agent
 
 用户在 Codex 做过的会话里想直接改文件，把 Agent 换回 Longe Agent。换回不用确认，但要重新选模型：先前交给 Codex 的许可就此收回，内容要不要交给下一个去处，照 R-10 重新确认。会话里 Codex 说过的话都在，标着是它说的。再换到 Codex，要重新点头。
+
+### S-89 第三方单本只读资源授权与回执冻结
+
+用户在工作台打开「授权外部资料…」，在宿主受信界面里看见已接线的 `longe.resource.read@1` 提供方及其已保存容器清单（同名容器按不透明编号区分），并显式看到「已交给外部模型的内容无法追回。」提示。用户选定单一容器并确认后，工作台签发绑定 `(sessionId, appIdentity, appGeneration, resourceId, read, executor, interfaceId, providerDigest)` 的 `#62` 一次性回执并冻结进当轮 `#63` 能力快照；仅允许 Longe Agent 在该会话内只读一次，撤权可在另一窗口立即生效且在 `STORAGE_PAUSED` 下仍可执行。

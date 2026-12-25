@@ -119,9 +119,9 @@ public sealed partial class CenterScenarios
         var expected = new (bool Owner, string Service, string Methods)[]
         {
             (false, "sessions@1", "list create snapshot draft attach detach attachment erase lookup search organize fork reference"),
-            (false, "agent@1", "submit void stop answer output compress reconcile skills reattach coldReviewStop attributeDeviation triageColdReview"),
+            (false, "agent@1", "submit void stop answer output compress reconcile skills reattach resourceState coldReviewStop attributeDeviation triageColdReview"),
             (false, "materials@1", "files find"),
-            (true, "agent@1", "review decide access coldReviewPreview coldReviewStart hostVerifyPreview hostVerify normsCheckupPreview normsCheckupStart"),
+            (true, "agent@1", "review decide access coldReviewPreview coldReviewStart hostVerifyPreview hostVerify normsCheckupPreview normsCheckupStart resourceProviders resourceContainers resourceGrant resourceRevoke resourceStatus"),
             (true, "materials@1", "select grant revoke picker practice project folder material artifact preview"),
             (true, "documents@1", "editor publication"),
             (true, "models@1", "providers provider handoff route suggest usage nod"),
