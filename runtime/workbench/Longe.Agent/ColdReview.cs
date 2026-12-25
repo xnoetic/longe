@@ -413,7 +413,7 @@ public sealed partial class AgentDesk
         try
         {
             validRoot=ProjectFile.RootPath(presentRoot);
-            if (validRoot!=presentRoot || Wire.Digest(new {root=validRoot,Longe.LocalStorage.LocalPathProbe.Inspect(validRoot).Identity})!=s.Workspace)
+            if (validRoot!=presentRoot || Wire.Digest(new WorkspaceScopePayload(validRoot,Longe.LocalStorage.LocalPathProbe.Inspect(validRoot).Identity))!=s.Workspace)
                 return (true,"FOLDER","项目目录已移动或不再可用，请重新选择项目文件夹。",[],[],knownFiles,"");
         }
         catch (Exception e) when (e is DeskError or IOException or UnauthorizedAccessException)
@@ -548,26 +548,24 @@ public sealed partial class AgentDesk
         var candidates=ColdReviewModels(s,pkg.AuthorDestination,pkg.AuthorModel);
         var allFiles=pkg.ModifiedFiles.Select(f=>f.Path).Concat(pkg.UnregisteredFiles)
             .Distinct(StringComparer.Ordinal).ToArray();
-        return new
-        {
-            session=s.Id,
-            task=taskId,
-            goal=pkg.Goal.Length>240 ? pkg.Goal[..240]+"…" : pkg.Goal,
-            files=allFiles,
-            unregisteredFiles=pkg.UnregisteredFiles,
-            hasPlan=!string.IsNullOrWhiteSpace(pkg.PlanText) || pkg.ActivePlan!=null,
-            isPlanDraft=pkg.PendingPlanDraft!=null && pkg.ModifiedFiles.Length==0 && pkg.UnregisteredFiles.Length==0,
-            planSeq=pkg.PlanSeq,
-            planGoal=pkg.ActivePlan?.Goal ?? pkg.PendingPlanDraft?.Goal,
-            commands=pkg.Commands.Select(c=>new {c.Command,c.Brief,c.Failed}).ToArray(),
+        return new ColdReviewPreviewView(
+            s.Id,
+            taskId,
+            pkg.Goal.Length>240 ? pkg.Goal[..240]+"…" : pkg.Goal,
+            allFiles,
+            pkg.UnregisteredFiles,
+            !string.IsNullOrWhiteSpace(pkg.PlanText) || pkg.ActivePlan!=null,
+            pkg.PendingPlanDraft!=null && pkg.ModifiedFiles.Length==0 && pkg.UnregisteredFiles.Length==0,
+            pkg.PlanSeq,
+            pkg.ActivePlan?.Goal ?? pkg.PendingPlanDraft?.Goal,
+            pkg.Commands.Select(c=>new ColdReviewCommandView(c.Command,c.Brief,c.Failed)).ToArray(),
             degraded,
-            degradedWarning=degraded ? "本轮改动原文已不在内存或含命令产生的未登记改动，冷复核将改为发送受影响文件的当前工作区内容（可能包含后续轮次或手动修改）" : null,
+            degraded ? "本轮改动原文已不在内存或含命令产生的未登记改动，冷复核将改为发送受影响文件的当前工作区内容（可能包含后续轮次或手动修改）" : null,
             truncatedFiles,
             blocked,
             blockReason,
             missingFiles,
-            models=candidates
-        };
+            candidates);
     }
 
     private object StartColdReview(ColdReviewStartInput input)
@@ -654,8 +652,8 @@ public sealed partial class AgentDesk
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
 
         var (originCode,originLabel)=ColdReviewDecisions.OriginMeta(origin);
-        return new {reviewId,task=taskId,model=model.Profile.Id,label=model.Profile.Label,degraded,
-            originKind=originCode,originLabel,sameOrigin=isSameOrigin};
+        return new ColdReviewStartView(reviewId,taskId,model.Profile.Id,model.Profile.Label,degraded,
+            originCode,originLabel,isSameOrigin);
     }
 
     // #179. On-demand manual "Norms Cold Checkup" (zero-history read-only check of pinned instruction files).
@@ -669,14 +667,12 @@ public sealed partial class AgentDesk
         if (snap==null || snap.Entries.Length==0)
             throw new DeskError("NO_TURN");
         var candidates=ColdReviewModels(s,null,null);
-        return new
-        {
-            session=s.Id,
-            files=snap.Entries.Select(e=>new {e.Scope,e.RelativePath,e.RawBytes,e.SkippedLink,e.LastModifiedDays}).ToArray(),
-            stalePaths=snap.StalePaths ?? [],
-            conflicts=snap.HardRules?.Conflicts ?? [],
-            models=candidates
-        };
+        return new NormsCheckupPreviewView(
+            s.Id,
+            snap.Entries.Select(e=>new NormsCheckupFileView(e.Scope,e.RelativePath,e.RawBytes,e.SkippedLink,e.LastModifiedDays)).ToArray(),
+            snap.StalePaths ?? [],
+            snap.HardRules?.Conflicts ?? [],
+            candidates);
     }
 
     private object StartNormsCheckup(NormsCheckupStartInput input)
@@ -745,7 +741,7 @@ public sealed partial class AgentDesk
         _=worker.ContinueWith(t=>{ lock (sync) { workers.Remove(t); } },CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
 
-        return new {checkupId,model=model.Profile.Id,label=model.Profile.Label};
+        return new NormsCheckupStartView(checkupId,model.Profile.Id,model.Profile.Label);
     }
 
     private PinnedInstructionsSnapshot? BuildLiveNormsSnapshot(Conversation s)
@@ -840,9 +836,9 @@ public sealed partial class AgentDesk
         if (activeColdReviews.TryGetValue(s.Id,out var run))
         {
             run.Cancel.Cancel();
-            return new {stopped=true,run.ReviewId};
+            return new ColdReviewStopView(true,run.ReviewId);
         }
-        return new {stopped=false};
+        return new ColdReviewStopView(false);
     }
 
     private void CancelColdReview(string sessionId)

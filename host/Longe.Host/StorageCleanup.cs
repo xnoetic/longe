@@ -106,6 +106,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
     private enum CleanerPhase { Active, Disposing, Disposed }
 
     private readonly string home;
+    internal string Home => home;
     private readonly StorageHealth health;
     private readonly ShellSettings settings;
     private readonly Func<string> getStore;

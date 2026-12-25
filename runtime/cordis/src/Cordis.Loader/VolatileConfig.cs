@@ -1,5 +1,6 @@
 using System.Collections;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,7 +41,12 @@ public static class VolatileConfig
     /// collection element or another volatile field is rejected.
     /// </summary>
     public static IReadOnlyList<string[]> PathsFor(Type? configType)
-        => configType is null ? [] : s_paths.GetValue(configType, CollectPathsCached).Paths;
+    {
+        if (configType is null) return [];
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter)) return adapter.VolatilePaths;
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig) return [];
+        return s_paths.GetValue(configType, CollectPathsCached).Paths;
+    }
 
     /// <summary>
     /// Object paths of <see cref="ConfigSecretAttribute"/>-annotated properties
@@ -49,18 +55,32 @@ public static class VolatileConfig
     /// collection are reported on their declared path.
     /// </summary>
     public static IReadOnlyList<string[]> SecretPathsFor(Type? configType)
-        => configType is null ? [] : s_paths.GetValue(configType, CollectPathsCached).SecretPaths;
+    {
+        if (configType is null) return [];
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter)) return adapter.SecretPaths;
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig) return [];
+        return s_paths.GetValue(configType, CollectPathsCached).SecretPaths;
+    }
 
     /// <summary>The snapshot type inside a <see cref="VolatileRef{T}"/> property type.</summary>
     public static Type InnerType(Type volatileType) => VolatileFactory.InnerType(volatileType);
 
     private static CachedPaths CollectPathsCached(Type configType)
+    {
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            return new CachedPaths { Paths = [], SecretPaths = [] };
+        return CollectPathsCachedByReflection(configType);
+    }
+
+    [RequiresUnreferencedCode("Dynamic volatile path discovery requires reflection.")]
+    private static CachedPaths CollectPathsCachedByReflection(Type configType)
         => new()
         {
             Paths = CollectPaths(configType),
             SecretPaths = CollectSecretPaths(configType),
         };
 
+    [RequiresUnreferencedCode("Dynamic secret path discovery requires reflection.")]
     private static IReadOnlyList<string[]> CollectSecretPaths(Type configType)
     {
         var paths = new List<string[]>();
@@ -68,6 +88,7 @@ public static class VolatileConfig
         return paths;
     }
 
+    [RequiresUnreferencedCode("Dynamic secret path discovery requires reflection.")]
     private static void VisitSecrets(Type type, List<string> prefix, List<string[]> paths, HashSet<Type> visiting)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
@@ -122,6 +143,7 @@ public static class VolatileConfig
     public static bool IsVolatileType(Type type)
         => typeof(IVolatile).IsAssignableFrom(type);
 
+    [RequiresUnreferencedCode("Dynamic volatile path discovery requires reflection.")]
     private static IReadOnlyList<string[]> CollectPaths(Type configType)
     {
         var paths = new List<string[]>();
@@ -129,6 +151,7 @@ public static class VolatileConfig
         return paths;
     }
 
+    [RequiresUnreferencedCode("Dynamic volatile path discovery requires reflection.")]
     private static void Visit(Type type, List<string> prefix, List<string[]> paths, bool blocked, HashSet<Type> visiting)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
@@ -192,7 +215,16 @@ public static class VolatileConfig
     /// <summary>Reads the property-path value inside a bound config instance.</summary>
     public static object? GetAt(object? root, IReadOnlyList<string> path)
     {
-        var current = root;
+        if (root is null) return null;
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException("Dynamic GetAt requires reflection config binding.");
+        return GetAtByReflection(root, path);
+    }
+
+    [RequiresUnreferencedCode("Dynamic property path access requires reflection.")]
+    private static object? GetAtByReflection(object root, IReadOnlyList<string> path)
+    {
+        object? current = root;
         foreach (var segment in path)
         {
             if (current is null) return null;
@@ -214,6 +246,21 @@ public static class VolatileConfig
     public static void Materialize(object? config, IReadOnlyList<string[]> paths)
     {
         if (config is null) return;
+        if (ConfigAdapterRegistry.TryGet(config.GetType(), out var adapter))
+        {
+            adapter.MaterializeVolatile(config);
+            return;
+        }
+        if (paths.Count == 0) return;
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException($"No generated config adapter registered for '{config.GetType().FullName}'.");
+        MaterializeByReflection(config, paths);
+    }
+
+    [RequiresUnreferencedCode("Dynamic volatile materialization requires reflection.")]
+    [RequiresDynamicCode("Dynamic volatile materialization may construct generic VolatileRef<T>.")]
+    private static void MaterializeByReflection(object config, IReadOnlyList<string[]> paths)
+    {
         foreach (var path in paths)
         {
             var parent = config;

@@ -15,12 +15,6 @@ internal static class WiringRoutes
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
     // Input and Output are JSON texts of their own. A value one application wrote badly fails that call alone.
-    private sealed record Message(string Op, string? Session = null, string? Page = null, string? Key = null,
-        long Generation = 0, string? Token = null, long Id = 0, string? Interface = null, string? Operation = null,
-        string? Input = null, string? Connection = null, string? Output = null);
-
-    private sealed record Frame(string Kind, string? Page = null, long? Id = null, string? Interface = null,
-        string? Operation = null, string? Input = null, string? Output = null, string? Error = null);
 
     // A browser cannot add a header to a socket. It says who it is in its first message instead, and only this
     // address's own pages get that far: the origin is always sent and has to match.
@@ -35,17 +29,17 @@ internal static class WiringRoutes
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
         }
 
-        app.MapGet("/api/wiring", () => Results.Json(center.WiringState()));
+        app.MapGet("/api/wiring", () => Results.Json(center.WiringState(), HostJsonContext.Strict.WiringView));
         // R-30. Only the owner's own window. lg can read a wiring and never make one.
         app.MapPost("/api/wiring/confirm", (WiringChange input,HttpRequest request) =>
         {
             Trusted(request);
-            return Results.Json(center.ConfirmWiring(input));
+            return Results.Json(center.ConfirmWiring(input), HostJsonContext.Strict.WiringView);
         });
         app.MapPost("/api/wiring/revoke", (WiringChange input,HttpRequest request) =>
         {
             Trusted(request);
-            return Results.Json(center.RevokeWiring(input));
+            return Results.Json(center.RevokeWiring(input), HostJsonContext.Strict.WiringView);
         });
         app.MapGet(Follow, async (HttpContext context) =>
         {
@@ -58,7 +52,7 @@ internal static class WiringRoutes
         });
     }
 
-    private static async Task<Message?> ReceiveAsync(WebSocket socket, byte[] buffer, CancellationToken token)
+    private static async Task<WiringMessage?> ReceiveAsync(WebSocket socket, byte[] buffer, CancellationToken token)
     {
         var length = 0;
         while (true)
@@ -66,7 +60,7 @@ internal static class WiringRoutes
             var part = await socket.ReceiveAsync(buffer.AsMemory(length),token);
             if (part.MessageType != WebSocketMessageType.Text) return null;
             length += part.Count;
-            if (part.EndOfMessage) return JsonSerializer.Deserialize<Message>(buffer.AsSpan(0,length),DevelopmentProfile.Json);
+            if (part.EndOfMessage) return JsonSerializer.Deserialize(buffer.AsSpan(0,length),HostJsonContext.Strict.WiringMessage);
             if (length == buffer.Length) return null;
         }
     }
@@ -82,7 +76,7 @@ internal static class WiringRoutes
             session = offered;
         }
         // Not declared single-reader: that kind cannot say how far behind the window is.
-        var outgoing = Channel.CreateUnbounded<Frame>();
+        var outgoing = Channel.CreateUnbounded<WiringFrame>();
         var pages = new Dictionary<string,WiringPage>(StringComparer.Ordinal);
         outgoing.Writer.TryWrite(new("hello"));
         var writing = WriteAsync();
@@ -111,7 +105,7 @@ internal static class WiringRoutes
                 await foreach (var frame in outgoing.Reader.ReadAllAsync(stop.Token))
                 {
                     if (!access.Admits(session)) break;
-                    await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(frame,Compact),WebSocketMessageType.Text,true,stop.Token);
+                    await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(frame,HostJsonContext.Compact.WiringFrame),WebSocketMessageType.Text,true,stop.Token);
                 }
             }
             catch (Exception error) when (error is OperationCanceledException or WebSocketException or IOException) { }
@@ -119,7 +113,7 @@ internal static class WiringRoutes
             finally { await stop.CancelAsync(); }
         }
 
-        void Attend(string id, Message message)
+        void Attend(string id, WiringMessage message)
         {
             foreach (var closed in pages.Where(p => p.Value.IsClosed).Select(p => p.Key).ToArray()) pages.Remove(closed);
             if (pages.ContainsKey(id) || pages.Count >= MaxPages) return;
@@ -131,7 +125,7 @@ internal static class WiringRoutes
             catch (HostError error) { outgoing.Writer.TryWrite(new("refused",id,Error:error.Code)); }
         }
 
-        void Handle(string id, WiringPage page, Message message)
+        void Handle(string id, WiringPage page, WiringMessage message)
         {
             switch (message.Op)
             {
@@ -152,7 +146,7 @@ internal static class WiringRoutes
                     try
                     {
                         outgoing.Writer.TryWrite(new("result",id,message.Id,Output:JsonSerializer.Serialize(
-                            center.WiringConnections(page,message.Interface ?? ""),DevelopmentProfile.Json)));
+                            center.WiringConnections(page,message.Interface ?? ""),HostJsonContext.Strict.WiringConnectionArray)));
                     }
                     catch (HostError error) { Refuse(id,message,error.Code); }
                     break;
@@ -160,7 +154,7 @@ internal static class WiringRoutes
         }
 
         // R-36. Accepted here in order, then awaited apart from this window's other messages.
-        async Task CallAsync(string id, WiringPage page, Message message)
+        async Task CallAsync(string id, WiringPage page, WiringMessage message)
         {
             try
             {
@@ -176,12 +170,9 @@ internal static class WiringRoutes
         }
 
         // Only the code and the interface name. Who the other side is stays with the owner.
-        void Refuse(string id, Message message, string code) =>
+        void Refuse(string id, WiringMessage message, string code) =>
             outgoing.Writer.TryWrite(new("result",id,message.Id,message.Interface,Error:code));
     }
-
-    private static readonly JsonSerializerOptions Compact = new(DevelopmentProfile.Json)
-        { DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     private static JsonElement? Parse(string? text)
     {

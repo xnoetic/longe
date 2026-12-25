@@ -176,11 +176,11 @@ internal static class Attachments
     {
         if (line.Files is not {Length:>0} files) return line.Content;
         var parts=new JsonArray();
-        if (line.Content.Length>0) parts.Add(new JsonObject {["type"]="text",["text"]=line.Content});
+        if (line.Content.Length>0) parts.Add((JsonNode)new JsonObject {["type"]="text",["text"]=line.Content});
         foreach (var f in files)
         {
-            parts.Add(new JsonObject {["type"]="text",["text"]=Caption(f)});
-            parts.Add(new JsonObject {["type"]="image_url",["image_url"]=new JsonObject
+            parts.Add((JsonNode)new JsonObject {["type"]="text",["text"]=Caption(f)});
+            parts.Add((JsonNode)new JsonObject {["type"]="image_url",["image_url"]=new JsonObject
                 {["url"]="data:"+f.Stamp.Type+";base64,"+Convert.ToBase64String(f.Data!)}});
         }
         return parts;
@@ -246,7 +246,7 @@ public sealed partial class AgentDesk
         if (size<=0) throw new DeskError("ATTACHMENT_BROKEN");
     }
 
-    private static object DraftState(Conversation s)=>new {s.DraftVersion,s.Seq,attachments=s.DraftFiles};
+    private static DraftAttachmentsView DraftState(Conversation s)=>new(s.DraftVersion,s.Seq,s.DraftFiles);
 
     // S-54. One file arrives in order, in pieces that fit the ordinary request limit. Only the last
     // piece touches the disk: content first, then the draft record that refers to it.
@@ -278,7 +278,7 @@ public sealed partial class AgentDesk
             piece.CopyTo(upload.Data,upload.Filled);
             upload.Filled+=piece.Length;
             upload.UpdatedAt=Now;
-            if (upload.Filled<upload.Data.Length) return new {received=upload.Filled};
+            if (upload.Filled<upload.Data.Length) return new UploadProgressView(upload.Filled);
         }
         catch { uploads.Remove(input.Id); throw; }
         uploads.Remove(input.Id);
@@ -353,7 +353,7 @@ public sealed partial class AgentDesk
             erasedIds.Add(stamp.Id);
             log.Append(s,new Note("erased","已删除附件「"+stamp.Name+"」的内容",Attachments:[stamp]));
         }
-        return new {s.Seq,erased=ErasedIn(s)};
+        return new ErasedView(s.Seq,ErasedIn(s));
     }
 
     // S-56. Only a conversation that refers to the attachment can show it, forks included.
@@ -366,8 +366,8 @@ public sealed partial class AgentDesk
         var data=Load(stamp);
         if (input.Offset<0 || input.Offset>=data.Length) throw new DeskError("BAD_INPUT");
         var end=Math.Min(data.Length,input.Offset+Attachments.Chunk);
-        return new {stamp.Type,stamp.Size,data=Convert.ToBase64String(data,(int)input.Offset,(int)(end-input.Offset)),
-            next=end<data.Length ? end : (long?)null};
+        return new AttachmentChunkView(stamp.Type,stamp.Size,Convert.ToBase64String(data,(int)input.Offset,(int)(end-input.Offset)),
+            end<data.Length ? end : null);
     }
 
     private byte[] Load(AttachmentStamp stamp)

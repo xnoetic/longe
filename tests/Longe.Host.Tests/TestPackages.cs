@@ -16,6 +16,16 @@ internal static class TestPackages
         int Api, int Data, string Entry, string Digest);
 
 
+    private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        PropertyNameCaseInsensitive = false,
+        RespectRequiredConstructorParameters = true,
+        AllowDuplicateProperties = false,
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
+
     internal static PackageSource From(string folder) => new(Identity,
         Publisher, Fingerprint, p => Check(p),
         action => action == "upgrade" ? Read(folder, "candidate.json", "2.0") :
@@ -49,7 +59,7 @@ internal static class TestPackages
                 key.VerifyData(bytes,signature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
             if (!validSignature) return null;
 
-            var m = JsonSerializer.Deserialize<Manifest>(bytes, DevelopmentProfile.Json);
+            var m = JsonSerializer.Deserialize<Manifest>(bytes, ManifestJson);
             if (m is null) return null;
             var identity = m.Id == AppId && m.Publisher == Publisher;
             var digest = VerifiedPackage.Hash(Encoding.UTF8.GetBytes(bundle.Runtime + "\0" + bundle.Html)) == m.Digest;

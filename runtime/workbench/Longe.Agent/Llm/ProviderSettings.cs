@@ -113,7 +113,7 @@ internal sealed class ProviderSettings
             chosen["reasoningEffort"]=Default.ReasoningEffort==null ? null : JsonValue.Create(Default.ReasoningEffort);
             root["default"]=chosen;
         }
-        return JsonSerializer.SerializeToUtf8Bytes(root,new JsonSerializerOptions {WriteIndented=true});
+        return JsonSerializer.SerializeToUtf8Bytes(root,AgentJsonContext.Indented.JsonObject);
     }
 
     internal ProviderSettings With(string route,JsonObject? profile)

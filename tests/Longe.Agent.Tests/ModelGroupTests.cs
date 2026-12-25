@@ -189,13 +189,13 @@ public sealed class ModelGroupTests
                         if (AbortMidStream)
                         {
                             await reply.OutputStream.WriteAsync(Wire.Utf8.GetBytes(
-                                "data: "+Wire.Text(new {choices=new[]{new {index=0,delta=new {content="半截"}}}})+"\n\n"));
+                                "data: "+TestWire.Text(new {choices=new[]{new {index=0,delta=new {content="半截"}}}})+"\n\n"));
                             await reply.OutputStream.FlushAsync();
                             reply.Abort();
                             continue;
                         }
                         await reply.OutputStream.WriteAsync(Wire.Utf8.GetBytes(
-                            "data: "+Wire.Text(new {choices=new[]{new {index=0,delta=new {content=answer},finish_reason="stop"}}})+
+                            "data: "+TestWire.Text(new {choices=new[]{new {index=0,delta=new {content=answer},finish_reason="stop"}}})+
                             "\n\ndata: [DONE]\n\n"));
                     }
                 }

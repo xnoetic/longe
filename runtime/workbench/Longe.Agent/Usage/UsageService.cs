@@ -35,7 +35,10 @@ internal sealed class UsageService : IAsyncDisposable
     private const string LinkPrefix = "link:";
     private const string LinkAuthMessage = "尚未在模型设置填写密钥，或密钥不可用。";
 
-    internal static readonly JsonSerializerOptions ResponseJson = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions ResponseJson = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = UsageJsonContext.Default
+    };
 
     private static readonly JsonSerializerOptions StoreJson = new(JsonSerializerDefaults.Web)
     {
@@ -44,12 +47,13 @@ internal sealed class UsageService : IAsyncDisposable
         RespectRequiredConstructorParameters = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         NumberHandling = JsonNumberHandling.Strict,
+        TypeInfoResolver = UsageJsonContext.Default
     };
 
-    private sealed record StoredAccountEntry(UsageAccount Account, string[] SavedFields);
-    private sealed record AccountsFile(int Version, StoredAccountEntry[] Accounts);
-    private sealed record StoredLink(int Version, string Kind, string Route, string? Provider, bool Enabled, UsageAlertSettings Alerts, DateTimeOffset CreatedAt, long Revision);
-    private sealed record LinksFile(int Version, StoredLink[] Links);
+    internal sealed record StoredAccountEntry(UsageAccount Account, string[] SavedFields);
+    internal sealed record AccountsFile(int Version, StoredAccountEntry[] Accounts);
+    internal sealed record StoredLink(int Version, string Kind, string Route, string? Provider, bool Enabled, UsageAlertSettings Alerts, DateTimeOffset CreatedAt, long Revision);
+    internal sealed record LinksFile(int Version, StoredLink[] Links);
 
     private sealed record QueryIdentity(string Provider, string Kind, string BaseUrl, string Fingerprint, long KeyRevision, long RouteVersion);
     private sealed class LinkedIdentity(QueryIdentity query)
@@ -139,12 +143,10 @@ internal sealed class UsageService : IAsyncDisposable
         if (_routes is not null) _routes.Changed += OnRoutesChanged;
     }
 
-    internal static string Place(DeskBinding app, string folder, string accountId) => Wire.Digest(new
-    {
-        Identity = app.Providers is null ? app.Identity : "bundled-workbench",
+    internal static string Place(DeskBinding app, string folder, string accountId) => Wire.Digest(new UsagePlacePayload(
+        app.Providers is null ? app.Identity : "bundled-workbench",
         folder,
-        usageAccount = accountId,
-    });
+        accountId));
 
     private void OnRoutesChanged(string? route)
     {
@@ -445,7 +447,7 @@ internal sealed class UsageService : IAsyncDisposable
                 var removeId = JsonText(request, "id")!;
                 if (IsLinkId(removeId)) throw Failure("bad-input");
                 await RemoveAsync(removeId, JsonRevision(request) ?? throw Failure("bad-input"), cancellation).ConfigureAwait(false);
-                return new { ok = true };
+                return new UsageOkResponse(true);
             }
 
             case "link":
@@ -454,7 +456,7 @@ internal sealed class UsageService : IAsyncDisposable
 
             case "unlink":
                 await UnlinkAsync(JsonText(request, "id")!, JsonRevision(request) ?? throw Failure("bad-input"), cancellation).ConfigureAwait(false);
-                return new { ok = true };
+                return new UsageOkResponse(true);
 
             case "save":
             {
@@ -794,7 +796,7 @@ internal sealed class UsageService : IAsyncDisposable
         try
         {
             var raw = Wire.Read(AccountsPath, 512 * 1024);
-            var file = JsonSerializer.Deserialize<AccountsFile>(raw, StoreJson);
+            var file = JsonSerializer.Deserialize(raw, UsageJsonContext.Store.AccountsFile);
             if (file is null || file.Version != 1 || file.Accounts is null) throw Failure("storage");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             List<StoredAccountEntry> result = [];
@@ -821,7 +823,7 @@ internal sealed class UsageService : IAsyncDisposable
     private void PersistAccounts(List<StoredAccountEntry> list)
     {
         OwnerOnlyPath.EnsureDirectory(_folder);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new AccountsFile(1, list.ToArray()), StoreJson);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new AccountsFile(1, list.ToArray()), UsageJsonContext.Store.AccountsFile);
         Wire.Write(AccountsPath, bytes);
     }
 
@@ -831,7 +833,7 @@ internal sealed class UsageService : IAsyncDisposable
         try
         {
             var raw = Wire.Read(LinksPath, 256 * 1024);
-            var file = JsonSerializer.Deserialize<LinksFile>(raw, StoreJson);
+            var file = JsonSerializer.Deserialize(raw, UsageJsonContext.Store.LinksFile);
             if (file is null || file.Version != 2 || file.Links is null) throw Failure("storage");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             List<StoredLink> result = [];
@@ -857,14 +859,14 @@ internal sealed class UsageService : IAsyncDisposable
     private void PersistLinks(List<StoredLink> links)
     {
         OwnerOnlyPath.EnsureDirectory(_folder);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new LinksFile(2, links.ToArray()), StoreJson);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new LinksFile(2, links.ToArray()), UsageJsonContext.Store.LinksFile);
         Wire.Write(LinksPath, bytes);
     }
 
     // R-8. Manual credentials are stored only as Base64-encoded UTF-8 JSON inside IDeviceSecret.
     private void WriteVaultSecrets(string accountId, Dictionary<string, string> secrets)
     {
-        var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(secrets, StoreJson);
+        var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(secrets, UsageJsonContext.Store.DictionaryStringString);
         byte[]? encoded = null;
         try
         {
@@ -887,7 +889,7 @@ internal sealed class UsageService : IAsyncDisposable
         {
             var base64 = Encoding.ASCII.GetString(encoded);
             jsonBytes = Convert.FromBase64String(base64);
-            var map = JsonSerializer.Deserialize<Dictionary<string, string>>(jsonBytes, StoreJson);
+            var map = JsonSerializer.Deserialize(jsonBytes, UsageJsonContext.Store.DictionaryStringString);
             if (map is null) throw new DeskError("KEYCHAIN");
             return new Dictionary<string, string>(map, StringComparer.Ordinal);
         }

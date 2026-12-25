@@ -140,11 +140,11 @@ public sealed class ContextTests
         Assert.Throws<DeskError>(()=>t.Route("practice",[refId]));
         t.Send("verify-private");
         await t.Wait();
-        Assert.DoesNotContain("SECRET_BUT_SYNTHETIC",Wire.Text(adapter.Turns.Last().Messages));
+        Assert.DoesNotContain("SECRET_BUT_SYNTHETIC",TestWire.Text(adapter.Turns.Last().Messages));
         await t.Restart(adapter);
         t.Send("verify-reopen");
         await t.Wait();
-        Assert.DoesNotContain("SECRET_BUT_SYNTHETIC",Wire.Text(adapter.Turns.Last().Messages));
+        Assert.DoesNotContain("SECRET_BUT_SYNTHETIC",TestWire.Text(adapter.Turns.Last().Messages));
         var s=new Conversation(Wire.Id());
         s.Apply(new Entry(1,DateTimeOffset.UtcNow,new Note("created")),"1");
         s.Apply(new Entry(2,DateTimeOffset.UtcNow,new Note("tool",Step:"unpaired")),"2");
@@ -168,7 +168,7 @@ public sealed class ContextTests
             Assert.Throws<ModelError>(()=>Contracts.Verify(response,stage with {Tools=[name]}));
         }
         Assert.Throws<ModelError>(()=>Contracts.Parse<Contracts.ProposalArgs>(new ToolCall("c",Contracts.Propose,
-            Wire.Text(new {targetId=Wire.Id(),text="x",path="other.md",approve=true}))));
+            TestWire.Text(new {targetId=Wire.Id(),text="x",path="other.md",approve=true}))));
         Assert.Throws<ModelError>(()=>Contracts.Parse<Contracts.ReadArgs>(new ToolCall("c",Contracts.Read,
             "{\"materialId\":\"a\",\"materialId\":\"b\"}")));
     }

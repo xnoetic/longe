@@ -104,7 +104,7 @@ internal static class ChatCompletionsWire
                 if (replayReasoning) message["reasoning_content"]=line.PrivateReasoning ?? "";
             }
             if (line.Correlation!=null) message["tool_call_id"]=line.Correlation;
-            messages.Add(message);
+            messages.Add((JsonNode)message);
         }
         var body=new JsonObject
         {
@@ -114,7 +114,7 @@ internal static class ChatCompletionsWire
         if (call.Compat.SupportsUsageInStreaming!=false) body["stream_options"]=new JsonObject {["include_usage"]=true};
         if (turn.Tools.Length>0)
         {
-            body["tools"]=JsonSerializer.SerializeToNode(turn.Tools.Select(GoModel.Tool).ToArray(),Wire.Json);
+            body["tools"]=new JsonArray(turn.Tools.Select(name=>(JsonNode)GoModel.Tool(name)).ToArray());
             body["tool_choice"]="auto";
         }
         ApplyThinking(body,call);

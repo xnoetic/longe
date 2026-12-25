@@ -144,7 +144,7 @@ public sealed class AgentDeskTests
         File.WriteAllText(t.FilePath,"\ufeff"+text.Replace("09:59　不可以","09:59　可以").Replace("\n","\r\n"));
         var replaced=await Propose();
         string original=replaced.GetProperty("original").GetString()!,proposed=replaced.GetProperty("proposed").GetString()!;
-        var change=replaced.GetProperty("change").Deserialize<LineDiff.Change>(Wire.Json)!;
+        var change=replaced.GetProperty("change").Deserialize<LineDiff.Change>(TestWire.Json)!;
         Assert.Equal((1,1,0),(change.Added,change.Removed,change.Hidden));
         Assert.Equal("不",Assert.Single(change.Spots).Rows.Single(r=>r.Mark=='+').Parts[1]);
         Assert.Equal(proposed,ProjectToolsTests.Apply(original,change));

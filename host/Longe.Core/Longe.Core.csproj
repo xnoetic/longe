@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Host" />
     <InternalsVisibleTo Include="Longe.Host.Tests" />
     <ProjectReference Include="../../runtime/cordis/src/Cordis/Cordis.csproj" />
     <ProjectReference Include="../../runtime/cordis/src/Cordis.Loader/Cordis.Loader.csproj" />

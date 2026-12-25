@@ -104,7 +104,7 @@ public sealed class ProviderTests
 
     internal static WireCall MessagesCall()=>Call(Settings(new {version=1,providers=new {deepseek=new {}}}),"deepseek","deepseek-flash");
     private static Stream Body(string text)=>new MemoryStream(Wire.Utf8.GetBytes(text));
-    private static string Data(object o)=>"data: "+Wire.Text(o)+"\n\n";
+    private static string Data(object o)=>"data: "+TestWire.Text(o)+"\n\n";
 
     [Fact]
     public async Task ChatStreamCollectsTextToolsAndStandardUsage()
@@ -210,7 +210,7 @@ public sealed class ProviderTests
                             await reply.OutputStream.WriteAsync("{\"type\":\"error\",\"error\":{\"type\":\"MissingSessionID\"}}"u8.ToArray());
                             continue;
                         }
-                        if (path=="/v1/models") { reply.ContentType="application/json"; output=Wire.Text(new {data=new object[]{new {id="m1"},new {id="m2",name="Model Two",context_window=262144}}}); }
+                        if (path=="/v1/models") { reply.ContentType="application/json"; output=TestWire.Text(new {data=new object[]{new {id="m1"},new {id="m2",name="Model Two",context_window=262144}}}); }
                         else if (path=="/v1/chat/completions")
                         {
                             if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; if (closing) break; }
@@ -709,7 +709,7 @@ public sealed class ProviderTests
     public async Task D87_AnthropicMessagesWireBridgesAndStreamEdgeCases()
     {
         var s=Settings(new {version=1,providers=new {deepseek=new {}}});
-        var thinking=JsonSerializer.Serialize(new[]{new {type="thinking",thinking="先想",signature="sig1"}},Wire.Json);
+        var thinking=JsonSerializer.Serialize(new[]{new {type="thinking",thinking="先想",signature="sig1"}},TestWire.Json);
         var call=new ToolCall("t1",Contracts.Read,"{\"materialId\":\"m1\"}");
         var turn=Ask("问题",tools:[Contracts.Read]) with
         {

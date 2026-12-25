@@ -114,7 +114,7 @@ public sealed partial class AgentDesk
     private Decision Question(Job job,AskItem[] questions)
     {
         var until=Now+Dialogue.Patience;
-        var decision=new Decision(Wire.Digest(new {job.Id,job.Step,questions,job.Grant.Revision,until}),"question",
+        var decision=new Decision(Wire.Digest(new QuestionGrantIdPayload(job.Id,job.Step,questions,job.Grant.Revision,until)),"question",
             string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions);
         log.Append(job.Session,new Note("question",decision.Text,job.Id,
             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
@@ -333,7 +333,7 @@ public sealed partial class AgentDesk
     {
         var card=job.Case!.CardView();
         var until=Now+Dialogue.Patience;
-        var grantId=Wire.Digest(new {job.Id,job.Step,card,job.Grant.Revision,until});
+        var grantId=Wire.Digest(new CovenantGrantIdPayload(job.Id,job.Step,card,job.Grant.Revision,until));
         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,job.Snapshot,grantId,
             "accept_covenant",job.Step,null,null,Contracts.Covenant,job.Snapshot.RuntimeVersion,
             job.Snapshot.ToolCatalogDigest,null,until);

@@ -37,7 +37,7 @@ internal sealed class TestSession : IAsyncDisposable
         Call("create",new {session=Id,tutorial=true});
     }
     internal JsonElement Call(string operation,object value,bool owner=false)=>
-        (JsonElement)Desk.Invoke(operation,JsonSerializer.SerializeToElement(value,Wire.Json),owner);
+        (JsonElement)Desk.Invoke(operation,JsonSerializer.SerializeToElement(value,TestWire.Json),owner);
     internal JsonElement Snapshot()=>Call("snapshot",new {session=Id});
     internal JsonElement History()=>Snapshot().GetProperty("history");
     internal IEnumerable<JsonElement> Notes(string kind)=>History().EnumerateArray().Select(x=>x.GetProperty("item"))

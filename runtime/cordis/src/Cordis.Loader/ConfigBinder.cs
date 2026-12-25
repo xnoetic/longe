@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
@@ -6,19 +7,19 @@ using YamlDotNet.Serialization;
 namespace Cordis.Loader;
 
 /// <summary>
-/// 统一组合、catalog 与设置写入的配置绑定语义：大小写不敏感的 YAML 属性绑定，
-/// 支持 volatile 引用与 JSON 子树；不使用 System.Text.Json 的类型反射缓存。
+/// 统一组合、catalog 与设置写入的配置绑定语义：优先使用编译期源生成的
+/// <see cref="IConfigAdapter"/>（零反射、无 <c>DeserializerBuilder</c>），JIT 场景下
+/// 对未注册的动态/可回收类型回退到反射路径。
 /// </summary>
 public static class ConfigBinder
 {
     /// <summary>
     /// 仅宿主类型共享进程级反射管道；可回收类型每次新建管道，避免实例缓存钉住 ALC。
     /// </summary>
-    private static readonly IDeserializer SharedDeserializer = CreateDeserializer();
+    private static readonly Lazy<IDeserializer> SharedDeserializer = new(CreateDeserializer);
 
     /// <summary>
     /// 将 JSON 值按组合行的规则绑定成指定类型；JSON null 返回 null。
-    /// JSON 先转为宿主侧 YAML 节点，字符串先解码再转义，数字保留原始文本。
     /// 本方法只绑定，不执行默认实例构造、volatile 缺省补齐或 DataAnnotations 校验。
     /// </summary>
     /// <remarks>
@@ -28,15 +29,55 @@ public static class ConfigBinder
     public static object? Bind(JsonElement config, Type configType)
     {
         ArgumentNullException.ThrowIfNull(configType);
-        using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
-        new YamlStream(new YamlDocument(ToYaml(config))).Save(writer, assignAnchors: false);
-        return BindYaml(writer.ToString(), configType);
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter))
+            return adapter.BindJson(config);
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException(
+                $"No compile-time generated config adapter registered for '{configType.FullName}'. Annotate it with [CordisConfig] or attach Cordis.Loader.Generator.");
+        return BindJsonByReflection(config, configType);
     }
 
     internal static object? BindYaml(string yaml, Type configType)
-        => (configType.IsCollectible ? CreateDeserializer() : SharedDeserializer)
+    {
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter))
+            return adapter.BindYaml(yaml);
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException(
+                $"No compile-time generated config adapter registered for '{configType.FullName}'. Annotate it with [CordisConfig] or attach Cordis.Loader.Generator.");
+        return BindYamlByReflection(yaml, configType);
+    }
+
+    internal static object CreateDefault(Type configType)
+    {
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter))
+            return adapter.CreateDefault();
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException(
+                $"No compile-time generated config adapter registered for '{configType.FullName}'.");
+        return CreateDefaultByReflection(configType);
+    }
+
+    [RequiresUnreferencedCode("Dynamic config creation requires reflection when no generated adapter exists.")]
+    private static object CreateDefaultByReflection(Type configType)
+        => Activator.CreateInstance(configType)!;
+
+    [RequiresUnreferencedCode("Dynamic config binding requires reflection when no generated adapter exists.")]
+    [RequiresDynamicCode("YamlDotNet DeserializerBuilder requires dynamic code.")]
+    private static object? BindJsonByReflection(JsonElement config, Type configType)
+    {
+        using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        new YamlStream(new YamlDocument(ToYaml(config))).Save(writer, assignAnchors: false);
+        return BindYamlByReflection(writer.ToString(), configType);
+    }
+
+    [RequiresUnreferencedCode("Dynamic YAML binding requires reflection when no generated adapter exists.")]
+    [RequiresDynamicCode("YamlDotNet DeserializerBuilder requires dynamic code.")]
+    private static object? BindYamlByReflection(string yaml, Type configType)
+        => (configType.IsCollectible ? CreateDeserializer() : SharedDeserializer.Value)
             .Deserialize(yaml, configType);
 
+    [RequiresUnreferencedCode("YamlDotNet DeserializerBuilder requires unreferenced code.")]
+    [RequiresDynamicCode("YamlDotNet DeserializerBuilder requires dynamic code.")]
     private static IDeserializer CreateDeserializer()
         => new DeserializerBuilder()
             .WithCaseInsensitivePropertyMatching()

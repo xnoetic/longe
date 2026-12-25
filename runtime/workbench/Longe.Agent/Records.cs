@@ -35,18 +35,22 @@ internal static class Wire
         RespectRequiredConstructorParameters=true, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
         NumberHandling=JsonNumberHandling.Strict, DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,
         Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters={new AccessModeJson(),new JsonStringEnumConverter(JsonNamingPolicy.CamelCase,false)}
+        Converters={new AccessModeJson()},
+        TypeInfoResolver=AgentJsonContext.Default
     };
     internal static readonly UTF8Encoding Utf8 = new(false,true);
-    internal static string Text(object item) => JsonSerializer.Serialize(item,Json);
+    internal static string Text(object item)=>
+        JsonSerializer.Serialize(item,AgentJsonContext.GetStrictTypeInfo(item.GetType()));
     internal static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-    internal static string Digest(object item) => Hash(JsonSerializer.SerializeToUtf8Bytes(item,Json));
+    internal static string Digest(object item)=>
+        Hash(JsonSerializer.SerializeToUtf8Bytes(item,AgentJsonContext.GetStrictTypeInfo(item.GetType())));
     internal static string Id() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
     internal static bool ValidId(string? v) => v is { Length:32 } && v.All(char.IsAsciiHexDigitLower);
     internal static string RequireId(string? v) => ValidId(v) ? v! : throw new DeskError("BAD_INPUT");
     internal static T Input<T>(this JsonElement value) where T:class
     {
-        try { return value.Deserialize<T>(Json) ?? throw new DeskError("BAD_INPUT"); }
+        var info=AgentJsonContext.GetStrictTypeInfo<T>();
+        try { return value.Deserialize(info) ?? throw new DeskError("BAD_INPUT"); }
         catch (JsonException) { throw new DeskError("BAD_INPUT"); }
     }
     internal static string Plain(string? text, int max, bool empty=false)

@@ -263,7 +263,7 @@ public static class ConfigSchemaCollector
                 };
             }
 
-            entryRules.Add(new JsonObject
+            entryRules.Add((JsonNode)new JsonObject
             {
                 ["if"] = new JsonObject
                 {
@@ -286,7 +286,7 @@ public static class ConfigSchemaCollector
 
         var entryAllOf = new JsonArray
         {
-            new JsonObject { ["$ref"] = "#/$defs/entryMetadata" },
+            (JsonNode)new JsonObject { ["$ref"] = "#/$defs/entryMetadata" },
         };
         foreach (var rule in entryRules)
         {
@@ -341,7 +341,7 @@ public static class ConfigSchemaCollector
             }
 
             var configRef = target["configRef"]!.GetValue<string>();
-            patchRules.Add(new JsonObject
+            patchRules.Add((JsonNode)new JsonObject
             {
                 ["if"] = new JsonObject
                 {
@@ -377,7 +377,7 @@ public static class ConfigSchemaCollector
 
         var patchAllOf = new JsonArray
         {
-            new JsonObject { ["$ref"] = "#/$defs/entryMetadata" },
+            (JsonNode)new JsonObject { ["$ref"] = "#/$defs/entryMetadata" },
         };
         foreach (var rule in patchRules)
         {

@@ -564,7 +564,7 @@ internal sealed class AntigravityUsageProvider(HttpClient http) : HttpUsageProvi
     protected override HttpRequestMessage CreateRequest(UsageAccount account, IReadOnlyDictionary<string, string> credentials)
     {
         var project = UsageJson.Optional(credentials, "projectId");
-        var body = project is null ? "{}" : JsonSerializer.Serialize(new { project });
+        var body = project is null ? "{}" : new System.Text.Json.Nodes.JsonObject { ["project"] = project }.ToJsonString();
         var request = UsageHttp.Request("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota", UsageJson.Secret(credentials, "accessToken"), body);
         request.Headers.UserAgent.Clear();
         request.Headers.UserAgent.ParseAdd("antigravity");

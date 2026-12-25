@@ -1,4 +1,14 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+
 namespace Cordis;
+
+internal static class CordisRuntimeSwitches
+{
+    [FeatureSwitchDefinition("Cordis.EnableReflectionVolatile")]
+    internal static bool EnableReflectionVolatile =>
+        !AppContext.TryGetSwitch("Cordis.EnableReflectionVolatile", out var enabled) || enabled;
+}
 
 /// <summary>
 /// Shared volatile config reference protocol, the C# port of cosmokit
@@ -101,6 +111,12 @@ internal interface IVolatileWriter
 /// </summary>
 internal static class VolatileFactory
 {
+    private static readonly ConcurrentDictionary<Type, Func<object?, IVolatile>> Factories = new();
+
+    /// <summary>Registers a reflection-free factory for <see cref="VolatileRef{T}"/>.</summary>
+    public static void Register<T>()
+        => Factories[typeof(T)] = value => VolatileRef<T>.Create(value is null ? default! : (T)value);
+
     public static Type InnerType(Type volatileType)
         => volatileType.IsGenericType && volatileType.GetGenericTypeDefinition() == typeof(VolatileRef<>)
             ? volatileType.GetGenericArguments()[0]
@@ -108,6 +124,27 @@ internal static class VolatileFactory
                 $"Type '{volatileType.Name}' is not a VolatileRef<> reference.", nameof(volatileType));
 
     public static IVolatile Create(Type innerType, object? value)
+    {
+        if (innerType == typeof(string)) return VolatileRef<string?>.Create((string?)value);
+        if (innerType == typeof(bool)) return VolatileRef<bool>.Create(value is bool b && b);
+        if (innerType == typeof(int)) return VolatileRef<int>.Create(value is int i ? i : default);
+        if (innerType == typeof(long)) return VolatileRef<long>.Create(value is long l ? l : default);
+        if (innerType == typeof(ulong)) return VolatileRef<ulong>.Create(value is ulong ul ? ul : default);
+        if (innerType == typeof(double)) return VolatileRef<double>.Create(value is double d ? d : default);
+        if (innerType == typeof(decimal)) return VolatileRef<decimal>.Create(value is decimal m ? m : default);
+        if (innerType == typeof(System.Text.Json.JsonElement))
+            return VolatileRef<System.Text.Json.JsonElement>.Create(
+                value is System.Text.Json.JsonElement el ? el : default);
+        if (Factories.TryGetValue(innerType, out var factory)) return factory(value);
+        if (!CordisRuntimeSwitches.EnableReflectionVolatile)
+            throw new NotSupportedException(
+                $"No AOT-registered VolatileRef factory for '{innerType.FullName}'. Call VolatileFactory.Register<T>() or attach Cordis.Loader.Generator.");
+        return CreateByReflection(innerType, value);
+    }
+
+    [RequiresUnreferencedCode("Creating unregistered VolatileRef<T> dynamically requires reflection.")]
+    [RequiresDynamicCode("Creating unregistered VolatileRef<T> dynamically requires MakeGenericType.")]
+    private static IVolatile CreateByReflection(Type innerType, object? value)
         => (IVolatile)Activator.CreateInstance(
             typeof(VolatileRef<>).MakeGenericType(innerType),
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
@@ -130,6 +167,11 @@ internal static class VolatileFactory
 internal sealed class VolatileJsonConverterFactory
     : System.Text.Json.Serialization.JsonConverterFactory
 {
+    private static readonly ConcurrentDictionary<Type, System.Text.Json.Serialization.JsonConverter> Converters = new();
+
+    public static void Register<T>()
+        => Converters[typeof(T)] = new VolatileJsonConverter<T>();
+
     /// <inheritdoc />
     public override bool CanConvert(Type typeToConvert)
         => typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(VolatileRef<>);
@@ -137,9 +179,20 @@ internal sealed class VolatileJsonConverterFactory
     /// <inheritdoc />
     public override System.Text.Json.Serialization.JsonConverter CreateConverter(
         Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+    {
+        var inner = VolatileFactory.InnerType(typeToConvert);
+        if (Converters.TryGetValue(inner, out var converter)) return converter;
+        if (!CordisRuntimeSwitches.EnableReflectionVolatile)
+            throw new NotSupportedException(
+                $"No AOT-registered VolatileJsonConverter for '{inner.FullName}'.");
+        return CreateConverterByReflection(inner);
+    }
+
+    [RequiresUnreferencedCode("Creating unregistered VolatileJsonConverter<T> requires reflection.")]
+    [RequiresDynamicCode("Creating unregistered VolatileJsonConverter<T> requires MakeGenericType.")]
+    private static System.Text.Json.Serialization.JsonConverter CreateConverterByReflection(Type inner)
         => (System.Text.Json.Serialization.JsonConverter)Activator.CreateInstance(
-            typeof(VolatileJsonConverter<>).MakeGenericType(
-                VolatileFactory.InnerType(typeToConvert)))!;
+            typeof(VolatileJsonConverter<>).MakeGenericType(inner))!;
 }
 
 /// <summary>Per-snapshot-type <see cref="VolatileRef{T}"/> JSON converter.</summary>
@@ -149,12 +202,46 @@ internal sealed class VolatileJsonConverter<T> : System.Text.Json.Serialization.
     public override VolatileRef<T> Read(
         ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert,
         System.Text.Json.JsonSerializerOptions options)
-        => VolatileRef<T>.Create(
-            System.Text.Json.JsonSerializer.Deserialize<T>(ref reader, options)!);
+        => VolatileRef<T>.Create(DeserializeSnapshot(ref reader, options));
 
     /// <inheritdoc />
     public override void Write(
         System.Text.Json.Utf8JsonWriter writer, VolatileRef<T> value,
         System.Text.Json.JsonSerializerOptions options)
-        => System.Text.Json.JsonSerializer.Serialize(writer, value.Get(), options);
+        => SerializeSnapshot(writer, value.Get(), options);
+
+    private static T DeserializeSnapshot(
+        ref System.Text.Json.Utf8JsonReader reader, System.Text.Json.JsonSerializerOptions options)
+    {
+        if (options.TryGetTypeInfo(typeof(T), out var typeInfo))
+            return (T)System.Text.Json.JsonSerializer.Deserialize(ref reader, typeInfo)!;
+        if (!CordisRuntimeSwitches.EnableReflectionVolatile)
+            throw new NotSupportedException($"JsonTypeInfo for '{typeof(T).FullName}' is required under NativeAOT.");
+        return DeserializeByReflection(ref reader, options);
+    }
+
+    private static void SerializeSnapshot(
+        System.Text.Json.Utf8JsonWriter writer, T value, System.Text.Json.JsonSerializerOptions options)
+    {
+        if (options.TryGetTypeInfo(typeof(T), out var typeInfo))
+        {
+            System.Text.Json.JsonSerializer.Serialize(writer, value, typeInfo);
+            return;
+        }
+        if (!CordisRuntimeSwitches.EnableReflectionVolatile)
+            throw new NotSupportedException($"JsonTypeInfo for '{typeof(T).FullName}' is required under NativeAOT.");
+        SerializeByReflection(writer, value, options);
+    }
+
+    [RequiresUnreferencedCode("Unregistered VolatileRef<T> JSON deserialization requires reflection.")]
+    [RequiresDynamicCode("Unregistered VolatileRef<T> JSON deserialization requires dynamic code.")]
+    private static T DeserializeByReflection(
+        ref System.Text.Json.Utf8JsonReader reader, System.Text.Json.JsonSerializerOptions options)
+        => System.Text.Json.JsonSerializer.Deserialize<T>(ref reader, options)!;
+
+    [RequiresUnreferencedCode("Unregistered VolatileRef<T> JSON serialization requires reflection.")]
+    [RequiresDynamicCode("Unregistered VolatileRef<T> JSON serialization requires dynamic code.")]
+    private static void SerializeByReflection(
+        System.Text.Json.Utf8JsonWriter writer, T value, System.Text.Json.JsonSerializerOptions options)
+        => System.Text.Json.JsonSerializer.Serialize(writer, value, options);
 }

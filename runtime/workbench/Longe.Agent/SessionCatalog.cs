@@ -44,7 +44,7 @@ public sealed partial class AgentDesk
             access.Remove(s.Id);
             ClearUploadsForSession(s.Id);
         }
-        return new {s.Seq};
+        return new SeqView(s.Seq);
     }
 
     // R-51, S-88. Back from a local agent: its consent is withdrawn first, then the owner picks a model.
@@ -69,14 +69,14 @@ public sealed partial class AgentDesk
         long boundary=input.Through ?? source.Events.LastOrDefault(Conversation.Ended)?.Seq ??
             throw new DeskError("NO_TURN");
         var child=log.Fork(source,input.Child,boundary);
-        return new {session=child.Id,child.Seq};
+        return new SessionSeqView(child.Id,child.Seq);
     }
 
     // Search visible local history only. A previous unsent edit must not return as a result.
     private object Search(SearchInput input)
     {
         var term=Wire.Plain(input.Query,160).Trim();
-        var matches=new List<object>();
+        var matches=new List<SearchMatchView>();
         bool Match(string? text)=>text?.Contains(term,StringComparison.OrdinalIgnoreCase)==true;
         foreach (var id in log.List())
         {
@@ -88,9 +88,9 @@ public sealed partial class AgentDesk
             var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "answer" or "plan" or
                 "answered" or "summary" or "receipt" or "published") && Match(e.Item.Text));
             if (hit==null && !Match(s.ListTitle) && !Match(s.Draft) && !Match(s.Project)) continue;
-            matches.Add(new {session=id,at=hit?.Seq});
+            matches.Add(new SearchMatchView(id,hit?.Seq));
         }
-        return new {matches,input.Tag};
+        return new SearchResultsView(matches.ToArray(),input.Tag);
     }
 
     // S-12. Only the user's deliberate, local insertion into a draft can cross
@@ -102,8 +102,8 @@ public sealed partial class AgentDesk
         if (source.Tutorial!=current.Tutorial || source.Workspace!=current.Workspace ||
             source.Archived || source.ReadOnly || current.Archived || current.ReadOnly)
             throw new DeskError("DENIED");
-        return new {source.Title,items=ContextView.Candidates(source)
-            .Where(r=>r.Kind is "answer" or "accepted" or "plan").TakeLast(24)};
+        return new ReferenceView(source.Title,ContextView.Candidates(source)
+            .Where(r=>r.Kind is "answer" or "accepted" or "plan").TakeLast(24).ToArray());
     }
 
     // S-1. The owner can bind a folder without previewing or sending any contents.
@@ -119,13 +119,13 @@ public sealed partial class AgentDesk
         if (s.Workspace.Length!=0)
         {
             Remember(s.Workspace,root.Root);
-            return new {s.Seq};
+            return new SeqView(s.Seq);
         }
         log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
             Links:ProjectLinks(root)));
         view.BindWorkspace(s.Workspace);
         Remember(s.Workspace,root.Root);
-        return new {s.Seq};
+        return new SeqView(s.Seq);
     }
 
     // D-87, R-22. Persisted owner-only mapping (workspace -> canonical root) so bound projects stay
@@ -180,7 +180,7 @@ public sealed partial class AgentDesk
         try
         {
             if (LocalPathProbe.InspectKind(ProjectRootsFile)==null) return;
-            var saved=JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(ProjectRootsFile,256*1024),Wire.Json);
+            var saved=JsonSerializer.Deserialize(Wire.Read(ProjectRootsFile,256*1024),AgentJsonContext.Strict.DictionaryStringString);
             if (saved==null) return;
             foreach (var (workspace,rawRoot) in saved)
             {
@@ -217,7 +217,7 @@ public sealed partial class AgentDesk
             var persisted=workspaces.Where(kv=>!kv.Key.Tutorial)
                 .ToDictionary(kv=>kv.Key.Id,kv=>kv.Value.Root,StringComparer.Ordinal);
             OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(ProjectRootsFile)!);
-            Wire.Write(ProjectRootsFile,JsonSerializer.SerializeToUtf8Bytes(persisted,Wire.Json));
+            Wire.Write(ProjectRootsFile,JsonSerializer.SerializeToUtf8Bytes(persisted,AgentJsonContext.Strict.DictionaryStringString));
             rootsUnsaved=false;
             return true;
         }
@@ -258,14 +258,14 @@ public sealed partial class AgentDesk
     private object CurrentFolder(SessionInput input)
     {
         var s=log.Read(input.Session);
-        if (!TryGetPresentWorkspace(s.Workspace,s.Tutorial,out var root)) return new {};
+        if (!TryGetPresentWorkspace(s.Workspace,s.Tutorial,out var root)) return new CurrentFolderView();
         try
         {
             ProjectSelection.Prepare(new(s.Id,root,[]),s.Model,s.Workspace,Now);
-            return new {root};
+            return new CurrentFolderView(root);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError)
-        { MarkWorkspaceMoved(s.Workspace,s.Tutorial,root);return new {}; }
+        { MarkWorkspaceMoved(s.Workspace,s.Tutorial,root);return new CurrentFolderView(); }
     }
 
     // R-5. Reading from a preview is not a grant. Only return the explicitly selected
@@ -276,6 +276,6 @@ public sealed partial class AgentDesk
         var grant=View(s).Grant;
         if (grant.Revision!=input.Revision || s.Archived) throw new DeskError("STALE");
         var material=grant.Read(Wire.RequireId(input.Id));
-        return new {material.Source,material.Text};
+        return new MaterialView(material.Source,material.Text);
     }
 }

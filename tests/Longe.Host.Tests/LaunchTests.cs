@@ -100,9 +100,18 @@ public sealed partial class CenterScenarios
         var signed=author.SignData(AgentDesk.BundledSkillDescriptor(first.Digest),HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         // Use the same strict JSON settings as the Host, including a profile without this field.
+        var strict = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+            PropertyNameCaseInsensitive = false,
+            RespectRequiredConstructorParameters = true,
+            AllowDuplicateProperties = false,
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        };
         var profile=JsonSerializer.SerializeToNode(new {publicKey=key,bundle=first.Bundle,editor="",
-            editorSignature=Array.Empty<byte>()},DevelopmentProfile.Json)!.AsObject();
-        BuiltinServices.Distribution Read()=>profile.Deserialize<BuiltinServices.Distribution>(DevelopmentProfile.Json)!;
+            editorSignature=Array.Empty<byte>()},strict)!.AsObject();
+        BuiltinServices.Distribution Read()=>profile.Deserialize<BuiltinServices.Distribution>(strict)!;
         Assert.False(Read().VerifySkills(first,author));
         profile["skillsSignature"]=null;
         Assert.False(Read().VerifySkills(first,author));

@@ -132,6 +132,8 @@ def unit():
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
+    if sum(name.startswith("Longe.Host.Tests.RouteContractTests.") for name in names) < 2:
+        raise ValueError("Missing ROUTES.md EndpointDataSource contract gate")
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
             "takenFromReuse": ported, "wired": wired}
@@ -644,6 +646,29 @@ def cordis_models():
     return evidence
 
 
+def nativeaot_parity():
+    import platform
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    os_prefix = "osx" if sys.platform == "darwin" else "linux"
+    rid = f"{os_prefix}-{arch}"
+    aot_dir = ROOT / "artifacts/aot" / rid
+    aot_bin = aot_dir / "Longe.Host"
+    jit_dll = ROOT / "host/Longe.Host/bin/Release/net10.0/Longe.Host.dll"
+    report_path = OUT / "route-parity.json"
+    run(["dotnet", "publish", "host/Longe.Host/Longe.Host.csproj", "-c", "Release",
+         "-r", rid, "-p:LongePublishAot=true", "-o", str(aot_dir), "--nologo"], timeout=900)
+    run(["dotnet", "build", "host/Longe.Host/Longe.Host.csproj", "-c", "Release",
+         "--nologo", "-m:1"], timeout=300)
+    run(["python3", "-B", "tools/aot/run-route-parity.py",
+         "--jit-dll", str(jit_dll), "--aot-bin", str(aot_bin),
+         "--runs", "3", "--report", str(report_path)], timeout=180)
+    evidence = json.loads(output("route-parity.json").read_bytes())
+    if evidence.get("pass") is not True or evidence.get("diffCount") != 0 or evidence.get("routesChecked", 0) < 113:
+        raise ValueError("Incomplete or failing JIT vs NativeAOT route parity")
+    return evidence
+
+
 def frozen_evidence():
     built = steps["host-build"].get("evidence", {}).get("candidate")
     if built != workbench_evidence.candidate():
@@ -670,6 +695,7 @@ step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
 step("legacy-reuse",legacy_reuse)
 step("reuse-lean",reuse_models)
+step("nativeaot-parity",nativeaot_parity,requires="host-build")
 step("m2-evidence", frozen_evidence, requires="browser")
 
 unchanged = local_context() == CONTEXT
@@ -683,7 +709,9 @@ result = {
                      "wiring after a real signing key change (D-15)", "default wirings shipped with the product",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
                      "Longe Worker on a live PostgreSQL database",
-                     "a real Codex, Claude Code or pi program with an account"],
+                     "a real Codex, Claude Code or pi program with an account",
+                     "#241 signed .app Sparkle upgrade keychain regression (awaiting #241 merge)",
+                     "osx-x64 NativeAOT runtime execution (cross-arch build verified only, D-20)"],
     "steps": steps,
 }
 result["outsideScope"].extend(directory_exclusions().values())

@@ -408,7 +408,7 @@ public sealed partial class ApplicationCenter
     }
 
     private string Connection(WiringConsent consent) => Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,
-        JsonSerializer.SerializeToUtf8Bytes(new { kind="wiring",consent.User,consent.Interface,consent.Serial })))[..32];
+        JsonSerializer.SerializeToUtf8Bytes(new ConnectionTag("wiring",consent.User,consent.Interface,consent.Serial),CoreJsonContext.Strict.ConnectionTag)))[..32];
 
     private WiringNode Caller(WiringPage page)
     {

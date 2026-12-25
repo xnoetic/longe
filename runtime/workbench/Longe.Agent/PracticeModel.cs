@@ -49,7 +49,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             return Say("这是本机会议室练习。练习项目文件已随教程准备就绪，可以直接提问，或从输入框旁换到「交接复核」。",true);
         }
 
-        var docs=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<ReadResult>(body,Wire.Json)!)
+        var docs=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize(body,AgentJsonContext.Strict.ReadResult)!)
             .Where(d=>!d.Source.Instruction).ToArray();
         var rules=docs.FirstOrDefault(d=>d.Text.Contains("适当延迟",StringComparison.Ordinal));
         var decisions=docs.Where(d=>Active.IsMatch(d.Text)).ToArray();
@@ -85,7 +85,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             return tables.Length==0 ? new("当前处于六辔 Agent（离线模式），还没有收到依赖表。你可以点击输入框左下角的「+」添加含 ```liupei-graph``` 的文本文件，或直接把依赖表粘贴到消息里发送；配置在线模型后也可以先对话，由我协助整理依赖表。",[],new(0,0),true) :
                 new("",tables.Select((s,n)=>new ToolCall("graph-"+n,Contracts.Graph,
                     Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
-        var facts=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<MethodFact>(body,Wire.Json)!).ToArray();
+        var facts=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize(body,AgentJsonContext.Strict.MethodFact)!).ToArray();
         var text=new System.Text.StringBuilder("离线练习，结果由本机规则内核给出，没有调用模型。\n");
         foreach (var f in facts)
         {
@@ -113,7 +113,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             return tables.Length==0 ? new("当前处于六辔 Agent（离线模式），还没有收到编排表或依赖表。你可以点击输入框左下角的「+」添加含 ```liupei-harness``` 或 ```liupei-graph``` 的文本文件，或直接把表格粘贴到消息里发送；配置在线模型后也可以先对话，由我协助整理。",[],new(0,0),true) :
                 new("",tables.Select((s,n)=>new ToolCall("harness-"+n,Contracts.Harness,
                     Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
-        var facts=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<MethodFact>(body,Wire.Json)!).ToArray();
+        var facts=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize(body,AgentJsonContext.Strict.MethodFact)!).ToArray();
         var body=new System.Text.StringBuilder();
         foreach (var f in facts)
         {
@@ -152,7 +152,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
     // section headings and the candidate files, and stops before any plan or proposal.
     private static Completion Manual(SkillUse skill,string[] outputs)
     {
-        var read=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<ReadResult>(body,Wire.Json)!)
+        var read=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize(body,AgentJsonContext.Strict.ReadResult)!)
             .Where(d=>!d.Source.Instruction).Select(d=>d.Source.Name).ToArray();
         var steps=string.Join('\n',skill.Outline.Select((h,n)=>$"{n+1}. {h}"));
         var text="离线练习，没有调用模型，以下不是推理结果。\n\n你选择了「"+skill.Label+"」"+skill.Version+

@@ -19,6 +19,15 @@
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/detached.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(LongePublishAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.16" />
+    <RuntimeHostConfigurationOption Include="Cordis.Loader.EnableReflectionConfig" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="Cordis.EnableReflectionVolatile" Value="false" Trim="true" />
+  </ItemGroup>
   <Target Name="DescribeEditor" BeforeTargets="GetAssemblyAttributes">
     <GetFileHash Files="../../runtime/workbench/Longe.Agent/DocumentService.cs" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="EditorSourceDigest" />

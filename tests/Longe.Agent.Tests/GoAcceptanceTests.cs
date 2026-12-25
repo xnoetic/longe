@@ -42,7 +42,7 @@ public sealed partial class GoContractTests(ITestOutputHelper output)
             using var list=JsonDocument.Parse(head[head.IndexOf("[{",StringComparison.Ordinal)..]);
             var reads=list.RootElement.EnumerateArray().Select((s,i)=>new {index=i,id="read-"+i,
                 type="function",function=new {name=Contracts.Read,
-                arguments=Wire.Text(new {materialId=s.GetProperty("materialId").GetString()})}}).ToArray();
+                arguments=TestWire.Text(new {materialId=s.GetProperty("materialId").GetString()})}}).ToArray();
             return Event(model,new {reasoning_content="PRIVATE_FIXTURE", tool_calls=reads},"tool_calls")+Final(model);
         }
         if (!messages.Any(m=>m.GetProperty("role").GetString()=="tool" &&
@@ -52,7 +52,7 @@ public sealed partial class GoContractTests(ITestOutputHelper output)
             return Event(model,new {content="依据 "+decision+"，10:10 可开始，提前一分钟不行。"},"stop")+Final(model);
         const string marker="目标编号为 ";
         var target=head[(head.IndexOf(marker,StringComparison.Ordinal)+marker.Length)..].Split('。')[0];
-        var args=Wire.Text(new {targetId=target,text="依据 "+decision+"\n09:59、10:00、10:09 不可开始。10:10 可以。"});
+        var args=TestWire.Text(new {targetId=target,text="依据 "+decision+"\n09:59、10:00、10:09 不可开始。10:10 可以。"});
         var call=new {index=0,id="write",type="function",function=new {name=Contracts.Propose,arguments=args}};
         return Event(model,new {tool_calls=new[]{call}},"tool_calls")+Final(model);
     }
@@ -160,7 +160,7 @@ public sealed partial class GoContractTests(ITestOutputHelper output)
         Assert.Equal(0,counts[^1].Material);
         Assert.Equal(0,counts[^1].Schema);
         Assert.True(counts.Sum(x=>x.Bound+x.Reserve)<=87040);
-        output.WriteLine("G2-METRICS "+Wire.Text(counts));
+        output.WriteLine("G2-METRICS "+TestWire.Text(counts));
     }
 
     [Fact]

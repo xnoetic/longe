@@ -59,7 +59,7 @@ internal sealed class ShellSettings(string home)
         {
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(false,0);
-            var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,8192);
+            var value=DevelopmentProfile.Load(home,Name,8192,HostJsonContext.Strict.ShellPreferences);
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
@@ -76,7 +76,7 @@ internal sealed class ShellSettings(string home)
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.ShellPreferences);
             return next;
         }
     }
@@ -122,7 +122,7 @@ internal sealed class ShellSettings(string home)
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.ShellPreferences);
             return next;
         }
     }
@@ -135,7 +135,7 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             var next=current with {Revision=Math.Max(1,current.Revision),LastCleanupAt=at,LastCleanupBytes=freedBytes};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.ShellPreferences);
         }
     }
 
@@ -200,7 +200,7 @@ internal sealed class RailSettings(string home)
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName))
                 return new("project","updated","hide",[],[],0);
-            var value=DevelopmentProfile.Load<RailView>(home,Name,1024*1024);
+            var value=DevelopmentProfile.Load(home,Name,1024*1024,HostJsonContext.Strict.RailView);
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
@@ -215,7 +215,7 @@ internal sealed class RailSettings(string home)
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.RailView);
             return next;
         }
     }

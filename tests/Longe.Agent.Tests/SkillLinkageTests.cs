@@ -22,7 +22,7 @@ public sealed class SkillLinkageTests
 
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(10,5));
     private static Func<Turn,Completion> Call(params (string Name,object Args)[] calls)=>turn=>new("",
-        calls.Select((c,i)=>new ToolCall($"sl-{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,Wire.Json))).ToArray(),
+        calls.Select((c,i)=>new ToolCall($"sl-{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),
         new(10,5));
 
     private static SkillChoice PickSkill(TestSession t,string id)

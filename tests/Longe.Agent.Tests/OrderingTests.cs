@@ -35,12 +35,12 @@ public sealed class OrderingTests
             var tools=turn.Messages.Count(l=>l.Role=="tool");
             var reads=turn.Sources.Length;
             if (turn.Stage==Stage.Propose)
-                return new("",[new("proposal",Contracts.Propose,Wire.Text(
+                return new("",[new("proposal",Contracts.Propose,TestWire.Text(
                     new Contracts.ProposalArgs(turn.Target!,"approved-"+seed)))],new(1,1));
             if (reads>0 && (tools==0 || scenario=="T10" && tools==reads))
             {
                 var calls=turn.Sources.Select((_,i)=>
-                    new ToolCall("slot-"+(scenario=="T10" && first ? 0 : i),Contracts.Read,Wire.Text(
+                    new ToolCall("slot-"+(scenario=="T10" && first ? 0 : i),Contracts.Read,TestWire.Text(
                         new Contracts.ReadArgs(turn.Sources[(seed+i+tools/reads)%reads].Id))));
                 return new("",calls.ToArray(),new(1,2));
             }
@@ -125,7 +125,7 @@ public sealed class OrderingTests
                     {
                         var result=messages[i+1+j];
                         Assert.Equal(calls[j].Id,result.Correlation);
-                        var source=JsonSerializer.Deserialize<ReadResult>(result.Content,Wire.Json)!;
+                        var source=JsonSerializer.Deserialize<ReadResult>(result.Content,TestWire.Json)!;
                         Assert.Equal(Contracts.Parse<Contracts.ReadArgs>(calls[j]).MaterialId,source.Source.Id);
                     }
                 }

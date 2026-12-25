@@ -151,17 +151,17 @@ public sealed partial class AgentDesk
             try
             {
                 var (_,text)=artifacts.ResolveCommandOutput(s,View(s).Grant,cmdArtifact.ArtifactId,requireWritableSession:false);
-                return new {text,artifactId=cmdArtifact.ArtifactId,status=(string?)null};
+                return new OutputView(text,cmdArtifact.ArtifactId,null);
             }
             catch (Exception e) when (e is DeskError or IOException or System.Text.Json.JsonException)
             {
-                return new {text=mem,artifactId=cmdArtifact.ArtifactId,status=e is DeskError d ? d.Code : "NOT_FOUND"};
+                return new OutputView(mem,cmdArtifact.ArtifactId,e is DeskError d ? d.Code : "NOT_FOUND");
             }
         }
-        if (mem!=null) return new {text=(string?)mem,artifactId=(string?)null,status=(string?)null};
+        if (mem!=null) return new OutputView(mem,null,null);
         if (toolResult?.Text.Contains("存储已暂停，未落盘",StringComparison.Ordinal)==true)
-            return new {text=(string?)null,artifactId=(string?)null,status="STORAGE_PAUSED"};
-        return new {text=(string?)null,artifactId=(string?)null,status=(string?)null};
+            return new OutputView(null,null,"STORAGE_PAUSED");
+        return new OutputView(null,null,null);
     }
 
     private static ProjectPlanRecord? EffectivePlanForTask(Conversation s,string taskId)
@@ -203,15 +203,13 @@ public sealed partial class AgentDesk
         if (plan==null || plan.VerifyCommands.Length==0) throw new DeskError("BAD_INPUT");
         if (s.Workspace.Length==0 || !TryGetPresentWorkspace(s.Workspace,false,out var root))
             throw new DeskError("FOLDER");
-        return new
-        {
-            session=s.Id,
-            task=taskId,
-            planSeq=plan.PlanSeq,
-            goal=plan.Goal,
-            folder=root,
-            commands=plan.VerifyCommands
-        };
+        return new HostVerifyPreviewView(
+            s.Id,
+            taskId,
+            plan.PlanSeq,
+            plan.Goal,
+            root,
+            plan.VerifyCommands);
     }
 
     // D-89 (#177). Host-only independent re-execution of frozen plan verifyCommands (never model-triggered,
@@ -262,7 +260,7 @@ public sealed partial class AgentDesk
         workers.Add(worker);
         _=worker.ContinueWith(t=>{ lock (sync) { workers.Remove(t); } },CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
-        return new {runId,task=taskId,commands=selected};
+        return new HostVerifyStartView(runId,taskId,selected);
     }
 
     private static readonly Regex HostVerifyExitRegex=new(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant|RegexOptions.Compiled);
@@ -357,7 +355,7 @@ public sealed partial class AgentDesk
         var note=string.IsNullOrWhiteSpace(input.Note) ? null : Wire.Plain(input.Note.Trim(),500,true);
         log.Append(s,new Note("deviationAttribution",$"{path}: {input.Kind}",taskId,
             Deviation:new DeviationAttributionRecord(taskId,path,input.Kind,note)));
-        return new {s.Seq,task=taskId,path,kind=input.Kind,note};
+        return new DeviationAttributionView(s.Seq,taskId,path,input.Kind,note);
     }
 
     // D-89 (#178). Independent owner triage of a cold review finding. Strictly excluded from ContextView (D-85).
@@ -377,7 +375,7 @@ public sealed partial class AgentDesk
             throw new DeskError("BAD_INPUT");
         log.Append(s,new Note("coldReviewTriage",$"{reviewId}: {input.Status}",taskId,Code:reviewId,
             Triage:new ColdReviewTriageRecord(reviewId,taskId,input.Status,reason)));
-        return new {s.Seq,reviewId,task=taskId,status=input.Status,reason};
+        return new ColdReviewTriageView(s.Seq,reviewId,taskId,input.Status,reason);
     }
 
     // R-22, D-45. The owner can switch access mode at any time (idle, running, waiting or stopping)
@@ -391,7 +389,7 @@ public sealed partial class AgentDesk
         if (input.Expected<0 || input.Expected>s.Seq ||
             s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive"))
             throw new DeskError("STALE");
-        if (input.Mode==s.Mode) return new {s.Seq};
+        if (input.Mode==s.Mode) return new SeqView(s.Seq);
         var view=View(s);
         var (code,label)=ProjectTools.AccessMeta(input.Mode);
         log.Append(s,new Note("access","访问权限改为"+label,Code:code));
@@ -400,7 +398,7 @@ public sealed partial class AgentDesk
         else
             // A request prepared under the old mode while idle is stale.
             view.BumpRevision();
-        return new {s.Seq};
+        return new SeqView(s.Seq);
     }
 
     // D-45, D-49. Immediately propagates a mode change into the active task (with or without a skill)
@@ -763,7 +761,7 @@ public sealed partial class AgentDesk
                     {
                         var until=Now+Dialogue.Patience;
                         // The identity covers the exact change, the version it replaces and this grant.
-                        var grantId=Wire.Digest(new {job.Id,key,action,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new ActionGrantIdPayload(job.Id,key,action,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
                             job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);

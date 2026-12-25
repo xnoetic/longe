@@ -86,7 +86,7 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private static string Own(string store)=>Path.Combine(Wire.Absolute(store),"connection");
     internal static string Place(string identity,string folder,string route)=>
-        Wire.Digest(new {Identity=identity,folder,provider=route});
+        Wire.Digest(new ProviderPlacePayload(identity,folder,route));
     private static IDeviceSecret Device(string place)=>
         OperatingSystem.IsLinux() ? new LinuxSecretService(place) : new DeviceKeychain(place);
     private IDeviceSecret Key(string route)=>places.TryGetValue(route,out var place) ? earlier(place) : vault(route);
@@ -106,13 +106,13 @@ internal sealed class ProviderHub : IAsyncDisposable
         var found=ProviderSettings.Parse(Wire.Read(last.File,4*1024*1024));
         var marker=Path.Combine(last.Folder,"provider-keys.json");
         var saved=LocalPathProbe.InspectKind(marker)==null ? [] :
-            JsonSerializer.Deserialize<string[]>(Wire.Read(marker,64*1024),Wire.Json) ?? [];
+            JsonSerializer.Deserialize(Wire.Read(marker,64*1024),AgentJsonContext.Strict.StringArray) ?? [];
         var nextKeys=new HashSet<string>(saved.Where(found.Profiles.ContainsKey),StringComparer.Ordinal);
         var nextPlaces=nextKeys.ToDictionary(route=>route,route=>Place(last.Identity,last.Folder,route),StringComparer.Ordinal);
         // The settings file comes last. Until it exists, the next start does all of this again.
         OwnerOnlyPath.EnsureDirectory(folder);
-        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(nextPlaces,Wire.Json));
-        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(nextKeys.Order(StringComparer.Ordinal).ToArray(),Wire.Json));
+        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(nextPlaces,AgentJsonContext.Strict.DictionaryStringString));
+        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(nextKeys.Order(StringComparer.Ordinal).ToArray(),AgentJsonContext.Strict.StringArray));
         Wire.Write(SettingsFile,found.Serialize());
         places=nextPlaces;
         keys=nextKeys;
@@ -128,7 +128,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             var nextPlaces=new Dictionary<string,string>(StringComparer.Ordinal);
             if (LocalPathProbe.InspectKind(PlacesFile)!=null)
             {
-                nextPlaces=new(JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(PlacesFile,256*1024),Wire.Json) ?? [],
+                nextPlaces=new(JsonSerializer.Deserialize(Wire.Read(PlacesFile,256*1024),AgentJsonContext.Strict.DictionaryStringString) ?? [],
                     StringComparer.Ordinal);
                 if (nextPlaces.Values.Any(p=>p is not {Length:64} || !p.All(char.IsAsciiHexDigitLower))) throw new DeskError("STORAGE");
             }
@@ -136,7 +136,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                 ? ProviderSettings.Parse(Wire.Read(SettingsFile,4*1024*1024))
                 : ProviderSettings.Empty;
             var nextKeys=LocalPathProbe.InspectKind(KeysFile)!=null
-                ? new HashSet<string>(JsonSerializer.Deserialize<string[]>(Wire.Read(KeysFile,64*1024),Wire.Json) ?? [],StringComparer.Ordinal)
+                ? new HashSet<string>(JsonSerializer.Deserialize(Wire.Read(KeysFile,64*1024),AgentJsonContext.Strict.StringArray) ?? [],StringComparer.Ordinal)
                 : new HashSet<string>(StringComparer.Ordinal);
             places=nextPlaces;
             settings=nextSettings;
@@ -165,13 +165,13 @@ internal sealed class ProviderHub : IAsyncDisposable
     private void PersistPlaces()
     {
         OwnerOnlyPath.EnsureDirectory(folder);
-        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(places,Wire.Json));
+        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(places,AgentJsonContext.Strict.DictionaryStringString));
     }
 
     private void PersistKeys()
     {
         OwnerOnlyPath.EnsureDirectory(folder);
-        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(keys.Order(StringComparer.Ordinal).ToArray(),Wire.Json));
+        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(keys.Order(StringComparer.Ordinal).ToArray(),AgentJsonContext.Strict.StringArray));
     }
 
     internal ModelSelection? Default { get { lock (gate) return settings.Default; } }
@@ -454,40 +454,34 @@ internal sealed class ProviderHub : IAsyncDisposable
             if (id.StartsWith(route+"/",StringComparison.Ordinal)) { h.Failures=0; h.Code=null; h.Until=null; }
     }
 
-    private object DescribeGroup(ModelGroup group)
+    private ProviderGroupView DescribeGroup(ModelGroup group)
     {
         var bundle=Bundle(group);
         var active=InForce(group);
         var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0,skipDisabled:true),
             memories.GetValueOrDefault(active.Id) ?? new GroupMemory(),null);
-        return new
-        {
-            group.Id,modelId=group.ModelId,group.Name,group.Note,group.Strategy,group.Effort,group.AutoSwitch,
-            efforts=bundle.Efforts,ready=pick.Index!=null,
-            sources=group.Sources.Select(s=>
+        return new ProviderGroupView(
+            group.Id,group.ModelId,group.Name,group.Note,group.Strategy,group.Effort,group.AutoSwitch,
+            bundle.Efforts.ToArray(),pick.Index!=null,
+            group.Sources.Select(s=>
             {
                 var live=Source(s.Id);
-                return new
-                {
-                    id=s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
-                    name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
-                    efforts=live?.Descriptor.ReasoningEfforts ?? [],
-                    block=live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live)
-                };
-            }),
-            hours=group.Hours.Select(h=>new {h.From,h.To,h.Days,h.Group,name=settings.Group(h.Group)?.Name}),
-            preview=new
-            {
-                via=active.Id==group.Id ? null : active.Name,
-                trace=pick.Trace.Select(t=>
+                return new ProviderGroupSourceView(
+                    s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
+                    live?.Descriptor.Name ?? s.Model,live?.ProviderLabel ?? s.Provider,
+                    live?.Descriptor.ReasoningEfforts.ToArray() ?? [],
+                    live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live));
+            }).ToArray(),
+            group.Hours.Select(h=>new ProviderGroupHoursView(h.From,h.To,h.Days,h.Group,settings.Group(h.Group)?.Name)).ToArray(),
+            new ProviderGroupPreviewView(
+                active.Id==group.Id ? null : active.Name,
+                pick.Trace.Select(t=>
                 {
                     var s=active.Sources[t.Index];
                     var live=Source(s.Id);
-                    return new {id=s.Id,name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
-                        t.State,t.Why,t.Until};
-                })
-            }
-        };
+                    return new ProviderGroupTraceView(s.Id,live?.Descriptor.Name ?? s.Model,live?.ProviderLabel ?? s.Provider,
+                        t.State,t.Why,t.Until);
+                }).ToArray()));
     }
 
     private static bool Keyless(ProviderProfile p)=>p.EffectiveBaseUrl().IsLoopback ||
@@ -519,51 +513,40 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         lock (gate)
         {
-            return new
-            {
-                available=vaultAvailable,issue,rejected,
-                @default=settings.Default==null ? null : new {settings.Default.Provider,settings.Default.Model,
-                    settings.Default.ReasoningEffort,id=settings.Default.Id},
-                groups=settings.Groups.Select(DescribeGroup),
-                providers=settings.Profiles.Values.Select(p=>
+            return new ProviderDirectoryView(
+                vaultAvailable,issue,rejected,
+                settings.Default==null ? null : new ProviderDefaultView(settings.Default.Provider,settings.Default.Model,
+                    settings.Default.ReasoningEffort,settings.Default.Id),
+                settings.Groups.Select(DescribeGroup).ToArray(),
+                settings.Profiles.Values.Select(p=>
                 {
                     var tmpl=p.Template==null ? null : ProviderTemplates.Find(p.Template);
-                    return new
-                    {
-                        route=p.Route,label=p.Label,displayName=p.DisplayName,kind=ProviderDefaults.NameOf(p.Kind),api=p.Api,
-                        baseUrl=p.EffectiveBaseUrl().AbsoluteUri,defaultBaseUrl=tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
-                        baseUrlEditable=p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
-                        maxRetries=p.MaxRetries,template=p.Template,suspended=p.Suspended,
-                        hasCustomModels=p.Models!=null,
-                        hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
-                        disableOverrideCount=p.DisabledModels.Count,
-                        visibilityOverrideCount=p.ModelVisibility.Count,
-                        key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
-                        profile=settings.Providers[p.Route]?.DeepClone(),
-                        discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.StateName,models=d.Models,issue=d.Issue} : null,
-                        models=ModelCatalog.CatalogFor(p).Select(m=>new
-                        {
-                            id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
-                            maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
-                            defaultReasoningEffort=m.DefaultReasoningEffort,defaultEnabled=m.DefaultEnabled,
-                            visible=p.IsVisible(m),disabled=p.DisabledModels.Contains(m.Id),
-                            // Kept as an alias for older trusted pages; new pages use visible and disabled separately.
-                            enabled=p.IsVisible(m)
-                        })
-                    };
-                }),
-                templates=ProviderTemplates.All.Select(t=>new
-                {
-                    t.Id,t.Name,t.Api,baseUrl=t.BaseUrl,t.NeedsBaseUrl,t.BaseUrlEditable,t.RequiresApiKey,t.DocsUrl,t.RegionHint,
-                    models=t.Models.Count,added=settings.Profiles.ContainsKey(t.Id)
-                }),
-                kinds=ProviderDefaults.All.Select(k=>new
-                {
-                    id=ProviderDefaults.NameOf(k),name=ProviderDefaults.DisplayNameOf(k,"OpenAI Compatible"),
-                    api=ProviderDefaults.ApiOf(k),baseUrl=ProviderDefaults.BaseUrlFor(k),
-                    added=settings.Profiles.ContainsKey(ProviderDefaults.NameOf(k))
-                })
-            };
+                    return new ProviderItemView(
+                        p.Route,p.Label,p.DisplayName,ProviderDefaults.NameOf(p.Kind),p.Api,
+                        p.EffectiveBaseUrl().AbsoluteUri,tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
+                        p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
+                        p.MaxRetries,p.Template,p.Suspended,
+                        p.Models!=null,
+                        tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
+                        p.DisabledModels.Count,
+                        p.ModelVisibility.Count,
+                        keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
+                        settings.Providers[p.Route]?.DeepClone(),
+                        discovered.TryGetValue(p.Route,out var d) ? new ProviderDiscoveryView(d.StateName,d.Models,d.Issue) : null,
+                        ModelCatalog.CatalogFor(p).Select(m=>new ProviderModelView(
+                            p.Route+"/"+m.Id,m.Id,m.Name,m.Description,m.ContextTokens,
+                            m.MaxOutputTokens,m.InputModalities.ToArray(),m.ReasoningEfforts.ToArray(),
+                            m.DefaultReasoningEffort,m.DefaultEnabled,
+                            p.IsVisible(m),p.DisabledModels.Contains(m.Id),
+                            p.IsVisible(m))).ToArray());
+                }).ToArray(),
+                ProviderTemplates.All.Select(t=>new ProviderTemplateView(
+                    t.Id,t.Name,t.Api,t.BaseUrl,t.NeedsBaseUrl,t.BaseUrlEditable,t.RequiresApiKey,t.DocsUrl,t.RegionHint,
+                    t.Models.Count,settings.Profiles.ContainsKey(t.Id))).ToArray(),
+                ProviderDefaults.All.Select(k=>new ProviderKindView(
+                    ProviderDefaults.NameOf(k),ProviderDefaults.DisplayNameOf(k,"OpenAI Compatible"),
+                    ProviderDefaults.ApiOf(k),ProviderDefaults.BaseUrlFor(k),
+                    settings.Profiles.ContainsKey(ProviderDefaults.NameOf(k)))).ToArray());
         }
     }
 

@@ -46,10 +46,9 @@ public static class Interfaces
     /// written in does not matter. Longe computes it; a manifest cannot state one.</summary>
     public static string Digest(ProvidedInterface item) =>
         VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(item.Operations
-            .OrderBy(o => o.Name,StringComparer.Ordinal).Select(o => new
-            {
-                o.Name,o.Effect,Input=o.Input.Order(StringComparer.Ordinal).ToArray(),Output=o.Output.Order(StringComparer.Ordinal).ToArray()
-            }).ToArray(),DevelopmentProfile.Json));
+            .OrderBy(o => o.Name,StringComparer.Ordinal).Select(o => new CanonicalOperation(
+                o.Name,o.Effect,o.Input.Order(StringComparer.Ordinal).ToArray(),o.Output.Order(StringComparer.Ordinal).ToArray()))
+            .ToArray(),CoreJsonContext.Strict.CanonicalOperationArray));
 
     private static bool Shape(JsonElement value, params string[] fields)
     {

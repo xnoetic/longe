@@ -42,7 +42,9 @@ internal sealed record LiupeiProbe(string Call,string Tool,string? Path,string? 
     LiupeiProbeLine[] Lines,IReadOnlyDictionary<string,string> Digests,int Count,bool Complete);
 
 // The program's one permitted next move (R-34 §3).
+[System.Text.Json.Serialization.JsonConverter(typeof(LiupeiMoveJson))]
 internal enum LiupeiMove { Draft, Confirm, Reread, Check, Deliver }
+internal sealed class LiupeiMoveJson() : System.Text.Json.Serialization.JsonStringEnumConverter<LiupeiMove>(System.Text.Json.JsonNamingPolicy.CamelCase, false);
 internal sealed record LiupeiNext(LiupeiMove Move,string Text,string? Relation=null,string[]? Files=null,string? Contrast=null);
 
 // Journal-safe views: names, claims, locations and digests, never the evidence text itself.
@@ -511,7 +513,7 @@ internal sealed class LiupeiCase
             if (relations.GetValueOrDefault(r.Id!)?.Staged.Expect!=e && Seen(e))
                 return $"关系 {r.Id} 的预期，前面的探针已经能判出结果，不算先写下的预期。可请用户确认，或请求冷读。";
         }
-        var digest=Wire.Digest(new {r.From,r.To,r.Effect,r.Claim,r.Check,r.Expect,Quotes=r.Quotes ?? []});
+        var digest=Wire.Digest(new LiupeiRelationDigestPayload(r.From,r.To,r.Effect,r.Claim,r.Check,r.Expect,r.Quotes ?? []));
         // D-58. One pair of ends with one effect is one relation, whatever its number: a cold read once
         // used, or a refutation, cannot be shed by handing the same relation in under a new number.
         if (relations.Values.FirstOrDefault(x=>x.Staged.Id!=r.Id && x.Staged.From==r.From && x.Staged.To==r.To &&

@@ -103,17 +103,9 @@ public static class SessionHashChain
         string payloadJson,
         string? requestId = null,
         string? taskId = null) =>
-        CoreDigest.ObjectSha256(new
-        {
-            v = 1,
-            sessionId,
-            seq,
-            prevHash,
-            kind,
-            payloadJson,
-            requestId,
-            taskId
-        });
+        CoreDigest.ObjectSha256(
+            new SessionHashPayload(1, sessionId, seq, prevHash, kind, payloadJson, requestId, taskId),
+            AgentCoreJsonContext.Strict.SessionHashPayload);
 
     public static void VerifyChain(string sessionId, IReadOnlyList<AgentSessionEntry> entries)
     {

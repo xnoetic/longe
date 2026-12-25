@@ -10,9 +10,9 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     IReadOnlyList<string>? owners=null,IStorageGate? storage=null) : IDisposable
 {
     private const int MaxBytes=32*1024*1024, MaxEntry=512*1024;
-    private sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
-    private sealed record Frame(string Hash, byte[] Payload);
-    private sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
+    internal sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
+    internal sealed record Frame(string Hash, byte[] Payload);
+    internal sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
     private enum JournalState { ReadOnly, WriterOwned, Disposed }
     private readonly string directory=Wire.Absolute(root);
     private readonly HashSet<string> accepted=new(owners ?? new[]{identity},StringComparer.Ordinal){identity};
@@ -74,7 +74,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     }
 
     private static T Decode<T>(ReadOnlySpan<byte> data) where T:class =>
-        JsonSerializer.Deserialize<T>(data,Wire.Json) ?? throw Broken();
+        JsonSerializer.Deserialize(data,AgentJsonContext.GetStrictTypeInfo<T>()) ?? throw Broken();
 
     // Reads never truncate or repair. An unterminated tail is not a committed event. An invalid
     // complete record cannot be skipped; a head ahead of the trusted prefix is corruption too.
@@ -190,7 +190,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
                 _=>e.Item with {Request=null,Fingerprint=null,DraftVersion=null,Provenance=null}
             };
             var entry=e with {Item=note};
-            var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,id,child.Head,entry),Wire.Json);
+            var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,id,child.Head,entry),AgentJsonContext.Strict.Envelope);
             var hash=Wire.Hash(payload);
             var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
             if (frame.Length>MaxEntry || output.Length+frame.Length>MaxBytes) throw new DeskError("LIMIT");
@@ -199,7 +199,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         }
         if (Read(source.Id).Head!=source.Head) throw new DeskError("STALE");
         Wire.Write(FileAt(id),output.ToArray(),true);
-        Wire.Write(HeadAt(id),JsonSerializer.SerializeToUtf8Bytes(new Cursor(1,identity,id,child.Seq,child.Head),Wire.Json),true);
+        Wire.Write(HeadAt(id),JsonSerializer.SerializeToUtf8Bytes(new Cursor(1,identity,id,child.Seq,child.Head),AgentJsonContext.Strict.Cursor),true);
         return Read(id);
     }
 
@@ -212,7 +212,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         var entry=new Entry(session.Seq+1,clock.GetUtcNow(),item);
         // #60: Validate state transition BEFORE writing to disk so a rejected note never bricks the log.
         session.Validate(entry);
-        var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,session.Id,session.Head,entry),Wire.Json);
+        var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,session.Id,session.Head,entry),AgentJsonContext.Strict.Envelope);
         var hash=Wire.Hash(payload);
         var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
         if (frame.Length>MaxEntry) throw new DeskError("LIMIT");
@@ -257,7 +257,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             Fault?.Invoke("committed:"+item.Kind);
             session.Apply(entry,hash);
             Wire.Write(HeadAt(session.Id),JsonSerializer.SerializeToUtf8Bytes(
-                new Cursor(1,identity,session.Id,session.Seq,hash),Wire.Json));
+                new Cursor(1,identity,session.Id,session.Seq,hash),AgentJsonContext.Strict.Cursor));
             Fault?.Invoke("projected:"+item.Kind);
             return entry;
         }
@@ -313,28 +313,24 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             try
             {
                 var session=Read(id);
-                var projection=new
-                {
-                    version=1, owner=identity, session=id, sequence=session.Seq, digest=session.Head,
-                    status=session.Torn ? "incomplete-tail" : "verified",
-                    session.Title, session.Draft, draftAttachments=session.DraftFiles.Length==0 ? null : session.DraftFiles, session.Model, session.Workspace, session.Project,
+                var projection=new ExportProjection(
+                    1, identity, id, session.Seq, session.Head,
+                    session.Torn ? "incomplete-tail" : "verified",
+                    session.Title, session.Draft, session.DraftFiles.Length==0 ? null : session.DraftFiles, session.Model, session.Workspace, session.Project,
                     session.Origin, session.Pinned, session.Archived,
-                    events=session.Events.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(e=>new
-                    {
+                    session.Events.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(e=>new ExportEvent(
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
                         e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step,
                         e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding,
                         e.Item.Todos,e.Item.Questions,e.Item.Attachments,
                         e.Item.Generation,e.Item.Capability,e.Item.Provenance,
-                        e.Item.Artifacts,e.Item.Checkpoint,e.Item.Executor,e.Item.MethodOptions,e.Item.Liupei
-                    })
-                };
+                        e.Item.Artifacts,e.Item.Checkpoint,e.Item.Executor,e.Item.MethodOptions,e.Item.Liupei)).ToArray());
                 var data=Wire.Text(projection);
-                parts.AppendLine(Wire.Text(new {sha256=Wire.Hash(Wire.Utf8.GetBytes(data)),snapshot=projection}));
+                parts.AppendLine(Wire.Text(new ExportEntry(Wire.Hash(Wire.Utf8.GetBytes(data)),projection)));
             }
             catch (Exception e) when (e is DeskError or IOException or JsonException or UnauthorizedAccessException)
             {
-                parts.AppendLine(Wire.Text(new {version=1,session=id,error="会话校验失败，未导出该会话"}));
+                parts.AppendLine(Wire.Text(new ExportError(1,id,"会话校验失败，未导出该会话")));
             }
             if (parts.Length>32*1024*1024) throw new DeskError("LIMIT");
         }

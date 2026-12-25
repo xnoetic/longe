@@ -13,6 +13,7 @@ namespace Longe.Agent.Core.Ports;
 /// Monotonic sensitivity watermark classification (R-7). Higher numeric value means stricter handling.
 /// Missing or unrecognized tags from tools MUST fail closed to <see cref="Secret"/>.
 /// </summary>
+[JsonConverter(typeof(SensitivityLevelJson))]
 public enum SensitivityLevel
 {
     Public = 0,
@@ -25,6 +26,7 @@ public enum SensitivityLevel
 /// Egress trust tier attached to each concrete model source or external tool (R-7).
 /// Logical model aliases inherit the minimum trust level across all backing sources.
 /// </summary>
+[JsonConverter(typeof(EgressTrustLevelJson))]
 public enum EgressTrustLevel
 {
     ExternalByok = 0,
@@ -41,6 +43,9 @@ public sealed record VerifiableObjectRef(
     string ObjectId,
     string? Version = null,
     string? DisplayLabel = null);
+
+internal sealed class SensitivityLevelJson() : JsonStringEnumConverter<SensitivityLevel>(JsonNamingPolicy.CamelCase, allowIntegerValues: false);
+internal sealed class EgressTrustLevelJson() : JsonStringEnumConverter<EgressTrustLevel>(JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
 /// <summary>
 /// Structured domain error raised by portable core components.
@@ -65,7 +70,7 @@ public static class CoreDigest
         NumberHandling = JsonNumberHandling.Strict,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        TypeInfoResolver = AgentCoreJsonContext.Default
     };
 
     public static int Utf8ByteCount(string text) => Utf8.GetByteCount(text);
@@ -74,7 +79,22 @@ public static class CoreDigest
 
     public static string Sha256Hex(string text) => Sha256Hex(Utf8.GetBytes(text));
 
-    public static string ObjectSha256(object value) => Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    public static string ObjectSha256<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+        => Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(value, typeInfo));
+
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Use the JsonTypeInfo<T> overload under NativeAOT.")]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Use the JsonTypeInfo<T> overload under NativeAOT.")]
+    public static string ObjectSha256(object value) => Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(value, FallbackJson));
+
+    private static readonly JsonSerializerOptions FallbackJson = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false,
+        AllowDuplicateProperties = false,
+        MaxDepth = 24,
+        NumberHandling = JsonNumberHandling.Strict,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     /// <summary>
     /// Computes a deterministic SHA-256 digest over JSON payload text by canonicalizing property order.

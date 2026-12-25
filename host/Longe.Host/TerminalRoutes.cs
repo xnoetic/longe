@@ -83,7 +83,7 @@ internal static class TerminalRoutes
             {
                 var next=update(kept);
                 if (next==kept) return kept;
-                bool Store() { DevelopmentProfile.Store(home,Settings,next); return true; }
+                bool Store() { DevelopmentProfile.Store(home,Settings,next,HostJsonContext.Strict.TerminalPreferences); return true; }
                 _=storage==null ? Store() : storage.Save(Store);
                 kept=next;
                 return kept;
@@ -99,8 +99,8 @@ internal static class TerminalRoutes
             catch (TerminalError e) { return LocalServer.Error(e.Code,409); }
         });
 
-        group.MapGet("",()=>Results.Json(new {shells=hub.Shells,shell=ReadKept().Shell,assist=hub.Assist,
-            home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}));
+        group.MapGet("",()=>Results.Json(new TerminalListPayload(hub.Shells,ReadKept().Shell,hub.Assist,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),HostJsonContext.Strict.TerminalListPayload));
         group.MapPost("/open",async (OpenTerminal input)=>
         {
             // D-42, R-23. Start straight in the bound project root, or fall back to user home (~)
@@ -131,7 +131,7 @@ internal static class TerminalRoutes
             if (input.Shell!=null)
                 try { Keep(cur=>cur with {Shell=input.Shell}); }
                 catch (HostError e) when (e.Code=="STORAGE_PAUSED") { }
-            return Results.Json(view);
+            return Results.Json(view,HostJsonContext.Strict.TerminalView);
         });
         group.MapPost("/input",(TerminalInput input)=>Done(()=>hub.Input(input.Client,input.Id,input.Data)));
         group.MapPost("/resize",(TerminalSize input)=>Done(()=>hub.Resize(input.Client,input.Id,input.Cols,input.Rows)));
@@ -139,18 +139,18 @@ internal static class TerminalRoutes
         group.MapPost("/close",async (TerminalRef input)=>
         {
             await hub.CloseAsync(input.Id);
-            return Results.Json(new {ok=true});
+            return Results.Json(new OkPayload(true),HostJsonContext.Strict.OkPayload);
         });
         group.MapPost("/sources",(TerminalSources input)=>
         {
             Keep(cur=>cur with {History=input.History,Completion=input.Completion});
-            return Results.Json(hub.Choose(input.History,input.Completion));
+            return Results.Json(hub.Choose(input.History,input.Completion),HostJsonContext.Strict.AssistView);
         });
         group.MapPost("/shell",(TerminalShellChoice input)=>
         {
             if (input.Shell!=null && !hub.Shells.Any(s=>s.Path==input.Shell)) throw new TerminalError("NO_SHELL");
             var updated=Keep(cur=>cur with {Shell=input.Shell});
-            return Results.Json(new {shell=updated.Shell,shells=hub.Shells});
+            return Results.Json(new TerminalShellUpdatedPayload(updated.Shell,hub.Shells),HostJsonContext.Strict.TerminalShellUpdatedPayload);
         });
         // The consent stays bound to the exact workbench instance that gave it. The service remembers it
         // across restarts. This process asks once, then only the user or a revocation changes it.
@@ -171,10 +171,10 @@ internal static class TerminalRoutes
                         if (prior is { } given)
                         {
                             // A stopped workbench has already ended this generation, and the record with it.
-                            try { await AskAsync(center,given,new {action="disable"}); }
+                            try { await AskAsync(center,given,JsonSerializer.SerializeToElement(new TerminalActionPayload("disable"),HostJsonContext.Strict.TerminalActionPayload)); }
                             catch (Exception e) when (e is HostError or DeskError) { }
                         }
-                        return Results.Json(off);
+                        return Results.Json(off,HostJsonContext.Strict.AssistView);
                     }
                     case "check":
                     {
@@ -182,30 +182,31 @@ internal static class TerminalRoutes
                         if (current==null || hub.Assist.Label==null)
                         {
                             if (current!=null) consentState.RevokeIfMatches(current);
-                            return Results.Json(hub.Assist);
+                            return Results.Json(hub.Assist,HostJsonContext.Strict.AssistView);
                         }
-                        if (await AliveAsync(center,current)) return Results.Json(hub.Assist);
+                        if (await AliveAsync(center,current)) return Results.Json(hub.Assist,HostJsonContext.Strict.AssistView);
                         consentState.RevokeIfMatches(current);
-                        return Results.Json(hub.DisableModel("REVOKED"));
+                        return Results.Json(hub.DisableModel("REVOKED"),HostJsonContext.Strict.AssistView);
                     }
                     case "resume" when consentState.IsSettled:
-                        return Results.Json(hub.Assist);
+                        return Results.Json(hub.Assist,HostJsonContext.Strict.AssistView);
                     case "offer" or "enable" or "resume" when input.Key!=null && input.Token!=null:
                     {
-                        var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",Json(new {}));
-                        if (input.Action=="offer") return Results.Json(await AskAsync(center,call,new {action="offer"}));
-                        var known=await AskAsync(center,call,input.Action=="resume" ? (object)new {action="state"} :
-                            new {action="enable",model=input.Model,destination=input.Destination});
+                        var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",JsonSerializer.SerializeToElement(new TerminalActionPayload("state"),HostJsonContext.Strict.TerminalActionPayload));
+                        if (input.Action=="offer") return Results.Json(await AskAsync(center,call,JsonSerializer.SerializeToElement(new TerminalActionPayload("offer"),HostJsonContext.Strict.TerminalActionPayload)),HostJsonContext.Strict.JsonElement);
+                        var known=await AskAsync(center,call,input.Action=="resume"
+                            ? JsonSerializer.SerializeToElement(new TerminalActionPayload("state"),HostJsonContext.Strict.TerminalActionPayload)
+                            : JsonSerializer.SerializeToElement(new TerminalEnablePayload("enable",input.Model,input.Destination),HostJsonContext.Strict.TerminalEnablePayload));
                         if (!known.GetProperty("enabled").GetBoolean())
                         {
                             var hadPrior=consentState.Disable()!=null;
                             var why=known.TryGetProperty("issue",out var issueProp) ? issueProp.GetString() : null;
                             return Results.Json(why!=null || hadPrior || hub.Assist.Label!=null
                                 ? hub.DisableModel(why)
-                                : hub.Assist);
+                                : hub.Assist,HostJsonContext.Strict.AssistView);
                         }
                         consentState.Enable(call);
-                        return Results.Json(Connect(center,hub,consentState,call,known));
+                        return Results.Json(Connect(center,hub,consentState,call,known),HostJsonContext.Strict.AssistView);
                     }
                     default: throw new TerminalError("BAD_INPUT");
                 }
@@ -213,7 +214,7 @@ internal static class TerminalRoutes
             finally { turn.Release(); }
         });
 
-        group.MapGet("/follow",async (HttpContext context)=>
+        group.MapGet("/follow", (RequestDelegate)(async context =>
         {
             // A window may stop reading for as long as it likes. It only misses output.
             if (context.Features.Get<IHttpMinResponseDataRateFeature>() is { } rate) rate.MinDataRate=null;
@@ -225,19 +226,19 @@ internal static class TerminalRoutes
                 await foreach (var frame in hub.FollowAsync(stop.Token))
                 {
                     if (!access.Authorize(context.Request)) return;
-                    await JsonSerializer.SerializeAsync(context.Response.Body,frame,DevelopmentProfile.Json,stop.Token);
+                    await JsonSerializer.SerializeAsync(context.Response.Body,frame,HostJsonContext.Strict.TerminalFrame,stop.Token);
                     await context.Response.Body.WriteAsync("\n"u8.ToArray(),stop.Token);
                     await context.Response.Body.FlushAsync(stop.Token);
                 }
             }
             catch (OperationCanceledException) { }
-        });
+        }));
     }
 
     private static IResult Done(Action action)
     {
         action();
-        return Results.Json(new {ok=true});
+        return Results.Json(new OkPayload(true),HostJsonContext.Strict.OkPayload);
     }
 
     private static string? Preferred(TerminalHub hub,string? path)=>hub.Shells.Any(s=>s.Path==path) ? path : null;
@@ -248,13 +249,11 @@ internal static class TerminalRoutes
         try
         {
             return File.Exists(Path.Combine(home,Settings)) ?
-                DevelopmentProfile.Load<TerminalPreferences>(home,Settings,8192) : fallback;
+                DevelopmentProfile.Load(home,Settings,8192,HostJsonContext.Strict.TerminalPreferences) : fallback;
         }
         // A display preference cannot keep the Host from starting.
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return fallback; }
     }
-
-    private static JsonElement Json(object value)=>JsonSerializer.SerializeToElement(value,DevelopmentProfile.Json);
 
     private static async Task<string?> FolderAsync(ApplicationCenter center,TerminalProject project)
     {
@@ -262,19 +261,19 @@ internal static class TerminalRoutes
         try
         {
             var known=(JsonElement)await center.DecideAsync(new(project.Key,project.Generation,project.Token,"folder",
-                Json(new {session=project.Session})));
+                JsonSerializer.SerializeToElement(new TerminalFolderQueryPayload(project.Session),HostJsonContext.Strict.TerminalFolderQueryPayload)));
             return known.TryGetProperty("root",out var root) ? root.GetString() : null;
         }
         catch (Exception e) when (e is HostError or DeskError) { return null; }
     }
 
-    private static async Task<JsonElement> AskAsync(ApplicationCenter center,ServiceRequest call,object body)=>
-        (JsonElement)await center.DecideAsync(call with {Input=Json(body)});
+    private static async Task<JsonElement> AskAsync(ApplicationCenter center,ServiceRequest call,JsonElement body)=>
+        (JsonElement)await center.DecideAsync(call with {Input=body});
 
     // A stopped workbench or an edited provider ends it without waiting for the next key.
     private static async Task<bool> AliveAsync(ApplicationCenter center,ServiceRequest call)
     {
-        try { return (await AskAsync(center,call,new {action="state"})).GetProperty("enabled").GetBoolean(); }
+        try { return (await AskAsync(center,call,JsonSerializer.SerializeToElement(new TerminalActionPayload("state"),HostJsonContext.Strict.TerminalActionPayload))).GetProperty("enabled").GetBoolean(); }
         catch (Exception e) when (e is HostError or DeskError) { return false; }
     }
 

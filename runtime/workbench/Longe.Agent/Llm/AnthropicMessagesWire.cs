@@ -22,7 +22,7 @@ internal static class AnthropicMessagesWire
 
     internal static string Path(Uri baseUrl)=>Root(baseUrl)+"/messages";
 
-    private sealed record Thought(string Type,string? Thinking=null,string? Signature=null,string? Data=null);
+    internal sealed record Thought(string Type,string? Thinking=null,string? Signature=null,string? Data=null);
 
     // pi-ai DEFAULT_THINKING_BUDGETS, as in legacy AnthropicThinkingTiers.
     internal static int Budget(string effort)=>effort switch { "minimal"=>1024, "low"=>2048, "medium"=>8192, _=>16384 };
@@ -38,7 +38,7 @@ internal static class AnthropicMessagesWire
         {
             if (messages.Count>0 && messages[^1]!["role"]!.GetValue<string>()==role)
                 ((JsonArray)messages[^1]!["content"]!).Add(block);
-            else messages.Add(new JsonObject {["role"]=role,["content"]=new JsonArray(block)});
+            else messages.Add((JsonNode)new JsonObject {["role"]=role,["content"]=new JsonArray(block)});
         }
         foreach (var line in turn.Messages)
         {
@@ -54,7 +54,7 @@ internal static class AnthropicMessagesWire
                 case "assistant":
                     if (line.Calls is {Length:>0} && line.PrivateReasoning!=null)
                     {
-                        var thoughts=JsonSerializer.Deserialize<Thought[]>(line.PrivateReasoning,Wire.Json) ?? [];
+                        var thoughts=JsonSerializer.Deserialize(line.PrivateReasoning,AgentJsonContext.Strict.ThoughtArray) ?? [];
                         if (thoughts.Length>0 && messages.Count>0 && messages[^1]!["role"]!.GetValue<string>()=="assistant")
                             Add("user",new JsonObject {["type"]="text",["text"]="（继续当前回合）"});
                         foreach (var t in thoughts)
@@ -88,7 +88,7 @@ internal static class AnthropicMessagesWire
         {
             body["tools"]=new JsonArray(turn.Tools.Select(name=>
             {
-                var fn=JsonSerializer.SerializeToNode(GoModel.Tool(name),Wire.Json)!["function"]!;
+                var fn=GoModel.Tool(name)["function"]!;
                 return (JsonNode)new JsonObject
                 {
                     ["name"]=name,["description"]=fn["description"]!.GetValue<string>(),["input_schema"]=fn["parameters"]!.DeepClone()
