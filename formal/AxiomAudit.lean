@@ -449,3 +449,16 @@ import Formal
 #print axioms Formal.LocalAgent.choosing_keeps_the_conversation
 #print axioms Formal.LocalAgent.stopped_steward_falls_back
 #print axioms Formal.LocalAgent.a_nod_is_used_once
+#print axioms Formal.ResourceGrant.bindingsMatch_iff
+#print axioms Formal.ResourceGrant.write_always_denied
+#print axioms Formal.ResourceGrant.cross_resource_always_denied
+#print axioms Formal.ResourceGrant.cross_executor_always_denied
+#print axioms Formal.ResourceGrant.read_requires_approved
+#print axioms Formal.ResourceGrant.consumed_never_reused
+#print axioms Formal.ResourceGrant.revoked_or_expired_never_reads
+#print axioms Formal.ResourceGrant.revoked_never_delivers
+#print axioms Formal.ResourceGrant.stale_generation_never_delivers
+#print axioms Formal.ResourceGrant.deliver_iff
+#print axioms Formal.ResourceGrant.unauthorized_book_never_listed
+#print axioms Formal.ResourceGrant.mismatched_book_never_listed
+#print axioms Formal.ResourceGrant.exposeContainer_iff

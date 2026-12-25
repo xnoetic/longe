@@ -560,3 +560,10 @@ pi 的参数照它的官方文档写，没有在装了 pi 的电脑上跑过。
 ## R-53 谁来管案头
 
 用户在受信界面里选一位来管案头（宿主 T-57），默认是 Longe Agent。确认时写明以后的新会话由谁做、内容交给谁、已有的会话不动、它动手之前怎样。选定以后只影响新开的会话。它的外壳停用、卸载或需修复时，新会话由 Longe Agent 做，选择留着；外壳恢复以后，又由它来管。随附的练习会话不受影响。应用页、Agent 和模型都不能改这个选择。
+
+## R-54 外部只读资源授权与一次性回执（D-71 第七点、D-105、#136）
+
+- **泛化 `#62`/`#63` 底座，不认应用**：任何经 M4 接线提供正式只读资源接口 `longe.resource.read@1` 的应用（如拾页笔记），均由同一套不认应用的受信审批视图（`web/authority.js` 的 `resourceGrant`）发起授权。打开外部应用或浏览条目绝不自动授权给 Agent。
+- **严格绑定与一次性消费**：每次授权签发会话级单容器范围与 `#62` 一次性回执（`AuthorizationProvenance` + `GrantLedger`），绑定 `(sessionId, appIdentity, appGeneration, resourceId, action="read", executor, interfaceId, providerDigest, toolId, toolVersion, toolSchemaDigest, snapshotId)`，并在当轮冻结的 `#63` `RuntimeCapabilitySnapshot.ExternalTools` 中记录来源与可用性。回执至多消费一次；跨容器（含同名另一本）、写入、转交其他执行者（如 `liupei`）、已消费、已过期或代次变更一律拒绝，不返回多余内容，也不泄露未授权容器的存在性或数量。
+- **撤权即时生效与迟到丢弃**：在任意窗口撤权后，立即取消在途工具调用并拒绝新读取，稍后返回的旧结果在写入日志或交付模型前直接丢弃。撤权不受 `STORAGE_PAUSED` 阻塞（Host R-27）。授权界面须明示「已交给外部模型的内容无法追回。」。
+- **生命期不继承**：停用再启用推进 `appGeneration`，卸载再重装同时作废接线同意（D-8、Host R-33），旧会话授权与旧回执全部失效，内容仍由提供方保留。要形式化（`formal/Formal/ResourceGrant.lean`）。
