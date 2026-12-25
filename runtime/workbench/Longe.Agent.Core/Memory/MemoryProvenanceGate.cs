@@ -4,15 +4,17 @@ using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Core.Memory;
 
-// M11 (#211), D-102 (2A), D-90 Q4 Option B, Memory R-1, R-2, R-3, S-4, S-5, A-7, A-8.
+// M11 (#211), D-102 (2A), D-107, D-90 Q4 Option B, Memory R-1, R-2, R-3, S-4, S-5, A-7, A-8.
 // Dual-track write & anti-poisoning provenance gate:
 // - Track 1 (`save_memory`): deterministic whitespace-only verbatim verification against committed
-//   user-typed messages (`role == "user"` && `IsTypedByUser`), stores original user span, anchors
-//   relative dates in explicit user timezone, inherits session watermark, supports physical one-click undo.
-// - Track 2 (`propose_memory`): isolated `PendingCandidate` queue (max 3/turn, hard cap 50/partition ->
-//   `CANDIDATE_QUEUE_FULL` without evicting older items), anchors at `proposed_at_utc`, tags
-//   `source_origin_kind` for external/tool warning, allows explicit user promotion only with monotonic
-//   sensitivity floor `confirmed.SensitivityLevel >= candidate.SensitivityLevel`.
+//   user-typed messages (`role == "user"` && `IsTypedByUser` && matching `sourceSeq`), enforces content
+//   length bounds, stores original user span, anchors relative dates in explicit user timezone,
+//   inherits session watermark, supports physical one-click undo.
+// - Track 2 (`propose_memory`): isolated `PendingCandidate` queue (max 3/turn, atomic hard cap
+//   50/partition -> `CANDIDATE_QUEUE_FULL` without evicting older items), anchors at `proposed_at_utc`,
+//   defensively derives `source_origin_kind` for external/tool warning, allows explicit user promotion
+//   and ignore only, atomic single-winner promotion (`CANDIDATE_ALREADY_CONSUMED`), phrase-granular
+//   anchor preservation on edit, and monotonic sensitivity floor `confirmed.level >= candidate.level`.
 
 public sealed class MemoryProvenanceGate(
     IMemoryStorePort store,
@@ -32,6 +34,10 @@ public sealed class MemoryProvenanceGate(
 
     private readonly IMemoryStorePort store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+    public static bool ExceedsContentLimit(string content) =>
+        content.Length > MemoryPolicyDecisions.MaxMemoryContentChars ||
+        CoreDigest.Utf8ByteCount(content) > MemoryPolicyDecisions.MaxMemoryContentBytes;
 
     /// <summary>
     /// R-2 §1 / D-90 Q4 B: Deterministic whitespace-only verbatim verification against a committed
@@ -124,6 +130,23 @@ public sealed class MemoryProvenanceGate(
                 ErrorMessage: "目标记忆分区或项目作用域无写入权限（R-1）。");
         }
 
+        if (request.ProposedContent is not null && ExceedsContentLimit(request.ProposedContent))
+        {
+            return new MemoryWriteOutcome(false, 400, ErrorCode: MemoryPolicyDecisions.ErrorContentTooLong,
+                ErrorMessage: $"单条记忆正文超过上限（最多 {MemoryPolicyDecisions.MaxMemoryContentChars} 字符 / {MemoryPolicyDecisions.MaxMemoryContentBytes} 字节）。");
+        }
+
+        // #211 item 1: Verify request.SourceSeq matches the actual committed source message Seq.
+        if (request.CommittedSourceMessage is not null &&
+            request.CommittedSourceMessage.Seq != request.SourceSeq)
+        {
+            return new MemoryWriteOutcome(
+                Succeeded: false,
+                StatusCode: 422,
+                ErrorCode: MemoryPolicyDecisions.ErrorSourceSeqMismatch,
+                ErrorMessage: "声明的来源消息序号与已落盘消息序号不一致（R-2）。");
+        }
+
         var verification = VerifyVerbatim(request.CommittedSourceMessage, request.SessionId, request.ProposedContent);
         var sourceKind = request.CommittedSourceMessage?.SourceKind ?? MemoryWriteSourceKind.ToolOutput;
 
@@ -139,6 +162,12 @@ public sealed class MemoryProvenanceGate(
 
         var now = clock.GetUtcNow();
         var originalSpan = verification.MatchedOriginal!;
+        if (ExceedsContentLimit(originalSpan))
+        {
+            return new MemoryWriteOutcome(false, 400, ErrorCode: MemoryPolicyDecisions.ErrorContentTooLong,
+                ErrorMessage: $"单条记忆正文超过上限（最多 {MemoryPolicyDecisions.MaxMemoryContentChars} 字符 / {MemoryPolicyDecisions.MaxMemoryContentBytes} 字节）。");
+        }
+
         // R-3 §2: Anchor relative dates in explicit user timezone WITHOUT mutating the verbatim user content.
         var anchorMeta = MemoryTimeAnchorParser.Parse(originalSpan, now, request.TimeZoneId);
 
@@ -155,7 +184,7 @@ public sealed class MemoryProvenanceGate(
             Pinned: request.Pinned,
             PinOrder: 0,
             SourceSessionId: request.SessionId,
-            SourceSeq: request.SourceSeq,
+            SourceSeq: request.CommittedSourceMessage!.Seq,
             SensitivityLevel: request.SessionWatermark,
             AutoSaved: true,
             TimeZoneId: anchorMeta.TimeZoneId,
@@ -209,29 +238,19 @@ public sealed class MemoryProvenanceGate(
                 ErrorMessage: "建议记住的正文不能为空（R-2）。");
         }
 
+        if (ExceedsContentLimit(trimmed))
+        {
+            return new MemoryWriteOutcome(false, 400, ErrorCode: MemoryPolicyDecisions.ErrorContentTooLong,
+                ErrorMessage: $"单条记忆正文超过上限（最多 {MemoryPolicyDecisions.MaxMemoryContentChars} 字符 / {MemoryPolicyDecisions.MaxMemoryContentBytes} 字节）。");
+        }
+
         if (request.CurrentTurnProposalCount >= MemoryPolicyDecisions.DefaultTurnProposalLimit)
         {
             return new MemoryWriteOutcome(false, 429, ErrorCode: ErrorTurnProposalLimit,
                 ErrorMessage: $"单回合最多提交 {MemoryPolicyDecisions.DefaultTurnProposalLimit} 条「建议记住」（R-2）。");
         }
 
-        var queueCount = await store.CountCandidatesAsync(request.TargetPartition, ct).ConfigureAwait(false);
-        // R-2 §2 / A-8: Hard cap 50 per partition -> deterministically reject with CANDIDATE_QUEUE_FULL, NEVER evict older items.
-        if (queueCount >= MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit ||
-            !MemoryPolicyDecisions.CanProposeCandidate(
-                request.SessionIncognito,
-                request.AutoSaveEnabled,
-                request.CurrentTurnProposalCount,
-                MemoryPolicyDecisions.DefaultTurnProposalLimit,
-                queueCount,
-                MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit))
-        {
-            return new MemoryWriteOutcome(
-                Succeeded: false,
-                StatusCode: 409,
-                ErrorCode: MemoryPolicyDecisions.ErrorCandidateQueueFull,
-                ErrorMessage: $"待确认队列已达上限（{MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit} 条），请先清理待确认建议后再提交（R-2）。");
-        }
+        var effectiveOriginKind = DeriveSafeOriginKind(request);
 
         var now = clock.GetUtcNow();
         // R-2 §2 / R-3 §2 / A-8: Anchor relative dates at proposed_at_utc in explicit user timezone.
@@ -240,8 +259,8 @@ public sealed class MemoryProvenanceGate(
         {
             sessionId = request.SessionId,
             sourceSeqs = request.SourceSeqs,
-            sourceOriginKind = request.SourceOriginKind.ToString(),
-            externalOriginWarning = request.SourceOriginKind is MemorySourceOriginKind.ToolOrExternal or MemorySourceOriginKind.Mixed
+            sourceOriginKind = effectiveOriginKind.ToString(),
+            externalOriginWarning = effectiveOriginKind is MemorySourceOriginKind.ToolOrExternal or MemorySourceOriginKind.Mixed
                 ? MemoryPolicyDecisions.ExternalOriginWarningText
                 : null
         }, CoreDigest.Json);
@@ -256,7 +275,7 @@ public sealed class MemoryProvenanceGate(
             Category: request.Category,
             Content: trimmed,
             Reason: (request.Reason ?? string.Empty).Trim(),
-            SourceOriginKind: request.SourceOriginKind,
+            SourceOriginKind: effectiveOriginKind,
             SourceSessionId: request.SessionId,
             SourceRefsJson: sourceRefsJson,
             SensitivityLevel: request.SessionWatermark,
@@ -264,7 +283,20 @@ public sealed class MemoryProvenanceGate(
             OriginAnchorsJson: anchorMeta.ToJson(),
             ProposedAtUtc: now);
 
-        await store.CreateCandidateAsync(candidate, ct).ConfigureAwait(false);
+        // R-2 §2 / A-8: Atomic queue cap 50 per partition -> deterministically reject with CANDIDATE_QUEUE_FULL, NEVER evict older items.
+        var inserted = await store.CreateCandidateAtomicAsync(
+            candidate,
+            MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit,
+            ct).ConfigureAwait(false);
+        if (!inserted)
+        {
+            return new MemoryWriteOutcome(
+                Succeeded: false,
+                StatusCode: 409,
+                ErrorCode: MemoryPolicyDecisions.ErrorCandidateQueueFull,
+                ErrorMessage: $"待确认队列已达上限（{MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit} 条），请先清理待确认建议后再提交（R-2）。");
+        }
+
         return new MemoryWriteOutcome(true, 201, Candidate: candidate);
     }
 
@@ -311,16 +343,29 @@ public sealed class MemoryProvenanceGate(
                 ErrorMessage: "确认后的记忆正文不能为空。");
         }
 
+        if (ExceedsContentLimit(finalContent))
+        {
+            return new MemoryWriteOutcome(false, 400, ErrorCode: MemoryPolicyDecisions.ErrorContentTooLong,
+                ErrorMessage: $"单条记忆正文超过上限（最多 {MemoryPolicyDecisions.MaxMemoryContentChars} 字符 / {MemoryPolicyDecisions.MaxMemoryContentBytes} 字节）。");
+        }
+
         var now = clock.GetUtcNow();
-        // R-3 §2 / A-8: Keep proposed_at_utc anchors unless the user edited the relative time phrase itself.
+        // R-3 §2 / A-8 / #211 item 2: Phrase-granular preservation of proposed_at_utc anchors!
+        // Unchanged relative phrases keep their original proposed_at_utc absolute date; only added/rewritten phrases resolve against now.
         string effectiveTz = candidate.TimeZoneId;
         string? effectiveAnchorsJson = candidate.OriginAnchorsJson;
         if (request.EditedContent is not null &&
             MemoryTimeAnchorParser.RelativePhrasesChanged(candidate.Content, finalContent))
         {
-            var recomputed = MemoryTimeAnchorParser.Parse(finalContent, now, request.TimeZoneId ?? candidate.TimeZoneId);
-            effectiveTz = recomputed.TimeZoneId;
-            effectiveAnchorsJson = recomputed.ToJson();
+            var prevMeta = OriginAnchorMetadata.TryParseJson(candidate.OriginAnchorsJson);
+            var merged = MemoryTimeAnchorParser.MergeAnchorsPreservingUnchanged(
+                prevMeta,
+                null,
+                finalContent,
+                now,
+                request.TimeZoneId ?? candidate.TimeZoneId);
+            effectiveTz = merged.TimeZoneId;
+            effectiveAnchorsJson = merged.ToJson();
         }
 
         // R-2 §3: Monotonic sensitivity floor on promotion: confirmed.level = max(requested ?? Public, candidate.level).
@@ -355,15 +400,33 @@ public sealed class MemoryProvenanceGate(
             UpdatedAtUtc: now);
 
         var saved = await store.PromoteCandidateAtomicallyAsync(candidate.CandidateId, promoted, ct).ConfigureAwait(false);
+        if (saved is null)
+        {
+            return new MemoryWriteOutcome(
+                Succeeded: false,
+                StatusCode: 409,
+                ErrorCode: MemoryPolicyDecisions.ErrorCandidateAlreadyConsumed,
+                ErrorMessage: "该待确认建议已被其他操作处理，未重复写入（R-2）。");
+        }
+
         return new MemoryWriteOutcome(true, 200, Memory: saved);
     }
 
     public async Task<MemoryWriteOutcome> IgnoreCandidateAsync(
         MemoryPartition actorPartition,
         string candidateId,
+        MemoryPromoteActor actor,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(actorPartition);
+
+        // R-2 §3 / #211 item 1: Only explicit user action may ignore/delete a pending candidate.
+        if (!MemoryPolicyDecisions.CanIgnoreCandidate(actor))
+        {
+            return new MemoryWriteOutcome(false, 403, ErrorCode: MemoryPolicyDecisions.ErrorIgnoreActorDenied,
+                ErrorMessage: "仅允许用户显式忽略待确认建议（R-2）。");
+        }
+
         var candidate = await store.GetCandidateByIdAsync(candidateId, ct).ConfigureAwait(false);
         if (candidate is null)
             return new MemoryWriteOutcome(false, 404, ErrorCode: ErrorCandidateNotFound, ErrorMessage: "待确认建议不存在。");
@@ -409,11 +472,65 @@ public sealed class MemoryProvenanceGate(
             return new MemoryWriteOutcome(false, 404, ErrorCode: ErrorMemoryNotFound, ErrorMessage: "个人记忆不存在。");
         }
 
-        // R-7 §3 / S-9 / A-7: Active delete and one-click undo ALWAYS perform immediate physical deletion.
+        // R-7 §3 / S-9 / A-7 / D-107 #4: Active delete and one-click undo ALWAYS perform immediate physical deletion
+        // (and cascade to any soft-archived rows superseded by this memory).
         var deleted = await store.DeleteMemoryPermanentlyAsync(memoryId, ct).ConfigureAwait(false);
         return deleted
             ? new MemoryWriteOutcome(true, 200, Memory: existing)
             : new MemoryWriteOutcome(false, 404, ErrorCode: ErrorMemoryNotFound, ErrorMessage: "个人记忆不存在。");
+    }
+
+    /// <summary>
+    /// R-2 §2 / #211 item 1: Never trust a caller's downgrade to `UserMultiTurn` when committed
+    /// source facts or session history show external/tool/attachment inputs or unverified sourceSeqs.
+    /// </summary>
+    private static MemorySourceOriginKind DeriveSafeOriginKind(ProposeMemoryRequest request)
+    {
+        var kind = request.SourceOriginKind;
+
+        if (request.SessionHadExternalOrToolOutput && kind == MemorySourceOriginKind.UserMultiTurn)
+            kind = MemorySourceOriginKind.Mixed;
+
+        if (request.SourceMessages is not null)
+        {
+            var bySeq = request.SourceMessages
+                .Where(m => string.Equals(m.SessionId, request.SessionId, StringComparison.Ordinal))
+                .ToDictionary(m => m.Seq);
+
+            var hasUserTyped = false;
+            var hasNonUserOrMissing = false;
+
+            if (request.SourceSeqs.Count == 0)
+            {
+                hasNonUserOrMissing = true;
+            }
+            else
+            {
+                foreach (var seq in request.SourceSeqs)
+                {
+                    if (!bySeq.TryGetValue(seq, out var fact) ||
+                        !string.Equals(fact.Role, "user", StringComparison.Ordinal) ||
+                        !fact.IsTypedByUser ||
+                        fact.SourceKind != MemoryWriteSourceKind.UserTyped)
+                    {
+                        hasNonUserOrMissing = true;
+                    }
+                    else
+                    {
+                        hasUserTyped = true;
+                    }
+                }
+            }
+
+            if (hasNonUserOrMissing)
+            {
+                kind = (!hasUserTyped || request.SessionHadExternalOrToolOutput)
+                    ? MemorySourceOriginKind.ToolOrExternal
+                    : MemorySourceOriginKind.Mixed;
+            }
+        }
+
+        return kind;
     }
 
     private static string CollapseWhitespace(string text, out List<int> map)

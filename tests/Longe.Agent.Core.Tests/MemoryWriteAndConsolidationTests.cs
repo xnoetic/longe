@@ -198,9 +198,14 @@ public sealed class MemoryWriteAndConsolidationTests
         Assert.Contains(activeAnchors.Anchors, a => a.Phrase == "明天" && a.ResolvedDate == "2026-12-22");
         Assert.Null(await store.GetCandidateByIdAsync(candidate.CandidateId));
 
-        // 7. Ignore physically deletes a candidate
+        // 7. Ignore physically deletes a candidate (user-only; non-user actors denied!)
         var another = (await store.ListCandidatesAsync(partition)).First();
-        var ignored = await gate.IgnoreCandidateAsync(partition, another.CandidateId);
+        var modelIgnoreDenied = await gate.IgnoreCandidateAsync(partition, another.CandidateId, MemoryPromoteActor.ModelTool);
+        Assert.False(modelIgnoreDenied.Succeeded);
+        Assert.Equal(403, modelIgnoreDenied.StatusCode);
+        Assert.Equal(MemoryPolicyDecisions.ErrorIgnoreActorDenied, modelIgnoreDenied.ErrorCode);
+
+        var ignored = await gate.IgnoreCandidateAsync(partition, another.CandidateId, MemoryPromoteActor.UserExplicit);
         Assert.True(ignored.Succeeded);
         Assert.Null(await store.GetCandidateByIdAsync(another.CandidateId));
     }
@@ -415,5 +420,125 @@ public sealed class MemoryWriteAndConsolidationTests
         var anchors = OriginAnchorMetadata.TryParseJson(promoted.Memory!.OriginAnchorsJson);
         Assert.Equal("2026-12-23", anchors!.BaseDate);
         Assert.Contains(anchors.Anchors, a => a.Phrase == "后天" && a.ResolvedDate == "2026-12-25");
+    }
+
+    [Fact]
+    public async Task DirectSave_RejectsMismatchedSourceSeq_AndConcurrentPromoteProducesSingleMemory()
+    {
+        var store = new MemoryCoreTests.InMemoryMemoryStore();
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero));
+        var gate = new MemoryProvenanceGate(store, clock);
+        var partition = MemoryPartition.ForDesktopGlobal("local-u1");
+
+        // SourceSeq mismatch -> 422 SOURCE_SEQ_MISMATCH
+        var msg = new MemorySourceMessageFact("s1", 5, "user", true, MemoryWriteSourceKind.UserTyped, "喜欢用表格总结");
+        var mismatch = await gate.DirectSaveAsync(new DirectSaveMemoryRequest(
+            partition, partition, "s1", SourceSeq: 1, msg, "喜欢用表格总结",
+            MemoryCategory.Preference, false, true, SensitivityLevel.Public, "UTC"));
+        Assert.False(mismatch.Succeeded);
+        Assert.Equal(422, mismatch.StatusCode);
+        Assert.Equal(MemoryPolicyDecisions.ErrorSourceSeqMismatch, mismatch.ErrorCode);
+
+        // Append-only edit on candidate preserves Monday's "明天=2026-12-22" while anchoring new "下周三=2026-12-30"
+        var p = await gate.ProposeAsync(new ProposeMemoryRequest(
+            partition, partition, "s1", "明天发布前核对证书", MemoryCategory.Status, "r",
+            MemorySourceOriginKind.UserMultiTurn, [5], false, true, 0, SensitivityLevel.Public, "UTC",
+            SourceMessages: [msg], SessionHadExternalOrToolOutput: true));
+        var cand = Assert.IsType<MemoryCandidateRecord>(p.Candidate);
+        Assert.True(cand.RequiresExternalOriginWarning); // Gate defensively elevated due to SessionHadExternalOrToolOutput!
+
+        clock.Now = new DateTimeOffset(2026, 12, 23, 10, 0, 0, TimeSpan.Zero);
+        var tasks = new[]
+        {
+            gate.PromoteCandidateAsync(new PromoteCandidateRequest(
+                partition, cand.CandidateId, MemoryPromoteActor.UserExplicit, EditedContent: "明天发布前核对证书，下周三复盘")),
+            gate.PromoteCandidateAsync(new PromoteCandidateRequest(
+                partition, cand.CandidateId, MemoryPromoteActor.UserExplicit, EditedContent: "明天发布前核对证书，下周三复盘"))
+        };
+        var results = await Task.WhenAll(tasks);
+        Assert.Equal(1, results.Count(r => r.Succeeded));
+        Assert.Equal(1, results.Count(r => !r.Succeeded));
+
+        var winner = results.Single(r => r.Succeeded).Memory!;
+        var anchors = OriginAnchorMetadata.TryParseJson(winner.OriginAnchorsJson)!;
+        Assert.Contains(anchors.Anchors, a => a.Phrase == "明天" && a.ResolvedDate == "2026-12-22");
+        Assert.Contains(anchors.Anchors, a => a.Phrase == "下周三" && a.ResolvedDate == "2026-12-30");
+    }
+
+    [Fact]
+    public async Task Consolidator_P4_P5_P6_And_D107_NoSameBatchSelfLockPreservesTimestampsAndCascadesDelete()
+    {
+        var store = new MemoryCoreTests.InMemoryMemoryStore();
+        // Monday 2026-12-07
+        var dec7 = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        // Monday 2026-12-21 (14 days later)
+        var dec21 = new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(dec21);
+        var partition = MemoryPartition.ForDesktopGlobal("local-u1");
+
+        // Probe P4: 2 identical "别用表格" + 1 conflicting "一律用表格" in the SAME batch!
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("m1", partition, MemoryCategory.Preference,
+            "汇报时别用表格列数据", dec7.AddDays(1)));
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("m2", partition, MemoryCategory.Preference,
+            "汇报时别用表格列数据", dec7.AddDays(2)));
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("m3", partition, MemoryCategory.Preference,
+            "以后汇报时一律用表格列数据", dec7.AddDays(5)));
+
+        // Probe P5: Two 2026-12-07 status memories with "本周五=2026-12-11"
+        var anchorDec7 = MemoryTimeAnchorParser.Parse("本周五前先冻结支付接口", dec7, "Asia/Shanghai").ToJson();
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("st1", partition, MemoryCategory.Status,
+            "本周五前先冻结支付接口", dec7) with { TimeZoneId = "Asia/Shanghai", OriginAnchorsJson = anchorDec7 });
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("st2", partition, MemoryCategory.Status,
+            "本周五前先冻结支付接口并核对密钥", dec7.AddHours(2)) with { TimeZoneId = "Asia/Shanghai", OriginAnchorsJson = anchorDec7 });
+
+        // Probe P6: Two 40-day-old duplicate status memories (must stay 40 days old after dedup!)
+        var fortyDaysAgo = dec21.AddDays(-40);
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("old1", partition, MemoryCategory.Status,
+            "临时关闭灰度开关等待压测", fortyDaysAgo));
+        await store.CreateMemoryAsync(MemoryCoreTests.MakeMemory("old2", partition, MemoryCategory.Status,
+            "临时关闭灰度开关等待压测  ", fortyDaysAgo.AddHours(1)));
+
+        var merger = new RecordingMerger((cluster, _) =>
+            cluster[0].Category == MemoryCategory.Preference
+                ? "以后汇报时一律用表格列数据"
+                : "本周五前先冻结支付接口并核对密钥");
+        var consolidator = new MemoryConsolidator(store, merger, clock);
+
+        var res = await consolidator.ConsolidateAsync(new ConsolidationRequest(
+            partition, partition, AllowModelAssistedMerge: true, ConsolidatorModelMaxSensitivity: SensitivityLevel.Secret, AsOfUtc: dec21));
+        Assert.True(res.Succeeded);
+        Assert.NotNull(res.BatchId);
+        Assert.Equal(2, res.DeduplicatedCount); // m1+m2 and old1+old2
+        Assert.Equal(2, res.MergedClusterCount); // preference cluster (m1,m2,m3) + status cluster (st1,st2)
+
+        // Probe P5: Merged status memory MUST keep "本周五=2026-12-11" and be flagged expired!
+        var activeAll = await store.ListMemoriesAsync(new MemoryQueryFilter(partition, IncludeArchived: false));
+        var mergedStatus = activeAll.Single(m => m.Content.Contains("冻结支付接口"));
+        var statusAnchors = OriginAnchorMetadata.TryParseJson(mergedStatus.OriginAnchorsJson)!;
+        Assert.Contains(statusAnchors.Anchors, a => a.Phrase == "本周五" && a.ResolvedDate == "2026-12-11");
+        Assert.Contains(mergedStatus.MemoryId, res.ExpiredStatusMemoryIds);
+
+        // Probe P6: Deduplicated 40-day-old status memory keeps original UpdatedAtUtc and stays expired!
+        var dedupOld = activeAll.Single(m => m.Content.Contains("灰度开关"));
+        Assert.Equal(fortyDaysAgo.AddHours(1), dedupOld.UpdatedAtUtc);
+        Assert.Contains(dedupOld.MemoryId, res.ExpiredStatusMemoryIds);
+
+        // Probe P4: Restoring the batch succeeds immediately with ZERO self-lock!
+        var restore = await consolidator.RestoreBatchAsync(new ConsolidationRestoreRequest(partition, res.BatchId!));
+        Assert.True(restore.Succeeded);
+        Assert.Equal(7, restore.RestoredCount); // m1, m2, m3, st1, st2, old1, old2 all restored!
+
+        // D-107 #4: Re-consolidate, then actively delete a merged product -> cascades physical deletion to its archived sources!
+        var res2 = await consolidator.ConsolidateAsync(new ConsolidationRequest(
+            partition, partition, AllowModelAssistedMerge: true, ConsolidatorModelMaxSensitivity: SensitivityLevel.Secret, AsOfUtc: dec21));
+        Assert.True(res2.Succeeded);
+        var mergedPref = (await store.ListMemoriesAsync(new MemoryQueryFilter(partition, IncludeArchived: false)))
+            .Single(m => m.Category == MemoryCategory.Preference);
+        var gate = new MemoryProvenanceGate(store, clock);
+        var del = await gate.UndoOrDeleteMemoryAsync(partition, mergedPref.MemoryId);
+        Assert.True(del.Succeeded);
+        Assert.Null(await store.GetMemoryByIdAsync("m1"));
+        Assert.Null(await store.GetMemoryByIdAsync("m2"));
+        Assert.Null(await store.GetMemoryByIdAsync("m3"));
     }
 }

@@ -3,13 +3,14 @@ using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Core.Memory;
 
-// M11 (#214), D-102, Memory R-7, S-8, S-9, A-11.
+// M11 (#214), D-102, D-107, Memory R-7, S-8, S-9, A-11.
 // Conservative same-partition consolidation engine with:
 // - Strict exclusion of PendingCandidate, ArchivedSuperseded, and user-Pinned memories;
-// - Phase 1 (0 model calls): exact normalized-content deduplication (mergedLevel = max(sources))
-//   and expired `status` memory reminder detection;
-// - Phase 2 (optional model-assisted merge/conflict resolution): lexical overlap clustering +
-//   per-cluster egress watermark gate `canEgress(max(cluster), modelMax)` + monotonic `max(sources)`;
+// - Structured `MemoryPolicyDecisions.CanConsolidateCluster` verification (no hardcoded booleans);
+// - Flattened in-memory Phase 1 (dedup) + Phase 2 (model-assisted conflict resolution) planning so
+//   a single batch NEVER creates self-locking intermediate `ArchivedSuperseded` products (Probe P4);
+// - Timestamp & relative-anchor preservation across dedup and model merge (Probes P5 & P6);
+// - Single-transaction atomic batch commit with optimistic source concurrency checks (`CONSOLIDATION_STALE`);
 // - 30-day soft archive (`ArchivedSuperseded`) with immediate vector purge and LIFO + manual-edit
 //   precondition verification on atomic restore.
 
@@ -34,11 +35,17 @@ public sealed class MemoryConsolidator(
     public const string ErrorBatchNotFound = "CONSOLIDATION_BATCH_NOT_FOUND";
     public const string ErrorRestoreLifoRequired = "RESTORE_LIFO_REQUIRED";
     public const string ErrorRestoreConfirmationRequired = "RESTORE_CONFIRMATION_REQUIRED";
+    public const string ErrorConsolidationStale = "CONSOLIDATION_STALE";
     public const double ClusterSimilarityThreshold = 0.40;
 
     private readonly IMemoryStorePort store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IConsolidationClusterMerger? clusterMerger = clusterMerger;
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+    private sealed record PlannedUnit(
+        MemoryRecord Representative,
+        List<MemoryRecord> OriginalSources,
+        bool WasDeduped);
 
     public async Task<ConsolidationResult> ConsolidateAsync(
         ConsolidationRequest request,
@@ -91,10 +98,11 @@ public sealed class MemoryConsolidator(
         var deduplicatedCount = 0;
         var mergedClusterCount = 0;
         var skippedHighSensClusters = 0;
-        var remainingAfterDedup = new List<MemoryRecord>(eligible.Count);
+        var unitsAfterDedup = new List<PlannedUnit>(eligible.Count);
 
         // ====================================================================
-        // Phase 1 (0 model calls): Deterministic whitespace-normalized dedup
+        // Phase 1 (0 model calls, planned in memory): Deterministic dedup
+        // Preserves latest UpdatedAtUtc/CreatedAtUtc/OriginAnchors (Probe P6).
         // ====================================================================
         var duplicateGroups = eligible
             .GroupBy(m => MemoryContentDigest.NormalizeWhitespace(m.Content), StringComparer.Ordinal)
@@ -109,26 +117,37 @@ public sealed class MemoryConsolidator(
 
             if (members.Length == 1)
             {
-                remainingAfterDedup.Add(members[0]);
+                unitsAfterDedup.Add(new PlannedUnit(members[0], [members[0]], WasDeduped: false));
                 continue;
             }
 
-            var levels = members.Select(m => m.SensitivityLevel).ToArray();
+            var clusterMembers = members
+                .Select(m => new ConsolidationClusterMember(
+                    m.ToPartition(request.TargetPartition.HostKind),
+                    m.Status,
+                    m.Pinned,
+                    m.SensitivityLevel))
+                .ToArray();
+
             if (!MemoryPolicyDecisions.CanConsolidateCluster(
-                    samePartitionAndScope: true,
-                    allEligible: members.All(m => MemoryPolicyDecisions.IsConsolidationEligible(m.Status, m.Pinned)),
-                    clusterLevels: levels,
+                    request.ActorPartition,
+                    request.TargetPartition,
+                    request.SessionIncognito,
+                    clusterMembers,
                     usesModel: false,
                     modelMaxLevel: SensitivityLevel.Public))
             {
-                remainingAfterDedup.AddRange(members);
+                foreach (var m in members)
+                    unitsAfterDedup.Add(new PlannedUnit(m, [m], WasDeduped: false));
                 continue;
             }
 
             var latest = members[0];
-            // R-7 §2: Merged sensitivity is monotonically max(sources) — never downgrades.
-            var mergedLevel = MemoryPolicyDecisions.ClusterMaxSensitivity(levels)!.Value;
-            var mergedRecord = new MemoryRecord(
+            var earliestCreated = members.Min(m => m.CreatedAtUtc);
+            var mergedLevel = MemoryPolicyDecisions.ClusterMaxSensitivity(members.Select(m => m.SensitivityLevel).ToArray())!.Value;
+
+            // Probe P6: Preserve original latest timestamps and anchors so decay & expired status detection stay intact!
+            var dedupRep = new MemoryRecord(
                 MemoryId: $"mem_{Guid.NewGuid():N}",
                 TenantId: latest.TenantId,
                 ClientAppId: latest.ClientAppId,
@@ -151,47 +170,47 @@ public sealed class MemoryConsolidator(
                 ConsolidationBatchId: null,
                 ArchivedAtUtc: null,
                 TokensText: latest.TokensText,
-                CreatedAtUtc: nowUtc,
-                UpdatedAtUtc: nowUtc);
-
-            await store.CommitConsolidationBatchAsync(
-                new ConsolidationBatchCommit(
-                    BatchId: batchId,
-                    MergedRecord: mergedRecord,
-                    SupersededMemoryIds: members.Select(m => m.MemoryId).ToArray(),
-                    ArchivedAtUtc: nowUtc),
-                ct).ConfigureAwait(false);
+                CreatedAtUtc: earliestCreated,
+                UpdatedAtUtc: latest.UpdatedAtUtc);
 
             deduplicatedCount += members.Length - 1;
-            remainingAfterDedup.Add(mergedRecord);
-        }
-
-        // Phase 1b: Identify expired `status` memories for user review reminder (do NOT silently delete).
-        var expiredStatusIds = new List<string>();
-        foreach (var mem in remainingAfterDedup.Where(m => m.Category == MemoryCategory.Status))
-        {
-            if (IsExpiredStatusMemory(mem, nowUtc))
-                expiredStatusIds.Add(mem.MemoryId);
+            unitsAfterDedup.Add(new PlannedUnit(dedupRep, [..members], WasDeduped: true));
         }
 
         // ====================================================================
         // Phase 2 (Optional model-assisted conflict/overlap merge, egress-gated)
+        // Flattens Phase-1 sources directly into Phase-2 commits -> ZERO self-lock (Probe P4).
         // ====================================================================
-        if (request.AllowModelAssistedMerge && clusterMerger is not null && remainingAfterDedup.Count >= 2)
+        var unitByRepId = unitsAfterDedup.ToDictionary(u => u.Representative.MemoryId, StringComparer.Ordinal);
+        var consumedRepIds = new HashSet<string>(StringComparer.Ordinal);
+        var commits = new List<ConsolidationBatchCommit>();
+        var finalActiveViews = new List<MemoryRecord>();
+
+        if (request.AllowModelAssistedMerge && clusterMerger is not null && unitsAfterDedup.Count >= 2)
         {
-            var clusters = BuildSameCategoryOverlapClusters(remainingAfterDedup);
+            var clusters = BuildSameCategoryOverlapClusters(unitsAfterDedup.Select(u => u.Representative).ToList());
             foreach (var cluster in clusters)
             {
                 if (cluster.Count < 2) continue;
 
-                var levels = cluster.Select(m => m.SensitivityLevel).ToArray();
-                var allEligible = cluster.All(m => MemoryPolicyDecisions.IsConsolidationEligible(m.Status, m.Pinned));
+                var flattenedSources = cluster
+                    .SelectMany(rep => unitByRepId[rep.MemoryId].OriginalSources)
+                    .ToList();
 
-                // R-7 §2: Check cluster egress watermark BEFORE calling the consolidator model.
+                var clusterMembers = flattenedSources
+                    .Select(m => new ConsolidationClusterMember(
+                        m.ToPartition(request.TargetPartition.HostKind),
+                        m.Status,
+                        m.Pinned,
+                        m.SensitivityLevel))
+                    .ToArray();
+
+                // R-7 §1–§2: Structured cluster gate checks partition, eligibility, AND model egress ceiling.
                 if (!MemoryPolicyDecisions.CanConsolidateCluster(
-                        samePartitionAndScope: true,
-                        allEligible: allEligible,
-                        clusterLevels: levels,
+                        request.ActorPartition,
+                        request.TargetPartition,
+                        request.SessionIncognito,
+                        clusterMembers,
                         usesModel: true,
                         modelMaxLevel: request.ConsolidatorModelMaxSensitivity))
                 {
@@ -199,17 +218,42 @@ public sealed class MemoryConsolidator(
                     continue;
                 }
 
-                var mergedLevel = MemoryPolicyDecisions.ClusterMaxSensitivity(levels)!.Value;
-                var mergedContent = await clusterMerger.MergeClusterAsync(cluster, mergedLevel, ct).ConfigureAwait(false);
+                var mergedLevel = MemoryPolicyDecisions.ClusterMaxSensitivity(flattenedSources.Select(m => m.SensitivityLevel).ToArray())!.Value;
+                string? mergedContent;
+                try
+                {
+                    mergedContent = await clusterMerger.MergeClusterAsync(cluster, mergedLevel, ct).ConfigureAwait(false);
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    // Skip failed cluster cleanly; Phase 1 dedups and other clusters remain intact.
+                    continue;
+                }
+
                 if (string.IsNullOrWhiteSpace(mergedContent))
                     continue;
 
                 var trimmedMerged = mergedContent.Trim();
-                var newest = cluster
+                if (MemoryProvenanceGate.ExceedsContentLimit(trimmedMerged))
+                    continue;
+
+                var newest = flattenedSources
                     .OrderByDescending(m => m.UpdatedAtUtc)
                     .ThenBy(m => m.MemoryId, StringComparer.Ordinal)
                     .First();
-                var anchorMeta = MemoryTimeAnchorParser.Parse(trimmedMerged, nowUtc, newest.TimeZoneId);
+                var earliestCreated = flattenedSources.Min(m => m.CreatedAtUtc);
+
+                // Probe P5: Preserve original anchored dates across all cluster sources so expired deadlines do NOT resurrect!
+                var newestMeta = OriginAnchorMetadata.TryParseJson(newest.OriginAnchorsJson);
+                var allPriorAnchors = flattenedSources
+                    .SelectMany(s => OriginAnchorMetadata.TryParseJson(s.OriginAnchorsJson)?.Anchors ?? [])
+                    .ToArray();
+                var anchorMeta = MemoryTimeAnchorParser.MergeAnchorsPreservingUnchanged(
+                    newestMeta,
+                    allPriorAnchors,
+                    trimmedMerged,
+                    newest.UpdatedAtUtc,
+                    newest.TimeZoneId);
 
                 var mergedRecord = new MemoryRecord(
                     MemoryId: $"mem_{Guid.NewGuid():N}",
@@ -234,22 +278,74 @@ public sealed class MemoryConsolidator(
                     ConsolidationBatchId: null,
                     ArchivedAtUtc: null,
                     TokensText: MemoryTokenizer.BuildTokensText(trimmedMerged),
-                    CreatedAtUtc: nowUtc,
-                    UpdatedAtUtc: nowUtc);
+                    CreatedAtUtc: earliestCreated,
+                    UpdatedAtUtc: newest.UpdatedAtUtc);
 
-                await store.CommitConsolidationBatchAsync(
-                    new ConsolidationBatchCommit(
-                        BatchId: batchId,
-                        MergedRecord: mergedRecord,
-                        SupersededMemoryIds: cluster.Select(m => m.MemoryId).ToArray(),
-                        ArchivedAtUtc: nowUtc),
-                    ct).ConfigureAwait(false);
+                commits.Add(new ConsolidationBatchCommit(
+                    BatchId: batchId,
+                    MergedRecord: mergedRecord,
+                    SupersededMemoryIds: flattenedSources.Select(m => m.MemoryId).ToArray(),
+                    ArchivedAtUtc: nowUtc,
+                    ExpectedSources: flattenedSources
+                        .Select(m => new ConsolidationSourceExpectation(m.MemoryId, m.ContentSha256))
+                        .ToArray()));
 
+                foreach (var rep in cluster)
+                    consumedRepIds.Add(rep.MemoryId);
+                finalActiveViews.Add(mergedRecord);
                 mergedClusterCount++;
             }
         }
 
-        var producedBatch = (deduplicatedCount > 0 || mergedClusterCount > 0) ? batchId : null;
+        // Emit commits for Phase-1 dedup groups that were NOT absorbed into a Phase-2 merge.
+        foreach (var unit in unitsAfterDedup)
+        {
+            if (consumedRepIds.Contains(unit.Representative.MemoryId))
+                continue;
+
+            if (unit.WasDeduped)
+            {
+                commits.Add(new ConsolidationBatchCommit(
+                    BatchId: batchId,
+                    MergedRecord: unit.Representative,
+                    SupersededMemoryIds: unit.OriginalSources.Select(m => m.MemoryId).ToArray(),
+                    ArchivedAtUtc: nowUtc,
+                    ExpectedSources: unit.OriginalSources
+                        .Select(m => new ConsolidationSourceExpectation(m.MemoryId, m.ContentSha256))
+                        .ToArray()));
+            }
+
+            finalActiveViews.Add(unit.Representative);
+        }
+
+        // Commit ALL planned dedups and merges in ONE atomic transaction with optimistic concurrency checks.
+        if (commits.Count > 0)
+        {
+            var committed = await store.CommitConsolidationBatchesAsync(commits, ct).ConfigureAwait(false);
+            if (!committed)
+            {
+                return new ConsolidationResult(
+                    Succeeded: false,
+                    BatchId: null,
+                    DeduplicatedCount: 0,
+                    MergedClusterCount: 0,
+                    ExpiredStatusReminderCount: 0,
+                    ExpiredStatusMemoryIds: [],
+                    SkippedHighSensitivityClusterCount: skippedHighSensClusters,
+                    ErrorCode: ErrorConsolidationStale,
+                    ErrorMessage: "整理期间部分源记忆已被修改、置顶或删除，本次整理已取消，请重试（R-7）。");
+            }
+        }
+
+        // Phase 1b: Identify expired `status` memories for user review reminder (using real preserved timestamps & anchors).
+        var expiredStatusIds = new List<string>();
+        foreach (var mem in finalActiveViews.Where(m => m.Category == MemoryCategory.Status))
+        {
+            if (IsExpiredStatusMemory(mem, nowUtc))
+                expiredStatusIds.Add(mem.MemoryId);
+        }
+
+        var producedBatch = commits.Count > 0 ? batchId : null;
         return new ConsolidationResult(
             Succeeded: true,
             BatchId: producedBatch,
@@ -266,10 +362,37 @@ public sealed class MemoryConsolidator(
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // #214 item 4: Enforce partition authorization before restoring.
+        if (!MemoryPolicyDecisions.CanAccessPartition(
+                request.ActorPartition,
+                request.ActorPartition,
+                MemoryOp.Consolidate,
+                incognito: false,
+                crossClientSessionRead: false,
+                allowCrossProjectArchiveSearch: false))
+        {
+            return new ConsolidationRestoreResult(
+                Succeeded: false,
+                RestoredCount: 0,
+                ErrorCode: ErrorPartitionDenied,
+                ErrorMessage: "当前分区无还原整理批次的权限（R-1、R-7）。");
+        }
+
         var archivedSources = await store.ListArchivedByBatchAsync(
             request.ActorPartition,
             request.BatchId,
             ct).ConfigureAwait(false);
+
+        // Defense-in-depth: keep only archived records matching ActorPartition exactly.
+        archivedSources = archivedSources
+            .Where(s => MemoryPolicyDecisions.CanAccessPartition(
+                request.ActorPartition,
+                s.ToPartition(request.ActorPartition.HostKind),
+                MemoryOp.Consolidate,
+                incognito: false,
+                crossClientSessionRead: false,
+                allowCrossProjectArchiveSearch: false))
+            .ToArray();
 
         if (archivedSources.Count == 0)
         {
@@ -301,7 +424,7 @@ public sealed class MemoryConsolidator(
 
         // Precondition pass across every merged product in this batch:
         // 1. LIFO check: if any merged product M is already ArchivedSuperseded by a later batch B, refuse.
-        // 2. Manual edit / delete check: if M was deleted or updated after archival, require explicit confirmation.
+        // 2. Manual edit check: if M was manually updated after archival (`UpdatedAtUtc > archivedAt`), require explicit confirmation.
         foreach (var mergedId in mergedIds)
         {
             var groupSources = archivedSources
@@ -314,7 +437,6 @@ public sealed class MemoryConsolidator(
 
             if (hasLive && liveMerged!.Status == MemoryLifecycleStatus.ArchivedSuperseded)
             {
-                // Mirrors Formal.MemoryPolicy.canRestoreBatch (.archivedSuperseded => false)
                 _ = MemoryPolicyDecisions.CanRestoreBatch(
                     liveMerged.Status,
                     mergedManuallyModifiedOrDeleted: false,
@@ -329,14 +451,16 @@ public sealed class MemoryConsolidator(
                     ErrorMessage: $"该批次合并产物已被更晚批次 {liveMerged.ConsolidationBatchId} 再次合并，请按逆序先还原更晚批次（R-7）。");
             }
 
-            var manuallyModifiedOrDeleted = !hasLive || liveMerged!.UpdatedAtUtc > liveMerged.CreatedAtUtc || liveMerged.UpdatedAtUtc > archivedAt;
+            // Note: Merged products preserve latest source UpdatedAtUtc (<= archivedAt).
+            // A manual edit after consolidation sets UpdatedAtUtc > archivedAt.
+            var manuallyModifiedOrDeleted = !hasLive || liveMerged!.UpdatedAtUtc > archivedAt;
             if (!MemoryPolicyDecisions.CanRestoreBatch(
                     mergedStatus,
                     manuallyModifiedOrDeleted,
                     request.UserConfirmedModifiedProductDiff))
             {
                 var summary = !hasLive
-                    ? $"合并产物 {mergedId} 已被手动删除，确认后将恢复原 {groupSources.Length} 条记忆。"
+                    ? $"合并产物 {mergedId} 已被删除，确认后将恢复原 {groupSources.Length} 条记忆。"
                     : $"合并产物 {mergedId} 在整理后被手动编辑（当前正文：{liveMerged!.Content}），确认后将撤销当前产物并恢复原 {groupSources.Length} 条记忆。";
 
                 return new ConsolidationRestoreResult(
@@ -349,8 +473,9 @@ public sealed class MemoryConsolidator(
             }
         }
 
-        // All preconditions satisfied -> atomically restore each merged group.
+        // All preconditions satisfied -> atomically restore all groups in ONE transaction.
         var nowUtc = clock.GetUtcNow();
+        var restores = new List<ConsolidationRestoreCommit>(mergedIds.Length);
         var totalRestored = 0;
         foreach (var mergedId in mergedIds)
         {
@@ -359,19 +484,16 @@ public sealed class MemoryConsolidator(
                 .Select(s => s.MemoryId)
                 .ToArray();
 
-            var hasLive = liveMergedMap.ContainsKey(mergedId);
-            await store.CommitConsolidationRestoreAsync(
-                new ConsolidationRestoreCommit(
-                    BatchId: request.BatchId,
-                    MergedMemoryId: mergedId,
-                    DeleteMergedProduct: hasLive,
-                    RestoreSourceMemoryIds: sourceIds,
-                    RestoredAtUtc: nowUtc),
-                ct).ConfigureAwait(false);
-
+            restores.Add(new ConsolidationRestoreCommit(
+                BatchId: request.BatchId,
+                MergedMemoryId: mergedId,
+                DeleteMergedProduct: liveMergedMap.ContainsKey(mergedId),
+                RestoreSourceMemoryIds: sourceIds,
+                RestoredAtUtc: nowUtc));
             totalRestored += sourceIds.Length;
         }
 
+        await store.CommitConsolidationRestoresAsync(restores, ct).ConfigureAwait(false);
         return new ConsolidationRestoreResult(Succeeded: true, RestoredCount: totalRestored);
     }
 
