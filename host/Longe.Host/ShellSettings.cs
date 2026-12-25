@@ -22,7 +22,16 @@ internal sealed record ShellPreferences(
     bool DeskHints=true,
     string Steward="longe",
     // R-50. What the owner does not want to be reminded of again. Marks computed in the window, never a title.
-    string[]? DeskPassed=null);
+    string[]? DeskPassed=null,
+    // R-53. Window layout geometry and right panel width migrated out of browser localStorage.
+    string LayoutNav="left",
+    string LayoutSide="right",
+    int? LayoutNavWidth=null,
+    int LayoutSideWidth=360,
+    int LayoutSideHeight=330,
+    bool LayoutRail=true,
+    bool LayoutTabs=true,
+    int RightPanelWidth=0);
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -41,7 +50,16 @@ internal sealed record ShellPreferencesPatch(
     bool? DeskHints=null,
     string? Steward=null,
     bool StewardConfirmed=false,
-    string? DeskPass=null);
+    string? DeskPass=null,
+    string? LayoutNav=null,
+    string? LayoutSide=null,
+    int? LayoutNavWidth=null,
+    bool ClearLayoutNavWidth=false,
+    int? LayoutSideWidth=null,
+    int? LayoutSideHeight=null,
+    bool? LayoutRail=null,
+    bool? LayoutTabs=null,
+    int? RightPanelWidth=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -118,7 +136,15 @@ internal sealed class ShellSettings(string home)
                 patch.DeskHints ?? current.DeskHints,
                 nextSteward,
                 patch.DeskPass is not { } pass || current.DeskPassed?.Contains(pass)==true ? current.DeskPassed :
-                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass]);
+                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass],
+                patch.LayoutNav ?? current.LayoutNav,
+                patch.LayoutSide ?? current.LayoutSide,
+                patch.ClearLayoutNavWidth ? null : patch.LayoutNavWidth ?? current.LayoutNavWidth,
+                patch.LayoutSideWidth ?? current.LayoutSideWidth,
+                patch.LayoutSideHeight ?? current.LayoutSideHeight,
+                patch.LayoutRail ?? current.LayoutRail,
+                patch.LayoutTabs ?? current.LayoutTabs,
+                patch.RightPanelWidth ?? current.RightPanelWidth);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
@@ -166,6 +192,9 @@ internal sealed class ShellSettings(string home)
         a.AutoCleanupArtifacts==b.AutoCleanupArtifacts &&
         a.DeskStyle==b.DeskStyle && a.DeskOpen==b.DeskOpen && a.DeskHints==b.DeskHints && a.Steward==b.Steward &&
         (a.DeskPassed ?? []).SequenceEqual(b.DeskPassed ?? []) &&
+        a.LayoutNav==b.LayoutNav && a.LayoutSide==b.LayoutSide && a.LayoutNavWidth==b.LayoutNavWidth &&
+        a.LayoutSideWidth==b.LayoutSideWidth && a.LayoutSideHeight==b.LayoutSideHeight &&
+        a.LayoutRail==b.LayoutRail && a.LayoutTabs==b.LayoutTabs && a.RightPanelWidth==b.RightPanelWidth &&
         a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
 
     private static bool Valid(ShellPreferences value) =>
@@ -175,6 +204,12 @@ internal sealed class ShellSettings(string home)
         value.TerminalFontSize is >=12 and <=16 &&
         value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo" &&
         value.Steward is "longe" or "codex" or "claude" or "pi" &&
+        value.LayoutNav is "left" or "right" &&
+        value.LayoutSide is "left" or "right" &&
+        value.LayoutNavWidth is null or (>=144 and <=1024) &&
+        value.LayoutSideWidth is >=144 and <=1024 &&
+        value.LayoutSideHeight is >=144 and <=1024 &&
+        value.RightPanelWidth is 0 or (>=240 and <=820) &&
         (value.DeskPassed==null || value.DeskPassed.Length<=MaxPassed &&
             value.DeskPassed.All(p=>p is {Length:14} && p.All(char.IsAsciiHexDigitLower))) &&
         (value.UserInstructionsDir==null || (value.UserInstructionsDir.Length<=1024 &&

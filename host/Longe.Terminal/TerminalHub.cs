@@ -77,6 +77,14 @@ public sealed class TerminalHub : IAsyncDisposable
 
     public IReadOnlyList<ShellChoice> Shells=>shells??=ShellCatalog.Find();
     public AssistView Assist { get { lock (gate) return assist.ToView(); } }
+    public IReadOnlyList<TerminalView> ActiveTerminals()
+    {
+        lock (gate)
+            return entries.Values
+                .Where(e => e.Phase == EntryPhase.Running)
+                .Select(e => e.View)
+                .ToArray();
+    }
     internal string? RunDirectory { get { lock (gate) return root; } }
     internal int Pid(string id) { lock (gate) return entries[id].Process!.Pid; }
 

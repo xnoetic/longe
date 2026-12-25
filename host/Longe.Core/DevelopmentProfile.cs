@@ -114,6 +114,7 @@ public static class DevelopmentProfile
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var info = new DirectoryInfo(home);
         if (!info.Exists || info.LinkTarget != null || (info.UnixFileMode & ~DirMode700) != 0 ||
+            ProductionProfile.HasMarker(home, ProductionProfile.Marker) ||
             !Read(home, Marker, 32).AsSpan().SequenceEqual("longe-dev-v1\n"u8))
             throw new IOException("Unreadable or unsafe development profile.");
         var path = Path.Combine(home, "host.lock");

@@ -13,6 +13,12 @@ internal static class ProjectPicker
     // R-24. Packing chooses the application folder through the same system chooser.
     internal const string PackPrompt = "选择要打包的应用文件夹";
     internal const string InstructionsPrompt = "选择用户级指令目录（仅读取其中的 AGENTS.md / CLAUDE.md）";
+    private static Func<string, CancellationToken, Task<string>>? shellPicker;
+
+    /// <summary>R-52 (docs/desktop-app-plan.md §4.4). Under --shell-pipe, folder picking goes to the
+    /// native shell NSOpenPanel over the bidirectional control pipe instead of spawning osascript.</summary>
+    internal static void BindShellPicker(Func<string, CancellationToken, Task<string>>? handler) =>
+        shellPicker = handler;
 
     internal static ProcessStartInfo Command(bool linux, string prompt = ProjectPrompt)
     {
@@ -67,6 +73,11 @@ internal static class ProjectPicker
     // The chooser's answer is a suggestion; every later step checks the folder again. Empty when cancelled.
     internal static async Task<string> RunAsync(string prompt,CancellationToken token)
     {
+        if (shellPicker is { } nativePicker)
+        {
+            var chosen = await nativePicker(prompt, token);
+            return string.IsNullOrEmpty(chosen) ? "" : Result(0, chosen + "\n");
+        }
         if (!(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())) throw new HostError("UNAVAILABLE");
         var options=Command(OperatingSystem.IsLinux(),prompt);
         if (!File.Exists(options.FileName)) throw new HostError("UNAVAILABLE");
