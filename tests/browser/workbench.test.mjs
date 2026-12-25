@@ -6348,26 +6348,28 @@ test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, Send
   const w1=await launch()
   const desk1=await openApp(w1)
   await model.connect(w1)
+  await desk1.locator('#model').click()
+  await choose(w1,'回环模型')
+  await models(w1).waitFor({state:'hidden'})
+  await desk1.locator('#label').filter({hasText:'回环模型'}).waitFor()
 
   // Verify no BroadcastChannel is callable/used from the opaque null-origin srcdoc workbench.
   assert.equal(await desk1.locator('body').evaluate(()=>document.defaultView.origin),'null')
 
   // Hold submit briefly so we can verify honest R-5 pending state + exact same DOM node reuse on accepted.
-  let releaseSubmit
-  const submitSeen=new Promise(resolve=>{
-    w1.route('**/api/service',async route=>{
-      const body=route.request().postDataJSON()
-      if(body?.operation==='submit'&&String(body.input?.text||'').includes('慢首轮')){
-        resolve(body.input.request)
-        await new Promise(r=>{releaseSubmit=r})
-      }
-      await route.fallback()
-    })
+  const submitSeen=Promise.withResolvers(),submitGate=Promise.withResolvers()
+  await w1.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(body?.operation==='submit'&&String(body.input?.text||'').includes('慢首轮')){
+      submitSeen.resolve(body.input.request)
+      await submitGate.promise
+    }
+    await route.fallback()
   })
 
   await desk1.locator('#input').fill('慢首轮消息')
-  await desk1.locator('#send').click()
-  const sendKey=await submitSeen
+  await desk1.locator('#send:enabled').click()
+  const sendKey=await submitSeen.promise
   assert.match(sendKey,/^[a-f0-9]{32}$/)
 
   const pendingRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
@@ -6377,7 +6379,7 @@ test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, Send
   // Tag the exact DOM element before server acceptance to prove zero destroy/recreate.
   await pendingRow.evaluate(el=>{el.dataset.testIdentity='kept'})
 
-  releaseSubmit()
+  submitGate.resolve()
   await desk1.locator('#phase').filter({hasText:'运行中'}).waitFor()
   const acceptedRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
   assert.equal(await acceptedRow.getAttribute('data-delivery-state'),null)
@@ -6393,6 +6395,7 @@ test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, Send
   await desk2.locator('#phase').filter({hasText:'运行中'}).waitFor({timeout:15000})
 
   // Simulate one dropped snapshot (disconnect) on Window 1 while streaming, then recover.
+  await w1.unroute('**/api/service')
   let droppedOnce=false
   await w1.route('**/api/service',async route=>{
     const body=route.request().postDataJSON()
@@ -6415,16 +6418,25 @@ test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, Send
   assert.equal(await desk2.locator('[data-kind=answer]').innerText(),'双窗流式回复完整内容')
 
   // Simulate STORAGE_PAUSED refusal on submit: pending row removed and draft preserved losslessly.
+  await w1.unroute('**/api/service')
+  let pausedSubmitSeen=false
+  await w1.route('**/api/storage',async route=>{
+    const response=await route.fetch(),now=await response.json()
+    if(!pausedSubmitSeen)return route.fulfill({response,json:now})
+    await route.fulfill({response,json:{...now,status:'paused',admissionPaused:true,automaticPaused:true,
+      snapshotRevision:(now.snapshotRevision||1)+100}})
+  })
   await w1.route('**/api/service',async route=>{
     const body=route.request().postDataJSON()
     if(body?.operation==='submit'&&String(body.input?.text||'').includes('暂停测试')){
+      pausedSubmitSeen=true
       await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({code:'STORAGE_PAUSED'})})
       return
     }
     await route.fallback()
   })
   await desk1.locator('#input').fill('暂停测试草稿')
-  await desk1.locator('#send').click()
+  await desk1.locator('#send:enabled').click()
   await desk1.locator('#storageNotice[data-status="paused"]').waitFor()
   assert.equal(await desk1.locator('[data-delivery-state]').count(),0)
   assert.equal(await desk1.locator('#input').inputValue(),'暂停测试草稿')

@@ -262,7 +262,7 @@ function renderEvent(entry,replay=false){
       existing.dataset.kind=e.kind
       if(e.task)existing.dataset.task=e.task
       existing.removeAttribute('data-delivery-state')
-      existing.querySelector(':scope > .deliveryTag')?.remove()
+      existing.replaceChildren(...block.childNodes)
       ledger.acceptPending(e.request,entry.seq,entry)
       const actions=node('div',null,'row messageButtons userMeta')
       actions.append(node('time',localTime(entry.time)),button('复制',()=>copyValue(e.text),null,'copy'))
