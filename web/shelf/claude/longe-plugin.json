@@ -1,0 +1,9 @@
+{
+  "packageId": "ai.longe.agent.claude",
+  "name": "Claude Code",
+  "version": "1.0.1",
+  "kind": "bundle",
+  "entry": "card.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": []
+}

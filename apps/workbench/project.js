@@ -21,6 +21,12 @@ function renderMode(){
   const first=b.firstElementChild,want=modeIcons[mode]||'shield'
   if(first?.dataset?.glyph!==want)first.replaceWith(symbol(want))
   b.setAttribute('aria-label','访问权限，当前'+text)
+  if(isLocalAgent(activeAgentId())){
+    $('mode').textContent='只看不写'
+    b.title=activeAgent().label+' 还没有接上 Longe 的审批，所以只让它看，不让它改'
+    b.setAttribute('aria-label','访问权限，只看不写')
+    return
+  }
   b.title=mode==='full'?'执行者可直接修改文件和运行命令':stale?'项目文件夹已移动或需要重新选择':'访问权限'
 }
 const missingOutputReasons={

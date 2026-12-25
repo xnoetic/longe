@@ -37,7 +37,8 @@ const errors={
   REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。',
   POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。',
   SAME_ORIGIN:'所选复核模型与作者同源（同模型或同家族），请先明确勾选确认同源复核。',
-  NO_TURN:'没有可供核对的轮次或规范文件。'
+  NO_TURN:'没有可供核对的轮次或规范文件。',
+  AGENT_AWAY:'这位 Agent 现在不在案头上，请先把它装上或启用。'
 }
 export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function group(...children){
@@ -483,6 +484,24 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     await call(method,typeof args==='function'?args():args)
     finish(true)
   },cls,true)
+  // Workbench R-51, S-85. Content leaves its present destination here, so only the owner does this.
+  async function agent(){
+    resetViewClass()
+    const id='agent:'+material
+    const state=await snapshot()
+    const data=await call('handoff',{session})
+    const seat=data.seats?.find(s=>s.id===id)
+    if(!seat)throw {code:'AGENT_AWAY'}
+    page('交给 '+seat.label,[
+      node('p','接下来这段会话由 '+seat.label+' 来做。它只看不写，改法会写给你。','ownerNote'),
+      info('内容交给',seat.destination),
+      info('一起交过去',data.history.length?'这段会话里你说过的话和已有的答复':'没有，这段会话还没开始'),
+      info('它在哪里做',state.bound?'这个项目的文件夹里':'还没选项目，它在一个空文件夹里做'),
+      // T-107. Longe keeps it from writing. It does not keep it from reading elsewhere.
+      node('p','Longe 拦得住它改文件，拦不住它读这个文件夹以外的文件。它读到的也会交过去。','ownerNote'),
+      !seat.ready&&node('p','这台电脑上还没有找到 '+seat.label+'。可以先交给它，装好之后才能发送。','ownerWarning')
+    ],[back(),commit('交给 '+seat.label,'route',{session,expected:data.seq,model:id,external:true,references:[],all:data.history.length>0})])
+  }
   async function editor(){
     resetViewClass()
     const value=await call('editor',{action:'inspect'})
@@ -1083,6 +1102,6 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     ])
   }
   // Not awaited: a view closed during its first read is over at once, however long that read takes.
-  run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
+  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
   return result
 }

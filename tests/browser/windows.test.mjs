@@ -439,11 +439,7 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await page.locator('#first').waitFor()
   const mainWin = await windowInfo(page)
 
-  // R-22, M4-22 (A-49). The debug build starts with developer mode off and lg cannot open it.
-  // The owner opens it in 应用管理, through its one trusted confirmation, before lg signs.
-  await page.getByRole('switch', { name: '开发者模式', exact: true }).click()
-  await button(page.locator('#modal'), '打开开发者模式').click()
-  await page.locator('#modal').waitFor({ state: 'hidden' })
+  // R-47 (A-49, D-101). A profile that never chose starts with developer mode on, so lg may sign.
   await page.locator('#developerBadge').waitFor()
 
   // Install two signed apps: 随记 (notes) and 待办 (tasks).
@@ -453,6 +449,7 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
     await trigger.waitFor({ state: 'visible' })
     const chooser = page.waitForEvent('filechooser')
     await trigger.click()
+    await button(page.locator('#modal'), '从文件添加').click()
     await (await chooser).setFiles(pkg)
     await button(page.locator('#modal'), '确认安装').click()
     await page.locator('#modal').waitFor({ state: 'hidden' })
@@ -466,8 +463,8 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await notesFrame.getByRole('status').filter({ hasText: '已保存' }).waitFor()
 
   // Open 待办 in main window too so both apps are mounted.
-  await page.locator('#openApps').click()
-  await page.locator('#pinned').getByRole('button', { name: '待办', exact: true }).click()
+  if (await page.locator('#deskband').getAttribute('data-open') === 'false') await page.locator('#deskToggle').press('Enter')
+  await page.locator('#deskTop').getByRole('button', { name: '打开待办', exact: true }).click()
   const tasksFrame = appFrame(page)
   await tasksFrame.getByText('已打开', { exact: true }).waitFor()
 
@@ -495,6 +492,9 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   const storageDump = await notesPop.evaluate(() =>
     JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]))
   assert.equal(storageDump.includes(secretDraft), false, 'Shell storage must never store application content')
+
+  // R-46. The desk in the main window shows it without being opened again.
+  await page.locator('#deskTop').getByText(secretDraft, { exact: true }).waitFor()
 
   // Capture viewId before disable so we can verify late attach callback cannot resurrect it.
   const viewId = new URL(notesPop.url()).searchParams.get('view')

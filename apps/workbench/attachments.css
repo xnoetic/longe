@@ -53,3 +53,8 @@
   #fileRail .file{min-height:38px}
   #fileRail .fileFace{width:28px;height:28px}
 }
+/* D-101. In a low window the preview leaves room for the buttons in the top right corner. */
+@media(max-height:530px){
+  #viewer{margin-top:50px;max-height:calc(100dvh - 62px)}
+  #viewerBody img{max-height:calc(100dvh - 134px)}
+}

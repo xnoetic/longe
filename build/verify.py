@@ -237,7 +237,8 @@ def formal():
     m4 = {}
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 610),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
-                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154),
+                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
+                                ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
                                 ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
@@ -373,6 +374,14 @@ def browser():
     run(["python3","-B","build/check-results.py","wiring.xml"])
     if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing wiring checks between real pages")
+    # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
+    # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "desk.xml"),"tests/browser/desk.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","desk.xml"])
+    if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
+        raise ValueError("Missing desk and local Agent checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -395,6 +404,9 @@ def browser():
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
                  "window-detached-tutorial","window-detached-session","window-detached-session-dark",
                  "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-developer",
+                 # D-101. The desk open, folded and at the narrowest width, taking apart, and handing over.
+                 "desk-open-1440","desk-line-1440","desk-line-light-320","desk-line-dark-320","desk-apart-1440","desk-apart-390",
+                 "desk-shelf-closed","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
                  # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
                  "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
                  "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
@@ -670,7 +682,8 @@ result = {
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
                      "wiring after a real signing key change (D-15)", "default wirings shipped with the product",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
-                     "Longe Worker on a live PostgreSQL database"],
+                     "Longe Worker on a live PostgreSQL database",
+                     "a real Codex, Claude Code or pi program with an account"],
     "steps": steps,
 }
 result["outsideScope"].extend(directory_exclusions().values())

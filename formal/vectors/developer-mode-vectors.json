@@ -151,4 +151,8 @@
 {"op":"relies","name":"local-formal","signer":"local","experimental":[],"expected":true},
 {"op":"relies","name":"local-experimental","signer":"local","experimental":["longe.preview"],"expected":true},
 {"op":"relies","name":"unknown-formal","signer":"unknown","experimental":[],"expected":false},
-{"op":"relies","name":"unknown-experimental","signer":"unknown","experimental":["longe.preview"],"expected":true}]}
+{"op":"relies","name":"unknown-experimental","signer":"unknown","experimental":["longe.preview"],"expected":true},
+{"op":"boot","name":"missing","stored":"missing","expected":true},
+{"op":"boot","name":"on","stored":"on","expected":true},
+{"op":"boot","name":"off","stored":"off","expected":false},
+{"op":"boot","name":"unreadable","stored":"unreadable","expected":false}]}

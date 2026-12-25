@@ -186,6 +186,13 @@ function renderEvent(entry,replay=false){
   if(e.kind==='accepted'&&(e.method||e.executor==='liupei'))block.append(methodNote(e.method,e.executor,e.methodOptions))
   if(type==='answer'){
     const accepted=events.find(x=>x.item.kind==='accepted'&&x.item.task===e.task)
+    const seat=events.find(x=>x.item.kind==='modelIntent'&&x.item.task===e.task)?.item.model?.replace(/^agent:/,'')
+    if(isLocalAgent(seat)){
+      const head=node('div',null,'row deliveryHead')
+      head.append(symbol(localIcons[seat]),node('small',localNames[seat],'methodNote'))
+      block.dataset.executor=seat
+      block.prepend(head)
+    }
     if(accepted?.item.executor==='liupei'){
       block.dataset.executor='liupei'
       const head=node('div',null,'row deliveryHead')

@@ -8,6 +8,7 @@
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/shell.css">
   <link rel="stylesheet" href="/settings.css">
+  <link rel="stylesheet" href="/deskband.css">
   <link rel="stylesheet" href="/controls.css">
   <link rel="stylesheet" href="/authority.css">
   <link rel="stylesheet" href="/models.css">
@@ -301,7 +302,6 @@
           <div class="termPrint">
             <canvas id="railPainting" width="800" height="400" aria-hidden="true"></canvas>
             <div class="valleyMist" aria-hidden="true"></div>
-            <button id="almanac" title="二十四节气" aria-haspopup="dialog" aria-controls="seasonDial"></button>
           </div>
         </div>
       </nav>
@@ -344,6 +344,7 @@
           <svg aria-hidden="true" class="brandMark" viewBox="0 0 24 24" shape-rendering="crispEdges"><use href="#i-longe"/></svg>
           Longe
         </button>
+        <button id="termTop" aria-haspopup="dialog" aria-controls="seasonDial" hidden></button>
         <button class="icon" id="toggleNav" hidden aria-label="展开项目与会话" title="展开项目与会话" aria-controls="rail" aria-expanded="true"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
 
         <h1 id="title" tabindex="-1">应用管理</h1>
@@ -353,7 +354,7 @@
           <span id="developerBadge" class="modeBadge" hidden>开发者模式</span>
           <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
           <button class="icon" id="arrange" aria-label="外观与布局" title="外观与布局" aria-haspopup="dialog" aria-expanded="false"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>外观与布局</span></button>
-          <button id="openApps" aria-label="应用管理" title="应用管理" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用管理</span></button>
+          <button id="openApps" aria-label="应用管理" title="应用管理"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用管理</span></button>
         </div>
       </header>
       <div id="messages">
@@ -426,15 +427,19 @@
       <button class="icon" id="hideSide" aria-expanded="true" aria-label="收起辅助栏" title="收起辅助栏"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
     </header>
     <section id="sideChoices" aria-label="选择并排应用" hidden></section>
+    <!-- R-46. The whole line is one button. The agents, the names and the style button lie on top of it. -->
+    <section id="deskband" aria-label="案头" data-open="false" hidden>
+      <canvas aria-hidden="true"></canvas>
+      <button type="button" id="deskToggle" aria-label="案头" aria-expanded="false" aria-controls="deskTop"></button>
+      <div id="deskLine"></div>
+      <div id="deskTop"></div>
+    </section>
     <button id="leaveFocus" title="退出专注" hidden><svg aria-hidden="true"><use href="#i-layout"/></svg>退出专注</button>
   </div>
+  <div id="deskStyles" popover="auto" role="dialog" aria-label="案头的样式"></div>
   <div id="pagesMenu" popover="auto" role="dialog" aria-labelledby="pagesHeading">
     <h2 id="pagesHeading">已打开的页面</h2>
     <div id="pageList"></div>
-  </div>
-  <div id="appsMenu" popover="auto" role="dialog" aria-label="应用">
-    <div id="shortcuts" hidden><h2>可用应用</h2><div id="pinned"></div></div>
-    <button id="manage"><svg aria-hidden="true"><use href="#i-apps"/></svg>应用管理</button>
   </div>
   <!-- D-67. Cindy-inspired full-screen Settings page hosted in the trusted Host document. -->
   <section id="settingsPage" hidden role="dialog" aria-modal="true" aria-labelledby="settingsHeading"></section>

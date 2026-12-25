@@ -1,3 +1,4 @@
+import { agentMark } from './deskart.js'
 const byId=id=>document.getElementById(id)
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
 
@@ -353,6 +354,8 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     if(badge)b.append(node('span',badge,'unread'))
     if(row.pinned&&!row.archived)b.append(icon('pin'))
     b.append(node('span',name,'truncate'))
+    // Workbench R-50. A conversation of another agent carries its mark.
+    if(row.agent&&!['longe','liupei'].includes(row.agent))b.append(agentMark(row.agent))
     const state=node('small',labelOf(row),row.pending?'waiting':row.busy?'active':null)
     if(row.updated)b.title=[name,row.workspace&&(projectName||row.project),badge,labelOf(row),'更新于 '+new Date(row.updated).toLocaleString()]
       .filter(Boolean).join('\n')

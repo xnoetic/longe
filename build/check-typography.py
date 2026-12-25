@@ -60,6 +60,13 @@ ALLOWED_FONT_FAMILIES = {
     "var(--font-brush)",
 }
 
+# D-101. The owner settled these three on the prototype. File, selector, family and size must all match.
+SMALL_DISPLAY = {
+    ("web/deskband.css", "#termTop"): ("var(--font-brush)", "var(--text-lg)"),
+    ("web/deskband.css", "[data-style=scroll] .deskOpen b"): ("var(--font-serif)", "var(--text-md)"),
+    ("web/deskband.css", "[data-style=bamboo] .deskOpen b"): ("var(--font-serif)", "var(--text-md)"),
+}
+
 ALLOWED_FONT_SIZES = {
     "var(--text-xs)",
     "var(--text-sm)",
@@ -480,7 +487,8 @@ def check_css_text(path_label: str, css: str, base_line: int = 1) -> tuple[list[
                 continue
 
         if decl_map.get("font-family") in ("var(--font-serif)", "var(--font-brush)"):
-            if decl_map.get("font-size") not in DISPLAY_FONT_SIZES:
+            named = SMALL_DISPLAY.get((path_label, block.selector)) == (decl_map["font-family"], decl_map.get("font-size"))
+            if decl_map.get("font-size") not in DISPLAY_FONT_SIZES and not named:
                 violations.append(
                     f"{path_label}:{block.line} [{block.selector}] {decl_map['font-family']} is restricted to >= 24px display titles (must declare a display font-size token)"
                 )

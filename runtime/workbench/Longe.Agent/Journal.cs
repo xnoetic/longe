@@ -134,6 +134,8 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         return result;
     }
 
+    internal bool Exists(string id)=>LocalPathProbe.InspectKind(FileAt(id))!=null;
+
     internal Conversation Create(string id,bool tutorial=false,Conversation? project=null)
     {
         Own();

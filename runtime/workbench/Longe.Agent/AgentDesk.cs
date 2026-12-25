@@ -8,6 +8,7 @@ namespace Longe.Agent;
 
 internal sealed record SessionInput(string Session);
 internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,string? Agent=null);
+internal sealed record NodInput(string Agent);
 internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
@@ -134,7 +135,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     public AgentDesk(DeskBinding app,bool useBundledSkills=false,bool useWorkspaceTools=false)
         : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools) { }
     private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools)
-        : this(app,[new PracticeModel(),new PracticeModel(true)],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
+        : this(app,[new PracticeModel(),new PracticeModel(true),..LocalAgents.All.Select(k=>new LocalAgent(k,app.RunningApps))],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
             directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
@@ -235,6 +236,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"credential")=>ConfigureConnection(input),
                     (true,"handoff")=>PreviewRoute(input.Input<SessionInput>()),
                     (true,"route")=>Route(input.Input<RouteInput>()),
+                    (true,"nod")=>Nod(input.Input<NodInput>()),
                     (true,"suggest")=>Suggestion(input.Input<SuggestionInput>()),
                     _=>throw new DeskError("DENIED")
                 };
@@ -272,7 +274,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ??
         providers?.Find(s.Model,s.Effort,freshGroups.Contains(s.Id));
     private IEnumerable<IModel> AllModels()=>[..adapters.Values.Where(m=>m is PracticeModel),
-        ..providers?.Models() ?? [],..adapters.Values.Where(m=>m is not PracticeModel)];
+        ..providers?.Models() ?? [],..adapters.Values.Where(m=>m is not (PracticeModel or LocalAgent))];
+    // R-51. A local agent is confirmed together with where the content goes, so the conversation's destination says
+    // who sits in the seat. Longe's own two share the destinations the owner connected.
+    private static string Seated(Conversation s)=>LocalAgents.Seat(s.Model) ?? s.Executor;
+    private LocalAgent? Local(string? id)=>adapters.GetValueOrDefault(LocalAgents.Prefix+id) as LocalAgent;
+    private bool RunningLocal(string id)=>Local(id)?.Running==true;
+    // R-51. The one the owner has just named on the trusted surface. It covers the next new conversation only.
+    private string? nod;
     private IModel Adapter(string? model)=>Resolve(model) ?? throw new DeskError("MODEL");
     private static void Fresh(Conversation s,long expected)
     {
@@ -280,15 +289,45 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (s.ReadOnly) throw new DeskError("READ_ONLY");
     }
 
+    private string? ReadSteward()
+    {
+        try { return binding.Steward?.Invoke(); }
+        catch { return null; }
+    }
+
+    /// <summary>R-50, R-52. Called when a local-agent shell stops running (disabled, removed, repair, or dev-mode close).
+    /// Cancels in-flight tasks for that shell immediately while keeping idle session records untouched.</summary>
+    public void PackageStopped(string packageId)
+    {
+        lock (sync)
+        {
+            if (closed) return;
+            foreach (var job in active.Values.ToArray())
+                if (job.Model is LocalAgent local && local.Kind.Package==packageId)
+                    Cancel(job,"DISABLED");
+        }
+    }
+
     private object Create(CreateInput request)
     {
         var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
         if (source!=null && (source.ReadOnly || source.Archived || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
             throw new DeskError("WORKSPACE");
-        if (request.Agent!=null && request.Agent is not ("longe" or "liupei")) throw new DeskError("BAD_INPUT");
-        var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
+        if (request.Agent!=null && request.Agent is not ("longe" or "liupei") &&
+            (request.Tutorial || Local(request.Agent)==null)) throw new DeskError("BAD_INPUT");
+        var sessionId=Wire.RequireId(request.Session);
+        var existed=log.Exists(sessionId);
+        string? seat=null;
+        // A repeated create finds its conversation already seated.
+        if (!request.Tutorial && !existed)
+        {
+            (seat,var refused)=LocalAgentRules.Open(ReadSteward(),nod,request.Agent,RunningLocal);
+            if (refused!=null) throw new DeskError(refused);
+        }
+        var s=log.Create(sessionId,request.Tutorial,source);
+        if (!request.Tutorial && !existed) nod=null;
         if (request.Agent is "liupei" && s.Seq==1) log.Append(s,new Note("agent","liupei",Code:"liupei"));
-        if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s);
+        if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s,seat);
         // D-40. Tutorial exercises bind and read their own local practice files automatically without a picker modal.
         if (request.Tutorial && request.Exercise && s.Workspace.Length==0) SetupPracticeProject(s);
         return new { session=s.Id,s.Seq };
@@ -296,8 +335,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // D-35. A new conversation starts on the default the user set on the trusted surface. It has no
     // history and no files, so nothing is handed over; the composer names the model before the first send.
-    private void Begin(Conversation s)
+    private void Begin(Conversation s,string? seat)
     {
+        // R-51, R-53. The owner confirmed where this one sends content when choosing it to keep the desk, or named it
+        // just now. There is no history and no file to hand over.
+        if (Local(seat) is { } agent)
+        {
+            log.Append(s,new Note("route","这段会话由 "+agent.Profile.Label+" 来做",Model:agent.Profile.Id,References:[],Effort:""));
+            var granted=new Access(s.Workspace,s.Model,s.Seq);
+            granted.BeginRoute(s.Workspace,s.Model,true,s.Seq);
+            access[s.Id]=granted;
+            return;
+        }
         if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort,forNew:true) is not { } model ||
             !providers.IsOffered(model)) return;
         try { model.Check(s.Id,null); }
@@ -337,7 +386,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 var naming=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="projectName");
                 var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group" or "project");
                 rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,created=s.Events[0].Time,
-                    s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,
+                    s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,agent=Seated(s),
                     task=s.Task,orphan=s.Busy && !active.ContainsKey(id),
                     boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
                     alias=naming?.Item.Text,aliasTime=naming?.Time,
@@ -354,7 +403,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (initial!=null && !providers!.IsOffered(initial)) initial=null;
         if (initial!=null)
             try { initial.Check("",null); } catch (DeskError) { initial=null; }
-        return new {model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
+        return new {locals=adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
+                .Select(a=>new {id=a.Kind.Id,label=a.Kind.Label,description=a.Kind.Description,ready=a.Found}),
+            steward=LocalAgentRules.Open(ReadSteward(),null,null,RunningLocal).Seat ?? "longe",
+            model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
             projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child})};
     }
 
@@ -385,7 +437,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var turnChecks=TurnChecksFor(s,orphan);
         return new
         {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,erased=ErasedIn(s),images=model?.Images,s.Model,s.Tutorial,s.Executor,
+            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,erased=ErasedIn(s),images=model?.Images,s.Model,s.Tutorial,executor=Seated(s),
             naming=Naming(chosen,s.Model,s.Effort),
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=live && grant.External,
@@ -419,8 +471,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             // ordinary task (which is not held to the old plan unless continuePlanSeq was explicitly requested).
             activePlan=ActivePlanFor(s),
             action=job?.Pending?.Action?.Subject,
-            access=projectTools ? s.Mode : (AccessMode?)null,
-            agent=s.Executor,
+            access=projectTools && LocalAgents.Seat(s.Model)==null ? s.Mode : (AccessMode?)null,
+            agent=Seated(s),
             folder=HasPresentWorkspace(s.Workspace,s.Tutorial),
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
@@ -579,6 +631,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         // Unknown executor or illegal combinations reject the submission without touching the journal.
         var executor=input.Executor ?? s.Executor;
         var executorOk=executor is "longe" or "liupei";
+        // R-50. A local agent only reads and answers. What asks for more is refused as it stands, before anything is compared.
+        var seat=LocalAgents.Seat(s.Model);
+        var verdict=LocalAgentRules.Judge(seat,grant.External ? seat : null,input.Executor,input.Write,input.Skill!=null,
+            input.Method!=null || input.MethodOptions!=null,input.ContinuePlanSeq!=null,RunningLocal,id=>Local(id)?.Found==true);
+        if (verdict=="BAD_INPUT" && prior==null && !retire) throw new DeskError(verdict);
+        if (seat!=null) { executor="longe"; executorOk=true; }
         LiupeiOptions? methodOptions=null;
         var optionsOk=true;
         if (input.MethodOptions!=null)
@@ -622,6 +680,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         // Host R-27. Only a request that would start now is refused. A replay was answered above.
         binding.Space.RequireRequest();
         var model=Resolve(s) ?? throw new DeskError("MODEL");
+        if (verdict!=null) throw new DeskError(verdict);
         var editor=ReadEditor();
         if (input.Write && (editor.State!=EditorState.Enabled || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
@@ -642,6 +701,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var project=executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
+        if (model is LocalAgent local) model=local.In(LocalFolder(s));
         if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
         if (model is GroupModel group)
         {
@@ -697,6 +757,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
         _=worker.ContinueWith(t=>{lock(sync) workers.Remove(t);},CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return Lookup(new(s.Id,input.Request));
+    }
+
+    // R-52. The project's folder, or none: then it works in a new empty one that is deleted afterwards.
+    // Re-verifies directory identity on disk every time so a swapped/moved/symlinked folder is caught as FOLDER.
+    private string? LocalFolder(Conversation s)
+    {
+        if (s.Workspace.Length==0) return null;
+        Reopen(s.Workspace);
+        if (!TryGetPresentWorkspace(s.Workspace,false,out var root)) throw new DeskError("FOLDER");
+        if (new ProjectBrowser(root,s.Workspace).Present()) return root;
+        MarkWorkspaceMoved(s.Workspace,false,root);
+        throw new DeskError("FOLDER");
     }
 
     private static ProjectPlanRecord? ActivePlanFor(Conversation s)

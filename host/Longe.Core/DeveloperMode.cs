@@ -1,10 +1,17 @@
 namespace Longe.Core;
 
-/// <summary>R-22, R-23. The developer-mode switch as a pure decision over all applications.
+/// <summary>R-47. What a start finds on disk about the switch.</summary>
+public enum DeveloperModeStored { Missing, On, Off, Unreadable }
+
+/// <summary>R-22, R-23, R-47. The developer-mode switch as a pure decision over all applications.
 /// Mapping: Formal.DeveloperMode. Who may ask is established by authentication: only the owner's
 /// management session counts as <c>owner</c>.</summary>
 public static class DeveloperMode
 {
+    /// <summary>R-47, D-101 (boot). The mode a start reads: on for a profile that never chose, what the owner last
+    /// chose otherwise, and closed when the record cannot be read.</summary>
+    public static bool Boot(DeveloperModeStored stored) => stored is DeveloperModeStored.Missing or DeveloperModeStored.On;
+
     /// <summary>R-23 (busy). Applications relying on developer mode with an unresolved operation.</summary>
     public static IReadOnlyList<string> Busy(IReadOnlyList<DependencyNode> world) =>
         world.Where(n => n.Dev && n.Pending).Select(n => n.Id).ToArray();

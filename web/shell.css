@@ -5,7 +5,7 @@
   --font-serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",Georgia,serif;
   --font-brush:"Xingkai SC","STXingkai","华文行楷","Kaiti SC","KaiTi","STKaiti","Songti SC","Noto Serif CJK SC",serif;
   --text-xs:0.75rem;--text-sm:0.8125rem;--text-base:0.875rem;--text-md:1rem;--text-lg:1.125rem;--text-xl:1.5rem;
-  --text-almanac:2.25rem;--text-dial-ring:26px;--text-dial:clamp(1.5rem,27cqi,6rem);
+  --text-dial-ring:26px;--text-dial:clamp(1.5rem,27cqi,6rem);
   --weight-regular:400;--weight-medium:500;--weight-semibold:600;
   --leading-tight:1.35;--leading-ui:1.55;--leading-reading:1.7;
   --title:var(--text-lg);--label:var(--text-base);--ui:var(--text-sm);--small:var(--text-xs);
@@ -95,6 +95,8 @@ code { padding:8px 12px;border-radius:6px;background:var(--soft) }
 #desk { overflow:auto;container-type:inline-size;overscroll-behavior:contain }
 .appPane { display:flex;flex-direction:column;overflow:hidden;background:var(--paper) }
 iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;background:var(--paper) }
+/* R-46. An application page follows the light or dark of Longe, not of the system. */
+#layout:not(.dark) iframe { color-scheme:light }
 #layout.resizing { user-select:none }
 #layout.resizing iframe { pointer-events:none }
 #layout.resizing:has(.divider[data-edge=bottom]:active) { cursor:row-resize }
@@ -205,8 +207,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
   #rail #projects .navBatch button { padding-inline:3px }
 }
 #openApps { color:var(--muted);gap:7px;min-width:44px;padding:0 10px;font-size:var(--text-sm) }
-#manage { width:100%;padding:0 12px;gap:10px;justify-content:flex-start;font-size:var(--text-base) }
-#manage[aria-current=page],body:has(#appsMenu:popover-open) #openApps { background:var(--soft);color:var(--ink) }
+#openApps[aria-current=page] { background:var(--soft);color:var(--ink) }
 #retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
 #retained button { padding:0 12px }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--text-base) }
@@ -214,11 +215,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail button:not(:disabled):hover,.railItem:hover { background:var(--active) }
 #rail button[aria-current=page],.railItem:has([aria-current]) { background:var(--active);font-weight:var(--weight-semibold);color:var(--ink) }
 #rail button[aria-current=page] svg { stroke-width:2 }
-#shortcuts { padding:6px 0 8px;border-bottom:1px solid var(--line);margin-bottom:6px }
-#shortcuts h2 { padding:0 12px 8px;color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium) }
-#pinned { display:grid;gap:4px;grid-template-columns:minmax(0,1fr) }
 .railItem { gap:0;min-width:0;border-radius:var(--r) }
-#appsMenu .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
 .railItem .appLink:focus-visible,#opened button:focus-visible { outline-offset:-2px }
 .railItem .icon svg,.railItem .appLink svg { width:16px;height:16px }
 .railItem .appLink svg { margin-left:auto;margin-right:6px;color:var(--muted) }
@@ -554,6 +551,9 @@ dd .hint { display:block;color:var(--muted);font-size:var(--text-xs);margin-top:
   overflow:auto;overscroll-behavior:contain;
 }
 dialog { width:min(480px,calc(100% - 32px));max-height:min(82dvh,640px);padding:24px;border-radius:14px }
+#modal[open] { display:flex;flex-direction:column;overflow:hidden;max-height:min(86dvh,720px) }
+#modal .dialogTop,#modal #dialogError,#modal #actions { flex:none }
+#modal #body { flex:1;min-height:0;overflow:auto;padding-bottom:4px }
 dialog::backdrop { background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px) }
 .dialogTop { justify-content:space-between;margin:-4px 0 16px;padding-bottom:12px;border-bottom:1px solid var(--line) }
 .dialogTop .icon { margin-right:-8px }
@@ -578,7 +578,7 @@ footer:empty { display:none }
 .split { gap:8px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--line) }
 .split .remove { margin-left:auto }
 [popover] { position:fixed;inset:auto;margin:0;top:56px;right:12px;width:min(304px,calc(100% - 16px));max-height:calc(100dvh - 72px);padding:12px }
-#pagesMenu,#appsMenu { right:auto }
+#pagesMenu { right:auto }
 [popover] h2 { font-size:var(--text-base) }
 #pagesHeading { padding:8px 8px 12px }
 /* Release borrowed space in the same style pass as a viewport change.
@@ -599,7 +599,6 @@ footer:empty { display:none }
 }
 @media(max-height:520px) {
   #messages { max-height:26dvh }
-  #shortcuts { margin-top:8px }
   #empty .drawing { width:92px }
 }
 @media(prefers-reduced-motion:no-preference) {
@@ -653,7 +652,7 @@ footer:empty { display:none }
   font-size:var(--text-sm);font-weight:var(--weight-medium);letter-spacing:0;border-radius:var(--r);
   background:var(--card,var(--paper));box-shadow:inset 0 0 0 1px var(--line),var(--shadow-lift);color:var(--ink)
 }
-#rail :is(.brand #newSession,#almanac)::after { content:"";position:absolute;inset:-4px 0 }
+#rail .brand #newSession::after { content:"";position:absolute;inset:-4px 0 }
 #rail .brand #newSession:not(:disabled):hover { background:var(--hover);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--control) 48%,var(--line)),var(--shadow-lift) }
 #rail .brand #newSession svg { width:16px;height:16px }
 #rail #hideRail { width:44px;min-height:44px;height:44px }
@@ -719,7 +718,7 @@ footer:empty { display:none }
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-#layout.dark,#layout.dark ~ :is(#appsMenu,#pagesMenu,#settingsPage,#modal,#runtimeDialog,#railTooltip,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
+#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPage,#modal,#runtimeDialog,#railTooltip,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;
@@ -788,7 +787,7 @@ footer:empty { display:none }
       background:var(--card);box-shadow:var(--shadow-chip)
     }
     .withWorkbench #rail #projects .sessionRow:has([aria-current=page]) .session { background:transparent }
-    #layout.withWorkbench ~ :is(#appsMenu,#pagesMenu) {
+    #layout.withWorkbench ~ #pagesMenu {
       background:color-mix(in srgb,var(--card) 86%,transparent);
       -webkit-backdrop-filter:blur(22px) saturate(1.18);backdrop-filter:blur(22px) saturate(1.18);
       box-shadow:inset 0 1px 0 var(--glassRim),var(--pop)
@@ -857,7 +856,7 @@ footer:empty { display:none }
 @container margin (min-height:124px) {
   .termPrint { display:block }
 }
-/* Soft left-hand continuation of the lower scroll: recedes gently behind the almanac colophon. */
+/* Soft left-hand continuation of the lower scroll: recedes gently. */
 .termPrint>canvas { position:absolute;bottom:0;left:0;width:100%;height:auto;max-height:calc(100% - 36px);opacity:.36;
   mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent) }
 .dark .termPrint>canvas { opacity:.40 }
@@ -865,15 +864,6 @@ footer:empty { display:none }
   position:absolute;inset:auto 0 2% 0;height:46%;opacity:0;
   background:radial-gradient(ellipse 60% 28% at 44% 49%,var(--paper),transparent)
 }
-/* D-34. The colophon is lettering on the painting, not a control with a face. */
-#rail #almanac {
-  width:auto;min-width:44px;min-height:0;padding:6px 4px;justify-content:center;pointer-events:auto;
-  position:absolute;left:6px;bottom:min(calc(100% - 94px),35cqw);background:none;border-radius:4px;
-  writing-mode:vertical-rl;font-family:var(--font-brush);font-size:var(--text-almanac);font-weight:var(--weight-semibold);line-height:1;letter-spacing:0.04em;color:var(--ink);opacity:.3;
-  transition:opacity .12s var(--ease-standard)
-}
-#rail #almanac:is(:hover,:focus-visible) { background:none;opacity:1 }
-#rail #almanac:focus-visible { outline:none;box-shadow:inset 2px 0 var(--focus);border-radius:0 }
 @media (prefers-reduced-motion:no-preference) {
   .withWorkbench:not(.focus):not(.drawer) .valleyMist { animation:mist 3.8s cubic-bezier(.28,.46,.24,1) both }
   @keyframes mist {
@@ -952,8 +942,6 @@ footer:empty { display:none }
 /* System colours only. The fan keeps its lettering and drops the print, which
    the browser would cut up with text backplates. */
 @media (forced-colors:active) {
-  #rail #almanac { opacity:1 }
-  #rail #almanac:focus-visible { outline:2px solid Highlight;outline-offset:2px }
   #termWheel,#termFan { border:1px solid CanvasText;background:Canvas }
   #termWheel:focus-visible { outline:2px solid Highlight;outline-offset:3px }
   #termFan canvas { display:none }

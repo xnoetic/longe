@@ -52,7 +52,8 @@ function drawRing(ring) {
 export function createSeason(root) {
   const plate=root.querySelector('#season')
   const mist=plate.querySelector('.valleyMist')
-  const almanac=plate.querySelector('#almanac')
+  // R-46. The season stays in the top left corner and always shows today. Turning the wheel is only a look.
+  const corner=root.querySelector('#termTop')
   const dial=root.querySelector('#seasonDial')
   const wheel=dial.querySelector('#termWheel'),ring=dial.querySelector('#termRing')
   const marks=drawRing(ring)
@@ -81,7 +82,6 @@ export function createSeason(root) {
     cancelAnimationFrame(frame)
     shown=term
     root.dataset.term=term.name
-    almanac.textContent=term.name
     let tone
     for (const [id,view] of [['#terrain','terrain'],['#railPainting','rail'],['#horizon canvas','view'],['#termFan canvas','view']]) {
       const canvas=root.querySelector(id)
@@ -144,7 +144,7 @@ export function createSeason(root) {
     dialState='open'
     if (shown!==today) show(today)
   }
-  almanac.onclick=openDial
+  corner.onclick=openDial
   dial.addEventListener('close',()=>{
     dialState='closed'
     outside=false
@@ -231,7 +231,9 @@ export function createSeason(root) {
     last=key
     today=term
     if (dial.open) dial.close()
-    almanac.setAttribute('aria-label',term.name+' '+term.range+'，二十四节气')
+    corner.textContent=term.name
+    corner.title=term.range
+    corner.setAttribute('aria-label',term.name+' '+term.range+'，二十四节气')
     show(today)
     if (mistState==='pending') { mistState='playing'; mist.hidden=false }
   }
@@ -251,6 +253,7 @@ export function createSeason(root) {
       visible=showNext
       root.classList.toggle('noLandscape',!visible)
       plate.hidden=!enabled || !visible
+      corner.hidden=!enabled || !visible || !showAlmanac
       if (!visible) dial.close()
       else { last=''; sync() }
     },
@@ -258,7 +261,7 @@ export function createSeason(root) {
       const showNext=!!next
       if (showAlmanac===showNext) return
       showAlmanac=showNext
-      almanac.hidden=!showAlmanac
+      corner.hidden=!enabled || !visible || !showAlmanac
       if (!showAlmanac) dial.close()
     },
     update(open,night) {
@@ -266,6 +269,7 @@ export function createSeason(root) {
       enabled=open
       dark=night
       plate.hidden=!open || !visible
+      corner.hidden=!open || !visible || !showAlmanac
       if (!open) dial.close()
       sync()
     }

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>随记</title>
+<style>
+/* S-7. The same application can have a full page or a narrow companion pane. */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;padding:clamp(16px,5vw,44px);color:#252621;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:12px;margin-bottom:20px }
+h1 { margin:0;font-size:clamp(19px,3.2vw,25px);font-weight:620;letter-spacing:-.018em;line-height:1.4 }
+p { margin:0 0 0 auto;color:#64675e;font-size:13px;overflow-wrap:anywhere }
+button { border:0;padding:0 18px;min-height:44px;border-radius:9px;cursor:pointer;background:#292a25;color:white;font:inherit;font-weight:540;font-size:14px;flex:none }
+button:not(:disabled):hover { background:#41433e }
+button:disabled { cursor:default;opacity:.6 }
+:focus-visible { outline:2px solid #ac3f2e;outline-offset:2px }
+::placeholder { color:#71736b;opacity:1 }
+@media (max-height:410px) { body { padding-block:10px } header { margin-bottom:10px } }
+body { max-width:820px;height:100dvh;display:flex;flex-direction:column }
+header { padding-bottom:16px;border-bottom:1px solid #e6e5de }
+textarea {
+  flex:1;min-height:6em;width:100%;display:block;resize:none;border:0;padding:0;
+  color:inherit;font:inherit;line-height:1.9;caret-color:#9f3427;background:white;
+}
+textarea:focus-visible { outline:0 }
+header:has(+ textarea:focus-visible) { border-color:#9f3427 }
+@media (max-width:440px) { header { flex-wrap:wrap;gap:8px } button { padding:0 14px } }
+@media (max-height:410px) { header { padding-bottom:10px } }
+:root[data-theme=dark] { color-scheme:dark;background:#0f1418 }
+:root[data-theme=dark] body { color:#e5eaee;background:#0f1418 }
+:root[data-theme=dark] p { color:#aeb5bb }
+:root[data-theme=dark] button { background:#e5eaee;color:#14191d }
+:root[data-theme=dark] button:not(:disabled):hover { background:#cfd6dc }
+:root[data-theme=dark] ::placeholder { color:#97a0a6 }
+:root[data-theme=dark] textarea,:root[data-theme=dark] input { background:#0f1418 }
+:root[data-theme=dark] * { border-color:#28313a !important }
+</style></head><body>
+<header><h1>随记</h1><p role="status"></p><button id="save">保存</button></header>
+<textarea aria-label="正文" placeholder="写下第一行…" rows="9"></textarea>
+<script>
+const text = document.querySelector('textarea')
+let revision
+const status = document.querySelector('[role=status]')
+const save = document.getElementById('save')
+text.disabled = save.disabled = true
+window.Longe.read().then(data => {
+  text.value = data.text
+  revision = data.revision
+  text.disabled = save.disabled = false
+  status.textContent = '已打开'
+  window.Longe.ready()
+})
+// D-18. A receipt confirms only the submitted text, including when the user kept typing.
+text.addEventListener('input',() => { status.textContent = '有修改未保存' })
+save.onclick = async () => {
+  const submitted = text.value
+  save.disabled = true
+  status.textContent = '保存中…'
+  try {
+    const result = await window.Longe.save(submitted,revision)
+    revision = result.revision
+    status.textContent = text.value === submitted ? '已保存' : '有修改未保存'
+  } catch (error) {
+    status.textContent = error.message === 'DENIED' ? '保存失败，请保留原文并重新打开。' :
+      '请先保留原文，再核对保存结果。'
+  } finally { save.disabled = false }
+}
+</script>
+</body></html>

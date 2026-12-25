@@ -73,9 +73,7 @@ async function begin(t) {
   })
   own.page = await own.context.newPage()
   await own.page.goto(readFileSync(env.LONGE_TEST_FILE,'utf8'))
-  await own.page.getByRole('switch',{ name:'开发者模式',exact:true }).click()
-  await modal(own.page).getByRole('button',{ name:'打开开发者模式',exact:true }).click()
-  await modal(own.page).waitFor({ state:'hidden' })
+  // R-47 (D-101). Already on in a profile that never chose, so lg may sign.
   await own.page.locator('#developerBadge').waitFor()
   const seeded = run('./lg','data','seed','m4','--write')
   t.after(() => rmSync(seeded.folder,{ recursive:true,force:true }))
@@ -99,6 +97,7 @@ async function review(page,file) {
   const trigger = page.locator('#first:visible,#add:visible').first()
   const chooser = page.waitForEvent('filechooser')
   await trigger.click()
+  await modal(page).getByRole('button',{ name:'从文件添加',exact:true }).click()
   await (await chooser).setFiles(file)
   await modal(page).locator('#actions button').first().waitFor()
 }
@@ -109,7 +108,6 @@ async function install(own,name,heading,page = own.page) {
 }
 async function manage(page) {
   await page.locator('#openApps').click()
-  await page.locator('#manage').click()
   await page.locator('#list').waitFor()
 }
 async function visit(page,name) {
