@@ -9,6 +9,39 @@ namespace Longe.Agent.Core.Memory;
 
 public static class MemoryTokenizer
 {
+    private static readonly HashSet<char> CjkStopChars =
+    [
+        '的', '了', '是', '在', '有', '和', '也', '就', '都', '不', '这', '那', '我', '你', '他', '她', '它',
+        '吧', '吗', '呢', '啊', '哦', '嗯', '好', '行', '可', '按', '说', '来', '把', '给', '让', '先', '别',
+        '换', '一', '种', '上', '面', '个', '下', '发', '用', '管', '再', '还', '很', '太', '要', '会', '能',
+        '到', '得', '着', '过', '去', '做', '看', '写', '改', '对', '没', '么', '什', '怎', '请', '谢', '吗'
+    ];
+
+    private static readonly HashSet<string> CjkStopBigrams = new(StringComparer.Ordinal)
+    {
+        "好的", "可以", "继续", "这样", "那样", "不用", "不要", "一下", "上面", "下面", "这个", "那个",
+        "一种", "换一", "发我", "按你", "说的", "就行", "行吧", "好吧", "没问", "问题", "谢谢", "收到",
+        "明白", "知道", "了解", "试试", "看看", "改吧", "来吧", "管这", "先不", "整理", "理一"
+    };
+
+    private static readonly HashSet<string> AsciiStopWords = new(StringComparer.Ordinal)
+    {
+        "a", "an", "the", "is", "are", "was", "were", "be", "to", "of", "in", "on", "at", "for", "with",
+        "and", "or", "but", "not", "this", "that", "it", "its", "my", "your", "we", "you", "i",
+        "ok", "okay", "yes", "no", "sure", "continue", "go", "ahead", "please", "thanks", "thx", "hi", "hello",
+        "do", "does", "did", "can", "could", "will", "would", "should", "just", "now", "then", "here", "there"
+    };
+
+    /// <summary>Returns true if a token is a high-frequency stopword / chitchat filler.</summary>
+    public static bool IsQueryStopToken(string token)
+    {
+        if (string.IsNullOrEmpty(token)) return true;
+        if (token.Length == 1 && IsCjkChar(token[0]))
+            return CjkStopChars.Contains(token[0]);
+        if (IsCjkBigram(token))
+            return CjkStopBigrams.Contains(token) || (CjkStopChars.Contains(token[0]) && CjkStopChars.Contains(token[1]));
+        return AsciiStopWords.Contains(token);
+    }
     /// <summary>
     /// Tokenizes <paramref name="text"/> into normalized lowercase tokens (ASCII identifiers + sub-tokens,
     /// plus CJK unigrams and adjacent CJK bigrams). Preserves term multiplicity for BM25 TF scoring.

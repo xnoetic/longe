@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Formal.Vectors;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
@@ -6,8 +7,8 @@ using Xunit;
 namespace Formal.Replay.Tests;
 
 /// <summary>
-/// Memory R-1, R-2, R-4, R-7, D-102 (#209, #210). Exhaustive replay of all 1065 Lean vectors in
-/// <c>memory-policy-vectors.json</c> against <see cref="MemoryPolicyDecisions"/>.
+/// Memory R-1, R-2, R-4, R-6, R-7, D-102, D-107 (#209, #210). Exhaustive replay of all 1107 Lean vectors
+/// across 20 ops in <c>memory-policy-vectors.json</c> against <see cref="MemoryPolicyDecisions"/>.
 /// </summary>
 public sealed class MemoryPolicyFormalVectorTests
 {
@@ -103,6 +104,35 @@ public sealed class MemoryPolicyFormalVectorTests
         _ => throw new InvalidOperationException(level.ToString())
     };
 
+    private static MemoryPartition ParsePartition(JsonElement el) => new(
+        ParseHostKind(el.GetProperty("hostKind").GetString()!),
+        el.GetProperty("tenantId").GetString()!,
+        el.GetProperty("clientAppId").GetString()!,
+        el.GetProperty("accountId").GetString()!,
+        ParseScopeKind(el.GetProperty("scopeKind").GetString()!),
+        el.GetProperty("scopeId").GetString()!);
+
+    private static TaggedMemoryEntry ParseTaggedEntry(JsonElement el) => new(
+        el.GetProperty("id").GetString()!,
+        el.GetProperty("tenantId").GetString()!,
+        el.GetProperty("accountId").GetString()!,
+        el.TryGetProperty("supersededBy", out var sup) && sup.ValueKind == JsonValueKind.String ? sup.GetString() : null);
+
+    private static PartitionedMemoryTables ParseTables(JsonElement el) => new(
+        el.GetProperty("active").EnumerateArray().Select(ParseTaggedEntry).ToArray(),
+        el.GetProperty("candidates").EnumerateArray().Select(ParseTaggedEntry).ToArray(),
+        el.GetProperty("archive").EnumerateArray().Select(ParseTaggedEntry).ToArray(),
+        el.GetProperty("vectors").EnumerateArray().Select(ParseTaggedEntry).ToArray());
+
+    private static void AssertTablesMatchIds(JsonElement expected, PartitionedMemoryTables actual)
+    {
+        static string[] ReadIds(JsonElement arr) => arr.EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(ReadIds(expected.GetProperty("active")), actual.Active.Select(e => e.Id).ToArray());
+        Assert.Equal(ReadIds(expected.GetProperty("candidates")), actual.Candidates.Select(e => e.Id).ToArray());
+        Assert.Equal(ReadIds(expected.GetProperty("archive")), actual.Archive.Select(e => e.Id).ToArray());
+        Assert.Equal(ReadIds(expected.GetProperty("vectors")), actual.Vectors.Select(e => e.Id).ToArray());
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void MatchesLean(string op, string name)
@@ -171,11 +201,25 @@ public sealed class MemoryPolicyFormalVectorTests
                         ParseStatus(v.GetString("status"))));
                 break;
 
+            case "ignore_candidate":
+                Assert.Equal(
+                    v.GetBoolean("expected"),
+                    MemoryPolicyDecisions.CanIgnoreCandidate(ParseActor(v.GetString("actor"))));
+                break;
+
             case "promoted_level":
                 var promoted = MemoryPolicyDecisions.PromotedSensitivityLevel(
                     ParseLevel(v.GetString("candidateLevel")),
                     ParseLevel(v.GetString("requestedLevel")));
                 Assert.Equal(v.GetString("expected"), FormatLevel(promoted));
+                break;
+
+            case "edit_sensitivity":
+                var existing = ParseLevel(v.GetString("existingLevel"));
+                var requested = ParseLevel(v.GetString("requestedLevel"));
+                var expEdit = v.Get("expected");
+                Assert.Equal(expEdit.GetProperty("allowed").GetBoolean(), MemoryPolicyDecisions.CanEditSensitivity(existing, requested));
+                Assert.Equal(expEdit.GetProperty("effectiveLevel").GetString(), FormatLevel(MemoryPolicyDecisions.EditedSensitivityLevel(existing, requested)));
                 break;
 
             case "snapshot_replay":
@@ -194,6 +238,17 @@ public sealed class MemoryPolicyFormalVectorTests
                 Assert.Equal(v.GetBoolean("expected"), replayed);
                 if (mode != MemoryInjectionMode.NormalTurn)
                     Assert.Empty(MemoryPolicyDecisions.ReplaySnapshotList(mode, [check]));
+                break;
+
+            case "cold_payload_count":
+                Assert.Equal(
+                    v.GetInt32("expected"),
+                    MemoryPolicyDecisions.ProjectPayloadMemoryCount(
+                        ParseMode(v.GetString("mode")),
+                        v.GetInt32("replayedValidCount"),
+                        v.GetInt32("newPinnedActiveCount"),
+                        v.GetInt32("newRecallActiveCount"),
+                        v.GetInt32("pendingCandidateCount")));
                 break;
 
             case "embedding_write":
@@ -225,6 +280,14 @@ public sealed class MemoryPolicyFormalVectorTests
                         ParseLevel(v.GetString("targetModelMaxLevel"))));
                 break;
 
+            case "past_session_watermark":
+                var matched = v.Get("matchedLevels").EnumerateArray().Select(e => ParseLevel(e.GetString()!)).ToArray();
+                var raised = MemoryPolicyDecisions.PastSessionSearchWatermark(
+                    ParseLevel(v.GetString("currentWatermark")),
+                    matched);
+                Assert.Equal(v.GetString("expected"), FormatLevel(raised));
+                break;
+
             case "consolidation_eligible":
                 Assert.Equal(
                     v.GetBoolean("expected"),
@@ -240,13 +303,20 @@ public sealed class MemoryPolicyFormalVectorTests
                 break;
 
             case "consolidate_cluster":
-                var levels = v.Get("clusterLevels").EnumerateArray().Select(e => ParseLevel(e.GetString()!)).ToArray();
+                var cActor = ParsePartition(v.Get("actor"));
+                var cTarget = ParsePartition(v.Get("target"));
+                var members = v.Get("members").EnumerateArray().Select(m => new ConsolidationClusterMember(
+                    ParsePartition(m.GetProperty("partition")),
+                    ParseStatus(m.GetProperty("status").GetString()!),
+                    m.GetProperty("pinned").GetBoolean(),
+                    ParseLevel(m.GetProperty("level").GetString()!))).ToArray();
                 Assert.Equal(
                     v.GetBoolean("expected"),
                     MemoryPolicyDecisions.CanConsolidateCluster(
-                        v.GetBoolean("samePartitionAndScope"),
-                        v.GetBoolean("allEligible"),
-                        levels,
+                        cActor,
+                        cTarget,
+                        v.GetBoolean("incognito"),
+                        members,
                         v.GetBoolean("usesModel"),
                         ParseLevel(v.GetString("modelMaxLevel"))));
                 break;
@@ -260,6 +330,21 @@ public sealed class MemoryPolicyFormalVectorTests
                         v.GetBoolean("userConfirmedDiff")));
                 break;
 
+            case "purge_memory_cascade":
+                var cascaded = MemoryPolicyDecisions.PurgeMemoryWithArchiveCascade(
+                    v.GetString("targetId"),
+                    ParseTables(v.Get("tables")));
+                AssertTablesMatchIds(v.Get("expected"), cascaded);
+                break;
+
+            case "purge_account_partition":
+                var purged = MemoryPolicyDecisions.PurgeAccountPartition(
+                    v.GetString("targetTenant"),
+                    v.GetString("targetAccount"),
+                    ParseTables(v.Get("tables")));
+                AssertTablesMatchIds(v.Get("expected"), purged);
+                break;
+
             default:
                 throw new InvalidOperationException($"Unknown memory-policy op: {op}");
         }
@@ -269,14 +354,15 @@ public sealed class MemoryPolicyFormalVectorTests
     public void ExhaustiveDomainHasExactSizeAndAllOpsReplayed()
     {
         var all = FormalVectors.All(FileName);
-        Assert.Equal(1065, all.Count);
+        Assert.Equal(1107, all.Count);
         var counts = all.GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(
             [
-                "cluster_max", "consolidate_cluster", "consolidation_eligible", "direct_save",
-                "embedding_query", "embedding_write", "partition_access", "past_session",
-                "promote_candidate", "promoted_level", "propose_candidate", "restore_batch",
-                "snapshot_replay", "status_injectable"
+                "cluster_max", "cold_payload_count", "consolidate_cluster", "consolidation_eligible",
+                "direct_save", "edit_sensitivity", "embedding_query", "embedding_write",
+                "ignore_candidate", "partition_access", "past_session", "past_session_watermark",
+                "promote_candidate", "promoted_level", "propose_candidate", "purge_account_partition",
+                "purge_memory_cascade", "restore_batch", "snapshot_replay", "status_injectable"
             ],
             counts.Keys.Order());
         Assert.Equal(480, counts["partition_access"]);
@@ -284,15 +370,21 @@ public sealed class MemoryPolicyFormalVectorTests
         Assert.Equal(8, counts["propose_candidate"]);
         Assert.Equal(3, counts["status_injectable"]);
         Assert.Equal(12, counts["promote_candidate"]);
+        Assert.Equal(4, counts["ignore_candidate"]);
         Assert.Equal(16, counts["promoted_level"]);
+        Assert.Equal(16, counts["edit_sensitivity"]);
         Assert.Equal(96, counts["snapshot_replay"]);
+        Assert.Equal(4, counts["cold_payload_count"]);
         Assert.Equal(48, counts["embedding_write"]);
         Assert.Equal(256, counts["embedding_query"]);
         Assert.Equal(64, counts["past_session"]);
+        Assert.Equal(6, counts["past_session_watermark"]);
         Assert.Equal(6, counts["consolidation_eligible"]);
         Assert.Equal(8, counts["cluster_max"]);
-        Assert.Equal(8, counts["consolidate_cluster"]);
+        Assert.Equal(13, counts["consolidate_cluster"]);
         Assert.Equal(12, counts["restore_batch"]);
+        Assert.Equal(4, counts["purge_memory_cascade"]);
+        Assert.Equal(3, counts["purge_account_partition"]);
         Assert.Equal(all.Count, all.Select(v => (v.Op, v.Name)).Distinct().Count());
     }
 }

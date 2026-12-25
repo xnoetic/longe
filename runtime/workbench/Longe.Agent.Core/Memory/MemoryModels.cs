@@ -248,7 +248,29 @@ public sealed record MemorySnapshotRef(
     string MemoryId,
     DateTimeOffset UpdatedAtUtc,
     string ContentSha256,
-    SensitivityLevel SensitivityLevel);
+    SensitivityLevel SensitivityLevel,
+    string? RenderSha256 = null);
+
+/// <summary>Structured cluster member checked by `MemoryPolicyDecisions.CanConsolidateCluster` (R-7 §1–§2).</summary>
+public sealed record ConsolidationClusterMember(
+    MemoryPartition Partition,
+    MemoryLifecycleStatus Status,
+    bool Pinned,
+    SensitivityLevel Level);
+
+/// <summary>Partition-tagged entry matching `Formal.MemoryPolicy.TaggedMemoryEntry` for purge proofs (R-7 §3, D-107).</summary>
+public sealed record TaggedMemoryEntry(
+    string Id,
+    string TenantId,
+    string AccountId,
+    string? SupersededBy = null);
+
+/// <summary>Four-table model matching `Formal.MemoryPolicy.PartitionedMemoryTables` (R-7 §3, D-107).</summary>
+public sealed record PartitionedMemoryTables(
+    IReadOnlyList<TaggedMemoryEntry> Active,
+    IReadOnlyList<TaggedMemoryEntry> Candidates,
+    IReadOnlyList<TaggedMemoryEntry> Archive,
+    IReadOnlyList<TaggedMemoryEntry> Vectors);
 
 /// <summary>
 /// Live verification input matching `Formal.MemoryPolicy.SnapshotReplayCheck` 1:1 (R-4 §3).

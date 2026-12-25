@@ -9,7 +9,9 @@ namespace Longe.Agent.Core.Memory;
 public sealed class LexicalMemoryRetriever(
     IMemoryStorePort store,
     IEmbeddingProviderPort? embeddingProvider = null,
-    TimeProvider? timeProvider = null) : IMemoryRetrieverPort
+    TimeProvider? timeProvider = null,
+    int maxCircuitBreakerFailures = LexicalMemoryRetriever.CircuitBreakerFailureThreshold,
+    int circuitOpenSeconds = 60) : IMemoryRetrieverPort
 {
     public const double DefaultBm25K1 = 1.2;
     public const double DefaultBm25B = 0.75;
@@ -25,6 +27,8 @@ public sealed class LexicalMemoryRetriever(
     private readonly IMemoryStorePort store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IEmbeddingProviderPort? embeddingProvider = embeddingProvider;
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private readonly int circuitBreakerFailureThreshold = Math.Max(1, maxCircuitBreakerFailures);
+    private readonly TimeSpan circuitBreakerCooldown = TimeSpan.FromSeconds(Math.Clamp(circuitOpenSeconds, 1, 3600));
 
     private readonly object breakerLock = new();
     private int consecutiveVectorFailures;
@@ -53,7 +57,7 @@ public sealed class LexicalMemoryRetriever(
             ct).ConfigureAwait(false);
 
         var eligible = new List<MemoryRecord>(allCandidates.Count);
-        var skippedHighSensitivity = 0;
+        var skippedHighSensitivityIds = new List<string>();
 
         foreach (var record in allCandidates)
         {
@@ -81,10 +85,10 @@ public sealed class LexicalMemoryRetriever(
             if (request.ExcludeMemoryIds is not null && request.ExcludeMemoryIds.Contains(record.MemoryId))
                 continue;
 
-            // R-4 / R-5: Hard sensitivity watermark filter; count skipped entries for UI notification.
+            // R-4 / R-5: Hard sensitivity watermark filter; track unique skipped IDs for UI notification.
             if (!SensitivityPolicy.AllowsEgress(record.SensitivityLevel, request.TargetModelMaxLevel))
             {
-                skippedHighSensitivity++;
+                skippedHighSensitivityIds.Add(record.MemoryId);
                 continue;
             }
 
@@ -92,7 +96,7 @@ public sealed class LexicalMemoryRetriever(
         }
 
         if (eligible.Count == 0)
-            return new MemoryRetrievalResult([], skippedHighSensitivity);
+            return new MemoryRetrievalResult([], skippedHighSensitivityIds.Count, SkippedHighSensitivityMemoryIds: skippedHighSensitivityIds);
 
         // Step 2: Zero-dependency lexical BM25 scoring with category half-life decay & project boost.
         var queryTokens = MemoryTokenizer.Tokenize(request.QueryText);
@@ -148,9 +152,10 @@ public sealed class LexicalMemoryRetriever(
 
         return new MemoryRetrievalResult(
             Hits: finalHits,
-            SkippedHighSensitivityCount: skippedHighSensitivity,
+            SkippedHighSensitivityCount: skippedHighSensitivityIds.Count,
             UsedVectorEnhancement: usedVector,
-            VectorFallbackTriggered: vectorFallback);
+            VectorFallbackTriggered: vectorFallback,
+            SkippedHighSensitivityMemoryIds: skippedHighSensitivityIds);
     }
 
     /// <summary>
@@ -165,9 +170,20 @@ public sealed class LexicalMemoryRetriever(
         if (corpus.Count == 0 || queryTokens.Count == 0)
             return [];
 
-        var uniqueQueryTerms = queryTokens.Distinct(StringComparer.Ordinal).ToArray();
-        var queryHasBigram = uniqueQueryTerms.Any(MemoryTokenizer.IsCjkBigram);
-        var queryHasAscii = uniqueQueryTerms.Any(t => t.Length > 0 && !MemoryTokenizer.IsCjkChar(t[0]));
+        // Check whether the original query contained multi-char CJK or ASCII BEFORE removing stopword bigrams
+        // (e.g. "继续" has bigram "继续" which is a chitchat stopword; its leftover unigrams "继"+"续" must NOT bypass strong-match gating!).
+        var rawQueryHasBigram = queryTokens.Any(MemoryTokenizer.IsCjkBigram);
+        var rawQueryHasAscii = queryTokens.Any(t => t.Length > 0 && !MemoryTokenizer.IsCjkChar(t[0]));
+
+        var uniqueQueryTerms = queryTokens
+            .Distinct(StringComparer.Ordinal)
+            .Where(t => !MemoryTokenizer.IsQueryStopToken(t))
+            .ToArray();
+        if (uniqueQueryTerms.Length == 0)
+            return [];
+
+        var queryHasBigram = rawQueryHasBigram;
+        var queryHasAscii = rawQueryHasAscii;
 
         // Tokenize documents and compute partition document frequencies (DF) and average length.
         var docTermFreqs = new Dictionary<string, int>[corpus.Count];
@@ -237,11 +253,12 @@ public sealed class LexicalMemoryRetriever(
             if (bm25 <= 0.0)
                 continue;
 
-            // Suppress accidental 1-char CJK noise when the query itself is multi-char Chinese/ASCII
-            // (e.g., query "继续" or unrelated long question matching a single common character like "的"/"用").
+            // Suppress accidental CJK unigram noise (Probe P9 / A-9):
+            // When the query contains CJK bigrams or ASCII terms, require at least one strong match
+            // (a non-stopword CJK bigram or ASCII token), or at least 3 distinct non-stopword CJK unigrams.
             if (!matchedStrongTerm && (queryHasBigram || queryHasAscii))
             {
-                if (matchedCjkUnigramCount < 2)
+                if (matchedCjkUnigramCount < 3)
                     continue;
                 bm25 *= CjkUnigramOnlyPenalty;
             }
@@ -448,8 +465,8 @@ public sealed class LexicalMemoryRetriever(
         lock (breakerLock)
         {
             consecutiveVectorFailures++;
-            if (consecutiveVectorFailures >= CircuitBreakerFailureThreshold)
-                vectorCircuitOpenUntilUtc = nowUtc + CircuitBreakerCooldown;
+            if (consecutiveVectorFailures >= circuitBreakerFailureThreshold)
+                vectorCircuitOpenUntilUtc = nowUtc + circuitBreakerCooldown;
         }
     }
 

@@ -69,13 +69,104 @@ public sealed class MemoryCoreTests
     }
 
     [Fact]
-    public void TimeAnchor_InvalidTimeZoneFallsBackDeterministicallyToUtc()
+    public void TimeAnchor_InvalidAndDirectoryLikeTimeZoneFallsBackDeterministicallyToUtc()
     {
         var baseUtc = new DateTimeOffset(2026, 12, 25, 0, 30, 0, TimeSpan.Zero);
         var meta = MemoryTimeAnchorParser.Parse("今天上线", baseUtc, "Mars/Olympus_Mons");
         Assert.Equal("UTC", meta.TimeZoneId);
         Assert.Equal("2026-12-25", meta.BaseDate);
         Assert.Single(meta.Anchors, a => a.Phrase == "今天" && a.ResolvedDate == "2026-12-25");
+
+        // Probe P10: directory-like Unix zone path ("Asia/") throws SecurityException on macOS/Linux; must fallback to UTC.
+        var dirMeta = MemoryTimeAnchorParser.Parse("今天上线", baseUtc, "Asia/");
+        Assert.Equal("UTC", dirMeta.TimeZoneId);
+        Assert.Equal("2026-12-25", dirMeta.BaseDate);
+    }
+
+    [Fact]
+    public void TimeAnchor_P10_AvoidsFalsePositivesAndResolvesCommonChineseAndEnglishExpressions()
+    {
+        // Friday 2026-12-25 10:00+08:00
+        var baseUtc = new DateTimeOffset(2026, 12, 25, 2, 0, 0, TimeSpan.Zero);
+
+        // False positives MUST produce 0 anchors
+        Assert.Empty(MemoryTimeAnchorParser.Parse("6月底前完成旧库迁移", baseUtc, "Asia/Shanghai").Anchors);
+        Assert.Empty(MemoryTimeAnchorParser.Parse("每月底都要对账", baseUtc, "Asia/Shanghai").Anchors);
+        Assert.Empty(MemoryTimeAnchorParser.Parse("每个月底出报表", baseUtc, "Asia/Shanghai").Anchors);
+        Assert.Empty(MemoryTimeAnchorParser.Parse("以后天天先跑本机验证", baseUtc, "Asia/Shanghai").Anchors);
+        Assert.Empty(MemoryTimeAnchorParser.Parse("然后天津分公司同步跟进", baseUtc, "Asia/Shanghai").Anchors);
+        Assert.Empty(MemoryTimeAnchorParser.Parse("说明天线信号参数即可", baseUtc, "Asia/Shanghai").Anchors);
+
+        // Accurate multi-week and last-month-end resolution
+        var mNextNext = MemoryTimeAnchorParser.Parse("下下周三发版", baseUtc, "Asia/Shanghai");
+        Assert.Single(mNextNext.Anchors, a => a.Phrase == "下下周三" && a.ResolvedDate == "2027-01-06");
+
+        var mLastMonthEnd = MemoryTimeAnchorParser.Parse("上个月底结账", baseUtc, "Asia/Shanghai");
+        Assert.Single(mLastMonthEnd.Anchors, a => a.Phrase == "上个月底" && a.ResolvedDate == "2026-11-30");
+
+        // Common expressions previously missed in Probe P10
+        Assert.Single(MemoryTimeAnchorParser.Parse("下星期三开会", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-30");
+        Assert.Single(MemoryTimeAnchorParser.Parse("这星期五发布", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-25");
+        Assert.Single(MemoryTimeAnchorParser.Parse("礼拜一复盘", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-28");
+        Assert.Single(MemoryTimeAnchorParser.Parse("周五前交付", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-25");
+        Assert.Single(MemoryTimeAnchorParser.Parse("三天后验收", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-28");
+        Assert.Single(MemoryTimeAnchorParser.Parse("两周后切换", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2027-01-08");
+        Assert.Single(MemoryTimeAnchorParser.Parse("年底前封版", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-31");
+        Assert.Single(MemoryTimeAnchorParser.Parse("下周上线", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-28");
+        Assert.Single(MemoryTimeAnchorParser.Parse("ship in 3 days", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-28");
+        Assert.Single(MemoryTimeAnchorParser.Parse("finish by Friday", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-25");
+        Assert.Single(MemoryTimeAnchorParser.Parse("deploy next week", baseUtc, "Asia/Shanghai").Anchors, a => a.ResolvedDate == "2026-12-28");
+
+        // Phrase-granular preservation when appending a new phrase on a later day
+        var mondayUtc = new DateTimeOffset(2026, 12, 21, 2, 0, 0, TimeSpan.Zero);
+        var wednesdayUtc = new DateTimeOffset(2026, 12, 23, 2, 0, 0, TimeSpan.Zero);
+        var orig = MemoryTimeAnchorParser.Parse("明天发布前核对证书", mondayUtc, "Asia/Shanghai");
+        var merged = MemoryTimeAnchorParser.MergeAnchorsPreservingUnchanged(
+            orig, null, "明天发布前核对证书，下周三复盘", wednesdayUtc, "Asia/Shanghai");
+        Assert.Contains(merged.Anchors, a => a.Phrase == "明天" && a.ResolvedDate == "2026-12-22");
+        Assert.Contains(merged.Anchors, a => a.Phrase == "下周三" && a.ResolvedDate == "2026-12-30");
+    }
+
+    [Fact]
+    public async Task LexicalRetriever_P9_ChitchatAndFollowUpQueriesReturnZeroFalsePositives()
+    {
+        var store = new InMemoryMemoryStore();
+        var now = new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
+        var globalP = MemoryPartition.ForDesktopGlobal("local-u1");
+
+        string[] devMemories =
+        [
+            "连续集成流水线继承配置时必须锁定 dotnet SDK 版本",
+            "发版前必须跑本机验证 bash build/verify.sh",
+            "支付接口采用幂等键与版本乐观锁防止重复扣款",
+            "macOS 签名公证失败排查先核对证书链",
+            "数据库迁移脚本必须幂等且向下兼容旧版读取",
+            "代码评审结论先给三行总结再列问题清单",
+            "前端排版遵循 DESIGN.md OKLCH 令牌体系",
+            "本机开发禁止启动 Docker 容器，重负载走远端主机"
+        ];
+        for (var i = 0; i < devMemories.Length; i++)
+            await store.CreateMemoryAsync(MakeMemory($"mem_dev_{i}", globalP, MemoryCategory.Lesson, devMemories[i], now.AddDays(-i)));
+
+        var retriever = new LexicalMemoryRetriever(store);
+        string[] chitchatQueries =
+        [
+            "继续",
+            "好的，就这样改吧",
+            "可以，按你说的来",
+            "先不用管这个",
+            "不要这样写，换一种",
+            "把上面的整理一下发我",
+            "行吧，谢谢",
+            "ok",
+            "yes please continue"
+        ];
+
+        foreach (var q in chitchatQueries)
+        {
+            var res = await retriever.RetrieveAsync(new MemoryRetrievalRequest(globalP, q, SensitivityLevel.Secret, AsOfUtc: now));
+            Assert.Empty(res.Hits);
+        }
     }
 
     [Fact]
@@ -324,10 +415,39 @@ public sealed class MemoryCoreTests
             return Task.FromResult<MemoryRecord?>(record);
         }
 
+        private readonly object storeLock = new();
+
         public Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default)
         {
-            Vectors.TryRemove(memoryId, out _);
-            return Task.FromResult(Memories.TryRemove(memoryId, out _));
+            lock (storeLock)
+            {
+                var toDelete = new HashSet<string>(StringComparer.Ordinal) { memoryId };
+                var expanded = true;
+                while (expanded)
+                {
+                    expanded = false;
+                    foreach (var m in Memories.Values)
+                    {
+                        if (m.Status == MemoryLifecycleStatus.ArchivedSuperseded &&
+                            m.SupersededBy is not null &&
+                            toDelete.Contains(m.SupersededBy) &&
+                            toDelete.Add(m.MemoryId))
+                        {
+                            expanded = true;
+                        }
+                    }
+                }
+
+                var removedPrimary = Memories.TryRemove(memoryId, out _);
+                Vectors.TryRemove(memoryId, out _);
+                foreach (var id in toDelete)
+                {
+                    if (id == memoryId) continue;
+                    Memories.TryRemove(id, out _);
+                    Vectors.TryRemove(id, out _);
+                }
+                return Task.FromResult(removedPrimary);
+            }
         }
 
         public Task<IReadOnlyList<MemoryCandidateRecord>> ListCandidatesAsync(
@@ -362,37 +482,80 @@ public sealed class MemoryCoreTests
             return Task.CompletedTask;
         }
 
+        public Task<bool> CreateCandidateAtomicAsync(MemoryCandidateRecord candidate, int maxPerPartition, CancellationToken ct = default)
+        {
+            lock (storeLock)
+            {
+                var count = Candidates.Values.Count(c =>
+                    string.Equals(c.TenantId, candidate.TenantId, StringComparison.Ordinal) &&
+                    string.Equals(c.ClientAppId, candidate.ClientAppId, StringComparison.Ordinal) &&
+                    string.Equals(c.AccountId, candidate.AccountId, StringComparison.Ordinal));
+                if (count >= maxPerPartition)
+                    return Task.FromResult(false);
+                Candidates[candidate.CandidateId] = candidate;
+                return Task.FromResult(true);
+            }
+        }
+
         public Task<bool> DeleteCandidatePermanentlyAsync(string candidateId, CancellationToken ct = default) =>
             Task.FromResult(Candidates.TryRemove(candidateId, out _));
 
-        public Task<MemoryRecord> PromoteCandidateAtomicallyAsync(
+        public Task<MemoryRecord?> PromoteCandidateAtomicallyAsync(
             string candidateId, MemoryRecord promotedMemory, CancellationToken ct = default)
         {
-            Candidates.TryRemove(candidateId, out _);
-            Memories[promotedMemory.MemoryId] = promotedMemory;
-            return Task.FromResult(promotedMemory);
+            lock (storeLock)
+            {
+                if (!Candidates.TryRemove(candidateId, out _))
+                    return Task.FromResult<MemoryRecord?>(null);
+                Memories[promotedMemory.MemoryId] = promotedMemory;
+                return Task.FromResult<MemoryRecord?>(promotedMemory);
+            }
         }
 
-        public Task CommitConsolidationBatchAsync(ConsolidationBatchCommit commit, CancellationToken ct = default)
+        public Task CommitConsolidationBatchAsync(ConsolidationBatchCommit commit, CancellationToken ct = default) =>
+            CommitConsolidationBatchesAsync([commit], ct);
+
+        public Task<bool> CommitConsolidationBatchesAsync(IReadOnlyList<ConsolidationBatchCommit> commits, CancellationToken ct = default)
         {
-            Memories[commit.MergedRecord.MemoryId] = commit.MergedRecord;
-            foreach (var srcId in commit.SupersededMemoryIds)
+            lock (storeLock)
             {
-                if (Memories.TryGetValue(srcId, out var existing))
+                foreach (var commit in commits)
                 {
-                    Memories[srcId] = existing with
+                    if (commit.ExpectedSources is not null)
                     {
-                        Status = MemoryLifecycleStatus.ArchivedSuperseded,
-                        SupersededBy = commit.MergedRecord.MemoryId,
-                        ConsolidationBatchId = commit.BatchId,
-                        ArchivedAtUtc = commit.ArchivedAtUtc,
-                        UpdatedAtUtc = commit.ArchivedAtUtc
-                    };
+                        foreach (var exp in commit.ExpectedSources)
+                        {
+                            if (!Memories.TryGetValue(exp.MemoryId, out var cur) ||
+                                cur.Status != MemoryLifecycleStatus.Active ||
+                                cur.Pinned ||
+                                !string.Equals(cur.ContentSha256, exp.ExpectedContentSha256, StringComparison.Ordinal))
+                            {
+                                return Task.FromResult(false);
+                            }
+                        }
+                    }
                 }
-                // R-7 §3: Immediately delete vector rows upon transitioning to soft archive.
-                Vectors.TryRemove(srcId, out _);
+
+                foreach (var commit in commits)
+                {
+                    Memories[commit.MergedRecord.MemoryId] = commit.MergedRecord;
+                    foreach (var srcId in commit.SupersededMemoryIds)
+                    {
+                        if (Memories.TryGetValue(srcId, out var existing))
+                        {
+                            Memories[srcId] = existing with
+                            {
+                                Status = MemoryLifecycleStatus.ArchivedSuperseded,
+                                SupersededBy = commit.MergedRecord.MemoryId,
+                                ConsolidationBatchId = commit.BatchId,
+                                ArchivedAtUtc = commit.ArchivedAtUtc
+                            };
+                        }
+                        Vectors.TryRemove(srcId, out _);
+                    }
+                }
+                return Task.FromResult(true);
             }
-            return Task.CompletedTask;
         }
 
         public Task<IReadOnlyList<MemoryRecord>> ListArchivedByBatchAsync(
@@ -409,29 +572,36 @@ public sealed class MemoryCoreTests
             return Task.FromResult<IReadOnlyList<MemoryRecord>>(items);
         }
 
-        public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default)
-        {
-            if (restore.DeleteMergedProduct)
-            {
-                Memories.TryRemove(restore.MergedMemoryId, out _);
-                Vectors.TryRemove(restore.MergedMemoryId, out _);
-            }
+        public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
+            CommitConsolidationRestoresAsync([restore], ct);
 
-            foreach (var id in restore.RestoreSourceMemoryIds)
+        public Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
+        {
+            lock (storeLock)
             {
-                if (Memories.TryGetValue(id, out var existing))
+                foreach (var restore in restores)
                 {
-                    Memories[id] = existing with
+                    if (restore.DeleteMergedProduct)
                     {
-                        Status = MemoryLifecycleStatus.Active,
-                        SupersededBy = null,
-                        ConsolidationBatchId = null,
-                        ArchivedAtUtc = null,
-                        UpdatedAtUtc = restore.RestoredAtUtc
-                    };
+                        Memories.TryRemove(restore.MergedMemoryId, out _);
+                        Vectors.TryRemove(restore.MergedMemoryId, out _);
+                    }
+
+                    foreach (var id in restore.RestoreSourceMemoryIds)
+                    {
+                        if (Memories.TryGetValue(id, out var existing))
+                        {
+                            Memories[id] = existing with
+                            {
+                                Status = MemoryLifecycleStatus.Active,
+                                SupersededBy = null,
+                                ConsolidationBatchId = null,
+                                ArchivedAtUtc = null
+                            };
+                        }
+                    }
                 }
             }
-
             return Task.CompletedTask;
         }
 

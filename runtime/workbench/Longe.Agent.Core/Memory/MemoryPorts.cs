@@ -12,11 +12,16 @@ public sealed record MemoryQueryFilter(
     MemoryCategory? Category = null,
     bool? PinnedOnly = null);
 
+public sealed record ConsolidationSourceExpectation(
+    string MemoryId,
+    string ExpectedContentSha256);
+
 public sealed record ConsolidationBatchCommit(
     string BatchId,
     MemoryRecord MergedRecord,
     IReadOnlyList<string> SupersededMemoryIds,
-    DateTimeOffset ArchivedAtUtc);
+    DateTimeOffset ArchivedAtUtc,
+    IReadOnlyList<ConsolidationSourceExpectation>? ExpectedSources = null);
 
 public sealed record ConsolidationRestoreCommit(
     string BatchId,
@@ -45,28 +50,37 @@ public interface IMemoryStorePort
     Task<IReadOnlyDictionary<string, MemoryRecord>> GetMemoriesByIdsAsync(IReadOnlyList<string> memoryIds, CancellationToken ct = default);
     Task CreateMemoryAsync(MemoryRecord record, CancellationToken ct = default);
     Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default);
-    /// <summary>True physical deletion: removes the memory record and any associated vector rows (R-7 §3).</summary>
+    /// <summary>True physical deletion: removes the memory record, its vectors, and cascades to superseded soft-archive rows (R-7 §3, D-107 #4).</summary>
     Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default);
 
     Task<IReadOnlyList<MemoryCandidateRecord>> ListCandidatesAsync(MemoryPartition ownerPartition, bool includeAllDesktopScopes = false, CancellationToken ct = default);
     Task<int> CountCandidatesAsync(MemoryPartition ownerPartition, CancellationToken ct = default);
     Task<MemoryCandidateRecord?> GetCandidateByIdAsync(string candidateId, CancellationToken ct = default);
     Task CreateCandidateAsync(MemoryCandidateRecord candidate, CancellationToken ct = default);
+    /// <summary>Atomically inserts a pending candidate iff current partition queue count is strictly below maxPerPartition (R-2 §2).</summary>
+    Task<bool> CreateCandidateAtomicAsync(MemoryCandidateRecord candidate, int maxPerPartition, CancellationToken ct = default);
     /// <summary>True physical deletion of a pending candidate (user ignore or promotion cleanup).</summary>
     Task<bool> DeleteCandidatePermanentlyAsync(string candidateId, CancellationToken ct = default);
-    /// <summary>Atomically promotes a pending candidate into an active memory and deletes the candidate row.</summary>
-    Task<MemoryRecord> PromoteCandidateAtomicallyAsync(string candidateId, MemoryRecord promotedMemory, CancellationToken ct = default);
+    /// <summary>Atomically promotes a pending candidate into an active memory and deletes the candidate row; returns null if already consumed concurrently.</summary>
+    Task<MemoryRecord?> PromoteCandidateAtomicallyAsync(string candidateId, MemoryRecord promotedMemory, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically inserts/updates the merged record, transitions source memories to ArchivedSuperseded,
     /// and immediately deletes vector rows for superseded entries (R-7 §3).
     /// </summary>
     Task CommitConsolidationBatchAsync(ConsolidationBatchCommit commit, CancellationToken ct = default);
+    /// <summary>
+    /// Atomically commits all consolidation groups of a batch in one transaction, checking optimistic
+    /// source expectations (`Active && !Pinned && content_sha256 == expected`). Returns false if stale.
+    /// </summary>
+    Task<bool> CommitConsolidationBatchesAsync(IReadOnlyList<ConsolidationBatchCommit> commits, CancellationToken ct = default);
     Task<IReadOnlyList<MemoryRecord>> ListArchivedByBatchAsync(MemoryPartition ownerPartition, string batchId, CancellationToken ct = default);
     /// <summary>
     /// Atomically restores superseded source memories to Active and removes/reverts the merged product (R-7 §3).
     /// </summary>
     Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default);
+    /// <summary>Atomically restores all groups of a consolidation batch in one transaction (R-7 §3).</summary>
+    Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default);
     /// <summary>Physically purges soft-archived records whose archived_at_utc is older than cutoffUtc (30-day retention).</summary>
     Task<int> PurgeExpiredArchivesAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default);
 
@@ -135,7 +149,9 @@ public sealed record ProposeMemoryRequest(
     bool AutoSaveEnabled,
     int CurrentTurnProposalCount,
     SensitivityLevel SessionWatermark,
-    string? TimeZoneId);
+    string? TimeZoneId,
+    IReadOnlyList<MemorySourceMessageFact>? SourceMessages = null,
+    bool SessionHadExternalOrToolOutput = false);
 
 public sealed record PromoteCandidateRequest(
     MemoryPartition ActorPartition,
@@ -168,7 +184,7 @@ public interface IMemoryProvenanceGate
     Task<MemoryWriteOutcome> DirectSaveAsync(DirectSaveMemoryRequest request, CancellationToken ct = default);
     Task<MemoryWriteOutcome> ProposeAsync(ProposeMemoryRequest request, CancellationToken ct = default);
     Task<MemoryWriteOutcome> PromoteCandidateAsync(PromoteCandidateRequest request, CancellationToken ct = default);
-    Task<MemoryWriteOutcome> IgnoreCandidateAsync(MemoryPartition actorPartition, string candidateId, CancellationToken ct = default);
+    Task<MemoryWriteOutcome> IgnoreCandidateAsync(MemoryPartition actorPartition, string candidateId, MemoryPromoteActor actor, CancellationToken ct = default);
     Task<MemoryWriteOutcome> UndoOrDeleteMemoryAsync(MemoryPartition actorPartition, string memoryId, CancellationToken ct = default);
 }
 
@@ -195,7 +211,8 @@ public sealed record MemoryRetrievalResult(
     IReadOnlyList<ScoredMemoryHit> Hits,
     int SkippedHighSensitivityCount,
     bool UsedVectorEnhancement = false,
-    bool VectorFallbackTriggered = false);
+    bool VectorFallbackTriggered = false,
+    IReadOnlyList<string>? SkippedHighSensitivityMemoryIds = null);
 
 /// <summary>
 /// Port M3: Zero-dependency lexical retriever with optional sensitivity-gated semantic vector fusion (R-5).
@@ -278,7 +295,8 @@ public sealed record PastSessionSearchRequest(
     bool CurrentSessionIncognito,
     SensitivityLevel TargetModelMaxLevel,
     bool CrossClientSessionRead = false,
-    bool AllowCrossProjectFromHostPolicy = false);
+    bool AllowCrossProjectFromHostPolicy = false,
+    string? CurrentSessionId = null);
 
 public sealed record PastSessionExcerpt(
     string SessionId,
@@ -295,7 +313,8 @@ public sealed record PastSessionSearchResult(
     int SkippedHighSensitivitySessions,
     string RenderedFenceOutput,
     int TotalOutputBytes,
-    bool Truncated);
+    bool Truncated,
+    SensitivityLevel MaxMatchedSensitivityLevel = SensitivityLevel.Public);
 
 /// <summary>
 /// Port M6: Read-only on-demand past-session search tool (`search_past_sessions`) (R-6, #213).
