@@ -1,0 +1,162 @@
+# Longe.Host 路由与契约覆盖清册
+
+> 自动生成文件：由 ASP.NET Core `EndpointDataSource` 运行时自省 + `tests/Longe.Host.Tests/*.cs` 中的 `// route:`、`// ws-op:`、`// pipe-verb:` 注解共同产出，并由 `RouteContractTests` 与 `tools/aot/run-route-parity.py` 强制校验。手工修改会被门禁拒绝；增删路由时运行 `LONGE_UPDATE_ROUTES=1 dotnet test tests/Longe.Host.Tests --filter RouteContractTests`。
+
+## 覆盖汇总
+
+| 指标 | 数量 |
+| --- | ---: |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 113 |
+| 已配 `// route:` 契约注解 | 113 |
+| 未覆盖实时路由 | 0 |
+| 过期注解（代码已移除） | 0 |
+| `/api/wiring/follow` WebSocket 帧协议条目 | 11 |
+| `#238` 匿名管道控制动词清单（独立契约表，待 PR `#255` 合入联验） | 7 |
+
+## 实时路由清册（`EndpointDataSource`）
+
+| 方法 | 路径 | 类别 | 契约注解 |
+| --- | --- | --- | --- |
+| `GET` | `/health/live` | Health | `covered` |
+| `GET` | `/health/ready` | Health | `covered` |
+| `GET` | `/health/startup` | Health | `covered` |
+| `GET` | `/` | Static Redirect | `covered` |
+| `POST` | `/api/session` | Auth & Control | `covered` |
+| `POST` | `/api/shutdown` | Auth & Control | `covered` |
+| `POST` | `/api/ticket` | Auth & Control | `covered` |
+| `GET` | `/api/whoami` | Auth & Control | `covered` |
+| `GET` | `/api/terminal` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/claim` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/close` | Terminal REST | `covered` |
+| `GET` | `/api/terminal/follow` | Terminal NDJSON | `covered` |
+| `POST` | `/api/terminal/input` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/model` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/open` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/resize` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/shell` | Terminal REST | `covered` |
+| `POST` | `/api/terminal/sources` | Terminal REST | `covered` |
+| `GET` | `/api/wiring` | Wiring REST | `covered` |
+| `POST` | `/api/wiring/confirm` | Wiring REST | `covered` |
+| `GET` | `/api/wiring/follow` | Wiring WebSocket | `covered` |
+| `POST` | `/api/wiring/revoke` | Wiring REST | `covered` |
+| `POST` | `/api/usage` | Usage (D-43) | `covered` |
+| `POST` | `/api/actions` | Host & Apps | `covered` |
+| `POST` | `/api/authority` | Host & Apps | `covered` |
+| `POST` | `/api/call` | Host & Apps | `covered` |
+| `GET` | `/api/catalogue` | Host & Apps | `covered` |
+| `GET` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
+| `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
+| `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |
+| `POST` | `/api/developer/pack` | Developer Mode (R-22..R-24) | `covered` |
+| `GET` | `/api/export/{key}` | Host & Apps | `covered` |
+| `GET` | `/api/history/{key}` | Host & Apps | `covered` |
+| `GET` | `/api/open/{key}` | Host & Apps | `covered` |
+| `POST` | `/api/picker` | Host & Apps | `covered` |
+| `GET` | `/api/preferences` | Preferences & Rail | `covered` |
+| `POST` | `/api/preferences` | Preferences & Rail | `covered` |
+| `POST` | `/api/preferences/instructions-folder` | Preferences & Rail | `covered` |
+| `POST` | `/api/preview` | Host & Apps | `covered` |
+| `GET` | `/api/previous` | Host & Apps | `covered` |
+| `GET` | `/api/rail` | Preferences & Rail | `covered` |
+| `POST` | `/api/rail` | Preferences & Rail | `covered` |
+| `GET` | `/api/receipt/{key}/{requestId}` | Host & Apps | `covered` |
+| `POST` | `/api/service` | Host & Apps | `covered` |
+| `GET` | `/api/shelf` | Desk (D-101) | `covered` |
+| `POST` | `/api/shelf` | Desk (D-101) | `covered` |
+| `GET` | `/api/source/{key}` | Desk (D-101) | `covered` |
+| `POST` | `/api/source/{key}` | Desk (D-101) | `covered` |
+| `GET` | `/api/state` | Host & Apps | `covered` |
+| `GET` | `/api/storage` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/storage/audit` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/storage/clean` | Storage (R-26..R-28) | `covered` |
+| `GET` | `/api/storage/overview` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/storage/recheck` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/storage/scan` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/trial` | Host & Apps | `covered` |
+| `GET` | `/api/views` | System Views (S-10) | `covered` |
+| `POST` | `/api/views` | System Views (S-10) | `covered` |
+| `GET` | `/api/views/{viewId}` | System Views (S-10) | `covered` |
+| `POST` | `/api/views/{viewId}/attach` | System Views (S-10) | `covered` |
+| `POST` | `/api/views/{viewId}/close` | System Views (S-10) | `covered` |
+| `POST` | `/api/void` | Host & Apps | `covered` |
+| `GET` | `/apps` | Static Asset | `covered` |
+| `GET` | `/authority.css` | Static Asset | `covered` |
+| `GET` | `/authority.js` | Static Asset | `covered` |
+| `GET` | `/brand/day-clouds.svg` | Static Asset | `covered` |
+| `GET` | `/brand/day-far.svg` | Static Asset | `covered` |
+| `GET` | `/brand/day-mid.svg` | Static Asset | `covered` |
+| `GET` | `/brand/day-near.svg` | Static Asset | `covered` |
+| `GET` | `/brand/day-orb.svg` | Static Asset | `covered` |
+| `GET` | `/brand/pendant.svg` | Static Asset | `covered` |
+| `GET` | `/brand/seal.svg` | Static Asset | `covered` |
+| `GET` | `/brand/wordmark-display.svg` | Static Asset | `covered` |
+| `GET` | `/connection.js` | Static Asset | `covered` |
+| `GET` | `/controls.css` | Static Asset | `covered` |
+| `GET` | `/controls.js` | Static Asset | `covered` |
+| `GET` | `/deskart.js` | Static Asset | `covered` |
+| `GET` | `/deskband.css` | Static Asset | `covered` |
+| `GET` | `/deskband.js` | Static Asset | `covered` |
+| `GET` | `/detached.js` | Static Asset | `covered` |
+| `GET` | `/errors.json` | Static Asset | `covered` |
+| `GET` | `/files.css` | Static Asset | `covered` |
+| `GET` | `/files.js` | Static Asset | `covered` |
+| `GET` | `/help-cover.css` | Static Asset | `covered` |
+| `GET` | `/help-cover.js` | Static Asset | `covered` |
+| `GET` | `/help-detail/index.js` | Static Asset | `covered` |
+| `GET` | `/help.css` | Static Asset | `covered` |
+| `GET` | `/help.js` | Static Asset | `covered` |
+| `GET` | `/highlight.js` | Static Asset | `covered` |
+| `GET` | `/landscape.js` | Static Asset | `covered` |
+| `GET` | `/mark.svg` | Static Asset | `covered` |
+| `GET` | `/models.css` | Static Asset | `covered` |
+| `GET` | `/models.js` | Static Asset | `covered` |
+| `GET` | `/navigation.js` | Static Asset | `covered` |
+| `GET` | `/projects.js` | Static Asset | `covered` |
+| `GET` | `/rightpanel.css` | Static Asset | `covered` |
+| `GET` | `/rightpanel.js` | Static Asset | `covered` |
+| `GET` | `/season.js` | Static Asset | `covered` |
+| `GET` | `/settings.css` | Static Asset | `covered` |
+| `GET` | `/settings.js` | Static Asset | `covered` |
+| `GET` | `/shell.css` | Static Asset | `covered` |
+| `GET` | `/shell.js` | Static Asset | `covered` |
+| `GET` | `/storage.js` | Static Asset | `covered` |
+| `GET` | `/terminal.css` | Static Asset | `covered` |
+| `GET` | `/terminal.js` | Static Asset | `covered` |
+| `GET` | `/usage.css` | Static Asset | `covered` |
+| `GET` | `/usage.js` | Static Asset | `covered` |
+| `GET` | `/vendor/xterm/addon-fit.mjs` | Static Asset | `covered` |
+| `GET` | `/vendor/xterm/xterm.css` | Static Asset | `covered` |
+| `GET` | `/vendor/xterm/xterm.mjs` | Static Asset | `covered` |
+| `GET` | `/wiring.js` | Static Asset | `covered` |
+| `GET` | `/wirings.js` | Static Asset | `covered` |
+| `GET` | `/workspace.js` | Static Asset | `covered` |
+
+## `/api/wiring/follow` WebSocket 帧协议
+
+| 方向 | 操作/帧 `op`/`kind` |
+| --- | --- |
+| `client` | `hello` |
+| `client` | `attend` |
+| `client` | `ready` |
+| `client` | `leave` |
+| `client` | `call` |
+| `client` | `connections` |
+| `client` | `answer` |
+| `server` | `hello` |
+| `server` | `refused` |
+| `server` | `call` |
+| `server` | `result` |
+
+## `#238` 匿名管道控制动词清单
+
+> 说明：截至当前主干基线 `2e327fe`，`#238`（PR `#255`）尚未合入 `main`；本表登记 `docs/desktop-app-plan.md` §2.3/§4.4 与 `#238` 约定的全双工控制动词（带 `id`、`kind` 与单帧字节上限），待 `#238` 合入后与正式版 NativeAOT 管道回归直接对拍。
+
+| 方向 | 动词 | 说明 |
+| --- | --- | --- |
+| `host->shell` | `handshake` | port, instance, version, ticket |
+| `host->shell` | `picker` | NSOpenPanel directory chooser; #238 PR #255 |
+| `shell->host` | `ticket` | re-issue one-time ticket; #238 PR #255 |
+| `shell->host` | `tasks` | query active tasks/pending ops for D-77; #238 PR #255 |
+| `shell->host` | `closeView` | close detached NSWindow view; #238 PR #255 |
+| `shell->host` | `shutdown` | graceful stop; #238 PR #255 |
+| `shell->host` | `eof-liveness` | parent exit EOF triggers stop; #238 PR #255 |

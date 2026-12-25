@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Longe.Core;
 
@@ -25,7 +26,7 @@ public static class DevelopmentProfile
         RespectRequiredConstructorParameters = true,
         AllowDuplicateProperties = false,
         NumberHandling = JsonNumberHandling.Strict,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        TypeInfoResolver = CoreJsonContext.Default
     };
 
     public static string Home()
@@ -140,11 +141,25 @@ public static class DevelopmentProfile
         return File.ReadAllBytes(info.FullName);
     }
 
-    public static T Load<T>(string home, string file, int limit) where T : class =>
-        JsonSerializer.Deserialize<T>(Read(home, file, limit), Json) ?? throw new JsonException("Missing document.");
+    public static T Load<T>(string home, string file, int limit) where T : class
+    {
+        var typeInfo = CoreJsonContext.Strict.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"Type '{typeof(T).FullName}' is not registered in CoreJsonContext.");
+        return JsonSerializer.Deserialize(Read(home, file, limit), typeInfo) ?? throw new JsonException("Missing document.");
+    }
 
-    public static void Store<T>(string home, string file, T value) =>
-        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    public static T Load<T>(string home, string file, int limit, JsonTypeInfo<T> typeInfo) where T : class =>
+        JsonSerializer.Deserialize(Read(home, file, limit), typeInfo) ?? throw new JsonException("Missing document.");
+
+    public static void Store<T>(string home, string file, T value)
+    {
+        var typeInfo = CoreJsonContext.Strict.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"Type '{typeof(T).FullName}' is not registered in CoreJsonContext.");
+        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, typeInfo));
+    }
+
+    public static void Store<T>(string home, string file, T value, JsonTypeInfo<T> typeInfo) =>
+        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, typeInfo));
 
     static void Write(string home, string file, ReadOnlySpan<byte> content)
     {

@@ -7,7 +7,7 @@ namespace Longe.Agent.Tests;
 public sealed class LinuxSecretServiceTests
 {
     private const string Runtime="/run/user/678";
-    private static readonly string Partition=Wire.Digest(new {test="one"});
+    private static readonly string Partition=TestWire.Digest(new {test="one"});
     private static readonly byte[] Sample="sample-value-only"u8.ToArray();
 
     [Fact]

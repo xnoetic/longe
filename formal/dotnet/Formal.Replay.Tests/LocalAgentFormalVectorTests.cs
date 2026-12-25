@@ -101,7 +101,7 @@ public sealed class LocalAgentFormalVectorTests(LocalAgentFormalVectorTests.Prog
             program => missing.Contains(program) ? null : Path.Combine(programs, program)))]);
 
         private JsonElement Call(string operation, object input, bool owner = false) =>
-            (JsonElement)desk.Invoke(operation, JsonSerializer.SerializeToElement(input, Wire.Json), owner);
+            (JsonElement)desk.Invoke(operation, JsonSerializer.SerializeToElement(input, new JsonSerializerOptions(JsonSerializerDefaults.Web)), owner);
         private JsonElement Now => Call("snapshot", new { session });
         private static string? Name(JsonElement e, string field) => e.GetProperty(field).GetString();
         private static string[] Names(JsonElement e, string field) =>

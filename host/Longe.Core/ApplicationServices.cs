@@ -116,6 +116,8 @@ internal static class ServiceProtocol
     internal static string? Required(string method, bool owner) => Operations.GetValueOrDefault((owner, method));
 }
 
+public sealed record CatalogueEntry(string Key, string Name, string Version, string KeyFingerprint, string Publisher, SignedBundle Bundle);
+
 public sealed partial class ApplicationCenter
 {
     private BundledPackage? Included(string identity) => extensions?.Included.FirstOrDefault(p =>
@@ -136,16 +138,16 @@ public sealed partial class ApplicationCenter
     }
 
     // R-11. A bundled package that does not pass admission makes the catalogue unavailable for it only.
-    public object[] Catalogue() => extensions?.Included.Select(p =>
+    public CatalogueEntry[] Catalogue() => extensions?.Included.Select(p =>
     {
         try
         {
             var package = VerifiedPackage.Inspect(p.Bundle,p.PublicKey,Signer.Bundled,Facts());
-            return (object?)new { key=Key(package.Owner), name=package.Application!.Name, package.Version,
-                package.KeyFingerprint, p.Publisher, p.Bundle };
+            return new CatalogueEntry(Key(package.Owner),package.Application!.Name,package.Version,
+                package.KeyFingerprint,p.Publisher,p.Bundle);
         }
         catch (HostError) { return null; }
-    }).OfType<object>().ToArray() ?? [];
+    }).OfType<CatalogueEntry>().ToArray() ?? [];
 
     // D-27. Never infer a fresh installation from an absent lease, an unreadable slot or a
     // retired publisher's explicit stop. Only the Host composition root can designate Home.

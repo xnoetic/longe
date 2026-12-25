@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Longe.Agent;
 
@@ -19,14 +20,21 @@ internal static class KernelWire
         PropertyNameCaseInsensitive=false, AllowDuplicateProperties=false, MaxDepth=24,
         RespectRequiredConstructorParameters=true, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
         NumberHandling=JsonNumberHandling.Strict, DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,
-        Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        TypeInfoResolver=Longe.Agent.Core.AgentCoreJsonContext.Default
     };
     internal static readonly UTF8Encoding Utf8=new(false,true);
-    internal static string Text(object item)=>JsonSerializer.Serialize(item,Json);
+    internal static string Text<T>(T item, JsonTypeInfo<T> typeInfo) => JsonSerializer.Serialize(item, typeInfo);
+    internal static string Text(object item) =>
+        Longe.Agent.Core.AgentCoreJsonContext.Strict.GetTypeInfo(item.GetType()) is { } info
+            ? JsonSerializer.Serialize(item, info)
+            : throw new NotSupportedException($"Type '{item.GetType().FullName}' is not registered in AgentCoreJsonContext.");
     internal static string Hash(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
     internal static T Table<T>(this JsonElement value) where T:class
     {
-        try { return value.Deserialize<T>(Json) ?? throw new DeskError("BAD_INPUT"); }
+        var info = Longe.Agent.Core.AgentCoreJsonContext.Strict.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"Type '{typeof(T).FullName}' is not registered in AgentCoreJsonContext.");
+        try { return value.Deserialize(info) ?? throw new DeskError("BAD_INPUT"); }
         catch (JsonException) { throw new DeskError("BAD_INPUT"); }
     }
 }

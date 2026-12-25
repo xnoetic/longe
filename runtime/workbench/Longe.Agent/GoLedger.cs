@@ -64,11 +64,11 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
 {
     private readonly string directory=Wire.Absolute(root);
     private string FileName=>Path.Combine(directory,"meter.json");
-    private sealed record Checked(Charging Data,string Digest);
+    internal sealed record Checked(Charging Data,string Digest);
     private Charging Read()
     {
         if (LocalPathProbe.InspectKind(FileName)==null) return new(1,owner,[]);
-        var value=JsonSerializer.Deserialize<Checked>(Wire.Read(FileName,1024*1024),Wire.Json);
+        var value=JsonSerializer.Deserialize(Wire.Read(FileName,1024*1024),AgentJsonContext.Strict.Checked);
         if (value?.Data?.Version!=1 || value.Data.Owner!=owner || value.Data.Rows==null ||
             value.Digest!=Wire.Digest(value.Data)) throw new DeskError("LEDGER");
         foreach (var row in value.Data.Rows)
@@ -82,7 +82,7 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
         return value.Data;
     }
     private void Save(Charging data)=>Wire.Write(FileName,
-        JsonSerializer.SerializeToUtf8Bytes(new Checked(data,Wire.Digest(data)),Wire.Json));
+        JsonSerializer.SerializeToUtf8Bytes(new Checked(data,Wire.Digest(data)),AgentJsonContext.Strict.Checked));
     private FileStream Own()
     {
         OwnerOnlyPath.EnsureDirectory(directory);
@@ -106,27 +106,25 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
     {
         if (Read().Rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State))) throw new DeskError("UNSETTLED");
     }
-    internal object Summary()
+    internal GoSummaryView Summary()
     {
         var rows=Read().Rows;
         // W13. Local ordinals distinguish jobs, attempts and conversations. Do not
         // export routing headers, credentials, prompts, application paths or traces.
         var jobs=rows.Select(row=>row.Job).Distinct().ToList();
         var sessions=rows.Select(row=>row.Conversation).Distinct().ToList();
-        var attempts=rows.Select((row,index)=>new
-        {
-            number=index+1,job=jobs.IndexOf(row.Job)+1,conversation=sessions.IndexOf(row.Conversation)+1,
-            row.Stage,row.Model,row.Plan,protocol="chat-completions",row.ReservedAt,row.ReservedInput,
+        var attempts=rows.Select((row,index)=>new GoAttemptView(
+            index+1,jobs.IndexOf(row.Job)+1,sessions.IndexOf(row.Conversation)+1,
+            row.Stage,row.Model,row.Plan,"chat-completions",row.ReservedAt,row.ReservedInput,
             row.ReservedOutput,row.ReservedPoints,row.State,row.Actual,row.Points,row.Error,
-            row.FirstTextMs,row.ElapsedMs,missing=row.Actual==null,
+            row.FirstTextMs,row.ElapsedMs,row.Actual==null,
             // A settled Go response with a nonzero balance charge is rejected in ReadUsage.
-            balanceCost=row.Actual!=null ? (decimal?)0 : null
-        }).ToArray();
-        return new {requests=rows.Length,attempts,
-            input=rows.Sum(x=>x.Actual?.Input ?? x.ReservedInput),
-            output=rows.Sum(x=>x.Actual?.Output ?? x.ReservedOutput),
-            points=rows.Sum(x=>x.Points ?? x.ReservedPoints),
-            blocked=rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State))};
+            row.Actual!=null ? 0m : null)).ToArray();
+        return new GoSummaryView(rows.Length,attempts,
+            rows.Sum(x=>x.Actual?.Input ?? x.ReservedInput),
+            rows.Sum(x=>x.Actual?.Output ?? x.ReservedOutput),
+            rows.Sum(x=>x.Points ?? x.ReservedPoints),
+            rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State)));
     }
 
     // G1 and G2 advance only after an explicit review. A regression handoff is a

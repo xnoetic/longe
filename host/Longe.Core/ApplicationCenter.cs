@@ -370,7 +370,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     private string Seal(string key, string action, string digest, long revision, long generation)
     {
-        var canonical = JsonSerializer.SerializeToUtf8Bytes(new { key,action,digest,revision,generation });
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(new SealPayload(key,action,digest,revision,generation),CoreJsonContext.Strict.SealPayload);
         return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,canonical));
     }
 
@@ -460,7 +460,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // Never issue a live app lease or make any changes while preparing the copy.
     private string TrialStamp(Decision input, Draft copy)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { input.Key,input.Change,copy });
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new TrialStampPayload(input.Key,input.Change,copy),CoreJsonContext.Strict.TrialStampPayload);
         return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,bytes));
     }
 

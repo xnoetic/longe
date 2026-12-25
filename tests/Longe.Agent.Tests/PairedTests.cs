@@ -10,7 +10,7 @@ namespace Longe.Agent.Tests;
 public sealed class PairedTests
 {
     private static readonly JsonElement Samples=JsonSerializer.Deserialize<JsonElement>(
-        File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"paired.json")),Wire.Json);
+        File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"paired.json")),TestWire.Json);
 
     public static IEnumerable<object[]> Cases()=>Samples.EnumerateObject().Select(row=>new object[]{row.Name});
 
@@ -20,7 +20,7 @@ public sealed class PairedTests
     {
         var row=Samples.GetProperty(key);
         var observed=await Run(key,row.GetProperty("input"));
-        var actual=JsonSerializer.SerializeToNode(observed,Wire.Json);
+        var actual=JsonSerializer.SerializeToNode(observed,TestWire.Json);
         var expected=JsonNode.Parse(row.GetProperty("facts").GetRawText());
         Assert.True(JsonNode.DeepEquals(expected,actual),$"{key} expected {expected} observed {actual}");
     }
@@ -38,10 +38,10 @@ public sealed class PairedTests
             Observe?.Invoke(turn);
             if (turn.Stage==Stage.Propose)
                 return Task.FromResult(new Completion("",[new("proposal",Contracts.Propose,
-                    Wire.Text(new Contracts.ProposalArgs(turn.Target!,"draft")))],new(1,1)));
+                    TestWire.Text(new Contracts.ProposalArgs(turn.Target!,"draft")))],new(1,1)));
             if (turn.Sources.Length!=0 && !turn.Messages.Any(l=>l.Role=="tool"))
             {
-                var calls=Calls.Select((c,i)=>new ToolCall(c,Contracts.Read,Wire.Text(
+                var calls=Calls.Select((c,i)=>new ToolCall(c,Contracts.Read,TestWire.Text(
                     new Contracts.ReadArgs(turn.Sources[i].Id)))).ToArray();
                 return Task.FromResult(new Completion("",calls,new(1,1)));
             }
@@ -112,7 +112,7 @@ public sealed class PairedTests
                 t.Grant(gap:null,write:false);
                 t.Send(Value("question"));
                 await t.Wait();
-                bool Visible()=>Wire.Text(driver.Requests.Last().Messages).Contains(Value("marker"),StringComparison.Ordinal);
+                bool Visible()=>TestWire.Text(driver.Requests.Last().Messages).Contains(Value("marker"),StringComparison.Ordinal);
                 var admitted=Visible();
                 t.Call("revoke",new SessionInput(t.Id),true);
                 t.Send(Value("question"));

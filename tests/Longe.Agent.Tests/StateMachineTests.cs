@@ -148,8 +148,8 @@ public sealed class StateMachineTests : IDisposable
         var row = new Charge("c1", "j1", "normal", GoClient.First, "go", "s1",
             100, 50, 0.01m, 0.25m, State: "blocked", ReservedAt: DateTimeOffset.UnixEpoch);
         var data = new Charging(1, owner, [row]);
-        var payload = new { data, digest = Wire.Digest(data) };
-        Wire.Write(Path.Combine(dir, "meter.json"), JsonSerializer.SerializeToUtf8Bytes(payload, Wire.Json));
+        var payload = new { data, digest = TestWire.Digest(data) };
+        Wire.Write(Path.Combine(dir, "meter.json"), JsonSerializer.SerializeToUtf8Bytes(payload, TestWire.Json));
 
         var ledger = new GoLedger(dir, owner, TimeProvider.System);
         Assert.Equal("UNSETTLED", Assert.Throws<DeskError>(() => ledger.RequireSettled()).Code);

@@ -42,7 +42,7 @@ internal sealed class ProjectBrowser(string root,string workspace)
         try
         {
             return ProjectFile.RootPath(root)==root &&
-                Wire.Digest(new {root,LocalPathProbe.Inspect(root).Identity})==workspace;
+                Wire.Digest(new WorkspaceScopePayload(root,LocalPathProbe.Inspect(root).Identity))==workspace;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DeskError) { return false; }
     }
@@ -283,12 +283,13 @@ public sealed partial class AgentDesk
     {
         try
         {
-            return JsonSerializer.SerializeToElement(operation switch
+            object payload=operation switch
             {
                 "files"=>Files(input.Input<FilesInput>()),
                 "find"=>Find(input.Input<FindInput>()),
                 _=>Preview(input.Input<PreviewInput>())
-            },Wire.Json);
+            };
+            return JsonSerializer.SerializeToElement(payload,AgentJsonContext.GetStrictTypeInfo(payload.GetType()));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
             ArgumentException or NotSupportedException) { throw new DeskError("STORAGE"); }
@@ -348,7 +349,7 @@ public sealed partial class AgentDesk
             return nodes.TryGetValue(Wire.RequireId(node),out var known) && known.Workspace==workspace ? known.Path :
                 throw new DeskError("STALE");
     }
-    private object Present(string workspace,ProjectBrowser.Row row,bool trail=false)
+    private BrowserEntryView Present(string workspace,ProjectBrowser.Row row,bool trail=false)
     {
         List<string>? parents=null;
         if (trail)
@@ -357,30 +358,30 @@ public sealed partial class AgentDesk
             for (var at=ProjectBrowser.Parent(row.Path);at.Length>0;at=ProjectBrowser.Parent(at))
                 parents.Insert(0,Issue(workspace,at));
         }
-        return new {id=row.Kind is "file" or "folder" ? Issue(workspace,row.Path) : null,row.Name,row.Path,row.Kind,
-            ignored=row.Ignored ? true : (bool?)null,row.Why,parents};
+        return new BrowserEntryView(row.Kind is "file" or "folder" ? Issue(workspace,row.Path) : null,row.Name,row.Path,row.Kind,
+            row.Ignored ? true : null,row.Why,parents?.ToArray());
     }
 
     private object Files(FilesInput input)
     {
         var (folder,workspace,reason)=Place(input.Session);
-        if (folder==null) return new {reason};
+        if (folder==null) return new BrowserUnavailableView(reason!);
         // Reading the top level again is how the page refreshes. Search then starts afresh too.
         if (input.Node==null) lock (nodeGate) walked=null;
         var path=input.Node==null ? "" : Resolve(workspace,input.Node);
         try
         {
             var level=folder.List(path,input.Ignored);
-            return new {workspace,path,entries=level.Rows.Select(r=>Present(workspace,r)),level.Truncated,level.Hidden};
+            return new BrowserFilesView(workspace,path,level.Rows.Select(r=>Present(workspace,r)).ToArray(),level.Truncated,level.Hidden);
         }
-        catch (FolderRefusal e) { return new {workspace,path,failure=e.Message}; }
+        catch (FolderRefusal e) { return new BrowserFailureView(workspace,path,e.Message); }
     }
 
     private object Find(FindInput input)
     {
         var query=Wire.Plain(input.Query,160,true).Trim();
         var (folder,workspace,reason)=Place(input.Session);
-        if (folder==null) return new {reason,input.Tag};
+        if (folder==null) return new BrowserFindUnavailableView(reason!,input.Tag);
         ProjectBrowser.Catalog? files=null;
         lock (nodeGate)
             if (walked is { } last && last.Workspace==workspace && Stopwatch.GetElapsedTime(last.At).TotalSeconds<4) files=last.Files;
@@ -389,8 +390,8 @@ public sealed partial class AgentDesk
             files=folder.Walk();
             lock (nodeGate) walked=(workspace,Stopwatch.GetTimestamp(),files);
         }
-        return new {workspace,matches=ProjectBrowser.Match(files.Rows,query).Select(r=>Present(workspace,r,true)),
-            files.Partial,input.Tag};
+        return new BrowserFindResultsView(workspace,ProjectBrowser.Match(files.Rows,query).Select(r=>Present(workspace,r,true)).ToArray(),
+            files.Partial,input.Tag);
     }
 
     // Only the owner's page can ask for contents. They are returned once and never recorded.

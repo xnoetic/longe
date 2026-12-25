@@ -649,7 +649,7 @@ public sealed partial class CompositionLoader
         {
             try
             {
-                instance = Activator.CreateInstance(configType)!;
+                instance = ConfigBinder.CreateDefault(configType);
             }
             catch (MissingMethodException ex)
             {
@@ -663,7 +663,7 @@ public sealed partial class CompositionLoader
             try
             {
                 instance = ConfigBinder.BindYaml(configYaml, configType)
-                    ?? Activator.CreateInstance(configType)!;
+                    ?? ConfigBinder.CreateDefault(configType);
             }
             catch (YamlException ex)
             {

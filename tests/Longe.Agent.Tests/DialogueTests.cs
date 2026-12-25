@@ -19,7 +19,7 @@ public sealed class DialogueTests
     }
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(1,1));
     private static Func<Turn,Completion> Use(string name,object args)=>turn=>new("",
-        [new("c"+turn.Messages.Length,name,JsonSerializer.Serialize(args,Wire.Json))],new(1,1));
+        [new("c"+turn.Messages.Length,name,JsonSerializer.Serialize(args,TestWire.Json))],new(1,1));
     private static object List(params (string Text,string Status)[] rows)=>new {items=rows.Select(r=>new {text=r.Text,status=r.Status})};
     private static readonly object Where=new {questions=new object[]
     {
@@ -45,7 +45,7 @@ public sealed class DialogueTests
     [Fact]
     public async Task S37_TodoListIsRecordedWholeAndAcceptsTheTextForm()
     {
-        var rows=JsonSerializer.Serialize(new[]{new {text="核对",status="completed"},new {text="成稿",status="completed"}},Wire.Json);
+        var rows=JsonSerializer.Serialize(new[]{new {text="核对",status="completed"},new {text="成稿",status="completed"}},TestWire.Json);
         var model=new Scripted(Use(Dialogue.Todo,List(("核对","in_progress"),("成稿","pending"))),
             Use(Dialogue.Todo,new {items=rows}),Say("好了"));
         await using var t=new TestSession([model]);
@@ -277,8 +277,8 @@ public sealed class DialogueTests
         };
         var model=new Scripted(
             turn=>new("我先记下进度，再向你确认范围。",[
-                new("c-todo",Dialogue.Todo,JsonSerializer.Serialize(List(("核对范围","in_progress")),Wire.Json)),
-                new("c-ask",Dialogue.Ask,JsonSerializer.Serialize(askArgs,Wire.Json))
+                new("c-todo",Dialogue.Todo,JsonSerializer.Serialize(List(("核对范围","in_progress")),TestWire.Json)),
+                new("c-ask",Dialogue.Ask,JsonSerializer.Serialize(askArgs,TestWire.Json))
             ],new(1,1)),
             Say("已按你选的范围继续。"));
         await using var t=new TestSession([model]);
@@ -295,7 +295,7 @@ public sealed class DialogueTests
         Assert.Contains("旧提示文案",first.GetProperty("counterexample").GetString());
         // Overlong counterexample (> 240 chars) is rejected.
         var tooLong=JsonSerializer.Serialize(new {questions=new[]{new {question="q",options=new[]{
-            new {label="A",counterexample=new string('反',241)},new {label="B",counterexample="短"}}}}},Wire.Json);
+            new {label="A",counterexample=new string('反',241)},new {label="B",counterexample="短"}}}}},TestWire.Json);
         Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Throws<ModelError>(()=>Dialogue.Questions(new("c",Dialogue.Ask,tooLong))).Code);
 
         // R-27. The lead stays in the record with the question, not only while the task waits.

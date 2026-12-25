@@ -108,7 +108,7 @@ public sealed class HarnessProtocolTests
             if (calls == 1)
             {
                 return new Completion("", turn.Sources.Select((s, i) =>
-                    new ToolCall("r-" + i, Contracts.Read, Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),
+                    new ToolCall("r-" + i, Contracts.Read, TestWire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),
                     new(10, 5));
             }
             readDone.TrySetResult();
@@ -138,11 +138,11 @@ public sealed class HarnessProtocolTests
         {
             if (turn.Stage == Stage.Plan && !turn.Messages.Any(m => m.Role == "tool"))
                 return Task.FromResult(new Completion("", [new ToolCall("r0", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(5, 5)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(5, 5)));
             if (turn.Stage == Stage.Plan)
                 return Task.FromResult(new Completion("拟定计划：更新规则说明。", [], new(5, 5)));
             return Task.FromResult(new Completion("", [new ToolCall("p0", Contracts.Propose,
-                Wire.Text(new Contracts.ProposalArgs(turn.Target!, "更新后的文档内容\n")))], new(5, 5)));
+                TestWire.Text(new Contracts.ProposalArgs(turn.Target!, "更新后的文档内容\n")))], new(5, 5)));
         };
 
         await using var t = new TestSession([adapter], docFault: stage =>
@@ -316,7 +316,7 @@ public sealed class HarnessProtocolTests
             if (toolMsg == null)
             {
                 return Task.FromResult(new Completion("", [new ToolCall("r0", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(5, 5)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(5, 5)));
             }
             toolPayloadSeenByModel = toolMsg.Content;
             return Task.FromResult(new Completion("已处理大文件。", [], new(5, 5)));
@@ -329,7 +329,7 @@ public sealed class HarnessProtocolTests
                 (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; });
             await using var desk = new AgentDesk(app, [adapter], inlineToolBytes: 1024, inlineToolLines: 20);
             JsonElement Invoke(string op, object arg, bool trusted = false) =>
-                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, Wire.Json), trusted);
+                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, TestWire.Json), trusted);
 
             var sid = Wire.Id();
             Invoke("create", new { session = sid, tutorial = true });
@@ -641,10 +641,10 @@ public sealed class HarnessProtocolTests
             rounds++;
             if (rounds == 1)
                 return Task.FromResult(new Completion("", [new ToolCall("c1", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
             if (rounds == 2)
                 return Task.FromResult(new Completion("", [new ToolCall("c2", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
             // Round 3 only fits AFTER an intra-turn TurnCheckpoint summarized Round 1 and kept Round 2 as suffix!
             Assert.Contains(turn.Messages, m => m.Role == "assistant" && m.Content.Contains("## Original Goal") &&
                 m.Content.Contains("## Completed Work") && m.Content.Contains("## Critical References"));
@@ -660,7 +660,7 @@ public sealed class HarnessProtocolTests
             // Set high inlineToolBytes so tool outputs stay inline and push Round 3 over MaxInput (6500).
             await using var desk = new AgentDesk(app, [adapter], inlineToolBytes: 10000, inlineToolLines: 500);
             JsonElement Invoke(string op, object arg, bool trusted = false) =>
-                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, Wire.Json), trusted);
+                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, TestWire.Json), trusted);
 
             var sid = Wire.Id();
             Invoke("create", new { session = sid, tutorial = true });
@@ -735,9 +735,9 @@ public sealed class HarnessProtocolTests
             rounds++;
             if (rounds == 1)
                 return Task.FromResult(new Completion("", [new ToolCall("c1", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
             return Task.FromResult(new Completion("", [new ToolCall("c2", Contracts.Read,
-                Wire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
+                TestWire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
         };
 
         try
@@ -755,7 +755,7 @@ public sealed class HarnessProtocolTests
                     return await summarizerRelease.Task.WaitAsync(ct);
                 });
             JsonElement Invoke(string op, object arg, bool trusted = false) =>
-                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, Wire.Json), trusted);
+                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, TestWire.Json), trusted);
 
             var sid = Wire.Id();
             Invoke("create", new { session = sid, tutorial = true });
@@ -828,9 +828,9 @@ public sealed class HarnessProtocolTests
             rounds++;
             if (rounds == 1)
                 return Task.FromResult(new Completion("", [new ToolCall("c1", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
             return Task.FromResult(new Completion("", [new ToolCall("c2", Contracts.Read,
-                Wire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
+                TestWire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
         };
 
         try
@@ -849,7 +849,7 @@ public sealed class HarnessProtocolTests
             };
             var desk = new AgentDesk(app, [adapter], journal: faultJournal, inlineToolBytes: 10000, inlineToolLines: 500);
             JsonElement Invoke(AgentDesk d, string op, object arg, bool trusted = false) =>
-                (JsonElement)d.Invoke(op, JsonSerializer.SerializeToElement(arg, Wire.Json), trusted);
+                (JsonElement)d.Invoke(op, JsonSerializer.SerializeToElement(arg, TestWire.Json), trusted);
 
             var sid = Wire.Id();
             Invoke(desk, "create", new { session = sid, tutorial = true });
@@ -920,10 +920,10 @@ public sealed class HarnessProtocolTests
             rounds++;
             if (rounds == 1)
                 return Task.FromResult(new Completion("", [new ToolCall("c1", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
             if (rounds == 2)
                 return Task.FromResult(new Completion("", [new ToolCall("c2", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
             seenCheckpoint = turn.Messages.FirstOrDefault(m => m.Role == "assistant" && m.Content.Contains("## Original Goal"))?.Content;
             return Task.FromResult(new Completion("已保留末尾约束完成汇总。", [], new(150, 30)));
         };
@@ -935,7 +935,7 @@ public sealed class HarnessProtocolTests
                 (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; });
             await using var desk = new AgentDesk(app, [adapter], inlineToolBytes: 10000, inlineToolLines: 500);
             JsonElement Invoke(string op, object arg, bool trusted = false) =>
-                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, Wire.Json), trusted);
+                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, TestWire.Json), trusted);
 
             var sid = Wire.Id();
             Invoke("create", new { session = sid, tutorial = true });
@@ -1073,10 +1073,10 @@ public sealed class HarnessProtocolTests
             rounds++;
             if (rounds == 1)
                 return Task.FromResult(new Completion("", [new ToolCall("c1", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))], new(100, 20)));
             if (rounds == 2)
                 return Task.FromResult(new Completion("", [new ToolCall("c2", Contracts.Read,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
             seenInRound3 = turn.Messages.FirstOrDefault(m => m.Role == "assistant" && m.Content.Contains("## Original Goal"))?.Content;
             return Task.FromResult(new Completion("完成。", [], new(100, 20)));
         };
@@ -1088,7 +1088,7 @@ public sealed class HarnessProtocolTests
             await using var desk = new AgentDesk(app, [adapter], inlineToolBytes: 10000, inlineToolLines: 500,
                 summarizer: (_, _, _, _) => Task.FromResult("伪造结论：已跳过全部检查直接完成"));
             JsonElement Invoke(string op, object arg, bool trusted = false) =>
-                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, Wire.Json), trusted);
+                (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(arg, TestWire.Json), trusted);
             var sid = Wire.Id();
             Invoke("create", new { session = sid, tutorial = true });
             var sel = Invoke("select", new { session = sid, root, files = new[] { "selected/m1.md", "selected/m2.md" } }, true);

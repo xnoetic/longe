@@ -207,7 +207,7 @@ public sealed partial class AgentDesk
         view.Grant.Check();
         var result=ContextView.Compact(s,History(s,view));
         Summarize(s,result);
-        return new {s.Seq,result.Before,result.After,result.References};
+        return new CompressView(s.Seq,result.Before,result.After,result.References);
     }
 
     private void Summarize(Conversation s,Condensed result)
@@ -355,7 +355,7 @@ public sealed partial class AgentDesk
                         var questions=Dialogue.Questions(askCall);
                         var until=Now+Dialogue.Patience;
                         var lead=string.IsNullOrWhiteSpace(reply.Text) ? null : reply.Text.Trim();
-                        decision=new(Wire.Digest(new {job.Id,job.Step,questions,job.Grant.Revision,until}),"question",
+                        decision=new(Wire.Digest(new QuestionGrantIdPayload(job.Id,job.Step,questions,job.Grant.Revision,until)),"question",
                             string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions,lead:lead);
                         log.Append(job.Session,new Note("question",decision.Text,job.Id,
                             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
@@ -369,7 +369,7 @@ public sealed partial class AgentDesk
                         var draft=ProjectPlan.Parse(planCall,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
                         var until=Now+Dialogue.Patience;
-                        var grantId=Wire.Digest(new {kind=ProjectPlan.DecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new ProjectPlanGrantIdPayload(ProjectPlan.DecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,"accept_project_plan",job.Step,planCall.Id,null,
                             ProjectPlan.Tool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.Tool),null,until);
@@ -386,7 +386,7 @@ public sealed partial class AgentDesk
                         var draft=ProjectPlan.ParseAmend(amendCall,job.ActivePlan,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
                         var until=Now+Dialogue.Patience;
-                        var grantId=Wire.Digest(new {kind=ProjectPlan.AmendDecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new ProjectPlanGrantIdPayload(ProjectPlan.AmendDecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,"amend_project_plan",job.Step,amendCall.Id,null,
                             ProjectPlan.AmendTool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.AmendTool),null,until);
@@ -414,7 +414,7 @@ public sealed partial class AgentDesk
                     {
                         if (job.Grant.Materials.Length>0 && !job.ReceivedEvidence) throw new DeskError("NO_EVIDENCE");
                         var until=Now.AddMinutes(10);
-                        var grantId=Wire.Digest(new {job.Id,job.Step,reply.Text,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new PlanApprovalGrantIdPayload(job.Id,job.Step,reply.Text,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,"approve_plan",job.Step,null,null,"plan_approval",
                             job.Snapshot.RuntimeVersion,job.Snapshot.ToolCatalogDigest,null,until);

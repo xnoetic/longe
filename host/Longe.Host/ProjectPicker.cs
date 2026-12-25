@@ -61,7 +61,7 @@ internal static class ProjectPicker
         _=await center.DecideAsync(request);
         var root=await RunAsync(ProjectPrompt,token);
         _=await center.DecideAsync(request);
-        return Results.Json(new {root});
+        return Results.Json(new RootPayload(root), HostJsonContext.Strict.RootPayload);
     }
 
     // The chooser's answer is a suggestion; every later step checks the folder again. Empty when cancelled.

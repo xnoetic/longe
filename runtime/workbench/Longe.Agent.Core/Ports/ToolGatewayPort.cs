@@ -212,7 +212,9 @@ public sealed class DefaultToolGateway : IToolGatewayPort
         var payloadSha256 = CoreDigest.CanonicalJsonSha256(request.ArgumentsJson);
         var idempotencyKey = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
             ? request.IdempotencyKey!
-            : CoreDigest.ObjectSha256(new { request.SessionId, request.TaskId, request.ToolCallId, request.ToolName, payloadSha256 })[..32];
+            : CoreDigest.ObjectSha256(
+                new ToolIdempotencyPayload(request.SessionId, request.TaskId, request.ToolCallId, request.ToolName, payloadSha256),
+                AgentCoreJsonContext.Strict.ToolIdempotencyPayload)[..32];
 
         // R-2: Write / side-effect tools must pause behind a confirmation card bound to version & payload SHA-256.
         if (descriptor.IsWriteOrSideEffect)
@@ -314,15 +316,11 @@ public sealed class DefaultToolGateway : IToolGatewayPort
         // R-2.4: Enterprise version conflict invalidates the old card and re-issues a fresh confirmation card.
         if (raw.VersionConflict && descriptor.IsWriteOrSideEffect)
         {
-            var freshIdempotency = CoreDigest.ObjectSha256(new
-            {
-                request.SessionId,
-                request.TaskId,
-                request.ToolCallId,
-                request.ToolName,
-                payloadSha256,
-                version = raw.LatestObjectVersion ?? "conflict-retry"
-            })[..32];
+            var freshIdempotency = CoreDigest.ObjectSha256(
+                new ToolRetryIdempotencyPayload(
+                    request.SessionId, request.TaskId, request.ToolCallId, request.ToolName,
+                    payloadSha256, raw.LatestObjectVersion ?? "conflict-retry"),
+                AgentCoreJsonContext.Strict.ToolRetryIdempotencyPayload)[..32];
 
             var freshCard = BuildConfirmationCard(
                 request.SessionId,
@@ -410,17 +408,9 @@ public sealed class DefaultToolGateway : IToolGatewayPort
         string payloadSha256,
         string idempotencyKey)
     {
-        var cardId = CoreDigest.ObjectSha256(new
-        {
-            sessionId,
-            taskId,
-            toolCallId,
-            toolName,
-            targetRef,
-            expectedVersion,
-            payloadSha256,
-            idempotencyKey
-        })[..32];
+        var cardId = CoreDigest.ObjectSha256(
+            new CardIdPayload(sessionId, taskId, toolCallId, toolName, targetRef, expectedVersion, payloadSha256, idempotencyKey),
+            AgentCoreJsonContext.Strict.CardIdPayload)[..32];
 
         return new ConfirmationCardProposal(
             CardId: cardId,

@@ -23,7 +23,7 @@ public sealed class ColdReviewTests
 
     private static Func<Turn,CancellationToken,Task<Completion>> Use(params (string Name,object Args)[] calls)=>
         (turn,_) => Task.FromResult(new Completion("",
-            calls.Select((c,i)=>new ToolCall($"cr-{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,Wire.Json))).ToArray(),
+            calls.Select((c,i)=>new ToolCall($"cr-{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),
             new(10,5)));
 
     private static async Task<JsonElement> WaitColdReviewDone(TestSession t,string reviewId)

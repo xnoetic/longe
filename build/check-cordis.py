@@ -69,6 +69,27 @@ REVIEWED = {
     # Settle each timer waiter and drop calls after owner disposal.
     "web/vendor/timer/src/index.ts":
         "74ae52800527a3534170e8981cc723c788ca8bd7612f92a28ae7760ca9587a41",
+    # #239 / M12 P4. Compile-time config adapter registry + NativeAOT zero-warning feature-switch gates.
+    "src/Cordis.Loader/CompositionLoader.cs":
+        "deecdc35f1dc92a024d035fca67af287a76048e80f70ce8cd32647b8057e3e57",
+    "src/Cordis.Loader/ConfigBinder.cs":
+        "e288b3743dc02dee6b59f149c6cc2d48de0c2d7b9763f0df2d3f4ac39ee8f508",
+    "src/Cordis.Loader/ConfigSchemaCollector.cs":
+        "c3e7574cde6b770a28ecd8017fafff86881991f5811398d766b152a5e9c46bea",
+    "src/Cordis.Loader/ConfigTypeProjector.cs":
+        "5a2fb846fc1c4660d9a663f232052096efa9c9188613ccc719412b4a9b54d06d",
+    "src/Cordis.Loader/ConfigValidation.cs":
+        "e0433801b919512c24c1e8862708abcf5a516ed228ab719a0c0eb8266682fd07",
+    "src/Cordis.Loader/PluginCatalog.cs":
+        "2bfe005fc5ca4290abee130e947e93f401df14886526303ed5a236423dfcfa43",
+    "src/Cordis.Loader/PluginCatalogIntrospection.cs":
+        "ef85ec938647bc27fb8c3bc3a96d859f1f1ad6e3f0112289778424280c3f1835",
+    "src/Cordis.Loader/VolatileConfig.cs":
+        "ae58aa28db78afddce8f13d8a017383ccbe30a8a479740fc2961185309122377",
+    "src/Cordis/VolatileRef.cs":
+        "2feac33fee6cd3deb5a84ed09f55b6e3232a0ec66220ab805a4e55c91fca64ff",
+    "tests/Cordis.Loader.Tests/Cordis.Loader.Tests.csproj":
+        "2836bae9ecf0b7ce08b103c1b6a4800b4af70119777da597f7d1464745434255",
 }
 
 

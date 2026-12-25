@@ -71,8 +71,8 @@ internal sealed class LoopbackGo : IAsyncDisposable
         return new {usage=new {rolling=Meter("rolling"),weekly=Meter("weekly"),monthly=Meter("monthly")}};
     }
     internal static string Event(string model,object delta,string? finish=null)
-        =>"data: "+Wire.Text(new {id="frame",model,choices=new[]{new {index=0,delta,finish_reason=finish}}})+"\r\n\r\n";
-    internal static string Final(string model,string plan="go")=>"data: "+Wire.Text(new {id="frame",model,
+        =>"data: "+TestWire.Text(new {id="frame",model,choices=new[]{new {index=0,delta,finish_reason=finish}}})+"\r\n\r\n";
+    internal static string Final(string model,string plan="go")=>"data: "+TestWire.Text(new {id="frame",model,
         choices=Array.Empty<object>(),usage=new {cost=0,opencode=new {billing_source=plan,list_cost=.00003m,
             allowance=.00003m,tokens=new {input=68,output=22,reasoning=10,cache_read=12,cache_write_5m=0,cache_write_1h=0}}}})+
         "\n\ndata: [DONE]\n\n";
@@ -103,9 +103,9 @@ internal sealed class LoopbackGo : IAsyncDisposable
                 else if (path=="/v1/models")
                 {
                     Metadata.Enqueue((path,session));
-                    output=Wire.Text(new{data=new[]{CatalogRow(GoClient.First),CatalogRow(GoClient.Second)}});
+                    output=TestWire.Text(new{data=new[]{CatalogRow(GoClient.First),CatalogRow(GoClient.Second)}});
                 }
-                else if (path=="/v1/usage") { Metadata.Enqueue((path,session)); Interlocked.Increment(ref Probes); output=Wire.Text(Windows()); }
+                else if (path=="/v1/usage") { Metadata.Enqueue((path,session)); Interlocked.Increment(ref Probes); output=TestWire.Text(Windows()); }
                 else if (path=="/openai/v1/chat/completions" && request.HttpMethod=="POST")
                 {
                     using var body=await JsonDocument.ParseAsync(request.InputStream);
@@ -127,7 +127,7 @@ internal sealed class LoopbackGo : IAsyncDisposable
                         using var index=JsonDocument.Parse(head[head.IndexOf("[{",StringComparison.Ordinal)..]);
                         var material=index.RootElement[0].GetProperty("materialId").GetString();
                         var call=new {index=0,id="controlled",type="function",function=new
-                            { name=Contracts.Read,arguments=Wire.Text(new {materialId=material}) }};
+                            { name=Contracts.Read,arguments=TestWire.Text(new {materialId=material}) }};
                         output=Event(model,new {reasoning_content="PRIVATE_FIXTURE",tool_calls=new[]{call}},"tool_calls")+Final(model);
                     }
                     else output=Broken ? Event(model,new {content="半截"}) : Say(model);

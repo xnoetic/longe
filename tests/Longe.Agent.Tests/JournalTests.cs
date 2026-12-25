@@ -17,7 +17,7 @@ public sealed class JournalTests : IDisposable
         var s=log.Create(id);
         var cursor=Path.Combine(store,id+".head");
         var original=File.ReadAllBytes(cursor);
-        File.WriteAllText(cursor,Wire.Text(new {version=1,owner=Owner,session=id,seq=9,hash=s.Head}));
+        File.WriteAllText(cursor,TestWire.Text(new {version=1,owner=Owner,session=id,seq=9,hash=s.Head}));
         Assert.Throws<DeskError>(()=>log.Read(id));
         File.WriteAllBytes(cursor,original);
         var lease=Path.Combine(store,"writer.lock");

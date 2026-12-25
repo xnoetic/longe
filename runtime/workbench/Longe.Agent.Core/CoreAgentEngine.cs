@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Core;
@@ -9,6 +10,7 @@ namespace Longe.Agent.Core;
 // Portable core agent engine built strictly on the 6 decoupled ports + ICoreModelClient.
 // Zero dependency on Longe.LocalStorage, OS keychain, or local filesystem project directories.
 
+[JsonConverter(typeof(CoreTurnStatusJson))]
 public enum CoreTurnStatus
 {
     Completed = 0,
@@ -20,6 +22,8 @@ public enum CoreTurnStatus
     // R-2: Same requestId replayed while the original turn has not reached a terminal receipt yet.
     InProgress = 6
 }
+
+internal sealed class CoreTurnStatusJson() : JsonStringEnumConverter<CoreTurnStatus>(JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
 public sealed record CoreInterviewOption(
     string Label,
@@ -205,7 +209,7 @@ public sealed class CoreAgentEngine
             CoreTurnResult? replayed = null;
             try
             {
-                replayed = JsonSerializer.Deserialize<CoreTurnResult>(existingReceipt.ResultJson, CoreDigest.Json);
+                replayed = JsonSerializer.Deserialize(existingReceipt.ResultJson, AgentCoreJsonContext.Strict.CoreTurnResult);
             }
             catch (JsonException)
             {
@@ -330,21 +334,14 @@ public sealed class CoreAgentEngine
                 watermark);
         }
 
-        var taskId = CoreDigest.ObjectSha256(new
-        {
-            request.Partition,
-            request.SessionId,
-            request.RequestId,
-            at = clock.GetUtcNow().UtcTicks
-        })[..32];
+        var taskId = CoreDigest.ObjectSha256(
+            new TaskIdPayload(request.Partition, request.SessionId, request.RequestId, clock.GetUtcNow().UtcTicks),
+            AgentCoreJsonContext.Strict.TaskIdPayload)[..32];
 
         // Persist hash-chained turn_accepted entry with optimistic revision check.
-        var acceptPayload = JsonSerializer.Serialize(new
-        {
-            userText = request.UserText,
-            modelAlias = request.ModelAlias,
-            skippedHighSensitivityMemories = assembled.SkippedHighSensitivityMemoryCount
-        }, CoreDigest.Json);
+        var acceptPayload = JsonSerializer.Serialize(
+            new TurnAcceptedPayload(request.UserText, request.ModelAlias, assembled.SkippedHighSensitivityMemoryCount),
+            AgentCoreJsonContext.Strict.TurnAcceptedPayload);
 
         var accepted = await storage.Sessions.AppendEntryAsync(
             request.Partition,
@@ -465,7 +462,7 @@ public sealed class CoreAgentEngine
                 var append = await AppendDurableAsync(
                     ctx,
                     kind: "confirmation_rejected",
-                    payloadJson: JsonSerializer.Serialize(new { decision.CardId, decision.Reason }, CoreDigest.Json),
+                    payloadJson: JsonSerializer.Serialize(new CardRejectedPayload(decision.CardId, decision.Reason), AgentCoreJsonContext.Strict.CardRejectedPayload),
                     ct: CancellationToken.None).ConfigureAwait(false);
 
                 var rejectedResult = new CoreTurnResult(
@@ -495,14 +492,9 @@ public sealed class CoreAgentEngine
             await AppendDurableAsync(
                 ctx,
                 kind: "confirmation_approved",
-                payloadJson: JsonSerializer.Serialize(new
-                {
-                    card.CardId,
-                    card.ToolName,
-                    card.TargetRef,
-                    card.ExpectedVersion,
-                    card.IdempotencyKey
-                }, CoreDigest.Json),
+                payloadJson: JsonSerializer.Serialize(new CardApprovedPayload(
+                    card.CardId, card.ToolName, card.TargetRef, card.ExpectedVersion, card.IdempotencyKey),
+                    AgentCoreJsonContext.Strict.CardApprovedPayload),
                 ct: CancellationToken.None).ConfigureAwait(false);
 
             ToolExecutionResult toolResult;
@@ -551,12 +543,9 @@ public sealed class CoreAgentEngine
                 await AppendDurableAsync(
                     ctx,
                     kind: "confirmation_reissued",
-                    payloadJson: JsonSerializer.Serialize(new
-                    {
-                        oldCardId = card.CardId,
-                        newCardId = freshCard.CardId,
-                        latestVersion = toolResult.LatestObjectVersion
-                    }, CoreDigest.Json),
+                    payloadJson: JsonSerializer.Serialize(new CardReissuedPayload(
+                        card.CardId, freshCard.CardId, toolResult.LatestObjectVersion),
+                        AgentCoreJsonContext.Strict.CardReissuedPayload),
                     ct: CancellationToken.None).ConfigureAwait(false);
 
                 // Stage the fresh card only after the reissue entry is durable.
@@ -644,7 +633,7 @@ public sealed class CoreAgentEngine
             await AppendDurableAsync(
                 ctx,
                 kind: "interview_answered",
-                payloadJson: JsonSerializer.Serialize(new { answer.InterviewId, answerText }, CoreDigest.Json),
+                payloadJson: JsonSerializer.Serialize(new InterviewAnswerPayload(answer.InterviewId, answerText), AgentCoreJsonContext.Strict.InterviewAnswerPayload),
                 ct: ct).ConfigureAwait(false);
 
             ctx.Messages.Add(new CoreModelMessage("assistant", suspended.AssistantLeadText, [suspended.AskToolCall]));
@@ -733,13 +722,9 @@ public sealed class CoreAgentEngine
                 ErrorMessage: extracted.BlockReason);
         }
 
-        var reviewTaskId = CoreDigest.ObjectSha256(new
-        {
-            partition,
-            sessionId,
-            reviewerModelAlias,
-            at = clock.GetUtcNow().UtcTicks
-        })[..32];
+        var reviewTaskId = CoreDigest.ObjectSha256(
+            new ReviewTaskIdPayload(partition, sessionId, reviewerModelAlias, clock.GetUtcNow().UtcTicks),
+            AgentCoreJsonContext.Strict.ReviewTaskIdPayload)[..32];
 
         // Strictly zero prior history and zero personal memory in the model request (D-90 Q3).
         var response = await modelClient.CompleteAsync(
@@ -768,12 +753,9 @@ public sealed class CoreAgentEngine
                 sessionId,
                 snapshot.Revision,
                 kind: "cold_review_completed",
-                payloadJson: JsonSerializer.Serialize(new
-                {
-                    reviewerModelAlias,
-                    watermark = extracted.ServerPackage?.SessionWatermark.ToString(),
-                    reviewText = response.Text
-                }, CoreDigest.Json),
+                payloadJson: JsonSerializer.Serialize(new ColdReviewPayload(
+                    reviewerModelAlias, extracted.ServerPackage?.SessionWatermark.ToString(), response.Text),
+                    AgentCoreJsonContext.Strict.ColdReviewPayload),
                 taskId: reviewTaskId,
                 ct: ct).ConfigureAwait(false);
         }
@@ -820,7 +802,7 @@ public sealed class CoreAgentEngine
                 await AppendTerminalAsync(
                     ctx,
                     "turn_failed",
-                    JsonSerializer.Serialize(new { code = "TAINT_BLOCKED" }, CoreDigest.Json)).ConfigureAwait(false);
+                    JsonSerializer.Serialize(new CodeOnlyPayload("TAINT_BLOCKED"), AgentCoreJsonContext.Strict.CodeOnlyPayload)).ConfigureAwait(false);
 
                 var blocked = new CoreTurnResult(
                     Status: CoreTurnStatus.Rejected,
@@ -885,17 +867,15 @@ public sealed class CoreAgentEngine
                 await AppendDurableAsync(
                     ctx,
                     kind: "assistant_message",
-                    payloadJson: JsonSerializer.Serialize(new { text = response.Text }, CoreDigest.Json),
+                    payloadJson: JsonSerializer.Serialize(new TextOnlyPayload(response.Text), AgentCoreJsonContext.Strict.TextOnlyPayload),
                     ct: ct).ConfigureAwait(false);
 
                 await AppendDurableAsync(
                     ctx,
                     kind: "turn_completed",
-                    payloadJson: JsonSerializer.Serialize(new
-                    {
-                        inputTokens = response.Usage.InputTokens,
-                        outputTokens = response.Usage.OutputTokens
-                    }, CoreDigest.Json),
+                    payloadJson: JsonSerializer.Serialize(new UsagePayload(
+                        response.Usage.InputTokens, response.Usage.OutputTokens),
+                        AgentCoreJsonContext.Strict.UsagePayload),
                     ct: ct).ConfigureAwait(false);
 
                 var completed = new CoreTurnResult(
@@ -935,20 +915,16 @@ public sealed class CoreAgentEngine
                     continue;
                 }
 
-                var interviewId = CoreDigest.ObjectSha256(new
-                {
-                    ctx.Request.SessionId,
-                    ctx.TaskId,
-                    askCall.CallId,
-                    questions
-                })[..32];
+                var interviewId = CoreDigest.ObjectSha256(
+                    new InterviewIdPayload(ctx.Request.SessionId, ctx.TaskId, askCall.CallId, questions!),
+                    AgentCoreJsonContext.Strict.InterviewIdPayload)[..32];
 
                 var proposal = new CoreInterviewProposal(interviewId, ctx.Request.SessionId, ctx.TaskId, askCall.CallId, questions!);
 
                 await AppendDurableAsync(
                     ctx,
                     kind: "interview_requested",
-                    payloadJson: JsonSerializer.Serialize(new { interviewId, questionCount = questions!.Count }, CoreDigest.Json),
+                    payloadJson: JsonSerializer.Serialize(new InterviewRequestedPayload(interviewId, questions!.Count), AgentCoreJsonContext.Strict.InterviewRequestedPayload),
                     ct: ct).ConfigureAwait(false);
 
                 // Register the pause only after it is durable, so a failed append never leaves a resumable orphan.
@@ -997,14 +973,9 @@ public sealed class CoreAgentEngine
                     await AppendDurableAsync(
                         ctx,
                         kind: "confirmation_requested",
-                        payloadJson: JsonSerializer.Serialize(new
-                        {
-                            card.CardId,
-                            card.ToolName,
-                            card.TargetRef,
-                            card.ExpectedVersion,
-                            card.PayloadSha256
-                        }, CoreDigest.Json),
+                        payloadJson: JsonSerializer.Serialize(new CardRequestedPayload(
+                            card.CardId, card.ToolName, card.TargetRef, card.ExpectedVersion, card.PayloadSha256),
+                            AgentCoreJsonContext.Strict.CardRequestedPayload),
                         ct: ct).ConfigureAwait(false);
 
                     // Register only after the request entry is durable. Calls later in this step are not executed;
@@ -1044,13 +1015,9 @@ public sealed class CoreAgentEngine
                     await AppendDurableAsync(
                         ctx,
                         kind: "tool_self_heal",
-                        payloadJson: JsonSerializer.Serialize(new
-                        {
-                            call.CallId,
-                            call.ToolName,
-                            errorCode = selfHealErrorCode,
-                            effectiveSensitivity = toolResult.EffectiveSensitivity.ToString()
-                        }, CoreDigest.Json),
+                        payloadJson: JsonSerializer.Serialize(new ToolSelfHealPayload(
+                            call.CallId, call.ToolName, selfHealErrorCode, toolResult.EffectiveSensitivity.ToString()),
+                            AgentCoreJsonContext.Strict.ToolSelfHealPayload),
                         raiseWatermark: ctx.Watermark,
                         ct: ct).ConfigureAwait(false);
                     continue;
@@ -1069,14 +1036,9 @@ public sealed class CoreAgentEngine
                 await AppendDurableAsync(
                     ctx,
                     kind: "tool_result",
-                    payloadJson: JsonSerializer.Serialize(new
-                    {
-                        call.CallId,
-                        call.ToolName,
-                        succeeded = toolResult.Succeeded,
-                        errorCode = toolResult.ErrorCode,
-                        effectiveSensitivity = toolResult.EffectiveSensitivity.ToString()
-                    }, CoreDigest.Json),
+                    payloadJson: JsonSerializer.Serialize(new ToolResultPayload(
+                        call.CallId, call.ToolName, toolResult.Succeeded, toolResult.ErrorCode, toolResult.EffectiveSensitivity.ToString()),
+                        AgentCoreJsonContext.Strict.ToolResultPayload),
                     raiseWatermark: ctx.Watermark,
                     ct: ct).ConfigureAwait(false);
             }
@@ -1098,7 +1060,7 @@ public sealed class CoreAgentEngine
         await AppendTerminalAsync(
             ctx,
             "turn_stopped",
-            JsonSerializer.Serialize(new { reason = "explicit_stop" }, CoreDigest.Json)).ConfigureAwait(false);
+            JsonSerializer.Serialize(new ReasonPayload("explicit_stop"), AgentCoreJsonContext.Strict.ReasonPayload)).ConfigureAwait(false);
 
         var stopped = new CoreTurnResult(
             Status: CoreTurnStatus.Stopped,
@@ -1123,7 +1085,7 @@ public sealed class CoreAgentEngine
         await AppendTerminalAsync(
             ctx,
             "turn_failed",
-            JsonSerializer.Serialize(new { errorCode, errorMessage }, CoreDigest.Json)).ConfigureAwait(false);
+            JsonSerializer.Serialize(new ErrorPayload(errorCode, errorMessage), AgentCoreJsonContext.Strict.ErrorPayload)).ConfigureAwait(false);
 
         var failed = new CoreTurnResult(
             Status: CoreTurnStatus.Failed,
@@ -1211,16 +1173,10 @@ public sealed class CoreAgentEngine
         AppendTerminalAsync(
             ctx,
             "write_outcome",
-            JsonSerializer.Serialize(new
-            {
-                card.CardId,
-                card.ToolName,
-                card.TargetRef,
-                card.IdempotencyKey,
-                outcome,
-                errorCode = result?.ErrorCode,
-                effectiveSensitivity = result?.EffectiveSensitivity.ToString()
-            }, CoreDigest.Json),
+            JsonSerializer.Serialize(new WriteOutcomePayload(
+                card.CardId, card.ToolName, card.TargetRef, card.IdempotencyKey,
+                outcome, result?.ErrorCode, result?.EffectiveSensitivity.ToString()),
+                AgentCoreJsonContext.Strict.WriteOutcomePayload),
             ctx.Watermark);
 
     /// <summary>
@@ -1304,7 +1260,7 @@ public sealed class CoreAgentEngine
                 ctx.TaskId,
                 ctx.AcceptedSeq,
                 status,
-                JsonSerializer.Serialize(result, CoreDigest.Json)),
+                JsonSerializer.Serialize(result, AgentCoreJsonContext.Strict.CoreTurnResult)),
             ct);
 
     private static List<CoreModelMessage> BuildConversationMessages(IReadOnlyList<AgentSessionEntry> entries)
@@ -1352,7 +1308,7 @@ public sealed class CoreAgentEngine
                 return false;
             }
 
-            var parsed = qEl.Deserialize<List<CoreInterviewQuestion>>(CoreDigest.Json);
+            var parsed = qEl.Deserialize(AgentCoreJsonContext.Strict.ListCoreInterviewQuestion);
             if (parsed is null || parsed.Count is < 1 or > 4 || parsed.Any(q =>
                     q is null || string.IsNullOrWhiteSpace(q.Question) || q.Options?.Any(o => o is null) == true))
             {
@@ -1371,17 +1327,17 @@ public sealed class CoreAgentEngine
     }
 
     private static string ComputeRequestFingerprint(CoreTurnRequest request) =>
-        CoreDigest.ObjectSha256(new
-        {
-            request.Partition,
-            request.SessionId,
-            request.RequestId,
-            request.UserText,
-            request.ModelAlias,
-            request.SubmittedSkillCatalogRevision,
-            request.SubmittedSkillCatalogDigest,
-            selectedSkills = request.SelectedSkillIds ?? []
-        });
+        CoreDigest.ObjectSha256(
+            new RequestFingerprintPayload(
+                request.Partition,
+                request.SessionId,
+                request.RequestId,
+                request.UserText,
+                request.ModelAlias,
+                request.SubmittedSkillCatalogRevision,
+                request.SubmittedSkillCatalogDigest,
+                request.SelectedSkillIds ?? []),
+            AgentCoreJsonContext.Strict.RequestFingerprintPayload);
 
     private static string SessionKey(AgentPartitionKey partition, string sessionId) =>
         $"{partition.TenantId}\0{partition.ClientAppId}\0{partition.AccountId}\0{sessionId}";

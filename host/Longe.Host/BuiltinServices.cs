@@ -135,7 +135,7 @@ internal sealed class BuiltinServices : IApplicationServices
             var assembly=typeof(BuiltinServices).Assembly;
             using var input=openCatalog();
             if (input==null) return;
-            var signed=JsonSerializer.Deserialize<Distribution>(input,DevelopmentProfile.Json);
+            var signed=JsonSerializer.Deserialize(input,HostJsonContext.Strict.Distribution);
             if (signed is not {PublicKey.Length:>0,Bundle:not null}) return;
             var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
             Included=[new(signed.PublicKey,"Longe · 开发版",signed.Bundle,
@@ -165,7 +165,7 @@ internal sealed class BuiltinServices : IApplicationServices
         {
             using var input=typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.RetiredWorkbenchIdentities");
             if (input==null) return new(StringComparer.Ordinal);
-            var values=JsonSerializer.Deserialize<string[]>(input,DevelopmentProfile.Json) ?? [];
+            var values=JsonSerializer.Deserialize(input,HostJsonContext.Strict.StringArray) ?? [];
             return new(values.Where(v=>v is {Length:>0}),StringComparer.Ordinal);
         }
         catch (Exception error) when (error is JsonException or IOException)

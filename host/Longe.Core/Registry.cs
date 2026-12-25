@@ -33,7 +33,7 @@ public sealed record Registry(
         new(1, identity, "fresh", 0, 0, null, null, []);
 
     internal static string HashCopy(SignedBundle? bundle) =>
-        VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(bundle, DevelopmentProfile.Json));
+        VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(bundle, CoreJsonContext.Strict.SignedBundle));
 
     internal bool Valid(string identity)
     {

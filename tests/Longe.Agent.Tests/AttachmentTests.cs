@@ -223,7 +223,7 @@ public sealed class AttachmentTests
         Assert.Contains("「p1.png」未重发",users[0].Content);
         Assert.Equal(["p2.png","p3.png"],users[1..].Select(m=>Assert.Single(m.Files!).Stamp.Name));
         // The journal keeps a digest of references. It would not change with the bytes.
-        Assert.DoesNotContain(Convert.ToBase64String(Png(noise:3)),Wire.Text(model.Seen[^1]));
+        Assert.DoesNotContain(Convert.ToBase64String(Png(noise:3)),TestWire.Text(model.Seen[^1]));
     }
 
     [Fact]
@@ -303,7 +303,7 @@ public sealed class AttachmentTests
         Assert.Equal("留下.png",Assert.Single(first.Files!).Stamp.Name);
         Assert.Contains("「误发.png」的内容已由用户删除",first.Content);
         Assert.Contains("「run.log」的内容已由用户删除",first.Content);
-        Assert.DoesNotContain("SECRET_LINE",Wire.Text(model.Seen[^1].Messages));
+        Assert.DoesNotContain("SECRET_LINE",TestWire.Text(model.Seen[^1].Messages));
 
         await t.Restart(model);
         Assert.Equal(sent[..2],Erased(t));
@@ -451,8 +451,8 @@ public sealed class AttachmentTests
     {
         Assert.False(new PracticeModel().Profile.Images);
         var line=new Line("user","普通消息");
-        Assert.Equal("{\"role\":\"user\",\"content\":\"普通消息\"}",Wire.Text(line));
-        Assert.Equal("\"普通消息\"",Attachments.ChatContent(line).ToJsonString(Wire.Json));
-        Assert.Equal("{\"type\":\"text\",\"text\":\"普通消息\"}",Assert.Single(Attachments.MessageBlocks(line)).ToJsonString(Wire.Json));
+        Assert.Equal("{\"role\":\"user\",\"content\":\"普通消息\"}",TestWire.Text(line));
+        Assert.Equal("\"普通消息\"",Attachments.ChatContent(line).ToJsonString(TestWire.Json));
+        Assert.Equal("{\"type\":\"text\",\"text\":\"普通消息\"}",Assert.Single(Attachments.MessageBlocks(line)).ToJsonString(TestWire.Json));
     }
 }

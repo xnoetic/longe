@@ -5,8 +5,10 @@ namespace Longe.Agent;
 
 public sealed partial class AgentDesk
 {
-    private enum EditorState { Unavailable, Absent, Disabled, Enabled }
-    private sealed record Editor(string Owner,string Version,EditorState State,string Revision,long Generation=0)
+    [System.Text.Json.Serialization.JsonConverter(typeof(EditorStateJson))]
+    internal enum EditorState { Unavailable, Absent, Disabled, Enabled }
+    internal sealed class EditorStateJson() : System.Text.Json.Serialization.JsonStringEnumConverter<EditorState>(JsonNamingPolicy.CamelCase, false);
+    internal sealed record Editor(string Owner,string Version,EditorState State,string Revision,long Generation=0)
     {
         internal bool TryTransition(string action,out EditorState next)
         {
@@ -31,7 +33,7 @@ public sealed partial class AgentDesk
             return new(binding.Identity,binding.EditorVersion,EditorState.Absent,"");
         try
         {
-            var descriptor=JsonSerializer.Deserialize<Editor>(Wire.Read(EditorFile,4096),Wire.Json);
+            var descriptor=JsonSerializer.Deserialize(Wire.Read(EditorFile,4096),AgentJsonContext.Strict.Editor);
             // D-59. The bundled workbench keeps one store across development signatures. A choice made
             // under an earlier signature is not carried: the editor starts absent and can be chosen again.
             if (descriptor!=null && descriptor.Owner!=binding.Identity && binding.Owners?.Contains(descriptor.Owner)==true)
@@ -54,7 +56,7 @@ public sealed partial class AgentDesk
             throw new DeskError("DENIED");
         log.Own();
         var next=current with {Revision=Wire.Id(),State=state,Generation=binding.Generation};
-        Wire.Write(EditorFile,JsonSerializer.SerializeToUtf8Bytes(next,Wire.Json));
+        Wire.Write(EditorFile,JsonSerializer.SerializeToUtf8Bytes(next,AgentJsonContext.Strict.Editor));
         if (state!=EditorState.Enabled)
         {
             foreach (var view in access.Values)
@@ -176,7 +178,7 @@ public sealed partial class AgentDesk
         Idle(s);
         if (!s.Tutorial || s.Workspace.Length!=0 || Adapter(s.Model).Profile.External) throw new DeskError("WORKSPACE");
         var (root,files,target)=EnsurePracticeFolder(s);
-        return new {root,files,target};
+        return new PracticeFolderView(root,files,target);
     }
 
     private object Select(ProjectInput input)
@@ -205,7 +207,7 @@ public sealed partial class AgentDesk
         view.ApplyGrant(grant,s.Seq,clearHandoffIfHadMaterials:true);
         if (s.Tutorial) RememberTutorialWorkspace(s.Workspace,selected.Root);
         else Remember(s.Workspace,selected.Root);
-        return new {s.Seq,grant.Revision};
+        return new SeqRevisionView(s.Seq,grant.Revision);
     }
 
     private object Revoke(SessionInput input)
@@ -223,7 +225,7 @@ public sealed partial class AgentDesk
         view.CompleteRevoke(s.Seq);
         // Closed for this run, but the saved binding could not be removed. Say so instead of claiming success.
         if (!forgotten) throw new DeskError("STORAGE");
-        return new {s.Seq};
+        return new SeqView(s.Seq);
     }
 
     private object PreviewRoute(SessionInput input)
@@ -238,52 +240,43 @@ public sealed partial class AgentDesk
         var selected=Resolve(s.Model);
         if (selected!=null && (s.Tutorial || selected is not PracticeModel) &&
             available.All(m=>m.Profile.Id!=selected.Profile.Id)) available=[..available,selected];
-        return new
-        {
-            s.Seq,s.Model,s.Effort,authorized=View(s).Grant.External,@default=preferred?.Id,defaultEffort=preferred?.ReasoningEffort,
-            hasProviders=providers?.HasProviders ?? false,
-            models=available.Select(DescribeRouteModel),
-            snapshots=available.Select(m=>ResolveSnapshot(m,grant,false,editor)),
+        return new HandoffPreviewView(
+            s.Seq,s.Model,s.Effort,View(s).Grant.External,preferred?.Id,preferred?.ReasoningEffort,
+            providers?.HasProviders ?? false,
+            available.Select(DescribeRouteModel).ToArray(),
+            available.Select(m=>ResolveSnapshot(m,grant,false,editor)).ToArray(),
             // R-51. Read by the trusted page that asks the owner before a conversation changes hands.
-            seats=adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
-                .Select(a=>new {a.Profile.Id,a.Profile.Label,a.Profile.Destination,ready=a.Found}),
-            history=ContextView.Candidates(s),
-            kept=grant.External ? History(s,View(s)).Select(h=>h.Seq) : null,
-            sources=grant.Materials.Select(m=>m.Source)
-        };
+            adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
+                .Select(a=>new SeatPreviewView(a.Profile.Id,a.Profile.Label,a.Profile.Destination,a.Found)).ToArray(),
+            ContextView.Candidates(s),
+            grant.External ? History(s,View(s)).Select(h=>h.Seq).ToArray() : null,
+            grant.Materials.Select(m=>m.Source).ToArray());
     }
 
-    private static object DescribeRouteModel(IModel model)
+    private static RouteModelView DescribeRouteModel(IModel model)
     {
         var p=model.Profile;
         if (model is GroupModel bundle)
-            return new
-            {
+            return new RouteModelView(
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
-                source="group",provider="group",providerLabel="智能路由",modelName=bundle.Group.Name,modelId=bundle.Group.Id,
-                description=bundle.Group.Note,reasoningEfforts=bundle.Efforts,
-                defaultReasoningEffort=bundle.Group.Effort,disabled=bundle.Active.Count>0 && bundle.Active.All(s=>s.Disabled),
-                key=bundle.Active.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
-                sources=bundle.Sources.Select(s=>new {name=s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination})
-            };
+                "group","group","智能路由",bundle.Group.Name,bundle.Group.Id,
+                bundle.Group.Note,bundle.Efforts.ToArray(),
+                bundle.Group.Effort,bundle.Active.Count>0 && bundle.Active.All(s=>s.Disabled),
+                bundle.Active.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
+                Sources:bundle.Sources.Select(s=>new RouteGroupSourceView(s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination)).ToArray());
         if (model is RouteModel rm)
-            return new
-            {
+            return new RouteModelView(
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
-                source="provider",provider=rm.Route,providerLabel=rm.ProviderLabel,modelName=rm.Descriptor.Name,
-                modelId=rm.ModelId,description=rm.Descriptor.Description,
-                reasoningEfforts=rm.Descriptor.ReasoningEfforts,defaultReasoningEffort=rm.Descriptor.DefaultReasoningEffort,
-                key=rm.KeyState,disabled=rm.Disabled,suspended=rm.Suspended,hidden=!rm.Visible
-            };
+                "provider",rm.Route,rm.ProviderLabel,rm.Descriptor.Name,
+                rm.ModelId,rm.Descriptor.Description,
+                rm.Descriptor.ReasoningEfforts.ToArray(),rm.Descriptor.DefaultReasoningEffort,
+                rm.Disabled,rm.KeyState,Suspended:rm.Suspended,Hidden:!rm.Visible);
         var source=model is PracticeModel ? "practice" : model is LocalAgent ? "local-agent" : "opencode-go";
         var group=model is PracticeModel ? "本机练习" : model is LocalAgent ? "本机 Agent" : "OpenCode Go（计量验收）";
-        return new
-        {
+        return new RouteModelView(
             p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
-            source,provider=source,providerLabel=group,modelName=p.Label,modelId=p.Id,
-            description=(string?)null,reasoningEfforts=Array.Empty<string>(),
-            defaultReasoningEffort=(string?)null,key=(string?)null
-        };
+            source,source,group,p.Label,p.Id,
+            null,[],null,null,null);
     }
 
     // R-51. The owner named this one on the desk, where its destination was shown. The page then opens the
@@ -291,7 +284,7 @@ public sealed partial class AgentDesk
     private object Nod(NodInput input)
     {
         nod=Local(input.Agent)?.Kind.Id ?? throw new DeskError("BAD_INPUT");
-        return new {agent=nod};
+        return new NodView(nod);
     }
 
     private object Route(RouteInput input)
@@ -321,7 +314,7 @@ public sealed partial class AgentDesk
             // Only the level changes: same destination, so the files and history already confirmed stay.
             log.Append(s,new Note("route","已调整推理强度",Model:input.Model,References:view.Handoff,Effort:effort));
             if (model is RouteModel or GroupModel) providers?.Remember(input.Model,input.ReasoningEffort);
-            return new {s.Seq,view.Grant.Revision};
+            return new SeqRevisionView(s.Seq,view.Grant.Revision);
         }
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
         var references=input.All ? ContextView.Candidates(s).Select(x=>x.Seq).ToArray() : input.References;
@@ -355,7 +348,7 @@ public sealed partial class AgentDesk
         view.ApplyRoute(grant,s.Seq,references);
         if (model is GroupModel && input.Model!=previousModel) freshGroups.Add(s.Id);
         else if (input.Model!=previousModel) freshGroups.Remove(s.Id);
-        return new {s.Seq,grant.Revision,snapshot=snapshot.ToStamp()};
+        return new RouteResultView(s.Seq,grant.Revision,snapshot.ToStamp());
     }
 
     private void Check(Job job,bool files=true)
@@ -381,7 +374,7 @@ public sealed partial class AgentDesk
             target.Key!=fact.TargetKey || !documents.Proven(fact)) throw new DeskError("DENIED");
         var current=ProjectFile.Read(target.Root,target.Name);
         if (current.Digest!=fact.After || current.Key!=fact.TargetKey) throw new DeskError("CHANGED");
-        return new {fact,text=Wire.Utf8.GetString(current.Bytes).TrimStart('\ufeff')};
+        return new PublicationView(fact,Wire.Utf8.GetString(current.Bytes).TrimStart('\ufeff'));
     }
 
     // S-41. The change is for the owner to read. The decision stays bound to the exact content (R-6, R-22).
@@ -392,41 +385,42 @@ public sealed partial class AgentDesk
         if (wait.Questions!=null) throw new DeskError("STALE");
         // R-41 §1. The covenant card: accept or return with advice. Accepting grants no write.
         if (wait.Card is { } card)
-            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,card,
-                sources=job.Grant.Materials.Select(m=>m.Source),provenance=wait.Provenance};
+            return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
+                Card:card,Sources:job.Grant.Materials.Select(m=>m.Source).ToArray(),Provenance:wait.Provenance);
         if (wait.Action is { } act)
-            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
-                sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
-                change=act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
-                folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance};
+            return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
+                Sources:[],Tool:act.Tool,Target:act.Path,Create:act.Create,Before:act.Before,After:act.After,
+                Command:act.Command,Seconds:act.Seconds,
+                Change:act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
+                Folder:job.Project!.Root,Access:job.Session.Mode,Provenance:wait.Provenance);
         if (wait.ProjectPlan is { } planDraft)
         {
             var crit=planDraft.EffectiveCriteria();
             var (total,cmdCount,coldCount,manualCount)=ProjectPlan.CriteriaCounts(crit);
-            var criteriaCounts=new {total,command=cmdCount,coldReview=coldCount,manual=manualCount};
+            var criteriaCounts=new CriteriaCountsView(total,cmdCount,coldCount,manualCount);
             if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.PreviousPlan is { } prevPlan)
             {
-                return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
-                    planSeq=wait.PlanSeq,supersedesPlanSeq=prevPlan.PlanSeq,reason=planDraft.AmendReason,
-                    digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
-                    permissionRevision=job.Grant.Revision,generation=binding.Generation,
-                    access=job.Session.Mode,draft=planDraft,previousPlan=prevPlan,
-                    diff=ProjectPlan.ComputeDiff(prevPlan,planDraft),criteriaCounts,provenance=wait.Provenance};
+                return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
+                    PlanSeq:wait.PlanSeq,SupersedesPlanSeq:prevPlan.PlanSeq,Reason:planDraft.AmendReason,
+                    Digest:wait.ProjectPlanDigest,ExpectedSeq:job.Session.Seq,
+                    PermissionRevision:job.Grant.Revision,Generation:binding.Generation,
+                    Access:job.Session.Mode,Draft:planDraft,PreviousPlan:prevPlan,
+                    Diff:ProjectPlan.ComputeDiff(prevPlan,planDraft),CriteriaCounts:criteriaCounts,Provenance:wait.Provenance);
             }
-            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
-                planSeq=wait.PlanSeq,digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
-                permissionRevision=job.Grant.Revision,generation=binding.Generation,
-                access=job.Session.Mode,draft=planDraft,criteriaCounts,
-                instructions=BuildInstructionHealth(job.Session,job,job.Model),
-                provenance=wait.Provenance};
+            return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
+                PlanSeq:wait.PlanSeq,Digest:wait.ProjectPlanDigest,ExpectedSeq:job.Session.Seq,
+                PermissionRevision:job.Grant.Revision,Generation:binding.Generation,
+                Access:job.Session.Mode,Draft:planDraft,CriteriaCounts:criteriaCounts,
+                Instructions:BuildInstructionHealth(job.Session,job,job.Model),
+                Provenance:wait.Provenance);
         }
         var p=wait.Proposal;
-        return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
-            model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
-            target=job.Grant.Target!.Name,create=p!=null && !p.File.Exists,original=p?.Bytes.Original,
-            proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact,
-            change=p is {File.Exists:true} ? LineDiff.Compare(p.Bytes.Original,p.Bytes.Proposed) : null,
-            provenance=wait.Provenance};
+        return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
+            Sources:job.Grant.Materials.Select(m=>m.Source).ToArray(),
+            Target:job.Grant.Target!.Name,Create:p!=null && !p.File.Exists,Original:p?.Bytes.Original,
+            Proposed:p?.Bytes.Proposed,Bytes:p?.Bytes.Data.Length,Fact:p?.Fact,
+            Change:p is {File.Exists:true} ? LineDiff.Compare(p.Bytes.Original,p.Bytes.Proposed) : null,
+            Provenance:wait.Provenance);
     }
 
     // R-27. The signed page may carry an answer, because it only continues the conversation.
@@ -444,7 +438,7 @@ public sealed partial class AgentDesk
             Check(job);
             Move(job,JobSignal.Resume,"answered",text);
             wait.Answer.TrySetResult(new(Course.Answered,text,input.Answers));
-            return new {job.Session.Seq,job.Session.Phase};
+            return new SeqPhaseView(job.Session.Seq,job.Session.Phase);
         }
         catch
         {
@@ -484,8 +478,8 @@ public sealed partial class AgentDesk
                     existing.OwnEvents.LastOrDefault(e=>e.Item.Document?.Id==prior.OperationId)?.Item.Document;
                 string? execReq=prior.Kind==ProjectPlan.DecisionKind && input.Approve ? ProjectPlan.ExecutionRequestId(input.Decision) : null;
                 string? execTask=execReq==null ? null : existing.Requests.GetValueOrDefault(execReq)?.Task;
-                return new {existing.Seq,existing.Phase,document=doc,replayed=true,provenance=prior.Provenance,
-                    executionRequestId=execReq,executionTaskId=execTask};
+                return new DecideResultView(existing.Seq,existing.Phase,doc,true,prior.Provenance,
+                    execReq,execTask);
             }
             throw new DeskError("STALE");
         }
@@ -610,7 +604,7 @@ public sealed partial class AgentDesk
                     ? PinnedInstructions.Discover(execProject.Root,execUserDir,resolvedMaxIn)
                     : null;
             }
-            execFingerprint=Wire.Digest(new {s.Id,execReqId,decision=wait.Id,digest=wait.ProjectPlanDigest,nextMode,s.Model});
+            execFingerprint=Wire.Digest(new PlanExecFingerprintPayload(s.Id,execReqId,wait.Id,wait.ProjectPlanDigest,nextMode,s.Model));
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
                 project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord);
             execSummary=Prepare(execJob,view,ignoreBusy:true);
@@ -705,9 +699,9 @@ public sealed partial class AgentDesk
                     workers.Add(worker);
                     _=worker.ContinueWith(t=>{ lock (sync) workers.Remove(t); },CancellationToken.None,
                         TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
-                    return new {s.Seq,s.Phase,s.Document,replayed=false,
-                        provenance=s.Grants.GetValueOrDefault(wait.Id)?.Provenance,
-                        executionRequestId=execReqId,executionTaskId=execJob.Id,mode=nextCode};
+                    return new DecideResultView(s.Seq,s.Phase,s.Document,false,
+                        s.Grants.GetValueOrDefault(wait.Id)?.Provenance,
+                        execReqId,execJob.Id,nextCode);
                 }
             }
             else if (wait.Card!=null)
@@ -773,8 +767,8 @@ public sealed partial class AgentDesk
                 Move(job,JobSignal.Resume,"approvedPlan","已接受计划，尚未批准写入。",provenance:consumedProvenance);
                 wait.Answer.TrySetResult(new(Course.Draft));
             }
-            return new {s.Seq,s.Phase,s.Document,replayed=false,
-                provenance=s.Grants.GetValueOrDefault(wait.Id)?.Provenance};
+            return new DecideResultView(s.Seq,s.Phase,s.Document,false,
+                s.Grants.GetValueOrDefault(wait.Id)?.Provenance);
         }
         catch (Exception ex)
         {
@@ -790,7 +784,7 @@ public sealed partial class AgentDesk
     {
         if (!active.TryGetValue(input.Session,out var job) || job.Id!=input.Task) throw new DeskError("STALE");
         Cancel(job,"USER_STOP");
-        return new {job.Session.Phase};
+        return new PhaseView(job.Session.Phase);
     }
 
     private void Cancel(Job job,string reason)

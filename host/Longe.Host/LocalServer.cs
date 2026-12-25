@@ -11,7 +11,19 @@ internal static class LocalServer
     internal sealed record Exchange(string? Ticket);
 
     internal static IResult Error(string code, int status, object? detail = null) =>
-        detail == null ? Results.Json(new { code }, statusCode: status) : Results.Json(new { code, detail }, statusCode: status);
+        detail == null
+            ? Results.Json(new ErrorPayload(code), HostJsonContext.Strict.ErrorPayload, statusCode: status)
+            : detail is string s
+                ? Results.Json(new ErrorDetailPayload(code, s), HostJsonContext.Strict.ErrorDetailPayload, statusCode: status)
+                : Results.Json(new ErrorDetailPayload(code, JsonSerializer.SerializeToElement(detail, HostJsonContext.ResolveStrict(detail.GetType()))),
+                    HostJsonContext.Strict.ErrorDetailPayload, statusCode: status);
+
+    internal static IResult JsonValue(object? value) => value switch
+    {
+        null => Results.Json((JsonElement)default, HostJsonContext.Strict.JsonElement),
+        JsonElement el => Results.Json(el, HostJsonContext.Strict.JsonElement),
+        _ => Results.Json(value, HostJsonContext.ResolveStrict(value.GetType()))
+    };
 
     internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null)
     {
@@ -36,6 +48,7 @@ internal static class LocalServer
             options.SerializerOptions.AllowDuplicateProperties = false;
             options.SerializerOptions.NumberHandling = DevelopmentProfile.Json.NumberHandling;
             options.SerializerOptions.UnmappedMemberHandling = DevelopmentProfile.Json.UnmappedMemberHandling;
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, HostJsonContext.Strict);
         });
         var app = builder.Build();
 
@@ -101,31 +114,31 @@ internal static class LocalServer
 
         foreach (var phase in new[] { "live", "startup", "ready" })
         {
-            app.MapGet("/health/" + phase, (HttpRequest request) => Results.Json(new
-            {
-                ok = true,
-                environment = "development",
-                instance = access.Instance,
-                version = typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
-                revision = Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
-                proof = phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null
-            }));
+            app.MapGet("/health/" + phase, (HttpRequest request) => Results.Json(new HealthPayload(
+                Ok: true,
+                Environment: "development",
+                Instance: access.Instance,
+                Version: typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
+                Revision: Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
+                Proof: phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null),
+                HostJsonContext.Strict.HealthPayload));
         }
-        app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new
-        {
-            subject = "local-owner", environment = "development", instance = access.Instance,
-            client = access.Authorize(request, ownerOnly: true) ? "lg" : "ui"
-        }));
+        app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new WhoAmIPayload(
+            Subject: "local-owner",
+            Environment: "development",
+            Instance: access.Instance,
+            Client: access.Authorize(request, ownerOnly: true) ? "lg" : "ui"),
+            HostJsonContext.Strict.WhoAmIPayload));
         app.MapPost("/api/ticket", (HttpRequest request) =>
         {
             if (!access.Authorize(request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
             var ticket = access.Issue();
-            return ticket == null ? Error("UNAVAILABLE", 429) : Results.Json(new { ticket });
+            return ticket == null ? Error("UNAVAILABLE", 429) : Results.Json(new TicketPayload(ticket), HostJsonContext.Strict.TicketPayload);
         });
         app.MapPost("/api/session", (Exchange input) =>
         {
             var session = access.Exchange(input.Ticket);
-            return session == null ? Error("UNAUTHORIZED", 401) : Results.Json(new { session });
+            return session == null ? Error("UNAUTHORIZED", 401) : Results.Json(new SessionPayload(session), HostJsonContext.Strict.SessionPayload);
         });
         app.MapPost("/api/shutdown", (HttpContext context) =>
         {
@@ -135,7 +148,7 @@ internal static class LocalServer
                 app.Lifetime.StopApplication();
                 return Task.CompletedTask;
             });
-            return Results.Json(new { ok = true });
+            return Results.Json(new OkPayload(true), HostJsonContext.Strict.OkPayload);
         });
 
         // Explicit allowlist. Never serve the profile, file paths, package directory or raw app scripts.
@@ -216,7 +229,7 @@ internal static class LocalServer
             if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || uri.Port < 1024)
                 throw new InvalidOperationException("Unexpected listener.");
             DevelopmentProfile.Store(home, DevelopmentProfile.Endpoint,
-                new { port = uri.Port, instance = access.Instance });
+                new EndpointRecord(uri.Port, access.Instance), HostJsonContext.Strict.EndpointRecord);
             await app.WaitForShutdownAsync();
         }
         finally

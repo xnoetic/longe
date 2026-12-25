@@ -71,7 +71,7 @@ public enum Declaration { Patches, Replaces, Assembly, Sensors, Blueprints, Them
 public enum Signer { Bundled, Local, Unknown }
 
 /// <summary>The screen reads the signer as "bundled", "local" or "unknown".</summary>
-internal sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEnumConverter<Signer>(
+public sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEnumConverter<Signer>(
     System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
 /// <summary>R-11. Only this Longe's facts: developer mode, registered experimental interfaces and
