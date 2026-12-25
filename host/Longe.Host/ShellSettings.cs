@@ -234,3 +234,49 @@ internal sealed class RailSettings(string home)
         ids!=null && ids.Count<=limit && ids.Distinct().Count()==ids.Count &&
         ids.All(id=>id is {Length:>=16 and <=128} && id.All(char.IsAsciiHexDigitLower));
 }
+
+internal sealed record RailGroupView(IReadOnlyList<string> CollapsedGroups,long Revision);
+
+// D-106 / R-12 / D-16 / D-103. Group collapse state lives in an additive profile file so
+// shell-rail-v1.json remains strictly compatible across upgrades and rollbacks under
+// DevelopmentProfile.Json. Only opaque group identities are stored, never names or paths.
+internal sealed class RailGroupSettings(string home)
+{
+    private const string Name="shell-rail-groups-v1.json";
+    private const int MaxGroups=1000;
+    private readonly Lock gate=new();
+
+    internal RailGroupView Read()
+    {
+        lock (gate)
+        {
+            var info=new FileInfo(Path.Combine(home,Name));
+            if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName))
+                return new([],0);
+            RailGroupView value;
+            try { value=DevelopmentProfile.Load<RailGroupView>(home,Name,256*1024); }
+            catch (System.Text.Json.JsonException) { throw new HostError("READ_ONLY"); }
+            if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
+            return value;
+        }
+    }
+
+    internal RailGroupView Save(RailGroupView input)
+    {
+        lock (gate)
+        {
+            var current=Read();
+            if (input.Revision!=current.Revision) throw new HostError("STALE");
+            if (!Valid(input)) throw new HostError("BAD_INPUT");
+            if (input.CollapsedGroups.SequenceEqual(current.CollapsedGroups)) return current;
+            var next=input with {Revision=current.Revision+1};
+            DevelopmentProfile.Store(home,Name,next);
+            return next;
+        }
+    }
+
+    private static bool Valid(RailGroupView view) =>
+        view.CollapsedGroups!=null && view.CollapsedGroups.Count<=MaxGroups &&
+        view.CollapsedGroups.Distinct().Count()==view.CollapsedGroups.Count &&
+        view.CollapsedGroups.All(id=>id is {Length:>=16 and <=128} && id.All(char.IsAsciiHexDigitLower));
+}

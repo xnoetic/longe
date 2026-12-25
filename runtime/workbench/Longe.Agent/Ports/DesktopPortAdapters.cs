@@ -260,6 +260,7 @@ internal static class DesktopOperationPolicy
             (false, "find") => AgentOperationKind.SessionSearch,
             (false, "files") => AgentOperationKind.SessionRead,
             (false, "organize") => AgentOperationKind.SessionArchive,
+            (false, "organization") => AgentOperationKind.SessionArchive,
             (false, "fork") => AgentOperationKind.SessionFork,
             (false, "create") => AgentOperationKind.SessionCreate,
             (false, "snapshot") => AgentOperationKind.SessionRead,

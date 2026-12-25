@@ -6,6 +6,20 @@ namespace Longe.Agent;
 // R-4, R-12. These edits share the journal's optimistic version, never its authority.
 // In particular this channel cannot grant files, issue a request or change a destination.
 internal sealed record OrganizeInput(string Session,long Expected,string Action,string? Text=null,long? At=null);
+internal sealed record ArchiveMemberInput(string Session,long Expected);
+internal sealed record OrganizationInput(
+    string Action,
+    long ExpectedOrgRevision,
+    string? Name=null,
+    string? TagId=null,
+    string[]? TagIds=null,
+    string? Session=null,
+    string[]? Sessions=null,
+    string? GroupId=null,
+    string? PreferredTagId=null,
+    bool? Pinned=null,
+    GroupDisbandSnapshot? Snapshot=null,
+    ArchiveMemberInput[]? Members=null);
 internal sealed record ForkInput(string Session,long Expected,string Child,long? Through=null);
 internal sealed record SearchInput(string Query,int Tag=0);
 internal sealed record ReferenceInput(string Session,string Source);
@@ -58,6 +72,83 @@ public sealed partial class AgentDesk
         return change;
     }
 
+    // D-106, R-56..R-58 (#261). Pure organization surface (groups, custom tags, pending intents).
+    // Never mutates .events logs except archiveGroup after strict pre-flight validation.
+    private object Organization(OrganizationInput input)
+    {
+        if (string.IsNullOrEmpty(input.Action)) throw new DeskError("BAD_INPUT");
+        if (input.Action=="archiveGroup") return ArchiveGroup(input);
+        var facts=CollectOrganizationFacts();
+        return input.Action switch
+        {
+            "createTag"=>FromTag(org.CreateTag(input.ExpectedOrgRevision,input.Name ?? "",facts)),
+            "renameTag"=>FromTag(org.RenameTag(input.ExpectedOrgRevision,input.TagId ?? "",input.Name ?? "",facts)),
+            "reorderTags"=>new { orgRevision=org.ReorderTags(input.ExpectedOrgRevision,input.TagIds ?? throw new DeskError("BAD_INPUT"),facts) },
+            "deleteTag"=>FromDeleteTag(org.DeleteTag(input.ExpectedOrgRevision,input.TagId ?? "",facts)),
+            "setSessionTags"=>new { orgRevision=org.SetSessionTags(input.ExpectedOrgRevision,input.Session ?? "",input.TagIds ?? [],facts) },
+            "setPendingIntent"=>new { orgRevision=org.SetPendingIntent(input.ExpectedOrgRevision,input.Session ?? "",input.GroupId,input.TagIds,facts) },
+            "createGroup"=>FromGroup(org.CreateGroup(input.ExpectedOrgRevision,input.Name ?? "",input.Sessions ?? [],input.PreferredTagId,facts)),
+            "renameGroup"=>FromGroup(org.RenameGroup(input.ExpectedOrgRevision,input.GroupId ?? "",input.Name ?? "",facts)),
+            "pinGroup"=>FromGroup(org.PinGroup(input.ExpectedOrgRevision,input.GroupId ?? "",input.Pinned ?? throw new DeskError("BAD_INPUT"),facts)),
+            "setPreferredTag"=>FromGroup(org.SetPreferredTag(input.ExpectedOrgRevision,input.GroupId ?? "",input.TagId ?? input.PreferredTagId,facts)),
+            "addToGroup"=>FromGroup(org.AddToGroup(input.ExpectedOrgRevision,input.GroupId ?? "",input.Sessions ?? [],facts)),
+            "removeFromGroup"=>FromRemove(org.RemoveFromGroup(input.ExpectedOrgRevision,input.Session ?? "",facts)),
+            "disbandGroup"=>FromDisband(org.DisbandGroup(input.ExpectedOrgRevision,input.GroupId ?? "",facts)),
+            "restoreGroup"=>FromGroup(org.RestoreGroup(input.ExpectedOrgRevision,input.Snapshot ?? throw new DeskError("BAD_INPUT"),facts)),
+            _=>throw new DeskError("BAD_INPUT")
+        };
+    }
+
+    private static object FromTag((SessionTagRecord Tag,long OrgRevision) r)=>new { tag=r.Tag,orgRevision=r.OrgRevision };
+    private static object FromDeleteTag((long OrgRevision,int AffectedSessions) r)=>new { orgRevision=r.OrgRevision,affectedSessions=r.AffectedSessions };
+    private static object FromGroup((SessionGroupRecord Group,long OrgRevision) r)=>new { group=r.Group,orgRevision=r.OrgRevision };
+    private static object FromRemove((long OrgRevision,bool Disbanded,string GroupId) r)=>new { orgRevision=r.OrgRevision,disbanded=r.Disbanded,groupId=r.GroupId };
+    private static object FromDisband((long OrgRevision,GroupDisbandSnapshot Snapshot) r)=>new { orgRevision=r.OrgRevision,snapshot=r.Snapshot };
+
+    private object ArchiveGroup(OrganizationInput input)
+    {
+        if (string.IsNullOrEmpty(input.GroupId) || input.Members==null) throw new DeskError("BAD_INPUT");
+        var seqs=new Dictionary<string,long>(StringComparer.Ordinal);
+        var orphans=new HashSet<string>(StringComparer.Ordinal);
+        var facts=CollectOrganizationFacts(seqs,orphans);
+        var expected=input.Members.Select(m=>new ArchiveMemberExpectation(m.Session,m.Expected)).ToArray();
+        var check=org.ValidateArchiveGroup(input.ExpectedOrgRevision,input.GroupId,expected,facts,seqs,orphans);
+        if (!check.Ok) throw new DeskError(check.ErrorCode ?? "STALE");
+
+        var archived=new List<string>();
+        var failed=new List<object>();
+        var remaining=new List<string>();
+        for (var i=0;i<check.TargetSessions.Length;i++)
+        {
+            var sid=check.TargetSessions[i];
+            try
+            {
+                binding.Space.RequireChange();
+                var s=log.Read(sid);
+                if (s.Archived || s.ReadOnly) throw new DeskError("STALE");
+                if (s.Busy || IsSessionBusy(s.Id)) throw new DeskError("BUSY");
+                log.Append(s,new Note("archive"));
+                access.Remove(s.Id);
+                ClearUploadsForSession(s.Id);
+                archived.Add(sid);
+            }
+            catch (DeskError e)
+            {
+                failed.Add(new { session=sid, code=e.Code });
+                for (var j=i+1;j<check.TargetSessions.Length;j++) remaining.Add(check.TargetSessions[j]);
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                var code=binding.Space.Report(ex,"sessions") && !Journal.Landed(ex) ? StorageRules.Code : "STORAGE";
+                failed.Add(new { session=sid, code });
+                for (var j=i+1;j<check.TargetSessions.Length;j++) remaining.Add(check.TargetSessions[j]);
+                break;
+            }
+        }
+        return new { archived, failed, remaining, orgRevision=input.ExpectedOrgRevision };
+    }
+
     private object Fork(ForkInput input)
     {
         var source=log.Read(input.Session);
@@ -69,7 +160,16 @@ public sealed partial class AgentDesk
         long boundary=input.Through ?? source.Events.LastOrDefault(Conversation.Ended)?.Seq ??
             throw new DeskError("NO_TURN");
         var child=log.Fork(source,input.Child,boundary);
-        return new {session=child.Id,child.Seq};
+        // R-56 §4, R-58 §4. Primary Fork has already published; secondary group inheritance never fails Fork.
+        var sync=org.SyncAfterFork(source.Id,child.Id,CollectOrganizationFacts());
+        return new
+        {
+            session=child.Id,
+            child.Seq,
+            groupId=sync.GroupId,
+            groupAttachSkipped=sync.GroupAttachSkipped,
+            orgRevision=sync.OrgRevision
+        };
     }
 
     // Search visible local history only. A previous unsent edit must not return as a result.
@@ -78,29 +178,56 @@ public sealed partial class AgentDesk
         var term=Wire.Plain(input.Query,160).Trim();
         var matches=new List<object>();
         bool Match(string? text)=>text?.Contains(term,StringComparison.OrdinalIgnoreCase)==true;
+        var loaded=new List<(string Id,Conversation Conv)>();
+        var facts=new Dictionary<string,OrganizationSessionFact>(StringComparer.Ordinal);
         foreach (var id in log.List())
         {
-            Conversation s;
-            try { s=log.Read(id); }
+            try
+            {
+                var s=log.Read(id);
+                facts[id]=FactFrom(id,s);
+                if (!s.Tutorial && !s.Blank) loaded.Add((id,s));
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError or
-                System.Text.Json.JsonException) { continue; }
-            if (s.Tutorial || s.Blank) continue;
+                System.Text.Json.JsonException)
+            {
+                facts[id]=new OrganizationSessionFact(id,"",false,false,Broken:true,Blank:false,Busy:false,Pending:false,DateTimeOffset.MinValue);
+            }
+        }
+        var orgSnap=org.ReadSnapshot(facts,persistReconcile:false);
+        var groupNames=orgSnap.OrganizationBroken
+            ? null
+            : orgSnap.Groups.ToDictionary(g=>g.Id,g=>g.Name,StringComparer.Ordinal);
+        var tagNames=orgSnap.OrganizationBroken
+            ? null
+            : orgSnap.Tags.ToDictionary(t=>t.Id,t=>t.Name,StringComparer.Ordinal);
+        foreach (var (id,s) in loaded)
+        {
             var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "answer" or "plan" or
                 "answered" or "summary" or "receipt" or "published") && Match(e.Item.Text));
-            if (hit==null && !Match(s.ListTitle) && !Match(s.Draft) && !Match(s.Project)) continue;
+            var groupMatch=groupNames!=null &&
+                orgSnap.Memberships.TryGetValue(id,out var gid) &&
+                groupNames.TryGetValue(gid,out var gname) && Match(gname);
+            var tagMatch=tagNames!=null &&
+                orgSnap.SessionTags.TryGetValue(id,out var tids) &&
+                tids.Any(tid=>tagNames.TryGetValue(tid,out var tname) && Match(tname));
+            if (hit==null && !Match(s.ListTitle) && !Match(s.Draft) && !Match(s.Project) && !groupMatch && !tagMatch) continue;
             matches.Add(new {session=id,at=hit?.Seq});
         }
         return new {matches,input.Tag};
     }
 
-    // S-12. Only the user's deliberate, local insertion into a draft can cross
+    // S-12, D-106 / R-56 §5. Only the user's deliberate, local insertion into a draft can cross
     // conversations. The app chooses the exact excerpt; no live grant follows it.
     private object Reference(ReferenceInput input)
     {
         var source=log.Read(input.Source);
         var current=log.Read(input.Session);
-        if (source.Tutorial!=current.Tutorial || source.Workspace!=current.Workspace ||
-            source.Archived || source.ReadOnly || current.Archived || current.ReadOnly)
+        if (source.ReadOnly || current.ReadOnly) throw new DeskError("DENIED");
+        var facts=CollectOrganizationFacts();
+        var sourceFact=facts.TryGetValue(source.Id,out var sf) ? sf : FactFrom(source.Id,source);
+        var currentFact=facts.TryGetValue(current.Id,out var cf) ? cf : FactFrom(current.Id,current);
+        if (!org.CanReference(facts,sourceFact,currentFact))
             throw new DeskError("DENIED");
         return new {source.Title,items=ContextView.Candidates(source)
             .Where(r=>r.Kind is "answer" or "accepted" or "plan").TakeLast(24)};
@@ -125,7 +252,18 @@ public sealed partial class AgentDesk
             Links:ProjectLinks(root)));
         view.BindWorkspace(s.Workspace);
         Remember(s.Workspace,root.Root);
-        return new {s.Seq};
+        // R-56 §3, R-58 §4. Primary .events project link is already durable; secondary catalog sync never fails it.
+        var sync=org.SyncAfterLinkProject(s.Id,s.Workspace,CollectOrganizationFacts());
+        return new
+        {
+            s.Seq,
+            detached=sync.Detached,
+            detachedFromGroupId=sync.DetachedFromGroupId,
+            detachedFromGroupName=sync.DetachedFromGroupName,
+            groupDisbanded=sync.GroupDisbanded,
+            organizationSyncPending=sync.OrganizationSyncPending,
+            orgRevision=sync.OrgRevision
+        };
     }
 
     // D-87, R-22. Persisted owner-only mapping (workspace -> canonical root) so bound projects stay

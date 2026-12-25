@@ -102,6 +102,17 @@ internal sealed class StorageCleaner : IAsyncDisposable
     internal const long DefaultArtifactSoftCapBytes=1_000_000_000L; // D-86: decimal 1 GB
     internal const int DefaultRetentionDays=14; // D-86: 14 days manual default
     internal const int DefaultAutoRetentionDays=30; // D-86: 30 days auto cleanup
+    // D-106, R-58. Session organization metadata sits in Layer 4 alongside .events logs and is never deletable.
+    internal const string ProtectedOrganizationCatalogFile="organization-v1.json";
+
+    internal static bool IsLayer4ProtectedStoreFile(string path)
+    {
+        var name=Path.GetFileName(path);
+        return string.Equals(name,ProtectedOrganizationCatalogFile,StringComparison.Ordinal) ||
+            string.Equals(name,"writer.lock",StringComparison.Ordinal) ||
+            name.EndsWith(".events",StringComparison.Ordinal) ||
+            name.EndsWith(".head",StringComparison.Ordinal);
+    }
 
     private enum CleanerPhase { Active, Disposing, Disposed }
 
@@ -369,6 +380,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
             {
                 try
                 {
+                    if (IsLayer4ProtectedStoreFile(item.Path)) { skipped++; continue; }
                     if (item.Kind=="draft_attachment")
                     {
                         if (live.AnyDamaged || item.AttachmentId!=null &&
@@ -797,11 +809,12 @@ internal sealed class StorageCleaner : IAsyncDisposable
                 (includeRecent || IsRegularNotOlderBypass(checkTmp,cutoff)))
                 list.Add(new("temp_file",checkTmp,FileSize(checkTmp)));
         }
-        // Store leftover .longe-*.tmp
+        // Store leftover .longe-*.tmp (never Layer 4 journals, heads, locks or organization-v1.json)
         if (Directory.Exists(store))
         {
             foreach (var file in SafeEnumerateFiles(store,".longe-*.tmp"))
             {
+                if (IsLayer4ProtectedStoreFile(file)) continue;
                 if (includeRecent || IsRegularNotOlderBypass(file,cutoff))
                     list.Add(new("temp_file",file,FileSize(file)));
             }
