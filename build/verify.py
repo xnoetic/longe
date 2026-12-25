@@ -644,6 +644,23 @@ def cordis_models():
     return evidence
 
 
+def relay_e2e():
+    # M13 (#244, D-104). Cross-language .NET <-> WebCrypto relayE2E/v1 vectors, negative tests and loopback zero-plaintext tunnel.
+    run(["dotnet", "test", "tests/Longe.Relay.Tests", "--nologo", "--logger",
+         "trx;LogFileName=relay.trx", "--results-directory", str(OUT)])
+    dotnet_passed = check_trx("relay.trx", 7)
+    run(["node", "--test", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "relay-webcrypto.xml"), "tests/relay/relay-e2e.test.mjs"])
+    run(["python3", "-B", "build/check-results.py", "relay-webcrypto.xml"])
+    webcrypto_passed = len(list(ET.parse(output("relay-webcrypto.xml")).iter("testcase")))
+    if webcrypto_passed < 5:
+        raise ValueError("Missing WebCrypto relayE2E cases")
+    vectors = (ROOT / "tests/relay/relay-e2e-vectors.json").read_bytes()
+    return {"dotnet": dotnet_passed, "webcrypto": webcrypto_passed,
+            "vectorsSha256": sha256(vectors).hexdigest(),
+            "loopbackOnly": True}
+
+
 def frozen_evidence():
     built = steps["host-build"].get("evidence", {}).get("candidate")
     if built != workbench_evidence.candidate():
@@ -658,6 +675,7 @@ step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.j
 step("m3-sources",lambda: python_suite("tests/m3","m3-sources.json"))
 step("host-build",build)
 step("host-tests",unit)
+step("relay-e2e",relay_e2e)
 step("workbench-tests",workbench)
 step("formal-tools",lambda: python_suite("formal/tests","formal-tools.json"))
 step("lean-and-replay",formal)
