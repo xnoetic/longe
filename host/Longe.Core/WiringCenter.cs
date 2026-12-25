@@ -423,19 +423,51 @@ public sealed partial class ApplicationCenter
     /// handed over. A refusal carries only its code: never who the other application is.</summary>
     public async Task<JsonElement> CallWiringAsync(WiringPage page, string name, string operation, JsonElement input, string? connection = null)
     {
+        // R-51, R-52 (#225). Record only closed waypoints (`app_wire`, collapsed `app`); never app ID or interface name.
+        var trail = rearview?.Begin(RearviewWaypoint.AppWire);
+        rearview?.TouchCollapsed(trail, RearviewFamily.App);
         Flight flight;
-        lock (crossApp)
+        try
         {
-            flight = Accept(page,name,operation,input,connection);
-            flights.Add(flight.Id,flight);
-            flight.Callee.Deliver(new WiringRequest(flight.Id,name,operation,input.Clone()));
+            lock (crossApp)
+            {
+                flight = Accept(page,name,operation,input,connection);
+                flights.Add(flight.Id,flight);
+                flight.Callee.Deliver(new WiringRequest(flight.Id,name,operation,input.Clone()));
+            }
         }
-        try { return await flight.Done.Task.WaitAsync(WiringLimit); }
+        catch
+        {
+            rearview?.Mark(trail, RearviewWaypoint.AppWire, RearviewSlotEvent.ObserveFail);
+            rearview?.MarkCollapsed(trail, RearviewFamily.App, RearviewSlotEvent.ObserveFail);
+            rearview?.Finish(trail);
+            throw;
+        }
+        try
+        {
+            var result = await flight.Done.Task.WaitAsync(WiringLimit);
+            rearview?.Mark(trail, RearviewWaypoint.AppWire, RearviewSlotEvent.ObserveOk);
+            rearview?.MarkCollapsed(trail, RearviewFamily.App, RearviewSlotEvent.ObserveOk);
+            return result;
+        }
         catch (TimeoutException)
         {
             lock (crossApp) flights.Remove(flight.Id);
+            rearview?.Mark(trail, RearviewWaypoint.AppWire, RearviewSlotEvent.ObserveUnknown);
+            rearview?.MarkCollapsed(trail, RearviewFamily.App, RearviewSlotEvent.ObserveUnknown);
             // The provider may have acted. Only its answer is missing.
             throw new HostError("PROVIDER_FAILED",504);
+        }
+        catch (HostError err)
+        {
+            var ev = err.Code == "WIRING_ENDED" ? RearviewSlotEvent.ObserveUnknown : RearviewSlotEvent.ObserveFail;
+            rearview?.Mark(trail, RearviewWaypoint.AppWire, ev);
+            rearview?.MarkCollapsed(trail, RearviewFamily.App, ev);
+            throw;
+        }
+        finally
+        {
+            rearview?.Finish(trail);
         }
     }
 

@@ -6338,3 +6338,49 @@ test('#175-#179 requisite variety: 3-tier plan, pre-approval cold review, amend_
   assert.ok(overflow<=2,`unexpected horizontal overflow: ${overflow}px`)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// Host R-51..R-55, T-61..T-65 (#225). D-67 Settings "运行状态与关于" Rearview 4-column freeze preview & download
+// share exact bytes with zero local correlation IDs, bounded cap in #160 overview, light & dark themes.
+test('S-26 / #225 settings about page previews and exports 4-column rearview freeze snapshot',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await checkGeometry(page,1280,800)
+  await page.locator('#openSettings').click()
+  const sp=page.locator('#settingsPage')
+  await sp.locator('#settingsTab-about').click()
+  const rv=sp.locator('[data-setting-id="rearview"]')
+  await rv.waitFor()
+  await sp.locator('[data-setting-id="storage-cleanup"]').getByText('倒后镜足迹',{exact:false}).waitFor()
+  assert.match(await rv.innerText(),/不会自动上传/)
+  assert.match(await rv.innerText(),/4\.2 MB|4 MB/)
+
+  await rv.locator('#settingsRearviewPreview').click()
+  const pre=rv.locator('#settingsRearviewText')
+  await pre.waitFor()
+  const previewText=await pre.textContent()
+  assert.match(previewText,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z\t[a-f0-9]{12,32}\t[a-z_]+(->[a-z_]+)*\t[✓?!]$/m)
+  assert.doesNotMatch(previewText,/sessionId|operationId/)
+
+  const dlPromise=page.waitForEvent('download')
+  await rv.locator('#settingsRearviewExport').click()
+  const dl=await dlPromise
+  assert.equal(dl.suggestedFilename(),'longe-rearview-freeze.txt')
+  const downloaded=readFileSync(await dl.path(),'utf8')
+  const finalPreview=await pre.textContent()
+  assert.equal(downloaded,finalPreview)
+  await rv.locator('#settingsRearviewPreview').scrollIntoViewIfNeeded()
+  await shot(page,'rearview-about-light')
+
+  // Dark theme & compact viewport check (no horizontal overflow).
+  await sp.locator('#settingsTab-appearance').click()
+  await sp.locator('#themeDark').click()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+  await sp.locator('#settingsTab-about').click()
+  await rv.locator('#settingsRearviewText').waitFor()
+  await checkGeometry(page,702,587,sp)
+  await rv.locator('#settingsRearviewText').scrollIntoViewIfNeeded()
+  await shot(page,'rearview-about-dark')
+
+  assert.deepEqual([errors,outside],[[],[]])
+})
