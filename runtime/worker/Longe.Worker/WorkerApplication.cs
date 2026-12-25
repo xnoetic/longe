@@ -58,6 +58,7 @@ public sealed record PromoteCandidateHttpRequest(
     bool? Pinned = null,
     SensitivityLevel? SensitivityLevel = null,
     string? TimeZoneId = null);
+public sealed record ConsolidateMemoriesHttpRequest(string? ModelAlias = null);
 public sealed record RestoreArchiveBatchHttpRequest(bool ConfirmModifiedDiff = false);
 public sealed record UpdateMemoryPreferencesRequest(bool AutoSaveEnabled);
 public sealed record WriteSecretRequest(string Value);
@@ -136,6 +137,7 @@ public static class WorkerApplication
         services.TryAddSingleton<SessionOccupancy>();
         services.AddHostedService<WorkerStartupRecoveryService>();
         services.AddHostedService<WorkerEventBusSweeper>();
+        services.AddHostedService<WorkerMemoryArchiveSweeper>();
 
         // F-5 Phase 2: Personal MCP Governance (connect-time IP check), Optional BYOK, Scheduled Routines & Embed Auth
         services.TryAddSingleton<IDnsResolver, SystemDnsResolver>();
@@ -153,7 +155,8 @@ public static class WorkerApplication
             sp.GetRequiredService<WorkerEventBus>(),
             sp.GetService<IEmbeddingProviderPort>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<WorkerMemoryVectorOptions>()));
+            sp.GetRequiredService<WorkerMemoryVectorOptions>(),
+            sp.GetService<WorkerModelPoolService>()));
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
@@ -747,13 +750,14 @@ public static class WorkerApplication
 
         app.MapPost("/v1/memories/consolidate", async (
             HttpContext ctx,
+            ConsolidateMemoriesHttpRequest? body,
             WorkerTokenAuthenticator auth,
             WorkerMemoryService memories,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var res = await memories.ConsolidateAsync(a.Principal!, ct).ConfigureAwait(false);
+            var res = await memories.ConsolidateAsync(a.Principal!, body?.ModelAlias, ct).ConfigureAwait(false);
             return res.Succeeded
                 ? Results.Json(res, CoreDigest.Json, statusCode: StatusCodes.Status200OK)
                 : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);

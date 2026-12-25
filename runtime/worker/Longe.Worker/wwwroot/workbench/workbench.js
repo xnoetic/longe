@@ -1777,7 +1777,8 @@
       const body = {
         userText: text,
         modelAlias: el.modelSelect.value || undefined,
-        executor: el.executorSelect.value
+        executor: el.executorSelect.value,
+        timeZoneId: browserTimeZone
       };
       if (selectedManualSkillId) {
         body.skillCatalogRevision = skillCatalog.revision;
@@ -1939,8 +1940,9 @@
         await loadMemories();
       }));
       const edit = makeButton('ghost', '编辑', () => editMemory(m, text, actions, note, edit));
-      const del = makeButton('danger', '删除', () => runAction(note, del, async () => {
+      const del = makeButton('danger', '彻底删除', () => runAction(note, del, async () => {
         await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'DELETE' });
+        setNote(el.memoryNote, '已彻底删除该记忆及其所取代的软归档来源（正文与向量不残留）', 'ok');
         await loadMemories();
       }));
       actions.append(pinBtn, edit, del);

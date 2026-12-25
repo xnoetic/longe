@@ -18,6 +18,7 @@ public sealed class WorkerSessionArchiveSource(IWorkerStore store) : ISessionArc
         MemoryPartition actorPartition,
         bool crossClientSessionRead,
         bool allowCrossProjectDesktop,
+        string? excludeSessionId = null,
         CancellationToken ct = default)
     {
         var sessions = await store.ListSessionsForAccountAsync(
@@ -26,10 +27,22 @@ public sealed class WorkerSessionArchiveSource(IWorkerStore store) : ISessionArc
             originClientAppId: crossClientSessionRead ? null : actorPartition.ClientAppId,
             ct: ct).ConfigureAwait(false);
 
-        var results = new List<PastSessionRecord>(sessions.Count);
-        foreach (var s in sessions)
+        var filteredSessions = sessions
+            .Where(s => string.IsNullOrEmpty(excludeSessionId) || !string.Equals(s.SessionId, excludeSessionId, StringComparison.Ordinal))
+            .ToArray();
+
+        if (filteredSessions.Length == 0)
+            return [];
+
+        // Batch-load all entries for candidate sessions in a single SQL query (eliminating N+1 roundtrips).
+        var entriesBySession = await store.GetEntriesForSessionsAsync(
+            filteredSessions.Select(s => s.SessionId).ToArray(),
+            ct).ConfigureAwait(false);
+
+        var results = new List<PastSessionRecord>(filteredSessions.Length);
+        foreach (var s in filteredSessions)
         {
-            var entries = await store.GetEntriesAsync(s.SessionId, afterSeq: 0, ct).ConfigureAwait(false);
+            var entries = entriesBySession.TryGetValue(s.SessionId, out var list) ? list : [];
             var snippets = new List<PastSessionMessageSnippet>();
             foreach (var e in entries)
             {

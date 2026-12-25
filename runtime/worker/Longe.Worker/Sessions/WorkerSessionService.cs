@@ -1417,9 +1417,10 @@ public sealed class WorkerSessionService(
                 var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
+                var liveAccountForTools = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
                 var allowedTools = liupeiHasTable
                     ? []
-                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito);
+                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito, liveAccountForTools?.AutoSaveMemory ?? false);
                 // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
                 IReadOnlyList<ToolDescriptor> offeredTools = liupeiText is null
                     ? [.. allowedTools, .. personalTools]
@@ -1549,8 +1550,12 @@ public sealed class WorkerSessionService(
                     if (string.Equals(call.ToolName, SearchPastSessionsToolName, StringComparison.Ordinal))
                     {
                         turnHadExternalOrToolOutput = true;
-                        var searchOutput = await HandleSearchPastSessionsToolCallAsync(
-                            principal, session, call, resolvedModel.EffectiveMaxSensitivity, step, taskId).ConfigureAwait(false);
+                        var stepCeiling = (SensitivityLevel)Math.Min(
+                            (int)resolvedModel.EffectiveMaxSensitivity,
+                            (int)SensitivityPolicy.MaxAllowedSensitivityFor(routed.SelectedEgressTrust));
+                        var (searchOutput, nextWatermark) = await HandleSearchPastSessionsToolCallAsync(
+                            principal, session, call, stepCeiling, watermark, step, taskId).ConfigureAwait(false);
+                        watermark = nextWatermark;
                         stepOutputs.Add((call.CallId, searchOutput));
                         continue;
                     }
@@ -1891,7 +1896,8 @@ public sealed class WorkerSessionService(
         AcceptedTurnScope accepted,
         WorkerAgentProfileRecord? liveProfile,
         IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools,
-        bool sessionIncognito = false)
+        bool sessionIncognito = false,
+        bool autoSaveMemory = true)
     {
         bool Allowed(string name, bool isEnterpriseTool) =>
             accepted.AllowsTool(name, isEnterpriseTool) && liveProfile is not null && liveProfile.AllowsTool(name);
@@ -1910,10 +1916,14 @@ public sealed class WorkerSessionService(
             byName[mcp.ToolName] = EnterpriseMcpGateway.ToToolDescriptor(mcp);
         }
 
-        byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+        // Probe W4 / R-2 / R-3: Never offer memory write tools in incognito or when autoSaveMemory is disabled.
+        if (!sessionIncognito && autoSaveMemory)
+        {
+            byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+            byName[ProposeMemoryToolName] = ProposeMemoryToolDescriptor;
+        }
         if (!sessionIncognito)
         {
-            byName[ProposeMemoryToolName] = ProposeMemoryToolDescriptor;
             byName[SearchPastSessionsToolName] = SearchPastSessionsToolDescriptor;
         }
         byName[AskUserToolName] = AskUserToolDescriptor;
@@ -2223,11 +2233,36 @@ public sealed class WorkerSessionService(
             sourceSeqs.Add(acceptedSeq);
 
         var entries = await store.GetEntriesAsync(sessionId, 0, CancellationToken.None).ConfigureAwait(false);
+        var attachments = await store.ListAttachmentsAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+        var sessionHasExternalOrToolOutput = turnHadExternalOrToolOutput ||
+            attachments.Any(a => !a.Erased) ||
+            entries.Any(e => e.Role == "tool" || e.Kind == "tool_result");
+
         var bySeq = entries.ToDictionary(e => e.Seq);
-        var refsIncludeNonUser = sourceSeqs.Any(seq => !bySeq.TryGetValue(seq, out var e) || !WorkerEntryKinds.IsTypedByUser(e.Kind));
-        var originKind = turnHadExternalOrToolOutput && refsIncludeNonUser
+        var sourceFacts = new List<MemorySourceMessageFact>(sourceSeqs.Count);
+        var refsIncludeNonUser = false;
+        foreach (var seq in sourceSeqs)
+        {
+            if (!bySeq.TryGetValue(seq, out var e))
+            {
+                refsIncludeNonUser = true;
+                continue;
+            }
+            var isUserTyped = WorkerEntryKinds.IsTypedByUser(e.Kind);
+            if (!isUserTyped) refsIncludeNonUser = true;
+            var srcKind = isUserTyped
+                ? MemoryWriteSourceKind.UserTyped
+                : e.Kind == WorkerEntryKinds.InterviewAnswer
+                    ? MemoryWriteSourceKind.InterviewOption
+                    : (e.Role == "tool" || e.Kind == "tool_result")
+                        ? MemoryWriteSourceKind.ToolOutput
+                        : MemoryWriteSourceKind.AssistantReply;
+            sourceFacts.Add(new MemorySourceMessageFact(sessionId, e.Seq, e.Role, isUserTyped, srcKind, e.Content));
+        }
+
+        var originKind = sessionHasExternalOrToolOutput && refsIncludeNonUser
             ? MemorySourceOriginKind.ToolOrExternal
-            : turnHadExternalOrToolOutput || refsIncludeNonUser
+            : sessionHasExternalOrToolOutput || refsIncludeNonUser
                 ? MemorySourceOriginKind.Mixed
                 : MemorySourceOriginKind.UserMultiTurn;
 
@@ -2241,6 +2276,8 @@ public sealed class WorkerSessionService(
             sourceSeqs: sourceSeqs,
             currentTurnProposalCount: currentTurnProposalCount,
             timeZoneId: timeZoneId,
+            sourceMessages: sourceFacts,
+            sessionHadExternalOrToolOutput: sessionHasExternalOrToolOutput,
             ct: CancellationToken.None).ConfigureAwait(false);
 
         if (result.Succeeded && result.Candidate is not null)
@@ -2262,11 +2299,12 @@ public sealed class WorkerSessionService(
         }, CoreDigest.Json), false);
     }
 
-    private async Task<string> HandleSearchPastSessionsToolCallAsync(
+    private async Task<(string Output, SensitivityLevel NextWatermark)> HandleSearchPastSessionsToolCallAsync(
         AuthenticatedDataPrincipal principal,
         WorkerSessionRecord session,
         CoreToolCall call,
         SensitivityLevel targetModelMaxLevel,
+        SensitivityLevel currentWatermark,
         int step,
         string taskId)
     {
@@ -2294,7 +2332,11 @@ public sealed class WorkerSessionService(
             limit: limit,
             currentSessionIncognito: session.Incognito,
             targetModelMaxLevel: targetModelMaxLevel,
+            currentSessionId: session.SessionId,
             ct: CancellationToken.None).ConfigureAwait(false);
+
+        // Probe W2 / D-107 #1: Monotonically raise session watermark when matched past sessions carry higher sensitivity!
+        var nextWatermark = WorkerTaintPolicy.SessionIngest(currentWatermark, result.MaxMatchedSensitivityLevel);
 
         await RecordToolEntryAsync(
             session.SessionId,
@@ -2304,10 +2346,11 @@ public sealed class WorkerSessionService(
             succeeded: true,
             errorCode: null,
             output: result.RenderedFenceOutput,
-            itemSensitivity: SensitivityLevel.Public,
-            objectRefs: []).ConfigureAwait(false);
+            itemSensitivity: result.MaxMatchedSensitivityLevel,
+            objectRefs: [],
+            raiseWatermarkTo: nextWatermark).ConfigureAwait(false);
 
-        return result.RenderedFenceOutput;
+        return (result.RenderedFenceOutput, nextWatermark);
     }
 
     private static MemoryCategory ParseMemoryCategory(string? raw, MemoryCategory fallback) =>

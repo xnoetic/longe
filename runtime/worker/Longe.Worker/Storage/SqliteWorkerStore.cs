@@ -70,6 +70,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                 PRAGMA journal_mode = WAL;
                 PRAGMA synchronous = NORMAL;
                 PRAGMA foreign_keys = ON;
+                PRAGMA secure_delete = ON;
                 PRAGMA busy_timeout = 5000;
 
                 CREATE TABLE IF NOT EXISTS tenants (
@@ -1200,6 +1201,59 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         return await ReadEntriesByConnAsync(conn, sessionId, afterSeq, ct).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<WorkerSessionEntryRecord>>> GetEntriesForSessionsAsync(
+        IReadOnlyList<string> sessionIds,
+        CancellationToken ct = default)
+    {
+        var map = new Dictionary<string, IReadOnlyList<WorkerSessionEntryRecord>>(StringComparer.Ordinal);
+        if (sessionIds is null || sessionIds.Count == 0)
+            return map;
+
+        var unique = sessionIds.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToArray();
+        if (unique.Length == 0)
+            return map;
+
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+
+        var buckets = new Dictionary<string, List<WorkerSessionEntryRecord>>(unique.Length, StringComparer.Ordinal);
+        foreach (var sid in unique)
+            buckets[sid] = [];
+
+        const int chunkSize = 200;
+        for (var offset = 0; offset < unique.Length; offset += chunkSize)
+        {
+            var count = Math.Min(chunkSize, unique.Length - offset);
+            await using var cmd = conn.CreateCommand();
+            var paramNames = new List<string>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var p = $"$sid{i}";
+                paramNames.Add(p);
+                cmd.Parameters.AddWithValue(p, unique[offset + i]);
+            }
+
+            cmd.CommandText = $"""
+                SELECT session_id, seq, role, kind, content, payload_json,
+                       request_id, request_fingerprint, task_id, prev_hash, entry_hash, metadata_json, created_at_utc
+                FROM session_entries
+                WHERE session_id IN ({string.Join(", ", paramNames)})
+                ORDER BY session_id ASC, seq ASC;
+                """;
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var entry = ReadEntry(reader);
+                if (buckets.TryGetValue(entry.SessionId, out var list))
+                    list.Add(entry);
+            }
+        }
+
+        foreach (var (sid, list) in buckets)
+            map[sid] = list;
+        return map;
+    }
+
     public async Task<WorkerSessionEntryRecord?> GetEntryBySeqAsync(
         string sessionId,
         long seq,
@@ -2043,9 +2097,16 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
     {
         var conn = await OpenConnectionCoreAsync(ct).ConfigureAwait(false);
         await using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;";
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA busy_timeout = 5000;";
         await pragma.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         return conn;
+    }
+
+    private static async Task CheckpointTruncateAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<SqliteConnection> OpenConnectionCoreAsync(CancellationToken ct)

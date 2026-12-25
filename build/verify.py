@@ -283,11 +283,11 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
-    # D-102 (#209, #210). Unified memory policy formal replay.
+    # D-102, D-107 (#209, #210). Unified memory policy formal replay.
     memory_policy = (ROOT / "formal/vectors/memory-policy-vectors.json").read_bytes()
     memory_policy_cases = json.loads(memory_policy)["vectors"]
     memory_policy_runs = [r.attrib["testName"] for r in cases if "MemoryPolicyFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(memory_policy_cases) != 1065 or len(memory_policy_runs) != len(memory_policy_cases) or len(set(memory_policy_runs)) != len(memory_policy_cases):
+    if len(memory_policy_cases) != 1107 or len(memory_policy_runs) != len(memory_policy_cases) or len(set(memory_policy_runs)) != len(memory_policy_cases):
         raise ValueError("Incomplete or duplicate memory-policy replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
@@ -316,10 +316,10 @@ def worker():
     # M10/M11 Longe Worker (D-88, D-90, D-102). Portable core, server runtime and the embedded workbench (A-1..A-20, M11 A-2..A-12).
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
-    core = check_trx("agent-core.trx", 67)
+    core = check_trx("agent-core.trx", 73)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
-    server = check_trx("worker.trx", 370)
+    server = check_trx("worker.trx", 371)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
     for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests", "UnifiedMemoryUpgradeTests"):
         if not any(marker in name for name in names):

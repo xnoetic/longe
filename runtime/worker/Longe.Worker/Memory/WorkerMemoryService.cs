@@ -1,7 +1,10 @@
+using System.Text;
 using System.Text.Json;
+using Longe.Agent.Core;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
+using Longe.Worker.ControlPlane;
 using Longe.Worker.Policy;
 using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
@@ -62,6 +65,7 @@ public sealed class WorkerMemoryService
     private readonly IMemoryStorePort memoryStore;
     private readonly WorkerEventBus eventBus;
     private readonly TimeProvider clock;
+    private readonly WorkerModelPoolService? modelPool;
     private readonly MemoryProvenanceGate provenanceGate;
     private readonly LexicalMemoryRetriever retriever;
     private readonly MemoryPromptProjector projector;
@@ -74,23 +78,32 @@ public sealed class WorkerMemoryService
         WorkerEventBus eventBus,
         IEmbeddingProviderPort? embeddingProvider = null,
         TimeProvider? timeProvider = null,
-        WorkerMemoryVectorOptions? vectorOptions = null)
+        WorkerMemoryVectorOptions? vectorOptions = null,
+        WorkerModelPoolService? modelPool = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         memoryStore = store.UnifiedMemories;
         this.eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
         clock = timeProvider ?? TimeProvider.System;
+        this.modelPool = modelPool;
 
         var activeEmbed = embeddingProvider is HttpEmbeddingProvider http
             ? (http.IsEnabled ? embeddingProvider : null)
             : embeddingProvider;
-        _ = vectorOptions;
+        var maxBreakerFailures = Math.Max(1, vectorOptions?.MaxCircuitBreakerFailures ?? 3);
+        var breakerOpenSeconds = Math.Max(1, vectorOptions?.CircuitOpenSeconds ?? 60);
+
         provenanceGate = new MemoryProvenanceGate(memoryStore, clock);
-        retriever = new LexicalMemoryRetriever(memoryStore, activeEmbed, clock);
+        retriever = new LexicalMemoryRetriever(
+            memoryStore,
+            activeEmbed,
+            clock,
+            maxCircuitBreakerFailures: maxBreakerFailures,
+            circuitOpenSeconds: breakerOpenSeconds);
         projector = new MemoryPromptProjector(memoryStore, retriever, clock);
         archiveSearch = new SessionArchiveSearchService(new WorkerSessionArchiveSource(store));
         consolidator = new MemoryConsolidator(memoryStore, clusterMerger: null, timeProvider: clock);
-        embeddingIndex = new WorkerEmbeddingIndexService(memoryStore, activeEmbed, clock);
+        embeddingIndex = new WorkerEmbeddingIndexService(memoryStore, activeEmbed, clock, vectorOptions);
     }
 
     public static MemoryPartition PartitionOf(AuthenticatedDataPrincipal principal) =>
@@ -99,7 +112,7 @@ public sealed class WorkerMemoryService
     /// <summary>
     /// M11 R-4 / A-3..A-6: Projects pinned core + dynamic recall + replayed snapshots with unified live eviction gate.
     /// </summary>
-    public Task<MemoryProjectionResult> ProjectTurnAsync(
+    public async Task<MemoryProjectionResult> ProjectTurnAsync(
         AuthenticatedDataPrincipal principal,
         bool sessionIncognito,
         string currentTurnQuery,
@@ -114,8 +127,14 @@ public sealed class WorkerMemoryService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        return projector.ProjectTurnAsync(new MemoryProjectionRequest(
-            ActorPartition: PartitionOf(principal),
+        var partition = PartitionOf(principal);
+
+        // Opportunistic bounded vector backfill when optional vector enhancement is enabled (migrated/version-switched memories).
+        if (!sessionIncognito && mode == MemoryInjectionMode.NormalTurn)
+            await embeddingIndex.TryBackfillMissingVectorsAsync(partition, maxBatch: 16, ct).ConfigureAwait(false);
+
+        return await projector.ProjectTurnAsync(new MemoryProjectionRequest(
+            ActorPartition: partition,
             Mode: mode,
             SessionIncognito: sessionIncognito,
             CurrentTurnQuery: currentTurnQuery,
@@ -126,7 +145,7 @@ public sealed class WorkerMemoryService
             AsOfUtc: clock.GetUtcNow(),
             CurrentTurnUserInputSensitivity: currentTurnUserInputSensitivity,
             CurrentTurnMaxAttachmentSensitivity: currentTurnMaxAttachmentSensitivity,
-            SessionWatermark: sessionWatermark), ct);
+            SessionWatermark: sessionWatermark), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -254,6 +273,8 @@ public sealed class WorkerMemoryService
         IReadOnlyList<long> sourceSeqs,
         int currentTurnProposalCount,
         string? timeZoneId = null,
+        IReadOnlyList<MemorySourceMessageFact>? sourceMessages = null,
+        bool sessionHadExternalOrToolOutput = false,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
@@ -292,7 +313,9 @@ public sealed class WorkerMemoryService
             AutoSaveEnabled: liveAccount?.AutoSaveMemory ?? false,
             CurrentTurnProposalCount: currentTurnProposalCount,
             SessionWatermark: WorkerTaintPolicy.SavedMemoryLevel(session.WatermarkLevel),
-            TimeZoneId: string.IsNullOrWhiteSpace(timeZoneId) ? "UTC" : timeZoneId), ct).ConfigureAwait(false);
+            TimeZoneId: string.IsNullOrWhiteSpace(timeZoneId) ? "UTC" : timeZoneId,
+            SourceMessages: sourceMessages,
+            SessionHadExternalOrToolOutput: sessionHadExternalOrToolOutput), ct).ConfigureAwait(false);
 
         if (!outcome.Succeeded || outcome.Candidate is null)
             return new(false, outcome.StatusCode, ErrorCode: outcome.ErrorCode, ErrorMessage: outcome.ErrorMessage);
@@ -387,24 +410,77 @@ public sealed class WorkerMemoryService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        var outcome = await provenanceGate.IgnoreCandidateAsync(PartitionOf(principal), candidateId, ct).ConfigureAwait(false);
+        var outcome = await provenanceGate.IgnoreCandidateAsync(
+            PartitionOf(principal),
+            candidateId,
+            MemoryPromoteActor.UserExplicit,
+            ct).ConfigureAwait(false);
+        if (outcome.Succeeded)
+        {
+            // Probe W4: Scrub ignored proposal from live SSE replay buffers.
+            eventBus.PurgeBufferedEvents(evt =>
+                evt.EventType == "memoryProposed" &&
+                evt.DataJson.Contains(candidateId, StringComparison.Ordinal));
+        }
         return outcome.Succeeded
             ? new(true, StatusCodes.Status200OK)
             : new(false, outcome.StatusCode, ErrorCode: outcome.ErrorCode, ErrorMessage: outcome.ErrorMessage);
     }
 
+    public Task<ConsolidationResult> ConsolidateAsync(
+        AuthenticatedDataPrincipal principal,
+        CancellationToken ct = default) =>
+        ConsolidateAsync(principal, modelAlias: null, ct);
+
     public async Task<ConsolidationResult> ConsolidateAsync(
         AuthenticatedDataPrincipal principal,
+        string? modelAlias,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
+        var now = clock.GetUtcNow();
+        // Opportunistic 30-day expired archive purge on user-triggered consolidation (R-7 §3).
+        await memoryStore.PurgeExpiredArchivesAsync(now.AddDays(-MemoryPolicyDecisions.SoftArchiveRetentionDays), ct).ConfigureAwait(false);
+
         var partition = PartitionOf(principal);
-        return await consolidator.ConsolidateAsync(new ConsolidationRequest(
+        ResolvedModelAlias? resolvedAlias = null;
+        if (modelPool is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(modelAlias))
+            {
+                resolvedAlias = await modelPool.ResolveAliasForTenantAsync(principal.Principal.TenantId, modelAlias, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                resolvedAlias = await modelPool.ResolveAliasForTenantAsync(
+                    principal.Principal.TenantId, WorkerModelRegistry.DefaultInternalAlias, ct).ConfigureAwait(false);
+                if (resolvedAlias is null)
+                {
+                    var visible = await modelPool.ListVisibleAliasesForDataPlaneAsync(principal.Principal.TenantId, ct).ConfigureAwait(false);
+                    var best = visible
+                        .OrderByDescending(v => v.EffectiveMaxSensitivity)
+                        .ThenBy(v => v.AliasId, StringComparer.Ordinal)
+                        .FirstOrDefault();
+                    if (best is not null)
+                        resolvedAlias = await modelPool.ResolveAliasForTenantAsync(principal.Principal.TenantId, best.AliasId, ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // D-107 #5 / A-11: Phase 2 conflict consolidation runs ONLY on explicit user action, gated by alias ceiling.
+        var activeConsolidator = resolvedAlias is not null && modelPool is not null
+            ? new MemoryConsolidator(memoryStore, new WorkerModelClusterMerger(modelPool, principal, resolvedAlias), clock)
+            : consolidator;
+
+        var result = await activeConsolidator.ConsolidateAsync(new ConsolidationRequest(
             ActorPartition: partition,
             TargetPartition: partition,
             SessionIncognito: false,
-            AllowModelAssistedMerge: false,
-            AsOfUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
+            AllowModelAssistedMerge: resolvedAlias is not null && modelPool is not null,
+            ConsolidatorModelMaxSensitivity: resolvedAlias?.EffectiveMaxSensitivity ?? SensitivityLevel.Public,
+            AsOfUtc: now), ct).ConfigureAwait(false);
+
+        return result;
     }
 
     public async Task<IReadOnlyList<MemoryArchiveBatchView>> ListArchivedBatchesAsync(
@@ -436,17 +512,23 @@ public sealed class WorkerMemoryService
     {
         ArgumentNullException.ThrowIfNull(principal);
         var partition = PartitionOf(principal);
+        // Capture the exact archived source IDs before restore so vector re-indexing only touches restored entries.
+        var archivedInBatch = await memoryStore.ListArchivedByBatchAsync(partition, batchId, ct).ConfigureAwait(false);
+        var restoredIds = archivedInBatch.Select(m => m.MemoryId).ToArray();
+
         var result = await consolidator.RestoreBatchAsync(new ConsolidationRestoreRequest(
             ActorPartition: partition,
             BatchId: batchId,
             UserConfirmedModifiedProductDiff: confirmModifiedDiff), ct).ConfigureAwait(false);
 
-        if (result.Succeeded)
+        if (result.Succeeded && restoredIds.Length > 0)
         {
-            // Rebuild vectors lazily for any restored active memories (R-7 §3).
-            var active = await memoryStore.ListMemoriesAsync(new MemoryQueryFilter(partition, IncludeArchived: false), ct).ConfigureAwait(false);
-            foreach (var rec in active)
-                await embeddingIndex.TryIndexActiveMemoryAsync(rec, ct).ConfigureAwait(false);
+            var restoredMap = await memoryStore.GetMemoriesByIdsAsync(restoredIds, ct).ConfigureAwait(false);
+            foreach (var id in restoredIds)
+            {
+                if (restoredMap.TryGetValue(id, out var rec) && rec.Status == MemoryLifecycleStatus.Active)
+                    await embeddingIndex.TryIndexActiveMemoryAsync(rec, ct).ConfigureAwait(false);
+            }
         }
 
         return result;
@@ -458,6 +540,7 @@ public sealed class WorkerMemoryService
         int? limit,
         bool currentSessionIncognito,
         SensitivityLevel targetModelMaxLevel,
+        string? currentSessionId = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
@@ -469,7 +552,8 @@ public sealed class WorkerMemoryService
             CurrentSessionIncognito: currentSessionIncognito,
             TargetModelMaxLevel: targetModelMaxLevel,
             CrossClientSessionRead: tenant.CrossClientSessionRead,
-            AllowCrossProjectFromHostPolicy: false), ct).ConfigureAwait(false);
+            AllowCrossProjectFromHostPolicy: false,
+            CurrentSessionId: currentSessionId), ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<WorkerMemoryRecord>> ListAsync(
@@ -507,6 +591,10 @@ public sealed class WorkerMemoryService
         var trimmed = (content ?? string.Empty).Trim();
         if (trimmed.Length == 0)
             return new(false, StatusCodes.Status400BadRequest, null, "EMPTY_CONTENT", "个人记忆正文不能为空。");
+        if (trimmed.Length > MemoryPolicyDecisions.MaxMemoryContentChars ||
+            CoreDigest.Utf8ByteCount(trimmed) > MemoryPolicyDecisions.MaxMemoryContentBytes)
+            return new(false, StatusCodes.Status400BadRequest, null, MemoryPolicyDecisions.ErrorContentTooLong,
+                $"个人记忆正文超过上限（最多 {MemoryPolicyDecisions.MaxMemoryContentChars} 字符 / {MemoryPolicyDecisions.MaxMemoryContentBytes} 字节）。");
 
         var effectiveLevel = sensitivityLevel ?? SensitivityLevel.Public;
         if (!string.IsNullOrWhiteSpace(sourceSessionId))
@@ -612,27 +700,46 @@ public sealed class WorkerMemoryService
 
         var now = clock.GetUtcNow();
         var nextContent = newContent is not null ? newContent.Trim() : existing.Content;
+        if (nextContent.Length > MemoryPolicyDecisions.MaxMemoryContentChars ||
+            CoreDigest.Utf8ByteCount(nextContent) > MemoryPolicyDecisions.MaxMemoryContentBytes)
+            return new(false, StatusCodes.Status400BadRequest, null, MemoryPolicyDecisions.ErrorContentTooLong,
+                $"个人记忆正文超过上限（最多 {MemoryPolicyDecisions.MaxMemoryContentChars} 字符 / {MemoryPolicyDecisions.MaxMemoryContentBytes} 字节）。");
+
+        var nextSens = sensitivityLevel ?? existing.SensitivityLevel;
+        // D-107 #3 / Probe W3: Forbid lowering sensitivity of a committed memory (zero DB write & zero vector egress).
+        if (!MemoryPolicyDecisions.CanEditSensitivity(existing.SensitivityLevel, nextSens))
+            return new(false, StatusCodes.Status400BadRequest, null,
+                MemoryPolicyDecisions.ErrorSensitivityDowngradeDenied,
+                "已提交的高敏记忆不可在原地降敏；如需降敏，请彻底删除该条目后重新创建。");
+
         var nextTz = existing.TimeZoneId;
         var nextAnchors = existing.OriginAnchorsJson;
-        if (!string.Equals(nextContent, existing.Content, StringComparison.Ordinal) &&
-            MemoryTimeAnchorParser.RelativePhrasesChanged(existing.Content, nextContent))
+        if (!string.Equals(nextContent, existing.Content, StringComparison.Ordinal))
         {
-            var recomputed = MemoryTimeAnchorParser.Parse(nextContent, now, timeZoneId ?? existing.TimeZoneId);
-            nextTz = recomputed.TimeZoneId;
-            nextAnchors = recomputed.ToJson();
+            var prevAnchors = OriginAnchorMetadata.TryParseJson(existing.OriginAnchorsJson);
+            var mergedAnchors = MemoryTimeAnchorParser.MergeAnchorsPreservingUnchanged(
+                prevAnchors,
+                additionalPriorAnchors: null,
+                nextContent,
+                now,
+                timeZoneId ?? existing.TimeZoneId);
+            nextTz = mergedAnchors.TimeZoneId;
+            nextAnchors = mergedAnchors.ToJson();
         }
 
+        // Guarantee strictly monotonic updated_at_utc even within the same tick so manual edits on consolidation products trigger diff confirmation.
+        var nextUpdatedAt = now > existing.UpdatedAtUtc ? now : existing.UpdatedAtUtc.AddTicks(1);
         var updated = existing with
         {
             Content = nextContent,
             ContentSha256 = MemoryContentDigest.ComputeSha256(nextContent),
             Category = category ?? existing.Category,
             Pinned = pinned ?? existing.Pinned,
-            SensitivityLevel = sensitivityLevel ?? existing.SensitivityLevel,
+            SensitivityLevel = nextSens,
             TimeZoneId = nextTz,
             OriginAnchorsJson = nextAnchors,
             TokensText = MemoryTokenizer.BuildTokensText(nextContent),
-            UpdatedAtUtc = now
+            UpdatedAtUtc = nextUpdatedAt
         };
 
         var partition = PartitionOf(principal);
@@ -671,6 +778,13 @@ public sealed class WorkerMemoryService
             return new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
 
         var deleted = await memoryStore.DeleteMemoryPermanentlyAsync(memoryId, ct).ConfigureAwait(false);
+        if (deleted)
+        {
+            // Probe W4: Scrub deleted/undone memorySaved frames from SSE replay buffers.
+            eventBus.PurgeBufferedEvents(evt =>
+                evt.EventType == "memorySaved" &&
+                evt.DataJson.Contains(memoryId, StringComparison.Ordinal));
+        }
         return deleted
             ? new(true, StatusCodes.Status200OK, ToWorkerRecord(existing))
             : new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
@@ -811,4 +925,79 @@ public sealed class WorkerMemoryService
             SupersededBy: r.SupersededBy,
             ConsolidationBatchId: r.ConsolidationBatchId,
             ArchivedAtUtc: r.ArchivedAtUtc);
+}
+
+/// <summary>
+/// Phase 2 conflict-resolution cluster merger backed by <see cref="WorkerModelPoolService"/>,
+/// strictly enforcing <see cref="ResolvedModelAlias.EffectiveMaxSensitivity"/> (R-7 §2, A-11, D-107 #5).
+/// </summary>
+internal sealed class WorkerModelClusterMerger(
+    WorkerModelPoolService modelPool,
+    AuthenticatedDataPrincipal principal,
+    ResolvedModelAlias alias) : IConsolidationClusterMerger
+{
+    public async Task<string?> MergeClusterAsync(
+        IReadOnlyList<MemoryRecord> cluster,
+        SensitivityLevel clusterMaxSensitivity,
+        CancellationToken ct = default)
+    {
+        if (cluster.Count < 2)
+            return null;
+        if (clusterMaxSensitivity > alias.EffectiveMaxSensitivity)
+            return null;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("请将以下同一分区、同一类别的相关个人记忆合并为一条简明、准确、保留所有关键事实与日期锚点的记忆正文。");
+        sb.AppendLine("若条目间存在时间上的更新或冲突，以更新时间较晚的条目为准；只输出合并后的单条纯文本，不要输出标题、前缀、引号或额外解释：");
+        foreach (var m in cluster.OrderBy(x => x.UpdatedAtUtc))
+            sb.AppendLine($"- [{m.UpdatedAtUtc:yyyy-MM-dd}] {m.Content}");
+
+        var routed = await modelPool.CompleteWithRoutingAsync(
+            new RoutedModelCallRequest(
+                TenantId: principal.Principal.TenantId,
+                AccountId: principal.Principal.AccountId,
+                SessionId: $"mem_consolidate_{Guid.NewGuid():N}",
+                TaskId: $"tsk_cons_{Guid.NewGuid():N}"[..24],
+                ModelAliasId: alias.AliasId,
+                TurnWatermark: clusterMaxSensitivity,
+                AcceptedBoundary: new WorkerBoundaryPolicy(
+                    ToolAllowed: false,
+                    ProviderEnabled: true,
+                    SourceEgressCap: (int)alias.EffectiveMaxSensitivity,
+                    CrossClientSessionRead: false,
+                    PersonalMcpEnabled: false),
+                SystemPrompt: "你是个人记忆保守整理助手。仅基于给出的记忆条目去重并消解冲突，绝不编造新事实，只输出合并后的单条纯文本正文。",
+                Messages: [new CoreModelMessage("user", sb.ToString())],
+                Tools: []),
+            onTextDelta: (_, _) => Task.CompletedTask,
+            ct: ct).ConfigureAwait(false);
+
+        var merged = routed.Response.Text?.Trim();
+        return string.IsNullOrWhiteSpace(merged) ? null : merged;
+    }
+}
+
+/// <summary>
+/// Periodically purges expired 30-day soft-archived consolidation rows (R-7 §3, S-9).
+/// </summary>
+public sealed class WorkerMemoryArchiveSweeper(IWorkerStore store, TimeProvider? timeProvider = null) : BackgroundService
+{
+    private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(6));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            {
+                var cutoff = clock.GetUtcNow().AddDays(-MemoryPolicyDecisions.SoftArchiveRetentionDays);
+                await store.UnifiedMemories.PurgeExpiredArchivesAsync(cutoff, stoppingToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+    }
 }

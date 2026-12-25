@@ -174,6 +174,7 @@ public sealed partial class SqliteWorkerStore
             }
 
             await tx.CommitAsync(ct).ConfigureAwait(false);
+            await CheckpointTruncateAsync(conn, ct).ConfigureAwait(false);
             return new AccountPurgeSummary(
                 deletedSessions,
                 deletedMemories,

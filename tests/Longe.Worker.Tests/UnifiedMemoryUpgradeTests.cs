@@ -327,7 +327,13 @@ public sealed class UnifiedMemoryUpgradeTests
         Assert.DoesNotContain("星河数据库部署窗口为每周三凌晨两点", msgs3);
         Assert.Contains("星河数据库部署窗口改为每周五凌晨四点", msgs3);
 
-        // Compaction dedup reset: append a compaction_summary entry -> Turn 4 re-injects surviving memories cleanly!
+        // Add a second surviving pinned memory so we verify Probe W1 (pinned core re-freezes AFTER compaction_summary)!
+        using (var rPin2 = await host.SendAsync(HttpMethod.Post, "/v1/memories", token,
+            new { content = "置顶守则二：所有变更先写回滚方案", category = "preference", pinned = true, sensitivityLevel = "public" }))
+            Assert.Equal(HttpStatusCode.Created, rPin2.StatusCode);
+
+        // Compaction dedup reset (Probe W1): append a compaction_summary entry -> Turn 4 MUST re-inject BOTH
+        // surviving Pinned Core (`NewPinnedBlock`) and surviving Recall (`NewRecallBlock`) after `compaction_summary`!
         await host.Store.AppendEntryAsync(sid, expectedRevision: null, role: "system", kind: "compaction_summary",
             content: "前文摘要：已确认星河数据库运维计划", payloadJson: "{}", requestId: null, requestFingerprint: null, taskId: null);
 
@@ -338,8 +344,33 @@ public sealed class UnifiedMemoryUpgradeTests
         await host.ReadSseUntilAsync(token, sid, 0, f => f.EventType == "turn.completed" && f.DataJson.Contains("kv-4"));
 
         var req4 = Assert.Single(host.ModelClient.CapturedRequests);
-        Assert.Contains("星河数据库部署窗口改为每周五凌晨四点", string.Join("\n", req4.Messages.Select(m => m.Content)));
+        var msgs4 = string.Join("\n", req4.Messages.Select(m => m.Content));
+        Assert.Contains("置顶守则二：所有变更先写回滚方案", msgs4);
+        Assert.Contains("星河数据库部署窗口改为每周五凌晨四点", msgs4);
         await host.Store.VerifySessionHashChainAsync(sid);
+
+        // D-107 #1 / A-5: `sid` injected `recallConfId` (Confidential) -> switching `sid` to `external-cloud`
+        // MUST reject the whole turn with 403 (`TAINT_BLOCKED`/`EGRESS_WATERMARK_BLOCKED`), while a fresh session
+        // on `external-cloud` skips `recallConfId` and delivers `recallPubId` cleanly!
+        using (var blockedExt = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{sid}/turns", token,
+            new { requestId = "kv-ext-blocked", userText = "改用外部模型继续聊星河数据库", modelAlias = "external-cloud" }))
+            Assert.Equal(HttpStatusCode.Forbidden, blockedExt.StatusCode);
+
+        host.ModelClient.ClearCaptured();
+        var freshExtSid = await host.CreateSessionAsync(token, title: "外部云新会话");
+        using (var freshExt = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{freshExtSid}/turns", token,
+            new { requestId = "kv-ext-fresh", userText = "查询星河数据库部署窗口与节点拓扑", modelAlias = "external-cloud" }))
+        using (var doc = await WorkerTestHost.ParseJsonAsync(freshExt))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, freshExt.StatusCode);
+            Assert.True(doc.RootElement.GetProperty("skippedHighSensitivityMemoryCount").GetInt32() >= 1);
+        }
+        await host.ReadSseUntilAsync(token, freshExtSid, 0, f => f.EventType == "turn.completed");
+        var freshExtReq = Assert.Single(host.ModelClient.CapturedRequests);
+        var freshExtMsgs = string.Join("\n", freshExtReq.Messages.Select(m => m.Content));
+        Assert.Contains("星河数据库部署窗口改为每周五凌晨四点", freshExtMsgs);
+        Assert.DoesNotContain("星河数据库内部主节点集群拓扑清单", freshExtMsgs);
+        Assert.NotNull(await host.Store.UnifiedMemories.GetMemoryByIdAsync(recallConfId));
 
         // Cold review strictly strips ALL memories & prior chat history (R-4 §4 / A-6)!
         host.ModelClient.ClearCaptured();
@@ -349,7 +380,6 @@ public sealed class UnifiedMemoryUpgradeTests
         Assert.DoesNotContain("<personal_memory", coldReq.SystemPrompt);
         Assert.DoesNotContain("<personal_memory", string.Join("\n", coldReq.Messages.Select(m => m.Content)));
         Assert.DoesNotContain("星河数据库内部主节点集群拓扑清单", string.Join("\n", coldReq.Messages.Select(m => m.Content)));
-        _ = recallConfId;
     }
 
     [Fact]
@@ -687,7 +717,233 @@ public sealed class UnifiedMemoryUpgradeTests
         Assert.Contains("极光集群弹性伸缩策略：CPU 超过百分之七十自动扩容", string.Join("\n", fbReq2.Messages.Select(m => m.Content)));
     }
 
-    private enum MockEmbedMode { Normal, Http500, SlowTimeout }
+    [Fact]
+    public async Task ProbesW2_W3_W4_D107_SearchWatermark_NoDowngrade_ToolGating_ConcurrentPromote_SsePurge_CascadeDelete_Phase2Merge_Backfill_AndNo3xxRedirect()
+    {
+        await using var mockEmbed = await LoopbackEmbeddingServer.StartAsync();
+        await using var host = await WorkerTestHost.StartAsync(configureWorker: opt =>
+        {
+            opt.MemoryVector.Enabled = true;
+            opt.MemoryVector.Provider = "loopback-emb";
+            opt.MemoryVector.ModelId = "emb-v1";
+            opt.MemoryVector.VectorDim = 4;
+            opt.MemoryVector.EndpointUrl = mockEmbed.EndpointUrl;
+            opt.MemoryVector.EgressTrustLevel = EgressTrustLevel.ExternalByok; // Public-only
+            opt.MemoryVector.TimeoutMs = 500;
+            opt.MemoryVector.MaxCircuitBreakerFailures = 5;
+            opt.MemoryVector.CircuitOpenSeconds = 30;
+        });
+
+        await host.SeedAccountAsync("tenant-a", "emp-w");
+        var token = host.IssueDataToken("tenant-a", "client-a", "emp-w");
+
+        // --- Probe W3 / D-107 #3: PATCH downgrade Confidential -> Public MUST fail 400 with 0 embedding calls! ---
+        mockEmbed.ClearReceived();
+        string confId;
+        using (var cResp = await host.SendAsync(HttpMethod.Post, "/v1/memories", token,
+            new { content = "机密审计规则：不可降敏外发", sensitivityLevel = "confidential" }))
+        using (var doc = await WorkerTestHost.ParseJsonAsync(cResp))
+        {
+            Assert.Equal(HttpStatusCode.Created, cResp.StatusCode);
+            confId = doc.RootElement.GetProperty("memoryId").GetString()!;
+        }
+        Assert.Empty(mockEmbed.ReceivedInputs);
+
+        using (var downResp = await host.SendAsync(HttpMethod.Patch, $"/v1/memories/{confId}", token,
+            new { content = "试图降敏改写", sensitivityLevel = "public" }))
+        using (var doc = await WorkerTestHost.ParseJsonAsync(downResp))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, downResp.StatusCode);
+            Assert.Equal(MemoryPolicyDecisions.ErrorSensitivityDowngradeDenied, doc.RootElement.GetProperty("errorCode").GetString());
+        }
+        Assert.Empty(mockEmbed.ReceivedInputs); // ZERO vector egress!
+
+        // --- Probe W2 / D-107 #1: search_past_sessions excludes CurrentSessionId & raises watermark on high-sens hit ---
+        var highHistSid = await host.CreateSessionAsync(token, title: "高敏星云会话", initialWatermark: SensitivityLevel.Confidential);
+        using (var ht = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{highHistSid}/turns", token,
+            new { requestId = "w2-hist", userText = "星云项目核心机密代号 NEBULA-777", modelAlias = "internal-default" }))
+            Assert.Equal(HttpStatusCode.Accepted, ht.StatusCode);
+        await host.ReadSseUntilAsync(token, highHistSid, 0, f => f.EventType == "turn.completed");
+
+        var searchSid = await host.CreateSessionAsync(token, title: "检索测试会话");
+        string? searchToolOut = null;
+        var w2Step = 0;
+        host.ModelClient.SetHandler((req, _, _) =>
+        {
+            if (Interlocked.Increment(ref w2Step) == 1)
+                return Task.FromResult(new CoreModelResponse(string.Empty,
+                    [new CoreToolCall("sp-w2", "search_past_sessions", """{"query":"星云项目","limit":5}""")],
+                    new CoreModelUsage(5, 5)));
+            searchToolOut = req.Messages.Last(m => m.Role == "tool").Content;
+            return Task.FromResult(new CoreModelResponse("检索完毕。", [], new CoreModelUsage(5, 5)));
+        });
+        using (var st = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{searchSid}/turns", token,
+            new { requestId = "w2-cur", userText = "帮我查星云项目 CURRENT_SELF_MARKER", modelAlias = "internal-default" }))
+            Assert.Equal(HttpStatusCode.Accepted, st.StatusCode);
+        await host.ReadSseUntilAsync(token, searchSid, 0, f => f.EventType == "turn.completed");
+
+        Assert.NotNull(searchToolOut);
+        Assert.Contains("NEBULA-777", searchToolOut);
+        Assert.DoesNotContain("CURRENT_SELF_MARKER", searchToolOut); // Self-session excluded!
+        var updatedSearchSession = await host.Store.GetSessionByIdAsync(searchSid);
+        Assert.Equal(SensitivityLevel.Confidential, updatedSearchSession!.WatermarkLevel);
+        // Switching `searchSid` to `external-cloud` MUST now be blocked with 403!
+        using (var extAfterSearch = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{searchSid}/turns", token,
+            new { requestId = "w2-ext-block", userText = "用外部模型总结刚才的检索结果", modelAlias = "external-cloud" }))
+            Assert.Equal(HttpStatusCode.Forbidden, extAfterSearch.StatusCode);
+
+        // --- Probe W4(a): autoSaveMemory=false & incognito omit memory tools from offered Tools ---
+        host.ModelClient.ClearCaptured();
+        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(new CoreModelResponse("ok", [], new CoreModelUsage(5, 5))));
+        using (var prefOff = await host.SendAsync(HttpMethod.Put, "/v1/memories/preferences", token, new { autoSaveEnabled = false }))
+            Assert.Equal(HttpStatusCode.OK, prefOff.StatusCode);
+
+        var noAutoSid = await host.CreateSessionAsync(token, title: "关闭自动记忆");
+        using (var tNoAuto = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{noAutoSid}/turns", token,
+            new { requestId = "w4-noauto", userText = "你好" }))
+            Assert.Equal(HttpStatusCode.Accepted, tNoAuto.StatusCode);
+        await host.ReadSseUntilAsync(token, noAutoSid, 0, f => f.EventType == "turn.completed");
+        var noAutoTools = Assert.Single(host.ModelClient.CapturedRequests).Tools.Select(t => t.Name).ToArray();
+        Assert.DoesNotContain("save_memory", noAutoTools);
+        Assert.DoesNotContain("propose_memory", noAutoTools);
+        Assert.Contains("search_past_sessions", noAutoTools);
+
+        host.ModelClient.ClearCaptured();
+        using (var prefOn = await host.SendAsync(HttpMethod.Put, "/v1/memories/preferences", token, new { autoSaveEnabled = true }))
+            Assert.Equal(HttpStatusCode.OK, prefOn.StatusCode);
+        var incogSid = await host.CreateSessionAsync(token, title: "无痕工具隐藏", incognito: true);
+        using (var tIncog = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{incogSid}/turns", token,
+            new { requestId = "w4-incog", userText = "无痕对话" }))
+            Assert.Equal(HttpStatusCode.Accepted, tIncog.StatusCode);
+        await host.ReadSseUntilAsync(token, incogSid, 0, f => f.EventType == "turn.completed");
+        var incogTools = Assert.Single(host.ModelClient.CapturedRequests).Tools.Select(t => t.Name).ToArray();
+        Assert.DoesNotContain("save_memory", incogTools);
+        Assert.DoesNotContain("propose_memory", incogTools);
+        Assert.DoesNotContain("search_past_sessions", incogTools);
+
+        // --- Probe W4(b): Concurrent candidate promotion -> single winner (one 200, one 409/404) & single active row ---
+        var raceCandId = "cand_race_1";
+        await host.Store.UnifiedMemories.CreateCandidateAsync(new MemoryCandidateRecord(
+            raceCandId, "tenant-a", "client-a", "emp-w", MemoryScopeKind.Global, string.Empty,
+            MemoryCategory.Lesson, "并发转正测试条目 UNIQUE_RACE_99", "race", MemorySourceOriginKind.UserMultiTurn,
+            null, null, SensitivityLevel.Public, "UTC", null, host.Clock.GetUtcNow()));
+        var pTasks = Enumerable.Range(0, 4).Select(_ =>
+            host.SendAsync(HttpMethod.Post, $"/v1/memories/candidates/{raceCandId}/promote", token, new { })).ToArray();
+        var pResps = await Task.WhenAll(pTasks);
+        Assert.Equal(1, pResps.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.All(pResps.Where(r => r.StatusCode != HttpStatusCode.OK),
+            r => Assert.True(r.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound));
+        foreach (var r in pResps) r.Dispose();
+        var activeRace = (await host.Store.ListMemoriesAsync("tenant-a", "client-a", "emp-w"))
+            .Where(m => m.Content.Contains("UNIQUE_RACE_99")).ToArray();
+        Assert.Single(activeRace);
+
+        // --- Probe W4(c): Undo/delete purges `memorySaved` from SSE replay buffer ---
+        var bus = host.Services.GetRequiredService<Longe.Worker.Sessions.WorkerEventBus>();
+        var saveSid = await host.CreateSessionAsync(token, title: "SSE 清理测试");
+        var saveStep = 0;
+        host.ModelClient.SetHandler((req, _, _) =>
+        {
+            if (Interlocked.Increment(ref saveStep) == 1)
+            {
+                var u = req.Messages.Last(m => m.Role == "user").Content;
+                var sIdx = u.IndexOf("[sourceSeq=", StringComparison.Ordinal) + 11;
+                var eIdx = u.IndexOf(']', sIdx);
+                var seq = long.Parse(u[sIdx..eIdx]);
+                return Task.FromResult(new CoreModelResponse(string.Empty,
+                    [new CoreToolCall("sm-1", "save_memory", $"{{\"sourceSeq\":{seq},\"content\":\"我的邮箱是 sse-purge@example.com\"}}")],
+                    new CoreModelUsage(5, 5)));
+            }
+            return Task.FromResult(new CoreModelResponse("已记住邮箱。", [], new CoreModelUsage(5, 5)));
+        });
+        using (var st2 = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{saveSid}/turns", token,
+            new { requestId = "w4-sse", userText = "我的邮箱是 sse-purge@example.com" }))
+            Assert.Equal(HttpStatusCode.Accepted, st2.StatusCode);
+        var sseFrames = await host.ReadSseUntilAsync(token, saveSid, 0, f => f.EventType == "turn.completed");
+        var savedFrame = Assert.Single(sseFrames, f => f.EventType == "memorySaved");
+        var savedId = JsonDocument.Parse(savedFrame.DataJson).RootElement.GetProperty("memoryId").GetString()!;
+
+        using (var undoResp = await host.SendAsync(HttpMethod.Post, $"/v1/memories/{savedId}/undo", token))
+            Assert.Equal(HttpStatusCode.OK, undoResp.StatusCode);
+        using var replaySub = bus.Subscribe(saveSid, new Longe.Worker.Sessions.WorkerEventCursor(bus.Epoch, 0),
+            new Longe.Worker.Sessions.WorkerEventAudience("tenant-a", "client-a", "emp-w"));
+        Assert.DoesNotContain(replaySub.BackfillEvents, e => e.EventType == "memorySaved" && e.DataJson.Contains(savedId));
+
+        // --- D-107 #4 & #5: Phase 2 conflict merge via WorkerModelPoolService + cascade delete of ArchivedSuperseded ---
+        host.ModelClient.SetHandler((_, _, _) =>
+            Task.FromResult(new CoreModelResponse("季度评审现已调整为每周四上午十点召开。", [], new CoreModelUsage(5, 5))));
+        using (var mA = await host.SendAsync(HttpMethod.Post, "/v1/memories", token,
+            new { content = "季度评审固定时间：每周二上午十点召开", category = "status", sensitivityLevel = "public" }))
+            Assert.Equal(HttpStatusCode.Created, mA.StatusCode);
+        using (var mB = await host.SendAsync(HttpMethod.Post, "/v1/memories", token,
+            new { content = "季度评审固定时间：每周四上午十点召开", category = "status", sensitivityLevel = "public" }))
+            Assert.Equal(HttpStatusCode.Created, mB.StatusCode);
+
+        string mergedProductId;
+        using (var c2Resp = await host.SendAsync(HttpMethod.Post, "/v1/memories/consolidate", token,
+            new { modelAlias = "internal-default" }))
+        using (var doc = await WorkerTestHost.ParseJsonAsync(c2Resp))
+        {
+            Assert.Equal(HttpStatusCode.OK, c2Resp.StatusCode);
+            Assert.Equal(1, doc.RootElement.GetProperty("mergedClusterCount").GetInt32());
+        }
+        var archBeforeDel = await host.SendAsync(HttpMethod.Get, "/v1/memories/archive", token);
+        using (var archDoc = await WorkerTestHost.ParseJsonAsync(archBeforeDel))
+        {
+            var b0 = Assert.Single(archDoc.RootElement.EnumerateArray());
+            mergedProductId = b0.GetProperty("supersededBy").GetString()!;
+        }
+        archBeforeDel.Dispose();
+
+        // Deleting merged product MUST synchronously cascade-purge its ArchivedSuperseded sources!
+        using (var delMerged = await host.SendAsync(HttpMethod.Delete, $"/v1/memories/{mergedProductId}", token))
+            Assert.Equal(HttpStatusCode.OK, delMerged.StatusCode);
+        using (var archAfterDel = await host.SendAsync(HttpMethod.Get, "/v1/memories/archive", token))
+        using (var archDoc = await WorkerTestHost.ParseJsonAsync(archAfterDel))
+            Assert.Empty(archDoc.RootElement.EnumerateArray());
+
+        // --- On-demand vector backfill for unindexed Public memory ---
+        var part = MemoryPartition.ForServer("tenant-a", "client-a", "emp-w");
+        const string backfillMemId = "mem_backfill_1";
+        const string backfillContent = "极光集群弹性伸缩策略：待回填向量条目";
+        await host.Store.UnifiedMemories.CreateMemoryAsync(new MemoryRecord(
+            backfillMemId, "tenant-a", "client-a", "emp-w", MemoryScopeKind.Global, string.Empty,
+            MemoryCategory.Context, backfillContent, MemoryContentDigest.ComputeSha256(backfillContent),
+            false, 0, null, null, SensitivityLevel.Public, false, "UTC", null,
+            MemoryLifecycleStatus.Active, null, null, null, MemoryTokenizer.BuildTokensText(backfillContent),
+            host.Clock.GetUtcNow(), host.Clock.GetUtcNow()));
+        Assert.DoesNotContain(await host.Store.UnifiedMemories.ListActiveVectorsAsync(part, "loopback-emb", "emb-v1", 4),
+            v => v.MemoryId == backfillMemId);
+
+        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(new CoreModelResponse("ok", [], new CoreModelUsage(5, 5))));
+        var bfSid = await host.CreateSessionAsync(token, title: "向量回填");
+        using (var bft = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{bfSid}/turns", token,
+            new { requestId = "w4-bf", userText = "autoscaling check", modelAlias = "internal-default" }))
+            Assert.Equal(HttpStatusCode.Accepted, bft.StatusCode);
+        await host.ReadSseUntilAsync(token, bfSid, 0, f => f.EventType == "turn.completed");
+        Assert.Contains(await host.Store.UnifiedMemories.ListActiveVectorsAsync(part, "loopback-emb", "emb-v1", 4),
+            v => v.MemoryId == backfillMemId);
+
+        // --- Probe W4(d): HttpEmbeddingProvider MUST NOT follow 3xx redirects ---
+        mockEmbed.Mode = MockEmbedMode.Redirect302;
+        mockEmbed.RedirectTargetHits = 0;
+        using var directEmbed = new HttpEmbeddingProvider(new WorkerMemoryVectorOptions
+        {
+            Enabled = true,
+            Provider = "loopback-emb",
+            ModelId = "emb-v1",
+            VectorDim = 4,
+            EndpointUrl = mockEmbed.EndpointUrl,
+            ApiKey = "secret-api-key",
+            EgressTrustLevel = EgressTrustLevel.ExternalByok,
+            TimeoutMs = 500
+        });
+        var redirectResult = await directEmbed.EmbedAsync("sensitive text must not follow redirect");
+        Assert.Null(redirectResult);
+        Assert.Equal(0, mockEmbed.RedirectTargetHits);
+    }
+
+    private enum MockEmbedMode { Normal, Http500, SlowTimeout, Redirect302 }
 
     private sealed class LoopbackEmbeddingServer : IAsyncDisposable
     {
@@ -695,6 +951,7 @@ public sealed class UnifiedMemoryUpgradeTests
         public string EndpointUrl { get; }
         public ConcurrentQueue<string> ReceivedInputs { get; } = new();
         public volatile MockEmbedMode Mode = MockEmbedMode.Normal;
+        public int RedirectTargetHits;
 
         private LoopbackEmbeddingServer(WebApplication app, string endpointUrl)
         {
@@ -715,6 +972,12 @@ public sealed class UnifiedMemoryUpgradeTests
             var app = builder.Build();
             LoopbackEmbeddingServer? holder = null;
 
+            app.Map("/redirect-sink", () =>
+            {
+                if (holder is not null) Interlocked.Increment(ref holder.RedirectTargetHits);
+                return Results.Json(new { data = new[] { new { embedding = new[] { 1f, 0f, 0f, 0f } } } });
+            });
+
             app.MapPost("/v1/embeddings", async (HttpContext ctx) =>
             {
                 using var reader = new StreamReader(ctx.Request.Body, Encoding.UTF8);
@@ -733,6 +996,8 @@ public sealed class UnifiedMemoryUpgradeTests
                 var mode = holder?.Mode ?? MockEmbedMode.Normal;
                 if (mode == MockEmbedMode.Http500)
                     return Results.StatusCode(StatusCodes.Status500InternalServerError);
+                if (mode == MockEmbedMode.Redirect302)
+                    return Results.Redirect("/redirect-sink", permanent: false);
                 if (mode == MockEmbedMode.SlowTimeout)
                     await Task.Delay(900, ctx.RequestAborted);
 
