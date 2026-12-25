@@ -1,6 +1,6 @@
 # Longe
 
-**打开 Longe，直接进入预装的 Agent 工作台。** 从项目栏继续一段会话，或输入新任务。用「对话」看结果，在「轨迹」里核对每次请求、工具调用与回执。应用从顶栏的「应用」打开，独立的「应用管理」入口始终可用。
+**打开 Longe，直接进入预装的 Agent 工作台。** 从项目栏继续一段会话，或输入新任务。用「对话」看结果，在「轨迹」里核对每次请求、工具调用与回执。窗口底部的案头摆着装好的应用和 Agent，点名字就能打开，也可以收成一行。独立的「应用管理」入口始终可用。
 
 [构建顺序与验收](docs/build-order.md) · [全局规划](docs/global-plan.md) · [进度看板](docs/board.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 

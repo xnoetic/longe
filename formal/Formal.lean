@@ -38,3 +38,5 @@ import Formal.Wiring
 import Formal.WiringVectors
 import Formal.AppWorker
 import Formal.AppWorkerVectors
+import Formal.LocalAgent
+import Formal.LocalAgentVectors

@@ -342,18 +342,20 @@ public sealed partial class VerifiedPackage
     {
         var trusted = key.ToArray();
         var current = facts ?? (() => HostFacts.Closed);
-        return new PackageSource(identity,LocalPublisher,Hash(trusted),bundle =>
+        VerifiedPackage? Check(SignedBundle? bundle, HostFacts host)
         {
             if (bundle == null) return null;
             try
             {
-                var candidate = Inspect(bundle,trusted,signer,current());
+                var candidate = Inspect(bundle,trusted,signer,host);
                 return candidate.Owner == identity ? candidate : null;
             }
             catch (HostError) { return null; }
-        })
+        }
+        return new PackageSource(identity,LocalPublisher,Hash(trusted),bundle => Check(bundle,current()))
         {
             Facts = current,
+            Look = bundle => Check(bundle,current() with { Mode = true }),
             Diagnose = bundle =>
             {
                 if (bundle == null) return "BAD_PACKAGE";

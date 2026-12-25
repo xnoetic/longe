@@ -248,6 +248,9 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | M8 | 旧模式独立应用 | 带工作进程的应用已经可用，边界用搬来的会议代码核对过；接着做技能库（D-78、D-99），再做会议、写作、远征、命理 | M4；要调模型的应用还要 M5 的模型接口 |
 | M9 | Agent 协作与狗粮闭环 | 任务所有权、可执行宪章的语义包与模型、只读回放现在就能做；看门狗的视图和异构对照等 M7 | M2 的 #60 至 #64；一部分等 M7 |
 | M10 | Longe Worker 服务端运行时 | 抽离 `Longe.Agent` 6 个端口部署多账户服务端运行时，提供独立会话（支持管理员开关跨端只读）与程序校验自动保存的个人记忆、统一 Prompt/Skills/模型池、服务端冷复核、企业 MCP 确认卡、停用/离职双态清理及二期例行/自助 MCP/嵌入工作台（D-88、D-90，[Longe Worker 设计](longe-worker.md)） | M2 的 `Longe.Agent` 与 `HarnessProtocol`，可与 M4 至 M9 并行推进 |
+| M11 | 统一记忆系统 | 将记忆内核下沉至 `Longe.Agent.Core` 同时服务桌面工作台与服务端 Worker：桌面全局/项目硬隔离、服务端分区隔离、逐字直存加「建议记住」待确认双轨写入、缓存友好按轮召回与安全优先回放、零依赖词法与过往会话检索、水位单调保守整理及可选受控向量开关（D-102，[统一记忆系统设计](memory-system.md)） | M2 工作台与 M10 的 `Longe.Agent.Core` 端口，可与 M4 至 M9 并行推进 |
+| M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | macOS 原生薄外壳（Swift/AppKit + WKWebView + Sparkle 2，D-76、D-77、D-99）、PR-0 桌面 `.events` 与 M11/Worker SQLite `EXPLAIN QUERY PLAN` 门禁、二期无 JIT NativeAOT 绞杀者渐进迁移（保留 D-99 工作进程最小运行时）与全路由契约覆盖表（[桌面客户端规划](desktop-app-plan.md)） | M1 至 M3 宿主与窗口语义；开工前先结案第 9 节未决项，发行上传另行授权（D-21） |
+| M13 | 团队主机与端到端远程接入 | 规划里程碑：小团队「草稿不出机」团队主机（单向连接、显式提交与本机 snippet 脱敏物化、多写者 CAS 槽位、团队 Agent 策略）、`≥ 128-bit` 零知识端到端加密中继 `relayE2E` 及个人桌面远端隧道准入与能力收窄边界（[#247](https://github.com/xnoetic/longe/issues/247)），衔接 M10 桌面远端接入 | M4 双链指针引用、M2 状态账本与 M11 记忆隔离；动代码前须所有者正式裁定（D-xx）并完成 Lean 先证 |
 
 ```mermaid
 flowchart LR
@@ -290,7 +293,7 @@ flowchart LR
 | 模型、用量、终端三个接口各长什么样 | 第一个真实的使用方或替换方出现时 | D-71 第四点 |
 | 看门狗退出期间付费步骤走不走 | 做 [#72](https://github.com/xnoetic/longe/issues/72) 时 | D-70 第七点 |
 | 应用包里页面那一份的大小上限提高到多少 | 改那条规则时，写明依据 | D-69 第六点，[宿主待裁定](../semantics/host/open-questions.md) |
-| 桌面客户端什么时候开工、排进哪个里程碑 | 所有者在里程碑安排里定 | [D-76](../semantics/decisions.md) 第五点，[桌面客户端规划](desktop-app-plan.md) |
+| 桌面客户端什么时候开工、第 9 节细项如何裁定 | 已单列规划里程碑 M12，开工与第 9 节待裁定项由所有者定 | [D-76](../semantics/decisions.md) 第五点，[桌面客户端规划](desktop-app-plan.md) |
 | 技能库给工作台的技能目录接口长什么样 | M4 的接线落地、技能库开工时 | D-78，[技能库规则](../semantics/skills/03-rules.md) R-2 |
 | 贴 Git 链接导入技能 | Longe 能代发出站请求时 | D-78 第④点、D-72 第一点 |
 | Longe 的 Agent 读技能里的参考文件、运行脚本 | 有真实需求时另立规则，权限仍按工作台 R-22 | D-78 第⑤点 |

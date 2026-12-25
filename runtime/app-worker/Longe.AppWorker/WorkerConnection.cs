@@ -24,7 +24,7 @@ public static class WorkerConnection
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(6), Leave = TimeSpan.FromSeconds(3);
     private const int MaxAnswer = 64 * 1024;
     private static readonly JsonSerializerOptions Relaxed = new() { Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private static readonly Regex Escapes = new(@"\\(?:u([0-9A-Fa-f]{4})|.)");
+    private static readonly Regex Escapes = new(@"\\(?:u([dD][89aAbB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|u([0-9A-Fa-f]{4})|.)");
     // R-38. Only the end of the process gives it back: a request that was not finished may still be writing.
     private static FileStream? held;
 
@@ -42,7 +42,7 @@ public static class WorkerConnection
         new Thread(() => Listen(lines.Writer,stop)) { IsBackground=true,Name="Longe" }.Start();
 
         if (Folder(await FirstAsync(lines.Reader)) is not { } home) return 2;
-        if ((held = await HoldAsync(home + ".lock",stop.Token)) == null) return 3;
+        if ((held = await HoldAsync(Path.TrimEndingDirectorySeparator(home) + ".lock",stop.Token)) == null) return 3;
         var answer = await open(home,stop.Token);
         Write(output,"{\"ready\":true}");
         var running = new List<Task>();
@@ -87,7 +87,17 @@ public static class WorkerConnection
     {
         for (var waited = System.Diagnostics.Stopwatch.StartNew(); !stop.IsCancellationRequested && waited.Elapsed < Patience;)
         {
-            try { return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
+            if (new FileInfo(path).LinkTarget != null) return null;
+            try
+            {
+                return OperatingSystem.IsWindows()
+                    ? new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)
+                    : new FileStream(path,new FileStreamOptions
+                    {
+                        Mode=FileMode.OpenOrCreate,Access=FileAccess.ReadWrite,Share=FileShare.None,
+                        UnixCreateMode=UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    });
+            }
             catch (IOException) { await Task.Delay(50,CancellationToken.None); }
         }
         return null;
@@ -116,10 +126,16 @@ public static class WorkerConnection
 
     // Longe counts bytes, and a page escapes only what JSON itself asks for. Every encoder that comes with .NET
     // escapes more, by a list that changes: wide spaces and all characters beyond the basic plane are on it. So
-    // what need not be escaped is put back, and a text that fitted into a request fits into the answer.
+    // what need not be escaped is put back (preserving valid surrogate pairs as UTF-8 while keeping lone surrogates
+    // escaped), and a text that fitted into a request fits into the answer.
     private static string Text(JsonElement answer) => Escapes.Replace(JsonSerializer.Serialize(answer,Relaxed),found =>
-        found.Groups[1].Success && (char)Convert.ToInt32(found.Groups[1].Value,16) is >= ' ' and not ('"' or '\\') and var plain ?
-            plain.ToString() : found.Value);
+    {
+        if (found.Groups[1].Success)
+            return char.ConvertFromUtf32(char.ConvertToUtf32((char)Convert.ToInt32(found.Groups[1].Value,16),
+                (char)Convert.ToInt32(found.Groups[2].Value,16)));
+        return found.Groups[3].Success && (char)Convert.ToInt32(found.Groups[3].Value,16) is >= ' ' and not ('"' or '\\') and var plain &&
+            !char.IsSurrogate(plain) ? plain.ToString() : found.Value;
+    });
 
     private static void Write(Stream output, string message)
     {

@@ -110,6 +110,7 @@ internal static class ServiceProtocol
             [(true, "provider")] = "models@1",
             [(true, "handoff")] = "models@1",
             [(true, "route")] = "models@1",
+            [(true, "nod")] = "models@1",
             [(true, "suggest")] = "models@1",
             [(true, "usage")] = "models@1",
         }.ToFrozenDictionary();

@@ -28,6 +28,7 @@ await center.StartAsync();
 await using var app = LocalServer.Create(access,DevelopmentProfile.Port(home),health);
 WiringRoutes.Map(app,access,center);
 AppWorkerRoutes.Map(app,center);
+DeskRoutes.Map(app,center);
 var (settings,rail) = (new ShellSettings(home),new RailSettings(home));
 app.MapGet("/api/state",() => Results.Json(center.State()));
 app.MapGet("/api/storage",() => Results.Json(health.Snapshot));

@@ -2,7 +2,7 @@ import Formal.Admission
 import Formal.Dependencies
 
 /-
-Longe Host · M4 开发者模式：R-22、R-23、R-25 的开关、同版本重装和启动复核。先于实现写成，照语义包写。
+Longe Host · M4 开发者模式：R-22、R-23、R-25、R-47 的开关、默认打开、同版本重装和启动复核。先于实现写成，照语义包写。
 
 实现到模型的映射表（实现名在 `host/Longe.Core/DeveloperMode.cs`）：
   Who、Req          → DeveloperMode 请求的发起者与动作
@@ -11,6 +11,7 @@ Longe Host · M4 开发者模式：R-22、R-23、R-25 的开关、同版本重�
   closeWorld        → DeveloperMode.Close
   versionGate       → DeveloperMode.VersionGate（升级、同版本重装或版本冲突）
   reliesOnMode      → DeveloperMode.ReliesOnMode（靠开发者模式安装：本机开发密钥签名或列了试验接口）
+  Stored、boot      → DeveloperMode.Boot（DeveloperModeRecord.Read 把文件读成三种情形之一）
   passes            → 启动复核：在用的包按当时的开关和登记再过一次准入
 
 方向前提：
@@ -18,6 +19,7 @@ Longe Host · M4 开发者模式：R-22、R-23、R-25 的开关、同版本重�
     在实现的鉴权里分开，这里写成别的 `Who`。
   * 开关按本机用户档案记下，重启后保持；关闭的中断按关闭意图日志在启动时续完。这两点在集成测试里核对，
     模型里一次关闭是一步。
+  * 用户每次打开或关闭都写下记录，写不下去就不算换过；只是启动不写。这两点在集成测试里核对。
   * 启用、升级、恢复各自先过 Admission 的准入，再过 Dependencies 的跨应用复核。
 -/
 namespace Formal.DeveloperMode
@@ -302,6 +304,80 @@ theorem closed_activation_stays_clean (h : HostFacts) (m : Machine) (p : Facts) 
   · simp [hid, turnOn, hr] at hd
   · simp only [hid, beq_iff_eq, ↓reduceIte] at hd ⊢
     exact hc off a ha hd
+
+/-! ## R-47 默认打开 -/
+
+/-- 启动时从盘上读到的记录：没有、写着开或关、读不出来或内容不对。 -/
+inductive Stored where
+  | missing
+  | written (on : Bool)
+  | unreadable
+  deriving DecidableEq, Repr
+
+/-- R-47. 没有记录按打开算，有记录照记录，读不出来按关闭算。 -/
+def boot : Stored → Bool
+  | .missing => true
+  | .written on => on
+  | .unreadable => false
+
+/-- 一次运行：启动时读记录，随后用户的开关逐次写下。没有换过就不写。 -/
+structure Life where
+  disk : Stored
+  mode : Bool
+
+inductive Moment where
+  | reboot
+  | asks (who : Who) (confirmed : Bool) (r : Req)
+  deriving DecidableEq, Repr
+
+def live (w : World) (l : Life) : Moment → Life
+  | .reboot => { l with mode := boot l.disk }
+  | .asks who c r =>
+    match switch ⟨l.mode, w⟩ who c r with
+    | (m, .done) => ⟨.written m.mode, m.mode⟩
+    | _ => l
+
+-- R-47. 用户关掉以后，只要没有用户再确认打开，任意次重启、任意多的请求之后都还是关着。
+theorem closed_stays_closed (w : World) (ms : List Moment)
+    (h : ∀ m ∈ ms, m ≠ .asks .owner true .turnOn) :
+    ms.foldl (live w) ⟨.written false, false⟩ = ⟨.written false, false⟩ := by
+  induction ms with
+  | nil => rfl
+  | cons m rest ih =>
+    have one : live w ⟨.written false, false⟩ m = ⟨.written false, false⟩ := by
+      cases m with
+      | reboot => rfl
+      | asks who c r =>
+        have hm := h _ List.mem_cons_self
+        cases r with
+        | turnOn =>
+          have g : (who == .owner && c) = false := by
+            cases who <;> cases c <;> simp_all
+          simp [live, switch, g]
+        | turnOff =>
+          by_cases g : (who == .owner && c) = true
+          · by_cases b : (busy w).isEmpty = true <;> simp [live, switch, g, b]
+          · simp [live, switch, g]
+    rw [List.foldl_cons, one]
+    exact ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+
+-- R-47. 记录读不出来不会放宽任何一项：启动后是关着的，要用户确认才打开。
+theorem unreadable_never_relaxes (w : World) (who : Who) (c : Bool) (r : Req)
+    (h : (live w ⟨.unreadable, boot .unreadable⟩ (.asks who c r)).mode = true) :
+    who = .owner ∧ c = true ∧ r = .turnOn := by
+  refine only_owner_confirmed_turns_on ⟨false, w⟩ who c r rfl ?_
+  simp only [live, boot] at h
+  split at h
+  · rename_i m e; rw [e]; exact h
+  · simp at h
+
+-- R-47. 只有从没选过的档案才是默认打开。写下过选择的，启动时照写下的来。
+theorem default_only_without_a_choice (s : Stored) (h : boot s = true) :
+    s = .missing ∨ s = .written true := by
+  cases s with
+  | missing => exact .inl rfl
+  | written on => right; simpa [boot] using h
+  | unreadable => simp [boot] at h
 
 /-! ## 同版本重装 -/
 

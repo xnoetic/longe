@@ -37,6 +37,7 @@ return await WorkerConnection.RunAsync((home,_) =>
             "wrong" => JsonSerializer.SerializeToElement(new { items=new[] { "x" },extra=1 }),
             "large" => Items(new string('长',70_000)),
             "huge" => Items(new string('长',400_000)),
+            "surrogate" => JsonDocument.Parse("""{"items":["\uD83D\uDE80\uD83D"]}""").RootElement.Clone(),
             _ => throw new InvalidOperationException(request.Operation)
         };
     });

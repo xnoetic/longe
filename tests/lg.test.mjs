@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
 import { explainCalls, explainWorkers } from '../tools/lg/wiring.mjs'
+import { standIns } from '../tools/lg/desk.mjs'
 
 const record = { port: 19231, instance: '9'.repeat(32) }
 const health = { ok: true, instance: record.instance, environment: 'development' }
@@ -203,6 +204,25 @@ test('m4 seed previews by default and needs a profile to write', t => {
   assert.equal(cli(dir,['data','seed','m4'],0).status,'preview')
   assert.equal(cli(dir,['data','seed','m4','extra','--write'],2).code,'USAGE')
   assert.deepEqual(readdirSync(dir),[])
+})
+
+// S-49 to S-53, S-85 to S-88. The desk samples are signed the same way. The stand-ins need no profile: they
+// answer on this computer, keep what they were given, and never print it.
+test('desk seed previews by default, needs a profile to sign, and its stand-ins answer offline', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-desk-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','desk'],0).status,'preview')
+  assert.equal(cli(dir,['data','seed','desk','extra','--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  for (const file of standIns(join(dir,'agents'))) {
+    const said = spawnSync(file,['--one'],{input:'只给替身看的话',encoding:'utf8'})
+    assert.equal(said.status,0)
+    for (const line of said.stdout.trim().split('\n')) assert.equal(typeof JSON.parse(line).type,'string')
+    assert.ok(!said.stdout.includes('只给替身看的话'))
+    assert.equal(readFileSync(file+'.asked','utf8'),'只给替身看的话')
+    writeFileSync(file+'.mode','login')
+    assert.equal(spawnSync(file,[],{input:'',encoding:'utf8'}).status,1)
+  }
 })
 
 // F-9 / S-33 to S-35. Synthetic dependency tables live in a fresh temp folder, never a profile.

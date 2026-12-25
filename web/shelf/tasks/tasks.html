@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>待办</title>
+<style>
+/* S-7. The same application can have a full page or a narrow companion pane. */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;padding:clamp(16px,5vw,44px);color:#252621;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:12px;margin-bottom:20px }
+h1 { margin:0;font-size:clamp(19px,3.2vw,25px);font-weight:620;letter-spacing:-.018em;line-height:1.4 }
+p { margin:0 0 0 auto;color:#64675e;font-size:13px;overflow-wrap:anywhere }
+button { border:0;padding:0 18px;min-height:44px;border-radius:9px;cursor:pointer;background:#292a25;color:white;font:inherit;font-weight:540;font-size:14px;flex:none }
+button:not(:disabled):hover { background:#41433e }
+button:disabled { cursor:default;opacity:.6 }
+:focus-visible { outline:2px solid #ac3f2e;outline-offset:2px }
+::placeholder { color:#71736b;opacity:1 }
+@media (max-height:410px) { body { padding-block:10px } header { margin-bottom:10px } }
+body { max-width:740px }
+.entry { display:flex;gap:8px }
+.entry input { min-width:0;flex:1;border:1px solid #d9d9d1;padding:0 12px;border-radius:9px;font:inherit;color:inherit }
+ul { list-style:none;margin:18px 0 0;padding:0 }
+li { border-bottom:1px solid #ecece7 }
+label { cursor:pointer;display:flex;align-items:center;min-height:52px;gap:12px;font-size:15px;overflow-wrap:anywhere }
+input[type=checkbox] { flex:none;margin:0;width:17px;height:17px;accent-color:#29644b;cursor:pointer }
+@media (max-height:410px) { ul { margin-top:8px } label { min-height:44px } }
+:root[data-theme=dark] { color-scheme:dark;background:#0f1418 }
+:root[data-theme=dark] body { color:#e5eaee;background:#0f1418 }
+:root[data-theme=dark] p { color:#aeb5bb }
+:root[data-theme=dark] button { background:#e5eaee;color:#14191d }
+:root[data-theme=dark] button:not(:disabled):hover { background:#cfd6dc }
+:root[data-theme=dark] ::placeholder { color:#97a0a6 }
+:root[data-theme=dark] textarea,:root[data-theme=dark] input { background:#0f1418 }
+:root[data-theme=dark] * { border-color:#28313a !important }
+</style></head><body>
+<header><h1>待办</h1><p role="status"></p></header>
+<div class="entry"><input aria-label="新待办" placeholder="下一件事"><button type="button">添加</button></div>
+<ul></ul>
+<script>
+const list = document.querySelector('ul')
+const input = document.querySelector('input')
+const status = document.querySelector('[role=status]')
+let items = [], revision, listStatus = '', saving = false
+// S-7. A saved list may coexist with a new item that has not yet been added.
+function showStatus() {
+  const draft = input.value.trim() && (listStatus==='已打开' || listStatus==='已保存')
+  status.textContent = draft ? '尚未添加' : listStatus
+}
+input.addEventListener('input',showStatus)
+function draw() {
+  list.replaceChildren(...items.map((title,i) => {
+    const li = document.createElement('li'), box = document.createElement('input')
+    box.type = 'checkbox'
+    box.disabled = saving
+    box.setAttribute('aria-label','完成 '+title)
+    box.onchange = () => update(items.filter((_,n) => n !== i))
+    const label = document.createElement('label')
+    label.append(box,document.createTextNode(title))
+    li.append(label)
+    return li
+  }))
+}
+async function update(next) {
+  if (saving) return
+  saving = true
+  add.disabled = true
+  for (const box of list.querySelectorAll('input[type=checkbox]')) box.disabled = true
+  try {
+    const data = await window.Longe.save(JSON.stringify(next),revision)
+    revision = data.revision
+    items = next
+    listStatus = '已保存'
+  } catch { listStatus = '未保存，请重新打开。' }
+  finally {
+    saving = false
+    add.disabled = false
+  }
+  draw()
+  showStatus()
+}
+window.Longe.read().then(data => {
+  revision = data.revision
+  items = data.text ? JSON.parse(data.text) : []
+  draw()
+  listStatus = '已打开'
+  showStatus()
+  window.Longe.ready()
+})
+// The host deliberately refuses form submissions from applications.
+const add = document.querySelector('button')
+add.onclick = async () => {
+  const title = input.value.trim()
+  if (!title || add.disabled || revision == null) return
+  add.disabled = true
+  const before = revision
+  await update([...items, title])
+  if (before !== revision && input.value.trim() === title) input.value = ''
+  showStatus()
+  add.disabled = false
+}
+input.onkeydown = event => {
+  if (!event.isComposing && event.key === 'Enter') add.click()
+}
+</script>
+</body></html>

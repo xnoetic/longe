@@ -111,7 +111,12 @@ public sealed partial class ApplicationCenter
     /// <summary>R-43. Everything the worker stored, as it is, with the saved text beside it. Never starts the
     /// worker. A running one first finishes what it has in hand and stops. <c>open</c> is called when the files
     /// are at rest, so a refusal before that is still an ordinary answer.</summary>
-    public async Task ExportFilesAsync(string key, Func<Stream> open, CancellationToken token = default)
+    public Task ExportFilesAsync(string key, Func<Stream> open, CancellationToken token = default) =>
+        ExportFilesAsync(key,() => Task.FromResult(open()),token);
+
+    /// <summary>R-43. Async <c>open</c> overload so the HTTP endpoint can flush response headers as soon as
+    /// packing starts. Never writes a ZIP central directory / EOCD if reading any file fails.</summary>
+    public async Task ExportFilesAsync(string key, Func<Task<Stream>> open, CancellationToken token = default)
     {
         var slot = Resolve(key);
         var draft = slot.Service.Export();
@@ -121,18 +126,26 @@ public sealed partial class ApplicationCenter
         {
             await slot.Worker.HoldAsync().WaitAsync(token);
             await using var rest = await RestAsync(Path.Combine(directory,key,AppWorker.LockFile),token);
-            await using var archive = await ZipArchive.CreateAsync(open(),ZipArchiveMode.Create,leaveOpen:true,entryNameEncoding:null,token);
-            foreach (var (path,name) in Files(Path.Combine(directory,key,AppWorker.Folder),"files/"))
+            var folder = Path.Combine(directory,key,AppWorker.Folder);
+            if (LocalPathProbe.InspectKind(folder) != LocalPathEntryKind.Directory) throw new HostError("NO_DATA",404);
+            // Enumerate before starting the stream so an unreadable private directory fails cleanly before headers go out.
+            var entries = Files(folder,"files/").ToArray();
+            var archive = await ZipArchive.CreateAsync(await open(),ZipArchiveMode.Create,leaveOpen:true,entryNameEncoding:null,token);
+            foreach (var (path,name) in entries)
             {
+                await using var source = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64 * 1024,useAsync:true);
                 var entry = archive.CreateEntry(name,CompressionLevel.Fastest);
                 if (File.GetLastWriteTime(path) is { Year: >= 1980 and <= 2107 } written) entry.LastWriteTime = written;
-                await using var source = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64 * 1024,useAsync:true);
                 await using var target = await entry.OpenAsync(token);
                 await source.CopyToAsync(target,token);
             }
-            if (draft.Text.Length == 0) return;
-            await using var content = await archive.CreateEntry("content.txt",CompressionLevel.Fastest).OpenAsync(token);
-            await content.WriteAsync(Encoding.UTF8.GetBytes(draft.Text),token);
+            if (draft.Text.Length > 0)
+            {
+                await using var content = await archive.CreateEntry("content.txt",CompressionLevel.Fastest).OpenAsync(token);
+                await content.WriteAsync(Encoding.UTF8.GetBytes(draft.Text),token);
+            }
+            // Write the ZIP central directory / EOCD only after every entry succeeded; on error the stream stays incomplete.
+            await archive.DisposeAsync();
         }
         finally
         {

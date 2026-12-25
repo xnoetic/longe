@@ -35,8 +35,9 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
   const heading = text => page.getByRole('heading',{name:text,level:1,exact:true}).waitFor()
   await heading('Longe 开发手册')
   await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
-  await heading('应用管理的九条路径')
-  for (const [path,title] of [['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
+  await heading('应用和案头的十条路径')
+  for (const [path,title] of [['desk','把用得上的应用留在案头'],['local-agent','把一段会话交给本机的 Codex'],
+    ['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
     ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['storage','空间不足与写满后的恢复'],['developer','开发者模式、打包与应用之间的依赖'],
     ['wiring','一款应用经用户同意调用另一款'],['background','一款应用的后台程序怎样起、答复和停'],['windows','把视图拆到独立系统窗口'],
     ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['liupei','用六辔查一件事的两面'],['liupei-agent','用六辔 Agent 白话办一件事']]) {
@@ -63,7 +64,7 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
       await page.setViewportSize({width:1280,height:900})
     }
     await page.goBack()
-    await heading('应用管理的九条路径')
+    await heading('应用和案头的十条路径')
   }
   await page.locator('a[data-internal]').filter({hasText:'术语'}).first().click()
   await heading('术语')

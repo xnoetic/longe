@@ -77,7 +77,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, getDark, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -118,8 +118,8 @@ export async function startDetachedWindow({
     btn.title = label
     btn.setAttribute('aria-label', label)
     btn.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon')
-    if (port && phase === 'active' && view?.objectKind === 'session')
-      port.postMessage({ preferences: { chrome: 0, theme: dark ? 'dark' : 'light' } })
+    if (port && phase === 'active')
+      port.postMessage({ preferences: { ...(view?.objectKind === 'session' ? { chrome: 0 } : {}), theme: dark ? 'dark' : 'light' } })
   }
   el('detachedTheme').onclick = () => { setDark(!getDark()); applyTheme() }
   applyTheme()
@@ -463,6 +463,14 @@ export async function startDetachedWindow({
       else if (view?.objectKind === 'tools' || view?.objectKind === 'review') renderInspector()
       return
     }
+    if (event.data === 'preferences') {
+      api('preferences').then(next => {
+        if (isTerminal()) return
+        if (next.themeMode) syncTheme?.(next.themeMode)
+        applyTheme()
+      }).catch(() => {})
+      return
+    }
     if (event.data === 'changed') verifyLiveGeneration()
   }
 
@@ -553,6 +561,7 @@ export async function startDetachedWindow({
     port.onmessage = async ({ data }) => {
       if (phase !== 'active') return
       if (data?.blank === true) return
+      if (data?.desk === 'agents' && view.objectKind === 'session') { changes.postMessage({ type: 'desk', name: 'agents' }); return }
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
       const wiringReply = result => {
         if (result?.error === 'DENIED') verifyLiveGeneration()
@@ -574,7 +583,7 @@ export async function startDetachedWindow({
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
           if (!valid || document.querySelector('dialog[open]') ||
-              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export'].includes(op))
+              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -630,6 +639,8 @@ export async function startDetachedWindow({
       try {
         const value = await api('call', { key: view.appKey, generation: view.generation, token: payload.token, operation, edit })
         reply({ value })
+        // R-46. The desk in the main window shows what was just stored.
+        if (edit) changes.postMessage({ type: 'saved', key: view.appKey })
       } catch (error) {
         if (error.code === 'DENIED' || error.code === 'STALE') verifyLiveGeneration()
         reply({ error: error.code || 'DENIED' })

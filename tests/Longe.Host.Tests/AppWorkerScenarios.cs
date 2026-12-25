@@ -20,11 +20,12 @@ public sealed partial class CenterScenarios
     private static readonly InterfaceOperation[] Boxed =
     [
         new("list","read",[],["items"]),new("put","write",["name","text"],["items"]),new("wait","read",["name"],["items"]),
-        new("wrong","read",[],["items"]),new("large","read",[],["items"]),new("huge","read",[],["items"])
+        new("wrong","read",[],["items"]),new("large","read",[],["items"]),new("huge","read",[],["items"]),
+        new("surrogate","read",[],["items"])
     ];
 
     // What came with Longe. The owner's own packages are signed by `author` and never carry a worker.
-    private sealed class Shelf(ECDsa publisher) : IApplicationServices, IDisposable
+    private sealed class WorkerShelf(ECDsa publisher) : IApplicationServices, IDisposable
     {
         internal List<BundledPackage> Items { get; } = [];
         public IReadOnlyList<BundledPackage> Included => Items;
@@ -34,7 +35,7 @@ public sealed partial class CenterScenarios
         public void Dispose() => publisher.Dispose();
     }
 
-    private static Shelf NewShelf() => new(ECDsa.Create(ECCurve.NamedCurves.nistP256));
+    private static WorkerShelf NewShelf() => new(ECDsa.Create(ECCurve.NamedCurves.nistP256));
 
     private static string SamplePath => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../Longe.AppWorker.Sample/bin",
         new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name,"net10.0"));
@@ -61,7 +62,7 @@ public sealed partial class CenterScenarios
     private static WorkerDeclaration Declares(byte[] program, params InterfaceOperation[] operations) =>
         new("Longe.AppWorker.Sample.dll",VerifiedPackage.Hash(program),operations);
 
-    private SignedBundle Ship(Shelf shelf, string version = "1.0.0", byte[]? program = null, string id = "box", string? worker = null)
+    private SignedBundle Ship(WorkerShelf shelf, string version = "1.0.0", byte[]? program = null, string id = "box", string? worker = null)
     {
         program ??= SampleProgram();
         var app = new ApplicationManifest("test." + id,id,version,"bundle",id + ".html",">=1.0.0 <2.0.0",["data.read","data.write"],
@@ -73,7 +74,7 @@ public sealed partial class CenterScenarios
         return bundle;
     }
 
-    private async Task<(HostRuntime Runtime, ApplicationCenter Center)> Host(Shelf shelf, WorkerLimits? limits = null,
+    private async Task<(HostRuntime Runtime, ApplicationCenter Center)> Host(WorkerShelf shelf, WorkerLimits? limits = null,
         StorageHealth? health = null, IReadOnlyCollection<string>? registered = null)
     {
         var runtime = new HostRuntime();
@@ -114,7 +115,7 @@ public sealed partial class CenterScenarios
     private async Task<(string Box,Peer User)> Pair(ApplicationCenter center, SignedBundle package)
     {
         var box = await Put(center,package);
-        var tasks = await Put(center,Wired("tasks",consumes:[Wants(Box,scope:["list","put","wait","wrong","large","huge"])]));
+        var tasks = await Put(center,Wired("tasks",consumes:[Wants(Box,scope:["list","put","wait","wrong","large","huge","surrogate"])]));
         Confirm(center,tasks,box,Box);
         return (box,await Visit(center,tasks,ready:false));
     }
@@ -930,5 +931,109 @@ public sealed partial class CenterScenarios
         Assert.Equal("一样",await AskBox(center,user));
         Assert.Equal((1,"running"),(Starts(box),Now(center,box).State));
         await Close((runtime,center));
+    }
+
+    // R-43. A failed mid-archive read never writes a valid ZIP central directory, and an unreadable private folder
+    // fails before open() starts the stream.
+    [Fact]
+    public async Task A85_ExportMidFailureNeverWritesValidZipAndChecksDirBeforeOpening()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var shelf = NewShelf();
+        var package = Ship(shelf);
+        var host = await Host(shelf);
+        var center = host.Center;
+        var (box,user) = await Pair(center,package);
+        Assert.Equal("ok",await AskBox(center,user,"put",new { name="a",text="小文件" }));
+        var closed = Path.Combine(Private(box),"zzz-closed.bin");
+        File.WriteAllText(closed,"secret");
+        File.SetUnixFileMode(closed,UnixFileMode.None);
+        try
+        {
+            using var bytes = new MemoryStream();
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => center.ExportFilesAsync(box,() => bytes));
+            bytes.Position = 0;
+            // Incomplete archive: no EOCD was written, so nothing can mistake it for a whole archive.
+            Assert.Throws<InvalidDataException>(() => new ZipArchive(bytes,ZipArchiveMode.Read));
+        }
+        finally
+        {
+            File.SetUnixFileMode(closed,UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Delete(closed);
+        }
+
+        // Unreadable private directory fails before open() is invoked.
+        var opened = false;
+        File.SetUnixFileMode(Private(box),UnixFileMode.None);
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => center.ExportFilesAsync(box,() =>
+            {
+                opened = true;
+                return Task.FromResult<Stream>(new MemoryStream());
+            }));
+            Assert.False(opened);
+        }
+        finally
+        {
+            File.SetUnixFileMode(Private(box),UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        await Close(host);
+    }
+
+    // R-40, R-43. Clicking Retry while an export is in progress waits for the export to finish, then tries once.
+    [Fact]
+    public async Task A82_RetryDuringConcurrentExportWaitsAndActuallyTriesOnce()
+    {
+        using var shelf = NewShelf();
+        var flaky = Ship(shelf,"1.0.0",SampleProgram("flaky"));
+        var host = await Host(shelf);
+        var center = host.Center;
+        var (box,user) = await Pair(center,flaky);
+        Assert.Equal("PROVIDER_STOPPED",await AskBox(center,user));
+        Assert.Equal((3,("held","exited")),(Starts(box),Now(center,box)));
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var bytes = new MemoryStream();
+        var export = center.ExportFilesAsync(box,async () =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+            return bytes;
+        });
+        await entered.Task.WaitAsync(Soon);
+
+        File.WriteAllText(Path.Combine(Private(box),"ok"),"");
+        var retry = center.RetryWorkerAsync(box);
+        await Task.Delay(150);
+        // Still waiting for export to finish: never silently skipped as a no-op.
+        Assert.False(retry.IsCompleted);
+        Assert.Equal(3,Starts(box));
+
+        release.TrySetResult();
+        await export.WaitAsync(Soon);
+        var view = await retry.WaitAsync(Soon);
+        Assert.Equal("running",view.State);
+        Assert.Equal(4,Starts(box));
+        await Close(host);
+    }
+
+    // R-39. Returning a raw JsonElement with a lone surrogate fails only that call (never corrupts to U+FFFD or kills
+    // the worker), while valid surrogate pairs still round-trip on the same worker.
+    [Fact]
+    public async Task A89_WorkerAnswerWithLoneSurrogateFailsOnlyThatCallAndKeepsWorkerAlive()
+    {
+        using var shelf = NewShelf();
+        var package = Ship(shelf);
+        var host = await Host(shelf);
+        var center = host.Center;
+        var (box,user) = await Pair(center,package);
+        Assert.Equal("PROVIDER_FAILED",await AskBox(center,user,"surrogate"));
+        Assert.Equal(1,Starts(box));
+        Assert.Equal("ok",await AskBox(center,user,"put",new { name="e",text="🚀" }));
+        Assert.Equal("🚀",await AskBox(center,user));
+        Assert.Equal(1,Starts(box));
+        await Close(host);
     }
 }

@@ -295,6 +295,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                     _ => "generation_changed"
                 };
                 views.RevokeApp(key, null, reason);
+                OnPackageStopped?.Invoke(slot.Label.Identity.Split('@')[0]);
                 return;
             }
             try
@@ -344,6 +345,17 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             lease.Info.Key == key && lease.Info.Generation == state.Generation ?
             lease : null;
     }
+
+    /// <summary>R-50, R-52. Notified when an application stops running (disabled, removed, repair, or pending) so
+    /// the bundled workbench can cancel any in-flight local-agent turn tied to that shell.</summary>
+    public Action<string>? OnPackageStopped { get; set; }
+
+    /// <summary>Workbench R-50. Package ids of the applications running now. Takes no application's Gate, so a
+    /// service may ask while its own application is being served.</summary>
+    public string[] RunningPackages() => IsUnavailable ? [] : slots.Where(p =>
+            p.Value.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
+            runtime.Lookup(p.Key) is { Stopping.IsCancellationRequested:false })
+        .Select(p => p.Value.Label.Identity.Split('@')[0]).ToArray();
 
     public CenterView State()
     {

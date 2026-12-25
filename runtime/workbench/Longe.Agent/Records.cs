@@ -17,6 +17,10 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     // D-83, #153. Explicitly owner-authorized user-level instruction directory from Host trusted settings.
     // Null/empty means unconfigured; AgentDesk never reads env vars or scans ~/.claude / ~/.agents.
     public Func<string?>? UserInstructionsDir { get; init; }
+    // R-50, R-53, D-101. Package ids of the applications running now, and the agent the owner chose to keep the
+    // desk. Only the Host fills these in, and only for the bundled workbench.
+    public Func<IReadOnlyCollection<string>>? RunningApps { get; init; }
+    public Func<string?>? Steward { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.

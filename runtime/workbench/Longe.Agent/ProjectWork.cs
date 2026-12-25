@@ -386,7 +386,7 @@ public sealed partial class AgentDesk
     private object ChangeAccess(AccessInput input)
     {
         var s=log.Read(input.Session);
-        if (!projectTools || !Enum.IsDefined(input.Mode)) throw new DeskError("DENIED");
+        if (!projectTools || !Enum.IsDefined(input.Mode) || LocalAgents.Seat(s.Model)!=null) throw new DeskError("DENIED");
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         if (input.Expected<0 || input.Expected>s.Seq ||
             s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive"))

@@ -111,7 +111,7 @@ internal sealed class AppWorker : IAsyncDisposable
     /// <summary>R-40. One more try, once the last one is gone. Returns when it is ready or has failed.</summary>
     internal async Task RetryAsync()
     {
-        await Until(s => s.Run == null || !s.Held);
+        await Until(s => (!s.Exporting && s.Run == null) || !s.Held || !s.Live);
         Tell(new WorkerEvent.Retry());
         await Until(s => s.Run is not { Phase:WorkerPhase.Starting });
     }

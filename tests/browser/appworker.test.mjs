@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { root } from '../../tools/lg/client.mjs'
-import { act, app, begin, fixture, install, manage, modal, press, row, shots, stands, trusted, visit, wire, wireAct } from './apps-harness.mjs'
+import { act, app, begin, fixture, install, manage, modal, press, review, row, shots, stands, trusted, visit, wire, wireAct } from './apps-harness.mjs'
 
 // S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it: real pages, the
 // real Host and a real process. What goes wrong inside a call is in tests/Longe.Host.Tests/AppWorkerScenarios.cs.
@@ -130,14 +129,15 @@ test('S-40, S-43, S-44 / a background program answers with its page closed, and 
   assert.deepEqual(Object.values(inside).filter(text => text === '周二 买牛奶').length,1)
   assert.ok(Object.keys(inside).every(n => n.startsWith('files/')),Object.keys(inside).join())
   assert.equal(starts().length,1)
-  // A file that cannot be read ends it. Half an archive is never handed over as a whole one.
+  // A file that cannot be read ends it, even when the files before it are tiny (< 64 KiB).
+  // Half an archive is never handed over as a whole one.
   let handed = 0
   page.on('download',() => handed++)
-  writeFileSync(join(files,'zz-large.bin'),randomBytes(3_000_000))
   writeFileSync(join(files,'zzz-closed.bin'),'x',{ mode:0 })
   await modal(page).getByRole('button',{ name:'导出数据' }).click()
   await says(page,'打包中途断了，没有导出。请再试一次。')
   chmodSync(join(files,'zzz-closed.bin'),0o600)
+  unlinkSync(join(files,'zzz-closed.bin'))
   await modal(page).locator('#dismiss').click()
   assert.equal(handed,0)
 
@@ -263,9 +263,7 @@ test('S-42, S-45 / a background program that does not come up says why and waits
 
   // S-45. The preview says why, not only that. The refusal itself is the Host's (A-86).
   await page.route('**/api/preview',route => route.fulfill({ status:409,json:{ code:'WORKER_NOT_ALLOWED' } }))
-  const chooser = page.waitForEvent('filechooser')
-  await page.locator('#add').click()
-  await (await chooser).setFiles(own.file('wired-notes'))
+  await review(page,own.file('wired-notes'))
   await modal(page).getByText('只有 Longe 自己出的应用能带后台程序，未执行。').waitFor()
   await modal(page).getByText('后台程序以你的身份运行，Longe 拦不住它读写别的文件。').waitFor()
   assert.deepEqual(await modal(page).locator('#actions button').allTextContents(),['取消','重新选择'])

@@ -34,8 +34,10 @@ const SEARCH_CATALOG = [
   { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
   { id: 'theme-mode', tab: 'appearance', title: '主题模式（浅色 / 深色 / 跟随系统）', section: '主题模式', keywords: '深色 浅色 暗黑 夜间 日间 跟随系统 宣纸清琉 月夜青墨 dark light system theme' },
   { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
-  { id: 'show-solar-term-name', tab: 'appearance', title: '显示左侧栏节气名称', section: '二十四节气画景', keywords: '左侧栏 二十四节气 节气名称 题记 转盘 almanac solar term' },
+  { id: 'show-solar-term-name', tab: 'appearance', title: '显示节气名称', section: '二十四节气画景', keywords: '左上角 二十四节气 节气名称 转盘 solar term' },
   { id: 'solar-dial', tab: 'appearance', title: '打开节气转盘', section: '二十四节气画景', keywords: '节气 转盘 预览 演示' },
+  { id: 'desk-style', tab: 'appearance', title: '案头的样式', section: '案头', keywords: '案头 样式 漆案 水面 笺纸 青石 竹简 desk' },
+  { id: 'desk-hints', tab: 'appearance', title: '常做的事，提醒我留下来', section: '案头', keywords: '案头 提醒 常做 重复 留下 应用' },
   { id: 'chat-width', tab: 'appearance', title: '对话内容宽度', section: '工作区布局', keywords: '宽屏 标准 栏宽 居中 阅读 宽度 chat width' },
   { id: 'nav-position', tab: 'appearance', title: '项目与会话栏位置', section: '工作区布局', keywords: '侧栏 左侧 右侧 停靠 导航' },
   { id: 'side-position', tab: 'appearance', title: '辅助栏位置', section: '工作区布局', keywords: '辅助栏 并排 左侧 右侧 停靠' },
@@ -764,7 +766,7 @@ export function createSettingsPage(ctx) {
     landscapeSwitch.id = 'showLandscape'
 
     const solarNameOn = prefs.showSolarTermName !== false
-    const solarNameSwitch = switcher('显示左侧栏节气名称', solarNameOn, next => {
+    const solarNameSwitch = switcher('显示节气名称', solarNameOn, next => {
       ctx.setShowSolarTermName(next)
       savePref({ showSolarTermName: next })
     })
@@ -779,7 +781,7 @@ export function createSettingsPage(ctx) {
     dialBtn.disabled = !ctx.homePage() || prefs.showLandscape === false || !solarNameOn
 
     const dialHint = !solarNameOn
-      ? '已关闭左侧栏节气名称，节气转盘入口同时停用。'
+      ? '已关闭节气名称，节气转盘入口同时停用。'
       : prefs.showLandscape === false
         ? '已关闭节气山水画景，重新开启后可预览节气转盘。'
         : '演示切换任意节气画景，退出转盘后自动回到当天节气。'
@@ -793,8 +795,8 @@ export function createSettingsPage(ctx) {
       }),
       row({
         id: 'show-solar-term-name',
-        title: '显示左侧栏节气名称',
-        hint: '在左侧项目与会话栏显示竖排二十四节气名称，点击可打开节气转盘；关闭后隐藏名称且无法呼出节气转盘。',
+        title: '显示节气名称',
+        hint: '在左上角显示今天的节气，点击可打开节气转盘；关闭后隐藏名称且无法呼出节气转盘。',
         control: solarNameSwitch
       }),
       row({
@@ -893,11 +895,29 @@ export function createSettingsPage(ctx) {
     )
 
     const layoutSection = section('工作区布局', card(...layoutRows))
+    // R-46. The same choice as the button at the right end of the desk.
+    const deskSection = section('案头', card(row({
+      id: 'desk-style',
+      title: '案头的样式',
+      hint: '只换样子，上面的应用和 Agent 不动。深浅色跟着上面的主题走。',
+      control: ctx.deskStylePicker(),
+      wrap: true
+    }), row({
+      id: 'desk-hints',
+      title: '常做的事，提醒我留下来',
+      hint: '同一件事做过三次还没留下时，案头上提一句，问你要不要做成一款应用。只在本机按会话标题数，不另外交给谁。',
+      control: (() => {
+        const sw = switcher('常做的事，提醒我留下来', prefs.deskHints !== false, next => savePref({ deskHints: next }))
+        sw.id = 'deskHintsSwitch'
+        return sw
+      })()
+    })))
 
     contentEl.replaceChildren(
       pageHeader('外观与布局', '管理主题色板、二十四节气山水画景与窗口面板排列。'),
       themeSection,
       landscapeSection,
+      deskSection,
       layoutSection
     )
   }
@@ -2076,6 +2096,7 @@ export function createSettingsPage(ctx) {
     const activeEl = document.activeElement
     const focusKey = activeEl && contentEl.contains(activeEl)
       ? (activeEl.id ? '#' + CSS.escape(activeEl.id)
+        : activeEl.dataset?.deskStyle ? `[data-desk-style="${CSS.escape(activeEl.dataset.deskStyle)}"]`
         : activeEl.dataset?.dock ? `[data-dock="${CSS.escape(activeEl.dataset.dock)}"]`
         : null)
       : null

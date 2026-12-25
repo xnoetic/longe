@@ -1,0 +1,226 @@
+/* R-46, D-101. The desk is the last row of the main area. The session rail keeps its full height.
+   青光只跟 Agent 走，朱砂只给等你拍板的事。五种样式共用一套结构，只换底子、字色和磁贴的脸。 */
+#layout { grid-template-rows:var(--bar) auto minmax(0,1fr) var(--side-head) var(--side-height) auto }
+#deskband {
+  --d-ink:#e9e6dc;--d-quiet:#a9aaa4;--d-hover:rgb(255 255 255 / .07);--d-face:rgb(255 255 255 / .045);
+  --d-edge:rgb(255 255 255 / .09);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4;
+  grid-row:6;grid-column:main-start/side-end;position:relative;z-index:2;overflow:hidden;min-width:0;
+  height:var(--desk-line);color:var(--d-ink);container:deskband / inline-size;
+  transition:height .24s var(--ease-standard)
+}
+/* 两栏之间的分隔线到案头为止。 */
+#layout:not(.stack):not(.focus) #sideGrip { grid-row:2/6 }
+#layout[data-side=left] #deskband { grid-column:side-start/main-end }
+#layout.stack #deskband { grid-column:main }
+#deskband[data-open=true] { height:var(--desk-full) }
+#deskband[hidden],#layout.focus #deskband,#layout.detachedWindow #deskband { display:none }
+#deskband>canvas { position:absolute;inset:0 0 auto;width:100%;pointer-events:none }
+#deskband button { color:inherit;background:none;border:0;box-shadow:none }
+#deskband button:focus-visible { outline:2px solid var(--d-focus);outline-offset:-2px }
+#deskband small { font-size:var(--text-xs);font-weight:var(--weight-regular) }
+
+/* 那一条。按钮铺满，名字叠在上面，名字之间的空白仍归按钮。 */
+#deskToggle { position:absolute;inset:0 0 auto;width:100%;height:var(--desk-line);min-height:0;padding:0;border-radius:0;cursor:pointer }
+#deskToggle:hover { background:linear-gradient(to bottom,var(--d-hover),transparent) }
+#deskLine {
+  position:relative;height:var(--desk-line);display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;pointer-events:none
+}
+.deskNames { display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden }
+#deskband .deskNames [hidden] { display:none }
+.deskLeft { flex:none;padding:0 8px;font-size:var(--text-xs);color:var(--d-quiet) }
+.deskNames button,#deskPlace { pointer-events:auto }
+.deskAgents { flex:none;display:flex;align-items:center }
+#deskband .deskAgent:not(.lead) { padding:0 7px }
+#deskband :is(.deskAgent,.deskName) { flex:none;height:calc(var(--desk-line) - 8px);max-height:36px;min-height:0;padding:0 10px;gap:8px;border-radius:var(--r);font-size:var(--text-sm);font-weight:var(--weight-medium);white-space:nowrap }
+#deskband :is(.deskAgent,.deskName):hover,#deskband .icon:hover { background:var(--d-hover) }
+#deskband .deskName.away { color:var(--d-quiet) }
+.deskHint { display:flex;align-items:center;min-width:0;margin-left:4px }
+#deskband .deskHintGo { min-width:0;height:28px;min-height:28px;padding:0 8px;gap:4px;font-size:var(--text-xs);font-weight:var(--weight-regular);color:var(--d-agent);border-radius:6px }
+#deskband .deskHintGo:hover { background:var(--d-hover) }
+.deskHintGo span:last-child { flex:none }
+#deskband .deskHint .icon { flex:none;width:26px;height:26px;min-height:26px;color:var(--d-quiet) }
+.deskHint .icon svg { width:12px;height:12px }
+.deskTitle { flex:none;font-size:var(--text-sm);font-weight:var(--weight-medium);padding:0 6px }
+#deskband :is(.deskName,.deskOpen)[aria-current] { background:var(--d-hover) }
+#deskband :is(.deskName,.deskOpen b) svg { flex:none;width:14px;height:14px;color:var(--d-quiet) }
+.deskGap { flex:none;width:1px;height:16px;margin:0 8px;background:var(--d-edge) }
+#deskband #deskPlace { flex:none;width:36px;height:calc(var(--desk-line) - 8px);max-height:36px;min-height:0;color:var(--d-quiet) }
+#deskband #deskPlace:hover { color:var(--d-ink) }
+#deskPlace svg,.deskMore svg { width:16px;height:16px }
+
+.agentMark { width:17px;height:17px;flex:none;color:var(--d-agent,var(--green)) }
+.agentMark circle { fill:currentColor;stroke:none }
+.agentMark[data-agent=pi] { color:var(--d-ink,var(--ink)) }
+.glyph.ofAgent { background:var(--soft) }
+.glyph.ofAgent .agentMark { width:62%;height:62% }
+#deskband [data-state=busy] small { color:var(--d-agent) }
+#deskband [data-state=asks] small { color:var(--d-asks) }
+@media (prefers-reduced-motion:no-preference) {
+  #deskband :is(.deskAgent,.crewRow)[data-state=busy] .agentMark[data-agent],#deskband :is(.deskAgent,.crewRow)[data-state=busy] .agentMark circle { animation:deskDot 1.8s ease-in-out infinite }
+  .agentMark circle:nth-child(3n+1) { animation-delay:.3s !important }
+  .agentMark circle:nth-child(3n+2) { animation-delay:.6s !important }
+  @keyframes deskDot { 50% { opacity:.28 } }
+}
+@media (prefers-reduced-motion:reduce) { #deskband { transition:none } }
+
+/* 展开后的案面。收着的时候整块不在，键盘和读屏都碰不到。 */
+#deskband[data-open=false] #deskTop { visibility:hidden;transition:visibility 0s .24s }
+#deskband.still,#deskband.still #deskTop { transition:none !important }
+#deskTop { position:relative;display:flex;gap:12px;height:calc(var(--desk-full) - var(--desk-line));padding:12px 14px 14px }
+/* Agent 都在这一张卡片里，一位一行，比一张应用磁贴小。 */
+.deskCrew { flex:none;align-self:flex-start;width:148px;max-height:100%;margin:0;padding:6px;list-style:none;overflow:hidden auto;scrollbar-width:thin;scrollbar-color:var(--d-edge) transparent;border-radius:10px;background:var(--d-face);box-shadow:inset 0 0 0 1px var(--d-edge) }
+.crewRow { position:relative }
+#deskband .crewOpen { display:flex;width:100%;height:28px;min-height:28px;padding:0 6px;gap:8px;justify-content:flex-start;font-size:var(--text-sm);font-weight:var(--weight-regular);text-align:left;border-radius:6px }
+#deskband .crewOpen:hover { background:var(--d-hover) }
+#deskband .crewRow.lead .crewOpen { font-weight:var(--weight-semibold) }
+#deskband .crewRow.away .crewOpen { color:var(--d-quiet) }
+.crewRow.away .agentMark { opacity:.5 }
+#deskband .crewRow .deskMore { position:absolute;top:2px;right:2px;width:24px;height:24px;min-height:24px;opacity:0 }
+#deskband .crewRow:is(:hover,:focus-within) .deskMore { opacity:1 }
+#deskband .crewRow:is(:hover,:focus-within) .crewOpen { padding-right:28px }
+@media (hover:none) { #deskband .crewRow .deskMore { opacity:1 } #deskband .crewOpen { padding-right:28px } }
+#deskband .crewRow[data-state=asks] .crewOpen::after { content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--d-asks) }
+#deskband .quiet { color:var(--d-quiet) }
+.deskTiles { flex:0 1 auto;min-width:0;display:flex;gap:10px;margin:0;padding:0;list-style:none;overflow:auto hidden;scrollbar-width:thin;scrollbar-color:var(--d-edge) transparent }
+.deskTile { position:relative;flex:0 1 auto;width:168px;min-width:152px;border-radius:10px;background:var(--d-face);box-shadow:inset 0 0 0 1px var(--d-edge);transition:background-color .14s var(--ease-standard) }
+.deskTile:hover { background:var(--d-hover) }
+#deskband .deskOpen { width:100%;height:100%;min-height:0;padding:11px 12px;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;text-align:left;border-radius:inherit;font-weight:var(--weight-regular) }
+.deskOpen b { display:flex;align-items:center;gap:8px;min-width:0;padding-right:26px;font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:var(--leading-tight) }
+.deskPeek { flex:1;min-height:0;overflow:hidden;font-size:var(--text-sm);line-height:var(--leading-ui);color:var(--d-quiet);mask-image:linear-gradient(#000 70%,transparent) }
+.deskPeek p { margin:0;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.deskPeek p:only-child { white-space:normal }
+.deskPeek .entry::before { content:"";display:inline-block;width:4px;height:4px;margin-right:8px;border-radius:50%;background:currentColor;vertical-align:middle;opacity:.7 }
+#deskband .deskMore { width:30px;height:30px;min-height:30px;color:var(--d-quiet);border-radius:6px }
+#deskband .deskTile .deskMore { position:absolute;top:5px;right:5px;opacity:0 }
+#deskband :is(.deskTile:hover,.deskTile:focus-within) .deskMore { opacity:1 }
+@media (hover:none) { #deskband .deskTile .deskMore { opacity:1 } }
+.deskTile.empty { flex:none;width:92px;min-width:0;background:none;box-shadow:none;border:1px dashed var(--d-edge) }
+#deskband .deskTile.empty .deskOpen { align-items:center;justify-content:center;gap:8px;padding:8px 14px;font-size:var(--text-sm);color:var(--d-quiet);text-align:center }
+#deskband .deskTile.empty .deskOpen:hover { color:var(--d-ink) }
+.deskTile.empty svg { width:18px;height:18px }
+@container deskband (max-width:820px) {
+  #deskTop { gap:10px }
+  .deskCrew { width:132px }
+  .deskTiles { gap:8px }
+  .deskTile { width:146px;min-width:136px }
+  .deskTile.empty { width:44px }
+  #deskband .deskTile.empty .deskOpen { padding:0 }
+  .deskTile.empty .deskOpen span { display:none }
+}
+@container deskband (max-width:430px) { .deskCrew { width:130px } #deskband .crewOpen { gap:6px } .deskTile { width:136px;min-width:136px } }
+
+/* 水面：没有案板，磁贴只剩字和一道水线。 */
+#deskband[data-style=water] {
+  --d-ink:#1c2c2c;--d-quiet:#52625f;--d-hover:rgb(255 255 255 / .56);--d-face:transparent;--d-edge:rgb(38 98 94 / .24);
+  --d-agent:#1f746a;--d-asks:#a22626;--d-focus:#1f746a
+}
+.dark #deskband[data-style=water] {
+  --d-ink:#dfeae8;--d-quiet:#9db0ad;--d-hover:rgb(255 255 255 / .06);--d-edge:rgb(150 205 196 / .2);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4
+}
+[data-style=water] :is(.deskTile:not(.empty),.deskCrew) { box-shadow:none;border-radius:10px 10px 0 0;border-bottom:1px solid var(--d-edge) }
+
+/* 笺纸：一张纸，墨线分栏，没有卡片。夜里是磁青纸上的泥金线。 */
+#deskband[data-style=scroll] {
+  --d-ink:#26241e;--d-quiet:#6a6455;--d-hover:rgb(70 62 46 / .055);--d-face:transparent;--d-edge:rgb(70 62 46 / .19);
+  --d-agent:#27706a;--d-asks:#a22626;--d-focus:#27706a
+}
+.dark #deskband[data-style=scroll] {
+  --d-ink:#ece4cd;--d-quiet:#aaa58f;--d-hover:rgb(206 186 130 / .08);--d-edge:rgb(206 186 130 / .22);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#d6c48c
+}
+#deskband[data-style=scroll] #deskTop { gap:0 }
+[data-style=scroll] .deskTiles { gap:0 }
+[data-style=scroll] .deskCrew { align-self:stretch;padding:7px 10px 4px 0 }
+[data-style=scroll] :is(.deskTile,.deskCrew) { border-radius:0;box-shadow:none;border:0;border-right:1px solid var(--d-edge) }
+[data-style=scroll] .deskTile.empty { border:0 }
+[data-style=scroll] .deskOpen b { font-family:var(--font-serif);font-size:var(--text-md);letter-spacing:.04em }
+
+/* 青石：格子和名字都是刻下去的。 */
+#deskband[data-style=stone] {
+  --d-ink:#1f2b2c;--d-quiet:#465354;--d-hover:rgb(255 255 255 / .26);--d-face:rgb(48 68 68 / .055);--d-edge:rgb(48 68 68 / .2);
+  --d-agent:#0f574f;--d-asks:#962020;--d-focus:#0f574f
+}
+.dark #deskband[data-style=stone] {
+  --d-ink:#e3e9e8;--d-quiet:#aeb9b9;--d-hover:rgb(255 255 255 / .06);--d-face:rgb(0 0 0 / .17);--d-edge:rgb(0 0 0 / .34);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4
+}
+[data-style=stone] :is(.deskTile:not(.empty),.deskCrew) { border-radius:5px;box-shadow:inset 0 1px 2px var(--d-edge),inset 0 0 0 1px var(--d-edge),0 1px 0 rgb(255 255 255 / .5) }
+.dark [data-style=stone] :is(.deskTile:not(.empty),.deskCrew) { box-shadow:inset 0 1px 2px var(--d-edge),inset 0 0 0 1px var(--d-edge),0 1px 0 rgb(255 255 255 / .06) }
+[data-style=stone] :is(.deskOpen b,.crewOpen,.deskNames button) { text-shadow:0 1px 0 rgb(255 255 255 / .55) }
+.dark [data-style=stone] :is(.deskOpen b,.crewOpen,.deskNames button) { text-shadow:0 -1px 0 rgb(0 0 0 / .55) }
+
+/* 竹简：一款应用一根简，名字竖着写，两道编绳横穿过去。 */
+#deskband[data-style=bamboo] {
+  --d-ink:#2d2b18;--d-quiet:#4e4a30;--d-hover:rgb(104 96 44 / .1);--d-face:transparent;--d-edge:rgb(98 90 44 / .26);
+  --d-agent:#18584c;--d-asks:#8f1d1d;--d-focus:#18584c;--slip:#ddd7b8;--slip-2:#d5cea9;--cord:#8d3a2c
+}
+.dark #deskband[data-style=bamboo] {
+  --d-ink:#ece7ce;--d-quiet:#c2bc9b;--d-hover:rgb(236 228 180 / .07);--d-edge:rgb(236 228 180 / .16);--d-agent:#8fd0c4;--d-asks:#f0a094;--d-focus:#8fd0c4;
+  --slip:#3b3a28;--slip-2:#323122;--cord:#8f5245
+}
+[data-style=bamboo] .deskTiles { gap:3px;position:relative }
+#deskband[data-style=bamboo] .deskTile:not(.empty) { flex:none;width:74px;min-width:0 }
+[data-style=bamboo] .deskTile { border-radius:3px;box-shadow:none }
+[data-style=bamboo] .deskCrew { border-radius:3px;box-shadow:none;background:linear-gradient(90deg,var(--slip-2),var(--slip) 14%,var(--slip) 86%,var(--slip-2)) }
+[data-style=bamboo] .deskTile:not(.empty) {
+  background:linear-gradient(var(--cord),var(--cord)) 0 18px/100% 2px no-repeat,linear-gradient(var(--cord),var(--cord)) 0 calc(100% - 18px)/100% 2px no-repeat,
+    linear-gradient(90deg,var(--slip-2),var(--slip) 22%,var(--slip) 74%,var(--slip-2))
+}
+[data-style=bamboo] .deskTile:not(.empty):hover { filter:brightness(1.05) }
+#deskband[data-style=bamboo] .deskTile:not(.empty) .deskOpen { writing-mode:vertical-rl;padding:30px 11px 34px;gap:3px }
+[data-style=bamboo] .deskOpen b { min-height:0;max-height:100%;overflow:hidden;padding:0;font-family:var(--font-serif);font-size:var(--text-md);white-space:nowrap }
+[data-style=bamboo] .deskOpen b .truncate { min-height:0 }
+[data-style=bamboo] .deskPeek { mask-image:linear-gradient(#000 60%,transparent);font-size:var(--text-xs) }
+[data-style=bamboo] .deskPeek p { white-space:nowrap }
+[data-style=bamboo] .deskPeek p+p { display:none }
+#deskband[data-style=bamboo] .deskTile .deskMore { top:auto;bottom:3px;right:22px;background:var(--slip) }
+
+/* 左上角的节气，点了出转盘。 */
+#termTop::after { content:"";position:absolute;inset:-7px 0 }
+#termTop { position:relative;min-width:44px;align-self:center;flex:none;height:32px;min-height:32px;padding:0 10px;font-family:var(--font-brush);font-size:var(--text-lg);font-weight:var(--weight-semibold);color:var(--muted);border-radius:var(--r);background:none }
+#workbar #termTop:is(:hover,:active) { color:var(--ink);background:none }
+#termTop[hidden] { display:none }
+/* 最窄的顶栏放不下，设置里仍能打开转盘。 */
+@media (max-width:480px) { #termTop { display:none } }
+@media (min-width:760px) { #layout:not(.stack) #termTop { order:-1 } }
+
+/* 样式弹层。 */
+#deskStyles { position:fixed;inset:auto;margin:0;width:min(332px,calc(100vw - 16px));padding:14px;border:0;border-radius:var(--radius);background:var(--card,var(--paper));color:var(--ink);box-shadow:var(--pop) }
+#deskStyles h2 { margin:0 0 10px;font-size:var(--text-sm);font-weight:var(--weight-semibold) }
+.deskStyleList { display:grid;gap:4px }
+#settingsPage .deskStyleList { grid-template-columns:repeat(auto-fill,minmax(210px,1fr));width:100% }
+#settingsPage .spRow:has(.deskStyleList) { flex-direction:column;align-items:stretch }
+#settingsPage .spRow:has(.deskStyleList)>:last-child { width:100%;max-width:none }
+.deskStyle { display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;height:auto;min-height:0;padding:6px;border-radius:10px;text-align:left;background:none;color:var(--ink);font-weight:var(--weight-regular) }
+.deskStyle:hover { background:var(--soft) }
+.deskStyle canvas { flex:none;width:88px;height:42px;border-radius:6px;box-shadow:0 0 0 1px var(--line) }
+.deskStyle span { display:grid }
+.deskStyle b { font-size:var(--text-sm);font-weight:var(--weight-medium) }
+.deskStyle small { font-size:var(--text-xs);color:var(--muted) }
+.deskStyle[aria-checked=true] canvas { box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--red) }
+.deskStyle[aria-checked=true] b { font-weight:var(--weight-semibold) }
+
+/* 放应用、装 Agent、换人、拆开，都在宿主自己的对话框里。 */
+.shelfRow { display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line) }
+.shelfRow>div { flex:1;min-width:0;display:grid;gap:2px }
+.shelfRow b { font-size:var(--text-base);font-weight:var(--weight-semibold) }
+.shelfRow small { font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--muted);text-wrap:pretty }
+.shelfRow small.warn { color:var(--amber) }
+.shelfRow .agentMark { width:22px;height:22px;margin:0 7px }
+.shelfRow>button { flex:none }
+.deskNote { margin:0;font-size:var(--text-sm);color:var(--muted);text-wrap:pretty }
+.shelfDone { flex:none;font-size:var(--text-xs);color:var(--muted) }
+.shelfOwn { display:flex;margin-bottom:4px;flex-wrap:wrap;gap:8px }
+.shelfClosed { display:flex;margin-top:12px;align-items:center;gap:12px }
+.shelfClosed>p { flex:1;margin:0 }
+.shelfClosed>button { flex:none }
+#body .deskFacts { display:block;margin:0 }
+.deskFacts>div { padding:10px 0;border-bottom:1px solid var(--line) }
+.deskFacts>div:last-child { border:0 }
+.deskFacts dt { font-size:var(--text-xs);color:var(--muted) }
+.deskFacts dd { margin:2px 0 0;font-size:var(--text-base) }
+#modal.apart { width:min(860px,calc(100vw - 32px));max-width:none }
+#modal.apart textarea { width:100%;height:min(40dvh,360px);padding:12px;resize:vertical;font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--r);tab-size:2;white-space:pre;overflow:auto }
+.apartName { display:flex;align-items:center;gap:12px;font-size:var(--text-sm) }
+.apartName input { flex:1;min-width:0;height:36px;padding:0 10px;color:var(--ink);background:var(--card,var(--paper));border:1px solid var(--line);border-radius:var(--r) }
+.apartManifest summary { cursor:pointer;font-size:var(--text-sm) }
+.apartManifest pre { margin:8px 0 0;padding:12px;overflow:auto;font-size:var(--text-xs);background:var(--soft);border-radius:var(--r) }
+@media (forced-colors:active) { #deskband>canvas { display:none } #deskband { border-top:1px solid CanvasText } }

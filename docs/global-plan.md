@@ -1,6 +1,6 @@
 # Longe 全局规划
 
-[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker 设计](longe-worker.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
+[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker 设计](longe-worker.md) · [记忆系统设计](memory-system.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
 **打开 Longe 直接进入预装的 Agent 工作台。** Longe Host 保留独立的应用管理入口。工作台停用、卸载或损坏时，可从那里恢复或取回内容。下文说明不同阶段的目标，当前进度见[看板](board.md)。
 
@@ -12,7 +12,7 @@
 | 作者 | 在工作台里做一次术语访谈，写反例和验收，构建带签名的应用包，把链接发给第一个用户。 | 可以换下载地址、独立发布版本。新增权限会明确显示，作者无法静默扩大权限。 |
 | 第三方商店经营者 | 用同样的包格式发布自己的商店，帮助用户比较和发现应用。 | 商店可被替换。用户卸载商店，已经安装的应用仍能独立使用。 |
 
-**工作台负责开始工作，开放分发决定如何添加能力，语义软件设计帮助人把想法做成应用。** M1 没有随附应用。M2 预装 Agent 工作台，左栏按项目列会话，顶栏的「应用」列出可用应用。参阅[运行版交互与验收](workbench-classic.md)和[管理页设计](../semantics/host/05-ui.md)。
+**工作台负责开始工作，开放分发决定如何添加能力，语义软件设计帮助人把想法做成应用。** M1 没有随附应用。M2 预装 Agent 工作台，左栏按项目列会话，窗口底部的案头摆着装好的应用和 Agent（[D-101](../semantics/decisions.md)）。参阅[运行版交互与验收](workbench-classic.md)和[管理页设计](../semantics/host/05-ui.md)。
 
 ## 谁做决定，谁存数据
 
@@ -39,10 +39,13 @@
 | M4 · 应用清单与应用间调用 | 应用按新写法声明所需的 Longe 契约版本和依赖。一款应用开放接口，另一款经用户同意后使用。作者在开发者模式里打包试装 | 两款本地应用经用户同意完成一次调用。任一边停用、升级或卸载后，旧同意立刻不能用。没有标出接替的安装不改变已有的同意。 |
 | M5 · 可替换的工作台模块 | 工作台自己留着模型配置、用量与额度、终端。装上提供同一接口的应用，对应那一块换成它 | 安装确认里标出接替的是哪一块。停用或卸载接替的应用后回到工作台自带的。密钥仍只在 Longe 的窗口里录。 |
 | M6 · 开放分发 | 作者直链和第三方店指向同一安装确认。用户通过「应用」管理应用 | 笔记只授权一本，拒绝读另一本和写入。卸载重装后内容仍在，旧授权不能复用。 |
-| M7 · 用户自己的 Agent | 内置执行者之外，先接本机 Codex，再验证 Claude Code、Pi、Kimi Code | 分项标明能力。缺少程序、未登录、审批不能转接时有明确退路。 |
+| M7 · 用户自己的 Agent | 内置执行者之外，先接本机 Codex，再验证 Claude Code、Pi、Kimi Code。第一步只看不写（[D-101](../semantics/decisions.md)） | 分项标明能力。缺少程序、未登录、审批不能转接时有明确退路。 |
 | M8 · 旧场景成为应用 | 写作、会议、远征、命理逐个独立发行，旧仓的技能库面板也做成一款应用（D-78） | 每个应用可单独运行、更新、导出和移除。新增应用不要求修改宿主的模式枚举。 |
 | M9 · Agent 协作与狗粮闭环 | 任务所有权与截止、看门狗、失败回放、可执行宪章，Longe 先用自己（[#66](https://github.com/xnoetic/longe/issues/66)） | 只读回放和合成关卡先做。看门狗的视图和异构对照等 M7。 |
 | M10 · Longe Worker 服务端运行时 | 服务端部署的多账户运行时，复用 `Longe.Agent` 提供独立会话（跨客户端只读由管理员开关控制）、跟随客户端与账户的个人记忆（程序校验用户原文自动保存+一键撤销）、统一 System Prompt / Skills / 模型池、服务端冷复核、企业 MCP 确认卡与停用/离职清理（[设计](longe-worker.md)，D-88、D-90，[#183](https://github.com/xnoetic/longe/issues/183)） | 跨账户/记忆硬隔离与跨端只读开关、配置修订冻结、高敏出域水位线与停用/离职双态禁行四条性质先经 Lean 证明；一期交付后端服务与协议，二期交付定时例行、员工自助 MCP 治理与可嵌入工作台。 |
+| M11 · 统一记忆系统 | 桌面工作台与服务端 `Longe.Worker` 共用的记忆内核：桌面全局/项目硬隔离与服务端分区隔离、逐字直存加「建议记住」待确认双轨写入、缓存友好按轮召回与安全优先回放剔除、默认零依赖词法检索与过往会话只读检索、水位单调保守整理及可选受控向量开关（[设计](memory-system.md)，D-102） | 分区/项目硬隔离、待确认队列隔离、整理水位单调与全路径出域水位门禁四组性质先经 Lean 证明；双端本机零容器验收 A-1 至 A-12 全量通过。 |
+| M12 · 原生桌面外壳、二期 NativeAOT 与性能基线 | macOS 原生薄外壳（Swift/AppKit + WKWebView + Sparkle 2，依据 D-76、D-77、D-99，见[桌面客户端规划](desktop-app-plan.md)，[#245](https://github.com/xnoetic/longe/issues/245)）、二期无 JIT NativeAOT 渐进迁移、PR-0 桌面 `.events` 与 M11/Worker SQLite 基线及 `EndpointDataSource` 全路由契约覆盖门禁（规划中，第 9 节未裁定项与发行上传另行授权） | 先立 PR-0 桌面 `.events` 大库与 M11/Worker SQLite `EXPLAIN QUERY PLAN` 门禁，通过独立 `WKContentWorld` 桥、S-10 原生窗、D-77 退出协调、提前会话续期（含 `/api/wiring/follow` WS）、本地更新撤回演练及全路由 JIT/NativeAOT 对拍。 |
+| M13 · 团队主机与端到端远程接入 | 规划里程碑（[#246](https://github.com/xnoetic/longe/issues/246)）：小团队「草稿不出机」团队主机（单向连接无反向 RPC、显式提交与脱敏物化、多写者 CAS 槽位、组织者可控团队 Agent 策略）、`≥ 128-bit` 零知识端到端加密中继 `relayE2E` 及个人桌面远端接入宿主准入与能力收窄边界（[#247](https://github.com/xnoetic/longe/issues/247)，衔接 M10 桌面远端接入） | 动代码前须由所有者正式裁定（D-xx）并经 Lean 证明草稿零出机、单向连接、未物化本机 URI 拒收与远端隧道能力上界；跨语言字节级密文向量、抗 CRIME/BREACH 与本地环回中继零明文审计通过。 |
 
 M4 之后，M5、M6、M7 可以并行。M8 的第一步已经做完：Longe 自己出的应用能带后台程序，并用搬来的会议代码核对过边界（[D-99](../semantics/decisions.md)）。接着做技能库，要调模型的会议和写作等 M5 的模型接口。成圣验证全屏和存档，Xenda 验证租户边界，均按[应用契约](apps.md)接入。窗口必须能独立存在，打开视图本身不产生新任务。
 

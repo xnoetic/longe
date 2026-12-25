@@ -131,6 +131,13 @@ public static class DevelopmentProfile
         });
     }
 
+    /// <summary>Whether anything is there, readable or not. A missing profile is an error, not an absent file.</summary>
+    public static bool Stored(string home, string file)
+    {
+        try { File.GetAttributes(Path.Combine(home, file)); return true; }
+        catch (FileNotFoundException) { return false; }
+    }
+
     public static byte[] Read(string home, string file, int limit)
     {
         var info = new FileInfo(Path.Combine(home, file));

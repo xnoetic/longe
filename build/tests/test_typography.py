@@ -65,6 +65,17 @@ class TypographyRuleTests(unittest.TestCase):
         violations, *_ = MOD.check_css_text("bad.css", css)
         self.assertEqual(len(violations), 4)
 
+    def test_small_display_is_only_the_three_named_on_the_desk(self):
+        css = "#termTop { font-family: var(--font-brush); font-size: var(--text-lg); }"
+        self.assertEqual(MOD.check_css_text("web/deskband.css", css)[0], [])
+        self.assertEqual(len(MOD.SMALL_DISPLAY), 3)
+        for path, changed in (
+                ("web/shell.css", css),
+                ("web/deskband.css", css.replace("#termTop", "#other")),
+                ("web/deskband.css", css.replace("--text-lg", "--text-sm")),
+                ("web/deskband.css", css.replace("--font-brush", "--font-serif"))):
+            self.assertEqual(len(MOD.check_css_text(path, changed)[0]), 1, changed)
+
     def test_accepts_display_brush_calligraphy(self):
         css = (
             ':root { --font-brush: "Xingkai SC","STXingkai","华文行楷","Kaiti SC","KaiTi","STKaiti","Songti SC","Noto Serif CJK SC",serif;'

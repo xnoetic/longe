@@ -32,7 +32,7 @@ public sealed partial class AgentDesk
             "projectName" when s.Workspace!="" && text.Length>0=>new("projectName",text),
             "ungroup" or "group" when s.Workspace!=""=>new(input.Action),
             "agent" when text is "longe" or "liupei" && (s.Busy || active.ContainsKey(s.Id))=>throw new DeskError("BUSY"),
-            "agent" when text is "longe" or "liupei"=>new("agent",text,Code:text),
+            "agent" when text is "longe" or "liupei"=>Return(s,new("agent",text,Code:text)),
             "rating" when (text is "up" or "down" or "clear") && input.At is long index &&
                 index>=1 && index<=s.Seq && s.Events[(int)index-1].Item.Kind is "answer" or "plan"
                 =>new("rating",text,References:[index]),
@@ -45,6 +45,17 @@ public sealed partial class AgentDesk
             ClearUploadsForSession(s.Id);
         }
         return new {s.Seq};
+    }
+
+    // R-51, S-88. Back from a local agent: its consent is withdrawn first, then the owner picks a model.
+    // Taking back needs no confirmation.
+    private Note Return(Conversation s,Note change)
+    {
+        if (LocalAgents.Seat(s.Model)==null) return change;
+        var from=(Resolve(s)?.Profile.Label ?? "它")+" 已交班";
+        log.Append(s,new Note("route",from,Model:"",References:[],Effort:""));
+        access.Remove(s.Id);
+        return change;
     }
 
     private object Fork(ForkInput input)

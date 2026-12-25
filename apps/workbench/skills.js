@@ -35,7 +35,7 @@ function skillSummary(item){
 function renderSkillSuggestions(){
   const host=$('skillSuggestions')
   if(!host)return
-  const show=!!state&&!state.hasTurns&&!state.tutorial&&!state.readOnly&&!!catalog?.skills?.length
+  const show=!!state&&!state.hasTurns&&!state.tutorial&&!state.readOnly&&!isLocalAgent(activeAgentId())&&!!catalog?.skills?.length
   host.hidden=!show
   if(!show)return
   const head=node('div',null,'skillHead')

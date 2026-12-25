@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Host R-22, R-23. Replay Formal.DeveloperMode on the shipped Longe.Core.DeveloperMode.</summary>
+/// <summary>Host R-22, R-23, R-47. Replay Formal.DeveloperMode on the shipped Longe.Core.DeveloperMode.</summary>
 public sealed class DeveloperModeFormalVectorTests
 {
     private const string FileName = "developer-mode-vectors.json";
@@ -42,6 +42,10 @@ public sealed class DeveloperModeFormalVectorTests
                 Assert.Equal(v.Get("expected").GetBoolean(), DeveloperMode.ReliesOnMode(signer,
                     v.Get("experimental").EnumerateArray().Select(e => e.GetString()!).ToArray()));
                 break;
+            case "boot":
+                Assert.Equal(v.Get("expected").GetBoolean(), DeveloperMode.Boot(
+                    Enum.Parse<DeveloperModeStored>(v.GetString("stored"), ignoreCase: true)));
+                break;
             default:
                 throw new InvalidDataException("Case has no implementation replay: " + op);
         }
@@ -49,5 +53,5 @@ public sealed class DeveloperModeFormalVectorTests
 
     [Fact]
     public void EveryOpIsReplayed() =>
-        Assert.Equal(new[] { "switch", "version", "relies" }, FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray());
+        Assert.Equal(new[] { "switch", "version", "relies", "boot" }, FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray());
 }

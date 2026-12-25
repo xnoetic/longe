@@ -114,12 +114,20 @@ class LocalHost(unittest.TestCase):
                                                             headers=headers)["session"]
         return headers
 
-    # R-22, M4-22. The debug build starts with developer mode off. Locally signed packages need it on,
-    # and only the management UI switches it, after its own confirmation.
+    # R-22, R-47. On in a profile that never chose. Locally signed packages need it on, and only the
+    # management UI switches it back on, after its own confirmation.
     def developer(self):
         if not self.request("/api/developer")["enabled"]:
             mode = self.request("/api/developer", {"enabled": True, "confirmed": True}, auth=False, headers=self.ui())
             self.assertTrue(mode["enabled"])
+
+    # R-47, D-101. On without a record of any choice. The owner closes it once in the management UI.
+    def closed(self):
+        self.assertTrue(self.request("/api/developer")["enabled"])
+        self.assertFalse((self.home / "developer-mode.json").exists())
+        mode = self.request("/api/developer", {"enabled": False, "confirmed": True}, auth=False, headers=self.ui())
+        self.assertFalse(mode["enabled"])
+        self.assertTrue((self.home / "developer-mode.json").exists())
 
     def samples(self):
         self.developer()
@@ -484,7 +492,7 @@ class LocalHost(unittest.TestCase):
 
     def test_r22_r24_developer_mode_belongs_to_the_management_ui(self):
         self.start()
-        self.assertFalse(self.request("/api/developer")["enabled"])
+        self.closed()
         src = self.root / "tests/applications/notebook"
         out = self.home.parent / "closed.longe"
         # M4-16, R-24. With the mode off, lg packs nothing and creates no key.
@@ -520,6 +528,7 @@ class LocalHost(unittest.TestCase):
 
     def test_m4_seed_reproduces_dependency_and_refusal_samples(self):
         self.start()
+        self.closed()
         self.assertEqual(self.command("./lg", "data", "seed", "m4", "--write", expected=1)["code"], "DENIED")
         self.developer()
         seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]
@@ -882,3 +891,41 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.request(f"/api/views/{opened_b['view']['viewId']}")["phase"], "active")
         self.request(f"/api/views/{opened_b['view']['viewId']}/close", {"reason": "window_closed"}, headers=ui)
         self.assertEqual(self.request("/api/views")["active"], 0)
+
+    def test_d101_desk_http_boundaries_and_seed(self):
+        # R-46..R-53. Trusted UI boundaries for /api/shelf, /api/source/{key}, and steward confirmation.
+        self.start()
+        ticket = self.request("/api/ticket", {})["ticket"]
+        ui = {"X-Longe-Client": "ui", "Origin": self.origin}
+        ui["Authorization"] = "Bearer " + self.request("/api/session", {"ticket": ticket}, auth=False, headers=ui)["session"]
+        # Non-UI client (lg) is denied on every desk route.
+        self.assertEqual(self.request("/api/shelf", expected=403)["code"], "DENIED")
+        self.assertEqual(self.request("/api/shelf", {"id": "notes"}, expected=403)["code"], "DENIED")
+        # Cross-origin / opaque null origin (app iframe) is rejected.
+        self.request("/api/shelf", expected=403, headers={**ui, "Origin": "null"})
+        self.request("/api/shelf", expected=403, headers={**ui, "Origin": "https://evil.example"})
+        # Trusted UI reads shelf allowlist and rejects traversal/unknown ids.
+        items = self.request("/api/shelf", headers=ui)
+        self.assertEqual([x["id"] for x in items], ["notes", "tasks", "codex", "claude", "pi"])
+        for bad in ("../", "notes/../tasks", "", "unknown"):
+            self.assertEqual(self.request("/api/shelf", {"id": bad}, expected=404, headers=ui)["code"], "NO_APP")
+        # Pack and install notes, then verify /api/source/{key} rejects non-UI client.
+        packed = self.request("/api/shelf", {"id": "notes"}, headers=ui)
+        key = self.install(packed["package"])
+        self.assertEqual(self.request(f"/api/source/{key}", expected=403)["code"], "DENIED")
+        self.assertEqual(self.request(f"/api/source/{key}", {"text": "<p>x</p>", "name": "x", "version": "1.0.0"}, expected=403)["code"], "DENIED")
+        source = self.request(f"/api/source/{key}", headers=ui)
+        self.assertEqual((source["own"], source["active"]), (True, True))
+        # Unconfirmed steward change is denied on /api/preferences.
+        prefs = self.request("/api/preferences", headers=ui)
+        self.assertEqual(self.request("/api/preferences", {"revision": prefs["revision"], "steward": "codex"}, expected=403, headers=ui)["code"], "DENIED")
+        # End-to-end ./lg data seed desk --write produces valid synthetic samples and stand-ins.
+        shutil.copytree(ROOT / "web/shelf", self.root / "web/shelf")
+        seeded = self.command("./lg", "data", "seed", "desk", "--write")["result"]
+        try:
+            self.assertEqual(len(seeded["packages"]), 3)
+            self.assertEqual(len(seeded["agents"]), 2)
+            for pkg in seeded["packages"]:
+                self.assertTrue(Path(pkg["file"]).is_file())
+        finally:
+            shutil.rmtree(seeded["folder"], ignore_errors=True)

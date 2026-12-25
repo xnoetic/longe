@@ -15,6 +15,8 @@ import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './sto
 import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
+import { createDeskband } from './deskband.js'
+import { agentMark } from './deskart.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -174,11 +176,15 @@ function more(label,items) {
   d.append(node('summary',label),rows(items))
   return d
 }
+let noticeTimer = 0
 function notice(text = '',bad = false) {
   el('note').textContent = text
   el('note').className = bad ? 'warning' : ''
   el('note').hidden = !text
   settingsPage?.setAppsNotice?.(text,bad)
+  // R-46. What was added is already in view on the desk. These words leave after a few seconds.
+  clearTimeout(noticeTimer)
+  if (text && !bad && current !== 'library') noticeTimer = setTimeout(() => { if (el('note').textContent === text) notice() },5000)
 }
 function report(error) {
   if (connection.ended) return
@@ -254,6 +260,10 @@ function close() { if (!isBusy()) el('modal').close() }
 function glyph(app) {
   const item = node('span',Array.from(app.name)[0], 'glyph c' + (parseInt(app.key.slice(0,2),16) % 6))
   item.setAttribute('aria-hidden','true')
+  // T-106. An agent shell shows the mark of its agent, not an initial.
+  const id = app.id || snapshot?.applications?.find(a => a.key === app.key)?.id || ''
+  const agent = ['codex','claude','pi'].find(name => id === 'ai.longe.agent.'+name)
+  if (agent) { item.replaceChildren(agentMark(agent));item.classList.add('ofAgent') }
   return item
 }
 function pageTitle(title) {
@@ -452,9 +462,11 @@ function renderConnection() {
 }
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
-let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null}
+let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null,
+  deskStyle:'lacquer',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe'}
 // The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
-const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,...rest}=preferences;return rest}
+// Neither do the marks of reminders the owner turned down (R-50).
+const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,deskPassed:_marks,...rest}=preferences;return rest}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -574,6 +586,7 @@ if (!isDetachedWindow) {
   })
 }
 function renderNavigation() {
+  if (snapshot && !isDetachedWindow) deskband.update()
   const page=homePage()
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
@@ -591,14 +604,22 @@ try {
 const resolveDark=()=>themeMode==='dark' || (themeMode==='system' && systemDarkMedia.matches)
 let dark=resolveDark()
 function syncWorkbenchChrome(){
-  const page=homePage()
-  if (!page?.port) return
   const mode=dark?'dark':'light'
-  const chrome=rightPanel?.triggersVisible?76:0
-  if (page.theme===mode && page.chrome===chrome) return
-  page.theme=mode
-  page.chrome=chrome
-  page.port.postMessage({preferences:{chrome,theme:mode}})
+  const page=homePage()
+  if (page?.port) {
+    const chrome=rightPanel?.triggersVisible?76:0
+    if (page.theme!==mode || page.chrome!==chrome) {
+      page.theme=mode
+      page.chrome=chrome
+      page.port.postMessage({preferences:{chrome,theme:mode}})
+    }
+  }
+  // R-46. Application pages follow Longe's own light/dark theme, not the OS color scheme.
+  for (const other of pages.values()) {
+    if (other===page || !other.port || other.expired || other.theme===mode) continue
+    other.theme=mode
+    other.port.postMessage({preferences:{theme:mode}})
+  }
 }
 function syncChrome(){
   dark=resolveDark()
@@ -613,6 +634,7 @@ function syncChrome(){
   rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
   syncWorkbenchChrome()
   settingsPage?.sync({reason:'preferences'})
+  if (snapshot && !isDetachedWindow) deskband.update()
 }
 function setThemeMode(mode){
   themeMode=['light','dark','system'].includes(mode)?mode:'light'
@@ -802,11 +824,17 @@ function applyPreferences(value) {
     chatWidth:value.chatWidth==='wide'?'wide':'standard',
     sendShortcut:value.sendShortcut==='mod-enter'?'mod-enter':'enter',
     terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13,
-    userInstructionsDir:typeof value.userInstructionsDir==='string'&&value.userInstructionsDir?value.userInstructionsDir:null
+    userInstructionsDir:typeof value.userInstructionsDir==='string'&&value.userInstructionsDir?value.userInstructionsDir:null,
+    deskStyle:value.deskStyle || 'lacquer',
+    deskOpen:value.deskOpen!==false,
+    deskHints:value.deskHints!==false,
+    deskPassed:Array.isArray(value.deskPassed)?value.deskPassed:[],
+    steward:value.steward || 'longe'
   }
   if (preferences.themeMode && preferences.themeMode!==themeMode) setThemeMode(preferences.themeMode)
   season.setVisible(preferences.showLandscape)
   season.setAlmanacVisible(preferences.showSolarTermName)
+  if (!isDetachedWindow) deskband.apply(preferences)
   terminals.setFontSize(preferences.terminalFontSize)
   document.documentElement.dataset.tutorial=String(preferences.showTutorial)
   window.dispatchEvent(new CustomEvent('longe:preferences',{detail:preferences}))
@@ -823,7 +851,10 @@ async function readPreferences() {
   } catch { /* Settings page reports save/read failures inline when open. */ }
 }
 function optimisticPreferences(patch) {
-  applyPreferences({ ...preferences, ...patch, revision: preferences.revision })
+  const next = { ...preferences, ...patch, revision: preferences.revision }
+  if (patch.deskPass && !preferences.deskPassed.includes(patch.deskPass))
+    next.deskPassed = [...preferences.deskPassed.slice(-59), patch.deskPass]
+  applyPreferences(next)
 }
 // S-19..S-24, R-22..R-24. Developer mode is the owner's switch in this trusted page. No application
 // page, Agent or lg can turn it on or off or pack: the Host takes only this UI client, after the
@@ -975,6 +1006,65 @@ async function packFolder() {
   showReview(packed.preview,packed.package,folder.split(/[\\/]/).filter(Boolean).pop() || folder)
 }
 el('pack').onclick = () => packFolder().catch(report)
+// Workbench R-51. The owner's word goes to the desk of agents first and covers one new conversation. The page of the
+// workbench can ask for that conversation, but it cannot give the word.
+async function deliverSelection(page,selection) {
+  try {
+    if (selection.action === 'new' && selection.agent && !['longe','liupei'].includes(selection.agent)) {
+      const { key,generation,token } = page.lease
+      await api('authority',{ key,generation,token,operation:'nod',input:{ agent:selection.agent } })
+    }
+    page.port?.postMessage({ selection })
+  } catch (e) { report(e) }
+}
+// R-46. The desk only starts what this page already does: open, review an installation, save a preference.
+async function openAgent(agent,text) {
+  const selection = agent || text ? { action:'new',agent,text } : { action:'compose' }
+  if (!homePage()) {
+    const app = homeApp()
+    if (app) await openApp(app)
+    else if (snapshot?.home?.action === 'prepare') await launchHome()
+    else { const held = snapshot?.applications.find(a => a.key === snapshot.home?.key);if (held) return detail(held) }
+  } else activate(homePage())
+  const page = homePage()
+  if (page?.port) await deliverSelection(page,selection)
+  else if (page) page.pendingSelection = selection
+}
+const deskband = createDeskband({
+  root:el('layout'), api, node, button, icon, modal, close, report, glyph,
+  menu:(trigger,rows) => commandMenu(trigger,rows,'end'),
+  snapshot:() => snapshot, ended:() => connection.ended, homePage,
+  save:savePreferences, told:text => notice(text),
+  // 磁贴画好以后应用可能已经升级，打开前按现在的记录来。
+  openApp(app,side) {
+    const live = snapshot?.applications.find(a => a.key === app.key)
+    if (live) activeEntry(live) ? openApp(live,side).catch(report) : detail(live)
+  },
+  detail(app) { const live = snapshot?.applications.find(a => a.key === app.key);if (live) detail(live) },
+  openAgent:(agent,text) => openAgent(agent,text).catch(report),
+  openSession:session => {
+    const page = homePage()
+    if (!page) return
+    activate(page)
+    page.port?.postMessage({ selection:{ action:'open',session } })
+  },
+  choose:() => choose(null), pack:() => packFolder().catch(report), packable:() => developer.enabled, openMode:() => openDeveloper(),
+  // 应用管理里已经是完整的一份，案头让开，同一屏不列两遍。
+  managing:() => current === 'library',
+  showing:app => active?.key === app.key && !active.expired ? 'main' :
+    workspace.side && !choosing && companion?.key === app.key && !companion.expired ? 'side' : '',
+  review(preview,bundle,source) {
+    if (outstanding().has(preview.key)) return report(failure('PENDING'))
+    expectedKey = null
+    showReview(preview,bundle,source)
+  }
+})
+// 应用管理和案头用同一个「添加应用」。
+function addApplication() {
+  if (isBusy() || connection.ended) return
+  if (storage.paused) return report(failure('STORAGE_PAUSED'))
+  deskband.addApp().catch(report)
+}
 let prefQueue = Promise.resolve()
 function savePreferences(patch) {
   const run = async () => {
@@ -1091,6 +1181,7 @@ const settingsPage=createSettingsPage({
   setThemeMode,
   setShowLandscape:next=>season.setVisible(next),
   setShowSolarTermName:next=>season.setAlmanacVisible(next),
+  deskStylePicker:()=>deskband.stylePicker(),
   setTerminalFontSize:next=>terminals.setFontSize(next),
   currentSolarTerm:()=>season.currentTerm(),
   openSolarDial:()=>season.openDial(),
@@ -1165,7 +1256,7 @@ const settingsPage=createSettingsPage({
   confirmAppAction:(app,offer)=>confirmAction(app,offer),
   showAppDetail:app=>detail(app),
   exportApp:app=>exportData(app).catch(report),
-  choosePackage:key=>choose(key),
+  choosePackage:key=>key ? choose(key) : addApplication(),
   canInstallBundled:()=>{
     const prepared=snapshot?.home?.action==='prepare'
     const installed=snapshot?.applications?.find(a=>a.key===snapshot.home?.key)?.installation.state
@@ -1252,7 +1343,7 @@ function draw() {
   el('layout').hidden = false
   const apps = snapshot.applications
   const isList = current === 'library'
-  mark(el('manage'),isList)
+  mark(el('openApps'),isList)
   mark(el('barBrand'),isList)
   el('page').classList.toggle('app',!!active)
   // The companion may stay open alongside management.
@@ -1800,7 +1891,7 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','models','editor','review','publication','project','access','material','file','export','coldReview','hostVerify','normsCheckup'].includes(op)) throw failure('DENIED')
+        !['agent','materials','model','models','editor','review','publication','project','access','material','file','export','coldReview','hostVerify','normsCheckup'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       openModelsCentre:({focus,register})=>settingsPage.openModelsAuthority({focus,register}),
@@ -1873,6 +1964,7 @@ async function scoped(target,payload,data) {
 function applicationDocument(html,nonce,checking,startNew=false,workbench=false) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
+      document.documentElement.dataset.theme = '${dark ? 'dark' : 'light'}'
       const pending = new Map()
       // S-5, A-33. Cooperative cleanup belongs to this document. Host access still
       // goes through R-7 on every call, independently of whether the page cooperates.
@@ -1899,6 +1991,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
+            if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
             if (data.selection || data.preferences || data.storage) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
@@ -1971,6 +2064,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
         panel:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name }) }) },
+        // S-52. Asks the Host window to offer the agent shells. This page cannot install one or see the outcome.
+        desk:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ desk:name }) }) },
         // S-27. Asks the Host window to check again or to show the details. It can change nothing else.
         storage:action=>call('storage',action),
         focus:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ focus:true }) }) },
@@ -2327,7 +2422,6 @@ function tabFor(page, showDetach = false) {
 }
 function railButton(app,side=false) {
   const b = button(null,() => {
-    el('appsMenu').hidePopover()
     return openApp(app,side)
   },'appLink')
   b.title = app.name
@@ -2352,7 +2446,6 @@ function renderPages() {
   el('showPages').title = '已打开的页面，'+pages.size+' 个'
   el('showPages').setAttribute('aria-label',el('showPages').title)
   el('toggleSide').hidden = !workspace.side && !companion && !choices.length
-  el('shortcuts').hidden = !usable.length
   el('sideHead').hidden = !workspace.side
   el('sideChoices').hidden = !workspace.side || !!side
   el('pickSide').hidden = !side || !choices.length
@@ -2375,21 +2468,6 @@ function renderPages() {
   syncChrome()
   if (pageSignature===signature) return
   pageSignature=signature
-  el('pinned').replaceChildren(...usable.map(app => {
-    const line = node('div',null,'railItem')
-    const main = railButton(app)
-    line.append(main)
-    if (displays(side,app)) {
-      main.title = app.name+'，在辅助栏'
-      main.setAttribute('aria-label',main.title)
-      main.append(icon('beside'))
-    } else if (!displays(active,app))
-      line.append(namedIcon('pair','在辅助栏打开'+app.name,() => {
-        el('appsMenu').hidePopover()
-        return openApp(app,true)
-      }))
-    return line
-  }))
   const previous=transitions.anchor()
   opened.replaceChildren(...[...pages].map(p => tabFor(p,false)))
   el('pageList').replaceChildren(...[...pages].map(p => tabFor(p,true)))
@@ -2510,6 +2588,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (data?.rail === 'search' && target === homePage() && target === active && !target.expired) return findSessions()
+      if (data?.desk === 'agents' && target === homePage() && target === active && !target.expired) {
+        deskband.addAgent().catch(report)
+        return
+      }
       if (data?.panel && ['files','info','results'].includes(data.panel) && target === homePage() && target === active && !target.expired) {
         rightPanel.openKind(data.panel)
         return
@@ -2564,6 +2646,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       try {
         const value = await api('call',{ key:target.key,generation:target.generation,token:payload.token,operation,edit })
         reply({ value })
+        if (edit) {
+          if (!isDetachedWindow) deskband.saved(target.key)
+          changes.postMessage({ type:'saved',key:target.key })
+        }
       } catch (error) { reply({ error:error.code || 'DENIED' }) }
     }
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
@@ -2577,7 +2663,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       if (target.pendingSelection) {
         const pendingSelection = target.pendingSelection
         delete target.pendingSelection
-        target.port.postMessage({ selection: pendingSelection })
+        deliverSelection(target,pendingSelection)
       }
     }
   }
@@ -2674,6 +2760,11 @@ async function start() {
       present, dismissAuthority, changes, storage,
       onUnauthorized: fn => { onUnauthorized = fn },
       getDark: () => dark,
+      syncTheme(mode) {
+        if (!['light','dark','system'].includes(mode)) return
+        themeMode = mode
+        dark = resolveDark()
+      },
       setDark(next) {
         dark = !!next
         themeMode = dark ? 'dark' : 'light'
@@ -2757,8 +2848,8 @@ async function openWindow(home) {
   }
   if (hasLocalPending()) query().catch(report)
 }
-el('barBrand').onclick = el('manage').onclick = () => {
-  el('appsMenu').hidePopover()
+// R-46. Opening an application is the desk's work. This entry goes to application management.
+el('barBrand').onclick = el('openApps').onclick = () => {
   history.replaceState(null,'','/apps')
   navigate('library')
   refresh().catch(report)
@@ -2781,7 +2872,7 @@ el('runtimeDialog').onclose = () => {
 }
 backdropClose(el('runtimeDialog'), () => closeRuntimeDialog(true))
 el('reconnect').onclick = () => connection.refresh().catch(report)
-el('first').onclick = el('add').onclick = () => choose()
+el('first').onclick = el('add').onclick = () => addApplication()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (isBusy() || storage.paused || connection.ended) return
   mutationPhase = 'previewing'
@@ -2852,6 +2943,8 @@ if (!isDetachedWindow) {
     if (connection.ended) return
     if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
     if (event.data?.type === 'storage') { storage.accept(event.data.snapshot);return }
+    if (event.data?.type === 'saved') { deskband.saved(event.data.key);return }
+    if (event.data?.type === 'desk' && event.data.name === 'agents') { window.focus();deskband.addAgent().catch(report);return }
     if (event.data==='preferences') { readPreferences();return }
     if (event.data==='developer') { readDeveloper().catch(report);return }
     if (event.data==='rail') { readRail();return }

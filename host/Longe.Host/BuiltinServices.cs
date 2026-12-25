@@ -25,6 +25,9 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly string homeDir;
     private readonly StorageHealth? storage;
     private readonly Func<string?>? userInstructionsDir;
+    // D-101, workbench R-50 and R-53. Program fills these in once the centre exists; only the bundled workbench gets them.
+    internal Func<IReadOnlyCollection<string>>? RunningApps { get; set; }
+    internal Func<string?>? Steward { get; set; }
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -367,7 +370,9 @@ internal sealed class BuiltinServices : IApplicationServices
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
             {Storage=storage==null ? null : new Gate(storage),
-             UserInstructionsDir=currentWorkbench ? userInstructionsDir : null},
+             UserInstructionsDir=currentWorkbench ? userInstructionsDir : null,
+             RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
+             Steward=currentWorkbench ? ()=>Steward?.Invoke() : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         var bound=new BoundDesk(desk);
         if (bundled) lock (storeGate) activeWorkbench=bound;

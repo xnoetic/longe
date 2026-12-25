@@ -14,7 +14,7 @@ export function createAppWorkers({ api,node,button,icon,notice,report,message,sa
   isEnded,isUnavailable }) {
   // By application: what this window is doing for it, then what came of it while its detail is open.
   const busy = new Set(), said = new Map()
-  let watching = null, timer = 0
+  let watching = null, timer = 0, watchEpoch = 0
 
   function say(key,kind,text,bad = false) {
     said.set(key,{ kind,text,bad })
@@ -44,7 +44,7 @@ export function createAppWorkers({ api,node,button,icon,notice,report,message,sa
   })
   // R-43. The answer begins when the files are at rest. Until then the program finishes what it has in hand.
   const packing = '正在打包…'
-  const exportFiles = app => run(app,'export',app.worker ? '正在等后台程序停下，停下以后打包…' : packing,async () => {
+  const exportFiles = app => run(app,'export',app.worker?.state === 'running' ? '正在等后台程序停下，停下以后打包…' : packing,async () => {
     const name = app.id + '.zip'
     let began = false
     try {
@@ -63,7 +63,7 @@ export function createAppWorkers({ api,node,button,icon,notice,report,message,sa
   const outcome = (app,kind) => said.get(app.key)?.kind === kind ? line(said.get(app.key)) : null
   // Pressed while its work is going on. Disabling it for real would drop the keyboard focus.
   function pressed(b,app) {
-    if (busy.has(app.key)) b.ariaDisabled = 'true'
+    if (busy.has(app.key)) b.setAttribute('aria-disabled','true')
     return b
   }
 
@@ -94,18 +94,20 @@ export function createAppWorkers({ api,node,button,icon,notice,report,message,sa
     // R-38. It comes and goes by itself, so an open detail looks at once and then every few seconds.
     watch(app) {
       clearTimeout(timer)
-      if (!app.worker) return
+      const epoch = ++watchEpoch
+      if (!app.worker) { watching = null; return }
       const first = watching !== app.key
       watching = app.key
       timer = setTimeout(async () => {
         // While the connection is lost the window has its own pace for trying again.
         if (!document.hidden && !isUnavailable()) await refresh().catch(report)
-        if (watching === app.key && opened(app.key)) this.watch(app)
+        if (epoch === watchEpoch && watching === app.key && opened(app.key)) this.watch(app)
       },first ? 0 : 3000)
     },
     // The detail was closed. What is still going on is shown again when it is opened.
     closed() {
       clearTimeout(timer)
+      watchEpoch++
       watching = null
       for (const key of [...said.keys()]) if (!busy.has(key)) said.delete(key)
     }

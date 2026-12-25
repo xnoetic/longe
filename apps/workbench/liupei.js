@@ -17,10 +17,18 @@ const toggleDefs=[
   ['rollbackRehearsal','先验退路','依赖可逆性前核验五项退路凭据']
 ]
 let preferredAgent='longe'
+// R-50, D-101. The Codex, Claude Code and pi shells the owner has running. Longe names them; this page cannot add one.
+let localAgents=[],steward='longe',nextSeat=null
+const localIcons={codex:'brandCodex',claude:'brandClaude',pi:'brandPi'}
+const localNames={codex:'Codex',claude:'Claude Code',pi:'pi'}
+const isLocalAgent=id=>Object.hasOwn(localNames,id)
+const agentChoices=()=>[...agentCatalog,...localAgents.map(o=>({id:o.id,label:o.label,icon:localIcons[o.id],
+  subtitle:o.ready?o.description:'这台电脑上还没装 '+o.label}))]
 let liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
 let groupDSeed=''
 const activeAgentId=()=>state?.executor||state?.agent||preferredAgent||'longe'
-const activeAgent=()=>agentCatalog.find(a=>a.id===activeAgentId())||agentCatalog[0]
+const activeAgent=()=>agentChoices().find(a=>a.id===activeAgentId())||
+  (isLocalAgent(activeAgentId())?{id:activeAgentId(),label:localNames[activeAgentId()],icon:localIcons[activeAgentId()]}:agentCatalog[0])
 
 // T-33 to T-39, T-63 to T-71 and the term table of the glossary. Plain words, borrowed boundary, source.
 const termBook={
@@ -247,7 +255,7 @@ methodRecord.addEventListener('focusin',e=>{
 })
 
 function executorLabel(id=activeAgentId()){
-  return id==='liupei'?'六辔 Agent':'Longe Agent'
+  return localNames[id]||(id==='liupei'?'六辔 Agent':'Longe Agent')
 }
 function resetLiupeiOptions(){
   liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
@@ -454,22 +462,37 @@ async function selectAgent(nextId){
   if(session&&spacePaused())throw Error('STORAGE_PAUSED')
   const prevId=activeAgentId()
   if(nextId===prevId)return
+  // R-51, S-85. Handing over sends the content somewhere else, so the owner confirms it on the trusted surface.
+  if(isLocalAgent(nextId)){
+    if(skill)pick(null)
+    if(continuePlanSeq!=null)setContinuePlan(null)
+    await present('agent',nextId)
+    if(!aborted)takeFocus()
+    return
+  }
   selectingAgent=true
   const targetSession=session
   preferredAgent=nextId
   if(state){state.executor=state.agent=nextId}
   renderAgent()
+  nameModel(state)
+  renderMode()
+  renderSkill()
   updatePlaceholder()
   renderPanel()
   actions()
   try{
     if(targetSession)await editSession('agent',{text:nextId})
+    if(targetSession&&isLocalAgent(prevId))await fresh()
     if(!aborted)takeFocus()
   }catch(e){
     if(session===targetSession){
       preferredAgent=prevId
       if(state){state.executor=state.agent=prevId}
       renderAgent()
+      nameModel(state)
+      renderMode()
+      renderSkill()
       updatePlaceholder()
       renderPanel()
       actions()
@@ -485,11 +508,11 @@ async function selectAgent(nextId){
 function agentMenu(){
   if(!state||state.readOnly||state.busy)return
   const current=activeAgentId()
-  pop($('agent'),agentCatalog.map(item=>({
+  pop($('agent'),[...agentChoices().map(item=>({
     label:item.label,
     subtitle:item.subtitle,
     icon:item.icon,
     selected:item.id===current,
     action:()=>selectAgent(item.id)
-  })))
+  })),{label:'装一个 Agent',icon:'plus',action:()=>Longe.desk?.('agents')}])
 }

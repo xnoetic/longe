@@ -36,10 +36,13 @@
 | M4 · 应用清单与应用间调用 | `PluginPackages` 里的版本范围比较和包 ID 规则，按 D-51 只取纯逻辑 | 清单只认契约版本范围的新写法，依赖按在场拦，作者在开发者模式里打包试装。两款本地应用经用户同意完成一次调用，任一边停用、升级或卸载即失效。 |
 | M5 · 可替换的工作台模块 | 不从旧仓另取，沿用工作台现有的模型配置、用量和终端 | 工作台的三块挂到接口后面。一款不碰密钥的测试应用接替其中一块，停用或卸载后回到工作台自带的。密钥仍只在受信界面录，终端先不开放接替。 |
 | M6 · 开放分发与笔记 | `Longe.PluginArtifacts`、`PluginRegistry`、`PluginPublishing.Local` 的签名、清单、暂存和版本检查 | 先做拾页的本地闭环，再把本地包契约扩展到来源 URL。作者直链与第三方店同一确认。单本只读，拒绝跨本、写入和重装继承。无官方目录。 |
-| M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见，遵循[演进护栏](agent-evolution-guardrails.md)。 |
+| M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见，遵循[演进护栏](agent-evolution-guardrails.md)。第一步按 [D-101](../semantics/decisions.md) 只看不写，逐次批准接上以后再说能不能动手。 |
 | M8 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*`、`Longe.Skill.Library*`（D-78） | 复用领域实现与测试。工作进程的边界已经用会议的代码核对过，接着做技能库（D-99）。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理和技能库各自拥有可升级包和数据边界。 |
 | M9 · Agent 协作与狗粮闭环 | `AgentTeams`、`Takeover`、`ExecutionPolicy`、`Longe.Eval`，见[旧仓模块的去留](legacy-modules.md) | 只依赖 M2 的 #60 至 #64 的部分先做。看门狗的视图和异构对照等 M7，前置防线见[演进护栏](agent-evolution-guardrails.md)。 |
 | M10 · Longe Worker 服务端运行时 | 不搬旧仓私有客户托管代码，直接复用并抽离本仓 `Longe.Agent` 核心的 6 个端口，见[Longe Worker 设计](longe-worker.md)（D-88、D-90） | 跨账户与个人记忆硬隔离（含跨客户端会话只读管理员开关）、服务端统一配置（文案冻结与边界收紧即刻生效）、按实际来源重判的会话级高敏水位、停用可恢复与离职单调禁行四条核心性质先经 Lean 证明，再推进一期后端服务与二期例行/自助 MCP/嵌入工作台。 |
+| M11 · 统一记忆系统 | 不搬旧仓，基于本仓 `Longe.Agent.Core` 共享端口与 M10 `WorkerMemoryService` 演进重构，见[统一记忆系统设计](memory-system.md)（D-102） | 分区与项目硬隔离、待确认队列隔离、整理水位单调与全路径出域水位门禁四组性质先经 Lean 证明；先建共享内核、双轨写入、缓存友好回放、词法/过往会话检索与保守整理，再同步接入桌面工作台与升级服务端 Worker 及可选向量开关。 |
+| M12 · 原生桌面外壳、二期 NativeAOT 与性能基线 | 不搬旧仓 PhotinoX 与 `Longe.Updater` 代码，仅取 `NavigationGate` 用例与关停观察点，按 [D-76](../semantics/decisions.md) 与[桌面客户端规划](desktop-app-plan.md)新建 Swift 薄外壳并演进 Host | 先立 PR-0 桌面 `.events` 大库与 M11/Worker SQLite `EXPLAIN QUERY PLAN` 门禁，再按 P0 至 P4 依次证明正式档案、全双工双管道交接、独立 `WKContentWorld` 桥与 `/api/wiring/follow` WS 提前续期、S-10 原生窗、D-77 退出、含 D-99 工作进程的 Sparkle 本机更新撤回演练与 `EndpointDataSource` 全路由契约下的 NativeAOT 切换。 |
+| M13 · 团队主机与端到端远程接入 | 不搬旧仓私有协作实现，结合 M4 双链指针、M2 状态账本、M11 记忆隔离与零知识加密原语全新规划 | 动代码前经所有者裁定（D-xx）并先由 Lean 证明「草稿不出机」、单向无反向 RPC、撤权即失效与个人桌面远端隧道能力上界；跨语言向量验证 `≥ 128-bit` `relayE2E` 握手、独立双向 AEAD 帧序与防 CRIME/BREACH，中继层零明文业务字段。 |
 
 第一条完整产品路径是 M1 至 M4，再加 M6。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。M4 至 M9 的编号和先后按 [D-73](../semantics/decisions.md) 定，旧号对照见[里程碑](../semantics/milestones.md)，依赖见[应用架构 v2](app-architecture.md) 第 7 节。
 

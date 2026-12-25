@@ -43,8 +43,7 @@ export function createLayout(onSide,onPages) {
   }
   const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
   const popovers = [
-    [pagesMenu, byId('showPages')],
-    [byId('appsMenu'), byId('openApps')]
+    [pagesMenu, byId('showPages')]
   ]
   function placeMenu() {
     const [menu, button] = popovers.find(([menu]) => menu.matches(':popover-open')) || []
@@ -150,7 +149,7 @@ export function createLayout(onSide,onPages) {
     const sw = sideShown ? clamp(pref.sideWidth,minSide,maxSide) : 0
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
     const minHeight = Math.min(200,Math.floor(height*.4))
-    const maxHeight = Math.max(minHeight,Math.min(720,Math.floor(height*.64),height-224))
+    const maxHeight = Math.max(minHeight,Math.min(720,Math.floor(height*.64),height-272))
     const sh = stack && shown ? clamp(pref.sideHeight,minHeight,maxHeight) : 0
     root.style.setProperty('--nav-width',nw+'px')
     root.style.setProperty('--side-width',sw+'px')
@@ -182,7 +181,7 @@ export function createLayout(onSide,onPages) {
     else rail.removeAttribute('aria-modal')
     navButton.hidden = nav && !drawer
     byId('shade').hidden = !drawer
-    for (const id of ['page','sideHead','sideChoices','sideGrip']) byId(id).inert = drawer
+    for (const id of ['page','sideHead','sideChoices','sideGrip','deskband']) byId(id).inert = drawer
     describe(navButton,'展开项目与会话',pref.nav)
     describe(hideRail,'收起项目与会话',pref.nav)
     navButton.setAttribute('aria-expanded',String(nav))

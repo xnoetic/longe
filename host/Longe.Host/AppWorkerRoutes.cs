@@ -23,11 +23,12 @@ internal static class AppWorkerRoutes
         {
             // Closing Longe does not wait for a long one.
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,app.Lifetime.ApplicationStopping);
-            await center.ExportFilesAsync(key,() =>
+            await center.ExportFilesAsync(key,async () =>
             {
                 // ZipArchive still ends each entry with a synchronous write, also when it is disposed asynchronously.
                 context.Features.GetRequiredFeature<IHttpBodyControlFeature>().AllowSynchronousIO = true;
                 context.Response.ContentType = "application/zip";
+                await context.Response.StartAsync(stop.Token);
                 return context.Response.Body;
             },stop.Token);
         });

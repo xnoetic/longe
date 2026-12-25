@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Claude Code</title>
+<style>
+/* 这一页就是这位 Agent 的名片。改完重新装上，案头上就是你改过的样子。 */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;max-width:720px;padding:clamp(20px,5vw,48px);color:#252621;background:#fff;
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:18px;padding-bottom:22px;border-bottom:1px solid #e6e5de }
+header svg { width:44px;height:44px;flex:none;fill:#0f6f69 }
+h1 { margin:0;font-size:24px;font-weight:620;line-height:1.35 }
+header p { margin:2px 0 0;color:#64675e;font-size:14px }
+dl { margin:0 }
+dl > div { display:grid;grid-template-columns:7em 1fr;gap:16px;padding:14px 0;border-bottom:1px solid #efeee9 }
+dt { color:#64675e;font-size:14px }
+dd { margin:0 }
+h2 { margin:28px 0 8px;font-size:14px;font-weight:600 }
+code { display:block;padding:12px 14px;border-radius:8px;background:#f6f5f1;font:13px/1.65 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all }
+p.note { margin:8px 0 0;color:#64675e;font-size:13px }
+@media (max-width:520px) { dl > div { grid-template-columns:1fr;gap:2px } }
+:root[data-theme=dark] { color-scheme:dark;background:#0f1418 }
+:root[data-theme=dark] body { color:#e5eaee;background:#0f1418 }
+:root[data-theme=dark] header p,:root[data-theme=dark] dt,:root[data-theme=dark] p.note { color:#aeb5bb }
+:root[data-theme=dark] code { background:#1a2127 }
+:root[data-theme=dark] * { border-color:#28313a !important }
+</style></head><body>
+<header><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#d97757" d="M12.9 11.6L8.6 1.4L7.4 .9L6.1 1.6L5.9 3L11.1 12.4zM12.9 12.2L15.3 2L14.8 .9L13.5 .8L12.6 1.7L11.1 11.8zM12.7 12.6L19.8 5.1L19.9 3.8L18.8 3L17.5 3.4L11.3 11.4zM12.2 12.9L22.4 11.1L23.2 10.3L22.9 9.1L21.7 8.7L11.8 11.1zM11.8 12.9L22 15.7L23.2 15.1L23.4 13.8L22.4 12.9L12.2 11.1zM11.4 12.7L19.3 19.9L20.4 20L21.1 19.1L20.7 17.9L12.6 11.3zM11.1 12.4L15.4 21.7L16.4 22.3L17.4 21.7L17.5 20.5L12.9 11.6zM11.1 11.9L10.1 22.2L10.8 23.3L12.1 23.2L12.9 22.2L12.9 12.1zM11.2 11.5L5.4 20L5.5 21.2L6.6 21.8L7.7 21.2L12.8 12.5zM11.5 11.2L3.1 16.4L2.6 17.5L3.3 18.4L4.6 18.3L12.5 12.8zM12 11.1L1.6 10.5L.6 11.1L.7 12.3L1.8 13L12 12.9zM12.5 11.2L4 4.9L2.8 5L2.1 6.1L2.6 7.3L11.5 12.8z"/></svg><div><h1>Claude Code</h1><p>Anthropic 做的编程 Agent。</p></div></header>
+<dl><div><dt>源码</dt><dd>这款应用的外壳是开源的，可以改。Claude Code 本体不是开源软件，按「连到的第三方程序」对待。</dd></div><div><dt>用谁的账号</dt><dd>用你在这台电脑上登录好的 Claude Code。Longe 不读取也不保存你的登录信息。</dd></div><div><dt>内容交给谁</dt><dd>你交代的话，和它为了做事读到的文件，会发给 Anthropic。</dd></div><div><dt>能做什么</dt><dd>只看不写。只给它读文件和搜索这三样工具，没有改文件和跑命令的工具。</dd></div><div><dt>要留意</dt><dd>Longe 没有另外拦它读这个项目以外的文件。你给 Claude Code 写过的设置、钩子和外接工具，这里一律不加载，因为它们会自己跑命令。</dd></div></dl>
+<h2>Longe 是这样叫它起来的</h2>
+<code>claude -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --restricted --safe-mode --permission-prompts none --strict-mcp-config --tools Read,Grep,Glob</code>
+<p class="note">这一行写死在 Longe 里，改这一页不会改变它。</p>
+<h2>还没装过它</h2>
+<code>npm install -g @anthropic-ai/claude-code</code>
+<h2>还没登录</h2>
+<code>claude</code>
+</body></html>

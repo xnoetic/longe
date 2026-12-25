@@ -46,10 +46,12 @@ public sealed partial class HostService(string home, PackageSource source, IStar
 
     // S-2. Also bind the installed copy to the last accepted activation. A different, validly
     // signed package cannot be swapped in simply by replacing its bytes on disk.
-    private VerifiedPackage? Installed(Registry r)
+    private VerifiedPackage? Installed(Registry r) => Recorded(r,source.Verify);
+
+    private static VerifiedPackage? Recorded(Registry r, Func<SignedBundle?, VerifiedPackage?> verify)
     {
         if (r.State is not ("active" or "disabled")) return null;
-        var active = source.Verify(r.Active);
+        var active = verify(r.Active);
         var last = r.Receipts.LastOrDefault(x => x.Phase == "applied" &&
             x.Action is "bootstrap" or "install" or "upgrade" or "replace" or "restore" or "enable" or "reinstall");
         return active != null && last != null && last.Digest == active.Digest &&
@@ -259,6 +261,17 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     internal VerifiedPackage Active()
     {
         lock (gate) return RequireActive(Required());
+    }
+
+    // R-48. The verified package on record, enabled or not, with developer mode on or closed. Reading it runs nothing.
+    internal VerifiedPackage OnRecord()
+    {
+        lock (gate)
+        {
+            var r = Required();
+            if (r.State is not ("active" or "disabled")) throw new HostError("NO_APP");
+            return Recorded(r,source.Look) ?? throw new HostError("READ_ONLY");
+        }
     }
 
     // S-3. Export belongs to the local owner. It is independent of both the installation and
