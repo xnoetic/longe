@@ -195,3 +195,14 @@ R-30 至 R-36 在接线模型 [`Wiring.lean`](../../formal/Formal/Wiring.lean) �
 | R-50 常做的事 | 只看会话标题：去掉日期、数字和标点以后相同的算同一件事，不到两个字的不算，教程、归档和没发过消息的会话不算。满三次才提，一次只提次数最多的一件。回绝过的在这台电脑上不再提。用户点了只是开一段新会话、写好草稿，不自动发送（工作台 R-2）。设置里可以关，默认开着（D-101）。 | 不读正文，不外发，也不自动开任务。 | 否，按界面用例 |
 
 R-47 在 [`DeveloperMode.lean`](../../formal/Formal/DeveloperMode.lean) 里证明：没有选过才用默认值（`default_only_without_a_choice`），关掉以后任意次重启都还是关着（`closed_stays_closed`），记录读不出来时三项都不放宽（`unreadable_never_relaxes`）。记录怎样写到磁盘、写到一半会不会读不出来，靠集成测试。
+
+## 原生桌面外壳、正式档案与更新（P0）
+
+依据 [D-76、D-77、D-103](../decisions.md) 与[桌面客户端规划](../../docs/desktop-app-plan.md)。
+
+| 编号 | 判定与拒绝 | 待证明的性质 | 形式化 |
+| --- | --- | --- | --- |
+| R-51 正式档案与格式兼容 | 正式档案位于 `~/Library/Application Support/Longe/`（权限 `0700`，文件 `0600`，拒符号链接），标记文件为 `.longe-profile-v1`（含 `formatVersion` 与 `kind: "production"`），与 `.longe-dev-v1` 双向硬互斥。只在「Longe」入口且目录确实不存在时原子创建；目录存在但不可读、权限过宽、标记缺失或损坏时只报只读诊断，不重新初始化（S-1）。沿用 D-16（D-103 §9 #3）：新版不做旧版读不了的档案改动；旧版遇到 `formatVersion` 高于自身支持版本的档案时只读并提示升级，不写入。正式版端口由系统分配回环随机端口，不写 `owner.key` 与 `endpoint.json`；`/health/*` 与 `/api/whoami` 的 `environment` 为 `production` 且不输出 `proof`。`host.lock` 被上一实例占用时先有界等待，超时才报错。 | 正式档案与开发档案并行无冲突；更高格式版本只读不被改写；损坏或已有目录绝不被当成新用户重建。 | 否，按单测与进程集成测试 |
+| R-52 双匿名管道与控制边界 | 外壳以干净环境白名单（剥离 `LONGE_DEV_*`、`DOTNET_*`、`ASPNETCORE_*`）与 `posix_spawn` 启动 `longe-host`，仅继承两条匿名管道。Host 启动立即置 `FD_CLOEXEC`，终端与工具子进程无法继承。监听就绪后首行写出 JSON 交接（`port`、`instance`、`version`、`ticket`），不写盘、不进环境变量或命令行；启动慢不算失败。后续控制帧强制携带 `id`（≤ 64 字符）、`kind`（`request` / `response` / `event`）与单帧上限（64 KiB），读写解耦支持双向并发交错。外壳→Host 仅允许 `ticket.issue`、`tasks.status`、`tasks.stop`、`view.close`、`host.shutdown` 五类控制操作，拒绝静默安装、卸载或读应用正文；Host→外壳仅允许 `picker.open`。输入管道 EOF 时优雅停机并释放锁。 | 超长帧与未允许方法一律拒收；`picker.open` 与换票/关窗并发不死锁；子进程不能继承管道 FD；父管道 EOF 不留孤儿进程。 | 否，按管道集成测试 |
+| R-53 偏好迁出与首帧主题 | 栏位（`nav`、`side`、`rail`、`tabs`）、栏宽与栏高（`navWidth`、`sideWidth`、`sideHeight`）及右侧栏宽度（`rightPanelWidth`）统一保存在宿主档案 `shell-preferences-v1.json`，不再读写 `localStorage`；前端不再保留 `longe:theme`、`longe:dark` 兜底读写。冷启动首帧主题由外壳注入标记（`light`、`dark`、`system`），随后与 `/api/preferences` 同步。 | 清空浏览器存储后重启，栏位、栏宽与右侧栏宽度完整恢复；偏好文件损坏不阻断启动；深色冷启零闪白衔接。 | 否，按浏览器与单测 |
+| R-54 生产守卫与补全例外 | 正式版运行时显式拦截开发档案标记（`.longe-dev-v1`）、调试参数（`--dev`、`--development`、`--debug`、`--dev-home`、`--port` 等）、调试请求头（`X-Longe-Challenge`、`X-Longe-Debug`、`X-Longe-Dev`、`X-Longe-Client: lg`）、`lg` 票据/HTTP 停机路由与开发证书。`longe-host _ suggest <目录>`（S-48）在守卫与档案初始化之前分流，无监听、无档案读取，不受用户 Shell 中 `LONGE_DEV_HOME` / `DOTNET_ENVIRONMENT=Development` 影响。 | 每条生产守卫均有负例测试；带开发环境变量调用 `_ suggest` 仍正常返回。 | 否，按单测与 R2R 产物负例测试 |
