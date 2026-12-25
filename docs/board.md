@@ -184,7 +184,7 @@
 
 ### workbench/F-14　按事务聚拢并切换多执行者会话
 
-**语义定稿**　D-106，M2。会话组与自定义会话标签、每组独立首选标签直达、对话顶栏同组切换条及单项目不变量（允许并入未绑定「对话」）。三项核心边界已由所有者选定，十项工程默认由 agent 代定，代码与 Lean 模型尚未动，设计见 docs/session-groups.md。
+**语义定稿**　D-106，M2，#261。会话组与自定义会话标签、每组独立首选标签直达、对话顶栏同组切换条、单项目不变量（允许并入未绑定「对话」）及同组跨未绑定/项目 `@` 摘录双向例外。四项核心边界已由所有者裁定，十项工程默认已吸收 #261 首轮评审 8 项修订（跨文件崩溃对账、`anchoredWorkspace`、独立 `shell-rail-groups-v1.json`、`pendingIntents`、整组归档逐成员版本与精确撤销、左栏全视图与 5 处操作白名单），代码与 Lean 模型尚未动，设计见 docs/session-groups.md。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 
