@@ -4,6 +4,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -68,6 +69,8 @@ def build():
     run(["dotnet","build","host/Longe.slnx","--nologo","-c","Debug","-m:1"])
     # S-38, R-35. Only the browser checks start it. It never ships and is not in the solution.
     run(["dotnet","build","tests/Longe.WiringFixture","--nologo","-c","Debug","-m:1"])
+    # F-12, A-80 to A-90. The background program of a test application. It never ships either.
+    run(["dotnet","build","tests/Longe.AppWorker.Sample","--nologo","-c","Debug","-m:1"])
     dll = ROOT / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll"
     if not dll.is_file() or not (dll.parent / "Cordis.dll").is_file():
         raise ValueError("Host or runtime missing")
@@ -114,6 +117,11 @@ def unit():
              "ended": sum(".CenterScenarios.A76_ACallThatOutlivesItsWiringIsNotDelivered(" in name for name in names)}
     if wired != {"sequences": 49, "ended": 12}:
         raise ValueError(f"Missing wiring sequences or in-flight cases: {wired}")
+    # Host F-12, R-37 to R-43. Every acceptance case of A-80 to A-90 on a real process. The meeting code itself runs
+    # in legacy-reuse.
+    programs = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(8\d|90)_", name))]
+    if set(programs) != set(range(80, 91)) or len(programs) < 24:
+        raise ValueError(f"Missing background program cases: {sorted(set(range(80, 91)) - set(programs))}, {len(programs)}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -134,7 +142,7 @@ def unit():
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
-            "takenFromReuse": ported, "wired": wired}
+            "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs)}
 
 
 def workbench():
@@ -235,11 +243,13 @@ def formal():
     if len(reins_cases) != 1422 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 610),
+    # Host F-12 (D-99) is checked with them: it widens the same admission and answers the same wirings.
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 660),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
-                                ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 274),
+                                ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -342,7 +352,6 @@ def browser():
             timeout=1800)
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
-        import re
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
@@ -374,6 +383,14 @@ def browser():
     run(["python3","-B","build/check-results.py","wiring.xml"])
     if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing wiring checks between real pages")
+    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. The product has
+    # none yet, so the same Host gets one from outside.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "appworker.xml"),"tests/browser/appworker.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","appworker.xml"])
+    if len(list(ET.parse(output("appworker.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing background program checks in real pages")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",
@@ -421,7 +438,11 @@ def browser():
                  *(f"wiring-{name}{tone}-{width}" for name in ("confirm","list","settings","takeover","retry","own",
                    "upgraded","widened","reconfirm","losing","rekeyed","rekeyed-confirm","default")
                    for tone in ("","-dark") for width in (1120,390)),
-                 *(f"wiring-{name}{tone}-390" for name in ("change","takeover-changed") for tone in ("","-dark"))):
+                 *(f"wiring-{name}{tone}-390" for name in ("change","takeover-changed") for tone in ("","-dark")),
+                 # F-12, S-40 to S-45. What the owner reads about a background program.
+                 *(f"appworker-{name}{tone}-{width}" for name in ("preview","detail","held","problem","refused")
+                   for tone in ("","-dark") for width in (1120,390)),
+                 *(f"appworker-{name}{tone}-390" for name in ("export","retried") for tone in ("","-dark"))):
         output(name + ".png")
     if sys.platform == "darwin":
         for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",

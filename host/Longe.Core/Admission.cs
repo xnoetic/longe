@@ -93,6 +93,8 @@ public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<De
     public IReadOnlyList<string> Provides { get; init; } = [];
     public IReadOnlyList<string> Consumes { get; init; } = [];
     public IReadOnlyList<string> Supersedes { get; init; } = [];
+    /// <summary>R-37. The manifest names a worker.</summary>
+    public bool Worker { get; init; }
 }
 
 /// <summary>Accepted with its contract, or rejected with a code and its itemized detail.</summary>
@@ -102,7 +104,7 @@ public sealed record AdmissionVerdict(Contract? Accepted, string Code, IReadOnly
     internal static AdmissionVerdict Reject(string code, IReadOnlyList<string>? detail = null) => new(null, code, detail ?? []);
 }
 
-/// <summary>R-11..R-15, R-22, R-24, R-29. The single admission decision shared by preview, commit, trial,
+/// <summary>R-11..R-15, R-22, R-24, R-29, R-37. The single admission decision shared by preview, commit, trial,
 /// startup re-check, enable, the bundled catalogue and packing. Mapping: Formal.Admission.</summary>
 public static class Admission
 {
@@ -169,6 +171,10 @@ public static class Admission
     public static bool ExperimentalAllowed(HostFacts host, IReadOnlyList<string> experimental) =>
         experimental.Count == 0 || host.Mode && experimental.All(host.Registered.Contains);
 
+    /// <summary>R-37 (workerOk). Only an application signed by the bundled trust root may bring a worker,
+    /// whether or not developer mode is on.</summary>
+    public static bool WorkerAllowed(PackageFacts p) => !p.Worker || p.Signer == Signer.Bundled;
+
     private static bool Distinct(IReadOnlyList<string> names) =>
         names.Distinct(StringComparer.Ordinal).Count() == names.Count;
 
@@ -197,14 +203,15 @@ public static class Admission
     }
 
     /// <summary>R-11 (inspect). Envelope, signature, the mode-independent middle, then experimental
-    /// interfaces. Answers the first check that fails.</summary>
+    /// interfaces, then the worker. Answers the first check that fails.</summary>
     public static AdmissionVerdict Inspect(HostFacts host, PackageFacts p)
     {
         if (!p.Envelope) return AdmissionVerdict.Reject("BAD_PACKAGE");
         if (!Trusted(host, p.Signer)) return AdmissionVerdict.Reject("BAD_SIGNATURE");
         var middle = FormalCheck(host, p);
         if (middle.Accepted == null) return middle;
-        return ExperimentalAllowed(host, p.Experimental) ? middle : AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
+        if (!ExperimentalAllowed(host, p.Experimental)) return AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
+        return WorkerAllowed(p) ? middle : AdmissionVerdict.Reject("WORKER_NOT_ALLOWED");
     }
 
     /// <summary>R-15 (update). An upgrade or restore keeps the data version implied by the contract.</summary>

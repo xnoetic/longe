@@ -16,6 +16,7 @@ import Formal.WorkerConfigVectors
 import Formal.WorkerTaintVectors
 import Formal.WorkerLifecycleVectors
 import Formal.WiringVectors
+import Formal.AppWorkerVectors
 import Formal.LocalAgentVectors
 
 /-!
@@ -28,7 +29,7 @@ def manifest : List Formal.VectorFile :=
     Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.DeveloperMode.vectorFile,
     Formal.TurnCheck.vectorFile, Formal.ColdReview.vectorFile,
     Formal.WorkerIsolation.vectorFile, Formal.WorkerConfig.vectorFile, Formal.WorkerTaint.vectorFile, Formal.WorkerLifecycle.vectorFile,
-    Formal.Wiring.vectorFile, Formal.LocalAgent.vectorFile ]
+    Formal.Wiring.vectorFile, Formal.AppWorker.vectorFile, Formal.LocalAgent.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

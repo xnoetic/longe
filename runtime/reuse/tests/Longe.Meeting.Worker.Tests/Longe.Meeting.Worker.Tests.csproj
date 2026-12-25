@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Longe as it is. The meeting is only built first: A-88 looks at what this process has loaded, so nothing of
+         it may be referenced here. -->
+    <ProjectReference Include="..\..\..\..\host\Longe.Core\Longe.Core.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Meeting.Worker\Longe.Meeting.Worker.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+</Project>

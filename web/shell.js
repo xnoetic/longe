@@ -14,6 +14,7 @@ import { backdropClose, commandMenu } from './controls.js'
 import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
+import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
 import { agentMark } from './deskart.js'
 const el = id => document.getElementById(id)
@@ -47,6 +48,8 @@ const previewOnly = new Set(['DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE'
   'DATA_VERSION_CHANGED','PENDING'])
 // T-14..T-16. A user's export is independent of the app's ability to read its data.
 const canExport = state => state.data.readable && state.data.saved
+// R-43. With a worker, the files it keeps count too.
+const exportable = app => app.files || canExport(app.installation)
 const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, errors = {}, filter = 'installed', current = 'library', active
 // Explicit window lifecycle ('booting' | 'launching' | 'ready' | 'ended') and
@@ -88,13 +91,16 @@ const offered = (app, action) => app.installation.actions.find(choice => choice.
 const refused = (app, action) => app.installation.actions.find(choice =>
   !choice.allowed && choice.action === action && explained.has(choice.code))
 
-async function api(path, body, raw = false) {
+// `started`: the answer is a file. It is called when the file begins, and neither part has a time limit (R-43).
+async function api(path, body, raw = false, started = null) {
   if (connection.ended) throw failure('UNAUTHORIZED')
   const headers = { 'X-Longe-Client':'ui' }
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
     redirect:'error', headers, cache:'no-store',
-    signal:AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 : path==='usage' ? 50000 : 15000) }
+    signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
+      // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
+      ['usage','actions','worker/retry'].includes(path) ? 50000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -102,7 +108,10 @@ async function api(path, body, raw = false) {
   let response, value
   try {
     response = await fetch('/api/' + path, opts)
-    value = await response.json()
+    if (started && response.ok) {
+      started()
+      value = await response.blob()
+    } else value = await response.json()
   } catch {
     // A missing write reply says nothing about whether the write happened.
     // Probe the state separately, never repeat the application's call.
@@ -1116,6 +1125,10 @@ function renderWirings() {
   ;([...(line?.querySelectorAll('[data-wire]') ?? [])].find(b => b.dataset.wire === word) ??
     line?.querySelector('[data-wire]') ?? el('wiringTitle')).focus({ preventScroll:true })
 }
+// R-38 to R-43. An application's background program: how it stands, one more try, and its files.
+const appWorkers = createAppWorkers({ api, node, button, icon, notice, report, message, save, refresh,
+  announce: () => changes.postMessage('changed'), isEnded: () => connection.ended, isUnavailable: () => connection.unavailable,
+  opened: key => detailView?.key === key && el('modal').open, redraw: () => refreshDetail() })
 // S-26, S-27. Settings, the library and the workbench all show this one snapshot.
 const storage = createStorage({
   read: () => api('storage'), check: () => api('storage/recheck', {}),
@@ -1232,6 +1245,7 @@ const settingsPage=createSettingsPage({
   explainAppOffer:(app,offer)=>explainOffer(app,offer),
   wiringContent:options=>wirings.content(options),
   appMarks:app=>marks(app),
+  canExportApp:app=>exportable(app),
   developerState:()=>developer,
   developerHint,
   isBusy:()=>isBusy(),
@@ -1391,7 +1405,7 @@ function renderList() {
     const row = node('article',null,'row'), state = app.installation
     const title = node('div',null,'meta')
     const caption = state.state === 'removed' ?
-      (!state.data.readable ? '无法读取已保存的内容' : state.data.saved ? '已保存的内容仍在本机' : '尚无内容') :
+      (!state.data.readable ? '无法读取已保存的内容' : exportable(app) ? '已保存的内容仍在本机' : '尚无内容') :
       [state.publisher,state.version].filter(Boolean).join(' · ')
     // The heading stays the bare name; marks sit beside it (T-32, T-37).
     const name = node('div',null,'nameLine')
@@ -1416,7 +1430,7 @@ function renderList() {
     menu.append(icon('more'))
     menu.setAttribute('aria-label','管理' + app.name)
     // S-3. Let the owner take a copy even if the publisher is no longer available.
-    if (state.state === 'removed' && canExport(state)) {
+    if (state.state === 'removed' && exportable(app)) {
       const actions = node('div',null,'retained')
       actions.append(button('导出数据',() => exportData(app),'secondary'),primary)
       row.append(actions,menu)
@@ -1497,11 +1511,15 @@ function identity(id, fingerprint, digest) {
   return more('签名与内容摘要',[['应用 ID',id,true],['公钥指纹',fingerprint,true],['内容摘要',digest,true,'SHA-256']])
 }
 async function exportData(app,history=false) {
+  if (app?.files && !history) return appWorkers.exportFiles(app)
   const {text} = await api(history ? 'history/'+app.key : app ? 'export/'+app.key : 'previous')
-  const url = URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
+  save(new Blob([text],{type:'text/plain;charset=utf-8'}),(app?.id || 'Longe-本地草稿') + (history ? '-会话.jsonl' : '.txt'))
+}
+function save(blob,name) {
+  const url = URL.createObjectURL(blob)
   const a = node('a')
   a.href = url
-  a.download = (app?.id || 'Longe-本地草稿') + (history ? '-会话.jsonl' : '.txt')
+  a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(url),2000)
 }
@@ -1510,7 +1528,7 @@ async function exportData(app,history=false) {
 function detailRevision(app) {
   const op = pendingOps.get(app.key)
   return JSON.stringify([app,connection.unavailable,op?.requestId,op?.local,op?.status,
-    snapshot.view])
+    snapshot.view,appWorkers.revision(app)])
 }
 function refreshDetail() {
   const app = snapshot.applications.find(item => item.key === detailView.key)
@@ -1536,6 +1554,9 @@ function detail(app,note) {
   // R-7. Never infer live access from a declaration or an old state response.
   const available = unknown ?? (app.availableCapabilities.length ? permissions(app.availableCapabilities) : '无')
   const facts = note ? [node('p',note,'note')] : []
+  // T-54, R-40. Its page still opens. Only what the background program does is out of reach.
+  const worker = appWorkers.note(app)
+  if (worker) facts.push(worker)
   // T-37. An application installed through developer mode says so here as on its row.
   if (app.developer) {
     const line = node('div',null,'tags')
@@ -1545,7 +1566,8 @@ function detail(app,note) {
   // R-13, R-25. A startup re-check names why the application needs repair.
   const reason = s.state === 'repair' && !app.problem ? repairReasons[s.diagnostic] : null
   facts.push(rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
-    ['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
+    ['数据',s.data.readable ? (exportable(app) ? '已保存在本机' : '尚无内容') : '无法读取'],
+    ['后台程序',unknown ? null : appWorkers.state(app)],
     ['声明能力',declared],['当前可用权限',available],['修复原因',reason]]))
   if (reason) facts.push(node('p',(app.key === snapshot.home?.key ? '可以用随附应用恢复。' :
     '请选择新写法或重新打包的新版本。') + '恢复前仍可导出已保存的内容。','warning'))
@@ -1561,8 +1583,10 @@ function detail(app,note) {
   if (app.dependencies?.length) facts.push(group('依赖',relations(app.dependencies,{subject:s})))
   if (app.dependents?.length) facts.push(group('依赖它的应用',relations(app.dependents,{code:'DEPENDED_ON',subject:s})))
   facts.push(identity(app.id,s.fingerprint,s.digest))
+  const exported = appWorkers.outcome(app)
+  if (exported) facts.push(exported)
   const options = node('div',null,'split')
-  if (canExport(s)) options.append(button('导出数据',() => exportData(app),'secondary'))
+  if (exportable(app)) options.append(appWorkers.pressed(button('导出数据',() => exportData(app),'secondary'),app))
   if (app.hasSessions) options.append(button('导出会话',() => exportData(app,true),'secondary'))
   if (waiting(app)) {
     options.append(checkButton(app,true))
@@ -1586,6 +1610,7 @@ function detail(app,note) {
   facts.push(options)
   modal(app.name,facts)
   detailView = { key:app.key,revision:detailRevision(app),note }
+  appWorkers.watch(app)
 }
 function confirmAction(app,choice) {
   if (!choice || waiting(app) || isBusy()) return
@@ -1628,6 +1653,8 @@ function repairingDependencies(app) {
 function marks(app) {
   const out = []
   if (app.developer) out.push(node('span','开发者模式','tag'))
+  const held = appWorkers.flag(app)
+  if (held) out.push(held)
   const repairing = repairingDependencies(app)
   if (repairing.length) {
     const flag = node('span',null,'flag')
@@ -1709,8 +1736,12 @@ function explanation(code,info,{ context,subject } = {}) {
   } else if (code === 'DATA_VERSION_CHANGED' && info && 'candidate' in info) {
     // R-15, D-74 second point. `current` is null when the retained content's data version is unknown.
     out.push(rows([['数据版本',(info.current ?? '无法确定')+' → '+info.candidate]]))
-    if (info.current == null || subject?.state === 'removed' && canExport(subject))
+    if (info.current == null || subject?.state === 'removed' && (canExport(subject) ||
+      snapshot?.applications.some(app => app.installation === subject && app.files)))
       out.push(node('p','已保存的内容仍可导出。'))
+  } else if (code === 'WORKER_NOT_ALLOWED') {
+    // R-37, S-45. Why, not only that.
+    out.push(node('p','后台程序以你的身份运行，Longe 拦不住它读写别的文件。'))
   } else if (code === 'OUTDATED_MANIFEST') {
     if (context === 'enable') out.push(node('p','要先卸载，再装新写法的版本。卸载不删内容。'))
     else if (context !== 'pack') out.push(node('p','请等作者用新写法发布新版本。'))
@@ -1779,6 +1810,8 @@ function showReview(review,bundle,source,note) {
       ['来源',source],['声明能力',permissions(app.capabilities)],
       // T-35. Not part of any contract version yet: it can change or be withdrawn later.
       ['试验接口',review.experimental?.length ? experimentalNote(review.experimental) : null]])]
+  // R-37, R-38. What it adds to the machine besides a page.
+  if (app.worker) facts.push(node('p','带一个后台程序，用到时以你的身份运行，闲下来自动停。'))
   // R-16, D-63 fifth point. Each dependency as it stands now; another publisher's is marked, confirmed with this install.
   if (deps.length) facts.push(node('h3','依赖'),relations(deps,{ subject:review }))
   // S-35, S-32. Whom it takes over from, and who loses an interface with it. Both are the Host's lists.
@@ -2053,6 +2086,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ provide:true }) })
         },
         call:(name,operation,input={},connection)=>call('wiring',{interface:name,operation,input,connection}),
+        // R-39. Asks this application's own worker. There is no way to name another one.
+        worker:(operation,input={})=>call('wiring',{operation,input},'worker'),
         connections:name=>call('wiring',{interface:name},'connections')
       })})
     })()</script>`
@@ -2093,8 +2128,8 @@ function runTrial(copy) {
         if (typeof data?.ready === 'boolean') return stop(data.ready)
         if (!Number.isSafeInteger(data?.id)) return
         const reply = result => port.postMessage({ id:data.id,...result })
-        // R-34. Nothing is wired to a copy on trial.
-        if (data.operation === 'wiring') return reply({error:'WIRING_MISSING'})
+        // R-34, R-38. Nothing is wired to a copy on trial, and its worker was tried apart from it.
+        if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2874,7 +2909,7 @@ el('query').onclick = () => query().catch(report)
 el('exportOld').onclick = () => exportData(null).catch(report)
 el('dismiss').onclick = close
 el('modal').oncancel = e => { if (isBusy()) e.preventDefault() }
-el('modal').addEventListener('close', () => { detailView = null })
+el('modal').addEventListener('close', () => { detailView = null; appWorkers.closed() })
 backdropClose(el('modal'), close)
 function autoRefresh(changed=false) {
   if (!isBusy() && snapshot && (!el('modal').open || detailView)) connection.refresh(changed).catch(report)
