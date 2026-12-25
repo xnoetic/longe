@@ -35,6 +35,8 @@
 [hidden] { display:none !important }
 .symbols { position:absolute;width:0;height:0;overflow:hidden;pointer-events:none }
 body,h1,h2,h3,p,dl,dd,button,fieldset { margin:0 }
+:root[data-boot-theme="dark"],:root[data-boot-theme="dark"] body { color-scheme:dark;color:#e5eaee;background:#0a0f13 }
+:root[data-boot-theme="light"],:root[data-boot-theme="light"] body { color-scheme:light;color:#1a1813;background:#faf8f5 }
 body { min-width:280px;overflow:hidden }
 ::selection { color:var(--ink);background:var(--selection,#f4d6ca) }
 h1,h2,h3 { font-weight:var(--weight-semibold);line-height:var(--leading-tight);text-wrap:balance;letter-spacing:0 }

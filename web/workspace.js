@@ -1,20 +1,39 @@
-// A-34/35, D-67. Layout owns geometry only. It never opens an app or reads an application frame.
+// A-34/35, D-67, R-53. Layout owns geometry only. It never opens an app, reads an application frame
+// or touches browser localStorage; preferences persist in the Host profile via onPersist.
 const byId = id => document.getElementById(id)
-const storageKey = 'longe:layout:1'
 const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:360,
   sideHeight:330,rail:true,tabs:true})
 const clamp = (n,min,max) => Math.max(min,Math.min(max,n))
 
-function preferences() {
+function normalizePreferences(raw) {
   const clean = {...defaults}
-  try {
-    const raw = JSON.parse(localStorage.getItem(storageKey))
-    for (const id of ['nav','side']) if (['left','right'].includes(raw?.[id])) clean[id] = raw[id]
-    for (const id of ['rail','tabs']) if (typeof raw?.[id] === 'boolean') clean[id] = raw[id]
-    for (const id of ['navWidth','sideWidth','sideHeight'])
-      if (Number.isInteger(raw?.[id]) && raw[id] >= 144 && raw[id] <= 1024) clean[id] = raw[id]
-  } catch { /* Storage may be unavailable. The window still works. */ }
+  if (!raw || typeof raw !== 'object') return clean
+  for (const id of ['nav','side']) {
+    const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
+    if (['left','right'].includes(val)) clean[id] = val
+  }
+  for (const id of ['rail','tabs']) {
+    const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
+    if (typeof val === 'boolean') clean[id] = val
+  }
+  for (const id of ['navWidth','sideWidth','sideHeight']) {
+    const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
+    if (val === null && id === 'navWidth') clean[id] = null
+    else if (Number.isInteger(val) && val >= 144 && val <= 1024) clean[id] = val
+  }
   return clean
+}
+
+function toPatch(pref) {
+  return {
+    layoutNav: pref.nav,
+    layoutSide: pref.side,
+    ...(pref.navWidth === null ? { clearLayoutNavWidth: true } : { layoutNavWidth: pref.navWidth }),
+    layoutSideWidth: pref.sideWidth,
+    layoutSideHeight: pref.sideHeight,
+    layoutRail: pref.rail,
+    layoutTabs: pref.tabs
+  }
 }
 
 function describe(button,label,icon) {
@@ -23,13 +42,13 @@ function describe(button,label,icon) {
   if (icon) button.querySelector('use').setAttribute('href','#i-'+icon)
 }
 
-export function createLayout(onSide,onPages) {
+export function createLayout(onSide,onPages,onPersist) {
   const root = byId('layout'), rail = byId('rail')
   const navButton = byId('toggleNav'), sideButton = byId('toggleSide')
   const hideRail = byId('hideRail'), hideSide = byId('hideSide')
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
   const title = byId('title')
-  let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
+  let pref = {...defaults}, side = false, focus = false, drawer = false, overlay = false
   let drag = null, stack = false, hasWorkbench = false, suppressNotify = 0
   const sizes = {}
   const listeners = new Set()
@@ -39,7 +58,7 @@ export function createLayout(onSide,onPages) {
     for (const fn of listeners) fn(state)
   }
   function save() {
-    try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
+    onPersist?.(toPatch(pref))
   }
   const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
   const popovers = [
@@ -355,6 +374,11 @@ export function createLayout(onSide,onPages) {
       notify()
     },
     showSide(value) { side=value;hideDrawer(false);arrange() },
-    dismissDrawer(restore=false) { hideDrawer(restore) }
+    dismissDrawer(restore=false) { hideDrawer(restore) },
+    applyPreferences(raw) {
+      if (drag) return
+      pref = normalizePreferences(raw)
+      arrange()
+    }
   }
 }

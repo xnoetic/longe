@@ -1743,8 +1743,19 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await measure('side'),408)
   assert.equal(actions,managementChanges)
   assert.equal(opens,3)
-  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('longe:layout:1'))),{
-    nav:'right',side:'left',navWidth:268,sideWidth:408,sideHeight:372,rail:true,tabs:true})
+  // R-53. Layout preferences persist in Host profile; browser localStorage remains empty.
+  assert.equal(await page.evaluate(()=>localStorage.length),0)
+  const storedLayout = await page.evaluate(async()=>{
+    const res = await fetch('/api/preferences',{headers:{'X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session')}})
+    return res.json()
+  })
+  assert.equal(storedLayout.layoutNav,'right')
+  assert.equal(storedLayout.layoutSide,'left')
+  assert.equal(storedLayout.layoutNavWidth,268)
+  assert.equal(storedLayout.layoutSideWidth,408)
+  assert.equal(storedLayout.layoutSideHeight,372)
+  assert.equal(storedLayout.layoutRail,true)
+  assert.equal(storedLayout.layoutTabs,true)
 
   // An app that has no visible pane still receives its stop. Other apps keep working.
   await library(page)
@@ -1760,6 +1771,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await todo.press('Enter')
   await beside(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
   await beside(page).getByText('已保存',{exact:true}).waitFor()
+  await page.evaluate(()=>localStorage.clear())
   await page.reload()
   await row(page,'随记').waitFor()
   assert.equal(await at('#surface iframe').count(),0)
@@ -1769,7 +1781,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await click('#resetLayout')
   assert.equal(await measure('nav'),224)
   assert.equal(await at('#layout').getAttribute('data-nav'),'left')
-  await page.evaluate(()=>localStorage.setItem('longe:layout:1','{'))
+  await page.evaluate(()=>{ localStorage.clear(); localStorage.setItem('longe:layout:1','{') })
   await page.reload()
   await row(page,'随记').waitFor()
   assert.equal(await measure('nav'),224)

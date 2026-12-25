@@ -6,7 +6,6 @@
 import { commandMenu, closePopup } from './controls.js'
 
 let rpInstrOpen = true
-const WIDTH_KEY = 'longe:right-panel-width'
 const OPEN_KEY = 'longe:right-panel-open'
 const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const FIRST_ROWS = 300
@@ -41,7 +40,7 @@ const KIND_META = {
 export function createRightPanel({
   panel, triggers, openBtn, termBtn, layout,
   callService, openFile, linkProject, addProject, quoteFile, panelAction,
-  node, button, icon, namedIcon, context, settling, onLayoutChange
+  node, button, icon, namedIcon, context, settling, onLayoutChange, onPersistWidth
 }) {
   // Build panel chrome: resize grip + Cindy flush TabBar + Body panes
   const grip = node('div', null, 'rpGrip')
@@ -114,8 +113,6 @@ export function createRightPanel({
   let placing = false
   let opening = false
   let openEpoch = 0
-
-  try { width = Number(localStorage.getItem(WIDTH_KEY)) || 0 } catch { /* Window only. */ }
 
   const scopeKey = () => context()?.workspace || '__chat__'
   function bucketFor(key = scopeKey()) {
@@ -1067,7 +1064,10 @@ export function createRightPanel({
 
   // Left-seam drag resize + keyboard + double-click reset
   let drag = null
-  const persistWidth = () => { try { width ? localStorage.setItem(WIDTH_KEY, String(width)) : localStorage.removeItem(WIDTH_KEY) } catch {} }
+  const persistWidth = () => {
+    const clean = width && Number.isInteger(Math.round(width)) ? Math.max(240, Math.min(820, Math.round(width))) : 0
+    onPersistWidth?.(clean)
+  }
   grip.onpointerdown = e => {
     if (e.button !== 0 || isMaxPanel()) return
     grip.setPointerCapture(e.pointerId)
@@ -1133,6 +1133,13 @@ export function createRightPanel({
   return {
     terminalContainer: terminalPane,
     attachTerminals(api) { terminals = api },
+    setWidth(next) {
+      if (drag) return
+      const clean = Number.isInteger(next) && next >= 240 && next <= 820 ? next : 0
+      if (clean === width) return
+      width = clean
+      if (isOpenPanel()) place()
+    },
     syncTerminalTabs,
     activateCreatedTerminal,
     openKind,

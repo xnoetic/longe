@@ -91,6 +91,8 @@ internal sealed class Access(string workspace,string model,long from)
 
 // W04, W05, W08. All transitions occur under this scope's lock. The lifecycle gate is only
 // reacquired in generation -> scope order. Long I/O and waiting for a decision never hold it.
+public sealed record ActiveTaskSummary(string SessionId,string TaskId,string Title,string? PendingKind);
+
 public sealed partial class AgentDesk : IAsyncDisposable
 {
     private readonly DeskBinding binding;
@@ -305,6 +307,26 @@ public sealed partial class AgentDesk : IAsyncDisposable
             foreach (var job in active.Values.ToArray())
                 if (job.Model is LocalAgent local && local.Kind.Package==packageId)
                     Cancel(job,"DISABLED");
+        }
+    }
+
+    /// <summary>D-77, R-52. Snapshot of in-flight tasks for the native shell close/quit dialog.</summary>
+    public IReadOnlyList<ActiveTaskSummary> ActiveTasks()
+    {
+        lock (sync)
+            return active.Values
+                .Select(job => new ActiveTaskSummary(job.Session.Id, job.Id, job.Session.Title, job.Pending?.Kind))
+                .ToArray();
+    }
+
+    /// <summary>D-77, R-52. Cooperatively requests cancellation of every in-flight task without claiming completion.</summary>
+    public int RequestStopAllTasks(string reason = "SHUTDOWN")
+    {
+        lock (sync)
+        {
+            var jobs = active.Values.ToArray();
+            foreach (var job in jobs) Cancel(job, reason);
+            return jobs.Length;
         }
     }
 
