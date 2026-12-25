@@ -1,6 +1,6 @@
 # M12 P0 发布构型对比、裁剪告警清点与 R2R 验收报告（macOS arm64）
 
-[PR-0 基线对照](pr0-baseline-macos-arm64.md) · [桌面客户端规划](../desktop-app-plan.md) · [项目裁定](../../semantics/decisions.md)
+[PR-0 基线对照（PR #248）](https://github.com/xnoetic/longe/blob/feat/m12-pr0-perf-baseline/docs/perf/pr0-baseline-macos-arm64.md) · [桌面客户端规划](../desktop-app-plan.md) · [项目裁定](../../semantics/decisions.md)
 
 > 测量环境：`macOS 26.6.2`（`25G83`，Darwin arm64），`Apple Swift 6.3.3`，`.NET SDK 10.0.100`，零容器（D-20）。
 > 对比方法：`dotnet publish host/Longe.Host/Longe.Host.csproj -c Release -r osx-arm64 --self-contained`，每次启动使用独立临时正式档案（`--production --shell-pipe`），通过 `/usr/bin/footprint -p <pid>` 读取真实 `phys_footprint`（不使用 `ps rss`）。原始临时目录与 JSON 已清理、未入仓。

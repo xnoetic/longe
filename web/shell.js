@@ -854,11 +854,17 @@ function applyPreferences(value) {
 }
 async function readPreferences() {
   try {
-    applyPreferences(await api('preferences'))
+    const value = await api('preferences')
+    if (pendingPrefWrites>0) {
+      if (value.revision>=preferences.revision) preferences.revision=value.revision
+      return
+    }
+    applyPreferences(value)
   } catch { /* Settings page reports save/read failures inline when open. */ }
 }
 function optimisticPreferences(patch) {
   const next = { ...preferences, ...patch, revision: preferences.revision }
+  if (patch.clearLayoutNavWidth) next.layoutNavWidth = null
   if (patch.deskPass && !preferences.deskPassed.includes(patch.deskPass))
     next.deskPassed = [...preferences.deskPassed.slice(-59), patch.deskPass]
   applyPreferences(next)
@@ -1073,20 +1079,27 @@ function addApplication() {
   deskband.addApp().catch(report)
 }
 let prefQueue = Promise.resolve()
+let pendingPrefWrites = 0
 function savePreferences(patch) {
+  pendingPrefWrites++
+  if (preferences.revision>=0) optimisticPreferences(patch)
   const run = async () => {
-    if (preferences.revision<0) await readPreferences()
+    if (preferences.revision<0) {
+      await readPreferences()
+      optimisticPreferences(patch)
+    }
     const baseRevision=preferences.revision
-    // Optimistically reflect UI controls immediately while preserving server revision for the write.
-    optimisticPreferences(patch)
     try {
       const next=await api('preferences',{revision:baseRevision,...patch})
-      applyPreferences(next)
+      if (pendingPrefWrites===1) applyPreferences(next)
+      else if (next.revision>=preferences.revision) preferences.revision=next.revision
       changes.postMessage('preferences')
       return next
     } catch (error) {
-      await readPreferences()
+      if (pendingPrefWrites===1) await readPreferences()
       throw error
+    } finally {
+      pendingPrefWrites=Math.max(0,pendingPrefWrites-1)
     }
   }
   const result = prefQueue.then(run, run)
