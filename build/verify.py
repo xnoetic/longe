@@ -283,10 +283,17 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    # D-102 (#209, #210). Unified memory policy formal replay.
+    memory_policy = (ROOT / "formal/vectors/memory-policy-vectors.json").read_bytes()
+    memory_policy_cases = json.loads(memory_policy)["vectors"]
+    memory_policy_runs = [r.attrib["testName"] for r in cases if "MemoryPolicyFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(memory_policy_cases) != 1065 or len(memory_policy_runs) != len(memory_policy_cases) or len(set(memory_policy_runs)) != len(memory_policy_cases):
+        raise ValueError("Incomplete or duplicate memory-policy replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + 3),
+                               + worker_total + len(memory_policy_cases) + 3),
             "worker":worker_vectors,
+            "memoryPolicyVectors":len(memory_policy_cases), "memoryPolicySha256":sha256(memory_policy).hexdigest(),
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
