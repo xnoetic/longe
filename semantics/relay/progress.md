@@ -4,7 +4,7 @@
 
 | 主线 | 阶段 | 备注 |
 | --- | --- | --- |
-| RLY-1 | 已实现 | #244，依据 D-104 完成语义包、`.NET` `Longe.Relay`、WebCrypto `web/relay-e2e.js`、跨语言字节级向量（`tests/relay/relay-e2e-vectors.json`）、全负例与 `127.0.0.1` 环回零明文 HTTP/SSE 隧道测试。 |
+| F-1 | 已实现 | #244，依据 D-104 完成语义包、`.NET` `Longe.Relay`、WebCrypto `web/relay-e2e.js`、跨语言字节级向量（`tests/relay/relay-e2e-vectors.json`）、全负例与 `127.0.0.1` 环回零明文 HTTP/SSE 隧道测试。 |
 
 ## 场景
 
