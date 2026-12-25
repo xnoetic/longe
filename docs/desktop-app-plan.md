@@ -223,7 +223,7 @@ P0 先在同一台机器、同一份合成数据上把下面几项测出来，�
 
 ### 3.4 二期：NativeAOT
 
-障碍有两处：Cordis.Loader 的配置映射反射要改成编译期生成，YamlDotNet 要换静态上下文或改用 JSON。Minimal API 和 `System.Text.Json` 的源生成已经支持。做成之后 Host 是一个原生可执行文件，不再需要 JIT 权限。收益多少没有测过，不预写数字。
+障碍有三处：① `Cordis.Loader` 的配置映射反射要改成编译期源生成（Source Generator）；② `YamlDotNet` 要换静态上下文或改用 JSON / 零反射解析器；③ M11 桌面 SQLite（`Microsoft.Data.Sqlite` / `SQLitePCLRaw` + `libe_sqlite3.dylib`）需在 `TreatWarningsAsErrors` + NativeAOT 下实测零裁剪/AOT 告警，并按第 5.1 节明确 `libe_sqlite3.dylib` 包内放置路径、Team ID 重签与 NativeAOT `DllImportSearchPath` 解析（或评估链接 macOS 系统自带 `/usr/lib/libsqlite3.dylib`）。Minimal API 和 `System.Text.Json` 全部迁至源生成上下文，并由 `EndpointDataSource` 运行时自省生成的 `contracts/ROUTES.md` 契约覆盖门禁守住 JIT 与 NativeAOT 双轨 100% 路由一致。做成之后 `longe-host` 是一个原生可执行文件，不再需要 JIT 权限。实测对比数据见 [P4 报告](perf/nativeaot-p4-report.md)（对比 [#236](https://github.com/xnoetic/longe/issues/236) PR-0 基线）。
 
 两个前提：
 
@@ -344,16 +344,20 @@ Longe.app/
     ├── Frameworks/
     │   └── Sparkle.framework/
     ├── Helpers/
-    │   └── longe-host              # 一期：启动 .NET 的小可执行文件。二期：NativeAOT 的 Host 本身
+    │   ├── longe-host              # 一期：启动 .NET 的小可执行文件。二期：NativeAOT 的 Host 本身（无 allow-jit）
+    │   └── longe-app-worker        # D-99：供带工作进程随附应用（如 M8 会议、技能库）共用的专用启动器（保留 allow-jit）
     └── Resources/
         ├── Longe.icns
-        ├── runtime/                # 一期：自包含的 .NET 运行时和托管程序集。二期移除
+        ├── runtime/                # 一期：Host 与工作进程共用的自包含 .NET 运行时。
+        │                           # 二期（对齐 D-99）：longe-host 迁为 NativeAOT 后，仍保留面向工作进程的最小托管运行时，与 Host 体积分开列报
+        │   └── libe_sqlite3.dylib  # M11 桌面 SQLite 原生动态库（Mach-O；亦可在 Frameworks/ 或 runtime/ 逐个按 Team ID 重签，经 NativeLibrary DllImportSearchPath 解析）
         ├── web/                    # 前端静态文件
         └── bundled-apps/           # 随附的签名应用包
 ```
 
 - 代码目录（`MacOS`、`Helpers`、`Frameworks`）里只放 Mach-O，托管程序集和数据放 `Resources`。两个原因。非 Mach-O 文件放进代码目录，它的签名只能存在扩展属性里，经 tar、git 或多数解压工具就丢。Sparkle 的增量补丁遇到带签名扩展属性的包会直接拒绝。
-- `Resources/runtime/` 里的 `.dylib` 和可执行文件仍是 Mach-O，照样逐个签名、带 Hardened Runtime，公证会检查到它们。
+- **对齐 D-99 的二期包布局拆分**：二期 `longe-host` 迁为无 JIT NativeAOT 并移除 `allow-jit` 后，因随附带工作进程的应用（M8 会议、技能库）按 [D-99](../semantics/decisions.md) 共用包内 .NET 运行时，`Contents/Resources/runtime/` 不整体移除，而是收缩为工作进程所需的最小托管运行时，并在 `Contents/Helpers/` 保留专用带 `allow-jit` 的工作进程启动器。体积对比表中 `longe-host` 与 D-99 工作进程运行时分开列报。
+- `Resources/runtime/` 里的 `.dylib`（含 M11 引入后的 `libe_sqlite3.dylib`）和可执行文件仍是 Mach-O，按 5.3 节由里到外逐个签名、带 Hardened Runtime（无 entitlements），公证会检查到它们。NativeAOT 加载 `libe_sqlite3.dylib` 时需通过显式 `NativeLibrary.SetDllImportResolver` / `DllImportSearchPath`（`ApplicationDirectory` / 显式相对 `../Resources/runtime/` 校验）避免依赖 `DYLD_LIBRARY_PATH`。
 - `longe-host` 可以是自己写的小启动器，也可以试 SDK 自带的 apphost 能不能指到 `../Resources/runtime/`，P0 选一个。它的签名标识定下来以后不改（4.5）。
 - Sparkle 的两个 XPC 服务只有开了 App Sandbox 的应用才用，本应用不开沙箱，可以按 Sparkle 文档从框架里去掉。没有 Xcode 的归档导出流程，Sparkle 自带的辅助程序要在打包脚本里手工重签。
 
