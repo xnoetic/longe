@@ -4,12 +4,14 @@ import Formal.ExhaustiveDomain
 import Formal.VectorKit
 
 /-!
-Memory R-1, R-2, R-4, R-7, D-102 (#209) 统一记忆系统策略模型向量清单
+Memory R-1, R-2, R-4, R-6, R-7, D-102, D-107 (#209) 统一记忆系统策略模型向量清单
 (`memory-policy-vectors.json`)。
-期望值全部由 `Formal.MemoryPolicy` 算出，覆盖：
+期望值全部由 `Formal.MemoryPolicy` 算出，覆盖 20 类操作：
 `partition_access`、`direct_save`、`propose_candidate`、`status_injectable`、`promote_candidate`、
-`promoted_level`、`snapshot_replay`、`embedding_write`、`embedding_query`、`past_session`、
-`consolidation_eligible`、`cluster_max`、`consolidate_cluster`、`restore_batch`。
+`ignore_candidate`、`promoted_level`、`edit_sensitivity`、`snapshot_replay`、`embedding_write`、
+`embedding_query`、`past_session`、`past_session_watermark`、`consolidation_eligible`、
+`cluster_max`、`consolidate_cluster`、`restore_batch`、`purge_memory_cascade`、`purge_account_partition`、
+`cold_payload_count`。
 -/
 namespace Formal.MemoryPolicy
 
@@ -91,6 +93,46 @@ def modeName : InjectionMode → String
 def snapKindName : SnapshotKind → String
   | .pinned => "pinned"
   | .recall => "recall"
+
+def objJson (fields : List (String × String)) : String :=
+  "{" ++ String.intercalate "," (fields.map fun (k, v) => strJson k ++ ":" ++ v) ++ "}"
+
+def partitionJson (p : MemoryPartition) : String :=
+  objJson
+    [("hostKind", strJson (hostKindName p.hostKind)),
+     ("tenantId", strJson p.tenantId),
+     ("clientAppId", strJson p.clientAppId),
+     ("accountId", strJson p.accountId),
+     ("scopeKind", strJson (scopeKindName p.scope)),
+     ("scopeId", strJson (scopeIdOf p.scope))]
+
+def memberJson (m : ConsolidationMember) : String :=
+  objJson
+    [("partition", partitionJson m.partition),
+     ("status", strJson (statusName m.status)),
+     ("pinned", boolJson m.pinned),
+     ("level", strJson (levelName m.level))]
+
+def taggedEntryJson (e : TaggedMemoryEntry) : String :=
+  objJson
+    [("id", strJson e.id),
+     ("tenantId", strJson e.tenantId),
+     ("accountId", strJson e.accountId),
+     ("supersededBy", match e.supersededBy with | none => "null" | some s => strJson s)]
+
+def tablesJson (t : PartitionedMemoryTables) : String :=
+  objJson
+    [("active", listJson taggedEntryJson t.active),
+     ("candidates", listJson taggedEntryJson t.candidates),
+     ("archive", listJson taggedEntryJson t.archive),
+     ("vectors", listJson taggedEntryJson t.vectors)]
+
+def tablesIdsJson (t : PartitionedMemoryTables) : String :=
+  objJson
+    [("active", listJson (fun e => strJson e.id) t.active),
+     ("candidates", listJson (fun e => strJson e.id) t.candidates),
+     ("archive", listJson (fun e => strJson e.id) t.archive),
+     ("vectors", listJson (fun e => strJson e.id) t.vectors)]
 
 /-- Representative partition pairs covering server tenant/account/client isolation and
 desktop global/project/cross-project/host-mismatch boundaries. -/
@@ -234,6 +276,15 @@ def promoteCandidateVectors : List String :=
 example : promoteCandidateVectors.length = exhaustiveCard (PromoteActor × MemoryStatus) :=
   exhaustiveVectors_length _
 
+def ignoreCandidateVectors : List String :=
+  exhaustiveVectors (α := PromoteActor) fun actor =>
+    vec "ignore_candidate" (actorName actor)
+      [("actor", strJson (actorName actor))]
+      (boolJson (canIgnoreCandidate actor))
+
+example : ignoreCandidateVectors.length = exhaustiveCard PromoteActor :=
+  exhaustiveVectors_length _
+
 def promotedLevelVectors : List String :=
   exhaustiveVectors (α := SensLevel × SensLevel) fun (cand, req) =>
     vec "promoted_level" (levelName cand ++ "-" ++ levelName req)
@@ -242,6 +293,18 @@ def promotedLevelVectors : List String :=
       (strJson (levelName (promotedSensitivityLevel cand req)))
 
 example : promotedLevelVectors.length = exhaustiveCard (SensLevel × SensLevel) :=
+  exhaustiveVectors_length _
+
+def editSensitivityVectors : List String :=
+  exhaustiveVectors (α := SensLevel × SensLevel) fun (existing, req) =>
+    vec "edit_sensitivity" (levelName existing ++ "-" ++ levelName req)
+      [("existingLevel", strJson (levelName existing)),
+       ("requestedLevel", strJson (levelName req))]
+      (objJson
+        [("allowed", boolJson (canEditSensitivity existing req)),
+         ("effectiveLevel", strJson (levelName (editedSensitivityLevel existing req)))])
+
+example : editSensitivityVectors.length = exhaustiveCard (SensLevel × SensLevel) :=
   exhaustiveVectors_length _
 
 /-- Representative live-state configurations for unified pinned/recall snapshot replay eviction. -/
@@ -327,6 +390,24 @@ def snapshotReplayVectors : List String :=
 example : snapshotReplayVectors.length = exhaustiveCard (InjectionMode × SnapshotKind × SnapshotCase) :=
   exhaustiveVectors_length _
 
+def coldPayloadCountVectors : List String :=
+  exhaustiveVectors (α := InjectionMode) fun mode =>
+    let payload : TurnMemoryPayload :=
+      { replayedSnapshots := [snapCaseItem .pinned .validPinnedPublic, snapCaseItem .recall .validRecallInternalToCloud]
+        newPinnedStatuses := [.active, .pendingCandidate]
+        newRecallStatuses := [.active, .archivedSuperseded]
+        pendingCandidateCount := 5 }
+    vec "cold_payload_count" (modeName mode)
+      [("mode", strJson (modeName mode)),
+       ("replayedValidCount", natJson (replaySnapshotList mode payload.replayedSnapshots).length),
+       ("newPinnedActiveCount", natJson 1),
+       ("newRecallActiveCount", natJson 1),
+       ("pendingCandidateCount", natJson payload.pendingCandidateCount)]
+      (natJson (projectPayloadMemoryCount mode payload))
+
+example : coldPayloadCountVectors.length = exhaustiveCard InjectionMode :=
+  exhaustiveVectors_length _
+
 def embeddingWriteVectors : List String :=
   exhaustiveVectors (α := MemoryStatus × SensLevel × SensLevel) fun (st, memLvl, embMax) =>
     vec "embedding_write"
@@ -367,6 +448,21 @@ def pastSessionVectors : List String :=
 example : pastSessionVectors.length = exhaustiveCard (Bool × Bool × SensLevel × SensLevel) :=
   exhaustiveVectors_length _
 
+def pastSessionWatermarkSamples : List (String × SensLevel × List SensLevel) :=
+  [ ("no-matches-stays-public", .l0Public, []),
+    ("no-matches-keeps-secret", .l3Secret, []),
+    ("public-hits-secret", .l0Public, [.l0Public, .l3Secret]),
+    ("internal-hits-confidential", .l1Internal, [.l2Confidential]),
+    ("secret-hits-public-stays-secret", .l3Secret, [.l0Public, .l1Internal]),
+    ("public-hits-multiple", .l0Public, [.l1Internal, .l2Confidential, .l0Public]) ]
+
+def pastSessionWatermarkVectors : List String :=
+  pastSessionWatermarkSamples.map fun (name, cur, matched) =>
+    vec "past_session_watermark" name
+      [("currentWatermark", strJson (levelName cur)),
+       ("matchedLevels", listJson (fun l => strJson (levelName l)) matched)]
+      (strJson (levelName (pastSessionSearchWatermark cur matched)))
+
 def consolidationEligibleVectors : List String :=
   exhaustiveVectors (α := MemoryStatus × Bool) fun (st, pin) =>
     vec "consolidation_eligible" (statusName st ++ "-" ++ boolJson pin)
@@ -393,25 +489,50 @@ def clusterMaxVectors : List String :=
       [("sourceLevels", listJson (fun l => strJson (levelName l)) ls)]
       (optLevelJson (clusterMaxSensitivity ls))
 
-def consolidateClusterSamples : List (String × Bool × Bool × List SensLevel × Bool × SensLevel) :=
-  [ ("rule-dedup-pub-conf", true, true, [.l0Public, .l2Confidential], false, .l0Public),
-    ("model-allow-conf-to-secret", true, true, [.l0Public, .l2Confidential], true, .l3Secret),
-    ("model-deny-conf-to-cloud", true, true, [.l0Public, .l2Confidential], true, .l1Internal),
-    ("model-deny-secret-to-external", true, true, [.l3Secret, .l0Public], true, .l0Public),
-    ("deny-cross-partition", false, true, [.l0Public, .l0Public], false, .l3Secret),
-    ("deny-ineligible-pinned-or-pending", true, false, [.l0Public, .l0Public], false, .l3Secret),
-    ("deny-empty-cluster", true, true, [], false, .l3Secret),
-    ("model-allow-pub-to-external", true, true, [.l0Public, .l0Public], true, .l0Public) ]
+def pSrvA : MemoryPartition := ⟨.server, "t-1", "app-a", "u-1", .global⟩
+def pSrvB : MemoryPartition := ⟨.server, "t-1", "app-b", "u-1", .global⟩
+def pDeskA : MemoryPartition := ⟨.desktop, "local-desktop", "desktop-workbench", "p-1", .project "proj-a"⟩
+def pDeskB : MemoryPartition := ⟨.desktop, "local-desktop", "desktop-workbench", "p-1", .project "proj-b"⟩
+def pDeskG : MemoryPartition := ⟨.desktop, "local-desktop", "desktop-workbench", "p-1", .global⟩
+
+def consolidateClusterSamples :
+    List (String × MemoryPartition × MemoryPartition × Bool × List ConsolidationMember × Bool × SensLevel) :=
+  [ ("rule-dedup-pub-conf", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .active, false, .l2Confidential⟩], false, .l0Public),
+    ("model-allow-conf-to-secret", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .active, false, .l2Confidential⟩], true, .l3Secret),
+    ("model-deny-conf-to-cloud", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .active, false, .l2Confidential⟩], true, .l1Internal),
+    ("model-deny-secret-to-external", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l3Secret⟩, ⟨pSrvA, .active, false, .l0Public⟩], true, .l0Public),
+    ("deny-cross-client-member", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvB, .active, false, .l0Public⟩], false, .l3Secret),
+    ("deny-cross-project-member", pDeskA, pDeskA, false,
+      [⟨pDeskA, .active, false, .l0Public⟩, ⟨pDeskB, .active, false, .l0Public⟩], false, .l3Secret),
+    ("deny-desktop-global-project-mix", pDeskA, pDeskA, false,
+      [⟨pDeskA, .active, false, .l0Public⟩, ⟨pDeskG, .active, false, .l0Public⟩], false, .l3Secret),
+    ("deny-pinned-member", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .active, true, .l0Public⟩], false, .l3Secret),
+    ("deny-pending-member", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .pendingCandidate, false, .l0Public⟩], false, .l3Secret),
+    ("deny-archived-member", pSrvA, pSrvA, false,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .archivedSuperseded, false, .l0Public⟩], false, .l3Secret),
+    ("deny-incognito-consolidate", pSrvA, pSrvA, true,
+      [⟨pSrvA, .active, false, .l0Public⟩, ⟨pSrvA, .active, false, .l0Public⟩], false, .l3Secret),
+    ("deny-empty-cluster", pSrvA, pSrvA, false, [], false, .l3Secret),
+    ("model-allow-pub-to-external", pDeskA, pDeskA, false,
+      [⟨pDeskA, .active, false, .l0Public⟩, ⟨pDeskA, .active, false, .l0Public⟩], true, .l0Public) ]
 
 def consolidateClusterVectors : List String :=
-  consolidateClusterSamples.map fun (name, samePart, allElig, ls, usesModel, modelMax) =>
+  consolidateClusterSamples.map fun (name, actor, target, inc, members, usesModel, modelMax) =>
     vec "consolidate_cluster" name
-      [("samePartitionAndScope", boolJson samePart),
-       ("allEligible", boolJson allElig),
-       ("clusterLevels", listJson (fun l => strJson (levelName l)) ls),
+      [("actor", partitionJson actor),
+       ("target", partitionJson target),
+       ("incognito", boolJson inc),
+       ("members", listJson memberJson members),
        ("usesModel", boolJson usesModel),
        ("modelMaxLevel", strJson (levelName modelMax))]
-      (boolJson (canConsolidateCluster samePart allElig ls usesModel modelMax))
+      (boolJson (canConsolidateCluster actor target inc members usesModel modelMax))
 
 def restoreBatchVectors : List String :=
   exhaustiveVectors (α := MemoryStatus × Bool × Bool) fun (st, modified, confirmed) =>
@@ -425,12 +546,53 @@ def restoreBatchVectors : List String :=
 example : restoreBatchVectors.length = exhaustiveCard (MemoryStatus × Bool × Bool) :=
   exhaustiveVectors_length _
 
+def sampleTables : PartitionedMemoryTables :=
+  { active :=
+      [ ⟨"mem_merged", "t-1", "u-1", none⟩,
+        ⟨"mem_keep_u1", "t-1", "u-1", none⟩,
+        ⟨"mem_other_u2", "t-1", "u-2", none⟩ ]
+    candidates :=
+      [ ⟨"cand_u1", "t-1", "u-1", none⟩,
+        ⟨"cand_u2", "t-1", "u-2", none⟩ ]
+    archive :=
+      [ ⟨"arch_s1", "t-1", "u-1", some "mem_merged"⟩,
+        ⟨"arch_s2", "t-1", "u-1", some "mem_merged"⟩,
+        ⟨"arch_other_u1", "t-1", "u-1", some "mem_keep_u1"⟩,
+        ⟨"arch_u2", "t-1", "u-2", some "mem_other_u2"⟩ ]
+    vectors :=
+      [ ⟨"mem_merged", "t-1", "u-1", none⟩,
+        ⟨"arch_s1", "t-1", "u-1", none⟩,
+        ⟨"mem_keep_u1", "t-1", "u-1", none⟩,
+        ⟨"mem_other_u2", "t-1", "u-2", none⟩ ] }
+
+def purgeCascadeVectors : List String :=
+  [ ("delete-merged-cascades-archive", "mem_merged", sampleTables),
+    ("delete-single-keeps-others", "mem_keep_u1", sampleTables),
+    ("delete-candidate-only", "cand_u1", sampleTables),
+    ("delete-missing-noop", "mem_absent", sampleTables) ].map fun (name, targetId, tables) =>
+      vec "purge_memory_cascade" name
+        [("targetId", strJson targetId),
+         ("tables", tablesJson tables)]
+        (tablesIdsJson (purgeMemoryWithArchiveCascade targetId tables))
+
+def purgeAccountVectors : List String :=
+  [ ("offboard-u1-preserves-u2", "t-1", "u-1", sampleTables),
+    ("offboard-u2-preserves-u1", "t-1", "u-2", sampleTables),
+    ("offboard-other-tenant-noop", "t-2", "u-1", sampleTables) ].map fun (name, tId, aId, tables) =>
+      vec "purge_account_partition" name
+        [("targetTenant", strJson tId),
+         ("targetAccount", strJson aId),
+         ("tables", tablesJson tables)]
+        (tablesIdsJson (purgeAccountPartition tId aId tables))
+
 def vectorFile : VectorFile :=
   { fileName := "memory-policy-vectors.json"
     vectors := partitionAccessVectors ++ directSaveVectors ++ proposeCandidateVectors ++
-      statusInjectableVectors ++ promoteCandidateVectors ++ promotedLevelVectors ++
-      snapshotReplayVectors ++ embeddingWriteVectors ++ embeddingQueryVectors ++
-      pastSessionVectors ++ consolidationEligibleVectors ++ clusterMaxVectors ++
-      consolidateClusterVectors ++ restoreBatchVectors }
+      statusInjectableVectors ++ promoteCandidateVectors ++ ignoreCandidateVectors ++
+      promotedLevelVectors ++ editSensitivityVectors ++ snapshotReplayVectors ++
+      coldPayloadCountVectors ++ embeddingWriteVectors ++ embeddingQueryVectors ++
+      pastSessionVectors ++ pastSessionWatermarkVectors ++ consolidationEligibleVectors ++
+      clusterMaxVectors ++ consolidateClusterVectors ++ restoreBatchVectors ++
+      purgeCascadeVectors ++ purgeAccountVectors }
 
 end Formal.MemoryPolicy

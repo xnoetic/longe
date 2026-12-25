@@ -1,20 +1,23 @@
 import Formal.WorkerTaint
 
 /-
-Memory R-1 · R-2 · R-4 · R-7 · D-102 (#209). Unified memory system formal policy model:
+Memory R-1 · R-2 · R-4 · R-6 · R-7 · D-102 · D-107 (#209). Unified memory system formal policy model:
 1. Partition and desktop project hard isolation (R-1), including server cross-client denial even when
    `crossClientSessionRead == true`, desktop `Global ∪ Project(P)` strict scoping, and incognito denial.
 2. Active-only injection, PendingCandidate & ArchivedSuperseded hard exclusion, explicit-user-only
-   promotion, monotonic sensitivity floor on promotion (`confirmed.level >= candidate.level`),
-   verbatim user-typed direct-save provenance, and deterministic queue-full rejection (R-2).
+   promotion and ignore, monotonic sensitivity floor on promotion (`confirmed.level >= candidate.level`)
+   and ordinary edit (`updated.level >= existing.level`), verbatim user-typed direct-save provenance,
+   and deterministic queue-full rejection (R-2, D-107).
 3. Unified live eviction gate shared by `pinned_memory_snapshot` and `memory_recall_snapshot`
    (deleted, undone, archived, unpinned, edited-hash-mismatch, cross-project, or over-watermark),
-   zero-memory stripping for desktop/server cold review and Liupei cold read, plus full-path egress
-   watermark gating for embedding write, embedding query (including turn user input & attachments),
-   and past-session search (R-4).
-4. Conservative same-partition consolidation excluding `PendingCandidate` and `Pinned`, monotonic
-   `max(sources)` merged sensitivity, model egress check, LIFO & manual-edit restore preconditions,
-   and four-table unreachability after physical deletion / offboarding purge (R-7).
+   full-payload zero-memory stripping for desktop/server cold review and Liupei cold read, plus
+   full-path egress watermark gating for embedding write, embedding query (including turn user input
+   & attachments), and past-session search with monotonic watermark feedback (R-4, R-6, D-107).
+4. Conservative same-partition consolidation over structured member lists (deriving partition/scope
+   match and `Active && !Pinned` eligibility inside the model), monotonic `max(sources)` merged
+   sensitivity, model egress check, LIFO & manual-edit restore preconditions, cascading physical
+   deletion of superseded soft-archive rows (D-107), and selective per-account offboarding purge
+   preserving other accounts across all four tables (R-7).
 
 实现到模型的映射表
 
@@ -24,18 +27,20 @@ Memory R-1 · R-2 · R-4 · R-7 · D-102 (#209). Unified memory system formal po
 | R-2 轨道一直存门禁（`CanDirectSave`） | `canDirectSave` |
 | R-2 轨道二提案配额与队列满拒收门禁（`CanProposeCandidate`） | `canProposeCandidate` |
 | R-2 待确认转正主体与状态校验（`CanPromoteCandidate`） | `canPromoteCandidate` |
+| R-2 待确认忽略主体校验（`CanIgnoreCandidate`） | `canIgnoreCandidate` |
 | R-2 编辑转正敏感水位下限（`PromotedSensitivityLevel`） | `promotedSensitivityLevel` |
+| R-2 已落盘记忆编辑禁降敏（`CanEditSensitivity`、`EditedSensitivityLevel`） | `canEditSensitivity`、`editedSensitivityLevel` |
 | R-2 仅 `Active` 可进入注入集（`IsStatusInjectable`） | `isStatusInjectable` |
-| R-4 置顶快照与动态召回快照统一实时剔除门（`CanReplaySnapshotItem`） | `canReplaySnapshotItem` |
-| R-4 冷复核与六辔冷读载荷剥离计数 | `replaySnapshotList` |
+| R-4 置顶快照与动态召回快照统一实时剔除门（`CanReplaySnapshotItem`、`CanReplaySnapshotEntry`） | `canReplaySnapshotItem`、`canReplaySnapshotEntry` |
+| R-4 冷复核与六辔冷读全载荷剥离计数 | `replaySnapshotList`、`projectPayloadMemoryCount` |
 | R-4 / R-5 向量查询联合水位（含当轮输入与附件，`EmbeddingQueryLevel`） | `embeddingQueryLevel` |
 | R-4 / R-5 向量写入与查询出域门禁（`CanEgressEmbeddingWrite`、`CanEgressEmbeddingQuery`） | `canEgressEmbeddingWrite`、`canEgressEmbeddingQuery` |
-| R-4 / R-6 过往会话检索返回门禁（`CanReturnPastSession`） | `canReturnPastSession` |
+| R-4 / R-6 过往会话检索返回门禁与命中水位回灌（`CanReturnPastSession`、`PastSessionSearchWatermark`） | `canReturnPastSession`、`canReturnPastSessionEntry`、`pastSessionSearchWatermark` |
 | R-7 保守整理资格过滤（排除 `PendingCandidate` 与 `Pinned`，`IsConsolidationEligible`） | `isConsolidationEligible` |
 | R-7 合并产物敏感水位单调合并（`ClusterMaxSensitivity`） | `clusterMaxSensitivity` |
-| R-7 同分区聚簇整理与模型水位门禁（`CanConsolidateCluster`） | `canConsolidateCluster` |
+| R-7 结构化同分区聚簇整理与模型水位门禁（`CanConsolidateCluster`） | `canConsolidateCluster` |
 | R-7 软归档批次还原 LIFO 与手改确认前置校验（`CanRestoreBatch`） | `canRestoreBatch` |
-| R-7 物理删除与离职清理四表不可达变换 | `purgeId`、`purgeAll` |
+| R-7 物理删除级联清归档与按账户选择性离职清理（`PurgeMemoryWithArchiveCascade`、`PurgeAccountPartition`） | `purgeMemoryWithArchiveCascade`、`purgeAccountPartition` |
 
 方向前提
 
@@ -86,7 +91,7 @@ inductive MemoryOp where
   | archiveSearch
   deriving DecidableEq
 
-/-- Actor attempting to promote a `PendingCandidate` to `Active` (R-2 §3). -/
+/-- Actor attempting to promote or ignore a `PendingCandidate` (R-2 §3). -/
 inductive PromoteActor where
   | userExplicit
   | modelTool
@@ -131,12 +136,36 @@ structure SnapshotReplayCheck where
   targetModelMaxLevel : SensLevel
   deriving DecidableEq
 
-/-- Abstract four-table memory storage for physical deletion & offboarding reachability proofs (R-7 §3). -/
-structure MemoryTables where
-  activeIds : List String
-  candidateIds : List String
-  archiveIds : List String
-  vectorIds : List String
+/-- Complete turn memory payload across replayed snapshots, new pinned/recall items, and pending candidates (R-4 §4). -/
+structure TurnMemoryPayload where
+  replayedSnapshots : List SnapshotReplayCheck
+  newPinnedStatuses : List MemoryStatus
+  newRecallStatuses : List MemoryStatus
+  pendingCandidateCount : Nat
+  deriving DecidableEq
+
+/-- Structured member of a consolidation cluster, carrying its own partition, status, pin flag, and sensitivity (R-7 §1–§2). -/
+structure ConsolidationMember where
+  partition : MemoryPartition
+  status : MemoryStatus
+  pinned : Bool
+  level : SensLevel
+  deriving DecidableEq
+
+/-- Partition-tagged memory row for physical deletion cascade and selective account offboarding proofs (R-7 §3, D-107). -/
+structure TaggedMemoryEntry where
+  id : String
+  tenantId : String
+  accountId : String
+  supersededBy : Option String := none
+  deriving DecidableEq
+
+/-- Four persistent memory tables tagged by `(tenantId, accountId)` and optional `supersededBy` lineage (R-7 §3). -/
+structure PartitionedMemoryTables where
+  active : List TaggedMemoryEntry
+  candidates : List TaggedMemoryEntry
+  archive : List TaggedMemoryEntry
+  vectors : List TaggedMemoryEntry
   deriving DecidableEq
 
 -- ============================================================================
@@ -185,7 +214,7 @@ def canAccessPartition
     else desktopScopeMatches actor.scope target.scope
 
 -- ============================================================================
--- Group 2 (R-2): Dual-Track Write, Pending/Archive Exclusion & Promotion Floor
+-- Group 2 (R-2): Dual-Track Write, Pending/Archive Exclusion & Sensitivity Floor
 -- ============================================================================
 
 /-- Memory R-2 §1, §4. Track 1 (`save_memory`): allowed iff non-incognito, auto-save enabled,
@@ -218,19 +247,32 @@ Model tools, background routines, and consolidators are always denied. -/
 def canPromoteCandidate (actor : PromoteActor) (status : MemoryStatus) : Bool :=
   decide (actor = .userExplicit) && decide (status = .pendingCandidate)
 
+/-- Memory R-2 §3. Only an explicit user action may ignore/delete a `PendingCandidate`. -/
+def canIgnoreCandidate (actor : PromoteActor) : Bool :=
+  decide (actor = .userExplicit)
+
 /-- Memory R-2 §3. When a user edits and promotes a `PendingCandidate`, the resulting `Active`
 memory's sensitivity level is monotonically floored at `candidateLevel` (`max(candidate, requested)`). -/
 def promotedSensitivityLevel (candidateLevel requestedLevel : SensLevel) : SensLevel :=
   maxLevel candidateLevel requestedLevel
 
+/-- Memory R-2 §3, D-107 #3. Ordinary editing of a committed memory forbids lowering its sensitivity
+level (`requestedLevel.rank >= existingLevel.rank`). -/
+def canEditSensitivity (existingLevel requestedLevel : SensLevel) : Bool :=
+  decide (existingLevel.rank ≤ requestedLevel.rank)
+
+/-- Memory R-2 §3, D-107 #3. Effective sensitivity after an edit never drops below the existing level. -/
+def editedSensitivityLevel (existingLevel requestedLevel : SensLevel) : SensLevel :=
+  maxLevel existingLevel requestedLevel
+
 -- ============================================================================
--- Group 3 (R-4): Unified Pinned/Recall Eviction Gate, Cold Stripping & Egress
+-- Group 3 (R-4 & R-6): Unified Pinned/Recall Eviction Gate, Cold Stripping & Egress
 -- ============================================================================
 
 /-- Memory R-4 §2–§4. Unified live eviction gate shared by `pinned_memory_snapshot` and
 `memory_recall_snapshot`. Drops any entry that is in a non-normal mode (cold review / Liupei cold read),
 incognito, outside the allowed partition/scope, physically deleted/undone, not `Active`, unpinned
-(for pinned snapshots), edited (`contentSha256` mismatch), or above `targetModelMaxLevel`. -/
+(for pinned snapshots), edited (`contentSha256` / `renderSha256` mismatch), or above `targetModelMaxLevel`. -/
 def canReplaySnapshotItem (mode : InjectionMode) (item : SnapshotReplayCheck) : Bool :=
   decide (mode = .normalTurn) &&
     (!item.incognito) &&
@@ -241,9 +283,43 @@ def canReplaySnapshotItem (mode : InjectionMode) (item : SnapshotReplayCheck) : 
     (decide (item.kind = .recall) || item.livePinned) &&
     canEgress item.liveLevel item.targetModelMaxLevel false
 
+/-- Memory R-4 §2–§4. End-to-end composed snapshot replay gate computing partition access and digest
+equality directly from `(actor, target)` and `(snapshotHash, liveHash)` inside the model. -/
+def canReplaySnapshotEntry
+    (mode : InjectionMode)
+    (actor target : MemoryPartition)
+    (kind : SnapshotKind)
+    (incognito : Bool)
+    (existsLive : Bool)
+    (liveStatus : MemoryStatus)
+    (livePinned : Bool)
+    (snapshotHash liveHash : String)
+    (liveLevel targetModelMaxLevel : SensLevel) : Bool :=
+  let partOk := canAccessPartition actor target .read incognito false false
+  let hashOk := decide (snapshotHash = liveHash)
+  canReplaySnapshotItem mode
+    { kind := kind
+      incognito := incognito
+      partitionAllowed := partOk
+      existsLive := existsLive
+      liveStatus := liveStatus
+      livePinned := livePinned
+      hashMatches := hashOk
+      liveLevel := liveLevel
+      targetModelMaxLevel := targetModelMaxLevel }
+
 /-- Memory R-4 §3–§4. Filter a batch of pinned/recalled snapshot references through the unified gate. -/
 def replaySnapshotList (mode : InjectionMode) (items : List SnapshotReplayCheck) : List SnapshotReplayCheck :=
   items.filter (canReplaySnapshotItem mode)
+
+/-- Memory R-4 §4. Total memory count projected into a model payload across replayed snapshots,
+new pinned items, new recall items, and pending candidates (which are never injected). -/
+def projectPayloadMemoryCount (mode : InjectionMode) (payload : TurnMemoryPayload) : Nat :=
+  if mode ≠ .normalTurn then 0
+  else
+    (replaySnapshotList mode payload.replayedSnapshots).length +
+    (payload.newPinnedStatuses.filter isStatusInjectable).length +
+    (payload.newRecallStatuses.filter isStatusInjectable).length
 
 /-- Memory R-4 / R-5 §2. Effective sensitivity level for an embedding query combines session history
 watermark, current turn user input sensitivity, and highest sensitivity of current turn attachments. -/
@@ -270,6 +346,20 @@ def canReturnPastSession
     (sessionWatermark targetModelMaxLevel : SensLevel) : Bool :=
   (!targetIncognito) && partitionAllowed && canEgress sessionWatermark targetModelMaxLevel false
 
+/-- Memory R-4 / R-6. End-to-end composed past-session search gate deriving partition access from
+`(actor, target)` directly inside the model. -/
+def canReturnPastSessionEntry
+    (actor target : MemoryPartition)
+    (actorIncognito targetIncognito crossClientSessionRead allowCrossProject : Bool)
+    (sessionWatermark targetModelMaxLevel : SensLevel) : Bool :=
+  let partOk := canAccessPartition actor target .archiveSearch actorIncognito crossClientSessionRead allowCrossProject
+  canReturnPastSession targetIncognito partOk sessionWatermark targetModelMaxLevel
+
+/-- Memory R-6 §4, D-107 #1. When `search_past_sessions` returns excerpts from sensitive historical
+sessions, the current session's watermark is monotonically raised to cover all matched sessions. -/
+def pastSessionSearchWatermark (currentWatermark : SensLevel) (matchedLevels : List SensLevel) : SensLevel :=
+  matchedLevels.foldl maxLevel currentWatermark
+
 -- ============================================================================
 -- Group 4 (R-7): Conservative Consolidation, Monotonic Sensitivity & Purge
 -- ============================================================================
@@ -279,30 +369,37 @@ explicitly excluding all `PendingCandidate`, `ArchivedSuperseded`, and user-`Pin
 def isConsolidationEligible (status : MemoryStatus) (pinned : Bool) : Bool :=
   decide (status = .active) && (!pinned)
 
+/-- Helper: every member of a consolidation cluster must reside in the exact target partition/scope
+and satisfy `Active && !Pinned`. -/
+def isClusterMemberEligible (target : MemoryPartition) (m : ConsolidationMember) : Bool :=
+  decide (m.partition = target) && isConsolidationEligible m.status m.pinned
+
 /-- Memory R-7 §2. Sensitivity watermark of a merged consolidation product equals the maximum
 sensitivity across all non-empty source entries (`none` if the cluster is empty). -/
 def clusterMaxSensitivity : List SensLevel → Option SensLevel
   | [] => none
   | x :: xs => some (xs.foldl maxLevel x)
 
-/-- Memory R-7 §1–§2. Consolidation cluster gate: requires same partition and scope, every member
-eligible (`Active && !Pinned`), non-empty cluster, and when a model is invoked, the model's egress
-ceiling must cover `max(cluster.sensitivities)`. -/
+/-- Memory R-7 §1–§2. Structured consolidation cluster gate: computes actor authorization,
+per-member exact partition/scope equality, per-member eligibility (`Active && !Pinned`), non-empty
+cluster check, and model egress ceiling (`max(cluster.sensitivities) <= modelMaxLevel`) directly
+inside the model — never trusting external caller booleans. -/
 def canConsolidateCluster
-    (samePartitionAndScope : Bool)
-    (allEligible : Bool)
-    (clusterLevels : List SensLevel)
+    (actor target : MemoryPartition)
+    (incognito : Bool)
+    (members : List ConsolidationMember)
     (usesModel : Bool)
     (modelMaxLevel : SensLevel) : Bool :=
-  if !samePartitionAndScope || !allEligible then false
+  if !canAccessPartition actor target .consolidate incognito false false then false
+  else if !members.all (isClusterMemberEligible target) then false
   else
-    match clusterMaxSensitivity clusterLevels with
+    match clusterMaxSensitivity (members.map (fun m => m.level)) with
     | none => false
     | some maxLvl => if usesModel then canEgress maxLvl modelMaxLevel false else true
 
 /-- Memory R-7 §3. Soft-archive batch restore preconditions:
 - Rejects skipping a later batch B when batch A's merged product M is already `ArchivedSuperseded` (LIFO).
-- Rejects restoring without explicit user diff confirmation if M was manually edited or deleted. -/
+- Rejects restoring without explicit user diff confirmation if M was manually edited. -/
 def canRestoreBatch
     (mergedStatus : MemoryStatus)
     (mergedManuallyModifiedOrDeleted : Bool)
@@ -311,20 +408,45 @@ def canRestoreBatch
   else if mergedManuallyModifiedOrDeleted && !userConfirmedDiff then false
   else true
 
-/-- Memory R-7 §3. Physical deletion / one-click undo removes the target ID from all four tables. -/
-def purgeId (targetId : String) (tables : MemoryTables) : MemoryTables :=
-  { activeIds := tables.activeIds.filter (fun id => decide (id ≠ targetId))
-    candidateIds := tables.candidateIds.filter (fun id => decide (id ≠ targetId))
-    archiveIds := tables.archiveIds.filter (fun id => decide (id ≠ targetId))
-    vectorIds := tables.vectorIds.filter (fun id => decide (id ≠ targetId)) }
+/-- Reachability of a specific memory ID across all four persistent tables. -/
+def isEntryReachable (id : String) (tables : PartitionedMemoryTables) : Prop :=
+  (∃ e ∈ tables.active, e.id = id) ∨
+  (∃ e ∈ tables.candidates, e.id = id) ∨
+  (∃ e ∈ tables.archive, e.id = id) ∨
+  (∃ e ∈ tables.vectors, e.id = id)
 
-/-- Memory R-7 §3, Worker R-9. Offboarding cleanup physically empties all four memory tables. -/
-def purgeAll (_tables : MemoryTables) : MemoryTables :=
-  { activeIds := [], candidateIds := [], archiveIds := [], vectorIds := [] }
+/-- Reachability of any entry belonging to `(tenantId, accountId)` across all four persistent tables. -/
+def isAccountReachable (tenantId accountId : String) (tables : PartitionedMemoryTables) : Prop :=
+  (∃ e ∈ tables.active, e.tenantId = tenantId ∧ e.accountId = accountId) ∨
+  (∃ e ∈ tables.candidates, e.tenantId = tenantId ∧ e.accountId = accountId) ∨
+  (∃ e ∈ tables.archive, e.tenantId = tenantId ∧ e.accountId = accountId) ∨
+  (∃ e ∈ tables.vectors, e.tenantId = tenantId ∧ e.accountId = accountId)
 
-/-- Reachability predicate across all four persistent memory tables (active, candidate, archive, vector). -/
-def isReachable (id : String) (tables : MemoryTables) : Prop :=
-  id ∈ tables.activeIds ∨ id ∈ tables.candidateIds ∨ id ∈ tables.archiveIds ∨ id ∈ tables.vectorIds
+/-- Memory R-7 §3, D-107 #4. Physical deletion / one-click undo removes `targetId` from all four tables
+AND cascades physical deletion to any `ArchivedSuperseded` source rows superseded by `targetId`
+(and their vectors), preserving S-9's zero-trash guarantee. -/
+def purgeMemoryWithArchiveCascade
+    (targetId : String)
+    (tables : PartitionedMemoryTables) : PartitionedMemoryTables :=
+  let cascadedIds : List String :=
+    targetId :: (tables.archive.filter (fun e => decide (e.supersededBy = some targetId))).map (fun e => e.id)
+  let keepById := fun (e : TaggedMemoryEntry) => !(cascadedIds.contains e.id)
+  { active := tables.active.filter keepById
+    candidates := tables.candidates.filter keepById
+    archive := tables.archive.filter (fun e => keepById e && decide (e.supersededBy ≠ some targetId))
+    vectors := tables.vectors.filter keepById }
+
+/-- Memory R-7 §3, Worker R-9. Selective offboarding purge removes ONLY entries belonging to
+`(targetTenant, targetAccount)` across all four persistent tables while preserving every other account. -/
+def purgeAccountPartition
+    (targetTenant targetAccount : String)
+    (tables : PartitionedMemoryTables) : PartitionedMemoryTables :=
+  let keep := fun (e : TaggedMemoryEntry) =>
+    !(decide (e.tenantId = targetTenant) && decide (e.accountId = targetAccount))
+  { active := tables.active.filter keep
+    candidates := tables.candidates.filter keep
+    archive := tables.archive.filter keep
+    vectors := tables.vectors.filter keep }
 
 -- ============================================================================
 -- Theorems: Group 1 (R-1)
@@ -507,6 +629,13 @@ theorem non_user_actor_cannot_promote
     canPromoteCandidate actor status = false := by
   cases actor <;> simp [canPromoteCandidate] at hNotUser ⊢
 
+/-- Memory R-2 §3. Non-user actors can NEVER ignore/delete a `PendingCandidate`. -/
+theorem non_user_actor_cannot_ignore
+    (actor : PromoteActor)
+    (hNotUser : actor ≠ .userExplicit) :
+    canIgnoreCandidate actor = false := by
+  cases actor <;> simp [canIgnoreCandidate] at hNotUser ⊢
+
 /-- Memory R-2 §3. User edit-and-confirm promotion maintains a monotonic sensitivity floor:
 `confirmed.level >= candidate.level` regardless of the requested/UI default level. -/
 theorem promoted_level_at_least_candidate
@@ -515,8 +644,24 @@ theorem promoted_level_at_least_candidate
   simp only [promotedSensitivityLevel, SensLevel.le, maxLevel_rank]
   omega
 
+/-- Memory R-2 §3, D-107 #3. Ordinary editing of an existing memory ALWAYS rejects lowering its
+sensitivity level below `existingLevel`. -/
+theorem edit_sensitivity_denies_downgrade
+    (existingLevel requestedLevel : SensLevel)
+    (hLower : requestedLevel.rank < existingLevel.rank) :
+    canEditSensitivity existingLevel requestedLevel = false := by
+  simp only [canEditSensitivity, decide_eq_false_iff_not]
+  omega
+
+/-- Memory R-2 §3, D-107 #3. Edited sensitivity level is monotonically `>= existingLevel`. -/
+theorem edited_level_at_least_existing
+    (existingLevel requestedLevel : SensLevel) :
+    SensLevel.le existingLevel (editedSensitivityLevel existingLevel requestedLevel) := by
+  simp only [editedSensitivityLevel, SensLevel.le, maxLevel_rank]
+  omega
+
 -- ============================================================================
--- Theorems: Group 3 (R-4)
+-- Theorems: Group 3 (R-4 & R-6)
 -- ============================================================================
 
 /-- Memory R-4 §2–§3. Unified live eviction gate shared by BOTH `pinned_memory_snapshot` and
@@ -544,6 +689,21 @@ theorem snapshot_gate_uniformly_evicts_invalid_or_over_watermark
       omega
     simp [canReplaySnapshotItem, hEgress]
 
+/-- Memory R-4 §2–§3. End-to-end composed snapshot replay gate denies unauthorized partitions and
+mismatched digests directly without trusting caller booleans. -/
+theorem replay_entry_denies_unauthorized_partition_or_hash_mismatch
+    (mode : InjectionMode) (actor target : MemoryPartition) (kind : SnapshotKind)
+    (incognito existsLive livePinned : Bool) (liveStatus : MemoryStatus)
+    (snapshotHash liveHash : String) (liveLevel targetModelMaxLevel : SensLevel)
+    (hBad : canAccessPartition actor target .read incognito false false = false ∨ snapshotHash ≠ liveHash) :
+    canReplaySnapshotEntry mode actor target kind incognito existsLive liveStatus livePinned
+      snapshotHash liveHash liveLevel targetModelMaxLevel = false := by
+  cases hBad with
+  | inl hPart =>
+    simp [canReplaySnapshotEntry, canReplaySnapshotItem, hPart]
+  | inr hHash =>
+    simp [canReplaySnapshotEntry, canReplaySnapshotItem, hHash]
+
 /-- Memory R-4 §3. A previously pinned snapshot item is deterministically evicted once unpinned. -/
 theorem pinned_snapshot_evicted_when_unpinned
     (mode : InjectionMode) (item : SnapshotReplayCheck)
@@ -565,6 +725,21 @@ theorem cold_review_and_cold_read_zero_memories
       cases mode <;> simp [canReplaySnapshotItem] at hCold ⊢
     simp [replaySnapshotList, hDrop] at ih ⊢
     exact ih
+
+/-- Memory R-4 §4. Cold review and Liupei cold read strip the ENTIRE memory payload
+(replayed snapshots, new pinned items, new recall items, and pending candidates) to strictly 0. -/
+theorem cold_review_and_cold_read_full_payload_zero_memories
+    (mode : InjectionMode) (payload : TurnMemoryPayload)
+    (hCold : mode ≠ .normalTurn) :
+    projectPayloadMemoryCount mode payload = 0 := by
+  simp [projectPayloadMemoryCount, hCold]
+
+/-- Memory R-2 §3, R-4 §4. Pending candidates never affect the projected memory payload count in any mode. -/
+theorem pending_candidates_never_increase_payload_count
+    (mode : InjectionMode) (payload : TurnMemoryPayload) (k : Nat) :
+    projectPayloadMemoryCount mode { payload with pendingCandidateCount := k } =
+    projectPayloadMemoryCount mode { payload with pendingCandidateCount := 0 } := by
+  simp [projectPayloadMemoryCount]
 
 /-- Memory R-4 / R-5 §2. Embedding write is blocked whenever the memory is non-Active (including
 `ArchivedSuperseded` or `PendingCandidate`) or exceeds the embedding endpoint's egress ceiling. -/
@@ -612,23 +787,29 @@ theorem past_session_blocks_incognito_partition_or_high_sens
       omega
     simp [canReturnPastSession, hEgress]
 
--- ============================================================================
--- Theorems: Group 4 (R-7)
--- ============================================================================
+/-- Memory R-4 / R-6. End-to-end composed past-session search gate denies unauthorized partitions,
+incognito sessions, or over-watermark sessions directly from `(actor, target)`. -/
+theorem past_session_entry_denies_unauthorized_or_incognito_or_high_sens
+    (actor target : MemoryPartition)
+    (actorIncognito targetIncognito crossRead crossProj : Bool)
+    (sessionWatermark targetModelMaxLevel : SensLevel)
+    (hBlock :
+      actorIncognito = true ∨
+      targetIncognito = true ∨
+      canAccessPartition actor target .archiveSearch actorIncognito crossRead crossProj = false ∨
+      targetModelMaxLevel.rank < sessionWatermark.rank) :
+    canReturnPastSessionEntry actor target actorIncognito targetIncognito crossRead crossProj
+      sessionWatermark targetModelMaxLevel = false := by
+  rcases hBlock with hAInc | hTInc | hPart | hLvl
+  · simp [canReturnPastSessionEntry, canAccessPartition, canReturnPastSession, hAInc]
+  · simp [canReturnPastSessionEntry, canReturnPastSession, hTInc]
+  · simp [canReturnPastSessionEntry, canReturnPastSession, hPart]
+  · have hEgress : canEgress sessionWatermark targetModelMaxLevel false = false := by
+      simp only [canEgress, Bool.false_eq_true, ↓reduceIte, decide_eq_false_iff_not]
+      omega
+    simp [canReturnPastSessionEntry, canReturnPastSession, hEgress]
 
-/-- Memory R-7 §1. Automatic and batch consolidation strictly excludes `PendingCandidate`,
-`ArchivedSuperseded`, and user-`Pinned` entries. -/
-theorem consolidation_excludes_non_active_and_pinned
-    (status : MemoryStatus) (pinned : Bool)
-    (hExcluded : status ≠ .active ∨ pinned = true) :
-    isConsolidationEligible status pinned = false := by
-  cases hExcluded with
-  | inl hStat =>
-    cases status <;> simp [isConsolidationEligible] at hStat ⊢
-  | inr hPin =>
-    simp [isConsolidationEligible, hPin]
-
-/-- Helper for `merged_level_ge_every_source`: folding `maxLevel` yields a level `≥ acc` and `≥`
+/-- Helper for monotonic watermark folds: folding `maxLevel` yields a level `≥ acc` and `≥`
 every element in `xs`. -/
 theorem foldl_maxLevel_ge_init_and_mem (acc : SensLevel) (xs : List SensLevel) :
     SensLevel.le acc (xs.foldl maxLevel acc) ∧
@@ -648,6 +829,43 @@ theorem foldl_maxLevel_ge_init_and_mem (acc : SensLevel) (xs : List SensLevel) :
       | head => exact Nat.le_trans hMaxY hSub.1
       | tail _ hTail => exact hSub.2 s hTail
 
+/-- Memory R-6 §4, D-107 #1. `pastSessionSearchWatermark` monotonically covers both the prior
+session watermark and every matched historical session's watermark. -/
+theorem past_session_search_watermark_monotone
+    (currentWatermark : SensLevel) (matchedLevels : List SensLevel) :
+    SensLevel.le currentWatermark (pastSessionSearchWatermark currentWatermark matchedLevels) ∧
+    ∀ w, w ∈ matchedLevels → SensLevel.le w (pastSessionSearchWatermark currentWatermark matchedLevels) :=
+  foldl_maxLevel_ge_init_and_mem currentWatermark matchedLevels
+
+/-- Memory R-6 §4, D-107 #1. Once `search_past_sessions` hits any session whose watermark exceeds
+an external model's egress ceiling, subsequent egress from the current session to that external
+model is ALWAYS denied. -/
+theorem past_session_high_sens_match_blocks_low_trust_egress
+    (currentWatermark w externalModelMax : SensLevel) (matchedLevels : List SensLevel)
+    (hMem : w ∈ matchedLevels)
+    (hHigh : externalModelMax.rank < w.rank) :
+    canEgress (pastSessionSearchWatermark currentWatermark matchedLevels) externalModelMax false = false := by
+  have hLe := (past_session_search_watermark_monotone currentWatermark matchedLevels).2 w hMem
+  simp only [SensLevel.le] at hLe
+  simp only [canEgress, Bool.false_eq_true, ↓reduceIte, decide_eq_false_iff_not]
+  omega
+
+-- ============================================================================
+-- Theorems: Group 4 (R-7)
+-- ============================================================================
+
+/-- Memory R-7 §1. Automatic and batch consolidation strictly excludes `PendingCandidate`,
+`ArchivedSuperseded`, and user-`Pinned` entries. -/
+theorem consolidation_excludes_non_active_and_pinned
+    (status : MemoryStatus) (pinned : Bool)
+    (hExcluded : status ≠ .active ∨ pinned = true) :
+    isConsolidationEligible status pinned = false := by
+  cases hExcluded with
+  | inl hStat =>
+    cases status <;> simp [isConsolidationEligible] at hStat ⊢
+  | inr hPin =>
+    simp [isConsolidationEligible, hPin]
+
 /-- Memory R-7 §2. Monotonic sensitivity merging: the merged product's sensitivity level is NEVER
 below any source entry's sensitivity level (`mergedLevel = max(sources)`). -/
 theorem merged_level_ge_every_source
@@ -665,31 +883,64 @@ theorem merged_level_ge_every_source
     | head => exact hFold.1
     | tail _ hTail => exact hFold.2 s hTail
 
-/-- Memory R-7 §1. Cross-partition/cross-project consolidation or any cluster containing ineligible
-(`PendingCandidate`/`ArchivedSuperseded`/`Pinned`) entries is unconditionally denied. -/
-theorem consolidation_denies_cross_partition_or_ineligible
-    (samePart allEligible : Bool) (levels : List SensLevel) (usesModel : Bool) (modelMax : SensLevel)
-    (hBad : samePart = false ∨ allEligible = false) :
-    canConsolidateCluster samePart allEligible levels usesModel modelMax = false := by
-  cases hBad with
-  | inl hP => simp [canConsolidateCluster, hP]
-  | inr hE => simp [canConsolidateCluster, hE]
+/-- Memory R-7 §1. Structured consolidation denies unauthorized actor/target partition or incognito. -/
+theorem consolidation_denies_unauthorized_actor_or_incognito
+    (actor target : MemoryPartition) (incognito : Bool)
+    (members : List ConsolidationMember) (usesModel : Bool) (modelMax : SensLevel)
+    (hDenied : canAccessPartition actor target .consolidate incognito false false = false) :
+    canConsolidateCluster actor target incognito members usesModel modelMax = false := by
+  simp [canConsolidateCluster, hDenied]
+
+/-- Memory R-7 §1. Structured consolidation unconditionally denies any cluster containing a member
+from another partition/scope OR any non-`Active` / `Pinned` member (computed inside the model). -/
+theorem consolidation_denies_cross_partition_or_ineligible_member
+    (actor target : MemoryPartition) (incognito : Bool)
+    (members : List ConsolidationMember) (m : ConsolidationMember)
+    (usesModel : Bool) (modelMax : SensLevel)
+    (hMem : m ∈ members)
+    (hBad : m.partition ≠ target ∨ m.status ≠ .active ∨ m.pinned = true) :
+    canConsolidateCluster actor target incognito members usesModel modelMax = false := by
+  have hNotElig : isClusterMemberEligible target m = false := by
+    rcases hBad with hPart | hStat | hPin
+    · simp [isClusterMemberEligible, hPart]
+    · have hS := consolidation_excludes_non_active_and_pinned m.status m.pinned (Or.inl hStat)
+      simp [isClusterMemberEligible, hS]
+    · have hP := consolidation_excludes_non_active_and_pinned m.status m.pinned (Or.inr hPin)
+      simp [isClusterMemberEligible, hP]
+  have hAllFalse : members.all (isClusterMemberEligible target) = false := by
+    cases hAll : members.all (isClusterMemberEligible target)
+    · rfl
+    · have hTrue := List.all_eq_true.mp hAll m hMem
+      rw [hNotElig] at hTrue
+      cases hTrue
+  by_cases hAcc : canAccessPartition actor target .consolidate incognito false false = true
+  · simp [canConsolidateCluster, hAcc, hAllFalse]
+  · simp [canConsolidateCluster, hAcc]
+
+/-- Memory R-7 §1. Consolidation of an empty cluster is always denied. -/
+theorem consolidation_denies_empty_cluster
+    (actor target : MemoryPartition) (incognito usesModel : Bool) (modelMax : SensLevel) :
+    canConsolidateCluster actor target incognito [] usesModel modelMax = false := by
+  by_cases hAcc : canAccessPartition actor target .consolidate incognito false false = true
+  · simp [canConsolidateCluster, hAcc, clusterMaxSensitivity]
+  · simp [canConsolidateCluster, hAcc]
 
 /-- Memory R-7 §2. Model-assisted consolidation is unconditionally blocked whenever the target
 consolidator model's egress level is below the cluster's highest sensitivity level. -/
 theorem consolidation_denies_low_trust_model
-    (samePart allEligible : Bool) (levels : List SensLevel) (maxLvl modelMax : SensLevel)
-    (hMax : clusterMaxSensitivity levels = some maxLvl)
+    (actor target : MemoryPartition) (incognito : Bool)
+    (members : List ConsolidationMember) (maxLvl modelMax : SensLevel)
+    (hMax : clusterMaxSensitivity (members.map (fun m => m.level)) = some maxLvl)
     (hLow : modelMax.rank < maxLvl.rank) :
-    canConsolidateCluster samePart allEligible levels true modelMax = false := by
-  cases samePart <;> cases allEligible
-  · simp [canConsolidateCluster]
-  · simp [canConsolidateCluster]
-  · simp [canConsolidateCluster]
-  · have hEgress : canEgress maxLvl modelMax false = false := by
-      simp only [canEgress, Bool.false_eq_true, ↓reduceIte, decide_eq_false_iff_not]
-      omega
-    simp [canConsolidateCluster, hMax, hEgress]
+    canConsolidateCluster actor target incognito members true modelMax = false := by
+  by_cases hAcc : canAccessPartition actor target .consolidate incognito false false = true
+  · by_cases hAll : members.all (isClusterMemberEligible target) = true
+    · have hEgress : canEgress maxLvl modelMax false = false := by
+        simp only [canEgress, Bool.false_eq_true, ↓reduceIte, decide_eq_false_iff_not]
+        omega
+      simp [canConsolidateCluster, hAcc, hAll, hMax, hEgress]
+    · simp [canConsolidateCluster, hAcc, hAll]
+  · simp [canConsolidateCluster, hAcc]
 
 /-- Memory R-7 §3. LIFO restore guard: if batch A's merged product M was superseded by a later batch B
 (`ArchivedSuperseded`), restoring batch A directly is always denied. -/
@@ -698,31 +949,68 @@ theorem restore_denies_superseded_merged_product
     canRestoreBatch .archivedSuperseded modified confirmed = false := by
   simp [canRestoreBatch]
 
-/-- Memory R-7 §3. Manual-edit/delete restore guard: if a merged product was manually modified or
-deleted after consolidation, restoring without explicit user diff confirmation is always denied. -/
+/-- Memory R-7 §3. Manual-edit restore guard: if a merged product was manually modified after
+consolidation, restoring without explicit user diff confirmation is always denied. -/
 theorem restore_requires_confirmation_if_modified
     (mergedStatus : MemoryStatus) :
     canRestoreBatch mergedStatus true false = false := by
   cases mergedStatus <;> simp [canRestoreBatch]
 
-/-- Memory R-7 §3. Physical deletion / one-click undo makes the target ID unreachable across all four
-tables (active, candidate, soft-archive, vector). -/
-theorem physical_purge_unreachable_in_all_tables
-    (targetId : String) (tables : MemoryTables) :
-    ¬ isReachable targetId (purgeId targetId tables) := by
-  intro hReach
-  rcases hReach with hA | hC | hAr | hV
-  · have := (List.mem_filter.mp hA).2; simp at this
-  · have := (List.mem_filter.mp hC).2; simp at this
-  · have := (List.mem_filter.mp hAr).2; simp at this
-  · have := (List.mem_filter.mp hV).2; simp at this
+/-- Memory R-7 §3, D-107 #4. Physical deletion / one-click undo makes `targetId` unreachable across
+all four tables AND removes every soft-archive row superseded by `targetId`. -/
+theorem physical_purge_cascade_unreachable
+    (targetId : String) (tables : PartitionedMemoryTables) :
+    ¬ isEntryReachable targetId (purgeMemoryWithArchiveCascade targetId tables) ∧
+    ∀ e ∈ (purgeMemoryWithArchiveCascade targetId tables).archive, e.supersededBy ≠ some targetId := by
+  constructor
+  · intro hReach
+    rcases hReach with ⟨e, hMem, hId⟩ | ⟨e, hMem, hId⟩ | ⟨e, hMem, hId⟩ | ⟨e, hMem, hId⟩
+    · have hKeep := (List.mem_filter.mp hMem).2
+      subst hId
+      simp at hKeep
+    · have hKeep := (List.mem_filter.mp hMem).2
+      subst hId
+      simp at hKeep
+    · have hKeep := (List.mem_filter.mp hMem).2
+      subst hId
+      simp at hKeep
+    · have hKeep := (List.mem_filter.mp hMem).2
+      subst hId
+      simp at hKeep
+  · intro e hMem
+    have hKeep := (List.mem_filter.mp hMem).2
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hKeep
+    exact hKeep.2
 
-/-- Memory R-7 §3, Worker R-9. Offboarding cleanup makes EVERY ID unreachable across all four
-persistent memory tables. -/
-theorem offboarding_purge_all_unreachable
-    (id : String) (tables : MemoryTables) :
-    ¬ isReachable id (purgeAll tables) := by
+/-- Memory R-7 §3, Worker R-9. Selective offboarding purge makes EVERY entry of
+`(targetTenant, targetAccount)` unreachable across all four persistent memory tables. -/
+theorem offboarding_purge_account_unreachable
+    (targetTenant targetAccount : String) (tables : PartitionedMemoryTables) :
+    ¬ isAccountReachable targetTenant targetAccount (purgeAccountPartition targetTenant targetAccount tables) := by
   intro hReach
-  rcases hReach with hA | hC | hAr | hV <;> simp [purgeAll] at *
+  rcases hReach with ⟨e, hMem, hT, hA⟩ | ⟨e, hMem, hT, hA⟩ | ⟨e, hMem, hT, hA⟩ | ⟨e, hMem, hT, hA⟩
+  · have hKeep := (List.mem_filter.mp hMem).2; simp [hT, hA] at hKeep
+  · have hKeep := (List.mem_filter.mp hMem).2; simp [hT, hA] at hKeep
+  · have hKeep := (List.mem_filter.mp hMem).2; simp [hT, hA] at hKeep
+  · have hKeep := (List.mem_filter.mp hMem).2; simp [hT, hA] at hKeep
+
+/-- Memory R-7 §3, Worker R-9. Selective offboarding purge preserves every entry belonging to any
+other `(tenantId, accountId) ≠ (targetTenant, targetAccount)` across all four tables. -/
+theorem offboarding_purge_preserves_other_accounts
+    (targetTenant targetAccount : String) (tables : PartitionedMemoryTables) (e : TaggedMemoryEntry)
+    (hOther : e.tenantId ≠ targetTenant ∨ e.accountId ≠ targetAccount) :
+    (e ∈ tables.active → e ∈ (purgeAccountPartition targetTenant targetAccount tables).active) ∧
+    (e ∈ tables.candidates → e ∈ (purgeAccountPartition targetTenant targetAccount tables).candidates) ∧
+    (e ∈ tables.archive → e ∈ (purgeAccountPartition targetTenant targetAccount tables).archive) ∧
+    (e ∈ tables.vectors → e ∈ (purgeAccountPartition targetTenant targetAccount tables).vectors) := by
+  have hKeep : (!(decide (e.tenantId = targetTenant) && decide (e.accountId = targetAccount))) = true := by
+    cases hOther with
+    | inl hT => simp [hT]
+    | inr hA => simp [hA]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro h; exact List.mem_filter.mpr ⟨h, hKeep⟩
+  · intro h; exact List.mem_filter.mpr ⟨h, hKeep⟩
+  · intro h; exact List.mem_filter.mpr ⟨h, hKeep⟩
+  · intro h; exact List.mem_filter.mpr ⟨h, hKeep⟩
 
 end Formal.MemoryPolicy

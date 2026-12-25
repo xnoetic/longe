@@ -501,7 +501,7 @@ import Formal
 #print axioms Formal.LocalAgent.stopped_steward_falls_back
 #print axioms Formal.LocalAgent.a_nod_is_used_once
 
--- M11 Unified Memory System (R-1, R-2, R-4, R-7, D-102, #209)
+-- M11 Unified Memory System (R-1, R-2, R-4, R-6, R-7, D-102, D-106, #209)
 #print axioms Formal.MemoryPolicy.incognito_denies_all_memory_ops
 #print axioms Formal.MemoryPolicy.cross_tenant_memory_denied
 #print axioms Formal.MemoryPolicy.cross_account_memory_denied
@@ -516,19 +516,31 @@ import Formal
 #print axioms Formal.MemoryPolicy.only_active_status_injectable
 #print axioms Formal.MemoryPolicy.pending_and_archived_never_injectable
 #print axioms Formal.MemoryPolicy.non_user_actor_cannot_promote
+#print axioms Formal.MemoryPolicy.non_user_actor_cannot_ignore
 #print axioms Formal.MemoryPolicy.promoted_level_at_least_candidate
+#print axioms Formal.MemoryPolicy.edit_sensitivity_denies_downgrade
+#print axioms Formal.MemoryPolicy.edited_level_at_least_existing
 #print axioms Formal.MemoryPolicy.snapshot_gate_uniformly_evicts_invalid_or_over_watermark
+#print axioms Formal.MemoryPolicy.replay_entry_denies_unauthorized_partition_or_hash_mismatch
 #print axioms Formal.MemoryPolicy.pinned_snapshot_evicted_when_unpinned
 #print axioms Formal.MemoryPolicy.cold_review_and_cold_read_zero_memories
+#print axioms Formal.MemoryPolicy.cold_review_and_cold_read_full_payload_zero_memories
+#print axioms Formal.MemoryPolicy.pending_candidates_never_increase_payload_count
 #print axioms Formal.MemoryPolicy.embedding_write_blocks_non_active_or_high_sens
 #print axioms Formal.MemoryPolicy.embedding_query_blocks_high_sens_session_input_or_attachment
 #print axioms Formal.MemoryPolicy.past_session_blocks_incognito_partition_or_high_sens
-#print axioms Formal.MemoryPolicy.consolidation_excludes_non_active_and_pinned
+#print axioms Formal.MemoryPolicy.past_session_entry_denies_unauthorized_or_incognito_or_high_sens
 #print axioms Formal.MemoryPolicy.foldl_maxLevel_ge_init_and_mem
+#print axioms Formal.MemoryPolicy.past_session_search_watermark_monotone
+#print axioms Formal.MemoryPolicy.past_session_high_sens_match_blocks_low_trust_egress
+#print axioms Formal.MemoryPolicy.consolidation_excludes_non_active_and_pinned
 #print axioms Formal.MemoryPolicy.merged_level_ge_every_source
-#print axioms Formal.MemoryPolicy.consolidation_denies_cross_partition_or_ineligible
+#print axioms Formal.MemoryPolicy.consolidation_denies_unauthorized_actor_or_incognito
+#print axioms Formal.MemoryPolicy.consolidation_denies_cross_partition_or_ineligible_member
+#print axioms Formal.MemoryPolicy.consolidation_denies_empty_cluster
 #print axioms Formal.MemoryPolicy.consolidation_denies_low_trust_model
 #print axioms Formal.MemoryPolicy.restore_denies_superseded_merged_product
 #print axioms Formal.MemoryPolicy.restore_requires_confirmation_if_modified
-#print axioms Formal.MemoryPolicy.physical_purge_unreachable_in_all_tables
-#print axioms Formal.MemoryPolicy.offboarding_purge_all_unreachable
+#print axioms Formal.MemoryPolicy.physical_purge_cascade_unreachable
+#print axioms Formal.MemoryPolicy.offboarding_purge_account_unreachable
+#print axioms Formal.MemoryPolicy.offboarding_purge_preserves_other_accounts
