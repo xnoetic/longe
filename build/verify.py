@@ -195,7 +195,7 @@ def formal():
     if count != 459:
         raise ValueError("Incomplete Longe vector coverage")
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
-    replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    replayed = [r for r in cases if ".HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(replayed) != count:
         raise ValueError(f"Expected one real replay per vector, ran {len(replayed)}")
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
@@ -263,7 +263,7 @@ def formal():
     # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
     team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
     team_host_cases = json.loads(team_host)["vectors"]
-    team_host_runs = [r.attrib["testName"] for r in cases if "TeamHostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    team_host_runs = [r.attrib["testName"] for r in cases if ".TeamHostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(team_host_cases) != 412 or len(team_host_runs) != len(team_host_cases) or len(set(team_host_runs)) != len(team_host_cases):
         raise ValueError("Incomplete or duplicate team-host replay")
     # D-88, D-90 (#184). Longe Worker isolation, config, taint and lifecycle decision cores.
