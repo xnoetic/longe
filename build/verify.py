@@ -273,10 +273,16 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    rearview = (ROOT / "formal/vectors/rearview-vectors.json").read_bytes()
+    rearview_cases = json.loads(rearview)["vectors"]
+    rearview_runs = [r.attrib["testName"] for r in cases if "RearviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(rearview_cases) != 54 or len(rearview_runs) != len(rearview_cases) or len(set(rearview_runs)) != len(rearview_cases):
+        raise ValueError("Incomplete or duplicate rearview replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + 3),
+                               + worker_total + len(rearview_cases) + 3),
             "worker":worker_vectors,
+            "rearviewVectors":len(rearview_cases), "rearviewSha256":sha256(rearview).hexdigest(),
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
