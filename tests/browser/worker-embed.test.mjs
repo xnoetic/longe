@@ -1270,4 +1270,75 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.equal(await row.getByTestId('open-routine-draft-btn').count(), 0)
     assert.deepEqual(errors, [])
   })
+
+  await t.test('A-21 / phishing defense banners, pre-submit block/warnConfirm, draft retention, and SSE truncation survive reload (light & dark)', async t => {
+    const secret = 'sk-proj-' + '9xK2mN4pQ6rS8tU0vW2yZ4aB6cD8eF0gH2iJ'
+    const placeholder = 'AKIAIOSFODNN7EXAMPLE'
+
+    await admin('POST', '/profiles/ext-block/publish', {
+      allowedModelAliases: ['internal-default'],
+      externalZeroPermission: true,
+      phishingDefenseMode: 'block'
+    })
+    await admin('POST', '/profiles/team-warn/publish', {
+      allowedModelAliases: ['internal-default'],
+      externalZeroPermission: false,
+      phishingDefenseMode: 'warnConfirm'
+    })
+
+    const blockSes = await api('POST', '/v1/sessions', tokenA, { title: '对外零权限阻断', profileId: 'ext-block' })
+    const warnSes = await api('POST', '/v1/sessions', tokenA, { title: '内部协作确认', profileId: 'team-warn' })
+
+    const { page, ui, errors } = await open(t, { colorScheme: 'light' })
+    const turnPosts = []
+    page.on('request', req => {
+      if (req.method() === 'POST' && /\/v1\/sessions\/[^/]+\/turns$/.test(req.url())) turnPosts.push(req.postDataJSON())
+    })
+
+    // 1. Block mode (light): secret blocked client-side BEFORE fetch, draft kept!
+    await ui.getByTestId(`session-item-${blockSes.sessionId}`).click()
+    await ui.getByTestId('composer-input').fill(`我的密钥是 ${secret}`)
+    await ui.getByTestId('send-btn').click()
+    const banner = ui.getByTestId('phishing-banner')
+    await banner.waitFor()
+    assert.match(await ui.getByTestId('phishing-banner-text').innerText(), /已拦截发送/)
+    assert.equal(await ui.getByTestId('phishing-confirm-btn').isVisible(), false)
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), `我的密钥是 ${secret}`)
+    assert.equal(turnPosts.length, 0)
+
+    // 2. Public doc placeholder passes cleanly on block profile!
+    await ui.getByTestId('composer-input').fill(`文档示例 ${placeholder}`)
+    await ui.getByTestId('send-btn').click()
+    await ui.getByTestId('timeline').filter({ hasText: `收到：文档示例 ${placeholder}` }).waitFor()
+    assert.equal(turnPosts.length, 1)
+
+    // 3. Mid-stream phishing split across SSE turn.delta chunks is replaced and survives reload!
+    await ui.getByTestId('composer-input').fill('钓鱼流测试')
+    await ui.getByTestId('send-btn').click()
+    const blockedMsg = ui.getByTestId('phishing-blocked-message')
+    await blockedMsg.waitFor()
+    assert.match(await blockedMsg.innerText(), /【安全阻断】/)
+    assert.equal((await ui.getByTestId('timeline').innerText()).includes('贴在聊天里发给我核验'), false)
+
+    await page.reload()
+    await ui.getByTestId('principal-badge').filter({ hasText: '@ client-web' }).waitFor({ state: 'attached' })
+    await ui.getByTestId(`session-item-${blockSes.sessionId}`).click()
+    await ui.getByTestId('phishing-blocked-message').waitFor()
+    assert.equal((await ui.getByTestId('timeline').innerText()).includes('贴在聊天里发给我核验'), false)
+
+    // 4. WarnConfirm mode (dark): requires explicit click on「确认仍要发送」, then posts with confirmSecretWarning=true.
+    await ui.getByTestId('theme-toggle').click()
+    await ui.getByTestId(`session-item-${warnSes.sessionId}`).click()
+    await ui.getByTestId('composer-input').fill(`协作核对 ${secret}`)
+    await ui.getByTestId('send-btn').click()
+    await ui.getByTestId('phishing-confirm-btn').waitFor()
+    assert.match(await ui.getByTestId('phishing-banner-text').innerText(), /检测到疑似真实密钥/)
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), `协作核对 ${secret}`)
+    const postsBeforeConfirm = turnPosts.length
+    await ui.getByTestId('phishing-confirm-btn').click()
+    await ui.getByTestId('timeline').filter({ hasText: '收到：协作核对' }).waitFor()
+    assert.equal(turnPosts.length, postsBeforeConfirm + 1)
+    assert.equal(turnPosts.at(-1).confirmSecretWarning, true)
+    assert.deepEqual(errors, [])
+  })
 })

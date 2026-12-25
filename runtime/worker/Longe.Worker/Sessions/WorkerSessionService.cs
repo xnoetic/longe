@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Auth;
 using Longe.Worker.Byok;
 using Longe.Worker.ControlPlane;
@@ -44,7 +45,8 @@ public sealed record SubmitTurnRequest(
     long? SkillCatalogRevision = null,
     string? SkillCatalogDigest = null,
     IReadOnlyList<string>? SelectedSkillIds = null,
-    string? Executor = null)
+    string? Executor = null,
+    bool ConfirmSecretWarning = false)
 {
     /// <summary>
     /// R-5: Fields outside the contract. Kept only so a client that still sends the layer 1 prompt or white-label
@@ -67,7 +69,8 @@ internal sealed record AcceptedTurnScope(
     WorkerInFlightTurn Turn,
     WorkerAgentProfileRecord Profile,
     IReadOnlySet<string> EnabledEnterpriseTools,
-    IReadOnlyDictionary<string, EgressTrustLevel> ModelSources)
+    IReadOnlyDictionary<string, EgressTrustLevel> ModelSources,
+    PhishingDefenseMode PhishingDefenseMode)
 {
     public bool AllowsTool(string toolName, bool isEnterpriseTool) =>
         Profile.AllowsTool(toolName) && (!isEnterpriseTool || EnabledEnterpriseTools.Contains(toolName));
@@ -115,7 +118,9 @@ public sealed record SessionSummaryView(
     string? ParentSessionId,
     long? ForkedThroughSeq,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    PhishingDefenseMode PhishingDefenseMode = PhishingDefenseMode.Off,
+    bool ExternalZeroPermission = false);
 
 public sealed record SessionDetailView(
     SessionSummaryView Session,
@@ -269,7 +274,7 @@ public sealed class WorkerSessionService(
             UpdatedAtUtc: now);
 
         await store.CreateSessionAsync(session, ct).ConfigureAwait(false);
-        return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(session, readOnlyCrossClient: false), StatusCodes.Status201Created);
+        return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(session, readOnlyCrossClient: false, profile), StatusCodes.Status201Created);
     }
 
     public async Task<ServiceOutcome<IReadOnlyList<SessionSummaryView>>> ListSessionsAsync(
@@ -288,6 +293,8 @@ public sealed class WorkerSessionService(
             principal.Principal.AccountId,
             originClientAppId: tenant.CrossClientSessionRead ? null : principal.Principal.ClientAppId,
             ct).ConfigureAwait(false);
+        var profilesById = (await profileService.ListProfilesAsync(principal.Principal.TenantId, ct).ConfigureAwait(false))
+            .ToDictionary(p => p.ProfileId, StringComparer.Ordinal);
 
         var visible = new List<SessionSummaryView>(candidates.Count);
         foreach (var session in candidates)
@@ -300,10 +307,11 @@ public sealed class WorkerSessionService(
                 currentGen,
                 tenant.CrossClientSessionRead);
 
+            profilesById.TryGetValue(session.ProfileId, out var sessionProfile);
             if (decision == WorkerDataAccessResult.Allow)
-                visible.Add(ToSummary(session, readOnlyCrossClient: false));
+                visible.Add(ToSummary(session, readOnlyCrossClient: false, sessionProfile));
             else if (decision == WorkerDataAccessResult.AllowReadOnlyCrossClient)
-                visible.Add(ToSummary(session, readOnlyCrossClient: true));
+                visible.Add(ToSummary(session, readOnlyCrossClient: true, sessionProfile));
         }
 
         return ServiceOutcome<IReadOnlyList<SessionSummaryView>>.Ok(visible);
@@ -327,6 +335,8 @@ public sealed class WorkerSessionService(
             query,
             originClientAppId: tenant.CrossClientSessionRead ? null : principal.Principal.ClientAppId,
             ct).ConfigureAwait(false);
+        var profilesById = (await profileService.ListProfilesAsync(principal.Principal.TenantId, ct).ConfigureAwait(false))
+            .ToDictionary(p => p.ProfileId, StringComparer.Ordinal);
 
         var visible = new List<SessionSummaryView>(candidates.Count);
         foreach (var session in candidates)
@@ -339,10 +349,11 @@ public sealed class WorkerSessionService(
                 currentGen,
                 tenant.CrossClientSessionRead);
 
+            profilesById.TryGetValue(session.ProfileId, out var sessionProfile);
             if (decision == WorkerDataAccessResult.Allow)
-                visible.Add(ToSummary(session, readOnlyCrossClient: false));
+                visible.Add(ToSummary(session, readOnlyCrossClient: false, sessionProfile));
             else if (decision == WorkerDataAccessResult.AllowReadOnlyCrossClient)
-                visible.Add(ToSummary(session, readOnlyCrossClient: true));
+                visible.Add(ToSummary(session, readOnlyCrossClient: true, sessionProfile));
         }
 
         return ServiceOutcome<IReadOnlyList<SessionSummaryView>>.Ok(visible);
@@ -848,6 +859,65 @@ public sealed class WorkerSessionService(
             var profile = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
             if (profile is null)
                 return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status404NotFound, "PROFILE_NOT_FOUND", "会话绑定的配置不存在。");
+
+            // #237 / R-14 §2: Outbound secret-shape screening STRICTLY BEFORE CommitTurnAsync / AppendEntryAsync / model call!
+            // Zero secret persisted, zero secret sent to model, draft preserved, redacted audit only.
+            var phishingMode = profile.EffectivePhishingDefenseMode;
+            if (phishingMode != PhishingDefenseMode.Off)
+            {
+                var outboundScreen = CredentialPhishingScreener.ScreenOutboundShapes(request.UserText);
+                if (outboundScreen.IsBlocked)
+                {
+                    if (phishingMode == PhishingDefenseMode.Block)
+                    {
+                        await AppendPhishingAuditAsync(
+                            session.TenantId,
+                            principal.Principal.AccountId,
+                            "phishing.outbound_blocked",
+                            $"session:{sessionId}",
+                            "blocked",
+                            outboundScreen,
+                            profileId: profile.ProfileId,
+                            profileRevision: profile.CurrentRevision,
+                            toolName: null).ConfigureAwait(false);
+
+                        return ServiceOutcome<SubmitTurnResponse>.Fail(
+                            StatusCodes.Status400BadRequest,
+                            "SECRET_SHAPE_BLOCKED",
+                            CredentialPhishingScreener.OutboundBlockMessage);
+                    }
+
+                    if (!request.ConfirmSecretWarning)
+                    {
+                        await AppendPhishingAuditAsync(
+                            session.TenantId,
+                            principal.Principal.AccountId,
+                            "phishing.outbound_confirm_required",
+                            $"session:{sessionId}",
+                            "confirm_required",
+                            outboundScreen,
+                            profileId: profile.ProfileId,
+                            profileRevision: profile.CurrentRevision,
+                            toolName: null).ConfigureAwait(false);
+
+                        return ServiceOutcome<SubmitTurnResponse>.Fail(
+                            StatusCodes.Status409Conflict,
+                            "SECRET_SHAPE_CONFIRM_REQUIRED",
+                            CredentialPhishingScreener.OutboundConfirmMessage);
+                    }
+
+                    await AppendPhishingAuditAsync(
+                        session.TenantId,
+                        principal.Principal.AccountId,
+                        "phishing.outbound_confirmed",
+                        $"session:{sessionId}",
+                        "confirmed_by_user",
+                        outboundScreen,
+                        profileId: profile.ProfileId,
+                        profileRevision: profile.CurrentRevision,
+                        toolName: null).ConfigureAwait(false);
+                }
+            }
             if (!isByokAlias &&
                 profile.CurrentRevision > 0 &&
                 profile.AllowedModelAliases.Count > 0 &&
@@ -933,7 +1003,8 @@ public sealed class WorkerSessionService(
                     PersonalMcpEnabled: tenant.PersonalMcpEnabled)),
                 profile,
                 enterpriseToolsAtAcceptance.Where(t => t.Enabled).Select(t => t.ToolName).ToHashSet(StringComparer.Ordinal),
-                acceptedSources);
+                acceptedSources,
+                phishingMode);
 
             var taskId = $"tsk_{Guid.NewGuid():N}"[..24];
             var acceptPayload = JsonSerializer.Serialize(new
@@ -1162,8 +1233,22 @@ public sealed class WorkerSessionService(
             watermark = watermark.ToString()
         }, CoreDigest.Json));
 
-        Task CompleteAsync(string text, int inputTokens, int outputTokens, long textRevision) =>
-            EndTurnAsync(
+        Task CompleteAsync(
+            string text,
+            int inputTokens,
+            int outputTokens,
+            long textRevision,
+            IReadOnlyList<ScreeningMatch>? phishingWarnings = null)
+        {
+            object? warningPayload = phishingWarnings is { Count: > 0 }
+                ? new
+                {
+                    message = CredentialPhishingScreener.InboundAssistantWarningBanner,
+                    ruleIds = phishingWarnings.Select(w => w.RuleId).Distinct(StringComparer.Ordinal).ToArray(),
+                    categories = phishingWarnings.Select(w => w.Category).Distinct(StringComparer.Ordinal).ToArray()
+                }
+                : null;
+            return EndTurnAsync(
                 handle,
                 "completed",
                 "turn.completed",
@@ -1172,7 +1257,8 @@ public sealed class WorkerSessionService(
                     {
                         text,
                         profileRevision = textRevision,
-                        profileDigest = acceptedProfileDigest
+                        profileDigest = acceptedProfileDigest,
+                        phishingWarning = warningPayload
                     }, CoreDigest.Json)),
                     new WorkerEntryDraft("system", "turn_completed", "completed", JsonSerializer.Serialize(new
                     {
@@ -1181,7 +1267,8 @@ public sealed class WorkerSessionService(
                         profileRevision = textRevision,
                         profileDigest = acceptedProfileDigest,
                         skippedHighSensitivityMemoryCount,
-                        watermark = watermark.ToString()
+                        watermark = watermark.ToString(),
+                        phishingWarning = warningPayload
                     }, CoreDigest.Json))
                 ],
                 committed => JsonSerializer.Serialize(new
@@ -1195,9 +1282,75 @@ public sealed class WorkerSessionService(
                     profileRevision = textRevision,
                     profileDigest = acceptedProfileDigest,
                     watermark = watermark.ToString(),
-                    skippedHighSensitivityMemoryCount
+                    skippedHighSensitivityMemoryCount,
+                    phishingWarning = warningPayload
                 }, CoreDigest.Json),
                 watermark);
+        }
+
+        // #237 / R-14 §3: Persists safe replacement text instead of original phishing text so reload never shows it,
+        // emits terminal `turn.phishingBlocked` so the SSE stream closes immediately, and logs redacted audit metadata.
+        async Task FinalizePhishingBlockedAsync(ScreeningResult blocked, long textRevision)
+        {
+            var replacement = CredentialPhishingScreener.InboundAssistantBlockReplacement;
+            var ruleIds = blocked.RuleIds;
+            var categories = blocked.Categories;
+            await AppendPhishingAuditAsync(
+                session.TenantId,
+                principal.Principal.AccountId,
+                "phishing.assistant_blocked",
+                $"session:{sessionId}",
+                "blocked",
+                blocked,
+                profileId: accepted.Profile.ProfileId,
+                profileRevision: textRevision,
+                toolName: null,
+                taskId: taskId).ConfigureAwait(false);
+
+            await EndTurnAsync(
+                handle,
+                "blocked",
+                "turn.phishingBlocked",
+                [
+                    new WorkerEntryDraft("assistant", "assistant_message", replacement, JsonSerializer.Serialize(new
+                    {
+                        text = replacement,
+                        phishingBlocked = true,
+                        ruleIds,
+                        categories,
+                        profileRevision = textRevision,
+                        profileDigest = acceptedProfileDigest
+                    }, CoreDigest.Json)),
+                    new WorkerEntryDraft("system", "turn_blocked", replacement, JsonSerializer.Serialize(new
+                    {
+                        reason = "phishing_blocked",
+                        ruleIds,
+                        categories,
+                        profileRevision = textRevision,
+                        profileDigest = acceptedProfileDigest,
+                        watermark = watermark.ToString()
+                    }, CoreDigest.Json))
+                ],
+                committed => JsonSerializer.Serialize(new
+                {
+                    taskId,
+                    requestId,
+                    status = "blocked",
+                    source = "assistant",
+                    terminal = true,
+                    phishingBlocked = true,
+                    assistantText = replacement,
+                    message = replacement,
+                    ruleIds,
+                    categories,
+                    finalSeq = committed[1].Seq,
+                    assistantSeq = committed[0].Seq,
+                    profileRevision = textRevision,
+                    profileDigest = acceptedProfileDigest,
+                    watermark = watermark.ToString()
+                }, CoreDigest.Json),
+                watermark).ConfigureAwait(false);
+        }
 
         // Its own kind, so no enterprise tool can pass its output off as the kernel's. Returns what the model reads.
         async Task<string?> RecordLiupeiAsync(LiupeiResult result)
@@ -1230,8 +1383,10 @@ public sealed class WorkerSessionService(
         }
 
         Task<RoutedModelCallResult> CallModelAsync(
-            string systemPrompt, IReadOnlyList<CoreModelMessage> input, IReadOnlyList<ToolDescriptor> tools, Func<string, CancellationToken, Task> onDelta) =>
-            WorkerByokService.IsByokAlias(resolvedModel.AliasId)
+            string systemPrompt, IReadOnlyList<CoreModelMessage> input, IReadOnlyList<ToolDescriptor> tools, Func<string, CancellationToken, Task> onDelta, CancellationToken? callCt = null)
+        {
+            var effectiveCt = callCt ?? turnCt;
+            return WorkerByokService.IsByokAlias(resolvedModel.AliasId)
                 // F-5 / R-7 / R-12 / A-17: Re-check BYOK Public egress watermark & rate limit BEFORE EVERY step!
                 ? byokService.CompleteWithByokAsync(
                     principal: principal,
@@ -1243,7 +1398,7 @@ public sealed class WorkerSessionService(
                     messages: [.. input],
                     tools: tools,
                     onTextDelta: onDelta,
-                    ct: turnCt)
+                    ct: effectiveCt)
                 : modelPool.CompleteWithRoutingAsync(
                     new RoutedModelCallRequest(
                         TenantId: session.TenantId,
@@ -1258,7 +1413,8 @@ public sealed class WorkerSessionService(
                         Tools: tools,
                         AcceptedSources: accepted.ModelSources),
                     onDelta,
-                    turnCt);
+                    effectiveCt);
+        }
 
         // R-13 §4: a cold read sees one passage and one claim, never the conversation, and nothing of it is streamed.
         var liupeiAnalysis = new WorkerLiupeiAnalysis(async (system, shown) =>
@@ -1309,6 +1465,9 @@ public sealed class WorkerSessionService(
                 }
             }
 
+            var turnAssistantWarnings = new List<ScreeningMatch>();
+            var turnAssistantWarningRuleIds = new HashSet<string>(StringComparer.Ordinal);
+
             for (var step = 1; step <= maxSteps; step++)
             {
                 if (turnCt.IsCancellationRequested)
@@ -1323,13 +1482,16 @@ public sealed class WorkerSessionService(
                     return;
                 }
 
-                // R-4 §1–§2: Prompt text revision stays FROZEN at AcceptedTextRev, while live tool/provider boundaries tighten immediately!
+                // R-4 §1–§2: Prompt text revision stays FROZEN at AcceptedTextRev, while live tool/provider/phishing boundaries tighten immediately!
                 var liveProfile = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
                 var liveTenant = await store.EnsureTenantAsync(session.TenantId, false, CancellationToken.None).ConfigureAwait(false);
                 var liveConfig = new WorkerLiveConfig(
                     liveProfile?.CurrentRevision ?? inFlightTurn.AcceptedTextRev,
                     new WorkerBoundaryPolicy(true, true, (int)SensitivityLevel.Secret, liveTenant.CrossClientSessionRead, liveTenant.PersonalMcpEnabled));
                 var effectiveTextRev = WorkerConfigPolicy.EffectiveTextRev(inFlightTurn, liveConfig);
+                var effectivePhishingMode = CredentialPhishingScreener.StricterMode(
+                    accepted.PhishingDefenseMode,
+                    liveProfile?.EffectivePhishingDefenseMode ?? PhishingDefenseMode.Off);
 
                 // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
                 IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools = liupeiHasTable
@@ -1350,22 +1512,77 @@ public sealed class WorkerSessionService(
                         : [.. allowedTools.Where(t => t.Name != WorkerLiupeiAnalysis.ToolName &&
                             enterpriseTools.Any(e => e.Enabled && e.ToolName == t.Name && !e.IsWrite)), WorkerLiupeiAnalysis.Descriptor];
 
+                using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(turnCt);
+                var slidingScreener = effectivePhishingMode != PhishingDefenseMode.Off ? new SlidingInboundScreener() : null;
+                ScreeningResult? blockedByPhishing = null;
+                var warningLock = new object();
+
+                void PublishAssistantWarnings(ScreeningResult warnResult)
+                {
+                    List<ScreeningMatch> fresh;
+                    lock (warningLock)
+                    {
+                        fresh = [];
+                        foreach (var match in warnResult.Matches)
+                        {
+                            if (turnAssistantWarningRuleIds.Add(match.RuleId))
+                            {
+                                turnAssistantWarnings.Add(match);
+                                fresh.Add(match);
+                            }
+                        }
+                    }
+                    if (fresh.Count == 0)
+                        return;
+
+                    eventBus.Publish(sessionId, "turn.phishingWarning", JsonSerializer.Serialize(new
+                    {
+                        taskId,
+                        step,
+                        source = "assistant",
+                        message = CredentialPhishingScreener.InboundAssistantWarningBanner,
+                        ruleIds = fresh.Select(m => m.RuleId).Distinct(StringComparer.Ordinal).ToArray(),
+                        categories = fresh.Select(m => m.Category).Distinct(StringComparer.Ordinal).ToArray()
+                    }, CoreDigest.Json));
+                }
+
                 RoutedModelCallResult routed;
                 try
                 {
                     routed = await CallModelAsync(frozenSystemPrompt, messages, offeredTools, (deltaText, _) =>
                     {
-                        if (!string.IsNullOrEmpty(deltaText))
+                        if (string.IsNullOrEmpty(deltaText))
+                            return Task.CompletedTask;
+
+                        if (Volatile.Read(ref blockedByPhishing) is not null)
+                            return Task.CompletedTask;
+
+                        if (slidingScreener is not null)
                         {
-                            eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
+                            var screen = slidingScreener.Append(deltaText);
+                            if (screen.IsBlocked)
                             {
-                                taskId,
-                                step,
-                                delta = deltaText
-                            }, CoreDigest.Json));
+                                if (Interlocked.CompareExchange(ref blockedByPhishing, screen, null) is null)
+                                    stepCts.Cancel();
+                                return Task.CompletedTask;
+                            }
+                            if (screen.HasWarning)
+                                PublishAssistantWarnings(screen);
                         }
+
+                        eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
+                        {
+                            taskId,
+                            step,
+                            delta = deltaText
+                        }, CoreDigest.Json));
                         return Task.CompletedTask;
-                    }).ConfigureAwait(false);
+                    }, stepCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (Volatile.Read(ref blockedByPhishing) is not null)
+                {
+                    await FinalizePhishingBlockedAsync(Volatile.Read(ref blockedByPhishing)!, effectiveTextRev).ConfigureAwait(false);
+                    return;
                 }
                 catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                 {
@@ -1379,12 +1596,45 @@ public sealed class WorkerSessionService(
                     return;
                 }
 
+                if (Volatile.Read(ref blockedByPhishing) is { } midStreamBlocked)
+                {
+                    await FinalizePhishingBlockedAsync(midStreamBlocked, effectiveTextRev).ConfigureAwait(false);
+                    return;
+                }
+
                 var response = routed.Response;
+
+                // #237 / R-14 §3: Final belt-and-suspenders full-text screening pass on model output.
+                if (slidingScreener is not null)
+                {
+                    var fullScreen = slidingScreener.ScreenFullText(response.Text);
+                    if (fullScreen.IsBlocked)
+                    {
+                        await FinalizePhishingBlockedAsync(fullScreen, effectiveTextRev).ConfigureAwait(false);
+                        return;
+                    }
+                    if (fullScreen.HasWarning)
+                        PublishAssistantWarnings(fullScreen);
+                }
 
                 // Final text answer -> persist assistant_message + turn_completed (recording frozen v1 profileRevision & digest!)
                 if (response.ToolCalls.Count == 0)
                 {
-                    await CompleteAsync(response.Text, response.Usage.InputTokens, response.Usage.OutputTokens, effectiveTextRev).ConfigureAwait(false);
+                    if (turnAssistantWarnings.Count > 0)
+                    {
+                        await AppendPhishingAuditAsync(
+                            session.TenantId,
+                            principal.Principal.AccountId,
+                            "phishing.assistant_warning",
+                            $"session:{sessionId}",
+                            "warned",
+                            new ScreeningResult(ScreeningSeverity.Warn, [..turnAssistantWarnings]),
+                            profileId: accepted.Profile.ProfileId,
+                            profileRevision: effectiveTextRev,
+                            toolName: null,
+                            taskId: taskId).ConfigureAwait(false);
+                    }
+                    await CompleteAsync(response.Text, response.Usage.InputTokens, response.Usage.OutputTokens, effectiveTextRev, turnAssistantWarnings).ConfigureAwait(false);
                     return;
                 }
 
@@ -1522,7 +1772,14 @@ public sealed class WorkerSessionService(
 
                         if (!pmcpOutcome.Succeeded || pmcpOutcome.Value is null)
                         {
+                            var rawFailText = pmcpOutcome.Value?.RawText ?? pmcpOutcome.ErrorMessage ?? "个人 MCP 调用被拦截";
                             var failMsg = $"错误：{pmcpOutcome.ErrorMessage ?? "个人 MCP 调用被拦截"}（{pmcpOutcome.ErrorCode}）";
+                            if (effectivePhishingMode != PhishingDefenseMode.Off && pmcpOutcome.ErrorCode == "PERSONAL_MCP_TOOL_ERROR")
+                            {
+                                failMsg = await ScreenToolOutputAsync(
+                                    effectivePhishingMode, session, principal.Principal.AccountId, taskId, step, call.ToolName,
+                                    rawFailText, failMsg, accepted.Profile.ProfileId, effectiveTextRev).ConfigureAwait(false);
+                            }
                             await RecordToolEntryAsync(sessionId, taskId, step, call, false, pmcpOutcome.ErrorCode, failMsg, watermark, []).ConfigureAwait(false);
                             if (pmcpOutcome.ErrorCode is "EGRESS_WATERMARK_BLOCKED" or "PERSONAL_MCP_DISABLED")
                             {
@@ -1533,9 +1790,13 @@ public sealed class WorkerSessionService(
                             continue;
                         }
 
+                        var pmcpSafeOutput = await ScreenToolOutputAsync(
+                            effectivePhishingMode, session, principal.Principal.AccountId, taskId, step, call.ToolName,
+                            pmcpOutcome.Value.RawText ?? pmcpOutcome.Value.Output, pmcpOutcome.Value.Output,
+                            accepted.Profile.ProfileId, effectiveTextRev).ConfigureAwait(false);
                         completedToolSteps++;
-                        await RecordToolEntryAsync(sessionId, taskId, step, call, true, null, pmcpOutcome.Value.Output, watermark, []).ConfigureAwait(false);
-                        stepOutputs.Add((call.CallId, pmcpOutcome.Value.Output));
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, true, null, pmcpSafeOutput, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, pmcpSafeOutput));
                         continue;
                     }
 
@@ -1634,12 +1895,15 @@ public sealed class WorkerSessionService(
                             return;
                         }
 
+                        var mcpSafeOutput = await ScreenToolOutputAsync(
+                            effectivePhishingMode, session, principal.Principal.AccountId, taskId, step, call.ToolName,
+                            mcpRes.Output, mcpRes.Output, accepted.Profile.ProfileId, effectiveTextRev).ConfigureAwait(false);
                         watermark = WorkerTaintPolicy.SessionIngest(watermark, mcpRes.EffectiveSensitivity);
                         completedToolSteps++;
-                        await RecordToolEntryAsync(sessionId, taskId, step, call, mcpRes.Succeeded, mcpRes.ErrorCode, mcpRes.Output, mcpRes.EffectiveSensitivity, mcpRes.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
-                        if (mcpRes.Succeeded)
-                            liupeiAnalysis.AddEvidence(call.ToolName, mcpRes.Output);
-                        stepOutputs.Add((call.CallId, mcpRes.Output));
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, mcpRes.Succeeded, mcpRes.ErrorCode, mcpSafeOutput, mcpRes.EffectiveSensitivity, mcpRes.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
+                        if (mcpRes.Succeeded && !string.Equals(mcpSafeOutput, CredentialPhishingScreener.InboundToolBlockReplacement, StringComparison.Ordinal))
+                            liupeiAnalysis.AddEvidence(call.ToolName, mcpSafeOutput);
+                        stepOutputs.Add((call.CallId, mcpSafeOutput));
                         continue;
                     }
 
@@ -1757,11 +2021,14 @@ public sealed class WorkerSessionService(
                         return;
                     }
 
+                    var toolSafeOutput = await ScreenToolOutputAsync(
+                        effectivePhishingMode, session, principal.Principal.AccountId, taskId, step, call.ToolName,
+                        toolResult.Output, toolResult.Output, accepted.Profile.ProfileId, effectiveTextRev).ConfigureAwait(false);
                     watermark = WorkerTaintPolicy.SessionIngest(watermark, toolResult.EffectiveSensitivity);
                     completedToolSteps++;
 
-                    await RecordToolEntryAsync(sessionId, taskId, step, call, toolResult.Succeeded, toolResult.ErrorCode, toolResult.Output, toolResult.EffectiveSensitivity, toolResult.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
-                    stepOutputs.Add((call.CallId, toolResult.Output));
+                    await RecordToolEntryAsync(sessionId, taskId, step, call, toolResult.Succeeded, toolResult.ErrorCode, toolSafeOutput, toolResult.EffectiveSensitivity, toolResult.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
+                    stepOutputs.Add((call.CallId, toolSafeOutput));
                 }
 
                 messages.Add(new CoreModelMessage("assistant", response.Text, response.ToolCalls));
@@ -2170,8 +2437,9 @@ public sealed class WorkerSessionService(
         var entries = await store.GetEntriesAsync(session.SessionId, afterSeq: 0, ct).ConfigureAwait(false);
         var attachments = await store.ListAttachmentsAsync(session.SessionId, ct).ConfigureAwait(false);
         var headSeq = entries.Count == 0 ? 0 : entries[^1].Seq;
+        var profile = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
         return new SessionDetailView(
-            Session: ToSummary(session, readOnlyCrossClient),
+            Session: ToSummary(session, readOnlyCrossClient, profile),
             HeadSeq: headSeq,
             HeadEventSeq: headEventSeq,
             EventEpoch: eventBus.Epoch,
@@ -2262,7 +2530,113 @@ public sealed class WorkerSessionService(
         </compaction_summary>
         """;
 
-    private static SessionSummaryView ToSummary(WorkerSessionRecord s, bool readOnlyCrossClient) =>
+    // #237 / R-14 §3: Screens external tool/MCP outputs BEFORE DB persistence or model re-injection.
+    private async Task<string> ScreenToolOutputAsync(
+        PhishingDefenseMode mode,
+        WorkerSessionRecord session,
+        string accountId,
+        string taskId,
+        int step,
+        string toolName,
+        string rawText,
+        string outputToReturn,
+        string profileId,
+        long profileRevision)
+    {
+        if (mode == PhishingDefenseMode.Off || string.IsNullOrWhiteSpace(rawText))
+            return outputToReturn;
+
+        var screen = CredentialPhishingScreener.ScreenInbound(rawText);
+        if (screen.Severity == ScreeningSeverity.Allow)
+            return outputToReturn;
+
+        if (screen.IsBlocked)
+        {
+            await AppendPhishingAuditAsync(
+                session.TenantId,
+                accountId,
+                "phishing.tool_blocked",
+                $"session:{session.SessionId}",
+                "blocked",
+                screen,
+                profileId,
+                profileRevision,
+                toolName,
+                taskId).ConfigureAwait(false);
+
+            eventBus.Publish(session.SessionId, "turn.phishingBlocked", JsonSerializer.Serialize(new
+            {
+                taskId,
+                step,
+                source = "tool",
+                terminal = false,
+                toolName,
+                message = CredentialPhishingScreener.InboundToolBlockReplacement,
+                ruleIds = screen.RuleIds,
+                categories = screen.Categories
+            }, CoreDigest.Json));
+            return CredentialPhishingScreener.InboundToolBlockReplacement;
+        }
+
+        await AppendPhishingAuditAsync(
+            session.TenantId,
+            accountId,
+            "phishing.tool_warning",
+            $"session:{session.SessionId}",
+            "warned",
+            screen,
+            profileId,
+            profileRevision,
+            toolName,
+            taskId).ConfigureAwait(false);
+
+        eventBus.Publish(session.SessionId, "turn.phishingWarning", JsonSerializer.Serialize(new
+        {
+            taskId,
+            step,
+            source = "tool",
+            toolName,
+            message = CredentialPhishingScreener.InboundToolWarningPrefix,
+            ruleIds = screen.RuleIds,
+            categories = screen.Categories
+        }, CoreDigest.Json));
+        return $"{CredentialPhishingScreener.InboundToolWarningPrefix}\n{outputToReturn}";
+    }
+
+    // #237 / R-10 / R-14 §2–§3: Strictly redacted audit entry — ZERO raw secret, ZERO raw phishing text.
+    private Task AppendPhishingAuditAsync(
+        string tenantId,
+        string accountId,
+        string action,
+        string targetRef,
+        string outcome,
+        ScreeningResult result,
+        string profileId,
+        long profileRevision,
+        string? toolName,
+        string? taskId = null) =>
+        store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+            AuditId: $"aud_{Guid.NewGuid():N}",
+            TenantId: tenantId,
+            ActorKind: "account",
+            ActorId: accountId,
+            Action: action,
+            TargetRef: targetRef,
+            Outcome: outcome,
+            DetailsJson: JsonSerializer.Serialize(new
+            {
+                ruleIds = result.RuleIds,
+                categories = result.Categories,
+                matchCount = result.Matches.Count,
+                severity = result.Severity.ToString(),
+                profileId,
+                profileRevision,
+                toolName,
+                taskId
+            }, CoreDigest.Json),
+            CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None);
+
+    private static SessionSummaryView ToSummary(WorkerSessionRecord s, bool readOnlyCrossClient, WorkerAgentProfileRecord? profile = null) =>
         new(
             SessionId: s.SessionId,
             TenantId: s.TenantId,
@@ -2280,7 +2654,9 @@ public sealed class WorkerSessionService(
             ParentSessionId: s.ParentSessionId,
             ForkedThroughSeq: s.ForkedThroughSeq,
             CreatedAtUtc: s.CreatedAtUtc,
-            UpdatedAtUtc: s.UpdatedAtUtc);
+            UpdatedAtUtc: s.UpdatedAtUtc,
+            PhishingDefenseMode: profile?.EffectivePhishingDefenseMode ?? PhishingDefenseMode.Off,
+            ExternalZeroPermission: profile?.ExternalZeroPermission ?? false);
 
     private static AttachmentMetaView ToAttachmentMeta(WorkerAttachmentRecord a) =>
         new(
