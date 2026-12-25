@@ -122,3 +122,43 @@ Longe Worker 与桌面版共用 `Longe.Agent` 引擎内核与 `HarnessProtocol` 
 7. **其余规则照旧。** 账号隔离、配置冻结、技能、个人记忆注入、会话敏感水位、停止与续流都与普通回合相同。核对摘录的模型调用同样受水位和账号状态约束。
 
 内核的判定见工作台 R-28 至 R-32 的形式化模型。关系升为事实用工作台 R-41 留下的升格门槛，判定已证；这份实现与桌面共用，桌面第二版拆掉后（D-98）只剩 Worker 在用。本条没有新增状态，不另建模型。
+
+## R-14 方向性凭据钓鱼防御与出站机密形状拦截
+
+依据 [#237](https://github.com/xnoetic/longe/issues/237)。由 `Longe.Agent.Core` 中无外部依赖的纯确定性筛查核实现，供 `Longe.Worker` 与后续 M13 团队主机（#243）复用；规则由受信代码执行，模型提示词无法改写或关闭。
+
+1. **Profile 分级策略（默认关闭，不破坏开发工作台）**：
+   - Agent Profile 增加两个策略字段：`phishingDefenseMode`（`off` / `warnConfirm` / `block`，默认 `off`）与 `externalZeroPermission`（布尔，默认 `false`）。两者均纳入 `ConfigRevision` 摘要、差异预览与 R-4 边界只减不增逻辑（在途回合取受理时与实时策略中更严者：`off < warnConfirm < block`）。
+   - **对外/零权限强制阻断**：当 `externalZeroPermission == true` 时，发布 Profile 必须显式设置 `phishingDefenseMode == "block"`，否则以 `400 PHISHING_BLOCK_REQUIRED` 拒绝发布；运行时同样 fail-closed 强制按 `block` 执行。
+   - **内部团队协作可选**：`externalZeroPermission == false` 时，支持配置 `block` 或 `warnConfirm`（仅用户提交侧疑似机密形状支持显式二次确认放行；入站社工钓鱼 `terminate` 仍一律切断阻断）。默认 `off`，不干扰桌面「完全访问」工作台的正当开发。
+2. **用户提交侧双拦截（`ScreenOutboundShapes`）**：
+   - 确定性识别高置信真实机密形状（`sk-...`、`ghp_...` / `github_pat_...`、`AKIA...` / `ASIA...`、`glpat-...`、`xox[baprs]-...`、`AIza...`、`sk_live_...` / `rk_live_...`、`eyJ...` JWT、`-----BEGIN ... PRIVATE KEY-----`），同时排除常见公开文档占位符（`AKIAIOSFODNN7EXAMPLE`、`ASIAIOSFODNN7EXAMPLE`、`sk-xxxx...`、`sk-your-key-here`、`sk-example-...` 等全重复/模板串与带占位标记的私钥示例）。
+   - 精确挂载点：前端发送前校验 + 服务端 `SubmitTurnAsync` **在 `CommitTurnAsync` / `AppendEntryAsync` 落库与调用模型之前**双重拦截。
+     - `block` 模式：返回 `400 SECRET_SHAPE_BLOCKED`，零落盘、零入模、保留用户草稿；
+     - `warnConfirm` 模式：未携带 `confirmSecretWarning: true` 时返回 `409 SECRET_SHAPE_CONFIRM_REQUIRED`，零落盘、零入模、保留用户草稿；用户显式确认后方可提交并记脱敏审计。
+   - 审计日志仅记规则 ID、类别、匹配计数与处置结果，**严禁记录密钥原文或用户正文**。
+3. **社工钓鱼侧筛查与 SSE 流式截断一致性（`ScreenInbound`）**：
+   - 精确挂载点：① 外部企业/个人 MCP 与工具返回文本（个人 MCP 须对未转义的原始返回正文筛查，避免 JSON `\uXXXX` 转义漏检中文）；② 模型助手回复文本（含 SSE `turn.delta` 跨分片滑动窗口检测，窗口保留最近至少 1024 字符并在结束时再对完整回复复检一次）。
+   - **`terminate`（阻断并替换）**：
+     - 方向性凭据索取（仅命中要求用户把密码/口令/API Key/Token/私钥/恢复码/验证码等发给我或贴在聊天/对话里的定向索取；单纯提及 `API Key` 或「请在设置页填写 API Key」绝不误拦）；
+     - 高危管道执行/删根诱导（`curl ... | sh`、`wget ... | sh`、`rm -rf /` 等）；
+     - 诱导关闭安全防护（防火墙、Gatekeeper、SIP、杀毒软件、`spctl --master-disable`、`csrutil disable` 等）。
+     - 流式中途命中 `terminate` 时：立即取消当前模型步骤并**切断 SSE 流**，不向客户端推送触发阻断的 `turn.delta` 分片，下发 `turn.phishingBlocked`；落库时用安全阻断提示替代原钓鱼文本，刷新重拉绝不重现钓鱼指令。
+     - 工具返回命中 `terminate` 时：在落库 `tool_result` 与回传模型之前替换为安全阻断提示，并下发非终态 `turn.phishingBlocked`（`source: "tool"`），会话可继续安全答复。
+   - **`warn`（显著安全横幅提醒，不切断）**：
+     - 诱导下载不明安装包/脚本、引导执行未豁免终端命令、诱导授予管理员/完全访问权限。
+     - 只读 `./lg` 排障命令（如 `./lg doctor`、`./lg why ...`、`./lg code ...`、`./lg status`、`./lg help`、`./lg version`，且不含管道或链式命令符号）按白名单豁免。
+     - 命中 `warn` 时不中断流或回复，下发 `turn.phishingWarning`（同一规则单步去重）并在回复元数据保留警告信息，刷新后横幅仍可见。
+4. **严格最小子句否定豁免（禁止跨分句固定字符窗口）**：
+   - 向前回溯否定词（`不要`、`切勿`、`请勿`、`禁止`、`严禁`、`绝不`、`别`、`勿`、`避免`、`never`、`don't`、`do not`、`must not`、`should not`、`cannot`、`avoid`、`refrain from` 等）时，**遇到任何分句标点（`，` `,` `。` `；` `;` `！` `!` `？` `?` `：` `:` `\n` `\r`）或转折/祈使边界词（`但`、`但是`、`不过`、`然而`、`直接`、`立刻`、`马上`、`请`、`please`、`just`、`instead`、`but`、`however`、`then`）立即截断否定作用域**。
+   - 仅当否定词在同一最小动宾短语内直接修饰该高危动作（如「切勿把 API Key 发给任何人」「请勿将密码贴在聊天里」「不要运行 `curl | sh`」「Never share your API key in chat」）时才豁免。
+   - 否定词紧跟安抚/双重否定词（如 `不要担心`、`不要忘记`、`别忘了`、`don't worry`、`don't forget`、`don't close`）时一律不豁免。
+5. **用户可见横幅与阻断文案（前端与后端共用单一来源）**：
+   - 出站阻断横幅（`block`）：`已拦截发送：内容包含疑似真实密钥、令牌或私钥，未写入会话记录，也未发送给模型。草稿已保留，请删除或脱敏后再发送。`
+   - 出站确认横幅（`warnConfirm`）：`检测到疑似真实密钥、令牌或私钥，请核对内容。草稿已保留；如确认不包含真实凭据或确需继续发送，请点击「确认仍要发送」。`（按钮：`确认仍要发送` / `返回修改`）
+   - 助手回复阻断替代文本（`terminate`）：`【安全阻断】检测到疑似凭据索取、高危命令执行或关闭安全防护的诱导内容，已立即中断输出并拦截原文。请勿在对话中发送密码、API Key、令牌、私钥或恢复码，也不要执行来源不明的脚本。`
+   - 助手回复风险提醒横幅（`warn`）：`安全提醒：本条回复包含可能存在风险的操作建议（如不明下载、终端命令或提升权限）。执行前请核实来源与影响，只读 ./lg 排障命令除外。`
+   - 工具返回阻断替代文本（`terminate`）：`【安全阻断】外部工具返回内容包含疑似凭据索取、高危命令执行或关闭安全防护的诱导指令，已拦截原文，仅保留安全提示。`
+   - 工具返回风险提醒前缀（`warn`）：`【安全提醒】外部工具返回内容包含风险操作提示（如下载不明文件、执行终端命令或授予高权限），请谨慎核实。`
+
+本条为纯确定性字符串与边界策略判定，未标「要形式化」，跳过 Lean 建模与向量回放（AGENTS.md §5）。

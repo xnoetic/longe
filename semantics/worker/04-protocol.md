@@ -19,7 +19,7 @@
 | 分组 | 操作 | 关键约束 |
 | --- | --- | --- |
 | 会话与流 | 创建/列举/搜索/快照/分叉/归档/导出会话；存草稿；上传/读取/单条擦除附件 | 每会话记录 `OriginClientAppId`；写/续聊/分叉/留稿/附件严格限本端；跨端列/搜/读/导仅当 `crossClientSessionRead == true` 放行并附 `originClientAppId` 与 `readOnlyCrossClient: true`（R-1，D-90 Q2）；SSE 带 `afterSeq` 游标，断线不中止回合（R-2）；分叉与摘要继承会话敏感水位（R-7） |
-| 回合与决定 | 提交回合（`requestId`、`expectedSeq`、`modelAlias`、`skillChoice`、`executor`，取值 `longe` 或 `liupei`，见 R-13）；显式停止；提交结构化确认卡决定；提交 `ask_user` 访谈回答；发起服务端独立冷复核 | 仅允许在会话归属客户端发起；幂等防重；旧技能目录修订拒收并留稿（R-4）；确认卡绑定对象版本与载荷哈希（R-2）；服务端冷复核剥离历史与记忆并受会话水位约束（R-3、R-7） |
+| 回合与决定 | 提交回合（`requestId`、`expectedSeq`、`modelAlias`、`skillChoice`、`executor`，取值 `longe` 或 `liupei`，见 R-13；可选 `confirmSecretWarning`，见 R-14）；显式停止；提交结构化确认卡决定；提交 `ask_user` 访谈回答；发起服务端独立冷复核 | 仅允许在会话归属客户端发起；幂等防重；旧技能目录修订拒收并留稿（R-4）；启用钓鱼防御 Profile 时在落库前筛查机密形状（`400 SECRET_SHAPE_BLOCKED` / `409 SECRET_SHAPE_CONFIRM_REQUIRED`，零落盘留稿），工具返回与助手 SSE 流筛查钓鱼诱导（`turn.phishingBlocked` / `turn.phishingWarning`，R-14）；确认卡绑定对象版本与载荷哈希（R-2）；服务端冷复核剥离历史与记忆并受会话水位约束（R-3、R-7） |
 | 个人记忆 | 列举/手动新增/更新/撤销或删除/整份导出个人记忆；开关个人自动保存；切换单会话无痕开关 | 严格绑定 `(TenantId, ClientAppId, AccountId)`（R-1、R-3，任何开关下均不跨客户端）；模型调用 `save_memory` 经程序逐字来源校验后自动落盘，立即下发 `memorySaved` 事件供一键撤销（D-90 Q4）；保存继承当时会话水位；高于目标模型级别的记忆跳过不注入并提示条数（R-7） |
 | 目录查询 | 获取当前 Profile 允许的逻辑模型别名（含程序算出的出域分级）、生效常驻技能摘要、可用手工技能列表 | 不暴露上游厂商密钥与内部地址（R-8）；逐操作受数据面白名单约束（R-1） |
 
@@ -34,7 +34,7 @@
 
 | 分组 | 操作 | 关键约束 |
 | --- | --- | --- |
-| 提示词、Profile 与边界策略 | 维护本租户 Agent Profile；编辑/差异预览/发布/回滚第 1 层 System Prompt 与白标称呼；开关 `crossClientSessionRead`（默认关闭） | 管理面令牌绑定不可伪造 `TenantId`（R-1）；发布前逐模型别名试算固定头容量（R-5）；文案在途冻结，边界收紧即刻生效，不改第 0 层底座（R-4、R-5） |
+| 提示词、Profile 与边界策略 | 维护本租户 Agent Profile（含 `phishingDefenseMode`: `off`/`warnConfirm`/`block`、`externalZeroPermission`，见 R-14）；编辑/差异预览/发布/回滚第 1 层 System Prompt 与白标称呼；开关 `crossClientSessionRead`（默认关闭） | 管理面令牌绑定不可伪造 `TenantId`（R-1）；发布前逐模型别名试算固定头容量（R-5）；对外/零权限 Profile 未设 `block` 时以 `400 PHISHING_BLOCK_REQUIRED` 拒绝（R-14）；文案在途冻结，边界收紧即刻生效，不改第 0 层底座（R-4、R-5、R-14） |
 | 统一 Skills | 导入/校验/启停/更新/回退/移出服务端 `SKILL.md` 技能，设置 `manual` 或 `always_on` | 推进 `SkillCatalogRevision`，不合规包整份拒收，不授权限（R-4、R-6） |
 | 模型池与企业 MCP | 维护提供方、来源出域级别与路由、写入/轮换/清除盲凭证；注册企业 MCP 端点、默认密级、风险档位与写入类版本/幂等键契约 | 别名出域级别由程序按最弱来源算出（R-7）；密钥只写不回显（R-8）；停用/换钥/收紧策略立即对在途生效（R-4） |
 | 账号管控与审计 | 临时停用与恢复（恢复 `AuthGeneration + 1`）；永久离职一键清理（均返回含「已发出、结果未知」写操作清单的回执）；查询本租户脱敏用量与工具审计 | 跨租户拒绝（R-1）；离职不可逆（R-9）；迟到写回调仅更新审计不续回合（R-9）；默认不含任何会话正文与个人记忆（R-10） |
