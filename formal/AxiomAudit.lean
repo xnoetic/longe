@@ -449,3 +449,14 @@ import Formal
 #print axioms Formal.LocalAgent.choosing_keeps_the_conversation
 #print axioms Formal.LocalAgent.stopped_steward_falls_back
 #print axioms Formal.LocalAgent.a_nod_is_used_once
+#print axioms Formal.RemoteAccess.disabled_remote_always_denied
+#print axioms Formal.RemoteAccess.remote_forbidden_caps_never_allowed
+#print axioms Formal.RemoteAccess.remote_never_exceeds_ceiling
+#print axioms Formal.RemoteAccess.remote_never_full_access
+#print axioms Formal.RemoteAccess.remote_full_access_request_never_allowed
+#print axioms Formal.RemoteAccess.remote_side_effect_requires_bound_confirmation
+#print axioms Formal.RemoteAccess.revoked_device_not_live
+#print axioms Formal.RemoteAccess.revoked_device_always_denied
+#print axioms Formal.RemoteAccess.emergency_disconnect_kills_all_sessions
+#print axioms Formal.RemoteAccess.emergency_disconnect_denies_all_remote
+#print axioms Formal.RemoteAccess.revoke_one_monotone_and_isolated
