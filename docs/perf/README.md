@@ -25,4 +25,4 @@
 
 ## 报告索引
 
-- 待生成：PR-0 macOS arm64 首份基线报告（`pr0-baseline-macos-arm64.md`）。
+- [PR-0 macOS arm64 首份基线报告](pr0-baseline-macos-arm64.md)（2026-12-25，`Mac16,11` / Apple M4 Pro / macOS 26.6.2）。

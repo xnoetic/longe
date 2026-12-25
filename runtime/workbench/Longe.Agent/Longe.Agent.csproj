@@ -21,5 +21,6 @@
     <InternalsVisibleTo Include="Longe.Agent.CrashFixture" />
     <InternalsVisibleTo Include="Formal.Replay.Tests" />
     <InternalsVisibleTo Include="Longe.Host.Tests" />
+    <InternalsVisibleTo Include="Longe.PerfHarness" />
   </ItemGroup>
 </Project>
