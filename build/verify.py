@@ -273,9 +273,21 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    # D-105 (#71, #67). M9 collaboration work-item ownership, cross-role budget and executable charter gate.
+    collab_vectors = {}
+    for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
+                                ("charter-gate-vectors.json", "CharterGateFormalVectorTests", 243)):
+        raw = (ROOT / "formal/vectors" / file).read_bytes()
+        rows = json.loads(raw)["vectors"]
+        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
+            raise ValueError(f"Incomplete or duplicate replay of {file}")
+        collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
+    collab_total = sum(x["vectors"] for x in collab_vectors.values())
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + 3),
+                               + worker_total + collab_total + 3),
+            "collaboration":collab_vectors,
             "worker":worker_vectors,
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),

@@ -38,3 +38,7 @@ import Formal.Wiring
 import Formal.WiringVectors
 import Formal.LocalAgent
 import Formal.LocalAgentVectors
+import Formal.WorkOwnership
+import Formal.WorkOwnershipVectors
+import Formal.CharterGate
+import Formal.CharterGateVectors
