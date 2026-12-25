@@ -38,3 +38,5 @@ import Formal.Wiring
 import Formal.WiringVectors
 import Formal.LocalAgent
 import Formal.LocalAgentVectors
+import Formal.TeamHost
+import Formal.TeamHostVectors

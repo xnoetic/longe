@@ -260,6 +260,12 @@ def formal():
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
+    # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
+    team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
+    team_host_cases = json.loads(team_host)["vectors"]
+    team_host_runs = [r.attrib["testName"] for r in cases if "TeamHostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(team_host_cases) != 412 or len(team_host_runs) != len(team_host_cases) or len(set(team_host_runs)) != len(team_host_cases):
+        raise ValueError("Incomplete or duplicate team-host replay")
     # D-88, D-90 (#184). Longe Worker isolation, config, taint and lifecycle decision cores.
     worker_vectors = {}
     for file, cls, expected in (("worker-isolation-vectors.json", "WorkerIsolationFormalVectorTests", 292),
@@ -275,7 +281,7 @@ def formal():
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + 3),
+                               + len(team_host_cases) + worker_total + 3),
             "worker":worker_vectors,
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
@@ -292,6 +298,7 @@ def formal():
             "liupeiReinsVectors":len(reins_cases), "liupeiReinsSha256":sha256(reins).hexdigest(),
             "turnCheckVectors":len(turn_check_cases), "turnCheckSha256":sha256(turn_check).hexdigest(),
             "coldReviewVectors":len(cold_review_cases), "coldReviewSha256":sha256(cold_review).hexdigest(),
+            "teamHostVectors":len(team_host_cases), "teamHostSha256":sha256(team_host).hexdigest(),
             "m4":m4}
 
 
