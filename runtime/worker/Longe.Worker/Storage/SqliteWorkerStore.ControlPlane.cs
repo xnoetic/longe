@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Policy;
 using Microsoft.Data.Sqlite;
 
@@ -738,7 +739,7 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT tenant_id, profile_id, current_revision, layer1_prompt, white_label_vars_json,
                    always_on_skill_ids_json, allowed_model_aliases_json, enabled_tool_names_json,
-                   content_digest, updated_at_utc
+                   content_digest, updated_at_utc, phishing_defense_mode, external_zero_permission
             FROM agent_profiles
             WHERE tenant_id = $tid AND profile_id = $pid
             """;
@@ -758,7 +759,7 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT tenant_id, profile_id, current_revision, layer1_prompt, white_label_vars_json,
                    always_on_skill_ids_json, allowed_model_aliases_json, enabled_tool_names_json,
-                   content_digest, updated_at_utc
+                   content_digest, updated_at_utc, phishing_defense_mode, external_zero_permission
             FROM agent_profiles
             WHERE tenant_id = $tid
             ORDER BY profile_id ASC
@@ -783,7 +784,7 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT tenant_id, profile_id, revision, layer1_prompt, white_label_vars_json,
                    always_on_skill_ids_json, allowed_model_aliases_json, enabled_tool_names_json,
-                   content_digest, created_at_utc
+                   content_digest, created_at_utc, phishing_defense_mode, external_zero_permission
             FROM profile_revisions
             WHERE tenant_id = $tid AND profile_id = $pid AND revision = $rev
             """;
@@ -805,7 +806,7 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT tenant_id, profile_id, revision, layer1_prompt, white_label_vars_json,
                    always_on_skill_ids_json, allowed_model_aliases_json, enabled_tool_names_json,
-                   content_digest, created_at_utc
+                   content_digest, created_at_utc, phishing_defense_mode, external_zero_permission
             FROM profile_revisions
             WHERE tenant_id = $tid AND profile_id = $pid
             ORDER BY revision DESC
@@ -845,10 +846,10 @@ public sealed partial class SqliteWorkerStore
                     INSERT INTO profile_revisions (
                         tenant_id, profile_id, revision, layer1_prompt, white_label_vars_json,
                         always_on_skill_ids_json, allowed_model_aliases_json, enabled_tool_names_json,
-                        content_digest, created_at_utc)
+                        content_digest, phishing_defense_mode, external_zero_permission, created_at_utc)
                     VALUES (
                         $tid, $pid, $rev, $l1, $vars,
-                        $skills, $aliases, $tools, $digest, $created)
+                        $skills, $aliases, $tools, $digest, $pmode, $extzero, $created)
                     """;
                 insRev.Parameters.AddWithValue("$tid", revisionRecord.TenantId);
                 insRev.Parameters.AddWithValue("$pid", revisionRecord.ProfileId);
@@ -859,6 +860,8 @@ public sealed partial class SqliteWorkerStore
                 insRev.Parameters.AddWithValue("$aliases", aliasesJson);
                 insRev.Parameters.AddWithValue("$tools", toolsJson);
                 insRev.Parameters.AddWithValue("$digest", revisionRecord.ContentDigest);
+                insRev.Parameters.AddWithValue("$pmode", (int)revisionRecord.PhishingDefenseMode);
+                insRev.Parameters.AddWithValue("$extzero", revisionRecord.ExternalZeroPermission ? 1 : 0);
                 insRev.Parameters.AddWithValue("$created", FormatUtc(revisionRecord.CreatedAtUtc));
                 await insRev.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
@@ -870,10 +873,10 @@ public sealed partial class SqliteWorkerStore
                     INSERT INTO agent_profiles (
                         tenant_id, profile_id, current_revision, layer1_prompt, white_label_vars_json,
                         always_on_skill_ids_json, allowed_model_aliases_json, enabled_tool_names_json,
-                        content_digest, updated_at_utc)
+                        content_digest, phishing_defense_mode, external_zero_permission, updated_at_utc)
                     VALUES (
                         $tid, $pid, $rev, $l1, $vars,
-                        $skills, $aliases, $tools, $digest, $updated)
+                        $skills, $aliases, $tools, $digest, $pmode, $extzero, $updated)
                     ON CONFLICT(tenant_id, profile_id) DO UPDATE SET
                         current_revision = excluded.current_revision,
                         layer1_prompt = excluded.layer1_prompt,
@@ -882,6 +885,8 @@ public sealed partial class SqliteWorkerStore
                         allowed_model_aliases_json = excluded.allowed_model_aliases_json,
                         enabled_tool_names_json = excluded.enabled_tool_names_json,
                         content_digest = excluded.content_digest,
+                        phishing_defense_mode = excluded.phishing_defense_mode,
+                        external_zero_permission = excluded.external_zero_permission,
                         updated_at_utc = excluded.updated_at_utc
                     """;
                 upsert.Parameters.AddWithValue("$tid", profile.TenantId);
@@ -893,6 +898,8 @@ public sealed partial class SqliteWorkerStore
                 upsert.Parameters.AddWithValue("$aliases", aliasesJson);
                 upsert.Parameters.AddWithValue("$tools", toolsJson);
                 upsert.Parameters.AddWithValue("$digest", profile.ContentDigest);
+                upsert.Parameters.AddWithValue("$pmode", (int)profile.PhishingDefenseMode);
+                upsert.Parameters.AddWithValue("$extzero", profile.ExternalZeroPermission ? 1 : 0);
                 upsert.Parameters.AddWithValue("$updated", FormatUtc(profile.UpdatedAtUtc));
                 await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
@@ -1254,6 +1261,31 @@ public sealed partial class SqliteWorkerStore
         await upgrade.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    // Databases written before #237 (R-14) added profile phishing-defense policy columns.
+    private static async Task UpgradeAgentProfilesAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        foreach (var table in new[] { "agent_profiles", "profile_revisions" })
+        {
+            await using var probeMode = conn.CreateCommand();
+            probeMode.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = 'phishing_defense_mode'";
+            if ((long)(await probeMode.ExecuteScalarAsync(ct).ConfigureAwait(false))! == 0)
+            {
+                await using var alter = conn.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN phishing_defense_mode INTEGER NOT NULL DEFAULT 0";
+                await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await using var probeExt = conn.CreateCommand();
+            probeExt.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = 'external_zero_permission'";
+            if ((long)(await probeExt.ExecuteScalarAsync(ct).ConfigureAwait(false))! == 0)
+            {
+                await using var alter = conn.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN external_zero_permission INTEGER NOT NULL DEFAULT 0";
+                await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+        }
+    }
+
     // --- Readers ---
 
     private static WorkerDecisionRecord ReadDecision(SqliteDataReader reader) =>
@@ -1312,7 +1344,9 @@ public sealed partial class SqliteWorkerStore
             AllowedModelAliases: JsonSerializer.Deserialize<string[]>(reader.GetString(6), CoreDigest.Json) ?? [],
             EnabledToolNames: JsonSerializer.Deserialize<string[]>(reader.GetString(7), CoreDigest.Json) ?? [],
             ContentDigest: reader.GetString(8),
-            UpdatedAtUtc: ParseUtc(reader.GetString(9)));
+            UpdatedAtUtc: ParseUtc(reader.GetString(9)),
+            PhishingDefenseMode: (PhishingDefenseMode)reader.GetInt32(10),
+            ExternalZeroPermission: reader.GetInt64(11) != 0);
 
     private static WorkerProfileRevisionRecord ReadProfileRevision(SqliteDataReader reader) =>
         new(
@@ -1326,7 +1360,9 @@ public sealed partial class SqliteWorkerStore
             AllowedModelAliases: JsonSerializer.Deserialize<string[]>(reader.GetString(6), CoreDigest.Json) ?? [],
             EnabledToolNames: JsonSerializer.Deserialize<string[]>(reader.GetString(7), CoreDigest.Json) ?? [],
             ContentDigest: reader.GetString(8),
-            CreatedAtUtc: ParseUtc(reader.GetString(9)));
+            CreatedAtUtc: ParseUtc(reader.GetString(9)),
+            PhishingDefenseMode: (PhishingDefenseMode)reader.GetInt32(10),
+            ExternalZeroPermission: reader.GetInt64(11) != 0);
 
     private static WorkerModelProviderRecord ReadModelProvider(SqliteDataReader reader) =>
         new(

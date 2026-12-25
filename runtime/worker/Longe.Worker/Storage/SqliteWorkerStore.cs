@@ -274,6 +274,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     allowed_model_aliases_json TEXT NOT NULL DEFAULT '[]',
                     enabled_tool_names_json TEXT NOT NULL DEFAULT '[]',
                     content_digest TEXT NOT NULL DEFAULT '',
+                    phishing_defense_mode INTEGER NOT NULL DEFAULT 0,
+                    external_zero_permission INTEGER NOT NULL DEFAULT 0,
                     updated_at_utc TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, profile_id)
                 );
@@ -288,6 +290,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     allowed_model_aliases_json TEXT NOT NULL DEFAULT '[]',
                     enabled_tool_names_json TEXT NOT NULL DEFAULT '[]',
                     content_digest TEXT NOT NULL DEFAULT '',
+                    phishing_defense_mode INTEGER NOT NULL DEFAULT 0,
+                    external_zero_permission INTEGER NOT NULL DEFAULT 0,
                     created_at_utc TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, profile_id, revision)
                 );
@@ -460,6 +464,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await UpgradeRoutineTablesAsync(conn, ct).ConfigureAwait(false);
             await UpgradeEnterpriseMcpToolsAsync(conn, ct).ConfigureAwait(false);
+            await UpgradeAgentProfilesAsync(conn, ct).ConfigureAwait(false);
             initialized = true;
         }
         finally

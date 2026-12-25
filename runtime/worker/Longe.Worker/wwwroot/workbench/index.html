@@ -121,6 +121,14 @@
               <button type="button" id="undoMemoryBtn" class="btn outline" data-testid="undo-memory-btn" data-needs-auth>一键撤销</button>
               <button type="button" id="dismissMemoryToastBtn" class="btn ghost square" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
             </section>
+            <section id="phishingBanner" class="notice" role="alert" data-testid="phishing-banner" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+              <div class="notice-body">
+                <p id="phishingBannerText" data-testid="phishing-banner-text"></p>
+              </div>
+              <button type="button" id="phishingConfirmBtn" class="btn outline" data-testid="phishing-confirm-btn" hidden>确认仍要发送</button>
+              <button type="button" id="phishingDismissBtn" class="btn ghost" data-testid="phishing-dismiss-btn">返回修改</button>
+            </section>
             <div id="skippedMemoryBanner" class="notice quiet" role="status" data-testid="skipped-memory-banner" hidden></div>
             <p id="composerNote" class="note" role="alert" data-testid="composer-note"></p>
             <div id="slashSkillsBar" class="slash-bar" data-testid="slash-skills-bar" hidden></div>

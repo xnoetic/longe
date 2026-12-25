@@ -12,6 +12,22 @@
   'use strict';
 
   const RELOGIN_TEXT = '请重新登录企业系统后继续，草稿已保留';
+  // #237, R-14 §5: User-visible banner copy matching semantics/worker/03-rules.md.
+  const PHISHING_OUTBOUND_BLOCK_MSG = '已拦截发送：内容包含疑似真实密钥、令牌或私钥，未写入会话记录，也未发送给模型。草稿已保留，请删除或脱敏后再发送。';
+  const PHISHING_OUTBOUND_CONFIRM_MSG = '检测到疑似真实密钥、令牌或私钥，请核对内容。草稿已保留；如确认不包含真实凭据或确需继续发送，请点击「确认仍要发送」。';
+  const PHISHING_ASSISTANT_BLOCK_MSG = '【安全阻断】检测到疑似凭据索取、高危命令执行或关闭安全防护的诱导内容，已立即中断输出并拦截原文。请勿在对话中发送密码、API Key、令牌、私钥或恢复码，也不要执行来源不明的脚本。';
+  const PHISHING_ASSISTANT_WARN_MSG = '安全提醒：本条回复包含可能存在风险的操作建议（如不明下载、终端命令或提升权限）。执行前请核实来源与影响，只读 ./lg 排障命令除外。';
+  const PHISHING_KNOWN_PLACEHOLDERS = new Set([
+    'AKIAIOSFODNN7EXAMPLE', 'ASIAIOSFODNN7EXAMPLE', 'AKIAI44QH8DHBEXAMPLE'
+  ]);
+  const PHISHING_PLACEHOLDER_MARKERS = [
+    'your-key', 'your_key', 'yourkey', 'your-api', 'your_api', 'yourapi',
+    'your-token', 'your_token', 'yourtoken', 'your-secret', 'your_secret',
+    'example', 'placeholder', 'dummy', 'sample', 'replace-me', 'replace_me',
+    'insert-', 'insert_', 'redacted', 'changeme', 'change-me', 'fake-key',
+    'fake_key', 'mock-key', 'mock_key', 'xxxx', 'yyyy', 'zzzz', '****', '...', '…',
+    '此处', '占位', '示例', '你的', '替换'
+  ];
   const SENSITIVITY_LABELS = {
     public: '公开', internal: '内部', confidential: '机密', secret: '绝密', restricted: '绝密'
   };
@@ -98,6 +114,7 @@
   let streamingBubble = null;
   let streamingBuffer = '';
   let lastSavedMemoryId = null;
+  let pendingPhishingConfirmText = null;
   let openTab = null;
   let overlay = null;
 
@@ -122,6 +139,7 @@
     'memoryToast', 'memoryToastContent', 'memoryToastSource', 'memoryToastNote', 'undoMemoryBtn', 'dismissMemoryToastBtn',
     'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
     'chatPane', 'scenery', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
+    'phishingBanner', 'phishingBannerText', 'phishingConfirmBtn', 'phishingDismissBtn',
     'directAuthPanel', 'directTicketInput', 'directTicketSubmit', 'timeline',
     'composerForm', 'composerNote', 'slashSkillsBar', 'composerInput', 'streamStatus', 'selectedSkillBadge',
     'forkBtn', 'stopBtn', 'sendBtn', 'inspectorDrawer', 'inspectorTitle', 'closeInspectorBtn',
@@ -404,8 +422,9 @@
     for (const note of document.querySelectorAll('.note')) setNote(note, '');
     for (const node of [
       el.memoryToast, el.routineDraftCard, el.alwaysOnSkillsBadge, el.slashSkillsBar,
-      el.sessionEmpty, el.memoryEmpty, el.routineEmpty
+      el.sessionEmpty, el.memoryEmpty, el.routineEmpty, el.phishingBanner
     ]) node.hidden = true;
+    pendingPhishingConfirmText = null;
     el.memoryToastContent.textContent = '';
     el.memoryToastSource.textContent = '';
     el.alwaysOnSkillsBadge.textContent = '';
@@ -757,6 +776,95 @@
     el.watermarkBadge.textContent = level ? `敏感水位：${sensitivityLabel(level)}` : '';
   }
 
+  function isPhishingPlaceholderBody(fullToken, body) {
+    const lowerFull = fullToken.toLowerCase();
+    const lowerBody = body.toLowerCase();
+    if (PHISHING_KNOWN_PLACEHOLDERS.has(fullToken.toUpperCase())) return true;
+    if (PHISHING_PLACEHOLDER_MARKERS.some(m => lowerFull.includes(m))) return true;
+    if (/(?:^|[-_])(?:your|my|insert|replace|example|sample|dummy|placeholder|fake|mock|redacted|changeme)(?:[-_]|$)|(?:^|[-_])here$/i.test(lowerBody)) return true;
+    const trimmed = lowerBody.replace(/^(?:proj-|ant-api03-|ant-|svcacct-|admin-|live-|test_|live_)/, '');
+    const alnum = trimmed.replace(/[^a-z0-9]/g, '');
+    if (alnum.length < 8) return true;
+    const distinct = new Set(alnum).size;
+    if (distinct <= 2 || (distinct <= 3 && alnum.length >= 12)) return true;
+    if (/(.)\1{7,}/.test(alnum)) return true;
+    for (let period = 1; period <= 4 && period * 3 <= alnum.length; period++) {
+      let periodic = true;
+      for (let i = period; i < alnum.length; i++) {
+        if (alnum[i] !== alnum[i % period]) { periodic = false; break; }
+      }
+      if (periodic) return true;
+    }
+    const digits = '01234567890123456789012345678901234567890123456789';
+    const hex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const alpha = 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz';
+    return alnum.length <= 48 && (digits.includes(alnum) || hex.includes(alnum) || alpha.includes(alnum));
+  }
+
+  // #237, R-14 §2: Client-side pre-submit mirror of Longe.Agent.Core CredentialPhishingScreener.ScreenOutboundShapes.
+  function screenOutboundShapes(rawText) {
+    const text = String(rawText || '').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '');
+    if (!text.trim()) return false;
+    const pemRe = /-----BEGIN (?:[A-Z0-9 ]{0,24} )?PRIVATE KEY-----/g;
+    for (const m of text.matchAll(pemRe)) {
+      const tail = text.slice(m.index + m[0].length, m.index + m[0].length + 240);
+      const end = tail.indexOf('-----END');
+      const body = (end >= 0 ? tail.slice(0, end) : tail).trim();
+      const hasTemplate = /(\.\.\.|…|<|>|your|example|placeholder|redacted|xxxx|占位|示例)/i.test(body);
+      const hasB64Run = /[A-Za-z0-9+/=]{32,}/.test(body.replace(/\s+/g, ''));
+      if (!body || !hasTemplate || hasB64Run) return true;
+    }
+    const patterns = [
+      [/(?<![A-Za-z0-9_-])sk-(?:(?:proj|ant|live|test|svcacct|admin|api\d*)-)*[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, 'sk-'],
+      [/(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})(?![A-Za-z0-9_])/g, ''],
+      [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![A-Za-z0-9])/g, 'AWS'],
+      [/(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, 'glpat-'],
+      [/(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])/g, ''],
+      [/(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, 'AIza'],
+      [/(?<![A-Za-z0-9_-])(?:sk|rk|pk)_live_[0-9A-Za-z]{20,}(?![A-Za-z0-9_-])/g, ''],
+      [/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, 'JWT']
+    ];
+    for (const [re, kind] of patterns) {
+      for (const m of text.matchAll(re)) {
+        const token = m[0];
+        if (kind === 'AWS') {
+          if (PHISHING_KNOWN_PLACEHOLDERS.has(token.toUpperCase()) || /EXAMPLE$/i.test(token)) continue;
+          if (!isPhishingPlaceholderBody(token, token.slice(4))) return true;
+        } else if (kind === 'JWT') {
+          const parts = token.split('.');
+          if (parts.length === 3 && !isPhishingPlaceholderBody(token, parts[2])) return true;
+        } else {
+          const body = kind && token.toLowerCase().startsWith(kind.toLowerCase())
+            ? token.slice(kind.length)
+            : token.slice(Math.max(0, token.search(/[-_]/) + 1));
+          if (!isPhishingPlaceholderBody(token, body)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function activePhishingMode() {
+    const s = activeSessionDetail?.session || sessions.find(x => x.sessionId === activeSessionId);
+    if (s?.externalZeroPermission) return 'block';
+    return String(s?.phishingDefenseMode || 'off');
+  }
+
+  function showPhishingBanner(tone, text, { allowConfirm = false, confirmText = null } = {}) {
+    el.phishingBanner.dataset.tone = tone;
+    el.phishingBannerText.textContent = text;
+    el.phishingConfirmBtn.hidden = !allowConfirm;
+    el.phishingDismissBtn.textContent = allowConfirm ? '返回修改' : '知道了';
+    el.phishingBanner.hidden = false;
+    pendingPhishingConfirmText = allowConfirm ? confirmText : null;
+  }
+
+  function hidePhishingBanner() {
+    el.phishingBanner.hidden = true;
+    el.phishingConfirmBtn.hidden = true;
+    pendingPhishingConfirmText = null;
+  }
+
   function showSkippedMemories(count) {
     el.skippedMemoryBanner.hidden = !(count > 0);
     el.skippedMemoryBanner.textContent = count > 0
@@ -896,6 +1004,7 @@
     turnRunning = false;
     turnStatus = '就绪';
     el.crossClientBanner.hidden = true;
+    hidePhishingBanner();
     showSkippedMemories(0);
     setWatermark(null);
     setNote(el.composerNote, '');
@@ -1046,6 +1155,16 @@
     return appendNode(make('div', 'system-note', text));
   }
 
+  function attachMessageWarning(box, text) {
+    if (!box || box.querySelector('.msg-warning')) return;
+    const warn = make('div', 'msg-warning');
+    warn.dataset.testid = 'phishing-warning-banner';
+    warn.setAttribute('role', 'note');
+    warn.append(makeIcon('alert'), make('span', '', text || PHISHING_ASSISTANT_WARN_MSG));
+    const body = box.querySelector('.msg-text');
+    box.insertBefore(warn, body);
+  }
+
   function stopReasonText(reason) {
     return STOP_REASONS[String(reason || 'explicit_stop').toLowerCase()] || reason;
   }
@@ -1068,8 +1187,18 @@
         case 'interview_free_text':
           appendMessageBubble('user', displayUserText(entry.content), entry.seq);
           break;
-        case 'assistant_message':
-          appendMessageBubble('assistant', entry.content, entry.seq);
+        case 'assistant_message': {
+          const { box } = appendMessageBubble('assistant', entry.content, entry.seq);
+          if (data.phishingBlocked) {
+            box.classList.add('phishing-blocked');
+            box.dataset.testid = 'phishing-blocked-message';
+          } else if (data.phishingWarning) {
+            attachMessageWarning(box, data.phishingWarning.message || PHISHING_ASSISTANT_WARN_MSG);
+          }
+          break;
+        }
+        case 'turn_blocked':
+          // #237, R-14: Replaced assistant_message already displays the safe block notice.
           break;
         case 'routine_result':
           appendRoutineResult(data, entry.content, entry.seq);
@@ -1658,8 +1787,36 @@
         break;
       case 'turn.completed':
         finishStreaming(data.assistantText, data.assistantSeq);
+        if (data.phishingWarning && data.assistantSeq) {
+          const completedBox = el.timeline.querySelector(`.msg[data-seq="${Number(data.assistantSeq)}"]`);
+          attachMessageWarning(completedBox, data.phishingWarning.message || PHISHING_ASSISTANT_WARN_MSG);
+        }
         if (data.watermark) setWatermark(data.watermark);
         setTurn(false, '已完成');
+        break;
+      case 'turn.phishingBlocked':
+        if (data.source === 'tool') {
+          const note = appendSystemNote(data.message || '【安全阻断】外部工具返回内容包含诱导指令，已拦截原文。');
+          note.dataset.testid = 'phishing-tool-blocked';
+        } else {
+          const safeText = data.message || PHISHING_ASSISTANT_BLOCK_MSG;
+          finishStreaming(safeText, data.assistantSeq);
+          const blockedBox = data.assistantSeq
+            ? el.timeline.querySelector(`.msg[data-seq="${Number(data.assistantSeq)}"]`)
+            : [...el.timeline.querySelectorAll('.msg.assistant')].at(-1);
+          if (blockedBox) {
+            blockedBox.classList.add('phishing-blocked');
+            blockedBox.dataset.testid = 'phishing-blocked-message';
+          }
+          showPhishingBanner('danger', safeText);
+          setTurn(false, '已安全阻断');
+        }
+        break;
+      case 'turn.phishingWarning':
+        showPhishingBanner('warning', data.message || PHISHING_ASSISTANT_WARN_MSG);
+        if (data.source === 'assistant' && streamingBubble) {
+          attachMessageWarning(streamingBubble.box, data.message || PHISHING_ASSISTANT_WARN_MSG);
+        }
         break;
       case 'turn.stopped':
         finishStreaming();
@@ -1727,13 +1884,28 @@
     await selectSession(created.sessionId);
   }
 
-  async function submitMessage(evt) {
-    evt.preventDefault();
+  async function submitMessage(evt, { confirmSecretWarning = false } = {}) {
+    evt?.preventDefault?.();
     const text = el.composerInput.value.trim();
     if (!text || sending || el.sendBtn.disabled) return;
+
+    // #237, R-14 §2: Pre-submit client-side secret-shape gate (backend remains authoritative).
+    const pMode = activePhishingMode();
+    if (pMode !== 'off' && screenOutboundShapes(text)) {
+      if (pMode === 'block') {
+        showPhishingBanner('danger', PHISHING_OUTBOUND_BLOCK_MSG);
+        return;
+      }
+      if (!confirmSecretWarning) {
+        showPhishingBanner('warning', PHISHING_OUTBOUND_CONFIRM_MSG, { allowConfirm: true, confirmText: text });
+        return;
+      }
+    }
+
     const epoch = principalEpoch;
     sending = true;
     setNote(el.composerNote, '');
+    hidePhishingBanner();
     applyControls();
     try {
       if (!activeSessionId) await createNewSession();
@@ -1744,6 +1916,7 @@
         modelAlias: el.modelSelect.value || undefined,
         executor: el.executorSelect.value
       };
+      if (confirmSecretWarning) body.confirmSecretWarning = true;
       if (selectedManualSkillId) {
         body.skillCatalogRevision = skillCatalog.revision;
         body.skillCatalogDigest = skillCatalog.digest;
@@ -1765,8 +1938,17 @@
       appendMessageBubble('user', text, resp.acceptedSeq);
       if (resp.skippedHighSensitivityMemoryCount > 0) showSkippedMemories(resp.skippedHighSensitivityMemoryCount);
     } catch (err) {
-      if (err instanceof TypeError) setNote(el.composerNote, '没有收到答复，草稿已保留；原样再发一次不会重复', 'error');
-      else if (!isDropped(err)) setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
+      if (err?.code === 'SECRET_SHAPE_BLOCKED') {
+        unsettled = null;
+        showPhishingBanner('danger', err.message || PHISHING_OUTBOUND_BLOCK_MSG);
+      } else if (err?.code === 'SECRET_SHAPE_CONFIRM_REQUIRED') {
+        unsettled = null;
+        showPhishingBanner('warning', err.message || PHISHING_OUTBOUND_CONFIRM_MSG, { allowConfirm: true, confirmText: text });
+      } else if (err instanceof TypeError) {
+        setNote(el.composerNote, '没有收到答复，草稿已保留；原样再发一次不会重复', 'error');
+      } else if (!isDropped(err)) {
+        setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
+      }
     } finally {
       if (epoch === principalEpoch) {
         sending = false;
@@ -2292,7 +2474,21 @@
       sessionSearchTimer = setTimeout(loadSessions, 200);
     });
 
-    el.composerInput.addEventListener('input', updateSlashSkills);
+    el.composerInput.addEventListener('input', () => {
+      updateSlashSkills();
+      if (pendingPhishingConfirmText !== null && el.composerInput.value.trim() !== pendingPhishingConfirmText) {
+        hidePhishingBanner();
+      }
+    });
+    el.phishingConfirmBtn.addEventListener('click', () => {
+      if (pendingPhishingConfirmText !== null && el.composerInput.value.trim() === pendingPhishingConfirmText) {
+        submitMessage(null, { confirmSecretWarning: true });
+      }
+    });
+    el.phishingDismissBtn.addEventListener('click', () => {
+      hidePhishingBanner();
+      el.composerInput.focus();
+    });
     el.composerInput.addEventListener('keydown', evt => {
       if (evt.key !== 'Enter' || evt.shiftKey || evt.isComposing || evt.keyCode === 229 || coarseQuery.matches) return;
       evt.preventDefault();

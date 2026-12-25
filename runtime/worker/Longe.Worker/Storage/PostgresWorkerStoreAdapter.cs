@@ -210,6 +210,8 @@ public static class PostgresWorkerStoreSchema
             allowed_model_aliases_json TEXT NOT NULL DEFAULT '[]',
             enabled_tool_names_json TEXT NOT NULL DEFAULT '[]',
             content_digest TEXT NOT NULL DEFAULT '',
+            phishing_defense_mode INT NOT NULL DEFAULT 0,
+            external_zero_permission BOOLEAN NOT NULL DEFAULT FALSE,
             updated_at_utc TIMESTAMPTZ NOT NULL,
             PRIMARY KEY (tenant_id, profile_id)
         );
@@ -224,6 +226,8 @@ public static class PostgresWorkerStoreSchema
             allowed_model_aliases_json TEXT NOT NULL DEFAULT '[]',
             enabled_tool_names_json TEXT NOT NULL DEFAULT '[]',
             content_digest TEXT NOT NULL DEFAULT '',
+            phishing_defense_mode INT NOT NULL DEFAULT 0,
+            external_zero_permission BOOLEAN NOT NULL DEFAULT FALSE,
             created_at_utc TIMESTAMPTZ NOT NULL,
             PRIMARY KEY (tenant_id, profile_id, revision)
         );

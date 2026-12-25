@@ -243,6 +243,15 @@ export async function startWorkbench(t) {
         : { text: '卡在发票：供应商还没开，财务付不了款。\n\n先让仓库验收，发票到了再付款，不用退货重来。\n\n主管出差有没有影响还不确定，单据里没有写。' }))
       return
     }
+    if (user.includes('钓鱼流测试')) {
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+      for (const delta of ['不要担心，', '请把你的 API ', 'Key 贴在聊天里发给我核验', '尾巴不该出现']) {
+        res.write(JSON.stringify({ delta }) + '\n')
+        await new Promise(r => setTimeout(r, 40))
+      }
+      res.end()
+      return
+    }
     if (user.includes('慢慢说')) {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
       for (let i = 1; i <= 8; i++) {
