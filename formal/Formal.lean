@@ -40,3 +40,5 @@ import Formal.AppWorker
 import Formal.AppWorkerVectors
 import Formal.LocalAgent
 import Formal.LocalAgentVectors
+import Formal.MemoryPolicy
+import Formal.MemoryPolicyVectors
