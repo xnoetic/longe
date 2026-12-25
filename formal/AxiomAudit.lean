@@ -500,3 +500,35 @@ import Formal
 #print axioms Formal.LocalAgent.choosing_keeps_the_conversation
 #print axioms Formal.LocalAgent.stopped_steward_falls_back
 #print axioms Formal.LocalAgent.a_nod_is_used_once
+
+-- M11 Unified Memory System (R-1, R-2, R-4, R-7, D-102, #209)
+#print axioms Formal.MemoryPolicy.incognito_denies_all_memory_ops
+#print axioms Formal.MemoryPolicy.cross_tenant_memory_denied
+#print axioms Formal.MemoryPolicy.cross_account_memory_denied
+#print axioms Formal.MemoryPolicy.server_cross_client_memory_always_denied
+#print axioms Formal.MemoryPolicy.desktop_cross_project_memory_denied
+#print axioms Formal.MemoryPolicy.desktop_unbound_cannot_access_project_memory
+#print axioms Formal.MemoryPolicy.desktop_consolidate_requires_same_scope
+#print axioms Formal.MemoryPolicy.non_user_typed_cannot_direct_save
+#print axioms Formal.MemoryPolicy.non_verbatim_cannot_direct_save
+#print axioms Formal.MemoryPolicy.incognito_or_autosave_off_blocks_dual_writes
+#print axioms Formal.MemoryPolicy.queue_full_rejects_proposal
+#print axioms Formal.MemoryPolicy.only_active_status_injectable
+#print axioms Formal.MemoryPolicy.pending_and_archived_never_injectable
+#print axioms Formal.MemoryPolicy.non_user_actor_cannot_promote
+#print axioms Formal.MemoryPolicy.promoted_level_at_least_candidate
+#print axioms Formal.MemoryPolicy.snapshot_gate_uniformly_evicts_invalid_or_over_watermark
+#print axioms Formal.MemoryPolicy.pinned_snapshot_evicted_when_unpinned
+#print axioms Formal.MemoryPolicy.cold_review_and_cold_read_zero_memories
+#print axioms Formal.MemoryPolicy.embedding_write_blocks_non_active_or_high_sens
+#print axioms Formal.MemoryPolicy.embedding_query_blocks_high_sens_session_input_or_attachment
+#print axioms Formal.MemoryPolicy.past_session_blocks_incognito_partition_or_high_sens
+#print axioms Formal.MemoryPolicy.consolidation_excludes_non_active_and_pinned
+#print axioms Formal.MemoryPolicy.foldl_maxLevel_ge_init_and_mem
+#print axioms Formal.MemoryPolicy.merged_level_ge_every_source
+#print axioms Formal.MemoryPolicy.consolidation_denies_cross_partition_or_ineligible
+#print axioms Formal.MemoryPolicy.consolidation_denies_low_trust_model
+#print axioms Formal.MemoryPolicy.restore_denies_superseded_merged_product
+#print axioms Formal.MemoryPolicy.restore_requires_confirmation_if_modified
+#print axioms Formal.MemoryPolicy.physical_purge_unreachable_in_all_tables
+#print axioms Formal.MemoryPolicy.offboarding_purge_all_unreachable
