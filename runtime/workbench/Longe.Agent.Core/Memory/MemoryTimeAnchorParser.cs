@@ -124,18 +124,26 @@ public static partial class MemoryTimeAnchorParser
 
         var merged = new List<OriginAnchorEntry>(fresh.Anchors.Count);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var anyPreserved = false;
         foreach (var entry in fresh.Anchors)
         {
-            var resolved = priorByPhrase.TryGetValue(entry.Phrase, out var preservedDate)
-                ? preservedDate
-                : entry.ResolvedDate;
+            string resolved;
+            if (priorByPhrase.TryGetValue(entry.Phrase, out var preservedDate))
+            {
+                resolved = preservedDate;
+                anyPreserved = true;
+            }
+            else
+            {
+                resolved = entry.ResolvedDate;
+            }
             var key = $"{entry.Phrase}\u0000{resolved}";
             if (seen.Add(key))
                 merged.Add(new OriginAnchorEntry(entry.Phrase, resolved));
         }
 
-        var baseDate = !string.IsNullOrWhiteSpace(previous?.BaseDate) ? previous!.BaseDate : fresh.BaseDate;
-        var tz = !string.IsNullOrWhiteSpace(previous?.TimeZoneId) ? previous!.TimeZoneId : fresh.TimeZoneId;
+        var baseDate = anyPreserved && !string.IsNullOrWhiteSpace(previous?.BaseDate) ? previous!.BaseDate : fresh.BaseDate;
+        var tz = anyPreserved && !string.IsNullOrWhiteSpace(previous?.TimeZoneId) ? previous!.TimeZoneId : fresh.TimeZoneId;
         return new OriginAnchorMetadata(baseDate, tz, merged);
     }
 
