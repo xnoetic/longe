@@ -13,8 +13,10 @@
 | M9 | Agent 协作与狗粮闭环 | | 计划中 |
 | M10 | Longe Worker 服务端运行时 | | 进行中 |
 | M11 | 统一记忆系统 | | 进行中 |
+| M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | | 计划中 |
+| M13 | 团队主机与端到端远程接入 | | 计划中 |
 
-依赖和退出条件见[构建顺序](../docs/build-order.md)、[应用架构 v2](../docs/app-architecture.md) 第 7 节、[Longe Worker 设计](../docs/longe-worker.md)与[统一记忆系统设计](../docs/memory-system.md)。
+依赖和退出条件见[构建顺序](../docs/build-order.md)、[应用架构 v2](../docs/app-architecture.md) 第 7 节、[桌面客户端规划](../docs/desktop-app-plan.md)、[Longe Worker 设计](../docs/longe-worker.md)与[统一记忆系统设计](../docs/memory-system.md)。GitHub 里程碑编号现已与本表 `M1` 至 `M13` 一一对应。
 
 M4 至 M9 是 [D-73](decisions.md) 改过的编号。D-67 及以前的裁定、已经合并的 PR 和已有的讨论写的是旧号，按下表对照。
 

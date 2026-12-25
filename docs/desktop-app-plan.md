@@ -488,7 +488,7 @@ XP 的第 ⑨ 项和交付规范是按服务端产品写的（镜像、演示实
 | **P3 · 签名、公证和更新** | 打包和签名脚本，接入 Sparkle，更新提示，有事在办时的保护，本机更新源演练，撤回演练，发布记录。 | 5.3 的验收命令全过。本机更新源上从旧版升到新版，会话、模型设置、钥匙串条目和已装应用都在，钥匙串不重复弹窗。公开上传另行授权。 |
 | **P4 · NativeAOT 和 Intel** | 3.4。按需补 `osx-x64`。 | 前后对比的数字。整包不带 JIT 权限并通过公证，还要看 2.9 的两件事怎么定。 |
 
-按 D-76 第五点，现在只合本稿，不开工，排进哪个里程碑并入 #112 的里程碑安排。D-73 的 M4 至 M9 里还没有桌面客户端。相关的在办事项：[#31](https://github.com/xnoetic/longe/issues/31)（W14，各端实机启动、离线、升级与恢复）、[#53](https://github.com/xnoetic/longe/issues/53)（M3，真实桌面复核）、[#51](https://github.com/xnoetic/longe/issues/51)（S-11）。
+按 D-76 第五点，原规划稿合入时未在 D-73 的 M4 至 M9 内排期；现已单列规划里程碑 [M12 · 原生桌面外壳、二期 NativeAOT 与性能基线](https://github.com/xnoetic/longe/milestone/12)（[任务索引 #245](https://github.com/xnoetic/longe/issues/245)），并补充 PR-0 真实大库性能基线与 P4 全路由契约覆盖门禁，具体开工时机、第 9 节待裁定项与公开发行上传仍待所有者确认。相关的在办事项：[#31](https://github.com/xnoetic/longe/issues/31)（W14，各端实机启动、离线、升级与恢复）、[#53](https://github.com/xnoetic/longe/issues/53)（M3，真实桌面复核）、[#51](https://github.com/xnoetic/longe/issues/51)（S-11）。
 
 ## 8. 风险
 

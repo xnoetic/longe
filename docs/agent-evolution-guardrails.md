@@ -2,7 +2,7 @@
 
 [默认 Agent](agent.md) · [构建顺序](build-order.md) · [旧仓模块的去留](legacy-modules.md) · [M9 总纲 #66](https://github.com/xnoetic/longe/issues/66) · [M7 复用清单 #125](https://github.com/xnoetic/longe/issues/125)
 
-**状态：前置设计约束（未改动现有语义裁定）。** 本文在 [M7 · 用户本机 Agent](https://github.com/xnoetic/longe/milestone/8) 与 [M9 · Agent 协作与狗粮闭环](https://github.com/xnoetic/longe/milestone/4) 正式开工前，提前写死五类反退化护栏，防止 M2/M3 已经验证过的安全与诚实边界在接入外部执行者、AI 审批器、看门狗与多 Agent 协作后被稀释或放大出错。涉及修订现有规则或新增产品含义的条目，仍在落地前交由负责人裁定并记入 [项目裁定](../semantics/decisions.md)。
+**状态：前置设计约束（未改动现有语义裁定）。** 本文在 [M7 · 用户本机 Agent](https://github.com/xnoetic/longe/milestone/7) 与 [M9 · Agent 协作与狗粮闭环](https://github.com/xnoetic/longe/milestone/9) 正式开工前，提前写死五类反退化护栏，防止 M2/M3 已经验证过的安全与诚实边界在接入外部执行者、AI 审批器、看门狗与多 Agent 协作后被稀释或放大出错。涉及修订现有规则或新增产品含义的条目，仍在落地前交由负责人裁定并记入 [项目裁定](../semantics/decisions.md)。
 
 ## 贯穿全篇的产品前提：诚实边界，不设隐形门禁
 
