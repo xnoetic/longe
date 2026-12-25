@@ -40,7 +40,8 @@
   - [HostJsonContext.cs](../../host/Longe.Host/HostJsonContext.cs)（`Longe.Host`，`Strict` / `Compact` / `Web` 三档）
 - 修复两处真实运行时/AOT 缺陷：
   1. `TerminalRoutes.cs` 的 `/api/terminal/follow` 显式转为 `RequestDelegate`，消除 ASP.NET Core RequestDelegateGenerator 的 `CS9144` 拦截器签名不匹配；
-  2. `ApplicationServices.Catalogue()` 从匿名 `object[]` 改为强类型 `CatalogueEntry[]` 并在 `HostJsonContext` 注册（双轨对拍实测中捕获并修复原 `GET /api/catalogue` 500 故障）。
+  2. `ApplicationServices.Catalogue()` 从匿名 `object[]` 改为强类型 `CatalogueEntry[]` 并在 `HostJsonContext` 注册（双轨对拍实测中捕获并修复原 `GET /api/catalogue` 500 故障）；
+  3. 全仓浏览器验收 `S-19..S-24` 捕获并修复 `Longe.Core` 中 5 处匿名 `HostError`/`Offer` `Detail` 载荷，改为强类型记录（`IncompatibleContractDetail`、`DeveloperModeRefusalDetail`、`DataVersionChangedDetail`），并在 `HostJsonContext` 注册全部明细数组类型（`TakeoverLine[]`、`DependencyIssue[]`、`AppRef[]`、`string`）及将 `ErrorDetailPayload.Detail` 收敛为 `JsonElement`。
 - 修复 `Program.cs` 中 `Assembly.Location` 的 `IL3000` 告警（改用 `Path.Combine(AppContext.BaseDirectory, "Longe.Host.dll")`）。
 - `DocumentService.cs` 迁移到 `AgentJsonContext` 后按仓内惯例通过 `build/PrepareBundledApp -- --write --rotate-development-fixture` 轮换开发目录签名。
 

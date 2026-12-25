@@ -14,7 +14,8 @@ internal static class LocalServer
         detail == null
             ? Results.Json(new ErrorPayload(code), HostJsonContext.Strict.ErrorPayload, statusCode: status)
             : detail is string s
-                ? Results.Json(new ErrorDetailPayload(code, s), HostJsonContext.Strict.ErrorDetailPayload, statusCode: status)
+                ? Results.Json(new ErrorDetailPayload(code, JsonSerializer.SerializeToElement(s, HostJsonContext.Strict.String)),
+                    HostJsonContext.Strict.ErrorDetailPayload, statusCode: status)
                 : Results.Json(new ErrorDetailPayload(code, JsonSerializer.SerializeToElement(detail, HostJsonContext.ResolveStrict(detail.GetType()))),
                     HostJsonContext.Strict.ErrorDetailPayload, statusCode: status);
 

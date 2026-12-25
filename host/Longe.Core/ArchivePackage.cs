@@ -134,11 +134,9 @@ public sealed partial class VerifiedPackage
         verdict.Code switch
         {
             "UNSUPPORTED_DECLARATION" => new HostError(verdict.Code,400,verdict.Detail.ToArray()),
-            "INCOMPATIBLE" => new HostError(verdict.Code,400,new
-            {
-                required = app?.Contract,
-                supported = host.Contracts.Select(c => c.Version.ToString()).ToArray()
-            }),
+            "INCOMPATIBLE" => new HostError(verdict.Code,400,new IncompatibleContractDetail(
+                app?.Contract,
+                host.Contracts.Select(c => c.Version.ToString()).ToArray())),
             _ => new HostError(verdict.Code,400)
         };
 

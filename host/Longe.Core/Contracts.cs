@@ -28,6 +28,10 @@ public sealed record HostState(
 
 public sealed record DraftEdit(string Text, long Revision, long Generation);
 
+public sealed record IncompatibleContractDetail(string? Required, string[] Supported);
+public sealed record DeveloperModeRefusalDetail(bool DeveloperMode);
+public sealed record DataVersionChangedDetail(int? Current, int Candidate);
+
 public sealed class HostError(string code, int httpStatus = 409, object? detail = null) : Exception(code)
 {
     public string Code { get; } = code;

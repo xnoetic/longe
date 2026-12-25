@@ -8,7 +8,7 @@ namespace Longe.Host;
 
 internal sealed record EndpointRecord(int Port, string Instance);
 internal sealed record ErrorPayload(string Code);
-internal sealed record ErrorDetailPayload(string Code, object? Detail);
+internal sealed record ErrorDetailPayload(string Code, JsonElement Detail);
 internal sealed record HealthPayload(bool Ok, string Environment, string Instance, string? Version, string Revision, string? Proof);
 internal sealed record WhoAmIPayload(string Subject, string Environment, string Instance, string Client);
 internal sealed record TicketPayload(string Ticket);
@@ -130,6 +130,16 @@ internal sealed record WiringFrame(
 [JsonSerializable(typeof(WiringConnection[]))]
 [JsonSerializable(typeof(Draft))]
 [JsonSerializable(typeof(Command))]
+[JsonSerializable(typeof(IncompatibleContractDetail))]
+[JsonSerializable(typeof(DeveloperModeRefusalDetail))]
+[JsonSerializable(typeof(DataVersionChangedDetail))]
+[JsonSerializable(typeof(TakeoverLine))]
+[JsonSerializable(typeof(TakeoverLine[]))]
+[JsonSerializable(typeof(DependencyIssue))]
+[JsonSerializable(typeof(DependencyIssue[]))]
+[JsonSerializable(typeof(AppRef))]
+[JsonSerializable(typeof(AppRef[]))]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]

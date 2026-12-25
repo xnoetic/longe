@@ -116,12 +116,12 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         if (action is "upgrade" or "replace" or "restore" &&
             (installed?.Contract.Data ?? VerifiedPackage.DataVersion(r.Active ?? r.Recovery,source.Facts().Contracts)) is { } data &&
             data != candidate.Contract.Data)
-            return Block("DATA_VERSION_CHANGED",new { current = data, candidate = candidate.Contract.Data });
+            return Block("DATA_VERSION_CHANGED",new DataVersionChangedDetail(data,candidate.Contract.Data));
         // R-15, D-74 second point. Reinstalling after an uninstall keeps the data version of what it left.
         // Unknown counts as different when content was saved; with nothing saved there is nothing to keep.
         if (action == "reinstall" && Retained(r,candidate) is var retained &&
             (retained is { } kept ? kept != candidate.Contract.Data : Content() is not { Revision: 0 }))
-            return Block("DATA_VERSION_CHANGED",new { current = retained, candidate = candidate.Contract.Data });
+            return Block("DATA_VERSION_CHANGED",new DataVersionChangedDetail(retained,candidate.Contract.Data));
         return new Plan(new Offer(action,true,"OK",candidate.Version,candidate.Digest),candidate);
     }
 

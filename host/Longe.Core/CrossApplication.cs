@@ -352,7 +352,7 @@ public sealed partial class ApplicationCenter
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
         var facts = Facts();
-        if (!facts.Mode) throw new HostError("DENIED",403,new { developerMode = false });
+        if (!facts.Mode) throw new HostError("DENIED",403,new DeveloperModeRefusalDetail(false));
         if (input?.Folder is not { Length: > 1 and <= 4096 } folder || !Path.IsPathFullyQualified(folder) ||
             folder.Any(char.IsControl)) throw new HostError("BAD_INPUT",400);
         storage?.Require(StorageWork.Change);
