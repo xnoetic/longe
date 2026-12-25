@@ -160,7 +160,7 @@ def workbench():
                   "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "LiupeiHarnessTests",
                   "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests",
                   "AttachmentTests", "ShellCompletionTests", "UsageProviderTests", "UsageRuntimeTests",
-                  "UsageLinkTests", "RequisiteVarietyProbesTests"):
+                  "UsageLinkTests", "RequisiteVarietyProbesTests", "DesktopMemoryTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -313,26 +313,33 @@ def formal():
 
 
 def worker():
-    # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-20).
+    # M10/M11 Longe Worker (D-88, D-90, D-102). Portable core, server runtime and the embedded workbench (A-1..A-20, M11 A-2..A-12).
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
-    core = check_trx("agent-core.trx", 49)
+    core = check_trx("agent-core.trx", 120)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
-    server = check_trx("worker.trx", 364)
+    server = check_trx("worker.trx", 370)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
-    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests"):
+    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests", "UnifiedMemoryUpgradeTests"):
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
-    # S-14 / A-18, A-19, A-20. Runs on the node_modules the browser lane installed.
+    # S-14 / A-18, A-19, A-20 & M11 Worker memory UI. Runs on the node_modules the browser lane installed.
     run(["node", "--test", "--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "worker-embed.xml"])
     embed = len(list(ET.parse(output("worker-embed.xml")).iter("testcase")))
     if embed < 13:
         raise ValueError("Missing worker embed browser check")
-    return {"agentCore": core, "worker": server, "embedBrowser": embed,
-            "postgres": "adapter contract only, no live database (D-20)"}
+    run(["node", "--test", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "worker-memory-m11.xml"), "tests/browser/worker-memory-m11.test.mjs"])
+    run(["python3", "-B", "build/check-results.py", "worker-memory-m11.xml"])
+    worker_mem_ui = len(list(ET.parse(output("worker-memory-m11.xml")).iter("testcase")))
+    if worker_mem_ui < 1:
+        raise ValueError("Missing worker M11 memory UI browser check")
+    return {"agentCore": core, "worker": server, "embedBrowser": embed, "workerMemoryBrowser": worker_mem_ui,
+            "postgres": "adapter contract only, no live database (D-20)",
+            "optionalVectors": "loopback embedding server only, no live external embedding cloud"}
 
 
 def python_suite(path, name):
@@ -406,6 +413,13 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # M11 / D-102 (#215). Desktop unified memory dialog, dual-track notices, consolidation & archive restore.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "memory-desktop.xml"),"tests/browser/memory-desktop.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","memory-desktop.xml"])
+    if len(list(ET.parse(output("memory-desktop.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M11 desktop memory browser check")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -706,11 +720,12 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 Host, M2 Workbench, M3 semantic design entry and M10 Longe Worker offline development checks, plus unwired legacy reuse batches",
+    "scope": "M1 Host, M2 Workbench, M3 semantic design entry, M10 Longe Worker and M11 Unified Memory offline development checks, plus unwired legacy reuse batches",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
                      "wiring after a real signing key change (D-15)", "default wirings shipped with the product",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
                      "Longe Worker on a live PostgreSQL database",
+                     "optional semantic vector enhancement against live external embedding clouds",
                      "a real Codex, Claude Code or pi program with an account"],
     "steps": steps,
 }
