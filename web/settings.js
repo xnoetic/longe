@@ -32,6 +32,7 @@ const SEARCH_CATALOG = [
   { id: 'rail-grouping', tab: 'general', title: '会话分组方式', section: '会话列表', keywords: '项目 项目树 单列表 分组 侧栏' },
   { id: 'rail-sorting', tab: 'general', title: '会话排序方式', section: '会话列表', keywords: '排序 最近更新 创建时间 手动 拖动' },
   { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
+  { id: 'session-tags', tab: 'general', title: '会话标签管理', section: '会话标签', keywords: '标签 分组 会话组 首选 tag group 排序 重命名 删除' },
   { id: 'theme-mode', tab: 'appearance', title: '主题模式（浅色 / 深色 / 跟随系统）', section: '主题模式', keywords: '深色 浅色 暗黑 夜间 日间 跟随系统 宣纸清琉 月夜青墨 dark light system theme' },
   { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
   { id: 'show-solar-term-name', tab: 'appearance', title: '显示节气名称', section: '二十四节气画景', keywords: '左上角 二十四节气 节气名称 转盘 solar term' },
@@ -228,6 +229,11 @@ export function createSettingsPage(ctx) {
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
+  let orgTagMessage = ''
+  let orgTagMessageBad = false
+  let orgTagBusy = false
+  let editingTagId = ''
+  let confirmingDeleteTagId = ''
   let highlightTimer = 0
   let jumpRaf = 0
 
@@ -712,12 +718,193 @@ export function createSettingsPage(ctx) {
       row({ id: 'user-instructions-dir', title: '用户级指令目录', hint: instrHint, control: instrControls, wrap: true })
     ))
 
+    // 4. D-106 / #261. Global custom session tags management (create, rename, reorder, delete).
+    const orgState = ctx.getOrganizationState?.()
+    const orgBridge = ctx.getOrganizationBridge?.()
+    const tagsCard = buildSessionTagsCard(orgState, orgBridge)
+    const tagsSection = section('会话标签', tagsCard, {
+      desc: '给同一件事里不同执行者的会话打上阶段或角色标签；拆散会话组后标签保留。',
+      count: orgState?.tags?.length ?? 0
+    })
+
     contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入、会话列表与用户级指令偏好。所有改动立即保存到本机配置。'),
+      pageHeader('通用', '调整消息输入、会话列表、会话标签与用户级指令偏好。所有改动立即保存到本机配置。'),
       inputSection,
       railSection,
+      tagsSection,
       instrSection
     )
+  }
+
+  function buildSessionTagsCard(orgState, orgBridge) {
+    const wrap = card()
+    wrap.dataset.settingId = 'session-tags'
+    if (!orgBridge || !orgState) {
+      wrap.append(row({
+        title: '自定义会话标签',
+        hint: '打开 Agent 工作台后，可在这里创建、重命名、调序或删除全局会话标签。'
+      }))
+      return wrap
+    }
+    if (orgState.organizationBroken) {
+      wrap.append(row({
+        title: '自定义会话标签（只读）',
+        hint: '会话组与标签元数据损坏，已切为只读展示，暂不能增删改标签。'
+      }))
+      return wrap
+    }
+
+    const tags = orgState.tags || []
+    const sessions = orgState.sessions || []
+    const usageCount = tagId => sessions.filter(s => !s.tutorial && Array.isArray(s.tagIds) && s.tagIds.includes(tagId)).length
+
+    const runOrgMutation = async (payload, okMsg) => {
+      if (orgTagBusy) return
+      orgTagBusy = true
+      orgTagMessage = ''
+      orgTagMessageBad = false
+      renderActiveTab()
+      try {
+        const latest = await orgBridge.list()
+        await orgBridge.call({ expectedOrgRevision: latest.orgRevision ?? 0, ...payload })
+        orgTagMessage = okMsg
+        orgTagMessageBad = false
+        editingTagId = ''
+        confirmingDeleteTagId = ''
+        ctx.onOrganizationChanged?.()
+      } catch (e) {
+        const code = e?.code || ''
+        orgTagMessage = code === 'DUPLICATE_NAME' || code === 'CONFLICT'
+          ? '已存在同名标签（忽略大小写），请换一个名称。'
+          : code === 'LIMIT'
+            ? '全局标签已达 64 枚上限。'
+            : code === 'STORAGE_PAUSED'
+              ? '本机存储空间不足，已暂停写入。'
+              : code === 'STALE'
+                ? '标签列表已被其他窗口更新，已重新核对，请再试一次。'
+                : '未能保存标签变更，请核对输入后再试。'
+        orgTagMessageBad = true
+        ctx.onOrganizationChanged?.()
+      } finally {
+        orgTagBusy = false
+        if (isOpen && activeTab === 'general') renderActiveTab()
+      }
+    }
+
+    const addBar = node('div', null, 'spTagAddRow')
+    const nameInput = node('input', null, 'spTagInput')
+    nameInput.id = 'newSessionTagInput'
+    nameInput.type = 'text'
+    nameInput.maxLength = 24
+    nameInput.placeholder = '输入新标签名（1–24 字，如 设计 / 实现 / Review）'
+    nameInput.setAttribute('aria-label', '新建会话标签名称')
+    nameInput.disabled = orgTagBusy || tags.length >= 64
+    const addBtn = actionBtn('新建标签', () => {
+      const clean = nameInput.value.trim()
+      if (!clean) return
+      runOrgMutation({ action: 'createTag', name: clean }, `已新建标签「${clean}」。`)
+    }, 'secondary', 'plus', 'addSessionTagBtn')
+    addBtn.disabled = orgTagBusy || tags.length >= 64
+    nameInput.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing && nameInput.value.trim() && !addBtn.disabled) addBtn.click()
+    }
+    addBar.append(nameInput, addBtn)
+    wrap.append(addBar)
+
+    if (!tags.length) {
+      const suggest = node('div', null, 'spTagSuggest')
+      suggest.append(node('span', '常用建议：', 'spRowHint'))
+      for (const word of ['设计', '实现', 'Review', '验证']) {
+        const chip = actionBtn('+ ' + word, () => {
+          runOrgMutation({ action: 'createTag', name: word }, `已新建标签「${word}」。`)
+        }, 'secondary spTagSuggestBtn')
+        chip.disabled = orgTagBusy
+        suggest.append(chip)
+      }
+      wrap.append(suggest)
+    } else {
+      for (let i = 0; i < tags.length; i++) {
+        const t = tags[i]
+        const used = usageCount(t.id)
+        const item = node('div', null, 'spRow spTagRow')
+        item.dataset.tagId = t.id
+
+        if (editingTagId === t.id) {
+          const editInput = node('input', null, 'spTagInput')
+          editInput.type = 'text'
+          editInput.maxLength = 24
+          editInput.value = t.name
+          editInput.setAttribute('aria-label', '重命名标签')
+          const saveBtn = actionBtn('保存', () => {
+            const clean = editInput.value.trim()
+            if (!clean) return
+            runOrgMutation({ action: 'renameTag', tagId: t.id, name: clean }, `已将标签重命名为「${clean}」。`)
+          }, 'primary')
+          const cancelBtn = actionBtn('取消', () => { editingTagId = ''; renderActiveTab() }, 'secondary')
+          editInput.onkeydown = e => {
+            if (e.key === 'Enter' && !e.isComposing && editInput.value.trim()) saveBtn.click()
+            else if (e.key === 'Escape') { e.stopPropagation(); cancelBtn.click() }
+          }
+          const box = node('div', null, 'spTagEditBar')
+          box.append(editInput, saveBtn, cancelBtn)
+          item.append(box)
+          requestAnimationFrame(() => { editInput.focus(); editInput.select() })
+        } else {
+          const text = node('div', null, 'spRowText')
+          text.append(node('span', t.name, 'spRowTitle'), node('span', used ? `已用于 ${used} 条会话` : '尚未贴在会话上', 'spRowHint'))
+          const controls = node('div', null, 'spRowControl spTagActions')
+          const upBtn = actionBtn('上移', () => {
+            const ids = tags.map(x => x.id)
+            ;[ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]
+            runOrgMutation({ action: 'reorderTags', tagIds: ids }, '已调整标签顺序。')
+          }, 'icon', 'chevron-up')
+          upBtn.setAttribute('aria-label', `上移标签「${t.name}」`)
+          upBtn.disabled = orgTagBusy || i === 0
+
+          const downBtn = actionBtn('下移', () => {
+            const ids = tags.map(x => x.id)
+            ;[ids[i], ids[i + 1]] = [ids[i + 1], ids[i]]
+            runOrgMutation({ action: 'reorderTags', tagIds: ids }, '已调整标签顺序。')
+          }, 'icon', 'chevron-down')
+          downBtn.setAttribute('aria-label', `下移标签「${t.name}」`)
+          downBtn.disabled = orgTagBusy || i === tags.length - 1
+
+          const renameBtn = actionBtn('重命名', () => {
+            editingTagId = t.id
+            confirmingDeleteTagId = ''
+            renderActiveTab()
+          }, 'secondary')
+          renameBtn.disabled = orgTagBusy
+
+          controls.append(upBtn, downBtn, renameBtn)
+          if (confirmingDeleteTagId === t.id) {
+            const confirmBtn = actionBtn(`确认删除${used ? `（${used} 条受影响）` : ''}`, () => {
+              runOrgMutation({ action: 'deleteTag', tagId: t.id }, `已删除标签「${t.name}」。`)
+            }, 'danger')
+            confirmBtn.disabled = orgTagBusy
+            const cancelDel = actionBtn('取消', () => { confirmingDeleteTagId = ''; renderActiveTab() }, 'secondary')
+            controls.append(confirmBtn, cancelDel)
+          } else {
+            const delBtn = actionBtn('删除', () => {
+              confirmingDeleteTagId = t.id
+              editingTagId = ''
+              renderActiveTab()
+            }, 'secondary')
+            delBtn.disabled = orgTagBusy
+            controls.append(delBtn)
+          }
+          item.append(text, controls)
+        }
+        wrap.append(item)
+      }
+    }
+
+    if (orgTagMessage) {
+      const note = node('p', orgTagMessage, 'spStatusNote' + (orgTagMessageBad ? ' bad' : ''))
+      note.setAttribute('role', 'status')
+      wrap.append(note)
+    }
+    return wrap
   }
 
   function renderAppearance() {
@@ -2317,6 +2504,8 @@ export function createSettingsPage(ctx) {
         renderActiveTab()
       } else if (reason === 'rail' && activeTab === 'general') {
         renderActiveTab()
+      } else if (reason === 'sessions' && activeTab === 'general') {
+        if (!contentEl.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') renderActiveTab()
       } else if (reason === 'state' && ['apps', 'about'].includes(activeTab)) {
         renderActiveTab()
       }

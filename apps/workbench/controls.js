@@ -238,6 +238,10 @@ async function chooseExcerpt(row){
   const current=session,position=input.selectionStart,draft=input.value
   const data=await call('reference',{session,source:row.session})
   if(aborted||session!==current||input.value!==draft)throw Error('STALE')
+  const dest=state.external?(state.destination||state.label||'所选在线模型'):
+    (isLocalAgent(activeAgentId())?activeAgent().label:(state.label||'当前模型'))
+  const crossWs=(row.workspace||'')!==(state.workspace||'')
+  const scopeNote=crossWs?node('p','来源：同组 · '+(row.workspace?projectTitle(row):'未绑定项目')+'（仅插入你手选的原文片段，不共享项目目录权限）。','secondary'):null
   const choices=data.items.map(item=>{
     const label=item.kind==='accepted'?'你':item.kind==='plan'?'计划':'Agent'
     const choice=node('details',null,'excerpt')
@@ -249,7 +253,11 @@ async function chooseExcerpt(row){
     choice.append(node('summary','#'+item.seq+' '+label+' · '+item.text.slice(0,42)),node('pre',item.text),insert)
     return choice
   })
-  modal('从对话引用',[node('p',choices.length?'选择原文插入草稿，发送时会随任务交给所选模型。':'这段对话没有可供交接的内容。'),...choices],null)
+  modal('从对话引用',[
+    node('p',choices.length?'选择原文插入草稿；发送时将随当前会话发往「'+dest+'」，发送前可随时修改或删除。':'这段对话没有可供交接的内容。'),
+    ...(scopeNote?[scopeNote]:[]),
+    ...choices
+  ],null)
 }
 function commands(){
   const local=isLocalAgent(activeAgentId())
@@ -349,10 +357,30 @@ function suggestions(update){
     }
     if(!choices.length)return
   }else{
+    // D-106 / R-56. Mirror SessionOrganizationRules.CanReference: same workspace OR
+    // same live group (when healthy) across unbound <-> bound project; pin same-group siblings first.
+    const curRow=session?directory.find(r=>r.session===session):null
+    const curGroupId=curRow?.groupId||null
+    const curWs=state.workspace||''
+    const tagMap=new Map(orgState.tags.map(t=>[t.id,t.name]))
+    const canQuote=r=>{
+      if(r.broken||r.archived||r.readOnly||r.session===session||r.tutorial!==!!state.tutorial||!r.boundary)return false
+      if(r.workspace===curWs)return true
+      return !orgState.organizationBroken&&!!curGroupId&&r.groupId===curGroupId&&((r.workspace==='')!==(curWs===''))
+    }
+    const candidates=directory.filter(canQuote).sort((a,b)=>
+      Number(!!curGroupId&&b.groupId===curGroupId)-Number(!!curGroupId&&a.groupId===curGroupId))
     const list=[
-      ...directory.filter(r=>!r.broken&&!r.archived&&!r.readOnly&&r.session!==session&&
-        r.workspace===(state.workspace||'')&&r.tutorial===!!state.tutorial&&r.boundary)
-        .map(r=>[r.title,'对话摘录',()=>chooseExcerpt(r)]),
+      ...candidates.map(r=>{
+        const sameGroup=!!curGroupId&&r.groupId===curGroupId
+        const crossWs=r.workspace!==curWs
+        const tNames=(r.tagIds||[]).map(tid=>tagMap.get(tid)).filter(Boolean).slice(0,2).join('、')
+        const aName=r.agent&&localNames[r.agent]?localNames[r.agent]:''
+        const subtitle=sameGroup
+          ?['同组',crossWs?(r.workspace?projectTitle(r):'未绑定项目'):'',tNames,aName].filter(Boolean).join(' · ')
+          :'对话摘录'
+        return [r.title,subtitle,()=>chooseExcerpt(r)]
+      }),
       ...(!state.bound&&!state.tutorial?[['添加项目…','关联项目目录后可引用文件',()=>addProject(true)]]:[])
     ]
     const match=[...fileChoices(trigger.term),...list.filter(([a,b])=>(a+' '+b).toLocaleLowerCase().includes(term))].slice(0,30)

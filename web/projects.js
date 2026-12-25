@@ -13,16 +13,17 @@ export function sessionCommand(e) {
   return name && extra===(e.altKey&&e.shiftKey?'both':e.altKey?'alt':e.shiftKey?'shift':'') ? name : undefined
 }
 const visibleRows=5
-// D-27/D-28. Only opaque identities select a session or a project. This view
+// D-27/D-28/D-106. Only opaque identities select a session, group or project. This view
 // owns layout and navigation, never a draft, an authorization or a clipboard.
-export function sessionNavigation({button,node,icon,mark,select,keep,onViewChange}) {
+export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,onViewChange}) {
   const projects=byId('projects'),start=byId('newSession')
-  const collapsed=new Set(),chosen=new Set()
+  const collapsed=new Set(),collapsedGroups=new Set(),chosen=new Set()
   // Explicit rail interaction mode: 'normal' | 'searching' | 'multiSelect'
   // Explicit search lifecycle: 'idle' | 'debouncing' | 'awaiting' | 'matched'
   let railMode='normal',searchPhase='idle'
   let owner,previous,previousRows,current,rows=[],tag=0,query='',waiting=0,pressed=null,dragging=null,pendingOpen=null
   let order=[],projectOrder=[],shownProjects=[]
+  let tagFilter=''
   const limits=new Map(),finished=new Set()
   let running=new Set(),shown=false
   const isMulti=()=>railMode==='multiSelect'
@@ -33,9 +34,11 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     archive:['筛选会话',['hide','隐藏已归档'],['all','全部对话（显示已归档）'],['only','仅显示已归档']]
   }
   const view={grouping:'project',sorting:'updated',archive:'hide'}
+  const orgOf=()=>owner?.org||{orgRevision:0,organizationBroken:false,tags:[],groups:[]}
   // The Host keeps this view in the owner's profile, because the port changes at restart.
   const opaque=(list,max)=>list.filter(v=>/^[a-f0-9]{16,128}$/.test(v)).slice(0,max)
   const save=()=>keep({...view,sessions:opaque(order,4000),projects:opaque(projectOrder,1000)})
+  const saveGroups=()=>keepGroups?.(opaque([...collapsedGroups],1000))
 
   function action(label,glyph,invoke,cls='icon') {
     const b=button(null,invoke,cls)
@@ -45,6 +48,11 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     return b
   }
   const heading=node('div',null,'navHeading')
+  const orgNotice=node('div',null,'navOrgNotice')
+  orgNotice.setAttribute('role','status')
+  orgNotice.hidden=true
+  const tagFilterBar=node('div',null,'navTagFilter')
+  tagFilterBar.hidden=true
   const searchBox=node('div',null,'navSearch')
   const search=node('input')
   search.id='findSessions'
@@ -78,7 +86,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   menu.id='projectMenu'
   menu.popover='auto'
   menu.setAttribute('role','menu')
-  projects.append(heading,searchBox,batch,items,status,menu)
+  projects.append(heading,orgNotice,tagFilterBar,searchBox,batch,items,status,menu)
   let anchor=null
   menu.addEventListener('toggle',()=>{
     if(!menu.matches(':popover-open'))anchor=null
@@ -118,15 +126,26 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+buttons.length+(e.key==='ArrowDown'?1:-1))%buttons.length]?.focus()
   }
   function viewMenu(){
-    showMenu(settings,Object.entries(choices).flatMap(([k,[title,...options]])=>
+    const org=orgOf()
+    const opts=Object.entries(choices).flatMap(([k,[title,...options]])=>
       [title,...options.map(([v,label])=>[label,()=>{
         choose(k,v)
         toggleSelect(false)
-      },view[k]===v])]).concat(projectOrder.length?['项目顺序',['恢复默认顺序',()=>{
+      },view[k]===v])])
+    if(org.tags.length||tagFilter){
+      opts.push('按标签筛选',['全部',()=>{tagFilter='';render()},!tagFilter])
+      for(const t of org.tags){
+        opts.push([t.name,()=>{tagFilter=t.id;toggleSelect(false);render()},tagFilter===t.id])
+      }
+    }
+    if(projectOrder.length){
+      opts.push('项目顺序',['恢复默认顺序',()=>{
         projectOrder=[]
         save()
         render()
-      }]]:[]))
+      }])
+    }
+    showMenu(settings,opts)
   }
   // The classic rule. Entering manual order freezes what is on screen. Leaving it forgets
   // the manual layout, so the next time starts from the order shown then.
@@ -223,12 +242,25 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     const multi=isMulti()
     batch.hidden=!multi
     if (!multi) return
+    const org=orgOf()
     const selected=rows.filter(row=>chosen.has(row.session))
+    const canOrg=selected.length>0&&!org.organizationBroken&&!selected.some(s=>s.archived||s.broken||s.readOnly||s.blank)
     const options=[['置顶','pin'],['取消置顶','unpin'],['归档','archive'],['恢复','restore']]
-    const more=button('操作',()=>showMenu(more,options.map(([name,verb])=>[name,()=>{
-      select({action:'batch',verb,sessions:selected.map(s=>s.session)})
-      toggleSelect(false)
-    },null,selected.some(s=>!!s.archived !== (verb==='restore') || s.busy || s.orphan)])))
+    const more=button('操作',()=>showMenu(more,[
+      ...options.map(([name,verb])=>[name,()=>{
+        select({action:'batch',verb,sessions:selected.map(s=>s.session)})
+        toggleSelect(false)
+      },null,selected.some(s=>!!s.archived !== (verb==='restore') || s.busy || s.orphan)]),
+      '会话组与标签',
+      ['聚成一组…',()=>{
+        select({action:'org',op:'createGroup',sessions:selected.map(s=>s.session)})
+        toggleSelect(false)
+      },null,!canOrg],
+      ['打标签…',()=>{
+        select({action:'org',op:'batchTag',sessions:selected.map(s=>s.session)})
+        toggleSelect(false)
+      },null,!canOrg]
+    ]))
     more.title='批量操作'
     more.disabled=!selected.length
     more.setAttribute('aria-haspopup','menu')
@@ -240,6 +272,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   }
   function resetFilter(){
     if(query||railMode==='searching'||!searchBox.hidden)toggleSearch(false,false)
+    if(tagFilter){tagFilter='';render()}
     if(view.archive==='only'){choose('archive','hide');render()}
     if(isMulti())toggleSelect(false)
   }
@@ -263,10 +296,26 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     next.splice(at+(after?1:0),0,id)
     return next
   }
+  function shiftBlock(list,ids,target,after) {
+    const set=new Set(ids)
+    const block=list.filter(v=>set.has(v))
+    if(!block.length||set.has(target))return list
+    const next=list.filter(v=>!set.has(v)),at=next.indexOf(target)
+    if(at<0)return list
+    next.splice(at+(after?1:0),0,...block)
+    return next
+  }
   function reorder(row,target,after) {
     if(view.sorting!=='manual')choose('sorting','manual')
     else syncOrder()
     order=shift(order,row.session,target.session,after)
+    save()
+    render()
+  }
+  function reorderBlock(memberIds,targetSessionId,after) {
+    if(view.sorting!=='manual')choose('sorting','manual')
+    else syncOrder()
+    order=shiftBlock(order,memberIds,targetSessionId,after)
     save()
     render()
   }
@@ -275,6 +324,25 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     projectOrder=shift(base,id,target,after)
     save()
     render()
+  }
+  // R-57 / D-106. Deterministic preferred target resolution matching Lean/C# SessionOrganizationRules.
+  function compareUrgent(a,b){
+    const au=(a.busy||a.pending)?1:0,bu=(b.busy||b.pending)?1:0
+    if(au!==bu)return bu-au
+    const ta=Date.parse(a.updated)||0,tb=Date.parse(b.updated)||0
+    if(ta!==tb)return tb-ta
+    return a.session<b.session?-1:a.session>b.session?1:0
+  }
+  function resolvePreferred(group,visibleMembers,allMembers){
+    const active=allMembers.filter(r=>!r.archived&&!r.broken&&!r.blank)
+    if(group.preferredTagId){
+      const pref=active.filter(r=>Array.isArray(r.tagIds)&&r.tagIds.includes(group.preferredTagId))
+      if(pref.length)return [...pref].sort(compareUrgent)[0]
+    }
+    if(active.length)return [...active].sort(compareUrgent)[0]
+    const archived=visibleMembers.filter(r=>!r.broken&&!r.blank)
+    if(archived.length)return [...archived].sort(compareUrgent)[0]
+    return null
   }
   // Only a sibling accepts the drop. The marker shows on which side it will land.
   function sortable(handle,box,type,id,accepts,drop) {
@@ -325,12 +393,24 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
         for(const edge of owner.projectTree||[])if(edge.child===id)pending.push(edge.parent)
     }
   }
-  function entry(row,group,at,removed,projectName) {
+  function tagPills(row,tagMap,preferredTagId){
+    const ids=Array.isArray(row.tagIds)?row.tagIds.filter(id=>tagMap.has(id)):[]
+    if(!ids.length)return []
+    const primaryId=(preferredTagId&&ids.includes(preferredTagId))?preferredTagId:ids[0]
+    const primary=tagMap.get(primaryId)
+    const out=[]
+    const pill=node('span',primary.name,'sessionTag'+(preferredTagId&&primaryId===preferredTagId?' pref':''))
+    out.push(pill)
+    if(ids.length>1)out.push(node('span','+'+(ids.length-1),'sessionTagMore'))
+    return out
+  }
+  function entry(row,peers,at,removed,projectName,tagMap,groupCtx=null,topPeers=null) {
+    const org=orgOf()
     const multi=isMulti()
-    const box=node('div',null,'sessionRow')
+    const box=node('div',null,'sessionRow'+(groupCtx?' inSessionGroup':''))
     const b=button(null,e=>{
       if(!isMulti()){
-        if(query){pendingOpen=row.session;reveal(row.workspace)}
+        if(query){pendingOpen=row.session;reveal(groupCtx?.group.anchoredWorkspace||row.workspace)}
         if(query||railMode==='searching'||!searchBox.hidden)toggleSearch(false,false)
         // Opening can redraw the row between the two clicks of a double click.
         const now=performance.now(),twice=e?.detail>0&&pressed?.session===row.session&&now-pressed.at<420
@@ -354,42 +434,251 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     if(badge)b.append(node('span',badge,'unread'))
     if(row.pinned&&!row.archived)b.append(icon('pin'))
     b.append(node('span',name,'truncate'))
+    const pills=tagPills(row,tagMap,groupCtx?.group.preferredTagId)
+    for(const pill of pills)b.append(pill)
     // Workbench R-50. A conversation of another agent carries its mark.
     if(row.agent&&!['longe','liupei'].includes(row.agent))b.append(agentMark(row.agent))
     const state=node('small',labelOf(row),row.pending?'waiting':row.busy?'active':null)
-    if(row.updated)b.title=[name,row.workspace&&(projectName||row.project),badge,labelOf(row),'更新于 '+new Date(row.updated).toLocaleString()]
+    const rowTagNames=(row.tagIds||[]).map(tid=>tagMap.get(tid)?.name).filter(Boolean)
+    const placeLine=row.workspace?(projectName||row.project):'未绑定项目'
+    if(row.updated)b.title=[name,placeLine,row.modelLabel,rowTagNames.length?'标签：'+rowTagNames.join('、'):'',badge,labelOf(row),'更新于 '+new Date(row.updated).toLocaleString()]
       .filter(Boolean).join('\n')
     b.append(state)
     b.disabled=!!row.broken || multi && !!row.readOnly
     mark(b,row.session===current)
     box.append(b)
     if(!row.readOnly&&!multi){
-      const peers=group.filter(x=>x.pinned===row.pinned)
-      const i=peers.indexOf(row),manual=view.sorting==='manual' && !query
+      const samePin=peers.filter(x=>x.pinned===row.pinned)
+      const i=samePin.indexOf(row),manual=view.sorting==='manual' && !query
+      const canOrg=!row.archived&&!row.broken&&!org.organizationBroken
       const more=action('管理会话「'+name+'」','more',()=>showMenu(more,[
         !row.archived && ['在新窗口打开会话',()=>select({action:'detach',kind:'session',session:row.session,workspace:row.workspace||''})],
         !row.archived && ['在新窗口查看工具与轨迹',()=>select({action:'detach',kind:'tools',session:row.session,workspace:row.workspace||''})],
+        canOrg && ['管理标签…',()=>select({action:'org',op:'manageTags',session:row.session})],
+        canOrg && !row.groupId && org.groups.length>0 && ['加入会话组…',()=>select({action:'org',op:'joinGroup',session:row.session})],
+        canOrg && !row.groupId && ['新建会话组…',()=>select({action:'org',op:'createGroup',sessions:[row.session]})],
+        canOrg && !!row.groupId && ['移出会话组',()=>select({action:'org',op:'removeFromGroup',session:row.session})],
         !row.archived && [row.pinned?'取消置顶':'置顶',()=>manage(row,row.pinned?'unpin':'pin')],
         !row.archived&&[row.unread?'标记为已读':'标记为未读',()=>manage(row,row.unread?'read':'unread')],
         !row.archived&&['重命名',()=>manage(row,'rename')],
         !row.archived&&row.boundary&&['分叉会话',()=>manage(row,'fork')],
         !row.archived&&removed&&['恢复项目分组',()=>manage(row,'group')],
         ['选择多个会话',()=>{toggleSelect(true);chosen.add(row.session);render()}],
-        manual&&i>0&&['上移',()=>reorder(row,peers[i-1],false)],
-        manual&&i<peers.length-1&&['下移',()=>reorder(row,peers[i+1],true)],
+        manual&&i>0&&['上移',()=>reorder(row,samePin[i-1],false)],
+        manual&&i<samePin.length-1&&['下移',()=>reorder(row,samePin[i+1],true)],
         [row.archived?'恢复会话':'归档',()=>manage(row,row.archived?'restore':'archive')]
       ]),'icon rowMenu')
       more.dataset.ref='more-'+row.session
-      more.dataset.version=[row.archived,row.pinned,row.unread,row.boundary,removed].join('/')
+      more.dataset.version=[row.archived,row.pinned,row.unread,row.boundary,removed,row.groupId||'',(row.tagIds||[]).join(',')].join('/')
       more.setAttribute('aria-haspopup','menu')
       box.oncontextmenu=e=>{e.preventDefault();more.click()}
       box.append(more)
-      if(!query){
-        const peer=id=>peers.find(r=>r.session===id)
-        sortable(b,box,'session',row.session,peer,(id,after)=>reorder(peer(id),row,after))
+      if(!query&&!tagFilter){
+        const kind='application/x-longe-session'
+        const gkind='application/x-longe-group'
+        const half=e=>{const r=box.getBoundingClientRect();return e.clientY>r.top+r.height/2}
+        const clear=()=>delete box.dataset.drop
+        b.draggable=true
+        b.ondragstart=e=>{
+          dragging={type:'session',id:row.session,groupId:row.groupId||null,pinned:!!row.pinned}
+          box.classList.add('dragging')
+          e.dataTransfer.setData(kind,row.session)
+          e.dataTransfer.effectAllowed='move'
+        }
+        b.ondragend=()=>{
+          dragging=null
+          box.classList.remove('dragging')
+          for(const el of items.querySelectorAll('[data-drop]'))delete el.dataset.drop
+        }
+        const peer=id=>samePin.find(r=>r.session===id)
+        const groupAccepts=gid=>!groupCtx&&topPeers?.some(p=>p.kind==='group'&&p.group.id===gid&&p.isPinned===!!row.pinned)
+        box.ondragover=e=>{
+          if(e.dataTransfer.types.includes(kind)){
+            if(dragging&&(dragging.type!=='session'||dragging.id===row.session||!peer(dragging.id)))return
+            e.preventDefault()
+            e.dataTransfer.dropEffect='move'
+            box.dataset.drop=half(e)?'after':'before'
+          }else if(e.dataTransfer.types.includes(gkind)&&dragging?.type==='group'&&groupAccepts(dragging.id)){
+            e.preventDefault()
+            e.dataTransfer.dropEffect='move'
+            box.dataset.drop=half(e)?'after':'before'
+          }
+        }
+        box.ondragleave=e=>{if(!box.contains(e.relatedTarget))clear()}
+        box.ondrop=e=>{
+          clear()
+          const d=dragging
+          dragging=null
+          if(e.dataTransfer.types.includes(gkind)&&d?.type==='group'&&groupAccepts(d.id)){
+            e.preventDefault()
+            reorderBlock(d.members,row.session,half(e))
+            return
+          }
+          const from=e.dataTransfer.getData(kind)
+          if(!from||from===row.session||!peer(from))return
+          e.preventDefault()
+          reorder(peer(from),row,half(e))
+        }
       }
     }
     return box
+  }
+  function sessionGroupNode(item,topPeers,matches,meta,tagMap,indent){
+    const org=orgOf()
+    const multi=isMulti()
+    const {group,members,allMembers,isPinned}=item
+    const forceExpand=!!query||!!tagFilter||(!!pendingOpen&&allMembers.some(r=>r.session===pendingOpen))
+    const isCollapsed=!forceExpand&&collapsedGroups.has(group.id)
+    const wrap=node('div',null,'sessionGroup'+(isCollapsed?' collapsed':''))
+    wrap.dataset.group=group.id
+    const head=node('div',null,'sessionGroupHead')
+    if(indent)head.style.paddingInlineStart=indent
+    const hasCurrent=allMembers.some(r=>r.session===current)
+    if(hasCurrent&&isCollapsed)head.classList.add('currentGroup')
+
+    const toggle=button(null,()=>{
+      if(collapsedGroups.has(group.id))collapsedGroups.delete(group.id)
+      else collapsedGroups.add(group.id)
+      saveGroups()
+      render()
+    },'icon sgToggle')
+    toggle.append(icon(isCollapsed?'chevron-right':'chevron-down'))
+    toggle.setAttribute('aria-label',(isCollapsed?'展开':'收起')+'会话组「'+group.name+'」')
+    toggle.setAttribute('aria-expanded',String(!isCollapsed))
+    toggle.dataset.ref='sgtoggle-'+group.id
+
+    const prefTag=group.preferredTagId?tagMap.get(group.preferredTagId):null
+    const hasPending=members.some(r=>r.pending)
+    const hasBusy=members.some(r=>r.busy)
+    const hasFinished=members.some(r=>finished.has(r.session))
+    const hasUnread=members.some(r=>r.unread)
+    const main=button(null,()=>{
+      if(query||railMode==='searching'||!searchBox.hidden)toggleSearch(false,false)
+      const target=resolvePreferred(group,members,allMembers)
+      if(!target){
+        if(collapsedGroups.has(group.id)){
+          collapsedGroups.delete(group.id);saveGroups();render()
+        }
+        return
+      }
+      if(finished.delete(target.session))render()
+      select({action:'open',session:target.session,at:matches.get(target.session),unread:target.unread&&!target.archived})
+    },'sgMain')
+    main.dataset.ref='sgroup-'+group.id
+    if(hasCurrent&&isCollapsed)mark(main,true)
+    if(hasUnread||hasFinished)main.append(node('span',hasUnread?'未读':'已完成，未查看','unread'))
+    if(group.pinned)main.append(icon('pin'))
+    main.append(node('span',group.name,'truncate sgName'))
+    if(prefTag)main.append(node('span',prefTag.name,'sgPrefTag'))
+    const statusText=hasPending?'待决定':hasBusy?'执行中':String(members.length)
+    const metaEl=node('small',isCollapsed&&statusText!==String(members.length)?statusText+' · '+members.length:String(members.length),
+      'sgMeta'+(hasPending?' waiting':hasBusy?' active':''))
+    main.append(metaEl)
+    const anchorProject=group.anchoredWorkspace?(meta.get(group.anchoredWorkspace)?.name||'项目'):'对话'
+    main.title=[group.name,view.grouping==='single'?'归属：'+anchorProject:'',prefTag?'首选标签：'+prefTag.name:'','共 '+members.length+' 条可见会话']
+      .filter(Boolean).join('\n')
+    head.append(toggle,main)
+
+    if(!multi){
+      const canOrg=!org.organizationBroken
+      const addBtn=action('在「'+group.name+'」新建会话','plus',()=>{
+        resetFilter()
+        select({action:'org',op:'newInGroup',groupId:group.id})
+      },'icon sgAdd')
+      addBtn.disabled=!canOrg
+      addBtn.dataset.ref='sgadd-'+group.id
+      const more=action('管理会话组「'+group.name+'」','more',()=>showMenu(more,[
+        ['新建会话到此组',()=>{resetFilter();select({action:'org',op:'newInGroup',groupId:group.id})},null,!canOrg],
+        ['设为首选标签…',()=>select({action:'org',op:'setPreferredTag',groupId:group.id}),null,!canOrg],
+        ['重命名组',()=>select({action:'org',op:'renameGroup',groupId:group.id}),null,!canOrg],
+        [group.pinned?'取消置顶':'置顶分组',()=>select({action:'org',op:'pinGroup',groupId:group.id,pinned:!group.pinned}),null,!canOrg],
+        ['拆散分组',()=>select({action:'org',op:'disbandGroup',groupId:group.id}),null,!canOrg],
+        ['归档整组',()=>select({action:'org',op:'archiveGroup',groupId:group.id}),null,!canOrg||!allMembers.some(r=>!r.archived&&!r.broken)]
+      ]),'icon sgMore')
+      more.setAttribute('aria-haspopup','menu')
+      more.dataset.ref='sgmore-'+group.id
+      more.dataset.version=[group.name,group.pinned,group.preferredTagId||'',members.length,org.organizationBroken].join('/')
+      head.oncontextmenu=e=>{e.preventDefault();more.click()}
+      head.append(more,addBtn)
+
+      if(!query&&!tagFilter){
+        const skind='application/x-longe-session'
+        const gkind='application/x-longe-group'
+        const clear=()=>delete head.dataset.drop
+        const memberIds=members.map(m=>m.session)
+        main.draggable=true
+        main.ondragstart=e=>{
+          dragging={type:'group',id:group.id,members:memberIds,isPinned}
+          wrap.classList.add('dragging')
+          e.dataTransfer.setData(gkind,group.id)
+          e.dataTransfer.effectAllowed='move'
+        }
+        main.ondragend=()=>{
+          dragging=null
+          wrap.classList.remove('dragging')
+          for(const el of items.querySelectorAll('[data-drop]'))delete el.dataset.drop
+        }
+        const canReorderPeer=()=>dragging&&(
+          (dragging.type==='group'&&dragging.id!==group.id&&dragging.isPinned===isPinned&&topPeers.some(p=>p.kind==='group'&&p.group.id===dragging.id))||
+          (dragging.type==='session'&&!dragging.groupId&&dragging.pinned===isPinned&&topPeers.some(p=>p.kind==='session'&&p.row.session===dragging.id))
+        )
+        head.ondragover=e=>{
+          const r=head.getBoundingClientRect()
+          const relY=(e.clientY-r.top)/Math.max(1,r.height)
+          if(e.dataTransfer.types.includes(skind)&&dragging?.type==='session'){
+            if(relY>=0.2&&relY<=0.8&&!org.organizationBroken&&dragging.groupId!==group.id){
+              e.preventDefault()
+              e.dataTransfer.dropEffect='move'
+              head.dataset.drop='into'
+              return
+            }
+            if(canReorderPeer()){
+              e.preventDefault()
+              e.dataTransfer.dropEffect='move'
+              head.dataset.drop=relY<0.2?'before':'after'
+            }
+          }else if(e.dataTransfer.types.includes(gkind)&&canReorderPeer()){
+            e.preventDefault()
+            e.dataTransfer.dropEffect='move'
+            head.dataset.drop=relY>=0.5?'after':'before'
+          }
+        }
+        head.ondragleave=e=>{if(!head.contains(e.relatedTarget))clear()}
+        head.ondrop=e=>{
+          const mode=head.dataset.drop
+          clear()
+          const d=dragging
+          dragging=null
+          if(!d||!mode)return
+          e.preventDefault()
+          if(mode==='into'&&d.type==='session'){
+            select({action:'org',op:'addToGroup',groupId:group.id,sessions:[d.id]})
+            return
+          }
+          const targetId=mode==='after'?memberIds[memberIds.length-1]:memberIds[0]
+          if(!targetId)return
+          if(d.type==='group')reorderBlock(d.members,targetId,mode==='after')
+          else if(d.type==='session'){
+            const fromRow=rows.find(r=>r.session===d.id)
+            const targetRow=members.find(m=>m.session===targetId)
+            if(fromRow&&targetRow)reorder(fromRow,targetRow,mode==='after')
+          }
+        }
+      }
+    }
+    wrap.append(head)
+    if(!isCollapsed){
+      const list=node('div',null,'sgMembers')
+      list.setAttribute('role','group')
+      list.setAttribute('aria-label',group.name)
+      for(const row of members){
+        const box=entry(row,members,matches.get(row.session),meta.get(row.workspace)?.removed,meta.get(row.workspace)?.name,tagMap,{group,members})
+        if(indent)box.style.paddingInlineStart=indent
+        list.append(box)
+      }
+      wrap.append(list)
+    }
+    return wrap
   }
   function groupHeading(id,source,name,distinguish,siblings){
     const folder=!!id
@@ -407,7 +696,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     open.title=name+(distinguish?' · '+id.slice(0,6):'')
     open.dataset.ref='folder-'+id
     entries.id='group-'+(id||'local')
-    entries.hidden=!query&&collapsed.has(id)
+    entries.hidden=!query&&!tagFilter&&collapsed.has(id)
     open.setAttribute('aria-controls',entries.id)
     open.setAttribute('aria-expanded',String(!entries.hidden))
     heading.append(open)
@@ -434,6 +723,21 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   }
   function render(){
     if(!owner?.sessions)return
+    const org=orgOf()
+    const tagMap=new Map(org.tags.map(t=>[t.id,t]))
+    const groupMap=new Map(org.groups.map(g=>[g.id,g]))
+    if(tagFilter&&!tagMap.has(tagFilter))tagFilter=''
+
+    orgNotice.hidden=!org.organizationBroken
+    if(org.organizationBroken)orgNotice.textContent='会话组与标签元数据损坏，已切为只读展示；所有会话仍可正常使用。'
+    tagFilterBar.hidden=!tagFilter
+    if(tagFilter){
+      tagFilterBar.replaceChildren(
+        node('span','标签：'+tagMap.get(tagFilter).name,'navTagFilterLabel'),
+        action('清除标签筛选','close',()=>{tagFilter='';render()})
+      )
+    }
+
     const multi=isMulti()
     dragging=null
     const focus=items.contains(document.activeElement)?document.activeElement.dataset.ref:null
@@ -459,32 +763,93 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     // right now has a row, always first. The others wait behind 「新会话」 with their drafts.
     const here=owner.selected,unsent=rows.find(r=>r.blank&&r.session===here)
     if(pendingOpen&&(here===pendingOpen||(focus!==pendingOpen&&focus!=='more-'+pendingOpen&&!(restoreMenu&&anchor?.dataset.ref==='more-'+pendingOpen))))pendingOpen=null
-    const placeholder=!query&&!multi&&view.archive!=='only'&&(here===null||!!unsent)
+    const placeholder=!query&&!tagFilter&&!multi&&view.archive!=='only'&&(here===null||!!unsent)
     const placed=new Set()
-    const groupOf=row=>view.grouping==='single'||!row.workspace||meta.get(row.workspace)?.removed?'':row.workspace
-    const listed=sorted(rows),filtered=listed.filter(row=>{
+    const wsBucket=ws=>view.grouping==='single'||!ws||meta.get(ws)?.removed?'':ws
+    const groupOf=row=>{
+      if(row.groupId&&groupMap.has(row.groupId))return wsBucket(groupMap.get(row.groupId).anchoredWorkspace||'')
+      return wsBucket(row.workspace)
+    }
+    const listed=sorted(rows)
+    const qLower=query.toLowerCase()
+    const filtered=listed.filter(row=>{
       if(row.blank)return false
       if(view.archive==='only'&&!row.archived || view.archive==='hide'&&row.archived)return false
-      return !query||matches.has(row.session)||meta.get(row.workspace)?.name.toLowerCase().includes(query.toLowerCase())
+      if(tagFilter&&!(Array.isArray(row.tagIds)&&row.tagIds.includes(tagFilter)))return false
+      if(!query)return true
+      if(matches.has(row.session))return true
+      if(meta.get(row.workspace)?.name.toLowerCase().includes(qLower))return true
+      if(row.groupId&&groupMap.get(row.groupId)?.name.toLowerCase().includes(qLower))return true
+      if((row.tagIds||[]).some(tid=>tagMap.get(tid)?.name.toLowerCase().includes(qLower)))return true
+      return false
     })
-    const groups=new Map(),sources=new Map(),hereIn=unsent?groupOf(unsent):''
+
+    const allByGroup=new Map()
+    for(const row of listed){
+      if(row.blank||!row.groupId||!groupMap.has(row.groupId))continue
+      if(!allByGroup.has(row.groupId))allByGroup.set(row.groupId,[])
+      allByGroup.get(row.groupId).push(row)
+    }
+    const visByGroup=new Map()
+    for(const row of filtered){
+      if(!row.groupId||!groupMap.has(row.groupId))continue
+      if(!visByGroup.has(row.groupId))visByGroup.set(row.groupId,[])
+      visByGroup.get(row.groupId).push(row)
+    }
+
+    const groups=new Map(),sources=new Map(),hereIn=unsent?wsBucket(unsent.workspace):''
     // A project stays in place even when nothing has been sent in it yet.
-    if(!query&&view.archive!=='only')for(const row of listed){
-      const id=groupOf(row)
+    if(!query&&!tagFilter&&view.archive!=='only')for(const row of listed){
+      const id=wsBucket(row.workspace)
       if(id&&!row.archived&&!groups.has(id))groups.set(id,[])
     }
     // Projects first, so the group does not move when an unsent conversation opens.
     if(placeholder&&!hereIn)groups.set('',[])
-    for(const row of listed)
-      if(!sources.has(groupOf(row))&&!row.broken&&!row.readOnly&&!row.archived)sources.set(groupOf(row),row)
-    for(const row of filtered){
-      const id=groupOf(row)
-      if(!groups.has(id))groups.set(id,[])
-      groups.get(id).push(row)
+    for(const row of listed){
+      const wsId=wsBucket(row.workspace)
+      if(!sources.has(wsId)&&!row.broken&&!row.readOnly&&!row.archived)sources.set(wsId,row)
     }
+
+    const ranks=new Map(order.map((s,i)=>[s,i]))
+    const timeOf=r=>Date.parse(r[view.sorting==='created'?'created':'updated'])||0
+    const placedGroupIds=new Set()
+    for(const row of filtered){
+      if(row.groupId&&groupMap.has(row.groupId)){
+        if(placedGroupIds.has(row.groupId))continue
+        placedGroupIds.add(row.groupId)
+        const sg=groupMap.get(row.groupId)
+        const bucketId=wsBucket(sg.anchoredWorkspace||'')
+        if(!groups.has(bucketId))groups.set(bucketId,[])
+        const rawMembers=visByGroup.get(sg.id)||[]
+        const members=[...rawMembers].sort((a,b)=>{
+          const ap=Number(!!a.pinned&&!a.archived),bp=Number(!!b.pinned&&!b.archived)
+          if(ap!==bp)return bp-ap
+          if(view.sorting==='manual')return (ranks.get(a.session)??-1)-(ranks.get(b.session)??-1)
+          const apr=sg.preferredTagId&&a.tagIds?.includes(sg.preferredTagId)?1:0
+          const bpr=sg.preferredTagId&&b.tagIds?.includes(sg.preferredTagId)?1:0
+          if(apr!==bpr)return bpr-apr
+          const dt=timeOf(b)-timeOf(a)
+          if(dt!==0)return dt
+          return a.session<b.session?-1:a.session>b.session?1:0
+        })
+        const isPinned=!!sg.pinned||members.some(r=>r.pinned&&!r.archived)
+        const timeVal=members.reduce((acc,r)=>Math.max(acc,timeOf(r)),0)
+        const rankVal=members.reduce((acc,r)=>Math.min(acc,ranks.get(r.session)??-1),Infinity)
+        groups.get(bucketId).push({kind:'group',group:sg,members,allMembers:allByGroup.get(sg.id)||members,isPinned,timeVal,rankVal})
+      }else{
+        const bucketId=groupOf(row)
+        if(!groups.has(bucketId))groups.set(bucketId,[])
+        groups.get(bucketId).push({kind:'session',row,isPinned:!!row.pinned&&!row.archived,timeVal:timeOf(row),rankVal:ranks.get(row.session)??-1})
+      }
+    }
+    for(const list of groups.values()){
+      list.sort((a,b)=>Number(b.isPinned)-Number(a.isPinned)||
+        (view.sorting==='manual'?a.rankVal-b.rankVal:0)||b.timeVal-a.timeVal)
+    }
+
     if(projectOrder.length){
-      const ranks=new Map(projectOrder.map((id,i)=>[id,i]))
-      const rank=id=>id?ranks.get(id)??-1:Infinity
+      const pRanks=new Map(projectOrder.map((id,i)=>[id,i]))
+      const rank=id=>id?pRanks.get(id)??-1:Infinity
       const keys=[...groups.keys()].sort((a,b)=>rank(a)===rank(b)?0:rank(a)-rank(b))
       for(const id of keys){const group=groups.get(id);groups.delete(id);groups.set(id,group)}
     }
@@ -504,7 +869,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     function place(id,container,level){
       if(placed.has(id))return
       placed.add(id)
-      const group=groups.get(id),name=meta.get(id)?.name||'对话'
+      const bucket=groups.get(id),name=meta.get(id)?.name||'对话'
       const {heading,entries}=groupHeading(id,sources.get(id),name,!!id&&names.filter(n=>n===name).length>1,
         (children.get(parents.get(id))||[]).filter(Boolean))
       const indent=Math.min(level,5)*13+'px'
@@ -524,17 +889,24 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
         entries.append(row)
       }
       for(const child of children.get(id)||[])place(child,entries,level+1)
-      // The classic quota. Five idle rows, while running work and the open row always stay.
-      // A row opened from search stays visible across closing search until the workbench confirms it.
-      const limit=query||multi||view.grouping==='single'?Infinity:limits.get(id)||visibleRows
+      // The classic quota. Five idle items (a session group counts as 1 unit), while running work,
+      // pending decisions, finished unread work and the open row always stay.
+      const limit=query||tagFilter||multi||view.grouping==='single'?Infinity:limits.get(id)||visibleRows
       let idle=0
-      const pinnedOpen=row=>row.busy||row.session===here||row.session===pendingOpen
-      const surplus=group.filter(r=>!pinnedOpen(r)).length
-      for(const row of group){
-        if(!pinnedOpen(row)&&++idle>limit)continue
-        const box=entry(row,group,matches.get(row.session),meta.get(row.workspace)?.removed,meta.get(row.workspace)?.name)
-        box.style.paddingInlineStart=indent
-        entries.append(box)
+      const pinnedRow=row=>row.busy||row.pending||finished.has(row.session)||row.session===here||row.session===pendingOpen
+      const pinnedItem=it=>it.kind==='group'?it.allMembers.some(pinnedRow):pinnedRow(it.row)
+      const standaloneRows=bucket.filter(it=>it.kind==='session').map(it=>it.row)
+      const surplus=bucket.filter(it=>!pinnedItem(it)).length
+      for(const it of bucket){
+        if(!pinnedItem(it)&&++idle>limit)continue
+        if(it.kind==='group'){
+          entries.append(sessionGroupNode(it,bucket,matches,meta,tagMap,level?indent:''))
+        }else{
+          const row=it.row
+          const box=entry(row,standaloneRows,matches.get(row.session),meta.get(row.workspace)?.removed,meta.get(row.workspace)?.name,tagMap,null,bucket)
+          box.style.paddingInlineStart=indent
+          entries.append(box)
+        }
       }
       if(limit!==Infinity&&surplus>visibleRows){
         const left=surplus-limit
@@ -565,9 +937,15 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     }
     status.hidden=!!groups.size
     status.textContent=query?(searchPhase!=='matched'?'正在查找…':'未找到会话'):
+      tagFilter?'该标签下暂无会话':
       view.archive==='only'?'暂无归档会话':'暂无会话'
-    if(!groups.size&&!query&&view.archive==='only')
-      status.append(button('查看其他会话',()=>{choose('archive','hide');render()},'textlink'))
+    if(!groups.size&&!query&&(view.archive==='only'||tagFilter)){
+      status.append(button(tagFilter?'清除标签筛选':'查看其他会话',()=>{
+        if(tagFilter)tagFilter=''
+        else choose('archive','hide')
+        render()
+      },'textlink'))
+    }
     actions()
     if(focus)[...items.querySelectorAll('button')].find(b=>b.dataset.ref===focus)?.focus({preventScroll:true})
   }
@@ -575,11 +953,12 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     const next=page?.sessions?.filter(row=>!row.tutorial)||[]
     current=selected?page?.selected:null
     shown=selected
-    const signature=JSON.stringify([available,!!page?.sessions,!!selected,current,page?.selected===undefined,page?.selected,next,page?.searchTag,page?.matches,page?.projectTree])
+    const org=page?.org||null
+    const signature=JSON.stringify([available,!!page?.sessions,!!selected,current,page?.selected===undefined,page?.selected,next,page?.searchTag,page?.matches,page?.projectTree,org])
     if(owner===page&&previous===signature)return
     if(owner!==page){
       collapsed.clear();chosen.clear();limits.clear();finished.clear();running.clear()
-      railMode='normal';searchPhase='idle';pressed=null;dragging=null;anchor=null;previousRows=null;pendingOpen=null
+      railMode='normal';searchPhase='idle';pressed=null;dragging=null;anchor=null;previousRows=null;pendingOpen=null;tagFilter=''
       selector.setAttribute('aria-pressed','false')
       clearTimeout(waiting);waiting=0;search.value=query='';searchBox.hidden=batch.hidden=true
       finder.setAttribute('aria-expanded','false')
@@ -596,7 +975,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     projects.hidden=!page
     if(!page?.sessions){
       items.replaceChildren()
-      heading.hidden=status.hidden=true
+      heading.hidden=status.hidden=orgNotice.hidden=tagFilterBar.hidden=true
       rows=[]
       return
     }
@@ -604,7 +983,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     rows=next
     if(changed){
       const target=rows.find(r=>r.session===current)
-      if(target)reveal(target.workspace)
+      if(target){
+        const sg=target.groupId?(org?.groups||[]).find(g=>g.id===target.groupId):null
+        reveal(sg?.anchoredWorkspace||target.workspace)
+      }
       owner.railSession=current
     }
     const ids=new Set(rows.map(r=>r.session))
@@ -625,6 +1007,11 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     syncOrder()
     render()
     onViewChange?.({...view})
+  }
+  update.groupsView=saved=>{
+    collapsedGroups.clear()
+    for(const id of saved?.collapsedGroups||[])collapsedGroups.add(id)
+    render()
   }
   update.getView=()=>({...view})
   update.setView=(k,v)=>{

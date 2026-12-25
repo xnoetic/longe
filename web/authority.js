@@ -540,7 +540,15 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     page(again?'重新选择项目文件夹':'添加项目',[again&&state.project&&info('项目',state.project),root.box,choose,again?
       node('p','项目文件夹已移动、不可用或已撤回授权，请重新选择原文件夹。选定后跨重启自动保持有效，访问权限沿用「'+accessNames[state.access||'ask']+'」。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
       node('p','默认使用「默认权限」：项目内查找与读取直接放行，写文件和运行命令由你逐次批准。可随时在输入框左下角切换为计划模式、允许编辑或完全访问。')],
-      [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
+      [back(),button(again?'使用这个文件夹':'添加项目',async()=>{
+        const res=await call('project',{session,expected:state.seq,root:root.item.value.trim()})
+        finish(res?.detached||res?.organizationSyncPending?{
+          ok:true,
+          detached:!!res.detached,
+          detachedFromGroupName:res.detachedFromGroupName||null,
+          organizationSyncPending:!!res.organizationSyncPending
+        }:true)
+      },'primary',true)])
   }
   async function showMaterial(){
     resetViewClass()
