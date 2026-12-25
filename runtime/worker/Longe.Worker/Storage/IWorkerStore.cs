@@ -74,6 +74,25 @@ public interface IWorkerStore
         long? throughSeq,
         CancellationToken ct = default);
 
+    // #235: Partitioned Active Work sidecar snapshot (skipped for Incognito, purged on R-9 offboarding).
+    Task<string?> GetSessionActiveWorkAsync(
+        string tenantId,
+        string clientAppId,
+        string accountId,
+        string sessionId,
+        CancellationToken ct = default);
+    Task UpsertSessionActiveWorkAsync(
+        string tenantId,
+        string clientAppId,
+        string accountId,
+        string sessionId,
+        long throughSeq,
+        long redactedThroughSeq,
+        SensitivityLevel watermarkLevel,
+        string snapshotJson,
+        CancellationToken ct = default);
+    Task<bool> DeleteSessionActiveWorkAsync(string sessionId, CancellationToken ct = default);
+
     // Hash-chained session entries (R-2, R-3, R-7)
     Task<IReadOnlyList<WorkerSessionEntryRecord>> GetEntriesAsync(
         string sessionId,

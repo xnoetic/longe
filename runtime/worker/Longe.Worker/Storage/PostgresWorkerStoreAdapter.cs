@@ -430,6 +430,9 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<WorkerSessionRecord> ArchiveSessionAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerSessionRecord> RaiseSessionWatermarkAsync(string sessionId, SensitivityLevel minimumLevel, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerSessionRecord> ForkSessionAsync(string sourceSessionId, string targetSessionId, string? title, long? throughSeq, CancellationToken ct = default) => throw NotConfigured();
+    public Task<string?> GetSessionActiveWorkAsync(string tenantId, string clientAppId, string accountId, string sessionId, CancellationToken ct = default) => throw NotConfigured();
+    public Task UpsertSessionActiveWorkAsync(string tenantId, string clientAppId, string accountId, string sessionId, long throughSeq, long redactedThroughSeq, SensitivityLevel watermarkLevel, string snapshotJson, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> DeleteSessionActiveWorkAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerSessionEntryRecord>> GetEntriesAsync(string sessionId, long afterSeq = 0, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerSessionEntryRecord?> GetEntryBySeqAsync(string sessionId, long seq, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerEntryAppendResult> AppendEntryAsync(string sessionId, long? expectedRevision, string role, string kind, string content, string payloadJson, string? requestId = null, string? requestFingerprint = null, string? taskId = null, string? metadataJson = null, SensitivityLevel? raiseWatermark = null, CancellationToken ct = default) => throw NotConfigured();

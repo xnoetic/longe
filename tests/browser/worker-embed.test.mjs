@@ -1270,4 +1270,63 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.equal(await row.getByTestId('open-routine-draft-btn').count(), 0)
     assert.deepEqual(errors, [])
   })
+
+  await t.test('A-21 / #235 ThreadStateLedger survives iframe remount, SSE drop, and concurrent stale snapshot without losing or duplicating messages', async t => {
+    const session = await createSession('账本稳健会话')
+    await say(session.sessionId, '历史消息一')
+
+    // 1. Mount iframe, start streaming, trigger a 400 cursor resync returning a stale GET snapshot behind live cursor.
+    const first = await open(t)
+    const { page, ui, frame, errors } = first
+    assert.equal(await frame.evaluate(() => typeof globalThis.createThreadStateLedger), 'function', 'Worker workbench must load shared thread-state-ledger.js')
+    await select(ui, session.sessionId)
+    await ui.getByTestId('timeline').filter({ hasText: '历史消息一' }).waitFor()
+    const staleDetail = await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)
+
+    const streams = () => frame.evaluate(() => window.__streams)
+    await send(ui, '慢慢说')
+    await ui.getByTestId('timeline').filter({ hasText: '第2段。' }).waitFor()
+
+    // Force connectSse() 400-fallback path to fetch a stale snapshot (headEventSeq: 0, missing turn 2) while turn 2 is live!
+    let staleGetServed = false
+    await page.route(`**/v1/sessions/${session.sessionId}/events?*`, route => route.fulfill({ status: 400, json: { errorCode: 'BAD_CURSOR' } }), { times: 1 })
+    await page.route(`**/v1/sessions/${session.sessionId}`, async route => {
+      if (!staleGetServed && route.request().method() === 'GET') {
+        staleGetServed = true
+        await route.fulfill({ json: { ...staleDetail, headEventSeq: 0 } })
+        return
+      }
+      await route.continue()
+    }, { times: 1 })
+
+    const opened = (await streams()).length
+    await frame.evaluate(() => window.__endStream('error'))
+    await poll(() => staleGetServed, 'Stale concurrent GET snapshot was not fetched')
+    // Let showSnapshot() finish reconciling before checking the DOM.
+    await frame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const duringText = await timelineText(ui)
+    assert.equal(count(duringText, '历史消息一'), 1, 'History must survive stale snapshot')
+    assert.equal(count(duringText, '慢慢说'), 1, 'Accepted user turn must survive stale snapshot')
+    assert.ok(duringText.includes('第2段。'), 'Live streaming delta must survive stale snapshot')
+
+    await poll(async () => (await streams()).length > opened + 1, 'Did not continue SSE reconnect after 400 fallback')
+    await ui.getByTestId('stream-status').filter({ hasText: '已完成' }).waitFor()
+    const afterText = await timelineText(ui)
+    assert.equal(count(afterText, '历史消息一'), 1)
+    assert.equal(count(afterText, '慢慢说'), 1)
+    assert.equal(count(afterText, '第1段。第2段。第3段。第4段。第5段。第6段。第7段。第8段。'), 1)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    // 2. Full iframe remount (close page + reopen fresh embed) restores server history cleanly with zero duplicates.
+    await first.page.close()
+    const second = await open(t)
+    await select(second.ui, session.sessionId)
+    await second.ui.getByTestId('timeline').filter({ hasText: '第8段。' }).waitFor()
+    const text = await timelineText(second.ui)
+    assert.equal(count(text, '历史消息一'), 1)
+    assert.equal(count(text, '慢慢说'), 1)
+    assert.equal(count(text, '第1段。第2段。第3段。第4段。第5段。第6段。第7段。第8段。'), 1)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(second.errors, [])
+  })
 })

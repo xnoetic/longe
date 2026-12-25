@@ -142,6 +142,18 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     PRIMARY KEY (session_id, request_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS session_active_work (
+                    tenant_id TEXT NOT NULL,
+                    client_app_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+                    through_seq INTEGER NOT NULL,
+                    redacted_through_seq INTEGER NOT NULL,
+                    watermark_level INTEGER NOT NULL DEFAULT 0,
+                    snapshot_json TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS attachments (
                     attachment_id TEXT PRIMARY KEY,
                     session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,

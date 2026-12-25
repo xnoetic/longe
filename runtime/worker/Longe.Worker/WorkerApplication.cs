@@ -1708,8 +1708,8 @@ public static class WorkerApplication
         app.MapGet("/workbench/workbench.js", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
             await ServeWorkbenchAssetAsync(ctx, "workbench.js", "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
 
-        // DESIGN.md: decoration only; the page works without these two.
-        foreach (var script in new[] { "season.js", "landscape.js" })
+        // DESIGN.md: decoration only; plus shared #226 ThreadStateLedger classic script.
+        foreach (var script in new[] { "season.js", "landscape.js", "thread-state-ledger.js" })
         {
             app.MapGet($"/workbench/{script}", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
                 await ServeWorkbenchAssetAsync(ctx, script, "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));

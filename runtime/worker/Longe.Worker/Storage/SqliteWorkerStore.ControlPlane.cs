@@ -59,6 +59,14 @@ public sealed partial class SqliteWorkerStore
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
             int deletedSessions;
+            await using (var delActiveWork = conn.CreateCommand())
+            {
+                delActiveWork.Transaction = tx;
+                delActiveWork.CommandText = "DELETE FROM session_active_work WHERE tenant_id = $tid AND account_id = $aid";
+                delActiveWork.Parameters.AddWithValue("$tid", tenantId);
+                delActiveWork.Parameters.AddWithValue("$aid", accountId);
+                await delActiveWork.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
             await using (var delSessions = conn.CreateCommand())
             {
                 delSessions.Transaction = tx;
@@ -160,6 +168,96 @@ public sealed partial class SqliteWorkerStore
                 deletedRoutines,
                 deletedPersonalMcp,
                 deletedByok);
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    public async Task<string?> GetSessionActiveWorkAsync(
+        string tenantId,
+        string clientAppId,
+        string accountId,
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT snapshot_json FROM session_active_work
+            WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid AND session_id = $sid
+            """;
+        cmd.Parameters.AddWithValue("$tid", tenantId);
+        cmd.Parameters.AddWithValue("$cid", clientAppId);
+        cmd.Parameters.AddWithValue("$aid", accountId);
+        cmd.Parameters.AddWithValue("$sid", sessionId);
+        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        return result is string json ? json : null;
+    }
+
+    public async Task UpsertSessionActiveWorkAsync(
+        string tenantId,
+        string clientAppId,
+        string accountId,
+        string sessionId,
+        long throughSeq,
+        long redactedThroughSeq,
+        SensitivityLevel watermarkLevel,
+        string snapshotJson,
+        CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO session_active_work (
+                    tenant_id, client_app_id, account_id, session_id,
+                    through_seq, redacted_through_seq, watermark_level, snapshot_json, updated_at_utc
+                )
+                VALUES ($tid, $cid, $aid, $sid, $through, $redacted, $wm, $snap, $now)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    through_seq = excluded.through_seq,
+                    redacted_through_seq = excluded.redacted_through_seq,
+                    watermark_level = MAX(session_active_work.watermark_level, excluded.watermark_level),
+                    snapshot_json = excluded.snapshot_json,
+                    updated_at_utc = excluded.updated_at_utc
+                WHERE session_active_work.tenant_id = excluded.tenant_id
+                  AND session_active_work.client_app_id = excluded.client_app_id
+                  AND session_active_work.account_id = excluded.account_id
+                """;
+            cmd.Parameters.AddWithValue("$tid", tenantId);
+            cmd.Parameters.AddWithValue("$cid", clientAppId);
+            cmd.Parameters.AddWithValue("$aid", accountId);
+            cmd.Parameters.AddWithValue("$sid", sessionId);
+            cmd.Parameters.AddWithValue("$through", throughSeq);
+            cmd.Parameters.AddWithValue("$redacted", redactedThroughSeq);
+            cmd.Parameters.AddWithValue("$wm", (int)watermarkLevel);
+            cmd.Parameters.AddWithValue("$snap", snapshotJson);
+            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    public async Task<bool> DeleteSessionActiveWorkAsync(string sessionId, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM session_active_work WHERE session_id = $sid";
+            cmd.Parameters.AddWithValue("$sid", sessionId);
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
         finally
         {
