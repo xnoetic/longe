@@ -44,7 +44,9 @@ public sealed record AccountLifecycleReceipt(
     DateTimeOffset ProcessedAtUtc,
     int DisabledRoutines = 0,
     int DeletedPersonalMcpServers = 0,
-    int DeletedPersonalByokModels = 0);
+    int DeletedPersonalByokModels = 0,
+    int DeletedCandidates = 0,
+    int DeletedVectors = 0);
 
 public sealed class WorkerLifecycleService(
     IWorkerStore store,
@@ -241,6 +243,8 @@ public sealed class WorkerLifecycleService(
                 voidedPendingCards = voidedPending,
                 deletedSessions = purge.DeletedSessions,
                 deletedMemories = purge.DeletedMemories,
+                deletedCandidates = purge.DeletedCandidates,
+                deletedVectors = purge.DeletedVectors,
                 deletedSecrets = purge.DeletedSecrets,
                 disabledRoutines = purge.DeletedRoutines,
                 deletedPersonalMcpServers = purge.DeletedPersonalMcpServers,
@@ -266,7 +270,9 @@ public sealed class WorkerLifecycleService(
             ProcessedAtUtc: now,
             DisabledRoutines: purge.DeletedRoutines,
             DeletedPersonalMcpServers: purge.DeletedPersonalMcpServers,
-            DeletedPersonalByokModels: purge.DeletedPersonalByokModels));
+            DeletedPersonalByokModels: purge.DeletedPersonalByokModels,
+            DeletedCandidates: purge.DeletedCandidates,
+            DeletedVectors: purge.DeletedVectors));
     }
 
     /// <summary>
