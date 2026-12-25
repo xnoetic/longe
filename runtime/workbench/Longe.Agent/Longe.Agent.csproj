@@ -15,6 +15,10 @@
     <EmbeddedResource Include="Llm/provider-templates.json" LogicalName="llm/provider-templates.json" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../cordis/src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
     <ProjectReference Include="../Longe.Agent.Core/Longe.Agent.Core.csproj" />
     <InternalsVisibleTo Include="Longe.Agent.Tests" />

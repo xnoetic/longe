@@ -7,7 +7,7 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record SessionInput(string Session);
-internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,string? Agent=null);
+internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,string? Agent=null,bool Incognito=false);
 internal sealed record NodInput(string Agent);
 internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
@@ -210,6 +210,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
                     (false,"attributeDeviation")=>AttributeDeviation(input.Input<DeviationAttributionInput>()),
                     (false,"triageColdReview")=>TriageColdReview(input.Input<ColdReviewTriageInput>()),
+                    (false,"memoryList")=>MemoryList(input.Input<MemoryListInput>()),
+                    (false,"memorySave")=>MemorySave(input.Input<MemorySaveInput>()),
+                    (false,"memoryDelete")=>MemoryDelete(input.Input<MemoryDeleteInput>()),
+                    (false,"memoryMaintain")=>MemoryMaintain(input.Input<MemoryMaintainInput>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
                     (true,"coldReviewPreview")=>PreviewColdReview(input.Input<ColdReviewPreviewInput>()),
@@ -324,7 +328,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (seat,var refused)=LocalAgentRules.Open(ReadSteward(),nod,request.Agent,RunningLocal);
             if (refused!=null) throw new DeskError(refused);
         }
-        var s=log.Create(sessionId,request.Tutorial,source);
+        var s=log.Create(sessionId,request.Tutorial,source,request.Incognito);
         if (!request.Tutorial && !existed) nod=null;
         if (request.Agent is "liupei" && s.Seq==1) log.Append(s,new Note("agent","liupei",Code:"liupei"));
         if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s,seat);
@@ -486,6 +490,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             skillCriteria=SkillLinkage.Project(s),
             coldReviews=ProjectColdReviews(s),
             normsCheckups=ProjectNormsCheckups(s),
+            memory=ProjectMemorySummaryForSnapshot(s),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
@@ -494,6 +499,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose),
                 GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),GoModel.Tool(ProjectPlan.Tool),
                 GoModel.Tool(ProjectPlan.AmendTool),
+                GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SaveMemory),
+                GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory),
+                GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions),
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             executors=input.After==0 ? new[]{
                 new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
@@ -508,13 +516,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false,bool hasActivePlan=false)
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false,bool hasActivePlan=false,bool memoryTools=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan);
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -687,7 +695,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var files=s.DraftFiles;
         var graphInputs=method==null && executor!="liupei" ? null : CollectGraphInputs(files,input.Text,!model.Profile.External,executor=="liupei");
         var hasExtraGraph=graphInputs is {Count:>0};
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor);
+        var memoryToolsEnabled=MemoryToolsEnabledFor(s,model,executor);
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
@@ -702,7 +711,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ProjectFor(s,model,grant,input.Write || method!=null);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
@@ -710,12 +719,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
             var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null)
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
@@ -728,7 +737,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled);
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
         if (loading)
@@ -743,12 +752,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
         model.Preflight(job.NextTurn());
         (model as GroupTask)?.Commit();
         if (summary!=null) Summarize(s,summary);
-        log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
+        CommitTurnMemorySnapshots(s,job);
+        var acceptedEntry=log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
             Skill:skill==null ? null : skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
             ProjectPlan:carriedPlan));
+        job.AcceptedUserSeq=acceptedEntry.Seq;
         freshGroups.Remove(s.Id);
         ClearUploadsForSession(s.Id);
         active.Add(s.Id,job);
@@ -857,6 +868,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 lock (sync)
                 {
                     access.Clear();
+                    memoryEngine?.Dispose();
                     log.Dispose();
                     foreach (var adapter in adapters.Values.OfType<IDisposable>()) adapter.Dispose();
                     if (settings is IDisposable d) d.Dispose();

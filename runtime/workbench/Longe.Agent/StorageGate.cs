@@ -26,7 +26,8 @@ internal static class StorageRules
     {
         "create" or "fork" or "organize" or "draft" or "attach" or "detach" or "erase" or "answer" or "compress" or
             "access" or "practice" or "project" or "select" or "grant" or "provider" or "credential" or "route" or
-            "hostVerify" or "attributeDeviation" or "triageColdReview"=>true,
+            "hostVerify" or "attributeDeviation" or "triageColdReview" or "memorySave" or "memoryDelete"=>true,
+        "memoryMaintain"=>Action(input)!="export",
         "editor"=>Action(input)!="inspect",
         "suggest"=>Action(input)=="enable",
         _=>false

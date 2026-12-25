@@ -82,7 +82,8 @@ public sealed partial class AgentDesk
         string executor="longe",LiupeiOptions? methodOptions=null,
         IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null,
         PinnedInstructionsSnapshot? pinnedInstructions=null,
-        ProjectPlanRecord? activePlan=null)
+        ProjectPlanRecord? activePlan=null,
+        bool memoryToolsEnabled=false)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -103,6 +104,11 @@ public sealed partial class AgentDesk
         internal readonly ProjectTools? Project=project;
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
+        internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
+        internal Longe.Agent.Core.Memory.MemoryProjectionResult? MemoryProjection;
+        internal long AcceptedUserSeq;
+        internal int TurnProposalCount;
+        internal bool TurnHadExternalOrToolOutput;
         internal ProjectPlanRecord? ActivePlan=activePlan;
         internal WorkspaceSnapshot? WorkspaceBefore;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
@@ -158,7 +164,7 @@ public sealed partial class AgentDesk
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor);
 
         // R-40. Only the tools of the move the program allows this round.
@@ -178,9 +184,9 @@ public sealed partial class AgentDesk
 
     private void SetHistory(Job job,HistoryItem[] rows)
     {
+        job.MemoryProjection=ProjectMemoryForJob(job);
         job.Messages.Clear();
-        job.Messages.AddRange(ContextView.Lines(rows));
-        job.Messages.Add(new("user",job.Question,Files:job.Files));
+        job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(rows,job.MemoryProjection,job.Question,job.Files));
         Materialize(job);
         job.HistoryPrefixCount=job.Messages.Count;
     }
@@ -307,11 +313,13 @@ public sealed partial class AgentDesk
                 if (reply.Calls.Length>0) binding.Space.RequireChange();
                 if (reply.Calls.Any(c=>ProjectTools.Known(c.Name)))
                 {
+                    job.TurnHadExternalOrToolOutput=true;
                     // Verify admitted only tools of this turn. A question or a proposal never has company.
                     if (await WorkAsync(job,turn,reply).ConfigureAwait(false)) left=steps;
                     continue;
                 }
-                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo))
+                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo ||
+                    Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name)))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -687,7 +695,13 @@ public sealed partial class AgentDesk
             if (job.Messages[i].PrivateReasoning!=null)
                 job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
         job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-            job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
+            job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled);
+        // M11 R-1 §2 / R-4 §3: Re-evaluate desktop EgressTrustLevel & unified live eviction gate on failover!
+        if (job.MemoryProjection!=null)
+        {
+            var rows=History(job.Session,View(job.Session));
+            SetHistory(job,rows);
+        }
         log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
     }
 
@@ -929,8 +943,9 @@ public sealed partial class AgentDesk
     {
         var all=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
+        var memCalls=all.Where(c=>Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         lock (sync)
         {
@@ -957,7 +972,22 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("toolResult",text,job.Id,Step:note.Key,Generation:binding.Generation));
                 job.Messages.Add(new("tool",text,Correlation:note.Call.Id));
             }
+            foreach (var mc in memCalls)
+            {
+                log.Append(job.Session,new Note("tool",mc.Call.Name,job.Id,Step:mc.Key,Code:mc.Call.Name,Generation:binding.Generation));
+                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:mc.Key,Generation:binding.Generation));
+            }
         }
+        foreach (var mc in memCalls)
+        {
+            var memResult=await ExecuteDesktopMemoryToolAsync(job,mc.Call,mc.Key).ConfigureAwait(false);
+            lock (sync)
+            {
+                Check(job);
+                job.Messages.Add(new("tool",memResult,Correlation:mc.Call.Id));
+            }
+        }
+        if (calls.Length==0) return;
         // Run independent reads concurrently. Never let completion order reassign a correlation.
         var token=job.Cancel.Token;
         var tasks=calls.Select(call=>Task.Run<(SourceStamp Source,Material? Item,MethodFact? Fact)>(()=>

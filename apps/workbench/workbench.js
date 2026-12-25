@@ -52,7 +52,8 @@ const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declin
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执',
   covenant:'约定卡',covenantAccepted:'已接受约定卡',covenantReturned:'退回约定卡的意见',
   projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见',
-  projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见'}
+  projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见',
+  memorySaved:'个人记忆',memoryProposed:'建议记住',memoryNotice:'记忆提示'}
 const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
@@ -62,7 +63,9 @@ const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划'
   projectPlanAmendReview:'提议修订计划契约',projectPlanAmended:'批准契约修订',reviseProjectPlanAmend:'修改契约修订',
   workspaceDiff:'工作区真实改动对账',hostVerifyResult:'宿主独立复验',deviationAttribution:'偏离人工归因',
   coldReviewIntent:'独立冷复核请求',coldReviewRead:'冷复核外发读取',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断',coldReviewTriage:'冷复核消项',
-  normsCheckupIntent:'规范冷体检请求',normsCheckupResult:'规范冷体检结果',normsCheckupFailed:'规范冷体检中断'}
+  normsCheckupIntent:'规范冷体检请求',normsCheckupResult:'规范冷体检结果',normsCheckupFailed:'规范冷体检中断',
+  memorySaved:'个人记忆直存',memoryProposed:'提交建议记住',memoryNotice:'记忆水位提示',
+  pinned_memory_snapshot:'置顶记忆快照',memory_recall_snapshot:'动态召回快照'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
 const msg=e=>causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
 function node(name,text,cls){
@@ -307,6 +310,7 @@ function render(){
   $('confirm').onclick=taskAction?guard(taskAction):null
   actions()
   renderMode()
+  syncMemoryHeader()
   if(pinned&&view==='chat')latest()
 }
 // The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
@@ -399,6 +403,9 @@ function sync(initial){
       if(state.executor||state.agent)preferredAgent=state.executor||state.agent
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
+      if(data.history.some(entry=>entry.item.kind==='memorySaved'||entry.item.kind==='memoryProposed')){
+        void refreshMemoryCache(true)
+      }
       through=data.through
       if(through>=data.seq)break
       data=null
@@ -616,9 +623,10 @@ function closeTransientOverlays(force=false){
   if(menu?.matches(':popover-open'))menu.hidePopover()
   if($('organizer')?.open)$('organizer').close()
   if($('termCard')?.open)$('termCard').close()
+  if($('memoryDialog')?.open)$('memoryDialog').close()
   if($('viewer')?.open&&(force||viewerPhase!=='erasing'))$('viewer').close()
 }
-async function choose(next,{tutorial=false,exercise=false,projectSession,empty=false}={}){
+async function choose(next,{tutorial=false,exercise=false,projectSession,empty=false,incognito=false}={}){
   if(sending||opening||aborted||composing||(presenting&&!applying))return
   opening=true
   actions()
@@ -635,7 +643,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     // R-53. Whoever the owner has just named, or the one who keeps the desk. The agent of the conversation that was
     // open here is not a choice for the next one. Longe's own two still carry over while Longe Agent keeps the desk.
     const seat=nextSeat||(steward==='longe'&&preferredAgent==='liupei'?preferredAgent:null)
-    if(!next&&!empty)await call('create',{session:target,tutorial,exercise,projectSession,...(!tutorial&&seat?{agent:seat}:{})})
+    if(!next&&!empty)await call('create',{session:target,tutorial,exercise,projectSession,incognito,...(!tutorial&&seat?{agent:seat}:{})})
     if(next&&!empty){
       preview=await call('snapshot',{session:target,after:0})
     }
