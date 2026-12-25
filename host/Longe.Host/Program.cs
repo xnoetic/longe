@@ -41,6 +41,7 @@ try
     UsageRoutes.Map(app,center);
     WiringRoutes.Map(app,access,center);
     DeskRoutes.Map(app,center);
+    Longe.Host.Team.TeamRoutes.Map(app);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));

@@ -116,6 +116,9 @@ internal sealed class TeamMemberClient : IDisposable
             ? localSnippets.Select(s => TeamSnippetMaterializer.Materialize(s, meta.DisplayName).Snippet).ToArray()
             : [];
 
+        // R-9 & R-12 client-side defense-in-depth: block secret shapes or local memory blocks BEFORE any byte leaves.
+        TeamOutboundGuard.EnsureSafeForTeam(bodyText, materialized);
+
         var req = new TeamSubmitRequest(
             bodyText,
             materialized,
@@ -140,6 +143,9 @@ internal sealed class TeamMemberClient : IDisposable
         var materialized = localSnippets is { Count: > 0 }
             ? localSnippets.Select(s => TeamSnippetMaterializer.Materialize(s, meta.DisplayName).Snippet).ToArray()
             : [];
+
+        // R-9 & R-12 client-side defense-in-depth: block secret shapes or local memory blocks BEFORE any byte leaves.
+        TeamOutboundGuard.EnsureSafeForTeam(bodyText, materialized);
 
         var req = new TeamReviseRequest(expectedSlotVersion, bodyText, materialized, HumanConfirmed: true);
         return SendAuthedAsync<TeamSlotView>(

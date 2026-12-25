@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>团队协作 · Longe</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/team.css">
+  <script type="module" src="/team.js"></script>
+</head>
+<body>
+  <div id="teamShell" data-theme="light">
+    <header class="teamTopbar">
+      <div class="teamBrand">
+        <img src="/mark.svg" alt="" width="24" height="24">
+        <h1>团队协作</h1>
+        <span class="scopePill teamPill">左栏：团队公域（已提交）</span>
+        <span class="scopePill localPill">右栏：本机私域（草稿）</span>
+      </div>
+      <div class="teamControls">
+        <label class="teamToggle" for="localModelSwitch">
+          <input type="checkbox" id="localModelSwitch" checked>
+          <span>已配置本机模型</span>
+        </label>
+        <label class="teamRoleSelect" for="roleSelect">
+          <span>视角</span>
+          <select id="roleSelect" aria-label="成员视角">
+            <option value="organizer">组织者 (Alice)</option>
+            <option value="member">普通成员 (Bob)</option>
+            <option value="editor">成员 (Carol)</option>
+          </select>
+        </label>
+        <button type="button" id="policyBtn" class="secondary">参与策略</button>
+        <button type="button" id="themeToggle" class="secondary" aria-label="切换主题">深色</button>
+      </div>
+    </header>
+
+    <div class="mobileScopeTabs" role="tablist" aria-label="切换域">
+      <button type="button" role="tab" id="tabTeam" aria-selected="true" data-show="team">团队公域（已提交）</button>
+      <button type="button" role="tab" id="tabLocal" aria-selected="false" data-show="local">本机私域（草稿）</button>
+    </div>
+
+    <main class="dualPane" data-active-mobile="team">
+      <section class="pane teamPane" data-base-scope="team" aria-label="团队公域（已提交）">
+        <div class="paneHeader">
+          <div>
+            <h2>团队公域 · 已提交</h2>
+            <p class="paneSub">单向连接团队主机 · 仅展示经人显式提交的公开流水</p>
+          </div>
+          <span class="memoryBadge" title="团队流水零写入本机记忆或 PendingCandidate">记忆隔离</span>
+        </div>
+
+        <div class="capabilityNote" id="capabilityNotice" role="note">
+          团队工具、MCP 与文件为应用层能力白名单，并非操作系统沙箱。
+        </div>
+
+        <div class="teamStatusBar" id="teamStatus" role="status" aria-live="polite" hidden></div>
+
+        <div class="feedList" id="teamFeed" role="log" aria-label="团队公共流水"></div>
+
+        <div class="paneComposer teamComposer">
+          <p class="publicDisclosure">此消息将直接公开提交至团队流水</p>
+          <div id="teamConflictBanner" class="conflictBanner" role="alert" hidden>
+            <strong id="conflictTitle">版本冲突（409）</strong>
+            <p id="conflictDetail"></p>
+            <div class="conflictActions">
+              <button type="button" id="conflictUseLatest" class="secondary">载入最新版本</button>
+              <button type="button" id="conflictKeepDraft" class="secondary">保留我的编辑稿</button>
+            </div>
+          </div>
+          <div id="teamSecretBanner" class="secretBanner" role="alert" hidden></div>
+          <textarea id="teamInput" rows="3" placeholder="直接公开提交，或输入 @团队 Agent 提问…"></textarea>
+          <div class="composerFoot">
+            <span class="footMeta" id="teamEditingMeta">新公开提交</span>
+            <div class="composerButtons">
+              <button type="button" id="teamCancelEdit" class="secondary" hidden>取消修订</button>
+              <button type="button" id="teamSubmitBtn" class="primary">公开提交</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane localPane" data-base-scope="local" aria-label="本机私域（草稿）">
+        <div class="paneHeader">
+          <div>
+            <h2>本机私域 · 草稿</h2>
+            <p class="paneSub">仅存本机，未提交不会外发 · 向团队发请求零注入本机记忆</p>
+          </div>
+          <span class="privateBadge">草稿不出机</span>
+        </div>
+
+        <div class="localDisabledBanner" id="localDisabledBanner" role="alert" hidden>
+          未配置本机模型：本机私聊草稿区已禁用，请在左侧团队公共流水公开 @ 团队 Agent 提问。
+        </div>
+
+        <div class="feedList" id="localFeed" aria-label="本机私聊与可勾选片段"></div>
+
+        <div class="paneComposer localComposer">
+          <div class="selectionBar" id="selectionBar">
+            <span id="selectedCount">已勾选 0 条片段</span>
+            <button type="button" id="previewSubmitBtn" class="secondary" disabled>整理并预览提交</button>
+          </div>
+          <textarea id="localInput" rows="3" placeholder="与本机 Agent 私聊或写草稿（不会自动发送给团队主机）…"></textarea>
+          <div class="composerFoot">
+            <span class="footMeta" id="localTriggerMeta">团队事件自动触发本机回合：0</span>
+            <button type="button" id="localSendBtn" class="primary">存入本机草稿</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="previewDialog" aria-labelledby="previewTitle">
+    <div class="dialogTop">
+      <h2 id="previewTitle">预览并确认提交至团队公域</h2>
+      <button type="button" id="previewClose" class="icon" aria-label="关闭">×</button>
+    </div>
+    <p class="dialogSub">请核对以下正文与脱敏后的摘录。点击取消将保持零字节外发。</p>
+    <div id="previewSecretError" class="secretBanner" role="alert" hidden></div>
+    <label class="fieldLabel" for="previewBody">待提交正文</label>
+    <textarea id="previewBody" rows="3"></textarea>
+    <div id="previewSnippets" class="previewSnippetList"></div>
+    <footer class="dialogActions">
+      <button type="button" id="previewCancelBtn" class="secondary">取消（零外发）</button>
+      <button type="button" id="previewConfirmBtn" class="primary">确认提交</button>
+    </footer>
+  </dialog>
+
+  <dialog id="policyDialog" aria-labelledby="policyTitle">
+    <div class="dialogTop">
+      <h2 id="policyTitle">团队 Agent 参与策略</h2>
+      <button type="button" id="policyClose" class="icon" aria-label="关闭">×</button>
+    </div>
+    <p class="dialogSub">仅组织者可修改参与策略；普通成员与团队 Agent 调用变更将确定性返回 403。</p>
+    <div id="policyError" class="secretBanner" role="alert" hidden></div>
+    <div class="policyForm">
+      <label class="fieldLabel" for="policyMode">参与模式</label>
+      <select id="policyMode">
+        <option value="silent">静默记录（不自动发言）</option>
+        <option value="mention">仅被 @ 时回复</option>
+        <option value="topic_rate_limit">按话题限频回复</option>
+        <option value="designated_members">仅对指定成员自动应答</option>
+      </select>
+      <label class="checkRow" for="policyAllowOther">
+        <input type="checkbox" id="policyAllowOther">
+        <span>允许修订他人提交（开启后主视图双标原作者与修订者）</span>
+      </label>
+      <p class="capabilityNote">诚实边界：团队工具、MCP 与文件为应用层能力白名单，并非操作系统沙箱。</p>
+    </div>
+    <footer class="dialogActions">
+      <button type="button" id="policyCancelBtn" class="secondary">关闭</button>
+      <button type="button" id="policySaveBtn" class="primary">保存策略</button>
+    </footer>
+  </dialog>
+</body>
+</html>

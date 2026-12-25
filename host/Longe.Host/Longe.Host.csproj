@@ -14,6 +14,7 @@
     <Content Include="../../web/help-detail/index.js" Link="web/help-detail/index.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/brand/*.svg;../../web/brand/LICENSE*" Link="web/brand/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/terminal.js;../../web/terminal.css;../../web/rightpanel.js;../../web/rightpanel.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/team.html;../../web/team.css;../../web/team.js;../../web/team-ledger.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/vendor/xterm/*" Link="web/vendor/xterm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/shelf/**/*" Link="web/shelf/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

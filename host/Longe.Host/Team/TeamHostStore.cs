@@ -458,6 +458,9 @@ internal sealed class TeamHostStore
         if (!validation.Ok)
             throw new TeamProtocolException(validation.ErrorCode ?? "INVALID_REFERENCE", 400, validation.Detail ?? "引用校验未通过。");
 
+        // R-9 (M11 zero local memory leak) & R-12 (#237 outbound secret-shape screening).
+        TeamOutboundGuard.EnsureSafeForTeam(text, validation.AcceptedSnippets);
+
         lock (gate)
         {
             var now = clock.GetUtcNow();
@@ -509,6 +512,9 @@ internal sealed class TeamHostStore
         var validation = TeamSnippetMaterializer.ValidateSubmission(text, rawSnippets, actor.DisplayName, scanner);
         if (!validation.Ok)
             throw new TeamProtocolException(validation.ErrorCode ?? "INVALID_REFERENCE", 400, validation.Detail ?? "引用校验未通过。");
+
+        // R-9 (M11 zero local memory leak) & R-12 (#237 outbound secret-shape screening).
+        TeamOutboundGuard.EnsureSafeForTeam(text, validation.AcceptedSnippets);
 
         lock (gate)
         {
