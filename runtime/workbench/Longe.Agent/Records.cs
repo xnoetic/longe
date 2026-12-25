@@ -21,6 +21,8 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     // desk. Only the Host fills these in, and only for the bundled workbench.
     public Func<IReadOnlyCollection<string>>? RunningApps { get; init; }
     public Func<string?>? Steward { get; init; }
+    // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers.
+    public IExternalResourceBridge? ExternalResources { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.
@@ -121,7 +123,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     HostVerifyRecord? HostVerify=null,
     ColdReviewMeta? ColdReviewMeta=null,
     DeviationAttributionRecord? Deviation=null,
-    ColdReviewTriageRecord? Triage=null);
+    ColdReviewTriageRecord? Triage=null,
+    // M6 #136, D-71 §7, D-105. Opaque metadata for single-resource grants (never stores note bodies).
+    ResourceGrantMeta? ResourceGrant=null);
 internal sealed record HostVerifyRecord(string Command,int? ExitCode,bool TimedOut,bool Failed,string Duration);
 internal sealed record ColdReviewCitation(string Path,bool Verified,string Reason,string? Quote=null);
 internal sealed record ColdReviewMeta(string OriginKind,string OriginLabel,bool SameOrigin,

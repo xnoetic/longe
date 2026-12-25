@@ -260,6 +260,12 @@ def formal():
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
+    # M6 #136, D-105. External read-only resource grant & one-time receipt decision core.
+    resource_grant = (ROOT / "formal/vectors/resource-grant-vectors.json").read_bytes()
+    resource_grant_cases = json.loads(resource_grant)["vectors"]
+    resource_grant_runs = [r.attrib["testName"] for r in cases if "ResourceGrantFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(resource_grant_cases) != 432 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
+        raise ValueError("Incomplete or duplicate resource-grant replay")
     # D-88, D-90 (#184). Longe Worker isolation, config, taint and lifecycle decision cores.
     worker_vectors = {}
     for file, cls, expected in (("worker-isolation-vectors.json", "WorkerIsolationFormalVectorTests", 292),
@@ -275,7 +281,8 @@ def formal():
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + 3),
+                               + len(resource_grant_cases) + worker_total + 3),
+            "resourceGrantVectors":len(resource_grant_cases), "resourceGrantSha256":sha256(resource_grant).hexdigest(),
             "worker":worker_vectors,
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
@@ -382,6 +389,13 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # M6 #136, D-105. Shiye Notes pure-page app, same-name isolation, cross-window revoke and lifecycle.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "shiye.xml"),"tests/browser/shiye.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","shiye.xml"])
+    if len(list(ET.parse(output("shiye.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing Shiye Notes browser check")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -407,6 +421,8 @@ def browser():
                  # D-101. The desk open, folded and at the narrowest width, taking apart, and handing over.
                  "desk-open-1440","desk-line-1440","desk-line-light-320","desk-line-dark-320","desk-apart-1440","desk-apart-390",
                  "desk-shelf-closed","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
+                 # M6 #136. Shiye Notes pure-page UI and trusted single-book grant dialog, light and dark.
+                 "shiye-app-light","shiye-app-dark","shiye-grant-light","shiye-grant-dark",
                  # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
                  "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
                  "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",

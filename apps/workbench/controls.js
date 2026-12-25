@@ -210,10 +210,25 @@ function toggleContextPanel(){
   placeContextPanel()
   panel.querySelector('#compactAction:not(:disabled),button')?.focus({preventScroll:true})
 }
+function renderResourceChip(){
+  const chip=$('resourceChip'),name=$('resourceName')
+  if(!chip||!name)return
+  const r=state?.resource
+  if(!r?.hasGrant){chip.hidden=true;syncActiveTags();return}
+  const short=typeof r.resourceId==='string'&&r.resourceId.length>10?r.resourceId.slice(-6):r.resourceId
+  const label={approved:'只读一次',consumed:'已消费',revoked:'已撤回',stale:'需重新授权',void:'接线已断开',stopped:'提供方未打开',expired:'已过期'}[r.status]||r.status
+  name.textContent=`${r.resourceLabel||r.resourceId} (#${short} · ${label})`
+  chip.dataset.status=r.status||''
+  chip.hidden=false
+  const clear=$('clearResource')
+  if(clear)clear.hidden=r.status==='revoked'||r.status==='void'||r.status==='stale'||r.status==='expired'
+  syncActiveTags()
+}
 function addOptions(){
   pop($('add'),[
     {label:'添加图片或文件…',icon:'paperclip',action:()=>$('pickFiles').click()},
     {label:'引用文件或对话 (@)',icon:'file',action:()=>beginTrigger('@')},
+    {label:'授权外部资料…',icon:'shield',action:()=>present('resourceGrant')},
     {label:'使用技能或指令 (/)',icon:'sparkle',action:()=>beginTrigger('/')},
     null,
     {label:'会话详情',icon:'panel',action:()=>openPanel()},
@@ -263,6 +278,7 @@ function commands(){
     ['models','管理模型提供方和智能路由',()=>present('models')],
     ['compact','整理上下文，保留原始记录',compact],
     ['file','查看项目文件',()=>openPanel('files')],
+    ['resource','授权或撤回单个外部只读资源',()=>present('resourceGrant')],
     ['trace','查看轨迹',()=>state.hasTurns?showView('trace'):toast('尚无执行记录')],
     ['export','下载本次会话的记录',()=>present('export')],
     ['feedback','记录本机会话反馈',feedback]
@@ -379,6 +395,7 @@ function initControls(){
   initTrace();initPanel();initFiles()
   click('chooseProject',projectMenu);click('agent',agentMenu)
   click('permissions',permissions);click('more',sessionOptions);click('add',addOptions)
+  if($('clearResource'))click('clearResource',()=>present('resourceRevoke'))
   click('contextRing',toggleContextPanel)
   backdropClose($('organizer'),()=>$('organizer').close())
   backdropClose($('termCard'),()=>$('termCard').close())

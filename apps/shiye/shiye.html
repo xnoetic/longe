@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾页笔记</title>
+<style>
+:root {
+  font-size: 16px;
+  --font-sans: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
+  --font-mono: ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-tight: 1.35;
+  --leading-ui: 1.55;
+  --leading-reading: 1.7;
+  --shell: oklch(0.972 0.005 85);
+  --shell-hover: oklch(0.942 0.007 85);
+  --shell-active: oklch(1 0 0);
+  --canvas: oklch(0.980 0.004 85);
+  --surface: oklch(1 0 0);
+  --sunken: oklch(0.962 0.005 85);
+  --text: oklch(0.21 0.010 85);
+  --muted: oklch(0.46 0.010 85);
+  --line: oklch(0.896 0.008 85);
+  --control: oklch(0.64 0.010 85);
+  --accent: oklch(0.47 0.16 26);
+  --accent-subtle: oklch(0.955 0.02 26);
+  --on-accent: oklch(1 0 0);
+  --primary-bg: oklch(0.22 0.010 85);
+  --primary-hover: oklch(0.32 0.010 85);
+  --primary-fg: oklch(1 0 0);
+  --ok: oklch(0.46 0.105 155);
+  --warn: oklch(0.49 0.11 65);
+  --danger: oklch(0.49 0.175 27);
+  --r: 8px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+:root[data-theme="dark"] {
+  --shell: oklch(0.185 0.012 240);
+  --shell-hover: oklch(0.24 0.014 240);
+  --shell-active: oklch(0.285 0.016 240);
+  --canvas: oklch(0.165 0.011 240);
+  --surface: oklch(0.215 0.013 240);
+  --sunken: oklch(0.245 0.014 240);
+  --text: oklch(0.935 0.007 240);
+  --muted: oklch(0.77 0.012 240);
+  --line: oklch(0.30 0.014 240);
+  --control: oklch(0.58 0.014 240);
+  --accent: oklch(0.75 0.125 26);
+  --accent-subtle: oklch(0.26 0.035 26);
+  --on-accent: oklch(0.17 0.025 26);
+  --primary-bg: oklch(0.92 0.008 240);
+  --primary-hover: oklch(0.84 0.010 240);
+  --primary-fg: oklch(0.17 0.012 240);
+  --ok: oklch(0.78 0.115 155);
+  --warn: oklch(0.81 0.115 80);
+  --danger: oklch(0.76 0.125 27);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-ui);
+}
+@media (min-resolution: 2dppx) {
+  body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+}
+button, input, textarea { font: inherit; color: inherit; }
+button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+button:hover:not(:disabled) { background: var(--shell-hover); border-color: var(--control); }
+button:disabled { opacity: 0.52; cursor: default; }
+button.primary { background: var(--primary-bg); color: var(--primary-fg); border-color: transparent; }
+button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+button.danger { color: var(--danger); }
+button.icon { width: 32px; padding: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 16px;
+  background: var(--shell);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.brand h1 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); line-height: var(--leading-tight); white-space: nowrap; }
+.guardNote {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topActions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
+.status { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status.dirty { color: var(--warn); }
+.status.error { color: var(--danger); }
+.status.ok { color: var(--ok); }
+
+.panes {
+  display: grid;
+  grid-template-columns: 220px 240px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-right: 1px solid var(--line);
+  background: var(--shell);
+}
+.pane.notes { background: var(--canvas); }
+.pane.editor { border-right: 0; background: var(--surface); }
+.paneHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.paneHead b { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--muted); }
+.paneHead .spacer { flex: 1; }
+.list {
+  flex: 1;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rowItem {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+.rowItem:hover { background: var(--shell-hover); border-color: transparent; }
+.rowItem.selected { background: var(--shell-active); border-color: var(--line); }
+.rowTop { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rowTitle {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.rowCount { font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.rowSub {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emptyPane {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.editorBody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 24px;
+  gap: 12px;
+}
+.metaRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.metaLabel { font-size: var(--text-xs); color: var(--muted); }
+.idTag {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 6px;
+  user-select: all;
+}
+.fieldLabel { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-xs); color: var(--muted); }
+.textInput {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--canvas);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.textInput:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent-subtle); outline-offset: 0; }
+.titleInput {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 6px 0 8px;
+  background: transparent;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  width: 100%;
+}
+.titleInput:focus-visible { outline: 0; border-bottom-color: var(--accent); }
+.bodyInput {
+  flex: 1;
+  min-height: 160px;
+  width: 100%;
+  border: 0;
+  padding: 8px 0;
+  resize: none;
+  background: transparent;
+  font-size: var(--text-md);
+  line-height: var(--leading-reading);
+  color: var(--text);
+}
+.bodyInput:focus-visible { outline: 0; }
+.bookBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+  flex: none;
+}
+.bookBar .textInput { max-width: 220px; }
+.bookBar .spacer { flex: 1; }
+.renameBox {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.renameBox[hidden] { display: none; }
+.inlineForm[hidden], [hidden] { display: none !important; }
+@media (max-width: 780px) {
+  .guardNote { display: none; }
+  .panes { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0, 1fr); }
+  .pane { border-right: 0; border-bottom: 1px solid var(--line); max-height: 168px; }
+  .pane.editor { max-height: none; }
+  .editorBody { padding: 12px 16px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM5.5 2.5v11M7.5 6h3M7.5 8.5h3"/></svg>
+      <h1>拾页笔记</h1>
+    </div>
+    <span class="guardNote">打开笔记不会自动提供给 Agent</span>
+    <div class="topActions">
+      <span id="status" class="status" role="status" aria-live="polite">正在加载…</span>
+      <button id="saveBtn" type="button" class="primary" disabled>保存</button>
+    </div>
+  </header>
+
+  <main class="panes">
+    <section class="pane books" aria-label="笔记本">
+      <div class="paneHead">
+        <b>笔记本</b>
+        <span class="spacer"></span>
+        <button id="newBookBtn" type="button" title="新建笔记本">新建</button>
+      </div>
+      <div id="newBookForm" class="renameBox" hidden>
+        <input id="newBookName" class="textInput" type="text" maxlength="48" placeholder="笔记本名称" aria-label="新笔记本名称">
+        <button id="confirmNewBook" type="button" class="primary">添加</button>
+      </div>
+      <div id="bookList" class="list" role="listbox" aria-label="笔记本列表"></div>
+    </section>
+
+    <section class="pane notes" aria-label="笔记条目">
+      <div class="paneHead">
+        <b>笔记</b>
+        <span class="spacer"></span>
+        <button id="newNoteBtn" type="button" disabled title="在当前笔记本新建笔记">新建</button>
+      </div>
+      <div id="noteList" class="list" role="listbox" aria-label="笔记列表"></div>
+    </section>
+
+    <section class="pane editor" aria-label="编辑区">
+      <div id="bookBar" class="bookBar" hidden>
+        <label class="metaLabel" for="bookNameInput">当前笔记本</label>
+        <input id="bookNameInput" class="textInput" type="text" maxlength="48" aria-label="笔记本展示名">
+        <span id="bookIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
+        <span class="spacer"></span>
+        <button id="deleteNoteBtn" type="button" class="danger" disabled>删除笔记</button>
+      </div>
+      <div id="emptyEditor" class="emptyPane" style="margin:auto">
+        <p id="emptyMessage">新建或选择一本笔记本开始写作。</p>
+      </div>
+      <div id="editorBody" class="editorBody" hidden>
+        <div class="metaRow">
+          <span class="metaLabel">笔记编号</span>
+          <span id="noteIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
+          <span id="noteUpdated" class="metaLabel" style="margin-left:auto;font-variant-numeric:tabular-nums"></span>
+        </div>
+        <input id="noteTitle" class="titleInput" type="text" maxlength="120" placeholder="笔记标题" aria-label="笔记标题">
+        <textarea id="noteBody" class="bodyInput" placeholder="写下正文…（仅已保存内容可被授权读取）" aria-label="笔记正文"></textarea>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict'
+  const INTERFACE_ID = 'longe.resource.read@1'
+  const MAX_BODY_BYTES = 56 * 1024
+  const encoder = new TextEncoder()
+
+  // Pure JS SHA-256 so digests work inside sandbox="allow-scripts" opaque origins without crypto.subtle.
+  const K = new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ])
+  function sha256Hex(str) {
+    const msg = encoder.encode(str)
+    const l = msg.length
+    const paddedLen = Math.ceil((l + 9) / 64) * 64
+    const buf = new Uint8Array(paddedLen)
+    buf.set(msg)
+    buf[l] = 0x80
+    const view = new DataView(buf.buffer)
+    const hi = Math.floor((l * 8) / 0x100000000)
+    const lo = (l * 8) >>> 0
+    view.setUint32(paddedLen - 8, hi, false)
+    view.setUint32(paddedLen - 4, lo, false)
+    let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19
+    const w = new Uint32Array(64)
+    const rotr = (x,n) => (x>>>n) | (x<<(32-n))
+    for (let i=0; i<paddedLen; i+=64) {
+      for (let t=0; t<16; t++) w[t] = view.getUint32(i + t*4, false)
+      for (let t=16; t<64; t++) {
+        const s0 = rotr(w[t-15],7) ^ rotr(w[t-15],18) ^ (w[t-15]>>>3)
+        const s1 = rotr(w[t-2],17) ^ rotr(w[t-2],19) ^ (w[t-2]>>>10)
+        w[t] = (w[t-16] + s0 + w[t-7] + s1) >>> 0
+      }
+      let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7
+      for (let t=0; t<64; t++) {
+        const S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25)
+        const ch = (e & f) ^ ((~e) & g)
+        const temp1 = (h + S1 + ch + K[t] + w[t]) >>> 0
+        const S0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22)
+        const maj = (a & b) ^ (a & c) ^ (b & c)
+        const temp2 = (S0 + maj) >>> 0
+        h=g; g=f; f=e; e=(d + temp1)>>>0; d=c; c=b; b=a; a=(temp1 + temp2)>>>0
+      }
+      h0=(h0+a)>>>0; h1=(h1+b)>>>0; h2=(h2+c)>>>0; h3=(h3+d)>>>0
+      h4=(h4+e)>>>0; h5=(h5+f)>>>0; h6=(h6+g)>>>0; h7=(h7+h)>>>0
+    }
+    return [h0,h1,h2,h3,h4,h5,h6,h7].map(x => x.toString(16).padStart(8,'0')).join('')
+  }
+
+  function makeId(prefix) {
+    const bytes = new Uint8Array(8)
+    crypto.getRandomValues(bytes)
+    return prefix + Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('')
+  }
+  const clone = obj => JSON.parse(JSON.stringify(obj))
+  const nowIso = () => new Date().toISOString()
+  const safeStr = (v, fallback = '') => typeof v === 'string' ? v : fallback
+
+  function parseStore(text) {
+    if (!text || !text.trim()) return { schema: 1, books: [] }
+    try {
+      const parsed = JSON.parse(text)
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.books)) {
+        return { schema: 1, books: [] }
+      }
+      const books = parsed.books
+        .filter(b => b && typeof b.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(b.id))
+        .map(b => ({
+          id: b.id,
+          name: safeStr(b.name, '未命名笔记本').slice(0, 48),
+          createdAt: safeStr(b.createdAt, ''),
+          updatedAt: safeStr(b.updatedAt, ''),
+          notes: Array.isArray(b.notes) ? b.notes
+            .filter(n => n && typeof n.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(n.id))
+            .map(n => ({
+              id: n.id,
+              title: safeStr(n.title, '无标题').slice(0, 120),
+              body: safeStr(n.body, ''),
+              createdAt: safeStr(n.createdAt, ''),
+              updatedAt: safeStr(n.updatedAt, '')
+            })) : []
+        }))
+      return { schema: 1, books }
+    } catch {
+      return { schema: 1, books: [] }
+    }
+  }
+
+  const noteDigest = (bookId, n) => sha256Hex(JSON.stringify([bookId, n.id, n.title, n.body, n.updatedAt || '']))
+  const bookDigest = b => sha256Hex(JSON.stringify([b.id, b.name, b.notes.map(n => noteDigest(b.id, n))]))
+  const clipExcerpt = body => {
+    const clean = safeStr(body).replace(/\s+/g, ' ').trim()
+    return Array.from(clean).slice(0, 600).join('')
+  }
+
+  let savedStore = { schema: 1, books: [] }
+  let workingStore = { schema: 1, books: [] }
+  let revision = 0
+  let selectedBookId = null
+  let selectedNoteId = null
+  let dirty = false
+  let saving = false
+
+  const el = id => document.getElementById(id)
+  const statusEl = el('status')
+  const saveBtn = el('saveBtn')
+  const bookListEl = el('bookList')
+  const noteListEl = el('noteList')
+  const newBookBtn = el('newBookBtn')
+  const newBookForm = el('newBookForm')
+  const newBookName = el('newBookName')
+  const confirmNewBook = el('confirmNewBook')
+  const newNoteBtn = el('newNoteBtn')
+  const bookBar = el('bookBar')
+  const bookNameInput = el('bookNameInput')
+  const bookIdTag = el('bookIdTag')
+  const deleteNoteBtn = el('deleteNoteBtn')
+  const emptyEditor = el('emptyEditor')
+  const emptyMessage = el('emptyMessage')
+  const editorBody = el('editorBody')
+  const noteIdTag = el('noteIdTag')
+  const noteUpdated = el('noteUpdated')
+  const noteTitle = el('noteTitle')
+  const noteBody = el('noteBody')
+
+  function setStatus(text, tone = '') {
+    statusEl.textContent = text
+    statusEl.className = 'status' + (tone ? ' ' + tone : '')
+  }
+  function markDirty() {
+    dirty = true
+    saveBtn.disabled = saving
+    setStatus('有修改未保存', 'dirty')
+  }
+  const currentBook = () => workingStore.books.find(b => b.id === selectedBookId) || null
+  const currentNote = () => currentBook()?.notes.find(n => n.id === selectedNoteId) || null
+
+  function shortId(id) {
+    return id.length > 8 ? id.slice(-6) : id
+  }
+
+  function renderBooks() {
+    const nameCounts = new Map()
+    for (const b of workingStore.books) nameCounts.set(b.name, (nameCounts.get(b.name) || 0) + 1)
+    bookListEl.textContent = ''
+    if (!workingStore.books.length) {
+      const empty = document.createElement('div')
+      empty.className = 'emptyPane'
+      empty.textContent = '还没有笔记本。'
+      bookListEl.append(empty)
+      return
+    }
+    for (const b of workingStore.books) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.role = 'option'
+      btn.className = 'rowItem' + (b.id === selectedBookId ? ' selected' : '')
+      btn.setAttribute('aria-selected', b.id === selectedBookId ? 'true' : 'false')
+      btn.dataset.bookId = b.id
+      const top = document.createElement('div')
+      top.className = 'rowTop'
+      const title = document.createElement('span')
+      title.className = 'rowTitle'
+      title.textContent = b.name
+      const count = document.createElement('span')
+      count.className = 'rowCount'
+      count.textContent = String(b.notes.length)
+      top.append(title, count)
+      btn.append(top)
+      const sub = document.createElement('span')
+      sub.className = 'rowSub'
+      sub.textContent = (nameCounts.get(b.name) > 1 ? '同名 #' : '#') + shortId(b.id)
+      btn.append(sub)
+      btn.onclick = () => {
+        selectedBookId = b.id
+        selectedNoteId = b.notes[0]?.id || null
+        render()
+      }
+      bookListEl.append(btn)
+    }
+  }
+
+  function renderNotes() {
+    const book = currentBook()
+    newNoteBtn.disabled = !book
+    noteListEl.textContent = ''
+    if (!book) {
+      const empty = document.createElement('div')
+      empty.className = 'emptyPane'
+      empty.textContent = '先选一本笔记本。'
+      noteListEl.append(empty)
+      return
+    }
+    if (!book.notes.length) {
+      const empty = document.createElement('div')
+      empty.className = 'emptyPane'
+      empty.textContent = '这本里还没有笔记。'
+      noteListEl.append(empty)
+      return
+    }
+    for (const n of book.notes) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.role = 'option'
+      btn.className = 'rowItem' + (n.id === selectedNoteId ? ' selected' : '')
+      btn.setAttribute('aria-selected', n.id === selectedNoteId ? 'true' : 'false')
+      btn.dataset.noteId = n.id
+      const top = document.createElement('div')
+      top.className = 'rowTop'
+      const title = document.createElement('span')
+      title.className = 'rowTitle'
+      title.textContent = n.title || '无标题'
+      top.append(title)
+      const sub = document.createElement('span')
+      sub.className = 'rowSub'
+      sub.textContent = '#' + shortId(n.id)
+      btn.append(top, sub)
+      btn.onclick = () => {
+        selectedNoteId = n.id
+        render()
+      }
+      noteListEl.append(btn)
+    }
+  }
+
+  function renderEditor() {
+    const book = currentBook()
+    const note = currentNote()
+    bookBar.hidden = !book
+    if (book) {
+      if (document.activeElement !== bookNameInput) bookNameInput.value = book.name
+      bookIdTag.textContent = book.id
+      deleteNoteBtn.disabled = !note
+    }
+    if (!book || !note) {
+      editorBody.hidden = true
+      emptyEditor.hidden = false
+      emptyMessage.textContent = book ? '点击「新建」在这本笔记本中写入笔记。' : '新建或选择一本笔记本开始写作。'
+      return
+    }
+    emptyEditor.hidden = true
+    editorBody.hidden = false
+    noteIdTag.textContent = note.id
+    noteUpdated.textContent = note.updatedAt ? new Date(note.updatedAt).toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }) : ''
+    if (document.activeElement !== noteTitle) noteTitle.value = note.title
+    if (document.activeElement !== noteBody) noteBody.value = note.body
+  }
+
+  function render() {
+    renderBooks()
+    renderNotes()
+    renderEditor()
+    saveBtn.disabled = saving || !dirty
+  }
+
+  // Provider handlers strictly serve savedStore ONLY, keyed exclusively by opaque IDs.
+  // Opening a book or editing unsaved text never exposes anything or grants access to Agent.
+  const providerHandlers = {
+    [INTERFACE_ID]: {
+      listContainers: async () => ({
+        containers: savedStore.books.map(b => ({
+          id: b.id,
+          name: b.name,
+          itemCount: b.notes.length,
+          updatedAt: b.updatedAt || ''
+        }))
+      }),
+      listItems: async ({ containerId } = {}) => {
+        if (typeof containerId !== 'string') return { container: null, items: [] }
+        const book = savedStore.books.find(b => b.id === containerId)
+        if (!book) return { container: null, items: [] }
+        return {
+          container: { id: book.id, name: book.name, itemCount: book.notes.length, updatedAt: book.updatedAt || '' },
+          items: book.notes.map(n => ({
+            id: n.id,
+            title: n.title,
+            updatedAt: n.updatedAt || '',
+            digest: noteDigest(book.id, n)
+          }))
+        }
+      },
+      readContainer: async ({ containerId } = {}) => {
+        if (typeof containerId !== 'string') return { container: null, items: [], digest: '' }
+        const book = savedStore.books.find(b => b.id === containerId)
+        if (!book) return { container: null, items: [], digest: '' }
+        const digest = bookDigest(book)
+        const items = []
+        let used = 0
+        for (const n of book.notes) {
+          const entry = {
+            id: n.id,
+            title: n.title,
+            body: n.body,
+            excerpt: clipExcerpt(n.body),
+            updatedAt: n.updatedAt || '',
+            digest: noteDigest(book.id, n)
+          }
+          const size = encoder.encode(JSON.stringify(entry)).length
+          if (used + size > MAX_BODY_BYTES) {
+            entry.body = clipExcerpt(n.body).slice(0, 200)
+            entry.truncated = true
+          }
+          used += size
+          items.push(entry)
+        }
+        return {
+          container: { id: book.id, name: book.name, itemCount: book.notes.length, updatedAt: book.updatedAt || '' },
+          items,
+          digest
+        }
+      },
+      readItem: async ({ containerId, itemId } = {}) => {
+        if (typeof containerId !== 'string' || typeof itemId !== 'string') {
+          return { container: null, item: null, digest: '' }
+        }
+        const book = savedStore.books.find(b => b.id === containerId)
+        if (!book) return { container: null, item: null, digest: '' }
+        const note = book.notes.find(n => n.id === itemId)
+        if (!note) return { container: null, item: null, digest: '' }
+        const digest = noteDigest(book.id, note)
+        return {
+          container: { id: book.id, name: book.name, itemCount: book.notes.length, updatedAt: book.updatedAt || '' },
+          item: {
+            id: note.id,
+            title: note.title,
+            body: note.body,
+            excerpt: clipExcerpt(note.body),
+            updatedAt: note.updatedAt || '',
+            digest
+          },
+          digest
+        }
+      }
+    }
+  }
+
+  newBookBtn.onclick = () => {
+    newBookForm.hidden = !newBookForm.hidden
+    if (!newBookForm.hidden) {
+      newBookName.value = ''
+      newBookName.focus()
+    }
+  }
+  function createBook() {
+    const name = newBookName.value.trim().slice(0, 48) || '未命名笔记本'
+    const ts = nowIso()
+    const id = makeId('bk_')
+    workingStore.books.push({ id, name, createdAt: ts, updatedAt: ts, notes: [] })
+    selectedBookId = id
+    selectedNoteId = null
+    newBookForm.hidden = true
+    markDirty()
+    render()
+  }
+  confirmNewBook.onclick = createBook
+  newBookName.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); createBook() } else if (e.key === 'Escape') newBookForm.hidden = true }
+
+  newNoteBtn.onclick = () => {
+    const book = currentBook()
+    if (!book) return
+    const ts = nowIso()
+    const id = makeId('nt_')
+    book.notes.push({ id, title: '新笔记', body: '', createdAt: ts, updatedAt: ts })
+    book.updatedAt = ts
+    selectedNoteId = id
+    markDirty()
+    render()
+    noteTitle.focus()
+    noteTitle.select()
+  }
+
+  deleteNoteBtn.onclick = () => {
+    const book = currentBook()
+    if (!book || !selectedNoteId) return
+    const idx = book.notes.findIndex(n => n.id === selectedNoteId)
+    if (idx < 0) return
+    book.notes.splice(idx, 1)
+    book.updatedAt = nowIso()
+    selectedNoteId = book.notes[Math.min(idx, book.notes.length - 1)]?.id || null
+    markDirty()
+    render()
+  }
+
+  bookNameInput.oninput = () => {
+    const book = currentBook()
+    if (!book) return
+    book.name = bookNameInput.value.slice(0, 48) || '未命名笔记本'
+    book.updatedAt = nowIso()
+    markDirty()
+    renderBooks()
+  }
+  noteTitle.oninput = () => {
+    const book = currentBook(), note = currentNote()
+    if (!book || !note) return
+    note.title = noteTitle.value.slice(0, 120)
+    note.updatedAt = book.updatedAt = nowIso()
+    markDirty()
+    renderNotes()
+  }
+  noteBody.oninput = () => {
+    const book = currentBook(), note = currentNote()
+    if (!book || !note) return
+    note.body = noteBody.value
+    note.updatedAt = book.updatedAt = nowIso()
+    markDirty()
+  }
+
+  saveBtn.onclick = async () => {
+    if (saving) return
+    const payload = clone(workingStore)
+    const serialized = JSON.stringify(payload)
+    if (serialized.length > 24000) {
+      setStatus('保存失败：内容超过 24,000 字符上限。', 'error')
+      return
+    }
+    saving = true
+    saveBtn.disabled = true
+    setStatus('保存中…')
+    try {
+      const result = await window.Longe.save(serialized, revision)
+      revision = result.revision
+      savedStore = payload
+      dirty = JSON.stringify(workingStore) !== serialized
+      setStatus(dirty ? '有修改未保存' : '已保存', dirty ? 'dirty' : 'ok')
+    } catch (error) {
+      const code = error?.message || ''
+      if (code === 'DRAFT_CONFLICT') setStatus('另一扇窗口已保存新版本，请重新打开。', 'error')
+      else if (code === 'STORAGE_PAUSED') setStatus('存储空间不足，已暂停保存。', 'error')
+      else setStatus('保存失败，请保留原文并重试。', 'error')
+    } finally {
+      saving = false
+      saveBtn.disabled = !dirty
+    }
+  }
+
+  // Expose testing/inspection read-only helper on window without leaking mutation paths to wiring.
+  window.__shiyeState = () => ({
+    revision,
+    dirty,
+    selectedBookId,
+    selectedNoteId,
+    books: savedStore.books.map(b => ({ id: b.id, name: b.name, noteIds: b.notes.map(n => n.id), count: b.notes.length }))
+  })
+
+  // Follow Longe's own light/dark theme (Host R-46), not OS color scheme.
+  window.addEventListener('longe:workspace', ({ detail }) => {
+    const theme = detail?.preferences?.theme
+    if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+  })
+
+  window.Longe.read().then(data => {
+    revision = data.revision
+    savedStore = parseStore(data.text)
+    workingStore = clone(savedStore)
+    selectedBookId = workingStore.books[0]?.id || null
+    selectedNoteId = workingStore.books[0]?.notes[0]?.id || null
+    setStatus(savedStore.books.length ? '已打开' : '已就绪')
+    render()
+    window.Longe.provide(providerHandlers)
+    window.Longe.ready()
+  }).catch(() => {
+    setStatus('读取失败，请重新打开。', 'error')
+    window.Longe.ready()
+  })
+})()
+</script>
+</body>
+</html>
