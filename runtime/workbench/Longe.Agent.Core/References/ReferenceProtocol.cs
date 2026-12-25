@@ -19,15 +19,18 @@ public sealed record ReferenceKindSpec(
     ReferenceScope Scope,
     string ModelHint,
     bool BuiltIn = true,
-    bool PublicOnly = false);
+    bool PublicOnly = false,
+    bool AllowItemPath = false);
 
 public sealed record ParsedReference(
     string Raw,
     string Kind,
     string Id,
-    string? SlotId = null)
+    string? SlotId = null,
+    string? ItemId = null)
 {
     public bool IsSlotAddress => SlotId is not null;
+    public bool IsItemAddress => ItemId is not null;
 }
 
 public sealed record ReferenceParseResult(
@@ -78,7 +81,15 @@ public sealed class ReferenceRegistry
             "已安装应用指针；按当前接线与代次实时鉴权。")
     ];
 
+    /// <summary>M6 #229, D-105. Extension kind spec for single-book external note pointers
+    /// <c>longe://note/&lt;bookId&gt;/&lt;noteId&gt;</c> using opaque stable IDs.</summary>
+    public static readonly ReferenceKindSpec NoteKind = new(
+        "note", "笔记", "longe://note/", ReferenceScope.Session,
+        "授权单本笔记指针；longe://note/<bookId>/<noteId> 仅在已授权本会话内按实时授权与纯页面状态解析，严禁脑补未打开内容。",
+        BuiltIn: false, PublicOnly: false, AllowItemPath: true);
+
     public static ReferenceRegistry Default { get; } = new(BuiltInKinds);
+    public static ReferenceRegistry WithNoteExtension { get; } = Default.WithExtensions([NoteKind]);
 
     private readonly Dictionary<string, ReferenceKindSpec> specs;
 
@@ -191,7 +202,7 @@ public static class ReferenceParser
         {
             if (part.Length == 0) return new(false, null, "EMPTY_SEGMENT");
         }
-        if (parts.Length is not (2 or 4))
+        if (parts.Length is not (2 or 3 or 4))
             return new(false, null, "INVALID_PATH");
 
         var kind = parts[0];
@@ -199,12 +210,22 @@ public static class ReferenceParser
             return new(false, null, "INVALID_KIND");
 
         var reg = registry ?? ReferenceRegistry.Default;
-        if (!reg.TryGet(kind, out _))
+        if (!reg.TryGet(kind, out var spec) || spec is null)
             return new(false, null, "UNKNOWN_KIND");
 
         var idError = ValidateIdSegment(parts[1]);
         if (idError is not null)
             return new(false, null, idError);
+
+        if (parts.Length == 3)
+        {
+            if (!spec.AllowItemPath)
+                return new(false, null, "INVALID_PATH");
+            var itemError = ValidateIdSegment(parts[2]);
+            if (itemError is not null)
+                return new(false, null, itemError);
+            return new(true, new ParsedReference(raw, kind, parts[1], SlotId: null, ItemId: parts[2]), null);
+        }
 
         if (parts.Length == 4)
         {

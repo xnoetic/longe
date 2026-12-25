@@ -1,6 +1,6 @@
 {
   "extensions": [
-    { "kind": "note", "label": "笔记", "scope": "project", "modelHint": "拾页笔记扩展指针" },
+    { "kind": "note", "label": "笔记", "scope": "project", "modelHint": "拾页笔记扩展指针", "allowItemPath": true },
     { "kind": "meeting", "label": "会议", "scope": "project", "modelHint": "会议记录扩展指针" },
     { "kind": "writing", "label": "写作", "scope": "project", "modelHint": "写作文档扩展指针" }
   ],
@@ -13,6 +13,10 @@
     { "name": "builtin_rearview", "input": "longe://rearview/rv-12", "ok": true, "kind": "rearview", "id": "rv-12", "slotId": null },
     { "name": "builtin_app", "input": "longe://app/com.xnoetic.notes", "ok": true, "kind": "app", "id": "com.xnoetic.notes", "slotId": null },
     { "name": "ext_note", "input": "longe://note/n-101", "useExtensions": true, "ok": true, "kind": "note", "id": "n-101", "slotId": null },
+    { "name": "ext_note_book_item", "input": "longe://note/bk_valley_alpha001/nt_valley_a_0001", "useExtensions": true, "ok": true, "kind": "note", "id": "bk_valley_alpha001", "slotId": null, "itemId": "nt_valley_a_0001" },
+    { "name": "ext_note_item_traversal", "input": "longe://note/bk_valley_alpha001/..", "useExtensions": true, "ok": false, "error": "PATH_TRAVERSAL" },
+    { "name": "ext_note_item_rejected_on_meeting", "input": "longe://meeting/m-1/x-2", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
+    { "name": "ext_note_item_four_segments_rejected", "input": "longe://note/bk_a/nt_1/extra", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
     { "name": "ext_note_rejected_without_registry", "input": "longe://note/n-101", "useExtensions": false, "ok": false, "error": "UNKNOWN_KIND" },
     { "name": "ext_meeting", "input": "longe://meeting/m-2026", "useExtensions": true, "ok": true, "kind": "meeting", "id": "m-2026", "slotId": null },
     { "name": "ext_writing", "input": "longe://writing/doc-7", "useExtensions": true, "ok": true, "kind": "writing", "id": "doc-7", "slotId": null },

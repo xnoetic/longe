@@ -159,7 +159,8 @@ export function createReferenceRegistry(extensions = []) {
       scope: ext.scope ?? 'project',
       modelHint: String(ext.modelHint ?? ''),
       builtIn: false,
-      publicOnly: Boolean(ext.publicOnly)
+      publicOnly: Boolean(ext.publicOnly),
+      allowItemPath: Boolean(ext.allowItemPath)
     }))
   }
   return Object.freeze({
@@ -169,7 +170,16 @@ export function createReferenceRegistry(extensions = []) {
   })
 }
 
+export const NOTE_KIND = Object.freeze({
+  kind: 'note',
+  label: '笔记',
+  scope: 'session',
+  modelHint: '授权单本笔记指针；longe://note/<bookId>/<noteId> 仅在已授权本会话内按实时授权与纯页面状态解析，严禁脑补未打开内容。',
+  allowItemPath: true
+})
+
 export const DEFAULT_REGISTRY = createReferenceRegistry()
+export const NOTE_REGISTRY = createReferenceRegistry([NOTE_KIND])
 
 export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
   if (typeof raw !== 'string' || raw.length === 0) {
@@ -192,18 +202,32 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
   for (const part of parts) {
     if (part.length === 0) return { ok: false, reference: null, error: 'EMPTY_SEGMENT' }
   }
-  if (parts.length !== 2 && parts.length !== 4) {
+  if (parts.length !== 2 && parts.length !== 3 && parts.length !== 4) {
     return { ok: false, reference: null, error: 'INVALID_PATH' }
   }
   const kind = parts[0]
   if (!isValidKindSyntax(kind)) {
     return { ok: false, reference: null, error: 'INVALID_KIND' }
   }
-  if (!registry.has(kind)) {
+  const spec = registry.get(kind)
+  if (!spec) {
     return { ok: false, reference: null, error: 'UNKNOWN_KIND' }
   }
   const idError = validateIdSegment(parts[1])
   if (idError) return { ok: false, reference: null, error: idError }
+
+  if (parts.length === 3) {
+    if (!spec.allowItemPath) {
+      return { ok: false, reference: null, error: 'INVALID_PATH' }
+    }
+    const itemError = validateIdSegment(parts[2])
+    if (itemError) return { ok: false, reference: null, error: itemError }
+    return {
+      ok: true,
+      reference: { raw, kind, id: parts[1], slotId: null, itemId: parts[2], isSlotAddress: false, isItemAddress: true },
+      error: null
+    }
+  }
 
   if (parts.length === 4) {
     if (kind !== 'session' || parts[2] !== 'slot') {
@@ -213,13 +237,13 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
     if (slotError) return { ok: false, reference: null, error: slotError }
     return {
       ok: true,
-      reference: { raw, kind, id: parts[1], slotId: parts[3], isSlotAddress: true },
+      reference: { raw, kind, id: parts[1], slotId: parts[3], itemId: null, isSlotAddress: true, isItemAddress: false },
       error: null
     }
   }
   return {
     ok: true,
-    reference: { raw, kind, id: parts[1], slotId: null, isSlotAddress: false },
+    reference: { raw, kind, id: parts[1], slotId: null, itemId: null, isSlotAddress: false, isItemAddress: false },
     error: null
   }
 }

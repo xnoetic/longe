@@ -189,6 +189,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"list")=>ListSessions(),
                     (false,"reference")=>Reference(input.Input<ReferenceInput>()),
                     (false,"resolveReference")=>ResolveReference(input.Input<ResolveReferenceInput>()),
+                    (false,"noteReferences")=>throw new DeskError("BAD_INPUT"),
                     (false,"search")=>Search(input.Input<SearchInput>()),
                     (false,"organize")=>Organize(input.Input<OrganizeInput>()),
                     (false,"fork")=>Fork(input.Input<ForkInput>()),
@@ -741,10 +742,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
-        var referencedUris=ReferenceContext.ExtractUris(input.Text,binding.ReferenceRegistry);
+        var referencedUris=ReferenceContext.ExtractUris(input.Text,EffectiveReferenceRegistry);
         var modelMaxSens=binding.ModelMaxSensitivity?.Invoke(model.Profile.Id,model.Profile.External)
             ?? (model.Profile.External ? Longe.Agent.Core.Ports.SensitivityLevel.Public : Longe.Agent.Core.Ports.SensitivityLevel.Secret);
-        var referencesBlock=ReferenceContext.BuildForTurn(s,referencedUris,modelMaxSens,binding.ReferenceResolver,binding.ReferenceRegistry);
+        var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens);
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,referencesBlock);
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
@@ -786,7 +787,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private object ResolveReference(ResolveReferenceInput input)
     {
         var s=log.Read(input.Session);
-        var parsed=Longe.Agent.Core.References.ReferenceParser.ParseUri(input.Uri,binding.ReferenceRegistry);
+        var parsed=Longe.Agent.Core.References.ReferenceParser.ParseUri(input.Uri,EffectiveReferenceRegistry);
         if (!parsed.Ok || parsed.Reference is not { } reference)
             return new Longe.Agent.Core.References.ReferenceResolveResponse("missing",Longe.Agent.Core.References.ReferencePolicy.MissingPlaceholder);
         if (reference.IsSlotAddress)

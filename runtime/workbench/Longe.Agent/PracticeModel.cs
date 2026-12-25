@@ -35,8 +35,18 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
         var outputs=t.Messages.Where(l=>l.Role=="tool").Select(l=>l.Content).ToArray();
         if (t.Executor=="liupei") return Harness(t,outputs);
         if (t.Method!=null) return Kernel(t,outputs);
-        if (t.ExternalResources is { Length:>0 } resources && t.Tools.Contains(ResourceGrantPolicy.ToolName))
+        if (t.ExternalResources is { Length:>0 } resources && t.Tools.Contains(ResourceGrantPolicy.ToolName) &&
+            !t.Question.Contains("longe://note/",StringComparison.Ordinal))
             return SummarizeExternalResource(resources[0],outputs);
+        if (outputs.Length==0 && t.Messages.LastOrDefault(m=>m.Role=="user" && m.Content.Contains("<referenced_objects>",StringComparison.Ordinal)) is { } refsMsg)
+        {
+            var block=refsMsg.Content;
+            if (block.Contains("PROVIDER_STOPPED",StringComparison.Ordinal))
+                return Say("拾页未打开，暂无法读取所引用的笔记。请先点击「打开」拾页页面后再试；本次未做任何猜测或脑补。");
+            if (block.Contains("(MISSING)",StringComparison.Ordinal) && !block.Contains("summary=",StringComparison.Ordinal) && !block.Contains(" · ",StringComparison.Ordinal))
+                return Say("所引用的对象当前不可用（`(MISSING)`）：可能已撤回授权、未获授权、已卸载重装或不存在。");
+            return Say("已依据当轮 `<referenced_objects>` 精简卡片回复（不固化正文进日志）：\n"+block);
+        }
         if (t.Sources.Length>0 && outputs.Length==0)
             return new("",t.Sources.Select((s,n)=>new ToolCall("read-"+n,Contracts.Read,
                 Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));

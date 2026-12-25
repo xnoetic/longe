@@ -480,4 +480,3 @@ import Formal
 #print axioms Formal.References.slot_stable_under_retry_append
 #print axioms Formal.References.slot_stable_under_compaction_flag
 #print axioms Formal.References.slot_fork_copy_isolated
->>>>>>> origin/feat/m4-pointer-references

@@ -31,6 +31,7 @@ test('R-51 / A-102: URI cases match shared parity vectors', () => {
       assert.equal(res.reference.kind, c.kind, c.name)
       assert.equal(res.reference.id, c.id, c.name)
       assert.equal(res.reference.slotId, c.slotId, c.name)
+      assert.equal(res.reference.itemId, c.itemId ?? null, c.name)
     } else {
       assert.equal(res.error, c.error, c.name)
     }

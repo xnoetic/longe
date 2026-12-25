@@ -279,6 +279,7 @@ internal static class DesktopOperationPolicy
             (false, "reconcile") => AgentOperationKind.SessionRead,
             (false, "reattach") => AgentOperationKind.SessionRead,
             (false, "resourceState") => AgentOperationKind.SessionRead,
+            (false, "noteReferences") => AgentOperationKind.SessionRead,
             (false, "coldReviewStop") => AgentOperationKind.SessionStop,
             (false, "attributeDeviation") => AgentOperationKind.SessionSaveDraft,
             (false, "triageColdReview") => AgentOperationKind.ColdReviewTrigger,

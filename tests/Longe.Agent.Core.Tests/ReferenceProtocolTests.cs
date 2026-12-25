@@ -27,7 +27,8 @@ public sealed class ReferenceProtocolTests
                 $"longe://{e.GetProperty("kind").GetString()}/",
                 Enum.Parse<ReferenceScope>(e.GetProperty("scope").GetString()!, ignoreCase: true),
                 e.GetProperty("modelHint").GetString()!,
-                BuiltIn: false));
+                BuiltIn: false,
+                AllowItemPath: e.TryGetProperty("allowItemPath", out var aip) && aip.GetBoolean()));
         return (doc, ReferenceRegistry.Default.WithExtensions(exts));
     }
 
@@ -54,6 +55,10 @@ public sealed class ReferenceProtocolTests
                         ? null
                         : c.GetProperty("slotId").GetString();
                     Assert.Equal(expectedSlot, result.Reference.SlotId);
+                    var expectedItem = c.TryGetProperty("itemId", out var ie) && ie.ValueKind != JsonValueKind.Null
+                        ? ie.GetString()
+                        : null;
+                    Assert.Equal(expectedItem, result.Reference.ItemId);
                 }
                 else
                 {

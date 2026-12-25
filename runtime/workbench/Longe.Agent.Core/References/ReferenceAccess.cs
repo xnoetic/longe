@@ -122,6 +122,7 @@ public static class ReferencePolicy
         return obj.Kind switch
         {
             "session" or "message" => ctx.CallerIncognito ? sameSession : sameProject,
+            "note" => sameSession,
             "memory" or "file" or "project" => !ctx.CallerIncognito && sameProject,
             "rearview" => true,
             _ => sameProject

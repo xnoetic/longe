@@ -405,6 +405,13 @@ def browser():
     run(["python3","-B","build/check-results.py","shiye.xml"])
     if len(list(ET.parse(output("shiye.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing Shiye Notes browser check")
+    # M6 #229, D-105. Shiye longe://note/<bookId>/<noteId> @note:, PROVIDER_STOPPED and live collapse.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "shiye-pointers.xml"),"tests/browser/shiye-pointers.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","shiye-pointers.xml"])
+    if len(list(ET.parse(output("shiye-pointers.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing Shiye pointer references browser check")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
@@ -432,6 +439,8 @@ def browser():
                  "desk-shelf-closed","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
                  # M6 #136. Shiye Notes pure-page UI and trusted single-book grant dialog, light and dark.
                  "shiye-app-light","shiye-app-dark","shiye-grant-light","shiye-grant-dark",
+                 # M6 #229. Shiye @note: picker, PROVIDER_STOPPED prompt and isolated listing, light and dark.
+                 "shiye-pointers-light","shiye-pointers-dark",
                  # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
                  "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
                  "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
