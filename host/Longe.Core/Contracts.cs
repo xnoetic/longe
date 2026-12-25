@@ -28,9 +28,14 @@ public sealed record HostState(
 
 public sealed record DraftEdit(string Text, long Revision, long Generation);
 
-public sealed record IncompatibleContractDetail(string? Required, string[] Supported);
-public sealed record DeveloperModeRefusalDetail(bool DeveloperMode);
-public sealed record DataVersionChangedDetail(int? Current, int Candidate);
+public sealed record IncompatibleContractDetail(
+    [property: System.Text.Json.Serialization.JsonPropertyName("required")] string? Required,
+    [property: System.Text.Json.Serialization.JsonPropertyName("supported")] string[] Supported);
+public sealed record DeveloperModeRefusalDetail(
+    [property: System.Text.Json.Serialization.JsonPropertyName("developerMode")] bool DeveloperMode);
+public sealed record DataVersionChangedDetail(
+    [property: System.Text.Json.Serialization.JsonPropertyName("current")] int? Current,
+    [property: System.Text.Json.Serialization.JsonPropertyName("candidate")] int Candidate);
 
 public sealed class HostError(string code, int httpStatus = 409, object? detail = null) : Exception(code)
 {

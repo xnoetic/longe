@@ -62,6 +62,10 @@ public static class CoreDigest
 {
     public static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    /// <summary>
+    /// Strict web JSON options retained for non-AOT callers (such as Longe.Worker).
+    /// NativeAOT callers inside Longe.Agent.Core, Longe.Agent, and Longe.Host use AgentCoreJsonContext.Strict.
+    /// </summary>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = false,
@@ -70,7 +74,7 @@ public static class CoreDigest
         NumberHandling = JsonNumberHandling.Strict,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        TypeInfoResolver = AgentCoreJsonContext.Default
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
     };
 
     public static int Utf8ByteCount(string text) => Utf8.GetByteCount(text);
