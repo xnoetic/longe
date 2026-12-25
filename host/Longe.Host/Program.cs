@@ -40,6 +40,7 @@ try
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
     WiringRoutes.Map(app,access,center);
+    ReferenceRoutes.Map(app,center);
     DeskRoutes.Map(app,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.

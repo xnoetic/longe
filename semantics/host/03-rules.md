@@ -195,3 +195,17 @@ R-30 至 R-36 在接线模型 [`Wiring.lean`](../../formal/Formal/Wiring.lean) �
 | R-50 常做的事 | 只看会话标题：去掉日期、数字和标点以后相同的算同一件事，不到两个字的不算，教程、归档和没发过消息的会话不算。满三次才提，一次只提次数最多的一件。回绝过的在这台电脑上不再提。用户点了只是开一段新会话、写好草稿，不自动发送（工作台 R-2）。设置里可以关，默认开着（D-101）。 | 不读正文，不外发，也不自动开任务。 | 否，按界面用例 |
 
 R-47 在 [`DeveloperMode.lean`](../../formal/Formal/DeveloperMode.lean) 里证明：没有选过才用默认值（`default_only_without_a_choice`），关掉以后任意次重启都还是关着（`closed_stays_closed`），记录读不出来时三项都不放宽（`unreadable_never_relaxes`）。记录怎样写到磁盘、写到一半会不会读不出来，靠集成测试。
+
+## 统一双链指针引用协议
+
+依据 [#228](https://github.com/xnoetic/longe/issues/228) 及建模前评审校准（正式 `D-xx` 待所有者在[待裁定事项](open-questions.md)中确认）。标「待定」的工程细项暂按本节实现并接受后续修订。
+
+| 编号 | 判定与拒绝 | 待证明的性质 | 形式化 |
+| --- | --- | --- | --- |
+| R-51 无 IO 纯核语法与类型注册 | 统一 URI 语法为 `longe://<kind>/<id>`，仅 `session` 额外允许单写者槽位形式 `longe://session/<sessionId>/slot/<slotId>`；内联令牌为 `@[label](longe://<kind>/<id>)`。`kind` 须为登记在无 IO 注册表中的内置七类（`session`、`message`、`file`、`project`、`memory`、`rearview`、`app`）或经 M4 接线声明扩展的类型。方案名须严格小写 `longe://`，禁止查询串 `?`、片段 `#`、反斜杠、控制字符、空白、路径穿越段（`.`、`..`、`%2f`、`%5c`、`%00`）；`label` 支持 `\[`、`\]`、`\\` 转义，令牌前奇数个 `\` 视作字面量，禁换行与空标题。`id`/`sessionId`/`slotId` 限 1–128 字符 `[A-Za-z0-9._:-]`，`label` 限 1–200 字符。C# 与前端 JS 解析器共用同一份 JSON 对拍向量。`rearview` 强制只暴露公开四列（`#225`），不含本地 `sessionId`/`operationId` 关联列。 | 同一输入在 C# 与 JS 得出一致结果；未知 `kind` 与非法字符一律拒收；`rearview` 解析结果恒仅公开四列。 | 是（`rearview_always_public_only`），语法由对拍向量验证 |
+| R-52 结构化只读 resolve 通道 | 严禁通过 Bash 执行任何 CLI 命令解析 `longe://` 引用。全部按需拉取必须经 Host 统一授权的结构化只读 `resolve` 通道，并经 M4 接线中心与能力门禁实时校验当前接线状态、应用代次、资源授权与作用域。 | 未持有效接线与授权时绝不返回对象正文或存在性。 | 是 |
+| R-53 卡片实时水位门与日志仅存引用 | `<referenced_objects>` 置于当轮用户消息之前，不改动系统提示词（保护前缀缓存）。单张卡片只含 `kind`、标题、不超过 600 字符摘要与下一步提示；当轮上限 24 张，早轮紧凑卡上限 16 张。渲染 600 字卡片本身即过实时授权与 `EffectiveMaxSensitivity`（D-91 / D-102）水位门：超水位、跨项目、无痕隔离或撤权/代次不符时直接坍缩为 `(MISSING)`；成功注入高敏对象时同步单调抬升当前会话敏感水位。`Journal` 只持久化有序 URI 引用列表，绝不固化 600 字摘要正文；下一轮回放实时重验，撤权或切换低信任模型后历史卡片摘要立即坍缩为 `(MISSING)`。 | 撤权或换代后 `resolve` 与全部卡片回放立即坍缩为 `(MISSING)`；超水位不产出卡片；注入高敏对象单调抬升会话水位且后续回放不回落。 | 是 |
+| R-54 PROVIDER_STOPPED 与 (MISSING) 边界 | 判定顺序严格先验授权（有效接线、资源授权、作用域隔离），不通过立即返 `(MISSING)`，不查看目标是否存在或窗口是否打开。仅当授权通过且纯页面提供方未打开（R-31 / D-92 第四点）或工作进程停运（R-40）时返 `PROVIDER_STOPPED`；界面展示「打开」入口，发模上下文标暂不可用并严禁脑补。对象不存在或超出 `EffectiveMaxSensitivity` 时返不可区分 `(MISSING)`。 | 未授权调用方对存在/不存在、打开/未打开目标的返回值完全一致（零存在性泄露）；`PROVIDER_STOPPED` 蕴含持有效接线与资源授权。 | 是 |
+| R-55 单写者 slotId 寻址作用域 | 在 M2/M10 单写者会话中，`longe://session/<sessionId>/slot/<slotId>` 仅在指定 `sessionId` 内按逻辑轮次槽位解析，跳过 `retry`、`attemptFailed` 与压缩序号偏移，绝不跨 `Fork` 自动跳转至其他 `sessionId`。不改写已落盘的 `Entry.Seq = 1..N` 与哈希链（保留 S-11 / S-12 单链不可变模型）。多成员同槽位版本演进留给 M13（`#243`）。 | 命中结果恒满足同 `sessionId`、同 `slotId` 且非重试/失败记录；追加重试、压缩标记或分叉会话记录不改变原槽位解析结果。 | 是 |
+
+R-51 至 R-55 的安全、隔离、水位单调与单写者槽位性质在 [`References.lean`](../../formal/Formal/References.lean) 中先证（零 `sorry`、仅标准公理），确定性向量在 `Formal.Replay.Tests` 上回放一致。
