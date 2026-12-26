@@ -9,7 +9,7 @@ using Longe.Agent.Memory;
 namespace Longe.Agent.Tests;
 
 // M11 (#215), D-102, D-107, Memory R-1..R-8, A-1, A-3..A-12 (Desktop side).
-public sealed class DesktopMemoryTests
+public sealed partial class DesktopMemoryTests
 {
     private sealed class ScriptedModel : IModel
     {

@@ -410,14 +410,16 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
-    public Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default)
+    public Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default, DateTimeOffset? expectedUpdatedAt = null)
     {
         ct.ThrowIfCancellationRequested();
         lock (sync)
         {
             var updated = ExecuteWrite(conn =>
             {
+                using var tx = conn.BeginTransaction();
                 using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
                 cmd.CommandText = """
                     UPDATE memories SET
                         scope_kind = $sk, scope_id = $si, category = $cat, content = $content,
@@ -425,8 +427,14 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                         sensitivity_level = $sens, time_zone_id = $tz, origin_anchors_json = $anc,
                         status = $status, superseded_by = $sup, consolidation_batch_id = $batch,
                         archived_at_utc = $arch, tokens_text = $tok, updated_at_utc = $upd
-                    WHERE memory_id = $id;
+                    WHERE memory_id = $id AND status = 'active' AND $status = 'active'
+                      AND tenant_id = $ownerTenant AND client_app_id = $ownerClient AND account_id = $ownerAccount
+                      AND scope_kind = $sk AND scope_id = $si AND ($expected IS NULL OR updated_at_utc = $expected);
                     """;
+                cmd.Parameters.AddWithValue("$ownerTenant", record.TenantId);
+                cmd.Parameters.AddWithValue("$ownerClient", record.ClientAppId);
+                cmd.Parameters.AddWithValue("$ownerAccount", record.AccountId);
+                cmd.Parameters.AddWithValue("$expected", expectedUpdatedAt.HasValue ? FormatUtc(expectedUpdatedAt.Value) : DBNull.Value);
                 cmd.Parameters.AddWithValue("$id", record.MemoryId);
                 cmd.Parameters.AddWithValue("$sk", FormatScope(record.ScopeKind));
                 cmd.Parameters.AddWithValue("$si", record.ScopeId);
@@ -444,13 +452,24 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                 cmd.Parameters.AddWithValue("$arch", record.ArchivedAtUtc.HasValue ? FormatUtc(record.ArchivedAtUtc.Value) : DBNull.Value);
                 cmd.Parameters.AddWithValue("$tok", record.TokensText);
                 cmd.Parameters.AddWithValue("$upd", FormatUtc(record.UpdatedAtUtc));
-                return cmd.ExecuteNonQuery() > 0;
+                if (cmd.ExecuteNonQuery() == 0)
+                    return false;
+                using var del = conn.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                del.Parameters.AddWithValue("$id", record.MemoryId);
+                del.ExecuteNonQuery();
+                tx.Commit();
+                return true;
             });
             return Task.FromResult(updated ? record : null);
         }
     }
 
-    public Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default)
+    public async Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default) =>
+        (await DeleteMemoryCascadeAsync(memoryId, ct).ConfigureAwait(false)).Count > 0;
+
+    public Task<IReadOnlySet<string>> DeleteMemoryCascadeAsync(string memoryId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         lock (sync)
@@ -458,50 +477,47 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             // Host R-27 / R-7 §3 / D-107 #4: Deletion stays open even when storage is paused;
             // deleting a merged product cascades to transitively superseded ArchivedSuperseded sources and their vectors.
             using var conn = TryOpenDelete();
-            if (conn is null) return Task.FromResult(false);
+            if (conn is null) return Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
             using var tx = conn.BeginTransaction();
-            int rootExists;
-            using (var check = conn.CreateCommand())
-            {
-                check.Transaction = tx;
-                check.CommandText = "SELECT COUNT(*) FROM memories WHERE memory_id = $id;";
-                check.Parameters.AddWithValue("$id", memoryId);
-                rootExists = Convert.ToInt32(check.ExecuteScalar(), CultureInfo.InvariantCulture);
-            }
-            if (rootExists == 0)
-            {
-                tx.Rollback();
-                return Task.FromResult(false);
-            }
-
             const string cascadeCte = """
-                WITH RECURSIVE cascade_ids(id) AS (
-                    SELECT $id
+                WITH RECURSIVE cascade_ids(id, tenant, client, account, scope, sid) AS (
+                    SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id
+                    FROM memories WHERE memory_id = $id
                     UNION
-                    SELECT m.memory_id
+                    SELECT m.memory_id, c.tenant, c.client, c.account, c.scope, c.sid
                     FROM memories m
                     INNER JOIN cascade_ids c ON m.superseded_by = c.id
                     WHERE m.status = 'archived_superseded'
+                      AND m.tenant_id = c.tenant AND m.client_app_id = c.client AND m.account_id = c.account
+                      AND m.scope_kind = c.scope AND m.scope_id = c.sid
                 )
                 """;
-            using (var vcmd = conn.CreateCommand())
+            using (var dependents = conn.CreateCommand())
             {
-                vcmd.Transaction = tx;
-                vcmd.CommandText = cascadeCte + " DELETE FROM memory_vectors WHERE memory_id IN (SELECT id FROM cascade_ids);";
-                vcmd.Parameters.AddWithValue("$id", memoryId);
-                vcmd.ExecuteNonQuery();
+                dependents.Transaction = tx;
+                dependents.CommandText = cascadeCte + " DELETE FROM memory_vectors WHERE memory_id IN (SELECT id FROM cascade_ids);"
+                    + cascadeCte + """
+                     DELETE FROM memory_candidates
+                     WHERE (candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id)
+                        IN (SELECT * FROM cascade_ids);
+                    """;
+                dependents.Parameters.AddWithValue("$id", memoryId);
+                dependents.ExecuteNonQuery();
             }
-            int rows;
-            using (var mcmd = conn.CreateCommand())
+
+            var removed = new HashSet<string>(StringComparer.Ordinal);
+            using (var memories = conn.CreateCommand())
             {
-                mcmd.Transaction = tx;
-                mcmd.CommandText = cascadeCte + " DELETE FROM memories WHERE memory_id IN (SELECT id FROM cascade_ids);";
-                mcmd.Parameters.AddWithValue("$id", memoryId);
-                rows = mcmd.ExecuteNonQuery();
+                memories.Transaction = tx;
+                memories.CommandText = cascadeCte + " DELETE FROM memories WHERE memory_id IN (SELECT id FROM cascade_ids) RETURNING memory_id;";
+                memories.Parameters.AddWithValue("$id", memoryId);
+                using var ids = memories.ExecuteReader();
+                while (ids.Read())
+                    removed.Add(ids.GetString(0));
             }
             tx.Commit();
-            if (rows > 0) CheckpointTruncate(conn);
-            return Task.FromResult(rows > 0);
+            if (removed.Count > 0) CheckpointTruncate(conn);
+            return Task.FromResult<IReadOnlySet<string>>(removed);
         }
     }
 
@@ -925,7 +941,7 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
-    public Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default)
+    public Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default, DateTimeOffset? expectedUpdatedAt = null)
     {
         ct.ThrowIfCancellationRequested();
         lock (sync)
@@ -937,7 +953,11 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                     INSERT INTO memory_vectors (
                         memory_id, embedding_provider, embedding_model_id, vector_dim,
                         vector_blob, content_sha256, updated_at_utc
-                    ) VALUES ($id, $p, $m, $d, $blob, $sha, $upd)
+                    )
+                    SELECT $id, $p, $m, $d, $blob, $sha, $upd
+                    FROM memories
+                    WHERE memory_id = $id AND status = 'active' AND content_sha256 = $sha
+                      AND ($expected IS NULL OR updated_at_utc = $expected)
                     ON CONFLICT(memory_id) DO UPDATE SET
                         embedding_provider = excluded.embedding_provider,
                         embedding_model_id = excluded.embedding_model_id,
@@ -947,6 +967,7 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                         updated_at_utc = excluded.updated_at_utc;
                     """;
                 cmd.Parameters.AddWithValue("$id", vector.MemoryId);
+                cmd.Parameters.AddWithValue("$expected", expectedUpdatedAt.HasValue ? FormatUtc(expectedUpdatedAt.Value) : DBNull.Value);
                 cmd.Parameters.AddWithValue("$p", vector.EmbeddingProvider);
                 cmd.Parameters.AddWithValue("$m", vector.EmbeddingModelId);
                 cmd.Parameters.AddWithValue("$d", vector.VectorDim);

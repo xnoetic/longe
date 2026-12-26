@@ -59,7 +59,7 @@ public sealed record MemoryExportPackage(
     int PinnedBytesUsed = 0,
     int PinnedBytesLimit = MemoryPolicyDecisions.PinnedCoreMaxBytes);
 
-public sealed class WorkerMemoryService
+public sealed partial class WorkerMemoryService : IAsyncDisposable
 {
     private readonly IWorkerStore store;
     private readonly IMemoryStorePort memoryStore;
@@ -71,7 +71,9 @@ public sealed class WorkerMemoryService
     private readonly MemoryPromptProjector projector;
     private readonly SessionArchiveSearchService archiveSearch;
     private readonly MemoryConsolidator consolidator;
-    private readonly WorkerEmbeddingIndexService embeddingIndex;
+    private readonly WorkerEmbeddingQueue embeddingIndex;
+    internal WorkerEmbeddingQueue IndexQueue => embeddingIndex;
+    public ValueTask DisposeAsync() => embeddingIndex.DisposeAsync();
 
     public WorkerMemoryService(
         IWorkerStore store,
@@ -79,7 +81,9 @@ public sealed class WorkerMemoryService
         IEmbeddingProviderPort? embeddingProvider = null,
         TimeProvider? timeProvider = null,
         WorkerMemoryVectorOptions? vectorOptions = null,
-        WorkerModelPoolService? modelPool = null)
+        WorkerModelPoolService? modelPool = null,
+        CancellationToken applicationStopping = default,
+        WorkerActiveCallRegistry? activeCalls = null)
     {
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         memoryStore = store.UnifiedMemories;
@@ -93,17 +97,19 @@ public sealed class WorkerMemoryService
         var maxBreakerFailures = Math.Max(1, vectorOptions?.MaxCircuitBreakerFailures ?? 3);
         var breakerOpenSeconds = Math.Max(1, vectorOptions?.CircuitOpenSeconds ?? 60);
 
+        var circuit = new EmbeddingCircuit(clock, maxBreakerFailures, breakerOpenSeconds);
         provenanceGate = new MemoryProvenanceGate(memoryStore, clock);
         retriever = new LexicalMemoryRetriever(
             memoryStore,
             activeEmbed,
             clock,
-            maxCircuitBreakerFailures: maxBreakerFailures,
-            circuitOpenSeconds: breakerOpenSeconds);
+            embeddingCircuit: circuit);
         projector = new MemoryPromptProjector(memoryStore, retriever, clock);
         archiveSearch = new SessionArchiveSearchService(new WorkerSessionArchiveSource(store));
         consolidator = new MemoryConsolidator(memoryStore, clusterMerger: null, timeProvider: clock);
-        embeddingIndex = new WorkerEmbeddingIndexService(memoryStore, activeEmbed, clock, vectorOptions);
+        var indexer = new WorkerEmbeddingIndexService(memoryStore, activeEmbed, clock, vectorOptions, circuit, eventBus);
+        embeddingIndex = new WorkerEmbeddingQueue(indexer, vectorOptions?.IndexQueueCapacity ?? 64,
+            applicationStopping, store, activeCalls ?? new WorkerActiveCallRegistry());
     }
 
     public static MemoryPartition PartitionOf(AuthenticatedDataPrincipal principal) =>
@@ -129,9 +135,10 @@ public sealed class WorkerMemoryService
         ArgumentNullException.ThrowIfNull(principal);
         var partition = PartitionOf(principal);
 
-        // Opportunistic bounded vector backfill when optional vector enhancement is enabled (migrated/version-switched memories).
+        // SubmitTurn holds the session lock. Never scan the backlog or await write-side I/O here.
+        ct.ThrowIfCancellationRequested();
         if (!sessionIncognito && mode == MemoryInjectionMode.NormalTurn)
-            await embeddingIndex.TryBackfillMissingVectorsAsync(partition, maxBatch: 16, ct).ConfigureAwait(false);
+            embeddingIndex.ScheduleBackfill(partition, principal.Principal.AuthGeneration);
 
         return await projector.ProjectTurnAsync(new MemoryProjectionRequest(
             ActorPartition: partition,
@@ -237,24 +244,11 @@ public sealed class WorkerMemoryService
             return new(false, outcome.StatusCode, null, outcome.ErrorCode, outcome.ErrorMessage);
         }
 
-        await embeddingIndex.TryIndexActiveMemoryAsync(outcome.Memory, ct).ConfigureAwait(false);
+        embeddingIndex.Schedule(outcome.Memory, principal.Principal.AuthGeneration);
         var workerRec = ToWorkerRecord(outcome.Memory);
 
-        var eventPayload = JsonSerializer.Serialize(new
-        {
-            memoryId = workerRec.MemoryId,
-            sourceSessionId = workerRec.SourceSessionId,
-            sourceSeq = workerRec.SourceSeq,
-            content = workerRec.Content,
-            category = workerRec.Category.ToString().ToLowerInvariant(),
-            sensitivityLevel = workerRec.SensitivityLevel.ToString(),
-            autoSaved = true,
-            undoEndpoint = $"/v1/memories/{workerRec.MemoryId}/undo"
-        }, CoreDigest.Json);
-
-        eventBus.Publish(sessionId, "memorySaved", eventPayload, new WorkerEventAudience(
-            principal.Principal.TenantId, principal.Principal.ClientAppId, principal.Principal.AccountId));
-
+        await PublishNoticeAsync(principal, sessionId, "memorySaved",
+            new(outcome.Memory.MemoryId, outcome.Memory.UpdatedAtUtc), ct).ConfigureAwait(false);
         return new(true, StatusCodes.Status201Created, workerRec);
     }
 
@@ -321,25 +315,8 @@ public sealed class WorkerMemoryService
             return new(false, outcome.StatusCode, ErrorCode: outcome.ErrorCode, ErrorMessage: outcome.ErrorMessage);
 
         var cand = outcome.Candidate;
-        var payload = JsonSerializer.Serialize(new
-        {
-            candidateId = cand.CandidateId,
-            sourceSessionId = cand.SourceSessionId,
-            category = cand.Category.ToString().ToLowerInvariant(),
-            content = cand.Content,
-            reason = cand.Reason,
-            sourceOriginKind = cand.SourceOriginKind.ToString(),
-            requiresExternalOriginWarning = cand.RequiresExternalOriginWarning,
-            externalOriginWarningText = cand.RequiresExternalOriginWarning ? MemoryPolicyDecisions.ExternalOriginWarningText : null,
-            sensitivityLevel = cand.SensitivityLevel.ToString(),
-            proposedAtUtc = cand.ProposedAtUtc,
-            promoteEndpoint = $"/v1/memories/candidates/{cand.CandidateId}/promote",
-            ignoreEndpoint = $"/v1/memories/candidates/{cand.CandidateId}"
-        }, CoreDigest.Json);
-
-        eventBus.Publish(sessionId, "memoryProposed", payload, new WorkerEventAudience(
-            principal.Principal.TenantId, principal.Principal.ClientAppId, principal.Principal.AccountId));
-
+        await PublishNoticeAsync(principal, sessionId, "memoryProposed",
+            new(cand.CandidateId, cand.ProposedAtUtc), ct).ConfigureAwait(false);
         return new(true, StatusCodes.Status201Created, Candidate: cand);
     }
 
@@ -387,6 +364,8 @@ public sealed class WorkerMemoryService
             }
         }
 
+        var audience = AudienceOf(principal);
+        using var lease = await eventBus.EnterMemoryAsync(audience, ct).ConfigureAwait(false);
         var outcome = await provenanceGate.PromoteCandidateAsync(new PromoteCandidateRequest(
             ActorPartition: partition,
             CandidateId: candidateId,
@@ -400,7 +379,8 @@ public sealed class WorkerMemoryService
         if (!outcome.Succeeded || outcome.Memory is null)
             return new(false, outcome.StatusCode, ErrorCode: outcome.ErrorCode, ErrorMessage: outcome.ErrorMessage);
 
-        await embeddingIndex.TryIndexActiveMemoryAsync(outcome.Memory, ct).ConfigureAwait(false);
+        WithdrawCandidate(audience, candidateId);
+        embeddingIndex.Schedule(outcome.Memory, principal.Principal.AuthGeneration);
         return new(true, StatusCodes.Status200OK, PromotedMemory: ToWorkerRecord(outcome.Memory));
     }
 
@@ -410,18 +390,15 @@ public sealed class WorkerMemoryService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
+        var audience = AudienceOf(principal);
+        using var lease = await eventBus.EnterMemoryAsync(audience, ct).ConfigureAwait(false);
         var outcome = await provenanceGate.IgnoreCandidateAsync(
             PartitionOf(principal),
             candidateId,
             MemoryPromoteActor.UserExplicit,
             ct).ConfigureAwait(false);
         if (outcome.Succeeded)
-        {
-            // Probe W4: Scrub ignored proposal from live SSE replay buffers.
-            eventBus.PurgeBufferedEvents(evt =>
-                evt.EventType == "memoryProposed" &&
-                evt.DataJson.Contains(candidateId, StringComparison.Ordinal));
-        }
+            WithdrawCandidate(audience, candidateId);
         return outcome.Succeeded
             ? new(true, StatusCodes.Status200OK)
             : new(false, outcome.StatusCode, ErrorCode: outcome.ErrorCode, ErrorMessage: outcome.ErrorMessage);
@@ -480,6 +457,12 @@ public sealed class WorkerMemoryService
             ConsolidatorModelMaxSensitivity: resolvedAlias?.EffectiveMaxSensitivity ?? SensitivityLevel.Public,
             AsOfUtc: now), ct).ConfigureAwait(false);
 
+        if (result.Succeeded && result.BatchId is { } batchId && embeddingIndex.Enabled)
+        {
+            var sources = await memoryStore.ListArchivedByBatchAsync(partition, batchId, ct).ConfigureAwait(false);
+            foreach (var id in sources.Select(s => s.SupersededBy).OfType<string>().Distinct(StringComparer.Ordinal))
+                embeddingIndex.Schedule(partition, id, principal.Principal.AuthGeneration);
+        }
         return result;
     }
 
@@ -521,15 +504,9 @@ public sealed class WorkerMemoryService
             BatchId: batchId,
             UserConfirmedModifiedProductDiff: confirmModifiedDiff), ct).ConfigureAwait(false);
 
-        if (result.Succeeded && restoredIds.Length > 0)
-        {
-            var restoredMap = await memoryStore.GetMemoriesByIdsAsync(restoredIds, ct).ConfigureAwait(false);
+        if (result.Succeeded)
             foreach (var id in restoredIds)
-            {
-                if (restoredMap.TryGetValue(id, out var rec) && rec.Status == MemoryLifecycleStatus.Active)
-                    await embeddingIndex.TryIndexActiveMemoryAsync(rec, ct).ConfigureAwait(false);
-            }
-        }
+                embeddingIndex.Schedule(partition, id, principal.Principal.AuthGeneration);
 
         return result;
     }
@@ -657,7 +634,7 @@ public sealed class WorkerMemoryService
 
         var workerRec = ToWorkerRecord(unified);
         await store.CreateMemoryAsync(workerRec, ct).ConfigureAwait(false);
-        await embeddingIndex.TryIndexActiveMemoryAsync(unified, ct).ConfigureAwait(false);
+        embeddingIndex.Schedule(unified, principal.Principal.AuthGeneration);
         return new(true, StatusCodes.Status201Created, workerRec);
     }
 
@@ -697,6 +674,9 @@ public sealed class WorkerMemoryService
 
         if (access != WorkerDataAccessResult.Allow)
             return new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
+
+        if (existing.Status != MemoryLifecycleStatus.Active)
+            return new(false, StatusCodes.Status409Conflict, null, "MEMORY_ARCHIVED", "归档记忆只读，请先还原整理批次。");
 
         var now = clock.GetUtcNow();
         var nextContent = newContent is not null ? newContent.Trim() : existing.Content;
@@ -746,12 +726,19 @@ public sealed class WorkerMemoryService
         if (updated.Pinned && await WouldExceedPinnedBudgetAsync(partition, updated, ct).ConfigureAwait(false))
             return new(false, StatusCodes.Status400BadRequest, null, "PINNED_BUDGET_EXCEEDED", "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容。");
 
-        var saved = await memoryStore.UpdateMemoryAsync(updated, ct).ConfigureAwait(false);
+        using var lease = await eventBus.EnterMemoryAsync(AudienceOf(principal), ct).ConfigureAwait(false);
+        var saved = await memoryStore.UpdateMemoryAsync(updated, ct, existing.UpdatedAtUtc).ConfigureAwait(false);
         if (saved is null)
-            return new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
+        {
+            var live = await memoryStore.GetMemoryByIdAsync(memoryId, ct).ConfigureAwait(false);
+            if (live is null || !live.ToPartition(MemoryHostKind.Server).HasSameOwnerPartition(partition))
+                return new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
+            return live.Status != MemoryLifecycleStatus.Active
+                ? new(false, StatusCodes.Status409Conflict, null, "MEMORY_ARCHIVED", "归档记忆只读，请先还原整理批次。")
+                : new(false, StatusCodes.Status409Conflict, null, "MEMORY_CHANGED", "记忆已更改，请刷新后重试。");
+        }
 
-        await memoryStore.DeleteVectorsForMemoryAsync(saved.MemoryId, ct).ConfigureAwait(false);
-        await embeddingIndex.TryIndexActiveMemoryAsync(saved, ct).ConfigureAwait(false);
+        embeddingIndex.Schedule(saved, principal.Principal.AuthGeneration);
         return new(true, StatusCodes.Status200OK, ToWorkerRecord(saved));
     }
 
@@ -777,15 +764,13 @@ public sealed class WorkerMemoryService
         if (access != WorkerDataAccessResult.Allow)
             return new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
 
-        var deleted = await memoryStore.DeleteMemoryPermanentlyAsync(memoryId, ct).ConfigureAwait(false);
-        if (deleted)
-        {
-            // Probe W4: Scrub deleted/undone memorySaved frames from SSE replay buffers.
-            eventBus.PurgeBufferedEvents(evt =>
-                evt.EventType == "memorySaved" &&
-                evt.DataJson.Contains(memoryId, StringComparison.Ordinal));
-        }
-        return deleted
+        var audience = AudienceOf(principal);
+        using var lease = await eventBus.EnterMemoryAsync(audience, ct).ConfigureAwait(false);
+        var removed = await memoryStore.DeleteMemoryCascadeAsync(memoryId, ct).ConfigureAwait(false);
+        if (removed.Count > 0)
+            eventBus.PurgeBufferedEvents(evt => evt.Audience == audience &&
+                evt.MemoryReference is { } reference && removed.Contains(reference.Id));
+        return removed.Count > 0
             ? new(true, StatusCodes.Status200OK, ToWorkerRecord(existing))
             : new(false, StatusCodes.Status404NotFound, null, "MEMORY_NOT_FOUND", "个人记忆不存在。");
     }

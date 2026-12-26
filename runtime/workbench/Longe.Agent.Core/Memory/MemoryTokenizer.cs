@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Longe.Agent.Core.Memory;
 
@@ -13,15 +14,15 @@ public static class MemoryTokenizer
     [
         '的', '了', '是', '在', '有', '和', '也', '就', '都', '不', '这', '那', '我', '你', '他', '她', '它',
         '吧', '吗', '呢', '啊', '哦', '嗯', '好', '行', '可', '按', '说', '来', '把', '给', '让', '先', '别',
-        '换', '一', '种', '上', '面', '个', '下', '发', '用', '管', '再', '还', '很', '太', '要', '会', '能',
-        '到', '得', '着', '过', '去', '做', '看', '写', '改', '对', '没', '么', '什', '怎', '请', '谢', '吗'
+        '一', '种', '面', '个', '管', '再', '还', '很', '太', '要', '会', '能',
+        '到', '得', '着', '过', '去', '对', '没', '么', '什', '怎', '请', '谢'
     ];
 
     private static readonly HashSet<string> CjkStopBigrams = new(StringComparer.Ordinal)
     {
         "好的", "可以", "继续", "这样", "那样", "不用", "不要", "一下", "上面", "下面", "这个", "那个",
-        "一种", "换一", "发我", "按你", "说的", "就行", "行吧", "好吧", "没问", "问题", "谢谢", "收到",
-        "明白", "知道", "了解", "试试", "看看", "改吧", "来吧", "管这", "先不", "整理", "理一"
+        "一种", "换一", "发我", "按你", "说的", "就行", "行吧", "好吧", "没问", "谢谢", "收到",
+        "明白", "知道", "了解", "试试", "看看", "改吧", "来吧", "管这", "先不", "理一"
     };
 
     private static readonly HashSet<string> AsciiStopWords = new(StringComparer.Ordinal)
@@ -31,6 +32,27 @@ public static class MemoryTokenizer
         "ok", "okay", "yes", "no", "sure", "continue", "go", "ahead", "please", "thanks", "thx", "hi", "hello",
         "do", "does", "did", "can", "could", "will", "would", "should", "just", "now", "then", "here", "there"
     };
+
+    // "没问题" alone acknowledges a reply, while "问题" can be a business
+    // keyword. Match only complete acknowledgements or purely deictic follow-ups,
+    // leaving document indexing and requests containing a subject untouched.
+    private const string Acknowledgement =
+        @"好[的吧]?|可以|行吧?|继续|谢谢[你您]?|没问题|收到|明白了?|知道了?|了解了?|嗯+";
+    private const string DeicticTarget = @"(?:[这那][个样]|(?:上面|下面|前面|之前|刚才)(?:的|那段)?|你说的)";
+    private const string Action = @"(?:整理|改写|改|写|做|看|用|管|来)";
+    private static readonly Regex FollowUp = new(
+        @"\A(?:[\s\p{P}]|" + Acknowledgement +
+        @"|(?:请|麻烦|帮我|就|先|再|按|照|把|不用|不要|别)*(?:" +
+        DeicticTarget + Action + "?|" + Action + DeicticTarget +
+        @"|换一[种个])(?:一下)?(?:发给?我|就行|吧)?)+\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static IReadOnlyList<string> TokenizeQuery(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || FollowUp.IsMatch(text)) return [];
+        var tokens = Tokenize(text);
+        return tokens.All(IsQueryStopToken) ? [] : tokens;
+    }
 
     /// <summary>Returns true if a token is a high-frequency stopword / chitchat filler.</summary>
     public static bool IsQueryStopToken(string token)

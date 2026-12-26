@@ -408,20 +408,29 @@ public sealed class MemoryCoreTests
             return Task.CompletedTask;
         }
 
-        public Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default)
+        public Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default, DateTimeOffset? expectedUpdatedAt = null)
         {
-            if (!Memories.ContainsKey(record.MemoryId)) return Task.FromResult<MemoryRecord?>(null);
+            if (!Memories.TryGetValue(record.MemoryId, out var current) ||
+                current.Status != MemoryLifecycleStatus.Active || record.Status != MemoryLifecycleStatus.Active ||
+                expectedUpdatedAt.HasValue && current.UpdatedAtUtc != expectedUpdatedAt)
+                return Task.FromResult<MemoryRecord?>(null);
             Memories[record.MemoryId] = record;
             return Task.FromResult<MemoryRecord?>(record);
         }
 
         private readonly object storeLock = new();
 
-        public Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default)
+        public async Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default) =>
+            (await DeleteMemoryCascadeAsync(memoryId, ct).ConfigureAwait(false)).Count > 0;
+
+        public Task<IReadOnlySet<string>> DeleteMemoryCascadeAsync(string memoryId, CancellationToken ct = default)
         {
             lock (storeLock)
             {
-                var toDelete = new HashSet<string>(StringComparer.Ordinal) { memoryId };
+                var toDelete = new HashSet<string>(StringComparer.Ordinal);
+                if (!Memories.ContainsKey(memoryId))
+                    return Task.FromResult<IReadOnlySet<string>>(toDelete);
+                toDelete.Add(memoryId);
                 var expanded = true;
                 while (expanded)
                 {
@@ -438,15 +447,13 @@ public sealed class MemoryCoreTests
                     }
                 }
 
-                var removedPrimary = Memories.TryRemove(memoryId, out _);
-                Vectors.TryRemove(memoryId, out _);
                 foreach (var id in toDelete)
                 {
-                    if (id == memoryId) continue;
                     Memories.TryRemove(id, out _);
                     Vectors.TryRemove(id, out _);
+                    Candidates.TryRemove(id, out _);
                 }
-                return Task.FromResult(removedPrimary);
+                return Task.FromResult<IReadOnlySet<string>>(toDelete);
             }
         }
 
@@ -620,9 +627,11 @@ public sealed class MemoryCoreTests
             return Task.FromResult(expired.Length);
         }
 
-        public Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default)
+        public Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default, DateTimeOffset? expectedUpdatedAt = null)
         {
-            Vectors[vector.MemoryId] = vector;
+            if (Memories.TryGetValue(vector.MemoryId, out var live) && live.Status == MemoryLifecycleStatus.Active &&
+                live.ContentSha256 == vector.ContentSha256 && (!expectedUpdatedAt.HasValue || live.UpdatedAtUtc == expectedUpdatedAt))
+                Vectors[vector.MemoryId] = vector;
             return Task.CompletedTask;
         }
 
