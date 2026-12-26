@@ -1980,6 +1980,7 @@ export function createSettingsPage(ctx) {
     if (!ctx.getRearviewSummary) return
     if (!force && (rearviewSummaryPhase === 'loading' || rearviewSummaryPhase === 'loaded')) return
     rearviewSummaryPhase = 'loading'
+    if (force) paintRearview()
     const epoch = ++rearviewSummaryEpoch
     ctx.getRearviewSummary().then(
       data => {
@@ -1989,18 +1990,25 @@ export function createSettingsPage(ctx) {
         paintRearview()
       },
       () => {
-        if (epoch === rearviewSummaryEpoch) rearviewSummaryPhase = 'idle'
+        if (epoch !== rearviewSummaryEpoch) return
+        rearviewSummaryPhase = 'failed'
+        rearviewSummary = null
+        paintRearview()
       }
     )
   }
 
   async function loadRearviewFreeze(downloadAfter) {
     if (rearviewLoading || !ctx.getRearviewFreeze) return
+    if (downloadAfter && !rearviewSnapshot?.lines) return
     rearviewLoading = true
     rearviewError = false
     paintRearview()
     try {
-      const snap = await ctx.getRearviewFreeze()
+      // Freeze once. A new event between review and download needs a new preview.
+      const snap = downloadAfter ? rearviewSnapshot : await ctx.getRearviewFreeze()
+      if (typeof snap?.text !== 'string' || !Number.isSafeInteger(snap.lines) || snap.lines < 0 ||
+          new TextEncoder().encode(snap.text).length !== snap.bytes) throw new Error('invalid snapshot')
       rearviewSnapshot = snap
       if (snap.lines === 0) {
         rearviewPreviewOpen = true
@@ -2017,7 +2025,7 @@ export function createSettingsPage(ctx) {
           a.click()
           a.remove()
           setTimeout(() => URL.revokeObjectURL(url), 1000)
-          rearviewMessage = `已导出冻结快照（${snap.lines} 条 · ${detailedSize(snap.bytes)}），与上方预览逐字节一致。`
+          rearviewMessage = `已开始下载预览中的 ${snap.lines} 条足迹（${detailedSize(snap.bytes)}）。`
         } else {
           rearviewMessage = `已载入冻结快照（${snap.lines} 条 · ${detailedSize(snap.bytes)}）。`
         }
@@ -2025,7 +2033,11 @@ export function createSettingsPage(ctx) {
       refreshRearviewSummary(true)
     } catch {
       rearviewError = true
-      rearviewMessage = '暂时无法读取倒后镜诊断快照，请稍后重试。'
+      if (!downloadAfter) {
+        rearviewSnapshot = null
+        rearviewPreviewOpen = false
+      }
+      rearviewMessage = downloadAfter ? '下载没有开始，请重试。' : '暂时无法读取诊断快照，请重新预览。'
     } finally {
       rearviewLoading = false
       paintRearview()
@@ -2038,12 +2050,13 @@ export function createSettingsPage(ctx) {
     const paused = !!sum?.paused || !!ctx.getStorage()?.admissionPaused
 
     const refreshBtn = actionBtn('刷新统计', () => refreshRearviewSummary(true), 'secondary', 'refresh', 'settingsRearviewRefresh')
-    refreshBtn.disabled = unavailable
+    refreshBtn.disabled = unavailable || rearviewSummaryPhase === 'loading'
+    refreshBtn.setAttribute('aria-busy', String(rearviewSummaryPhase === 'loading'))
 
     const rows = [
       row({
         title: '记录范围与隐私',
-        hint: '仅在本机记录封闭站点词表与诚实回执标记（? / ✓ / !），不含正文、路径、参数或身份，不会自动上传。'
+        hint: '只在本机记录处理步骤和结果，不会自动上传。✓ 表示完成，? 表示结果未知，! 表示失败。'
       }),
       row({
         title: '账本占用',
@@ -2057,7 +2070,7 @@ export function createSettingsPage(ctx) {
         kv: true,
         control: node('span', sum
           ? `共 ${sum.entryCount + sum.openCount} 条（✓ ${sum.okCount} · ? ${sum.unknownCount} · ! ${sum.failedCount}）`
-          : '正在读取…', 'spInfoValue spNums')
+          : rearviewSummaryPhase === 'failed' ? '统计读取失败，请刷新' : '正在读取…', 'spInfoValue spNums')
       })
     ]
     if (paused) {
@@ -2077,14 +2090,14 @@ export function createSettingsPage(ctx) {
     const exportBtn = node('button', '导出诊断快照', 'primary')
     exportBtn.type = 'button'
     exportBtn.id = 'settingsRearviewExport'
-    exportBtn.disabled = unavailable || rearviewLoading
+    exportBtn.disabled = unavailable || rearviewLoading || !rearviewSnapshot?.lines
     exportBtn.onclick = () => loadRearviewFreeze(true)
     actions.append(previewBtn, exportBtn)
 
     const bodyNodes = [...rows]
     const foot = node('div', null, 'spRearviewFoot')
     foot.append(
-      node('p', '导出文件严格只含公开四列（UTC 分钟级时间戳、足迹 ID、站点链、回执标记），不含会话或操作关联列。', 'spCleanupHint'),
+      node('p', '先预览再导出。文件仅含时间（UTC，精确到分钟）、足迹编号、处理步骤和结果，不含会话或操作编号。', 'spCleanupHint'),
       actions
     )
     bodyNodes.push(foot)
@@ -2094,6 +2107,7 @@ export function createSettingsPage(ctx) {
         ? '当前还没有可导出的系统足迹。'
         : rearviewSnapshot.text, 'spRearviewPreview')
       pre.id = 'settingsRearviewText'
+      pre.tabIndex = 0
       pre.setAttribute('aria-label', '冻结快照公开四列预览')
       bodyNodes.push(pre)
     }
@@ -2114,6 +2128,7 @@ export function createSettingsPage(ctx) {
     const next = rearviewSection()
     const said = old.querySelector('.spRearviewMessage')
     const say = next.querySelector('.spRearviewMessage').textContent
+    said.className = next.querySelector('.spRearviewMessage').className
     next.querySelector('.spRearviewMessage').replaceWith(said)
     old.replaceChildren(...next.childNodes)
     if (said.textContent !== say) said.textContent = say

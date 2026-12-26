@@ -200,14 +200,11 @@ public static partial class RearviewRules
     public static string? NormalizeMinute(string? raw)
     {
         if (string.IsNullOrEmpty(raw)) return null;
-        if (MinutePattern().IsMatch(raw))
-        {
-            return DateTimeOffset.TryParseExact(raw, "yyyy-MM-dd'T'HH:mm'Z'", CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var exact)
-                ? FormatMinute(exact) : null;
-        }
-        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
+        if (MinutePattern().IsMatch(raw) &&
+            DateTimeOffset.TryParseExact(raw,
+                ["yyyy-MM-dd'T'HH:mm'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'"],
+                CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsed))
             return FormatMinute(parsed);
         return null;
     }
@@ -220,13 +217,13 @@ public static partial class RearviewRules
     public static string? SanitizeCorrelationId(string? raw) =>
         raw is not null && CorrelationIdPattern().IsMatch(raw) ? raw : null;
 
-    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,7})?)?Z\z", RegexOptions.CultureInvariant)]
     private static partial Regex MinutePattern();
 
-    [GeneratedRegex(@"^[a-f0-9]{12,32}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[a-f0-9]{12,32}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TrailIdPattern();
 
-    [GeneratedRegex(@"^[A-Za-z0-9._:-]{1,64}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[A-Za-z0-9._:-]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex CorrelationIdPattern();
 }
 
@@ -321,7 +318,7 @@ internal sealed class LocalRearviewFileIo : IRearviewFileIo
     private static bool IsSafeFile(string path)
     {
         var info = new FileInfo(path);
-        return info.Exists && info.LinkTarget is null;
+        return info.Exists && info.LinkTarget is null && IsSafeDir(info.DirectoryName!);
     }
 
     public bool Exists(string path) => IsSafeFile(path);
@@ -332,50 +329,57 @@ internal sealed class LocalRearviewFileIo : IRearviewFileIo
 
     public void EnsureDirectory(string directory)
     {
-        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var existing = new DirectoryInfo(directory);
-        if (existing.Exists)
+        if (existing.LinkTarget is not null) throw new IOException("Unsafe rearview directory.");
+        if (!existing.Exists)
         {
-            if (existing.LinkTarget is not null) throw new IOException("Unsafe rearview directory.");
-            return;
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
+            else Directory.CreateDirectory(directory, DirMode700);
         }
-        Directory.CreateDirectory(directory, DirMode700);
-        File.SetUnixFileMode(directory, DirMode700);
+        if (!IsSafeDir(directory) || !OperatingSystem.IsWindows() && (File.GetUnixFileMode(directory) & ~DirMode700) != 0)
+            throw new IOException("Unsafe rearview directory.");
     }
 
-    public void Append(string path, ReadOnlySpan<byte> utf8Line)
+    private static void Write(string path, ReadOnlySpan<byte> utf8Line, bool rotate)
     {
-        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var info = new FileInfo(path);
-        if (info.Exists && info.LinkTarget is not null) throw new IOException("Unsafe rearview file.");
-        using var stream = new FileStream(path, new FileStreamOptions
+        // This check includes dangling symlinks, for which File.Exists may be false.
+        if (!IsSafeDir(info.DirectoryName!) || info.LinkTarget is not null ||
+            info.Exists && !OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) & ~FileMode600) != 0)
+            throw new IOException("Unsafe rearview file.");
+        var create = rotate || !info.Exists;
+        var replacement = rotate ? Path.Combine(info.DirectoryName!, ".rotate-" + Guid.NewGuid().ToString("N")) : path;
+        var options = new FileStreamOptions
         {
-            Mode = FileMode.Append,
+            Mode = create ? FileMode.CreateNew : FileMode.Open,
             Access = FileAccess.Write,
-            Share = FileShare.Read,
-            UnixCreateMode = FileMode600
-        });
-        stream.Write(utf8Line);
+            Share = FileShare.Read
+        };
+        if (create && !OperatingSystem.IsWindows()) options.UnixCreateMode = FileMode600;
+        var created = false;
+        try
+        {
+            using (var stream = new FileStream(replacement, options))
+            {
+                created = true;
+                if (!create) stream.Seek(0, SeekOrigin.End);
+                stream.Write(utf8Line);
+            }
+            if (rotate) File.Move(replacement, path, overwrite: true);
+        }
+        catch
+        {
+            if (rotate && created) File.Delete(replacement);
+            throw;
+        }
     }
 
-    public void Replace(string path, ReadOnlySpan<byte> utf8Line)
-    {
-        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        var info = new FileInfo(path);
-        if (info.Exists && info.LinkTarget is not null) throw new IOException("Unsafe rearview file.");
-        using var stream = new FileStream(path, new FileStreamOptions
-        {
-            Mode = FileMode.Create,
-            Access = FileAccess.Write,
-            Share = FileShare.Read,
-            UnixCreateMode = FileMode600
-        });
-        stream.Write(utf8Line);
-    }
+    public void Append(string path, ReadOnlySpan<byte> utf8Line) => Write(path, utf8Line, rotate: false);
+    public void Replace(string path, ReadOnlySpan<byte> utf8Line) => Write(path, utf8Line, rotate: true);
 
     public string[] ReadLines(string path)
     {
-        if (!IsSafeFile(path)) return [];
+        if (!IsSafeFile(path) || Length(path) > RearviewLedger.DefaultFileCapBytes) return [];
         var dir = Path.GetDirectoryName(path);
         if (dir is not null && !IsSafeDir(dir)) return [];
         return File.ReadAllLines(path, Encoding.UTF8);
@@ -569,7 +573,9 @@ public sealed class RearviewLedger : IDisposable
         if (trailId is null) return;
         lock (gate)
         {
-            if (disposed || !open.TryGetValue(trailId, out var trail)) return;
+            if (disposed) return;
+            FlushExpiredLocked();
+            if (!open.TryGetValue(trailId, out var trail)) return;
             trail.Ensure(waypoint);
         }
     }
@@ -582,7 +588,9 @@ public sealed class RearviewLedger : IDisposable
         if (trailId is null) return;
         lock (gate)
         {
-            if (disposed || !open.TryGetValue(trailId, out var trail)) return;
+            if (disposed) return;
+            FlushExpiredLocked();
+            if (!open.TryGetValue(trailId, out var trail)) return;
             trail.Apply(waypoint, ev);
         }
     }
@@ -678,8 +686,9 @@ public sealed class RearviewLedger : IDisposable
             var currentLen = io.Exists(activeFile) ? io.Length(activeFile) : 0;
             if (currentLen + payload.Length > fileCapBytes)
             {
-                activeFile = string.Equals(activeFile, PathA, StringComparison.Ordinal) ? PathB : PathA;
-                io.Replace(activeFile, payload);
+                var next = string.Equals(activeFile, PathA, StringComparison.Ordinal) ? PathB : PathA;
+                io.Replace(next, payload);
+                activeFile = next;
             }
             else
             {
@@ -819,6 +828,8 @@ public sealed class RearviewLedger : IDisposable
     {
         var dir = Path.Combine(home, FolderName);
         if (!Directory.Exists(dir)) return 0;
+        try { if (new DirectoryInfo(dir).LinkTarget is not null) return 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
         long total = 0;
         foreach (var file in new[] { FileA, FileB })
         {

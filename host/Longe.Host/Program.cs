@@ -79,9 +79,14 @@ try
         return Results.Json(cleaner.Audit());
     });
     // R-54, R-55 (#225). Read-only Rearview summary and 4-column freeze snapshot (allowed during STORAGE_PAUSED).
-    app.MapGet("/api/rearview/summary", () => Results.Json(rearview.Summary()));
-    app.MapGet("/api/rearview/freeze", () =>
+    app.MapGet("/api/rearview/summary", (HttpRequest request) =>
     {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
+        return Results.Json(rearview.Summary());
+    });
+    app.MapGet("/api/rearview/freeze", (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
         var text = rearview.ExportFreeze();
         var lines = text.Length == 0 ? 0 : text.Count(c => c == '\n');
         return Results.Json(new { text, lines, bytes = System.Text.Encoding.UTF8.GetByteCount(text) });

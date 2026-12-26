@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { checkHome } from './local.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { Failure, home } from './client.mjs'
 
@@ -19,22 +20,19 @@ export const WAYPOINTS = new Set([
 ])
 
 const MARKS = new Set(['?', '✓', '!'])
-const MINUTE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/
+const MINUTE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,7})?)?Z$/
 const TRAIL_ID_RE = /^[a-f0-9]{12,32}$/
 const CORR_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/
 const FILE_A = 'rearview-a.jsonl'
 const FILE_B = 'rearview-b.jsonl'
 
 export function normalizeMinute(raw) {
-  if (typeof raw !== 'string' || !raw) return null
-  if (MINUTE_RE.test(raw)) {
-    const ms = Date.parse(raw)
-    if (!Number.isFinite(ms)) return null
-    return new Date(ms).toISOString().slice(0, 16) + 'Z'
-  }
+  if (typeof raw !== 'string' || !MINUTE_RE.test(raw) || raw.startsWith('0000-')) return null
   const ms = Date.parse(raw)
   if (!Number.isFinite(ms)) return null
-  return new Date(ms).toISOString().slice(0, 16) + 'Z'
+  const canonical = new Date(ms).toISOString()
+  // Date.parse otherwise silently rolls an impossible date into the next month.
+  return canonical.slice(0, 16) === raw.slice(0, 16) ? canonical.slice(0, 16) + 'Z' : null
 }
 
 function sanitizeCorrelation(raw) {
@@ -65,13 +63,17 @@ export function readJsonlFiles(paths) {
   const entries = []
   let totalBytes = 0
   for (const p of paths) {
-    if (!existsSync(p)) continue
-    let st
-    try { st = statSync(p) } catch { continue }
-    if (!st.isFile()) continue
-    totalBytes += st.size
+    const original = lstatSync(p)
+    if (!original.isFile() || original.isSymbolicLink()) throw new Failure('INVALID_TARGET')
+    const fd = openSync(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     let content
-    try { content = readFileSync(p, 'utf8') } catch { continue }
+    try {
+      const st = fstatSync(fd)
+      if (!st.isFile() || st.dev !== original.dev || st.ino !== original.ino ||
+          st.size > 4 * 1024 * 1024) throw new Failure('INVALID_TARGET')
+      totalBytes += st.size
+      content = readFileSync(fd, 'utf8')
+    } finally { closeSync(fd) }
     for (const line of content.split(/\r?\n/)) {
       const entry = parseLine(line)
       if (entry) entries.push(entry)
@@ -90,10 +92,21 @@ export function resolveSourceFiles(explicitFile) {
   }
   const marker = join(home, '.longe-dev-v1')
   if (!existsSync(marker)) throw new Failure('NOT_DEVELOPMENT', 1, { reason: 'missing_dev_marker' })
+  checkHome()
   const dir = join(home, 'rearview')
+  if (!existsSync(dir)) return []
+  const folder = lstatSync(dir)
+  if (!folder.isDirectory() || folder.isSymbolicLink() ||
+      (process.getuid && (folder.uid !== process.getuid() || (folder.mode & 0o077)))) throw new Failure('READ_ONLY')
   const a = join(dir, FILE_A)
   const b = join(dir, FILE_B)
-  const existing = [a, b].filter(p => existsSync(p)).map(p => ({ path: p, mtime: statSync(p).mtimeMs }))
+  const existing = [a, b].filter(p => existsSync(p)).map(p => {
+    const f = lstatSync(p)
+    if (!f.isFile() || f.nlink !== 1 || (process.getuid && (f.uid !== process.getuid() || (f.mode & 0o077)))) {
+      throw new Failure('READ_ONLY')
+    }
+    return { path: p, mtime: f.mtimeMs }
+  })
   existing.sort((x, y) => x.mtime - y.mtime)
   return existing.map(x => x.path)
 }
@@ -162,6 +175,9 @@ export function filterEntries(entries, { waypoint, mark, since } = {}) {
 export function runRearview(subcmd, opts, positional, writeFlag) {
   const usage = () => { throw new Failure('USAGE', 2) }
   if (!['show', 'last', 'stats', 'filter', 'diff', 'freeze'].includes(subcmd)) usage()
+  const options = { show: ['limit'], last: [], stats: [], filter: ['waypoint', 'mark', 'since'], diff: [], freeze: ['out'] }
+  if (Object.keys(opts).some(key => key !== 'file' && !options[subcmd].includes(key))) usage()
+  if (writeFlag && (subcmd !== 'freeze' || !opts.out)) usage()
   if (subcmd === 'diff') {
     if (positional.length !== 2 || opts.out || opts.file) usage()
     const left = readJsonlFiles(resolveSourceFiles(positional[0])).entries
@@ -197,8 +213,14 @@ export function runRearview(subcmd, opts, positional, writeFlag) {
   if (opts.out) {
     if (!writeFlag) return { code: 'PREVIEW', result: { action: 'rearview freeze', changed: false, lines, bytes } }
     const outPath = resolve(opts.out)
-    mkdirSync(dirname(outPath), { recursive: true })
-    writeFileSync(outPath, text, 'utf8')
+    mkdirSync(dirname(outPath), { recursive: true, mode: 0o700 })
+    if (!lstatSync(dirname(outPath)).isDirectory()) throw new Failure('INVALID_TARGET')
+    try {
+      writeFileSync(outPath, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+    } catch (e) {
+      if (e.code === 'EEXIST' || e.code === 'ELOOP') throw new Failure('INVALID_TARGET')
+      throw e
+    }
     return { code: 'OK', result: { written: outPath, lines, bytes, text } }
   }
   return { code: 'OK', result: { text, lines, bytes } }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
@@ -342,9 +342,13 @@ test('rearview CLI supports offline files, enforces dev marker, strips correlati
 
   // With dev marker, reads profile's rearview/ ledger directly.
   const devHome = join(dir, 'profile')
-  spawnSync('mkdir', ['-p', join(devHome, 'rearview')])
-  writeFileSync(join(devHome, '.longe-dev-v1'), 'longe-dev-v1\n')
-  writeFileSync(join(devHome, 'rearview', 'rearview-a.jsonl'), row1 + '\n')
+  mkdirSync(join(devHome, 'rearview'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(devHome, 'owner.key'), token, { mode: 0o600 })
+  const marker = join(devHome, '.longe-dev-v1')
+  writeFileSync(marker, 'wrong-marker\n', { mode: 0o600 })
+  assert.equal(cli(dir, ['rearview', 'show'], 1).code, 'READ_ONLY')
+  writeFileSync(marker, 'longe-dev-v1\n')
+  writeFileSync(join(devHome, 'rearview', 'rearview-a.jsonl'), row1 + '\n', { mode: 0o600 })
   assert.equal(cli(dir, ['rearview', 'show'], 0).result.count, 1)
 
   // Offline --file reads work without a Host or dev profile.
@@ -382,6 +386,16 @@ test('rearview CLI supports offline files, enforces dev marker, strips correlati
   assert.equal(existsSync(outPath), false)
   assert.equal(cli(dir, ['rearview', 'freeze', '--file', fileA, '--out', outPath, '--write'], 0).result.text, expectedFreeze)
   assert.equal(readFileSync(outPath, 'utf8'), expectedFreeze)
+  const save = ['rearview', 'freeze', '--file', fileB, '--write', '--out']
+  assert.equal(cli(dir, [...save, outPath], 1).code, 'INVALID_TARGET')
+  assert.equal(readFileSync(outPath, 'utf8'), expectedFreeze)
+  if (process.platform !== 'win32') {
+    const link = join(dir, 'alias')
+    symlinkSync(outPath, link)
+    assert.equal(cli(dir, [...save, link], 1).code, 'INVALID_TARGET')
+    assert.equal(cli(dir, ['rearview', 'show', '--file', link], 1).code, 'INVALID_TARGET')
+    assert.equal(readFileSync(outPath, 'utf8'), expectedFreeze)
+  }
 
   // Invalid args fail with USAGE (exit 2).
   for (const args of [
@@ -390,5 +404,8 @@ test('rearview CLI supports offline files, enforces dev marker, strips correlati
     ['rearview', 'filter', '--file', fileA, '--mark', 'X'],
     ['rearview', 'show', '--file', fileA, '--bogus', '1'],
     ['rearview', 'diff', fileA],
+    ['rearview', 'freeze', '--file', fileA, '--write'],
+    ['rearview', 'filter', '--file', fileA, '--since', '2026-02-30T00:00Z'],
+    ['rearview', 'last', '--file', fileA, '--limit', '1'],
   ]) assert.equal(cli(dir, args, 2).code, 'USAGE')
 })

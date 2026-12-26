@@ -176,12 +176,37 @@ public sealed class RearviewTests : IAsyncDisposable
         clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, ledger.FlushExpired());
 
+        // No other Begin or explicit Flush is needed to reject an overdue success.
+        var late = ledger.Begin(RearviewWaypoint.Turn);
+        clock.Advance(TimeSpan.FromMinutes(60));
+        ledger.Mark(late, RearviewWaypoint.Turn, RearviewSlotEvent.ObserveOk);
+        ledger.Finish(late);
+
         var rows = ledger.ReadEntries(includeOpen: false).ToDictionary(e => e.Id);
+        Assert.Equal("?", rows[late!].Mark);
         Assert.Equal("✓", rows[openOk!].Mark);
         Assert.Equal("!", rows[degrade!].Mark);
         Assert.Equal("?", rows[stale!].Mark);
         // Timestamp strictly truncated to minute precision (no :42 seconds!).
         Assert.Equal("2026-12-25T10:00Z", rows[openOk!].Minute);
+    }
+
+    [Fact]
+    public void R53_DanglingLinksAndInvalidPublicFieldsFailClosed()
+    {
+        Assert.False(RearviewRules.IsValidTrailId("0123456789abcdef\n"));
+        Assert.Null(RearviewRules.NormalizeMinute("2026-02-30T00:00Z"));
+        Assert.Null(RearviewRules.NormalizeMinute("12:34"));
+        if (OperatingSystem.IsWindows()) return;
+        var folder = Path.Combine(home, RearviewLedger.FolderName);
+        Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var other = Path.Combine(home, "never-create");
+        File.CreateSymbolicLink(Path.Combine(folder, RearviewLedger.FileA), other);
+        using var ledger = new RearviewLedger(home);
+        ledger.RecordOnce(RearviewWaypoint.Turn, RearviewReceipt.Ok);
+        Assert.False(File.Exists(other));
+        Assert.Empty(ledger.ExportFreeze());
+        Assert.True(ledger.IsPaused);
     }
 
     [Fact]
