@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Longe.Agent.CrashFixture;
 using System.Text.Json;
 using Longe.Agent;
 using Longe.LocalStorage;
@@ -210,6 +212,106 @@ public sealed class CollaborationPr1Tests : IDisposable
     }
 
     [Fact]
+    public async Task CA5_DisjointCommitsActuallyOverlap()
+    {
+        var one=new WorkItemOwnership(root,"probe",TimeProvider.System);
+        var two=new WorkItemOwnership(root,"probe",TimeProvider.System);
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release=new ManualResetEventSlim(false);
+        WriteAttemptRequest Start(WorkItemOwnership owner, string name)
+        {
+            var key=KeyFor(name);
+            var (claimed,lease)=owner.Claim(name,key,name,true,TimeSpan.FromMinutes(1));
+            Assert.True(claimed);
+            return new(name,key,Wire.Id(),KeyFor("args"),name,true,lease.Epoch);
+        }
+        var first=Start(one,"one");
+        var second=Start(two,"two");
+        var running=Task.Run(()=>one.CommitWrite(first,_=>
+        {
+            entered.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            return KeyFor("completed");
+        }));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var parallel=await Task.Run(()=>two.CommitWrite(second,_=>KeyFor("completed"))).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(WriteOutcome.Committed,parallel.Outcome);
+        }
+        finally { release.Set(); }
+        Assert.Equal(WriteOutcome.Committed,(await running).Outcome);
+    }
+
+    [Fact]
+    public async Task CA6_KillOnlyCheckpointedExecutorThenTransferAndFenceLateWrite()
+    {
+        var id=Wire.Id();
+        var dir=Path.Combine(Path.GetTempPath(),"longe-crash-"+id);
+        OwnerOnlyPath.EnsureDirectory(dir);
+        try
+        {
+            var spec=new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,
+                ArgumentList={"exec","--runtimeconfig",Path.Combine(AppContext.BaseDirectory,"Longe.Agent.Tests.runtimeconfig.json"),
+                    typeof(Probe).Assembly.Location,id,"collaboration-checkpoint","0"}
+            };
+            // The fixture needs the .NET location and the user's temp path, no provider variables.
+            foreach (var key in spec.Environment.Keys.ToArray())
+                if (key is not ("PATH" or "HOME" or "TMPDIR" or "TEMP" or "TMP" or "DOTNET_ROOT" or "SystemRoot"))
+                    spec.Environment.Remove(key);
+            spec.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
+            using var child=Process.Start(spec)!;
+            var owner=new WorkItemOwnership(Path.Combine(dir,"leases"),"probe",TimeProvider.System);
+            var target=Wire.Digest("output");
+            LeaseRecord original;
+            try
+            {
+                var line=await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                Assert.True(line=="paused",line==null ? await child.StandardError.ReadToEndAsync() : line);
+                original=owner.InspectLease(target);
+                Assert.Equal("executor-1",original.Holder);
+                Assert.False(owner.Claim(id,target,"executor-2",true,TimeSpan.FromMinutes(1)).Accepted);
+            }
+            finally
+            {
+                if (!child.HasExited) child.Kill();
+                await child.WaitForExitAsync();
+            }
+            Assert.NotEqual(0,child.ExitCode);
+            using var journal=new Journal(Path.Combine(dir,"log"),"probe",TimeProvider.System);
+            var old=journal.Read(id);
+            Assert.True(old.Busy);
+            journal.Recover(old);
+            Assert.Equal(JobState.Interrupted,old.Phase);
+            var cp=Assert.Single(old.Checkpoints);
+            Assert.Equal(old.Task,cp.TaskId);
+            var handoff=new HandoffRef(cp.CheckpointId,cp.TaskId,cp.BaseRevision,cp.PermissionRevision,cp.OpenOperations);
+            var previous=new TaskSnapshot(cp.TaskId,old.Phase!.Value,cp.SnapshotId,cp.PermissionRevision);
+            var next=WorkItemOwnership.HandoffWorkItem(previous,Wire.Id(),handoff,old.Checkpoints,
+                Wire.Digest("fresh-snapshot"),Wire.Id(),true);
+            Assert.Equal(HandoffOutcome.Accepted,next.Outcome);
+            Assert.NotEqual(old.Task,next.NewTask!.TaskId);
+            var moved=owner.Transfer(id,target,"executor-2",true,original.Epoch,true,TimeSpan.FromMinutes(1));
+            Assert.True(moved.Accepted);
+            var late=new WriteAttemptRequest(id,target,Wire.Id(),Wire.Digest("args"),"executor-1",true,original.Epoch);
+            Assert.Equal(WriteOutcome.RejectedUnheld,owner.CommitWrite(late,_=>throw new InvalidOperationException()).Outcome);
+            var result=Path.Combine(dir,"result.md");
+            var now=late with { ActorId="executor-2",LeaseEpoch=moved.Lease.Epoch,OperationId=Wire.Id() };
+            Assert.Equal(WriteOutcome.Committed,owner.CommitWrite(now,_=>
+            {
+                Wire.Write(result,Wire.Utf8.GetBytes("only once"),true);
+                return Wire.Hash(Wire.Read(result,128));
+            }).Outcome);
+            Assert.Equal(WriteOutcome.Replayed,owner.CommitWrite(now,_=>throw new InvalidOperationException()).Outcome);
+            Assert.Equal("only once",Wire.Utf8.GetString(Wire.Read(result,128)));
+            Assert.Equal(JobState.Interrupted,journal.Read(id).Phase);
+        }
+        finally { Directory.Delete(dir,true); }
+    }
+
+    [Fact]
     public void CA6_HandoffPreservesTerminalTask_And_RequiresCheckpointAndFreshGrant()
     {
         var interrupted = new TaskSnapshot("task-1", JobState.Interrupted, "snap-old", "perm-old");
@@ -233,6 +335,10 @@ public sealed class CollaborationPr1Tests : IDisposable
             "task-2", goodRef with { OpenOperations = ["invented"] }, validCheckpoints, "snap-2", "perm-2", true).Outcome);
         Assert.Equal(HandoffOutcome.DeniedMissingGrant, WorkItemOwnership.HandoffWorkItem(interrupted,
             "task-2", goodRef, validCheckpoints, "snap-old", "perm-2", true).Outcome);
+        Assert.Equal(HandoffOutcome.DeniedMissingGrant, WorkItemOwnership.HandoffWorkItem(interrupted,
+            "task-2", goodRef, validCheckpoints, "snap-2", "perm-old", true).Outcome);
+        Assert.Equal(HandoffOutcome.DeniedMissingCheckpoint, WorkItemOwnership.HandoffWorkItem(interrupted,
+            "task-2", goodRef, [validCheckpoints[0],validCheckpoints[0]], "snap-2", "perm-2", true).Outcome);
         var ok = WorkItemOwnership.HandoffWorkItem(interrupted, "task-2", goodRef, validCheckpoints, "snap-2", "perm-2", true);
         Assert.Equal(HandoffOutcome.Accepted, ok.Outcome);
         Assert.Equal(JobState.Interrupted, ok.PreviousTask.Phase);

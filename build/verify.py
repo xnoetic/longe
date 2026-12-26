@@ -152,6 +152,10 @@ def workbench():
     passed = check_trx("workbench.trx", 490)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
+    for case in ("CA5_DisjointCommitsActuallyOverlap", "CA6_KillOnlyCheckpointedExecutorThenTransferAndFenceLateWrite",
+                 "CA4_ReplyLost_StaysUnknown_And_ReconcilesOnlyByOriginalProof"):
+        if not any(name.endswith(".CollaborationPr1Tests." + case) for name in names):
+            raise ValueError("Missing collaboration boundary: " + case)
     if sum(".ClassicTests.D28_" in name for name in names) < 8:
         raise ValueError("Missing D-28 session or trajectory cases")
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
