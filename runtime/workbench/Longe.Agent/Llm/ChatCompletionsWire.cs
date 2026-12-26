@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
@@ -201,16 +202,25 @@ internal static class ChatCompletionsWire
     }
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
-        Action? generated=null)
+        Action? generated=null,IReadOnlyCollection<string>? offeredTools=null)
     {
         var calls=new SortedDictionary<int,Part>();
         var text=new StringBuilder();
+        var displayed=new StringBuilder();
         var reasoning=new StringBuilder();
+        var leakFilter=offeredTools is {Count:>0} ? new LeakedToolCallStreamFilter(offeredTools) : null;
+        var reasoningLenAtLastCheck=0;
         var phase=StreamPhase.Streaming;
         string? finish=null;
         Usage? usage=null;
         var refused=false;
         int frames=0;
+        void EmitSafe(string chunk)
+        {
+            if (chunk.Length==0) return;
+            displayed.Append(chunk);
+            display(chunk);
+        }
         try
         {
             await foreach (var (_,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
@@ -231,7 +241,23 @@ internal static class ChatCompletionsWire
                                 var chunk=content.GetString()!;
                                 if (text.Length+chunk.Length>128*1024) throw new ModelError("LIMIT");
                                 text.Append(chunk);
-                                if (chunk.Length>0) { generated?.Invoke();display(chunk); }
+                                if (chunk.Length>0)
+                                {
+                                    generated?.Invoke();
+                                    if (leakFilter!=null)
+                                    {
+                                        if (reasoning.Length!=reasoningLenAtLastCheck)
+                                        {
+                                            leakFilter.UpdateReasoningContext(reasoning.ToString());
+                                            reasoningLenAtLastCheck=reasoning.Length;
+                                        }
+                                        leakFilter.Feed(chunk,EmitSafe);
+                                    }
+                                    else
+                                    {
+                                        display(chunk);
+                                    }
+                                }
                             }
                             foreach (var name in new[]{"reasoning_content","reasoning","reasoning_text"})
                                 if (delta.TryGetProperty(name,out var thinking) && thinking.ValueKind==JsonValueKind.String &&
@@ -316,10 +342,18 @@ internal static class ChatCompletionsWire
         usage??=new Usage(0,0,BillingSource:"unreported");
         if (refused || finish=="content_filter") throw new ModelError("REFUSAL",true,usage:usage);
         if (finish=="length") throw new ModelError("TRUNCATED",true,usage:usage);
+        leakFilter?.Complete(EmitSafe);
         var list=calls.Values.Select(p=>new ToolCall(p.Id ?? "",p.Name ?? "",p.Arguments.Length==0 ? "{}" : p.Arguments.ToString())).ToArray();
         if (list.Any(c=>c.Id.Length==0 || c.Name.Length==0)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true,usage:usage);
-        if (list.Length==0 && string.IsNullOrWhiteSpace(text.ToString())) throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
-        return new(text.ToString(),list,usage,PrivateReasoning:list.Length==0 || reasoning.Length==0 ? null : reasoning.ToString());
+        // R-3, #276 Step 1. Leaked tool-call markup naming a tool in turn.Tools is never shown as an answer
+        // and NEVER parsed into executable tool calls; report LEAKED_TOOL_CALL with full usage preserved.
+        if (list.Length==0 && leakFilter?.DetectedLeak is { } leaked)
+            throw new ModelError("LEAKED_TOOL_CALL",settled:false,usage:usage,
+                leakedToolCall:leaked,leakSummary:LeakedToolCallDetector.FormatLogSummary(leaked));
+        var finalText=leakFilter!=null ? displayed.ToString() : text.ToString();
+        if (list.Length==0 && string.IsNullOrWhiteSpace(finalText)) throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
+        return new(finalText,list,usage,PrivateReasoning:list.Length==0 || reasoning.Length==0 ? null : reasoning.ToString(),
+            FinishReason:finish);
     }
 
     private static Usage ReadUsage(JsonElement meter)

@@ -1,4 +1,5 @@
 using System.Text;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
@@ -189,6 +190,8 @@ public sealed partial class AgentDesk
     private const int MaxSteps=8,MaxRounds=40;
     // R-22. Work in a project takes many small steps.
     private const int ProjectSteps=100,ProjectRounds=200;
+    // R-3, #276 Step 1. Self-correction feedback for leaked tool calls in plain text.
+    internal const string LeakedToolCallCorrectionPrompt="上一步的工具调用以正文形式输出，没有被执行，请用工具调用接口重发";
 
     private void SetHistory(Job job,HistoryItem[] rows)
     {
@@ -263,14 +266,14 @@ public sealed partial class AgentDesk
 
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
         DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null,
-        ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null)
+        ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null,string? announcedAction=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
         var next=Decisions.Advance(s.Phase.Value,signal) ?? throw new DeskError("STALE");
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
             Generation:binding.Generation,Provenance:provenance,Liupei:liupei,
-            ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan));
+            ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan,AnnouncedAction:announcedAction));
     }
 
     private async Task DriveAsync(Job job)
@@ -300,7 +303,20 @@ public sealed partial class AgentDesk
             int left=steps;
             for (var round=1;round<=rounds && left-->0;round++)
             {
-                var (turn,reply,callErrors)=await GenerateAsync(job,round).ConfigureAwait(false);
+                var (turn,reply,callErrors,leakedToolCall)=await GenerateAsync(job,round).ConfigureAwait(false);
+                // R-3, #276 Step 1. Leaked tool call in plain text: never parse arguments or execute tools;
+                // feed explicit correction message back to the model (shares ConsecutiveToolErrors limit).
+                if (leakedToolCall!=null)
+                {
+                    binding.Space.RequireChange();
+                    lock (sync)
+                    {
+                        Check(job);
+                        job.Messages.Add(new("assistant","[上一步尝试以正文输出工具调用，已被扣留且未执行]"));
+                        job.Messages.Add(new("user",LeakedToolCallCorrectionPrompt));
+                    }
+                    continue;
+                }
                 // D-87. Self-healing feedback for malformed or disallowed tool calls: return precise errors as
                 // role="tool" messages so the LLM fixes its call on the next step instead of blind retries or DENIED.
                 if (callErrors!=null)
@@ -453,8 +469,28 @@ public sealed partial class AgentDesk
                     }
                     else
                     {
+                        // R-3, T-94, #277 Tier A. Mark normal tool-less answers that announced a next step
+                        // without calling any tool; never trigger automatic follow-up requests.
+                        string? answerCode=unresolved ? "NEEDS_INPUT" : null;
+                        string? announcedAction=null;
+                        if (answerCode==null &&
+                            job.Executor=="longe" &&
+                            job.Case==null &&
+                            job.Stage==Stage.Answer &&
+                            job.Session.Mode!=AccessMode.Plan &&
+                            job.Project?.Mode!=AccessMode.Plan &&
+                            job.Model is not LocalAgent &&
+                            turn.Tools.Length>0)
+                        {
+                            var announced=AnnouncedNextStep.Detect(reply.Text,reply.Calls.Length>0,reply.FinishReason);
+                            if (announced.Detected)
+                            {
+                                answerCode="ANNOUNCED_NOT_DONE";
+                                announcedAction=announced.ActionSummary;
+                            }
+                        }
                         binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Ok);
-                        Move(job,JobSignal.Finish,"answer",reply.Text,unresolved ? "NEEDS_INPUT" : null);
+                        Move(job,JobSignal.Finish,"answer",reply.Text,answerCode,announcedAction:announcedAction);
                         return;
                     }
                     job.Pending=decision;
@@ -722,7 +758,8 @@ public sealed partial class AgentDesk
     }
 
     private enum AttemptPhase { Preparing, IntentLogged, Dispatched, Settled, Failed, Abandoned }
-    private sealed record GenerateOutcome(Turn Turn,Completion Reply,Dictionary<string,string>? CallErrors=null)
+    private sealed record GenerateOutcome(Turn Turn,Completion Reply,Dictionary<string,string>? CallErrors=null,
+        LeakedToolCallMatch? LeakedToolCall=null)
     {
         internal void Deconstruct(out Turn turn,out Completion reply)
         {
@@ -730,6 +767,10 @@ public sealed partial class AgentDesk
             reply=Reply;
         }
     }
+
+    private static bool CanSelfCorrectLeakedToolCall(Job job,Turn? turn)=>
+        job.Executor=="longe" && job.Case==null && job.Stage!=Stage.Propose &&
+        job.Model.Profile.Dialogue && turn is {Tools.Length:>0};
 
     private void ApplyHandover(Job job)
     {
@@ -891,11 +932,15 @@ public sealed partial class AgentDesk
                 {
                     observing=false;
                     Check(job,false);
-                    var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
+                    var isLeaked=err.Code=="LEAKED_TOOL_CALL";
+                    var visible=isLeaked
+                        ? (err.LeakSummary ?? "正文泄漏工具调用，未执行。")
+                        : (err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString());
                     // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
                     // Host R-27, D-82. No retry that nobody asked for while space is severe or paused.
+                    // R-3, #276 Step 1. LEAKED_TOOL_CALL never triggers R-9 automatic retry or D-35 source switching.
                     var automatic=binding.Space.AllowsAutomatic;
-                    var moved=automatic && attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
+                    var moved=!isLeaked && automatic && attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
                         job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
                     delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
                         automatic && job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
@@ -905,6 +950,14 @@ public sealed partial class AgentDesk
                     binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Failed);
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
+                    if (isLeaked && CanSelfCorrectLeakedToolCall(job,turn))
+                    {
+                        // Shares the 3-strikes (4th stops) circuit breaker with INVALID_TOOL_ARGUMENTS.
+                        if (++job.ConsecutiveToolErrors>3) throw;
+                        return new GenerateOutcome(turn!,
+                            new Completion("",[],err.Usage ?? new Usage(0,0,BillingSource:"unreported")),
+                            LeakedToolCall:err.LeakedToolCall ?? new LeakedToolCallMatch(LeakedToolCallFormat.DeepSeekDsml,[]));
+                    }
                     if (delay==null) throw;
                     if (!moved) log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
                         Code:err.Code,Step:step,Generation:binding.Generation));

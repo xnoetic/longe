@@ -312,6 +312,7 @@ internal static class AnthropicMessagesWire
         if (calls.Length==0 && string.IsNullOrWhiteSpace(text)) throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
         var thoughts=blocks.Values.Where(b=>b.Type is "thinking" or "redacted_thinking").Select(b=>new Thought(b.Type,
             b.Type=="thinking" ? b.Text.ToString() : null,b.Signature.Length==0 ? null : b.Signature.ToString(),b.Data)).ToArray();
-        return new(text,calls,usage,PrivateReasoning:calls.Length==0 || thoughts.Length==0 ? null : Wire.Text(thoughts));
+        return new(text,calls,usage,PrivateReasoning:calls.Length==0 || thoughts.Length==0 ? null : Wire.Text(thoughts),
+            FinishReason:stop);
     }
 }

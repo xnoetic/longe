@@ -127,7 +127,9 @@ internal sealed record TurnCheckSummary(
     TurnCheckCriterion[]? CriteriaChecks=null,
     string[]? PlanVerifyCommands=null,
     long? SupersedesPlanSeq=null,
-    string ColdReviewStatus="none");
+    string ColdReviewStatus="none",
+    bool AnnouncedNotDone=false,
+    string? AnnouncedAction=null);
 
 internal static partial class TurnCheck
 {
@@ -206,6 +208,8 @@ internal static partial class TurnCheck
         public string ColdReviewStatus { get; set; } = "none";
         public string? LatestColdReviewModel { get; set; }
         public int PlanAmendments { get; set; }
+        public bool AnnouncedNotDone { get; set; }
+        public string? AnnouncedAction { get; set; }
     }
 
     private sealed class FileAccumulator(string path,long seq,string lastCall)
@@ -330,6 +334,11 @@ internal static partial class TurnCheck
             {
                 turn.BoundarySeq=entry.Seq;
                 turn.EndPhase=entry.Item.Phase;
+                if (entry.Item.Kind=="answer" && string.Equals(entry.Item.Code,"ANNOUNCED_NOT_DONE",StringComparison.Ordinal))
+                {
+                    turn.AnnouncedNotDone=true;
+                    turn.AnnouncedAction=entry.Item.AnnouncedAction;
+                }
             }
         }
 
@@ -352,7 +361,7 @@ internal static partial class TurnCheck
         {
             if (turn.IsLiupei || turn.EndPhase==null) continue;
             var hasUnregistered=turn.WorkspaceDiff is { GitAvailable:true, ChangedPaths.Length:>0 };
-            if (turn.Tools.Count==0 && !hasUnregistered && turn.HostVerifies.Count==0)
+            if (turn.Tools.Count==0 && !hasUnregistered && turn.HostVerifies.Count==0 && !turn.AnnouncedNotDone)
                 continue;
             results.Add(Summarize(turn,projectRoot));
         }
@@ -723,7 +732,9 @@ internal static partial class TurnCheck
                     ? $"写入结果未知 {unknownWrites} 项"
                     : commands.Count>0
                         ? "仅运行命令"
-                        : $"只读 {readCount} 次";
+                        : readCount==0 && turn.AnnouncedNotDone
+                            ? "未调用工具"
+                            : $"只读 {readCount} 次";
 
         var incompleteTodos=(turn.LatestTodos ?? [])
             .Where(t=>t.Status is not ("completed" or "cancelled"))
@@ -774,7 +785,9 @@ internal static partial class TurnCheck
             criteriaChecks,
             turn.Plan is { VerifyCommands.Length:>0 } ? turn.Plan.VerifyCommands : null,
             turn.Plan?.SupersedesPlanSeq,
-            turn.ColdReviewStatus);
+            turn.ColdReviewStatus,
+            turn.AnnouncedNotDone,
+            turn.AnnouncedAction);
     }
 
     private static string WrapReason(ShellWrapKind wrap)=>wrap switch

@@ -17,7 +17,7 @@ function goMessage(seq,focus=true){
 function foldRetry(block,e){
   const host=$('record'),last=host.lastElementChild
   const failed=e.kind==='attemptFailed'
-  if(failed?e.text:e.kind!=='retry'||e.code==='SOURCE_SWITCH')return false
+  if(failed?(e.text&&e.code!=='LEAKED_TOOL_CALL'):e.kind!=='retry'||e.code==='SOURCE_SWITCH')return false
   let fold=last?.dataset.retries===e.task?last:null
   const cut=!failed&&last?.dataset.kind==='attemptFailed'?last:null
   if(!fold){
@@ -528,10 +528,15 @@ function locateCheckItem(seq,turn){
   goMessage(seq)
 }
 const attrLabels={justified:'正当补充',plan_omission:'计划写漏',unintended:'不应改动'}
+function announcedNotDoneText(action){
+  const clean=(action||'').trim()
+  return clean?'模型说接下来要做「'+clean+'」，但这一步没有动手。':'模型说接下来要继续处理，但这一步没有动手。'
+}
 function buildTurnCheckCard(check,turn){
   const card=node('section',null,'turnCheck')
   card.dataset.task=check.task
   card.dataset.status=check.statusKind
+  if(check.announcedNotDone)card.dataset.announcedNotDone='true'
   card.setAttribute('aria-label','第 '+check.turnNumber+' 轮回合核对')
   const key=(session||'')+'|'+check.task
   const fold=node('details',null,'turnCheckFold')
@@ -555,6 +560,7 @@ function buildTurnCheckCard(check,turn){
   if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未完成 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
   if(check.failedVerifyCommands?.length)pills.append(node('span','计划验证失败 '+check.failedVerifyCommands.length,'tcPill tcDanger'))
   if(check.variantVerifyCommands?.length)pills.append(node('span','命令变体 '+check.variantVerifyCommands.length,'tcPill tcWarning'))
+  if(check.announcedNotDone)pills.append(node('span','宣告未动手','tcPill tcWarning'))
   head.append(pills)
 
   const controls=node('span',null,'turnCheckControls')
@@ -740,7 +746,10 @@ function buildTurnCheckCard(check,turn){
 
   if(!body.childElementCount){
     const sec=node('div',null,'tcSection')
-    sec.append(node('p',check.skillFactNote||('本轮仅执行了只读查找或阅读（共 '+check.readCount+' 次），未修改文件，未运行命令。'),'tcNote'))
+    const emptyNote=check.skillFactNote||(check.announcedNotDone&&!check.readCount
+      ?'本轮未调用工具，未修改文件，未运行命令。'
+      :'本轮仅执行了只读查找或阅读（共 '+check.readCount+' 次），未修改文件，未运行命令。')
+    sec.append(node('p',emptyNote,'tcNote'))
     body.append(sec)
   }else if(check.skillFactNote){
     const sec=node('div',null,'tcSection')
@@ -754,6 +763,7 @@ function buildTurnCheckCard(check,turn){
     toggleLabel.textContent=fold.open?'收起 ▴':'展开 ▾'
   }
   card.append(fold)
+  if(check.announcedNotDone)card.append(node('p',announcedNotDoneText(check.announcedAction),'tcAnnouncedLine'))
   return card
 }
 function renderTurnChecks(byId){

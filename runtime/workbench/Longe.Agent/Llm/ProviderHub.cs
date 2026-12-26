@@ -1160,7 +1160,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         streamToRead=replay;
                     }
                     return messages ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false) :
-                        await ChatCompletionsWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false);
+                        await ChatCompletionsWire.ReadAsync(streamToRead,display,timeout.Token,Generated,turn.Tools).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
                 catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }

@@ -43,6 +43,8 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   MODEL:'这个模型当前不可用，请在输入框旁重新选择。',TIMEOUT:'等待模型服务超时，请稍后再试。',TRANSPORT:'连不上模型服务，请检查网络后再试。',
   REDIRECT:'模型服务要求跳转到其他地址，已拒绝。请核对提供方地址。',UNEXPECTED_ROUTE:'返回结果的模型与所选不符，已停止。',
   INVALID_TOOL_ARGUMENTS:'模型给出的工具参数有误，没有执行。请重试或另选模型。',DUPLICATE_CALL:'模型重复提交了同一个工具请求，已停止。',
+  LEAKED_TOOL_CALL:'模型将工具调用以正文形式输出，未执行。请重试或另选模型。',
+  ANNOUNCED_NOT_DONE:'模型说接下来要继续处理，但这一步没有动手。',
   REVOKED:'原有授权已变更或撤回，请重新确认模型和材料后再发送。',CREDENTIAL_CHANGED:'密钥已变更，原授权已撤回。请重新选择模型。',
   KEYCHAIN:'无法读取设备安全存储里的密钥。请解锁后再试。',NO_KEYCHAIN:'当前设备没有可用的安全存储。',
   BAD_CREDENTIAL:'保存的密钥格式有误，请在模型提供方里重新保存。',
@@ -234,6 +236,8 @@ function actions(){
   $('permissions').disabled=isLocalAgent(activeAgentId())||locked||spacePaused()||state.readOnly||!!pending
   $('add').disabled=$('chooseProject').disabled=locked||spacePaused()||state.readOnly||!!pending
   $('contextRing').disabled=locked||!!pending
+  if($('continueBtn'))$('continueBtn').disabled=locked||spacePaused()||!!pending||conflict||!!adding.length||imageRefused()||state.orphan||state.readOnly||!!state.busy
+  renderAnnouncedContinue()
   $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''
 }
 function updatePlaceholder(){
@@ -309,6 +313,7 @@ function render(){
   }
   renderTodos()
   renderAsk()
+  renderAnnouncedContinue()
   $('wait').hidden=!label
   $('reason').textContent=reason||''
   $('confirm').textContent=label||''
@@ -539,6 +544,43 @@ async function settled(result){
   version=state.draftVersion
   if(dirty)await flush()
   actions()
+}
+function latestAnnouncedTurn(){
+  if(!state||!session||state.readOnly||state.archived||state.busy||state.orphan||state.pending||pending||sending)return null
+  const last=traceModel.turns.at(-1)
+  if(!last||last.phase!=='completed')return null
+  const check=(state.turnChecks||[]).find(c=>c.task===last.id&&c.announcedNotDone)
+  if(check)return check
+  const ans=events.findLast(e=>e.item.kind==='answer'&&e.item.task===last.id)
+  if(ans?.item.code==='ANNOUNCED_NOT_DONE')return {task:last.id,announcedAction:ans.item.announcedAction||null}
+  return null
+}
+function renderAnnouncedContinue(){
+  const bar=$('announcedContinue')
+  if(!bar)return
+  const hit=latestAnnouncedTurn()
+  const focused=!hit&&document.hasFocus()&&bar.contains(document.activeElement)
+  bar.hidden=!hit
+  if(focused)input.focus({preventScroll:true})
+  if(!hit)return
+  const text=announcedNotDoneText(hit.announcedAction)
+  if($('announcedContinueText').textContent!==text)$('announcedContinueText').textContent=text
+}
+async function continueAnnounced(){
+  // R-2, #277 Tier A. Clicking "继续" submits an ordinary user request; never auto-sends.
+  if(!latestAnnouncedTurn()||sending||presenting||opening||starting||pending||conflict||spacePaused()||aborted||composing)return
+  if(input.value.trim()&&input.value.trim()!=='继续'){
+    alertBox('输入框里已有草稿，请先发送或清空后再点「继续」。')
+    return
+  }
+  if(input.value!=='继续'){
+    input.value='继续'
+    dirty=true
+    edits++
+    resize()
+    actions()
+  }
+  await send()
 }
 async function send(){
   if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
@@ -771,6 +813,7 @@ click('storageCleanup',()=>Longe.storage('cleanup'))
 click('storageDetails',()=>Longe.storage('details'))
 click('storageHide',()=>{spaceDismissed=space?.status;renderSpace();input.focus({preventScroll:true})})
 click('send',send)
+click('continueBtn',continueAnnounced)
 async function stopTask(){hideToast();await call('stop',{session,task:state.task});await fresh()}
 click('stop',stopTask)
 async function compact(){
