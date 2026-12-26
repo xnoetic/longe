@@ -299,7 +299,7 @@ public sealed partial class AgentDesk
         }
     }
 
-    private IReadOnlyList<PastSessionRecord> CollectPastSessionsForArchiveSearch(string? excludeSessionId)
+    internal IReadOnlyList<PastSessionRecord> CollectPastSessionsForArchiveSearch(string? excludeSessionId)
     {
         string[] sessionIds;
         lock (sync)
