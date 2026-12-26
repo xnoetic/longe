@@ -1312,7 +1312,8 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.equal(await ui.locator('.msg.user').count(), 2, 'User bubble count must stay 2 during stale snapshot')
     assert.ok(duringText.includes('第2段。'), 'Live streaming delta must survive stale snapshot')
 
-    await poll(async () => (await streams()).length > opened + 1, 'Did not continue SSE reconnect after 400 fallback')
+    // `!resp.ok` responses are not appended to `window.__streams`, so the post-400 reconnect is `opened + 1`.
+    await poll(async () => (await streams()).length > opened, 'Did not continue SSE reconnect after 400 fallback')
     await ui.getByTestId('stream-status').filter({ hasText: '已完成' }).waitFor()
     const afterText = await timelineText(ui)
     assert.equal(count(afterText, '收到：历史消息一'), 1)
