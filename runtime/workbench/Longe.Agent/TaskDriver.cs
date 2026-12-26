@@ -867,10 +867,10 @@ public sealed partial class AgentDesk
                         automatic && job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
-                        Generation:binding.Generation,
                         Delivery:observed ? MemoryDelivery.Received :
                             phase!=AttemptPhase.Dispatched || ProviderHub.WasNotSent(err) ? MemoryDelivery.NotSent :
-                            err.Refused ? MemoryDelivery.Refused : MemoryDelivery.Uncertain));
+                            err.Refused ? MemoryDelivery.Refused : MemoryDelivery.Uncertain,
+                        Generation:binding.Generation));
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
                     if (delay==null) throw;
