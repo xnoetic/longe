@@ -44,6 +44,7 @@ public sealed class MemoryConsolidator(
     public const string ErrorRestoreLifoRequired = "RESTORE_LIFO_REQUIRED";
     public const string ErrorRestoreConfirmationRequired = "RESTORE_CONFIRMATION_REQUIRED";
     public const string ErrorConsolidationStale = "CONSOLIDATION_STALE";
+    internal const string StaleMessage = "整理期间有记忆被修改、置顶或删除，本次整理已取消。请刷新后重试。";
     public const double ClusterSimilarityThreshold = 0.40;
 
     internal IConsolidationBoundary? Boundary { get; init; }
@@ -354,7 +355,7 @@ public sealed class MemoryConsolidator(
                     ExpiredStatusMemoryIds: [],
                     SkippedHighSensitivityClusterCount: skippedHighSensClusters,
                     ErrorCode: ErrorConsolidationStale,
-                    ErrorMessage: "整理期间部分源记忆已被修改、置顶或删除，本次整理已取消，请重试（R-7）。");
+                    ErrorMessage: StaleMessage);
             }
         }
 

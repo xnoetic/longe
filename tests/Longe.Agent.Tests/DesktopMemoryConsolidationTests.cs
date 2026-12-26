@@ -136,7 +136,11 @@ public sealed partial class DesktopMemoryTests
                     var result = await pending;
                     Assert.Equal(interleaving == "complete", result.GetProperty("ok").GetBoolean());
                     if (interleaving == "complete") Assert.Equal(1, result.GetProperty("mergedClusterCount").GetInt32());
-                    else Assert.Equal(MemoryConsolidator.ErrorConsolidationStale, result.GetProperty("errorCode").GetString());
+                    else
+                    {
+                        Assert.Equal(MemoryConsolidator.ErrorConsolidationStale, result.GetProperty("errorCode").GetString());
+                        Assert.Contains("本次整理已取消", result.GetProperty("error").GetString());
+                    }
                 }
             }
             Assert.Equal(1, model.Calls);
@@ -183,6 +187,7 @@ public sealed partial class DesktopMemoryTests
         var result = await pending.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.False(result.GetProperty("ok").GetBoolean());
         Assert.Equal(MemoryConsolidator.ErrorConsolidationStale, result.GetProperty("errorCode").GetString());
+        Assert.Contains("本次整理已取消", result.GetProperty("error").GetString());
         Assert.Equal(1, model.Calls);
         var list = h.Call("memoryList", new { session, includeArchived = true });
         Assert.Equal(4, list.GetProperty("memories").GetArrayLength());

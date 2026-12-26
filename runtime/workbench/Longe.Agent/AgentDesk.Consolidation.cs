@@ -88,7 +88,10 @@ public sealed partial class AgentDesk
         }
         catch (DeskError e) when (e.Code == MemoryConsolidator.ErrorConsolidationStale)
         {
-            return JsonSerializer.SerializeToElement(new { ok = false, errorCode = e.Code }, Wire.Json);
+            return JsonSerializer.SerializeToElement(new
+            {
+                ok = false, errorCode = e.Code, error = MemoryConsolidator.StaleMessage
+            }, Wire.Json);
         }
         catch (ModelError error) { throw new DeskError(error.Code); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
