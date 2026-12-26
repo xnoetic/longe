@@ -1237,7 +1237,7 @@ export function createRightPanel({
       }
       termBtn.hidden = !terminalAuthorized
       if (!homeActive || !available) closeAddMenu()
-      terminals?.sync({ usable: usable && terminalAuthorized, connected, isDark, stopped: stopped || !terminalAuthorized })
+      terminals?.sync({ usable: usable && terminalAuthorized, connected, isDark, stopped })
       if (usable && homeActive && !restored) {
         restored = true
         let wasOpen = false
