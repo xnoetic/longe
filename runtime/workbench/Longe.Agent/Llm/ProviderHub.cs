@@ -1081,7 +1081,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             {
                 await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
                 return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false) :
-                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false);
+                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated,turn.Tools).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
             catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }

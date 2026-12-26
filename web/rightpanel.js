@@ -905,6 +905,7 @@ export function createRightPanel({
         if (c.failedCount) parts.push('失败 ' + c.failedCount)
         if (c.deniedCount) parts.push('已拒 ' + c.deniedCount)
         if (c.incompleteTodoCount) parts.push('待办未完 ' + c.incompleteTodoCount)
+        if (c.announcedNotDone) parts.push('宣告未动手')
         return button(parts.join(' · '), () => panelAction({ kind: 'goMessage', seq: c.seq }), 'rpTextLink')
       }))
     }

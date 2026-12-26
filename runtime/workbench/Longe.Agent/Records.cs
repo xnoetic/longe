@@ -126,7 +126,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     bool? Incognito=null,
     Longe.Agent.Core.Ports.SensitivityLevel? Watermark=null,
     Longe.Agent.Core.Memory.MemorySnapshotRef[]? MemorySnapshot=null,
-    MemoryNoticeRecord? MemoryNotice=null);
+    MemoryNoticeRecord? MemoryNotice=null,
+    // R-3, T-94 (#277 Tier A). Short summary of an announced-but-unexecuted next step on terminal answer.
+    string? AnnouncedAction=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,

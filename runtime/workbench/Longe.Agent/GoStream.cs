@@ -112,7 +112,8 @@ internal static class GoStream
             var list=calls.Values.Select(p=>new ToolCall(p.Id!,p.Name!,p.Arguments.ToString())).ToArray();
             if (list.Length==0 && string.IsNullOrWhiteSpace(text.ToString()))
                 throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
-            return new(text.ToString(),list,usage,PrivateReasoning:list.Length==0 ? null : reasoning.ToString());
+            return new(text.ToString(),list,usage,PrivateReasoning:list.Length==0 ? null : reasoning.ToString(),
+                FinishReason:finish);
         }
     }
 

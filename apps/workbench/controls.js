@@ -15,7 +15,7 @@ function initPanel(){}
 function renderPanel(){
   if(!state)return
   const s=state
-  const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.outOfScopeHitCount||0,c.unregisteredWriteCount||0,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0].join(':')).join(',')
+  const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.outOfScopeHitCount||0,c.unregisteredWriteCount||0,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0,c.announcedNotDone?1:0,c.announcedAction||''].join(':')).join(',')
   const instrSig=s.instructions?JSON.stringify(s.instructions):''
   const extraSig=JSON.stringify([s.deliveryMetrics||null,s.normsCheckups||null])
   const version=[session||'',through,s.phase||'',s.orphan?1:0,s.hostVerifying?1:0,s.revision||0,s.authorized?1:0,s.access||'',
@@ -75,6 +75,8 @@ function renderPanel(){
     failedCount:c.failedTools?.length||0,
     deniedCount:c.deniedActions?.length||0,
     incompleteTodoCount:c.incompleteTodoCount||0,
+    announcedNotDone:!!c.announcedNotDone,
+    announcedAction:c.announcedAction||null,
     hasCommandWarning:!!c.hasCommandWarning,
     files:(c.files||[]).map(f=>({path:f.path,created:!!f.created,added:f.added,removed:f.removed}))
   }))

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
@@ -15,13 +16,17 @@ internal sealed record Turn(string Session,string Task,string Step,Stage Stage,s
     SourceStamp[] Sources,string? Target,string[] Tools,SkillUse? Skill=null,MethodStamp? Method=null,
     string Executor="longe");
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
-    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
-internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null) : Exception(code)
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,
+    string? FinishReason=null);
+internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null,
+    LeakedToolCallMatch? leakedToolCall=null,string? leakSummary=null) : Exception(code)
 {
     internal string Code { get; }=code;
     internal bool Settled=>settled;
     internal TimeSpan? RetryAfter=>after;
     internal Usage? Usage=>usage;
+    internal LeakedToolCallMatch? LeakedToolCall=>leakedToolCall;
+    internal string? LeakSummary=>leakSummary;
 }
 
 internal interface IModel
@@ -385,6 +390,7 @@ internal static class Contracts
     }
 
     // A02/A11. Unknown use or unknown effects never reach the retry classifier.
+    // #276 Step 1: LEAKED_TOOL_CALL intentionally returns null (never auto-retried under R-9).
     internal static TimeSpan? Backoff(ModelError error,int attempt,bool enabled,double jitter)
     {
         if (!enabled || !error.Settled || attempt is <1 or >5 ||
