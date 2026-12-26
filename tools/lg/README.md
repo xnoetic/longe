@@ -14,6 +14,7 @@
 | 当前活跃或历史系统窗口登记 | `./lg api views` |
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 一款应用调用另一款为什么被拒 | `./lg why call` 或 `./lg why call dev.longe.wired.tasks`。只读，不能确认或撤回接线。 |
+| 一款应用的后台程序为什么不答复 | `./lg why worker` 或 `./lg why worker <应用 ID>`。只读，不会拉起它，也不能重试。 |
 | 解释包错误 | `./lg code BAD_PACKAGE` |
 | 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write`。开发者模式默认打开，关掉后答复 `DENIED`。 |
 | 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
@@ -23,11 +24,11 @@
 | 生成 M4 准入与依赖样例 | 先预览 `./lg data seed m4`，确认后加 `--write`，开发者模式要开着。在全新临时目录签出随记 1.0.0、依赖它的待办、同版本另一份随记和随记 2.0.0 四个包，另写带主题、旧写法和契约版本不符的三个文件夹，打包它们会被拒。接线的样例有十二个包：开放接口的随记（另有不多要什么的 1.1.0 和撤掉接口的 2.0.0），要用它的待办和读书笔记，多用一项操作的待办，可以同时接几款的摘要，会接替随记的便签（另有试运行会失败的一份和没写接替的一份），自己带着这一块的书桌和接替它的书架。返回每项预期的动作或拒绝代码，不安装、不启动。 |
 | 生成案头与本机 Agent 样例 | 先预览 `./lg data seed desk`，确认后加 `--write`，开发者模式要开着。在全新临时目录签出比随带的旧一版的待办（货架上给「更新」）、改过一处的一版和试运行会失败的一版，另写 Codex 和 Claude Code 的离线替身，不联网，也不用账号。把返回的 `start.PATH` 放在最前面再启动 Longe，就能演示交给本机 Agent。在替身旁边写 `codex.mode`，内容用 `login`、`old` 或 `slow`，可以看没登录、版本太旧和做到一半的样子。返回的 `say` 是三句同类的话，各开一段会话说一遍，案头会提一次。不安装、不启动。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。开发者模式打开时才签名，与应用管理的打包用同一把本机开发密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
-| 启动和停止 | `./lg up --write`、`./lg down --write` |
+| 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
 | 运行项目验证 | 在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `./lg verify --write` 或 `bash build/verify.sh`。用 `./lg verify` 预览。[环境和取证](../../docs/m1-start.md#本机验收) |
 
-命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断，可查 `install`、`upgrade`、`replace`（重装同一版本）、`disable`、`enable`、`restore`、`reinstall`、`uninstall`。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。被依赖或依赖未满足时，`result.detail` 和应用管理一样逐项列出是哪一款、差在哪里。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。`why call` 按使用方逐条列出接线：能不能用、代码、提供方是谁，`detail` 说明是哪一边、差在哪里，还没接线时 `candidates` 列出开放这个接口的已装应用，`ended` 是上一次受理后没有交付的原因（只记到 Longe 重启）。
+命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断，可查 `install`、`upgrade`、`replace`（重装同一版本）、`disable`、`enable`、`restore`、`reinstall`、`uninstall`。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。被依赖或依赖未满足时，`result.detail` 和应用管理一样逐项列出是哪一款、差在哪里。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。`why call` 按使用方逐条列出接线：能不能用、代码、提供方是谁，`detail` 说明是哪一边、差在哪里，还没接线时 `candidates` 列出开放这个接口的已装应用，`ended` 是上一次受理后没有交付的原因（只记到 Longe 重启）。`why worker` 列出启用中、带后台程序的应用：`state` 是 `idle`（没在运行，用到时自动启动）、`running` 或 `held`（起不来），起不来时 `problem` 和 `reason` 给出原因。
 
 `lg` 不接受口令、任意目标地址、任意 API 路径或绕过 Host 的写入请求。使用 `LONGE_DEV_HOME` 选开发配置，先核对回环实例和随机挑战证明，再发送本地凭据。只有版本和健康状态可以脱离调试身份读取。`./lg status` 把本地提交和实例报告分开，缺少实例信息不会拿本地提交号填补。
 

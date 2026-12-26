@@ -10,6 +10,7 @@ try
 {
     var home = DevelopmentProfile.Home();
     using var lease = DevelopmentProfile.Acquire(home);
+    using var endpoint = new LocalEndpoint(home);
     var port = DevelopmentProfile.Port(home);
     var access = new LocalAccess(home, TimeProvider.System);
     await using var health = new StorageHealth(home);
@@ -40,6 +41,7 @@ try
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
     WiringRoutes.Map(app,access,center);
+    AppWorkerRoutes.Map(app,center);
     DeskRoutes.Map(app,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
@@ -163,7 +165,7 @@ try
         return Results.Json(center.CloseView(viewId, input?.Reason));
     });
 
-    await LocalServer.RunAsync(app,access,home);
+    await LocalServer.RunAsync(app,access,endpoint);
     return 0;
 }
 catch (Exception ex)

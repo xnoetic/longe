@@ -1,5 +1,5 @@
 /-
-Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29 的单包判定。先于实现写成，照语义包写。
+Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29、R-37 的单包判定。先于实现写成，照语义包写。
 
 实现到模型的映射表（实现名在 `host/Longe.Core/Admission.cs`）：
   Ver、Ver.lt                → ContractVersion、ContractVersion.CompareTo
@@ -12,6 +12,7 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29 的单包判定
   interfaceName、reserved     → Interfaces.Named、Interfaces.Reserved（接口名的写法，`longe.` 前缀）
   formed、known               → Admission.Formed、Admission.Known（三个接口字段的写法，本机登记过的接口）
   trusted、experimentalOk     → Admission.Trusted、Admission.ExperimentalAllowed
+  workerOk                   → Admission.WorkerAllowed（R-37：带工作进程的只能由 Longe 签名）
   inspect                    → Admission.Inspect（预检、提交、试运行、启动复核、启用、随附目录和打包共用）
   sameData、update            → Admission.SameData、Admission.Update（升级、恢复不改数据版本）
   reinstall                  → Admission.Reinstall（卸载后重装，D-74 第二点）
@@ -22,6 +23,7 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29 的单包判定
     这里只取它们的结果：`envelope`、`signer`、`declarations`、`outdated`、`fields`。
     `fields` 含字段集合、重复、类型、依赖写法（R-16）和不能依赖自己，都答复 BAD_PACKAGE。
     三个接口字段里除接口名以外的写法（结构、范围、只接一个还是可以接多个）也算在 `fields` 里。
+    `worker` 字段的写法（R-37）同样算在 `fields` 里，这里只取写了没有。程序归档本身在随附目录里核对。
   * 版本三段各不超过九位十进制数字，与清单 `version` 字段现有的整数上限一致；更长的写法按字段不符拒绝。
   * 本机支持的契约版本登记表每个主版本至多一项，且形如 X.0.0（`selection_unique` 的前提）。
   * 应用的能力在 1.0.0 下取原 api 1 的读写集合，在 2.0.0 下取原 api 2 的版本化服务集合（R-14 末句）。
@@ -181,6 +183,8 @@ structure Facts where
   provides : List String := []
   consumes : List String := []
   supersedes : List String := []
+  /-- R-37. 清单写了 `worker`，也就是带工作进程。 -/
+  worker : Bool := false
 
 /-- R-29。三个接口字段的写法：接口名都对，同一字段里不重复，接替的只能是自己开放的。 -/
 def formed (p : Facts) : Bool :=
@@ -194,7 +198,7 @@ def known (interfaces : List String) (p : Facts) : Bool :=
 
 inductive Reason where
   | badPackage | badSignature | unsupported (kinds : List Decl) | outdated | incompatible
-  | permission | experimental
+  | permission | experimental | worker
   deriving DecidableEq, Repr
 
 def Reason.code : Reason → String
@@ -205,6 +209,7 @@ def Reason.code : Reason → String
   | .incompatible => "INCOMPATIBLE"
   | .permission => "UNSUPPORTED_PERMISSION"
   | .experimental => "UNSUPPORTED_PERMISSION"
+  | .worker => "WORKER_NOT_ALLOWED"
 
 inductive Verdict where
   | accept (c : Contract)
@@ -220,6 +225,9 @@ def trusted (h : HostFacts) : Signer → Bool
 /-- R-22：`experimental` 只在开发者模式打开时可以列登记过的试验接口。 -/
 def experimentalOk (h : HostFacts) (xs : List String) : Bool :=
   xs.isEmpty || (h.mode && xs.all (h.registered.contains ·))
+
+/-- R-37。带工作进程的包，签名者必须是随附目录的信任根。不看开发者模式。 -/
+def workerOk (p : Facts) : Bool := !p.worker || p.signer == .bundled
 
 /-- 各字段写法都对，含三个接口字段（R-29）。 -/
 def written (p : Facts) : Bool := p.fields && formed p
@@ -240,13 +248,15 @@ def formalCheck (contracts : List Contract) (interfaces : List String) (p : Fact
         | none => .reject .incompatible
         | some c => if permitted c.version interfaces p then .accept c else .reject .permission
 
-/-- R-11：依次检查外层、签名、中段和试验接口，答复第一项不过的原因。 -/
+/-- R-11：依次检查外层、签名、中段、试验接口和工作进程，答复第一项不过的原因。 -/
 def inspect (h : HostFacts) (p : Facts) : Verdict :=
   if !p.envelope then .reject .badPackage
   else if !trusted h p.signer then .reject .badSignature
   else match formalCheck h.contracts h.interfaces p with
     | .reject r => .reject r
-    | .accept c => if experimentalOk h p.experimental then .accept c else .reject .experimental
+    | .accept c =>
+      if !experimentalOk h p.experimental then .reject .experimental
+      else if workerOk p then .accept c else .reject .worker
 
 /-- R-15：升级或恢复前后由契约版本推出的数据版本相同。 -/
 def sameData (current candidate : Contract) : Bool := current.data == candidate.data
@@ -326,14 +336,14 @@ theorem formalCheck_accept (contracts : List Contract) (interfaces : List String
 theorem accepted_iff (h : HostFacts) (p : Facts) (c : Contract) :
     inspect h p = .accept c ↔
       p.envelope = true ∧ trusted h p.signer = true ∧ formalCheck h.contracts h.interfaces p = .accept c ∧
-      experimentalOk h p.experimental = true := by
+      experimentalOk h p.experimental = true ∧ workerOk p = true := by
   unfold inspect
   cases he : p.envelope <;> simp
   cases ht : trusted h p.signer <;> simp
   cases hm : formalCheck h.contracts h.interfaces p with
   | reject r => simp
   | accept c' =>
-    cases hx : experimentalOk h p.experimental <;> simp
+    cases hx : experimentalOk h p.experimental <;> cases hw : workerOk p <;> simp
 
 -- R-12. 签名可信、含不支持声明的包，不论还有什么问题，都答复不支持的声明，逐项列出。
 theorem declarations_dominate (h : HostFacts) (p : Facts)
@@ -369,9 +379,9 @@ theorem formalCheck_ignores_mode (h : HostFacts) (m : Bool) (xs : List String) (
 theorem mode_monotone (h : HostFacts) (p : Facts) (c : Contract)
     (e : inspect { h with mode := false } p = .accept c) :
     inspect { h with mode := true } p = .accept c := by
-  obtain ⟨he, ht, hm, hx⟩ := (accepted_iff _ p c).mp e
+  obtain ⟨he, ht, hm, hx, hw⟩ := (accepted_iff _ p c).mp e
   apply (accepted_iff _ p c).mpr
-  refine ⟨he, ?_, hm, ?_⟩
+  refine ⟨he, ?_, hm, ?_, hw⟩
   · cases hs : p.signer <;> simp_all [trusted]
   · simp_all [experimentalOk]
 
@@ -396,7 +406,7 @@ theorem mode_relaxes_only_signer_and_experimental (h : HostFacts) (p : Facts) (r
         · simp; intro e; exact absurd e.symm hx
         · have : experimentalOk { h with mode := true } p.experimental = true := by
             simp_all [experimentalOk]
-          simp [this]
+          simp [this, workerOk, hsg]
     · intro e; simp at e; exact absurd e.symm hs
     · intro e; exact e
 
@@ -411,7 +421,7 @@ theorem closed_mode_rejects_local_key (h : HostFacts) (p : Facts)
 theorem closed_mode_accepts_only_formal (h : HostFacts) (p : Facts) (c : Contract)
     (hm : h.mode = false) (e : inspect h p = .accept c) :
     p.signer ≠ .localKey ∧ p.experimental = [] := by
-  obtain ⟨_, ht, _, hx⟩ := (accepted_iff h p c).mp e
+  obtain ⟨_, ht, _, hx, _⟩ := (accepted_iff h p c).mp e
   constructor
   · intro hs; simp [hs, trusted, hm] at ht
   · simp [experimentalOk, hm] at hx; exact hx
@@ -521,6 +531,44 @@ theorem pack_needs_owner_and_mode (h : HostFacts) (who : Actor) (folder : Facts)
     (e : pack h who folder = .signed c) : who = .owner ∧ h.mode = true := by
   unfold pack at e
   cases hw : who <;> cases hm : h.mode <;> simp_all
+
+-- R-37. 带工作进程的包能准入，当且仅当其余各项都过，而且签名者是随附目录的信任根。
+theorem worker_accepted_iff (h : HostFacts) (p : Facts) (c : Contract) (hw : p.worker = true) :
+    inspect h p = .accept c ↔ inspect h { p with worker := false } = .accept c ∧ p.signer = .bundled := by
+  rw [accepted_iff, accepted_iff]
+  constructor
+  · rintro ⟨he, ht, hm, hx, hk⟩
+    exact ⟨⟨he, ht, hm, hx, rfl⟩, by simpa [workerOk, hw] using hk⟩
+  · rintro ⟨⟨he, ht, hm, hx, -⟩, hs⟩
+    exact ⟨he, ht, hm, hx, by simp [workerOk, hs]⟩
+
+-- R-37. 带工作进程的包能不能准入，与开发者模式是否打开无关。没有列试验接口时才这样说，那一项另由 R-22 管。
+theorem worker_ignores_mode (h : HostFacts) (a b : Bool) (p : Facts) (c : Contract) (hw : p.worker = true)
+    (hx : p.experimental = []) (e : inspect { h with mode := a } p = .accept c) :
+    inspect { h with mode := b } p = .accept c := by
+  obtain ⟨he, _, hm, _, hk⟩ := (accepted_iff _ p c).mp e
+  have hs : p.signer = .bundled := by simpa [workerOk, hw] using hk
+  exact (accepted_iff _ p c).mpr ⟨he, by simp [trusted, hs], hm, by simp [experimentalOk, hx], hk⟩
+
+-- R-37. 不带工作进程的包，判定和原来一样。
+theorem without_worker_unchanged (h : HostFacts) (p : Facts) (hw : p.worker = false) :
+    inspect h p = match (if !p.envelope then Verdict.reject .badPackage
+      else if !trusted h p.signer then .reject .badSignature else formalCheck h.contracts h.interfaces p) with
+      | .reject r => .reject r
+      | .accept c => if experimentalOk h p.experimental then .accept c else .reject .experimental := by
+  unfold inspect
+  cases he : p.envelope <;> simp
+  cases ht : trusted h p.signer <;> simp
+  cases hm : formalCheck h.contracts h.interfaces p with
+  | reject r => simp
+  | accept c => cases hx : experimentalOk h p.experimental <;> simp [workerOk, hw]
+
+-- R-24、R-37. 打包不会签出带工作进程的包。
+theorem pack_never_worker (h : HostFacts) (who : Actor) (folder : Facts) (c : Contract) (hw : folder.worker = true) :
+    pack h who folder ≠ .signed c := by
+  intro e
+  have hk := ((accepted_iff h _ c).mp (packed_passes_install h who folder c e)).2.2.2.2
+  simp [workerOk, signedBy, hw] at hk
 
 theorem pack_rejects_what_install_rejects (h : HostFacts) (folder : Facts) (r : Reason)
     (hm : h.mode = true) (e : inspect h (signedBy folder) = .reject r) :

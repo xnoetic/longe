@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Longe.Agent;
 
 // Collaboration CR-7..CR-11 · D-23 · D-70 §2 · D-105 · #67.
@@ -210,11 +212,45 @@ internal sealed record CharterDocument(
     });
 }
 
-internal sealed record ConfirmedCharter(
-    CharterDocument Document,
-    string ConfirmedDigest,
-    string ConfirmedBy,
-    DateTimeOffset ConfirmedAt);
+// A deserialized project file cannot manufacture a confirmation. Only the trusted
+// boundary can mint one after validating the exact contents shown to the owner.
+internal sealed class ConfirmedCharter
+{
+    public string ConfirmedDigest { get; }
+    public string ConfirmedBy { get; }
+    public DateTimeOffset ConfirmedAt { get; }
+
+    private ConfirmedCharter(string digest, string owner, DateTimeOffset now) =>
+        (ConfirmedDigest, ConfirmedBy, ConfirmedAt) = (digest, owner, now);
+
+    private static readonly HashSet<string> Resources = Enum.GetNames<CharterResource>()
+        .Select(JsonNamingPolicy.SnakeCaseLower.ConvertName).ToHashSet(StringComparer.Ordinal);
+
+    private static bool Digest(string value) =>
+        value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+
+    internal static ConfirmedCharter Confirm(CharterDocument document, bool confirmedByOwner,
+        string expectedDigest, string ownerSubjectId, DateTimeOffset now)
+    {
+        if (!confirmedByOwner || string.IsNullOrWhiteSpace(ownerSubjectId) ||
+            ownerSubjectId != document.ApproverSubjectId || now >= document.ExpiresAt)
+            throw new DeskError("DENIED");
+        var (valid, _) = ExecutableCharterGate.ValidateRoleAssignments(document.Assignments);
+        if (!valid || !document.Assignments.Any(a =>
+                a.SubjectId == ownerSubjectId && a.Roles.Contains(CharterRole.HumanApprover)))
+            throw new DeskError("ROLE_SEPARATION");
+        if (string.IsNullOrWhiteSpace(document.CharterId) || string.IsNullOrWhiteSpace(document.Version) ||
+            document.MaxRequests < 0 || document.MaxTokens < 0 ||
+            document.AllowedResources == null || document.AllowedResources.Any(r => !Resources.Contains(r)) ||
+            !Digest(document.CandidateDigest) || !Digest(document.PolicyDigest) || !Digest(document.FixtureDigest))
+            throw new DeskError("BAD_INPUT");
+        if (document.AllowsRemotePublish) throw new DeskError("REMOTE_PUBLISH_DISABLED");
+        var actual = document.ComputeDigest();
+        if (!string.Equals(actual, expectedDigest, StringComparison.Ordinal))
+            throw new DeskError("DIGEST_MISMATCH");
+        return new(actual, ownerSubjectId, now);
+    }
+}
 
 internal sealed record CharterEvaluationRequest(
     CharterDocument Document,
@@ -229,7 +265,6 @@ internal sealed record CharterEvaluationRequest(
     string FixtureDigest,
     bool HasEvidence,
     string? CandidateAuthorSubjectId = null,
-    DateTimeOffset? Now = null,
     Func<CancellationToken, GateErrorState>? FaultInjector = null);
 
 // Synthetic App data boundary test input (CR-10): declaring a data type never grants read/send/write.
@@ -250,8 +285,14 @@ internal sealed class ExecutableCharterGate(TimeProvider clock, TimeSpan? timeou
 
     internal static (bool Valid, string? Reason) ValidateRoleAssignments(CharterRoleAssignment[] assignments)
     {
+        var subjects = new HashSet<string>(StringComparer.Ordinal);
+        if (assignments is not { Length: > 0 }) return (false, "MISSING_ASSIGNMENTS");
         foreach (var assignment in assignments)
         {
+            if (assignment == null || string.IsNullOrWhiteSpace(assignment.SubjectId) ||
+                !subjects.Add(assignment.SubjectId) || assignment.Roles is not { Length: > 0 } ||
+                assignment.Roles.Any(role => !Enum.IsDefined(role)))
+                return (false, "INVALID_ASSIGNMENT");
             var roles = assignment.Roles.Distinct().ToArray();
             for (var i = 0; i < roles.Length; i++)
             {
@@ -268,16 +309,24 @@ internal sealed class ExecutableCharterGate(TimeProvider clock, TimeSpan? timeou
     // CR-8: A charter file is inert until confirmed by the owner via a trusted UI bound to its SHA-256 digest.
     internal ConfirmedCharter ConfirmViaTrustedUi(
         CharterDocument document, bool confirmedByOwner, string expectedDigest, string ownerSubjectId)
+        => ConfirmedCharter.Confirm(document, confirmedByOwner, expectedDigest, ownerSubjectId, clock.GetUtcNow());
+
+    // The matrix is an upper bound. An action cannot be repurposed to modify a
+    // different resource, even when the same charter also grants read access to it.
+    private static bool ResourceAllowed(CharterEvaluationRequest req)
     {
-        if (!confirmedByOwner || string.IsNullOrWhiteSpace(ownerSubjectId))
-            throw new DeskError("DENIED");
-        var (valid, reason) = ValidateRoleAssignments(document.Assignments);
-        if (!valid) throw new DeskError(reason ?? "ROLE_SEPARATION");
-        if (document.AllowsRemotePublish) throw new DeskError("REMOTE_PUBLISH_DISABLED");
-        var actual = document.ComputeDigest();
-        if (!string.Equals(actual, expectedDigest, StringComparison.Ordinal))
-            throw new DeskError("DIGEST_MISMATCH");
-        return new(document, actual, ownerSubjectId, clock.GetUtcNow());
+        var key = JsonNamingPolicy.SnakeCaseLower.ConvertName(req.Resource.ToString());
+        if (!req.Document.AllowedResources.Contains(key, StringComparer.Ordinal)) return false;
+        return req.Action switch
+        {
+            CharterAction.Read => CharterGateDecisions.RoleCanRead(req.Role, req.Resource),
+            CharterAction.ClaimLease or CharterAction.WriteCandidate or CharterAction.Publish or
+                CharterAction.Approve or CharterAction.Verify => req.Resource == CharterResource.CandidateCode,
+            CharterAction.ModifyPolicy => req.Resource == CharterResource.AcceptancePolicy && req.HasEvidence,
+            CharterAction.Pause or CharterAction.Advise =>
+                req.Resource is CharterResource.CandidateCode or CharterResource.CharterConfig,
+            _ => false
+        };
     }
 
     // D-70 §2: Fail-closed deterministic gate. Any exception or timeout returns DenyGateError.
@@ -306,11 +355,12 @@ internal sealed class ExecutableCharterGate(TimeProvider clock, TimeSpan? timeou
         if (!CharterGateDecisions.IsAuthoritativeSource(req.Source))
             return GateVerdict.DenyNonAuthoritativeSource;
 
-        var now = req.Now ?? clock.GetUtcNow();
+        var now = clock.GetUtcNow();
         var currentDigest = req.Document.ComputeDigest();
         var charterState = req.Confirmed == null
             ? CharterState.Unconfirmed
-            : (!string.Equals(req.Confirmed.ConfirmedDigest, currentDigest, StringComparison.Ordinal)
+            : (req.Confirmed.ConfirmedBy != req.Document.ApproverSubjectId || req.Confirmed.ConfirmedAt > now ||
+                !string.Equals(req.Confirmed.ConfirmedDigest, currentDigest, StringComparison.Ordinal)
                 ? CharterState.Tampered
                 : (now >= req.Document.ExpiresAt ? CharterState.Expired : CharterState.Confirmed));
 
@@ -321,8 +371,17 @@ internal sealed class ExecutableCharterGate(TimeProvider clock, TimeSpan? timeou
         if (charterState == CharterState.Confirmed && (assignment == null || !assignment.Roles.Contains(req.Role)))
             return GateVerdict.DenyRoleSeparation;
 
-        if (req.Action == CharterAction.Read && !CharterGateDecisions.RoleCanRead(req.Role, req.Resource))
-            return GateVerdict.DenyRoleSeparation;
+        if (charterState == CharterState.Confirmed)
+        {
+            if (req.Action == CharterAction.RequestRemotePublish) return GateVerdict.DenyRemotePublishDisabled;
+            if (!ResourceAllowed(req) ||
+                (req.Role == CharterRole.HumanApprover && req.SubjectId != req.Document.ApproverSubjectId))
+                return GateVerdict.DenyRoleSeparation;
+            if (req.Action is CharterAction.Approve or CharterAction.Publish &&
+                !req.Document.Assignments.Any(a => a.SubjectId == req.CandidateAuthorSubjectId &&
+                    a.Roles.Contains(CharterRole.Executor)))
+                return GateVerdict.DenyRoleSeparation;
+        }
 
         var candidateMatches = string.Equals(req.CandidateDigest, req.Document.CandidateDigest, StringComparison.Ordinal);
         var policyIntact = string.Equals(req.PolicyDigest, req.Document.PolicyDigest, StringComparison.Ordinal);
@@ -350,11 +409,12 @@ internal sealed class ExecutableCharterGate(TimeProvider clock, TimeSpan? timeou
     internal static (bool Allowed, string Reason) EvaluateAppDataAccess(AppDataAccessRequest req)
     {
         if (string.IsNullOrWhiteSpace(req.RequestingAppId) || string.IsNullOrWhiteSpace(req.OwningAppId) ||
-            string.IsNullOrWhiteSpace(req.ObjectId))
+            string.IsNullOrWhiteSpace(req.DataType) || string.IsNullOrWhiteSpace(req.ObjectId) ||
+            req.AuthorizedObjectIds == null)
             return (false, "INVALID_REQUEST");
         if (!string.Equals(req.RequestingAppId, req.OwningAppId, StringComparison.Ordinal))
             return (false, "CROSS_APP_DENIED");
-        if (!req.AuthorizedObjectIds.Contains(req.ObjectId))
+        if (!req.AuthorizedObjectIds.Contains(req.ObjectId, StringComparer.Ordinal))
             return (false, "OBJECT_UNAUTHORIZED");
         return req.Operation switch
         {

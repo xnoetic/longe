@@ -154,6 +154,30 @@ public sealed class LayeredPromptAssembler : IPromptAssemblerPort
         return results;
     }
 
+    /// <summary>
+    /// M11 R-4 (#212): Assembles a strictly static System Prompt prefix (Layer 0 + Layer 1 + Layer 2 skills)
+    /// decoupled from dynamic personal memory so per-turn memory updates and Top-K recall never invalidate
+    /// prompt KV Cache.
+    /// </summary>
+    public PromptAssemblyResult AssembleStaticPrefix(
+        string layer0SafetyBase,
+        string? layer1BusinessPrompt,
+        IReadOnlyDictionary<string, string>? whiteLabelVariables,
+        IReadOnlyList<SkillPackageDescriptor> activeSkills,
+        int effectiveMaxInputBytes,
+        int maxFixedHeaderBytes = DefaultMaxFixedHeaderBytes,
+        double minRemainingWindowRatio = DefaultMinRemainingWindowRatio) =>
+        Assemble(new PromptAssemblyInput(
+            Layer0SafetyBase: layer0SafetyBase,
+            Layer1BusinessPrompt: layer1BusinessPrompt,
+            WhiteLabelVariables: whiteLabelVariables,
+            ActiveSkills: activeSkills,
+            PersonalMemoryItems: [],
+            EffectiveMaxInputBytes: effectiveMaxInputBytes,
+            TargetModelMaxSensitivity: SensitivityLevel.Secret,
+            MaxFixedHeaderBytes: maxFixedHeaderBytes,
+            MinRemainingWindowRatio: minRemainingWindowRatio));
+
     public PromptAssemblyResult Assemble(PromptAssemblyInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
