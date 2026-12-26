@@ -325,6 +325,12 @@ public sealed class M10RobustnessTests
         Assert.NotNull(persisted);
         Assert.DoesNotContain("feat/narrative-only", persisted);
 
+        // Suspension retains a snapshot without authorizing any current read.
+        using (await s.AdminAsync(HttpMethod.Post, $"accounts/{Account}/suspend", new { })) { }
+        Assert.Null(await s.Host.Store.GetSessionActiveWorkAsync(Tenant, "client-a", Account, session));
+        using (await s.AdminAsync(HttpMethod.Post, $"accounts/{Account}/restore", new { })) { }
+        Assert.Equal(persisted, await s.Host.Store.GetSessionActiveWorkAsync(Tenant, "client-a", Account, session));
+
         // R-9 permanent offboarding physically deletes session_active_work sidecars.
         using (await s.AdminAsync(HttpMethod.Post, $"accounts/{Account}/offboard", new { })) { }
         Assert.Null(await s.Host.Store.GetSessionActiveWorkAsync(Tenant, "client-a", Account, session));

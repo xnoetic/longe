@@ -101,7 +101,17 @@ public static class WorkerApplication
         services.TryAddSingleton<IWorkerModelRegistry>(_ => new WorkerModelRegistry(options.Models.GlobalTrustLevel));
 
         services.TryAddSingleton<IWorkerStore>(sp =>
-            new SqliteWorkerStore(sp.GetRequiredService<WorkerStorageOptions>(), sp.GetRequiredService<TimeProvider>()));
+        {
+            var storage = sp.GetRequiredService<WorkerStorageOptions>();
+            var clock = sp.GetRequiredService<TimeProvider>();
+            return storage.Provider switch
+            {
+                WorkerDatabaseProvider.Sqlite => new SqliteWorkerStore(storage, clock),
+                WorkerDatabaseProvider.PostgreSql => new PostgresWorkerStoreAdapter(
+                    sp.GetRequiredService<IPostgresConnectionFactory>(), clock),
+                _ => throw new InvalidOperationException("Unsupported Worker storage provider.")
+            };
+        });
         services.TryAddSingleton<IAgentStoragePort>(sp =>
             new WorkerCoreStorageAdapter(sp.GetRequiredService<IWorkerStore>(), sp.GetRequiredService<TimeProvider>()));
 

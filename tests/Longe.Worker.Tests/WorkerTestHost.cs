@@ -263,10 +263,17 @@ public sealed class WorkerTestHost : IAsyncDisposable
             builder.Services.AddSingleton(socketConnector);
 
         // Registrations made here win over the defaults (TryAddSingleton), e.g. an InterceptedStore.
+#if LONGE_TEST_POSTGRES
+        var factory = await PrivatePostgresFixture.CreateAsync();
+        builder.Services.AddSingleton<IPostgresConnectionFactory>(factory);
+#endif
         configureServices?.Invoke(builder.Services);
         builder.Services.AddLongeWorker(opt =>
         {
             opt.Storage.SqliteDbPath = dbPath;
+#if LONGE_TEST_POSTGRES
+            opt.Storage.Provider = WorkerDatabaseProvider.PostgreSql;
+#endif
             opt.EventBus.MaxBufferedEventsPerSession = maxBufferedEventsPerSession;
             // The scripted model runs in this process, so the built-in aliases keep their labels.
             opt.Models.GlobalTrustLevel = EgressTrustLevel.InternalOnly;
@@ -286,6 +293,10 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
         var app = builder.Build();
         await app.Services.GetRequiredService<IWorkerStore>().InitializeAsync().ConfigureAwait(false);
+#if LONGE_TEST_POSTGRES
+        Assert.IsType<PostgresWorkerStoreAdapter>(app.Services.GetRequiredService<IWorkerStore>());
+        Assert.False(File.Exists(dbPath));
+#endif
 
         if (toolProviders is not null)
         {
@@ -309,7 +320,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         long authGeneration = 1,
         WorkerAccountStatus status = WorkerAccountStatus.Active,
         bool autoSaveMemory = true) =>
-        ((SqliteWorkerStore)InterceptedStore.Unwrap(Store)).SeedAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
+        ((RelationalWorkerStore)InterceptedStore.Unwrap(Store)).SeedAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
 
     public string IssueDataToken(
         string tenantId,

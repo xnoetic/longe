@@ -1,13 +1,9 @@
 using System.Data.Common;
-using Longe.Agent.Core.Memory;
-using Longe.Agent.Core.Ports;
-using Longe.Worker.Policy;
 
 namespace Longe.Worker.Storage;
 
 // D-20, D-88, #186, #188, #189. PostgreSQL connection factory port and canonical schema contract.
-// Production enterprise deployments supply an Npgsql-backed IPostgresConnectionFactory;
-// local macOS arm64 / Linux verification runs against SqliteWorkerStore with zero containers (D-20).
+// Connections are supplied explicitly. The default Worker and its standard gate continue to use SQLite.
 
 public interface IPostgresConnectionFactory
 {
@@ -59,6 +55,9 @@ public static class PostgresWorkerStoreSchema
         CREATE INDEX IF NOT EXISTS ix_sessions_tenant_account
             ON sessions (tenant_id, account_id, updated_at_utc DESC);
 
+        CREATE INDEX IF NOT EXISTS ix_sessions_tenant_account_ordered
+            ON sessions (tenant_id, account_id, updated_at_utc DESC, session_id ASC);
+
         CREATE TABLE IF NOT EXISTS session_entries (
             session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
             seq BIGINT NOT NULL,
@@ -86,6 +85,18 @@ public static class PostgresWorkerStoreSchema
             result_json TEXT NULL,
             created_at_utc TIMESTAMPTZ NOT NULL,
             PRIMARY KEY (session_id, request_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS session_active_work (
+            tenant_id TEXT NOT NULL,
+            client_app_id TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+            through_seq BIGINT NOT NULL,
+            redacted_through_seq BIGINT NOT NULL,
+            watermark_level INT NOT NULL DEFAULT 0,
+            snapshot_json TEXT NOT NULL,
+            updated_at_utc TIMESTAMPTZ NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS attachments (
@@ -151,6 +162,11 @@ public static class PostgresWorkerStoreSchema
 
         CREATE INDEX IF NOT EXISTS ix_memories_owner_status
             ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id);
+
+        CREATE INDEX IF NOT EXISTS ix_memories_active_ordered
+            ON memories (tenant_id, client_app_id, account_id, status, updated_at_utc DESC, memory_id ASC)
+            WHERE undone = FALSE;
+        CREATE INDEX IF NOT EXISTS ix_memories_account_cleanup ON memories (tenant_id, account_id);
 
         CREATE INDEX IF NOT EXISTS ix_memories_batch
             ON memories (tenant_id, client_app_id, account_id, consolidation_batch_id);
@@ -463,148 +479,46 @@ public static class PostgresWorkerStoreSchema
             expires_at_utc TIMESTAMPTZ NOT NULL,
             consumed_at_utc TIMESTAMPTZ NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS ix_embed_ticket_expiry ON embed_used_tickets(expires_at_utc);
         """;
 }
 
 /// <summary>
-/// PostgreSQL <see cref="IWorkerStore"/> contract adapter wired to <see cref="IPostgresConnectionFactory"/>.
-/// Documents the PostgreSQL storage boundary while keeping local zero-container verification on SQLite (D-20).
+/// D-88. An explicitly registered connection factory selects the database and schema.
+/// Failure to open PostgreSQL never creates or reads a fallback SQLite database.
 /// </summary>
-public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connectionFactory) : IWorkerStore
+public sealed class PostgresWorkerStoreAdapter(
+    IPostgresConnectionFactory connectionFactory, TimeProvider? timeProvider = null) : RelationalWorkerStore(timeProvider)
 {
     public IPostgresConnectionFactory ConnectionFactory { get; } =
         connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
 
-    public WorkerDatabaseProvider Provider => WorkerDatabaseProvider.PostgreSql;
-    public IMemoryStorePort UnifiedMemories => throw NotConfigured();
-
+    public override WorkerDatabaseProvider Provider => WorkerDatabaseProvider.PostgreSql;
     public string SchemaSql => PostgresWorkerStoreSchema.CanonicalDdl;
 
-    private static NotSupportedException NotConfigured() =>
-        new("PostgreSQL runtime execution requires an Npgsql provider deployment; use SqliteWorkerStore for zero-container local verification (D-20).");
+    private protected override async Task<DbConnection> OpenConnectionAsync(CancellationToken ct)
+    {
+        var connection = await ConnectionFactory.OpenConnectionAsync(ct).ConfigureAwait(false);
+        if (connection.State == System.Data.ConnectionState.Open && connection is not Microsoft.Data.Sqlite.SqliteConnection)
+            return connection;
+        await connection.DisposeAsync().ConfigureAwait(false);
+        throw new InvalidOperationException("An open PostgreSQL connection is required.");
+    }
 
-    public Task InitializeAsync(CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantRecord?> GetTenantAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantRecord> EnsureTenantAsync(string tenantId, bool defaultCrossClientSessionRead = false, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantRecord> SetCrossClientSessionReadAsync(string tenantId, bool enabled, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantRecord> SetPersonalMcpEnabledAsync(string tenantId, bool enabled, CancellationToken ct = default) => throw NotConfigured();
-    public Task<AccountRecord?> GetAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<AccountProvisionResult> ProvisionAccountAsync(string tenantId, string accountId, bool? autoSaveMemory = null, CancellationToken ct = default) => throw NotConfigured();
-    public Task<AccountRecord> SetAccountAutoSaveMemoryAsync(string tenantId, string accountId, bool autoSaveEnabled, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerAccountTransition?> TransitionAccountAsync(string tenantId, string accountId, WorkerLifecycleAction action, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<AccountRecord>> ListAccountsWithUnfinishedTransitionAsync(CancellationToken ct = default) => throw NotConfigured();
-    public Task<AccountPurgeSummary> PurgeAccountDataAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionRecord> CreateSessionAsync(WorkerSessionRecord session, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionRecord?> GetSessionByIdAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerSessionRecord>> ListSessionsForAccountAsync(string tenantId, string accountId, string? originClientAppId = null, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerSessionRecord>> SearchSessionsForAccountAsync(string tenantId, string accountId, string query, string? originClientAppId = null, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionRecord> SaveDraftAsync(string sessionId, long? expectedDraftVersion, string draftText, IReadOnlyList<string>? attachmentIds = null, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionRecord> ArchiveSessionAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionRecord> RaiseSessionWatermarkAsync(string sessionId, SensitivityLevel minimumLevel, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionRecord> ForkSessionAsync(string sourceSessionId, string targetSessionId, string? title, long? throughSeq, CancellationToken ct = default) => throw NotConfigured();
-    public Task<string?> GetSessionActiveWorkAsync(string tenantId, string clientAppId, string accountId, string sessionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerTurnCommitResult> CommitCompactionAsync(
-        WorkerSessionRecord expected,
-        long throughSeq,
-        long authGeneration,
-        WorkerEntryDraft summary,
-        SensitivityLevel watermark,
-        string snapshotJson,
-        CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerSessionEntryRecord>> GetEntriesAsync(string sessionId, long afterSeq = 0, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSessionEntryRecord?> GetEntryBySeqAsync(string sessionId, long seq, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerEntryAppendResult> AppendEntryAsync(string sessionId, long? expectedRevision, string role, string kind, string content, string payloadJson, string? requestId = null, string? requestFingerprint = null, string? taskId = null, string? metadataJson = null, SensitivityLevel? raiseWatermark = null, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerTurnCommitResult> CommitTurnAsync(string sessionId, long? expectedRevision, IReadOnlyList<WorkerEntryDraft> entries, SensitivityLevel? raiseWatermark, Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt, bool newReceipt, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerRequestReceiptRecord>> ListRunningRequestReceiptsAsync(CancellationToken ct = default) => throw NotConfigured();
-    public Task VerifySessionHashChainAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRequestReceiptRecord?> LookupRequestReceiptAsync(string sessionId, string requestId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRequestReceiptRecord> UpsertRequestReceiptAsync(WorkerRequestReceiptRecord receipt, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerAttachmentRecord> PutAttachmentAsync(WorkerAttachmentRecord attachment, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerAttachmentRecord?> GetAttachmentByIdAsync(string attachmentId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerAttachmentRecord>> ListAttachmentsAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> EraseAttachmentAsync(string attachmentId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerMemoryRecord> CreateMemoryAsync(WorkerMemoryRecord memory, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerMemoryRecord?> GetMemoryByIdAsync(string memoryId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerMemoryRecord>> ListMemoriesAsync(string tenantId, string clientAppId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerMemoryRecord?> UpdateMemoryAsync(string memoryId, string newContent, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> DeleteMemoryAsync(string memoryId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerDecisionRecord> SaveDecisionAsync(WorkerDecisionRecord decision, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerDecisionRecord?> GetDecisionByIdAsync(string decisionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForSessionAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> TryTransitionDecisionStatusAsync(string decisionId, IReadOnlyCollection<string> expectedStatuses, string newStatus, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> UpdateDecisionOutcomeAsync(string decisionId, string status, string? lateResultJson, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> VoidPendingDecisionsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerDecisionRecord>> MarkExecutingDecisionsUnknownForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerDecisionRecord>> MarkLeftoverExecutingDecisionsUnknownAsync(CancellationToken ct = default) => throw NotConfigured();
-    public Task AppendAuditLogAsync(WorkerAuditLogRecord audit, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerAuditLogRecord>> ListAuditLogsAsync(string tenantId, int limit = 100, CancellationToken ct = default) => throw NotConfigured();
-    public Task<(long Revision, string? SettingsJson)> GetProviderSettingsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<long> SaveProviderSettingsAsync(string tenantId, long expectedRevision, string settingsJson, CancellationToken ct = default) => throw NotConfigured();
-    public Task UpsertEncryptedSecretAsync(EncryptedSecretRecord record, CancellationToken ct = default) => throw NotConfigured();
-    public Task<EncryptedSecretRecord?> GetEncryptedSecretAsync(string tenantId, string accountId, string slot, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> HasEncryptedSecretAsync(string tenantId, string accountId, string slot, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> DeleteEncryptedSecretAsync(string tenantId, string accountId, string slot, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> DeleteEncryptedSecretsForScopeAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerSkillPackageRecord>> ListSkillPackagesAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSkillPackageRecord?> GetSkillPackageAsync(string tenantId, string skillId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSkillCatalogRevisionRecord?> GetLatestSkillCatalogRevisionAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSkillCatalogRevisionRecord?> GetSkillCatalogRevisionAsync(string tenantId, long revision, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerSkillCatalogRevisionRecord>> ListSkillCatalogRevisionsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerSkillCatalogRevisionRecord> ReplaceSkillsAndRecordRevisionAsync(string tenantId, IReadOnlyList<WorkerSkillPackageRecord> nextSkills, long nextRevision, string digest, string snapshotJson, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerAgentProfileRecord?> GetAgentProfileAsync(string tenantId, string profileId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerAgentProfileRecord>> ListAgentProfilesAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerProfileRevisionRecord?> GetProfileRevisionAsync(string tenantId, string profileId, long revision, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerProfileRevisionRecord>> ListProfileRevisionsAsync(string tenantId, string profileId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerAgentProfileRecord> PublishAgentProfileRevisionAsync(WorkerAgentProfileRecord profile, WorkerProfileRevisionRecord revisionRecord, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerModelProviderRecord> UpsertModelProviderAsync(WorkerModelProviderRecord provider, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerModelProviderRecord?> GetModelProviderAsync(string tenantId, string providerId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerModelProviderRecord>> ListModelProvidersAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerModelSourceRecord> UpsertModelSourceAsync(WorkerModelSourceRecord source, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerModelSourceRecord?> GetModelSourceAsync(string tenantId, string sourceId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerModelSourceRecord>> ListModelSourcesAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerModelAliasRecord> UpsertModelAliasAsync(WorkerModelAliasRecord alias, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerModelAliasRecord?> GetModelAliasAsync(string tenantId, string aliasId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerModelAliasRecord>> ListModelAliasesAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerEnterpriseMcpToolRecord> UpsertEnterpriseMcpToolAsync(WorkerEnterpriseMcpToolRecord tool, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerEnterpriseMcpToolRecord?> GetEnterpriseMcpToolAsync(string tenantId, string toolName, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerEnterpriseMcpToolRecord>> ListEnterpriseMcpToolsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantRoutinePolicyRecord> GetOrDefaultTenantRoutinePolicyAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantRoutinePolicyRecord> UpsertTenantRoutinePolicyAsync(TenantRoutinePolicyRecord policy, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRoutineRecord> CreateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRoutineRecord?> GetRoutineByIdAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(string tenantId, string clientAppId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerRoutineRecord>> ListDueActiveRoutinesAsync(DateTimeOffset nowUtc, CancellationToken ct = default) => throw NotConfigured();
-    public Task<RoutineActivationResult> TryActivateRoutineAsync(string routineId, IReadOnlyCollection<string> fromStatuses, DateTimeOffset nextSlotUtc, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> TryPauseRoutineAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
-    public Task DisableRoutineAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRoutineRecord?> RecordRoutineSlotAsync(string routineId, DateTimeOffset slotTimeUtc, DateTimeOffset nextSlotUtc, RoutineFailureEffect failures, int maxConsecutiveFailures, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRetryableRoutineRunsBeforeAsync(string routineId, DateTimeOffset beforeSlotUtc, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> CloseAbandonedRoutineRunsAsync(string detail, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> DeleteRoutineAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> PauseActiveRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> DisableAndDeleteRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<RoutineSlotClaimResult> TryClaimRoutineSlotAsync(string routineId, DateTimeOffset slotTimeUtc, string runId, bool allowRetryOfNonTerminal, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRoutineRunRecord> CompleteRoutineRunAsync(WorkerRoutineRunRecord run, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRoutineRunRecord?> GetRoutineRunBySlotAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRoutineRunsAsync(string routineId, int limit = 50, CancellationToken ct = default) => throw NotConfigured();
-    public Task<PersonalMcpServerRecord> UpsertPersonalMcpServerAsync(PersonalMcpServerRecord server, CancellationToken ct = default) => throw NotConfigured();
-    public Task<PersonalMcpServerRecord?> GetPersonalMcpServerByIdAsync(string serverId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<PersonalMcpServerRecord>> ListPersonalMcpServersForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> DeletePersonalMcpServerAsync(string serverId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> DeletePersonalMcpServersForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<PersonalMcpExceptionRecord> AddPersonalMcpExceptionAsync(PersonalMcpExceptionRecord exception, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<PersonalMcpExceptionRecord>> ListPersonalMcpExceptionsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> DeletePersonalMcpExceptionAsync(string tenantId, string exceptionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantByokPolicyRecord> GetOrDefaultTenantByokPolicyAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<TenantByokPolicyRecord> UpsertTenantByokPolicyAsync(TenantByokPolicyRecord policy, CancellationToken ct = default) => throw NotConfigured();
-    public Task<PersonalByokModelRecord> CreatePersonalByokModelAsync(PersonalByokModelRecord model, CancellationToken ct = default) => throw NotConfigured();
-    public Task<PersonalByokModelRecord?> GetPersonalByokModelByIdAsync(string keyId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<PersonalByokModelRecord>> ListPersonalByokModelsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> DeletePersonalByokModelAsync(string keyId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<int> DeletePersonalByokModelsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<string>> ListEmbedOriginsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<string>> ReplaceEmbedOriginsAsync(string tenantId, IReadOnlyList<string> origins, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> TryConsumeEmbedTicketJtiAsync(string jti, string tenantId, string accountId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw NotConfigured();
+    private protected override async Task InitializeSchemaAsync(CancellationToken ct)
+    {
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using (var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false))
+        {
+            // Serialize schema creation across Workers, not normal reads and writes.
+            await using var schema = conn.CreateCommand();
+            schema.Transaction = tx;
+            schema.CommandText = "SELECT pg_advisory_xact_lock(188157, hashtext(current_schema()))";
+            await schema.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            schema.CommandText = SchemaSql;
+            await schema.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+        await BackfillMemoryIndexesAsync(conn, ct).ConfigureAwait(false);
+    }
 }

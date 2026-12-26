@@ -1,15 +1,15 @@
+using System.Data.Common;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Routines;
-using Microsoft.Data.Sqlite;
 
 namespace Longe.Worker.Storage;
 
 // F-5, D-20, D-88, D-90 Q5, R-9, R-11, R-12, S-12, S-13, S-14, A-13b, A-15, A-16, A-17, A-18.
-// SQLite persistence methods for Phase 2 Scheduled Routines, Personal MCP Governance,
+// Relational persistence methods for Phase 2 Scheduled Routines, Personal MCP Governance,
 // Optional Employee BYOK, and Embeddable Web UI Origin Whitelists / One-Time Ticket Consumption.
 
-public sealed partial class SqliteWorkerStore
+public abstract partial class RelationalWorkerStore
 {
     private static readonly HashSet<string> NonTerminalRunStatuses = new(StringComparer.Ordinal)
     {
@@ -31,9 +31,9 @@ public sealed partial class SqliteWorkerStore
             SELECT tenant_id, max_active_per_account, min_interval_seconds,
                    max_consecutive_failures, max_concurrent_runs, timezone, updated_at_utc
             FROM tenant_routine_policies
-            WHERE tenant_id = $tid
+            WHERE tenant_id = @tid
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
+        cmd.Bind("@tid", tenantId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -44,7 +44,7 @@ public sealed partial class SqliteWorkerStore
                 MaxConsecutiveFailures: reader.GetInt32(3),
                 MaxConcurrentRuns: reader.GetInt32(4),
                 Timezone: reader.GetString(5),
-                UpdatedAtUtc: ParseUtc(reader.GetString(6)));
+                UpdatedAtUtc: ReadUtc(reader, 6));
         }
 
         return new TenantRoutinePolicyRecord(
@@ -72,7 +72,7 @@ public sealed partial class SqliteWorkerStore
                 INSERT INTO tenant_routine_policies (
                     tenant_id, max_active_per_account, min_interval_seconds,
                     max_consecutive_failures, max_concurrent_runs, timezone, updated_at_utc)
-                VALUES ($tid, $maxAct, $minInt, $maxFail, $maxConc, $tz, $now)
+                VALUES (@tid, @maxAct, @minInt, @maxFail, @maxConc, @tz, @now)
                 ON CONFLICT(tenant_id) DO UPDATE SET
                     max_active_per_account = excluded.max_active_per_account,
                     min_interval_seconds = excluded.min_interval_seconds,
@@ -81,13 +81,13 @@ public sealed partial class SqliteWorkerStore
                     timezone = excluded.timezone,
                     updated_at_utc = excluded.updated_at_utc
                 """;
-            cmd.Parameters.AddWithValue("$tid", policy.TenantId);
-            cmd.Parameters.AddWithValue("$maxAct", policy.MaxActivePerAccount);
-            cmd.Parameters.AddWithValue("$minInt", policy.MinIntervalSeconds);
-            cmd.Parameters.AddWithValue("$maxFail", policy.MaxConsecutiveFailures);
-            cmd.Parameters.AddWithValue("$maxConc", policy.MaxConcurrentRuns);
-            cmd.Parameters.AddWithValue("$tz", policy.Timezone);
-            cmd.Parameters.AddWithValue("$now", FormatUtc(policy.UpdatedAtUtc));
+            cmd.Bind("@tid", policy.TenantId);
+            cmd.Bind("@maxAct", policy.MaxActivePerAccount);
+            cmd.Bind("@minInt", policy.MinIntervalSeconds);
+            cmd.Bind("@maxFail", policy.MaxConsecutiveFailures);
+            cmd.Bind("@maxConc", policy.MaxConcurrentRuns);
+            cmd.Bind("@tz", policy.Timezone);
+            cmd.Bind("@now", policy.UpdatedAtUtc);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return policy;
         }
@@ -105,7 +105,7 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
             await EnsureAccountAcceptsWritesAsync(conn, tx, routine.TenantId, routine.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
@@ -116,10 +116,10 @@ public sealed partial class SqliteWorkerStore
                     timezone, freshness_window_seconds, jitter_seconds, status,
                     consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json)
                 VALUES (
-                    $rid, $tid, $cid, $aid, $tsid,
-                    $name, $prompt, $precheck, $interval,
-                    $tz, $fresh, $jitter, $status,
-                    $fails, $nextSlot, $lastSlot, $created, $updated, $schedule)
+                    @rid, @tid, @cid, @aid, @tsid,
+                    @name, @prompt, @precheck, @interval,
+                    @tz, @fresh, @jitter, @status,
+                    @fails, @nextSlot, @lastSlot, @created, @updated, @schedule)
                 """;
             BindRoutineParameters(cmd, routine);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -143,9 +143,9 @@ public sealed partial class SqliteWorkerStore
                    timezone, freshness_window_seconds, jitter_seconds, status,
                    consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json
             FROM routines
-            WHERE routine_id = $rid
+            WHERE routine_id = @rid
             """;
-        cmd.Parameters.AddWithValue("$rid", routineId);
+        cmd.Bind("@rid", routineId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRoutine(reader) : null;
     }
@@ -165,12 +165,12 @@ public sealed partial class SqliteWorkerStore
                    timezone, freshness_window_seconds, jitter_seconds, status,
                    consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json
             FROM routines
-            WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
+            WHERE tenant_id = @tid AND client_app_id = @cid AND account_id = @aid
             ORDER BY created_at_utc DESC, routine_id ASC
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
-        cmd.Parameters.AddWithValue("$cid", clientAppId);
-        cmd.Parameters.AddWithValue("$aid", accountId);
+        cmd.Bind("@tid", tenantId);
+        cmd.Bind("@cid", clientAppId);
+        cmd.Bind("@aid", accountId);
         var list = new List<WorkerRoutineRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -191,10 +191,10 @@ public sealed partial class SqliteWorkerStore
                    timezone, freshness_window_seconds, jitter_seconds, status,
                    consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json
             FROM routines
-            WHERE status = 'active' AND next_slot_utc IS NOT NULL AND next_slot_utc <= $now
+            WHERE status = 'active' AND next_slot_utc IS NOT NULL AND next_slot_utc <= @now
             ORDER BY next_slot_utc ASC, routine_id ASC
             """;
-        cmd.Parameters.AddWithValue("$now", FormatUtc(nowUtc));
+        cmd.Bind("@now", nowUtc);
         var list = new List<WorkerRoutineRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -206,7 +206,7 @@ public sealed partial class SqliteWorkerStore
         run.UserNotice is null && NonTerminalRunStatuses.Contains(run.Status);
 
     // Databases written before structured schedules: the old text cannot be trusted, so those routines stop (R-11).
-    private static async Task UpgradeRoutineTablesAsync(SqliteConnection conn, CancellationToken ct)
+    private protected static async Task UpgradeRoutineTablesAsync(DbConnection conn, CancellationToken ct)
     {
         await using var probe = conn.CreateCommand();
         probe.CommandText = """
@@ -251,31 +251,31 @@ public sealed partial class SqliteWorkerStore
                 return RoutineActivationResult.IntervalTooShort;
 
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
             await EnsureAccountAcceptsWritesAsync(conn, tx, routine.TenantId, routine.AccountId, ct).ConfigureAwait(false);
             await using var count = conn.CreateCommand();
             count.Transaction = tx;
             count.CommandText = """
                 SELECT COUNT(*) FROM routines
-                WHERE tenant_id = $tid AND account_id = $aid AND status = 'active' AND routine_id <> $rid
+                WHERE tenant_id = @tid AND account_id = @aid AND status = 'active' AND routine_id <> @rid
                 """;
-            count.Parameters.AddWithValue("$tid", routine.TenantId);
-            count.Parameters.AddWithValue("$aid", routine.AccountId);
-            count.Parameters.AddWithValue("$rid", routineId);
+            count.Bind("@tid", routine.TenantId);
+            count.Bind("@aid", routine.AccountId);
+            count.Bind("@rid", routineId);
             if ((long)(await count.ExecuteScalarAsync(ct).ConfigureAwait(false))! >= policy.MaxActivePerAccount)
                 return RoutineActivationResult.MaxActiveExceeded;
 
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = """
+            cmd.CommandText = $"""
                 UPDATE routines
-                SET status = 'active', consecutive_failures = 0, next_slot_utc = $next, updated_at_utc = $now
-                WHERE routine_id = $rid AND status IN (SELECT value FROM json_each($from))
+                SET status = 'active', consecutive_failures = 0, next_slot_utc = @next, updated_at_utc = @now
+                WHERE routine_id = @rid AND status IN ({StatusValues(conn, "@from")})
                 """;
-            cmd.Parameters.AddWithValue("$rid", routineId);
-            cmd.Parameters.AddWithValue("$next", FormatUtc(nextSlotUtc));
-            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
-            cmd.Parameters.AddWithValue("$from", JsonSerializer.Serialize(fromStatuses));
+            cmd.Bind("@rid", routineId);
+            cmd.Bind("@next", nextSlotUtc);
+            cmd.Bind("@now", clock.GetUtcNow());
+            cmd.Bind("@from", JsonSerializer.Serialize(fromStatuses));
             var changed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return changed == 1 ? RoutineActivationResult.Activated : RoutineActivationResult.StateChanged;
@@ -288,15 +288,15 @@ public sealed partial class SqliteWorkerStore
 
     public async Task<bool> TryPauseRoutineAsync(string routineId, CancellationToken ct = default) =>
         await WriteRoutineAsync("""
-            UPDATE routines SET status = 'paused', updated_at_utc = $now
-            WHERE routine_id = $rid AND status IN ('active', 'auto_paused', 'paused')
+            UPDATE routines SET status = 'paused', updated_at_utc = @now
+            WHERE routine_id = @rid AND status IN ('active', 'auto_paused', 'paused')
             """, routineId, null, ct).ConfigureAwait(false) > 0;
 
     public Task DisableRoutineAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) =>
         WriteRoutineAsync("""
-            UPDATE routines SET status = 'disabled', last_slot_utc = $slot, updated_at_utc = $now
-            WHERE routine_id = $rid
-            """, routineId, cmd => cmd.Parameters.AddWithValue("$slot", FormatUtc(slotTimeUtc)), ct);
+            UPDATE routines SET status = 'disabled', last_slot_utc = @slot, updated_at_utc = @now
+            WHERE routine_id = @rid
+            """, routineId, cmd => cmd.Bind("@slot", slotTimeUtc), ct);
 
     /// <summary>
     /// S-12: records a finished slot without touching anything the user can change. A routine paused meanwhile stays
@@ -312,28 +312,28 @@ public sealed partial class SqliteWorkerStore
     {
         await WriteRoutineAsync("""
             UPDATE routines SET
-                last_slot_utc = CASE WHEN last_slot_utc IS NULL OR last_slot_utc < $slot THEN $slot ELSE last_slot_utc END,
-                next_slot_utc = CASE WHEN status = 'active' AND (next_slot_utc IS NULL OR next_slot_utc < $next)
-                    THEN $next ELSE next_slot_utc END,
-                consecutive_failures = CASE $effect
+                last_slot_utc = CASE WHEN last_slot_utc IS NULL OR last_slot_utc < @slot THEN @slot ELSE last_slot_utc END,
+                next_slot_utc = CASE WHEN status = 'active' AND (next_slot_utc IS NULL OR next_slot_utc < @next)
+                    THEN @next ELSE next_slot_utc END,
+                consecutive_failures = CASE @effect
                     WHEN 'Reset' THEN 0
                     WHEN 'Increment' THEN consecutive_failures + 1
                     ELSE consecutive_failures END,
-                status = CASE WHEN status = 'active' AND $effect = 'Increment' AND consecutive_failures + 1 >= $max
+                status = CASE WHEN status = 'active' AND @effect = 'Increment' AND consecutive_failures + 1 >= @max
                     THEN 'auto_paused' ELSE status END,
-                updated_at_utc = $now
-            WHERE routine_id = $rid
+                updated_at_utc = @now
+            WHERE routine_id = @rid
             """, routineId, cmd =>
             {
-                cmd.Parameters.AddWithValue("$slot", FormatUtc(slotTimeUtc));
-                cmd.Parameters.AddWithValue("$next", FormatUtc(nextSlotUtc));
-                cmd.Parameters.AddWithValue("$effect", failures.ToString());
-                cmd.Parameters.AddWithValue("$max", maxConsecutiveFailures);
+                cmd.Bind("@slot", slotTimeUtc);
+                cmd.Bind("@next", nextSlotUtc);
+                cmd.Bind("@effect", failures.ToString());
+                cmd.Bind("@max", maxConsecutiveFailures);
             }, ct).ConfigureAwait(false);
         return await GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
     }
 
-    private async Task<int> WriteRoutineAsync(string sql, string routineId, Action<SqliteCommand>? bind, CancellationToken ct)
+    private async Task<int> WriteRoutineAsync(string sql, string routineId, Action<DbCommand>? bind, CancellationToken ct)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -342,8 +342,8 @@ public sealed partial class SqliteWorkerStore
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
-            cmd.Parameters.AddWithValue("$rid", routineId);
-            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            cmd.Bind("@rid", routineId);
+            cmd.Bind("@now", clock.GetUtcNow());
             bind?.Invoke(cmd);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
@@ -362,16 +362,16 @@ public sealed partial class SqliteWorkerStore
         await InitializeAsync(ct).ConfigureAwait(false);
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc, user_notice
             FROM routine_runs
-            WHERE routine_id = $rid AND slot_time_utc < $before AND user_notice IS NULL
-              AND status IN (SELECT value FROM json_each($retryable))
+            WHERE routine_id = @rid AND slot_time_utc < @before AND user_notice IS NULL
+              AND status IN ({StatusValues(conn, "@retryable")})
             ORDER BY slot_time_utc ASC
             """;
-        cmd.Parameters.AddWithValue("$rid", routineId);
-        cmd.Parameters.AddWithValue("$before", FormatUtc(beforeSlotUtc));
-        cmd.Parameters.AddWithValue("$retryable", JsonSerializer.Serialize(NonTerminalRunStatuses));
+        cmd.Bind("@rid", routineId);
+        cmd.Bind("@before", beforeSlotUtc);
+        cmd.Bind("@retryable", JsonSerializer.Serialize(NonTerminalRunStatuses));
         var list = new List<WorkerRoutineRunRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -383,8 +383,8 @@ public sealed partial class SqliteWorkerStore
     public async Task<int> CloseAbandonedRoutineRunsAsync(string detail, CancellationToken ct = default)
     {
         return await WriteRoutineAsync(
-            "UPDATE routine_runs SET status = 'failed', detail = $detail WHERE status = 'running'",
-            string.Empty, cmd => cmd.Parameters.AddWithValue("$detail", detail), ct).ConfigureAwait(false);
+            "UPDATE routine_runs SET status = 'failed', detail = @detail WHERE status = 'running'",
+            string.Empty, cmd => cmd.Bind("@detail", detail), ct).ConfigureAwait(false);
     }
 
     public async Task<bool> DeleteRoutineAsync(string routineId, CancellationToken ct = default)
@@ -395,8 +395,8 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM routines WHERE routine_id = $rid";
-            cmd.Parameters.AddWithValue("$rid", routineId);
+            cmd.CommandText = "DELETE FROM routines WHERE routine_id = @rid";
+            cmd.Bind("@rid", routineId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
         finally
@@ -418,12 +418,12 @@ public sealed partial class SqliteWorkerStore
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE routines
-                SET status = 'paused', updated_at_utc = $now
-                WHERE tenant_id = $tid AND account_id = $aid AND status = 'active'
+                SET status = 'paused', updated_at_utc = @now
+                WHERE tenant_id = @tid AND account_id = @aid AND status = 'active'
                 """;
-            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
+            cmd.Bind("@now", clock.GetUtcNow());
+            cmd.Bind("@tid", tenantId);
+            cmd.Bind("@aid", accountId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -443,9 +443,9 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM routines WHERE tenant_id = $tid AND account_id = $aid";
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
+            cmd.CommandText = "DELETE FROM routines WHERE tenant_id = @tid AND account_id = @aid";
+            cmd.Bind("@tid", tenantId);
+            cmd.Bind("@aid", accountId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -465,10 +465,10 @@ public sealed partial class SqliteWorkerStore
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var slotKey = FormatUtc(slotTimeUtc);
+            var slotKey = slotTimeUtc;
             var now = clock.GetUtcNow();
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
             var existing = await ReadRoutineRunBySlotConnAsync(conn, routineId, slotKey, ct, tx).ConfigureAwait(false);
             if (existing is not null)
@@ -491,10 +491,10 @@ public sealed partial class SqliteWorkerStore
                 upd.CommandText = """
                     UPDATE routine_runs
                     SET status = 'running'
-                    WHERE routine_id = $rid AND slot_time_utc = $slot
+                    WHERE routine_id = @rid AND slot_time_utc = @slot
                     """;
-                upd.Parameters.AddWithValue("$rid", routineId);
-                upd.Parameters.AddWithValue("$slot", slotKey);
+                upd.Bind("@rid", routineId);
+                upd.Bind("@slot", slotKey);
                 await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 await tx.CommitAsync(ct).ConfigureAwait(false);
 
@@ -508,12 +508,12 @@ public sealed partial class SqliteWorkerStore
             ins.CommandText = """
                 INSERT INTO routine_runs (
                     run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc)
-                VALUES ($runId, $rid, $slot, 'running', 0, 0, '', $now)
+                VALUES (@runId, @rid, @slot, 'running', 0, 0, '', @now)
                 """;
-            ins.Parameters.AddWithValue("$runId", runId);
-            ins.Parameters.AddWithValue("$rid", routineId);
-            ins.Parameters.AddWithValue("$slot", slotKey);
-            ins.Parameters.AddWithValue("$now", FormatUtc(now));
+            ins.Bind("@runId", runId);
+            ins.Bind("@rid", routineId);
+            ins.Bind("@slot", slotKey);
+            ins.Bind("@now", now);
             await ins.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
 
@@ -540,20 +540,20 @@ public sealed partial class SqliteWorkerStore
             // Every outcome belongs to a claimed slot; when the routine was deleted meanwhile there is nothing to update.
             cmd.CommandText = """
                 UPDATE routine_runs SET
-                    status = $status,
-                    model_calls = $models,
-                    enterprise_reads = $reads,
-                    detail = $detail,
-                    user_notice = $notice
-                WHERE routine_id = $rid AND slot_time_utc = $slot
+                    status = @status,
+                    model_calls = @models,
+                    enterprise_reads = @reads,
+                    detail = @detail,
+                    user_notice = @notice
+                WHERE routine_id = @rid AND slot_time_utc = @slot
                 """;
-            cmd.Parameters.AddWithValue("$rid", run.RoutineId);
-            cmd.Parameters.AddWithValue("$slot", FormatUtc(run.SlotTimeUtc));
-            cmd.Parameters.AddWithValue("$status", run.Status);
-            cmd.Parameters.AddWithValue("$models", run.ModelCalls);
-            cmd.Parameters.AddWithValue("$reads", run.EnterpriseReads);
-            cmd.Parameters.AddWithValue("$detail", run.Detail ?? string.Empty);
-            cmd.Parameters.AddWithValue("$notice", (object?)run.UserNotice ?? DBNull.Value);
+            cmd.Bind("@rid", run.RoutineId);
+            cmd.Bind("@slot", run.SlotTimeUtc);
+            cmd.Bind("@status", run.Status);
+            cmd.Bind("@models", run.ModelCalls);
+            cmd.Bind("@reads", run.EnterpriseReads);
+            cmd.Bind("@detail", run.Detail ?? string.Empty);
+            cmd.Bind("@notice", (object?)run.UserNotice ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return run;
         }
@@ -570,7 +570,7 @@ public sealed partial class SqliteWorkerStore
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        return await ReadRoutineRunBySlotConnAsync(conn, routineId, FormatUtc(slotTimeUtc), ct).ConfigureAwait(false);
+        return await ReadRoutineRunBySlotConnAsync(conn, routineId, slotTimeUtc, ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRoutineRunsAsync(
@@ -584,12 +584,12 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc, user_notice
             FROM routine_runs
-            WHERE routine_id = $rid
+            WHERE routine_id = @rid
             ORDER BY slot_time_utc DESC, run_id ASC
-            LIMIT $limit
+            LIMIT @limit
             """;
-        cmd.Parameters.AddWithValue("$rid", routineId);
-        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+        cmd.Bind("@rid", routineId);
+        cmd.Bind("@limit", Math.Clamp(limit, 1, 500));
         var list = new List<WorkerRoutineRunRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -609,7 +609,7 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
             await EnsureAccountAcceptsWritesAsync(conn, tx, server.TenantId, server.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
@@ -617,7 +617,7 @@ public sealed partial class SqliteWorkerStore
                 INSERT INTO personal_mcp_servers (
                     server_id, tenant_id, account_id, name, transport, endpoint_url,
                     secret_slot, enabled, created_at_utc, updated_at_utc)
-                VALUES ($sid, $tid, $aid, $name, $tr, $url, $slot, $enabled, $created, $updated)
+                VALUES (@sid, @tid, @aid, @name, @tr, @url, @slot, @enabled, @created, @updated)
                 ON CONFLICT(server_id) DO UPDATE SET
                     name = excluded.name,
                     transport = excluded.transport,
@@ -626,16 +626,16 @@ public sealed partial class SqliteWorkerStore
                     enabled = excluded.enabled,
                     updated_at_utc = excluded.updated_at_utc
                 """;
-            cmd.Parameters.AddWithValue("$sid", server.ServerId);
-            cmd.Parameters.AddWithValue("$tid", server.TenantId);
-            cmd.Parameters.AddWithValue("$aid", server.AccountId);
-            cmd.Parameters.AddWithValue("$name", server.Name);
-            cmd.Parameters.AddWithValue("$tr", server.Transport);
-            cmd.Parameters.AddWithValue("$url", server.EndpointUrl);
-            cmd.Parameters.AddWithValue("$slot", server.SecretSlot);
-            cmd.Parameters.AddWithValue("$enabled", server.Enabled ? 1 : 0);
-            cmd.Parameters.AddWithValue("$created", FormatUtc(server.CreatedAtUtc));
-            cmd.Parameters.AddWithValue("$updated", FormatUtc(server.UpdatedAtUtc));
+            cmd.Bind("@sid", server.ServerId);
+            cmd.Bind("@tid", server.TenantId);
+            cmd.Bind("@aid", server.AccountId);
+            cmd.Bind("@name", server.Name);
+            cmd.Bind("@tr", server.Transport);
+            cmd.Bind("@url", server.EndpointUrl);
+            cmd.Bind("@slot", server.SecretSlot);
+            cmd.Bind("@enabled", server.Enabled);
+            cmd.Bind("@created", server.CreatedAtUtc);
+            cmd.Bind("@updated", server.UpdatedAtUtc);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return server;
@@ -657,9 +657,9 @@ public sealed partial class SqliteWorkerStore
             SELECT server_id, tenant_id, account_id, name, transport, endpoint_url,
                    secret_slot, enabled, created_at_utc, updated_at_utc
             FROM personal_mcp_servers
-            WHERE server_id = $sid
+            WHERE server_id = @sid
             """;
-        cmd.Parameters.AddWithValue("$sid", serverId);
+        cmd.Bind("@sid", serverId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadPersonalMcpServer(reader) : null;
     }
@@ -676,11 +676,11 @@ public sealed partial class SqliteWorkerStore
             SELECT server_id, tenant_id, account_id, name, transport, endpoint_url,
                    secret_slot, enabled, created_at_utc, updated_at_utc
             FROM personal_mcp_servers
-            WHERE tenant_id = $tid AND account_id = $aid
+            WHERE tenant_id = @tid AND account_id = @aid
             ORDER BY created_at_utc ASC, server_id ASC
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
-        cmd.Parameters.AddWithValue("$aid", accountId);
+        cmd.Bind("@tid", tenantId);
+        cmd.Bind("@aid", accountId);
         var list = new List<PersonalMcpServerRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -696,8 +696,8 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM personal_mcp_servers WHERE server_id = $sid";
-            cmd.Parameters.AddWithValue("$sid", serverId);
+            cmd.CommandText = "DELETE FROM personal_mcp_servers WHERE server_id = @sid";
+            cmd.Bind("@sid", serverId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
         finally
@@ -717,9 +717,9 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM personal_mcp_servers WHERE tenant_id = $tid AND account_id = $aid";
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
+            cmd.CommandText = "DELETE FROM personal_mcp_servers WHERE tenant_id = @tid AND account_id = @aid";
+            cmd.Bind("@tid", tenantId);
+            cmd.Bind("@aid", accountId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -742,16 +742,16 @@ public sealed partial class SqliteWorkerStore
             cmd.CommandText = """
                 INSERT INTO personal_mcp_exceptions (
                     exception_id, tenant_id, domain, port, allowed_cidr, created_at_utc)
-                VALUES ($eid, $tid, $dom, $port, $cidr, $created)
+                VALUES (@eid, @tid, @dom, @port, @cidr, @created)
                 ON CONFLICT(tenant_id, domain, port, allowed_cidr) DO UPDATE SET
                     created_at_utc = excluded.created_at_utc
                 """;
-            cmd.Parameters.AddWithValue("$eid", exception.ExceptionId);
-            cmd.Parameters.AddWithValue("$tid", exception.TenantId);
-            cmd.Parameters.AddWithValue("$dom", exception.Domain);
-            cmd.Parameters.AddWithValue("$port", exception.Port);
-            cmd.Parameters.AddWithValue("$cidr", exception.AllowedCidr);
-            cmd.Parameters.AddWithValue("$created", FormatUtc(exception.CreatedAtUtc));
+            cmd.Bind("@eid", exception.ExceptionId);
+            cmd.Bind("@tid", exception.TenantId);
+            cmd.Bind("@dom", exception.Domain);
+            cmd.Bind("@port", exception.Port);
+            cmd.Bind("@cidr", exception.AllowedCidr);
+            cmd.Bind("@created", exception.CreatedAtUtc);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return exception;
         }
@@ -771,10 +771,10 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT exception_id, tenant_id, domain, port, allowed_cidr, created_at_utc
             FROM personal_mcp_exceptions
-            WHERE tenant_id = $tid
+            WHERE tenant_id = @tid
             ORDER BY domain ASC, port ASC, allowed_cidr ASC
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
+        cmd.Bind("@tid", tenantId);
         var list = new List<PersonalMcpExceptionRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -785,7 +785,7 @@ public sealed partial class SqliteWorkerStore
                 Domain: reader.GetString(2),
                 Port: reader.GetInt32(3),
                 AllowedCidr: reader.GetString(4),
-                CreatedAtUtc: ParseUtc(reader.GetString(5))));
+                CreatedAtUtc: ReadUtc(reader, 5)));
         }
         return list;
     }
@@ -801,9 +801,9 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM personal_mcp_exceptions WHERE tenant_id = $tid AND exception_id = $eid";
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$eid", exceptionId);
+            cmd.CommandText = "DELETE FROM personal_mcp_exceptions WHERE tenant_id = @tid AND exception_id = @eid";
+            cmd.Bind("@tid", tenantId);
+            cmd.Bind("@eid", exceptionId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
         finally
@@ -824,17 +824,17 @@ public sealed partial class SqliteWorkerStore
         cmd.CommandText = """
             SELECT tenant_id, enabled, max_requests_per_minute_per_account, updated_at_utc
             FROM tenant_byok_policies
-            WHERE tenant_id = $tid
+            WHERE tenant_id = @tid
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
+        cmd.Bind("@tid", tenantId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             return new TenantByokPolicyRecord(
                 TenantId: reader.GetString(0),
-                Enabled: reader.GetInt64(1) != 0,
+                Enabled: reader.GetBoolean(1),
                 MaxRequestsPerMinutePerAccount: reader.GetInt32(2),
-                UpdatedAtUtc: ParseUtc(reader.GetString(3)));
+                UpdatedAtUtc: ReadUtc(reader, 3));
         }
 
         return new TenantByokPolicyRecord(
@@ -858,16 +858,16 @@ public sealed partial class SqliteWorkerStore
             cmd.CommandText = """
                 INSERT INTO tenant_byok_policies (
                     tenant_id, enabled, max_requests_per_minute_per_account, updated_at_utc)
-                VALUES ($tid, $enabled, $rpm, $now)
+                VALUES (@tid, @enabled, @rpm, @now)
                 ON CONFLICT(tenant_id) DO UPDATE SET
                     enabled = excluded.enabled,
                     max_requests_per_minute_per_account = excluded.max_requests_per_minute_per_account,
                     updated_at_utc = excluded.updated_at_utc
                 """;
-            cmd.Parameters.AddWithValue("$tid", policy.TenantId);
-            cmd.Parameters.AddWithValue("$enabled", policy.Enabled ? 1 : 0);
-            cmd.Parameters.AddWithValue("$rpm", policy.MaxRequestsPerMinutePerAccount);
-            cmd.Parameters.AddWithValue("$now", FormatUtc(policy.UpdatedAtUtc));
+            cmd.Bind("@tid", policy.TenantId);
+            cmd.Bind("@enabled", policy.Enabled);
+            cmd.Bind("@rpm", policy.MaxRequestsPerMinutePerAccount);
+            cmd.Bind("@now", policy.UpdatedAtUtc);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return policy;
         }
@@ -887,7 +887,7 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
             await EnsureAccountAcceptsWritesAsync(conn, tx, model.TenantId, model.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
@@ -895,17 +895,17 @@ public sealed partial class SqliteWorkerStore
                 INSERT INTO personal_byok_models (
                     key_id, tenant_id, account_id, provider_template, model_name,
                     secret_slot, enabled, created_at_utc, updated_at_utc)
-                VALUES ($kid, $tid, $aid, $tmpl, $model, $slot, $enabled, $created, $updated)
+                VALUES (@kid, @tid, @aid, @tmpl, @model, @slot, @enabled, @created, @updated)
                 """;
-            cmd.Parameters.AddWithValue("$kid", model.KeyId);
-            cmd.Parameters.AddWithValue("$tid", model.TenantId);
-            cmd.Parameters.AddWithValue("$aid", model.AccountId);
-            cmd.Parameters.AddWithValue("$tmpl", model.ProviderTemplate);
-            cmd.Parameters.AddWithValue("$model", model.ModelName);
-            cmd.Parameters.AddWithValue("$slot", model.SecretSlot);
-            cmd.Parameters.AddWithValue("$enabled", model.Enabled ? 1 : 0);
-            cmd.Parameters.AddWithValue("$created", FormatUtc(model.CreatedAtUtc));
-            cmd.Parameters.AddWithValue("$updated", FormatUtc(model.UpdatedAtUtc));
+            cmd.Bind("@kid", model.KeyId);
+            cmd.Bind("@tid", model.TenantId);
+            cmd.Bind("@aid", model.AccountId);
+            cmd.Bind("@tmpl", model.ProviderTemplate);
+            cmd.Bind("@model", model.ModelName);
+            cmd.Bind("@slot", model.SecretSlot);
+            cmd.Bind("@enabled", model.Enabled);
+            cmd.Bind("@created", model.CreatedAtUtc);
+            cmd.Bind("@updated", model.UpdatedAtUtc);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return model;
@@ -927,9 +927,9 @@ public sealed partial class SqliteWorkerStore
             SELECT key_id, tenant_id, account_id, provider_template, model_name,
                    secret_slot, enabled, created_at_utc, updated_at_utc
             FROM personal_byok_models
-            WHERE key_id = $kid
+            WHERE key_id = @kid
             """;
-        cmd.Parameters.AddWithValue("$kid", keyId);
+        cmd.Bind("@kid", keyId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadPersonalByokModel(reader) : null;
     }
@@ -946,11 +946,11 @@ public sealed partial class SqliteWorkerStore
             SELECT key_id, tenant_id, account_id, provider_template, model_name,
                    secret_slot, enabled, created_at_utc, updated_at_utc
             FROM personal_byok_models
-            WHERE tenant_id = $tid AND account_id = $aid
+            WHERE tenant_id = @tid AND account_id = @aid
             ORDER BY created_at_utc ASC, key_id ASC
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
-        cmd.Parameters.AddWithValue("$aid", accountId);
+        cmd.Bind("@tid", tenantId);
+        cmd.Bind("@aid", accountId);
         var list = new List<PersonalByokModelRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -966,8 +966,8 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM personal_byok_models WHERE key_id = $kid";
-            cmd.Parameters.AddWithValue("$kid", keyId);
+            cmd.CommandText = "DELETE FROM personal_byok_models WHERE key_id = @kid";
+            cmd.Bind("@kid", keyId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
         finally
@@ -987,9 +987,9 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM personal_byok_models WHERE tenant_id = $tid AND account_id = $aid";
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
+            cmd.CommandText = "DELETE FROM personal_byok_models WHERE tenant_id = @tid AND account_id = @aid";
+            cmd.Bind("@tid", tenantId);
+            cmd.Bind("@aid", accountId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         finally
@@ -1007,10 +1007,10 @@ public sealed partial class SqliteWorkerStore
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT origin FROM tenant_embed_origins
-            WHERE tenant_id = $tid
+            WHERE tenant_id = @tid
             ORDER BY origin ASC
             """;
-        cmd.Parameters.AddWithValue("$tid", tenantId);
+        cmd.Bind("@tid", tenantId);
         var list = new List<string>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -1031,13 +1031,13 @@ public sealed partial class SqliteWorkerStore
             var now = clock.GetUtcNow();
             var dedup = origins.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(o => o, StringComparer.Ordinal).ToArray();
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
 
             await using (var del = conn.CreateCommand())
             {
                 del.Transaction = tx;
-                del.CommandText = "DELETE FROM tenant_embed_origins WHERE tenant_id = $tid";
-                del.Parameters.AddWithValue("$tid", tenantId);
+                del.CommandText = "DELETE FROM tenant_embed_origins WHERE tenant_id = @tid";
+                del.Bind("@tid", tenantId);
                 await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -1047,11 +1047,11 @@ public sealed partial class SqliteWorkerStore
                 ins.Transaction = tx;
                 ins.CommandText = """
                     INSERT INTO tenant_embed_origins (tenant_id, origin, created_at_utc)
-                    VALUES ($tid, $origin, $now)
+                    VALUES (@tid, @origin, @now)
                     """;
-                ins.Parameters.AddWithValue("$tid", tenantId);
-                ins.Parameters.AddWithValue("$origin", origin);
-                ins.Parameters.AddWithValue("$now", FormatUtc(now));
+                ins.Bind("@tid", tenantId);
+                ins.Bind("@origin", origin);
+                ins.Bind("@now", now);
                 await ins.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -1094,22 +1094,22 @@ public sealed partial class SqliteWorkerStore
             // (EmbedUsedTicketRetention) covers any configured clock skew.
             await using (var prune = conn.CreateCommand())
             {
-                prune.CommandText = "DELETE FROM embed_used_tickets WHERE expires_at_utc < $cutoff";
-                prune.Parameters.AddWithValue("$cutoff", FormatUtc(now - EmbedUsedTicketRetention));
+                prune.CommandText = "DELETE FROM embed_used_tickets WHERE expires_at_utc < @cutoff";
+                prune.Bind("@cutoff", now - EmbedUsedTicketRetention);
                 await prune.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT OR IGNORE INTO embed_used_tickets (
+                INSERT INTO embed_used_tickets (
                     jti, tenant_id, account_id, expires_at_utc, consumed_at_utc)
-                VALUES ($jti, $tid, $aid, $exp, $now)
+                VALUES (@jti, @tid, @aid, @exp, @now) ON CONFLICT DO NOTHING;
                 """;
-            cmd.Parameters.AddWithValue("$jti", jti);
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
-            cmd.Parameters.AddWithValue("$exp", FormatUtc(expiresAtUtc));
-            cmd.Parameters.AddWithValue("$now", FormatUtc(now));
+            cmd.Bind("@jti", jti);
+            cmd.Bind("@tid", tenantId);
+            cmd.Bind("@aid", accountId);
+            cmd.Bind("@exp", expiresAtUtc);
+            cmd.Bind("@now", now);
             var inserted = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return inserted == 1;
         }
@@ -1121,50 +1121,50 @@ public sealed partial class SqliteWorkerStore
 
     // --- Helpers & Readers ---
 
-    private static void BindRoutineParameters(SqliteCommand cmd, WorkerRoutineRecord r)
+    private static void BindRoutineParameters(DbCommand cmd, WorkerRoutineRecord r)
     {
-        cmd.Parameters.AddWithValue("$rid", r.RoutineId);
-        cmd.Parameters.AddWithValue("$tid", r.TenantId);
-        cmd.Parameters.AddWithValue("$cid", r.ClientAppId);
-        cmd.Parameters.AddWithValue("$aid", r.AccountId);
-        cmd.Parameters.AddWithValue("$tsid", (object?)r.TargetSessionId ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$name", r.Name);
-        cmd.Parameters.AddWithValue("$prompt", r.PromptText);
-        cmd.Parameters.AddWithValue("$precheck", (object?)r.PrecheckToolName ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$interval", r.CronOrIntervalSeconds);
-        cmd.Parameters.AddWithValue("$tz", r.Timezone);
-        cmd.Parameters.AddWithValue("$fresh", r.FreshnessWindowSeconds);
-        cmd.Parameters.AddWithValue("$jitter", r.JitterSeconds);
-        cmd.Parameters.AddWithValue("$status", r.Status);
-        cmd.Parameters.AddWithValue("$fails", r.ConsecutiveFailures);
-        cmd.Parameters.AddWithValue("$nextSlot", r.NextSlotUtc.HasValue ? FormatUtc(r.NextSlotUtc.Value) : DBNull.Value);
-        cmd.Parameters.AddWithValue("$lastSlot", r.LastSlotUtc.HasValue ? FormatUtc(r.LastSlotUtc.Value) : DBNull.Value);
-        cmd.Parameters.AddWithValue("$created", FormatUtc(r.CreatedAtUtc));
-        cmd.Parameters.AddWithValue("$updated", FormatUtc(r.UpdatedAtUtc));
-        cmd.Parameters.AddWithValue("$schedule", r.Schedule is null ? string.Empty : JsonSerializer.Serialize(r.Schedule, CoreDigest.Json));
+        cmd.Bind("@rid", r.RoutineId);
+        cmd.Bind("@tid", r.TenantId);
+        cmd.Bind("@cid", r.ClientAppId);
+        cmd.Bind("@aid", r.AccountId);
+        cmd.Bind("@tsid", (object?)r.TargetSessionId ?? DBNull.Value);
+        cmd.Bind("@name", r.Name);
+        cmd.Bind("@prompt", r.PromptText);
+        cmd.Bind("@precheck", (object?)r.PrecheckToolName ?? DBNull.Value);
+        cmd.Bind("@interval", r.CronOrIntervalSeconds);
+        cmd.Bind("@tz", r.Timezone);
+        cmd.Bind("@fresh", r.FreshnessWindowSeconds);
+        cmd.Bind("@jitter", r.JitterSeconds);
+        cmd.Bind("@status", r.Status);
+        cmd.Bind("@fails", r.ConsecutiveFailures);
+        cmd.Bind("@nextSlot", r.NextSlotUtc.HasValue ? r.NextSlotUtc.Value : DBNull.Value);
+        cmd.Bind("@lastSlot", r.LastSlotUtc.HasValue ? r.LastSlotUtc.Value : DBNull.Value);
+        cmd.Bind("@created", r.CreatedAtUtc);
+        cmd.Bind("@updated", r.UpdatedAtUtc);
+        cmd.Bind("@schedule", r.Schedule is null ? string.Empty : JsonSerializer.Serialize(r.Schedule, CoreDigest.Json));
     }
 
     private static async Task<WorkerRoutineRunRecord?> ReadRoutineRunBySlotConnAsync(
-        SqliteConnection conn,
+        DbConnection conn,
         string routineId,
-        string slotKey,
+        DateTimeOffset slotKey,
         CancellationToken ct,
-        SqliteTransaction? tx = null)
+        DbTransaction? tx = null)
     {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc, user_notice
             FROM routine_runs
-            WHERE routine_id = $rid AND slot_time_utc = $slot
+            WHERE routine_id = @rid AND slot_time_utc = @slot
             """;
-        cmd.Parameters.AddWithValue("$rid", routineId);
-        cmd.Parameters.AddWithValue("$slot", slotKey);
+        cmd.Bind("@rid", routineId);
+        cmd.Bind("@slot", slotKey);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadRoutineRun(reader) : null;
     }
 
-    private static WorkerRoutineRecord ReadRoutine(SqliteDataReader r) =>
+    private static WorkerRoutineRecord ReadRoutine(DbDataReader r) =>
         new(
             RoutineId: r.GetString(0),
             TenantId: r.GetString(1),
@@ -1180,10 +1180,10 @@ public sealed partial class SqliteWorkerStore
             JitterSeconds: r.GetInt32(11),
             Status: r.GetString(12),
             ConsecutiveFailures: r.GetInt32(13),
-            NextSlotUtc: r.IsDBNull(14) ? null : ParseUtc(r.GetString(14)),
-            LastSlotUtc: r.IsDBNull(15) ? null : ParseUtc(r.GetString(15)),
-            CreatedAtUtc: ParseUtc(r.GetString(16)),
-            UpdatedAtUtc: ParseUtc(r.GetString(17)),
+            NextSlotUtc: r.IsDBNull(14) ? null : ReadUtc(r, 14),
+            LastSlotUtc: r.IsDBNull(15) ? null : ReadUtc(r, 15),
+            CreatedAtUtc: ReadUtc(r, 16),
+            UpdatedAtUtc: ReadUtc(r, 17),
             Schedule: ReadSchedule(r.GetString(18)));
 
     // An unreadable schedule stays null, and a routine without a schedule never runs (R-11).
@@ -1201,19 +1201,19 @@ public sealed partial class SqliteWorkerStore
         }
     }
 
-    private static WorkerRoutineRunRecord ReadRoutineRun(SqliteDataReader r) =>
+    private static WorkerRoutineRunRecord ReadRoutineRun(DbDataReader r) =>
         new(
             RunId: r.GetString(0),
             RoutineId: r.GetString(1),
-            SlotTimeUtc: ParseUtc(r.GetString(2)),
+            SlotTimeUtc: ReadUtc(r, 2),
             Status: r.GetString(3),
             ModelCalls: r.GetInt32(4),
             EnterpriseReads: r.GetInt32(5),
             Detail: r.GetString(6),
-            CreatedAtUtc: ParseUtc(r.GetString(7)),
+            CreatedAtUtc: ReadUtc(r, 7),
             UserNotice: r.IsDBNull(8) ? null : r.GetString(8));
 
-    private static PersonalMcpServerRecord ReadPersonalMcpServer(SqliteDataReader r) =>
+    private static PersonalMcpServerRecord ReadPersonalMcpServer(DbDataReader r) =>
         new(
             ServerId: r.GetString(0),
             TenantId: r.GetString(1),
@@ -1222,11 +1222,11 @@ public sealed partial class SqliteWorkerStore
             Transport: r.GetString(4),
             EndpointUrl: r.GetString(5),
             SecretSlot: r.GetString(6),
-            Enabled: r.GetInt64(7) != 0,
-            CreatedAtUtc: ParseUtc(r.GetString(8)),
-            UpdatedAtUtc: ParseUtc(r.GetString(9)));
+            Enabled: r.GetBoolean(7),
+            CreatedAtUtc: ReadUtc(r, 8),
+            UpdatedAtUtc: ReadUtc(r, 9));
 
-    private static PersonalByokModelRecord ReadPersonalByokModel(SqliteDataReader r) =>
+    private static PersonalByokModelRecord ReadPersonalByokModel(DbDataReader r) =>
         new(
             KeyId: r.GetString(0),
             TenantId: r.GetString(1),
@@ -1234,7 +1234,7 @@ public sealed partial class SqliteWorkerStore
             ProviderTemplate: r.GetString(3),
             ModelName: r.GetString(4),
             SecretSlot: r.GetString(5),
-            Enabled: r.GetInt64(6) != 0,
-            CreatedAtUtc: ParseUtc(r.GetString(7)),
-            UpdatedAtUtc: ParseUtc(r.GetString(8)));
+            Enabled: r.GetBoolean(6),
+            CreatedAtUtc: ReadUtc(r, 7),
+            UpdatedAtUtc: ReadUtc(r, 8));
 }

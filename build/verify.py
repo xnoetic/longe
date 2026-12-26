@@ -360,6 +360,12 @@ def worker():
     for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests", "UnifiedMemoryUpgradeTests", "SqliteQueryPlanTests"):
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
+    for marker in ("A21_BuildOfferedTools_", "A21_InFlightToolTightening_", "A21_CompactSession_",
+                   "A21_CompactionRefusesStaleGenerationPartitionAndSequenceWithoutPartialWrite",
+                   "A21_MemoryAndInterviewRecheckWhileAwaitingModel", "A21_HttpRoutedModelClient_"):
+        expected = 2 if marker.startswith(("A21_MemoryAndInterview", "A21_Http")) else 1
+        if sum(".M10RobustnessTests." + marker in n for n in names) != expected:
+            raise ValueError("Missing Worker safety probe " + marker)
     # #236. Keep the optional large-store probe buildable against production APIs on every host.
     run(["dotnet", "build", "tools/perf/Longe.PerfHarness", "--nologo", "-m:1"])
     # S-14 / A-18, A-19, A-20 & M11 Worker memory UI. Runs on the node_modules the browser lane installed.
@@ -367,8 +373,9 @@ def worker():
          "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "worker-embed.xml"])
     embed = len(list(ET.parse(output("worker-embed.xml")).iter("testcase")))
-    if embed < 13:
-        raise ValueError("Missing worker embed browser check")
+    embed_names = {r.get("name", "") for r in ET.parse(output("worker-embed.xml")).iter("testcase")}
+    if embed < 18 or sum(name.startswith("A-21 / ") for name in embed_names) != 3:
+        raise ValueError("Missing Worker embed browser check, receipt, revocation or reconnect")
     run(["node", "--test", "--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "worker-memory-m11.xml"), "tests/browser/worker-memory-m11.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "worker-memory-m11.xml"])
@@ -376,7 +383,7 @@ def worker():
     if worker_mem_ui < 1:
         raise ValueError("Missing worker M11 memory UI browser check")
     return {"agentCore": core, "worker": server, "embedBrowser": embed, "workerMemoryBrowser": worker_mem_ui,
-            "postgres": "adapter contract only, no live database (D-20)",
+            "postgres": "not run by this gate, see build/test-worker-postgres.py for isolated HTTP and store verification",
             "optionalVectors": "loopback embedding server only, no live external embedding cloud"}
 
 

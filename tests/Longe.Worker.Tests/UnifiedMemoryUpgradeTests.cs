@@ -806,7 +806,15 @@ public sealed class UnifiedMemoryUpgradeTests
         var noAutoTools = Assert.Single(host.ModelClient.CapturedRequests).Tools.Select(t => t.Name).ToArray();
         Assert.DoesNotContain("save_memory", noAutoTools);
         Assert.DoesNotContain("propose_memory", noAutoTools);
-        Assert.Contains("search_past_sessions", noAutoTools);
+        // Worker R-4 #235 tightens model access. A user can still search their own sessions.
+        Assert.DoesNotContain("search_past_sessions", noAutoTools);
+        using (var manual = await host.SendAsync(HttpMethod.Get,
+                   "/v1/sessions/search?q=" + Uri.EscapeDataString("关闭自动记忆"), token))
+        {
+            Assert.Equal(HttpStatusCode.OK, manual.StatusCode);
+            using var rows = await WorkerTestHost.ParseJsonAsync(manual);
+            Assert.Contains(rows.RootElement.EnumerateArray(), row => row.GetProperty("sessionId").GetString() == noAutoSid);
+        }
 
         host.ModelClient.ClearCaptured();
         using (var prefOn = await host.SendAsync(HttpMethod.Put, "/v1/memories/preferences", token, new { autoSaveEnabled = true }))
