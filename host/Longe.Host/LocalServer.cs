@@ -9,11 +9,12 @@ namespace Longe.Host;
 internal static class LocalServer
 {
     internal sealed record Exchange(string? Ticket);
+    internal sealed record ShutdownRequest(string? Reason = null);
 
     internal static IResult Error(string code, int status, object? detail = null) =>
         detail == null ? Results.Json(new { code }, statusCode: status) : Results.Json(new { code, detail }, statusCode: status);
 
-    internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null)
+    internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null,HostLifecycleLog? lifecycle=null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -127,9 +128,13 @@ internal static class LocalServer
             var session = access.Exchange(input.Ticket);
             return session == null ? Error("UNAUTHORIZED", 401) : Results.Json(new { session });
         });
-        app.MapPost("/api/shutdown", (HttpContext context) =>
+        app.MapPost("/api/shutdown", (ShutdownRequest? input, HttpContext context) =>
         {
             if (!access.Authorize(context.Request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
+            var reason = input?.Reason is null
+                ? HostLifecycleLog.ReasonApi
+                : HostLifecycleLog.NormalizeQuitReason(input.Reason);
+            lifecycle?.RecordQuitRequested(reason);
             context.Response.OnCompleted(() =>
             {
                 app.Lifetime.StopApplication();
@@ -137,6 +142,14 @@ internal static class LocalServer
             });
             return Results.Json(new { ok = true });
         });
+        if (lifecycle != null)
+        {
+            app.MapGet("/api/lifecycle", (int? limit) =>
+            {
+                if (limit is <= 0 or > HostLifecycleLog.MaxTailLimit) throw new HostError("BAD_INPUT");
+                return Results.Json(lifecycle.ReadRecent(limit ?? HostLifecycleLog.DefaultTailLimit));
+            });
+        }
 
         // Explicit allowlist. Never serve the profile, file paths, package directory or raw app scripts.
         // The browser preserves the one-use fragment while following this same-origin redirect.
@@ -206,9 +219,12 @@ internal static class LocalServer
         return app;
     }
 
-    internal static async Task RunAsync(WebApplication app, LocalAccess access, LocalEndpoint endpoint)
+    internal static async Task RunAsync(WebApplication app, LocalAccess access, LocalEndpoint endpoint,
+        HostLifecycleSignals? lifecycleSignals = null, Action? onStarted = null)
     {
         await app.StartAsync();
+        lifecycleSignals?.BindApplication(app.Lifetime);
+        onStarted?.Invoke();
         try
         {
             var bound = app.Services.GetRequiredService<IServer>().Features
