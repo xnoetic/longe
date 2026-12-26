@@ -45,5 +45,21 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>SUFeedURL</key>
+    <string>https://longe-updates.xnoetic.com/longe/macos/arm64/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string></string>
+    <key>SUSparkleMinimumVersion</key>
+    <string>2.9.6</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUAutomaticallyUpdate</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUEnableSystemProfiling</key>
+    <false/>
 </dict>
 </plist>

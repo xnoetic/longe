@@ -256,5 +256,15 @@ public sealed class ProductionProfileAndPipeTests : IDisposable
         Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, LayoutNav: "top")));
         Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, LayoutNavWidth: 50)));
         Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, RightPanelWidth: 120)));
+
+        // D-103 §9 #10 / R-62: Update switches default ON and persist cleanly in the Host profile.
+        Assert.True(cleared.AutoCheckUpdates);
+        Assert.True(cleared.AutoDownloadUpdates);
+        var noUpdates = settings.Apply(new ShellPreferencesPatch(Revision: 4, AutoCheckUpdates: false, AutoDownloadUpdates: false));
+        Assert.False(noUpdates.AutoCheckUpdates);
+        Assert.False(noUpdates.AutoDownloadUpdates);
+        var reloaded = settings.Read();
+        Assert.False(reloaded.AutoCheckUpdates);
+        Assert.False(reloaded.AutoDownloadUpdates);
     }
 }

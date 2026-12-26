@@ -148,4 +148,55 @@ struct LongeShellCoreTests {
             Issue.record("Expected scheduled phase after successful renewal")
         }
     }
+
+    @Test("R-59 DetachedLayoutStore persists frame only and rejects unsafe keys")
+    func detachedLayoutGeometryOnly() {
+        let suite = UserDefaults(suiteName: "ai.longe.desktop.tests.\(UUID().uuidString)")!
+        let store = DetachedLayoutStore(storage: suite)
+        store.save(frame: DetachedWindowFrame(x: 100, y: 120, width: 800, height: 600), forAppKey: "app-abc_1")
+        let loaded = store.load(forAppKey: "app-abc_1")
+        #expect(loaded == DetachedWindowFrame(x: 100, y: 120, width: 800, height: 600))
+        #expect(DetachedLayoutStore.sanitizeKey("view?ticket=secret") == nil)
+        #expect(DetachedLayoutStore.sanitizeKey("../escape") == nil)
+        #expect(DetachedLayoutStore.extractViewId(from: URL(string: "http://127.0.0.1:54321/apps?view=v123#ticket=abc")) == "v123")
+        let clamped = DetachedWindowFrame(x: -50, y: -20, width: 2000, height: 2000)
+            .clamped(to: NSRect(x: 0, y: 0, width: 1440, height: 900))
+        #expect(clamped.width == 1440 && clamped.height == 900 && clamped.minX == 0 && clamped.minY == 0)
+    }
+
+    @Test("R-60 QuitCoordinator closes both D-77 / D-103 exit boundaries")
+    func quitCoordinatorStateMachine() {
+        let task = QuitTaskSummary(sessionId: "s1", taskId: "t1", title: "生成报告")
+        let op = QuitPendingOp(key: "k1", name: "文档编辑", action: "upgrade")
+
+        let q1 = QuitCoordinator(boundedWaitSeconds: 10)
+        #expect(q1.beginLastWindowClose(tasks: [task], pendingOps: []) == .confirmingLastWindowClose(tasks: [task], pendingOps: []))
+        #expect(q1.finishLastWindowCloseKeepRunning() == .running)
+
+        let q2 = QuitCoordinator(boundedWaitSeconds: 10)
+        #expect(q2.beginQuit(reason: .userCmdQ, tasks: [], pendingOps: []) == .readyToTerminate(mode: .cooperative))
+
+        let q3 = QuitCoordinator(boundedWaitSeconds: 10)
+        #expect(q3.beginQuit(reason: .userCmdQ, tasks: [task], pendingOps: [op]) == .confirmingQuit(reason: .userCmdQ, tasks: [task], pendingOps: [op]))
+        #expect(q3.cancel() == .running)
+
+        let q4 = QuitCoordinator(boundedWaitSeconds: 10)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        _ = q4.beginQuit(reason: .updateRestart, tasks: [task], pendingOps: [])
+        #expect(q4.confirmStop(now: t0) == .stopping(reason: .updateRestart, startedAt: t0, remainingTasks: 1, remainingOps: 0, canForceQuit: false))
+        #expect(q4.forceQuit() != .readyToTerminate(mode: .forcedInterrupt))
+        #expect(q4.pollProgress(remainingTasks: 0, remainingOps: 0, now: t0.addingTimeInterval(2)) == .readyToTerminate(mode: .cooperative))
+
+        let q5 = QuitCoordinator(boundedWaitSeconds: 10)
+        _ = q5.beginQuit(reason: .userCmdQ, tasks: [task], pendingOps: [])
+        _ = q5.confirmStop(now: t0)
+        _ = q5.pollProgress(remainingTasks: 1, remainingOps: 0, now: t0.addingTimeInterval(9))
+        #expect(q5.forceQuit() != .readyToTerminate(mode: .forcedInterrupt))
+        #expect(q5.pollProgress(remainingTasks: 1, remainingOps: 0, now: t0.addingTimeInterval(10)) == .stopping(reason: .userCmdQ, startedAt: t0, remainingTasks: 1, remainingOps: 0, canForceQuit: true))
+        #expect(q5.forceQuit() == .readyToTerminate(mode: .forcedInterrupt))
+
+        let q6 = QuitCoordinator(boundedWaitSeconds: 10)
+        #expect(q6.beginQuit(reason: .systemPowerOff, tasks: [task], pendingOps: [op]) == .gracefulPowerOff)
+        #expect(q6.completePowerOff() == .readyToTerminate(mode: .powerOffGraceful))
+    }
 }
