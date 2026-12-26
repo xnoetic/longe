@@ -45,21 +45,27 @@ public sealed class CollaborationPr2Tests
     {
         var clock = new DateTimeOffset(2026, 12, 25, 14, 0, 0, TimeSpan.Zero);
         var traceOnly = new SyntheticFixture("fx-1", "1.0", true, true, 42, clock, "gap-10-min", "synthetic");
-        Assert.Throws<DeskError>(() => ControlledReexecutionEngine.Run(traceOnly, (_, _) => ("OK", [], DigestOf("x"), true)));
+        Assert.Throws<DeskError>(() => ControlledReexecutionEngine.Run(traceOnly, (_, _) => ("OK", [], DigestOf("x"), "gap-10-min")));
 
         var nonSynthetic = traceOnly with { IsSynthetic = false, DerivedFromTraceOnly = false };
-        Assert.Throws<DeskError>(() => ControlledReexecutionEngine.Run(nonSynthetic, (_, _) => ("OK", [], DigestOf("x"), true)));
+        Assert.Throws<DeskError>(() => ControlledReexecutionEngine.Run(nonSynthetic, (_, _) => ("OK", [], DigestOf("x"), "gap-10-min")));
 
         var fixture = traceOnly with { DerivedFromTraceOnly = false };
         var result = ControlledReexecutionEngine.Run(
             fixture,
-            (f, faults) => ("OK", ["check_gap"], DigestOf(f.SyntheticPayload + ":" + f.Seed), true),
+            (f, faults) => ("OK", ["check_gap"], DigestOf(f.SyntheticPayload + ":" + f.Seed), "gap-10-min"),
             ["none"]);
         Assert.Equal(0, result.RealExternalRequests);
         Assert.Equal(fixture.InputDigest, result.InputDigest);
         Assert.Equal(clock, result.Clock);
         Assert.Equal(42, result.Seed);
         Assert.True(result.MatchesExpected);
+        Assert.False(ControlledReexecutionEngine.Run(fixture,
+            (_, _) => ("OK", ["check_gap"], DigestOf("x"), "gap-9-min")).MatchesExpected);
+        Assert.Throws<DeskError>(() => ShadowComparator.Compare(nonSynthetic,
+            (_, _) => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException()));
+        Assert.Throws<DeskError>(() => ShadowComparator.Compare(traceOnly,
+            (_, _) => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException()));
     }
 
     [Fact]
@@ -79,6 +85,14 @@ public sealed class CollaborationPr2Tests
             TimeSpan.FromMilliseconds(50));
         Assert.True(timeout.Triggered);
         Assert.Equal("DEPENDENCY_TIMEOUT", timeout.OutcomeCode);
+        // A dependency cancelling itself is not a timer firing.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            FaultInjectionHarness.InjectDependencyTimeoutAsync(
+                _ => Task.FromCanceled(new CancellationToken(true)), TimeSpan.FromSeconds(5)));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            FaultInjectionHarness.InjectChildProcessTerminationAsync(cancelled.Token));
     }
 
     [Fact]
@@ -113,6 +127,8 @@ public sealed class CollaborationPr2Tests
     public void CA20_EvidenceBundle_TamperEvident_Missing_Drift_Failed_And_CanaryProtection()
     {
         var requiredNeg = new[] { "stale-epoch", "shadow-write" };
+        var expected = new EvidenceBaseline(DigestOf("candidate"), DigestOf("in"), "perm-1",
+            "macOS-arm64", "m9-replay-shadow", requiredNeg);
         var negOk = new[]
         {
             new NegativeCaseResult("stale-epoch", true, "REJECTED_STALE_EPOCH"),
@@ -121,41 +137,63 @@ public sealed class CollaborationPr2Tests
 
         // Canary raw secret leakage hard-fails sealing.
         Assert.Throws<DeskError>(() => EvidenceBundle.Seal(
-            "b-leak", "sha-1", DigestOf("in"), "perm-1", "macOS-arm64", "leak-secret-123",
+            "b-leak", expected.CandidateSha, DigestOf("in"), "perm-1", "macOS-arm64", "leak-secret-123",
             negOk, true, [], DigestOf("out"), 0, ["leak-secret-123"]));
 
         var bundle = EvidenceBundle.Seal(
-            "b-1", "sha-1", DigestOf("in"), "perm-1", "macOS-arm64", "m9-replay-shadow",
+            "b-1", expected.CandidateSha, DigestOf("in"), "perm-1", "macOS-arm64", "m9-replay-shadow",
             negOk, true, [], DigestOf("out"), 0, ["SECRET_CANARY"]);
-        Assert.True(EvidenceVerifier.Verify(bundle, "sha-1", requiredNeg).Pass);
+        Assert.True(EvidenceVerifier.Verify(bundle, expected).Pass);
 
+        // Independently selected baseline fields must match, even when the package is self-consistent.
+        foreach (var drift in new[] { expected with { InputDigest = DigestOf("other") },
+            expected with { PermissionRevision = "revoked" }, expected with { Environment = "other" },
+            expected with { ExecutedScope = "narrow" } })
+            Assert.Contains("BASELINE_DRIFT", EvidenceVerifier.Verify(bundle, drift).Reasons);
+        Assert.False(EvidenceVerifier.Verify(bundle, expected with { RequiredNegativeCases = [] }).Pass);
+        var duplicate = EvidenceBundle.Seal("duplicate", expected.CandidateSha, expected.InputDigest,
+            expected.PermissionRevision, expected.Environment, expected.ExecutedScope,
+            [.. negOk, negOk[0]], true, [], DigestOf("out"), 0);
+        Assert.Contains("DUPLICATE_NEGATIVE_CASE", EvidenceVerifier.Verify(duplicate, expected).Reasons);
+        var otherFailed = EvidenceBundle.Seal("other", expected.CandidateSha, expected.InputDigest,
+            expected.PermissionRevision, expected.Environment, expected.ExecutedScope,
+            [.. negOk, new("additional", false, "FAILED")], true, [], DigestOf("out"), 0);
+        Assert.False(EvidenceVerifier.Verify(otherFailed, expected).Pass);
+        var underflow = EvidenceBundle.Seal("underflow", expected.CandidateSha, expected.InputDigest,
+            expected.PermissionRevision, expected.Environment, expected.ExecutedScope,
+            negOk, true, [], DigestOf("out"), -1);
+        Assert.Contains("EXTERNAL_REQUEST_LEAK", EvidenceVerifier.Verify(underflow, expected).Reasons);
+        var canary = "test\\\"line\nending";
+        Assert.Equal("SENSITIVE_DATA_LEAK", Assert.Throws<DeskError>(() => EvidenceBundle.Seal(
+            "escaped", expected.CandidateSha, DigestOf("in"), "perm-1", "macOS-arm64", canary,
+            negOk, true, [], DigestOf("out"), 0, [canary])).Code);
         // Candidate SHA drift rejected.
-        Assert.Contains("CANDIDATE_DRIFT", EvidenceVerifier.Verify(bundle, "sha-2", requiredNeg).Reasons);
+        Assert.Contains("CANDIDATE_DRIFT", EvidenceVerifier.Verify(bundle, expected with { CandidateSha = DigestOf("next") }).Reasons);
 
         // Tampered bundle digest rejected.
         var tampered = bundle with { ExecutedScope = "widened-scope" };
-        Assert.Contains("DIGEST_TAMPERED", EvidenceVerifier.Verify(tampered, "sha-1", requiredNeg).Reasons);
+        Assert.Contains("DIGEST_TAMPERED", EvidenceVerifier.Verify(tampered, expected).Reasons);
 
         // Missing evidence rejected.
         var missing = EvidenceBundle.Seal(
-            "b-miss", "sha-1", DigestOf("in"), "perm-1", "macOS-arm64", "scope",
+            "b-miss", expected.CandidateSha, DigestOf("in"), "perm-1", "macOS-arm64", expected.ExecutedScope,
             negOk, true, ["missing-receipt"], DigestOf("out"), 0);
-        Assert.Contains("MISSING_EVIDENCE", EvidenceVerifier.Verify(missing, "sha-1", requiredNeg).Reasons);
+        Assert.Contains("MISSING_EVIDENCE", EvidenceVerifier.Verify(missing, expected).Reasons);
 
         // Failed assertion rejected.
         var failedAssert = EvidenceBundle.Seal(
-            "b-fail", "sha-1", DigestOf("in"), "perm-1", "macOS-arm64", "scope",
+            "b-fail", expected.CandidateSha, DigestOf("in"), "perm-1", "macOS-arm64", expected.ExecutedScope,
             negOk, false, [], DigestOf("out"), 0);
-        Assert.Contains("ASSERTION_FAILED", EvidenceVerifier.Verify(failedAssert, "sha-1", requiredNeg).Reasons);
+        Assert.Contains("ASSERTION_FAILED", EvidenceVerifier.Verify(failedAssert, expected).Reasons);
 
         // External request leak rejected.
         var extLeak = EvidenceBundle.Seal(
-            "b-ext", "sha-1", DigestOf("in"), "perm-1", "macOS-arm64", "scope",
+            "b-ext", expected.CandidateSha, DigestOf("in"), "perm-1", "macOS-arm64", expected.ExecutedScope,
             negOk, true, [], DigestOf("out"), 1);
-        Assert.Contains("EXTERNAL_REQUEST_LEAK", EvidenceVerifier.Verify(extLeak, "sha-1", requiredNeg).Reasons);
+        Assert.Contains("EXTERNAL_REQUEST_LEAK", EvidenceVerifier.Verify(extLeak, expected).Reasons);
 
         // Missing required negative case rejected.
         Assert.Contains("NEGATIVE_CASE_NOT_PASSED:missing-neg",
-            EvidenceVerifier.Verify(bundle, "sha-1", ["stale-epoch", "missing-neg"]).Reasons);
+            EvidenceVerifier.Verify(bundle, expected with { RequiredNegativeCases = ["stale-epoch", "missing-neg"] }).Reasons);
     }
 }

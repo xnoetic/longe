@@ -29,10 +29,10 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | --- | --- | --- | --- |
 | CA-15 | CR-14 | 只读事件回放消费权威回执，外发请求数恒为 0；重复或乱序/缺回执被显式标记 | `CollaborationPr2Tests` |
 | CA-16 | CR-14 | 受控重执行仅接受独立合成夹具，拒绝从轨迹还原原文；记录输入版本、固定时钟、种子、预期语义、实际动作与输出摘要，不含原始敏感正文 | `CollaborationPr2Tests` |
-| CA-17 | CR-15 | 真实 `127.0.0.1` 回环连接断开、真实隔离子进程终止（零孤儿）、依赖超时三类故障注入均显式返回故障态，不伪报成功 | `CollaborationPr2Tests` |
+| CA-17 | CR-15 | 真实 `127.0.0.1` 回环连接断开、真实隔离子进程终止（零孤儿）、依赖超时三类故障注入均显式返回故障态。真实 Host 单次票据已消费后丢失响应，原票据不能再次消费，断开 Host 后仅从回执回放 | `CollaborationPr2Tests`、`CenterScenarios.CA17_LostSessionReply_ReplaysOnlySanitizedReceipts` |
 | CA-18 | CR-16 | 影子旁跑基线与新版本；主动尝试写正式资源被程序硬拒绝（`SHADOW_WRITE_FORBIDDEN`） | `CollaborationPr2Tests` |
 | CA-19 | CR-16 | 客观输出摘要不同但模型自述「无差异」时，比较器拒收并标 `SELF_ASSERTED_DIFF_REJECTED` | `CollaborationPr2Tests` |
-| CA-20 | CR-17 | 证据包绑定候选 SHA、输入摘要、权限版本、环境、负例与执行范围；缺证、换候选、断言失败、摘要篡改或含敏感原文金丝雀一律判不通过 | `CollaborationPr2Tests` |
+| CA-20 | CR-17 | 证据包绑定候选 SHA、输入摘要、权限版本、环境、负例与执行范围；缺证、换候选、输入或权限漂移、反例重号、范围不符、外发计数非零、断言失败、摘要篡改或含敏感原文金丝雀一律判不通过 | `CollaborationPr2Tests` |
 
 ## PR 3 验收项（#72、#68 M9-A、#70 可交付部分）
 
