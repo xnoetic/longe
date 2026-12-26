@@ -280,6 +280,10 @@ internal static class DesktopOperationPolicy
             (false, "coldReviewStop") => AgentOperationKind.SessionStop,
             (false, "attributeDeviation") => AgentOperationKind.SessionSaveDraft,
             (false, "triageColdReview") => AgentOperationKind.ColdReviewTrigger,
+            (false, "memoryList") => AgentOperationKind.MemoryList,
+            (false, "memorySave") => AgentOperationKind.MemoryWrite,
+            (false, "memoryDelete") => AgentOperationKind.MemoryDelete,
+            (false, "memoryMaintain") => AgentOperationKind.MemoryWrite,
 
             // Trusted desktop Host shell operations -> DesktopHostOnly whitelist (host controls + owner approvals).
             (true, "preview") => AgentOperationKind.SessionRead,

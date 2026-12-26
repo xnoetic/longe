@@ -124,7 +124,23 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     HostVerifyRecord? HostVerify=null,
     ColdReviewMeta? ColdReviewMeta=null,
     DeviationAttributionRecord? Deviation=null,
-    ColdReviewTriageRecord? Triage=null);
+    ColdReviewTriageRecord? Triage=null,
+    // M11 (#215), R-1, R-4. Reference-only memory snapshots & metadata notices (NEVER stores memory prose in .events!).
+    bool? Incognito=null,
+    Longe.Agent.Core.Ports.SensitivityLevel? Watermark=null,
+    Longe.Agent.Core.Memory.MemorySnapshotRef[]? MemorySnapshot=null,
+    MemoryNoticeRecord? MemoryNotice=null);
+internal sealed record MemoryNoticeRecord(
+    string Kind,
+    string? MemoryId=null,
+    string? CandidateId=null,
+    long? SourceSeq=null,
+    string? Category=null,
+    string? ScopeKind=null,
+    string? ScopeId=null,
+    string? SensitivityLevel=null,
+    string? SourceOriginKind=null,
+    int? SkippedCount=null);
 internal sealed record HostVerifyRecord(string Command,int? ExitCode,bool TimedOut,bool Failed,string Duration);
 internal sealed record ColdReviewCitation(string Path,bool Verified,string Reason,string? Quote=null);
 internal sealed record ColdReviewMeta(string OriginKind,string OriginLabel,bool SameOrigin,
@@ -152,6 +168,13 @@ internal sealed class Conversation(string id)
     internal bool Pinned { get; private set; }
     internal bool Unread { get; private set; }
     internal bool Archived { get; private set; }
+    // M11 (#215): Single-session incognito mode, monotonic watermark, user-controlled cross-project search,
+    // reference-only memory snapshots, and latest compaction summary boundary for dedup reset.
+    internal bool Incognito { get; private set; }
+    internal Longe.Agent.Core.Ports.SensitivityLevel WatermarkLevel { get; private set; } = Longe.Agent.Core.Ports.SensitivityLevel.Public;
+    internal bool CrossProjectArchiveSearch { get; private set; }
+    internal List<Longe.Agent.Core.Memory.MemorySnapshotRecord> MemorySnapshots { get; } = [];
+    internal long? LastSummarySeq { get; private set; }
     // R-22, D-36, D-40. The owner's choice for this conversation (default: ask). A branch keeps it.
     internal AccessMode Mode { get; private set; }=AccessMode.Ask;
     internal bool Named { get; private set; }
@@ -284,6 +307,9 @@ internal sealed class Conversation(string id)
         {
             Model=note.Model ?? "practice";
             Tutorial=Model=="practice";
+            Incognito=note.Incognito==true;
+            if (note.Watermark.HasValue)
+                WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
             Origin=note.Origin;
             if (Origin!=null)
             {
@@ -294,10 +320,19 @@ internal sealed class Conversation(string id)
         else if (frame.Seq<=Origin?.Through)
         {
             // S-1, S-17. An inherited prefix is evidence, never a request, grant, effect or live draft.
+            if (note.Watermark.HasValue)
+                WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+            if (note.Kind=="summary") LastSummarySeq=frame.Seq;
+            if (note.Kind==Longe.Agent.Core.Memory.MemorySnapshotCodec.PinnedSnapshotEntryKind && note.MemorySnapshot is {Length:>0})
+                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
+            else if (note.Kind==Longe.Agent.Core.Memory.MemorySnapshotCodec.RecallSnapshotEntryKind && note.MemorySnapshot is {Length:>0})
+                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
             Events.Add(frame);
             Head=hash;
             return;
         }
+        if (note.Watermark.HasValue)
+            WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
         switch (note.Kind)
         {
             case "rename": Title=note.Text; Named=true; break;
@@ -307,6 +342,14 @@ internal sealed class Conversation(string id)
             case "read": Unread=false; break;
             case "archive": Archived=true; break;
             case "restore": Archived=false; break;
+            case "summary": LastSummarySeq=frame.Seq; break;
+            case "memoryScope": CrossProjectArchiveSearch=note.Text=="cross"; break;
+            case Longe.Agent.Core.Memory.MemorySnapshotCodec.PinnedSnapshotEntryKind when note.MemorySnapshot is {Length:>0}:
+                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
+                break;
+            case Longe.Agent.Core.Memory.MemorySnapshotCodec.RecallSnapshotEntryKind when note.MemorySnapshot is {Length:>0}:
+                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
+                break;
         }
         if (note.Workspace != null)
         {

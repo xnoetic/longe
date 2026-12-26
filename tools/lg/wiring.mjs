@@ -17,6 +17,7 @@ const reasons = {
   repair:side => side + '需修复',
   pending:side => side + '有结果待核对的操作',
   closed:side => side + '的页面没有打开',
+  held:side => side + '的后台程序起不来',
   generation:side => side + '换了一代',
   revoked:() => '用户撤回了接线',
   reconfirmed:() => '用户重新确认过',
@@ -49,4 +50,25 @@ export function explainCalls(view, app) {
     ...(row.ended ? { ended:{ code:'WIRING_ENDED',reason:errors.WIRING_ENDED,detail:explain(row.ended) } } : {})
   }))
   return calls.length === 1 ? calls[0] : { calls }
+}
+
+// R-6, R-38 to R-40. How an application's background program stands, from the state the management page reads.
+// Looking never starts it.
+const stands = { idle:'没在运行，用到时自动启动。',running:'正在运行。' }
+const problems = {
+  exited:'启动后就退出了',
+  late:'10 秒内没有准备好',
+  program:'程序文件和签名对不上',
+  runtime:'没有找到 Longe 的运行时',
+  files:'没能准备好它要用的文件'
+}
+export function explainWorkers(state, app) {
+  const found = state.applications.filter(item => item.worker && (!app || item.id === app))
+  if (!found.length) return { action:'worker',allowed:false,code:'NO_APP',
+    reason:app ? '这款应用没有带后台程序，没有启用，或没有安装。' : '启用中的应用都没有带后台程序。' }
+  const workers = found.map(({ id,worker:{ state,problem } }) => ({ action:'worker',app:id,state,
+    allowed:state !== 'held',code:state === 'held' ? 'PROVIDER_STOPPED' : 'OK',
+    reason:stands[state] ?? '起不来：' + problems[problem] + '。连续三次都这样，Longe 不再自动试。在应用管理里点「重试」。',
+    ...(problem ? { problem } : {}) }))
+  return workers.length === 1 ? workers[0] : { workers }
 }

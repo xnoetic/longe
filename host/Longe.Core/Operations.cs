@@ -121,7 +121,9 @@ public sealed partial class HostService
     private async Task<Receipt> TrialAsync(Intent intent, VerifiedPackage candidate, Draft draft, Commit? commit)
     {
         // Process launch/IO errors of uncertain outcome leave the durable intent for reconciliation.
-        var ready = await probe.StartAsync(candidate,draft);
+        // R-38. Only here is a candidate's worker started once. The startup re-check never starts one.
+        var ready = await probe.StartAsync(candidate,draft) &&
+            (candidate.Application?.Worker == null || background != null && await background(candidate));
         Receipt Complete(Func<WiringNode,WiringConsent[]>? takeover)
         {
             lock (gate) return Finish(intent,candidate,candidate.CanActivate(ready),"NOT_READY",takeover:takeover);

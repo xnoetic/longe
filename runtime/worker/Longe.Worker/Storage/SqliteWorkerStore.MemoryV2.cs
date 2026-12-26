@@ -1,0 +1,1205 @@
+using System.Globalization;
+using Longe.Agent.Core.Memory;
+using Longe.Agent.Core.Ports;
+using Microsoft.Data.Sqlite;
+
+namespace Longe.Worker.Storage;
+
+// M11 (#216), D-102, Memory R-1..R-8, A-2, A-5, A-7, A-8, A-11, A-12.
+// Idempotent forward migration from M10 `memories` schema to M11 unified memory schema +
+// full `IMemoryStorePort` implementation over SqliteWorkerStore (zero-container local verification).
+
+public sealed partial class SqliteWorkerStore
+{
+    private SqliteUnifiedMemoryPort? unifiedMemories;
+
+    public IMemoryStorePort UnifiedMemories => unifiedMemories ??= new SqliteUnifiedMemoryPort(this);
+
+    private async Task UpgradeMemoryV2TablesAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        var existingCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var pragma = conn.CreateCommand())
+        {
+            pragma.CommandText = "PRAGMA table_info(memories);";
+            await using var reader = await pragma.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                existingCols.Add(reader.GetString(1));
+        }
+
+        // Idempotent forward migration of M10 `memories` table (R-8 §2, A-12):
+        // preserves every existing M10 memory and provenance audit field without loss.
+        (string Column, string Ddl)[] migrations =
+        [
+            ("scope_kind", "ALTER TABLE memories ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'global';"),
+            ("scope_id", "ALTER TABLE memories ADD COLUMN scope_id TEXT NOT NULL DEFAULT '';"),
+            ("category", "ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT 'context';"),
+            ("content_sha256", "ALTER TABLE memories ADD COLUMN content_sha256 TEXT NOT NULL DEFAULT '';"),
+            ("pinned", "ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;"),
+            ("pin_order", "ALTER TABLE memories ADD COLUMN pin_order INTEGER NOT NULL DEFAULT 0;"),
+            ("time_zone_id", "ALTER TABLE memories ADD COLUMN time_zone_id TEXT NOT NULL DEFAULT 'UTC';"),
+            ("origin_anchors_json", "ALTER TABLE memories ADD COLUMN origin_anchors_json TEXT NULL;"),
+            ("status", "ALTER TABLE memories ADD COLUMN status TEXT NOT NULL DEFAULT 'active';"),
+            ("superseded_by", "ALTER TABLE memories ADD COLUMN superseded_by TEXT NULL;"),
+            ("consolidation_batch_id", "ALTER TABLE memories ADD COLUMN consolidation_batch_id TEXT NULL;"),
+            ("archived_at_utc", "ALTER TABLE memories ADD COLUMN archived_at_utc TEXT NULL;"),
+            ("tokens_text", "ALTER TABLE memories ADD COLUMN tokens_text TEXT NOT NULL DEFAULT '';")
+        ];
+
+        foreach (var (col, ddl) in migrations)
+        {
+            if (existingCols.Contains(col))
+                continue;
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = ddl;
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        // Create M11 indexes & new tables (`memory_candidates`, `memory_vectors`).
+        await using (var ddlCmd = conn.CreateCommand())
+        {
+            ddlCmd.CommandText = """
+                CREATE INDEX IF NOT EXISTS ix_memories_owner_status
+                    ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id);
+                CREATE INDEX IF NOT EXISTS ix_memories_active_ordered
+                    ON memories (tenant_id, client_app_id, account_id, status, updated_at_utc DESC, memory_id ASC)
+                    WHERE undone = 0;
+                CREATE INDEX IF NOT EXISTS ix_memories_batch
+                    ON memories (tenant_id, client_app_id, account_id, consolidation_batch_id);
+
+                CREATE TABLE IF NOT EXISTS memory_candidates (
+                    candidate_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    client_app_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    scope_kind TEXT NOT NULL DEFAULT 'global',
+                    scope_id TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT 'context',
+                    content TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    source_origin_kind TEXT NOT NULL DEFAULT 'user_multi_turn',
+                    source_session_id TEXT NULL,
+                    source_refs_json TEXT NULL,
+                    sensitivity_level INTEGER NOT NULL DEFAULT 0,
+                    time_zone_id TEXT NOT NULL DEFAULT 'UTC',
+                    origin_anchors_json TEXT NULL,
+                    proposed_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_memory_candidates_owner
+                    ON memory_candidates (tenant_id, client_app_id, account_id, proposed_at_utc DESC);
+
+                CREATE TABLE IF NOT EXISTS memory_vectors (
+                    memory_id TEXT NOT NULL,
+                    embedding_provider TEXT NOT NULL,
+                    embedding_model_id TEXT NOT NULL,
+                    vector_dim INTEGER NOT NULL,
+                    vector_blob BLOB NOT NULL,
+                    content_sha256 TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (memory_id, embedding_provider, embedding_model_id, vector_dim)
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_memory_vectors_lookup
+                    ON memory_vectors (embedding_provider, embedding_model_id, vector_dim, memory_id);
+                """;
+            await ddlCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        // Backfill `content_sha256` and `tokens_text` for any migrated M10 memories.
+        var toBackfill = new List<(string MemoryId, string Content)>();
+        await using (var scan = conn.CreateCommand())
+        {
+            scan.CommandText = "SELECT memory_id, content FROM memories WHERE content_sha256 = '' OR tokens_text = '';";
+            await using var reader = await scan.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                toBackfill.Add((reader.GetString(0), reader.GetString(1)));
+        }
+
+        if (toBackfill.Count > 0)
+        {
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var (memId, content) in toBackfill)
+            {
+                await using var upd = conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = "UPDATE memories SET content_sha256 = $sha, tokens_text = $tok WHERE memory_id = $id;";
+                upd.Parameters.AddWithValue("$sha", MemoryContentDigest.ComputeSha256(content));
+                upd.Parameters.AddWithValue("$tok", MemoryTokenizer.BuildTokensText(content));
+                upd.Parameters.AddWithValue("$id", memId);
+                await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class SqliteUnifiedMemoryPort(SqliteWorkerStore owner) : IMemoryStorePort
+    {
+        public async Task<IReadOnlyList<MemoryRecord>> ListMemoriesAsync(MemoryQueryFilter filter, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(filter);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+
+            var clauses = new List<string>
+            {
+                "tenant_id = $t",
+                "client_app_id = $c",
+                "account_id = $a",
+                "undone = 0"
+            };
+            cmd.Parameters.AddWithValue("$t", filter.OwnerPartition.TenantId);
+            cmd.Parameters.AddWithValue("$c", filter.OwnerPartition.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", filter.OwnerPartition.AccountId);
+
+            if (!filter.IncludeArchived)
+                clauses.Add("status = 'active'");
+
+            if (filter.Category.HasValue)
+            {
+                clauses.Add("category = $cat");
+                cmd.Parameters.AddWithValue("$cat", FormatCategory(filter.Category.Value));
+            }
+
+            if (filter.PinnedOnly == true)
+                clauses.Add("pinned = 1");
+
+            cmd.CommandText = $"""
+                SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                       category, content, content_sha256, pinned, pin_order, source_session_id, source_seq,
+                       sensitivity_level, auto_saved, time_zone_id, origin_anchors_json, status,
+                       superseded_by, consolidation_batch_id, archived_at_utc, tokens_text, created_at_utc, updated_at_utc
+                FROM memories
+                WHERE {string.Join(" AND ", clauses)}
+                ORDER BY updated_at_utc DESC, memory_id ASC;
+                """;
+
+            var list = new List<MemoryRecord>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                list.Add(ReadUnifiedMemory(reader));
+            return list;
+        }
+
+        public async Task<MemoryRecord?> GetMemoryByIdAsync(string memoryId, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                       category, content, content_sha256, pinned, pin_order, source_session_id, source_seq,
+                       sensitivity_level, auto_saved, time_zone_id, origin_anchors_json, status,
+                       superseded_by, consolidation_batch_id, archived_at_utc, tokens_text, created_at_utc, updated_at_utc
+                FROM memories
+                WHERE memory_id = $id AND undone = 0;
+                """;
+            cmd.Parameters.AddWithValue("$id", memoryId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadUnifiedMemory(reader) : null;
+        }
+
+        public async Task<IReadOnlyDictionary<string, MemoryRecord>> GetMemoriesByIdsAsync(IReadOnlyList<string> memoryIds, CancellationToken ct = default)
+        {
+            var map = new Dictionary<string, MemoryRecord>(StringComparer.Ordinal);
+            if (memoryIds is null || memoryIds.Count == 0)
+                return map;
+
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            var paramNames = new List<string>(memoryIds.Count);
+            for (var i = 0; i < memoryIds.Count; i++)
+            {
+                var p = $"$id{i}";
+                paramNames.Add(p);
+                cmd.Parameters.AddWithValue(p, memoryIds[i]);
+            }
+
+            cmd.CommandText = $"""
+                SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                       category, content, content_sha256, pinned, pin_order, source_session_id, source_seq,
+                       sensitivity_level, auto_saved, time_zone_id, origin_anchors_json, status,
+                       superseded_by, consolidation_batch_id, archived_at_utc, tokens_text, created_at_utc, updated_at_utc
+                FROM memories
+                WHERE undone = 0 AND memory_id IN ({string.Join(", ", paramNames)});
+                """;
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var rec = ReadUnifiedMemory(reader);
+                map[rec.MemoryId] = rec;
+            }
+            return map;
+        }
+
+        public async Task CreateMemoryAsync(MemoryRecord record, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, record.TenantId, record.AccountId, ct).ConfigureAwait(false);
+                await InsertUnifiedMemoryAsync(conn, tx, record, ct).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, record.TenantId, record.AccountId, ct).ConfigureAwait(false);
+
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE memories SET
+                        scope_kind = $sk, scope_id = $si, category = $cat, content = $content,
+                        content_sha256 = $sha, pinned = $pin, pin_order = $po,
+                        sensitivity_level = $sens, time_zone_id = $tz, origin_anchors_json = $anc,
+                        status = $status, superseded_by = $sup, consolidation_batch_id = $batch,
+                        archived_at_utc = $arch, tokens_text = $tok, updated_at_utc = $upd
+                    WHERE memory_id = $id AND undone = 0;
+                    """;
+                cmd.Parameters.AddWithValue("$id", record.MemoryId);
+                cmd.Parameters.AddWithValue("$sk", FormatScope(record.ScopeKind));
+                cmd.Parameters.AddWithValue("$si", record.ScopeId);
+                cmd.Parameters.AddWithValue("$cat", FormatCategory(record.Category));
+                cmd.Parameters.AddWithValue("$content", record.Content);
+                cmd.Parameters.AddWithValue("$sha", record.ContentSha256);
+                cmd.Parameters.AddWithValue("$pin", record.Pinned ? 1 : 0);
+                cmd.Parameters.AddWithValue("$po", record.PinOrder);
+                cmd.Parameters.AddWithValue("$sens", (int)record.SensitivityLevel);
+                cmd.Parameters.AddWithValue("$tz", record.TimeZoneId);
+                cmd.Parameters.AddWithValue("$anc", (object?)record.OriginAnchorsJson ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$status", FormatStatus(record.Status));
+                cmd.Parameters.AddWithValue("$sup", (object?)record.SupersededBy ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$batch", (object?)record.ConsolidationBatchId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$arch", record.ArchivedAtUtc.HasValue ? FormatUtc(record.ArchivedAtUtc.Value) : DBNull.Value);
+                cmd.Parameters.AddWithValue("$tok", record.TokensText);
+                cmd.Parameters.AddWithValue("$upd", FormatUtc(record.UpdatedAtUtc));
+                var changed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+                if (changed && record.Status != MemoryLifecycleStatus.Active)
+                {
+                    await using var delVec = conn.CreateCommand();
+                    delVec.Transaction = tx;
+                    delVec.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                    delVec.Parameters.AddWithValue("$id", record.MemoryId);
+                    await delVec.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                return changed ? record : null;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+                string? tenantId = null;
+                string? accountId = null;
+                await using (var find = conn.CreateCommand())
+                {
+                    find.Transaction = tx;
+                    find.CommandText = "SELECT tenant_id, account_id FROM memories WHERE memory_id = $id;";
+                    find.Parameters.AddWithValue("$id", memoryId);
+                    await using var reader = await find.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        tenantId = reader.GetString(0);
+                        accountId = reader.GetString(1);
+                    }
+                }
+
+                if (tenantId is null || accountId is null)
+                {
+                    await tx.RollbackAsync(ct).ConfigureAwait(false);
+                    return false;
+                }
+
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, tenantId, accountId, ct).ConfigureAwait(false);
+
+                // D-107 #4 / S-9: Deleting a merged product transitively purges all ArchivedSuperseded sources and their vectors.
+                const string cascadeCte = """
+                    WITH RECURSIVE cascade_ids(id) AS (
+                        SELECT $id
+                        UNION
+                        SELECT m.memory_id
+                        FROM memories m
+                        INNER JOIN cascade_ids c ON m.superseded_by = c.id
+                        WHERE m.status = 'archived_superseded'
+                    )
+                    """;
+
+                await using (var vcmd = conn.CreateCommand())
+                {
+                    vcmd.Transaction = tx;
+                    vcmd.CommandText = cascadeCte + " DELETE FROM memory_vectors WHERE memory_id IN (SELECT id FROM cascade_ids);";
+                    vcmd.Parameters.AddWithValue("$id", memoryId);
+                    await vcmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                int rows;
+                await using (var mcmd = conn.CreateCommand())
+                {
+                    mcmd.Transaction = tx;
+                    mcmd.CommandText = cascadeCte + " DELETE FROM memories WHERE memory_id IN (SELECT id FROM cascade_ids);";
+                    mcmd.Parameters.AddWithValue("$id", memoryId);
+                    rows = await mcmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                if (rows > 0)
+                    await CheckpointTruncateAsync(conn, ct).ConfigureAwait(false);
+                return rows > 0;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<IReadOnlyList<MemoryCandidateRecord>> ListCandidatesAsync(MemoryPartition ownerPartition, bool includeAllDesktopScopes = false, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                       category, content, reason, source_origin_kind, source_session_id, source_refs_json,
+                       sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
+                FROM memory_candidates
+                WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a
+                ORDER BY proposed_at_utc DESC, candidate_id ASC;
+                """;
+            cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
+            cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+
+            var list = new List<MemoryCandidateRecord>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                list.Add(ReadCandidate(reader));
+            return list;
+        }
+
+        public async Task<int> CountCandidatesAsync(MemoryPartition ownerPartition, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT COUNT(*) FROM memory_candidates
+                WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a;
+                """;
+            cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
+            cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+            return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+        }
+
+        public async Task<MemoryCandidateRecord?> GetCandidateByIdAsync(string candidateId, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                       category, content, reason, source_origin_kind, source_session_id, source_refs_json,
+                       sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
+                FROM memory_candidates
+                WHERE candidate_id = $id;
+                """;
+            cmd.Parameters.AddWithValue("$id", candidateId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadCandidate(reader) : null;
+        }
+
+        public async Task CreateCandidateAsync(MemoryCandidateRecord candidate, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(candidate);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, candidate.TenantId, candidate.AccountId, ct).ConfigureAwait(false);
+                await InsertCandidateAsync(conn, tx, candidate, ct).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<bool> CreateCandidateAtomicAsync(MemoryCandidateRecord candidate, int maxPerPartition, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(candidate);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, candidate.TenantId, candidate.AccountId, ct).ConfigureAwait(false);
+
+                await using (var countCmd = conn.CreateCommand())
+                {
+                    countCmd.Transaction = tx;
+                    countCmd.CommandText = """
+                        SELECT COUNT(*) FROM memory_candidates
+                        WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a;
+                        """;
+                    countCmd.Parameters.AddWithValue("$t", candidate.TenantId);
+                    countCmd.Parameters.AddWithValue("$c", candidate.ClientAppId);
+                    countCmd.Parameters.AddWithValue("$a", candidate.AccountId);
+                    var current = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+                    if (current >= maxPerPartition)
+                    {
+                        await tx.RollbackAsync(ct).ConfigureAwait(false);
+                        return false;
+                    }
+                }
+
+                await InsertCandidateAsync(conn, tx, candidate, ct).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        private static async Task InsertCandidateAsync(SqliteConnection conn, SqliteTransaction tx, MemoryCandidateRecord candidate, CancellationToken ct)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO memory_candidates (
+                    candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                    category, content, reason, source_origin_kind, source_session_id, source_refs_json,
+                    sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
+                ) VALUES (
+                    $id, $t, $c, $a, $sk, $si,
+                    $cat, $content, $reason, $origin, $sess, $refs,
+                    $sens, $tz, $anc, $prop
+                );
+                """;
+            cmd.Parameters.AddWithValue("$id", candidate.CandidateId);
+            cmd.Parameters.AddWithValue("$t", candidate.TenantId);
+            cmd.Parameters.AddWithValue("$c", candidate.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", candidate.AccountId);
+            cmd.Parameters.AddWithValue("$sk", FormatScope(candidate.ScopeKind));
+            cmd.Parameters.AddWithValue("$si", candidate.ScopeId);
+            cmd.Parameters.AddWithValue("$cat", FormatCategory(candidate.Category));
+            cmd.Parameters.AddWithValue("$content", candidate.Content);
+            cmd.Parameters.AddWithValue("$reason", candidate.Reason);
+            cmd.Parameters.AddWithValue("$origin", FormatOrigin(candidate.SourceOriginKind));
+            cmd.Parameters.AddWithValue("$sess", (object?)candidate.SourceSessionId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$refs", (object?)candidate.SourceRefsJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sens", (int)candidate.SensitivityLevel);
+            cmd.Parameters.AddWithValue("$tz", candidate.TimeZoneId);
+            cmd.Parameters.AddWithValue("$anc", (object?)candidate.OriginAnchorsJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$prop", FormatUtc(candidate.ProposedAtUtc));
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        public async Task<bool> DeleteCandidatePermanentlyAsync(string candidateId, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+                string? tenantId = null;
+                string? accountId = null;
+                await using (var find = conn.CreateCommand())
+                {
+                    find.Transaction = tx;
+                    find.CommandText = "SELECT tenant_id, account_id FROM memory_candidates WHERE candidate_id = $id;";
+                    find.Parameters.AddWithValue("$id", candidateId);
+                    await using var reader = await find.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        tenantId = reader.GetString(0);
+                        accountId = reader.GetString(1);
+                    }
+                }
+
+                if (tenantId is null || accountId is null)
+                {
+                    await tx.RollbackAsync(ct).ConfigureAwait(false);
+                    return false;
+                }
+
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, tenantId, accountId, ct).ConfigureAwait(false);
+
+                int deleted;
+                await using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "DELETE FROM memory_candidates WHERE candidate_id = $id;";
+                    cmd.Parameters.AddWithValue("$id", candidateId);
+                    deleted = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                if (deleted > 0)
+                    await CheckpointTruncateAsync(conn, ct).ConfigureAwait(false);
+                return deleted > 0;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<MemoryRecord?> PromoteCandidateAtomicallyAsync(string candidateId, MemoryRecord promotedMemory, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(promotedMemory);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, promotedMemory.TenantId, promotedMemory.AccountId, ct).ConfigureAwait(false);
+
+                int deleted;
+                await using (var del = conn.CreateCommand())
+                {
+                    del.Transaction = tx;
+                    del.CommandText = "DELETE FROM memory_candidates WHERE candidate_id = $id;";
+                    del.Parameters.AddWithValue("$id", candidateId);
+                    deleted = await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                // Probe W4: Single-winner atomic promotion — rollback and return null if concurrently consumed!
+                if (deleted != 1)
+                {
+                    await tx.RollbackAsync(ct).ConfigureAwait(false);
+                    return null;
+                }
+
+                await InsertUnifiedMemoryAsync(conn, tx, promotedMemory, ct).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                return promotedMemory;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public Task CommitConsolidationBatchAsync(ConsolidationBatchCommit commit, CancellationToken ct = default) =>
+            CommitConsolidationBatchesAsync([commit], ct);
+
+        public async Task<bool> CommitConsolidationBatchesAsync(IReadOnlyList<ConsolidationBatchCommit> commits, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(commits);
+            if (commits.Count == 0) return true;
+
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(
+                    conn, tx, commits[0].MergedRecord.TenantId, commits[0].MergedRecord.AccountId, ct).ConfigureAwait(false);
+
+                foreach (var commit in commits)
+                {
+                    if (commit.ExpectedSources is { Count: > 0 } expectations)
+                    {
+                        foreach (var exp in expectations)
+                        {
+                            await using var check = conn.CreateCommand();
+                            check.Transaction = tx;
+                            check.CommandText = "SELECT status, pinned, undone, content_sha256 FROM memories WHERE memory_id = $id;";
+                            check.Parameters.AddWithValue("$id", exp.MemoryId);
+                            await using var r = await check.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                            if (!await r.ReadAsync(ct).ConfigureAwait(false) ||
+                                !string.Equals(r.GetString(0), "active", StringComparison.OrdinalIgnoreCase) ||
+                                r.GetInt64(1) != 0 ||
+                                r.GetInt64(2) != 0 ||
+                                !string.Equals(r.GetString(3), exp.ExpectedContentSha256, StringComparison.Ordinal))
+                            {
+                                await r.CloseAsync().ConfigureAwait(false);
+                                await tx.RollbackAsync(ct).ConfigureAwait(false);
+                                return false;
+                            }
+                        }
+                    }
+
+                    await InsertOrReplaceUnifiedMemoryAsync(conn, tx, commit.MergedRecord, ct).ConfigureAwait(false);
+
+                    foreach (var srcId in commit.SupersededMemoryIds)
+                    {
+                        await using (var upd = conn.CreateCommand())
+                        {
+                            upd.Transaction = tx;
+                            // Keep `updated_at_utc` unchanged during archive transition (matches LIFO restore invariant).
+                            upd.CommandText = """
+                                UPDATE memories SET
+                                    status = 'archived_superseded',
+                                    superseded_by = $sup,
+                                    consolidation_batch_id = $batch,
+                                    archived_at_utc = $arch
+                                WHERE memory_id = $id AND status = 'active' AND pinned = 0 AND undone = 0;
+                                """;
+                            upd.Parameters.AddWithValue("$sup", commit.MergedRecord.MemoryId);
+                            upd.Parameters.AddWithValue("$batch", commit.BatchId);
+                            upd.Parameters.AddWithValue("$arch", FormatUtc(commit.ArchivedAtUtc));
+                            upd.Parameters.AddWithValue("$id", srcId);
+                            if (await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+                            {
+                                await tx.RollbackAsync(ct).ConfigureAwait(false);
+                                return false;
+                            }
+                        }
+
+                        // R-7 §3: Immediately purge vector rows of soft-archived entries.
+                        await using (var delVec = conn.CreateCommand())
+                        {
+                            delVec.Transaction = tx;
+                            delVec.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                            delVec.Parameters.AddWithValue("$id", srcId);
+                            await delVec.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<IReadOnlyList<MemoryRecord>> ListArchivedByBatchAsync(MemoryPartition ownerPartition, string batchId, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                       category, content, content_sha256, pinned, pin_order, source_session_id, source_seq,
+                       sensitivity_level, auto_saved, time_zone_id, origin_anchors_json, status,
+                       superseded_by, consolidation_batch_id, archived_at_utc, tokens_text, created_at_utc, updated_at_utc
+                FROM memories
+                WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a
+                  AND status = 'archived_superseded' AND consolidation_batch_id = $batch
+                ORDER BY created_at_utc ASC, memory_id ASC;
+                """;
+            cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
+            cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+            cmd.Parameters.AddWithValue("$batch", batchId);
+
+            var list = new List<MemoryRecord>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                list.Add(ReadUnifiedMemory(reader));
+            return list;
+        }
+
+        public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
+            CommitConsolidationRestoresAsync([restore], ct);
+
+        public async Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(restores);
+            if (restores.Count == 0) return;
+
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+                // Resolve owning (tenant_id, account_id) inside the transaction to enforce R-9 write gate.
+                string? probeId = restores[0].RestoreSourceMemoryIds.FirstOrDefault() ?? restores[0].MergedMemoryId;
+                if (!string.IsNullOrWhiteSpace(probeId))
+                {
+                    await using var find = conn.CreateCommand();
+                    find.Transaction = tx;
+                    find.CommandText = "SELECT tenant_id, account_id FROM memories WHERE memory_id = $id;";
+                    find.Parameters.AddWithValue("$id", probeId);
+                    await using var reader = await find.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                    if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        var tid = reader.GetString(0);
+                        var aid = reader.GetString(1);
+                        await reader.CloseAsync().ConfigureAwait(false);
+                        await SqliteWorkerStore.EnsureAccountAcceptsWritesAsync(conn, tx, tid, aid, ct).ConfigureAwait(false);
+                    }
+                }
+
+                foreach (var restore in restores)
+                {
+                    if (restore.DeleteMergedProduct && !string.IsNullOrWhiteSpace(restore.MergedMemoryId))
+                    {
+                        await using (var delVec = conn.CreateCommand())
+                        {
+                            delVec.Transaction = tx;
+                            delVec.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                            delVec.Parameters.AddWithValue("$id", restore.MergedMemoryId);
+                            await delVec.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        }
+                        await using (var delMerged = conn.CreateCommand())
+                        {
+                            delMerged.Transaction = tx;
+                            delMerged.CommandText = "DELETE FROM memories WHERE memory_id = $id;";
+                            delMerged.Parameters.AddWithValue("$id", restore.MergedMemoryId);
+                            await delMerged.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    foreach (var srcId in restore.RestoreSourceMemoryIds)
+                    {
+                        await using var upd = conn.CreateCommand();
+                        upd.Transaction = tx;
+                        // Preserve `updated_at_utc` across restore so chained LIFO restores do not falsely flag manual edit.
+                        upd.CommandText = """
+                            UPDATE memories SET
+                                status = 'active',
+                                superseded_by = NULL,
+                                consolidation_batch_id = NULL,
+                                archived_at_utc = NULL
+                            WHERE memory_id = $id AND consolidation_batch_id = $batch;
+                            """;
+                        upd.Parameters.AddWithValue("$id", srcId);
+                        upd.Parameters.AddWithValue("$batch", restore.BatchId);
+                        await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    }
+                }
+
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<int> PurgeExpiredArchivesAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    DELETE FROM memories
+                    WHERE status = 'archived_superseded'
+                      AND archived_at_utc IS NOT NULL
+                      AND archived_at_utc <= $cutoff;
+                    """;
+                cmd.Parameters.AddWithValue("$cutoff", FormatUtc(cutoffUtc));
+                var purged = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                if (purged > 0)
+                    await CheckpointTruncateAsync(conn, ct).ConfigureAwait(false);
+                return purged;
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(vector);
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    INSERT INTO memory_vectors (
+                        memory_id, embedding_provider, embedding_model_id, vector_dim, vector_blob,
+                        content_sha256, updated_at_utc
+                    ) VALUES (
+                        $id, $prov, $model, $dim, $blob,
+                        $sha, $upd
+                    )
+                    ON CONFLICT(memory_id, embedding_provider, embedding_model_id, vector_dim) DO UPDATE SET
+                        vector_blob = excluded.vector_blob,
+                        content_sha256 = excluded.content_sha256,
+                        updated_at_utc = excluded.updated_at_utc;
+                    """;
+                cmd.Parameters.AddWithValue("$id", vector.MemoryId);
+                cmd.Parameters.AddWithValue("$prov", vector.EmbeddingProvider);
+                cmd.Parameters.AddWithValue("$model", vector.EmbeddingModelId);
+                cmd.Parameters.AddWithValue("$dim", vector.VectorDim);
+                cmd.Parameters.AddWithValue("$blob", EncodeFloats(vector.Vector));
+                cmd.Parameters.AddWithValue("$sha", vector.ContentSha256);
+                cmd.Parameters.AddWithValue("$upd", FormatUtc(vector.UpdatedAtUtc));
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task DeleteVectorsForMemoryAsync(string memoryId, CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $id;";
+                cmd.Parameters.AddWithValue("$id", memoryId);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        public async Task<IReadOnlyList<MemoryVectorRecord>> ListActiveVectorsAsync(
+            MemoryPartition ownerPartition,
+            string embeddingProvider,
+            string embeddingModelId,
+            int vectorDim,
+            CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            // R-5 §2, A-12: Strictly join Active memories with exact (provider, model_id, vector_dim) & matching content_sha256!
+            cmd.CommandText = """
+                SELECT v.memory_id, v.embedding_provider, v.embedding_model_id, v.vector_dim, v.vector_blob,
+                       v.content_sha256, v.updated_at_utc
+                FROM memory_vectors v
+                INNER JOIN memories m ON m.memory_id = v.memory_id
+                WHERE m.tenant_id = $t AND m.client_app_id = $c AND m.account_id = $a
+                  AND v.embedding_provider = $prov AND v.embedding_model_id = $model AND v.vector_dim = $dim
+                  AND m.status = 'active' AND m.undone = 0 AND m.content_sha256 = v.content_sha256;
+                """;
+            cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
+            cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+            cmd.Parameters.AddWithValue("$prov", embeddingProvider);
+            cmd.Parameters.AddWithValue("$model", embeddingModelId);
+            cmd.Parameters.AddWithValue("$dim", vectorDim);
+
+            var list = new List<MemoryVectorRecord>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var dim = reader.GetInt32(3);
+                var blob = (byte[])reader.GetValue(4);
+                var vec = DecodeFloats(blob, dim);
+                if (vec.Length == dim)
+                {
+                    list.Add(new MemoryVectorRecord(
+                        MemoryId: reader.GetString(0),
+                        EmbeddingProvider: reader.GetString(1),
+                        EmbeddingModelId: reader.GetString(2),
+                        VectorDim: dim,
+                        Vector: vec,
+                        ContentSha256: reader.GetString(5),
+                        UpdatedAtUtc: ParseUtc(reader.GetString(6))));
+                }
+            }
+            return list;
+        }
+
+        public async Task<MemoryPurgeReceipt> PurgePartitionDataAsync(
+            string tenantId,
+            string? clientAppId,
+            string accountId,
+            CancellationToken ct = default)
+        {
+            await owner.InitializeAsync(ct).ConfigureAwait(false);
+            await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = await owner.OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+                var clientClause = clientAppId is null ? string.Empty : " AND client_app_id = $c";
+
+                int delVectors;
+                await using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = $"DELETE FROM memory_vectors WHERE memory_id IN (SELECT memory_id FROM memories WHERE tenant_id = $t AND account_id = $a{clientClause});";
+                    cmd.Parameters.AddWithValue("$t", tenantId);
+                    cmd.Parameters.AddWithValue("$a", accountId);
+                    if (clientAppId is not null) cmd.Parameters.AddWithValue("$c", clientAppId);
+                    delVectors = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                int delCandidates;
+                await using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = $"DELETE FROM memory_candidates WHERE tenant_id = $t AND account_id = $a{clientClause};";
+                    cmd.Parameters.AddWithValue("$t", tenantId);
+                    cmd.Parameters.AddWithValue("$a", accountId);
+                    if (clientAppId is not null) cmd.Parameters.AddWithValue("$c", clientAppId);
+                    delCandidates = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                int delArchived;
+                await using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = $"DELETE FROM memories WHERE tenant_id = $t AND account_id = $a{clientClause} AND status = 'archived_superseded';";
+                    cmd.Parameters.AddWithValue("$t", tenantId);
+                    cmd.Parameters.AddWithValue("$a", accountId);
+                    if (clientAppId is not null) cmd.Parameters.AddWithValue("$c", clientAppId);
+                    delArchived = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                int delMemories;
+                await using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = $"DELETE FROM memories WHERE tenant_id = $t AND account_id = $a{clientClause};";
+                    cmd.Parameters.AddWithValue("$t", tenantId);
+                    cmd.Parameters.AddWithValue("$a", accountId);
+                    if (clientAppId is not null) cmd.Parameters.AddWithValue("$c", clientAppId);
+                    delMemories = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                }
+
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+                await CheckpointTruncateAsync(conn, ct).ConfigureAwait(false);
+                return new MemoryPurgeReceipt(
+                    TenantId: tenantId,
+                    ClientAppId: clientAppId,
+                    AccountId: accountId,
+                    DeletedMemories: delMemories,
+                    DeletedCandidates: delCandidates,
+                    DeletedArchived: delArchived,
+                    DeletedVectors: delVectors,
+                    PurgedAtUtc: owner.clock.GetUtcNow());
+            }
+            finally
+            {
+                owner.writeGate.Release();
+            }
+        }
+
+        private static async Task InsertUnifiedMemoryAsync(SqliteConnection conn, SqliteTransaction tx, MemoryRecord r, CancellationToken ct)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO memories (
+                    memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                    category, content, content_sha256, pinned, pin_order, source_session_id, source_seq,
+                    sensitivity_level, auto_saved, undone, time_zone_id, origin_anchors_json, status,
+                    superseded_by, consolidation_batch_id, archived_at_utc, tokens_text, created_at_utc, updated_at_utc
+                ) VALUES (
+                    $id, $t, $c, $a, $sk, $si,
+                    $cat, $content, $sha, $pin, $po, $sess, $sseq,
+                    $sens, $auto, 0, $tz, $anc, $status,
+                    $sup, $batch, $arch, $tok, $cre, $upd
+                );
+                """;
+            BindMemoryParams(cmd, r);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        private static async Task InsertOrReplaceUnifiedMemoryAsync(SqliteConnection conn, SqliteTransaction tx, MemoryRecord r, CancellationToken ct)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO memories (
+                    memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                    category, content, content_sha256, pinned, pin_order, source_session_id, source_seq,
+                    sensitivity_level, auto_saved, undone, time_zone_id, origin_anchors_json, status,
+                    superseded_by, consolidation_batch_id, archived_at_utc, tokens_text, created_at_utc, updated_at_utc
+                ) VALUES (
+                    $id, $t, $c, $a, $sk, $si,
+                    $cat, $content, $sha, $pin, $po, $sess, $sseq,
+                    $sens, $auto, 0, $tz, $anc, $status,
+                    $sup, $batch, $arch, $tok, $cre, $upd
+                );
+                """;
+            BindMemoryParams(cmd, r);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        private static void BindMemoryParams(SqliteCommand cmd, MemoryRecord r)
+        {
+            cmd.Parameters.AddWithValue("$id", r.MemoryId);
+            cmd.Parameters.AddWithValue("$t", r.TenantId);
+            cmd.Parameters.AddWithValue("$c", r.ClientAppId);
+            cmd.Parameters.AddWithValue("$a", r.AccountId);
+            cmd.Parameters.AddWithValue("$sk", FormatScope(r.ScopeKind));
+            cmd.Parameters.AddWithValue("$si", r.ScopeId);
+            cmd.Parameters.AddWithValue("$cat", FormatCategory(r.Category));
+            cmd.Parameters.AddWithValue("$content", r.Content);
+            cmd.Parameters.AddWithValue("$sha", r.ContentSha256);
+            cmd.Parameters.AddWithValue("$pin", r.Pinned ? 1 : 0);
+            cmd.Parameters.AddWithValue("$po", r.PinOrder);
+            cmd.Parameters.AddWithValue("$sess", (object?)r.SourceSessionId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sseq", (object?)r.SourceSeq ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sens", (int)r.SensitivityLevel);
+            cmd.Parameters.AddWithValue("$auto", r.AutoSaved ? 1 : 0);
+            cmd.Parameters.AddWithValue("$tz", r.TimeZoneId);
+            cmd.Parameters.AddWithValue("$anc", (object?)r.OriginAnchorsJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$status", FormatStatus(r.Status));
+            cmd.Parameters.AddWithValue("$sup", (object?)r.SupersededBy ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$batch", (object?)r.ConsolidationBatchId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$arch", r.ArchivedAtUtc.HasValue ? FormatUtc(r.ArchivedAtUtc.Value) : DBNull.Value);
+            cmd.Parameters.AddWithValue("$tok", r.TokensText);
+            cmd.Parameters.AddWithValue("$cre", FormatUtc(r.CreatedAtUtc));
+            cmd.Parameters.AddWithValue("$upd", FormatUtc(r.UpdatedAtUtc));
+        }
+
+        private static MemoryRecord ReadUnifiedMemory(SqliteDataReader r) =>
+            new(
+                MemoryId: r.GetString(0),
+                TenantId: r.GetString(1),
+                ClientAppId: r.GetString(2),
+                AccountId: r.GetString(3),
+                ScopeKind: ParseScope(r.GetString(4)),
+                ScopeId: r.GetString(5),
+                Category: ParseCategory(r.GetString(6)),
+                Content: r.GetString(7),
+                ContentSha256: r.GetString(8),
+                Pinned: r.GetInt64(9) != 0,
+                PinOrder: r.GetInt32(10),
+                SourceSessionId: r.IsDBNull(11) ? null : r.GetString(11),
+                SourceSeq: r.IsDBNull(12) ? null : r.GetInt64(12),
+                SensitivityLevel: (SensitivityLevel)r.GetInt32(13),
+                AutoSaved: r.GetInt64(14) != 0,
+                TimeZoneId: r.GetString(15),
+                OriginAnchorsJson: r.IsDBNull(16) ? null : r.GetString(16),
+                Status: ParseStatus(r.GetString(17)),
+                SupersededBy: r.IsDBNull(18) ? null : r.GetString(18),
+                ConsolidationBatchId: r.IsDBNull(19) ? null : r.GetString(19),
+                ArchivedAtUtc: r.IsDBNull(20) ? null : ParseUtc(r.GetString(20)),
+                TokensText: r.GetString(21),
+                CreatedAtUtc: ParseUtc(r.GetString(22)),
+                UpdatedAtUtc: ParseUtc(r.GetString(23)));
+
+        private static MemoryCandidateRecord ReadCandidate(SqliteDataReader r) =>
+            new(
+                CandidateId: r.GetString(0),
+                TenantId: r.GetString(1),
+                ClientAppId: r.GetString(2),
+                AccountId: r.GetString(3),
+                ScopeKind: ParseScope(r.GetString(4)),
+                ScopeId: r.GetString(5),
+                Category: ParseCategory(r.GetString(6)),
+                Content: r.GetString(7),
+                Reason: r.GetString(8),
+                SourceOriginKind: ParseOrigin(r.GetString(9)),
+                SourceSessionId: r.IsDBNull(10) ? null : r.GetString(10),
+                SourceRefsJson: r.IsDBNull(11) ? null : r.GetString(11),
+                SensitivityLevel: (SensitivityLevel)r.GetInt32(12),
+                TimeZoneId: r.GetString(13),
+                OriginAnchorsJson: r.IsDBNull(14) ? null : r.GetString(14),
+                ProposedAtUtc: ParseUtc(r.GetString(15)));
+
+        private static string FormatScope(MemoryScopeKind s) => s == MemoryScopeKind.Project ? "project" : "global";
+        private static MemoryScopeKind ParseScope(string s) => string.Equals(s, "project", StringComparison.OrdinalIgnoreCase) ? MemoryScopeKind.Project : MemoryScopeKind.Global;
+
+        internal static string FormatCategory(MemoryCategory c) => c switch
+        {
+            MemoryCategory.Preference => "preference",
+            MemoryCategory.Lesson => "lesson",
+            MemoryCategory.Status => "status",
+            _ => "context"
+        };
+
+        internal static MemoryCategory ParseCategory(string s) => s.ToLowerInvariant() switch
+        {
+            "preference" => MemoryCategory.Preference,
+            "lesson" => MemoryCategory.Lesson,
+            "status" => MemoryCategory.Status,
+            _ => MemoryCategory.Context
+        };
+
+        internal static string FormatStatus(MemoryLifecycleStatus s) => s switch
+        {
+            MemoryLifecycleStatus.PendingCandidate => "pending_candidate",
+            MemoryLifecycleStatus.ArchivedSuperseded => "archived_superseded",
+            _ => "active"
+        };
+
+        internal static MemoryLifecycleStatus ParseStatus(string s) => s.ToLowerInvariant() switch
+        {
+            "pending_candidate" => MemoryLifecycleStatus.PendingCandidate,
+            "archived_superseded" => MemoryLifecycleStatus.ArchivedSuperseded,
+            _ => MemoryLifecycleStatus.Active
+        };
+
+        private static string FormatOrigin(MemorySourceOriginKind o) => o switch
+        {
+            MemorySourceOriginKind.ToolOrExternal => "tool_or_external",
+            MemorySourceOriginKind.Mixed => "mixed",
+            _ => "user_multi_turn"
+        };
+
+        private static byte[] EncodeFloats(float[] vector)
+        {
+            var bytes = new byte[vector.Length * sizeof(float)];
+            Buffer.BlockCopy(vector, 0, bytes, 0, bytes.Length);
+            return bytes;
+        }
+
+        private static float[] DecodeFloats(byte[] bytes, int expectedDim)
+        {
+            if (expectedDim <= 0 || bytes.Length != expectedDim * sizeof(float))
+                return [];
+            var result = new float[expectedDim];
+            Buffer.BlockCopy(bytes, 0, result, 0, bytes.Length);
+            return result;
+        }
+
+        private static MemorySourceOriginKind ParseOrigin(string s) => s.ToLowerInvariant() switch
+        {
+            "tool_or_external" => MemorySourceOriginKind.ToolOrExternal,
+            "mixed" => MemorySourceOriginKind.Mixed,
+            _ => MemorySourceOriginKind.UserMultiTurn
+        };
+    }
+}
