@@ -768,6 +768,8 @@ public sealed partial class AgentDesk
                 if (string.IsNullOrWhiteSpace(input.MemoryId)) throw new DeskError("BAD_INPUT");
                 var existing = Memory.Store.GetMemoryByIdAsync(input.MemoryId).GetAwaiter().GetResult()
                     ?? throw new DeskError("NO_SESSION");
+                if (existing.Status != MemoryLifecycleStatus.Active)
+                    return new { ok = false, errorCode = "MEMORY_ARCHIVED", error = "归档记忆只读，请先还原整理批次。" };
                 var nextContent = input.Content != null ? Wire.Plain(input.Content, 8000).Trim() : existing.Content;
                 var nextCategory = input.Category != null
                     ? DesktopMemoryTools.ParseCategory(input.Category, existing.Category)
@@ -817,7 +819,8 @@ public sealed partial class AgentDesk
                 };
                 if (updated.Pinned && WouldExceedPinnedBudget(activePartition, updated))
                     return new { ok = false, errorCode = "PINNED_BUDGET_EXCEEDED", error = "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。" };
-                Memory.Store.UpdateMemoryAsync(updated).GetAwaiter().GetResult();
+                if (Memory.Store.UpdateMemoryAsync(updated, expectedUpdatedAt: existing.UpdatedAtUtc).GetAwaiter().GetResult() is null)
+                    return new { ok = false, errorCode = "MEMORY_CHANGED", error = "记忆已更改，请刷新后重试。" };
                 return new { ok = true, memory = FormatMemoryDto(updated) };
             }
 

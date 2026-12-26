@@ -79,7 +79,7 @@ public sealed class SessionArchiveSearchService(ISessionArchiveSource source) : 
             return new PastSessionSearchResult([], 0, emptyRendered, CoreDigest.Utf8ByteCount(emptyRendered), false, SensitivityLevel.Public);
         }
 
-        var rawQueryTokens = MemoryTokenizer.Tokenize(request.Query);
+        var rawQueryTokens = MemoryTokenizer.TokenizeQuery(request.Query);
         var rawHasBigram = rawQueryTokens.Any(MemoryTokenizer.IsCjkBigram);
         var rawHasAscii = rawQueryTokens.Any(t => t.Length > 0 && !MemoryTokenizer.IsCjkChar(t[0]));
         var uniqueQueryTerms = rawQueryTokens

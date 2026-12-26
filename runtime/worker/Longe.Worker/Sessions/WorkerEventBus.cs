@@ -35,6 +35,8 @@ public enum WorkerCursorMode
 /// <summary>Identity of an event stream subscriber / restricted event audience (R-1: TenantId, ClientAppId, AccountId).</summary>
 public sealed record WorkerEventAudience(string TenantId, string ClientAppId, string AccountId);
 
+internal sealed record MemoryEventReference(string Id, DateTimeOffset Version);
+
 public sealed record WorkerSessionEvent(
     long EventSeq,
     string SessionId,
@@ -43,6 +45,9 @@ public sealed record WorkerSessionEvent(
     string DataJson,
     WorkerEventAudience? Audience = null)
 {
+    // Only the key and version live in the bus. The HTTP boundary resolves the current owned row.
+    internal MemoryEventReference? MemoryReference { get; init; }
+
     public bool IsVisibleTo(WorkerEventAudience subscriber) => Audience is null || Audience == subscriber;
 }
 
@@ -93,6 +98,22 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
     private readonly int maxIdleStreams = Math.Max(0, options?.MaxIdleStreams ?? 1000);
     private readonly ConcurrentDictionary<string, SessionStreamState> streams = new(StringComparer.Ordinal);
 
+    // Bound the number of locks regardless of the number of accounts. These serialize only
+    // deletion/consumption, registration and the start of delivery for the same audience.
+    private readonly SemaphoreSlim[] memoryGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    internal async Task<IDisposable> EnterMemoryAsync(WorkerEventAudience audience, CancellationToken ct)
+    {
+        var gate = memoryGates[(uint)audience.GetHashCode() % (uint)memoryGates.Length];
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        return new MemoryLease(gate);
+    }
+
+    private sealed class MemoryLease(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
     // Highest sequence of any dropped stream. A stream created later continues above it, so a cursor from the dropped
     // one can only match when nothing was missed, and resyncs otherwise.
     private long droppedThroughSeq;
@@ -100,12 +121,19 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
     /// <summary>Random per-process epoch; changes on every restart because sequences are not persisted (R-2 §2).</summary>
     public string Epoch { get; } = Guid.NewGuid().ToString("N")[..12];
 
-    public WorkerSessionEvent Publish(string sessionId, string eventType, string dataJson, WorkerEventAudience? audience = null)
+    public WorkerSessionEvent Publish(string sessionId, string eventType, string dataJson, WorkerEventAudience? audience = null) =>
+        PublishCore(sessionId, eventType, dataJson, audience, null);
+
+    internal WorkerSessionEvent PublishMemory(string sessionId, string eventType, WorkerEventAudience audience, MemoryEventReference reference) =>
+        PublishCore(sessionId, eventType, "{}", audience, reference);
+
+    private WorkerSessionEvent PublishCore(
+        string sessionId, string eventType, string dataJson, WorkerEventAudience? audience, MemoryEventReference? reference)
     {
         while (true)
         {
             var state = Open(sessionId);
-            if (state.Publish(sessionId, eventType, dataJson, clock.GetUtcNow(), audience) is { } published)
+            if (state.Publish(sessionId, eventType, dataJson, clock.GetUtcNow(), audience, reference) is { } published)
                 return published;
             streams.TryRemove(new KeyValuePair<string, SessionStreamState>(sessionId, state));
         }
@@ -199,7 +227,7 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
     {
         private readonly object sync = new();
         private readonly LinkedList<WorkerSessionEvent> buffer = new();
-        private readonly Dictionary<Guid, (Channel<WorkerSessionEvent> Channel, WorkerEventAudience Identity)> subscribers = new();
+        private readonly Dictionary<Guid, PendingEvents> subscribers = new();
         private long nextSeq = firstSeqAfter;
         private long evictedThroughSeq = firstSeqAfter;
         private DateTimeOffset lastActivityUtc = createdAtUtc;
@@ -258,11 +286,15 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                     }
                     node = next;
                 }
+
+                // A slow subscriber can still have an entry already evicted from the replay window.
+                foreach (var subscriber in subscribers.Values)
+                    subscriber.Purge(predicate);
             }
             return removed;
         }
 
-        public WorkerSessionEvent? Publish(string sessionId, string eventType, string dataJson, DateTimeOffset timestampUtc, WorkerEventAudience? audience)
+        public WorkerSessionEvent? Publish(string sessionId, string eventType, string dataJson, DateTimeOffset timestampUtc, WorkerEventAudience? audience, MemoryEventReference? reference)
         {
             WorkerSessionEvent evt;
 
@@ -272,7 +304,10 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                     return null;
                 lastActivityUtc = timestampUtc;
                 nextSeq++;
-                evt = new WorkerSessionEvent(nextSeq, sessionId, eventType, timestampUtc, dataJson, audience);
+                evt = new WorkerSessionEvent(nextSeq, sessionId, eventType, timestampUtc, dataJson, audience)
+                {
+                    MemoryReference = reference
+                };
                 buffer.AddLast(evt);
                 while (buffer.Count > maxBuffered)
                 {
@@ -292,11 +327,7 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
         public WorkerEventSubscription? Subscribe(long afterSeq, bool forceResync, string epoch, WorkerEventAudience subscriber, TimeProvider clock)
         {
             var id = Guid.NewGuid();
-            var channel = Channel.CreateUnbounded<WorkerSessionEvent>(new UnboundedChannelOptions
-            {
-                SingleReader = true,
-                SingleWriter = false
-            });
+            var pending = new PendingEvents(subscriber);
 
             WorkerCursorMode mode;
             long headSeq;
@@ -328,16 +359,17 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                     }
                 }
 
-                subscribers[id] = (channel, subscriber);
+                pending.Backfill.Set(backfill);
+                subscribers[id] = pending;
             }
 
             return new WorkerEventSubscription(
                 Mode: mode,
                 Epoch: epoch,
                 CurrentHeadSeq: headSeq,
-                BackfillEvents: backfill,
-                LiveEvents: channel.Reader,
-                UnsubscribeHandle: new Unsubscriber(this, id, channel, clock));
+                BackfillEvents: pending.Backfill,
+                LiveEvents: pending,
+                UnsubscribeHandle: new Unsubscriber(this, id, pending.Channel, clock));
         }
 
         private void Unsubscribe(Guid id, Channel<WorkerSessionEvent> channel, DateTimeOffset now)
@@ -348,6 +380,49 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                 lastActivityUtc = now;
             }
             channel.Writer.TryComplete();
+        }
+
+        private sealed class BackfillView : IReadOnlyList<WorkerSessionEvent>
+        {
+            private WorkerSessionEvent[] current = [];
+            public void Set(IEnumerable<WorkerSessionEvent> events) => Volatile.Write(ref current, events.ToArray());
+            public int Count => Volatile.Read(ref current).Length;
+            public WorkerSessionEvent this[int index] => Volatile.Read(ref current)[index];
+            public IEnumerator<WorkerSessionEvent> GetEnumerator() =>
+                ((IEnumerable<WorkerSessionEvent>)Volatile.Read(ref current)).GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        // Publishing and purging are ordered by the stream lock. Keep the reader out only during
+        // the synchronous drain, never while waiting for a frame, doing DB I/O or writing HTTP.
+        private sealed class PendingEvents(WorkerEventAudience identity) : ChannelReader<WorkerSessionEvent>
+        {
+            private readonly object readGate = new();
+            public WorkerEventAudience Identity => identity;
+            public BackfillView Backfill { get; } = new();
+            public Channel<WorkerSessionEvent> Channel { get; } = System.Threading.Channels.Channel.CreateUnbounded<WorkerSessionEvent>();
+            public override Task Completion => Channel.Reader.Completion;
+            public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) =>
+                Channel.Reader.WaitToReadAsync(cancellationToken);
+
+            public override bool TryRead([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out WorkerSessionEvent item)
+            {
+                lock (readGate)
+                    return Channel.Reader.TryRead(out item);
+            }
+
+            public void Purge(Func<WorkerSessionEvent, bool> predicate)
+            {
+                if (Backfill.Any(predicate))
+                    Backfill.Set(Backfill.Where(evt => !predicate(evt)));
+                lock (readGate)
+                {
+                    var count = Channel.Reader.Count;
+                    for (var i = 0; i < count && Channel.Reader.TryRead(out var evt); i++)
+                        if (!predicate(evt))
+                            Channel.Writer.TryWrite(evt);
+                }
+            }
         }
 
         private sealed class Unsubscriber(SessionStreamState state, Guid id, Channel<WorkerSessionEvent> channel, TimeProvider clock) : IDisposable

@@ -544,7 +544,11 @@ import Formal
 #print axioms Formal.MemoryPolicy.consolidation_denies_low_trust_model
 #print axioms Formal.MemoryPolicy.restore_denies_superseded_merged_product
 #print axioms Formal.MemoryPolicy.restore_requires_confirmation_if_modified
+#print axioms Formal.MemoryPolicy.expansion_closed
+#print axioms Formal.MemoryPolicy.expansion_sound
+#print axioms Formal.MemoryPolicy.archived_sources_exact
 #print axioms Formal.MemoryPolicy.physical_purge_cascade_unreachable
+#print axioms Formal.MemoryPolicy.physical_purge_preserves_unrelated
 #print axioms Formal.MemoryPolicy.offboarding_purge_account_unreachable
 #print axioms Formal.MemoryPolicy.offboarding_purge_preserves_other_accounts
 

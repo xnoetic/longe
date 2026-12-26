@@ -156,7 +156,9 @@ public static class WorkerApplication
             sp.GetService<IEmbeddingProviderPort>(),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<WorkerMemoryVectorOptions>(),
-            sp.GetService<WorkerModelPoolService>()));
+            sp.GetService<WorkerModelPoolService>(),
+            sp.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default,
+            sp.GetRequiredService<WorkerActiveCallRegistry>()));
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
@@ -389,6 +391,7 @@ public static class WorkerApplication
             WorkerTokenAuthenticator auth,
             WorkerSessionService sessions,
             WorkerAccessChangeSignal accessChanges,
+            WorkerMemoryService memories,
             WorkerEventBusOptions busOptions,
             TimeProvider clock,
             CancellationToken ct) =>
@@ -425,12 +428,23 @@ public static class WorkerApplication
 
             // R-1, R-9: Opening the stream proves nothing about later. The right to read is checked again before every frame;
             // false ends the stream, and the page reconnects with its cursor after renewing its token.
-            async Task<bool> SendAsync(long? seq, string eventType, string dataJson)
+            async Task<bool> SendAsync(long? seq, string eventType, string dataJson, WorkerSessionEvent? evt = null)
             {
-                if (clock.GetUtcNow() > a.ValidUntilUtc || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
-                    return false;
-                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, seq, eventType, dataJson, ct).ConfigureAwait(false);
-                return true;
+                Task<bool> MayReadAsync() => clock.GetUtcNow() > a.ValidUntilUtc
+                    ? Task.FromResult(false)
+                    : sessions.MayReadAsync(a.Principal!, id, ct);
+
+                async Task<bool> StartWriteAsync(string payload)
+                {
+                    if (clock.GetUtcNow() > a.ValidUntilUtc)
+                        return false;
+                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, seq, eventType, payload, ct).ConfigureAwait(false);
+                    return true;
+                }
+
+                return evt?.MemoryReference is not null
+                    ? await memories.SendNoticeAsync(a.Principal!, evt, MayReadAsync, StartWriteAsync, ct).ConfigureAwait(false)
+                    : await MayReadAsync().ConfigureAwait(false) && await StartWriteAsync(dataJson).ConfigureAwait(false);
             }
 
             try
@@ -463,7 +477,7 @@ public static class WorkerApplication
 
                     foreach (var evt in subscription.BackfillEvents)
                     {
-                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson, evt).ConfigureAwait(false))
                             return;
                         lastSentSeq = evt.EventSeq;
                     }
@@ -477,7 +491,7 @@ public static class WorkerApplication
                     {
                         if (evt.EventSeq <= lastSentSeq)
                             continue;
-                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson, evt).ConfigureAwait(false))
                             return;
                         lastSentSeq = evt.EventSeq;
                     }

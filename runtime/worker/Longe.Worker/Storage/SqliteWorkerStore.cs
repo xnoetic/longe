@@ -1809,7 +1809,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.CommandText = """
                 UPDATE memories
                 SET content = $content, content_sha256 = $sha, tokens_text = $tok, updated_at_utc = $now
-                WHERE memory_id = $mid AND undone = 0
+                WHERE memory_id = $mid AND undone = 0 AND status = 'active'
                 """;
             cmd.Parameters.AddWithValue("$content", newContent);
             cmd.Parameters.AddWithValue("$sha", MemoryContentDigest.ComputeSha256(newContent));
@@ -1837,38 +1837,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         }
     }
 
-    public async Task<bool> DeleteMemoryAsync(string memoryId, CancellationToken ct = default)
-    {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            // R-3 §2 / R-7 §3 / D-90 Q4: One-click undo and delete physically delete the personal memory row AND its vectors.
-            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
-            await using (var vcmd = conn.CreateCommand())
-            {
-                vcmd.Transaction = tx;
-                vcmd.CommandText = "DELETE FROM memory_vectors WHERE memory_id = $mid";
-                vcmd.Parameters.AddWithValue("$mid", memoryId);
-                await vcmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-            int removed;
-            await using (var cmd = conn.CreateCommand())
-            {
-                cmd.Transaction = tx;
-                cmd.CommandText = "DELETE FROM memories WHERE memory_id = $mid";
-                cmd.Parameters.AddWithValue("$mid", memoryId);
-                removed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            }
-            await tx.CommitAsync(ct).ConfigureAwait(false);
-            return removed > 0;
-        }
-        finally
-        {
-            writeGate.Release();
-        }
-    }
+    public Task<bool> DeleteMemoryAsync(string memoryId, CancellationToken ct = default) =>
+        UnifiedMemories.DeleteMemoryPermanentlyAsync(memoryId, ct);
 
     public async Task<WorkerDecisionRecord> SaveDecisionAsync(WorkerDecisionRecord decision, CancellationToken ct = default)
     {

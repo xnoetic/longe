@@ -26,7 +26,7 @@ public sealed record ConsolidationBatchCommit(
 public sealed record ConsolidationRestoreCommit(
     string BatchId,
     string MergedMemoryId,
-    bool DeleteMergedProduct,
+    DateTimeOffset? ExpectedMergedUpdatedAtUtc,
     IReadOnlyList<string> RestoreSourceMemoryIds,
     DateTimeOffset RestoredAtUtc);
 
@@ -49,9 +49,11 @@ public interface IMemoryStorePort
     Task<MemoryRecord?> GetMemoryByIdAsync(string memoryId, CancellationToken ct = default);
     Task<IReadOnlyDictionary<string, MemoryRecord>> GetMemoriesByIdsAsync(IReadOnlyList<string> memoryIds, CancellationToken ct = default);
     Task CreateMemoryAsync(MemoryRecord record, CancellationToken ct = default);
-    Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default);
+    Task<MemoryRecord?> UpdateMemoryAsync(MemoryRecord record, CancellationToken ct = default, DateTimeOffset? expectedUpdatedAt = null);
     /// <summary>True physical deletion: removes the memory record, its vectors, and cascades to superseded soft-archive rows (R-7 §3, D-107 #4).</summary>
     Task<bool> DeleteMemoryPermanentlyAsync(string memoryId, CancellationToken ct = default);
+    /// <summary>IDs physically removed by the same transaction, including all transitive sources. Empty if absent.</summary>
+    Task<IReadOnlySet<string>> DeleteMemoryCascadeAsync(string memoryId, CancellationToken ct = default);
 
     Task<IReadOnlyList<MemoryCandidateRecord>> ListCandidatesAsync(MemoryPartition ownerPartition, bool includeAllDesktopScopes = false, CancellationToken ct = default);
     Task<int> CountCandidatesAsync(MemoryPartition ownerPartition, CancellationToken ct = default);
@@ -78,13 +80,14 @@ public interface IMemoryStorePort
     /// <summary>
     /// Atomically restores superseded source memories to Active and removes/reverts the merged product (R-7 §3).
     /// </summary>
-    Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default);
-    /// <summary>Atomically restores all groups of a consolidation batch in one transaction (R-7 §3).</summary>
-    Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default);
+    Task<bool> CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default);
+    /// <summary>R-7 §3. Return false and roll back all groups if a product or source changed
+    /// after preflight. A null expected version requires an absent product.</summary>
+    Task<bool> CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default);
     /// <summary>Physically purges soft-archived records whose archived_at_utc is older than cutoffUtc (30-day retention).</summary>
     Task<int> PurgeExpiredArchivesAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default);
 
-    Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default);
+    Task UpsertVectorAsync(MemoryVectorRecord vector, CancellationToken ct = default, DateTimeOffset? expectedUpdatedAt = null);
     Task DeleteVectorsForMemoryAsync(string memoryId, CancellationToken ct = default);
     /// <summary>
     /// Lists vectors ONLY for Active memories matching the exact (provider, modelId, vectorDim) triple (R-5 §2).

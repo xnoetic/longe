@@ -642,11 +642,14 @@ public sealed class UnifiedMemoryUpgradeTests
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
             pubMemId = doc.RootElement.GetProperty("memoryId").GetString()!;
         }
+        var queue = host.Services.GetRequiredService<WorkerMemoryService>().IndexQueue;
+        await queue.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Single(mockEmbed.ReceivedInputs);
 
         using (var rConf = await host.SendAsync(HttpMethod.Post, "/v1/memories", token,
             new { content = "机密弹性密钥配置不可外发向量接口", sensitivityLevel = "confidential" }))
             Assert.Equal(HttpStatusCode.Created, rConf.StatusCode);
+        await queue.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Single(mockEmbed.ReceivedInputs); // Still 1: Confidential NEVER sent to Public-max embedding endpoint!
 
         // (2) Version isolation `(provider, model, dim)`: insert a vector for `emb-v2` and verify `emb-v1` ignores it!
@@ -867,7 +870,7 @@ public sealed class UnifiedMemoryUpgradeTests
             Assert.Equal(HttpStatusCode.OK, undoResp.StatusCode);
         using var replaySub = bus.Subscribe(saveSid, new Longe.Worker.Sessions.WorkerEventCursor(bus.Epoch, 0),
             new Longe.Worker.Sessions.WorkerEventAudience("tenant-a", "client-a", "emp-w"));
-        Assert.DoesNotContain(replaySub.BackfillEvents, e => e.EventType == "memorySaved" && e.DataJson.Contains(savedId));
+        Assert.DoesNotContain(replaySub.BackfillEvents, e => e.EventType == "memorySaved");
 
         // --- D-107 #4 & #5: Phase 2 conflict merge via WorkerModelPoolService + cascade delete of ArchivedSuperseded ---
         host.ModelClient.SetHandler((_, _, _) =>
@@ -921,6 +924,7 @@ public sealed class UnifiedMemoryUpgradeTests
             new { requestId = "w4-bf", userText = "autoscaling check", modelAlias = "internal-default" }))
             Assert.Equal(HttpStatusCode.Accepted, bft.StatusCode);
         await host.ReadSseUntilAsync(token, bfSid, 0, f => f.EventType == "turn.completed");
+        await host.Services.GetRequiredService<WorkerMemoryService>().IndexQueue.WhenIdle.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Contains(await host.Store.UnifiedMemories.ListActiveVectorsAsync(part, "loopback-emb", "emb-v1", 4),
             v => v.MemoryId == backfillMemId);
 
@@ -943,15 +947,16 @@ public sealed class UnifiedMemoryUpgradeTests
         Assert.Equal(0, mockEmbed.RedirectTargetHits);
     }
 
-    private enum MockEmbedMode { Normal, Http500, SlowTimeout, Redirect302 }
+    internal enum MockEmbedMode { Normal, Http500, SlowTimeout, Redirect302 }
 
-    private sealed class LoopbackEmbeddingServer : IAsyncDisposable
+    internal sealed class LoopbackEmbeddingServer : IAsyncDisposable
     {
         private readonly WebApplication app;
         public string EndpointUrl { get; }
         public ConcurrentQueue<string> ReceivedInputs { get; } = new();
         public volatile MockEmbedMode Mode = MockEmbedMode.Normal;
         public int RedirectTargetHits;
+        public Func<string, CancellationToken, Task>? BeforeReply { get; set; }
 
         private LoopbackEmbeddingServer(WebApplication app, string endpointUrl)
         {
@@ -992,6 +997,8 @@ public sealed class UnifiedMemoryUpgradeTests
                 catch { }
 
                 holder?.ReceivedInputs.Enqueue(input);
+                if (holder?.BeforeReply is { } before)
+                    await before(input, ctx.RequestAborted);
 
                 var mode = holder?.Mode ?? MockEmbedMode.Normal;
                 if (mode == MockEmbedMode.Http500)

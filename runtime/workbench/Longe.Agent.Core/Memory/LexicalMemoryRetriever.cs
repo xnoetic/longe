@@ -11,7 +11,8 @@ public sealed class LexicalMemoryRetriever(
     IEmbeddingProviderPort? embeddingProvider = null,
     TimeProvider? timeProvider = null,
     int maxCircuitBreakerFailures = LexicalMemoryRetriever.CircuitBreakerFailureThreshold,
-    int circuitOpenSeconds = 60) : IMemoryRetrieverPort
+    int circuitOpenSeconds = 60,
+    EmbeddingCircuit? embeddingCircuit = null) : IMemoryRetrieverPort
 {
     public const double DefaultBm25K1 = 1.2;
     public const double DefaultBm25B = 0.75;
@@ -27,12 +28,8 @@ public sealed class LexicalMemoryRetriever(
     private readonly IMemoryStorePort store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IEmbeddingProviderPort? embeddingProvider = embeddingProvider;
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-    private readonly int circuitBreakerFailureThreshold = Math.Max(1, maxCircuitBreakerFailures);
-    private readonly TimeSpan circuitBreakerCooldown = TimeSpan.FromSeconds(Math.Clamp(circuitOpenSeconds, 1, 3600));
-
-    private readonly object breakerLock = new();
-    private int consecutiveVectorFailures;
-    private DateTimeOffset? vectorCircuitOpenUntilUtc;
+    private readonly EmbeddingCircuit circuit = embeddingCircuit ??
+        new EmbeddingCircuit(timeProvider, maxCircuitBreakerFailures, circuitOpenSeconds);
 
     public async Task<MemoryRetrievalResult> RetrieveAsync(
         MemoryRetrievalRequest request,
@@ -99,7 +96,7 @@ public sealed class LexicalMemoryRetriever(
             return new MemoryRetrievalResult([], skippedHighSensitivityIds.Count, SkippedHighSensitivityMemoryIds: skippedHighSensitivityIds);
 
         // Step 2: Zero-dependency lexical BM25 scoring with category half-life decay & project boost.
-        var queryTokens = MemoryTokenizer.Tokenize(request.QueryText);
+        var queryTokens = MemoryTokenizer.TokenizeQuery(request.QueryText);
         var lexicalRanked = ScoreLexically(request.ActorPartition, eligible, queryTokens, nowUtc);
 
         // Step 3: Optional sensitivity-gated semantic vector enhancement (F-5, R-5 §2, A-12).
@@ -107,7 +104,7 @@ public sealed class LexicalMemoryRetriever(
         var vectorFallback = false;
         Dictionary<string, double>? vectorScores = null;
 
-        if (embeddingProvider is not null && !string.IsNullOrWhiteSpace(request.QueryText))
+        if (embeddingProvider is not null && queryTokens.Count > 0 && !string.IsNullOrWhiteSpace(request.QueryText))
         {
             var canQueryVector = MemoryPolicyDecisions.CanEgressEmbeddingQuery(
                 request.SessionWatermark,
@@ -121,7 +118,6 @@ public sealed class LexicalMemoryRetriever(
                     request.ActorPartition,
                     request.QueryText,
                     eligible,
-                    nowUtc,
                     ct).ConfigureAwait(false);
 
                 if (succeeded && scores is not null && scores.Count > 0)
@@ -323,45 +319,14 @@ public sealed class LexicalMemoryRetriever(
         MemoryPartition actorPartition,
         string queryText,
         IReadOnlyList<MemoryRecord> eligible,
-        DateTimeOffset nowUtc,
         CancellationToken ct)
     {
         if (embeddingProvider is null)
             return (null, false, false);
 
-        lock (breakerLock)
-        {
-            if (vectorCircuitOpenUntilUtc.HasValue && nowUtc < vectorCircuitOpenUntilUtc.Value)
-                return (null, false, true);
-        }
-
-        float[]? queryVector;
-        try
-        {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(embeddingProvider.Timeout > TimeSpan.Zero
-                ? embeddingProvider.Timeout
-                : TimeSpan.FromMilliseconds(800));
-
-            queryVector = await embeddingProvider.EmbedAsync(queryText, timeoutCts.Token).ConfigureAwait(false);
-            if (queryVector is null || queryVector.Length != embeddingProvider.VectorDim)
-            {
-                RecordVectorFailure(nowUtc);
-                return (null, false, true);
-            }
-
-            ResetVectorCircuit();
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            RecordVectorFailure(nowUtc);
+        var queryVector = await circuit.EmbedAsync(embeddingProvider, queryText, ct).ConfigureAwait(false);
+        if (queryVector is null)
             return (null, false, true);
-        }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            RecordVectorFailure(nowUtc);
-            return (null, false, true);
-        }
 
         // R-5 §2: Strictly query vectors matching the active (provider, modelId, vectorDim) triple!
         var storedVectors = await store.ListActiveVectorsAsync(
@@ -458,25 +423,6 @@ public sealed class LexicalMemoryRetriever(
 
         fused.Sort(CompareHitsDeterministically);
         return fused.Take(topK).ToArray();
-    }
-
-    private void RecordVectorFailure(DateTimeOffset nowUtc)
-    {
-        lock (breakerLock)
-        {
-            consecutiveVectorFailures++;
-            if (consecutiveVectorFailures >= circuitBreakerFailureThreshold)
-                vectorCircuitOpenUntilUtc = nowUtc + circuitBreakerCooldown;
-        }
-    }
-
-    private void ResetVectorCircuit()
-    {
-        lock (breakerLock)
-        {
-            consecutiveVectorFailures = 0;
-            vectorCircuitOpenUntilUtc = null;
-        }
     }
 
     private static double RoundDeterministic(double value) => Math.Round(value, 9, MidpointRounding.AwayFromZero);
