@@ -10,6 +10,23 @@ namespace Longe.Agent;
 // shadow comparison (hard-blocking writes via CharterGateDecisions), and tamper-evident
 // evidence bundles without leaking raw sensitive content.
 
+internal static class EvidenceFields
+{
+    internal static bool Id(string? value) => value is { Length: > 0 and <= 128 } &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.');
+
+    internal static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
+
+    internal static void RequireSynthetic(SyntheticFixture fixture)
+    {
+        if (fixture == null || !fixture.IsSynthetic) throw new DeskError("SYNTHETIC_FIXTURE_REQUIRED");
+        if (fixture.DerivedFromTraceOnly) throw new DeskError("CANNOT_RECONSTRUCT_FROM_TRACE");
+        if (!Id(fixture.FixtureId) || !Id(fixture.Version) || !Id(fixture.ExpectedSemantics) ||
+            string.IsNullOrWhiteSpace(fixture.SyntheticPayload))
+            throw new DeskError("BAD_INPUT");
+    }
+}
+
 internal sealed record RecordedReceiptEvent(
     long Seq,
     string OperationId,
@@ -37,33 +54,35 @@ internal static class EventReplayEngine
         if (trace == null || trace.Length == 0)
             throw new DeskError("BAD_INPUT");
         var divergences = new List<string>();
-        var seenOps = new HashSet<string>(StringComparer.Ordinal);
+        var seenOps = new HashSet<(string Operation, string Kind)>();
         long prevSeq = 0;
         var replayed = 0;
         var digests = new List<string>(trace.Length);
 
         foreach (var ev in trace)
         {
-            if (ev.ContainsRawMaterial)
+            if (ev == null || ev.ContainsRawMaterial)
                 throw new DeskError("TRACE_RAW_MATERIAL_FORBIDDEN");
             if (ev.Seq <= prevSeq)
                 divergences.Add($"OUT_OF_ORDER_SEQ:{ev.Seq}");
             prevSeq = ev.Seq;
-            if (string.IsNullOrWhiteSpace(ev.OperationId) || string.IsNullOrWhiteSpace(ev.OutputDigest))
+            if (!EvidenceFields.Id(ev.OperationId) || !EvidenceFields.Id(ev.TaskId) ||
+                !EvidenceFields.Id(ev.Kind) || !EvidenceFields.Id(ev.OutcomeCode) ||
+                !EvidenceFields.Digest(ev.OutputDigest))
             {
                 divergences.Add($"MISSING_RECEIPT:{ev.Seq}");
                 continue;
             }
-            if (!seenOps.Add($"{ev.OperationId}:{ev.Kind}"))
+            if (!seenOps.Add((ev.OperationId, ev.Kind)))
             {
-                divergences.Add($"DUPLICATE_RECEIPT:{ev.OperationId}");
+                divergences.Add($"DUPLICATE_RECEIPT:{ev.Seq}");
                 continue;
             }
-            digests.Add($"{ev.Seq}:{ev.OperationId}:{ev.OutcomeCode}:{ev.OutputDigest}");
+            digests.Add(Wire.Digest(new { ev.Seq, ev.OperationId, ev.TaskId, ev.Kind, ev.OutcomeCode, ev.OutputDigest }));
             replayed++;
         }
 
-        var traceDigest = Wire.Digest(trace.Select(e => new { e.Seq, e.OperationId, e.TaskId, e.Kind, e.OutcomeCode, e.OutputDigest }).ToArray());
+        var traceDigest = Wire.Digest(trace);
         var outputDigest = Wire.Digest(digests);
         return new(traceDigest, trace.Length, replayed, ExternalRequestsIssued: 0, [.. divergences], outputDigest);
     }
@@ -110,16 +129,16 @@ internal sealed class ControlledReexecutionEngine
 {
     internal static ReexecutionResult Run(
         SyntheticFixture fixture,
-        Func<SyntheticFixture, string[], (string StatusCode, string[] Actions, string OutputDigest, bool MatchesExpected)> handler,
+        Func<SyntheticFixture, string[], (string StatusCode, string[] Actions, string OutputDigest, string ObservedSemantics)> handler,
         string[]? faultsApplied = null)
     {
-        if (fixture == null || !fixture.IsSynthetic)
-            throw new DeskError("SYNTHETIC_FIXTURE_REQUIRED");
-        if (fixture.DerivedFromTraceOnly)
-            throw new DeskError("CANNOT_RECONSTRUCT_FROM_TRACE");
-
-        var faults = faultsApplied ?? [];
-        var (status, actions, outputDigest, matches) = handler(fixture, faults);
+        EvidenceFields.RequireSynthetic(fixture);
+        string[] faults = faultsApplied == null ? [] : [.. faultsApplied];
+        var (status, actions, outputDigest, observed) = handler(fixture, [.. faults]);
+        if (!EvidenceFields.Id(status) || !EvidenceFields.Digest(outputDigest) ||
+            actions == null || actions.Length == 0 || actions.Any(a => !EvidenceFields.Id(a)) ||
+            faults.Any(f => !EvidenceFields.Id(f)) || !EvidenceFields.Id(observed))
+            throw new DeskError("INVALID_REEXECUTION_EVIDENCE");
         return new(
             fixture.FixtureId,
             fixture.Version,
@@ -132,7 +151,7 @@ internal sealed class ControlledReexecutionEngine
             status,
             faults,
             RealExternalRequests: 0,
-            matches);
+            string.Equals(fixture.ExpectedSemantics, observed, StringComparison.Ordinal));
     }
 }
 
@@ -152,46 +171,39 @@ internal static class FaultInjectionHarness
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
-        var serverTask = Task.Run(async () =>
-        {
-            using var accepted = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-            accepted.LingerState = new LingerOption(true, 0);
-            accepted.Client.Close();
-        }, ct);
-
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port, deadline.Token).ConfigureAwait(false);
+        using var accepted = await listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
+        var stream = client.GetStream();
+        accepted.LingerState = new LingerOption(true, 0);
+        accepted.Close();
+        // A failed bind/connect is not evidence of a live connection being lost.
         try
         {
-            using var client = new TcpClient();
-            await client.ConnectAsync(IPAddress.Loopback, port, ct).ConfigureAwait(false);
-            await serverTask.ConfigureAwait(false);
-            var buffer = new byte[16];
-            var read = await client.GetStream().ReadAsync(buffer, ct).ConfigureAwait(false);
-            if (read == 0)
-                return new("disconnect_connection", true, "CONNECTION_DISCONNECTED");
-            return new("disconnect_connection", false, "UNEXPECTED_DATA");
+            var read = await stream.ReadAsync(new byte[16], deadline.Token).ConfigureAwait(false);
+            return read == 0
+                ? new("disconnect_connection", true, "CONNECTION_DISCONNECTED")
+                : new("disconnect_connection", false, "UNEXPECTED_DATA");
         }
-        catch (IOException)
+        catch (IOException) when (!deadline.IsCancellationRequested)
         {
             return new("disconnect_connection", true, "CONNECTION_RESET");
-        }
-        catch (SocketException)
-        {
-            return new("disconnect_connection", true, "SOCKET_DISCONNECTED");
         }
     }
 
     internal static async Task<FaultInjectionRecord> InjectChildProcessTerminationAsync(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var psi = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1 >nul")
-            : new ProcessStartInfo("/bin/sh", "-c \"sleep 30\"");
+            ? new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 30 127.0.0.1")
+            : new ProcessStartInfo("/bin/sleep", "30");
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.UseShellExecute = false;
-        // Strip LONGE_* variables per D-72 §1 isolation rule.
-        foreach (var key in psi.Environment.Keys.Where(k => k.StartsWith("LONGE_", StringComparison.OrdinalIgnoreCase)).ToArray())
-            psi.Environment.Remove(key);
-
+        // No shell, PATH lookup or inherited account credentials in the isolated child.
+        psi.Environment.Clear();
         using var proc = Process.Start(psi) ?? throw new DeskError("SPAWN_FAILED");
         try
         {
@@ -204,10 +216,13 @@ internal static class FaultInjectionHarness
             await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
             return new("terminate_child_process", true, "CHILD_TERMINATED", proc.HasExited);
         }
-        catch
+        finally
         {
-            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-            throw;
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+                await proc.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
         }
     }
 
@@ -220,10 +235,11 @@ internal static class FaultInjectionHarness
         cts.CancelAfter(timeout);
         try
         {
-            await slowDependency(cts.Token).ConfigureAwait(false);
+            await slowDependency(cts.Token).WaitAsync(cts.Token).ConfigureAwait(false);
+            cts.Token.ThrowIfCancellationRequested();
             return new("dependency_timeout", false, "COMPLETED_BEFORE_TIMEOUT");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             return new("dependency_timeout", true, "DEPENDENCY_TIMEOUT");
         }
@@ -284,12 +300,20 @@ internal static class ShadowComparator
         Func<SyntheticFixture, ShadowResourceContext, ShadowRunOutput> baseline,
         Func<SyntheticFixture, ShadowResourceContext, ShadowRunOutput> candidate)
     {
+        EvidenceFields.RequireSynthetic(fixture);
         var baseCtx = new ShadowResourceContext();
         var candCtx = new ShadowResourceContext();
         var baseOut = baseline(fixture, baseCtx);
         var candOut = candidate(fixture, candCtx);
 
         var diffs = new List<string>();
+        foreach (var output in new[] { baseOut, candOut })
+            if (!EvidenceFields.Id(output.StatusCode) || !EvidenceFields.Id(output.SemanticVerdict) ||
+                !EvidenceFields.Digest(output.OutputDigest) || output.Actions is not { Length: > 0 } ||
+                output.Actions.Any(a => !EvidenceFields.Id(a)))
+                throw new DeskError("INVALID_SHADOW_OUTPUT");
+        if (baseCtx.FormalWriteAttemptsBlocked + candCtx.FormalWriteAttemptsBlocked != 0)
+            diffs.Add("SHADOW_WRITE_FORBIDDEN");
         if (!string.Equals(baseOut.StatusCode, candOut.StatusCode, StringComparison.Ordinal))
             diffs.Add($"STATUS:{baseOut.StatusCode}!={candOut.StatusCode}");
         if (!string.Equals(baseOut.SemanticVerdict, candOut.SemanticVerdict, StringComparison.Ordinal))
@@ -369,56 +393,74 @@ internal sealed record EvidenceBundle(
             bundleId, candidateSha, inputDigest, permissionRevision, environment,
             executedScope, negativeCases, assertionsPassed, missingEvidence,
             outputDigest, externalRequests, "");
+        // Check unescaped field values too. JSON quoting must not hide a canary containing a newline or quote.
+        var values = new[] { bundleId, candidateSha, inputDigest, permissionRevision, environment, executedScope, outputDigest }
+            .Concat(negativeCases.SelectMany(n => new[] { n.CaseId, n.ReasonCode })).Concat(missingEvidence);
         var serialized = Wire.Text(draft);
         if (sensitiveCanaries != null)
         {
             foreach (var canary in sensitiveCanaries.Where(c => !string.IsNullOrEmpty(c)))
             {
-                if (serialized.Contains(canary, StringComparison.Ordinal))
+                if (serialized.Contains(canary, StringComparison.Ordinal) ||
+                    values.Any(value => value?.Contains(canary, StringComparison.Ordinal) == true))
                     throw new DeskError("SENSITIVE_DATA_LEAK");
             }
         }
-        return draft with { BundleDigest = draft.ComputeDigest() };
+        if (!EvidenceFields.Id(bundleId) || !EvidenceFields.Id(environment) ||
+            !EvidenceFields.Id(permissionRevision) || !EvidenceFields.Id(executedScope) ||
+            !EvidenceFields.Digest(inputDigest) || !EvidenceFields.Digest(outputDigest) ||
+            candidateSha is not { Length: 40 or 64 } || !candidateSha.All(char.IsAsciiHexDigitLower) ||
+            negativeCases.Any(n => !EvidenceFields.Id(n.CaseId) || !EvidenceFields.Id(n.ReasonCode)) ||
+            missingEvidence.Any(n => !EvidenceFields.Id(n)))
+            throw new DeskError("INVALID_EVIDENCE");
+        return draft with { NegativeCases = [.. negativeCases], MissingEvidence = [.. missingEvidence],
+            BundleDigest = draft.ComputeDigest() };
     }
 }
 
 internal sealed record EvidenceVerification(bool Pass, string[] Reasons);
 
+// This baseline must come from the independent reviewer, not the package under test.
+internal sealed record EvidenceBaseline(string CandidateSha, string InputDigest, string PermissionRevision,
+    string Environment, string ExecutedScope, IReadOnlyCollection<string> RequiredNegativeCases);
+
 internal static class EvidenceVerifier
 {
-    internal static EvidenceVerification Verify(
-        EvidenceBundle bundle,
-        string expectedCandidateSha,
-        IReadOnlyCollection<string> requiredNegativeCases)
+    internal static EvidenceVerification Verify(EvidenceBundle bundle, EvidenceBaseline expected)
     {
         var reasons = new List<string>();
-        if (bundle == null)
-            return new(false, ["BUNDLE_NULL"]);
+        if (bundle == null) return new(false, ["BUNDLE_NULL"]);
+        if (bundle.NegativeCases == null || bundle.MissingEvidence == null ||
+            bundle.NegativeCases.Any(n => n == null) || expected == null ||
+            expected.RequiredNegativeCases is not { Count: > 0 } ||
+            expected.RequiredNegativeCases.Any(id => !EvidenceFields.Id(id)))
+            return new(false, ["MISSING_EVIDENCE"]);
         if (!string.Equals(bundle.BundleDigest, bundle.ComputeDigest(), StringComparison.Ordinal))
             reasons.Add("DIGEST_TAMPERED");
-        if (string.IsNullOrWhiteSpace(bundle.CandidateSha) ||
-            !string.Equals(bundle.CandidateSha, expectedCandidateSha, StringComparison.Ordinal))
+        if (bundle.CandidateSha is not { Length: 40 or 64 } || !bundle.CandidateSha.All(char.IsAsciiHexDigitLower) ||
+            bundle.CandidateSha != expected.CandidateSha)
             reasons.Add("CANDIDATE_DRIFT");
-        if (string.IsNullOrWhiteSpace(bundle.InputDigest) ||
-            string.IsNullOrWhiteSpace(bundle.PermissionRevision) ||
-            string.IsNullOrWhiteSpace(bundle.Environment) ||
-            string.IsNullOrWhiteSpace(bundle.ExecutedScope) ||
-            string.IsNullOrWhiteSpace(bundle.OutputDigest))
+        if (!EvidenceFields.Id(bundle.BundleId) || !EvidenceFields.Digest(bundle.InputDigest) ||
+            !EvidenceFields.Id(bundle.PermissionRevision) || !EvidenceFields.Id(bundle.Environment) ||
+            !EvidenceFields.Id(bundle.ExecutedScope) || !EvidenceFields.Digest(bundle.OutputDigest))
             reasons.Add("MISSING_REQUIRED_FIELD");
-        if (bundle.MissingEvidence.Length > 0)
-            reasons.Add("MISSING_EVIDENCE");
-        if (!bundle.AssertionsPassed)
-            reasons.Add("ASSERTION_FAILED");
-        if (bundle.ExternalRequests > 0)
-            reasons.Add("EXTERNAL_REQUEST_LEAK");
+        if (bundle.InputDigest != expected.InputDigest || bundle.PermissionRevision != expected.PermissionRevision ||
+            bundle.Environment != expected.Environment || bundle.ExecutedScope != expected.ExecutedScope)
+            reasons.Add("BASELINE_DRIFT");
+        if (bundle.MissingEvidence.Length > 0) reasons.Add("MISSING_EVIDENCE");
+        if (!bundle.AssertionsPassed) reasons.Add("ASSERTION_FAILED");
+        if (bundle.ExternalRequests != 0) reasons.Add("EXTERNAL_REQUEST_LEAK");
 
-        var byId = bundle.NegativeCases.ToDictionary(n => n.CaseId, StringComparer.Ordinal);
-        foreach (var req in requiredNegativeCases)
+        var passed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in bundle.NegativeCases)
         {
-            if (!byId.TryGetValue(req, out var nc) || !nc.Passed)
-                reasons.Add($"NEGATIVE_CASE_NOT_PASSED:{req}");
+            if (!EvidenceFields.Id(item.CaseId) || !EvidenceFields.Id(item.ReasonCode) || !item.Passed)
+                reasons.Add("INVALID_NEGATIVE_CASE");
+            else if (!passed.Add(item.CaseId))
+                reasons.Add("DUPLICATE_NEGATIVE_CASE");
         }
-
+        foreach (var req in expected.RequiredNegativeCases)
+            if (!passed.Contains(req)) reasons.Add($"NEGATIVE_CASE_NOT_PASSED:{req}");
         return new(reasons.Count == 0, [.. reasons]);
     }
 }
