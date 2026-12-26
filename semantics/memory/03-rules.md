@@ -17,7 +17,7 @@ M11 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [验收](06-acce
 1. **轨道一（直存，保留 D-90 Q4 红线）**：模型调用 `save_memory` 自动落盘为正式记忆前，程序必须确定性核对目标正文（仅作空白归一化）逐字出现在当前会话一条已落盘、由用户亲手键入的 `role="user"` 消息原文中，并截取原话片段落盘；工具输出、外部 MCP 返回、助手回复、访谈选项文本与第三方附件一律确定性拒收。保存后立即发出 `memorySaved` 通知（仅面向本分区）并提供一键撤销（物理删除）。
 2. **轨道二（建议记住，D-102 2A）**：跨多句归纳、改写提炼或来自工具/任务过程的经验与避坑清单，只能经 `propose_memory` 写入 `memory_candidates`（状态固定为 `PendingCandidate`），记录来源引用、来源类型（`user_multi_turn` / `tool_or_external` / `mixed`）、按 `proposed_at_utc` 与用户时区锚定的时间元数据及继承的当前会话敏感水位。单回合默认限 3 条、单分区队列上限 50 条，**满 50 条时确定性拒绝新提案（`CANDIDATE_QUEUE_FULL`）不静默淘汰旧项**。确认卡片对含工具/外部来源的建议须醒目标出「来自外部/工具输出，非你原话」。
 3. **待确认与归档硬排除、防静默转正及水位下限**：任何召回、置顶或注入路径在存储层与策略层均硬排除 `PendingCandidate` 与 `ArchivedSuperseded`（仅 `Active` 可进注入集）；模型工具、后台例行与整理器均无权将 `PendingCandidate` 提升为 `Active`，也无权忽略/删除待确认建议，只有经用户显式动作才可转正或忽略（可编辑正文/分类/置顶后转正，且**强制约束 `confirmed.SensitivityLevel >= candidate.SensitivityLevel`，绝不静默降敏**），点忽略则物理删除。对已落盘正式记忆执行普通编辑同样强制 `updated.SensitivityLevel >= existing.SensitivityLevel`（禁止原地降敏；确需降级须删除高敏条后新建干净条，[D-107](../decisions.md)）。
-4. **个人开关尊重**：用户关闭自动保存开关时，禁止 `save_memory` 与 `propose_memory`（手动新增照常可用）。
+4. **个人开关尊重**：用户关闭自动保存开关时，禁止 `save_memory` 与 `propose_memory`（手动新增照常可用）。Worker 按 R-4 与 #235 同时从模型工具目录移除 `search_past_sessions`，拒绝模型按名调用，不影响用户本人从会话列表手动检索。
 
 需证明：① 仅 `Active` 可进入注入集，`PendingCandidate` 与 `ArchivedSuperseded` 恒不进入置顶或动态召回集合；② 非用户显式确认主体（模型、例行、整理器）的转正动作恒被拒；③ 用户编辑并转正候选时 `confirmed.level >= candidate.level` 恒成立；④ 非用户键入来源无法通过 `save_memory` 直存。外部假设：会话日志中的消息角色与 `IsTypedByUser` 标记由写入层可靠记录。
 

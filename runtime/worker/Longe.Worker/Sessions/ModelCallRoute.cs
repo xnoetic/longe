@@ -15,6 +15,8 @@ public sealed class ModelCallRoute(Uri endpoint, string modelName, string? crede
     public string ModelName { get; } = modelName ?? throw new ArgumentNullException(nameof(modelName));
     internal string? Credential { get; } = string.IsNullOrWhiteSpace(credential) ? null : credential.Trim();
     public bool HasCredential => Credential is not null;
+    // A second HTTP transmission is another permission boundary, even for the same model.
+    internal Func<CancellationToken, Task<bool>>? AllowRetry { get; init; }
 
     public override string ToString() => $"ModelCallRoute({ModelName})";
 }

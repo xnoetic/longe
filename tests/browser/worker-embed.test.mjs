@@ -858,9 +858,13 @@ test('A-18 / Embedded workbench page behaviour', async t => {
   await t.test('a lost answer never sends a message twice, and personal models are offered for chat only', async t => {
     const session = await createSession('重发会话')
     const { page, ui, errors } = await open(t, {
-      before: page => page.route('**/v1/byok', route => route.fulfill({
-        json: [{ keyId: 'k1', aliasId: 'byok:k1', providerTemplate: 'openai', modelName: '我的模型', maxSensitivity: 'public', keyConfigured: true, enabled: true }]
-      }))
+      before: async page => {
+        // Bootstrap may already open the newest session. Intercept before navigation, not after open().
+        await page.route('**/v1/sessions/*/events?*', route => route.fulfill({ status: 503 }))
+        await page.route('**/v1/byok', route => route.fulfill({
+          json: [{ keyId: 'k1', aliasId: 'byok:k1', providerTemplate: 'openai', modelName: '我的模型', maxSensitivity: 'public', keyConfigured: true, enabled: true }]
+        }))
+      }
     })
     await select(ui, session.sessionId)
     await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
@@ -868,19 +872,25 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.equal(await ui.getByTestId('coldreview-model-select').locator('option[value="byok:k1"]').count(), 0)
 
     let lost = true
+    const ids = []
     await page.route(`**/v1/sessions/${session.sessionId}/turns`, async route => {
+      ids.push(route.request().postDataJSON().requestId)
       if (!lost) return route.continue()
       lost = false
       await route.fetch()
       await route.abort()
     })
     await send(ui, '只发一次')
-    await ui.getByTestId('composer-note').filter({ hasText: '没有收到答复' }).waitFor()
+    await ui.getByTestId('composer-note').filter({ hasText: '还没收到回执' }).waitFor()
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), '只发一次')
+    assert.equal(await ui.locator('.msg.user[data-status="unsure"]').count(), 1)
     await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Turn did not finish')
     await send(ui, '只发一次')
     await poll(async () => await ui.getByTestId('composer-input').inputValue() === '', 'Second send was not accepted')
-    const detail = await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)
+    const detail = await api('GET', '/v1/sessions/' + session.sessionId, tokenA)
     assert.equal(detail.entries.filter(e => e.role === 'user').length, 1)
+    assert.ok(ids[0])
+    assert.deepEqual(ids, [ids[0], ids[0]])
     assert.equal(await ui.locator('.msg.user').count(), 1)
     assert.deepEqual(errors, [])
   })
@@ -1134,6 +1144,8 @@ test('A-18 / Embedded workbench page behaviour', async t => {
 
   await t.test('routines confirm by payload hash and say when a run was skipped or not verified', async t => {
     const session = await createSession('例行会话')
+    const { eventEpoch, headEventSeq } = await api('GET', '/v1/sessions/' + session.sessionId, tokenA)
+    assert.ok(eventEpoch && Number.isSafeInteger(headEventSeq))
     const { page, ui, errors } = await open(t, {
       before: async page => {
         let first = true
@@ -1144,13 +1156,15 @@ test('A-18 / Embedded workbench page behaviour', async t => {
           const skipped = { routineId: 'r1', routineName: '每日待办简报', status: 'skipped_stale' }
           await route.fulfill({
             contentType: 'text/event-stream',
-            body: `id: e:1\nevent: routine.unverifiedNotice\ndata: ${JSON.stringify(notice)}\n\nid: e:2\nevent: routine.skipped\ndata: ${JSON.stringify(skipped)}\n\n`
+            body: `id: obsolete:999\nevent: routine.skipped\ndata: {"routineName":"过期世代","status":"skipped_stale"}\n\nid: ${eventEpoch}:${headEventSeq + 1}\nevent: routine.unverifiedNotice\ndata: ${JSON.stringify(notice)}\n\nid: ${eventEpoch}:${headEventSeq + 2}\nevent: routine.skipped\ndata: ${JSON.stringify(skipped)}\n\n`
           })
         })
       }
     })
     const outcomes = ui.getByTestId('routine-outcome')
     await outcomes.nth(1).waitFor()
+    assert.equal(await outcomes.count(), 2)
+    assert.doesNotMatch(await timelineText(ui), /过期世代/)
     assert.match(await outcomes.nth(0).innerText(), /每日待办简报.*本次没有执行：未能核实账号状态/)
     assert.match(await outcomes.nth(1).innerText(), /本次没有执行：已过新鲜度窗口/)
 
@@ -1244,7 +1258,9 @@ test('A-18 / Embedded workbench page behaviour', async t => {
   await t.test('a routine draft can still be confirmed after a page refresh', async t => {
     const first = await open(t)
     await first.ui.getByTestId('tab-routines').click()
-    await first.ui.getByTestId('routine-adder').locator('summary').click()
+    // The empty list already opens the form. Also run independently of the previous scenario.
+    const adder = first.ui.getByTestId('routine-adder')
+    if (!(await adder.evaluate(node => node.open))) await adder.locator('summary').click()
     await first.ui.getByTestId('routine-name-input').fill('刷新后确认')
     await first.ui.getByTestId('routine-schedule-input').fill('每 2 小时')
     await first.ui.getByTestId('routine-prompt-input').fill('汇总未读')
@@ -1269,5 +1285,119 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     await row.filter({ hasText: '已启用' }).waitFor()
     assert.equal(await row.getByTestId('open-routine-draft-btn').count(), 0)
     assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-21 / accepted SSE survives a lost HTTP receipt and preserves a newer draft', async t => {
+    const session = await createSession('流式先受理会话')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    await poll(async () => frame.evaluate(() => window.__streams.length > 0), 'No event stream')
+    let done
+    const release = new Promise(resolve => { done = resolve })
+    try {
+      await page.route('**/v1/sessions/*/turns', async route => {
+        await route.fetch()
+        await release
+        await route.abort()
+      }, { times: 1 })
+      await send(ui, '先见回执')
+      await ui.getByTestId('timeline').filter({ hasText: '收到：先见回执' }).waitFor()
+      assert.equal(await ui.getByTestId('composer-input').inputValue(), '')
+      await ui.getByTestId('composer-input').fill('下一条没发送')
+    } finally { done() }
+    await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), '下一条没发送')
+    assert.equal(await ui.locator('.msg.user').count(), 1)
+    assert.equal(await ui.locator('.msg.user[data-status]').count(), 0)
+    assert.equal(await ui.getByTestId('composer-note').textContent(), '')
+    const detail = await api('GET', '/v1/sessions/' + session.sessionId, tokenA)
+    assert.equal(detail.entries.filter(e => e.role === 'user').length, 1)
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-21 / a denied reconnect removes the old transcript and leaves typed text untouched', async t => {
+    const session = await createSession('撤权后隐藏历史')
+    await say(session.sessionId, '过期权限内容')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    await ui.getByTestId('timeline').filter({ hasText: '过期权限内容' }).waitFor()
+    await poll(async () => frame.evaluate(() => window.__streams.length > 0), 'No event stream')
+    await ui.getByTestId('composer-input').fill('只留在当前输入框')
+    await page.route('**/v1/sessions/*/events?*', route => route.fulfill({ status: 403 }), { times: 1 })
+    await frame.evaluate(() => window.__endStream('close'))
+    await ui.getByTestId('timeline').filter({ hasText: '这个会话已不能读取' }).waitFor()
+    assert.doesNotMatch(await timelineText(ui), /过期权限内容/)
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), '只留在当前输入框')
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-21 / #235 ThreadStateLedger survives iframe remount, SSE drop, and concurrent stale snapshot without losing or duplicating messages', async t => {
+    const session = await createSession('账本稳健会话')
+    await say(session.sessionId, '历史消息一')
+
+    // 1. Mount iframe, start streaming, trigger a 400 cursor resync returning a stale GET snapshot behind live cursor.
+    const first = await open(t)
+    const { page, ui, frame, errors } = first
+    assert.equal(await frame.evaluate(() => typeof globalThis.createThreadStateLedger), 'function', 'Worker workbench must load shared thread-state-ledger.js')
+    await select(ui, session.sessionId)
+    await ui.getByTestId('timeline').filter({ hasText: '历史消息一' }).waitFor()
+    const staleDetail = await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)
+
+    const streams = () => frame.evaluate(() => window.__streams)
+    await send(ui, '慢慢说')
+    await ui.getByTestId('timeline').filter({ hasText: '第2段。' }).waitFor()
+
+    // Force connectSse() 400-fallback path to fetch a stale snapshot (headEventSeq: 0, missing turn 2) while turn 2 is live!
+    let staleGetServed = false
+    await page.route(`**/v1/sessions/${session.sessionId}/events?*`, route => route.fulfill({ status: 400, json: { errorCode: 'BAD_CURSOR' } }), { times: 1 })
+    await page.route(`**/v1/sessions/${session.sessionId}`, async route => {
+      if (!staleGetServed && route.request().method() === 'GET') {
+        staleGetServed = true
+        await route.fulfill({ json: {
+          ...staleDetail, headEventSeq: 0, session: { ...staleDetail.session, readOnlyCrossClient: true }
+        } })
+        return
+      }
+      await route.continue()
+    }, { times: 1 })
+
+    const opened = (await streams()).length
+    await frame.evaluate(() => window.__endStream('error'))
+    await poll(() => staleGetServed, 'Stale concurrent GET snapshot was not fetched')
+    // Let showSnapshot() finish reconciling before checking the DOM.
+    await frame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const duringText = await timelineText(ui)
+    assert.equal(await ui.getByTestId('composer-input').isDisabled(), false, 'Stale permissions may not replace current state')
+    // The mock assistant echoes "收到：<text>", so "历史消息一" appears once in the user bubble and once in the echo.
+    assert.equal(count(duringText, '收到：历史消息一'), 1, 'History must survive stale snapshot')
+    assert.equal(count(duringText, '历史消息一'), 2, 'History user + echo must not duplicate after stale snapshot')
+    assert.equal(count(duringText, '慢慢说'), 1, 'Accepted user turn must survive stale snapshot')
+    assert.equal(await ui.locator('.msg.user').count(), 2, 'User bubble count must stay 2 during stale snapshot')
+    assert.ok(duringText.includes('第2段。'), 'Live streaming delta must survive stale snapshot')
+
+    // `!resp.ok` responses are not appended to `window.__streams`, so the post-400 reconnect is `opened + 1`.
+    await poll(async () => (await streams()).length > opened, 'Did not continue SSE reconnect after 400 fallback')
+    await ui.getByTestId('stream-status').filter({ hasText: '已完成' }).waitFor()
+    const afterText = await timelineText(ui)
+    assert.equal(count(afterText, '收到：历史消息一'), 1)
+    assert.equal(count(afterText, '历史消息一'), 2)
+    assert.equal(count(afterText, '慢慢说'), 1)
+    assert.equal(await ui.locator('.msg.user').count(), 2)
+    assert.equal(count(afterText, '第1段。第2段。第3段。第4段。第5段。第6段。第7段。第8段。'), 1)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    // 2. Full iframe remount (close page + reopen fresh embed) restores server history cleanly with zero duplicates.
+    await first.page.close()
+    const second = await open(t)
+    await select(second.ui, session.sessionId)
+    await second.ui.getByTestId('timeline').filter({ hasText: '第8段。' }).waitFor()
+    const text = await timelineText(second.ui)
+    assert.equal(count(text, '收到：历史消息一'), 1)
+    assert.equal(count(text, '历史消息一'), 2)
+    assert.equal(count(text, '慢慢说'), 1)
+    assert.equal(await second.ui.locator('.msg.user').count(), 2)
+    assert.equal(count(text, '第1段。第2段。第3段。第4段。第5段。第6段。第7段。第8段。'), 1)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(second.errors, [])
   })
 })

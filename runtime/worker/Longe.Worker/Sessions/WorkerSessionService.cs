@@ -69,6 +69,7 @@ public sealed record SubmitTurnRequest(
 internal sealed record AcceptedTurnScope(
     WorkerInFlightTurn Turn,
     WorkerAgentProfileRecord Profile,
+    bool AutoSaveMemory,
     IReadOnlySet<string> EnabledEnterpriseTools,
     IReadOnlyDictionary<string, EgressTrustLevel> ModelSources)
 {
@@ -199,6 +200,14 @@ public sealed class WorkerSessionService(
     public const string SearchPastSessionsToolName = "search_past_sessions";
     public const string AskUserToolName = "ask_user";
     public const string PersonalMcpToolPrefix = "personal_mcp:";
+
+    // #235 / R-4 §2: Memory tools are physically omitted in Incognito, auto_save_memory=false, or Profile disallow.
+    private static readonly HashSet<string> MemoryToolNames = new(StringComparer.Ordinal)
+    {
+        SaveMemoryToolName,
+        ProposeMemoryToolName,
+        SearchPastSessionsToolName
+    };
 
     private static readonly ToolDescriptor SaveMemoryToolDescriptor = new(
         Name: SaveMemoryToolName,
@@ -495,25 +504,46 @@ public sealed class WorkerSessionService(
                 return busy;
 
             var entries = await store.GetEntriesAsync(sessionId, 0, ct).ConfigureAwait(false);
-            var preservedWatermark = WorkerTaintPolicy.CompactSummaryLevel(session.WatermarkLevel);
-            var summary = request.SummaryText.Trim();
+            var attachments = await store.ListAttachmentsAsync(sessionId, ct).ConfigureAwait(false);
+            var erasedAttachmentIds = attachments
+                .Where(a => a.Erased)
+                .Select(a => a.AttachmentId)
+                .ToHashSet(StringComparer.Ordinal);
+            var throughSeq = entries.Count == 0 ? 0 : entries[^1].Seq;
+
+            // Full authorized history is available here, including the actual fork boundary.
+            // A derived cache, a previous summary or a client cannot choose what the original request was.
+            var compacted = ActiveWorkCompactor.Compact(
+                MapEntriesToActiveWorkEvents(entries),
+                new ActiveWorkOptions(RedactedThroughSeq: 0, ThroughSeq: throughSeq, ErasedAttachmentIds: erasedAttachmentIds));
+            var clientNarrative = ActiveWorkCompactor.StripExistingHeader(request.SummaryText.Trim());
+            var summary = string.IsNullOrWhiteSpace(compacted.HeaderText)
+                ? clientNarrative
+                : string.IsNullOrWhiteSpace(clientNarrative)
+                    ? compacted.HeaderText
+                    : $"{compacted.HeaderText}\n\n{clientNarrative}";
+            if (string.IsNullOrWhiteSpace(summary))
+                summary = ActiveWorkCompactor.Heading;
+
+            var preservedWatermark = WorkerTaintPolicy.CompactSummaryLevel(
+                WorkerTaintPolicy.SessionIngest(session.WatermarkLevel, compacted.MaxSensitivity));
 
             var payloadJson = JsonSerializer.Serialize(new
             {
                 compactedEntryCount = entries.Count,
                 summary,
+                activeWorkFactCount = compacted.FactCount,
+                throughSeq,
                 watermark = preservedWatermark.ToString()
             }, CoreDigest.Json);
 
-            await store.AppendEntryAsync(
-                sessionId: sessionId,
-                expectedRevision: null,
-                role: "system",
-                kind: "compaction_summary",
-                content: summary,
-                payloadJson: payloadJson,
-                raiseWatermark: preservedWatermark,
-                ct: ct).ConfigureAwait(false);
+            var result = await store.CommitCompactionAsync(
+                session, throughSeq, principal.Principal.AuthGeneration,
+                new WorkerEntryDraft("system", "compaction_summary", summary, payloadJson),
+                preservedWatermark, JsonSerializer.Serialize(compacted.Snapshot, CoreDigest.Json), ct).ConfigureAwait(false);
+            if (!result.Committed)
+                return ServiceOutcome<SessionSummaryView>.Fail(StatusCodes.Status409Conflict, "COMPACTION_CONFLICT",
+                    "会话或权限已变化，未保存本次摘要。请刷新后重试。");
 
             var updated = await store.GetSessionByIdAsync(sessionId, ct).ConfigureAwait(false) ?? session;
             return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(updated, readOnlyCrossClient: false));
@@ -969,6 +999,10 @@ public sealed class WorkerSessionService(
             var tenant = await store.EnsureTenantAsync(session.TenantId, false, ct).ConfigureAwait(false);
             var enterpriseToolsAtAcceptance = await mcpGateway.ListToolsAsync(session.TenantId, ct).ConfigureAwait(false);
             var acceptedSources = resolvedModel.UsableSourceTrust;
+            var acceptingAccount = await store.GetAccountAsync(session.TenantId, session.AccountId, ct).ConfigureAwait(false);
+            if (acceptingAccount is not { Status: WorkerAccountStatus.Active } ||
+                acceptingAccount.AuthGeneration != principal.Principal.AuthGeneration)
+                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status403Forbidden, "ACCOUNT_INACTIVE", "账号状态已变化，请重新进入。");
             var acceptedScope = new AcceptedTurnScope(
                 new WorkerInFlightTurn(profile.CurrentRevision, new WorkerBoundaryPolicy(
                     ToolAllowed: true, // Evaluated per tool through AcceptedTurnScope.AllowsTool.
@@ -977,6 +1011,7 @@ public sealed class WorkerSessionService(
                     CrossClientSessionRead: tenant.CrossClientSessionRead,
                     PersonalMcpEnabled: tenant.PersonalMcpEnabled)),
                 profile,
+                acceptingAccount.AutoSaveMemory,
                 enterpriseToolsAtAcceptance.Where(t => t.Enabled).Select(t => t.ToolName).ToHashSet(StringComparer.Ordinal),
                 acceptedSources);
 
@@ -1307,6 +1342,20 @@ public sealed class WorkerSessionService(
                     WorkerRuntimeOp.ModelCall);
         }
 
+        async Task<bool> CanResendAsync(CancellationToken token)
+        {
+            var current = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, token).ConfigureAwait(false);
+            var account = await store.GetAccountAsync(session.TenantId, session.AccountId, token).ConfigureAwait(false);
+            if (current is null || current.CurrentRevision != accepted.Profile.CurrentRevision ||
+                current.ContentDigest != accepted.Profile.ContentDigest ||
+                account is not { Status: WorkerAccountStatus.Active } || account.AuthGeneration != principal.Principal.AuthGeneration ||
+                (accepted.AutoSaveMemory && !account.AutoSaveMemory)) return false;
+            var tenant = await store.GetTenantAsync(session.TenantId, token).ConfigureAwait(false);
+            if (inFlightTurn.AcceptedBoundary.PersonalMcpEnabled && tenant?.PersonalMcpEnabled != true) return false;
+            var available = await mcpGateway.ListToolsAsync(session.TenantId, token).ConfigureAwait(false);
+            return accepted.EnabledEnterpriseTools.All(name => available.Any(t => t.Enabled && t.ToolName == name));
+        }
+
         Task<RoutedModelCallResult> CallModelAsync(
             string systemPrompt, IReadOnlyList<CoreModelMessage> input, IReadOnlyList<ToolDescriptor> tools, Func<string, CancellationToken, Task> onDelta) =>
             WorkerByokService.IsByokAlias(resolvedModel.AliasId)
@@ -1321,7 +1370,8 @@ public sealed class WorkerSessionService(
                     messages: [.. input],
                     tools: tools,
                     onTextDelta: onDelta,
-                    ct: turnCt)
+                    ct: turnCt,
+                    allowRetry: CanResendAsync)
                 : modelPool.CompleteWithRoutingAsync(
                     new RoutedModelCallRequest(
                         TenantId: session.TenantId,
@@ -1334,7 +1384,7 @@ public sealed class WorkerSessionService(
                         SystemPrompt: systemPrompt,
                         Messages: [.. input],
                         Tools: tools,
-                        AcceptedSources: accepted.ModelSources),
+                        AcceptedSources: accepted.ModelSources) { AllowRetry = CanResendAsync },
                     onDelta,
                     turnCt);
 
@@ -1403,6 +1453,7 @@ public sealed class WorkerSessionService(
 
                 // R-4 §1–§2: Prompt text revision stays FROZEN at AcceptedTextRev, while live tool/provider boundaries tighten immediately!
                 var liveProfile = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
+                var liveAccount = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
                 var liveTenant = await store.EnsureTenantAsync(session.TenantId, false, CancellationToken.None).ConfigureAwait(false);
                 var liveConfig = new WorkerLiveConfig(
                     liveProfile?.CurrentRevision ?? inFlightTurn.AcceptedTextRev,
@@ -1417,17 +1468,18 @@ public sealed class WorkerSessionService(
                 var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
-                var liveAccountForTools = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
                 var allowedTools = liupeiHasTable
                     ? []
-                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito, liveAccountForTools?.AutoSaveMemory ?? false);
+                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito, liveAccount?.AutoSaveMemory ?? false);
                 // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
-                IReadOnlyList<ToolDescriptor> offeredTools = liupeiText is null
+                // #235 / #227: TurnToolGate returns a fresh copy and strips forbidden skill-loader tools (TurnSkillGate).
+                IReadOnlyList<ToolDescriptor> rawOfferedTools = liupeiText is null
                     ? [.. allowedTools, .. personalTools]
                     : liupeiHasTable
                         ? []
                         : [.. allowedTools.Where(t => t.Name != WorkerLiupeiAnalysis.ToolName &&
                             enterpriseTools.Any(e => e.Enabled && e.ToolName == t.Name && !e.IsWrite)), WorkerLiupeiAnalysis.Descriptor];
+                IReadOnlyList<ToolDescriptor> offeredTools = TurnToolGate.FilterCatalog(rawOfferedTools, static t => t.Name);
 
                 RoutedModelCallResult routed;
                 try
@@ -1468,6 +1520,7 @@ public sealed class WorkerSessionService(
                 }
 
                 // Execute each tool call in this step.
+                var offeredToolNames = offeredTools.Select(t => t.Name).ToArray();
                 var stepOutputs = new List<(string CallId, string Output)>();
                 foreach (var call in response.ToolCalls)
                 {
@@ -1477,13 +1530,71 @@ public sealed class WorkerSessionService(
                         return;
                     }
 
-                    // R-13 §3: a tool that was not offered is answered, never run, whatever name the model gives.
-                    if (liupeiText is not null && offeredTools.All(t => t.Name != call.ToolName))
+                    // #235 / R-4 §2 / R-13 §3: Unified dispatch gate — ANY tool not in offeredTools (both 六辔 and non-六辔 turns)
+                    // is answered and never executed, preventing by-name bypasses of save_memory, ask_user, skill loaders, or disabled tools.
+                    if (!TurnToolGate.IsAllowed(offeredToolNames, call.ToolName))
                     {
-                        const string notOffered = "错误：六辔 Agent 的回合不提供这个工具（R-13）。";
-                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_NOT_OFFERED", notOffered, watermark, []).ConfigureAwait(false);
-                        stepOutputs.Add((call.CallId, notOffered));
+                        if (liupeiText is not null)
+                        {
+                            const string notOffered = "错误：六辔 Agent 的回合不提供这个工具（R-13）。";
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_NOT_OFFERED", notOffered, watermark, []).ConfigureAwait(false);
+                            stepOutputs.Add((call.CallId, notOffered));
+                            continue;
+                        }
+
+                        var wasAccepted = accepted.AllowsTool(call.ToolName, isEnterpriseTool: enterpriseTools.Any(e => e.ToolName == call.ToolName));
+                        var disabledByLiveProfile = wasAccepted && liveProfile is not null && !liveProfile.AllowsTool(call.ToolName);
+                        var disabledEnterprise = wasAccepted && enterpriseTools.Any(e => e.ToolName == call.ToolName && !e.Enabled);
+                        var isPersonalMcp = call.ToolName.StartsWith(PersonalMcpToolPrefix, StringComparison.Ordinal);
+                        var isKnownTool =
+                            MemoryToolNames.Contains(call.ToolName) ||
+                            string.Equals(call.ToolName, AskUserToolName, StringComparison.Ordinal) ||
+                            TurnSkillGate.IsForbiddenSkillLoaderTool(call.ToolName) ||
+                            enterpriseTools.Any(e => e.ToolName == call.ToolName) ||
+                            toolGateway.FindTool(call.ToolName) is not null;
+
+                        var errCode = (disabledByLiveProfile || disabledEnterprise)
+                            ? "TOOL_DISABLED"
+                            : isPersonalMcp
+                                ? (inFlightTurn.AcceptedBoundary.PersonalMcpEnabled ? "PERSONAL_MCP_TOOL_NOT_OFFERED" : "PERSONAL_MCP_DISABLED")
+                                : isKnownTool
+                                    ? "TOOL_NOT_OFFERED"
+                                    : "UNKNOWN_TOOL";
+                        var deniedText = errCode switch
+                        {
+                            "TOOL_DISABLED" => $"错误：工具 {call.ToolName} 已被管理员从当前 Profile 策略中停用（R-4）。",
+                            "PERSONAL_MCP_DISABLED" => "错误：个人 MCP 在本回合受理时未开启，请在新回合使用（R-4、R-12）。",
+                            "PERSONAL_MCP_TOOL_NOT_OFFERED" => $"错误：当前回合不提供个人 MCP 工具 {call.ToolName}（PERSONAL_MCP_TOOL_NOT_OFFERED）。",
+                            "UNKNOWN_TOOL" => $"错误：未知工具 {call.ToolName}（UNKNOWN_TOOL）。",
+                            _ => $"错误：当前回合不提供工具 {call.ToolName}（R-4）。"
+                        };
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, errCode, deniedText, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, deniedText));
                         continue;
+                    }
+
+                    // The model may have been waiting while access narrowed. Built-ins do not
+                    // pass through the enterprise gateway's last-moment policy check below.
+                    if (MemoryToolNames.Contains(call.ToolName) || call.ToolName == AskUserToolName)
+                    {
+                        var profileNow = await profileService.FindEffectiveProfileAsync(
+                            session.TenantId, session.ProfileId, turnCt).ConfigureAwait(false);
+                        var accountNow = await store.GetAccountAsync(session.TenantId, session.AccountId, turnCt).ConfigureAwait(false);
+                        if (accountNow is not { Status: WorkerAccountStatus.Active } ||
+                            accountNow.AuthGeneration != principal.Principal.AuthGeneration)
+                        {
+                            await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                            return;
+                        }
+                        if (profileNow?.AllowsTool(call.ToolName) != true ||
+                            (MemoryToolNames.Contains(call.ToolName) &&
+                             (session.Incognito || !accepted.AutoSaveMemory || !accountNow.AutoSaveMemory)))
+                        {
+                            const string disabled = "错误：当前策略已停用这个工具（R-4）。";
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_DISABLED", disabled, watermark, []).ConfigureAwait(false);
+                            stepOutputs.Add((call.CallId, disabled));
+                            continue;
+                        }
                     }
 
                     if (liupeiText is not null && call.ToolName == WorkerLiupeiAnalysis.ToolName)
@@ -1896,11 +2007,17 @@ public sealed class WorkerSessionService(
         AcceptedTurnScope accepted,
         WorkerAgentProfileRecord? liveProfile,
         IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools,
-        bool sessionIncognito = false,
-        bool autoSaveMemory = true)
+        bool incognito,
+        bool autoSaveMemoryEnabled)
     {
+        bool MemoryAllowed(string name) =>
+            !MemoryToolNames.Contains(name) || (!incognito && accepted.AutoSaveMemory && autoSaveMemoryEnabled);
+
         bool Allowed(string name, bool isEnterpriseTool) =>
-            accepted.AllowsTool(name, isEnterpriseTool) && liveProfile is not null && liveProfile.AllowsTool(name);
+            MemoryAllowed(name) &&
+            accepted.AllowsTool(name, isEnterpriseTool) &&
+            liveProfile is not null &&
+            liveProfile.AllowsTool(name);
 
         var byName = new Dictionary<string, ToolDescriptor>(StringComparer.Ordinal);
         foreach (var d in toolGateway.ListTools(watermark))
@@ -1916,18 +2033,117 @@ public sealed class WorkerSessionService(
             byName[mcp.ToolName] = EnterpriseMcpGateway.ToToolDescriptor(mcp);
         }
 
-        // Probe W4 / R-2 / R-3: Never offer memory write tools in incognito or when autoSaveMemory is disabled.
-        if (!sessionIncognito && autoSaveMemory)
-        {
+        if (Allowed(SaveMemoryToolName, isEnterpriseTool: false))
             byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+        if (Allowed(ProposeMemoryToolName, isEnterpriseTool: false))
             byName[ProposeMemoryToolName] = ProposeMemoryToolDescriptor;
-        }
-        if (!sessionIncognito)
-        {
+        if (Allowed(SearchPastSessionsToolName, isEnterpriseTool: false))
             byName[SearchPastSessionsToolName] = SearchPastSessionsToolDescriptor;
+        if (Allowed(AskUserToolName, isEnterpriseTool: false))
+            byName[AskUserToolName] = AskUserToolDescriptor;
+
+        return TurnToolGate.FilterCatalog(
+            byName.Values.OrderBy(t => t.Name, StringComparer.Ordinal).ToArray(),
+            static t => t.Name);
+    }
+
+    private static IReadOnlyList<ActiveWorkEvent> MapEntriesToActiveWorkEvents(IReadOnlyList<WorkerSessionEntryRecord> entries)
+    {
+        var list = new List<ActiveWorkEvent>(entries.Count);
+        foreach (var e in entries)
+        {
+            var isExcluded =
+                e.Kind.StartsWith("cold_review", StringComparison.OrdinalIgnoreCase) ||
+                e.Kind.StartsWith("liupei_cold_read", StringComparison.OrdinalIgnoreCase) ||
+                e.Kind.StartsWith("triage", StringComparison.OrdinalIgnoreCase) ||
+                e.Kind.StartsWith("deviation", StringComparison.OrdinalIgnoreCase) ||
+                e.Kind.StartsWith("norms", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(e.Kind, WorkerEntryKinds.LiupeiResult, StringComparison.Ordinal);
+
+            if (isExcluded)
+            {
+                list.Add(new ActiveWorkEvent(e.Seq, ActiveWorkEventKind.ExcludedColdReview, string.Empty, IsExcludedAudit: true));
+                continue;
+            }
+
+            var kind = e.Kind switch
+            {
+                WorkerEntryKinds.TurnAccepted or WorkerEntryKinds.InterviewFreeText when e.Role == "user" => ActiveWorkEventKind.User,
+                "assistant_message" => ActiveWorkEventKind.Assistant,
+                "tool_result" => ActiveWorkEventKind.ToolResult,
+                "interview_requested" => ActiveWorkEventKind.NeedsInput,
+                WorkerEntryKinds.InterviewAnswer => ActiveWorkEventKind.Answered,
+                "confirmation_completed" => ActiveWorkEventKind.Published,
+                "confirmation_rejected" => ActiveWorkEventKind.Declined,
+                _ => (ActiveWorkEventKind?)null
+            };
+            if (kind is null)
+                continue;
+
+            var sensitivity = ExtractEntrySensitivity(e);
+            var attachmentIds = ExtractEntryAttachmentIds(e);
+            list.Add(new ActiveWorkEvent(
+                Seq: e.Seq,
+                Kind: kind.Value,
+                Text: e.Content ?? string.Empty,
+                AttachmentIds: attachmentIds,
+                NeedsInput: kind == ActiveWorkEventKind.NeedsInput,
+                Sensitivity: sensitivity));
         }
-        byName[AskUserToolName] = AskUserToolDescriptor;
-        return byName.Values.OrderBy(t => t.Name, StringComparer.Ordinal).ToArray();
+        return list;
+    }
+
+    private static SensitivityLevel ExtractEntrySensitivity(WorkerSessionEntryRecord entry)
+    {
+        foreach (var raw in new[] { entry.MetadataJson, entry.PayloadJson })
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("sensitivity", out var sensEl) &&
+                    sensEl.ValueKind == JsonValueKind.String)
+                {
+                    var parsed = SensitivityPolicy.TryParseTag(sensEl.GetString());
+                    if (parsed.HasValue)
+                        return parsed.Value;
+                    if (string.Equals(entry.Kind, "tool_result", StringComparison.Ordinal))
+                        return SensitivityLevel.Secret;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fail closed for tool results below.
+            }
+        }
+        return string.Equals(entry.Kind, "tool_result", StringComparison.Ordinal)
+            ? SensitivityLevel.Secret
+            : SensitivityLevel.Public;
+    }
+
+    private static string[]? ExtractEntryAttachmentIds(WorkerSessionEntryRecord entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.PayloadJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(entry.PayloadJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("attachmentIds", out var arr) &&
+                arr.ValueKind == JsonValueKind.Array)
+            {
+                var ids = arr.EnumerateArray()
+                    .Where(x => x.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(x.GetString()))
+                    .Select(x => x.GetString()!)
+                    .ToArray();
+                return ids.Length > 0 ? ids : null;
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed metadata.
+        }
+        return null;
     }
 
     private static (string InterviewId, string Question, string[] Options, bool MultiSelect) ParseAskUserArgs(string argumentsJson)

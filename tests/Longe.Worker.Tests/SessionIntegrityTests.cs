@@ -306,11 +306,15 @@ public sealed class SessionIntegrityTests
         await s.Host.ReadSseUntilAsync(s.DataToken, session, 0, f => f.EventType == "turn.completed" && f.DataJson.Contains("\"r2\""));
 
         var sent = Assert.Single(s.Host.ModelClient.CapturedRequests);
-        Assert.DoesNotContain(sent.Messages, m => m.Content.Contains("OLD-QUESTION", StringComparison.Ordinal));
+        Assert.Equal(2, sent.Messages.Count);
+        Assert.DoesNotContain(sent.Messages, m => m.Role == "user" && m.Content.StartsWith("[sourceSeq=", StringComparison.Ordinal) && m.Content.Contains("OLD-QUESTION", StringComparison.Ordinal));
         Assert.DoesNotContain(sent.Messages, m => m.Role == "system");
         Assert.DoesNotContain("SUMMARY", sent.SystemPrompt);
         var reference = Assert.Single(sent.Messages, m => m.Content.Contains("SUMMARY", StringComparison.Ordinal));
         Assert.StartsWith("<compaction_summary authoritative=\"false\"", reference.Content);
+        // #235 / A-21: Active work header is deterministically backfilled by the server from authorized entries inside the fence.
+        Assert.Contains("## Active work", reference.Content);
+        Assert.Contains("OLD-QUESTION", reference.Content);
         // The summary cannot close its own fence and carries no number the model could cite as the user's words.
         Assert.Single(Regex.Matches(reference.Content, "</compaction_summary>"));
         Assert.DoesNotContain("[sourceSeq=", reference.Content);

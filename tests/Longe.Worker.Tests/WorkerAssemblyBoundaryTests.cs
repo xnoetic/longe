@@ -42,7 +42,8 @@ public sealed class WorkerAssemblyBoundaryTests
     [Fact]
     public async Task PostgresStoreAdapterDocumentsCanonicalSchemaAndProvider_D20()
     {
-        var adapter = new PostgresWorkerStoreAdapter(new StubPgFactory());
+        var missing = new StubPgFactory();
+        using var adapter = new PostgresWorkerStoreAdapter(missing);
         Assert.Equal(WorkerDatabaseProvider.PostgreSql, adapter.Provider);
         Assert.Contains("CREATE TABLE IF NOT EXISTS tenants", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS accounts", adapter.SchemaSql);
@@ -70,7 +71,10 @@ public sealed class WorkerAssemblyBoundaryTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS personal_byok_models", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_embed_origins", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS embed_used_tickets", adapter.SchemaSql);
-        await Assert.ThrowsAsync<NotSupportedException>(() => adapter.InitializeAsync());
+        Assert.Contains("CREATE TABLE IF NOT EXISTS session_active_work", adapter.SchemaSql);
+        // Explicitly unavailable is a negative test, never evidence of a successful PostgreSQL operation.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.InitializeAsync());
+        Assert.Equal(1, missing.Calls);
     }
 
     [Fact]
@@ -134,7 +138,11 @@ public sealed class WorkerAssemblyBoundaryTests
 
     private sealed class StubPgFactory : IPostgresConnectionFactory
     {
-        public ValueTask<System.Data.Common.DbConnection> OpenConnectionAsync(CancellationToken ct = default) =>
-            throw new NotSupportedException();
+        public int Calls { get; private set; }
+        public ValueTask<System.Data.Common.DbConnection> OpenConnectionAsync(CancellationToken ct = default)
+        {
+            Calls++;
+            throw new InvalidOperationException("No test factory connection");
+        }
     }
 }

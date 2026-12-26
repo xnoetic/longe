@@ -93,10 +93,22 @@
   let cursorBySession = new Map();
   let streamConnection = 'idle';
   let turnStatus = '就绪';
-  let unsettled = null;
+  const unsettledBySession = new Map();
   let turnRunning = false;
   let streamingBubble = null;
   let streamingBuffer = '';
+  // #235 / #226: Single ledger reconciling snapshots, SSE deltas, and pending SendKey rows (reuse unsettled.requestId).
+  const ledger = typeof globalThis.createThreadStateLedger === 'function'
+    ? globalThis.createThreadStateLedger()
+    : null;
+  let activeServerEpoch = '';
+  let serverEpochToNum = new Map();
+  let nextLedgerEpoch = 0;
+  // Event positions count ephemeral frames. Entry positions count durable rows.
+  // Never let an entry number advance an SSE cursor (or the converse).
+  let seenEventSeq = 0;
+  let snapshotTicket = 0;
+  let appliedSnapshot = 0;
   let lastSavedMemoryId = null;
   let lastProposedCandidate = null;
   let openTab = null;
@@ -392,6 +404,7 @@
     sessions = [];
     drafts = new Map();
     cursorBySession = new Map();
+    unsettledBySession.clear();
     models = [];
     skillCatalog = emptySkillCatalog();
     sending = false;
@@ -907,6 +920,11 @@
     decisions = new Map();
     streamingBubble = null;
     streamingBuffer = '';
+    activeServerEpoch = '';
+    serverEpochToNum = new Map();
+    nextLedgerEpoch = 0;
+    seenEventSeq = 0;
+    if (ledger) ledger.applySnapshot([], { reason: 'reset', eventEpoch: 0, headEventSeq: 0 });
     turnRunning = false;
     turnStatus = '就绪';
     el.crossClientBanner.hidden = true;
@@ -961,10 +979,26 @@
     await loadActiveSession(keepComposer);
   }
 
+  function ledgerEpochFor(eventEpoch) {
+    if (!ledger) return 0;
+    if (!eventEpoch) return ledger.getCursor().epoch;
+    const key = String(eventEpoch);
+    if (!serverEpochToNum.has(key)) {
+      nextLedgerEpoch += 1;
+      serverEpochToNum.set(key, nextLedgerEpoch);
+    }
+    return serverEpochToNum.get(key);
+  }
+
+  function beginSessionSnapshot() {
+    return { ...ledger?.beginSnapshotFetch(), view: viewSerial, ticket: ++snapshotTicket };
+  }
+
   async function loadActiveSession(preserveExecutor = false) {
     const sessionId = activeSessionId;
     const serial = viewSerial;
     const { signal } = viewAbort;
+    const fetchMeta = beginSessionSnapshot();
     try {
       const [detail] = await Promise.all([
         apiJson(sessionPath(sessionId), { signal }),
@@ -973,7 +1007,7 @@
         })
       ]);
       if (serial !== viewSerial) return;
-      showSnapshot(detail);
+      if (!showSnapshot(detail, fetchMeta)) return;
       const last = (detail.entries || []).findLast(e => e.kind === 'turn_accepted' || e.kind === 'interview_answer');
       if (last) chooseExecutor(safeJsonParse(last.payloadJson)?.executor);
       else if (!preserveExecutor) chooseExecutor('longe');
@@ -984,11 +1018,48 @@
     }
   }
 
-  function showSnapshot(detail) {
+  function showSnapshot(detail, fetchMeta) {
+    const summary = detail?.session;
+    if (!summary || summary.sessionId !== activeSessionId || fetchMeta.view !== viewSerial ||
+        fetchMeta.ticket <= appliedSnapshot || !Array.isArray(detail.entries)) return false;
+    const incomingEpoch = detail.eventEpoch;
+    const incomingHead = Number(detail.headEventSeq ?? 0);
+    const entryHead = Number(detail.headSeq ?? detail.entries.at(-1)?.seq ?? 0);
+    if (typeof incomingEpoch !== 'string' || !incomingEpoch ||
+        !Number.isSafeInteger(incomingHead) || incomingHead < 0 ||
+        !Number.isSafeInteger(entryHead) || entryHead < 0) return false;
+    const isReset = Boolean(activeServerEpoch && activeServerEpoch !== incomingEpoch);
+    // An old response must not change permissions, drafts or the resume URL either.
+    if ((isReset && serverEpochToNum.has(incomingEpoch)) ||
+        (!isReset && (incomingHead < seenEventSeq || (ledger && entryHead < ledger.getCursor().headSeq)))) return false;
+    const epochNum = ledgerEpochFor(incomingEpoch);
+    appliedSnapshot = fetchMeta.ticket;
     activeSessionDetail = detail;
-    const summary = detail.session;
-    // R-2: the cursor is the server's opaque `epoch:seq`; it is stored and sent back untouched.
-    if (detail.eventEpoch) cursorBySession.set(summary.sessionId, `${detail.eventEpoch}:${detail.headEventSeq || 0}`);
+    activeServerEpoch = incomingEpoch;
+    seenEventSeq = incomingHead;
+    cursorBySession.set(summary.sessionId, `${incomingEpoch}:${incomingHead}`);
+    if (ledger) {
+      const rows = (detail.entries || []).map(entry => ({
+        ...entry,
+        sendKey: entry.kind === 'turn_accepted' && entry.requestId ? entry.requestId : undefined
+      }));
+      ledger.applySnapshot(rows, {
+        reason: isReset ? 'reset' : undefined,
+        authoritative: true,
+        startedAt: fetchMeta?.startedAt,
+        eventEpoch: epochNum,
+        headEventSeq: entryHead
+      });
+      const live = ledger.getLiveState();
+      if (live.active && !detail.turnRunning && rows.some(row => row.seq > live.afterSeq &&
+          ['assistant_message', 'turn_stopped', 'turn_failed', 'interview_requested'].includes(row.kind))) {
+        ledger.clearLive();
+      }
+      const pending = unsettledBySession.get(summary.sessionId);
+      if (pending && ledger.getBySendKey(pending.requestId)?.status === 'accepted') {
+        settleDraft(summary.sessionId, pending);
+      }
+    }
     setWatermark(summary.watermarkLevel);
     el.crossClientBanner.hidden = !summary.readOnlyCrossClient;
     el.crossClientBannerText.textContent = summary.readOnlyCrossClient
@@ -996,6 +1067,7 @@
       : '';
     renderTimeline(detail);
     setTurn(Boolean(detail.turnRunning), detail.turnRunning ? '生成中…' : '就绪');
+    return true;
   }
 
   // --- Timeline ---
@@ -1030,15 +1102,22 @@
     box.querySelector('.msg-meta').replaceChildren(...parts);
   }
 
-  function appendMessageBubble(role, text, seq, label) {
-    const existing = seq && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`);
+  function appendMessageBubble(role, text, seq, label, sendKey) {
+    const existingBySendKey = sendKey && el.timeline.querySelector(`.msg[data-send-key="${CSS.escape(sendKey)}"]`);
+    const existingBySeq = seq && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`);
+    const existing = existingBySendKey || existingBySeq;
     if (existing) {
+      if (existingBySendKey && existingBySeq && existingBySendKey !== existingBySeq) existingBySeq.remove();
+      if (sendKey) existing.dataset.sendKey = sendKey;
+      if (seq) existing.dataset.seq = String(Number(seq));
+      setMessageMeta(existing, label || (role === 'user' ? '我' : 'Agent'), seq, label);
       const body = existing.querySelector('.msg-text');
       setMessageText(body, role, text);
       return { box: existing, body };
     }
     const box = make('article', `msg ${role}`);
     box.dataset.role = role;
+    if (sendKey) box.dataset.sendKey = sendKey;
     if (seq) box.dataset.seq = String(Number(seq));
     box.appendChild(make('div', 'msg-meta'));
     setMessageMeta(box, label || (role === 'user' ? '我' : 'Agent'), seq, label);
@@ -1069,18 +1148,29 @@
   }
 
   function renderTimeline(detail) {
+    const live = ledger ? ledger.getLiveState() : null;
     el.timeline.replaceChildren();
     el.chatPane.removeAttribute('data-empty');
     streamingBubble = null;
     streamingBuffer = '';
 
-    for (const entry of detail.entries || []) {
+    const entries = ledger
+      ? ledger.getOrderedEntries().map(rec => ({ ...rec.data, _ledgerStatus: rec.status, _sendKey: rec.sendKey }))
+      : (detail.entries || []);
+
+    for (const entry of entries) {
+      if (entry._ledgerStatus === 'pending' || entry._ledgerStatus === 'unsure') {
+        const label = entry._ledgerStatus === 'unsure' ? '我 · 待确认' : '我 · 发送中…';
+        const { box } = appendMessageBubble('user', displayUserText(entry.content), null, label, entry._sendKey);
+        box.dataset.status = entry._ledgerStatus;
+        continue;
+      }
       const data = safeJsonParse(entry.payloadJson) || {};
       switch (entry.kind) {
         case 'turn_accepted':
         case 'interview_answer':
         case 'interview_free_text':
-          appendMessageBubble('user', displayUserText(entry.content), entry.seq);
+          appendMessageBubble('user', displayUserText(entry.content), entry.seq, undefined, entry._sendKey || (entry.kind === 'turn_accepted' ? entry.requestId : undefined));
           break;
         case 'assistant_message':
           appendMessageBubble('assistant', entry.content, entry.seq);
@@ -1123,6 +1213,12 @@
     }
     for (const record of decisions.values()) {
       if (record.status === 'pending') appendDecisionCard(record);
+    }
+    if (live && live.active) {
+      streamingBuffer = live.text || '';
+      streamingBubble = appendMessageBubble('assistant', streamingBuffer);
+      streamingBubble.box.classList.add('streaming');
+      if (live.afterSeq) streamingBubble.box.dataset.afterSeq = String(Number(live.afterSeq) + 1);
     }
     if (!el.timeline.childElementCount) renderPlaceholder();
     scrollToEnd();
@@ -1510,11 +1606,19 @@
         if (resp.status === 400) {
           // The server no longer accepts this cursor: take a fresh snapshot instead of guessing one.
           resp.body?.cancel().catch(() => {});
-          showSnapshot(await apiJson(sessionPath(sessionId), { signal }));
+          const fetchMeta = beginSessionSnapshot();
+          showSnapshot(await apiJson(sessionPath(sessionId), { signal }), fetchMeta);
         } else if (resp.status === 403 || resp.status === 404) {
-          sseController = null;
-          streamConnection = 'idle';
+          if (signal.aborted || activeSessionId !== sessionId) return;
+          cursorBySession.delete(sessionId);
+          unsettledBySession.delete(sessionId);
+          drafts.delete(sessionId);
+          sessions = sessions.filter(s => s.sessionId !== sessionId);
+          leaveSession();
+          renderSessionList();
+          renderPlaceholder('这个会话已不能读取');
           setNote(el.composerNote, '这个会话已不能读取', 'error');
+          applyControls();
           return;
         } else if (resp.ok && resp.body) {
           streamConnection = 'live';
@@ -1575,7 +1679,8 @@
     if (sessionId !== activeSessionId) return;
     if (event === 'snapshot.resync') {
       if (data.snapshot) {
-        showSnapshot(data.snapshot);
+        const fetchMeta = beginSessionSnapshot();
+        if (!showSnapshot(data.snapshot, fetchMeta)) return;
         // Card states may have moved while we were away.
         loadDecisions(sessionId, viewAbort.signal).then(() => {
           for (const record of [...decisions.values()]) {
@@ -1583,10 +1688,18 @@
           }
         }).catch(() => {});
       }
+      return;
+    }
+    if (id) {
+      const at = id.lastIndexOf(':');
+      const seq = Number(id.slice(at + 1));
+      if (at < 1 || activeServerEpoch !== id.slice(0, at) || !Number.isSafeInteger(seq) || seq <= seenEventSeq) return;
+      handleSessionEvent(event, data);
+      seenEventSeq = seq;
+      cursorBySession.set(sessionId, id);
     } else {
       handleSessionEvent(event, data);
     }
-    if (id) cursorBySession.set(sessionId, id);
   }
 
   function finishStreaming(text, seq) {
@@ -1594,6 +1707,19 @@
     const buffered = streamingBuffer;
     streamingBubble = null;
     streamingBuffer = '';
+    if (ledger) {
+      if (seq && text) {
+        ledger.commitLive(seq, {
+          seq: Number(seq),
+          role: 'assistant',
+          kind: 'assistant_message',
+          content: text,
+          payloadJson: '{}'
+        }, { epoch: ledger.getCursor().epoch });
+      } else {
+        ledger.clearLive();
+      }
+    }
     if (seq && text && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`)) {
       bubble?.box.remove();
       return;
@@ -1617,6 +1743,13 @@
   function startStreaming(afterSeq) {
     streamingBuffer = '';
     streamingBubble = null;
+    if (ledger) {
+      ledger.writeLiveDelta('', {
+        mode: 'replace',
+        afterSeq: afterSeq ? Number(afterSeq) : 0,
+        epoch: ledger.getCursor().epoch
+      });
+    }
     streamingBubble = appendMessageBubble('assistant', '');
     streamingBubble.box.classList.add('streaming');
     if (afterSeq) streamingBubble.box.dataset.afterSeq = String(Number(afterSeq) + 1);
@@ -1636,6 +1769,7 @@
   function handleSessionEvent(event, data) {
     switch (event) {
       case 'turn.started':
+        acknowledgeMessage(activeSessionId, data.requestId, data.userSeq);
         startStreaming(data.userSeq);
         setTurn(true, '生成中…');
         if (data.watermark) setWatermark(data.watermark);
@@ -1644,6 +1778,9 @@
       case 'turn.delta':
         if (!streamingBubble) startStreaming();
         streamingBuffer += data.delta || '';
+        if (ledger) {
+          ledger.writeLiveDelta(data.delta || '', { epoch: ledger.getCursor().epoch });
+        }
         drawStreaming();
         break;
       case 'turn.tool':
@@ -1762,16 +1899,50 @@
     await selectSession(created.sessionId);
   }
 
+  function settleDraft(sessionId, pending) {
+    if (unsettledBySession.get(sessionId) !== pending) return;
+    unsettledBySession.delete(sessionId);
+    if (drafts.get(sessionId) === pending.original) drafts.delete(sessionId);
+    if (activeSessionId === sessionId && el.composerInput.value === pending.original) {
+      el.composerInput.value = '';
+      selectSkill(null);
+      updateSlashSkills();
+      setNote(el.composerNote, '');
+    }
+  }
+
+  function acknowledgeMessage(sessionId, requestId, seq) {
+    const pending = unsettledBySession.get(sessionId);
+    if (!pending || pending.requestId !== requestId || !Number.isSafeInteger(seq) || seq <= 0) return false;
+    if (activeSessionId === sessionId) {
+      const known = ledger?.getBySendKey(requestId);
+      if (ledger && known?.status !== 'accepted' && !ledger.acceptPending(requestId, seq, {
+        seq, role: 'user', kind: 'turn_accepted', content: pending.text,
+        payloadJson: '{}', requestId
+      }, ledger.getCursor().epoch)) return false;
+      const bubble = appendMessageBubble('user', pending.text, known?.seq || seq, undefined, requestId);
+      delete bubble.box.dataset.status;
+    }
+    settleDraft(sessionId, pending);
+    return true;
+  }
+
   async function submitMessage(evt) {
     evt.preventDefault();
-    const text = el.composerInput.value.trim();
+    const original = el.composerInput.value;
+    const text = original.trim();
     if (!text || sending || el.sendBtn.disabled) return;
     const epoch = principalEpoch;
+    let sendView = viewSerial;
     sending = true;
     setNote(el.composerNote, '');
     applyControls();
     try {
-      if (!activeSessionId) await createNewSession();
+      if (!activeSessionId) {
+        await createNewSession();
+        if (epoch !== principalEpoch || el.composerInput.value !== original) return;
+        sendView = viewSerial;
+      }
       const sessionId = activeSessionId;
       if (!sessionId) return;
       const body = {
@@ -1786,22 +1957,55 @@
         body.selectedSkillIds = [selectedManualSkillId];
       }
       // R-2 §1: the answer may have been lost after the server took the message, so sending the same thing again keeps its id.
+      // #235 / #226: reuse unsettled.requestId directly as ThreadStateLedger sendKey (no second persistence key).
       const key = JSON.stringify([sessionId, body]);
-      if (unsettled?.key !== key) unsettled = { key, requestId: `req_${Date.now()}_${Math.random().toString(16).slice(2, 10)}` };
-      const resp = await apiJson(sessionPath(sessionId, '/turns'), { json: { requestId: unsettled.requestId, ...body } });
-      unsettled = null;
-      // Only clear the draft AFTER it was accepted, and only where it was written.
-      if (activeSessionId !== sessionId) {
-        drafts.delete(sessionId);
-        return;
+      if (unsettledBySession.get(sessionId)?.key !== key) {
+        unsettledBySession.set(sessionId, { key, requestId: 'req_' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''), original, text });
       }
-      if (el.composerInput.value.trim() === text) el.composerInput.value = '';
-      selectSkill(null);
-      updateSlashSkills();
-      appendMessageBubble('user', text, resp.acceptedSeq);
+      const pendingRequest = unsettledBySession.get(sessionId);
+      const sendKey = pendingRequest.requestId;
+      if (ledger) {
+        ledger.upsertPending(sendKey, {
+          role: 'user',
+          kind: 'turn_accepted',
+          content: text,
+          payloadJson: '{}',
+          requestId: sendKey
+        });
+        const pending = appendMessageBubble('user', text, null, '我 · 发送中…', sendKey);
+        pending.box.dataset.status = 'pending';
+      }
+      let resp;
+      try {
+        resp = await apiJson(sessionPath(sessionId, '/turns'), { json: { requestId: sendKey, ...body } });
+        if (resp.requestId !== sendKey || !Number.isSafeInteger(resp.acceptedSeq) || resp.acceptedSeq < 1)
+          throw new TypeError('missing receipt');
+      } catch (sendErr) {
+        // An earlier SSE event or a verified snapshot can settle this request even if HTTP never replies.
+        if (epoch !== principalEpoch || unsettledBySession.get(sessionId) !== pendingRequest) return;
+        if (ledger && activeSessionId === sessionId) {
+          const uncertain = sendErr instanceof TypeError || sendErr?.status >= 500;
+          const outcome = ledger.reconcilePendingFailure(sendKey, uncertain ? 'unsure' : (sendErr?.code || 'REJECTED'));
+          const pendingNode = el.timeline.querySelector(`.msg[data-send-key="${CSS.escape(sendKey)}"]`);
+          if (outcome.action === 'verify_banner' && pendingNode) {
+            pendingNode.dataset.status = 'unsure';
+            setMessageMeta(pendingNode, '我 · 待确认', null, '我 · 待确认');
+          } else if (outcome.action === 'restore_draft' && pendingNode) {
+            unsettledBySession.delete(sessionId);
+            pendingNode.remove();
+            if (!el.timeline.childElementCount) renderPlaceholder();
+          }
+        }
+        throw sendErr;
+      }
+      if (epoch !== principalEpoch) return;
+      acknowledgeMessage(sessionId, sendKey, resp.acceptedSeq);
+      if (activeSessionId !== sessionId || sendView !== viewSerial) return;
       if (resp.skippedHighSensitivityMemoryCount > 0) showSkippedMemories(resp.skippedHighSensitivityMemoryCount);
     } catch (err) {
-      if (err instanceof TypeError) setNote(el.composerNote, '没有收到答复，草稿已保留；原样再发一次不会重复', 'error');
+      if (epoch !== principalEpoch || sendView !== viewSerial) return;
+      if (err instanceof TypeError || err?.status >= 500)
+        setNote(el.composerNote, '还没收到回执，草稿已保留。原样再发一次不会重复。', 'error');
       else if (!isDropped(err)) setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
     } finally {
       if (epoch === principalEpoch) {
