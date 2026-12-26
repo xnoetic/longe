@@ -6,7 +6,8 @@ from urllib.parse import unquote
 
 root = Path(__file__).resolve().parents[1]
 files = [*root.glob("docs/**/*.md"), *root.glob("semantics/**/*.md"),
-         root / "README.md", root / "AGENTS.md", root / "board/README.md", root / "docs-site/README.md",
+         root / "README.md", root / "AGENTS.md", root / "THIRD-PARTY-NOTICES.md",
+         root / "board/README.md", root / "docs-site/README.md",
          root / "delivery/README.md", root / "web/README.md", root / "runtime/cordis/README.md",
          root / "runtime/reuse/README.md",
          *root.glob("apps/*/README.md"), *root.glob("tools/*/README.md")]

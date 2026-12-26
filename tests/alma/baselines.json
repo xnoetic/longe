@@ -1,0 +1,842 @@
+{
+  "version": 1,
+  "repository": "yetone/alma",
+  "license": "MIT",
+  "licensePath": "LICENSE",
+  "licenseBlob": "f5a50156ae763f959f5ade367cc5fc746f9b2631",
+  "longe": "94ad14754856152d9c157e1d4df7765301f7c3bd",
+  "initialPin": {
+    "sha": "e5e84ba580b0196df01ff47992bf2cacbb267dd1",
+    "date": "2026-12-25",
+    "note": "初始借鉴批次 #224–#247 撰票时的上游钉版"
+  },
+  "reviewBaseline": {
+    "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+    "date": "2026-12-26",
+    "note": "首次全量复看基线（较初始钉版前进 303 个提交，覆盖 #273–#282）"
+  },
+  "watchedDirectories": [
+    "docs",
+    "docs/perf",
+    "electron",
+    "electron/references",
+    "electron/support",
+    "postmortem",
+    "server-go/contract",
+    "server-go/internal/compaction/testdata",
+    "server-go/internal/relaye2e",
+    "server-go/internal/support",
+    "server-go/internal/turns",
+    "shared/lib",
+    "shared/lib/references"
+  ],
+  "files": [
+    {
+      "path": "electron/active-work.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "18d24ddb8f0135c4e0a72dd678242ab5a213b5a5",
+      "initialPinBlob": "18d24ddb8f0135c4e0a72dd678242ab5a213b5a5",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        224,
+        235
+      ],
+      "status": "已合入 main（PR #250，仅借思路；#235 待复用于 Worker）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/compaction-checkpoint.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "10a115920629f98aa4eab9e1a093cb830b789300",
+      "initialPinBlob": "10a115920629f98aa4eab9e1a093cb830b789300",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        224
+      ],
+      "status": "已合入 main（PR #250，仅借思路，无移植文件）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/compaction/testdata/active_work_vectors.json",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "50c2fbe90dd86e1818ddd1a094cb362b1239f63c",
+      "initialPinBlob": "50c2fbe90dd86e1818ddd1a094cb362b1239f63c",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        224,
+        235
+      ],
+      "status": "已合入 main（PR #250；Longe 独立编写 18 组原生向量，未逐字移植；#235 待复用）",
+      "portedTargets": []
+    },
+    {
+      "path": "docs/rearview-design.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "7374cd5dd13656a966f1aede701ccfa0d8d10fe0",
+      "initialPinBlob": "7374cd5dd13656a966f1aede701ccfa0d8d10fe0",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        225
+      ],
+      "status": "已合入 main（PR #251，仅借思路，无移植文件）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/rearview.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "5effcf73d42e220b425f86a8ec296e20d84c4325",
+      "initialPinBlob": "5effcf73d42e220b425f86a8ec296e20d84c4325",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        225
+      ],
+      "status": "已合入 main（PR #251，仅借思路，无移植文件）",
+      "portedTargets": []
+    },
+    {
+      "path": "shared/lib/threadStateLedger.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "058ba6afe0e21c9ea024ac149095bf2fd8a43d2f",
+      "initialPinBlob": "058ba6afe0e21c9ea024ac149095bf2fd8a43d2f",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        226,
+        235
+      ],
+      "status": "已合入 main（PR #250，仅借思路；#235 待复用于 Worker）",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/011-thread-state-snapshot-clobber.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "04eb999386691e5fc3e19c3d4744e6dc2a54371d",
+      "initialPinBlob": "04eb999386691e5fc3e19c3d4744e6dc2a54371d",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        226
+      ],
+      "status": "已合入 main（PR #250，仅借思路参考）",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/012-ambiguous-broadcast-semantics.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "fb400eb61160aa503a55501e90ea61dfba9e07f4",
+      "initialPinBlob": "fb400eb61160aa503a55501e90ea61dfba9e07f4",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        226
+      ],
+      "status": "已合入 main（PR #250，仅借思路参考）",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/364-sent-bubble-floats-in-twice.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "a333408fb1f8c18431d4754e15b3d84657934453",
+      "initialPinBlob": "a333408fb1f8c18431d4754e15b3d84657934453",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        226
+      ],
+      "status": "已合入 main（PR #250，仅借思路参考）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/cacheControlFallback.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "c7651f3860b4e110e08e278f25ff9ab7a72b6e2d",
+      "initialPinBlob": "c7651f3860b4e110e08e278f25ff9ab7a72b6e2d",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        227,
+        235,
+        281,
+        282
+      ],
+      "status": "已合入 main（PR #250，仅借思路；#282 泛化与 #235 待开工）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/turn-tool-gate.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "8582a69cf067d7a8333fd96f491f99f265ff3145",
+      "initialPinBlob": "8582a69cf067d7a8333fd96f491f99f265ff3145",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        227,
+        235
+      ],
+      "status": "已合入 main（PR #250，仅借思路；#235 待复用于 Worker）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/turn-skill-gate.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "d240e1281093e3f4cdac5f571028a6f60467d2f6",
+      "initialPinBlob": "42721ae29a35a59056b6925f93b3fa4ff8b4e335",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        227
+      ],
+      "status": "已合入 main（PR #250，仅借思路，复看时上游已更新且不抄 load_skill）",
+      "portedTargets": []
+    },
+    {
+      "path": "shared/lib/references/core.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "764128f6efbd7dbadd6082b8e1be0a1122d85dcf",
+      "initialPinBlob": "764128f6efbd7dbadd6082b8e1be0a1122d85dcf",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        228,
+        229
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/references/context.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "4ac111ab51ab6087af2e86a408c1d47508b0cd09",
+      "initialPinBlob": "4ac111ab51ab6087af2e86a408c1d47508b0cd09",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        228,
+        229
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/worktree-auto-cleanup.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "ff4bfb4803134c2846d9c570e295beb01f2de202",
+      "initialPinBlob": "ff4bfb4803134c2846d9c570e295beb01f2de202",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        230
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/acp-turn-processes.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "914ee3619ff40a06aa5e22724488dafaa6f262ae",
+      "initialPinBlob": "914ee3619ff40a06aa5e22724488dafaa6f262ae",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        231
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/acp-replay-budget.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "6d56de63a8dc7bbddc49578142ea18a8dc6208fa",
+      "initialPinBlob": "6d56de63a8dc7bbddc49578142ea18a8dc6208fa",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        231
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/acp-compact-guard.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "cc68c3caa2606c821b5eb6da2250acf0ed49dab3",
+      "initialPinBlob": "cc68c3caa2606c821b5eb6da2250acf0ed49dab3",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        231
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/acp-turn-guard.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "4196b56de1e131721176c46a5060481d1e2253fa",
+      "initialPinBlob": "4196b56de1e131721176c46a5060481d1e2253fa",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        231
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "docs/lead.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "704f2b98acd9cb67a768ebd8c941246ab1f8fa31",
+      "initialPinBlob": "0fbfb0c15a1bdb21fbbb5cf8158975067c826a65",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        232
+      ],
+      "status": "待开工（复看时上游已更新）",
+      "portedTargets": []
+    },
+    {
+      "path": "docs/legion.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "0d6742c4eb5f43d7ae16eb355c1129ad911174d4",
+      "initialPinBlob": "0d6742c4eb5f43d7ae16eb355c1129ad911174d4",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        233
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "docs/board.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "9557e704ffe5f9c8209cfed7361c640eef6039d4",
+      "initialPinBlob": "9557e704ffe5f9c8209cfed7361c640eef6039d4",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        234
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "docs/perf/baseline-639fe6a95.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "29e47b7ead2f15c509d0d2c353d6909ba58ff219",
+      "initialPinBlob": "29e47b7ead2f15c509d0d2c353d6909ba58ff219",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        236
+      ],
+      "status": "已合入（仅借思路，无移植文件）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/support/defense.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "8f643563dec68da2ea1731fad28fe511e3c62632",
+      "initialPinBlob": "8f643563dec68da2ea1731fad28fe511e3c62632",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        237,
+        243
+      ],
+      "status": "待开工（落地移植词表/规则时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/support/defense.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "87b4d6b1048239449c56cc58885fb7c6d1fb9e9a",
+      "initialPinBlob": "696a9c0f13362a1a24570e8fd1b4577b752b218b",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        237
+      ],
+      "status": "待开工（复看时上游已更新，落地移植须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/contract/ROUTES.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "319f969a7d762c7a1f742a6564b07c1f44aeb3ea",
+      "initialPinBlob": "319f969a7d762c7a1f742a6564b07c1f44aeb3ea",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        239
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "docs/team-workspace-design.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "705657c170dd1c3a6fae066ab3f94a2f6309ac47",
+      "initialPinBlob": "705657c170dd1c3a6fae066ab3f94a2f6309ac47",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        242,
+        243
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/relaye2e/crypto.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "fd5c6073ab942e17ccdf4578e23e4cecbe76f9c2",
+      "initialPinBlob": "fd5c6073ab942e17ccdf4578e23e4cecbe76f9c2",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        244
+      ],
+      "status": "已合入（仅借思路，Longe 独立重写并加固）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/relaye2e/frames.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "00ea73fd89c7f1e0941edd0f939a78ee3d02a100",
+      "initialPinBlob": "00ea73fd89c7f1e0941edd0f939a78ee3d02a100",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        244
+      ],
+      "status": "已合入（仅借思路，Longe 独立重写并加固）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/relaye2e/session.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "db0cbd69ea7e7b40cefdbbd7bd822c4a3fe2794b",
+      "initialPinBlob": "db0cbd69ea7e7b40cefdbbd7bd822c4a3fe2794b",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        244
+      ],
+      "status": "已合入（仅借思路，Longe 独立重写并加固）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/relaye2e/compress_test.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "6c283962c8a1c03322051293d3205813c20d1b88",
+      "initialPinBlob": "6c283962c8a1c03322051293d3205813c20d1b88",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        244
+      ],
+      "status": "已合入（仅借思路，Longe 独立重写并加固）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/repeatedToolCall.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "df113860ae6034d4cf5b3a0359b0db072be5415a",
+      "initialPinBlob": "df113860ae6034d4cf5b3a0359b0db072be5415a",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/reasoningLoop.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "e0fbb9a181e62755dd5e35adb2ab8c4f2b7b1f18",
+      "initialPinBlob": "e0fbb9a181e62755dd5e35adb2ab8c4f2b7b1f18",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/runaway-tool-input.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "e4fe2491f532dd7874ff55d2194346f75bc3f2f4",
+      "initialPinBlob": "e4fe2491f532dd7874ff55d2194346f75bc3f2f4",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/cutOffStreak.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "1b21c26c85563cdbb1141c37ab57cd99c524de52",
+      "initialPinBlob": "1b21c26c85563cdbb1141c37ab57cd99c524de52",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "不采纳（见「刻意没抄的部分」）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/turns/repeatcall.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "52fe22800c4da507687ec6dc9f240bef29e5b7e4",
+      "initialPinBlob": "52fe22800c4da507687ec6dc9f240bef29e5b7e4",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/turns/reasoningloop.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "15ffc596d0f54332da7178f340ed6a56ff8fda88",
+      "initialPinBlob": "15ffc596d0f54332da7178f340ed6a56ff8fda88",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/turns/runaway.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "e8b4bffd047929cc7ce39263d154ee6cce1b06ad",
+      "initialPinBlob": "e8b4bffd047929cc7ce39263d154ee6cce1b06ad",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        273
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/stream-inactivity.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "3860bf2e9a3c3ff8e9934f07f64fdd203d9f893e",
+      "initialPinBlob": "3860bf2e9a3c3ff8e9934f07f64fdd203d9f893e",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        274
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/stream-idle-timeout.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "818d8eee98b6fb45d50a1dc6d7d734b32b59d8d1",
+      "initialPinBlob": "818d8eee98b6fb45d50a1dc6d7d734b32b59d8d1",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        274
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/eventLoopLag.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "703f60e0f5f40b53372f124c6640eb60481d3077",
+      "initialPinBlob": "703f60e0f5f40b53372f124c6640eb60481d3077",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        274
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/retry-classify.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "68e10ccc1225a2006990ea64de902a5a356dc72d",
+      "initialPinBlob": "68e10ccc1225a2006990ea64de902a5a356dc72d",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        275
+      ],
+      "status": "待开工（落地移植词表/正则时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/retry-classify.test.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "d75cecf1b207c121f4e001591b48acee9cba8202",
+      "initialPinBlob": "d75cecf1b207c121f4e001591b48acee9cba8202",
+      "license": "MIT",
+      "borrowing": "移植测试向量",
+      "issues": [
+        275
+      ],
+      "status": "待开工（落地移植测试向量时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/scheduledSend.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "be7cf685a59e8f2675e7ed029af2e3030851711f",
+      "initialPinBlob": "be7cf685a59e8f2675e7ed029af2e3030851711f",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        275
+      ],
+      "status": "不采纳（见「刻意没抄的部分」）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/dsml-tool-calls.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "cdd240c936306fc93083c66f04b7e0702288888a",
+      "initialPinBlob": "cdd240c936306fc93083c66f04b7e0702288888a",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        276
+      ],
+      "status": "待开工（落地移植正则时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/dsml-tool-calls.test.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "266b4366335add14e33dea6da4a3b181c8cd1b83",
+      "initialPinBlob": "266b4366335add14e33dea6da4a3b181c8cd1b83",
+      "license": "MIT",
+      "borrowing": "移植测试向量",
+      "issues": [
+        276
+      ],
+      "status": "待开工（落地移植测试向量时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/hermes-split-tool-calls.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "6a13cc5259a86a1a69a458ef0d8468ffb03191de",
+      "initialPinBlob": "6a13cc5259a86a1a69a458ef0d8468ffb03191de",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        276
+      ],
+      "status": "待开工（落地移植正则时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/turns/dsml.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "d08bf42e0569e97baaad88cf9fae06446835a298",
+      "initialPinBlob": "38715c1b7985c46e80c2f2c25151db929de7e61c",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        276
+      ],
+      "status": "待开工（复看时上游已更新，落地移植须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/announced-next-step.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "b951ce2002c817705a8ee3473b5583f3ac702f73",
+      "initialPinBlob": "b951ce2002c817705a8ee3473b5583f3ac702f73",
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        277
+      ],
+      "status": "待开工（落地移植正则时须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "server-go/internal/turns/runner.go",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "4383bc9ca198163a9f47464e8d1d71078dd17258",
+      "initialPinBlob": "a63d4ffe4115fe6dd8b5131aed1f86aaa561a2bd",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        277
+      ],
+      "status": "待开工（复看时上游已更新）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/steerFold.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "29d01b59c7d2f92e193e2ccc5690cdc6c9289c05",
+      "initialPinBlob": "29d01b59c7d2f92e193e2ccc5690cdc6c9289c05",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        278
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/steeringModelMessages.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "fac3a836d9f40c27438299f9ea8ad179adb687e5",
+      "initialPinBlob": "fac3a836d9f40c27438299f9ea8ad179adb687e5",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        278
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/588-image-sent-while-replying-never-reaches-the-model.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "9a39cce9046b69591d705bdb70a20846eaaf499f",
+      "initialPinBlob": null,
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        278
+      ],
+      "status": "待开工（钉版后上游新增）",
+      "portedTargets": []
+    },
+    {
+      "path": "CLAUDE.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "0308a4b4dbb603234c97645315e4196d9656a170",
+      "initialPinBlob": "0308a4b4dbb603234c97645315e4196d9656a170",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        279
+      ],
+      "status": "进行中（本批次落地）",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/033-postmortem-workflow.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "3570e41215c2ff270549885a4cff7cfeac133482",
+      "initialPinBlob": "3570e41215c2ff270549885a4cff7cfeac133482",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        279
+      ],
+      "status": "不采纳（见「刻意没抄的部分」）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/lifecycleLog.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "69cd45410f747f3061e0bd4c7c5bcc53168cadf1",
+      "initialPinBlob": "69cd45410f747f3061e0bd4c7c5bcc53168cadf1",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        280
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/466-quit-forgot-the-turns-it-cut-off.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "3e4e65208b7efdde8175d155e909ee054525d8e7",
+      "initialPinBlob": "3e4e65208b7efdde8175d155e909ee054525d8e7",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        280
+      ],
+      "status": "待开工",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/refusedParamsFallback.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "16dbc61b554d07f47efaf015c034f3d7aa1d8c57",
+      "initialPinBlob": null,
+      "license": "MIT",
+      "borrowing": "移植代码或正则",
+      "issues": [
+        281,
+        282
+      ],
+      "status": "待开工（钉版后上游新增，落地移植正则须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/refusedParamsFallback.test.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "b4d82b12dc64fa182cd7c3a05433281186b96667",
+      "initialPinBlob": null,
+      "license": "MIT",
+      "borrowing": "移植测试向量",
+      "issues": [
+        282
+      ],
+      "status": "待开工（钉版后上游新增，落地移植向量须署名）",
+      "portedTargets": []
+    },
+    {
+      "path": "electron/reasoning-replay.ts",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "20bd46ebe03f66ab14393e5ec444aa0ec9907267",
+      "initialPinBlob": "20bd46ebe03f66ab14393e5ec444aa0ec9907267",
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        282
+      ],
+      "status": "不采纳（见「刻意没抄的部分」）",
+      "portedTargets": []
+    },
+    {
+      "path": "postmortem/569-a-gateway-refused-what-alma-added.md",
+      "sha": "5e3ffa4251efebffe32a1e52a1af7836df50fbcd",
+      "blob": "dd6d48eb2c9793cd016d5f7e19eee397eed5d2c3",
+      "initialPinBlob": null,
+      "license": "MIT",
+      "borrowing": "只借思路",
+      "issues": [
+        279,
+        281,
+        282
+      ],
+      "status": "进行中（钉版后上游新增，本批次参考）",
+      "portedTargets": []
+    }
+  ]
+}
