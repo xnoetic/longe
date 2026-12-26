@@ -1,0 +1,57 @@
+# 第三方许可声明（Third-Party Notices）
+
+[Alma 借鉴台账](docs/alma-reference.md) · [Alma 基线清单](tests/alma/baselines.json) · [工作台源码对照](docs/workbench-reference.md) · [M3 来源清单](docs/m3-reference.md)
+
+本文件集中收录本仓库借鉴、复看或移植时所涉及第三方开源项目的许可原文与署名约定。
+
+> **关于 Longe 仓库自身许可**：本仓库目前尚未设立根 `LICENSE` 文件。Longe 自身采用何种许可、何时补充根 `LICENSE` 属于所有者的决定，本文件只登记第三方声明，不代为裁定本仓库许可。
+
+## 1. yetone/alma（MIT）
+
+- **上游仓库**：[yetone/alma](https://github.com/yetone/alma)
+- **许可类型**：MIT License
+- **核对锚点**：[`5e3ffa4251efebffe32a1e52a1af7836df50fbcd`](https://github.com/yetone/alma/blob/5e3ffa4251efebffe32a1e52a1af7836df50fbcd/LICENSE)（`LICENSE` blob SHA：`f5a50156ae763f959f5ade367cc5fc746f9b2631`）
+- **台账与基线**：详见 [docs/alma-reference.md](docs/alma-reference.md) 与 [tests/alma/baselines.json](tests/alma/baselines.json)
+
+### 借法分档与署名约定
+
+1. **只借思路**：仅参考设计思路、问题归因或结构形态，不复制上游源码、正则或测试向量。不要求在代码文件头署名，但须在台账登记上游永久链接与 blob 摘要。
+2. **移植测试向量**：从上游移植具体测试样例、边界向量或反例集合。目标文件头部必须写明 `yetone/alma` 完整 40 位 SHA 永久链接与 MIT 声明，并在 `tests/alma/baselines.json` 对应条目的 `portedTargets` 中登记。
+3. **移植代码或正则**：从上游逐字或近似移植代码片段、封闭词表或正则表达式。目标文件头部必须写明 `yetone/alma` 完整 40 位 SHA 永久链接与 MIT 声明，并在 `tests/alma/baselines.json` 对应条目的 `portedTargets` 中登记。
+
+### 当前仓库核对结果
+
+截至主干提交 `debc14806e347a3fe0e8ecb031eee10340f35199`，Alma 借鉴批次中已合入的 [#236](https://github.com/xnoetic/longe/issues/236)（PR-0 性能基线）与 [#244](https://github.com/xnoetic/longe/issues/244)（`relayE2E/v1`）均属于「只借思路」，协议、实现与测试向量均由 Longe 按自身边界独立重写。仓库当前尚无逐字移植自 `yetone/alma` 的源码、正则或测试向量文件；后续实施 [#224](https://github.com/xnoetic/longe/issues/224)、[#237](https://github.com/xnoetic/longe/issues/237)、[#275](https://github.com/xnoetic/longe/issues/275)、[#276](https://github.com/xnoetic/longe/issues/276)、[#277](https://github.com/xnoetic/longe/issues/277)、[#282](https://github.com/xnoetic/longe/issues/282) 时，凡涉及移植须同步补全文件头声明与 `portedTargets`，由 `python3 -B build/review-alma.py --check` 离线核对。
+
+### MIT License 原文
+
+```text
+MIT License
+
+Copyright (c) 2025-2026 yetone
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 2. 仓库内其他已有第三方声明位置
+
+本仓库其余复用与对照来源的许可文件保留在各自子目录，此处一并索引：
+
+- `xnoetic/longe-legacy`（MIT）：[runtime/workbench/Longe.Agent/Legacy/LICENSE](runtime/workbench/Longe.Agent/Legacy/LICENSE)
+- `deepseek-ai/deepseek-harness`（MIT，仅限测试目录）：[tests/workbench/dsh/LICENSE](tests/workbench/dsh/LICENSE)
