@@ -21,6 +21,8 @@ public static class Probe
             Thread.Sleep(TimeSpan.FromSeconds(40));
             throw new TimeoutException();
         }
+        if (args[1]=="collaboration-checkpoint")
+            return await InterruptAfterCheckpoint(args[0], root, Pause);
         var marker=TimeProvider.System;
         var store=Path.Combine(root,"log");
         var app=new DeskBinding("probe",store,1,"probe",["sessions@1","agent@1","materials@1","documents@1"],
@@ -63,6 +65,58 @@ public static class Probe
             await Task.Delay(4);
         }
         return 5;
+    }
+
+    // CR-4 / CR-12, #71. Drive the real #64 boundary with two local reads.
+    // The parent kills only this disposable process, after the journal flush.
+    private static async Task<int> InterruptAfterCheckpoint(string sid, string root, Action<string> pause)
+    {
+        var store=Path.Combine(root,"log");
+        var owner=new WorkItemOwnership(Path.Combine(root,"leases"),"probe",TimeProvider.System);
+        if (!owner.Claim(sid,Wire.Digest("output"),"executor-1",true,TimeSpan.FromMinutes(2)).Accepted)
+            return 6;
+        var app=new DeskBinding("probe",store,1,"probe",["sessions@1","agent@1","materials@1","documents@1","models@1"],
+            "doc",(action,ct)=>{ ct.ThrowIfCancellationRequested(); action(); return Task.CompletedTask; });
+        var log=new Journal(store,app.Identity,TimeProvider.System)
+        {
+            Fault=phase=>{ if (phase=="committed:turnCheckpoint") pause("collaboration-checkpoint"); }
+        };
+        await using var desk=new AgentDesk(app,[new ReadPair()],journal:log,inlineToolBytes:10000,inlineToolLines:500);
+        JsonElement Call(string op,object arg,bool trusted=false)=>
+            (JsonElement)desk.Invoke(op,JsonSerializer.SerializeToElement(arg,Wire.Json),trusted);
+        string[] files=["a.md","b.md"];
+        foreach (var file in files) File.WriteAllText(Path.Combine(root,file),new string(file[0],2200));
+        Call("create",new CreateInput(sid,Tutorial:true));
+        var selected=Call("select",new ProjectInput(sid,root,files),true);
+        var parts=selected.GetProperty("sources").EnumerateArray().Select(row=>new SelectedParts(
+            row.GetProperty("source").GetProperty("id").GetString()!,
+            Enumerable.Range(0,row.GetProperty("parts").GetArrayLength()).ToArray())).ToArray();
+        var grant=Call("grant",new GrantInput(sid,selected.GetProperty("selection").GetString()!,parts,false,false),true);
+        const string text="读取两份材料并汇总";
+        Call("draft",new DraftInput(sid,0,text));
+        var before=Call("snapshot",new PageInput(sid));
+        Call("submit",new Submission(sid,Wire.Id(),before.GetProperty("seq").GetInt64(),
+            before.GetProperty("draftVersion").GetInt64(),grant.GetProperty("revision").GetString()!,"practice",text));
+        for (int step=0;step<500;step++)
+        {
+            await Task.Delay(20);
+            if (!Call("snapshot",new PageInput(sid)).GetProperty("busy").GetBoolean()) return 7;
+        }
+        return 8;
+    }
+
+    private sealed class ReadPair : IModel
+    {
+        private int reads;
+        public ModelProfile Profile { get; }=new("practice","本机检查点","本机",false,8500,1024,true,6500);
+        public Task<Completion> BeginAsync(Turn turn,Action<string> display,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (reads>=2) return Task.FromResult(new Completion("unexpected continuation",[],new(1,1)));
+            var id=turn.Sources[reads++].Id;
+            return Task.FromResult(new Completion("",[new ToolCall("c"+reads,Contracts.Read,
+                Wire.Text(new Contracts.ReadArgs(id)))],new(100,20)));
+        }
     }
 
     private sealed class ProbeAdapter(int seed) : IModel
