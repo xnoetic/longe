@@ -9,11 +9,8 @@ namespace Longe.Worker.Tests;
 // #236 (M12 01 PR-0): Automated SQLite EXPLAIN QUERY PLAN regression gate.
 // Covers:
 //   1. Real Longe.Worker SqliteWorkerStore high-frequency SQL (sessions, session_entries, memories, purge, cleanup).
-//   2. M11 desktop memory SQLite contract schema from docs/memory-system.md §6.1 / §8.1
-//      (no FTS5 virtual table — default lexical search uses C# BM25 over precomputed tokens_text).
-//      Note: pending PR #222 merge to main; once merged, bind this gate directly to DesktopSqliteMemoryStore.
-//   3. Positive and negative self-tests proving injected full-table scans, virtual table scans,
-//      and unexpected TEMP B-TREE sorts fail loudly.
+//   2. M11 Worker memory. The desktop gate stays in Longe.Agent.Tests to keep this project portable.
+//   3. Positive and negative self-tests for full scans and unexpected sorts.
 
 internal sealed record QueryPlanRow(long Id, long Parent, long NotUsed, string Detail);
 
@@ -33,11 +30,7 @@ internal sealed record QueryPlanRule(
     string Name,
     string Sql,
     (string Name, object? Value)[] Parameters,
-    string[] ExpectedIndexMarkers,
-    bool AllowFullTableScan = false,
-    bool AllowTempBTreeOrderBy = false,
-    bool AllowLastTermTempBTree = false,
-    string? BaselineNote = null);
+    string[] ExpectedIndexMarkers);
 
 internal static partial class SqliteQueryPlanAuditor
 {
@@ -47,7 +40,7 @@ internal static partial class SqliteQueryPlanAuditor
     [GeneratedRegex(@"\bUSE\s+TEMP\s+B-TREE\s+FOR\s+ORDER\s+BY\b", RegexOptions.IgnoreCase)]
     private static partial Regex TempBTreeOrderByRegex();
 
-    [GeneratedRegex(@"\bUSE\s+TEMP\s+B-TREE\s+FOR\s+LAST\s+TERM\s+OF\s+ORDER\s+BY\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bUSE\s+TEMP\s+B-TREE\s+FOR\s+(?:LAST\s+(?:\d+\s+)?TERMS?|RIGHT\s+PART)\s+OF\s+ORDER\s+BY\b", RegexOptions.IgnoreCase)]
     private static partial Regex TempBTreeLastTermRegex();
 
     public static async Task<IReadOnlyList<QueryPlanRow>> ExplainAsync(
@@ -101,13 +94,13 @@ internal static partial class SqliteQueryPlanAuditor
                         rest.Contains("USING COVERING INDEX", StringComparison.OrdinalIgnoreCase) ||
                         rest.Contains("USING INTEGER PRIMARY KEY", StringComparison.OrdinalIgnoreCase);
 
-                    if (isVirtual && !rule.AllowFullTableScan)
+                    if (isVirtual)
                     {
                         violations.Add(new QueryPlanViolation(
                             QueryPlanViolationKind.UnexpectedVirtualTableScan,
                             $"{rule.Name}: {detail}"));
                     }
-                    else if (!usesIndex && !rule.AllowFullTableScan)
+                    else if (!usesIndex)
                     {
                         violations.Add(new QueryPlanViolation(
                             QueryPlanViolationKind.UnexpectedFullTableScan,
@@ -116,14 +109,14 @@ internal static partial class SqliteQueryPlanAuditor
                 }
             }
 
-            if (TempBTreeOrderByRegex().IsMatch(detail) && !rule.AllowTempBTreeOrderBy)
+            if (TempBTreeOrderByRegex().IsMatch(detail))
             {
                 violations.Add(new QueryPlanViolation(
                     QueryPlanViolationKind.UnexpectedTempBTreeOrderBy,
                     $"{rule.Name}: {detail}"));
             }
 
-            if (TempBTreeLastTermRegex().IsMatch(detail) && !rule.AllowLastTermTempBTree)
+            if (TempBTreeLastTermRegex().IsMatch(detail))
             {
                 violations.Add(new QueryPlanViolation(
                     QueryPlanViolationKind.UnexpectedTempBTreeLastTermOrderBy,
@@ -185,8 +178,6 @@ public sealed class SqliteQueryPlanTests : IDisposable
         var rules = new QueryPlanRule[]
         {
             // Sessions list (account-wide & client-scoped).
-            // Known PR-0 baseline finding on main: ix_sessions_tenant_account ends with updated_at_utc DESC
-            // without session_id ASC, so SQLite emits USE TEMP B-TREE FOR LAST TERM OF ORDER BY.
             new(
                 Name: "worker.list_sessions_account",
                 Sql: """
@@ -198,9 +189,7 @@ public sealed class SqliteQueryPlanTests : IDisposable
                     ORDER BY updated_at_utc DESC, session_id ASC
                     """,
                 Parameters: [("$tid", "tenant-0"), ("$aid", "account-0")],
-                ExpectedIndexMarkers: ["ix_sessions_tenant_account"],
-                AllowLastTermTempBTree: true,
-                BaselineNote: "PR-0 finding: trailing session_id ASC tiebreaker triggers LAST TERM temp B-tree."),
+                ExpectedIndexMarkers: ["ix_sessions_tenant_account_ordered"]),
             new(
                 Name: "worker.list_sessions_client",
                 Sql: """
@@ -212,9 +201,7 @@ public sealed class SqliteQueryPlanTests : IDisposable
                     ORDER BY updated_at_utc DESC, session_id ASC
                     """,
                 Parameters: [("$tid", "tenant-0"), ("$aid", "account-0"), ("$cid", "client-0")],
-                ExpectedIndexMarkers: ["ix_sessions_tenant_account"],
-                AllowLastTermTempBTree: true,
-                BaselineNote: "PR-0 finding: origin_client_app_id is filtered post-seek; session_id ASC triggers LAST TERM temp B-tree."),
+                ExpectedIndexMarkers: ["ix_sessions_tenant_account_ordered"]),
             // Session entries tail, head and point lookup — must stay zero-scan, zero-sort.
             new(
                 Name: "worker.session_entries_after_seq",
@@ -265,9 +252,7 @@ public sealed class SqliteQueryPlanTests : IDisposable
                     ORDER BY s.updated_at_utc DESC, s.session_id ASC
                     """,
                 Parameters: [("$tid", "tenant-0"), ("$aid", "account-0"), ("$pat", "%release%")],
-                ExpectedIndexMarkers: ["ix_sessions_tenant_account", "sqlite_autoindex_session_entries_1"],
-                AllowLastTermTempBTree: true,
-                BaselineNote: "PR-0 finding: LIKE '%...%' scans content within indexed session rows; session_id ASC triggers LAST TERM temp B-tree."),
+                ExpectedIndexMarkers: ["ix_sessions_tenant_account_ordered", "sqlite_autoindex_session_entries_1"]),
             // Memories read/write/delete.
             new(
                 Name: "worker.list_memories",
@@ -276,13 +261,20 @@ public sealed class SqliteQueryPlanTests : IDisposable
                            source_session_id, source_seq, sensitivity_level, auto_saved, undone,
                            created_at_utc, updated_at_utc
                     FROM memories
-                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid AND undone = 0
+                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid AND undone = 0 AND status = 'active'
                     ORDER BY created_at_utc ASC, memory_id ASC
                     """,
                 Parameters: [("$tid", "tenant-0"), ("$cid", "client-0"), ("$aid", "account-0")],
-                ExpectedIndexMarkers: ["ix_memories_partition"],
-                AllowLastTermTempBTree: true,
-                BaselineNote: "PR-0 finding: memory_id ASC tiebreaker triggers LAST TERM temp B-tree."),
+                ExpectedIndexMarkers: ["ix_memories_partition_ordered"]),
+            new(
+                Name: "worker.unified_memory_recall",
+                Sql: """
+                    SELECT memory_id, content, tokens_text FROM memories
+                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid AND undone = 0 AND status = 'active'
+                    ORDER BY updated_at_utc DESC, memory_id ASC
+                    """,
+                Parameters: [("$tid", "tenant-0"), ("$cid", "client-0"), ("$aid", "account-0")],
+                ExpectedIndexMarkers: ["ix_memories_active_ordered"]),
             new(
                 Name: "worker.get_memory_by_id",
                 Sql: "SELECT memory_id, content FROM memories WHERE memory_id = $mid AND undone = 0",
@@ -303,12 +295,12 @@ public sealed class SqliteQueryPlanTests : IDisposable
                 Name: "worker.purge_sessions",
                 Sql: "DELETE FROM sessions WHERE tenant_id = $tid AND account_id = $aid",
                 Parameters: [("$tid", "tenant-0"), ("$aid", "account-0")],
-                ExpectedIndexMarkers: ["ix_sessions_tenant_account"]),
+                ExpectedIndexMarkers: ["ix_sessions_tenant_account_ordered"]),
             new(
                 Name: "worker.purge_memories",
                 Sql: "DELETE FROM memories WHERE tenant_id = $tid AND account_id = $aid",
                 Parameters: [("$tid", "tenant-0"), ("$aid", "account-0")],
-                ExpectedIndexMarkers: ["ix_memories_partition"]),
+                ExpectedIndexMarkers: ["ix_memories_account_cleanup"]),
             new(
                 Name: "worker.list_decisions_account",
                 Sql: "SELECT decision_id FROM decisions WHERE tenant_id = $tid AND account_id = $aid ORDER BY created_at_utc DESC",
@@ -324,113 +316,9 @@ public sealed class SqliteQueryPlanTests : IDisposable
         foreach (var rule in rules)
             await SqliteQueryPlanAuditor.AssertPlanAsync(conn, rule);
 
-        // Lock known PR-0 finding on embed_used_tickets opportunistic prune (no index on expires_at_utc on main).
-        // If a future PR adds the index, this assertion intentionally notifies us to promote the rule to strict mode.
-        var pruneRows = await SqliteQueryPlanAuditor.ExplainAsync(
-            conn,
-            "DELETE FROM embed_used_tickets WHERE expires_at_utc < $cutoff",
-            ("$cutoff", "2026-12-25T00:00:00.0000000+00:00"));
-        var pruneViolations = SqliteQueryPlanAuditor.Inspect(
-            pruneRows,
-            new QueryPlanRule("worker.prune_embed_tickets", "", [], []));
-        Assert.Contains(pruneViolations, v => v.Kind == QueryPlanViolationKind.UnexpectedFullTableScan);
-    }
-
-    [Fact]
-    public async Task M11DesktopMemoryContract_HighFrequencyQueries_HitIndexesWithZeroTempBTree()
-    {
-        // Schema and indexes derived strictly from main's docs/memory-system.md §6.1 / §8.1.
-        // Zero FTS5 virtual table: lexical retrieval executes in C# over precomputed tokens_text.
-        var dbPath = Path.Combine(tempDir, "m11-contract-eqp.db");
-        await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
-        await conn.OpenAsync();
-        await CreateAndSeedM11ContractDatabaseAsync(conn, memoryCount: 2048);
-
-        var rules = new QueryPlanRule[]
-        {
-            new(
-                Name: "m11.lexical_candidates_global_scope",
-                Sql: """
-                    SELECT memory_id, content, category, pinned, sensitivity_level, updated_at_utc, tokens_text
-                    FROM memories
-                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
-                      AND status = 'active' AND scope_kind = 'global' AND scope_id = ''
-                      AND sensitivity_level <= $maxLevel
-                    ORDER BY updated_at_utc DESC, memory_id ASC
-                    """,
-                Parameters: [("$tid", "local-desktop"), ("$cid", "desktop-workbench"), ("$aid", "profile-pr0"), ("$maxLevel", 1)],
-                ExpectedIndexMarkers: ["ix_memories_scope_status_updated"]),
-            new(
-                Name: "m11.lexical_candidates_project_scope",
-                Sql: """
-                    SELECT memory_id, content, category, pinned, sensitivity_level, updated_at_utc, tokens_text
-                    FROM memories
-                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
-                      AND status = 'active' AND scope_kind = 'project' AND scope_id = $pid
-                      AND sensitivity_level <= $maxLevel
-                    ORDER BY updated_at_utc DESC, memory_id ASC
-                    """,
-                Parameters: [("$tid", "local-desktop"), ("$cid", "desktop-workbench"), ("$aid", "profile-pr0"), ("$pid", "proj-0"), ("$maxLevel", 1)],
-                ExpectedIndexMarkers: ["ix_memories_scope_status_updated"]),
-            new(
-                Name: "m11.pinned_core_active",
-                Sql: """
-                    SELECT memory_id, content, pin_order, updated_at_utc
-                    FROM memories
-                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
-                      AND status = 'active' AND pinned = 1
-                      AND scope_kind = 'global' AND scope_id = ''
-                    ORDER BY pin_order ASC, updated_at_utc DESC, memory_id ASC
-                    """,
-                Parameters: [("$tid", "local-desktop"), ("$cid", "desktop-workbench"), ("$aid", "profile-pr0")],
-                ExpectedIndexMarkers: ["ix_memories_pinned_active"]),
-            new(
-                Name: "m11.consolidation_unpinned_active",
-                Sql: """
-                    SELECT memory_id, content_sha256, sensitivity_level
-                    FROM memories
-                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
-                      AND status = 'active' AND pinned = 0 AND scope_kind = 'project' AND scope_id = $pid
-                    ORDER BY updated_at_utc DESC, memory_id ASC
-                    """,
-                Parameters: [("$tid", "local-desktop"), ("$cid", "desktop-workbench"), ("$aid", "profile-pr0"), ("$pid", "proj-0")],
-                ExpectedIndexMarkers: ["ix_memories_unpinned_active"]),
-            new(
-                Name: "m11.archive_expiry_cleanup",
-                Sql: """
-                    DELETE FROM memories
-                    WHERE status = 'archived_superseded' AND archived_at_utc IS NOT NULL AND archived_at_utc < $cutoff
-                    """,
-                Parameters: [("$cutoff", "2026-11-25T00:00:00.0000000+00:00")],
-                ExpectedIndexMarkers: ["ix_memories_archived_expiry"]),
-            new(
-                Name: "m11.pending_candidates_list",
-                Sql: """
-                    SELECT candidate_id, content, source_origin_kind, sensitivity_level, proposed_at_utc
-                    FROM memory_candidates
-                    WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
-                    ORDER BY proposed_at_utc DESC, candidate_id ASC
-                    """,
-                Parameters: [("$tid", "local-desktop"), ("$cid", "desktop-workbench"), ("$aid", "profile-pr0")],
-                ExpectedIndexMarkers: ["ix_memory_candidates_partition_proposed"]),
-            new(
-                Name: "m11.vector_cache_lookup",
-                Sql: """
-                    SELECT memory_id, vector_blob, content_sha256
-                    FROM memory_vectors
-                    WHERE embedding_provider = $provider AND embedding_model_id = $model AND vector_dim = $dim
-                    """,
-                Parameters: [("$provider", "local"), ("$model", "stub-embed"), ("$dim", 384)],
-                ExpectedIndexMarkers: ["ix_memory_vectors_model"]),
-            new(
-                Name: "m11.vector_delete_by_memory",
-                Sql: "DELETE FROM memory_vectors WHERE memory_id = $mid",
-                Parameters: [("$mid", "mem-0001")],
-                ExpectedIndexMarkers: ["sqlite_autoindex_memory_vectors_1"])
-        };
-
-        foreach (var rule in rules)
-            await SqliteQueryPlanAuditor.AssertPlanAsync(conn, rule);
+        await SqliteQueryPlanAuditor.AssertPlanAsync(conn, new QueryPlanRule(
+            "worker.prune_embed_tickets", "DELETE FROM embed_used_tickets WHERE expires_at_utc < $cutoff",
+            [("$cutoff", "2026-12-25T00:00:00.0000000+00:00")], ["ix_embed_ticket_expiry"]));
     }
 
     [Fact]
@@ -439,7 +327,14 @@ public sealed class SqliteQueryPlanTests : IDisposable
         var dbPath = Path.Combine(tempDir, "eqp-selftest.db");
         await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
         await conn.OpenAsync();
-        await CreateAndSeedM11ContractDatabaseAsync(conn, memoryCount: 256);
+        await using (var seed = conn.CreateCommand())
+        {
+            seed.CommandText = """
+                CREATE TABLE memories(memory_id TEXT PRIMARY KEY, content TEXT, category TEXT, updated_at_utc TEXT);
+                INSERT INTO memories VALUES ('mem-0001', 'benchmark', 'lesson', '2026-12-01');
+                """;
+            await seed.ExecuteNonQueryAsync();
+        }
 
         // Positive: indexed point lookup passes cleanly.
         var pointRule = new QueryPlanRule(
@@ -480,7 +375,7 @@ public sealed class SqliteQueryPlanTests : IDisposable
         var lastTermViolations = SqliteQueryPlanAuditor.Inspect(
             [new QueryPlanRow(4, 0, 50, "SEARCH memories USING INDEX ix_memories_scope_status_updated (tenant_id=?)"),
              new QueryPlanRow(21, 0, 0, "USE TEMP B-TREE FOR LAST TERM OF ORDER BY")],
-            new QueryPlanRule("selftest.negative_last_term", "", [], [], AllowLastTermTempBTree: false));
+            new QueryPlanRule("selftest.negative_last_term", "", [], []));
         Assert.Contains(lastTermViolations, v => v.Kind == QueryPlanViolationKind.UnexpectedTempBTreeLastTermOrderBy);
 
         // Negative 5: virtual table scan row MUST fail red.
@@ -629,171 +524,6 @@ public sealed class SqliteQueryPlanTests : IDisposable
         }
 
         await tx.CommitAsync();
-    }
-
-    private static async Task CreateAndSeedM11ContractDatabaseAsync(SqliteConnection conn, int memoryCount)
-    {
-        await using (var ddl = conn.CreateCommand())
-        {
-            ddl.CommandText = """
-                PRAGMA foreign_keys = ON;
-
-                CREATE TABLE memories (
-                    memory_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    client_app_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL,
-                    scope_kind TEXT NOT NULL,
-                    scope_id TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    pinned INTEGER NOT NULL DEFAULT 0,
-                    pin_order INTEGER NOT NULL DEFAULT 0,
-                    content TEXT NOT NULL,
-                    content_sha256 TEXT NOT NULL,
-                    tokens_text TEXT NOT NULL,
-                    sensitivity_level INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    superseded_by TEXT NULL,
-                    consolidation_batch_id TEXT NULL,
-                    archived_at_utc TEXT NULL,
-                    time_zone_id TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-                    origin_anchors_json TEXT NOT NULL DEFAULT '{}',
-                    source_session_id TEXT NULL,
-                    source_seq INTEGER NULL,
-                    auto_saved INTEGER NOT NULL DEFAULT 0,
-                    created_at_utc TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
-                );
-
-                CREATE INDEX ix_memories_scope_status_updated
-                    ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id, updated_at_utc DESC, memory_id ASC);
-
-                CREATE INDEX ix_memories_pinned_active
-                    ON memories (tenant_id, client_app_id, account_id, status, pinned, scope_kind, scope_id, pin_order ASC, updated_at_utc DESC, memory_id ASC);
-
-                CREATE INDEX ix_memories_unpinned_active
-                    ON memories (tenant_id, client_app_id, account_id, status, pinned, scope_kind, scope_id, updated_at_utc DESC, memory_id ASC);
-
-                CREATE INDEX ix_memories_archived_expiry
-                    ON memories (status, archived_at_utc)
-                    WHERE status = 'archived_superseded' AND archived_at_utc IS NOT NULL;
-
-                CREATE TABLE memory_candidates (
-                    candidate_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    client_app_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL,
-                    scope_kind TEXT NOT NULL,
-                    scope_id TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    source_origin_kind TEXT NOT NULL,
-                    source_session_id TEXT NULL,
-                    source_refs_json TEXT NOT NULL DEFAULT '[]',
-                    sensitivity_level INTEGER NOT NULL DEFAULT 0,
-                    time_zone_id TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-                    origin_anchors_json TEXT NOT NULL DEFAULT '{}',
-                    proposed_at_utc TEXT NOT NULL
-                );
-
-                CREATE INDEX ix_memory_candidates_partition_proposed
-                    ON memory_candidates (tenant_id, client_app_id, account_id, proposed_at_utc DESC, candidate_id ASC);
-
-                CREATE TABLE memory_vectors (
-                    memory_id TEXT PRIMARY KEY REFERENCES memories(memory_id) ON DELETE CASCADE,
-                    embedding_provider TEXT NOT NULL,
-                    embedding_model_id TEXT NOT NULL,
-                    vector_dim INTEGER NOT NULL,
-                    vector_blob BLOB NOT NULL,
-                    content_sha256 TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
-                );
-
-                CREATE INDEX ix_memory_vectors_model
-                    ON memory_vectors (embedding_provider, embedding_model_id, vector_dim, memory_id);
-                """;
-            await ddl.ExecuteNonQueryAsync();
-        }
-
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync();
-        var baseTime = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
-        string[] categories = ["preference", "context", "lesson", "status"];
-
-        await using (var cmd = conn.CreateCommand())
-        {
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                INSERT INTO memories (
-                    memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                    category, pinned, pin_order, content, content_sha256, tokens_text,
-                    sensitivity_level, status, archived_at_utc, created_at_utc, updated_at_utc)
-                VALUES (
-                    $mid, 'local-desktop', 'desktop-workbench', 'profile-pr0', $sk, $sid,
-                    $cat, $pin, $pinOrder, $content, $sha, $tokens,
-                    $sens, $status, $archivedAt, $ts, $ts)
-                """;
-            var pMid = cmd.Parameters.Add("$mid", SqliteType.Text);
-            var pSk = cmd.Parameters.Add("$sk", SqliteType.Text);
-            var pSid = cmd.Parameters.Add("$sid", SqliteType.Text);
-            var pCat = cmd.Parameters.Add("$cat", SqliteType.Text);
-            var pPin = cmd.Parameters.Add("$pin", SqliteType.Integer);
-            var pPinOrder = cmd.Parameters.Add("$pinOrder", SqliteType.Integer);
-            var pContent = cmd.Parameters.Add("$content", SqliteType.Text);
-            var pSha = cmd.Parameters.Add("$sha", SqliteType.Text);
-            var pTokens = cmd.Parameters.Add("$tokens", SqliteType.Text);
-            var pSens = cmd.Parameters.Add("$sens", SqliteType.Integer);
-            var pStatus = cmd.Parameters.Add("$status", SqliteType.Text);
-            var pArchivedAt = cmd.Parameters.Add("$archivedAt", SqliteType.Text);
-            var pTs = cmd.Parameters.Add("$ts", SqliteType.Text);
-            for (var i = 0; i < memoryCount; i++)
-            {
-                var isGlobal = i % 3 == 0;
-                var archived = i % 10 == 0;
-                var pinned = !archived && i % 25 == 0;
-                var ts = baseTime.AddMinutes(i).ToString("O", CultureInfo.InvariantCulture);
-                pMid.Value = $"mem-{i:D4}";
-                pSk.Value = isGlobal ? "global" : "project";
-                pSid.Value = isGlobal ? "" : $"proj-{i % 8}";
-                pCat.Value = categories[i % categories.Length];
-                pPin.Value = pinned ? 1 : 0;
-                pPinOrder.Value = pinned ? i : 0;
-                pContent.Value = $"合成记忆条目 {i} benchmark release checklist";
-                pSha.Value = $"{i:x64}";
-                pTokens.Value = "合 成 记 忆 条 目 benchmark release checklist";
-                pSens.Value = i % 4;
-                pStatus.Value = archived ? "archived_superseded" : "active";
-                pArchivedAt.Value = archived ? baseTime.AddDays(-40).ToString("O", CultureInfo.InvariantCulture) : DBNull.Value;
-                pTs.Value = ts;
-                await cmd.ExecuteNonQueryAsync();
-            }
-        }
-
-        await using (var cmd = conn.CreateCommand())
-        {
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                INSERT INTO memory_candidates (
-                    candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                    content, category, reason, source_origin_kind, proposed_at_utc)
-                VALUES (
-                    $cid, 'local-desktop', 'desktop-workbench', 'profile-pr0', 'global', '',
-                    'candidate memory', 'lesson', 'synthesis', 'user_multi_turn', $ts)
-                """;
-            var pCid = cmd.Parameters.Add("$cid", SqliteType.Text);
-            var pTs = cmd.Parameters.Add("$ts", SqliteType.Text);
-            for (var i = 0; i < 32; i++)
-            {
-                pCid.Value = $"cand-{i:D3}";
-                pTs.Value = baseTime.AddMinutes(i).ToString("O", CultureInfo.InvariantCulture);
-                await cmd.ExecuteNonQueryAsync();
-            }
-        }
-
-        await tx.CommitAsync();
-        await using var analyze = conn.CreateCommand();
-        analyze.CommandText = "ANALYZE;";
-        await analyze.ExecuteNonQueryAsync();
     }
 
     public void Dispose()

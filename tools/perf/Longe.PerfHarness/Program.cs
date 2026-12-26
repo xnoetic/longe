@@ -41,13 +41,16 @@ internal static class Program
             {
                 var fixtureDir = Require(options, "fixture");
                 var outJson = Require(options, "out");
+                if (File.Exists(outJson) || Directory.Exists(outJson) || new FileInfo(outJson).LinkTarget is not null)
+                    throw new IOException("The benchmark report must be a new file.");
                 var report = await BenchmarkRunner.RunAsync(
                     fixtureDir,
                     iterations: GetInt(options, "iterations", 15),
                     warmup: GetInt(options, "warmup", 3)).ConfigureAwait(false);
                 var parent = Path.GetDirectoryName(Path.GetFullPath(outJson));
                 if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                await File.WriteAllBytesAsync(outJson, JsonSerializer.SerializeToUtf8Bytes(report, jsonOpts)).ConfigureAwait(false);
+                await using var output = new FileStream(outJson, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await JsonSerializer.SerializeAsync(output, report, jsonOpts).ConfigureAwait(false);
                 Console.WriteLine($"Wrote PR-0 benchmark report to {outJson}");
                 return 0;
             }

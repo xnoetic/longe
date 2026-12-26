@@ -3,19 +3,18 @@
 
 Measures:
   1. Deterministic synthetic fixture (2,048 desktop .events/.head sessions, 24,576+ events,
-     6 signed apps, 12 wiring consents, 2,048 M11 contract memories, matching Worker SQLite DB).
-  2. Desktop Journal hot paths, M11 C# lexical BM25 contract benchmark, Worker SqliteWorkerStore
+     6 signed apps, 12 wiring consents, 2,048 production-schema M11 memories, matching Worker SQLite DB).
+  2. Desktop Journal and archive search, production M11 C# lexical BM25, Worker SqliteWorkerStore
      hot paths + EXPLAIN QUERY PLAN snapshots via tools/perf/Longe.PerfHarness.
   3. Empty AppKit first-frame physical floor (docs/desktop-app-plan.md §3.1) via swiftc probe
      (plus optional blank WKWebView post-first-frame creation delta).
-  4. Real Longe.Host T0->T2 (cold & warm) + minimal loopback HTTP T2->T3-probe latency and
+  4. Real Longe.Host T0->T2 (first measured process & repeats) + minimal loopback HTTP T2->T3-probe latency and
      /usr/bin/footprint phys_footprint (never substituting RSS, though RSS is recorded alongside
      only to show the macOS compression underestimation gap).
 
 Reuse hook for #240 (P1 native desktop shell):
-  Pass --shell-binary <path/to/Longe.app/Contents/MacOS/Longe> (and optionally --app-bundle /
-  --dmg-path) to run the exact same fixture and collect full native shell + WebKit three-process
-  phys_footprint & artifact size comparisons once #240 lands.
+  --app-bundle / --dmg-path report artifact sizes. --shell-binary records a future comparison
+  target only. This stage never executes the shell or claims a full WebKit T3 measurement.
 """
 from __future__ import annotations
 
@@ -26,6 +25,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -47,6 +47,14 @@ def ensure_safe_workdir(path: Path, repo_root: Path = ROOT) -> Path:
     if in_repo and not in_artifacts:
         raise ValueError(f"Refusing to place raw PR-0 artifacts inside tracked repo path: {resolved}")
     return resolved
+
+
+def new_run_directory(parent: Path | None) -> Path:
+    """Only this run's private child may be cleaned up, even after a failed build."""
+    if parent is not None:
+        parent = ensure_safe_workdir(parent)
+        parent.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="longe-pr0-", dir=parent)).resolve()
 
 
 def parse_footprint_bytes(text: str) -> dict[str, object]:
@@ -152,7 +160,9 @@ def measure_empty_appkit(work_dir: Path, runs: int) -> dict[str, object]:
     held = subprocess.Popen([str(probe_bin), "--hold-ms", "2000"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     mem = None
     try:
-        line = held.stdout.readline() if held.stdout else ""
+        if not held.stdout or not select.select([held.stdout], [], [], 30)[0]:
+            raise TimeoutError("AppKit did not report its first frame")
+        line = held.stdout.readline()
         if not line:
             raise RuntimeError("Empty AppKit hold probe exited before reporting")
         time.sleep(0.5)
@@ -161,6 +171,7 @@ def measure_empty_appkit(work_dir: Path, runs: int) -> dict[str, object]:
     finally:
         if held.poll() is None:
             held.kill()
+            held.wait(timeout=5)
 
     return {
         "activationPolicy": "prohibited (offscreen -10000,-10000)",
@@ -172,13 +183,27 @@ def measure_empty_appkit(work_dir: Path, runs: int) -> dict[str, object]:
     }
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# The synthetic Host owner key and tickets stay on the original loopback connection,
+# regardless of proxy environment variables or a response containing a redirect.
+def open_loopback(request: urllib.request.Request, timeout: int):
+    if request.type != "http" or not re.fullmatch(r"127\.0\.0\.1:[1-9][0-9]{0,4}", request.host):
+        raise ValueError("The probe only accepts the local Host endpoint")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    return opener.open(request, timeout=timeout)
+
+
 def http_json(url: str, *, method: str = "GET", headers: dict[str, str] | None = None, body: dict | None = None) -> dict:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req_headers = dict(headers or {})
     if data is not None:
         req_headers.setdefault("Content-Type", "application/json")
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with open_loopback(req, timeout=60) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -280,6 +305,7 @@ def ensure_workbench_installed(host_dll: Path, profile_dir: Path, owner_key: str
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                proc.wait(timeout=5)
 
 
 def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_sessions: int) -> dict[str, object]:
@@ -289,7 +315,7 @@ def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_
     owner_key = (profile_dir / "owner.key").read_text(encoding="ascii").strip()
     endpoint_file = profile_dir / "endpoint.json"
     env = dict(
-        os.environ,
+        {k: v for k, v in os.environ.items() if not k.startswith("LONGE_")},
         DOTNET_ENVIRONMENT="Development",
         ASPNETCORE_ENVIRONMENT="Development",
         LONGE_DEV_HOME=str(profile_dir),
@@ -321,13 +347,16 @@ def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_
             base_url, _ = wait_for_host_ready(proc, endpoint_file)
             t2 = time.perf_counter()
             mem_ready = sample_process_memory(proc.pid)
+            # External footprint collection can take hundreds of ms. Exclude it from the UI probe.
+            probe_start = time.perf_counter()
 
             # Minimal loopback probe: ticket -> session -> GET /apps -> open workbench -> POST /api/service list.
             ui_headers = open_ui_headers(base_url, owner_key)
             apps_req = urllib.request.Request(f"{base_url}/apps", headers=ui_headers)
-            with urllib.request.urlopen(apps_req, timeout=30) as resp:
+            with open_loopback(apps_req, timeout=30) as resp:
                 apps_bytes = len(resp.read())
             opened = http_json(f"{base_url}/api/open/{wb_key}", headers=ui_headers)
+            list_start = time.perf_counter()
             list_res = http_json(
                 f"{base_url}/api/service",
                 method="POST",
@@ -344,7 +373,7 @@ def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_
             mem_after = sample_process_memory(proc.pid)
 
             t0_t2 = round((t2 - t0) * 1000.0, 3)
-            t2_t3 = round((t3_probe - t2) * 1000.0, 3)
+            t2_t3 = round((t3_probe - probe_start) * 1000.0, 3)
             t0_to_t2_ms.append(t0_t2)
             t2_to_list_ms.append(t2_t3)
             mem_ready_bytes.append(int(mem_ready["physFootprintBytes"]))
@@ -359,6 +388,7 @@ def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_
                 "kind": "first-measured-process" if i == 0 else "warm-repeat",
                 "t0ToT2Ms": t0_t2,
                 "t2ToHttpProbeListMs": t2_t3,
+                "listOnlyMs": round((t3_probe - list_start) * 1000.0, 3),
                 "appsHtmlBytes": apps_bytes,
                 "installedApps": installed_apps,
                 "listedSessions": session_count,
@@ -378,6 +408,7 @@ def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait(timeout=5)
 
     return {
         "hostConfig": host_config,
@@ -386,6 +417,7 @@ def measure_host_t0_t2(profile_dir: Path, host_config: str, runs: int, expected_
         "expectedSessions": expected_sessions,
         "t0ToT2Ms": summarize_samples(t0_to_t2_ms),
         "t2ToHttpProbeListMs": summarize_samples(t2_to_list_ms),
+        "listOnlyMs": summarize_samples([float(x["listOnlyMs"]) for x in samples]),
         "physFootprintAtReadyBytes": summarize_samples([float(x) for x in mem_ready_bytes]),
         "physFootprintAfterListBytes": summarize_samples([float(x) for x in mem_after_list_bytes]),
         "psRssAfterListBytesComparisonOnly": summarize_samples([float(x) for x in rss_after_list_bytes]) if rss_after_list_bytes else None,
@@ -415,21 +447,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dmg-path", type=Path, help="Reserved for #240: path to Longe.dmg for size accounting.")
     args = parser.parse_args(argv)
 
-    if sys.platform != "darwin":
+    if sys.platform != "darwin" or platform.machine() != "arm64":
         raise SystemExit("tools/perf/run-pr0.py requires macOS arm64 (uses swiftc AppKit probe and /usr/bin/footprint).")
 
-    created_temp = False
-    if args.work_dir:
-        work_dir = ensure_safe_workdir(args.work_dir)
-        work_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        work_dir = Path(tempfile.mkdtemp(prefix="longe-pr0-"))
-        created_temp = True
-
-    if args.out_json:
-        out_json = ensure_safe_workdir(args.out_json)
-    else:
-        out_json = work_dir / "pr0-results.json"
+    if min(args.iterations, args.host_runs, args.appkit_runs, args.sessions, args.memories) < 1 or args.warmup < 0:
+        parser.error("sample counts must be positive and warmup must be nonnegative")
+    if args.events_per_session < 7 or args.apps < 2 or args.wirings < 0:
+        parser.error("need at least 7 events per session, 2 apps and a nonnegative wiring count")
+    if args.out_json and (args.out_json.exists() or args.out_json.is_symlink()):
+        parser.error("--out-json must be a new file")
+    output = ensure_safe_workdir(args.out_json) if args.out_json else None
+    work_dir = new_run_directory(args.work_dir)
+    out_json = output or work_dir / "pr0-results.json"
+    raw_dir = work_dir / "raw"
+    raw_dir.mkdir(mode=0o700)
+    print(f"PR-0 private run directory: {work_dir}", flush=True)
 
     try:
         hw = hardware_info()
@@ -440,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         run(["dotnet", "build", "tools/perf/Longe.PerfHarness/Longe.PerfHarness.csproj", "--nologo", "-c", "Release", "-m:1"])
 
         harness_dll = ROOT / "tools/perf/Longe.PerfHarness/bin/Release/net10.0/Longe.PerfHarness.dll"
-        fixture_dir = work_dir / "fixture"
+        fixture_dir = raw_dir / "fixture"
         run([
             "dotnet", str(harness_dll), "generate",
             "--out", str(fixture_dir),
@@ -453,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             "--repo-root", str(ROOT),
         ])
 
-        bench_json = work_dir / "harness-bench.json"
+        bench_json = raw_dir / "harness-bench.json"
         run([
             "dotnet", str(harness_dll), "bench",
             "--fixture", str(fixture_dir),
@@ -463,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         ])
         bench = json.loads(bench_json.read_text(encoding="utf-8"))
 
-        appkit = measure_empty_appkit(work_dir, args.appkit_runs)
+        appkit = measure_empty_appkit(raw_dir, args.appkit_runs)
         host_probe = measure_host_t0_t2(
             fixture_dir / "desktop-profile",
             args.host_config,
@@ -473,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # Placeholder hook reserved for #240 (P1 native shell + WebKit three-process footprint).
         native_shell: dict[str, object] = {
-            "status": "pending (#240 P1 native desktop shell not yet present on main)",
+            "status": "not measured (PR-0 only, see #240)",
             "shellBinary": str(args.shell_binary) if args.shell_binary else None,
             "appBundleBytes": None,
             "dmgBytes": None,
@@ -486,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
             native_shell["dmgBytes"] = args.dmg_path.stat().st_size
 
         result = {
-            "schema": "longe-pr0-report-v1",
+            "schema": "longe-pr0-report-v2",
             "hardware": hw,
             "fixture": bench["fixture"],
             "harness": {
@@ -494,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
                 "optimizeBuild": bench["optimizeBuild"],
                 "isServerGc": bench["isServerGc"],
                 "desktopJournal": bench["desktopJournal"],
-                "m11MemoryContract": bench["m11MemoryContract"],
+                "m11Memory": bench["m11Memory"],
                 "workerSqlite": bench["workerSqlite"],
                 "explainQueryPlans": bench["explainQueryPlans"],
             },
@@ -504,14 +536,15 @@ def main(argv: list[str] | None = None) -> int:
         }
 
         out_json.parent.mkdir(parents=True, exist_ok=True)
-        out_json.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        with out_json.open("x", encoding="utf-8") as report:
+            json.dump(result, report, indent=2, ensure_ascii=False)
+            report.write("\n")
         print(f"PR-0 complete: {out_json}", flush=True)
         return 0
     finally:
-        if not args.keep_fixture and created_temp and out_json.parent != work_dir:
-            shutil.rmtree(work_dir, ignore_errors=True)
-        elif not args.keep_fixture and (work_dir / "fixture").exists():
-            shutil.rmtree(work_dir / "fixture", ignore_errors=True)
+        if not args.keep_fixture:
+            # Preserve the aggregate when no --out-json was given. No other file survives.
+            shutil.rmtree(raw_dir if output is None and out_json.is_file() else work_dir)
 
 
 if __name__ == "__main__":

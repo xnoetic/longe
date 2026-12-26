@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using Longe.Agent;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Memory;
+using Longe.Agent.Memory;
 using Longe.Core;
 using Longe.LocalStorage;
 using Longe.PluginArtifacts;
@@ -75,16 +77,18 @@ internal static class FixtureGenerator
         "JournalProjection", "cold_review", "idempotency_key", "hash_chain"
     ];
 
-    private static readonly string[] Categories = ["preference", "context", "lesson", "status"];
-
     private sealed record CatalogHeader(byte[] PublicKey, SignedBundle Bundle, string Editor, byte[] EditorSignature, JsonElement SkillsSignature = default);
 
     public static async Task<FixtureManifest> GenerateAsync(FixtureOptions options)
     {
         var outDir = Path.GetFullPath(options.OutputDir);
         EnsureSafeOutputPath(outDir, options.RepoRoot);
-        if (Directory.Exists(outDir))
-            Directory.Delete(outDir, recursive: true);
+        // #236: --out never confers ownership of pre-existing data.
+        if (Directory.Exists(outDir) || File.Exists(outDir) || new DirectoryInfo(outDir).LinkTarget is not null)
+            throw new IOException("The fixture requires a new directory. Existing data was left untouched.");
+        if (options.Sessions < 1 || options.Memories < 1 || options.EventsPerSession < 7 ||
+            options.Apps < 2 || options.Wirings < 0)
+            throw new ArgumentOutOfRangeException(nameof(options));
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(outDir);
         else
@@ -117,11 +121,11 @@ internal static class FixtureGenerator
         var (sampleIds, totalEvents, sessionDirBytes) = GenerateDesktopSessions(
             sessionsDir, workbenchOwner, projectIds, options.Sessions, options.EventsPerSession, baseTime, rng);
 
-        // 3. M11 desktop memory contract SQLite DB (docs/memory-system.md §6.1 / §8.1).
-        var m11DbPath = Path.Combine(outDir, "desktop-memory-contract.db");
-        var m11Candidates = await GenerateM11MemoryContractDbAsync(
-            m11DbPath, projectIds, options.Memories, baseTime, rng).ConfigureAwait(false);
-        var m11DbBytes = new FileInfo(m11DbPath).Length;
+        // 3. Production M11 database, co-located with the Journal as on the real desktop.
+        using var memoryStore = new DesktopSqliteMemoryStore(sessionsDir, OpenStorage.Instance);
+        var m11Candidates = await GenerateM11MemoryAsync(
+            memoryStore, projectIds, options.Memories, baseTime).ConfigureAwait(false);
+        var m11DbBytes = new FileInfo(memoryStore.DatabasePath).Length;
 
         // 4. Longe.Worker SQLite DB built via real SqliteWorkerStore.
         var workerDbPath = Path.Combine(outDir, "worker.db");
@@ -129,7 +133,7 @@ internal static class FixtureGenerator
             workerDbPath, options.Sessions, options.EventsPerSession, options.Memories, baseTime, rng).ConfigureAwait(false);
 
         var manifest = new FixtureManifest(
-            Schema: "longe-pr0-fixture-v1",
+            Schema: "longe-pr0-fixture-v2",
             Seed: options.Seed,
             GeneratedAtUtc: baseTime.ToString("O", CultureInfo.InvariantCulture),
             WorkbenchOwnerIdentity: workbenchOwner,
@@ -162,10 +166,24 @@ internal static class FixtureGenerator
 
     private static void EnsureSafeOutputPath(string outDir, string repoRoot)
     {
-        var normalizedOut = Path.GetFullPath(outDir);
-        var normalizedRepo = Path.GetFullPath(repoRoot);
+        static string ResolvePath(string path)
+        {
+            var full = Path.GetFullPath(path);
+            var root = Path.GetPathRoot(full)!;
+            var current = root;
+            foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var child = new DirectoryInfo(Path.Combine(current, part));
+                current = child.LinkTarget is null ? child.FullName :
+                    child.ResolveLinkTarget(true)?.FullName ?? throw new IOException("Broken output link.");
+            }
+            return current;
+        }
+
+        var normalizedOut = ResolvePath(outDir);
+        var normalizedRepo = ResolvePath(repoRoot);
         var artifactsDir = Path.Combine(normalizedRepo, "artifacts");
-        var insideRepo = normalizedOut.StartsWith(normalizedRepo + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+        var insideRepo = normalizedOut.StartsWith(normalizedRepo + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
                          string.Equals(normalizedOut, normalizedRepo, StringComparison.Ordinal);
         var insideArtifacts = normalizedOut.StartsWith(artifactsDir + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
                               string.Equals(normalizedOut, artifactsDir, StringComparison.Ordinal);
@@ -424,213 +442,36 @@ internal static class FixtureGenerator
         return ([.. sampleIds], totalEvents, totalBytes);
     }
 
-    private static async Task<int> GenerateM11MemoryContractDbAsync(
-        string dbPath,
-        string[] projectIds,
-        int memoryCount,
-        DateTimeOffset baseTime,
-        Random rng)
+    // #236 / M11 R-1..R-5. Use the same store, digest, tokenizer and partitions as AgentDesk.
+    private static async Task<int> GenerateM11MemoryAsync(
+        DesktopSqliteMemoryStore store, string[] projects, int count, DateTimeOffset baseTime)
     {
-        await using var conn = new SqliteConnection(new SqliteConnectionStringBuilder
+        var owner = MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId);
+        for (var i = 0; i < count; i++)
         {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWriteCreate
-        }.ToString());
-        await conn.OpenAsync().ConfigureAwait(false);
-
-        await using (var ddl = conn.CreateCommand())
-        {
-            ddl.CommandText = """
-                PRAGMA journal_mode = WAL;
-                PRAGMA synchronous = NORMAL;
-                PRAGMA foreign_keys = ON;
-
-                CREATE TABLE memories (
-                    memory_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    client_app_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL,
-                    scope_kind TEXT NOT NULL,
-                    scope_id TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    pinned INTEGER NOT NULL DEFAULT 0,
-                    pin_order INTEGER NOT NULL DEFAULT 0,
-                    content TEXT NOT NULL,
-                    content_sha256 TEXT NOT NULL,
-                    tokens_text TEXT NOT NULL,
-                    sensitivity_level INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    superseded_by TEXT NULL,
-                    consolidation_batch_id TEXT NULL,
-                    archived_at_utc TEXT NULL,
-                    time_zone_id TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-                    origin_anchors_json TEXT NOT NULL DEFAULT '{}',
-                    source_session_id TEXT NULL,
-                    source_seq INTEGER NULL,
-                    auto_saved INTEGER NOT NULL DEFAULT 0,
-                    created_at_utc TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
-                );
-
-                CREATE INDEX ix_memories_scope_status_updated
-                    ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id, updated_at_utc DESC, memory_id ASC);
-
-                CREATE INDEX ix_memories_pinned_active
-                    ON memories (tenant_id, client_app_id, account_id, status, pinned, scope_kind, scope_id, pin_order ASC, updated_at_utc DESC, memory_id ASC);
-
-                CREATE INDEX ix_memories_unpinned_active
-                    ON memories (tenant_id, client_app_id, account_id, status, pinned, scope_kind, scope_id, updated_at_utc DESC, memory_id ASC);
-
-                CREATE INDEX ix_memories_archived_expiry
-                    ON memories (status, archived_at_utc)
-                    WHERE status = 'archived_superseded' AND archived_at_utc IS NOT NULL;
-
-                CREATE TABLE memory_candidates (
-                    candidate_id TEXT PRIMARY KEY,
-                    tenant_id TEXT NOT NULL,
-                    client_app_id TEXT NOT NULL,
-                    account_id TEXT NOT NULL,
-                    scope_kind TEXT NOT NULL,
-                    scope_id TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    source_origin_kind TEXT NOT NULL,
-                    source_session_id TEXT NULL,
-                    source_refs_json TEXT NOT NULL DEFAULT '[]',
-                    sensitivity_level INTEGER NOT NULL DEFAULT 0,
-                    time_zone_id TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-                    origin_anchors_json TEXT NOT NULL DEFAULT '{}',
-                    proposed_at_utc TEXT NOT NULL
-                );
-
-                CREATE INDEX ix_memory_candidates_partition_proposed
-                    ON memory_candidates (tenant_id, client_app_id, account_id, proposed_at_utc DESC, candidate_id ASC);
-
-                CREATE TABLE memory_vectors (
-                    memory_id TEXT PRIMARY KEY REFERENCES memories(memory_id) ON DELETE CASCADE,
-                    embedding_provider TEXT NOT NULL,
-                    embedding_model_id TEXT NOT NULL,
-                    vector_dim INTEGER NOT NULL,
-                    vector_blob BLOB NOT NULL,
-                    content_sha256 TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
-                );
-
-                CREATE INDEX ix_memory_vectors_model
-                    ON memory_vectors (embedding_provider, embedding_model_id, vector_dim, memory_id);
-                """;
-            await ddl.ExecuteNonQueryAsync().ConfigureAwait(false);
+            // >= 2,000 active global rows in the default 2,048 fixture, plus isolated projects.
+            var partition = i % 64 == 63
+                ? MemoryPartition.ForDesktopProject(owner.AccountId, projects[i / 64 % projects.Length])
+                : owner;
+            var text = $"{ChineseTopics[i % ChineseTopics.Length]} · {EnglishTerms[i % EnglishTerms.Length]} #{i}";
+            var time = baseTime.AddMinutes(i);
+            await store.CreateMemoryAsync(new MemoryRecord(
+                $"m-{i:D6}", owner.TenantId, owner.ClientAppId, owner.AccountId, partition.ScopeKind,
+                partition.ScopeId, (MemoryCategory)(i % 4), text, MemoryContentDigest.ComputeSha256(text),
+                i % 97 == 0, i / 97, null, null, (SensitivityLevel)(i % 4), false, "UTC", null,
+                MemoryLifecycleStatus.Active, null, null, null, MemoryTokenizer.BuildTokensText(text), time, time));
         }
 
-        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync().ConfigureAwait(false);
-        await using (var cmd = conn.CreateCommand())
+        for (var i = 0; i < 32; i++)
         {
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                INSERT INTO memories (
-                    memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                    category, pinned, pin_order, content, content_sha256, tokens_text,
-                    sensitivity_level, status, archived_at_utc, source_session_id, source_seq,
-                    auto_saved, created_at_utc, updated_at_utc)
-                VALUES (
-                    $mid, 'local-desktop', 'desktop-workbench', 'profile-pr0', $sk, $sid,
-                    $cat, $pin, $pinOrder, $content, $sha, $tokens,
-                    $sens, $status, $archivedAt, $srcSession, 3, $autoSaved, $ts, $updated)
-                """;
-            var pMid = cmd.Parameters.Add("$mid", SqliteType.Text);
-            var pSk = cmd.Parameters.Add("$sk", SqliteType.Text);
-            var pSid = cmd.Parameters.Add("$sid", SqliteType.Text);
-            var pCat = cmd.Parameters.Add("$cat", SqliteType.Text);
-            var pPin = cmd.Parameters.Add("$pin", SqliteType.Integer);
-            var pPinOrder = cmd.Parameters.Add("$pinOrder", SqliteType.Integer);
-            var pContent = cmd.Parameters.Add("$content", SqliteType.Text);
-            var pSha = cmd.Parameters.Add("$sha", SqliteType.Text);
-            var pTokens = cmd.Parameters.Add("$tokens", SqliteType.Text);
-            var pSens = cmd.Parameters.Add("$sens", SqliteType.Integer);
-            var pStatus = cmd.Parameters.Add("$status", SqliteType.Text);
-            var pArchivedAt = cmd.Parameters.Add("$archivedAt", SqliteType.Text);
-            var pSrc = cmd.Parameters.Add("$srcSession", SqliteType.Text);
-            var pAuto = cmd.Parameters.Add("$autoSaved", SqliteType.Integer);
-            var pTs = cmd.Parameters.Add("$ts", SqliteType.Text);
-            var pUpd = cmd.Parameters.Add("$updated", SqliteType.Text);
-
-            for (var i = 0; i < memoryCount; i++)
-            {
-                var isGlobal = i % 3 == 0;
-                var archived = i % 10 == 0;
-                var pinned = !archived && i % 40 == 0;
-                var topic = ChineseTopics[i % ChineseTopics.Length];
-                var eng = EnglishTerms[i % EnglishTerms.Length];
-                var extra = EnglishTerms[rng.Next(EnglishTerms.Length)];
-                var content = $"{topic}；排查参考 {eng} 与 {extra}（合成条目 #{i}）";
-                var tokensText = LexicalBm25Reference.BuildTokensText(content);
-                var ts = baseTime.AddHours(i % 1400).ToString("O", CultureInfo.InvariantCulture);
-
-                pMid.Value = $"mem_{i:D5}";
-                pSk.Value = isGlobal ? "global" : "project";
-                pSid.Value = isGlobal ? "" : projectIds[i % projectIds.Length];
-                pCat.Value = Categories[i % Categories.Length];
-                pPin.Value = pinned ? 1 : 0;
-                pPinOrder.Value = pinned ? i : 0;
-                pContent.Value = content;
-                pSha.Value = Wire.Hash(Encoding.UTF8.GetBytes(content));
-                pTokens.Value = tokensText;
-                pSens.Value = i % 4;
-                pStatus.Value = archived ? "archived_superseded" : "active";
-                pArchivedAt.Value = archived ? baseTime.AddDays(-(i % 45)).ToString("O", CultureInfo.InvariantCulture) : DBNull.Value;
-                pSrc.Value = DeterministicHexId((i % 256) + 1);
-                pAuto.Value = i % 2;
-                pTs.Value = ts;
-                pUpd.Value = ts;
-                await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-            }
+            await store.CreateCandidateAsync(new MemoryCandidateRecord(
+                $"c-{i:D4}", owner.TenantId, owner.ClientAppId, owner.AccountId, owner.ScopeKind, owner.ScopeId,
+                MemoryCategory.Context, $"合成待选记忆 {i}", "synthetic", MemorySourceOriginKind.UserMultiTurn,
+                null, null, SensitivityLevel.Public, "UTC", null, baseTime.AddMinutes(i)));
         }
-
-        const int candidateCount = 32;
-        await using (var cmd = conn.CreateCommand())
-        {
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                INSERT INTO memory_candidates (
-                    candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                    content, category, reason, source_origin_kind, sensitivity_level, proposed_at_utc)
-                VALUES (
-                    $cid, 'local-desktop', 'desktop-workbench', 'profile-pr0', $sk, $sid,
-                    $content, $cat, 'multi-turn synthetic summary', $origin, $sens, $ts)
-                """;
-            var pCid = cmd.Parameters.Add("$cid", SqliteType.Text);
-            var pSk = cmd.Parameters.Add("$sk", SqliteType.Text);
-            var pSid = cmd.Parameters.Add("$sid", SqliteType.Text);
-            var pContent = cmd.Parameters.Add("$content", SqliteType.Text);
-            var pCat = cmd.Parameters.Add("$cat", SqliteType.Text);
-            var pOrigin = cmd.Parameters.Add("$origin", SqliteType.Text);
-            var pSens = cmd.Parameters.Add("$sens", SqliteType.Integer);
-            var pTs = cmd.Parameters.Add("$ts", SqliteType.Text);
-            string[] origins = ["user_multi_turn", "tool_or_external", "mixed"];
-            for (var i = 0; i < candidateCount; i++)
-            {
-                var isGlobal = i % 2 == 0;
-                pCid.Value = $"cand_{i:D3}";
-                pSk.Value = isGlobal ? "global" : "project";
-                pSid.Value = isGlobal ? "" : projectIds[i % projectIds.Length];
-                pContent.Value = $"待确认合成建议 {i}：{ChineseTopics[i % ChineseTopics.Length]}";
-                pCat.Value = Categories[i % Categories.Length];
-                pOrigin.Value = origins[i % origins.Length];
-                pSens.Value = i % 4;
-                pTs.Value = baseTime.AddMinutes(i * 15).ToString("O", CultureInfo.InvariantCulture);
-                await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-            }
-        }
-
-        await tx.CommitAsync().ConfigureAwait(false);
-        await using (var analyze = conn.CreateCommand())
-        {
-            analyze.CommandText = "ANALYZE; PRAGMA wal_checkpoint(TRUNCATE);";
-            await analyze.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
-
-        return candidateCount;
+        if ((await store.ListMemoriesAsync(new MemoryQueryFilter(owner, IncludeAllDesktopScopes: true))).Count != count)
+            throw new InvalidDataException("Incorrect M11 fixture count.");
+        return await store.CountCandidatesAsync(owner);
     }
 
     private static async Task<(int TotalEntries, long DbBytes)> GenerateWorkerDbAsync(

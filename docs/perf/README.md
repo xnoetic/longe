@@ -7,15 +7,15 @@
 ## 真实存储与执行载体
 
 1. **桌面会话与消息**：每个会话为独立的哈希链 `.events` + `.head` 文件（见 [Journal.cs](../../runtime/workbench/Longe.Agent/Journal.cs)），不在 SQLite 中。热路径为目录枚举、哈希链读取校验、内存投影缓存与检索。
-2. **M11 桌面记忆 SQLite**（[设计 §6.1 / §8.1](../memory-system.md)）：仅存记忆相关表（`memories`、`memory_candidates`、`memory_vectors`）；默认零依赖词法检索在 C# 层基于预计算 `tokens_text` 列做中英文/CJK 二元组分词与 BM25 打分，**未建 SQLite FTS5 `VIRTUAL TABLE`**。在 M11 PR `#222` 及其前置切片合入主干前，相关 SQLite 门禁与 C# BM25 基准按主干文档契约对拍并显式标注，合入后切换到实库实现。
+2. **M11 桌面记忆 SQLite** 使用 [DesktopSqliteMemoryStore](../../runtime/workbench/Longe.Agent/Memory/DesktopSqliteMemoryStore.cs) 的实际分区与表结构。夹具通过生产方法写入全局及项目记忆、待选条目，查询走 `LexicalMemoryRetriever`。历史回查走 `AgentDesk` 和 `SessionArchiveSearchService`，验证全局查询不会返回隔离项目的结果。
 3. **服务端 `Longe.Worker` SQLite**（[SqliteWorkerStore.cs](../../runtime/worker/Longe.Worker/Storage/SqliteWorkerStore.cs)）：`sessions`、`session_entries` 与 `memories` 表位于服务端。
 
 ## 工具与入口
 
-- **自动化 `EXPLAIN QUERY PLAN` 门禁**：`tests/Longe.Worker.Tests/SqliteQueryPlanTests.cs`（随 `dotnet test tests/Longe.Worker.Tests` 与 `bash build/verify.sh` 的 `worker` 车道自动运行），覆盖 `SqliteWorkerStore` 真实高频 SQL、M11 桌面记忆契约 SQLite 查询以及刻意注入全表扫描/临时排序 B-Tree 的正反自测。
+- **自动化 `EXPLAIN QUERY PLAN` 门禁**：`tests/Longe.Worker.Tests/SqliteQueryPlanTests.cs` 和 `tests/Longe.Agent.Tests/DesktopMemoryQueryPlanTests.cs` 随 `bash build/verify.sh` 自动运行，覆盖 Worker 高频 SQL、桌面正式库分区/置顶/回收查询以及刻意注入全表扫描/临时排序 B-Tree 的正反自测。
 - **合成大库夹具与基准工具**：`tools/perf/Longe.PerfHarness`（独立控制台工程，不进入 `host/Longe.slnx`，不引用 `runtime/reuse/`）。
 - **空 AppKit 首帧物理下限探针**：`tools/perf/empty_appkit_probe.swift`（macOS arm64，仅需 Command Line Tools `swiftc`，无需 Xcode）。
-- **一键编排脚本**：`python3 -B tools/perf/run-pr0.py`（预留 `--shell-binary` 等参数供 `#240` P1 原生外壳完成后直接复用同一脚本与同一合成夹具补齐原生外壳 + WebKit 三进程 `phys_footprint` 与包体积对照表）。
+- **一键编排脚本**：`python3 -B tools/perf/run-pr0.py`。脚本只在外部目录或 `artifacts/` 下创建本次专用子目录。可用 `--out-json` 指向尚不存在的新文件。默认清理夹具并保留汇总结果。当前的 `--shell-binary` 仅登记后续对照入口，`--app-bundle` 和 `--dmg-path` 只统计体积。完整原生外壳与 WebKit 三进程须在 #240 另测。
 
 ## 隐私与门禁纪律
 
@@ -25,4 +25,4 @@
 
 ## 报告索引
 
-- [PR-0 macOS arm64 首份基线报告](pr0-baseline-macos-arm64.md)（2026-12-25，`Mac16,11` / Apple M4 Pro / macOS 26.6.2）。
+- [PR-0 macOS arm64 首份基线报告（历史契约版）](pr0-baseline-macos-arm64.md)（2026-12-25，`Mac16,11` / Apple M4 Pro / macOS 26.6.2）。
