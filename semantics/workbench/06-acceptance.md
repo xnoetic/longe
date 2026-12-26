@@ -228,6 +228,8 @@ R-2、R-3、R-6、R-7 的模型从上述输入独立推导决定。R-3、R-12 �
 | 契约修订、续跑、消项与交付比 | D-89、[#178](https://github.com/xnoetic/longe/issues/178) | 无冻结计划轮不提供 `amend_plan`；有冻结计划轮调用 `amend_plan` 经受信确认页核对理由与结构化 diff，批准后更新本轮契约与修订链且不改权限档位；后续轮默认不沿用旧计划，显式传 `continuePlanSeq` 可续跑；偏离人工归因与冷复核独立消项写入权威日志、绝不注入主会话上下文、绝不阻断发言；右侧栏「会话详情」正确投影有效交付与漂移事实 |
 | 钉固规范库与存储门禁收紧 | D-83、D-89、[#179](https://github.com/xnoetic/longe/issues/179) | 计划契约派生执行轮确实锁定并下发双链钉固规范；截断时块内逐文件列明状态与被截断章节大纲且根目录规范不归零；`longe-rules` 双链冲突确定性标出 `abstain` 不静默覆盖；指令健康页手动触发「规范冷体检」走零历史只读受信通道并附失效路径扫描；生产 `BuiltinServices` 强制绑定真实 `StorageHealth` |
 | 四机制形式化模型与红队探针 | D-89、[#180](https://github.com/xnoetic/longe/issues/180) | `Formal/TurnCheck.lean` 与 `Formal/ColdReview.lean` 过 `bash formal/gate/formal-gate.sh`（构建、穷尽向量回放、仅标准公理审计）；对抗性合成故障探针测试锁死全部已知绕过姿势 |
+| 正文泄漏工具调用识别与自纠（第一步） | R-3、[#276](https://github.com/xnoetic/longe/issues/276) | 向量测试覆盖 DeepSeek V4 DSML、DeepSeek V3/R1 原始特殊 token、Qwen / Hermes `<tool_call>`（含全/半角、单/双引号、跨分片拼接与推理-正文跨段闭合）；工具名不在本轮 `turn.Tools` 或仅讨论标记语法零误判；Chat Completions 线路泄漏时界面与流输出不出现标记原文，日志记 `attemptFailed`（`LEAKED_TOOL_CALL`，带用量，不触发 R-9 自动重试或 D-35 换来源），模型收到自纠提示后用正常工具调用重发并继续，连续第 4 次（与 `INVALID_TOOL_ARGUMENTS` 共用上限）停下且码为 `LEAKED_TOOL_CALL`、工具对闭合；Anthropic Messages 不涉及；代码路径中零正文参数解析执行；配合成故障探针 |
+| 宣告下一步未动手识别与一键继续（A 档） | R-3、R-2、T-94、[#277](https://github.com/xnoetic/longe/issues/277) | 向量测试（标注上游来源）覆盖中/英文宣告句与冒号结尾命中，以及问句、条件式提议、收尾语、已有工具调用、非正常 `finishReason` 不命中；脚本回放与界面验证命中时回合终态仍为完成、日志终态记 `ANNOUNCED_NOT_DONE` 与摘要（可统计出现率）、核对卡显示「模型说接下来要做「X」，但这一步没有动手。」、输入框上方出现「继续」按钮且点击产生正常 R-2 请求、不点零自动请求、发送或切会话后按钮消失；`propose_plan`、计划模式、`ask_user`、六辔回合豁免 |
 
 ## 本机 Agent（D-101）
 
