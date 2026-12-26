@@ -1,0 +1,151 @@
+import Testing
+import Foundation
+@testable import LongeShellCore
+
+@Suite("LongeShellCore P1 Security & Lifecycle Tests")
+struct LongeShellCoreTests {
+    @Test("A-34 dual entry paths: --apps flag and Option key cold launch")
+    func entryModeDualPaths() {
+        #expect(EntryMode.resolve(arguments: ["Longe"], optionKeyHeld: false) == .home)
+        #expect(EntryMode.resolve(arguments: ["Longe", "--apps"], optionKeyHeld: false) == .apps)
+        #expect(EntryMode.resolve(arguments: ["Longe"], optionKeyHeld: true) == .apps)
+        #expect(EntryMode.home.pageURL(port: 44444, ticket: "ab").absoluteString == "http://127.0.0.1:44444/apps?home#ticket=ab")
+        #expect(EntryMode.apps.pageURL(port: 44444, ticket: "ab").absoluteString == "http://127.0.0.1:44444/apps#ticket=ab")
+    }
+
+    @Test("R-52 environment whitelist strips LONGE_DEV_*, DOTNET_*, ASPNETCORE_*")
+    func environmentScrub() {
+        let dirty = [
+            "HOME": "/Users/alice",
+            "PATH": "/usr/bin:/bin",
+            "LONGE_DEV_HOME": "/tmp/dev",
+            "LONGE_DEV_PORT": "17310",
+            "DOTNET_ENVIRONMENT": "Development",
+            "ASPNETCORE_ENVIRONMENT": "Development",
+            "LONGE_TEST_FILE": "/tmp/x",
+            "API_SECRET": "must-drop"
+        ]
+        let clean = ShellEnvironment.scrub(dirty)
+        #expect(clean["HOME"] == "/Users/alice")
+        #expect(clean["PATH"] == "/usr/bin:/bin")
+        #expect(clean["LONGE_DEV_HOME"] == nil)
+        #expect(clean["LONGE_DEV_PORT"] == nil)
+        #expect(clean["DOTNET_ENVIRONMENT"] == nil)
+        #expect(clean["ASPNETCORE_ENVIRONMENT"] == nil)
+        #expect(clean["LONGE_TEST_FILE"] == nil)
+        #expect(clean["API_SECRET"] == nil)
+    }
+
+    @Test("R-55 NavigationGate covers main frame, subframe srcdoc, blob downloads, https, file:, foreign and dead ports")
+    func navigationGateRules() {
+        let gate = NavigationGate(port: 54321)
+        #expect(gate.decide(url: URL(string: "http://127.0.0.1:54321/apps?home"), isMainFrame: true) == .allow)
+        #expect(gate.decide(url: URL(string: "about:srcdoc"), isMainFrame: false) == .allow)
+        #expect(gate.decide(url: URL(string: "about:blank"), isMainFrame: false) == .allow)
+        #expect(gate.decide(url: URL(string: "https://example.com"), isMainFrame: false) == .cancel)
+        #expect(gate.decide(url: URL(string: "https://example.com"), isMainFrame: true) == .openExternally)
+        #expect(gate.decide(url: URL(string: "blob:http://127.0.0.1:54321/export-1"), isMainFrame: true, shouldDownload: true) == .download)
+        #expect(gate.decide(url: URL(string: "blob:http://127.0.0.1:54321/export-1"), isMainFrame: true, shouldDownload: false) == .cancel)
+        #expect(gate.decide(url: URL(string: "file:///etc/passwd"), isMainFrame: true) == .cancel)
+        #expect(gate.decide(url: URL(string: "http://127.0.0.1:17310/apps"), isMainFrame: true) == .cancel)
+        #expect(gate.decide(url: URL(string: "javascript:alert(1)"), isMainFrame: true) == .cancel)
+
+        #expect(gate.isValidDetachedWindowURL(URL(string: "http://127.0.0.1:54321/apps?view=v1#ticket=abc")))
+        #expect(!gate.isValidDetachedWindowURL(URL(string: "http://127.0.0.1:17310/apps?view=v1")))
+        #expect(!gate.isValidDetachedWindowURL(URL(string: "http://127.0.0.1:54321/other?view=v1")))
+
+        gate.invalidatePort()
+        #expect(gate.decide(url: URL(string: "http://127.0.0.1:54321/apps"), isMainFrame: true) == .cancel)
+        #expect(gate.cancelledNavigations >= 6)
+    }
+
+    @Test("R-56 BridgeGate enforces main-frame, origin, and strict 5-capability allowlist")
+    func bridgeGateRules() {
+        let nav = NavigationGate(port: 54321)
+        let bridge = BridgeGate(navigationGate: nav)
+
+        let ok = bridge.validate(
+            body: ["capability": "appearance", "action": "setTheme", "payload": ["themeMode": "dark"]],
+            isMainFrame: true, originScheme: "http", originHost: "127.0.0.1", originPort: 54321
+        )
+        #expect(ok == .accepted(capability: .appearance, action: "setTheme", payload: ["themeMode": "dark"]))
+
+        // Sandboxed subframe denied & counted.
+        let sub = bridge.validate(
+            body: ["capability": "appearance", "action": "setTheme"],
+            isMainFrame: false, originScheme: "http", originHost: "127.0.0.1", originPort: 54321
+        )
+        #expect(sub == .dropped(reason: "not_main_frame"))
+
+        // Foreign port denied & counted.
+        let badOrigin = bridge.validate(
+            body: ["capability": "menu", "action": "apps"],
+            isMainFrame: true, originScheme: "http", originHost: "127.0.0.1", originPort: 17310
+        )
+        #expect(badOrigin == .dropped(reason: "invalid_origin"))
+
+        // Unauthorized capability (e.g. install / picker / fs) denied & counted.
+        let badCap = bridge.validate(
+            body: ["capability": "installApp", "action": "run"],
+            isMainFrame: true, originScheme: "http", originHost: "127.0.0.1", originPort: 54321
+        )
+        #expect(badCap == .dropped(reason: "invalid_capability"))
+        #expect(bridge.droppedMessages == 3)
+        #expect(BridgeCapability.allCases.count == 5)
+    }
+
+    @Test("R-57 Recovery page & #225 4-column freeze export omit seconds, paths and local correlation IDs")
+    func recoveryAndFreezeDiagnostics() {
+        let html = RecoveryPage.render(
+            diagnostic: StartupDiagnostic(code: "PROFILE_TOO_NEW", readOnly: true, summary: "<script>alert(1)</script>"),
+            theme: .dark,
+            systemIsDark: false
+        )
+        #expect(html.contains("data-theme=\"dark\""))
+        #expect(html.contains("#0a0f13"))
+        #expect(html.contains("PROFILE_TOO_NEW"))
+        #expect(!html.contains("<script>alert(1)</script>"))
+        #expect(html.contains("export-diagnostics"))
+
+        // Seconds (45) must be stripped strictly to minute UTC.
+        let sampleDate = Date(timeIntervalSince1970: 1_766_660_045) // 2025-12-25T10:54:05Z -> check format
+        let tsv = DiagnosticsExporter.exportFreezeTSV(entries: [
+            DiagnosticFootprint(timestamp: sampleDate, traceId: "trace/01?secret=x",
+                                waypoints: [.shellBoot, .hostBoot, .recoveryView],
+                                verdict: DiagnosticsVerdict.ok.combine(.failed))
+        ])
+        let lines = tsv.trimmingCharacters(in: .newlines).split(separator: "\n")
+        #expect(lines.count == 2)
+        #expect(lines[0] == "minute_utc\ttrace_id\twaypoints\tverdict")
+        let cols = lines[1].split(separator: "\t")
+        #expect(cols.count == 4)
+        #expect(cols[0].hasSuffix("Z"))
+        #expect(cols[0].count == 17) // YYYY-MM-DDTHH:MMZ (zero seconds)
+        #expect(cols[2] == "shell_boot>host_boot>recovery_view")
+        #expect(cols[3] == "!")
+        #expect(DiagnosticsExporter.sanitizeWaypoint("arbitrary_user_app") == nil)
+    }
+
+    @Test("R-58 SessionRenewalScheduler scales compressed TTL and never waits for 401")
+    func sessionRenewalScheduler() {
+        let scheduler = SessionRenewalScheduler(defaultLeadSeconds: 20 * 60)
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        // Normal 8 h session -> renew 20 min early (460 min).
+        let normal = scheduler.schedule(ttlSeconds: 8 * 3600, now: now)
+        #expect(normal.delay == 8 * 3600 - 20 * 60)
+        #expect(!scheduler.isDue(now: now.addingTimeInterval(10)))
+        #expect(scheduler.isDue(now: now.addingTimeInterval(normal.delay)))
+
+        // Compressed 6 s TTL test fixture -> renew at 3 s (50% of TTL).
+        let compressed = scheduler.schedule(ttlSeconds: 6, now: now)
+        #expect(compressed.delay == 3)
+        #expect(scheduler.beginRenewal())
+        #expect(!scheduler.beginRenewal()) // duplicate blocked while renewing
+        _ = scheduler.markSucceeded(nextTTLSeconds: 6, now: now.addingTimeInterval(3))
+        if case .scheduled = scheduler.phase {
+            // ok
+        } else {
+            Issue.record("Expected scheduled phase after successful renewal")
+        }
+    }
+}

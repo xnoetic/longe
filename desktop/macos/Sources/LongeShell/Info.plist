@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>Longe</string>
+    <key>CFBundleExecutable</key>
+    <string>Longe</string>
+    <key>CFBundleIdentifier</key>
+    <string>ai.longe.desktop</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Longe</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Longe</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Longe 仅在你授权的项目位于桌面目录时读取或修改其中的文件。</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Longe 仅在你授权的项目位于文稿目录时读取或修改其中的文件。</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Longe 仅在你选择下载目录中的安装包或项目时访问相应文件。</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Longe 仅在你显式选择外置卷中的项目或导出位置时访问相应文件。</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Longe 桌面外壳仅通过本机回环地址 127.0.0.1 与随包服务通信。</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

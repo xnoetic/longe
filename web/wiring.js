@@ -156,7 +156,22 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
     }
   }
 
-  return { attend }
+  function renewSession() {
+    if (!pages.size || ended()) return
+    // R-58: rotate onto the fresh bearer token smoothly; active pages re-announce on hello without triggering 401.
+    const prior = socket
+    socket = null
+    live = false
+    if (prior) {
+      prior.onopen = prior.onmessage = prior.onclose = null
+      try { prior.close() } catch { /* already closed */ }
+    }
+    if (timer != null) { clock.clearTimeout?.(timer); timer = null }
+    attempts = 0
+    connect()
+  }
+
+  return { attend, renewSession }
 }
 
 // What an application page may send about wiring, in this window or a detached one. True when it was about wiring.

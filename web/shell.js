@@ -2945,4 +2945,53 @@ if (!isDetachedWindow) {
     autoRefresh(true)
   }
 }
+
+// R-56, R-58: Receive allowlisted five-capability events from the isolated WKContentWorld native shell bridge.
+window.addEventListener('longe:shell-event', async event => {
+  const detail = event?.detail
+  if (!detail || typeof detail !== 'object') return
+  const { capability, action, payload } = detail
+  if (capability === 'appearance' && action === 'platform' && payload?.platform) {
+    document.documentElement.dataset.platform = String(payload.platform)
+    return
+  }
+  if (capability === 'menu' && action === 'apps') {
+    if (!connection.ended && !isDetachedWindow) el('openApps')?.click()
+    return
+  }
+  if (capability === 'menu' && action === 'settings') {
+    if (!connection.ended && !isDetachedWindow) {
+      if (settingsPage?.isOpen?.()) settingsPage.close(true)
+      else settingsPage.open('general', { trigger: el('openSettings') })
+    }
+    return
+  }
+  if (capability === 'hostExited') {
+    stopped(failure('OFFLINE'))
+    return
+  }
+  if (capability === 'session' && action === 'renew' && typeof payload?.ticket === 'string') {
+    if (connection.ended || !token) return
+    try {
+      const response = await fetch('/api/session', {
+        method: 'POST',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { 'X-Longe-Client': 'ui', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticket: payload.ticket })
+      })
+      if (!response.ok) return
+      const granted = await response.json()
+      if (!granted?.session || connection.ended) return
+      token = granted.session
+      sessionStorage.setItem(credential, token)
+      wiring.renewSession?.()
+      terminals.renewStream?.()
+    } catch { /* Next scheduled renewal or wake will retry without forcing stopped(). */ }
+    return
+  }
+  if (capability === 'update') {
+    window.dispatchEvent(new CustomEvent('longe:update-event', { detail: { action, payload } }))
+  }
+})
 start().catch(stopped)

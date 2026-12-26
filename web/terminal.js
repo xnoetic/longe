@@ -1332,6 +1332,12 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       if (told && client) return Promise.resolve()
       return ready().catch(() => {})
     },
+    renewStream() {
+      // R-58: cancel the current NDJSON reader so the follow loop reconnects immediately with the renewed token.
+      retry = 0
+      if (isEnded() || !activeReader) return
+      activeReader.cancel().catch(() => {})
+    },
     get activeId() { return selected },
     refit() {
       fit(views.get(selected))

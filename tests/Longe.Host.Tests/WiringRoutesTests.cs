@@ -211,4 +211,60 @@ public sealed partial class CenterScenarios
         await app.StopAsync();
         await Close(host);
     }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task A109_CompressedTtlProactiveRenewalRotatesWiringWebSocketWithout401()
+    {
+        // R-58 / A-109: Compressed 4 s TTL fixture against real Host /api/wiring/follow WebSocket.
+        var host = await Open();
+        var center = host.Center;
+        var tasks = await Put(center, UserApp());
+        var clock = new ManualClock();
+        var access = new LocalAccess(clock, sessionTtl: TimeSpan.FromSeconds(4));
+        await using var app = LocalServer.Create(access, 0);
+        WiringRoutes.Map(app, access, center);
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+        var first = access.ExchangeSession(access.Issue()!)!;
+        Assert.Equal(4, first.ExpiresInSeconds);
+        using var win1 = await Window.Open(address, address);
+        await win1.Send(new { op = "hello", session = first.Session });
+        Assert.Equal("hello", (await win1.Next())!.Value.GetProperty("kind").GetString());
+        var opened = await center.OpenAsync(tasks);
+        await win1.Send(new { op = "attend", page = "p1", key = tasks, generation = opened.Generation, token = opened.Token });
+
+        // At 50% TTL (2 s), shell proactively exchanges a fresh ticket and rotates WS onto session2.
+        clock.Now = clock.Now.AddSeconds(2);
+        var renewed = access.ExchangeSession(access.Issue()!)!;
+        Assert.Equal(4, renewed.ExpiresInSeconds);
+        Assert.NotEqual(first.Session, renewed.Session);
+
+        // Advance past session1 expiry (+3 s => t=5 s); session2 still has 3 s remaining.
+        clock.Now = clock.Now.AddSeconds(3);
+        Assert.False(access.Admits(first.Session));
+        Assert.True(access.Admits(renewed.Session));
+
+        // Old WS stops admitting frames after expiry, proving why proactive renewal is mandatory.
+        await win1.Send(new { op = "connections", page = "p1", id = 1, @interface = Reading });
+        Assert.Null(await win1.Next());
+
+        // Rotated WS with renewed session re-announces cleanly and serves frames without 401.
+        using var win2 = await Window.Open(address, address);
+        await win2.Send(new { op = "hello", session = renewed.Session });
+        Assert.Equal("hello", (await win2.Next())!.Value.GetProperty("kind").GetString());
+        await win2.Send(new { op = "attend", page = "p1", key = tasks, generation = opened.Generation, token = opened.Token });
+        await win2.Send(new { op = "connections", page = "p1", id = 2, @interface = Reading });
+        var result = (await win2.Next())!.Value;
+        Assert.Equal(("result", "p1", 2L), (result.GetProperty("kind").GetString(), result.GetProperty("page").GetString(), result.GetProperty("id").GetInt64()));
+
+        await app.StopAsync();
+        await Close(host);
+    }
 }
