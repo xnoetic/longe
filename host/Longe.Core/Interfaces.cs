@@ -94,6 +94,14 @@ public static class Interfaces
         Text(item,"providers") is "one" or "many" && Identifiers(item.GetProperty("scope"),1) is { } scope ?
             new ConsumedInterface(name,scope,Text(item,"providers")!) : null);
 
+    /// <summary>R-37. The operations are written like an interface's. There may be none: other applications
+    /// reach the worker only through the interfaces this one opens.</summary>
+    internal static WorkerDeclaration? Worker(JsonElement value) =>
+        Shape(value,"entry","digest","operations") && WorkerArchive.Named(Text(value,"entry")) &&
+        Wiring.Hex(Text(value,"digest")) && Items(value.GetProperty("operations"),Operation) is { } operations &&
+        operations.Select(o => o.Name).Distinct(StringComparer.Ordinal).Count() == operations.Length ?
+            new WorkerDeclaration(Text(value,"entry")!,Text(value,"digest")!,operations) : null;
+
     internal static string[]? Supersedes(JsonElement value) =>
         Items(value,item => item.ValueKind == JsonValueKind.String ? item.GetString() : null);
 }

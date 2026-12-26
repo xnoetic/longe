@@ -32,6 +32,7 @@
   <Project Path="src/Longe.Http/Longe.Http.csproj" />
   <Project Path="src/Longe.Llm/Longe.Llm.csproj" />
   <Project Path="src/Longe.Meeting.Contracts/Longe.Meeting.Contracts.csproj" />
+  <Project Path="src/Longe.Meeting.Worker/Longe.Meeting.Worker.csproj" />
   <Project Path="src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj" />
   <Project Path="src/Longe.Novel.Context/Longe.Novel.Context.csproj" />
   <Project Path="src/Longe.Novel.Core/Longe.Novel.Core.csproj" />
@@ -66,6 +67,7 @@
   <Project Path="tests/Longe.Fs.Tests/Longe.Fs.Tests.csproj" />
   <Project Path="tests/Longe.Http.Tests/Longe.Http.Tests.csproj" />
   <Project Path="tests/Longe.Meeting.Tests/Longe.Meeting.Tests.csproj" />
+  <Project Path="tests/Longe.Meeting.Worker.Tests/Longe.Meeting.Worker.Tests.csproj" />
   <Project Path="tests/Longe.Metaphysics.Calendar.Tests/Longe.Metaphysics.Calendar.Tests.csproj" />
   <Project Path="tests/Longe.Metaphysics.Contracts.Tests/Longe.Metaphysics.Contracts.Tests.csproj" />
   <Project Path="tests/Longe.Metaphysics.Tests/Longe.Metaphysics.Tests.csproj" />

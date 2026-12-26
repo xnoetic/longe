@@ -360,9 +360,9 @@ public sealed class LiupeiExecutorTests
     public async Task R13_OtherRulesStillApplyForWatermarkMemoryAndInterviewContinuation()
     {
         await using var s = await WorkerScenario.StartAsync();
-        // Low-sensitivity manual memory is injected; high-sensitivity memory is skipped when using external model;
-        // high-sensitivity session blocks external model even on Liupei turns (R-7, R-13 §7).
-        using (await s.DataAsync(HttpMethod.Post, "/v1/memories", new { content = "公开偏好：先说结论", sensitivityLevel = "public" }, HttpStatusCode.Created)) { }
+        // Low-sensitivity pinned manual memory is injected; high-sensitivity memory is skipped when using external model;
+        // high-sensitivity session blocks external model even on Liupei turns (R-7, R-13 §7, M11 R-4).
+        using (await s.DataAsync(HttpMethod.Post, "/v1/memories", new { content = "公开偏好：先说结论", sensitivityLevel = "public", pinned = true }, HttpStatusCode.Created)) { }
         using (await s.DataAsync(HttpMethod.Post, "/v1/memories", new { content = "机密背景：薪资区间", sensitivityLevel = "confidential" }, HttpStatusCode.Created)) { }
 
         var publicSession = await s.CreateSessionAsync();
@@ -373,9 +373,11 @@ public sealed class LiupeiExecutorTests
         }
         var extFrames = await s.Host.ReadSseUntilAsync(s.DataToken, publicSession, 0, f => f.EventType == "turn.completed");
         Assert.Contains(extFrames, f => f.EventType == "turn.completed");
-        var sentPrompt = Assert.Single(s.Host.ModelClient.CapturedRequests).SystemPrompt;
-        Assert.Contains("公开偏好：先说结论", sentPrompt);
-        Assert.DoesNotContain("机密背景：薪资区间", sentPrompt);
+        var sentReq = Assert.Single(s.Host.ModelClient.CapturedRequests);
+        Assert.DoesNotContain("<personal_memory", sentReq.SystemPrompt);
+        var sentMsgs = string.Join("\n", sentReq.Messages.Select(m => m.Content));
+        Assert.Contains("公开偏好：先说结论", sentMsgs);
+        Assert.DoesNotContain("机密背景：薪资区间", sentMsgs);
 
         // High-sensitivity session cannot use external model even with Liupei executor.
         string secretSession;

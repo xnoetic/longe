@@ -1,3 +1,4 @@
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
 using Longe.Worker.Routines;
@@ -118,7 +119,16 @@ public sealed record WorkerMemoryRecord(
     bool AutoSaved,
     bool Undone,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    MemoryCategory Category = MemoryCategory.Context,
+    bool Pinned = false,
+    int PinOrder = 0,
+    string TimeZoneId = "UTC",
+    string? OriginAnchorsJson = null,
+    MemoryLifecycleStatus Status = MemoryLifecycleStatus.Active,
+    string? SupersededBy = null,
+    string? ConsolidationBatchId = null,
+    DateTimeOffset? ArchivedAtUtc = null);
 
 public sealed record WorkerDecisionRecord(
     string DecisionId,
@@ -323,14 +333,16 @@ public sealed record WorkerEnterpriseMcpToolRecord(
     DateTimeOffset UpdatedAtUtc,
     string? InputSchemaJson = null);
 
-/// <summary>R-9, A-13a, A-13b: Summary of purged account resources during permanent offboard.</summary>
+/// <summary>R-9, A-13a, A-13b, M11 R-7 §3: Summary of purged account resources during permanent offboard.</summary>
 public sealed record AccountPurgeSummary(
     int DeletedSessions,
     int DeletedMemories,
     int DeletedSecrets,
     int DeletedRoutines = 0,
     int DeletedPersonalMcpServers = 0,
-    int DeletedPersonalByokModels = 0);
+    int DeletedPersonalByokModels = 0,
+    int DeletedCandidates = 0,
+    int DeletedVectors = 0);
 
 // --- PR 5 (F-5 Phase 2: Scheduled Routines, Personal MCP Governance, Optional BYOK, Embed Auth) ---
 

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Host R-11..R-15, R-22, R-24, R-29. Replay Formal.Admission on the shipped Longe.Core.Admission.</summary>
+/// <summary>Host R-11..R-15, R-22, R-24, R-29, R-37. Replay Formal.Admission on the shipped Longe.Core.Admission.</summary>
 public sealed class AdmissionFormalVectorTests
 {
     private const string FileName = "admission-vectors.json";
@@ -42,7 +42,8 @@ public sealed class AdmissionFormalVectorTests
             Strings(v, "declarations").Select(Kind).ToArray(), v.GetBoolean("outdated"), v.GetBoolean("fields"),
             v.GetString("contract"), Strings(v, "capabilities"), Strings(v, "experimental"))
         {
-            Provides = Strings(v, "provides"), Consumes = Strings(v, "consumes"), Supersedes = Strings(v, "supersedes")
+            Provides = Strings(v, "provides"), Consumes = Strings(v, "consumes"), Supersedes = Strings(v, "supersedes"),
+            Worker = v.GetBoolean("worker")
         };
 
     private static string Text(AdmissionVerdict verdict) =>

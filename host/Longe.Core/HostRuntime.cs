@@ -14,6 +14,8 @@ internal sealed record AppLease(RunningApp Info, string Token, string[] Capabili
     // R-36. The interfaces of the verified package this generation runs, with their structure.
     public IReadOnlyList<ProvidedInterface> Provides { get; init; } = [];
     public IReadOnlyList<ConsumedInterface> Consumes { get; init; } = [];
+    // R-39. With a worker, everything it opens is answered by the worker and never by a page.
+    public WorkerDeclaration? Worker { get; init; }
 }
 
 public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
@@ -170,7 +172,7 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
             var directory = ctx.Require<DirectoryService>();
             var entry = new AppLease(new RunningApp(key,generation,ctx.FiberId!),
                 DevelopmentProfile.Secret(),application.Capabilities,ctx.Scope.Cancellation)
-                { Provides=application.Provides ?? [],Consumes=application.Consumes ?? [] };
+                { Provides=application.Provides ?? [],Consumes=application.Consumes ?? [],Worker=application.Worker };
             ctx.On<Inspection>(InspectEvent,query =>
             {
                 if (query.Key == key) query.Count++;

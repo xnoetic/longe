@@ -105,7 +105,7 @@ internal static class WorkOwnershipDecisions
 internal sealed record HandoffRef(
     string CheckpointId,
     string OwningTurnTaskId,
-    string SourceRevision,
+    long SourceRevision,
     string PermissionRevision,
     string[] OpenOperations,
     int SchemaVersion = 1);
@@ -189,7 +189,9 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
             return new(1, identity, "", targetKey, LeaseState.Free, 0, now);
         var record = JsonSerializer.Deserialize<LeaseRecord>(Wire.Read(path, 16 * 1024), Wire.Json);
         if (record is not { Version: 1 } || record.Owner != identity || record.TargetKey != targetKey ||
-            record.Epoch < 0)
+            record.Epoch < 0 || record.Epoch == long.MaxValue ||
+            record.State == LeaseState.Held && (!IsValidActor(record.Holder) ||
+                record.ExpiresAt == null || string.IsNullOrWhiteSpace(record.WorkItemId)))
             throw new DeskError("LEDGER");
         if (record.State == LeaseState.Held && record.ExpiresAt is { } exp && now >= exp)
             return record with { State = LeaseState.Expired, Holder = null };
@@ -242,6 +244,18 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         {
             return true;
         }
+    }
+
+    // The exclusive create is shared with DocumentService. Checking a path and then
+    // publishing without taking it would let the two writers race.
+    private void ReleaseOwnClaim(PendingReservation claim)
+    {
+        var path = PendingFile(claim.Target);
+        if (LocalPathProbe.InspectKind(path) != LocalPathEntryKind.RegularFile) return;
+        var held = OwnerOnlyPath.CaptureFile(path, false);
+        if (JsonSerializer.Deserialize<PendingReservation>(Wire.Read(path, 4096), Wire.Json) != claim)
+            return;
+        OwnerOnlyPath.DeleteFileStrict(path, held);
     }
 
     private FileStream LockFile(string path)
@@ -337,6 +351,7 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         var now = clock.GetUtcNow();
         var current = ReadLease(targetKey, now);
         var holderEnum = current.Holder == null ? (WorkActor?)null : WorkActor.Exec1;
+        if (current.WorkItemId != workItemId) return (false, current);
         var reqEnum = !newActorCanWrite ? WorkActor.Supervisor :
             current.Holder == newActorId ? WorkActor.Exec1 : WorkActor.Exec2;
         var step = WorkOwnershipDecisions.StepLease(
@@ -358,7 +373,7 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         Wire.Plain(request.WorkItemId, 96);
         RequireKey(request.TargetKey);
         Wire.RequireId(request.OperationId);
-        Wire.Plain(request.ArgsDigest, 128);
+        RequireKey(request.ArgsDigest);
         if (!IsValidActor(request.ActorId)) throw new DeskError("BAD_INPUT");
 
         using var opGuard = LockFile(OpLock(request.OperationId));
@@ -378,12 +393,15 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         var pendingUnknown = existing == null && HasUnresolvedPendingLock(request.TargetKey);
         var outcome = WorkOwnershipDecisions.EvaluateLeaseWrite(
             current.State, current.Epoch, request.LeaseEpoch,
-            current.Holder == request.ActorId, pendingUnknown, opMatch, request.ActorCanWrite);
+            current.Holder == request.ActorId && current.WorkItemId == request.WorkItemId,
+            pendingUnknown, opMatch, request.ActorCanWrite);
 
         if (outcome == WriteOutcome.Replayed)
             return new(WriteOutcome.Replayed, existing, existing?.Status);
         if (outcome != WriteOutcome.Committed)
-            return new(outcome, existing, outcome.ToString());
+            return new(outcome, null, outcome.ToString());
+
+        ct.ThrowIfCancellationRequested();
 
         // Persist intent (`unknown` if process crashes or publish reply is lost before commit record lands).
         var issuing = new OperationReceipt(
@@ -391,21 +409,35 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
             request.ArgsDigest, request.ActorId, request.LeaseEpoch, "unknown", now,
             ResultDigest: null, Code: "ISSUING");
         SaveReceipt(issuing);
+        var claim = new PendingReservation(1, identity, request.OperationId, request.ArgsDigest, request.TargetKey);
+        try
+        {
+            Wire.Write(PendingFile(request.TargetKey), JsonSerializer.SerializeToUtf8Bytes(claim, Wire.Json), true);
+        }
+        catch (AtomicFileExpectationException)
+        {
+            var rejected = issuing with { Status = "not_executed", Code = "TARGET_OCCUPIED", RecordedAt = clock.GetUtcNow() };
+            SaveReceipt(rejected);
+            return new(WriteOutcome.RejectedUnknownPending, rejected, rejected.Code);
+        }
 
         // Publish-point re-check of live lease & epoch right before executing the side effect.
         var recheck = ReadLease(request.TargetKey, clock.GetUtcNow());
         if (recheck.State != LeaseState.Held || recheck.Holder != request.ActorId ||
-            recheck.Epoch != request.LeaseEpoch)
+            recheck.Epoch != request.LeaseEpoch || recheck.WorkItemId != request.WorkItemId ||
+            ct.IsCancellationRequested)
         {
             var rejected = issuing with { Status = "not_executed", Code = "STALE_EPOCH", RecordedAt = clock.GetUtcNow() };
             SaveReceipt(rejected);
+            ReleaseOwnClaim(claim);
             return new(WriteOutcome.RejectedStaleEpoch, rejected, "STALE_EPOCH");
         }
 
+        OperationReceipt committed;
         try
         {
-            var resultDigest = Wire.Plain(publishAction(ct), 128);
-            var committed = issuing with
+            var resultDigest = RequireKey(publishAction(ct));
+            committed = issuing with
             {
                 Status = "committed",
                 ResultDigest = resultDigest,
@@ -413,7 +445,6 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
                 RecordedAt = clock.GetUtcNow()
             };
             SaveReceipt(committed);
-            return new(WriteOutcome.Committed, committed);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -422,6 +453,9 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
             SaveReceipt(unknown);
             return new(WriteOutcome.RejectedUnknownPending, unknown, "RESULT_UNKNOWN");
         }
+        // Cleanup cannot turn an already committed operation back into an unknown one.
+        ReleaseOwnClaim(claim);
+        return new(WriteOutcome.Committed, committed);
     }
 
     // Reconcile an unknown operation strictly by authoritative proof matching the original OperationId.
@@ -431,7 +465,8 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         using var opGuard = LockFile(OpLock(operationId));
         var existing = ReadReceipt(operationId);
         if (existing == null || existing.Status != "unknown") return (false, existing);
-        var key = targetKey ?? existing.TargetKey;
+        if (targetKey != null && targetKey != existing.TargetKey) return (false, existing);
+        var key = existing.TargetKey;
         RequireKey(key);
         using var scopeGuard = LockFile(LeaseLock(key));
         var proofPath = ProofFile(operationId);
@@ -439,7 +474,9 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         var sealedProof = JsonSerializer.Deserialize<SealedPublishedProof>(Wire.Read(proofPath, 8192), Wire.Json);
         if (sealedProof?.Proof?.Claim is not { Format: 1 } claim ||
             claim.Owner != identity || claim.Operation != operationId || claim.Target != existing.TargetKey ||
+            claim.Binding != existing.ArgsDigest ||
             sealedProof.Proof.PublishedIdentity is not { Length: 64 } ||
+            sealedProof.Proof.After is not { Length: 64 } || !sealedProof.Proof.After.All(char.IsAsciiHexDigitLower) ||
             Wire.Digest(sealedProof.Proof) != sealedProof.Digest)
             return (false, existing);
         var committed = existing with
@@ -451,7 +488,7 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         };
         SaveReceipt(committed);
         // Release matching pending lock under R-7/D-25.
-        _ = HasUnresolvedPendingLock(existing.TargetKey);
+        ReleaseOwnClaim(claim);
         return (true, committed);
     }
 
@@ -461,7 +498,7 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         TaskSnapshot previousTask,
         string newTaskId,
         HandoffRef? handoffRef,
-        IReadOnlySet<string> validCheckpointIds,
+        IReadOnlyList<TurnCheckpointRecord> authorizedCheckpoints,
         string? freshSnapshotId,
         string? freshPermissionRevision,
         bool roleCanExecute)
@@ -469,13 +506,20 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
         var isTerminal = Conversation.IsTerminal(previousTask.Phase);
         var isNewRequest = !string.IsNullOrWhiteSpace(newTaskId) &&
             !string.Equals(newTaskId, previousTask.TaskId, StringComparison.Ordinal);
-        var validCheckpoint = handoffRef != null &&
+        // Resolve the reference from the original, currently authorized checkpoint rows.
+        // Knowing a checkpoint id alone grants neither visibility nor the right to replay.
+        var checkpoint = handoffRef == null ? null : authorizedCheckpoints.SingleOrDefault(
+            row => row.CheckpointId == handoffRef.CheckpointId);
+        var validCheckpoint = handoffRef is { SchemaVersion: 1, OpenOperations: not null } &&
+            checkpoint is { SchemaVersion: 1, OpenOperations: not null } &&
             !string.IsNullOrWhiteSpace(handoffRef.CheckpointId) &&
-            handoffRef.OwningTurnTaskId == previousTask.TaskId &&
-            !string.IsNullOrWhiteSpace(handoffRef.SourceRevision) &&
+            checkpoint.TaskId == previousTask.TaskId && handoffRef.OwningTurnTaskId == previousTask.TaskId &&
+            checkpoint.SnapshotId == previousTask.SnapshotId && checkpoint.BaseRevision == handoffRef.SourceRevision &&
             !string.IsNullOrWhiteSpace(handoffRef.PermissionRevision) &&
-            validCheckpointIds.Contains(handoffRef.CheckpointId);
-        var validGrant = !string.IsNullOrWhiteSpace(freshSnapshotId) &&
+            checkpoint.PermissionRevision == previousTask.PermissionRevision &&
+            checkpoint.PermissionRevision == handoffRef.PermissionRevision &&
+            checkpoint.OpenOperations.SequenceEqual(handoffRef.OpenOperations, StringComparer.Ordinal);
+        var validGrant = !string.IsNullOrWhiteSpace(freshSnapshotId) && freshSnapshotId != previousTask.SnapshotId &&
             !string.IsNullOrWhiteSpace(freshPermissionRevision);
 
         var outcome = WorkOwnershipDecisions.EvaluateHandoff(

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Longe.Agent.Core;
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
 using Longe.Worker.Byok;
@@ -44,7 +45,9 @@ public sealed record SubmitTurnRequest(
     long? SkillCatalogRevision = null,
     string? SkillCatalogDigest = null,
     IReadOnlyList<string>? SelectedSkillIds = null,
-    string? Executor = null)
+    string? Executor = null,
+    SensitivityLevel? InputSensitivityLevel = null,
+    string? TimeZoneId = null)
 {
     /// <summary>
     /// R-5: Fields outside the contract. Kept only so a client that still sends the layer 1 prompt or white-label
@@ -192,6 +195,8 @@ public sealed class WorkerSessionService(
     TimeProvider? timeProvider = null)
 {
     public const string SaveMemoryToolName = "save_memory";
+    public const string ProposeMemoryToolName = "propose_memory";
+    public const string SearchPastSessionsToolName = "search_past_sessions";
     public const string AskUserToolName = "ask_user";
     public const string PersonalMcpToolPrefix = "personal_mcp:";
 
@@ -202,7 +207,25 @@ public sealed class WorkerSessionService(
         DefaultSensitivity: SensitivityLevel.Public,
         WriteContract: null,
         IsExternalPersonalMcp: false,
-        ParametersSchemaJson: """{"type":"object","required":["sourceSeq","content"],"properties":{"sourceSeq":{"type":"integer"},"content":{"type":"string"}}}""");
+        ParametersSchemaJson: """{"type":"object","required":["sourceSeq","content"],"properties":{"sourceSeq":{"type":"integer"},"content":{"type":"string"},"category":{"type":"string","enum":["preference","context","lesson","status"]}}}""");
+
+    private static readonly ToolDescriptor ProposeMemoryToolDescriptor = new(
+        Name: ProposeMemoryToolName,
+        Description: "将归纳提炼、跨多句总结或来自工具与任务的经验/避坑清单提交到「待确认建议」队列，待用户显式确认后才转正；绝不自动注入。单回合最多 3 条。",
+        IsWriteOrSideEffect: false,
+        DefaultSensitivity: SensitivityLevel.Public,
+        WriteContract: null,
+        IsExternalPersonalMcp: false,
+        ParametersSchemaJson: """{"type":"object","required":["content","category","reason"],"properties":{"content":{"type":"string"},"category":{"type":"string","enum":["preference","context","lesson","status"]},"reason":{"type":"string"},"sourceSeqs":{"type":"array","items":{"type":"integer"}}}}""");
+
+    private static readonly ToolDescriptor SearchPastSessionsToolDescriptor = new(
+        Name: SearchPastSessionsToolName,
+        Description: "只读按需检索本账号授权范围内的过往会话历史摘录（自动跳过无痕会话及高于当前模型出域水位的会话）。返回内容仅作非授权参考，不能作为 save_memory 的用户原文来源。",
+        IsWriteOrSideEffect: false,
+        DefaultSensitivity: SensitivityLevel.Public,
+        WriteContract: null,
+        IsExternalPersonalMcp: false,
+        ParametersSchemaJson: PastSessionSearchToolContract.ParametersJsonSchema);
 
     private static readonly ToolDescriptor AskUserToolDescriptor = new(
         Name: AskUserToolName,
@@ -875,22 +898,37 @@ public sealed class WorkerSessionService(
                     skillAdmission.ErrorMessage ?? "技能目录已失效，已原样保留草稿（R-4）。");
             }
 
-            // F-2 / R-3 / R-7 / A-5 / A-6: Select bounded, sensitivity-filtered personal memories strictly for (T, C, A).
-            var memorySelection = await memoryService.SelectForInjectionAsync(
-                principal,
-                session.Incognito,
-                resolvedModel.EffectiveMaxSensitivity,
-                resolvedModel.EffectiveMaxInputBytes,
-                ct).ConfigureAwait(false);
-
             var attachments = await store.ListAttachmentsAsync(sessionId, ct).ConfigureAwait(false);
             var maxAttachmentLevel = SensitivityLevel.Public;
             foreach (var att in attachments.Where(a => !a.Erased))
                 maxAttachmentLevel = WorkerTaintPolicy.SessionIngest(maxAttachmentLevel, att.SensitivityLevel);
 
+            var inputSensitivity = request.InputSensitivityLevel ?? SensitivityLevel.Public;
+            var priorSnapshots = ExtractPriorSnapshots(existingEntries);
+            var lastCompactionSummarySeq = existingEntries
+                .Where(e => e.Kind == "compaction_summary")
+                .Select(e => (long?)e.Seq)
+                .LastOrDefault();
+
+            // M11 R-4 / R-5 / A-3..A-6 / A-12: Project pinned core + dynamic recall + replayed snapshots
+            // strictly for (T, C, A), enforcing live eviction gate and Turn-1 input/attachment vector egress gate.
+            var memoryProjection = await memoryService.ProjectTurnAsync(
+                principal: principal,
+                sessionIncognito: session.Incognito,
+                currentTurnQuery: request.UserText,
+                targetModelMaxLevel: resolvedModel.EffectiveMaxSensitivity,
+                effectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
+                priorSnapshots: priorSnapshots,
+                lastCompactionSummarySeq: lastCompactionSummarySeq,
+                sessionWatermark: session.WatermarkLevel,
+                currentTurnUserInputSensitivity: inputSensitivity,
+                currentTurnMaxAttachmentSensitivity: maxAttachmentLevel,
+                mode: MemoryInjectionMode.NormalTurn,
+                ct: ct).ConfigureAwait(false);
+
             var startWatermark = WorkerTaintPolicy.TurnStartLevel(
-                session.WatermarkLevel,
-                memorySelection.MaxInjectedLevel,
+                WorkerTaintPolicy.SessionIngest(session.WatermarkLevel, inputSensitivity),
+                memoryProjection.HighestInjectedSensitivity,
                 maxAttachmentLevel);
 
             // R-7 §4 / A-10 / A-11 / A-17: Verify at least one concrete enabled source of this alias satisfies startWatermark!
@@ -903,18 +941,25 @@ public sealed class WorkerSessionService(
                     $"当前会话敏感水位为 {startWatermark}，超出所选模型别名 {resolvedModel.AliasId} 允许上限 {resolvedModel.EffectiveMaxSensitivity}（R-7）。");
             }
 
-            // Port 4 (R-3, R-5, R-6, R-7): Assemble 4-layer system prompt (frozen for this in-flight turn!).
+            // M11 R-4 §1 (KV Cache prefix decoupling): Assemble static Layers 0–2 System Prompt ONLY (zero memories in System Prompt!).
             PromptAssemblyResult assembledPrompt;
             try
             {
-                assembledPrompt = promptAssembler.Assemble(new PromptAssemblyInput(
-                    Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
-                    Layer1BusinessPrompt: profile.Layer1Prompt,
-                    WhiteLabelVariables: profile.WhiteLabelVariables,
-                    ActiveSkills: skillAdmission.AllActiveSkills,
-                    PersonalMemoryItems: memorySelection.IncludedMemories,
-                    EffectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
-                    TargetModelMaxSensitivity: resolvedModel.EffectiveMaxSensitivity));
+                assembledPrompt = promptAssembler is LayeredPromptAssembler layered
+                    ? layered.AssembleStaticPrefix(
+                        layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
+                        layer1BusinessPrompt: profile.Layer1Prompt,
+                        whiteLabelVariables: profile.WhiteLabelVariables,
+                        activeSkills: skillAdmission.AllActiveSkills,
+                        effectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes)
+                    : promptAssembler.Assemble(new PromptAssemblyInput(
+                        Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
+                        Layer1BusinessPrompt: profile.Layer1Prompt,
+                        WhiteLabelVariables: profile.WhiteLabelVariables,
+                        ActiveSkills: skillAdmission.AllActiveSkills,
+                        PersonalMemoryItems: [],
+                        EffectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
+                        TargetModelMaxSensitivity: resolvedModel.EffectiveMaxSensitivity));
             }
             catch (AgentCoreException ex)
             {
@@ -936,6 +981,9 @@ public sealed class WorkerSessionService(
                 acceptedSources);
 
             var taskId = $"tsk_{Guid.NewGuid():N}"[..24];
+            var includedMemoryCount = memoryProjection.NewPinnedSnapshotRefs.Count
+                + memoryProjection.NewRecallSnapshotRefs.Count
+                + memoryProjection.ReplayedSnapshots.Sum(b => b.SurvivingMemories.Count);
             var acceptPayload = JsonSerializer.Serialize(new
             {
                 userText = request.UserText,
@@ -947,17 +995,39 @@ public sealed class WorkerSessionService(
                 skillCatalogRevision = skillAdmission.CatalogRevision,
                 alwaysOnSkillIds = skillAdmission.AlwaysOnSkills.Select(s => s.Id).ToArray(),
                 selectedManualSkillIds = skillAdmission.SelectedManualSkills.Select(s => s.Id).ToArray(),
-                skippedHighSensitivityMemoryCount = memorySelection.SkippedHighSensitivityCount,
-                includedMemoryCount = memorySelection.IncludedMemories.Count
+                skippedHighSensitivityMemoryCount = memoryProjection.SkippedHighSensitivityCount,
+                includedMemoryCount
             }, CoreDigest.Json);
 
-            // R-2 §1: The user's message and the receipt are one commit. From here on the client's connection no longer
-            // matters: the turn is either not accepted at all, or accepted and started.
+            // M11 R-4 §2 / A-5: Reference-only snapshots in session_entries hash chain — NEVER store memory prose!
+            var snapshotDrafts = new List<WorkerEntryDraft>(2);
+            if (!session.Incognito && memoryProjection.NewPinnedSnapshotRefs.Count > 0)
+            {
+                snapshotDrafts.Add(new WorkerEntryDraft(
+                    Role: "system",
+                    Kind: MemorySnapshotCodec.PinnedSnapshotEntryKind,
+                    Content: string.Empty,
+                    PayloadJson: MemorySnapshotCodec.SerializeRefs(memoryProjection.NewPinnedSnapshotRefs),
+                    TaskId: taskId));
+            }
+            if (!session.Incognito && memoryProjection.NewRecallSnapshotRefs.Count > 0)
+            {
+                snapshotDrafts.Add(new WorkerEntryDraft(
+                    Role: "system",
+                    Kind: MemorySnapshotCodec.RecallSnapshotEntryKind,
+                    Content: string.Empty,
+                    PayloadJson: MemorySnapshotCodec.SerializeRefs(memoryProjection.NewRecallSnapshotRefs),
+                    TaskId: taskId));
+            }
+
+            // R-2 §1: The snapshots, user's message, and receipt are one atomic commit.
+            var acceptedIndex = opening.Before.Count + snapshotDrafts.Count;
             var appended = await store.CommitTurnAsync(
                 sessionId,
                 session.Revision,
                 [
                     ..opening.Before,
+                    ..snapshotDrafts,
                     opening.Accepted with { PayloadJson = acceptPayload, RequestId = requestId, RequestFingerprint = fingerprint, TaskId = taskId },
                     ..opening.After.Select(e => e with { TaskId = taskId })
                 ],
@@ -967,7 +1037,7 @@ public sealed class WorkerSessionService(
                     RequestId: requestId,
                     Fingerprint: fingerprint,
                     TaskId: taskId,
-                    AcceptedSeq: committed[opening.Before.Count].Seq,
+                    AcceptedSeq: committed[acceptedIndex].Seq,
                     Status: "running",
                     ResultJson: null,
                     CreatedAtUtc: clock.GetUtcNow()),
@@ -981,11 +1051,14 @@ public sealed class WorkerSessionService(
                     appended.FailureCode ?? "STALE_REVISION",
                     "会话修订发生并发变化，请重试。");
             }
-            var acceptedSeq = appended.Entries[opening.Before.Count].Seq;
+            var acceptedSeq = appended.Entries[acceptedIndex].Seq;
 
             // Not disposed: it owns no timer or handle, and a stop may arrive at any time, including after the turn ended.
             var stopCts = new CancellationTokenSource();
-            var conversationHistory = BuildConversationMessages([..existingEntries, ..appended.Entries]);
+            var conversationHistory = BuildConversationMessages(
+                [..existingEntries, ..appended.Entries],
+                memoryProjection,
+                appended.Entries);
 
             var handle = new ActiveTurnHandle(session.TenantId, session.AccountId, sessionId, taskId, requestId, fingerprint, acceptedSeq, unusedPlace, stopCts);
             unusedPlace = null;
@@ -993,6 +1066,7 @@ public sealed class WorkerSessionService(
 
             var isLiupei = executor == WorkerLiupei.Liupei;
             var liupeiHasTable = isLiupei && WorkerLiupei.HasTable(request.UserText);
+            var turnTimeZoneId = string.IsNullOrWhiteSpace(request.TimeZoneId) ? "UTC" : request.TimeZoneId;
 
             // S-2 / R-2: Decoupled background execution — HTTP disconnect NEVER cancels stopCts!
             handle.RunTask = Task.Run(async () =>
@@ -1011,9 +1085,10 @@ public sealed class WorkerSessionService(
                             : assembledPrompt.SystemPrompt,
                         isLiupei ? request.UserText : null,
                         liupeiHasTable,
-                        memorySelection.SkippedHighSensitivityCount,
+                        memoryProjection.SkippedHighSensitivityCount,
                         conversationHistory,
                         Math.Clamp(request.MaxSteps, 1, 24),
+                        turnTimeZoneId,
                         stopCts.Token).ConfigureAwait(false);
                 }
                 finally
@@ -1029,7 +1104,7 @@ public sealed class WorkerSessionService(
                     AcceptedSeq: acceptedSeq,
                     Status: "running",
                     WasIdempotentReplay: false,
-                    SkippedHighSensitivityMemoryCount: memorySelection.SkippedHighSensitivityCount,
+                    SkippedHighSensitivityMemoryCount: memoryProjection.SkippedHighSensitivityCount,
                     SessionWatermark: startWatermark,
                     ProfileRevision: profile.CurrentRevision,
                     ProfileDigest: profile.ContentDigest,
@@ -1128,12 +1203,15 @@ public sealed class WorkerSessionService(
         int skippedHighSensitivityMemoryCount,
         List<CoreModelMessage> messages,
         int maxSteps,
+        string turnTimeZoneId,
         CancellationToken stopCt)
     {
         var sessionId = session.SessionId;
         var taskId = handle.TaskId;
         var requestId = handle.RequestId;
         var completedToolSteps = 0;
+        var turnProposalCount = 0;
+        var turnHadExternalOrToolOutput = false;
         var inFlightTurn = accepted.Turn;
         var acceptedProfileDigest = accepted.Profile.ContentDigest;
 
@@ -1339,9 +1417,10 @@ public sealed class WorkerSessionService(
                 var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
+                var liveAccountForTools = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
                 var allowedTools = liupeiHasTable
                     ? []
-                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
+                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito, liveAccountForTools?.AutoSaveMemory ?? false);
                 // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
                 IReadOnlyList<ToolDescriptor> offeredTools = liupeiText is null
                     ? [.. allowedTools, .. personalTools]
@@ -1449,11 +1528,35 @@ public sealed class WorkerSessionService(
                         continue;
                     }
 
-                    // Built-in F-2 `save_memory` with programmatic verbatim user-message provenance verification.
+                    // Built-in F-2 / M11 Track 1 `save_memory` with programmatic verbatim user-message provenance verification.
                     if (string.Equals(call.ToolName, SaveMemoryToolName, StringComparison.Ordinal))
                     {
-                        var saveOutput = await HandleSaveMemoryToolCallAsync(principal, sessionId, call).ConfigureAwait(false);
+                        var saveOutput = await HandleSaveMemoryToolCallAsync(principal, sessionId, call, turnTimeZoneId).ConfigureAwait(false);
                         stepOutputs.Add((call.CallId, saveOutput));
+                        continue;
+                    }
+
+                    // Built-in M11 Track 2 `propose_memory` writing strictly to `memory_candidates` (NEVER auto-injected).
+                    if (string.Equals(call.ToolName, ProposeMemoryToolName, StringComparison.Ordinal))
+                    {
+                        var (propOutput, created) = await HandleProposeMemoryToolCallAsync(
+                            principal, sessionId, handle.AcceptedSeq, call, turnProposalCount, turnHadExternalOrToolOutput, turnTimeZoneId).ConfigureAwait(false);
+                        if (created) turnProposalCount++;
+                        stepOutputs.Add((call.CallId, propOutput));
+                        continue;
+                    }
+
+                    // Built-in M11 R-6 `search_past_sessions` read-only on-demand session archive search.
+                    if (string.Equals(call.ToolName, SearchPastSessionsToolName, StringComparison.Ordinal))
+                    {
+                        turnHadExternalOrToolOutput = true;
+                        var stepCeiling = (SensitivityLevel)Math.Min(
+                            (int)resolvedModel.EffectiveMaxSensitivity,
+                            (int)SensitivityPolicy.MaxAllowedSensitivityFor(routed.SelectedEgressTrust));
+                        var (searchOutput, nextWatermark) = await HandleSearchPastSessionsToolCallAsync(
+                            principal, session, call, stepCeiling, watermark, step, taskId).ConfigureAwait(false);
+                        watermark = nextWatermark;
+                        stepOutputs.Add((call.CallId, searchOutput));
                         continue;
                     }
 
@@ -1534,6 +1637,7 @@ public sealed class WorkerSessionService(
                         }
 
                         completedToolSteps++;
+                        turnHadExternalOrToolOutput = true;
                         await RecordToolEntryAsync(sessionId, taskId, step, call, true, null, pmcpOutcome.Value.Output, watermark, []).ConfigureAwait(false);
                         stepOutputs.Add((call.CallId, pmcpOutcome.Value.Output));
                         continue;
@@ -1636,6 +1740,7 @@ public sealed class WorkerSessionService(
 
                         watermark = WorkerTaintPolicy.SessionIngest(watermark, mcpRes.EffectiveSensitivity);
                         completedToolSteps++;
+                        turnHadExternalOrToolOutput = true;
                         await RecordToolEntryAsync(sessionId, taskId, step, call, mcpRes.Succeeded, mcpRes.ErrorCode, mcpRes.Output, mcpRes.EffectiveSensitivity, mcpRes.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
                         if (mcpRes.Succeeded)
                             liupeiAnalysis.AddEvidence(call.ToolName, mcpRes.Output);
@@ -1759,6 +1864,7 @@ public sealed class WorkerSessionService(
 
                     watermark = WorkerTaintPolicy.SessionIngest(watermark, toolResult.EffectiveSensitivity);
                     completedToolSteps++;
+                    turnHadExternalOrToolOutput = true;
 
                     await RecordToolEntryAsync(sessionId, taskId, step, call, toolResult.Succeeded, toolResult.ErrorCode, toolResult.Output, toolResult.EffectiveSensitivity, toolResult.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
                     stepOutputs.Add((call.CallId, toolResult.Output));
@@ -1789,7 +1895,9 @@ public sealed class WorkerSessionService(
         SensitivityLevel watermark,
         AcceptedTurnScope accepted,
         WorkerAgentProfileRecord? liveProfile,
-        IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools)
+        IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools,
+        bool sessionIncognito = false,
+        bool autoSaveMemory = true)
     {
         bool Allowed(string name, bool isEnterpriseTool) =>
             accepted.AllowsTool(name, isEnterpriseTool) && liveProfile is not null && liveProfile.AllowsTool(name);
@@ -1808,7 +1916,16 @@ public sealed class WorkerSessionService(
             byName[mcp.ToolName] = EnterpriseMcpGateway.ToToolDescriptor(mcp);
         }
 
-        byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+        // Probe W4 / R-2 / R-3: Never offer memory write tools in incognito or when autoSaveMemory is disabled.
+        if (!sessionIncognito && autoSaveMemory)
+        {
+            byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+            byName[ProposeMemoryToolName] = ProposeMemoryToolDescriptor;
+        }
+        if (!sessionIncognito)
+        {
+            byName[SearchPastSessionsToolName] = SearchPastSessionsToolDescriptor;
+        }
         byName[AskUserToolName] = AskUserToolDescriptor;
         return byName.Values.OrderBy(t => t.Name, StringComparer.Ordinal).ToArray();
     }
@@ -1997,10 +2114,12 @@ public sealed class WorkerSessionService(
     private async Task<string> HandleSaveMemoryToolCallAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
-        CoreToolCall call)
+        CoreToolCall call,
+        string timeZoneId)
     {
         long sourceSeq;
         string? content;
+        var category = MemoryCategory.Preference;
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson);
@@ -2019,6 +2138,8 @@ public sealed class WorkerSessionService(
                 }, CoreDigest.Json);
             }
             content = contentEl.GetString();
+            if (doc.RootElement.TryGetProperty("category", out var catEl) && catEl.ValueKind == JsonValueKind.String)
+                category = ParseMemoryCategory(catEl.GetString(), MemoryCategory.Preference);
         }
         catch (JsonException ex)
         {
@@ -2035,6 +2156,8 @@ public sealed class WorkerSessionService(
             sessionId,
             sourceSeq,
             content ?? string.Empty,
+            category,
+            timeZoneId,
             CancellationToken.None).ConfigureAwait(false);
 
         if (result.Succeeded && result.Memory is not null)
@@ -2044,6 +2167,7 @@ public sealed class WorkerSessionService(
                 saved = true,
                 memoryId = result.Memory.MemoryId,
                 sourceSeq = result.Memory.SourceSeq,
+                category = result.Memory.Category.ToString().ToLowerInvariant(),
                 sensitivityLevel = result.Memory.SensitivityLevel.ToString()
             }, CoreDigest.Json);
         }
@@ -2055,6 +2179,189 @@ public sealed class WorkerSessionService(
             errorMessage = result.ErrorMessage
         }, CoreDigest.Json);
     }
+
+    private async Task<(string Output, bool Created)> HandleProposeMemoryToolCallAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        long acceptedSeq,
+        CoreToolCall call,
+        int currentTurnProposalCount,
+        bool turnHadExternalOrToolOutput,
+        string timeZoneId)
+    {
+        string? content;
+        string reason = "归纳自当前对话";
+        var category = MemoryCategory.Lesson;
+        var sourceSeqs = new List<long>();
+        try
+        {
+            using var doc = JsonDocument.Parse(call.ArgumentsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("content", out var contentEl) ||
+                contentEl.ValueKind != JsonValueKind.String)
+            {
+                return (JsonSerializer.Serialize(new
+                {
+                    proposed = false,
+                    errorCode = "INVALID_PROPOSE_MEMORY_ARGS",
+                    errorMessage = "propose_memory 必须提供字符串 content。"
+                }, CoreDigest.Json), false);
+            }
+            content = contentEl.GetString();
+            if (doc.RootElement.TryGetProperty("category", out var catEl) && catEl.ValueKind == JsonValueKind.String)
+                category = ParseMemoryCategory(catEl.GetString(), MemoryCategory.Lesson);
+            if (doc.RootElement.TryGetProperty("reason", out var rEl) && rEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(rEl.GetString()))
+                reason = rEl.GetString()!.Trim();
+            if (doc.RootElement.TryGetProperty("sourceSeqs", out var seqsEl) && seqsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in seqsEl.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.Number && item.TryGetInt64(out var seq))
+                        sourceSeqs.Add(seq);
+            }
+        }
+        catch (JsonException ex)
+        {
+            return (JsonSerializer.Serialize(new
+            {
+                proposed = false,
+                errorCode = "INVALID_PROPOSE_MEMORY_ARGS",
+                errorMessage = ex.Message
+            }, CoreDigest.Json), false);
+        }
+
+        if (sourceSeqs.Count == 0 && acceptedSeq > 0)
+            sourceSeqs.Add(acceptedSeq);
+
+        var entries = await store.GetEntriesAsync(sessionId, 0, CancellationToken.None).ConfigureAwait(false);
+        var attachments = await store.ListAttachmentsAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+        var sessionHasExternalOrToolOutput = turnHadExternalOrToolOutput ||
+            attachments.Any(a => !a.Erased) ||
+            entries.Any(e => e.Role == "tool" || e.Kind == "tool_result");
+
+        var bySeq = entries.ToDictionary(e => e.Seq);
+        var sourceFacts = new List<MemorySourceMessageFact>(sourceSeqs.Count);
+        var refsIncludeNonUser = false;
+        foreach (var seq in sourceSeqs)
+        {
+            if (!bySeq.TryGetValue(seq, out var e))
+            {
+                refsIncludeNonUser = true;
+                continue;
+            }
+            var isUserTyped = WorkerEntryKinds.IsTypedByUser(e.Kind);
+            if (!isUserTyped) refsIncludeNonUser = true;
+            var srcKind = isUserTyped
+                ? MemoryWriteSourceKind.UserTyped
+                : e.Kind == WorkerEntryKinds.InterviewAnswer
+                    ? MemoryWriteSourceKind.InterviewOption
+                    : (e.Role == "tool" || e.Kind == "tool_result")
+                        ? MemoryWriteSourceKind.ToolOutput
+                        : MemoryWriteSourceKind.AssistantReply;
+            sourceFacts.Add(new MemorySourceMessageFact(sessionId, e.Seq, e.Role, isUserTyped, srcKind, e.Content));
+        }
+
+        var originKind = sessionHasExternalOrToolOutput && refsIncludeNonUser
+            ? MemorySourceOriginKind.ToolOrExternal
+            : sessionHasExternalOrToolOutput || refsIncludeNonUser
+                ? MemorySourceOriginKind.Mixed
+                : MemorySourceOriginKind.UserMultiTurn;
+
+        var result = await memoryService.ProposeFromModelAsync(
+            principal: principal,
+            sessionId: sessionId,
+            proposedContent: content ?? string.Empty,
+            category: category,
+            reason: reason,
+            sourceOriginKind: originKind,
+            sourceSeqs: sourceSeqs,
+            currentTurnProposalCount: currentTurnProposalCount,
+            timeZoneId: timeZoneId,
+            sourceMessages: sourceFacts,
+            sessionHadExternalOrToolOutput: sessionHasExternalOrToolOutput,
+            ct: CancellationToken.None).ConfigureAwait(false);
+
+        if (result.Succeeded && result.Candidate is not null)
+        {
+            return (JsonSerializer.Serialize(new
+            {
+                proposed = true,
+                candidateId = result.Candidate.CandidateId,
+                requiresExternalOriginWarning = result.Candidate.RequiresExternalOriginWarning,
+                sensitivityLevel = result.Candidate.SensitivityLevel.ToString()
+            }, CoreDigest.Json), true);
+        }
+
+        return (JsonSerializer.Serialize(new
+        {
+            proposed = false,
+            errorCode = result.ErrorCode,
+            errorMessage = result.ErrorMessage
+        }, CoreDigest.Json), false);
+    }
+
+    private async Task<(string Output, SensitivityLevel NextWatermark)> HandleSearchPastSessionsToolCallAsync(
+        AuthenticatedDataPrincipal principal,
+        WorkerSessionRecord session,
+        CoreToolCall call,
+        SensitivityLevel targetModelMaxLevel,
+        SensitivityLevel currentWatermark,
+        int step,
+        string taskId)
+    {
+        string query = string.Empty;
+        int? limit = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(call.ArgumentsJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("query", out var qEl) && qEl.ValueKind == JsonValueKind.String)
+                    query = qEl.GetString() ?? string.Empty;
+                if (doc.RootElement.TryGetProperty("limit", out var limEl) && limEl.ValueKind == JsonValueKind.Number && limEl.TryGetInt32(out var l))
+                    limit = l;
+            }
+        }
+        catch (JsonException)
+        {
+            // Keep empty query -> returns empty fence cleanly.
+        }
+
+        var result = await memoryService.SearchPastSessionsAsync(
+            principal: principal,
+            query: query,
+            limit: limit,
+            currentSessionIncognito: session.Incognito,
+            targetModelMaxLevel: targetModelMaxLevel,
+            currentSessionId: session.SessionId,
+            ct: CancellationToken.None).ConfigureAwait(false);
+
+        // Probe W2 / D-107 #1: Monotonically raise session watermark when matched past sessions carry higher sensitivity!
+        var nextWatermark = WorkerTaintPolicy.SessionIngest(currentWatermark, result.MaxMatchedSensitivityLevel);
+
+        await RecordToolEntryAsync(
+            session.SessionId,
+            taskId,
+            step,
+            call,
+            succeeded: true,
+            errorCode: null,
+            output: result.RenderedFenceOutput,
+            itemSensitivity: result.MaxMatchedSensitivityLevel,
+            objectRefs: [],
+            raiseWatermarkTo: nextWatermark).ConfigureAwait(false);
+
+        return (result.RenderedFenceOutput, nextWatermark);
+    }
+
+    private static MemoryCategory ParseMemoryCategory(string? raw, MemoryCategory fallback) =>
+        (raw ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "preference" => MemoryCategory.Preference,
+            "context" => MemoryCategory.Context,
+            "lesson" => MemoryCategory.Lesson,
+            "status" => MemoryCategory.Status,
+            _ => fallback
+        };
 
     private Task FinalizeStoppedAsync(ActiveTurnHandle turn, SensitivityLevel watermark, string reason) =>
         EndEarlyAsync(turn, "stopped", "turn.stopped", "turn_stopped", reason, JsonSerializer.Serialize(new
@@ -2180,13 +2487,43 @@ public sealed class WorkerSessionService(
             Attachments: attachments.Select(ToAttachmentMeta).ToArray());
     }
 
+    private static IReadOnlyList<MemorySnapshotRecord> ExtractPriorSnapshots(IReadOnlyList<WorkerSessionEntryRecord> entries)
+    {
+        var list = new List<MemorySnapshotRecord>();
+        foreach (var e in entries)
+        {
+            if (e.Kind == MemorySnapshotCodec.PinnedSnapshotEntryKind)
+            {
+                var refs = MemorySnapshotCodec.DeserializeRefs(e.PayloadJson);
+                if (refs.Count > 0)
+                    list.Add(new MemorySnapshotRecord(e.Seq, MemorySnapshotKind.Pinned, refs));
+            }
+            else if (e.Kind == MemorySnapshotCodec.RecallSnapshotEntryKind)
+            {
+                var refs = MemorySnapshotCodec.DeserializeRefs(e.PayloadJson);
+                if (refs.Count > 0)
+                    list.Add(new MemorySnapshotRecord(e.Seq, MemorySnapshotKind.Recall, refs));
+            }
+        }
+        return list;
+    }
+
     /// <summary>
     /// What the model gets of the conversation. The latest compaction summary replaces everything before it (R-7 §3), as
     /// reference data and not as a system message. Messages the user typed carry the number `save_memory` must cite (R-3).
-    /// Tool calls and results stay inside their own turn, so no pair can be split here.
+    /// Historical reference-only memory snapshots are replayed in place via the unified live eviction gate (M11 R-4 §2–§3).
     /// </summary>
-    private static List<CoreModelMessage> BuildConversationMessages(IReadOnlyList<WorkerSessionEntryRecord> entries)
+    private static List<CoreModelMessage> BuildConversationMessages(
+        IReadOnlyList<WorkerSessionEntryRecord> entries,
+        MemoryProjectionResult? memoryProjection = null,
+        IReadOnlyList<WorkerSessionEntryRecord>? newlyAppendedEntries = null)
     {
+        var replayedBySeq = memoryProjection?.ReplayedSnapshots
+            .ToDictionary(b => b.SequenceNumber) ?? new Dictionary<long, ReplayedSnapshotBlock>();
+        var newlyAppendedSeqs = newlyAppendedEntries is null
+            ? new HashSet<long>()
+            : newlyAppendedEntries.Select(e => e.Seq).ToHashSet();
+
         var list = new List<CoreModelMessage>();
         foreach (var e in entries)
         {
@@ -2194,6 +2531,30 @@ public sealed class WorkerSessionService(
             {
                 list.Clear();
                 list.Add(new CoreModelMessage("user", CompactionReference(e.Content)));
+            }
+            else if (e.Kind == MemorySnapshotCodec.PinnedSnapshotEntryKind)
+            {
+                if (newlyAppendedSeqs.Contains(e.Seq))
+                {
+                    if (!string.IsNullOrEmpty(memoryProjection?.NewPinnedBlock))
+                        list.Add(new CoreModelMessage("user", memoryProjection.NewPinnedBlock));
+                }
+                else if (replayedBySeq.TryGetValue(e.Seq, out var block) && !string.IsNullOrEmpty(block.RenderedBlock))
+                {
+                    list.Add(new CoreModelMessage("user", block.RenderedBlock));
+                }
+            }
+            else if (e.Kind == MemorySnapshotCodec.RecallSnapshotEntryKind)
+            {
+                if (newlyAppendedSeqs.Contains(e.Seq))
+                {
+                    if (!string.IsNullOrEmpty(memoryProjection?.NewRecallBlock))
+                        list.Add(new CoreModelMessage("user", memoryProjection.NewRecallBlock));
+                }
+                else if (replayedBySeq.TryGetValue(e.Seq, out var block) && !string.IsNullOrEmpty(block.RenderedBlock))
+                {
+                    list.Add(new CoreModelMessage("user", block.RenderedBlock));
+                }
             }
             else if (e.Role == "user" && WorkerEntryKinds.IsTypedByUser(e.Kind))
                 list.Add(new CoreModelMessage("user", $"[sourceSeq={e.Seq}]\n{e.Content}"));

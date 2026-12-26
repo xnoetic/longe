@@ -8,20 +8,22 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 
 | 编号 | 规则 | 场景与反例 | 验证方式 |
 | --- | --- | --- | --- |
-| CA-1 | CR-1 | 两个执行者争用同一工作项同一写入范围，仅一者成功领取；租约持有中另一执行者领取被拒 | Lean 定理 + 回放向量 + `WorkItemOwnershipTests` |
-| CA-2 | CR-1 | 租约到期或受控接手转移后代次递增，旧执行者迟到写入在发布点被拒（`rejectedStaleEpoch`） | Lean 定理 + 回放向量 + `WorkItemOwnershipTests` |
-| CA-3 | CR-1 | 同一写入范围续约与主动交还成功；复用 R-7/D-25 `.pending` 锁时，无回执占用冻结目标，有合法 `.proof` 回执可释放 | `WorkItemOwnershipTests`（含真实文件目录） |
-| CA-4 | CR-2 | 同一 `OperationId` 相同参数重复提交返回原回执且副作用只执行一次；同号不同参数拒收（`rejectedConflict`） | Lean 定理 + 回放向量 + `WorkItemOwnershipTests` |
-| CA-5 | CR-3 | 两个独立写入范围（文件甲、文件乙）可并行领取与提交，互不阻塞 | Lean 定理 + 回放向量 + `WorkItemOwnershipTests` |
-| CA-6 | CR-4、CR-12 | 终止/中断原任务不改终态；接手须新请求 + 合法 `HandoffRef`（含 `checkpointId`、归属 `Turn`、权限版本）+ 重新冻结 `#63` 快照 + 新授权；缺检查点拒绝接手 | Lean 定理 + 回放向量 + `WorkItemOwnershipTests` |
-| CA-7 | CR-5、CR-6 | 扩展既有 `GoLedger`（单份 `meter.json` / `meter.lock`），两角色抢最后额度至多一笔放行；任意提供方请求须先预留 | Lean 定理 + 回放向量 + `CrossRoleBudgetLedgerTests` |
-| CA-8 | CR-5 | 超时/崩溃/换代/重启后 `unknown` 预留不可静默释放，不可当作可用余额；仅可凭精确回执结案一次或按 D-26 由所有者人工按预留额计入 | Lean 定理 + 回放向量 + `CrossRoleBudgetLedgerTests` |
-| CA-9 | CR-5 | 重复精确回执幂等重放，不重复扣费或改账；不同回执/超额报冲突 | Lean 定理 + 回放向量 + `CrossRoleBudgetLedgerTests` |
-| CA-10 | CR-6 | 看门狗不健康（`watchdogOk = false`）时预算预留门禁保持 fail-closed 拒收 | Lean 定理 + 回放向量 + `CrossRoleBudgetLedgerTests` |
-| CA-11 | CR-7 | 知情评审可读 `diff`/`issueConclusion`，盲测体验不可读 `issueConclusion`/`authorLog`/`diff`/`memory`/`priorSession`；尝试合并二者或合并执行者与批准者/验收者被拒 | Lean 定理 + 回放向量 + `ExecutableCharterGateTests` |
-| CA-12 | CR-8 | 未经受信界面确认的宪章文件拒绝；摘要篡改/扩权/过期拒绝；门禁内部异常或超时一律拒绝（不放行、不熔断） | Lean 定理 + 回放向量 + `ExecutableCharterGateTests` |
-| CA-13 | CR-9、CR-11 | 执行者自批、执行者改验收策略/夹具、监督者越权写/发布、影子发布/写/批、缺证据审批、首期远端发布均被拒 | Lean 定理 + 回放向量 + `ExecutableCharterGateTests` |
-| CA-14 | CR-10 | 元数据、任务正文、Agent 产出技能、图谱边与项目说明均不赋权；合成 App 声明数据类型后，未授权对象、跨 App 读取、外发与写入仍分别拒收 | Lean 定理 + 回放向量 + `ExecutableCharterGateTests` |
+| CA-1 | CR-1 | 两个执行者争用同一工作项同一写入范围，仅一者成功领取；租约持有中另一执行者领取被拒 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-2 | CR-1 | 租约到期或受控接手转移后代次递增，旧执行者迟到写入在发布点被拒（`rejectedStaleEpoch`） | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-3 | CR-1 | 同一写入范围续约与主动交还成功；复用 R-7/D-25 `.pending` 锁时，无回执占用冻结目标，有合法 `.proof` 回执可释放 | `CollaborationPr1Tests`（含真实文件目录） |
+| CA-4 | CR-2 | 同一 `OperationId` 相同参数重复提交返回原回执且副作用只执行一次；同号不同参数拒收（`rejectedConflict`） | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-5 | CR-3 | 两个独立写入范围（文件甲、文件乙）可并行领取与提交，互不阻塞 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-6 | CR-4、CR-12 | 终止/中断原任务不改终态；接手须新请求 + 合法 `HandoffRef`（含 `checkpointId`、归属 `Turn`、权限版本）+ 重新冻结 `#63` 快照 + 新授权；缺检查点拒绝接手 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-7 | CR-5、CR-6 | 扩展既有 `GoLedger`（单份 `meter.json` / `meter.lock`），两角色抢最后额度至多一笔放行；任意提供方请求须先预留 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-8 | CR-5 | 超时/崩溃/换代/重启后 `unknown` 预留不可静默释放，不可当作可用余额；仅可凭精确回执结案一次或按 D-26 由所有者人工按预留额计入 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-9 | CR-5 | 重复精确回执幂等重放，不重复扣费或改账；不同回执/超额报冲突 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-10 | CR-6 | 看门狗不健康（`watchdogOk = false`）时预算预留门禁保持 fail-closed 拒收 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-11 | CR-7 | 知情评审可读 `diff`/`issueConclusion`，盲测体验不可读 `issueConclusion`/`authorLog`/`diff`/`memory`/`priorSession`；尝试合并二者或合并执行者与批准者/验收者被拒 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-12 | CR-8 | 未经受信界面确认的宪章文件拒绝；摘要篡改/扩权/过期拒绝；门禁内部异常或超时一律拒绝（不放行、不熔断） | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-13 | CR-9、CR-11 | 执行者自批、执行者改验收策略/夹具、监督者越权写/发布、影子发布/写/批、缺证据审批、首期远端发布均被拒 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+| CA-14 | CR-10 | 元数据、任务正文、Agent 产出技能、图谱边与项目说明均不赋权；合成 App 声明数据类型后，未授权对象、跨 App 读取、外发与写入仍分别拒收 | Lean 定理 + 回放向量 + `CollaborationPr1Tests` |
+
+补充验收见 `CollaborationPr1Tests`。CA-3/4 验换号、重启、错误绑定和丢回执，CA-6 验旧快照和权限版本错配，CA-7 至 CA-10 验跨轮迟到回执、重放与人工结案，CA-11 至 CA-13 验同主体拆行、越界资源、过期与未知作者。
 
 ## PR 2 验收项（#69）
 

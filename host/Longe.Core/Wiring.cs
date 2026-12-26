@@ -64,10 +64,11 @@ public sealed record WiringLedger(long Next, WiringConsent[] Consents, WiringLin
         Settled.All(l => l != null && WiringConsent.Identity(l.User) && WiringConsent.Identity(l.Provider) && Interfaces.Named(l.Interface));
 }
 
-/// <summary>R-31. One application as wiring sees it now. <c>Serving</c>: a page of the current generation is
-/// there. <c>LastRemoval</c> is the revision of its last uninstall and only explains why a consent ended.</summary>
+/// <summary>R-31, R-39. One application as wiring sees it now. <c>Serving</c>: a page of the current generation
+/// or its worker is there to answer. <c>LastRemoval</c>, the revision of its last uninstall, and <c>Held</c>, its
+/// worker does not come up (T-54), only explain.</summary>
 public sealed record WiringNode(string Id, string State, bool Pending, bool Serving, long Generation, long Revision,
-    string Key, WiringClaims? Claims, long LastRemoval = 0)
+    string Key, WiringClaims? Claims, long LastRemoval = 0, bool Held = false)
 {
     public static WiringNode Blank(string id) => new(id,"removed",false,false,0,0,"",null);
     public OfferClaim? Offer(string name) => Claims?.Offers.FirstOrDefault(o => o.Interface == name);
@@ -242,7 +243,7 @@ public static class Wiring
             case WiringStatus.Stopped:
                 foreach (var (side,node) in new[] { ("provider",provider),("user",user) })
                     if (!node.Up) Add(side,node.Pending ? "pending" : node.State == "disabled" ? "disabled" :
-                        node.State == "repair" ? "repair" : "closed");
+                        node.State == "repair" ? "repair" : node.Held ? "held" : "closed");
                 break;
         }
         return reasons.ToArray();

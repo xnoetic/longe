@@ -4,7 +4,7 @@
 
 **从 longe-legacy 迁入的模块和它们的原测试，按批次放在这里。** 来源固定为 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4)，目录结构照旧仓的 `src/`、`extensions/`、`tests/` 排列。按 D-10 能原样用的原样迁入，依赖旧产品的地方拆掉，每处改动在[来源清单](upstream.json)里写明理由。
 
-**这里的代码没有接入宿主和工作台。** M7、M8 的旧模块里只有技能库有语义包（[D-78](../../semantics/decisions.md)），它也要等工作进程和 M4 的接线做出来才接；其余模块的安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
+**这里的代码没有接入宿主和工作台。** M7、M8 的旧模块里只有技能库有语义包（[D-78](../../semantics/decisions.md)），M8 接下来先做它（D-99）；其余模块的安装、授权、数据归属和界面要等规则定下后再接。会议的投影折叠另放进了一个只供测试的后台程序，见[会议的边界验证](#会议的边界验证)。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
 
 这里的每份 `longe-plugin.json` 都是旧格式的参考清单（`kind` 为 `assembly`，入口是 DLL），新产品的安装不接收：旧清单格式与宿主不兼容，加载 DLL 插件的声明在安装确认前就拒绝（D-51），旧仓格式的包按不是 Longe 的安装包拒绝（D-62）。哪个模块做成应用时，按宿主的清单重写。
 
@@ -21,7 +21,7 @@ M4 清单准入与 ABI 判定的 `packages` 批次已经删除（[#111](https://
 | 底层存储、协议帧与持久任务（`foundation`） | Longe.Storage、Longe.Storage.Json、Longe.Protocols、Longe.DurableTasks；longe-plugin-durable-tasks 的引擎、调度器、存储、服务和注册表 | Storage 34、Storage.Json 46、Protocols 8、DurableTasks 58（含 9 条本仓新增），均无跳过 | 持久任务的 HTTP 接口、Web 插件与面板资源、插件清单；会话耐久准入服务（依赖旧会话运行时，契约保留） |
 | M7 进程桥与外部执行者（`agents`） | Longe.Http(.Host)、Longe.Subprocess(.Local)、Longe.Sandbox、Longe.Fs、Longe.Shell、Longe.ExternalAgents；Codex、Claude Code、ACP 三个执行者插件；测试用的假执行者 | Subprocess.Local 56（Linux 57，按平台跳过 2 / 1 条）、Http 28、ExternalAgents 4、执行者适配 70（含 5 条 #125 回归）；真实 Codex、Claude 模型调用 3 条按设计跳过 | CLI 通用适配、执行者注册表和审批桥（绑定旧 Agent 会话与审批服务）；Longe.Acp 与 Longe 作为 ACP 服务端的端到端测试（依赖旧 Agent 循环）；Http 的全仓构造点清单测试（扫描旧仓目录） |
 | M8 命理的计算、历法与私密档案（`metaphysics`） | Longe.Metaphysics.Contracts；历法、私密档案，以及八字排盘、八字分析和紫微排盘的确定性服务；Longe.Core.Session（档案测试用的会话） | 契约 5、历法 13、计算与档案 12，均无跳过 | 给旧 Agent 用的四个工具插件和 Longe.Core.Tools（要访问 Cordis 的内部成员，M1 已收窄）；模型解释适配器（旧模型客户端 Longe.Llm）；命理 Web 路由与远征面板 |
-| M8 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 14（含 1 条 #126 回归），无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
+| M8 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 14（含 1 条 #126 回归）、边界验证 3（本仓新增），无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
 | M8 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 60（含 10 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
 | M8 远征的定义、营地、蓝图与奖章目录（`expedition`） | Longe.Expedition.Definitions（账本、哨兵、营地与扩展来源的接口和模型）；Longe.Expedition.Logbook 只含蓝图校验、内建模板目录与六份官方蓝图、营地存储（布局、偏好、蓝图库与施工申请）、存储域与奖章目录 | 远征 11（旧仓 23 条里不经账本服务或插件的部分），无跳过 | 账本服务与插件、会话事件摄取（要读其他应用的会话，[逐应用迁移依赖](../../docs/legacy-apps.md)要求默认不订阅）；月报与交叉统计（旧测试只经账本服务调用）；蓝图提交工具（挂在 Core.Tools 上）与插件目录适配器（读全局插件目录）；哨兵 Longe.Expedition.Sensors（定时轮询与外发，凭据授权未定）；远征 Web 端点与客户端、expedition-example 示例包 |
 | M8 技能库的中央库、本机发现、外部副本与 Git 来源（`skills`） | Longe.Skill.Library、Longe.Skill.Library.Local；Longe.Skill 只取解析 SKILL.md 的 SkillDocument 和它要的 SkillModel、SkillContent；Longe.Workspace.Contracts 原样整包迁入，引擎只用它的路径规整和异常类型 | 技能库 59（含 6 条本仓新增），无跳过；Git 来源的用例调用本机的 git，要 2.32 以上 | 模型可调的 skill_get、技能注册表与运行时发现、会话投影和加载历史（D-78，[M3 来源清单](../../docs/m3-reference.md)判为不迁）；`/skills` 命令与集成插件、Web 插件与面板静态页（旧宿主的插件系统，面板按 DESIGN.md 重画）；Markdown 预览器 SkillMarkdown（要新加 Markdig 依赖，预览放在界面一侧还是工作进程一侧等界面定） |
@@ -37,6 +37,20 @@ Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取�
 `OfficeToPdf` 迁入时按 #122 收紧了私有临时目录：`OfficeToPdfOptions` 新增显式 `ScratchBaseDirectory`，`OfficeToPdfProvider` 只接受宿主显式传入的绝对路径，拒绝空值、空白和相对路径，去掉旧实现里回退到 `LONGE_HOME`、`~/.longe` 与系统临时目录的路径。`Longe.Sandbox.Local` 只在 Linux 本机或显式指定 `LongeLinuxCc` 编译 `linux-*` 目标时构建 `longe-landlock-run`，macOS 上不会混入宿主产物。两批代码均未接入宿主和工作台。
 
 Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets)把旧工程里指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的相对引用改指 `runtime/cordis`，工程文件保持原样；其余找不到的引用直接报错。`runtime/cordis` 是 M1 迁入并改写过的版本，原测试在它上面运行。
+
+### 会议的边界验证
+
+D-72 第一点要用搬来的会议代码证明三件事，做法见宿主的[带工作进程的应用](../../semantics/host/03-rules.md#带工作进程的应用)。[Longe.Meeting.Worker](src/Longe.Meeting.Worker/Program.cs) 是会议测试应用的后台程序：一层薄的适配，把会议事件记在 Longe 给它的私有目录里，用原样迁入的折叠算出会议现状。它只编译折叠那一份源文件，不带旧插件外壳和 Cordis，打成一份 6 个程序集的归档。它只供测试，不随产品附带，也不是会议应用。
+
+[Longe.Meeting.Worker.Tests](tests/Longe.Meeting.Worker.Tests/BoundaryTests.cs) 引用 `host/Longe.Core`，用真的宿主核心、签过名的包和真的进程核对：
+
+| 要证明的 | 怎么核对 |
+| --- | --- |
+| Longe 的进程里没有会议的程序集 | 测试工程不引用会议的任何程序集。用过一遍以后，查这个进程各处实际加载的程序集，归档里的 6 个一个都不在 |
+| 结束后台程序不影响 Longe 和别的应用 | 用系统信号结束它，另一款应用照常打开和保存；再问一次，换一个进程答复，会议还停在原处 |
+| 导出不需要启动应用 | 停用和卸载以后各导出一次，压缩包里的文件与私有目录逐字节相同，系统的进程表里没有新的进程 |
+
+起停、出错和升级这些各种程序都一样的行为，由宿主测试用一个专门出错的样例程序覆盖（[AppWorkerScenarios](../../tests/Longe.Host.Tests/AppWorkerScenarios.cs)）。
 
 ## 旧 Lean 模型
 
@@ -78,6 +92,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | 八字排盘、八字分析、紫微排盘三个插件的工程文件与 `longe-plugin.json` | 去掉 Core.Tools、Longe.Llm 和工具基类，目录只留计算服务；私密档案只有工具插件注入，`requires` 随之去掉 metaphysics-profiles |
 | `tests/Longe.Metaphysics.Tests` | 删去走旧 Agent 工具注册表的一条测试；档案作用域、容量与到期、会话结束清理保留原样 |
 | `extensions/longe-plugin-meeting` 的工程文件与 `longe-plugin.json`、`tests/Longe.Meeting.Tests` 的工程文件 | 去掉会议工具及其依赖，只留状态与折叠 |
+| `src/Longe.Meeting.Worker/`、`tests/Longe.Meeting.Worker.Tests/`（新增） | D-72 第一点、D-99：会议的边界验证，见[上文](#会议的边界验证) |
 | `NovelCorePlugin.cs`、`NovelExportPlugin.cs` 及六个写作工程文件 | 去掉旧 Boot。作品和导出的根目录只取显式配置的绝对路径，未配置、只有空白或是相对路径即拒绝启动，不回退到 `LONGE_HOME` 或 `~/.longe`，也不展开环境变量（#122）；接入新宿主时由宿主传入。新增 `UnconfiguredRootTests.cs` 覆盖拒绝启动 |
 | `src/Longe.Llm/Longe.Llm.csproj`、`LlmCallConfig.cs` | 只编译写作用到的三个文件；去掉逐次凭据地址 `credentialRecordKey`。Longe.Attachment、Longe.Credentials 与其余 Llm 类型不迁 |
 | `src/Longe.Expedition.Logbook/Longe.Expedition.Logbook.csproj` | 只编译取来的蓝图校验、模板目录、营地存储与奖章目录，去掉 Cordis、Core.Tools、Session.Query、Workspace.Contracts、PluginPackages 等只供账本服务、会话摄取、插件和提交工具的依赖；内建蓝图照旧复制到输出 |

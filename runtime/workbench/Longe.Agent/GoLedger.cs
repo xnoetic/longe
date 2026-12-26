@@ -43,7 +43,7 @@ internal sealed record Charge(string Id,string Job,string Stage,string Model,str
 internal sealed record CrossRoleBudgetCap(string RunId,int MaxRequests,long MaxTokens,
     Dictionary<string,int>? RoleMaxRequests=null,Dictionary<string,long>? RoleMaxTokens=null,
     string Unit="requests_and_tokens",bool FailClosedWhenWatchdogDown=true);
-internal sealed record Charging(int Version,string Owner,Charge[] Rows,CrossRoleBudgetCap? CrossRoleCap=null);
+internal sealed record Charging(int Version,string Owner,Charge[] Rows,CrossRoleBudgetCap[]? CrossRoleCaps=null);
 
 internal enum GoChargeState { Pending, Settled, Failed, Assumed, Blocked }
 
@@ -86,8 +86,12 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
         }
         return value.Data;
     }
-    internal void Save(Charging data)=>Wire.Write(FileName,
-        JsonSerializer.SerializeToUtf8Bytes(new Checked(data,Wire.Digest(data)),Wire.Json));
+    internal void Save(Charging data)
+    {
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(new Checked(data,Wire.Digest(data)),Wire.Json);
+        if (bytes.Length>1024*1024) throw new DeskError("LEDGER");
+        Wire.Write(FileName,bytes);
+    }
     internal FileStream Own()
     {
         OwnerOnlyPath.EnsureDirectory(directory);
@@ -105,9 +109,17 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
         if (number<1 || number>book.Rows.Length || book.Rows[number-1] is not { } row ||
             !GoChargeStateRules.IsUnsettled(row.State))
             throw new DeskError("STALE");
-        book.Rows[number-1]=row with {Points=row.ReservedPoints,State="assumed"};
+        if (row.Role!=null && row.BudgetState!="unknown") throw new DeskError("STALE");
+        book.Rows[number-1]=Assumed(row);
         Save(book);
     }
+
+    // CR-5 / D-26. Both views change in the same meter.json replacement under meter.lock.
+    internal static Charge Assumed(Charge row)=>row with
+    {
+        Points=row.ReservedPoints, State="assumed",
+        BudgetState=row.Role==null ? null : "assumed"
+    };
 
     internal void RequireSettled()
     {
@@ -115,14 +127,17 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
     }
     internal object Summary()
     {
-        var rows=Read().Rows;
+        var all=Read().Rows;
+        // CR-5. A share of an M9 token cap is not a Go billing point. Preserve the
+        // original human-facing row ordinals and do not expose other providers here.
+        var rows=all.Where(row=>row.Role==null).ToArray();
         // W13. Local ordinals distinguish jobs, attempts and conversations. Do not
         // export routing headers, credentials, prompts, application paths or traces.
         var jobs=rows.Select(row=>row.Job).Distinct().ToList();
         var sessions=rows.Select(row=>row.Conversation).Distinct().ToList();
-        var attempts=rows.Select((row,index)=>new
+        var attempts=rows.Select(row=>new
         {
-            number=index+1,job=jobs.IndexOf(row.Job)+1,conversation=sessions.IndexOf(row.Conversation)+1,
+            number=Array.IndexOf(all,row)+1,job=jobs.IndexOf(row.Job)+1,conversation=sessions.IndexOf(row.Conversation)+1,
             row.Stage,row.Model,row.Plan,protocol="chat-completions",row.ReservedAt,row.ReservedInput,
             row.ReservedOutput,row.ReservedPoints,row.State,row.Actual,row.Points,row.Error,
             row.FirstTextMs,row.ElapsedMs,missing=row.Actual==null,
@@ -133,7 +148,7 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
             input=rows.Sum(x=>x.Actual?.Input ?? x.ReservedInput),
             output=rows.Sum(x=>x.Actual?.Output ?? x.ReservedOutput),
             points=rows.Sum(x=>x.Points ?? x.ReservedPoints),
-            blocked=rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State))};
+            blocked=all.Any(x=>GoChargeStateRules.IsUnsettled(x.State))};
     }
 
     // G1 and G2 advance only after an explicit review. A regression handoff is a
@@ -146,7 +161,7 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
             throw new DeskError("STAGE");
         if (resume)
         {
-            var prior=rows.LastOrDefault();
+            var prior=rows.LastOrDefault(x=>x.Role==null);
             if (stage!="regression" || permit.Price.Model!=GoClient.Second ||
                 prior is not {Stage:"regression",State:"settled",Model:GoClient.First} ||
                 prior.Plan!=permit.Plan || prior.Conversation!=conversation)
