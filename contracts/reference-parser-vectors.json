@@ -1,0 +1,137 @@
+{
+  "extensions": [
+    { "kind": "note", "label": "笔记", "scope": "project", "modelHint": "拾页笔记扩展指针", "allowItemPath": true },
+    { "kind": "meeting", "label": "会议", "scope": "project", "modelHint": "会议记录扩展指针" },
+    { "kind": "writing", "label": "写作", "scope": "project", "modelHint": "写作文档扩展指针" }
+  ],
+  "uriCases": [
+    { "name": "builtin_session", "input": "longe://session/sess-01", "ok": true, "kind": "session", "id": "sess-01", "slotId": null },
+    { "name": "builtin_message", "input": "longe://message/msg_42:a", "ok": true, "kind": "message", "id": "msg_42:a", "slotId": null },
+    { "name": "builtin_file", "input": "longe://file/report.v2", "ok": true, "kind": "file", "id": "report.v2", "slotId": null },
+    { "name": "builtin_project", "input": "longe://project/proj-alpha", "ok": true, "kind": "project", "id": "proj-alpha", "slotId": null },
+    { "name": "builtin_memory", "input": "longe://memory/mem-99", "ok": true, "kind": "memory", "id": "mem-99", "slotId": null },
+    { "name": "builtin_rearview", "input": "longe://rearview/rv-12", "ok": true, "kind": "rearview", "id": "rv-12", "slotId": null },
+    { "name": "builtin_app", "input": "longe://app/com.xnoetic.notes", "ok": true, "kind": "app", "id": "com.xnoetic.notes", "slotId": null },
+    { "name": "ext_note", "input": "longe://note/n-101", "useExtensions": true, "ok": true, "kind": "note", "id": "n-101", "slotId": null },
+    { "name": "ext_note_book_item", "input": "longe://note/bk_valley_alpha001/nt_valley_a_0001", "useExtensions": true, "ok": true, "kind": "note", "id": "bk_valley_alpha001", "slotId": null, "itemId": "nt_valley_a_0001" },
+    { "name": "ext_note_item_traversal", "input": "longe://note/bk_valley_alpha001/..", "useExtensions": true, "ok": false, "error": "PATH_TRAVERSAL" },
+    { "name": "ext_note_item_rejected_on_meeting", "input": "longe://meeting/m-1/x-2", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
+    { "name": "ext_note_item_four_segments_rejected", "input": "longe://note/bk_a/nt_1/extra", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
+    { "name": "ext_note_rejected_without_registry", "input": "longe://note/n-101", "useExtensions": false, "ok": false, "error": "UNKNOWN_KIND" },
+    { "name": "ext_meeting", "input": "longe://meeting/m-2026", "useExtensions": true, "ok": true, "kind": "meeting", "id": "m-2026", "slotId": null },
+    { "name": "ext_writing", "input": "longe://writing/doc-7", "useExtensions": true, "ok": true, "kind": "writing", "id": "doc-7", "slotId": null },
+    { "name": "slot_valid", "input": "longe://session/sess-01/slot/t2", "ok": true, "kind": "session", "id": "sess-01", "slotId": "t2" },
+    { "name": "slot_numeric", "input": "longe://session/abcdef0123456789/slot/3", "ok": true, "kind": "session", "id": "abcdef0123456789", "slotId": "3" },
+    { "name": "slot_rejected_on_non_session", "input": "longe://note/n-1/slot/2", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
+    { "name": "slot_wrong_keyword", "input": "longe://session/s1/turn/2", "ok": false, "error": "INVALID_PATH" },
+    { "name": "empty", "input": "", "ok": false, "error": "EMPTY" },
+    { "name": "wrong_scheme_http", "input": "http://session/s1", "ok": false, "error": "INVALID_SCHEME" },
+    { "name": "uppercase_scheme", "input": "LONGE://session/s1", "ok": false, "error": "INVALID_SCHEME" },
+    { "name": "triple_slash", "input": "longe:///session/s1", "ok": false, "error": "EMPTY_SEGMENT" },
+    { "name": "trailing_slash", "input": "longe://session/s1/", "ok": false, "error": "EMPTY_SEGMENT" },
+    { "name": "missing_id", "input": "longe://session/", "ok": false, "error": "EMPTY_SEGMENT" },
+    { "name": "missing_path", "input": "longe://", "ok": false, "error": "EMPTY_SEGMENT" },
+    { "name": "extra_segment", "input": "longe://session/s1/a", "ok": false, "error": "INVALID_PATH" },
+    { "name": "unknown_kind", "input": "longe://secretbox/x1", "ok": false, "error": "UNKNOWN_KIND" },
+    { "name": "invalid_kind_upper", "input": "longe://Session/s1", "ok": false, "error": "INVALID_KIND" },
+    { "name": "invalid_kind_digit_start", "input": "longe://1kind/s1", "ok": false, "error": "INVALID_KIND" },
+    { "name": "query_forbidden", "input": "longe://session/s1?full=1", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "fragment_forbidden", "input": "longe://session/s1#top", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "backslash_forbidden", "input": "longe://file/a\\b", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "percent_2f_forbidden", "input": "longe://file/a%2fb", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "percent_5c_forbidden", "input": "longe://file/a%5cb", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "percent_00_forbidden", "input": "longe://file/a%00b", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "space_forbidden", "input": "longe://file/a b", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "userinfo_at_forbidden", "input": "longe://session/a@b", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "control_nul", "input": "longe://file/a\u0000b", "ok": false, "error": "CONTROL_CHAR" },
+    { "name": "control_newline", "input": "longe://file/a\nb", "ok": false, "error": "CONTROL_CHAR" },
+    { "name": "traversal_dot", "input": "longe://file/.", "ok": false, "error": "PATH_TRAVERSAL" },
+    { "name": "traversal_dotdot", "input": "longe://file/..", "ok": false, "error": "PATH_TRAVERSAL" },
+    { "name": "slot_traversal", "input": "longe://session/s1/slot/..", "ok": false, "error": "PATH_TRAVERSAL" },
+    { "name": "non_ascii_id", "input": "longe://file/笔记", "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "id_len_128_ok", "input": "longe://file/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ok": true, "kind": "file", "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "slotId": null },
+    { "name": "id_len_129_rejected", "input": "longe://file/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ok": false, "error": "INVALID_ID" }
+  ],
+  "inlineCases": [
+    {
+      "name": "single_ext_token",
+      "input": "请看 @[周会纪要](longe://note/n-101) 的结论",
+      "useExtensions": true,
+      "tokens": [{ "label": "周会纪要", "uri": "longe://note/n-101", "kind": "note", "id": "n-101", "slotId": null }],
+      "rejected": [],
+      "uniqueUris": ["longe://note/n-101"]
+    },
+    {
+      "name": "escaped_brackets_and_backslash_in_label",
+      "input": "引用 @[\\[草稿\\] v1\\\\2](longe://file/draft-2)",
+      "tokens": [{ "label": "[草稿] v1\\2", "uri": "longe://file/draft-2", "kind": "file", "id": "draft-2", "slotId": null }],
+      "rejected": [],
+      "uniqueUris": ["longe://file/draft-2"]
+    },
+    {
+      "name": "odd_backslash_escapes_token",
+      "input": "字面量 \\@[忽略](longe://memory/m1) 不解析",
+      "tokens": [],
+      "rejected": [],
+      "uniqueUris": []
+    },
+    {
+      "name": "even_backslash_keeps_token",
+      "input": "路径 \\\\@[保留](longe://memory/m1) 会解析",
+      "tokens": [{ "label": "保留", "uri": "longe://memory/m1", "kind": "memory", "id": "m1", "slotId": null }],
+      "rejected": [],
+      "uniqueUris": ["longe://memory/m1"]
+    },
+    {
+      "name": "multiple_and_dedup_order",
+      "input": "@[A](longe://session/s1) 和 @[B](longe://rearview/r1) 再提 @[A2](longe://session/s1) 与 @[槽位](longe://session/s1/slot/2)",
+      "tokens": [
+        { "label": "A", "uri": "longe://session/s1", "kind": "session", "id": "s1", "slotId": null },
+        { "label": "B", "uri": "longe://rearview/r1", "kind": "rearview", "id": "r1", "slotId": null },
+        { "label": "A2", "uri": "longe://session/s1", "kind": "session", "id": "s1", "slotId": null },
+        { "label": "槽位", "uri": "longe://session/s1/slot/2", "kind": "session", "id": "s1", "slotId": "2" }
+      ],
+      "rejected": [],
+      "uniqueUris": ["longe://session/s1", "longe://rearview/r1", "longe://session/s1/slot/2"]
+    },
+    {
+      "name": "invalid_and_valid_mixed",
+      "input": "@[未知](longe://ghost/x) @[合法](longe://app/com.a.b) @[空](longe://file/..) @[ ](longe://memory/m2)",
+      "tokens": [{ "label": "合法", "uri": "longe://app/com.a.b", "kind": "app", "id": "com.a.b", "slotId": null }],
+      "rejected": [
+        { "error": "UNKNOWN_KIND" },
+        { "error": "PATH_TRAVERSAL" },
+        { "error": "EMPTY_LABEL" }
+      ],
+      "uniqueUris": ["longe://app/com.a.b"]
+    },
+    {
+      "name": "bad_escape_in_label",
+      "input": "@[bad\\a](longe://memory/m1)",
+      "tokens": [],
+      "rejected": [{ "error": "FORBIDDEN_CHAR" }],
+      "uniqueUris": []
+    },
+    {
+      "name": "newline_in_label_rejected",
+      "input": "@[第一行\n第二行](longe://memory/m1)",
+      "tokens": [],
+      "rejected": [{ "error": "UNESCAPED_CONTROL" }],
+      "uniqueUris": []
+    },
+    {
+      "name": "unclosed_paren_rejected",
+      "input": "@[标题](longe://memory/m1",
+      "tokens": [],
+      "rejected": [{ "error": "UNCLOSED_TOKEN" }],
+      "uniqueUris": []
+    },
+    {
+      "name": "bare_mention_without_uri_ignored",
+      "input": "普通文本 @[不是引用] 继续",
+      "tokens": [],
+      "rejected": [],
+      "uniqueUris": []
+    }
+  ]
+}

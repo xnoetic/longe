@@ -43,6 +43,10 @@ public interface IScopedServices : IAsyncDisposable
     Task<object> UsageAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // M6 #136. Trusted owner-only container listing runs outside the slot gate so waiting on a provider page never deadlocks.
     Task<object> ResourceContainersAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    // M6 #229. Live pointer references run outside slot.Gate so waiting on a pure-page provider never deadlocks.
+    Task<object> NoteReferencesAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    Task<object> ResolveReferenceAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    Task<object> SubmitWithReferencesAsync(JsonElement input, CancellationToken token) => Task.FromResult(Invoke("submit", input, false));
 }
 
 // Version 1 remains the original two-method draft API. No implicit fallthrough.
@@ -81,6 +85,8 @@ internal static class ServiceProtocol
             [(false, "skills")] = "agent@1",
             [(false, "reattach")] = "agent@1",
             [(false, "resourceState")] = "agent@1",
+            [(false, "noteReferences")] = "agent@1",
+            [(false, "resolveReference")] = "agent@1",
             [(false, "coldReviewStop")] = "agent@1",
             [(false, "attributeDeviation")] = "agent@1",
             [(false, "triageColdReview")] = "agent@1",
@@ -258,6 +264,25 @@ public sealed partial class ApplicationCenter
     {
         if (call.Operation != "resourceContainers") throw new HostError("DENIED",403);
         return await await EnterAsync(call,true,scope => scope.ResourceContainersAsync(call.Input,token));
+    }
+
+    // M6 #229. Live note reference operations run outside slot.Gate after identity/generation/capability checks.
+    public async Task<object> NoteReferencesAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "noteReferences") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,false,scope => scope.NoteReferencesAsync(call.Input,token));
+    }
+
+    public async Task<object> ResolveReferenceAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "resolveReference") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,false,scope => scope.ResolveReferenceAsync(call.Input,token));
+    }
+
+    public async Task<object> SubmitWithReferencesAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "submit") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,false,scope => scope.SubmitWithReferencesAsync(call.Input,token));
     }
 
     private async Task<T> EnterAsync<T>(ServiceRequest call, bool trusted, Func<IScopedServices,T> action)

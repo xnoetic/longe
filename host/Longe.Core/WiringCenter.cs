@@ -635,6 +635,31 @@ public sealed partial class ApplicationCenter
         return new(user.Generation != call.UserGeneration ? "user" : "provider","generation",[]);
     }
 
+    /// <summary>R-52, R-54 (#228). Live wiring check for structured read-only reference resolution.
+    /// Returns Void whenever the ledger is unreadable, consent is missing, or either generation is stale.</summary>
+    public WiringStatus CheckReferenceWiring(string userKey, string providerKey, string interfaceName,
+        long userGeneration, long providerGeneration)
+    {
+        if (unavailable) return WiringStatus.Void;
+        lock (crossApp)
+        {
+            if (unavailable || wiring == null || !IsKey(userKey) || !IsKey(providerKey) || !Interfaces.Named(interfaceName))
+                return WiringStatus.Void;
+            if (!slots.TryGetValue(userKey, out var userSlot) || !slots.TryGetValue(providerKey, out var providerSlot))
+                return WiringStatus.Void;
+            var userId = userSlot.Service.WiringNode().Id;
+            var providerId = providerSlot.Service.WiringNode().Id;
+            var consent = wiring.Consents.FirstOrDefault(c =>
+                c.User == userId && c.Provider == providerId && c.Interface == interfaceName);
+            if (consent == null) return WiringStatus.Void;
+            var user = Side(userId, provider: false);
+            var provider = Side(providerId, provider: true);
+            if (user.Generation != userGeneration || provider.Generation != providerGeneration)
+                return WiringStatus.Void;
+            return Wiring.Status(user, provider, consent);
+        }
+    }
+
     private void SweepFlights()
     {
         foreach (var flight in flights.Values.ToArray())

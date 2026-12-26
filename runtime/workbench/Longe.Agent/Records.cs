@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.References;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
@@ -23,6 +25,10 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     public Func<string?>? Steward { get; init; }
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers.
     public IExternalResourceBridge? ExternalResources { get; init; }
+    // #228, Host R-51..R-54. Optional structured reference resolver, extension registry, and model sensitivity cap.
+    public ReferenceRegistry? ReferenceRegistry { get; init; }
+    public Func<ParsedReference, (ReferenceAccessContext Context, ReferenceTargetObject Target)?>? ReferenceResolver { get; init; }
+    public Func<string, bool, SensitivityLevel>? ModelMaxSensitivity { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.
@@ -125,7 +131,10 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     DeviationAttributionRecord? Deviation=null,
     ColdReviewTriageRecord? Triage=null,
     // M6 #136, D-71 §7, D-105. Opaque metadata for single-resource grants (never stores note bodies).
-    ResourceGrantMeta? ResourceGrant=null);
+    ResourceGrantMeta? ResourceGrant=null,
+    // #228, Host R-53. Ordered URI pointers ONLY (never 600-char card summaries) + monotonic sensitivity watermark.
+    string[]? ReferencedUris=null,
+    SensitivityLevel? ReferenceWatermark=null);
 internal sealed record HostVerifyRecord(string Command,int? ExitCode,bool TimedOut,bool Failed,string Duration);
 internal sealed record ColdReviewCitation(string Path,bool Verified,string Reason,string? Quote=null);
 internal sealed record ColdReviewMeta(string OriginKind,string OriginLabel,bool SameOrigin,
@@ -175,6 +184,8 @@ internal sealed class Conversation(string id)
     internal DocumentFact? Document { get; private set; }
     // T-98 (#156). Active frozen project plan contract (reference + Turn Check comparison baseline).
     internal ProjectPlanRecord? ActiveProjectPlan { get; private set; }
+    // #228, Host R-53. Monotonic sensitivity watermark raised when high-sensitivity reference cards are injected.
+    internal SensitivityLevel ReferenceWatermark { get; private set; } = SensitivityLevel.Public;
     internal bool Busy => Phase is JobState.Accepted or JobState.Running or JobState.Waiting or JobState.Stopping;
     internal bool Torn { get; private set; }
     internal bool Broken { get; private set; }
@@ -352,6 +363,8 @@ internal sealed class Conversation(string id)
         if (note.Document!=null && note.Task==Task) Document=note.Document;
         if (note.Kind is "projectPlanAccepted" or "projectPlanAmended" && note.ProjectPlan is { } acceptedPlan)
             ActiveProjectPlan=acceptedPlan;
+        if (note.ReferenceWatermark is { } wm)
+            ReferenceWatermark=SensitivityPolicy.Raise(ReferenceWatermark,wm);
         ProjectResource(frame, note);
         ProjectGrant(frame, note);
         if (note.Kind=="turnCheckpoint" && note.Checkpoint is { } cp) Checkpoints.Add(cp);

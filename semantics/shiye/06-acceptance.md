@@ -16,6 +16,9 @@
 | A-10 | 合成数据可由 `./lg data seed shiye` 预览与 `--write` 生成。 | `tests/lg.test.mjs` + 实测 |
 | A-11 | 沙箱页面不能直接经 `window.Longe.call` 调用 `longe.resource.read@1`。 | `ShiyeResourceTests` |
 | A-12 | `STORAGE_PAUSED` 下仍可立即撤回单本授权（Host R-27）。 | `ResourceGrantTests` |
+| A-13 | `longe://note/<bookId>/<noteId>` 复用 `#228` 统一双链解析内核（C# 与 `web/references.js` 共用 `contracts/reference-parser-vectors.json`），改名后仍正常解析。 | `ReferenceProtocolTests` + `tests/references.test.mjs` + `ShiyePointerTests` |
+| A-14 | 授权 A 后 `@note:` 仅列 A，同名 B 完全不可见；已授权 A 但拾页未打开返回 `PROVIDER_STOPPED`（UI 提示「拾页未打开」+ 一键「打开」）；未授权 B 无论开与不开一律 `(MISSING)`。 | `ShiyePointerTests` + `tests/browser/shiye-pointers.test.mjs` |
+| A-15 | 当轮注入 `≤ 600` 字符卡片并支持按需只读 `resolve`；`Journal` 仅存 URI，撤权或卸载重装后再次 `resolve` 被拒且历史 `<referenced_objects>` 摘要实时坍缩为 `(MISSING)`，拾页独立打开仍完整可读。 | `ShiyePointerTests` + `tests/browser/shiye-pointers.test.mjs` |
 
 ## 明确未覆盖（留给后续 M6 任务）
 

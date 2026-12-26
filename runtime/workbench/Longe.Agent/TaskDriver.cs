@@ -1,5 +1,7 @@
 using System.Text;
 
+using Longe.Agent.Core.References;
+
 namespace Longe.Agent;
 
 public sealed partial class AgentDesk
@@ -82,7 +84,8 @@ public sealed partial class AgentDesk
         string executor="longe",LiupeiOptions? methodOptions=null,
         IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null,
         PinnedInstructionsSnapshot? pinnedInstructions=null,
-        ProjectPlanRecord? activePlan=null)
+        ProjectPlanRecord? activePlan=null,
+        RenderedReferencesBlock? referencesBlock=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -96,6 +99,7 @@ public sealed partial class AgentDesk
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
         internal readonly PinnedInstructionsSnapshot? PinnedInstructions=pinnedInstructions;
+        internal readonly RenderedReferencesBlock? ReferencesBlock=referencesBlock;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -180,6 +184,10 @@ public sealed partial class AgentDesk
     {
         job.Messages.Clear();
         job.Messages.AddRange(ContextView.Lines(rows));
+        // R-53 (#228). Non-authoritative <referenced_objects> sits BEFORE the current user message,
+        // keeping System Prompt byte-identical to protect KV Cache.
+        if (job.ReferencesBlock is { BlockText.Length: > 0 } refsBlock)
+            job.Messages.Add(new("user",refsBlock.BlockText));
         job.Messages.Add(new("user",job.Question,Files:job.Files));
         Materialize(job);
         job.HistoryPrefixCount=job.Messages.Count;

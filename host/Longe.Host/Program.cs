@@ -46,6 +46,7 @@ try
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
     WiringRoutes.Map(app,access,center);
+    ReferenceRoutes.Map(app,center);
     DeskRoutes.Map(app,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
@@ -95,7 +96,13 @@ try
     app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
     app.MapGet("/api/history/{key}", async (string key) =>
         Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));
-    app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
+    app.MapPost("/api/service",async (ServiceRequest call,CancellationToken token) =>
+    {
+        if (call.Operation=="noteReferences") return Results.Json(await center.NoteReferencesAsync(call,token));
+        if (call.Operation=="resolveReference") return Results.Json(await center.ResolveReferenceAsync(call,token));
+        if (call.Operation=="submit") return Results.Json(await center.SubmitWithReferencesAsync(call,token));
+        return Results.Json(await center.InvokeAsync(call));
+    });
     app.MapPost("/api/authority",async (ServiceRequest call,HttpRequest request,CancellationToken token) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui" || call.Operation is "picker" or "usage") throw new HostError("DENIED",403);

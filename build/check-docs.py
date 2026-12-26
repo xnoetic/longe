@@ -15,7 +15,9 @@ for file in files:
     src = file.read_text()
     if not src.startswith("# ") or src.count("```") % 2:
         raise SystemExit(f"Invalid heading or unclosed fence: {file}")
-    for href in re.findall(r"\]\(([^)\s]+)\)", src):
+    prose = re.sub(r"```.*?```", "", src, flags=re.S)
+    prose = re.sub(r"`[^`\n]+`", "", prose)
+    for href in re.findall(r"\]\(([^)\s]+)\)", prose):
         if href.startswith(("https://", "#")):
             continue
         target = (file.parent / unquote(href.split("#")[0])).resolve()
