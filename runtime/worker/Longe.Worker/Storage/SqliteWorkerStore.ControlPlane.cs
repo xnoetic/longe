@@ -1,3 +1,4 @@
+using Longe.Agent.Core;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
@@ -221,72 +222,58 @@ public sealed partial class SqliteWorkerStore
         return result is string json ? json : null;
     }
 
-    public async Task UpsertSessionActiveWorkAsync(
-        string tenantId,
-        string clientAppId,
-        string accountId,
-        string sessionId,
+    private sealed record CompactionInput(WorkerSessionRecord Expected, long ThroughSeq, long Generation, string SnapshotJson);
+
+    public Task<WorkerTurnCommitResult> CommitCompactionAsync(
+        WorkerSessionRecord expected,
         long throughSeq,
-        long redactedThroughSeq,
-        SensitivityLevel watermarkLevel,
+        long authGeneration,
+        WorkerEntryDraft summary,
+        SensitivityLevel watermark,
         string snapshotJson,
         CancellationToken ct = default)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO session_active_work (
-                    tenant_id, client_app_id, account_id, session_id,
-                    through_seq, redacted_through_seq, watermark_level, snapshot_json, updated_at_utc
-                )
-                VALUES ($tid, $cid, $aid, $sid, $through, $redacted, $wm, $snap, $now)
-                ON CONFLICT(session_id) DO UPDATE SET
-                    through_seq = excluded.through_seq,
-                    redacted_through_seq = excluded.redacted_through_seq,
-                    watermark_level = MAX(session_active_work.watermark_level, excluded.watermark_level),
-                    snapshot_json = excluded.snapshot_json,
-                    updated_at_utc = excluded.updated_at_utc
-                WHERE session_active_work.tenant_id = excluded.tenant_id
-                  AND session_active_work.client_app_id = excluded.client_app_id
-                  AND session_active_work.account_id = excluded.account_id
-                """;
-            cmd.Parameters.AddWithValue("$tid", tenantId);
-            cmd.Parameters.AddWithValue("$cid", clientAppId);
-            cmd.Parameters.AddWithValue("$aid", accountId);
-            cmd.Parameters.AddWithValue("$sid", sessionId);
-            cmd.Parameters.AddWithValue("$through", throughSeq);
-            cmd.Parameters.AddWithValue("$redacted", redactedThroughSeq);
-            cmd.Parameters.AddWithValue("$wm", (int)watermarkLevel);
-            cmd.Parameters.AddWithValue("$snap", snapshotJson);
-            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            writeGate.Release();
-        }
+        if (summary is not { Role: "system", Kind: "compaction_summary", RequestId: null, TaskId: null } ||
+            throughSeq < 0 || string.IsNullOrWhiteSpace(snapshotJson))
+            throw new ArgumentException("Invalid compaction");
+        return CommitEntriesAsync(expected.SessionId, expected.Revision, [summary], watermark, null, false, ct,
+            new CompactionInput(expected, throughSeq, authGeneration, snapshotJson));
     }
 
-    public async Task<bool> DeleteSessionActiveWorkAsync(string sessionId, CancellationToken ct = default)
+    private static async Task WriteActiveWorkAsync(
+        SqliteConnection conn, SqliteTransaction tx, WorkerSessionRecord session, CompactionInput compaction,
+        SensitivityLevel watermark, DateTimeOffset now, CancellationToken ct)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM session_active_work WHERE session_id = $sid";
-            cmd.Parameters.AddWithValue("$sid", sessionId);
-            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
-        }
-        finally
-        {
-            writeGate.Release();
-        }
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO session_active_work (
+                tenant_id, client_app_id, account_id, session_id,
+                through_seq, redacted_through_seq, watermark_level, snapshot_json, updated_at_utc
+            )
+            VALUES ($tid, $cid, $aid, $sid, $through, 0, $wm, $snap, $now)
+            ON CONFLICT(session_id) DO UPDATE SET
+                through_seq = excluded.through_seq,
+                watermark_level = excluded.watermark_level,
+                snapshot_json = excluded.snapshot_json,
+                updated_at_utc = excluded.updated_at_utc
+            WHERE session_active_work.tenant_id = excluded.tenant_id
+              AND session_active_work.client_app_id = excluded.client_app_id
+              AND session_active_work.account_id = excluded.account_id
+              AND session_active_work.through_seq <= excluded.through_seq
+              AND session_active_work.watermark_level <= excluded.watermark_level
+              AND session_active_work.redacted_through_seq = 0
+            """;
+        cmd.Parameters.AddWithValue("$tid", session.TenantId);
+        cmd.Parameters.AddWithValue("$cid", session.OriginClientAppId);
+        cmd.Parameters.AddWithValue("$aid", session.AccountId);
+        cmd.Parameters.AddWithValue("$sid", session.SessionId);
+        cmd.Parameters.AddWithValue("$through", compaction.ThroughSeq);
+        cmd.Parameters.AddWithValue("$wm", (int)watermark);
+        cmd.Parameters.AddWithValue("$snap", compaction.SnapshotJson);
+        cmd.Parameters.AddWithValue("$now", FormatUtc(now));
+        if (await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+            throw new AgentCoreException("COMPACTION_CONFLICT", "压缩快照已变化，未保存本次摘要。");
     }
 
     public async Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForAccountAsync(

@@ -83,17 +83,15 @@ public interface IWorkerStore
         string accountId,
         string sessionId,
         CancellationToken ct = default);
-    Task UpsertSessionActiveWorkAsync(
-        string tenantId,
-        string clientAppId,
-        string accountId,
-        string sessionId,
+    // A durable summary and its optional cache are committed under the same account and head.
+    Task<WorkerTurnCommitResult> CommitCompactionAsync(
+        WorkerSessionRecord expected,
         long throughSeq,
-        long redactedThroughSeq,
-        SensitivityLevel watermarkLevel,
+        long authGeneration,
+        WorkerEntryDraft summary,
+        SensitivityLevel watermark,
         string snapshotJson,
         CancellationToken ct = default);
-    Task<bool> DeleteSessionActiveWorkAsync(string sessionId, CancellationToken ct = default);
 
     // Hash-chained session entries (R-2, R-3, R-7)
     Task<IReadOnlyList<WorkerSessionEntryRecord>> GetEntriesAsync(

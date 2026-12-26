@@ -171,6 +171,81 @@ public sealed class M10RobustnessTests
         Assert.Contains("tool_a", toolLists[1]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A21_MemoryAndInterviewRecheckWhileAwaitingModel(bool openDuringTurn)
+    {
+        await using var s = await WorkerScenario.StartAsync();
+        using (await s.DataAsync(HttpMethod.Put, "/v1/memories/preferences", new { autoSaveEnabled = !openDuringTurn })) { }
+        var session = await s.CreateSessionAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var steps = new ConcurrentQueue<string[]>();
+        var memory = new[] { "save_memory", "propose_memory", "search_past_sessions" };
+        s.Host.ModelClient.SetHandler(async (req, _, ct) =>
+        {
+            steps.Enqueue(req.Tools.Select(t => t.Name).ToArray());
+            if (steps.Count > 1)
+                return new CoreModelResponse("完成", [], new CoreModelUsage(1, 1));
+            entered.TrySetResult();
+            await release.Task.WaitAsync(ct);
+            return new CoreModelResponse(string.Empty, [
+                new CoreToolCall("p", "propose_memory", "{}"),
+                new CoreToolCall("q", "search_past_sessions", """{"query":"权限测试"}"""),
+                new CoreToolCall("i", "ask_user", """{"question":"不应出现","options":["甲","乙"]}""")
+            ], new CoreModelUsage(1, 1));
+        });
+        using (await s.DataAsync(HttpMethod.Post, $"/v1/sessions/{session}/turns",
+            new { requestId = "inflight", userText = "权限测试" }, HttpStatusCode.Accepted)) { }
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            using (await s.DataAsync(HttpMethod.Put, "/v1/memories/preferences", new { autoSaveEnabled = openDuringTurn })) { }
+            await s.PublishAsync(new { enabledToolNames = memory });
+        }
+        finally { release.TrySetResult(); }
+        await s.Host.ReadSseUntilAsync(s.DataToken, session, 0, f => f.EventType is "turn.completed" or "interview.requested");
+        var sent = steps.ToArray();
+        Assert.Equal(2, sent.Length);
+        Assert.All(memory, name => Assert.Equal(!openDuringTurn, sent[0].Contains(name)));
+        Assert.Contains("ask_user", sent[0]);
+        Assert.DoesNotContain("ask_user", sent[1]);
+        Assert.All(memory, name => Assert.DoesNotContain(name, sent[1]));
+        var entries = await s.Host.Store.GetEntriesAsync(session, 0);
+        Assert.DoesNotContain(entries, e => e.Kind == "interview_requested");
+        Assert.Equal(3, entries.Count(e => e.Kind == "tool_result" &&
+            (e.PayloadJson.Contains("TOOL_DISABLED") || e.PayloadJson.Contains("TOOL_NOT_OFFERED"))));
+    }
+
+    [Fact]
+    public async Task A21_CompactionRefusesStaleGenerationPartitionAndSequenceWithoutPartialWrite()
+    {
+        await using var s = await WorkerScenario.StartAsync();
+        var store = s.Host.Store;
+        var id = await s.CreateSessionAsync();
+        var account = (await store.GetAccountAsync(Tenant, Account))!;
+        var earlier = (await store.GetSessionByIdAsync(id))!;
+        var entry = await store.AppendEntryAsync(id, earlier.Revision, "user", "turn_accepted", "分支 feat/source", "{}");
+        Assert.True(entry.Committed);
+        var live = (await store.GetSessionByIdAsync(id))!;
+        var draft = new WorkerEntryDraft("system", "compaction_summary", "过期摘要", "{}");
+        async Task Refused(WorkerSessionRecord seen, long generation, long seq)
+        {
+            var outcome = await store.CommitCompactionAsync(seen, seq, generation, draft, SensitivityLevel.Public, "{}", default);
+            Assert.False(outcome.Committed);
+            Assert.Single(await store.GetEntriesAsync(id, 0));
+            Assert.Equal(live.Revision, (await store.GetSessionByIdAsync(id))!.Revision);
+            Assert.Null(await store.GetSessionActiveWorkAsync(Tenant, live.OriginClientAppId, Account, id));
+            Assert.Null(await store.GetSessionActiveWorkAsync(Tenant, seen.OriginClientAppId, Account, id));
+        }
+        await Refused(earlier, account.AuthGeneration, 0);
+        await Refused(live, account.AuthGeneration, 0);
+        await Refused(live with { OriginClientAppId = "other-client" }, account.AuthGeneration, 1);
+        await Refused(live with { AccountId = "other-account" }, account.AuthGeneration, 1);
+        await Refused(live, account.AuthGeneration + 1, 1);
+    }
+
     [Fact]
     public async Task A21_CompactSession_AuthoritativeBackfill_NoForgery_IncognitoForkPartitionAndOffboard()
     {
@@ -237,6 +312,19 @@ public sealed class M10RobustnessTests
         using (await s.DataAsync(HttpMethod.Post, $"/v1/sessions/{incSession}/compact", new { summaryText = "无痕摘要" })) { }
         Assert.Null(await s.Host.Store.GetSessionActiveWorkAsync(Tenant, "client-a", Account, incSession));
 
+        // A second pass may not promote text supplied as an untrusted narrative to source facts.
+        using (await s.DataAsync(HttpMethod.Post, $"/v1/sessions/{session}/compact",
+            new { summaryText = "外部叙述提到 feat/narrative-only 和 PR #99001" })) { }
+        using (await s.DataAsync(HttpMethod.Post, $"/v1/sessions/{session}/compact",
+            new { summaryText = "重新核对来源" })) { }
+        var repeated = (await s.Host.Store.GetEntriesAsync(session, 0))[^1];
+        Assert.Contains("feat/real-235", repeated.Content);
+        Assert.DoesNotContain("feat/narrative-only", repeated.Content);
+        Assert.DoesNotContain("#99001", repeated.Content);
+        var persisted = await s.Host.Store.GetSessionActiveWorkAsync(Tenant, "client-a", Account, session);
+        Assert.NotNull(persisted);
+        Assert.DoesNotContain("feat/narrative-only", persisted);
+
         // R-9 permanent offboarding physically deletes session_active_work sidecars.
         using (await s.AdminAsync(HttpMethod.Post, $"accounts/{Account}/offboard", new { })) { }
         Assert.Null(await s.Host.Store.GetSessionActiveWorkAsync(Tenant, "client-a", Account, session));
@@ -260,7 +348,21 @@ public sealed class M10RobustnessTests
             var hasCache = doc.RootElement.TryGetProperty("cacheControl", out var cc) && cc.ValueKind == JsonValueKind.Object;
             requests.Enqueue((model, hasCache));
 
-            if (model == "strict-model" && hasCache)
+            if (!hasCache)
+                Assert.False(doc.RootElement.TryGetProperty("cacheControl", out _));
+            if (model == "oversized" && hasCache)
+            {
+                ctx.Response.StatusCode = rejectStatus;
+                await ctx.Response.WriteAsync("unsupported cache_control" + new string('x', 4100));
+                return;
+            }
+            if (model == "echoed" && hasCache)
+            {
+                ctx.Response.StatusCode = rejectStatus;
+                await ctx.Response.WriteAsync("""{"error":{"message":"wrong input","input":"unsupported cache_control"}}""");
+                return;
+            }
+            if ((model == "strict-model" || model == "revoked") && hasCache)
             {
                 ctx.Response.StatusCode = rejectStatus;
                 ctx.Response.ContentType = "application/json";
@@ -303,5 +405,14 @@ public sealed class M10RobustnessTests
         Assert.DoesNotContain("TOP_SECRET_UPSTREAM_BODY_LEAK", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("127.0.0.1", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("/v1/model", ex.Message, StringComparison.Ordinal);
+        foreach (var model in new[] { "oversized", "echoed", "revoked" })
+        {
+            var route = new ModelCallRoute(endpoint, model) { AllowRetry = _ => Task.FromResult(model != "revoked") };
+            var failure = await Assert.ThrowsAsync<AgentCoreException>(() =>
+                client.CompleteRoutedAsync(baseReq, route, (_, _) => Task.CompletedTask));
+            Assert.Equal(model == "revoked" ? "MODEL_POLICY_CHANGED" : $"MODEL_HTTP_{rejectStatus}", failure.Code);
+            Assert.DoesNotContain("cache_control", failure.Message, StringComparison.Ordinal);
+            Assert.Single(requests, r => r.Model == model);
+        }
     }
 }

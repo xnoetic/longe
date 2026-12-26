@@ -1346,7 +1346,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         SensitivityLevel? raiseWatermark,
         Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord>? receipt,
         bool newReceipt,
-        CancellationToken ct)
+        CancellationToken ct,
+        CompactionInput? compaction = null)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -1381,6 +1382,16 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
 
             if (expectedRevision.HasValue && expectedRevision.Value != session.Revision)
                 return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "STALE_REVISION");
+
+            if (compaction is { } input)
+            {
+                var account = await ReadAccountByConnAsync(conn, session.TenantId, session.AccountId, ct, tx).ConfigureAwait(false);
+                if (account is not { Status: WorkerAccountStatus.Active } || account.AuthGeneration != input.Generation ||
+                    session.Archived || input.ThroughSeq != lastSeq || session.TenantId != input.Expected.TenantId ||
+                    session.OriginClientAppId != input.Expected.OriginClientAppId || session.AccountId != input.Expected.AccountId ||
+                    session.Incognito != input.Expected.Incognito)
+                    return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "COMPACTION_CONFLICT");
+            }
 
             var now = clock.GetUtcNow();
             var committed = new List<WorkerSessionEntryRecord>(drafts.Count);
@@ -1428,6 +1439,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                 await updateCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            if (compaction is not null && !session.Incognito)
+                await WriteActiveWorkAsync(conn, tx, session, compaction, nextWatermark, now, ct).ConfigureAwait(false);
             if (receipt is not null)
                 await WriteReceiptAsync(conn, tx, receipt(committed), newReceipt, ct).ConfigureAwait(false);
 

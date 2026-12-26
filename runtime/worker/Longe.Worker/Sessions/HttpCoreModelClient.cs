@@ -21,7 +21,12 @@ public sealed class HttpCoreModelClient(Uri endpoint, IRoutedModelClient routed)
         CoreModelRequest request,
         Func<string, CancellationToken, Task> onTextDelta,
         CancellationToken ct = default) =>
-        routed.CompleteRoutedAsync(request, new ModelCallRoute(endpoint, request.ModelAlias), onTextDelta, ct);
+        CompleteCheckedAsync(request, onTextDelta, null, ct);
+
+    internal Task<CoreModelResponse> CompleteCheckedAsync(CoreModelRequest request,
+        Func<string, CancellationToken, Task> onTextDelta, Func<CancellationToken, Task<bool>>? allowRetry,
+        CancellationToken ct) =>
+        routed.CompleteRoutedAsync(request, new ModelCallRoute(endpoint, request.ModelAlias) { AllowRetry = allowRetry }, onTextDelta, ct);
 }
 
 public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
@@ -77,6 +82,9 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
 
         for (var pass = 0; pass < 2; pass++)
         {
+            ct.ThrowIfCancellationRequested();
+            if (pass > 0 && route.AllowRetry is not null && !await route.AllowRetry(ct).ConfigureAwait(false))
+                throw new AgentCoreException("MODEL_POLICY_CHANGED", "当前权限或模型配置已变化，未再次发送。");
             using var httpReq = new HttpRequestMessage(HttpMethod.Post, route.Endpoint)
             {
                 Content = new StringContent(BuildBody(request, route, includeCacheControl), Encoding.UTF8, "application/json")
@@ -99,9 +107,21 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
             {
                 // #235 / #227 / Worker R-8: Inspect <= 4 KiB strictly for boolean match; NEVER echo body or URL.
                 await using var errStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                var buf = new byte[CacheControlFallback.MaxErrorBodyBytes];
-                var read = await errStream.ReadAtLeastAsync(buf, buf.Length, throwOnEndOfStream: false, ct).ConfigureAwait(false);
-                if (CacheControlFallback.IsCacheControlRejection(status, buf.AsSpan(0, read)))
+                // Check for overflow with one sentinel byte. A truncated error is not proof of incompatibility.
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                var buf = new byte[CacheControlFallback.MaxErrorBodyBytes + 1];
+                int read;
+                try
+                {
+                    read = await errStream.ReadAtLeastAsync(buf, buf.Length, throwOnEndOfStream: false, deadline.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && ex is OperationCanceledException or IOException or HttpRequestException)
+                {
+                    throw new AgentCoreException($"MODEL_HTTP_{status}", $"模型服务拒绝了请求（HTTP {status}）。");
+                }
+                if (read <= CacheControlFallback.MaxErrorBodyBytes &&
+                    CacheControlFallback.IsCacheControlRejection(status, CoreDigest.Utf8.GetString(buf, 0, read)))
                 {
                     cacheControlRejections.MarkRejected(scopeKey, route.ModelName);
                     includeCacheControl = false;

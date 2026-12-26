@@ -862,6 +862,8 @@ test('A-18 / Embedded workbench page behaviour', async t => {
         json: [{ keyId: 'k1', aliasId: 'byok:k1', providerTemplate: 'openai', modelName: '我的模型', maxSensitivity: 'public', keyConfigured: true, enabled: true }]
       }))
     })
+    // Lose both acknowledgement paths. With an intact stream, turn.started already proves acceptance.
+    await page.route('**/v1/sessions/*/events?*', route => route.fulfill({ status: 503 }))
     await select(ui, session.sessionId)
     await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
     assert.match(await ui.getByTestId('model-select').locator('option[value="byok:k1"]').textContent(), /我的模型（BYOK） 最高公开/)
@@ -875,7 +877,9 @@ test('A-18 / Embedded workbench page behaviour', async t => {
       await route.abort()
     })
     await send(ui, '只发一次')
-    await ui.getByTestId('composer-note').filter({ hasText: '没有收到答复' }).waitFor()
+    await ui.getByTestId('composer-note').filter({ hasText: '还没收到回执' }).waitFor()
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), '只发一次')
+    assert.equal(await ui.locator('.msg.user[data-status="unsure"]').count(), 1)
     await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Turn did not finish')
     await send(ui, '只发一次')
     await poll(async () => await ui.getByTestId('composer-input').inputValue() === '', 'Second send was not accepted')
@@ -1271,6 +1275,50 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.deepEqual(errors, [])
   })
 
+  await t.test('A-21 / accepted SSE survives a lost HTTP receipt and preserves a newer draft', async t => {
+    const session = await createSession('流式先受理会话')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    await poll(async () => frame.evaluate(() => window.__streams.length > 0), 'No event stream')
+    let done
+    const release = new Promise(resolve => { done = resolve })
+    try {
+      await page.route('**/v1/sessions/*/turns', async route => {
+        await route.fetch()
+        await release
+        await route.abort()
+      }, { times: 1 })
+      await send(ui, '先见回执')
+      await ui.getByTestId('timeline').filter({ hasText: '收到：先见回执' }).waitFor()
+      assert.equal(await ui.getByTestId('composer-input').inputValue(), '')
+      await ui.getByTestId('composer-input').fill('下一条没发送')
+    } finally { done() }
+    await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), '下一条没发送')
+    assert.equal(await ui.locator('.msg.user').count(), 1)
+    assert.equal(await ui.locator('.msg.user[data-status]').count(), 0)
+    assert.equal(await ui.getByTestId('composer-note').textContent(), '')
+    const detail = await api('GET', '/v1/sessions/' + session.sessionId, tokenA)
+    assert.equal(detail.entries.filter(e => e.role === 'user').length, 1)
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-21 / a denied reconnect removes the old transcript and leaves typed text untouched', async t => {
+    const session = await createSession('撤权后隐藏历史')
+    await say(session.sessionId, '过期权限内容')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    await ui.getByTestId('timeline').filter({ hasText: '过期权限内容' }).waitFor()
+    await poll(async () => frame.evaluate(() => window.__streams.length > 0), 'No event stream')
+    await ui.getByTestId('composer-input').fill('只留在当前输入框')
+    await page.route('**/v1/sessions/*/events?*', route => route.fulfill({ status: 403 }), { times: 1 })
+    await frame.evaluate(() => window.__endStream('close'))
+    await ui.getByTestId('timeline').filter({ hasText: '这个会话已不能读取' }).waitFor()
+    assert.doesNotMatch(await timelineText(ui), /过期权限内容/)
+    assert.equal(await ui.getByTestId('composer-input').inputValue(), '只留在当前输入框')
+    assert.deepEqual(errors, [])
+  })
+
   await t.test('A-21 / #235 ThreadStateLedger survives iframe remount, SSE drop, and concurrent stale snapshot without losing or duplicating messages', async t => {
     const session = await createSession('账本稳健会话')
     await say(session.sessionId, '历史消息一')
@@ -1293,7 +1341,9 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     await page.route(`**/v1/sessions/${session.sessionId}`, async route => {
       if (!staleGetServed && route.request().method() === 'GET') {
         staleGetServed = true
-        await route.fulfill({ json: { ...staleDetail, headEventSeq: 0 } })
+        await route.fulfill({ json: {
+          ...staleDetail, headEventSeq: 0, session: { ...staleDetail.session, readOnlyCrossClient: true }
+        } })
         return
       }
       await route.continue()
@@ -1305,6 +1355,7 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     // Let showSnapshot() finish reconciling before checking the DOM.
     await frame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
     const duringText = await timelineText(ui)
+    assert.equal(await ui.getByTestId('composer-input').isDisabled(), false, 'Stale permissions may not replace current state')
     // The mock assistant echoes "收到：<text>", so "历史消息一" appears once in the user bubble and once in the echo.
     assert.equal(count(duringText, '收到：历史消息一'), 1, 'History must survive stale snapshot')
     assert.equal(count(duringText, '历史消息一'), 2, 'History user + echo must not duplicate after stale snapshot')

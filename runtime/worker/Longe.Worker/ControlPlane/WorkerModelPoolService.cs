@@ -107,7 +107,10 @@ public sealed record RoutedModelCallRequest(
     IReadOnlyList<CoreModelMessage> Messages,
     IReadOnlyList<ToolDescriptor> Tools,
     // R-4 §2: Sources and their trust at turn acceptance. Null means the call is accepted now (single-call callers).
-    IReadOnlyDictionary<string, EgressTrustLevel>? AcceptedSources = null);
+    IReadOnlyDictionary<string, EgressTrustLevel>? AcceptedSources = null)
+{
+    internal Func<CancellationToken, Task<bool>>? AllowRetry { get; init; }
+}
 
 public sealed record RoutedModelCallResult(
     CoreModelResponse Response,
@@ -685,7 +688,17 @@ public sealed class WorkerModelPoolService(
 
                 async Task<CoreModelResponse> SendAsync(string? credential)
                 {
-                    var callRoute = new ModelCallRoute(route, liveSource.ModelName, credential);
+                    var callRoute = new ModelCallRoute(route, liveSource.ModelName, credential)
+                    {
+                        AllowRetry = async token =>
+                        {
+                            var aliasNow = await store.GetModelAliasAsync(request.TenantId, request.ModelAliasId, token).ConfigureAwait(false);
+                            return aliasNow is { Enabled: true } && aliasNow.SourceIds.Contains(sourceId, StringComparer.Ordinal) &&
+                                liveProvider == await store.GetModelProviderAsync(request.TenantId, liveProvider.ProviderId, token).ConfigureAwait(false) &&
+                                liveSource == await store.GetModelSourceAsync(request.TenantId, sourceId, token).ConfigureAwait(false) &&
+                                (request.AllowRetry is null || await request.AllowRetry(token).ConfigureAwait(false));
+                        }
+                    };
                     using var execScope = ModelSourceExecutionScope.Enter(new ModelSourceExecutionInfo(
                         request.TenantId,
                         tenantAlias.AliasId,
@@ -800,17 +813,14 @@ public sealed class WorkerModelPoolService(
 
         try
         {
-            var resp = await globalModelClient.CompleteAsync(
-                new CoreModelRequest(
-                    request.SessionId,
-                    request.TaskId,
-                    alias.AliasId,
-                    alias.EffectiveMaxSensitivity,
-                    request.SystemPrompt,
-                    request.Messages,
-                    request.Tools),
-                onTextDelta,
-                lease.Token).ConfigureAwait(false);
+            var coreRequest = new CoreModelRequest(request.SessionId, request.TaskId, alias.AliasId,
+                alias.EffectiveMaxSensitivity, request.SystemPrompt, request.Messages, request.Tools);
+            async Task<bool> StillGlobal(CancellationToken token) =>
+                await store.GetModelAliasAsync(request.TenantId, request.ModelAliasId, token).ConfigureAwait(false) is null &&
+                (request.AllowRetry is null || await request.AllowRetry(token).ConfigureAwait(false));
+            var resp = globalModelClient is HttpCoreModelClient http
+                ? await http.CompleteCheckedAsync(coreRequest, onTextDelta, StillGlobal, lease.Token).ConfigureAwait(false)
+                : await globalModelClient.CompleteAsync(coreRequest, onTextDelta, lease.Token).ConfigureAwait(false);
             return new RoutedModelCallResult(resp, source.ProviderId, source.ModelId, source.ModelId, source.EgressTrust, []);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is not null)
