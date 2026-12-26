@@ -88,6 +88,8 @@ def unit():
     passed = check_trx("host.trx", 122)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     names = [row.attrib["testName"] for row in records]
+    if "Longe.Host.Tests.CenterScenarios.CA17_LostSessionReply_ReplaysOnlySanitizedReceipts" not in names:
+        raise ValueError("Missing CA-17 lost Host session reply")
     if sum(name.startswith("Longe.Host.Tests.ProjectPickerTests.") for name in names) < 12:
         raise ValueError("Missing desktop chooser contract cases")
     views = {name for name in names if name.startswith("Longe.Host.Tests.ViewWindowTests.")}
@@ -152,6 +154,16 @@ def workbench():
     passed = check_trx("workbench.trx", 490)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
+    for marker in ("CA21_CA22_CA23_", "CA24_", "CA25_CA26_", "CA26_", "CA27_CA28_CA29_"):
+        if not any(".CollaborationPr3Tests." + marker in name for name in names):
+            raise ValueError("Missing round control: " + marker)
+    for marker in ("CA15_", "CA16_", "CA17_", "CA18_CA19_", "CA20_"):
+        if not any(".CollaborationPr2Tests." + marker in name for name in names):
+            raise ValueError("Missing collaboration replay: " + marker)
+    for case in ("CA5_DisjointCommitsActuallyOverlap", "CA6_KillOnlyCheckpointedExecutorThenTransferAndFenceLateWrite",
+                 "CA4_ReplyLost_StaysUnknown_And_ReconcilesOnlyByOriginalProof"):
+        if not any(name.endswith(".CollaborationPr1Tests." + case) for name in names):
+            raise ValueError("Missing collaboration boundary: " + case)
     if sum(".ClassicTests.D28_" in name for name in names) < 8:
         raise ValueError("Missing D-28 session or trajectory cases")
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
@@ -160,7 +172,7 @@ def workbench():
                   "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "LiupeiHarnessTests",
                   "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests",
                   "AttachmentTests", "ShellCompletionTests", "UsageProviderTests", "UsageRuntimeTests",
-                  "UsageLinkTests", "RequisiteVarietyProbesTests", "DesktopMemoryTests"):
+                  "UsageLinkTests", "RequisiteVarietyProbesTests", "DesktopMemoryTests", "DesktopMemoryQueryPlanTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -333,9 +345,11 @@ def worker():
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
     server = check_trx("worker.trx", 371)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
-    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests", "UnifiedMemoryUpgradeTests"):
+    for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests", "UnifiedMemoryUpgradeTests", "SqliteQueryPlanTests"):
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
+    # #236. Keep the optional large-store probe buildable against production APIs on every host.
+    run(["dotnet", "build", "tools/perf/Longe.PerfHarness", "--nologo", "-m:1"])
     # S-14 / A-18, A-19, A-20 & M11 Worker memory UI. Runs on the node_modules the browser lane installed.
     run(["node", "--test", "--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
