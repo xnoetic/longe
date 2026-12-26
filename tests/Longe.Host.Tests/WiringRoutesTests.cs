@@ -214,7 +214,12 @@ public sealed partial class CenterScenarios
 
     private sealed class ManualClock : TimeProvider
     {
-        public DateTimeOffset Now { get; set; } = new(2026, 12, 26, 0, 0, 0, TimeSpan.Zero);
+        private long utcTicks = new DateTimeOffset(2026, 12, 26, 0, 0, 0, TimeSpan.Zero).UtcTicks;
+        public DateTimeOffset Now
+        {
+            get => new(Interlocked.Read(ref utcTicks), TimeSpan.Zero);
+            set => Interlocked.Exchange(ref utcTicks, value.UtcTicks);
+        }
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
@@ -239,6 +244,10 @@ public sealed partial class CenterScenarios
         Assert.Equal("hello", (await win1.Next())!.Value.GetProperty("kind").GetString());
         var opened = await center.OpenAsync(tasks);
         await win1.Send(new { op = "attend", page = "p1", key = tasks, generation = opened.Generation, token = opened.Token });
+        // Synchronize until the server has received and admitted the attend frame under session1.
+        await win1.Send(new { op = "connections", page = "p1", id = 0, @interface = Reading });
+        var initial = (await win1.Next())!.Value;
+        Assert.Equal(("result", "p1", 0L), (initial.GetProperty("kind").GetString(), initial.GetProperty("page").GetString(), initial.GetProperty("id").GetInt64()));
 
         // At 50% TTL (2 s), shell proactively exchanges a fresh ticket and rotates WS onto session2.
         clock.Now = clock.Now.AddSeconds(2);
@@ -251,9 +260,15 @@ public sealed partial class CenterScenarios
         Assert.False(access.Admits(first.Session));
         Assert.True(access.Admits(renewed.Session));
 
-        // Old WS stops admitting frames after expiry, proving why proactive renewal is mandatory.
-        await win1.Send(new { op = "connections", page = "p1", id = 1, @interface = Reading });
-        Assert.Null(await win1.Next());
+        // Old WS stops admitting frames after expiry (server may close before or after Send flushes).
+        try
+        {
+            await win1.Send(new { op = "connections", page = "p1", id = 1, @interface = Reading });
+            Assert.Null(await win1.Next());
+        }
+        catch (WebSocketException)
+        {
+        }
 
         // Rotated WS with renewed session re-announces cleanly and serves frames without 401.
         using var win2 = await Window.Open(address, address);
