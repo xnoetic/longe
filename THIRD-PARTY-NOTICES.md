@@ -21,7 +21,7 @@
 
 ### 当前仓库核对结果
 
-截至主干提交 `debc14806e347a3fe0e8ecb031eee10340f35199`，Alma 借鉴批次中已合入的 [#236](https://github.com/xnoetic/longe/issues/236)（PR-0 性能基线）与 [#244](https://github.com/xnoetic/longe/issues/244)（`relayE2E/v1`）均属于「只借思路」，协议、实现与测试向量均由 Longe 按自身边界独立重写。仓库当前尚无逐字移植自 `yetone/alma` 的源码、正则或测试向量文件；后续实施 [#224](https://github.com/xnoetic/longe/issues/224)、[#237](https://github.com/xnoetic/longe/issues/237)、[#275](https://github.com/xnoetic/longe/issues/275)、[#276](https://github.com/xnoetic/longe/issues/276)、[#277](https://github.com/xnoetic/longe/issues/277)、[#282](https://github.com/xnoetic/longe/issues/282) 时，凡涉及移植须同步补全文件头声明与 `portedTargets`，由 `python3 -B build/review-alma.py --check` 离线核对。
+截至主干提交 `94ad14754856152d9c157e1d4df7765301f7c3bd`，Alma 借鉴批次中已合入的 [#224](https://github.com/xnoetic/longe/issues/224)（`ActiveWorkCompactor.cs` 与 18 组原生对拍向量 `tests/active-work/active_work_vectors.json`）、[#225](https://github.com/xnoetic/longe/issues/225)（`host/Longe.Core/Rearview.cs`）、[#226](https://github.com/xnoetic/longe/issues/226)（`apps/workbench/thread-state-ledger.js`）、[#227](https://github.com/xnoetic/longe/issues/227)（`ProviderDefense.cs`）、[#236](https://github.com/xnoetic/longe/issues/236)（PR-0 性能基线）与 [#244](https://github.com/xnoetic/longe/issues/244)（`relayE2E/v1`）均经逐文件核对属于「只借思路」，代码、规则与测试向量均由 Longe 按自身边界独立编写。仓库当前尚无逐字移植自 `yetone/alma` 的源码、正则或测试向量文件；后续实施 [#237](https://github.com/xnoetic/longe/issues/237)、[#275](https://github.com/xnoetic/longe/issues/275)、[#276](https://github.com/xnoetic/longe/issues/276)、[#277](https://github.com/xnoetic/longe/issues/277)、[#282](https://github.com/xnoetic/longe/issues/282) 时，凡涉及移植须同步补全文件头声明与 `portedTargets`，由 `python3 -B build/review-alma.py --check` 离线核对。
 
 ### MIT License 原文
 

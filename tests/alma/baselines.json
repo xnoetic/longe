@@ -4,7 +4,7 @@
   "license": "MIT",
   "licensePath": "LICENSE",
   "licenseBlob": "f5a50156ae763f959f5ade367cc5fc746f9b2631",
-  "longe": "debc14806e347a3fe0e8ecb031eee10340f35199",
+  "longe": "94ad14754856152d9c157e1d4df7765301f7c3bd",
   "initialPin": {
     "sha": "e5e84ba580b0196df01ff47992bf2cacbb267dd1",
     "date": "2026-12-25",
@@ -42,7 +42,7 @@
         224,
         235
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路；#235 待复用于 Worker）",
       "portedTargets": []
     },
     {
@@ -55,7 +55,7 @@
       "issues": [
         224
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路，无移植文件）",
       "portedTargets": []
     },
     {
@@ -64,12 +64,12 @@
       "blob": "50c2fbe90dd86e1818ddd1a094cb362b1239f63c",
       "initialPinBlob": "50c2fbe90dd86e1818ddd1a094cb362b1239f63c",
       "license": "MIT",
-      "borrowing": "移植测试向量",
+      "borrowing": "只借思路",
       "issues": [
         224,
         235
       ],
-      "status": "待开工（落地时须署名）",
+      "status": "已合入 main（PR #250；Longe 独立编写 18 组原生向量，未逐字移植；#235 待复用）",
       "portedTargets": []
     },
     {
@@ -82,7 +82,7 @@
       "issues": [
         225
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #251，仅借思路，无移植文件）",
       "portedTargets": []
     },
     {
@@ -95,7 +95,7 @@
       "issues": [
         225
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #251，仅借思路，无移植文件）",
       "portedTargets": []
     },
     {
@@ -109,7 +109,7 @@
         226,
         235
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路；#235 待复用于 Worker）",
       "portedTargets": []
     },
     {
@@ -122,7 +122,7 @@
       "issues": [
         226
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路参考）",
       "portedTargets": []
     },
     {
@@ -135,7 +135,7 @@
       "issues": [
         226
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路参考）",
       "portedTargets": []
     },
     {
@@ -148,7 +148,7 @@
       "issues": [
         226
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路参考）",
       "portedTargets": []
     },
     {
@@ -164,7 +164,7 @@
         281,
         282
       ],
-      "status": "待开工（#282 已泛化为通用被拒字段回退）",
+      "status": "已合入 main（PR #250，仅借思路；#282 泛化与 #235 待开工）",
       "portedTargets": []
     },
     {
@@ -178,7 +178,7 @@
         227,
         235
       ],
-      "status": "待开工",
+      "status": "已合入 main（PR #250，仅借思路；#235 待复用于 Worker）",
       "portedTargets": []
     },
     {
@@ -191,7 +191,7 @@
       "issues": [
         227
       ],
-      "status": "待开工（复看时上游已更新，且不抄 load_skill）",
+      "status": "已合入 main（PR #250，仅借思路，复看时上游已更新且不抄 load_skill）",
       "portedTargets": []
     },
     {
