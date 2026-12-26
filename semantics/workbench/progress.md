@@ -2,6 +2,8 @@
 
 ## 主线
 
+[#224](https://github.com/xnoetic/longe/issues/224)、[#226](https://github.com/xnoetic/longe/issues/226) 与 [#227](https://github.com/xnoetic/longe/issues/227) 正在联合验收压缩、跨窗对账与回合目录收紧。离线拒收回退和真实提供方验收分别记录。
+
 | 主线 | 阶段 | 备注 |
 | --- | --- | --- |
 | F-1 | 已实现 | 候选已从应用管理验证安装、撤权、重装和历史导出。专用设备双入口待验。 |

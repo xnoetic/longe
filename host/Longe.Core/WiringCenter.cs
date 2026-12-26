@@ -429,9 +429,30 @@ public sealed partial class ApplicationCenter
     /// handed over. A refusal carries only its code: never who the other application is.</summary>
     public async Task<JsonElement> CallWiringAsync(WiringPage page, string name, string operation, JsonElement input, string? connection = null)
     {
-        Flight flight;
-        lock (crossApp) flight = Accept(page,name,operation,input,connection);
-        return await LandAsync(flight);
+        // R-51, R-52 (#225). Observe the outcome only after LandAsync has completed its
+        // authorization checks. The worker and page providers keep the same dispatch path.
+        var trail = rearview?.Begin(RearviewWaypoint.AppWire);
+        rearview?.TouchCollapsed(trail, RearviewFamily.App);
+        var receipt = RearviewSlotEvent.ObserveUnknown;
+        try
+        {
+            Flight flight;
+            lock (crossApp) flight = Accept(page,name,operation,input,connection);
+            var result = await LandAsync(flight);
+            receipt = RearviewSlotEvent.ObserveOk;
+            return result;
+        }
+        catch (HostError err)
+        {
+            if (err.Code != "WIRING_ENDED" && err.HttpStatus != 504) receipt = RearviewSlotEvent.ObserveFail;
+            throw;
+        }
+        finally
+        {
+            rearview?.Mark(trail, RearviewWaypoint.AppWire, receipt);
+            rearview?.MarkCollapsed(trail, RearviewFamily.App, receipt);
+            rearview?.Finish(trail);
+        }
     }
 
     // The last checks, then it is on its way. The caller holds the cross-application lock.

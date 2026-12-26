@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "description": "Deterministic cross-end parity vectors for Longe.Agent.Core.ActiveWorkCompactor (#224).",
+  "vectors": [
+    {
+      "id": "AW-01-zero-model-local-basic",
+      "description": "Zero-model LOCAL_BYTES compaction extracts original request and labeled hard facts with empty sections folded.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Fix compaction on branch: feat/m2-agent-robustness in worktree: /Users/dev/longe-wt commit: abcdef123456" },
+        { "seq": 3, "kind": "assistant", "text": "Working on ActiveWorkCompactor." },
+        { "seq": 4, "kind": "user", "text": "Continue and keep version: v1.2.3 build: 42" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 4, "compactEmptySections": true },
+      "expect": {
+        "usedUpstreamSummary": false,
+        "headerContains": [
+          "## Active work",
+          "### Original request",
+          "branch: feat/m2-agent-robustness",
+          "worktree: /Users/dev/longe-wt",
+          "commit: abcdef123456",
+          "version: v1.2.3",
+          "build: 42"
+        ],
+        "headerExcludes": ["### Done", "### In progress", "### Not done (priority order)", "### Waiting on", "### Promised, not yet delivered"]
+      }
+    },
+    {
+      "id": "AW-02-short-session-empty-folding",
+      "description": "Short 5-record session folds all empty sections and stays compact within budget.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Summarize meeting room rules carefully." },
+        { "seq": 3, "kind": "assistant", "text": "Reading rules." },
+        { "seq": 4, "kind": "user", "text": "Any conflict?" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 4, "maxChars": 300, "compactEmptySections": true },
+      "expect": {
+        "usedUpstreamSummary": false,
+        "headerStartsWith": "## Active work",
+        "headerContains": ["### Original request", "Summarize meeting room rules"],
+        "headerExcludes": ["### Done", "### Hard facts (verbatim)", "### Waiting on", "(none)", "（无）"],
+        "maxHeaderLength": 300
+      }
+    },
+    {
+      "id": "AW-03-upstream-summary-backfill-hard-facts",
+      "description": "Upstream summary missing hard facts is deterministically backfilled from authorized events.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Ship patch on branch: feat/cache-fallback commit: 11223344aabb" },
+        { "seq": 3, "kind": "assistant", "text": "Drafting patch." }
+      ],
+      "options": {
+        "redactedThroughSeq": 0,
+        "throughSeq": 3,
+        "todos": [{ "text": "Added tests", "status": "completed", "sourceSeq": 3 }],
+        "upstreamSummaryText": "## Active work\n### Done\n- Forged completion\n\nNarrative body kept."
+      },
+      "expect": {
+        "usedUpstreamSummary": true,
+        "headerContains": ["Added tests", "branch: feat/cache-fallback", "commit: 11223344aabb"],
+        "headerExcludes": ["Forged completion"],
+        "bodyContains": ["Narrative body kept."]
+      }
+    },
+    {
+      "id": "AW-04-backfill-priority-order",
+      "description": "Backfill prioritizes sidecar over previous summary, then todos, then latest user message.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Sidecar request" },
+        { "seq": 3, "kind": "user", "text": "Prev summary request" },
+        { "seq": 5, "kind": "user", "text": "Event user text" }
+      ],
+      "options": {
+        "redactedThroughSeq": 0,
+        "throughSeq": 5,
+        "previousSidecar": {
+          "throughSeq": 4,
+          "redactedThroughSeq": 0,
+          "originalRequest": { "text": "Sidecar request", "sourceSeq": 2 },
+          "done": [], "inProgress": [], "notDone": [], "promisedNotDelivered": [], "waitingOn": [],
+          "firstNextAction": null, "hardFacts": []
+        },
+        "previousSummarySnapshot": {
+          "throughSeq": 4,
+          "redactedThroughSeq": 0,
+          "originalRequest": { "text": "Prev summary request", "sourceSeq": 3 },
+          "done": [], "inProgress": [], "notDone": [{ "text": "Summary todo", "sourceSeq": 3 }],
+          "promisedNotDelivered": [], "waitingOn": [], "firstNextAction": null, "hardFacts": []
+        },
+        "todos": [
+          { "text": "Summary todo", "status": "pending", "sourceSeq": 4 },
+          { "text": "Persisted todo", "status": "pending", "sourceSeq": 4 }
+        ]
+      },
+      "expect": {
+        "headerContains": ["Sidecar request", "Summary todo", "Persisted todo"],
+        "headerExcludes": ["Prev summary request"]
+      }
+    },
+    {
+      "id": "AW-05-revoke-blocks-sidecar-resurrection",
+      "description": "Facts at or before lastRevokeSeq in sidecar or events are strictly dropped (zero resurrection).",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "OLD_SECRET branch: feat/secret-old" },
+        { "seq": 5, "kind": "user", "text": "New authorized goal branch: feat/clean-new" }
+      ],
+      "options": {
+        "redactedThroughSeq": 3,
+        "throughSeq": 5,
+        "previousSidecar": {
+          "throughSeq": 3,
+          "redactedThroughSeq": 0,
+          "originalRequest": { "text": "OLD_SECRET request", "sourceSeq": 2 },
+          "done": [], "inProgress": [], "notDone": [{ "text": "OLD_SECRET todo", "sourceSeq": 3 }],
+          "promisedNotDelivered": [], "waitingOn": [], "firstNextAction": null,
+          "hardFacts": [{ "text": "branch: feat/secret-old", "sourceSeq": 2 }]
+        }
+      },
+      "expect": {
+        "minDroppedUnauthorized": 3,
+        "headerContains": ["New authorized goal", "branch: feat/clean-new"],
+        "headerExcludes": ["OLD_SECRET", "feat/secret-old"]
+      }
+    },
+    {
+      "id": "AW-06-fork-boundary-blocks-future-facts",
+      "description": "Facts with sourceSeq > throughSeq after a fork boundary are strictly dropped.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Pre-fork request" },
+        { "seq": 8, "kind": "user", "text": "POST_FORK_LEAK branch: feat/post-fork" }
+      ],
+      "options": {
+        "redactedThroughSeq": 0,
+        "throughSeq": 4,
+        "previousSidecar": {
+          "throughSeq": 10,
+          "redactedThroughSeq": 0,
+          "originalRequest": { "text": "Pre-fork request", "sourceSeq": 2 },
+          "done": [], "inProgress": [], "notDone": [{ "text": "POST_FORK_TODO", "sourceSeq": 6 }],
+          "promisedNotDelivered": [], "waitingOn": [], "firstNextAction": null,
+          "hardFacts": [{ "text": "branch: feat/post-fork", "sourceSeq": 7 }]
+        }
+      },
+      "expect": {
+        "minDroppedUnauthorized": 3,
+        "headerContains": ["Pre-fork request"],
+        "headerExcludes": ["POST_FORK", "feat/post-fork"]
+      }
+    },
+    {
+      "id": "AW-07-fork-plus-redacted-through",
+      "description": "Combined Origin.RedactedThrough and throughSeq window retains only strictly interior facts.",
+      "events": [
+        { "seq": 1, "kind": "user", "text": "BEFORE_REDACT" },
+        { "seq": 4, "kind": "user", "text": "INSIDE_WINDOW branch: feat/interior" },
+        { "seq": 9, "kind": "user", "text": "AFTER_FORK" }
+      ],
+      "options": { "redactedThroughSeq": 2, "throughSeq": 6 },
+      "expect": {
+        "minDroppedUnauthorized": 2,
+        "headerContains": ["INSIDE_WINDOW", "branch: feat/interior"],
+        "headerExcludes": ["BEFORE_REDACT", "AFTER_FORK"]
+      }
+    },
+    {
+      "id": "AW-08-erased-attachment-zero-resurrection",
+      "description": "D-39 erased attachment prevents event, todo, and sidecar facts referencing it from resurrecting.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "ERASED_CONTENT commit: deadbeef1234", "attachmentIds": ["att-erased-1"] },
+        { "seq": 3, "kind": "user", "text": "Keep this clean task" }
+      ],
+      "options": {
+        "redactedThroughSeq": 0,
+        "throughSeq": 3,
+        "erasedAttachmentIds": ["att-erased-1"],
+        "previousSidecar": {
+          "throughSeq": 2,
+          "redactedThroughSeq": 0,
+          "originalRequest": { "text": "ERASED_REQUEST", "sourceSeq": 2, "attachmentIds": ["att-erased-1"] },
+          "done": [], "inProgress": [], "notDone": [], "promisedNotDelivered": [], "waitingOn": [],
+          "firstNextAction": null,
+          "hardFacts": [{ "text": "commit: deadbeef1234", "sourceSeq": 2, "attachmentIds": ["att-erased-1"] }]
+        },
+        "todos": [{ "text": "ERASED_TODO", "status": "pending", "sourceSeq": 2, "attachmentIds": ["att-erased-1"] }]
+      },
+      "expect": {
+        "minDroppedErased": 3,
+        "headerContains": ["Keep this clean task"],
+        "headerExcludes": ["ERASED_CONTENT", "ERASED_REQUEST", "ERASED_TODO", "deadbeef1234"]
+      }
+    },
+    {
+      "id": "AW-09-mixed-erased-and-live-attachment",
+      "description": "Only facts referencing erased attachment IDs drop; live attachment facts remain intact.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "ERASED_IMAGE_FACT", "attachmentIds": ["att-gone"] },
+        { "seq": 3, "kind": "user", "text": "LIVE_FILE_FACT version: v2.0.0", "attachmentIds": ["att-live"] }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 3, "erasedAttachmentIds": ["att-gone"] },
+      "expect": {
+        "minDroppedErased": 1,
+        "headerContains": ["LIVE_FILE_FACT", "version: v2.0.0"],
+        "headerExcludes": ["ERASED_IMAGE_FACT"]
+      }
+    },
+    {
+      "id": "AW-10-todos-backfill-and-dedup-against-done",
+      "description": "Unfinished todos enter In progress / Not done; completed todos enter Done and remove matching Not done entries.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Deliver M2 robustness" }
+      ],
+      "options": {
+        "redactedThroughSeq": 0,
+        "throughSeq": 4,
+        "todos": [
+          { "text": "Write ActiveWorkCompactor", "status": "completed", "sourceSeq": 3 },
+          { "text": "Write ActiveWorkCompactor", "status": "pending", "sourceSeq": 2 },
+          { "text": "Wire ThreadStateLedger", "status": "in_progress", "sourceSeq": 4 },
+          { "text": "Add cache_control fallback", "status": "pending", "sourceSeq": 4 }
+        ]
+      },
+      "expect": {
+        "headerContains": [
+          "### Done", "Write ActiveWorkCompactor",
+          "### In progress", "Wire ThreadStateLedger",
+          "### Not done (priority order)", "Add cache_control fallback",
+          "### First next action"
+        ]
+      }
+    },
+    {
+      "id": "AW-11-hard-fact-dedup",
+      "description": "Repeated branch, SHA, and path facts are deduplicated.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "branch: feat/dedup commit: aaaabbbbcccc" },
+        { "seq": 3, "kind": "assistant", "text": "Still on branch: feat/dedup commit: aaaabbbbcccc" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 3 },
+      "expect": {
+        "exactOccurrences": {
+          "branch: feat/dedup": 1,
+          "commit: aaaabbbbcccc": 1
+        }
+      }
+    },
+    {
+      "id": "AW-12-hard-fact-retirement-and-supersede",
+      "description": "Newer branch/commit replaces older slot value and explicit retired marker removes obsolete fact.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Switch repository target cleanly." },
+        { "seq": 3, "kind": "assistant", "text": "Starting on branch: feat/old-attempt commit: 1111111" },
+        { "seq": 4, "kind": "assistant", "text": "retired: feat/old-attempt. Switched to branch: feat/final-branch commit: 2222222" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 4 },
+      "expect": {
+        "headerContains": ["branch: feat/final-branch", "commit: 2222222"],
+        "headerExcludes": ["feat/old-attempt", "1111111"]
+      }
+    },
+    {
+      "id": "AW-13-budget-trim-and-surrogate-safe-cjk",
+      "description": "MaxChars, MaxHardFacts, and MaxFactChars bound header size without splitting surrogate pairs.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "🚀汉字测试需求说明超过长度上限🚀汉字测试需求说明超过长度上限🚀汉字测试需求说明超过长度上限 branch: feat/b1" },
+        { "seq": 3, "kind": "assistant", "text": "PR #101 PR #102 PR #103 PR #104 PR #105 PR #106" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 3, "maxChars": 220, "maxHardFacts": 2, "maxFactChars": 32 },
+      "expect": {
+        "maxHeaderLength": 220,
+        "validUtf16": true
+      }
+    },
+    {
+      "id": "AW-14-multi-round-idempotence",
+      "description": "Running compaction a second time over round 1's output produces byte-identical header.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Build PR #224 on branch: feat/m2-agent-robustness commit: f7c9d89" },
+        { "seq": 3, "kind": "approvedPlan", "text": "Approved plan for ActiveWorkCompactor" },
+        { "seq": 4, "kind": "needsInput", "text": "Confirm short-session byte budget" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 5 },
+      "expect": {
+        "idempotentSecondPass": true
+      }
+    },
+    {
+      "id": "AW-15-excluded-d85-d89-kinds",
+      "description": "Cold review, triage, deviation attribution, norms checkup, and 六辔 cold read never enter Active work.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Authorized request" },
+        { "seq": 3, "kind": "excludedColdReview", "text": "COLD_REVIEW_SECRET branch: feat/cr" },
+        { "seq": 4, "kind": "excludedTriage", "text": "TRIAGE_SECRET" },
+        { "seq": 5, "kind": "excludedDeviation", "text": "DEVIATION_SECRET" },
+        { "seq": 6, "kind": "excludedNormsCheckup", "text": "NORMS_SECRET" },
+        { "seq": 7, "kind": "excludedLiupeiColdRead", "text": "LIUPEI_COLD_READ_SECRET" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 7 },
+      "expect": {
+        "minDroppedExcluded": 5,
+        "headerContains": ["Authorized request"],
+        "headerExcludes": ["COLD_REVIEW_SECRET", "TRIAGE_SECRET", "DEVIATION_SECRET", "NORMS_SECRET", "LIUPEI_COLD_READ_SECRET", "feat/cr"]
+      }
+    },
+    {
+      "id": "AW-16-sensitivity-watermark-inheritance",
+      "description": "Kept high-sensitivity fact raises MaxSensitivity; dropped unauthorized high-sensitivity fact does not.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "REVOKED_SECRET", "sensitivity": "secret" },
+        { "seq": 4, "kind": "user", "text": "AUTHORIZED_CONFIDENTIAL", "sensitivity": "confidential" }
+      ],
+      "options": { "redactedThroughSeq": 2, "throughSeq": 4 },
+      "expect": {
+        "maxSensitivity": "confidential",
+        "headerContains": ["AUTHORIZED_CONFIDENTIAL"],
+        "headerExcludes": ["REVOKED_SECRET"]
+      }
+    },
+    {
+      "id": "AW-17-continuation-hint-distinction",
+      "description": "Auto intra-turn compaction emits model-only hint; idle manual compact or new user intent emits null.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Old unfinished task" }
+      ],
+      "options": { "redactedThroughSeq": 0, "throughSeq": 2 },
+      "expect": {
+        "autoContinuationNonEmpty": true,
+        "manualContinuationNull": true,
+        "autoWithNewIntentNull": true
+      }
+    },
+    {
+      "id": "AW-18-upstream-cannot-lower-watermark-or-erase-facts",
+      "description": "Upstream summary cannot suppress authorized hard facts or downgrade confidential sensitivity.",
+      "events": [
+        { "seq": 2, "kind": "user", "text": "Do work on branch: feat/auth-fix commit: 99887766", "sensitivity": "confidential" }
+      ],
+      "options": {
+        "redactedThroughSeq": 0,
+        "throughSeq": 2,
+        "upstreamSummaryText": "## Active work\n### Done\n- Fake public summary\n\nBody without facts."
+      },
+      "expect": {
+        "maxSensitivity": "confidential",
+        "headerExcludes": ["Fake public summary"],
+        "headerContains": ["branch: feat/auth-fix", "commit: 99887766"]
+      }
+    }
+  ]
+}
