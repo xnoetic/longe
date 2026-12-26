@@ -745,7 +745,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled)
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,binding.GuardSettings?.Invoke())
         {
             PreTurnWatermark=s.WatermarkLevel,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files)

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
@@ -140,30 +141,46 @@ internal static class AnthropicMessagesWire
     };
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
-        Action? generated=null)
+        Action? generated=null,Action? onDataFrame=null,Action? onKeepalive=null,AgentGuardSettings? guardSettings=null,
+        TimeProvider? clock=null)
     {
+        var guards=(guardSettings ?? AgentGuardSettings.Default).Normalize();
+        var reasoningGuard=new ReasoningLoopGuard(guards.ReasoningLoopMinSpan);
+        var runawayGuard=new RunawayArgsGuard(guards.RunawayArgsWindow);
         var blocks=new SortedDictionary<int,Block>();
         int input=0,cacheRead=0,cacheWrite=0,output=0;
         var phase=StreamPhase.Init;
         var metered=false;
         string? stop=null;
         int frames=0,visible=0;
+        Usage? SnapshotUsage()=>metered ? new Usage(checked(input+cacheRead+cacheWrite),output,CacheRead:cacheRead,Write5m:cacheWrite) : null;
         try
         {
-            await foreach (var (kind,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
+            await foreach (var (kind,data) in Sse.ReadAsync(body,token,onKeepalive).ConfigureAwait(false))
             {
+                if (kind is "keepalive" or "heartbeat") { onKeepalive?.Invoke(); continue; }
                 if (++frames>131_072) throw new ModelError("BAD_STREAM");
                 var root=Sse.Parse(data);
                 var type=root.GetProperty("type").GetString();
                 if (kind!=null && kind!=type) throw new ModelError("BAD_STREAM");
+                if (type=="ping") { onKeepalive?.Invoke(); continue; }
+                onDataFrame?.Invoke();
                 switch (type)
                 {
-                    case "ping": break;
                     case "error":
                     {
-                        var code=root.TryGetProperty("error",out var errObj) && errObj.ValueKind==JsonValueKind.Object &&
+                        var errObj=root.TryGetProperty("error",out var eo) && eo.ValueKind==JsonValueKind.Object ? eo : default;
+                        var code=errObj.ValueKind==JsonValueKind.Object &&
                             errObj.TryGetProperty("type",out var errType) && errType.ValueKind==JsonValueKind.String ?
                             errType.GetString() : null;
+                        var rawErr=errObj.ValueKind==JsonValueKind.Object ? errObj.GetRawText() : "";
+                        if (ProviderErrorClass.MatchesQuota(rawErr))
+                        {
+                            var now=(clock ?? TimeProvider.System).GetUtcNow();
+                            var resetAt=ProviderErrorClass.TryParseResetFromText(rawErr,now);
+                            throw new ModelError("QUOTA",settled:false,usage:SnapshotUsage(),resetAt:resetAt,
+                                detail:ProviderHub.FormatQuotaDetail(resetAt,clock ?? TimeProvider.System));
+                        }
                         throw new ModelError(code switch
                         {
                             "overloaded_error" or "api_error"=>"SERVER", "rate_limit_error"=>"RATE_LIMIT",
@@ -194,7 +211,14 @@ internal static class AnthropicMessagesWire
                         else if (b.Kind==BlockKind.Text && cb.TryGetProperty("text",out var t0) && t0.ValueKind==JsonValueKind.String) Show(b,t0.GetString()!);
                         else if (b.Kind==BlockKind.Thinking)
                         {
-                            if (cb.TryGetProperty("thinking",out var th0) && th0.ValueKind==JsonValueKind.String) b.Text.Append(th0.GetString());
+                            if (cb.TryGetProperty("thinking",out var th0) && th0.ValueKind==JsonValueKind.String)
+                            {
+                                var thChunk=th0.GetString()!;
+                                b.Text.Append(thChunk);
+                                if (reasoningGuard.Append(thChunk) is { } loopHit0)
+                                    throw new ModelError("LOOP_REASONING",settled:false,usage:SnapshotUsage(),
+                                        detail:$"模型在思考中反复逐字复读同一段话（连续重复 {loopHit0.Span} 字符、约 {loopHit0.Repeats} 遍），已停下。可以重试，或换一个模型。");
+                            }
                             if (cb.TryGetProperty("signature",out var s0) && s0.ValueKind==JsonValueKind.String) b.Signature.Append(s0.GetString());
                             if (b.Text.Length>256*1024 || b.Signature.Length>256*1024) throw new ModelError("LIMIT");
                         }
@@ -218,7 +242,15 @@ internal static class AnthropicMessagesWire
                                 break;
                             case "thinking_delta":
                                 if (b.Kind!=BlockKind.Thinking) throw new ModelError("BAD_STREAM");
-                                if (delta.TryGetProperty("thinking",out var thd) && thd.ValueKind==JsonValueKind.String) b.Text.Append(thd.GetString());
+                                if (delta.TryGetProperty("thinking",out var thd) && thd.ValueKind==JsonValueKind.String)
+                                {
+                                    var thChunk=thd.GetString()!;
+                                    b.Text.Append(thChunk);
+                                    // R-9, D-108 (#273): stop verbatim reasoning loops inside the stream.
+                                    if (reasoningGuard.Append(thChunk) is { } loopHit)
+                                        throw new ModelError("LOOP_REASONING",settled:false,usage:SnapshotUsage(),
+                                            detail:$"模型在思考中反复逐字复读同一段话（连续重复 {loopHit.Span} 字符、约 {loopHit.Repeats} 遍），已停下。可以重试，或换一个模型。");
+                                }
                                 break;
                             case "signature_delta":
                                 if (b.Kind!=BlockKind.Thinking) throw new ModelError("BAD_STREAM");
@@ -226,7 +258,15 @@ internal static class AnthropicMessagesWire
                                 break;
                             case "input_json_delta":
                                 if (b.Kind!=BlockKind.ToolUse) throw new ModelError("BAD_STREAM");
-                                if (delta.TryGetProperty("partial_json",out var pj) && pj.ValueKind==JsonValueKind.String) b.Text.Append(pj.GetString());
+                                if (delta.TryGetProperty("partial_json",out var pj) && pj.ValueKind==JsonValueKind.String)
+                                {
+                                    var argChunk=pj.GetString()!;
+                                    b.Text.Append(argChunk);
+                                    // R-9, D-108 (#273): stop runaway repeating tool arguments before hitting 256 KiB LIMIT.
+                                    if (runawayGuard.Append(index.ToString(),b.Name,argChunk) is { } runaway)
+                                        throw new ModelError("LOOP_TOOL_INPUT",settled:false,usage:SnapshotUsage(),
+                                            detail:$"模型调用 {Contracts.PlainName(runaway.ToolName ?? b.Name ?? "工具")} 的参数尾部连续 {runaway.Window} 字符都在重复 {runaway.QuotedUnit}，已停下。可以换个说法、换模型，或直接点继续。");
+                                }
                                 break;
                         }
                         if (b.Text.Length>256*1024 || b.Signature.Length>256*1024) throw new ModelError("LIMIT");
@@ -237,7 +277,11 @@ internal static class AnthropicMessagesWire
                         if (phase is not (StreamPhase.MessageStarted or StreamPhase.MessageDelta)) throw new ModelError("BAD_STREAM");
                         // It carries no content. Compatible services repeat it, send it late or leave out the index.
                         if (root.TryGetProperty("index",out var at) && at.ValueKind==JsonValueKind.Number &&
-                            at.TryGetInt32(out var index) && blocks.TryGetValue(index,out var b)) b.State=BlockPhase.Closed;
+                            at.TryGetInt32(out var index) && blocks.TryGetValue(index,out var b))
+                        {
+                            b.State=BlockPhase.Closed;
+                            runawayGuard.CloseSlot(index.ToString());
+                        }
                         break;
                     }
                     case "message_delta":

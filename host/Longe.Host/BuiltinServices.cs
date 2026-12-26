@@ -28,6 +28,8 @@ internal sealed class BuiltinServices : IApplicationServices
     // D-101, workbench R-50 and R-53. Program fills these in once the centre exists; only the bundled workbench gets them.
     internal Func<IReadOnlyCollection<string>>? RunningApps { get; set; }
     internal Func<string?>? Steward { get; set; }
+    // D-108 (#273, #274). Live guard & stream watchdog thresholds from Host settings.
+    internal Func<Longe.Agent.Core.AgentGuardSettings>? GuardSettings { get; set; }
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -372,7 +374,8 @@ internal sealed class BuiltinServices : IApplicationServices
             {Storage=storage==null ? null : new Gate(storage),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null,
              RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
-             Steward=currentWorkbench ? ()=>Steward?.Invoke() : null},
+             Steward=currentWorkbench ? ()=>Steward?.Invoke() : null,
+             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         var bound=new BoundDesk(desk);
         if (bundled) lock (storeGate) activeWorkbench=bound;

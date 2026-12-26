@@ -23,6 +23,11 @@ try
         try { return settings.Read().Steward; }
         catch (Exception ex) when (ex is HostError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return null; }
     };
+    services.GuardSettings=()=>
+    {
+        try { return settings.Read().ToGuardSettings(); }
+        catch (Exception ex) when (ex is HostError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return Longe.Agent.Core.AgentGuardSettings.Default; }
+    };
     await using var center = new ApplicationCenter(home,runtime,services,health);
     services.RunningApps=center.RunningPackages;
     center.OnPackageStopped=packageId=>

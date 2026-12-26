@@ -244,8 +244,8 @@ public sealed class ReasoningLoopGuard
         if (n < effMinSpan || n <= NeedleLength)
             return null;
 
-        var needle = s.Substring(n - NeedleLength, NeedleLength);
-        var i = s.LastIndexOf(needle, n - NeedleLength - 1, StringComparison.Ordinal);
+        var needle = s.AsSpan(n - NeedleLength, NeedleLength);
+        var i = s.AsSpan(0, n - 1).LastIndexOf(needle, StringComparison.Ordinal);
         if (i < 0)
             return null;
 

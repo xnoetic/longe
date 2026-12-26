@@ -637,7 +637,10 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job);
-                    for (int i=0;i<batch.Length;i++) Finish(job,batch[i].Call,batch[i].Key,done[i],done[i].Text);
+                    Longe.Agent.Core.RepeatedCallHit? batchHit=null;
+                    for (int i=0;i<batch.Length;i++)
+                        batchHit??=Finish(job,batch[i].Call,batch[i].Key,done[i],done[i].Text);
+                    if (batchHit!=null) throw RepeatedCallError(batchHit);
                 }
             }
             else
@@ -648,14 +651,15 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job,false);
-                    Finish(job,call,key,outcome,outcome.Detail);
+                    var hit=Finish(job,call,key,outcome,outcome.Detail);
+                    if (hit!=null) throw RepeatedCallError(hit);
                 }
             }
         }
         return decided;
     }
 
-    private void Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
+    private Longe.Agent.Core.RepeatedCallHit? Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
     {
         if (!job.PendingTools.Contains(key)) throw new DeskError("CALL_MISMATCH");
         var modelText=outcome.Text;
@@ -715,6 +719,11 @@ public sealed partial class AgentDesk
         job.ToolMeta[line]=new ToolMessageMeta(call.Name,targetPath,outcome.Failed,++job.ToolSeq);
         if (storedArtifact!=null) job.ToolArtifacts[line]=storedArtifact;
         job.Messages.Add(line);
+        // R-9, D-108 (#273): hash output without volatile elapsed-seconds prefix from brief.
+        var outputForHash=call.Name==ProjectTools.Run
+            ? (outcome.Brief.StartsWith("超过 ",StringComparison.Ordinal) ? "timeout\0" : "")+(outcome.FullCapture ?? outcome.Detail ?? "")
+            : outcome.Text;
+        return job.RepeatedCalls.Observe(key,call.Name,call.Arguments,!outcome.Failed,outcome.ExitCode,outputForHash);
     }
 
     private enum BoundaryOutcomeKind { Pending, Applied, Refused, RetryForApproval }

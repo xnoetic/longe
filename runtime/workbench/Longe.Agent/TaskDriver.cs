@@ -83,7 +83,8 @@ public sealed partial class AgentDesk
         IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null,
         PinnedInstructionsSnapshot? pinnedInstructions=null,
         ProjectPlanRecord? activePlan=null,
-        bool memoryToolsEnabled=false)
+        bool memoryToolsEnabled=false,
+        Longe.Agent.Core.AgentGuardSettings? guardSettings=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -105,6 +106,9 @@ public sealed partial class AgentDesk
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
+        // D-108, R-9 (#273): spans the entire task including post-#64 checkpoint continuation and Full access mode.
+        internal readonly Longe.Agent.Core.RepeatedCallGuard RepeatedCalls=
+            new((guardSettings ?? Longe.Agent.Core.AgentGuardSettings.Default).Normalize().RepeatedCallThreshold);
         internal Longe.Agent.Core.Memory.MemoryProjectionResult? MemoryProjection;
         internal HistoryItem[] PreTurnHistoryRows=[];
         internal long TurnStartSeq;
@@ -246,16 +250,22 @@ public sealed partial class AgentDesk
         return result;
     }
 
+    private static ModelError RepeatedCallError(Longe.Agent.Core.RepeatedCallHit hit)=>
+        new("LOOP_REPEATED_CALL",settled:false,
+            detail:$"模型连续 {hit.ConsecutiveCount} 次用同样的参数调用 {Contracts.PlainName(hit.ToolName)} 并得到同样的结果，已停下。可以换个说法、换模型，或直接点继续。");
+
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
         DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null,
-        ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null)
+        ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null,
+        string? detail=null,DateTimeOffset? resetAt=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
         var next=Decisions.Advance(s.Phase.Value,signal) ?? throw new DeskError("STALE");
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
             Generation:binding.Generation,Provenance:provenance,Liupei:liupei,
-            ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan));
+            ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan,
+            Detail:detail,ResetAt:resetAt));
     }
 
     private async Task DriveAsync(Job job)
@@ -522,10 +532,13 @@ public sealed partial class AgentDesk
                         ModelError e=>e.Code, DeskError e=>e.Code,
                         TimeoutException=>"EXPIRED", _=>"INTERRUPTED"
                     };
+                    var modelErr=err as ModelError;
+                    var detailText=modelErr?.Detail is {Length:>0} d ? d : "执行中断。";
                     // Host R-27. Paused storage is not a failure of the task. It waits for the user to check it.
                     if (code==StorageRules.Code) Move(job,JobSignal.Interrupt,"interrupt","本机存储已暂停保护，这次执行没有继续。",code,s.RecoveredDocument());
                     else if (s.Phase==JobState.Accepted) Move(job,JobSignal.Interrupt,"interrupt",code:code);
-                    else Move(job,JobSignal.Fail,"failed","执行中断。",code,s.RecoveredDocument());
+                    else Move(job,JobSignal.Fail,"failed",detailText,code,s.RecoveredDocument(),
+                        detail:modelErr?.Detail,resetAt:modelErr?.ResetAt);
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
             }
@@ -738,7 +751,8 @@ public sealed partial class AgentDesk
             var phase=AttemptPhase.Preparing;
             long? started=null,firstText=null;
             long Elapsed()=>Math.Max(0,(long)time.GetElapsedTime(started!.Value).TotalMilliseconds);
-            RequestTime? Measured()=>started==null ? null : new RequestTime(Elapsed(),firstText);
+            RequestTime? Measured(long? localStallMs=null)=>started==null ? null :
+                new RequestTime(Elapsed(),firstText,localStallMs is >0 ? localStallMs : null);
             void OnText(string text)
             {
                 lock (sync)
@@ -834,7 +848,7 @@ public sealed partial class AgentDesk
                     }
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
                         Usage:reply.Usage,Code:job.Snapshot.External ? "PROVIDER" : "LOCAL_BYTES",
-                        Timing:Measured(),Generation:binding.Generation));
+                        Timing:Measured(reply.LocalStallMs),Generation:binding.Generation));
                     phase=AttemptPhase.Settled;
                     job.Visible.Clear();
                     return new GenerateOutcome(turn!,reply,callErrors);
@@ -856,8 +870,8 @@ public sealed partial class AgentDesk
                     delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
                         automatic && job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
-                        Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
-                        Generation:binding.Generation));
+                        Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(err.LocalStallMs),
+                        Generation:binding.Generation,Detail:err.Detail,ResetAt:err.ResetAt));
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
                     if (delay==null) throw;
@@ -950,6 +964,7 @@ public sealed partial class AgentDesk
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
         var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
+        Longe.Agent.Core.RepeatedCallHit? repeatedHit=null;
         lock (sync)
         {
             Check(job);
@@ -974,7 +989,9 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:note.Key,Generation:binding.Generation));
                 log.Append(job.Session,new Note("toolResult",text,job.Id,Step:note.Key,Generation:binding.Generation));
                 job.Messages.Add(new("tool",text,Correlation:note.Call.Id));
+                repeatedHit??=job.RepeatedCalls.Observe(note.Key,note.Call.Name,note.Call.Arguments,true,null,text);
             }
+            if (repeatedHit!=null && memCalls.Length==0 && calls.Length==0) throw RepeatedCallError(repeatedHit);
             foreach (var mc in memCalls)
             {
                 log.Append(job.Session,new Note("tool",mc.Call.Name,job.Id,Step:mc.Key,Code:mc.Call.Name,Generation:binding.Generation));
@@ -988,8 +1005,10 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 job.Messages.Add(new("tool",memResult,Correlation:mc.Call.Id));
+                repeatedHit??=job.RepeatedCalls.Observe(mc.Key,mc.Call.Name,mc.Call.Arguments,true,null,memResult);
             }
         }
+        if (repeatedHit!=null && calls.Length==0) throw RepeatedCallError(repeatedHit);
         if (calls.Length==0) return;
         // Reading external materials, dependency graphs, or harness outputs taints subsequent propose_memory calls (R-2 §2).
         job.TurnHadExternalOrToolOutput=true;
@@ -1032,6 +1051,7 @@ public sealed partial class AgentDesk
                     catch { stoppingOnly=false; }
                 }
                 if (!stoppingOnly) Check(job);
+                Longe.Agent.Core.RepeatedCallHit? readHit=null;
                 for (int i=0;i<calls.Length;i++)
                 {
                     if (!tasks[i].IsCompletedSuccessfully) continue;
@@ -1050,12 +1070,14 @@ public sealed partial class AgentDesk
                         job.PendingTools.Remove(call.Key);
                         if (!stoppingOnly)
                         {
-                            job.Messages.Add(new("tool",Wire.Text(fact),Correlation:call.Call.Id));
+                            var factJson=Wire.Text(fact);
+                            job.Messages.Add(new("tool",factJson,Correlation:call.Call.Id));
                             if (call.Harness)
                             {
                                 job.ReceivedEvidence=true;
                                 job.HarnessFacts.Add(fact);
                             }
+                            readHit??=job.RepeatedCalls.Observe(call.Key,call.Call.Name,call.Call.Arguments,true,null,factJson);
                         }
                         continue;
                     }
@@ -1070,11 +1092,15 @@ public sealed partial class AgentDesk
                     if (artifact!=null) job.Artifacts.Add(artifact);
                     if (!stoppingOnly)
                     {
-                        job.Messages.Add(new("tool",Wire.Text(data),Correlation:call.Call.Id));
+                        var readJson=Wire.Text(data);
+                        job.Messages.Add(new("tool",readJson,Correlation:call.Call.Id));
                         job.ReceivedEvidence=true;
+                        readHit??=job.RepeatedCalls.Observe(call.Key,call.Call.Name,call.Call.Arguments,true,null,readJson);
                     }
                 }
                 if (stoppingOnly) throw new OperationCanceledException();
+                var finalHit=repeatedHit ?? readHit;
+                if (finalHit!=null) throw RepeatedCallError(finalHit);
             }
         }
     }
