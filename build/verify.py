@@ -124,6 +124,8 @@ def unit():
     programs = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(8\d|90)_", name))]
     if set(programs) != set(range(80, 91)) or len(programs) < 24:
         raise ValueError(f"Missing background program cases: {sorted(set(range(80, 91)) - set(programs))}, {len(programs)}")
+    if sum(".RearviewTests.R5" in row.attrib["testName"] for row in records) < 9:
+        raise ValueError("Missing Rearview receipt, storage or freeze tests")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -301,6 +303,11 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    rearview = (ROOT / "formal/vectors/rearview-vectors.json").read_bytes()
+    rearview_cases = json.loads(rearview)["vectors"]
+    rearview_runs = [r.attrib["testName"] for r in cases if "RearviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(rearview_cases) != 54 or len(rearview_runs) != len(rearview_cases) or len(set(rearview_runs)) != len(rearview_cases):
+        raise ValueError("Incomplete or duplicate rearview replay")
     # D-105 (#71, #67). M9 collaboration work-item ownership, cross-role budget and executable charter gate.
     collab_vectors = {}
     for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
@@ -320,10 +327,11 @@ def formal():
         raise ValueError("Incomplete or duplicate memory-policy replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + collab_total + len(memory_policy_cases) + 3),
+                               + worker_total + collab_total + len(memory_policy_cases) + len(rearview_cases) + 3),
             "collaboration":collab_vectors,
             "worker":worker_vectors,
             "memoryPolicyVectors":len(memory_policy_cases), "memoryPolicySha256":sha256(memory_policy).hexdigest(),
+            "rearviewVectors":len(rearview_cases), "rearviewSha256":sha256(rearview).hexdigest(),
             "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
@@ -577,7 +585,7 @@ def browser():
     for name, expected_count in (("entry.test.mjs",8), ("workbench.test.mjs",33), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("#226 /", 1), ("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-66 S-72 S-76 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
+    for prefix, count in (("#226 /", 1), ("S-26 / #225 ", 1), ("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-66 S-72 S-76 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)

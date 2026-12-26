@@ -134,6 +134,8 @@ public sealed partial class AgentDesk
         internal bool AutoCompacted;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
+        // R-51..R-55 (#225). Local Rearview correlation handle; never sent to models or written to Journal.
+        internal string? RearviewId;
         internal readonly StringBuilder Visible=new();
         internal int Frame;
         internal string Step="";
@@ -273,6 +275,7 @@ public sealed partial class AgentDesk
 
     private async Task DriveAsync(Job job)
     {
+        job.RearviewId=binding.Trace.Begin("turn",job.Session.Id,job.Id);
         try
         {
             if (job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
@@ -450,6 +453,7 @@ public sealed partial class AgentDesk
                     }
                     else
                     {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Ok);
                         Move(job,JobSignal.Finish,"answer",reply.Text,unresolved ? "NEEDS_INPUT" : null);
                         return;
                     }
@@ -536,9 +540,21 @@ public sealed partial class AgentDesk
                         TimeoutException=>"EXPIRED", _=>"INTERRUPTED"
                     };
                     // Host R-27. Paused storage is not a failure of the task. It waits for the user to check it.
-                    if (code==StorageRules.Code) Move(job,JobSignal.Interrupt,"interrupt","本机存储已暂停保护，这次执行没有继续。",code,s.RecoveredDocument());
-                    else if (s.Phase==JobState.Accepted) Move(job,JobSignal.Interrupt,"interrupt",code:code);
-                    else Move(job,JobSignal.Fail,"failed","执行中断。",code,s.RecoveredDocument());
+                    if (code==StorageRules.Code)
+                    {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Unknown);
+                        Move(job,JobSignal.Interrupt,"interrupt","本机存储已暂停保护，这次执行没有继续。",code,s.RecoveredDocument());
+                    }
+                    else if (s.Phase==JobState.Accepted)
+                    {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Unknown);
+                        Move(job,JobSignal.Interrupt,"interrupt",code:code);
+                    }
+                    else
+                    {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Failed);
+                        Move(job,JobSignal.Fail,"failed","执行中断。",code,s.RecoveredDocument());
+                    }
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
             }
@@ -590,7 +606,12 @@ public sealed partial class AgentDesk
                     }
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
-                finally { if (active.TryGetValue(s.Id,out var current) && ReferenceEquals(current,job)) active.Remove(s.Id); }
+                finally
+                {
+                    binding.Trace.Finish(job.RearviewId);
+                    job.RearviewId=null;
+                    if (active.TryGetValue(s.Id,out var current) && ReferenceEquals(current,job)) active.Remove(s.Id);
+                }
             }
             job.Cancel.Dispose();
         }
@@ -857,6 +878,7 @@ public sealed partial class AgentDesk
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
                         Usage:reply.Usage,Code:job.Snapshot.External ? "PROVIDER" : "LOCAL_BYTES",
                         Timing:Measured(),Generation:binding.Generation));
+                    binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Ok);
                     phase=AttemptPhase.Settled;
                     job.Visible.Clear();
                     return new GenerateOutcome(turn!,reply,callErrors);
@@ -880,6 +902,7 @@ public sealed partial class AgentDesk
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
                         Generation:binding.Generation));
+                    binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Failed);
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
                     if (delay==null) throw;
@@ -922,6 +945,8 @@ public sealed partial class AgentDesk
         {
             if (s.Task!=job.Id || s.ReadOnly || !s.Busy) return;
             var close=Decisions.Abandon(sent,reply!=null || failure is ModelError,job.Cancel.IsCancellationRequested);
+            var wp=job.Model is LocalAgent ? "local_agent" : "provider";
+            binding.Trace.Mark(job.RearviewId,wp,close==AttemptClose.Failed ? RearviewMark.Failed : RearviewMark.Unknown);
             var guarded=closed || View(s).Grant.Revision!=job.Grant.Revision;
             var text=Decisions.KeepsText(close,guarded) ? job.Visible.ToString() : "";
             var usage=reply?.Usage ?? (failure as ModelError)?.Usage;
@@ -1069,7 +1094,12 @@ public sealed partial class AgentDesk
                 if (!stoppingOnly) Check(job);
                 for (int i=0;i<calls.Length;i++)
                 {
-                    if (!tasks[i].IsCompletedSuccessfully) continue;
+                    if (!tasks[i].IsCompletedSuccessfully)
+                    {
+                        binding.Trace.Mark(job.RearviewId,"tool_read",tasks[i].IsFaulted ? RearviewMark.Failed : RearviewMark.Unknown);
+                        continue;
+                    }
+                    binding.Trace.Mark(job.RearviewId,"tool_read",RearviewMark.Ok);
                     var (source,item,fact)=tasks[i].Result;
                     var call=calls[i];
                     if (source.Id!=call.Id || !job.PendingTools.Contains(call.Key))
