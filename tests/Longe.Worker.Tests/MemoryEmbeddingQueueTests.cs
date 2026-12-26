@@ -3,12 +3,12 @@ using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
 using Longe.Worker.Memory;
-using Microsoft.Data.Sqlite;
+using static Longe.Worker.Tests.UnifiedMemoryUpgradeTests;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Longe.Worker.Tests;
 
-public sealed partial class UnifiedMemoryUpgradeTests
+public sealed class MemoryEmbeddingQueueTests
 {
     private static readonly TimeSpan TestLimit = TimeSpan.FromSeconds(5);
     private static readonly MemoryPartition QueueOwner = MemoryPartition.ForServer("tenant-a", "client-a", "queue-owner");
@@ -208,11 +208,7 @@ public sealed partial class UnifiedMemoryUpgradeTests
         finally { release.TrySetResult(); }
         await queue.WhenIdle.WaitAsync(TestLimit);
         Assert.Single(endpoint.ReceivedInputs);
-        await using var conn = new SqliteConnection($"Data Source={host.SqliteDbPath};Mode=ReadOnly;Pooling=False");
-        await conn.OpenAsync();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM memory_vectors";
-        Assert.Equal(0L, await cmd.ExecuteScalarAsync());
+        Assert.Equal(0L, await MemoryLifetimeTests.PhysicalVectorCountAsync(host));
     }
 
     [Fact]

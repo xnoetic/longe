@@ -17,8 +17,18 @@ public sealed class MemoryLifetimeTests
     private const string Marker = "合成标记 M285 每周五生成测试报表";
     private static readonly WorkerEventAudience Owner = new("tenant-a", "client-a", "test-owner");
 
+    internal static async Task<long> PhysicalVectorCountAsync(WorkerTestHost host)
+    {
+        await using var db = new SqliteConnection($"Data Source={host.SqliteDbPath};Mode=ReadOnly;Pooling=False");
+        await db.OpenAsync();
+        using var check = db.CreateCommand();
+        check.CommandText = "SELECT count(*) FROM memory_vectors";
+        return Convert.ToInt64(await check.ExecuteScalarAsync());
+    }
+
     private static async Task<(string Session, string Id)> SaveAsync(WorkerTestHost host, string token)
     {
+        host.Clock.Advance(TimeSpan.FromTicks(7));
         var session = await host.CreateSessionAsync(token);
         host.ModelClient.SetHandler((req, _, _) => Task.FromResult(
             !req.Messages.Any(m => m.Role == "tool")
@@ -83,13 +93,7 @@ public sealed class MemoryLifetimeTests
             Assert.Null(await store.GetMemoryByIdAsync(id));
         Assert.Null(await store.GetCandidateByIdAsync(first.Id));
         await store.UpsertVectorAsync(vector); // Simulate a late write after deletion.
-        using (var db = new SqliteConnection($"Data Source={host.SqliteDbPath};Mode=ReadOnly;Pooling=False"))
-        {
-            await db.OpenAsync();
-            using var check = db.CreateCommand();
-            check.CommandText = "SELECT count(*) FROM memory_vectors";
-            Assert.Equal(0L, await check.ExecuteScalarAsync());
-        }
+        Assert.Equal(0L, await PhysicalVectorCountAsync(host));
 
         Assert.DoesNotContain(attached.BackfillEvents, evt => evt.EventType == "memorySaved");
         Assert.True(queued.LiveEvents.TryRead(out var remaining));
@@ -99,7 +103,7 @@ public sealed class MemoryLifetimeTests
         Assert.Single(crossClient.BackfillEvents, evt => evt.EventType == "memorySaved");
 
         // An old enumerator may already have captured the event. Sending and late publication both recheck.
-        Assert.True(await service.SendNoticeAsync(actor, held, _ => throw new InvalidOperationException("deleted frame"), default));
+        Assert.True(await service.SendNoticeAsync(actor, held, () => Task.FromResult(true), _ => throw new InvalidOperationException("deleted frame"), default));
         await service.PublishNoticeAsync(actor, first.Session, "memorySaved", held.MemoryReference!, default);
         Assert.False(queued.LiveEvents.TryRead(out _));
         foreach (var (session, _) in new[] { first, second, third })
@@ -144,6 +148,44 @@ public sealed class MemoryLifetimeTests
     }
 
     [Fact]
+    public async Task QueuedNoticeRechecksAccessAfterWaitingAndCannotSubstituteEditedText()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var account = await host.SeedAccountAsync(Owner.TenantId, Owner.AccountId);
+        var actor = new AuthenticatedDataPrincipal(new WorkerPrincipal(Owner.TenantId, Owner.ClientAppId, Owner.AccountId, 1), account);
+        var token = host.IssueDataToken(Owner.TenantId, Owner.ClientAppId, Owner.AccountId);
+        var (session, id) = await SaveAsync(host, token);
+        var bus = host.Services.GetRequiredService<WorkerEventBus>();
+        var service = host.Services.GetRequiredService<WorkerMemoryService>();
+        var sessions = host.Services.GetRequiredService<WorkerSessionService>();
+        Task<bool> MayRead() => sessions.MayReadAsync(actor, session);
+        static Task<bool> NoWrite(string _) => throw new InvalidOperationException("stale notice");
+        using var attached = bus.Subscribe(session, new(bus.Epoch, 0), Owner);
+        var old = Assert.Single(attached.BackfillEvents, e => e.EventType == "memorySaved");
+        using var change = await host.SendAsync(HttpMethod.Patch, $"/v1/memories/{id}", token,
+            new { content = "合成编辑 M285" });
+        Assert.Equal(HttpStatusCode.OK, change.StatusCode);
+        Assert.True(await service.SendNoticeAsync(actor, old, MayRead, NoWrite, default));
+
+        var second = await SaveAsync(host, token);
+        using var waiting = bus.Subscribe(second.Session, new(bus.Epoch, 0), Owner);
+        var notice = Assert.Single(waiting.BackfillEvents, e => e.EventType == "memorySaved");
+        Task<bool> sending;
+        using (await bus.EnterMemoryAsync(Owner, default))
+        {
+            sending = service.SendNoticeAsync(actor, notice, () => sessions.MayReadAsync(actor, second.Session), NoWrite, default);
+            Assert.False(sending.IsCompleted);
+            var admin = host.IssueAdminToken(WorkerAdminKind.TenantAdmin, "admin", Owner.TenantId);
+            var path = $"/admin/v1/tenants/{Owner.TenantId}/accounts/{Owner.AccountId}/";
+            using var suspend = await host.SendAsync(HttpMethod.Post, path + "suspend", admin, new { }).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.OK, suspend.StatusCode);
+            using var restore = await host.SendAsync(HttpMethod.Post, path + "restore", admin, new { }).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.OK, restore.StatusCode);
+        }
+        Assert.False(await sending.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task SlowWriteDoesNotBlockDeletion_AndPendingProposalsVanishEvenAfterBufferEviction()
     {
         await using var host = await WorkerTestHost.StartAsync(maxBufferedEventsPerSession: 2);
@@ -164,7 +206,7 @@ public sealed class MemoryLifetimeTests
 
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var slow = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sending = service.SendNoticeAsync(actor, notice, json =>
+        var sending = service.SendNoticeAsync(actor, notice, () => Task.FromResult(true), json =>
         {
             using var doc = JsonDocument.Parse(json);
             Assert.Equal(Marker, doc.RootElement.GetProperty("content").GetString());
@@ -180,7 +222,7 @@ public sealed class MemoryLifetimeTests
             for (var i = 0; i < 4; i++)
                 Assert.True(live.LiveEvents.TryRead(out var evt) && evt.EventType == "unrelated");
             Assert.False(live.LiveEvents.TryRead(out _));
-            Assert.True(await service.SendNoticeAsync(actor, notice, _ => throw new InvalidOperationException("late frame"), default));
+            Assert.True(await service.SendNoticeAsync(actor, notice, () => Task.FromResult(true), _ => throw new InvalidOperationException("late frame"), default));
         }
         finally
         {

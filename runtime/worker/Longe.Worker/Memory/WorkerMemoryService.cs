@@ -708,7 +708,8 @@ public sealed partial class WorkerMemoryService : IAsyncDisposable
         }
 
         // Guarantee strictly monotonic updated_at_utc even within the same tick so manual edits on consolidation products trigger diff confirmation.
-        var nextUpdatedAt = now > existing.UpdatedAtUtc ? now : existing.UpdatedAtUtc.AddTicks(1);
+        var minimum = existing.UpdatedAtUtc.AddTicks(TimeSpan.TicksPerMicrosecond);
+        var nextUpdatedAt = now > minimum ? now : minimum;
         var updated = existing with
         {
             Content = nextContent,

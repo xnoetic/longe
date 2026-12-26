@@ -31,7 +31,7 @@ namespace Longe.Worker.Tests;
 // - Conservative consolidation, 30-day soft archive LIFO/manual-edit diff restore, and offboarding physical purge (A-11);
 // - Optional loopback HTTP embedding provider: (provider, model, dim) version isolation, RRF fusion, Turn-1 high-sensitivity
 //   input/attachment zero-egress watermark gate, and HTTP 500 / timeout lexical fallback (A-12).
-public sealed partial class UnifiedMemoryUpgradeTests
+public sealed class UnifiedMemoryUpgradeTests
 {
     [Fact]
     public async Task A12_LegacyM10SqliteForwardMigration_PreservesAllMemoriesAndBackfillsTokensIdempotently()
@@ -947,9 +947,9 @@ public sealed partial class UnifiedMemoryUpgradeTests
         Assert.Equal(0, mockEmbed.RedirectTargetHits);
     }
 
-    private enum MockEmbedMode { Normal, Http500, SlowTimeout, Redirect302 }
+    internal enum MockEmbedMode { Normal, Http500, SlowTimeout, Redirect302 }
 
-    private sealed class LoopbackEmbeddingServer : IAsyncDisposable
+    internal sealed class LoopbackEmbeddingServer : IAsyncDisposable
     {
         private readonly WebApplication app;
         public string EndpointUrl { get; }

@@ -29,7 +29,8 @@ public sealed partial class WorkerMemoryService
     // Re-read the authoritative row just before starting the HTTP write. A write already handed to
     // the socket cannot be recalled, and a slow socket must not block deletion or other subscribers.
     internal async Task<bool> SendNoticeAsync(
-        AuthenticatedDataPrincipal principal, WorkerSessionEvent evt, Func<string, Task<bool>> startWrite, CancellationToken ct)
+        AuthenticatedDataPrincipal principal, WorkerSessionEvent evt, Func<Task<bool>> mayRead,
+        Func<string, Task<bool>> startWrite, CancellationToken ct)
     {
         var audience = AudienceOf(principal);
         if (audience != evt.Audience || evt.MemoryReference is not { } reference)
@@ -38,6 +39,9 @@ public sealed partial class WorkerMemoryService
         Task<bool> pending;
         using (await eventBus.EnterMemoryAsync(audience, ct).ConfigureAwait(false))
         {
+            // Waiting behind a delete or edit can outlive this stream's account generation.
+            if (!await mayRead().ConfigureAwait(false))
+                return false;
             var payload = await ResolveNoticeAsync(PartitionOf(principal), evt.SessionId, evt.EventType, reference, ct).ConfigureAwait(false);
             if (payload is null)
                 return true;
@@ -47,6 +51,12 @@ public sealed partial class WorkerMemoryService
         return await pending.ConfigureAwait(false);
     }
 
+    // PostgreSQL persists UTC timestamps at microsecond resolution. Accept only the
+    // original instant or its truncation, never a later version of an edited row.
+    private static bool SameVersion(DateTimeOffset stored, DateTimeOffset issued) =>
+        stored == issued || (stored.UtcTicks % TimeSpan.TicksPerMicrosecond == 0 &&
+            (issued - stored).Ticks is > 0 and < TimeSpan.TicksPerMicrosecond);
+
     private async Task<object?> ResolveNoticeAsync(
         MemoryPartition actor, string sessionId, string type, MemoryEventReference reference, CancellationToken ct)
     {
@@ -54,7 +64,7 @@ public sealed partial class WorkerMemoryService
         {
             var saved = await memoryStore.GetMemoryByIdAsync(reference.Id, ct).ConfigureAwait(false);
             if (saved is not { Status: MemoryLifecycleStatus.Active, AutoSaved: true } ||
-                saved.SourceSessionId != sessionId || saved.UpdatedAtUtc != reference.Version ||
+                saved.SourceSessionId != sessionId || !SameVersion(saved.UpdatedAtUtc, reference.Version) ||
                 !saved.ToPartition(MemoryHostKind.Server).HasSameOwnerPartition(actor))
                 return null;
             return new
@@ -73,7 +83,7 @@ public sealed partial class WorkerMemoryService
         if (type != "memoryProposed")
             return null;
         var cand = await memoryStore.GetCandidateByIdAsync(reference.Id, ct).ConfigureAwait(false);
-        if (cand is null || cand.SourceSessionId != sessionId || cand.ProposedAtUtc != reference.Version ||
+        if (cand is null || cand.SourceSessionId != sessionId || !SameVersion(cand.ProposedAtUtc, reference.Version) ||
             !cand.ToPartition(MemoryHostKind.Server).HasSameOwnerPartition(actor))
             return null;
         return new

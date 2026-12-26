@@ -430,8 +430,9 @@ public static class WorkerApplication
             // false ends the stream, and the page reconnects with its cursor after renewing its token.
             async Task<bool> SendAsync(long? seq, string eventType, string dataJson, WorkerSessionEvent? evt = null)
             {
-                if (clock.GetUtcNow() > a.ValidUntilUtc || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
-                    return false;
+                Task<bool> MayReadAsync() => clock.GetUtcNow() > a.ValidUntilUtc
+                    ? Task.FromResult(false)
+                    : sessions.MayReadAsync(a.Principal!, id, ct);
 
                 async Task<bool> StartWriteAsync(string payload)
                 {
@@ -442,8 +443,8 @@ public static class WorkerApplication
                 }
 
                 return evt?.MemoryReference is not null
-                    ? await memories.SendNoticeAsync(a.Principal!, evt, StartWriteAsync, ct).ConfigureAwait(false)
-                    : await StartWriteAsync(dataJson).ConfigureAwait(false);
+                    ? await memories.SendNoticeAsync(a.Principal!, evt, MayReadAsync, StartWriteAsync, ct).ConfigureAwait(false)
+                    : await MayReadAsync().ConfigureAwait(false) && await StartWriteAsync(dataJson).ConfigureAwait(false);
             }
 
             try

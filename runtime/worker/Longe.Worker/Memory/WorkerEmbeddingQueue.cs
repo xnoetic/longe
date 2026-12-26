@@ -92,8 +92,9 @@ internal sealed class WorkerEmbeddingQueue : IAsyncDisposable
                 {
                     await ExecuteAsync(job, ct).ConfigureAwait(false);
                 }
-                catch (Exception) when (!ct.IsCancellationRequested)
+                catch (Exception error) when (error is not OutOfMemoryException)
                 {
+                    ct.ThrowIfCancellationRequested();
                     // Optional enhancement only. Do not retry immediately or log request bodies.
                     // A later normal turn can repair a storage or provider failure.
                 }

@@ -48,7 +48,7 @@ public sealed class EmbeddingCircuit(
             success = result is not null && result.Length == provider.VectorDim && result.All(float.IsFinite);
             return success.Value ? result : null;
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception error) when (error is not OutOfMemoryException && !ct.IsCancellationRequested)
         {
             success = false;
             return null;
