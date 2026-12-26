@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Ports;
 using Longe.LocalStorage;
@@ -16,6 +18,9 @@ internal sealed record Submission(string Session,string Request,long Expected,lo
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
     string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null,
     long? ContinuePlanSeq=null);
+// R-2, R-3, D-109 (#278). Minimal steering payload: Wire.Json rejects any authority-escalating field.
+internal sealed record SteerInput(string Session,string Task,string Request,long DraftVersion,string Revision,
+    string Text,string[]? Attachments=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null,
     string? ExpectedKind=null,string? PlanDigest=null,long? ExpectedSeq=null,string? PermissionRevision=null,long? Generation=null);
@@ -201,6 +206,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"erase")=>Erase(input.Input<EraseInput>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
                     (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void"),
+                    (false,"steer")=>Steer(input.Input<SteerInput>()),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
                     (false,"answer")=>Answer(input.Input<AnswerInput>()),
                     (false,"output")=>Output(input.Input<OutputInput>()),
@@ -439,6 +445,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
             turnLedger.Generation,turnLedger.SnapshotId
         } : null;
         var turnChecks=TurnChecksFor(s,orphan);
+        var steerSlot=job==null ? SteerSlot.Idle :
+            TurnSteeringCore.SlotOf(job.Cancel.IsCancellationRequested ? SteerTurnPhase.Stopping : TurnPhaseOf(s.Phase),WaitKindOf(job));
+        var canSteer=job!=null && !s.ReadOnly && !s.Archived &&
+            job.Executor=="longe" && LocalAgents.Seat(s.Model)==null &&
+            steerSlot is SteerSlot.Accepted or SteerSlot.Running or SteerSlot.WaitingActionApproval;
         return new
         {
             session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,erased=ErasedIn(s),images=model?.Images,s.Model,s.Tutorial,executor=Seated(s),
@@ -450,6 +461,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,
+            canSteer,steerQueuedCount=job?.SteerQueue.Count ?? 0,steerQueueLimit=TurnSteeringCore.MaxQueue,
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,lead=wait.Lead,questions} : null,
             pendingProjectPlan=job?.Pending is {Kind:ProjectPlan.DecisionKind,ProjectPlan:{} draft} planWait ? new
             {
@@ -613,6 +625,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var note=s.Requests.GetValueOrDefault(request);
         var turn=note?.Task!=null ? s.Turns.GetValueOrDefault(note.Task) : null;
         var unresolved=note?.Task!=null ? s.UnresolvedFor(note.Task) : [];
+        if (note?.Kind=="steerAccepted" && s.Steers.TryGetValue(request,out var steer))
+        {
+            return new
+            {
+                request,state=steer.StateKind,steerStatus=steer.Status,note.Task,note.DraftVersion,s.Seq,
+                acceptedSeq=steer.AcceptedSeq,deliveredStep=steer.DeliveredStep,settledSeq=steer.SettledSeq,
+                notDeliveredCode=steer.NotDeliveredCode,
+                phase=turn?.Phase,terminalSeq=turn?.TerminalSeq,
+                terminalCode=turn?.TerminalCode,generation=turn?.Generation,snapshotId=turn?.SnapshotId,
+                unresolved
+            };
+        }
         return new
         {
             request,state=note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
@@ -620,6 +644,65 @@ public sealed partial class AgentDesk : IAsyncDisposable
             terminalCode=turn?.TerminalCode,generation=turn?.Generation,snapshotId=turn?.SnapshotId,
             unresolved
         };
+    }
+
+    // R-2, R-3, R-16, R-17, R-25, R-51, D-109 (#278).
+    // Admit an in-turn steering message for an active Longe Agent task without interrupting the current step,
+    // without escalating authority/access/approvals, and with strict idempotency + queue cap.
+    private object Steer(SteerInput input)
+    {
+        var s=log.Read(input.Session);
+        Wire.RequireId(input.Task);
+        Wire.RequireId(input.Request);
+        Wire.Plain(input.Text,32000,input.Attachments is {Length:>0});
+        var fingerprint=Wire.Digest(new {binding.Identity,kind="steer",input});
+        var prior=s.Requests.GetValueOrDefault(input.Request);
+        var seen=prior==null ? SeenSteerKind.Missing :
+            prior.Kind=="steerAccepted" && prior.Task==input.Task && prior.Fingerprint==fingerprint
+                ? SeenSteerKind.Same : SeenSteerKind.Conflict;
+        var activeJob=active.GetValueOrDefault(s.Id);
+        var seat=LocalAgents.Seat(s.Model);
+        var effectiveExecutor=activeJob?.Executor ?? s.Executor;
+        var execKind=seat!=null ? SteerExecutorKind.LocalAgent :
+            effectiveExecutor=="liupei" ? SteerExecutorKind.Liupei : SteerExecutorKind.Longe;
+        var matchedJob=activeJob!=null && activeJob.Id==input.Task && s.Task==input.Task;
+        var phase=matchedJob && activeJob!.Cancel.IsCancellationRequested
+            ? SteerTurnPhase.Stopping
+            : TurnPhaseOf(s.Phase);
+        var slot=TurnSteeringCore.SlotOf(phase,matchedJob ? WaitKindOf(activeJob) : SteerWaitKind.None);
+        var view=View(s);
+        var grant=view.Grant;
+        var validBinding=!s.ReadOnly && !s.Archived && matchedJob &&
+            input.Revision==grant.Revision &&
+            s.Model==activeJob!.Selection &&
+            (!activeJob.Snapshot.External || grant.External) &&
+            input.DraftVersion==s.DraftVersion &&
+            s.Draft==input.Text &&
+            s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []);
+        var queueFull=(matchedJob ? activeJob!.SteerQueue.Count : 0)>=TurnSteeringCore.MaxQueue;
+        var verdict=TurnSteeringCore.DecideAccept(seen,execKind,slot,validBinding,queueFull);
+        if (verdict==SteerAcceptVerdict.Replayed) return Lookup(new(s.Id,input.Request));
+        if (verdict!=SteerAcceptVerdict.Accepted)
+            throw new DeskError(TurnSteeringCore.RejectionErrorCode(verdict) ?? "STALE");
+
+        // Host R-27: check storage gate after replay has been answered.
+        binding.Space.RequireRequest();
+        var job=activeJob!;
+        var files=s.DraftFiles;
+        // R-25 & R-51: validate attachments and egress binding BEFORE persisting steerAccepted.
+        if (files.Any(f=>f.Image) && !job.Model.Profile.Images) throw new DeskError("NO_IMAGES");
+        foreach (var stamp in files) _=Load(stamp);
+        job.Grant.Check();
+        ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,s.Id,job.Id);
+
+        var order=++job.SteerOrder;
+        var entry=log.Append(s,new Note("steerAccepted",input.Text,job.Id,
+            Request:input.Request,Fingerprint:fingerprint,DraftVersion:input.DraftVersion,
+            Step:order.ToString(CultureInfo.InvariantCulture),
+            Attachments:files.Length==0 ? null : files,Generation:binding.Generation));
+        job.SteerQueue.Add(new QueuedSteer(input.Request,fingerprint,input.Text,files,entry.Seq));
+        ClearUploadsForSession(s.Id);
+        return Lookup(new(s.Id,input.Request));
     }
 
     private object Submit(Submission input,bool retire)

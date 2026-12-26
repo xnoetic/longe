@@ -300,9 +300,32 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
                 Append(session,new Note("modelInterrupted",Task:session.Task,Step:step,
                     Code:kinds.Contains("dispatch") ? "MODEL_OUTCOME_UNKNOWN" : "MODEL_NOT_STARTED"));
         }
+        // R-3, D-109 (#278). Settle any queued steering inputs before recording turn interruption,
+        // and restore them as draft if no newer draft has been saved (R-16).
+        var pendingSteers=session.Steers.Values
+            .Where(st=>st.TaskId==session.Task && st.Status=="queued")
+            .OrderBy(st=>st.AcceptedSeq)
+            .ToArray();
+        foreach (var st in pendingSteers)
+        {
+            Append(session,new Note("steerNotDelivered",st.Text,session.Task,Request:st.RequestId,
+                Code:"RESTART",Attachments:st.Attachments.Length==0 ? null : st.Attachments,
+                References:[st.AcceptedSeq]));
+        }
         var next=Decisions.Advance(session.Phase!.Value,JobSignal.Interrupt) ?? throw Broken();
         Append(session,new Note("interrupt","上次执行已中断。请先核对原操作。",session.Task,next,
             Code:"RESTART",Document:session.RecoveredDocument()));
+        if (pendingSteers.Length>0 && session.Draft.Length==0 && session.DraftFiles.Length==0 &&
+            (storage==null || storage.AllowsChange))
+        {
+            var mergedText=string.Join("\n\n",pendingSteers.Select(st=>st.Text).Where(t=>t.Length>0));
+            if (mergedText.Length>32000) mergedText=mergedText[..32000];
+            var mergedFiles=pendingSteers.SelectMany(st=>st.Attachments)
+                .GroupBy(f=>f.Id,StringComparer.Ordinal).Select(g=>g.First())
+                .Take(Attachments.MaxCount).ToArray();
+            if (mergedText.Length>0 || mergedFiles.Length>0)
+                Append(session,new Note("draft",mergedText,Attachments:mergedFiles.Length==0 ? null : mergedFiles));
+        }
     }
 
     // Rebuild from authoritative records, even if no application or live execution instance exists.

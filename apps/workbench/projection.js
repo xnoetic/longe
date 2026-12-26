@@ -32,6 +32,7 @@ function stepKey(e){return e.task+'|'+e.step}
 function buildTrace(events,s){
   const rows=[],turns=[],requests=[],tools=[],bySeq=new Map(),ratings=new Map()
   const turnOf=new Map(),byStep=new Map(),toolsByStep=new Map(),byOperation=new Map()
+  const steersBySeq=new Map(),steersByReq=new Map()
   const totals=emptyTotals(),steps=new Set(),published=new Set()
   let approvals=0,summaries=0
   let instruction,previous,latest
@@ -59,6 +60,28 @@ function buildTrace(events,s){
       continue
     }
     const turn=turnOf.get(e.task)
+    if(k==='steerAccepted'){
+      const row=add(entry,'user',e.text||'（仅附件）',turn,{files:e.attachments,phase:'已排队，下一步生效',
+        phaseCode:'STEER_QUEUED',request:e.request})
+      steersBySeq.set(entry.seq,row)
+      if(e.request)steersByReq.set(e.request,row)
+      continue
+    }
+    if(k==='steerDelivered'||k==='steerNotDelivered'){
+      const row=(e.references?.[0]&&steersBySeq.get(e.references[0]))||(e.request&&steersByReq.get(e.request))
+      const round=e.step?e.step.split('/')[0]:''
+      const phase=k==='steerDelivered'?(round?'已送达 · 第 '+round+' 步':'已送达'):'未送达，已退回草稿'
+      const phaseCode=k==='steerDelivered'?'STEER_DELIVERED':'STEER_NOT_DELIVERED'
+      if(row){
+        attach(row,entry)
+        row.phase=phase;row.phaseCode=phaseCode;row.end=entry.time
+        if(e.step)row.deliveredStep=e.step
+        if(e.code)row.code=e.code
+      }else{
+        add(entry,'user',e.text||phase,turn,{files:e.attachments,phase,phaseCode,code:e.code})
+      }
+      continue
+    }
     if(k==='modelIntent'){
       if(e.options?.instruction && e.options.instruction!==instruction){
         const first=!instruction

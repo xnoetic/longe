@@ -332,7 +332,7 @@ public sealed partial class AgentDesk
         return gone;
     }
     private static IEnumerable<AttachmentStamp> Sent(Conversation s)=>
-        s.Events.Where(e=>e.Item.Kind=="accepted").SelectMany(e=>e.Item.Attachments ?? []);
+        s.Events.Where(e=>e.Item.Kind is "accepted" or "steerDelivered").SelectMany(e=>e.Item.Attachments ?? []);
     private string[] ErasedIn(Conversation s)=>Sent(s).Select(f=>f.Id).Where(IsErased).Distinct().ToArray();
 
     // S-56, D-39. The message and its reference stay. A running task may still hold the bytes, so
@@ -344,7 +344,9 @@ public sealed partial class AgentDesk
         var stamp=Sent(s).FirstOrDefault(f=>f.Id==input.Id) ?? throw new DeskError("DENIED");
         if (!IsErased(stamp.Id))
         {
-            if (active.Values.Any(job=>Sent(job.Session).Any(f=>f.Id==stamp.Id))) throw new DeskError("BUSY");
+            if (active.Values.Any(job=>Sent(job.Session).Any(f=>f.Id==stamp.Id) ||
+                job.SteerQueue.Any(st=>st.Attachments.Any(f=>f.Id==stamp.Id))))
+                throw new DeskError("BUSY");
             log.Own();
             var path=AttachmentFile(stamp.Id);
             OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(path)!);
@@ -421,5 +423,91 @@ public sealed partial class AgentDesk
             }
             job.Messages[i]=line with {Content=text.ToString(),Files=kept.Count==0 ? null : kept.ToArray()};
         }
+    }
+
+    // R-25, R-51, D-109 (#278). Purely constructs the candidate message list with the merged FIFO
+    // steering batch materialized (UTF-8 text quoting + image bytes loaded so images always reach the
+    // model wire — preventing Alma #588). Never mutates job.Messages before preflight succeeds.
+    private List<Line> BuildMessagesWithSteers(Job job,IReadOnlyList<QueuedSteer> batch,long firstDeliveredSeq)
+    {
+        var profile=job.Model.Profile;
+        var mergedText=new StringBuilder();
+        var steerImages=new List<LineFile>();
+        for (int i=0;i<batch.Count;i++)
+        {
+            var st=batch[i];
+            var part=new StringBuilder();
+            if (!string.IsNullOrEmpty(st.Text))
+            {
+                if (job.MemoryToolsEnabled && firstDeliveredSeq>0)
+                    part.Append($"[sourceSeq={firstDeliveredSeq+i}]\n");
+                part.Append(st.Text);
+            }
+            foreach (var stamp in st.Attachments)
+            {
+                var data=Load(stamp);
+                if (!stamp.Image)
+                {
+                    if (part.Length>0) part.Append("\n\n");
+                    part.Append(Attachments.Quote(stamp,data));
+                }
+                else
+                {
+                    if (!profile.Images) throw new DeskError("NO_IMAGES");
+                    steerImages.Add(new(stamp,data));
+                }
+            }
+            if (part.Length>0)
+            {
+                if (mergedText.Length>0) mergedText.Append("\n\n");
+                mergedText.Append(part);
+            }
+        }
+        var steerLine=new Line("user",mergedText.ToString(),
+            Files:steerImages.Count==0 ? null : steerImages.ToArray());
+        var candidate=new List<Line>(job.Messages.Count+1);
+        candidate.AddRange(job.Messages);
+        candidate.Add(steerLine);
+        if (steerImages.Count>0)
+        {
+            int images=0;
+            long bytes=0,tokens=0;
+            foreach (var f in steerImages)
+            {
+                images++;
+                bytes+=f.Data!.Length;
+                tokens+=Attachments.Tokens(f.Data!);
+            }
+            if (images>Attachments.MaxImages || bytes>Attachments.MaxTotal)
+                throw new DeskError("ATTACHMENT_LIMIT");
+            var full=false;
+            for (int i=candidate.Count-2;i>=0;i--)
+            {
+                var line=candidate[i];
+                if (line.Files is not {Length:>0} files) continue;
+                var text=new StringBuilder(line.Content);
+                void Say(string p)=>text.Append(text.Length==0 ? "" : "\n\n").Append(p);
+                List<LineFile> kept=[];
+                foreach (var f in files)
+                {
+                    var cost=f.Data is {Length:>0} d ? Attachments.Tokens(d) : 0;
+                    var len=f.Data?.Length ?? 0;
+                    full|=images+1>Attachments.MaxImages ||
+                          bytes+len>Attachments.MaxTotal ||
+                          tokens+cost>profile.MaxInput/2;
+                    if (full)
+                    {
+                        Say("（较早的图片「"+f.Stamp.Name+"」未重发，需要时请用户重新附上）");
+                        continue;
+                    }
+                    images++;
+                    bytes+=len;
+                    tokens+=cost;
+                    kept.Add(f);
+                }
+                candidate[i]=line with {Content=text.ToString(),Files=kept.Count==0 ? null : kept.ToArray()};
+            }
+        }
+        return candidate;
     }
 }

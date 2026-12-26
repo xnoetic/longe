@@ -270,7 +270,7 @@ internal static class DesktopOperationPolicy
             (false, "attachment") => AgentOperationKind.AttachmentRead,
             (false, "erase") => AgentOperationKind.AttachmentErase,
             (false, "lookup") => AgentOperationKind.SessionRead,
-            (false, "submit" or "void") => AgentOperationKind.SessionSubmitTurn,
+            (false, "submit" or "void" or "steer") => AgentOperationKind.SessionSubmitTurn,
             (false, "stop") => AgentOperationKind.SessionStop,
             (false, "answer") => AgentOperationKind.InterviewAnswer,
             (false, "output") => AgentOperationKind.SessionRead,

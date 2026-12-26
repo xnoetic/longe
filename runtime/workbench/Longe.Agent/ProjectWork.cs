@@ -488,8 +488,9 @@ public sealed partial class AgentDesk
     // Tier 3: failed tool outputs and non-zero / timed-out run_command errors;
     // D-84: omitted command outputs keep their ArtifactId.
     // Tier 4 (protected): last 4 tool messages (SkipLast(4)) and pinned dual-chain instructions in system prompt.
-    private static Turn Shorten(Job job,Turn turn)
+    private static Turn Shorten(Job job,Turn turn,Line? extraTail=null)
     {
+        Turn Rebuild()=>extraTail==null ? job.NextTurn() : job.NextTurn([..job.Messages,extraTail]);
         var allTools=job.Messages.Select((m,i)=>(Message:m,Index:i))
             .Where(x=>x.Message.Role=="tool")
             .ToList();
@@ -549,7 +550,7 @@ public sealed partial class AgentDesk
             {
                 if (Fits(job,turn)) return turn;
                 ReplaceToolMessage(job,index);
-                turn=job.NextTurn();
+                turn=Rebuild();
             }
         }
 
@@ -562,7 +563,7 @@ public sealed partial class AgentDesk
                 if (item.Message.Content.Length<=Omitted.Length*4 ||
                     item.Message.Content.StartsWith("（较早的",StringComparison.Ordinal)) continue;
                 ReplaceToolMessage(job,item.Index);
-                turn=job.NextTurn();
+                turn=Rebuild();
             }
         }
         return turn;
