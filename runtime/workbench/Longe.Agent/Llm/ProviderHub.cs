@@ -496,6 +496,16 @@ internal sealed class ProviderHub : IAsyncDisposable
     /// <summary>Cheap admission: no keychain access, only the saved-key marker.</summary>
     internal void Require(ProviderProfile profile,long keyRevision)
     {
+        try { RequireCurrent(profile,keyRevision); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            error.Data[BeforeTransport]=true;
+            throw;
+        }
+    }
+
+    private void RequireCurrent(ProviderProfile profile,long keyRevision)
+    {
         lock (gate)
         {
             if (IsClosed) throw new DeskError("DENIED");
@@ -846,7 +856,23 @@ internal sealed class ProviderHub : IAsyncDisposable
         Remember(id[..slash],id[(slash+1)..],effort);
     }
 
+    // Require and request construction run inside the async adapter. Their
+    // failures can arrive as faulted tasks even though no call reached HTTP.
+    // Keep the original exception type and never infer delivery from retryability.
+    private static readonly object BeforeTransport=new();
+    internal static bool WasNotSent(Exception? error)=>error?.Data.Contains(BeforeTransport)==true;
+
     private HttpRequestMessage Request(HttpMethod method,ProviderProfile profile,string url,string? session=null)
+    {
+        try { return PrepareRequest(method,profile,url,session); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            error.Data[BeforeTransport]=true;
+            throw;
+        }
+    }
+
+    private HttpRequestMessage PrepareRequest(HttpMethod method,ProviderProfile profile,string url,string? session)
     {
         var message=new HttpRequestMessage(method,url);
         if (!profile.Headers.ContainsKey("User-Agent"))
@@ -907,8 +933,10 @@ internal sealed class ProviderHub : IAsyncDisposable
         }
         var delay=response.Headers.RetryAfter;
         var after=delay?.Delta ?? delay?.Date-clock.GetUtcNow();
-        // The provider rejected the request before generating anything (DSH normal retry classes).
-        throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after);
+        // A timeout, proxy failure or lost connection is retryable but not proof
+        // that the provider refused the prompt. Only mark explicit rejections.
+        throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after,
+            refused:status is 400 or 401 or 403 or 404 or 413 or 415 or 422 or 429);
     }
 
     private static string DiscoveryUrl(ProviderProfile profile)
@@ -1018,6 +1046,7 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal Task<Completion> SendAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var route=call.Route.Route;
         var id=route+"/"+call.Model.Id;
         var fingerprint=call.Route.Fingerprint;

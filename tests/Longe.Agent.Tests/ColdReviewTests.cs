@@ -71,6 +71,42 @@ public sealed class ColdReviewTests
         return (t,folder,taskId);
     }
 
+    // R-4 / A-6 (#283). Default preview filters models. An explicit, stale model id
+    // must not bypass the same gate, even with all cross-destination consents.
+    [Fact]
+    public async Task WatermarkGuardsPreviewAndStartAndStillAllowsTrustedZeroHistoryReview()
+    {
+        var author=new FakeModel(new("author","作者","local",false,262144,2048,Dialogue:true),
+            Say("synthetic history"),
+            Use((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Use((ProjectTools.Edit,new {path="src/app.txt",old="beta",@new="BETA"})),
+            Say("synthetic edit"), Say("synthetic marked answer"));
+        var external=new FakeModel(new("low","低信任","mock",true,262144,2048,Dialogue:true), Say("blocked"));
+        var trusted=new FakeModel(new("high","内网","local-review",false,262144,2048,Dialogue:true), Say("checked"));
+        var (t,_,taskId)=SetupEditedTurn(author,external,trusted);
+        await using var cleanup=t;
+        const string marker="SYNTHETIC_REVIEW_MEMORY_283";
+        var input=new {session=t.Id,task=taskId,model="low"};
+        Assert.Contains("low",t.Call("coldReviewPreview",input,true).GetProperty("models")
+            .EnumerateArray().Select(m=>m.GetProperty("id").GetString()));
+        t.Call("memorySave",new {action="create",session=t.Id,content=marker,category="context",
+            scopeKind="global",sensitivityLevel="Secret",pinned=true});
+        t.Send("合成提问");
+        Assert.Equal("Secret",(await t.Wait()).GetProperty("memory").GetProperty("watermark").GetString());
+        var offered=t.Call("coldReviewPreview",new {session=t.Id,task=taskId},true)
+            .GetProperty("models").EnumerateArray().Select(m=>m.GetProperty("id").GetString()).ToArray();
+        Assert.DoesNotContain("low",offered);
+        Assert.Contains("high",offered);
+        Assert.Equal("WATERMARK_EXCEEDED",Assert.Throws<DeskError>(()=>t.Call("coldReviewPreview",input,true)).Code);
+        Assert.Equal("WATERMARK_EXCEEDED",Assert.Throws<DeskError>(()=>t.Call("coldReviewStart",
+            new {session=t.Id,task=taskId,model="low",confirmCrossDestination=true,confirmSameOrigin=true},true)).Code);
+        Assert.Empty(external.Seen);
+        var start=t.Call("coldReviewStart",new {session=t.Id,task=taskId,model="high",confirmSameOrigin=true},true);
+        var result=await WaitColdReviewDone(t,start.GetProperty("reviewId").GetString()!);
+        Assert.Equal("completed",result.GetProperty("status").GetString());
+        Assert.DoesNotContain(marker,Wire.Text(Assert.Single(trusted.Seen)));
+    }
+
     [Fact]
     public async Task ZeroHistoryIsolationAndReadOnlyLookupAndNoMainSessionPollution()
     {
@@ -286,6 +322,34 @@ public sealed class ColdReviewTests
 
         Assert.Equal("DENIED",Assert.Throws<DeskError>(()=>t.Call("coldReviewStart",
             new {session=t.Id,task=taskId,model="group:smart",perspective="find_holes",confirmCrossDestination=true},owner:true)).Code);
+    }
+
+    [Fact]
+    public async Task RevokedReviewCannotCommitLateSuccessOrRequestAnotherRead()
+    {
+        var author=new FakeModel(new("author","合成作者","local",false,262144,2048,Dialogue:true),
+            Say("one"), Use((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Use((ProjectTools.Edit,new {path="src/app.txt",old="beta",@new="BETA"})), Say("two"));
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reviewer=new FakeModel(new("slow","合成复核","local",false,262144,2048,Dialogue:true),
+            async (_,_) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                return new("SYNTHETIC_LATE_REVIEW",[],new(1,1));
+            });
+        var (t,_,taskId)=SetupEditedTurn(author,reviewer);
+        await using var cleanup=t;
+        var start=t.Call("coldReviewStart",new {session=t.Id,task=taskId,model="slow",confirmSameOrigin=true},true);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try { t.Call("revoke",new {session=t.Id},true); }
+        finally { release.TrySetResult(); }
+        var result=await WaitColdReviewDone(t,start.GetProperty("reviewId").GetString()!);
+        Assert.Equal("stopped",result.GetProperty("status").GetString());
+        Assert.DoesNotContain("SYNTHETIC_LATE_REVIEW",t.Snapshot().GetRawText());
+        Assert.Empty(t.Notes("coldReviewResult"));
+        Assert.Single(reviewer.Seen);
     }
 
     [Fact]

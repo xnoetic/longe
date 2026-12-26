@@ -143,7 +143,7 @@ internal static partial class ColdReviewCitations
     }
 }
 
-internal sealed record ColdReviewPreviewInput(string Session,string Task);
+internal sealed record ColdReviewPreviewInput(string Session,string Task,string? Model=null);
 internal sealed record ColdReviewStartInput(
     string Session,
     string Task,
@@ -212,9 +212,10 @@ public sealed partial class AgentDesk
 {
     private sealed class ColdReviewRun(string reviewId,string task,string perspective,string modelId,
         string modelLabel,string destination,bool degraded,ColdReviewOriginKind originKind,
-        string[] truncatedFiles,IReadOnlyDictionary<string,string> knownFiles,bool isNormsCheckup=false)
+        string[] truncatedFiles,IReadOnlyDictionary<string,string> knownFiles,string grantRevision,bool isNormsCheckup=false)
     {
         internal string ReviewId { get; } = reviewId;
+        internal string GrantRevision { get; } = grantRevision;
         internal string Task { get; } = task;
         internal string Perspective { get; } = perspective;
         internal string ModelId { get; } = modelId;
@@ -500,6 +501,7 @@ public sealed partial class AgentDesk
 
         var singles=AllModels()
             .Where(m=>m is not GroupModel && (s.Tutorial || m is not PracticeModel))
+            .Where(m=>AllowsMemoryEgress(s,m))
             .Where(m=>providers==null || providers.IsOffered(m))
             .Where(m=>
             {
@@ -543,6 +545,12 @@ public sealed partial class AgentDesk
         if (activeColdReviews.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id)) throw new DeskError("BUSY");
         if ((s.Busy || active.ContainsKey(s.Id)) && !IsWaitingOnProjectPlan(s,taskId))
             throw new DeskError("BUSY");
+        if (input.Model!=null)
+        {
+            var selected=Resolve(input.Model) ?? throw new DeskError("MODEL");
+            if (selected is GroupModel) throw new DeskError("DENIED");
+            RequireMemoryEgress(s,selected);
+        }
         var pkg=ExtractTurnPackage(s,taskId);
         var (degraded,blocked,blockReason,missingFiles,truncatedFiles,_,_)=BuildColdReviewPackage(s,pkg);
         var candidates=ColdReviewModels(s,pkg.AuthorDestination,pkg.AuthorModel);
@@ -581,18 +589,18 @@ public sealed partial class AgentDesk
         binding.Space.RequireRequest();
         if (input.Perspective is not ("find_holes" or "verify")) throw new DeskError("BAD_INPUT");
 
-        var pkg=ExtractTurnPackage(s,taskId);
-        var (degraded,blocked,_,_,truncatedFiles,knownFiles,packageText)=BuildColdReviewPackage(s,pkg);
-
         // R-21: never allow GroupModel smart routing in cold review.
         var model=Resolve(input.Model) ?? throw new DeskError("MODEL");
         if (!s.Tutorial && model is PracticeModel) throw new DeskError("DENIED");
         if (model is not GroupModel)
         {
+            RequireMemoryEgress(s,model);
             if (providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
             model.Check(s.Id,null);
         }
 
+        var pkg=ExtractTurnPackage(s,taskId);
+        var (degraded,blocked,_,_,truncatedFiles,knownFiles,packageText)=BuildColdReviewPackage(s,pkg);
         var grant=View(s).Grant;
         var currentModel=Resolve(s);
         var currentDest=currentModel?.Profile.Destination;
@@ -645,7 +653,7 @@ public sealed partial class AgentDesk
 
         var reviewId=Wire.Id();
         var run=new ColdReviewRun(reviewId,taskId,input.Perspective,model.Profile.Id,
-            model.Profile.Label,model.Profile.Destination,degraded,origin,truncatedFiles,knownFiles);
+            model.Profile.Label,model.Profile.Destination,degraded,origin,truncatedFiles,knownFiles,grant.Revision);
         activeColdReviews[s.Id]=run;
 
         var worker=Task.Run(()=>RunColdReviewAsync(s,run,model,readOnlyTools,packageText));
@@ -693,6 +701,7 @@ public sealed partial class AgentDesk
         if (!s.Tutorial && model is PracticeModel) throw new DeskError("DENIED");
         if (model is not GroupModel)
         {
+            RequireMemoryEgress(s,model);
             if (providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
             model.Check(s.Id,null);
         }
@@ -737,7 +746,7 @@ public sealed partial class AgentDesk
         var run=new ColdReviewRun(checkupId,checkupId,"norms_checkup",model.Profile.Id,
             model.Profile.Label,model.Profile.Destination,degraded:false,
             ColdReviewOriginKind.CrossVendorCrossFamily,[],new Dictionary<string,string>(StringComparer.Ordinal),
-            isNormsCheckup:true);
+            grant.Revision,isNormsCheckup:true);
         activeColdReviews[s.Id]=run;
 
         var worker=Task.Run(()=>RunNormsCheckupAsync(s,run,model,sb.ToString().TrimEnd(),snap.StalePaths ?? [],snap.HardRules?.Conflicts.Length ?? 0));
@@ -755,6 +764,43 @@ public sealed partial class AgentDesk
         if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
             projectRoot=presentRoot;
         return PinnedInstructions.Discover(projectRoot,userDir,PinnedInstructions.DualMaxBytes);
+    }
+
+    // A consent to a destination never overrides the session watermark. Check
+    // the same live authorization at dispatch, at each tool round and on return,
+    // including providers that ignore cancellation and complete late.
+    private void CheckReview(Conversation s,ColdReviewRun run,IModel model,ProjectTools? tools=null)
+    {
+        run.Cancel.Token.ThrowIfCancellationRequested();
+        if (closed || !activeColdReviews.TryGetValue(s.Id,out var live) || live!=run)
+            throw new OperationCanceledException();
+        if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
+        var grant=View(s).Grant;
+        if (grant.Revision!=run.GrantRevision) throw new DeskError("REVOKED");
+        grant.Check();
+        tools?.Check();
+        RequireMemoryEgress(s,model);
+        if (providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
+        model.Check(s.Id,run.ReviewId);
+    }
+
+    private async Task<Completion> DispatchReviewAsync(Conversation s,ColdReviewRun run,IModel model,Turn turn,
+        ProjectTools? tools=null)
+    {
+        var token=run.Cancel.Token;
+        Task<Completion>? pending=null;
+        await binding.AtBoundary(()=>
+        {
+            lock (sync)
+            {
+                binding.Space.RequireRequest();
+                CheckReview(s,run,model,tools);
+                model.Preflight(turn);
+                token.ThrowIfCancellationRequested();
+                pending=model.BeginAsync(turn,_=>{},token);
+            }
+        },token).ConfigureAwait(false);
+        return await (pending ?? throw new DeskError("DENIED")).ConfigureAwait(false);
     }
 
     private async Task RunNormsCheckupAsync(Conversation s,ColdReviewRun run,IModel model,string packageText,
@@ -775,22 +821,20 @@ public sealed partial class AgentDesk
             token.ThrowIfCancellationRequested();
             lock (sync)
             {
-                if (closed || !activeColdReviews.TryGetValue(s.Id,out var live) || live!=run)
-                    throw new OperationCanceledException();
-                model.Check(s.Id,run.ReviewId);
+                CheckReview(s,run,model);
                 var p=model.Profile;
                 var info=new RequestInfo(Stage.Answer,p.Label,p.Destination,p.External,
                     systemPrompt,[],p.Capacity,p.Reserve,p.MaxInput,model.Measure(turn),turn.Messages.Length);
                 log.Append(s,new Note("normsCheckupIntent",$"规范冷体检（失效路径 {stalePaths.Length} · 硬规则冲突 {conflictCount}）",
                     Code:run.ReviewId,Step:$"norms/{run.ReviewId}/1",Model:p.Id,Options:info,Generation:binding.Generation));
             }
-            model.Preflight(turn);
-            var reply=await model.BeginAsync(turn,_=>{},token).ConfigureAwait(false);
+            var reply=await DispatchReviewAsync(s,run,model,turn).ConfigureAwait(false);
             totalUsage=reply.Usage;
             lock (sync)
             {
                 if (!closed && activeColdReviews.TryGetValue(s.Id,out var live) && live==run)
                 {
+                    CheckReview(s,run,model);
                     log.Append(s,new Note("normsCheckupResult",reply.Text,
                         Code:run.ReviewId,Step:$"norms/{run.ReviewId}/done",Model:run.ModelId,
                         Usage:totalUsage,Generation:binding.Generation));
@@ -881,13 +925,6 @@ public sealed partial class AgentDesk
             for (var step=1;step<=ColdReviewMaxSteps;step++)
             {
                 token.ThrowIfCancellationRequested();
-                lock (sync)
-                {
-                    if (closed || !activeColdReviews.TryGetValue(s.Id,out var live) || live!=run)
-                        throw new OperationCanceledException();
-                    model.Check(s.Id,run.ReviewId);
-                }
-
                 var stepKey=$"cold/{run.ReviewId}/{step}";
                 var turn=new Turn(s.Id,run.ReviewId,stepKey,Stage.Answer,packageText,
                     [new("system",systemPrompt),..messages],
@@ -895,8 +932,7 @@ public sealed partial class AgentDesk
 
                 lock (sync)
                 {
-                    if (closed || !activeColdReviews.TryGetValue(s.Id,out var live) || live!=run)
-                        throw new OperationCanceledException();
+                    CheckReview(s,run,model,readOnlyTools);
                     var p=model.Profile;
                     var info=new RequestInfo(Stage.Answer,p.Label,p.Destination,p.External,
                         systemPrompt,allowedTools,p.Capacity,p.Reserve,p.MaxInput,
@@ -909,9 +945,7 @@ public sealed partial class AgentDesk
                         Generation:binding.Generation,ColdReviewMeta:meta));
                 }
 
-                // Fail with the provider's own capacity code before sending an over-long package.
-                model.Preflight(turn);
-                var reply=await model.BeginAsync(turn,_=>{},token).ConfigureAwait(false);
+                var reply=await DispatchReviewAsync(s,run,model,turn,readOnlyTools).ConfigureAwait(false);
                 if (reply.Usage is { } u)
                 {
                     totalUsage=totalUsage==null ? u : new Usage(
@@ -929,6 +963,7 @@ public sealed partial class AgentDesk
                     {
                         if (!closed && activeColdReviews.TryGetValue(s.Id,out var live) && live==run)
                         {
+                            CheckReview(s,run,model,readOnlyTools);
                             log.Append(s,new Note("coldReviewResult",reply.Text,run.Task,
                                 Code:run.ReviewId,Step:$"cold/{run.ReviewId}/done",Model:run.ModelId,
                                 Usage:totalUsage,Generation:binding.Generation,ColdReviewMeta:finalMeta));
@@ -944,8 +979,8 @@ public sealed partial class AgentDesk
                         throw new DeskError("DENIED");
                     ProjectTools.Verify(call);
                 }
-                readOnlyTools!.Check();
-                var outcomes=await Task.WhenAll(reply.Calls.Select(c=>Task.Run(()=>readOnlyTools.Read(c,token),token))).ConfigureAwait(false);
+                lock (sync) CheckReview(s,run,model,readOnlyTools);
+                var outcomes=await Task.WhenAll(reply.Calls.Select(c=>Task.Run(()=>readOnlyTools!.Read(c,token),token))).ConfigureAwait(false);
 
                 // #176. Record cross-vendor read-only outbound audit trail (path/pattern metadata only, NEVER file body)
                 // and index shown read contents in-memory for verbatim citation verification.
@@ -953,6 +988,7 @@ public sealed partial class AgentDesk
                 {
                     if (!closed && activeColdReviews.TryGetValue(s.Id,out var live) && live==run)
                     {
+                        CheckReview(s,run,model,readOnlyTools);
                         for (int i=0;i<reply.Calls.Length;i++)
                         {
                             var call=reply.Calls[i];

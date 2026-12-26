@@ -502,6 +502,9 @@ import Formal
 #print axioms Formal.LocalAgent.a_nod_is_used_once
 
 -- M11 Unified Memory System (R-1, R-2, R-4, R-6, R-7, D-102, D-106, #209)
+#print axioms Formal.MemoryDelivery.monotone
+#print axioms Formal.MemoryDelivery.refused_then_received
+#print axioms Formal.MemoryDelivery.observed_or_uncertain_blocks_lower_trust
 #print axioms Formal.MemoryPolicy.incognito_denies_all_memory_ops
 #print axioms Formal.MemoryPolicy.cross_tenant_memory_denied
 #print axioms Formal.MemoryPolicy.cross_account_memory_denied
