@@ -85,7 +85,7 @@ public sealed partial class AgentDesk
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError or
                 System.Text.Json.JsonException) { continue; }
             if (s.Tutorial || s.Blank) continue;
-            var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "answer" or "plan" or
+            var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "steerDelivered" or "answer" or "plan" or
                 "answered" or "summary" or "receipt" or "published") && Match(e.Item.Text));
             if (hit==null && !Match(s.ListTitle) && !Match(s.Draft) && !Match(s.Project)) continue;
             matches.Add(new {session=id,at=hit?.Seq});
@@ -103,7 +103,7 @@ public sealed partial class AgentDesk
             source.Archived || source.ReadOnly || current.Archived || current.ReadOnly)
             throw new DeskError("DENIED");
         return new {source.Title,items=ContextView.Candidates(source)
-            .Where(r=>r.Kind is "answer" or "accepted" or "plan").TakeLast(24)};
+            .Where(r=>r.Kind is "answer" or "accepted" or "steerDelivered" or "plan").TakeLast(24)};
     }
 
     // S-1. The owner can bind a folder without previewing or sending any contents.

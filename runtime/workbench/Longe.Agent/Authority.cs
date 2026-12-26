@@ -797,6 +797,7 @@ public sealed partial class AgentDesk
     {
         var s=job.Session;
         if (!s.Busy || s.Phase==JobState.Stopping || job.Cancel.IsCancellationRequested) return;
+        job.StopReason=reason;
         try
         {
             var expired=s.Document is {State:OperationState.Review} pending ?

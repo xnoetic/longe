@@ -72,6 +72,7 @@ internal static class ServiceProtocol
             [(false, "erase")] = "sessions@1",
             [(false, "lookup")] = "sessions@1",
             [(false, "submit")] = "agent@1",
+            [(false, "steer")] = "agent@1",
             [(false, "void")] = "agent@1",
             [(false, "stop")] = "agent@1",
             [(false, "answer")] = "agent@1",

@@ -41,7 +41,8 @@ internal static class ContextView
 
     // D-85, D-89. Cold review results, triage records, deviation attributions and norms checkups
     // are intentionally EXCLUDED here so they NEVER auto-inject into main session context.
-    private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
+    // D-109 (#278): only `steerDelivered` enters context; `steerAccepted` and `steerNotDelivered` never do.
+    private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "steerDelivered" or "answer" or "plan" or
         "approvedPlan" or "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
         "projectPlanAmendReview" or "projectPlanAmended" or "reviseProjectPlanAmend" or
         "answered" or "declined" or "published" or "summary";
@@ -108,7 +109,7 @@ internal static class ContextView
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
-        new Line(x.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend" ? "user" : "assistant",x.Text,
+        new Line(x.Kind is "accepted" or "steerDelivered" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend" ? "user" : "assistant",x.Text,
             Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
     internal static Condensed Compact(Conversation session,HistoryItem[] rows,bool ignoreBusy=false,
@@ -192,7 +193,7 @@ internal static class ContextView
                 if (runes.Length>144)
                 {
                     var text=string.Concat(runes.Take(144));
-                    text+=row.Kind=="accepted" ? $"…（已截断，原文共 {runes.Length} 字，见 #{row.Seq}）" : "…";
+                    text+=row.Kind is "accepted" or "steerDelivered" ? $"…（已截断，原文共 {runes.Length} 字，见 #{row.Seq}）" : "…";
                     result.Append($"\n#{row.Seq} {text}");
                 }
                 else result.Append($"\n#{row.Seq} {row.Text}");

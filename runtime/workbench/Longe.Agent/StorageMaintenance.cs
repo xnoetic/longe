@@ -125,6 +125,10 @@ public sealed partial class AgentDesk
             .Select(a=>a.ArtifactId)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+        var draftAndQueuedAttachmentIds=s.DraftFiles.Select(f=>f.Id)
+            .Concat(s.Steers.Values.Where(st=>st.Status=="queued").SelectMany(st=>st.Attachments).Select(f=>f.Id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         var companion=File.Exists(Path.Combine(directoryPath,ActiveWorkSidecar.FileName(s.Id)))
             ? new[]{ActiveWorkSidecar.FileName(s.Id)} : Array.Empty<string>();
         return new StorageLiveSession(
@@ -134,7 +138,7 @@ public sealed partial class AgentDesk
             s.ReadOnly,
             isActive || s.Busy,
             s.Tutorial,
-            s.DraftFiles.Select(f=>f.Id).Distinct(StringComparer.Ordinal).ToArray(),
+            draftAndQueuedAttachmentIds,
             sent.Select(f=>f.Id).ToArray(),
             sent.Select(f=>new StorageAttachmentEntry(f.Id,f.Name,f.Size)).ToArray(),
             liveArtifacts,

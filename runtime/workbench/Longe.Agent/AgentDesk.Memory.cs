@@ -183,7 +183,7 @@ public sealed partial class AgentDesk
         var item = session.Events[(int)seq - 1].Item;
         // Authority.cs appends program-generated plan-acceptance `accepted` frames with ProjectPlan != null;
         // only entries with ProjectPlan == null were typed directly by the user.
-        return item.Kind == "accepted" && item.ProjectPlan == null;
+        return (item.Kind == "accepted" && item.ProjectPlan == null) || item.Kind == "steerDelivered";
     }
 
     private static void TagCurrentTurnUserMessage(Job job)
@@ -221,9 +221,9 @@ public sealed partial class AgentDesk
                 lines.Add(new Line("user", replayed[snapIdx].RenderedBlock));
                 snapIdx++;
             }
-            var role = row.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend"
+            var role = row.Kind is "accepted" or "steerDelivered" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend"
                 ? "user" : "assistant";
-            var content = tagSourceSeq && row.Kind == "accepted" && IsGenuineUserTypedEntry(session, row.Seq)
+            var content = tagSourceSeq && row.Kind is "accepted" or "steerDelivered" && IsGenuineUserTypedEntry(session, row.Seq)
                 ? $"[sourceSeq={row.Seq}]\n{row.Text}"
                 : row.Text;
             lines.Add(new Line(
@@ -334,11 +334,11 @@ public sealed partial class AgentDesk
 
             var snippets = s.Events
                 .Where(e => e.Seq > visibleAfterSeq &&
-                            e.Item.Kind is "accepted" or "answer" or "plan" or "summary" &&
+                            e.Item.Kind is "accepted" or "steerDelivered" or "answer" or "plan" or "summary" &&
                             !string.IsNullOrWhiteSpace(e.Item.Text))
                 .Select(e => new PastSessionMessageSnippet(
                     e.Seq,
-                    e.Item.Kind == "accepted" ? "user" : "assistant",
+                    e.Item.Kind is "accepted" or "steerDelivered" ? "user" : "assistant",
                     e.Item.Text,
                     e.Time))
                 .ToArray();
@@ -438,7 +438,7 @@ public sealed partial class AgentDesk
                     {
                         var entry = s.Events[(int)args.SourceSeq - 1];
                         var kind = entry.Item.Kind;
-                        var isUserTyped = kind == "accepted" && entry.Item.ProjectPlan == null;
+                        var isUserTyped = (kind == "accepted" && entry.Item.ProjectPlan == null) || kind == "steerDelivered";
                         var srcKind = isUserTyped
                             ? MemoryWriteSourceKind.UserTyped
                             : kind switch
@@ -448,7 +448,7 @@ public sealed partial class AgentDesk
                                 "answer" or "plan" => MemoryWriteSourceKind.AssistantReply,
                                 _ => MemoryWriteSourceKind.ToolOutput
                             };
-                        var role = kind is "accepted" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
+                        var role = kind is "accepted" or "steerDelivered" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
                         sourceFact = new MemorySourceMessageFact(s.Id, entry.Seq, role, isUserTyped, srcKind, entry.Item.Text);
                     }
 
@@ -538,7 +538,7 @@ public sealed partial class AgentDesk
                         }
                         var entry = s.Events[(int)seq - 1];
                         var kind = entry.Item.Kind;
-                        var isUserTyped = kind == "accepted" && entry.Item.ProjectPlan == null;
+                        var isUserTyped = (kind == "accepted" && entry.Item.ProjectPlan == null) || kind == "steerDelivered";
                         if (!isUserTyped) refsIncludeNonUser = true;
                         var srcKind = isUserTyped
                             ? MemoryWriteSourceKind.UserTyped
@@ -549,7 +549,7 @@ public sealed partial class AgentDesk
                                 "answer" or "plan" => MemoryWriteSourceKind.AssistantReply,
                                 _ => MemoryWriteSourceKind.ToolOutput
                             };
-                        var role = kind is "accepted" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
+                        var role = kind is "accepted" or "steerDelivered" or "answered" ? "user" : kind == "toolResult" ? "tool" : "assistant";
                         sourceFacts.Add(new MemorySourceMessageFact(s.Id, entry.Seq, role, isUserTyped, srcKind, entry.Item.Text));
                     }
 

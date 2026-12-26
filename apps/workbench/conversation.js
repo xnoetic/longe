@@ -65,6 +65,21 @@ function receiptRows(questions,text){
   }
   return rows.length?rows:null
 }
+// D-109, #278. Update an accepted steering message's inline status badge in-place.
+function updateSteerStatus(e){
+  let target=e.references?.[0]?$('event-'+e.references[0]):null
+  if(!target&&e.request)target=document.querySelector('#record article[data-steer-request="'+CSS.escape(e.request)+'"]')
+  const badge=target?.querySelector('.steerStatus')
+  if(!badge)return
+  if(e.kind==='steerDelivered'){
+    const round=e.step?e.step.split('/')[0]:''
+    badge.dataset.steerState='delivered'
+    badge.textContent=round?'已送达 · 第 '+round+' 步':'已送达'
+  }else if(e.kind==='steerNotDelivered'){
+    badge.dataset.steerState='returned'
+    badge.textContent='未送达，已退回草稿'
+  }
+}
 function renderPendingSend(sendKey,text,files){
   const host=$('record')
   if(!host||!sendKey)return null
@@ -100,14 +115,19 @@ function removePendingSend(sendKey){
 }
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
+  if(e.kind==='steerDelivered'||e.kind==='steerNotDelivered')return updateSteerStatus(e)
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(e.kind==='memorySaved'||e.kind==='memoryProposed'||e.kind==='memoryNotice')return renderMemoryInlineEvent(entry)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
-  const type=e.kind==='accepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
+  const type=e.kind==='accepted'||e.kind==='steerAccepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
   const block=node('article',null,type)
   block.dataset.kind=e.kind
   if(e.task)block.dataset.task=e.task
+  if(e.kind==='steerAccepted'){
+    block.classList.add('steerMessage')
+    if(e.request)block.dataset.steerRequest=e.request
+  }
   block.id='event-'+entry.seq
   block.tabIndex=-1
   if(['plan','issue','done'].includes(type)&&(e.kind!=='attemptFailed'||e.text))block.append(node('h3',noteLabels[e.kind]))
@@ -216,6 +236,13 @@ function renderEvent(entry,replay=false){
   else if(e.text)block.append(node('pre',e.text))
   else if(!e.attachments)return
   if(e.attachments)block.append(fileList(e.attachments,true))
+  if(e.kind==='steerAccepted'){
+    const statusRow=node('div',null,'steerStatusRow')
+    const badge=node('span','已排队，下一步生效','steerStatus')
+    badge.dataset.steerState='queued'
+    statusRow.append(badge)
+    block.append(statusRow)
+  }
   if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
   if(e.kind==='accepted'&&(e.method||e.executor==='liupei'))block.append(methodNote(e.method,e.executor,e.methodOptions))
   if(type==='answer'){
@@ -283,10 +310,14 @@ function renderEvent(entry,replay=false){
   if(type==='user'){
     const actions=node('div',null,'row messageButtons userMeta')
     actions.append(node('time',localTime(entry.time)),button('复制',()=>copyValue(e.text),null,'copy'))
-    const group=node('details',null,'turnActions')
-    group.id='tools-'+entry.seq
-    group.hidden=true
-    host.append(actions,group)
+    if(e.kind==='accepted'){
+      const group=node('details',null,'turnActions')
+      group.id='tools-'+entry.seq
+      group.hidden=true
+      host.append(actions,group)
+    }else{
+      host.append(actions)
+    }
   }
   if(['plan','answer','done'].includes(type)){
     const actions=node('div',null,'row messageButtons')
