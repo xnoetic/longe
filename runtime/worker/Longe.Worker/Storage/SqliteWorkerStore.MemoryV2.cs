@@ -60,6 +60,9 @@ public sealed partial class SqliteWorkerStore
             ddlCmd.CommandText = """
                 CREATE INDEX IF NOT EXISTS ix_memories_owner_status
                     ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id);
+                CREATE INDEX IF NOT EXISTS ix_memories_active_ordered
+                    ON memories (tenant_id, client_app_id, account_id, status, updated_at_utc DESC, memory_id ASC)
+                    WHERE undone = 0;
                 CREATE INDEX IF NOT EXISTS ix_memories_batch
                     ON memories (tenant_id, client_app_id, account_id, consolidation_batch_id);
 

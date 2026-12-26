@@ -296,11 +296,18 @@ test('S-52 / A-97 five desk styles stay readable by day and night at every width
   assert.ok(crewOverflow <= 1,'Longe Agent should not truncate in bamboo mode at 1440px, overflow=' + crewOverflow)
   // Shelf app follows Longe dark theme (not OS color scheme), and numeric text is never shown as empty.
   await tile(page,'随记').locator('.deskOpen').click()
-  await app(page).locator('textarea[aria-label="正文"]').waitFor()
-  assert.equal(await app(page).locator(':root').evaluate(el => el.dataset.theme),'dark')
-  await app(page).locator('textarea[aria-label="正文"]').fill('13800138000')
-  await button(app(page),'保存').click()
-  await tile(page,'随记').getByText('13800138000').waitFor()
+  // D-18, R-46. Distinguish opening, the user's draft, the app's save receipt,
+  // and the Host preview. A visible textarea alone is not a completed read.
+  const notes = app(page), body = notes.getByLabel('正文',{ exact:true })
+  const status = notes.getByRole('status')
+  await status.filter({ hasText:'已打开' }).waitFor()
+  assert.equal(await notes.locator(':root').evaluate(el => el.dataset.theme),'dark')
+  await body.fill('13800138000')
+  await status.filter({ hasText:'有修改未保存' }).waitFor()
+  await button(notes,'保存').click()
+  await status.filter({ hasText:/^已保存$/ }).waitFor()
+  assert.equal(await body.inputValue(),'13800138000')
+  await tile(page,'随记').getByText('13800138000',{ exact:true }).waitFor()
   // Switch back to workbench before the full theme loop.
   await band(page).locator('.crewRow.lead .crewOpen').click()
   const found = []

@@ -508,8 +508,9 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
             !string.Equals(newTaskId, previousTask.TaskId, StringComparison.Ordinal);
         // Resolve the reference from the original, currently authorized checkpoint rows.
         // Knowing a checkpoint id alone grants neither visibility nor the right to replay.
-        var checkpoint = handoffRef == null ? null : authorizedCheckpoints.SingleOrDefault(
-            row => row.CheckpointId == handoffRef.CheckpointId);
+        var matching = handoffRef == null ? [] : authorizedCheckpoints.Where(
+            row => row.CheckpointId == handoffRef.CheckpointId).Take(2).ToArray();
+        var checkpoint = matching.Length == 1 ? matching[0] : null;
         var validCheckpoint = handoffRef is { SchemaVersion: 1, OpenOperations: not null } &&
             checkpoint is { SchemaVersion: 1, OpenOperations: not null } &&
             !string.IsNullOrWhiteSpace(handoffRef.CheckpointId) &&
@@ -520,7 +521,7 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
             checkpoint.PermissionRevision == handoffRef.PermissionRevision &&
             checkpoint.OpenOperations.SequenceEqual(handoffRef.OpenOperations, StringComparer.Ordinal);
         var validGrant = !string.IsNullOrWhiteSpace(freshSnapshotId) && freshSnapshotId != previousTask.SnapshotId &&
-            !string.IsNullOrWhiteSpace(freshPermissionRevision);
+            !string.IsNullOrWhiteSpace(freshPermissionRevision) && freshPermissionRevision != previousTask.PermissionRevision;
 
         var outcome = WorkOwnershipDecisions.EvaluateHandoff(
             isTerminal, isNewRequest, validCheckpoint, validGrant, roleCanExecute);

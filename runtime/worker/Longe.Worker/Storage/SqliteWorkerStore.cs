@@ -112,8 +112,9 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     updated_at_utc TEXT NOT NULL
                 );
 
-                CREATE INDEX IF NOT EXISTS ix_sessions_tenant_account
-                    ON sessions (tenant_id, account_id, updated_at_utc DESC);
+                -- #236: include the stable tiebreaker, including on upgrades from the shorter index.
+                CREATE INDEX IF NOT EXISTS ix_sessions_tenant_account_ordered
+                    ON sessions (tenant_id, account_id, updated_at_utc DESC, session_id ASC);
 
                 CREATE TABLE IF NOT EXISTS session_entries (
                     session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
@@ -177,8 +178,10 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     updated_at_utc TEXT NOT NULL
                 );
 
-                CREATE INDEX IF NOT EXISTS ix_memories_partition
-                    ON memories (tenant_id, client_app_id, account_id, created_at_utc ASC);
+                CREATE INDEX IF NOT EXISTS ix_memories_partition_ordered
+                    ON memories (tenant_id, client_app_id, account_id, created_at_utc ASC, memory_id ASC);
+                CREATE INDEX IF NOT EXISTS ix_memories_account_cleanup
+                    ON memories (tenant_id, account_id);
 
                 CREATE TABLE IF NOT EXISTS decisions (
                     decision_id TEXT PRIMARY KEY,
@@ -458,6 +461,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     expires_at_utc TEXT NOT NULL,
                     consumed_at_utc TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS ix_embed_ticket_expiry
+                    ON embed_used_tickets (expires_at_utc);
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await UpgradeRoutineTablesAsync(conn, ct).ConfigureAwait(false);

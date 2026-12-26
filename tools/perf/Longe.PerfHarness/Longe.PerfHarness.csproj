@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../host/Longe.Core/Longe.Core.csproj" />
+    <ProjectReference Include="../../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
+    <ProjectReference Include="../../../runtime/workbench/Longe.Agent.Core/Longe.Agent.Core.csproj" />
+    <ProjectReference Include="../../../runtime/worker/Longe.Worker/Longe.Worker.csproj" />
+  </ItemGroup>
+</Project>
