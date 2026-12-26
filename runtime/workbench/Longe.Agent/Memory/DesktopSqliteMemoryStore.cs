@@ -337,6 +337,15 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
+    private const string SelectMemoryById = """
+        SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+               category, content, content_sha256, pinned, pin_order, source_session_id,
+               source_seq, sensitivity_level, auto_saved, time_zone_id, origin_anchors_json,
+               status, superseded_by, consolidation_batch_id, archived_at_utc, tokens_text,
+               created_at_utc, updated_at_utc
+        FROM memories WHERE memory_id = $id;
+        """;
+
     public Task<MemoryRecord?> GetMemoryByIdAsync(string memoryId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -346,14 +355,7 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             if (conn is null) return Task.FromResult<MemoryRecord?>(null);
 
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                       category, content, content_sha256, pinned, pin_order, source_session_id,
-                       source_seq, sensitivity_level, auto_saved, time_zone_id, origin_anchors_json,
-                       status, superseded_by, consolidation_batch_id, archived_at_utc, tokens_text,
-                       created_at_utc, updated_at_utc
-                FROM memories WHERE memory_id = $id;
-                """;
+            cmd.CommandText = SelectMemoryById;
             cmd.Parameters.AddWithValue("$id", memoryId);
             using var reader = cmd.ExecuteReader();
             return Task.FromResult(reader.Read() ? ReadMemory(reader) : null);
@@ -750,13 +752,13 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                         {
                             using var check = conn.CreateCommand();
                             check.Transaction = tx;
-                            check.CommandText = "SELECT status, pinned, content_sha256 FROM memories WHERE memory_id = $id;";
+                            check.CommandText = SelectMemoryById;
                             check.Parameters.AddWithValue("$id", exp.MemoryId);
                             using var r = check.ExecuteReader();
-                            if (!r.Read() ||
-                                !string.Equals(r.GetString(0), "active", StringComparison.OrdinalIgnoreCase) ||
-                                r.GetInt32(1) != 0 ||
-                                !string.Equals(r.GetString(2), exp.ExpectedContentSha256, StringComparison.Ordinal))
+                            var live = r.Read() ? ReadMemory(r) : null;
+                            if (live is not { Status: MemoryLifecycleStatus.Active, Pinned: false } ||
+                                live.ContentSha256 != exp.ExpectedContentSha256 ||
+                                exp.Original is not null && live != exp.Original)
                             {
                                 r.Close();
                                 tx.Rollback();

@@ -170,14 +170,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return original.Export();
     }
 
-    public object Invoke(string operation,JsonElement input,bool trusted)
+    private void AuthorizeOperation(string operation,bool trusted)
     {
         // D-88, R-1. Authorize every invocation against the Port 6 default-deny operation whitelist
         // instead of relying on an opaque boolean gate alone.
         if (!DesktopOperationPolicy.TryMap(operation,trusted,out var actor,out var opKind) ||
             !operationAuthorizer.IsAllowed(actor,opKind))
             throw new DeskError("DENIED");
+    }
+
+    public object Invoke(string operation,JsonElement input,bool trusted)
+    {
+        AuthorizeOperation(operation,trusted);
         if (Browses(operation,trusted)) return Browse(operation,input);
+        if (!trusted && operation=="memoryMaintain" && input.Input<MemoryMaintainInput>() is { Action:"consolidate" } request)
+            return RunConsolidationAsync(request,CancellationToken.None).GetAwaiter().GetResult();
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
@@ -858,6 +865,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             deskState=DeskState.Draining;
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             CancelAllColdReviews();
+            foreach (var run in consolidations.Values.ToArray()) run.Revoke();
             CancelAllHostVerifies();
             uploads.Clear();
             tasks=workers.ToArray();

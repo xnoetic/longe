@@ -14,6 +14,8 @@ import Formal.Liupei
 import Formal.LiupeiVectors
 import Formal.Storage
 import Formal.StorageVectors
+import Formal.MemorySelection
+import Formal.MemorySelectionVectors
 import Formal.LiupeiReins
 import Formal.LiupeiReinsVectors
 import Formal.Admission

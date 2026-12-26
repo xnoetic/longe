@@ -154,6 +154,10 @@ public sealed class MemoryPromptProjector(
     public static MemorySnapshotRef ToSnapshotRefWithRender(MemoryRecord mem) =>
         new(mem.MemoryId, mem.UpdatedAtUtc, mem.ContentSha256, mem.SensitivityLevel, ComputeRenderSha256(mem));
 
+    internal static bool IsPostSummary(long sequence, long? summary) => !summary.HasValue || sequence > summary.Value;
+
+    internal static bool ShouldAppendPin(IReadOnlySet<string> replayed, string id) => !replayed.Contains(id);
+
     public async Task<MemoryProjectionResult> ProjectTurnAsync(
         MemoryProjectionRequest request,
         CancellationToken ct = default)
@@ -184,8 +188,11 @@ public sealed class MemoryPromptProjector(
 
         // Probes P3 & W1 / R-4 §5: Drop ALL snapshots at or before LastCompactionSummarySeq!
         // Pre-compaction recalls are gone after compaction, and Pinned Core will be cleanly re-frozen in Step 2.
+        var boundary = request.PlannedCompactionSummarySeq is { } planned
+            ? Math.Max(planned, request.LastCompactionSummarySeq ?? 0)
+            : request.LastCompactionSummarySeq;
         var activeSnapshots = request.PriorSnapshots
-            .Where(s => !request.LastCompactionSummarySeq.HasValue || s.SequenceNumber > request.LastCompactionSummarySeq.Value)
+            .Where(s => IsPostSummary(s.SequenceNumber, boundary))
             .OrderBy(s => s.SequenceNumber)
             .ToArray();
 
@@ -204,6 +211,9 @@ public sealed class MemoryPromptProjector(
         // ====================================================================
         var replayedBlocks = new List<ReplayedSnapshotBlock>(activeSnapshots.Length);
         var skippedHighSensIds = new HashSet<string>(StringComparer.Ordinal);
+        // Legacy histories can already contain both copies. Keep the earliest
+        // eligible reference in place. An invalid reference never shadows a live one.
+        var replayedIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var snap in activeSnapshots)
         {
@@ -241,7 +251,8 @@ public sealed class MemoryPromptProjector(
 
                 if (MemoryPolicyDecisions.CanReplaySnapshotItem(request.Mode, check))
                 {
-                    surviving.Add(live!);
+                    if (replayedIds.Add(entry.MemoryId)) surviving.Add(live!);
+                    else evictedCount++;
                 }
                 else
                 {
@@ -306,7 +317,6 @@ public sealed class MemoryPromptProjector(
             }
         }
 
-        var replayedPinnedIds = new HashSet<string>(StringComparer.Ordinal);
         var dedupIds = new HashSet<string>(StringComparer.Ordinal);
         var highestSensitivity = SensitivityLevel.Public;
         var pinnedBytesUsed = 0;
@@ -322,8 +332,6 @@ public sealed class MemoryPromptProjector(
             {
                 highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, mem.SensitivityLevel);
                 dedupIds.Add(mem.MemoryId);
-                if (blk.Kind == MemorySnapshotKind.Pinned)
-                    replayedPinnedIds.Add(mem.MemoryId);
             }
         }
 
@@ -373,7 +381,9 @@ public sealed class MemoryPromptProjector(
 
         foreach (var pin in eligiblePinned)
         {
-            if (replayedPinnedIds.Contains(pin.MemoryId))
+            // A recalled line remains exactly where it appeared before pinning.
+            // Only post-budget survivors suppress a fresh pinned block.
+            if (!ShouldAppendPin(dedupIds, pin.MemoryId))
                 continue;
 
             var lineBytes = CoreDigest.Utf8ByteCount(FormatMemoryLine(pin));
@@ -428,12 +438,14 @@ public sealed class MemoryPromptProjector(
         foreach (var hit in retrieval.Hits)
         {
             var mem = hit.Record;
+            if (dedupIds.Contains(mem.MemoryId)) continue;
             var lineBytes = CoreDigest.Utf8ByteCount(FormatMemoryLine(mem));
             if (lineBytes > remainingRecallContentBytes)
             {
                 skippedBudgetCount++;
                 continue;
             }
+            dedupIds.Add(mem.MemoryId);
             selectedRecall.Add(mem);
             remainingRecallContentBytes -= lineBytes;
             highestSensitivity = SensitivityPolicy.Raise(highestSensitivity, mem.SensitivityLevel);

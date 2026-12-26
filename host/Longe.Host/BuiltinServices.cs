@@ -412,6 +412,8 @@ internal sealed class BuiltinServices : IApplicationServices
         public object Invoke(string operation,JsonElement input,bool trusted)=>bound.Desk.Invoke(operation,input,trusted);
         public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>bound.Desk.SuggestAsync(grant,line,token);
         public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>bound.Desk.UsageAsync(input,token);
+        public Task<object> ConsolidateMemoryAsync(JsonElement input,CancellationToken token)=>
+            bound.Desk.ConsolidateMemoryAsync(input,token);
         public ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref disposed,1)!=0) return ValueTask.CompletedTask;

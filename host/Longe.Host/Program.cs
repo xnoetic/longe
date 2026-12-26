@@ -112,7 +112,7 @@ try
     app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
     app.MapGet("/api/history/{key}", async (string key) =>
         Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));
-    app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
+    app.MapPost("/api/service",async (ServiceRequest call,CancellationToken token) => Results.Json(await center.InvokeAsync(call,token)));
     app.MapPost("/api/authority",async (ServiceRequest call,HttpRequest request) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui" || call.Operation is "picker" or "usage") throw new HostError("DENIED",403);

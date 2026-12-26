@@ -14,7 +14,12 @@ public sealed record MemoryQueryFilter(
 
 public sealed record ConsolidationSourceExpectation(
     string MemoryId,
-    string ExpectedContentSha256);
+    string ExpectedContentSha256)
+{
+    // Internal, in-memory CAS snapshot. Normalized text alone cannot detect
+    // a concurrent sensitivity, category, scope or formatting change.
+    internal MemoryRecord? Original { get; init; }
+}
 
 public sealed record ConsolidationBatchCommit(
     string BatchId,
@@ -255,7 +260,8 @@ public sealed record MemoryProjectionRequest(
     DateTimeOffset? AsOfUtc = null,
     SensitivityLevel SessionWatermark = SensitivityLevel.Public,
     SensitivityLevel CurrentTurnUserInputSensitivity = SensitivityLevel.Public,
-    SensitivityLevel CurrentTurnMaxAttachmentSensitivity = SensitivityLevel.Public);
+    SensitivityLevel CurrentTurnMaxAttachmentSensitivity = SensitivityLevel.Public,
+    long? PlannedCompactionSummarySeq = null);
 
 public sealed record ReplayedSnapshotBlock(
     long SequenceNumber,

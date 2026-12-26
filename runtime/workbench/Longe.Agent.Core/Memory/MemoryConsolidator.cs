@@ -26,6 +26,14 @@ public interface IConsolidationClusterMerger
         CancellationToken ct = default);
 }
 
+// R-7 (#284). A host with revocable authority can interlock *starting* a
+// concrete send or transaction with its lease. Never await the model inside it.
+internal interface IConsolidationBoundary
+{
+    Task<T> StartAsync<T>(IReadOnlyList<MemoryRecord> sources, bool modelRequest,
+        Func<Task<T>> begin, CancellationToken ct);
+}
+
 public sealed class MemoryConsolidator(
     IMemoryStorePort store,
     IConsolidationClusterMerger? clusterMerger = null,
@@ -36,11 +44,17 @@ public sealed class MemoryConsolidator(
     public const string ErrorRestoreLifoRequired = "RESTORE_LIFO_REQUIRED";
     public const string ErrorRestoreConfirmationRequired = "RESTORE_CONFIRMATION_REQUIRED";
     public const string ErrorConsolidationStale = "CONSOLIDATION_STALE";
+    internal const string StaleMessage = "整理期间有记忆被修改、置顶或删除，本次整理已取消。请刷新后重试。";
     public const double ClusterSimilarityThreshold = 0.40;
 
+    internal IConsolidationBoundary? Boundary { get; init; }
     private readonly IMemoryStorePort store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IConsolidationClusterMerger? clusterMerger = clusterMerger;
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+    // Phase one preserves category-dependent retention, decay and rendering.
+    internal static (MemoryCategory Category, string Content) DedupKey(MemoryCategory category, string content) =>
+        (category, MemoryContentDigest.NormalizeWhitespace(content));
 
     private sealed record PlannedUnit(
         MemoryRecord Representative,
@@ -105,7 +119,7 @@ public sealed class MemoryConsolidator(
         // Preserves latest UpdatedAtUtc/CreatedAtUtc/OriginAnchors (Probe P6).
         // ====================================================================
         var duplicateGroups = eligible
-            .GroupBy(m => MemoryContentDigest.NormalizeWhitespace(m.Content), StringComparer.Ordinal)
+            .GroupBy(m => DedupKey(m.Category, m.Content))
             .ToArray();
 
         foreach (var group in duplicateGroups)
@@ -222,9 +236,13 @@ public sealed class MemoryConsolidator(
                 string? mergedContent;
                 try
                 {
-                    mergedContent = await clusterMerger.MergeClusterAsync(cluster, mergedLevel, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    Task<string?> Begin() => clusterMerger.MergeClusterAsync(cluster, mergedLevel, ct);
+                    mergedContent = await (Boundary is null ? Begin() :
+                        Boundary.StartAsync(flattenedSources, true, Begin, ct)).ConfigureAwait(false);
                 }
-                catch (Exception) when (!ct.IsCancellationRequested)
+                catch (Exception error) when (Boundary is null && !ct.IsCancellationRequested &&
+                    error is not (OperationCanceledException or OutOfMemoryException))
                 {
                     // Skip failed cluster cleanly; Phase 1 dedups and other clusters remain intact.
                     continue;
@@ -287,7 +305,7 @@ public sealed class MemoryConsolidator(
                     SupersededMemoryIds: flattenedSources.Select(m => m.MemoryId).ToArray(),
                     ArchivedAtUtc: nowUtc,
                     ExpectedSources: flattenedSources
-                        .Select(m => new ConsolidationSourceExpectation(m.MemoryId, m.ContentSha256))
+                        .Select(m => new ConsolidationSourceExpectation(m.MemoryId, m.ContentSha256) { Original = m })
                         .ToArray()));
 
                 foreach (var rep in cluster)
@@ -311,7 +329,7 @@ public sealed class MemoryConsolidator(
                     SupersededMemoryIds: unit.OriginalSources.Select(m => m.MemoryId).ToArray(),
                     ArchivedAtUtc: nowUtc,
                     ExpectedSources: unit.OriginalSources
-                        .Select(m => new ConsolidationSourceExpectation(m.MemoryId, m.ContentSha256))
+                        .Select(m => new ConsolidationSourceExpectation(m.MemoryId, m.ContentSha256) { Original = m })
                         .ToArray()));
             }
 
@@ -321,7 +339,11 @@ public sealed class MemoryConsolidator(
         // Commit ALL planned dedups and merges in ONE atomic transaction with optimistic concurrency checks.
         if (commits.Count > 0)
         {
-            var committed = await store.CommitConsolidationBatchesAsync(commits, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            Task<bool> Commit() => store.CommitConsolidationBatchesAsync(commits, ct);
+            var committed = await (Boundary is null ? Commit() : Boundary.StartAsync(
+                commits.SelectMany(c => c.ExpectedSources!).Select(e => e.Original!).ToArray(),
+                false, Commit, ct)).ConfigureAwait(false);
             if (!committed)
             {
                 return new ConsolidationResult(
@@ -333,7 +355,7 @@ public sealed class MemoryConsolidator(
                     ExpiredStatusMemoryIds: [],
                     SkippedHighSensitivityClusterCount: skippedHighSensClusters,
                     ErrorCode: ErrorConsolidationStale,
-                    ErrorMessage: "整理期间部分源记忆已被修改、置顶或删除，本次整理已取消，请重试（R-7）。");
+                    ErrorMessage: StaleMessage);
             }
         }
 
