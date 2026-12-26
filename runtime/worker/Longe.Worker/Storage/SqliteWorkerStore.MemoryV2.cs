@@ -750,13 +750,13 @@ public sealed partial class SqliteWorkerStore
             return list;
         }
 
-        public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
+        public Task<bool> CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
             CommitConsolidationRestoresAsync([restore], ct);
 
-        public async Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
+        public async Task<bool> CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(restores);
-            if (restores.Count == 0) return;
+            if (restores.Count == 0) return true;
 
             await owner.InitializeAsync(ct).ConfigureAwait(false);
             await owner.writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -785,7 +785,7 @@ public sealed partial class SqliteWorkerStore
 
                 foreach (var restore in restores)
                 {
-                    if (restore.DeleteMergedProduct && !string.IsNullOrWhiteSpace(restore.MergedMemoryId))
+                    if (restore.ExpectedMergedUpdatedAtUtc is { } expected)
                     {
                         await using (var delVec = conn.CreateCommand())
                         {
@@ -797,9 +797,13 @@ public sealed partial class SqliteWorkerStore
                         await using (var delMerged = conn.CreateCommand())
                         {
                             delMerged.Transaction = tx;
-                            delMerged.CommandText = "DELETE FROM memories WHERE memory_id = $id;";
+                            delMerged.CommandText = """
+                                DELETE FROM memories
+                                WHERE memory_id = $id AND undone = 0 AND status = 'active' AND updated_at_utc = $expected;
+                                """;
                             delMerged.Parameters.AddWithValue("$id", restore.MergedMemoryId);
-                            await delMerged.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                            delMerged.Parameters.AddWithValue("$expected", FormatUtc(expected));
+                            if (await delMerged.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1) return false;
                         }
                     }
 
@@ -814,15 +818,19 @@ public sealed partial class SqliteWorkerStore
                                 superseded_by = NULL,
                                 consolidation_batch_id = NULL,
                                 archived_at_utc = NULL
-                            WHERE memory_id = $id AND consolidation_batch_id = $batch;
+                            WHERE memory_id = $id AND undone = 0 AND status = 'archived_superseded'
+                              AND consolidation_batch_id = $batch AND superseded_by = $product
+                              AND NOT EXISTS (SELECT 1 FROM memories WHERE memory_id = $product);
                             """;
                         upd.Parameters.AddWithValue("$id", srcId);
                         upd.Parameters.AddWithValue("$batch", restore.BatchId);
-                        await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                        upd.Parameters.AddWithValue("$product", restore.MergedMemoryId);
+                        if (await upd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1) return false;
                     }
                 }
 
                 await tx.CommitAsync(ct).ConfigureAwait(false);
+                return true;
             }
             finally
             {

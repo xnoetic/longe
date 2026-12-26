@@ -487,13 +487,15 @@ public sealed class MemoryConsolidator(
             restores.Add(new ConsolidationRestoreCommit(
                 BatchId: request.BatchId,
                 MergedMemoryId: mergedId,
-                DeleteMergedProduct: liveMergedMap.ContainsKey(mergedId),
+                ExpectedMergedUpdatedAtUtc: liveMergedMap.GetValueOrDefault(mergedId)?.UpdatedAtUtc,
                 RestoreSourceMemoryIds: sourceIds,
                 RestoredAtUtc: nowUtc));
             totalRestored += sourceIds.Length;
         }
 
-        await store.CommitConsolidationRestoresAsync(restores, ct).ConfigureAwait(false);
+        if (!await store.CommitConsolidationRestoresAsync(restores, ct).ConfigureAwait(false))
+            return new ConsolidationRestoreResult(Succeeded: false, RestoredCount: 0,
+                ErrorCode: ErrorConsolidationStale, ErrorMessage: "记忆已更改，本次未还原。请刷新后重新核对。");
         return new ConsolidationRestoreResult(Succeeded: true, RestoredCount: totalRestored);
     }
 

@@ -26,7 +26,7 @@ public sealed record ConsolidationBatchCommit(
 public sealed record ConsolidationRestoreCommit(
     string BatchId,
     string MergedMemoryId,
-    bool DeleteMergedProduct,
+    DateTimeOffset? ExpectedMergedUpdatedAtUtc,
     IReadOnlyList<string> RestoreSourceMemoryIds,
     DateTimeOffset RestoredAtUtc);
 
@@ -80,9 +80,10 @@ public interface IMemoryStorePort
     /// <summary>
     /// Atomically restores superseded source memories to Active and removes/reverts the merged product (R-7 §3).
     /// </summary>
-    Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default);
-    /// <summary>Atomically restores all groups of a consolidation batch in one transaction (R-7 §3).</summary>
-    Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default);
+    Task<bool> CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default);
+    /// <summary>R-7 §3. Return false and roll back all groups if a product or source changed
+    /// after preflight. A null expected version requires an absent product.</summary>
+    Task<bool> CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default);
     /// <summary>Physically purges soft-archived records whose archived_at_utc is older than cutoffUtc (30-day retention).</summary>
     Task<int> PurgeExpiredArchivesAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default);
 

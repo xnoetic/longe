@@ -864,22 +864,22 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
-    public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
+    public Task<bool> CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
         CommitConsolidationRestoresAsync([restore], ct);
 
-    public Task CommitConsolidationRestoresAsync(
+    public Task<bool> CommitConsolidationRestoresAsync(
         IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (restores.Count == 0) return Task.CompletedTask;
+        if (restores.Count == 0) return Task.FromResult(true);
         lock (sync)
         {
-            ExecuteWrite(conn =>
+            var restored = ExecuteWrite(conn =>
             {
                 using var tx = conn.BeginTransaction();
                 foreach (var restore in restores)
                 {
-                    if (restore.DeleteMergedProduct)
+                    if (restore.ExpectedMergedUpdatedAtUtc is { } expected)
                     {
                         using (var v = conn.CreateCommand())
                         {
@@ -891,9 +891,13 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                         using (var del = conn.CreateCommand())
                         {
                             del.Transaction = tx;
-                            del.CommandText = "DELETE FROM memories WHERE memory_id = $id;";
+                            del.CommandText = """
+                                DELETE FROM memories
+                                WHERE memory_id = $id AND status = 'active' AND updated_at_utc = $expected;
+                                """;
                             del.Parameters.AddWithValue("$id", restore.MergedMemoryId);
-                            del.ExecuteNonQuery();
+                            del.Parameters.AddWithValue("$expected", FormatUtc(expected));
+                            if (del.ExecuteNonQuery() != 1) return false;
                         }
                     }
                     foreach (var srcId in restore.RestoreSourceMemoryIds)
@@ -907,16 +911,20 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                                 superseded_by = NULL,
                                 consolidation_batch_id = NULL,
                                 archived_at_utc = NULL
-                            WHERE memory_id = $id;
+                            WHERE memory_id = $id AND status = 'archived_superseded'
+                              AND consolidation_batch_id = $batch AND superseded_by = $product
+                              AND NOT EXISTS (SELECT 1 FROM memories WHERE memory_id = $product);
                             """;
                         upd.Parameters.AddWithValue("$id", srcId);
-                        upd.ExecuteNonQuery();
+                        upd.Parameters.AddWithValue("$batch", restore.BatchId);
+                        upd.Parameters.AddWithValue("$product", restore.MergedMemoryId);
+                        if (upd.ExecuteNonQuery() != 1) return false;
                     }
                 }
                 tx.Commit();
                 return true;
             });
-            return Task.CompletedTask;
+            return Task.FromResult(restored);
         }
     }
 

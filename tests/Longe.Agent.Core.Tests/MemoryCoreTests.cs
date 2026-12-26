@@ -579,16 +579,26 @@ public sealed class MemoryCoreTests
             return Task.FromResult<IReadOnlyList<MemoryRecord>>(items);
         }
 
-        public Task CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
+        public Task<bool> CommitConsolidationRestoreAsync(ConsolidationRestoreCommit restore, CancellationToken ct = default) =>
             CommitConsolidationRestoresAsync([restore], ct);
 
-        public Task CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
+        public Task<bool> CommitConsolidationRestoresAsync(IReadOnlyList<ConsolidationRestoreCommit> restores, CancellationToken ct = default)
         {
             lock (storeLock)
             {
                 foreach (var restore in restores)
                 {
-                    if (restore.DeleteMergedProduct)
+                    Memories.TryGetValue(restore.MergedMemoryId, out var product);
+                    if (product?.UpdatedAtUtc != restore.ExpectedMergedUpdatedAtUtc ||
+                        product is { Status: not MemoryLifecycleStatus.Active } ||
+                        restore.RestoreSourceMemoryIds.Any(id => !Memories.TryGetValue(id, out var source) ||
+                            source.Status != MemoryLifecycleStatus.ArchivedSuperseded ||
+                            source.ConsolidationBatchId != restore.BatchId || source.SupersededBy != restore.MergedMemoryId))
+                        return Task.FromResult(false);
+                }
+                foreach (var restore in restores)
+                {
+                    if (restore.ExpectedMergedUpdatedAtUtc is not null)
                     {
                         Memories.TryRemove(restore.MergedMemoryId, out _);
                         Vectors.TryRemove(restore.MergedMemoryId, out _);
@@ -609,7 +619,7 @@ public sealed class MemoryCoreTests
                     }
                 }
             }
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
 
         public Task<int> PurgeExpiredArchivesAsync(DateTimeOffset cutoffUtc, CancellationToken ct = default)

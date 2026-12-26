@@ -6,6 +6,40 @@ namespace Longe.Agent.Tests;
 
 public sealed partial class DesktopMemoryTests
 {
+    // R-7 §3. Interleave an edit and a source deletion between preflight and commit.
+    [Fact]
+    public async Task DesktopRestoreCannotOverwriteAnEditOrLoseAnArchivedSource()
+    {
+        await using var h = new DesktopHarness(new ScriptedModel("loop", "回环", false));
+        var session = h.CreateSession();
+        string Add() => h.Call("memorySave", new { action = "create", session, content = "合成还原测试记录 M285", scopeKind = "global" })
+            .GetProperty("memory").GetProperty("memoryId").GetString()!;
+        var first = Add();
+        var second = Add();
+        var batch = h.Call("memoryMaintain", new { action = "consolidate", session, scopeKind = "global" })
+            .GetProperty("batchId").GetString()!;
+        using var store = new DesktopSqliteMemoryStore(h.Store, h.Gate);
+        var source = Assert.IsType<MemoryRecord>(await store.GetMemoryByIdAsync(first));
+        var product = Assert.IsType<MemoryRecord>(await store.GetMemoryByIdAsync(source.SupersededBy!));
+        var plan = new ConsolidationRestoreCommit(batch, product.MemoryId, product.UpdatedAtUtc,
+            [first, second], DateTimeOffset.UtcNow);
+        var result = h.Call("memorySave", new { action = "update", session, memoryId = product.MemoryId, pinned = true });
+        Assert.True(result.GetProperty("ok").GetBoolean());
+        var edited = Assert.IsType<MemoryRecord>(await store.GetMemoryByIdAsync(product.MemoryId));
+        Assert.True(edited.Pinned);
+        Assert.False(await store.CommitConsolidationRestoresAsync([plan]));
+        Assert.Equal(edited, await store.GetMemoryByIdAsync(product.MemoryId));
+        Assert.Equal(source, await store.GetMemoryByIdAsync(first));
+
+        // Even a fresh product version cannot authorize a partial restore.
+        Assert.True(await store.DeleteMemoryPermanentlyAsync(second));
+        Assert.False(await store.CommitConsolidationRestoresAsync(
+            [plan with { ExpectedMergedUpdatedAtUtc = edited.UpdatedAtUtc }]));
+        Assert.Equal(edited, await store.GetMemoryByIdAsync(product.MemoryId));
+        Assert.Equal(source, await store.GetMemoryByIdAsync(first));
+        Assert.Null(await store.GetMemoryByIdAsync(second));
+    }
+
     [Fact]
     public async Task ArchiveRejectsEdits_RestorePreservesOriginal_AndCascadePurgesTwoBatches()
     {

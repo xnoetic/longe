@@ -113,6 +113,38 @@ public sealed class MemoryLifetimeTests
         }
     }
 
+    // R-7 §3. A plan from an earlier read cannot drop a later edit or restore part of a batch.
+    [Fact]
+    public async Task WorkerRestoreCannotOverwriteAnEditOrLoseAnArchivedSource()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        await host.SeedAccountAsync(Owner.TenantId, Owner.AccountId);
+        var token = host.IssueDataToken(Owner.TenantId, Owner.ClientAppId, Owner.AccountId);
+        var (_, first) = await SaveAsync(host, token);
+        var (_, second) = await SaveAsync(host, token);
+        var batch = await MergeAsync(host, token);
+        var store = host.Store.UnifiedMemories;
+        var source = Assert.IsType<MemoryRecord>(await store.GetMemoryByIdAsync(first));
+        var product = Assert.IsType<MemoryRecord>(await store.GetMemoryByIdAsync(source.SupersededBy!));
+        var plan = new ConsolidationRestoreCommit(batch, product.MemoryId, product.UpdatedAtUtc,
+            [first, second], DateTimeOffset.UtcNow);
+        using var response = await host.SendAsync(HttpMethod.Patch, $"/v1/memories/{product.MemoryId}", token, new { pinned = true });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var edited = Assert.IsType<MemoryRecord>(await store.GetMemoryByIdAsync(product.MemoryId));
+        Assert.True(edited.Pinned);
+        Assert.False(await store.CommitConsolidationRestoresAsync([plan]));
+        Assert.Equal(edited, await store.GetMemoryByIdAsync(product.MemoryId));
+        Assert.Equal(source, await store.GetMemoryByIdAsync(first));
+
+        // Even a fresh product version cannot authorize a partial restore.
+        Assert.True(await store.DeleteMemoryPermanentlyAsync(second));
+        Assert.False(await store.CommitConsolidationRestoresAsync(
+            [plan with { ExpectedMergedUpdatedAtUtc = edited.UpdatedAtUtc }]));
+        Assert.Equal(edited, await store.GetMemoryByIdAsync(product.MemoryId));
+        Assert.Equal(source, await store.GetMemoryByIdAsync(first));
+        Assert.Null(await store.GetMemoryByIdAsync(second));
+    }
+
     [Fact]
     public async Task ArchivedRows_AreImmutableAtHttpAndStorageBoundaries_AndRestoreOriginalValues()
     {
