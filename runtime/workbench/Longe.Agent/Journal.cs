@@ -149,13 +149,13 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         if (LocalPathProbe.InspectKind(events)==LocalPathEntryKind.RegularFile) File.Delete(events);
     }
 
-    internal Conversation Create(string id,bool tutorial=false,Conversation? project=null)
+    internal Conversation Create(string id,bool tutorial=false,Conversation? project=null,bool incognito=false)
     {
         Own();
         if (LocalPathProbe.InspectKind(FileAt(id))!=null)
         {
             var existing=Read(id);
-            if (existing.Origin!=null || existing.Tutorial!=tutorial || existing.Events[0].Item.Workspace!=project?.Workspace)
+            if (existing.Origin!=null || existing.Tutorial!=tutorial || existing.Incognito!=incognito || existing.Events[0].Item.Workspace!=project?.Workspace)
                 throw new DeskError("CONFLICT");
             return existing;
         }
@@ -163,7 +163,8 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         var session=new Conversation(id);
         // A project shortcut copies its opaque scope and label only. No material, model or grant.
         Append(session,new Note("created",Model:tutorial ? "practice" : "",
-            Workspace:project?.Workspace,Project:project?.Project));
+            Workspace:project?.Workspace,Project:project?.Project,
+            Incognito:incognito ? true : null));
         return session;
     }
 
@@ -188,7 +189,9 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         var title=string.Concat(source.Title.EnumerateRunes().Take(72))+" · 分支";
         var origin=new Branch(source.Id,through,Math.Min(through,revoked),title);
         var created=new Note("created",Model:source.Tutorial ? "practice" : "",
-            Workspace:source.Workspace.Length==0 ? null : source.Workspace,Project:source.Project,Origin:origin);
+            Workspace:source.Workspace.Length==0 ? null : source.Workspace,Project:source.Project,Origin:origin,
+            Incognito:source.Incognito ? true : null,
+            Watermark:source.WatermarkLevel!=Longe.Agent.Core.Ports.SensitivityLevel.Public ? source.WatermarkLevel : null);
         using var output=new MemoryStream();
         var child=new Conversation(id);
         foreach (var e in source.Events.Take((int)through))

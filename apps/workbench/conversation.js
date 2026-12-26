@@ -101,6 +101,7 @@ function removePendingSend(sendKey){
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
+  if(e.kind==='memorySaved'||e.kind==='memoryProposed'||e.kind==='memoryNotice')return renderMemoryInlineEvent(entry)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
@@ -258,6 +259,7 @@ function renderEvent(entry,replay=false){
   if(e.kind==='accepted'&&e.request){
     const existing=$('record').querySelector(':scope > [data-send-key="'+CSS.escape(e.request)+'"]')
     if(existing){
+      if(!existing.hasAttribute('data-delivery-state'))return
       existing.id='event-'+entry.seq
       existing.dataset.kind=e.kind
       if(e.task)existing.dataset.task=e.task

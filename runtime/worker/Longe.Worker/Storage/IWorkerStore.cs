@@ -1,3 +1,4 @@
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
 
@@ -10,6 +11,7 @@ namespace Longe.Worker.Storage;
 public interface IWorkerStore
 {
     WorkerDatabaseProvider Provider { get; }
+    IMemoryStorePort UnifiedMemories { get; }
 
     Task InitializeAsync(CancellationToken ct = default);
 
@@ -98,6 +100,17 @@ public interface IWorkerStore
         string sessionId,
         long afterSeq = 0,
         CancellationToken ct = default);
+    async Task<IReadOnlyDictionary<string, IReadOnlyList<WorkerSessionEntryRecord>>> GetEntriesForSessionsAsync(
+        IReadOnlyList<string> sessionIds,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, IReadOnlyList<WorkerSessionEntryRecord>>(StringComparer.Ordinal);
+        if (sessionIds is null || sessionIds.Count == 0)
+            return result;
+        foreach (var sid in sessionIds.Distinct(StringComparer.Ordinal))
+            result[sid] = await GetEntriesAsync(sid, afterSeq: 0, ct).ConfigureAwait(false);
+        return result;
+    }
     Task<WorkerSessionEntryRecord?> GetEntryBySeqAsync(
         string sessionId,
         long seq,

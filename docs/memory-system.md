@@ -101,7 +101,7 @@ flowchart LR
 | **硬隔离主键** | `(LocalProfile, Scope)`，其中 `Scope` 为 `Global` 或 `Project(ProjectIdentity)` | `(TenantId, ClientAppId, AccountId)`（严格延续 Worker R-1 与 D-90 Q2，任何开关下永不跨客户端） |
 | **单轮允许读取范围** | 绑定项目 P 时：`Global ∪ Project(P)`；未绑定项目时：仅 `Global`。**项目 Q 的记忆绝不召回进项目 P** | 仅当前 `(TenantId, ClientAppId, AccountId)` 内记忆；分区内允许附带可选业务域标签做排序加权，不做跨端穿透 |
 | **项目身份绑定** | 严格复用工作台 R-12 / D-24 项目身份摘要（[ProjectFiles.cs](../runtime/workbench/Longe.Agent/ProjectFiles.cs) 按规范化目录路径与 `LocalPathProbe` 文件系统身份算出的稳定摘要）：移除项目授权后停止自动召回，用户仍可在记忆页查看、导出或删除；**重新授权同一目录时自动重新挂回原项目记忆，不产生孤儿域** | 不适用（由 `ClientAppId` 与会话来源标识承担域隔离） |
-| **模型出域信任级别映射** | 接入 `Longe.Agent.Core` 同一套 `EgressTrustLevel` 契约：本机练习或回环端点（`!External` 或 `IsLoopback`）映射为 `InternalOnly`（收至绝密）；外部云端提供方默认映射为 `ExternalByok`（仅收公开），用户可在模型配置页为受信任私有/企业云显式标注 `StandardCloud`（收至内部）或 `InternalOnly`；智能路由模型组取全部底层来源最低级别，每次发送前按实际选中来源重判。桌面记忆默认 `Public`，显式标高或源自高敏会话的记忆按同一水位门禁拦截 | 沿用 Worker R-7（D-91）：各实际来源标 `internal-only` / `standard-cloud` / `external-byok`，逻辑别名取最低值并按实际来源重判 |
+| **模型出域信任级别映射** | 接入 `Longe.Agent.Core` 同一套 `EgressTrustLevel` 契约：**用户显式配置的 `egressTrustLevel` 一律优先遵循**（例如回环代理 `LiteLLM Proxy` 显式设为 `ExternalByok`）；仅在未显式配置时，本机练习或回环端点（`!External` 或 `IsLoopback`）默认映射为 `InternalOnly`（收至绝密），外部云端默认 `ExternalByok`（仅收公开）；智能路由模型组取全部底层来源最低级别，每次发送前按实际选中来源重判。桌面记忆默认 `Public`，显式标高或源自高敏会话的记忆按同一水位门禁拦截（D-107） | 沿用 Worker R-7（D-91）：各实际来源标 `internal-only` / `standard-cloud` / `external-byok`，逻辑别名取最低值并按实际来源重判 |
 | **无痕会话** | 不读、不写、不产生待确认建议、不被过往会话检索命中 | 沿用 Worker R-3 §1：不读、不写、不产生待确认建议、不被过往会话检索命中 |
 | **冷复核与六辔冷读** | 沿用 D-85 / D-98：剥离全部置顶记忆、历史召回快照与待确认建议 | 沿用 D-90 Q3 / R-3 §4 / R-13：剥离全部置顶记忆、历史召回快照与待确认建议 |
 
@@ -176,7 +176,7 @@ flowchart LR
 
 用户在桌面工作台或服务端嵌入式工作台的「记忆管理」页随时查看全部 `Active` 记忆、`PendingCandidate` 建议与 30 天软归档，支持手动新增、编辑、切换置顶、切换类别、按范围导出 JSON/Markdown、物理删除、一键还原归档、开启/关闭自动记忆。
 
-- 若用户在管理页手动把一条记忆关联到某个高敏会话，其敏感水位至少继承该会话水位（沿用 `WorkerMemoryService.CreateManualAsync` 现有行为）。
+- 若用户在管理页手动把一条记忆关联到某个高敏会话，其敏感水位至少继承该会话水位（沿用 `WorkerMemoryService.CreateManualAsync` 现有行为）；对已落盘正式记忆执行普通编辑同样禁止原地降敏（`updated.SensitivityLevel >= existing.SensitivityLevel`，D-107），确需降级须删除后新建。
 - 管理员与平台运维在服务端仍按 Worker R-1 / R-10 **零权限查看**任何用户的正式记忆、待确认建议或整理归档。
 
 ## 5. KV Cache 友好注入与历史快照回放
@@ -189,7 +189,7 @@ flowchart LR
 
 ### 5.2 两层注入结构与预算分配
 
-将系统提示词与个人记忆解耦，总记忆预算继续严守 `min(32 KiB, floor(EffectiveMaxInput × 10%))` 双上限：
+将系统提示词与个人记忆解耦，整份发模载荷中全部在途记忆块（置顶 + 压缩点后历史回放快照 + 当轮动态召回）累计总字节严守 `min(32 KiB, floor(EffectiveMaxInput × 10%))` 双上限（超额优先收紧当轮新召回保前缀缓存，仍超则按最老顺序淘汰历史召回快照，D-107）：
 
 1. **System Prompt 保持静态前缀**：
    - 服务端固定为「第 0 层不可改安全底座 + 第 1 层管理员业务提示词 + 第 2 层常驻技能」（发布前容量试算仍按 R-5 对该固定头校验，与记忆体量解耦）；
@@ -255,7 +255,7 @@ flowchart LR
   - 无痕会话永不建索引、永不返回；
   - **桌面项目范围不由模型参数控制**：默认仅检索「当前绑定项目 + 未绑定项目会话」；是否允许跨项目回查**只能由用户在界面/会话设置中显式勾选并由宿主策略注入，绝不暴露为 `search_past_sessions` 的工具参数让模型自行开启**；
   - 服务端严格受 Worker R-1 / D-90 Q2 约束：`crossClientSessionRead == false` 时仅查本客户端会话；开启时可只读返回他端会话并显式标明 `originClientAppId` 与 `readOnly: true`；
-  - **敏感水位过滤与分区内计数**：仅返回 `session.WatermarkLevel <= currentModel.EffectiveMaxSensitivity` 的会话，跳过的数量通过 `skippedHighSensitivitySessions` 如实告知；该计数**仅统计当前已授权分区与作用域内因水位被跳过的会话数**，绝不统计他项目、他客户端或他账户的会话以防泄露存在性。
+  - **敏感水位过滤、水位回灌与分区内计数**：自动排除当前会话自身，仅返回 `session.WatermarkLevel <= currentModel.EffectiveMaxSensitivity` 的会话，跳过的数量通过 `skippedHighSensitivitySessions` 如实告知；该计数**仅统计当前已授权分区与作用域内因水位被跳过的会话数**，绝不统计他项目、他客户端或他账户的会话以防泄露存在性；命中高敏历史会话返回摘录时，立即单调抬升当前会话水位至 `max(sessionWatermark, maxMatchedSessionWatermark)`（D-107）。
 
 ## 7. 保守整理、冲突消解与 30 天软归档还原链
 
@@ -268,7 +268,7 @@ flowchart LR
 3. **敏感水位单调不降**：任何合并产生的新条目，`SensitivityLevel = max(所有来源条目的 SensitivityLevel)`，绝不允许通过整理把机密/绝密记忆洗白为公开或内部。
 4. **软归档、向量清理与还原前置校验**：
    - 合并生效时（或用户确认整理建议后），原条目移入软归档（状态 `ArchivedSuperseded`，记录 `superseded_by = mergedMemoryId`、`consolidation_batch_id` 与 `archived_at_utc`），保留 30 天；**转入 `ArchivedSuperseded` 时立即删除该条目的 `memory_vectors` 向量行**（且向量查询亦绑定 `memories.status = 'active'`），避免误扫归档向量，若后续还原再按需重建；
-   - **还原前置校验（LIFO 与人工修改保护）**：用户对批次 A 点「还原」时，若批次 A 的合并产物 M 已被更晚批次 B 再次合并（`M.status == ArchivedSuperseded`），程序拒绝跳过批次 B 直接还原 A，并提示须按逆序先还原批次 B；若 M 在批次 A 之后已被用户手动编辑或删除，还原前须显式提示差异并经用户确认，再在同一事务内原子撤销/处理 M 并恢复全部来源条目为 `Active`；
+   - **还原前置校验（LIFO 与人工修改保护）**：用户对批次 A 点「还原」时，若批次 A 的合并产物 M 已被更晚批次 B 再次合并（`M.status == ArchivedSuperseded`），程序拒绝跳过批次 B 直接还原 A，并提示须按逆序先还原批次 B；若 M 在批次 A 之后已被用户手动编辑，还原前须显式提示差异并经用户确认，再在同一事务内原子撤销 M 并恢复全部来源条目为 `Active`；若用户主动删除合并产物 M，按 D-107 与 S-9 同步物理清除其关联的全部软归档源条（含多批链式旧源），不留回收站；
    - 满 30 天由例行清理任务物理清除；服务端账户离职清理（Worker R-9）立即物理清空会话（含快照记录）、`memories`、`memory_candidates`、`memory_archive` 与 `memory_vectors`。
 
 ## 8. 存储模式与向后兼容迁移

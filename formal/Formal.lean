@@ -36,5 +36,13 @@ import Formal.WorkerLifecycle
 import Formal.WorkerLifecycleVectors
 import Formal.Wiring
 import Formal.WiringVectors
+import Formal.AppWorker
+import Formal.AppWorkerVectors
 import Formal.LocalAgent
 import Formal.LocalAgentVectors
+import Formal.MemoryPolicy
+import Formal.MemoryPolicyVectors
+import Formal.WorkOwnership
+import Formal.WorkOwnershipVectors
+import Formal.CharterGate
+import Formal.CharterGateVectors

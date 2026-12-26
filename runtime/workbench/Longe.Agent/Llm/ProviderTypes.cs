@@ -113,6 +113,8 @@ internal sealed record ProviderProfile
     /// <summary>R-9: normal mode only; zero disables automatic retries for this route.</summary>
     public int MaxRetries { get; init; }=5;
     public string? Template { get; init; }
+    /// <summary>M11 R-1 §2 (#215): Optional explicit egress trust tier for private/enterprise cloud endpoints.</summary>
+    public Longe.Agent.Core.Ports.EgressTrustLevel? EgressTrustLevel { get; init; }
     /// <summary>Paused by the user: nothing new is sent to it, the saved key stays.</summary>
     public bool Suspended { get; init; }
     /// <summary>D-66: blocked from every new route, including groups; existing tasks keep working.</summary>

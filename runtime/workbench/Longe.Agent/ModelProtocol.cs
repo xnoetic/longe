@@ -55,7 +55,8 @@ internal static class Contracts
     // R-18, R-28, D-40, #227. Kernel/harness tools exist when explicitly opted into 六辔 or 六辔 Agent with a table source.
     // TurnToolGate returns a fresh copy and TurnSkillGate enforces zero model-callable load_skill tools (R-13/D-70/D-78/D-88).
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
-        ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false)
+        ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false,
+        bool memoryTools=false)
     {
         string[] raw=[
             ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
@@ -63,6 +64,11 @@ internal static class Contracts
             ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
             ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
             ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
+            ..executor=="longe" && dialogue && memoryTools ? new[]{
+                Longe.Agent.Memory.DesktopMemoryTools.SaveMemory,
+                Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory,
+                Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions
+            } : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
             ..executor=="longe" ? project?.Offered ?? [] : []
@@ -256,7 +262,7 @@ internal static class Contracts
         }
         foreach (var call in reply.Calls)
         {
-            if (!turn.Tools.Contains(call.Name))
+            if (!Longe.Agent.Core.TurnToolGate.IsAllowed(turn.Tools,call.Name))
             {
                 errors[call.Id]=$"错误：工具 {PlainName(call.Name)} 当前不可用。当前可用工具：{string.Join("、",turn.Tools)}。";
                 continue;
@@ -300,6 +306,10 @@ internal static class Contracts
                 if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者不允许调用 amend_plan。";
                 else if (!ProjectPlan.TryParseAmend(call,AmendProbe,out _,out var err,projectRoot)) errors[call.Id]="错误："+err;
             }
+            else if (Longe.Agent.Memory.DesktopMemoryTools.Known(call.Name))
+            {
+                if (!Longe.Agent.Memory.DesktopMemoryTools.TryValidate(call,out var err)) errors[call.Id]="错误："+err;
+            }
             else if (ProjectTools.Known(call.Name))
             {
                 if (!ProjectTools.TryVerify(call,out var err)) errors[call.Id]="错误："+err;
@@ -317,7 +327,7 @@ internal static class Contracts
         VerifyEnvelope(reply,turn);
         foreach (var call in reply.Calls)
         {
-            if (!turn.Tools.Contains(call.Name))
+            if (!Longe.Agent.Core.TurnToolGate.IsAllowed(turn.Tools,call.Name))
                 throw new ModelError("DENIED",true);
             if (call.Arguments is not {Length:>0 and <=256*1024}) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
             if (call.Name==Read)
@@ -372,6 +382,10 @@ internal static class Contracts
                 // D-89 (#178). Read-only exclusive-step plan amendment when an active frozen plan is bound.
                 if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
                 ProjectPlan.ParseAmend(call,AmendProbe);
+            }
+            else if (Longe.Agent.Memory.DesktopMemoryTools.Known(call.Name))
+            {
+                if (!Longe.Agent.Memory.DesktopMemoryTools.TryValidate(call,out _)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
             }
             else if (ProjectTools.Known(call.Name)) ProjectTools.Verify(call);
             else throw new ModelError("DENIED",true);

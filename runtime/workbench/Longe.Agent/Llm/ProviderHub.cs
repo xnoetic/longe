@@ -543,6 +543,9 @@ internal sealed class ProviderHub : IAsyncDisposable
                         baseUrl=p.EffectiveBaseUrl().AbsoluteUri,defaultBaseUrl=tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
                         baseUrlEditable=p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
                         maxRetries=p.MaxRetries,template=p.Template,suspended=p.Suspended,
+                        egressTrustLevel=Longe.Agent.Memory.DesktopEgressTrustMapper.FormatWireTrust(
+                            Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(p)),
+                        isLoopback=p.EffectiveBaseUrl().IsLoopback,
                         hasCustomModels=p.Models!=null,
                         hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
                         disableOverrideCount=p.DisabledModels.Count,
@@ -1061,9 +1064,9 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        Require(call.Route,keyRevision);
         lock (gate)
         {
+            Require(call.Route,keyRevision);
             if (!routeFingerprints.TryGetValue(call.Route.Route,out var fps))
                 routeFingerprints[call.Route.Route]=fps=new(StringComparer.Ordinal);
             fps.Add(call.Route.Fingerprint);
@@ -1072,13 +1075,26 @@ internal sealed class ProviderHub : IAsyncDisposable
         var messages=call.Route.Api==Protocols.Messages;
         var includeCache=call.IncludeCacheControl && !cacheControlRejections.IsRejected(call.Route.Fingerprint,call.WireModel);
 
+        void RememberRejection()
+        {
+            lock (gate)
+            {
+                Require(call.Route,keyRevision);
+                cacheControlRejections.MarkRejected(call.Route.Fingerprint,call.WireModel);
+            }
+            includeCache=false;
+        }
+
         // #227: Compatible fallback retries at most once inside DeliverAsync so it neither increments
         // Health.Failures nor emits attemptFailed; SSE fallback strictly requires !emitted (R-9).
         for (int pass=0;pass<2;pass++)
         {
             var effectiveCall=call with { IncludeCacheControl=includeCache };
-            var allowFallback=includeCache && pass==0;
             var payload=messages ? AnthropicMessagesWire.Serialize(effectiveCall,turn) : ChatCompletionsWire.Serialize(effectiveCall,turn);
+            var allowFallback=includeCache && pass==0 && payload.AsSpan().IndexOf("\"cache_control\":"u8)>=0;
+            // A fallback is a second physical send. Recheck route and key
+            // before resolving credentials and again at actual dispatch.
+            Require(call.Route,keyRevision);
             using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
             request.Headers.Accept.ParseAdd("text/event-stream");
             request.Content=new ByteArrayContent(payload);
@@ -1087,7 +1103,17 @@ internal sealed class ProviderHub : IAsyncDisposable
             // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
             timeout.CancelAfter(TimeSpan.FromSeconds(300));
             HttpResponseMessage response;
-            try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false); }
+            try
+            {
+                Task<HttpResponseMessage> dispatch;
+                lock (gate)
+                {
+                    Require(call.Route,keyRevision);
+                    timeout.Token.ThrowIfCancellationRequested();
+                    dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+                }
+                response=await dispatch.ConfigureAwait(false);
+            }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
             catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
             using (response)
@@ -1095,8 +1121,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                 var cacheRejected=await CheckResponseAsync(response,timeout.Token,allowFallback).ConfigureAwait(false);
                 if (cacheRejected)
                 {
-                    cacheControlRejections.MarkRejected(call.Route.Fingerprint,call.WireModel);
-                    includeCache=false;
+                    RememberRejection();
                     continue;
                 }
                 if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
@@ -1115,8 +1140,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         var (sseCacheRejected,replay)=await PeekFirstSseAsync(rawBody,timeout.Token).ConfigureAwait(false);
                         if (sseCacheRejected && !emitted)
                         {
-                            cacheControlRejections.MarkRejected(call.Route.Fingerprint,call.WireModel);
-                            includeCache=false;
+                            RememberRejection();
                             continue;
                         }
                         streamToRead=replay;
@@ -1149,6 +1173,10 @@ internal sealed class ProviderHub : IAsyncDisposable
                 break;
         }
         var prefix=buffered.ToArray();
+        // Never decode a truncated UTF-8 sequence or treat a 4 KiB prefix as
+        // a complete refusal. The stream reader owns incomplete frames.
+        if (!prefix.AsSpan().EndsWith("\n\n"u8) && !prefix.AsSpan().EndsWith("\r\n\r\n"u8))
+            return (false,new PrefixStream(prefix,body));
         var text=Wire.Utf8.GetString(prefix);
         string? eventType=null;
         var data=new System.Text.StringBuilder();
@@ -1250,6 +1278,7 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     private int Reserve=>Math.Max(1,Math.Min(model.MaxOutputTokens,Math.Min(65_536,model.ContextTokens/2)));
     internal string Id=>route.Route+"/"+model.Id;
     internal string Route=>route.Route;
+    internal ProviderProfile RouteProfile=>route;
     internal string RouteFingerprint=>route.Fingerprint;
     internal long KeyRevision=>keyRevision;
     internal string ModelId=>model.Id;

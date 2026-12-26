@@ -815,20 +815,43 @@ public sealed class WorkerRoutineService(
             ?? throw new AgentCoreException("PROFILE_NOT_FOUND", "配置不存在。");
         var model = await ResolveModelAsync(routine.TenantId, profile, ct).ConfigureAwait(false)
             ?? throw new AgentCoreException("ROUTINE_NO_MODEL", NoModelMessage);
-        // R-3 §1: an incognito session neither reads nor writes personal memory, whoever starts the turn.
+        // R-3 §1 / M11 R-4: incognito sessions never read/write memory; routine turns also keep static System Prompt
+        // decoupled from personal memory and inject bounded memory blocks into user-turn messages.
         var target = routine.TargetSessionId is null ? null : await store.GetSessionByIdAsync(routine.TargetSessionId, ct).ConfigureAwait(false);
-        var memories = await memoryService.SelectForInjectionAsync(
-            owner, sessionIncognito: target?.Incognito ?? false, model.EffectiveMaxSensitivity, model.EffectiveMaxInputBytes, ct).ConfigureAwait(false);
-        watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memories.MaxInjectedLevel, SensitivityLevel.Public);
+        var memoryProjection = await memoryService.ProjectTurnAsync(
+            owner,
+            sessionIncognito: target?.Incognito ?? false,
+            currentTurnQuery: userPrompt,
+            targetModelMaxLevel: model.EffectiveMaxSensitivity,
+            effectiveMaxInputBytes: model.EffectiveMaxInputBytes,
+            priorSnapshots: [],
+            lastCompactionSummarySeq: null,
+            sessionWatermark: watermark,
+            ct: ct).ConfigureAwait(false);
+        watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memoryProjection.HighestInjectedSensitivity, SensitivityLevel.Public);
 
-        var assembled = promptAssembler.Assemble(new PromptAssemblyInput(
-            Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
-            Layer1BusinessPrompt: profile.Layer1Prompt,
-            WhiteLabelVariables: profile.WhiteLabelVariables,
-            ActiveSkills: [],
-            PersonalMemoryItems: memories.IncludedMemories,
-            EffectiveMaxInputBytes: model.EffectiveMaxInputBytes,
-            TargetModelMaxSensitivity: model.EffectiveMaxSensitivity));
+        var assembled = promptAssembler is LayeredPromptAssembler layered
+            ? layered.AssembleStaticPrefix(
+                layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
+                layer1BusinessPrompt: profile.Layer1Prompt,
+                whiteLabelVariables: profile.WhiteLabelVariables,
+                activeSkills: [],
+                effectiveMaxInputBytes: model.EffectiveMaxInputBytes)
+            : promptAssembler.Assemble(new PromptAssemblyInput(
+                Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
+                Layer1BusinessPrompt: profile.Layer1Prompt,
+                WhiteLabelVariables: profile.WhiteLabelVariables,
+                ActiveSkills: [],
+                PersonalMemoryItems: [],
+                EffectiveMaxInputBytes: model.EffectiveMaxInputBytes,
+                TargetModelMaxSensitivity: model.EffectiveMaxSensitivity));
+
+        var routineMessages = new List<CoreModelMessage>(3);
+        if (!string.IsNullOrEmpty(memoryProjection.NewPinnedBlock))
+            routineMessages.Add(new CoreModelMessage("user", memoryProjection.NewPinnedBlock));
+        if (!string.IsNullOrEmpty(memoryProjection.NewRecallBlock))
+            routineMessages.Add(new CoreModelMessage("user", memoryProjection.NewRecallBlock));
+        routineMessages.Add(new CoreModelMessage("user", userPrompt));
 
         var tenant = await store.EnsureTenantAsync(routine.TenantId, false, ct).ConfigureAwait(false);
         var routed = await modelPool.CompleteWithRoutingAsync(
@@ -841,7 +864,7 @@ public sealed class WorkerRoutineService(
                 TurnWatermark: watermark,
                 AcceptedBoundary: new WorkerBoundaryPolicy(true, true, (int)SensitivityLevel.Secret, tenant.CrossClientSessionRead, tenant.PersonalMcpEnabled),
                 SystemPrompt: assembled.SystemPrompt,
-                Messages: [new CoreModelMessage("user", userPrompt)],
+                Messages: routineMessages,
                 Tools: []),
             static (_, _) => Task.CompletedTask,
             ct).ConfigureAwait(false);

@@ -70,7 +70,7 @@ public sealed partial class CenterScenarios
             if (answer != null) _ = Task.Run(() => Release(request,answer(request)));
         }
         internal void Release(WiringRequest request, object? output) =>
-            center.AnswerWiring(Page,request.Id,output == null ? null : JsonSerializer.SerializeToElement(output));
+            center.AnswerWiring(Page,request.Id,output == null ? null : output is JsonElement given ? given : JsonSerializer.SerializeToElement(output));
         internal int Count { get { lock (Received) return Received.Count; } }
     }
 
@@ -92,7 +92,8 @@ public sealed partial class CenterScenarios
     {
         try
         {
-            var output = await center.CallWiringAsync(user.Page,name,operation,JsonSerializer.SerializeToElement(input ?? new { }),connection);
+            var output = await center.CallWiringAsync(user.Page,name,operation,
+                input is JsonElement given ? given : JsonSerializer.SerializeToElement(input ?? new { }),connection);
             return output.GetProperty("items")[0].GetString()!;
         }
         catch (HostError error)
@@ -1139,6 +1140,13 @@ public sealed partial class CenterScenarios
         Assert.Equal("BAD_INPUT",await Ask(center,user,input:new { query=cjk }));
         Assert.Equal(0,provider.Count);
         Assert.Equal("PROVIDER_FAILED",await Ask(center,user,input:new { query="小" }));
+        Assert.Equal(1,provider.Count);
+        // A field name that is not text is not one the manifest lists. It ends that call and nothing else.
+        var odd = JsonDocument.Parse("""{"\ud83d":1}""").RootElement;
+        Assert.Equal("BAD_INPUT",await Ask(center,user,input:odd));
+        center.LeaveWiring(provider.Page);
+        provider = await Visit(center,notes,_ => odd);
+        Assert.Equal("PROVIDER_FAILED",await Ask(center,user,input:new { query="小" }).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(1,provider.Count);
         await Close(host);
     }

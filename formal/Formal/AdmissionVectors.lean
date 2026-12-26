@@ -8,7 +8,7 @@ import Formal.VectorKit
 * `select`：本机支持的契约版本登记表上取范围内的那一项，含以后不再支持某个版本的登记表；
 * `caps`：契约版本的封闭能力集合；
 * `interface`：接口名的写法和 `longe.` 前缀（R-29）；
-* `inspect`：完整的单包判定，依次覆盖每一项拒绝、它们之间的次序和开发者模式的放宽；
+* `inspect`：完整的单包判定，依次覆盖每一项拒绝、它们之间的次序、开发者模式的放宽，以及带工作进程的包（R-37）；
 * `update`：升级、恢复不改数据版本（R-15）；
 * `pack`：打包的发起者、开关和同一判定（R-24）。
 -/
@@ -135,6 +135,7 @@ def factsJson (h : HostFacts) (p : Facts) : List (String × String) :=
    ("fields", boolJson p.fields), ("contract", strJson p.contract),
    ("capabilities", strs p.capabilities), ("experimental", strs p.experimental),
    ("provides", strs p.provides), ("consumes", strs p.consumes), ("supersedes", strs p.supersedes),
+   ("worker", boolJson p.worker),
    ("mode", boolJson h.mode), ("registered", strs h.registered), ("contracts", contractsJson h.contracts),
    ("interfaces", strs h.interfaces)]
 
@@ -187,6 +188,14 @@ def interfaceVariants : List (String × List String × Facts) :=
     ("incompatible-before-reserved", [], { baseline with contract := ">=3.0.0 <4.0.0", consumes := [files] }),
     ("replaces-before-interfaces", [], { baseline with declarations := [.replaces], provides := ["notes.read@1"] }) ]
 
+/-- 带工作进程的包（R-37）还会有的别的问题。 -/
+def workerVariants : List (String × Facts) :=
+  [ ("ok", { baseline with provides := ["dev.longe.meeting.read@1"] }), ("fields", { baseline with fields := false }),
+    ("assembly", { baseline with declarations := [.assembly] }), ("caps", { baseline with capabilities := ["sessions@1"] }),
+    ("incompatible", { baseline with contract := ">=3.0.0 <4.0.0" }),
+    ("experimental", { baseline with experimental := ["longe.preview"] }),
+    ("experimental-unregistered", { baseline with experimental := ["longe.other"] }) ]
+
 /-- 签名者、开发者模式和试验接口的组合。 -/
 def trustContexts : List (String × Signer × Bool × List String × List String) :=
   [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s =>
@@ -214,7 +223,14 @@ def inspectVectors : List String :=
   let interfaces := [false, true].flatMap fun m => interfaceVariants.map fun (cname, known, p) =>
     let h : HostFacts := { mode := m, registered := [], contracts := registry, interfaces := known }
     vec "inspect" s!"interface-{if m then "on" else "off"}-{cname}" (factsJson h p) (strJson (verdictText (inspect h p)))
-  main ++ envelope ++ dropped ++ interfaces
+  -- R-37。带工作进程的包：每种签名者、两种开关，连同别的问题同时出现时先答复哪一项。
+  let workers := [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s => [false, true].flatMap fun m =>
+    workerVariants.map fun (cname, p) =>
+      let h : HostFacts := { mode := m, registered := ["longe.preview"], contracts := registry }
+      let q : Facts := { p with signer := s, worker := true }
+      vec "inspect" s!"worker-{signerName s}-{if m then "on" else "off"}-{cname}" (factsJson h q)
+        (strJson (verdictText (inspect h q)))
+  main ++ envelope ++ dropped ++ interfaces ++ workers
 
 /-! ## 升级与恢复 -/
 
@@ -269,7 +285,8 @@ def folders : List (String × Facts) :=
     ("declarations", { baseline with declarations := [.themes, .assembly] }),
     ("outdated", { baseline with outdated := true }),
     ("experimental-registered", { baseline with experimental := ["longe.preview"] }),
-    ("experimental-unregistered", { baseline with experimental := ["longe.other"] }) ]
+    ("experimental-unregistered", { baseline with experimental := ["longe.other"] }),
+    ("worker", { baseline with worker := true }) ]
 
 def packVectors : List String :=
   [Actor.owner, Actor.agent, Actor.executor, Actor.appPage].flatMap fun who =>

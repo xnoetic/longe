@@ -172,3 +172,80 @@ test('pendingReplacement protects entry during bounded TTL and expires cleanly',
   })
   assert.deepEqual(expiredOut.map(x => x.seq), [1])
 })
+
+// Workbench R-16. Replay the Lean generator against the actual shared module.
+const vectors = JSON.parse(readFileSync(join(root, 'formal/vectors/thread-ledger-vectors.json'), 'utf8')).vectors
+assert.equal(vectors.length, 13)
+assert.equal(new Set(vectors.map(v => v.op + '/' + v.name)).size, 13)
+for (const v of vectors) {
+  test('R-16 replay ' + v.op + '/' + v.name, () => {
+    const ledger = createThreadStateLedger({ now: () => 11 })
+    if (v.op === 'pendingFailure') {
+      ledger.upsertPending('k', { text: 'draft' })
+      if (v.accepted) ledger.acceptPending('k', 7, { text: 'saved' }, 2)
+      const result = ledger.reconcilePendingFailure('k', v.uncertain ? 'unsure' : 'STALE')
+      assert.equal(result.action, v.expected)
+      if (v.accepted) {
+        assert.equal(ledger.getBySendKey('k').status, 'accepted')
+        assert.equal(ledger.getBySendKey('k').data.text, 'saved')
+      }
+    } else {
+      assert.equal(v.op, 'cursor')
+      ledger.applySnapshot([{ seq: 7, text: 'initial' }], { eventEpoch: 2, headEventSeq: 7 })
+      ledger.applySnapshot([{ seq: v.head, text: 'incoming' }], { eventEpoch: v.epoch, headEventSeq: v.head })
+      assert.equal(ledger.getBySeq(v.head, v.epoch)?.data?.text === 'incoming', v.expected)
+      assert.deepEqual(ledger.getCursor(), v.expected
+        ? { epoch: v.epoch, headSeq: v.head } : { epoch: 2, headSeq: 7 })
+    }
+  })
+}
+
+test('late same-seq snapshot cannot alter an accepted record or revive old stream', () => {
+  const ledger = createThreadStateLedger({ now: () => 8 })
+  const old = ledger.beginSnapshotFetch()
+  ledger.upsertPending('req', { text: 'draft' })
+  ledger.acceptPending('req', 3, { text: 'new' })
+  ledger.applySnapshot([{ seq: 3, sendKey: 'req', text: 'old' }],
+    { startedAt: old.startedAt, headEventSeq: 3, authoritative: true })
+  ledger.upsertPending('req', { text: 'retry' })
+  ledger.setPendingState('req', 'unsure')
+  assert.equal(ledger.getBySeq(3).data.text, 'new')
+  assert.equal(ledger.getBySeq(3).status, 'accepted')
+  ledger.applySnapshot([], { reason: 'reset', eventEpoch: 3 })
+  ledger.writeLiveDelta('current', { epoch: 3, key: 'new' })
+  ledger.writeLiveDelta('older', { epoch: 2 })
+  ledger.commitLive(1, { text: 'late' }, { epoch: 2 })
+  assert.equal(ledger.getLiveState().text, 'current')
+  assert.equal(ledger.getLiveState().active, true)
+  assert.equal(ledger.getOrderedEntries().length, 0)
+})
+
+test('empty tombstone responses remove rows and reset dominates old requests', () => {
+  const ledger = createThreadStateLedger({ now: () => 8 })
+  ledger.upsertPending('req', { text: 'draft' })
+  ledger.acceptPending('req', 3, { text: 'new' }, 2)
+  ledger.applySnapshot([], { tombstones: [3], eventEpoch: 2, headEventSeq: 4 })
+  assert.equal(ledger.getBySendKey('req'), null)
+  ledger.acceptPending('req', 3, { text: 'late' }, 2)
+  assert.deepEqual(ledger.getOrderedEntries(), [])
+  const old = ledger.beginSnapshotFetch()
+  ledger.applySnapshot([], { reason: 'reset' })
+  ledger.applySnapshot([{ seq: 4, text: 'old session' }], { startedAt: old.startedAt, headEventSeq: 4 })
+  assert.deepEqual(ledger.getOrderedEntries(), [])
+  ledger.applySnapshot([{ seq: 1, text: 'new session' }], { headEventSeq: 1 })
+  ledger.applySnapshot([], { reason: 'reset', patchOnly: true })
+  assert.equal(ledger.getBySeq(1).data.text, 'new session')
+})
+
+test('inconsistent keys never reassign an accepted sequence or duplicate it', () => {
+  const ledger = createThreadStateLedger({ now: () => 8 })
+  ledger.acceptPending('one', 1, { text: 'one' })
+  ledger.upsertPending('two', { text: 'two' })
+  ledger.acceptPending('two', 1, { text: 'collision' })
+  ledger.acceptPending('one', 9, { text: 'collision' })
+  assert.equal(ledger.getBySeq(1).sendKey, 'one')
+  assert.equal(ledger.getBySeq(1).data.text, 'one')
+  assert.equal(ledger.getBySeq(9), null)
+  assert.equal(ledger.getBySendKey('two').status, 'pending')
+  assert.equal(ledger.getBySendKey('two').data.text, 'two')
+})

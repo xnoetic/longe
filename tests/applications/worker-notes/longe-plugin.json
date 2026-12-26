@@ -1,0 +1,29 @@
+{
+  "packageId": "dev.longe.worker.notes",
+  "name": "后台随记",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "notes.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [
+    "data.read",
+    "data.write"
+  ],
+  "provides": [
+    {
+      "interface": "dev.longe.wired.notes.lines@1",
+      "operations": [
+        { "name": "find", "effect": "read", "input": ["query"], "output": ["lines"] },
+        { "name": "count", "effect": "read", "input": [], "output": ["total"] }
+      ]
+    }
+  ],
+  "worker": {
+    "entry": "Longe.AppWorker.Sample.dll",
+    "digest": "",
+    "operations": [
+      { "name": "put", "effect": "write", "input": ["name", "text"], "output": ["items"] },
+      { "name": "wait", "effect": "read", "input": ["name"], "output": ["items"] }
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
 
@@ -107,18 +108,88 @@ public static class PostgresWorkerStoreSchema
             tenant_id TEXT NOT NULL,
             client_app_id TEXT NOT NULL,
             account_id TEXT NOT NULL,
+            scope_kind TEXT NOT NULL DEFAULT 'global',
+            scope_id TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'context',
             content TEXT NOT NULL,
+            content_sha256 TEXT NOT NULL DEFAULT '',
+            pinned BOOLEAN NOT NULL DEFAULT FALSE,
+            pin_order INT NOT NULL DEFAULT 0,
             source_session_id TEXT NULL,
             source_seq BIGINT NULL,
             sensitivity_level INT NOT NULL DEFAULT 0,
             auto_saved BOOLEAN NOT NULL DEFAULT FALSE,
             undone BOOLEAN NOT NULL DEFAULT FALSE,
+            time_zone_id TEXT NOT NULL DEFAULT 'UTC',
+            origin_anchors_json TEXT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            superseded_by TEXT NULL,
+            consolidation_batch_id TEXT NULL,
+            archived_at_utc TIMESTAMPTZ NULL,
+            tokens_text TEXT NOT NULL DEFAULT '',
             created_at_utc TIMESTAMPTZ NOT NULL,
             updated_at_utc TIMESTAMPTZ NOT NULL
         );
 
+        -- M11 (#216) idempotent forward migration for existing M10 PostgreSQL tables (R-8 §2):
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS scope_kind TEXT NOT NULL DEFAULT 'global';
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS scope_id TEXT NOT NULL DEFAULT '';
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'context';
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS content_sha256 TEXT NOT NULL DEFAULT '';
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS pin_order INT NOT NULL DEFAULT 0;
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS time_zone_id TEXT NOT NULL DEFAULT 'UTC';
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS origin_anchors_json TEXT NULL;
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS superseded_by TEXT NULL;
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS consolidation_batch_id TEXT NULL;
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS archived_at_utc TIMESTAMPTZ NULL;
+        ALTER TABLE memories ADD COLUMN IF NOT EXISTS tokens_text TEXT NOT NULL DEFAULT '';
+
         CREATE INDEX IF NOT EXISTS ix_memories_partition
             ON memories (tenant_id, client_app_id, account_id, created_at_utc ASC);
+
+        CREATE INDEX IF NOT EXISTS ix_memories_owner_status
+            ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id);
+
+        CREATE INDEX IF NOT EXISTS ix_memories_batch
+            ON memories (tenant_id, client_app_id, account_id, consolidation_batch_id);
+
+        CREATE TABLE IF NOT EXISTS memory_candidates (
+            candidate_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            client_app_id TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            scope_kind TEXT NOT NULL DEFAULT 'global',
+            scope_id TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'context',
+            content TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            source_origin_kind TEXT NOT NULL DEFAULT 'user_multi_turn',
+            source_session_id TEXT NULL,
+            source_refs_json TEXT NULL,
+            sensitivity_level INT NOT NULL DEFAULT 0,
+            time_zone_id TEXT NOT NULL DEFAULT 'UTC',
+            origin_anchors_json TEXT NULL,
+            proposed_at_utc TIMESTAMPTZ NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_memory_candidates_owner
+            ON memory_candidates (tenant_id, client_app_id, account_id, proposed_at_utc DESC);
+
+        CREATE TABLE IF NOT EXISTS memory_vectors (
+            memory_id TEXT NOT NULL,
+            embedding_provider TEXT NOT NULL,
+            embedding_model_id TEXT NOT NULL,
+            vector_dim INT NOT NULL,
+            vector_blob BYTEA NOT NULL,
+            content_sha256 TEXT NOT NULL,
+            updated_at_utc TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (memory_id, embedding_provider, embedding_model_id, vector_dim)
+        );
+
+        CREATE INDEX IF NOT EXISTS ix_memory_vectors_lookup
+            ON memory_vectors (embedding_provider, embedding_model_id, vector_dim, memory_id);
 
         CREATE TABLE IF NOT EXISTS decisions (
             decision_id TEXT PRIMARY KEY,
@@ -405,6 +476,7 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
         connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
 
     public WorkerDatabaseProvider Provider => WorkerDatabaseProvider.PostgreSql;
+    public IMemoryStorePort UnifiedMemories => throw NotConfigured();
 
     public string SchemaSql => PostgresWorkerStoreSchema.CanonicalDdl;
 

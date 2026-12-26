@@ -105,6 +105,7 @@
   let serverEpochToNum = new Map();
   let nextLedgerEpoch = 0;
   let lastSavedMemoryId = null;
+  let lastProposedCandidate = null;
   let openTab = null;
   let overlay = null;
 
@@ -127,12 +128,17 @@
     'main', 'topbar', 'topbarControls', 'sidebarToggle', 'moreToggle', 'sessionTitle', 'principalBadge', 'watermarkBadge', 'alwaysOnSkillsBadge',
     'modelSelect', 'executorSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
     'memoryToast', 'memoryToastContent', 'memoryToastSource', 'memoryToastNote', 'undoMemoryBtn', 'dismissMemoryToastBtn',
+    'proposalToast', 'proposalToastMeta', 'proposalToastWarn', 'proposalToastContent', 'proposalToastReason', 'proposalToastNote',
+    'promoteProposalBtn', 'ignoreProposalBtn', 'dismissProposalToastBtn',
     'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
     'chatPane', 'scenery', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
     'directAuthPanel', 'directTicketInput', 'directTicketSubmit', 'timeline',
     'composerForm', 'composerNote', 'slashSkillsBar', 'composerInput', 'streamStatus', 'selectedSkillBadge',
     'forkBtn', 'stopBtn', 'sendBtn', 'inspectorDrawer', 'inspectorTitle', 'closeInspectorBtn',
-    'autoSaveMemoryToggle', 'autoSaveNote', 'manualMemoryForm', 'manualMemoryInput', 'exportMemoryBtn', 'memoryNote', 'memoryEmpty', 'memoryList',
+    'autoSaveMemoryToggle', 'autoSaveNote', 'pinnedQuotaText', 'pinnedQuotaFill',
+    'manualMemoryForm', 'manualMemoryInput', 'manualMemoryCategory', 'manualMemoryPinned',
+    'candidateSection', 'candidateCount', 'candidateList', 'consolidateMemoryBtn',
+    'archiveSection', 'archiveList', 'exportMemoryBtn', 'memoryNote', 'memoryEmpty', 'memoryList',
     'routineAdder', 'routineDraftForm', 'routineZoneHint', 'routineNameInput', 'routineScheduleInput', 'routinePromptInput', 'routineNote', 'routineDraftCard', 'routineEmpty', 'routineList',
     'personalMcpForm', 'pmcpNameInput', 'pmcpUrlInput', 'pmcpCredentialInput', 'personalMcpNote', 'personalMcpList',
     'byokForm', 'byokTemplateInput', 'byokModelInput', 'byokKeyInput', 'byokNote', 'byokList',
@@ -397,6 +403,7 @@
     skillCatalog = emptySkillCatalog();
     sending = false;
     lastSavedMemoryId = null;
+    lastProposedCandidate = null;
 
     for (const form of document.querySelectorAll('form')) form.reset();
     el.sessionSearchInput.value = '';
@@ -405,16 +412,23 @@
     selectSkill(null);
     for (const adder of document.querySelectorAll('.adder')) adder.open = false;
     for (const node of [
-      el.modelSelect, el.coldReviewModelSelect, el.sessionList, el.memoryList, el.routineList, el.routineDraftCard,
-      el.personalMcpList, el.byokList, el.slashSkillsBar
+      el.modelSelect, el.coldReviewModelSelect, el.sessionList, el.memoryList, el.candidateList, el.archiveList,
+      el.routineList, el.routineDraftCard, el.personalMcpList, el.byokList, el.slashSkillsBar
     ]) node.replaceChildren();
     for (const note of document.querySelectorAll('.note')) setNote(note, '');
     for (const node of [
-      el.memoryToast, el.routineDraftCard, el.alwaysOnSkillsBadge, el.slashSkillsBar,
+      el.memoryToast, el.proposalToast, el.candidateSection, el.archiveSection, el.routineDraftCard, el.alwaysOnSkillsBadge, el.slashSkillsBar,
       el.sessionEmpty, el.memoryEmpty, el.routineEmpty
     ]) node.hidden = true;
     el.memoryToastContent.textContent = '';
     el.memoryToastSource.textContent = '';
+    el.proposalToastContent.textContent = '';
+    el.proposalToastReason.textContent = '';
+    el.proposalToastWarn.textContent = '';
+    el.proposalToastWarn.hidden = true;
+    el.pinnedQuotaText.textContent = '0 B / 2048 B';
+    el.pinnedQuotaFill.style.width = '0%';
+    el.pinnedQuotaFill.dataset.tone = '';
     el.alwaysOnSkillsBadge.textContent = '';
     setAutoSave(null);
     el.principalBadge.textContent = '等待认证';
@@ -1773,11 +1787,32 @@
         lastSavedMemoryId = data.memoryId;
         el.memoryToastContent.textContent = data.content || '';
         el.memoryToastSource.textContent = [
+          data.category && memoryCategoryLabel(data.category),
           data.sourceSeq && `来源消息 #${data.sourceSeq}`,
           data.sensitivityLevel && sensitivityLabel(data.sensitivityLevel)
         ].filter(Boolean).join(' · ');
         setNote(el.memoryToastNote, '');
         el.memoryToast.hidden = false;
+        if (openTab === 'memory') loadMemories();
+        break;
+      case 'memoryProposed':
+        // M11 (#216), D-102 2A, R-2 §2: Pending candidate notification — never auto-injected; displays external warning when applicable.
+        lastProposedCandidate = data;
+        el.proposalToastMeta.textContent = [
+          data.category && memoryCategoryLabel(data.category),
+          data.sensitivityLevel && sensitivityLabel(data.sensitivityLevel)
+        ].filter(Boolean).join(' · ');
+        if (data.requiresExternalOriginWarning) {
+          el.proposalToastWarn.textContent = data.externalOriginWarningText || '来自外部/工具输出，非你原话';
+          el.proposalToastWarn.hidden = false;
+        } else {
+          el.proposalToastWarn.textContent = '';
+          el.proposalToastWarn.hidden = true;
+        }
+        el.proposalToastContent.textContent = data.content || '';
+        el.proposalToastReason.textContent = data.reason ? `建议理由：${data.reason}` : '';
+        setNote(el.proposalToastNote, '');
+        el.proposalToast.hidden = false;
         if (openTab === 'memory') loadMemories();
         break;
       case 'decision.completed':
@@ -1834,7 +1869,8 @@
       const body = {
         userText: text,
         modelAlias: el.modelSelect.value || undefined,
-        executor: el.executorSelect.value
+        executor: el.executorSelect.value,
+        timeZoneId: browserTimeZone
       };
       if (selectedManualSkillId) {
         body.skillCatalogRevision = skillCatalog.revision;
@@ -1956,7 +1992,24 @@
     }));
   }
 
-  // --- Inspector: personal memory ---
+  // --- Inspector: personal memory (M11 #216: pinned quota, categories, pending candidates, consolidation & 30-day archive) ---
+
+  const MEMORY_CATEGORY_LABELS = { preference: '偏好', context: '工作背景', lesson: '经验教训', status: '当前状态' };
+  const SENSITIVITY_RANK = { public: 0, internal: 1, confidential: 2, secret: 3 };
+  const SENSITIVITY_OPTIONS = [
+    { value: 'public', label: '公开', rank: 0 },
+    { value: 'internal', label: '内部', rank: 1 },
+    { value: 'confidential', label: '机密', rank: 2 },
+    { value: 'secret', label: '绝密', rank: 3 }
+  ];
+
+  function memoryCategoryLabel(cat) {
+    return MEMORY_CATEGORY_LABELS[String(cat || 'context').toLowerCase()] || '工作背景';
+  }
+
+  function sensitivityRank(level) {
+    return SENSITIVITY_RANK[String(level || 'public').toLowerCase()] ?? 0;
+  }
 
   function setAutoSave(enabled) {
     const known = typeof enabled === 'boolean';
@@ -1965,8 +2018,17 @@
     el.autoSaveMemoryToggle.disabled = !known;
   }
 
+  function updatePinnedQuota(used, limit) {
+    const cap = limit || 2048;
+    const bytes = Math.max(0, Number(used) || 0);
+    const pct = Math.min(100, Math.round((bytes / cap) * 100));
+    el.pinnedQuotaText.textContent = `${bytes} B / ${cap} B`;
+    el.pinnedQuotaFill.style.width = `${pct}%`;
+    el.pinnedQuotaFill.dataset.tone = bytes >= cap ? 'danger' : (pct >= 85 ? 'warn' : '');
+  }
+
   async function loadMemories() {
-    // The export package is the one read that carries both the items and the account's real auto-save setting.
+    // The export package returns active items, pending candidates, 30-day archive batches, pinned bytes, and auto-save preference in one read.
     let pkg;
     try {
       pkg = await apiJson('/v1/memories/export');
@@ -1975,28 +2037,211 @@
       return;
     }
     const items = pkg.items || [];
+    const candidates = pkg.candidates || [];
+    const archivedBatches = pkg.archivedBatches || [];
     setAutoSave(pkg.autoSaveEnabled);
+    updatePinnedQuota(pkg.pinnedBytesUsed, pkg.pinnedBytesLimit);
+
+    renderCandidates(candidates);
+    renderArchiveBatches(archivedBatches);
+
     el.memoryEmpty.textContent = '还没有个人记忆';
     el.memoryEmpty.hidden = items.length > 0;
     el.memoryList.replaceChildren(...items.map(m => {
       const card = make('div', 'item-card');
       card.dataset.memoryId = m.memoryId;
+
+      const tags = make('div', 'tag-row');
+      tags.appendChild(make('span', 'mem-tag', memoryCategoryLabel(m.category)));
+      if (m.pinned) tags.appendChild(make('span', 'mem-tag pinned', '已置顶核心'));
+      tags.appendChild(make('span', 'mem-tag', sensitivityLabel(m.sensitivityLevel)));
+      card.appendChild(tags);
+
       const text = make('div', 'item-card-content', m.content);
       card.appendChild(text);
       card.appendChild(make('div', 'meta-text', [
         m.autoSaved ? '自动记住' : '手动添加',
-        sensitivityLabel(m.sensitivityLevel),
-        m.sourceSeq && `来源消息 #${m.sourceSeq}`
+        m.sourceSeq && `来源消息 #${m.sourceSeq}`,
+        m.updatedAtUtc && `更新于 ${formatTime(m.updatedAtUtc, browserTimeZone)}`
       ].filter(Boolean).join(' · ')));
+
       const note = make('p', 'note');
       const actions = makeActions();
-      const del = makeButton('danger', '删除', () => runAction(note, del, async () => {
-        await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'DELETE' });
+      const pinBtn = makeButton('ghost', m.pinned ? '取消置顶' : '置顶', () => runAction(note, pinBtn, async () => {
+        await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'PATCH', json: { pinned: !m.pinned } });
         await loadMemories();
       }));
       const edit = makeButton('ghost', '编辑', () => editMemory(m, text, actions, note, edit));
-      actions.append(edit, del);
+      const del = makeButton('danger', '彻底删除', () => runAction(note, del, async () => {
+        await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'DELETE' });
+        setNote(el.memoryNote, '已彻底删除该记忆及其所取代的软归档来源（正文与向量不残留）', 'ok');
+        await loadMemories();
+      }));
+      actions.append(pinBtn, edit, del);
       card.append(actions, note);
+      return card;
+    }));
+  }
+
+  function renderCandidates(candidates) {
+    el.candidateSection.hidden = candidates.length === 0;
+    el.candidateCount.textContent = candidates.length > 0 ? `${candidates.length} / 50` : '';
+    el.candidateList.replaceChildren(...candidates.map(c => {
+      const card = make('div', 'item-card');
+      card.dataset.candidateId = c.candidateId;
+
+      const tags = make('div', 'tag-row');
+      tags.appendChild(make('span', 'mem-tag', memoryCategoryLabel(c.category)));
+      tags.appendChild(make('span', 'mem-tag', sensitivityLabel(c.sensitivityLevel)));
+      if (c.requiresExternalOriginWarning) {
+        tags.appendChild(make('span', 'mem-tag warn', '来自外部/工具输出，非你原话'));
+      }
+      card.appendChild(tags);
+
+      const text = make('div', 'item-card-content', c.content);
+      card.appendChild(text);
+      if (c.reason) card.appendChild(make('div', 'meta-text', `建议理由：${c.reason}`));
+
+      const note = make('p', 'note');
+      const actions = makeActions();
+      const promoteBtn = makeButton('primary', '确认转正', () => runAction(note, promoteBtn, async () => {
+        await apiJson(`/v1/memories/candidates/${encodeURIComponent(c.candidateId)}/promote`, {
+          method: 'POST',
+          json: { timeZoneId: browserTimeZone }
+        });
+        if (lastProposedCandidate?.candidateId === c.candidateId) {
+          lastProposedCandidate = null;
+          el.proposalToast.hidden = true;
+        }
+        await loadMemories();
+      }));
+      const editPromoteBtn = makeButton('ghost', '编辑后转正', () => editAndPromoteCandidate(c, text, actions, note, editPromoteBtn));
+      const ignoreBtn = makeButton('danger', '忽略', () => runAction(note, ignoreBtn, async () => {
+        await apiJson(`/v1/memories/candidates/${encodeURIComponent(c.candidateId)}`, { method: 'DELETE' });
+        if (lastProposedCandidate?.candidateId === c.candidateId) {
+          lastProposedCandidate = null;
+          el.proposalToast.hidden = true;
+        }
+        await loadMemories();
+      }));
+      actions.append(promoteBtn, editPromoteBtn, ignoreBtn);
+      card.append(actions, note);
+      return card;
+    }));
+  }
+
+  function editAndPromoteCandidate(candidate, text, actions, note, triggerBtn) {
+    const wrap = make('div', 'fields');
+    const input = make('textarea', 'input');
+    input.rows = 3;
+    input.value = candidate.content;
+    input.setAttribute('aria-label', '编辑待确认建议正文');
+
+    const controls = make('div', 'promote-controls');
+    const catSelect = make('select', 'picker');
+    catSelect.setAttribute('aria-label', '记忆分类');
+    for (const [val, label] of Object.entries(MEMORY_CATEGORY_LABELS)) {
+      const opt = make('option', '', label);
+      opt.value = val;
+      if (String(candidate.category || 'context').toLowerCase() === val) opt.selected = true;
+      catSelect.appendChild(opt);
+    }
+
+    // R-2 §3: Monotonic sensitivity floor — user may keep or raise sensitivity, never lower below candidate floor.
+    const floorRank = sensitivityRank(candidate.sensitivityLevel);
+    const sensSelect = make('select', 'picker');
+    sensSelect.setAttribute('aria-label', '转正敏感级别');
+    for (const optDef of SENSITIVITY_OPTIONS) {
+      const opt = make('option', '', optDef.rank < floorRank ? `${optDef.label}（低于原水位）` : optDef.label);
+      opt.value = optDef.value;
+      opt.disabled = optDef.rank < floorRank;
+      if (optDef.rank === floorRank) opt.selected = true;
+      sensSelect.appendChild(opt);
+    }
+
+    const pinLabel = make('label', 'pin-check');
+    const pinBox = make('input');
+    pinBox.type = 'checkbox';
+    pinLabel.append(pinBox, make('span', '', '置顶核心'));
+    controls.append(catSelect, sensSelect, pinLabel);
+    wrap.append(input, controls);
+
+    const editing = makeActions();
+    const cancel = () => {
+      wrap.replaceWith(text);
+      editing.replaceWith(actions);
+      setNote(note, '');
+      triggerBtn.focus();
+    };
+    const save = makeButton('primary', '保存并转正', () => runAction(note, save, async () => {
+      const content = input.value.trim();
+      if (!content) throw new Error('请先填写记忆正文');
+      await apiJson(`/v1/memories/candidates/${encodeURIComponent(candidate.candidateId)}/promote`, {
+        method: 'POST',
+        json: {
+          content,
+          category: catSelect.value,
+          sensitivityLevel: sensSelect.value,
+          pinned: pinBox.checked,
+          timeZoneId: browserTimeZone
+        }
+      });
+      if (lastProposedCandidate?.candidateId === candidate.candidateId) {
+        lastProposedCandidate = null;
+        el.proposalToast.hidden = true;
+      }
+      await loadMemories();
+    }));
+    editing.append(save, makeButton('ghost', '取消', cancel));
+    text.replaceWith(wrap);
+    actions.replaceWith(editing);
+    input.focus();
+  }
+
+  function renderArchiveBatches(batches) {
+    el.archiveSection.hidden = batches.length === 0;
+    el.archiveList.replaceChildren(...batches.map(batch => {
+      const card = make('div', 'item-card');
+      card.dataset.batchId = batch.batchId;
+      card.appendChild(make('div', 'item-card-title', `归档批次 ${batch.batchId}（${batch.count} 条原记忆）`));
+      card.appendChild(make('div', 'meta-text', `归档于 ${formatTime(batch.archivedAtUtc, browserTimeZone)}`));
+      for (const item of (batch.items || []).slice(0, 3)) {
+        card.appendChild(make('div', 'meta-text', `· ${item.content}`));
+      }
+      const note = make('p', 'note');
+      const diffBox = make('div', 'diff-confirm-box');
+      diffBox.hidden = true;
+      const actions = makeActions();
+
+      const executeRestore = async confirmModifiedDiff => {
+        const res = await apiRequest(`/v1/memories/archive/${encodeURIComponent(batch.batchId)}/restore`, {
+          method: 'POST',
+          json: { confirmModifiedDiff }
+        });
+        if (res.ok && res.body?.succeeded) {
+          setNote(el.memoryNote, `已还原 ${res.body.restoredCount || batch.count} 条归档记忆`, 'ok');
+          await loadMemories();
+          return;
+        }
+        if (res.status === 409 && res.body?.requiresManualDiffConfirmation) {
+          diffBox.replaceChildren(
+            make('p', 'warn-line', '合并产物已被你手工修改，还原将覆盖当前修改版本：'),
+            make('p', 'meta-text', res.body.modifiedProductSummary || '请确认是否覆盖手工修改并还原原条目。')
+          );
+          const confirmRow = makeActions();
+          const confirmBtn = makeButton('primary', '确认覆盖并还原', () => runAction(note, confirmBtn, () => executeRestore(true)));
+          const cancelBtn = makeButton('ghost', '保留当前版本', () => { diffBox.hidden = true; });
+          confirmRow.append(confirmBtn, cancelBtn);
+          diffBox.appendChild(confirmRow);
+          diffBox.hidden = false;
+          return;
+        }
+        throw new Error(res.body?.errorMessage || res.body?.message || '还原失败');
+      };
+
+      const restoreBtn = makeButton('outline', '还原此批次', () => runAction(note, restoreBtn, () => executeRestore(false)));
+      actions.append(restoreBtn);
+      card.append(actions, diffBox, note);
       return card;
     }));
   }
@@ -2017,7 +2262,10 @@
     const save = makeButton('primary', '保存', () => runAction(note, save, async () => {
       const content = input.value.trim();
       if (!content) throw new Error('请先填写要记住的内容');
-      await apiJson(`/v1/memories/${encodeURIComponent(memory.memoryId)}`, { method: 'PATCH', json: { content } });
+      await apiJson(`/v1/memories/${encodeURIComponent(memory.memoryId)}`, {
+        method: 'PATCH',
+        json: { content, timeZoneId: browserTimeZone }
+      });
       await loadMemories();
     }));
     editing.append(save, makeButton('ghost', '取消', finish));
@@ -2469,6 +2717,33 @@
       el.memoryToast.hidden = true;
     });
 
+    el.promoteProposalBtn.addEventListener('click', () => runAction(el.proposalToastNote, el.promoteProposalBtn, async () => {
+      const cand = lastProposedCandidate;
+      if (!cand?.candidateId) return;
+      await apiJson(`/v1/memories/candidates/${encodeURIComponent(cand.candidateId)}/promote`, {
+        method: 'POST',
+        json: { timeZoneId: browserTimeZone }
+      });
+      if (lastProposedCandidate?.candidateId === cand.candidateId) {
+        lastProposedCandidate = null;
+        el.proposalToast.hidden = true;
+      }
+      if (openTab === 'memory') await loadMemories();
+    }));
+    el.ignoreProposalBtn.addEventListener('click', () => runAction(el.proposalToastNote, el.ignoreProposalBtn, async () => {
+      const cand = lastProposedCandidate;
+      if (!cand?.candidateId) return;
+      await apiJson(`/v1/memories/candidates/${encodeURIComponent(cand.candidateId)}`, { method: 'DELETE' });
+      if (lastProposedCandidate?.candidateId === cand.candidateId) {
+        lastProposedCandidate = null;
+        el.proposalToast.hidden = true;
+      }
+      if (openTab === 'memory') await loadMemories();
+    }));
+    el.dismissProposalToastBtn.addEventListener('click', () => {
+      el.proposalToast.hidden = true;
+    });
+
     el.autoSaveMemoryToggle.addEventListener('change', async () => {
       const wanted = el.autoSaveMemoryToggle.checked;
       const epoch = principalEpoch;
@@ -2491,10 +2766,24 @@
     onSubmit(el.manualMemoryForm, el.memoryNote, async () => {
       const content = el.manualMemoryInput.value.trim();
       if (!content) throw new Error('请先填写要记住的内容');
-      await apiJson('/v1/memories', { json: { content } });
+      await apiJson('/v1/memories', {
+        json: {
+          content,
+          category: el.manualMemoryCategory.value,
+          pinned: el.manualMemoryPinned.checked,
+          timeZoneId: browserTimeZone
+        }
+      });
       el.manualMemoryInput.value = '';
+      el.manualMemoryPinned.checked = false;
       await loadMemories();
     });
+    el.consolidateMemoryBtn.addEventListener('click', () => runAction(el.memoryNote, el.consolidateMemoryBtn, async () => {
+      const res = await apiJson('/v1/memories/consolidate', { method: 'POST' });
+      const merged = (res.deduplicatedCount || 0) + (res.mergedClusterCount || 0);
+      setNote(el.memoryNote, merged > 0 ? `整理完成：合并 ${merged} 组并归档原条目（保留 30 天）` : '当前没有可合并的重复记忆', 'ok');
+      await loadMemories();
+    }));
     el.exportMemoryBtn.addEventListener('click', () => runAction(el.memoryNote, el.exportMemoryBtn, exportMemories));
 
     onSubmit(el.routineDraftForm, el.routineNote, draftRoutine);

@@ -23,7 +23,9 @@ public sealed record ApplicationManifest(string PackageId, string Name, string V
     // R-29. Interfaces opened to others, interfaces wanted, and the opened ones that take over.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProvidedInterface[]? Provides = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConsumedInterface[]? Consumes = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Supersedes = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Supersedes = null,
+    // R-37. Its own background program. Only applications that come with Longe may bring one.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkerDeclaration? Worker = null);
 
 /// <summary>What the folder or archive bytes say, before any signature: the facts R-11 needs apart
 /// from the envelope and the signer, and the parsed application when its fields are well formed.</summary>
@@ -41,7 +43,7 @@ public sealed partial class VerifiedPackage
     // R-11. The only top-level fields. Names are exact and case-sensitive.
     private static readonly HashSet<string> Fields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities", "dependencies", "experimental",
-         "provides", "consumes", "supersedes"];
+         "provides", "consumes", "supersedes", "worker"];
     private static readonly string[] RequiredFields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities"];
 
@@ -59,7 +61,7 @@ public sealed partial class VerifiedPackage
     public static VerifiedPackage Inspect(SignedBundle? bundle, byte[] trustedKey) =>
         Inspect(bundle,trustedKey,Signer.Bundled,HostFacts.Closed);
 
-    // R-11. This format admits neither native assemblies nor host scripts. Browser markup is returned
+    // R-11. This format admits neither native assemblies nor host scripts. A worker (R-37) is only named here. Browser markup is returned
     // only through an owner-authorized open call and runs in an opaque, sandboxed frame. The envelope and
     // the signature come first; an untrusted package is never parsed further. Every later check is the
     // single decision in Admission.Inspect.
@@ -183,7 +185,7 @@ public sealed partial class VerifiedPackage
         return items.ToArray();
     }
 
-    // R-11, R-16, R-29. Exactly the known fields, each with its type. Unknown, repeated or mistyped is BAD_PACKAGE.
+    // R-11, R-16, R-29, R-37. Exactly the known fields, each with its type. Unknown, repeated or mistyped is BAD_PACKAGE.
     private static ApplicationManifest? Strict(JsonElement root, string fingerprint)
     {
         var names = root.EnumerateObject().Select(p => p.Name).ToArray();
@@ -231,8 +233,10 @@ public sealed partial class VerifiedPackage
         if (root.TryGetProperty("consumes",out var wanted) && (consumes = Interfaces.Consumes(wanted)) == null) return null;
         string[]? supersedes = null;
         if (root.TryGetProperty("supersedes",out var taking) && (supersedes = Interfaces.Supersedes(taking)) == null) return null;
+        WorkerDeclaration? worker = null;
+        if (root.TryGetProperty("worker",out var brings) && (worker = Interfaces.Worker(brings)) == null) return null;
         return new ApplicationManifest(packageId!,name!,version!,kind,entry,contract,capabilities,dependencies,experimental,
-            provides,consumes,supersedes);
+            provides,consumes,supersedes,worker);
     }
 
     // R-11..R-16, R-22. Everything the bytes say, independent of who signed them. `outer` is the
@@ -290,7 +294,8 @@ public sealed partial class VerifiedPackage
                 {
                     Provides=(app?.Provides ?? []).Select(x => x.Interface).ToArray(),
                     Consumes=(app?.Consumes ?? []).Select(x => x.Interface).ToArray(),
-                    Supersedes=app?.Supersedes ?? []
+                    Supersedes=app?.Supersedes ?? [],
+                    Worker=app?.Worker != null
                 },
                 fields ? app : null,archive,html);
         }
@@ -311,6 +316,21 @@ public sealed partial class VerifiedPackage
                 return chosen.Data;
             return root.TryGetProperty("data",out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var data) ?
                 data : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>R-37. The program archive a recorded copy names, read without trusting it: it only decides what
+    /// is not deleted yet.</summary>
+    internal static string? ProgramDigest(SignedBundle? bundle)
+    {
+        if (bundle?.Manifest is not { Length: > 0 and <= 4096 } text) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(text,new JsonDocumentOptions { MaxDepth = PluginArtifactArchive.MaximumDepth });
+            return document.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("worker",out var worker) &&
+                worker.ValueKind == JsonValueKind.Object && worker.TryGetProperty("digest",out var digest) &&
+                digest.ValueKind == JsonValueKind.String && LowerHex(digest.GetString(),64) ? digest.GetString() : null;
         }
         catch (JsonException) { return null; }
     }

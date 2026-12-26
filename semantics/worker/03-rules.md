@@ -41,7 +41,7 @@ Longe Worker 与桌面版共用 `Longe.Agent` 引擎内核与 `HarnessProtocol` 
 管理员对 Agent Profile、自定义 System Prompt、技能目录、模型池与策略的每次发布，都生成不可变的 `ConfigRevision` 与内容摘要。
 
 1. **文案类冻结**：「怎么说」的配置（第 1 层自定义 System Prompt、技能正文）在回合受理时冻结修订，在途回合始终按受理版本跑到终态，不中途漂移。
-2. **边界类只减不增**：「能做什么」的配置（可用工具清单、提供方与密钥有效性、模型来源出域级别、员工自配 MCP 总开关、域名/网段白名单、`crossClientSessionRead` 跨客户端只读开关）**收紧即刻对在途回合与活跃会话生效，放宽仅对新回合或新请求生效**。每次模型或工具外发前，取「受理冻结允许范围」与「当前实时允许范围」中更严者。按 [#235](https://github.com/xnoetic/longe/issues/235)，技能目录收紧仅对新受理回合的 `checkSubmit` 与提示词装配生效（绝不在途改写冻结的 `frozenSystemPrompt`，严守 `in_flight_text_rev_frozen`）；在途每步重算同步从 `offeredTools` 物理裁切停用工具。内置记忆工具（`save_memory` 以及若存在的 `propose_memory` / `search_past_sessions`）在无痕会话、关闭 `auto_save_memory` 或管理员 Profile 禁用时物理移出 `offeredTools`，且所有非六辔回合分发前统一强制校验 `offeredTools.Contains(call.ToolName)`。
+2. **边界类只减不增**：「能做什么」的配置（可用工具清单、提供方与密钥有效性、模型来源出域级别、员工自配 MCP 总开关、域名/网段白名单、`crossClientSessionRead` 跨客户端只读开关）**收紧即刻对在途回合与活跃会话生效，放宽仅对新回合或新请求生效**。每次模型或工具外发前，取「受理冻结允许范围」与「当前实时允许范围」中更严者。按 [#235](https://github.com/xnoetic/longe/issues/235)，技能目录收紧仅对新受理回合的 `checkSubmit` 与提示词装配生效（绝不在途改写冻结的 `frozenSystemPrompt`，严守 `in_flight_text_rev_frozen`）；在途每步重算同步从 `offeredTools` 物理裁切停用工具。内置记忆工具（`save_memory` 以及若存在的 `propose_memory` / `search_past_sessions`）在无痕会话、关闭 `auto_save_memory` 或管理员 Profile 禁用时物理移出 `offeredTools`，且所有非六辔回合分发前统一强制校验 `offeredTools.Contains(call.ToolName)`。受理时冻结记忆开关，回合中打开要到下一回合才能使用。模型等待期间收紧的记忆、访谈与工具权限，在执行前再核一次。
 3. **旧技能目录修订拒收**：客户端提交显式技能选择时，携带的 `SkillCatalogRevision`、技能标识或内容摘要与当前有效目录不符（含管理员已停用、更新或移出该技能）时，受理一律按已失效拒绝并原样保留用户草稿。
 4. **历史不可改写**：管理员发布或回滚版本不得改写已结束回合的历史依据，也不得使已失效的目录修订重新生效。
 
@@ -65,7 +65,7 @@ Longe Worker 与桌面版共用 `Longe.Agent` 引擎内核与 `HarnessProtocol` 
 
 1. **按实际来源标注与自动聚合**：出域信任级别（`internal-only` > `standard-cloud` > `external-byok` / 员工自配外部 MCP）标在**每个实际模型来源**与外部工具上；逻辑模型别名的出域级别由程序取其全部底层来源中的最低级别自动算出，管理员不能手填拔高。
 2. **默认密级与缺失兜底**：注册企业 MCP 工具时必填默认密级；返回结果缺少密级标签或标签不可识别时，取「工具默认密级」与「系统最高密级（`restricted`）」中的较高者（即 fail-closed 按最高密级处理）。密级固定四档：公开 < 内部 < 机密 < 绝密（`restricted` 即绝密）；`internal-only` 来源收至绝密，`standard-cloud` 收至内部，`external-byok` 与员工自配外部 MCP 只收公开。返回合法标签时取「工具默认密级」与该标签中的较高者，标签只能抬高不能压低（D-91）。
-3. **随内容传播的会话水位**：每个会话维护单调不降的敏感水位；分叉、压缩摘要与从该会话保存的个人记忆均继承当时会话水位。新回合起始水位取「会话历史水位、本轮注入记忆最高水位、附件密级」中的最高值。按 [#235](https://github.com/xnoetic/longe/issues/235)，服务端 `CompactSessionAsync` 接入共享 `Longe.Agent.Core.ActiveWorkCompactor`：硬事实与未完待办由服务端从已落盘授权 `session_entries` 确定性回填并按 `WorkerTaintPolicy` 继承敏感水位（绝不信任客户端 `SummaryText` 降级水位或伪造事实），严格遵守 `Incognito` 无痕、`ForkedThroughSeq` 分叉截断、`(TenantId, ClientAppId, AccountId, SessionId)` 分区隔离，冷复核与六辔冷读照旧剥离，永久离职（R-9）同步物理清除侧边快照表。
+3. **随内容传播的会话水位**：每个会话维护单调不降的敏感水位；分叉、压缩摘要与从该会话保存的个人记忆均继承当时会话水位。新回合起始水位取「会话历史水位、本轮注入记忆最高水位、附件密级」中的最高值。按 [#235](https://github.com/xnoetic/longe/issues/235)，服务端 `CompactSessionAsync` 接入共享 `Longe.Agent.Core.ActiveWorkCompactor`：硬事实与未完待办由服务端从已落盘授权 `session_entries` 确定性回填并按 `WorkerTaintPolicy` 继承敏感水位（绝不信任客户端 `SummaryText` 降级水位或伪造事实），严格遵守 `Incognito` 无痕、`ForkedThroughSeq` 分叉截断、`(TenantId, ClientAppId, AccountId, SessionId)` 分区隔离，冷复核与六辔冷读照旧剥离，永久离职（R-9）同步物理清除侧边快照表。压缩须在同一事务核对会话分区、序号、修订与活动账号代次后追加摘要并替换快照。旧修订、代次错配、已归档或已离职均不得写回。快照只能复用有当前原文支持的条目，摘要叙述只作非权威参考。
 4. **外发重判与高敏记忆过滤**：每次真正发往模型前（含重试与智能路由切换来源后）及调用外部 MCP 前，用当前实际来源的出域级别重新过水位门；不够级别的来源跳过，全不够则报错拒发，需要使用低信任模型须另开不含高敏内容的新会话。注入记忆时，若某条记忆水位高于所选目标模型级别，则跳过不注入并提示用户少带了几条。
 
 需证明：缺失或非法密级标签按最高密级抬升；前一回合摄入高敏数据后，后续任意回合（含压缩与分叉后）向低信任实际来源或外部个人 MCP 外发恒被拒；高敏记忆不注入低信任目标；模型输出、技能提示与低敏工具追加均不降低水位。外部假设：企业 MCP 不把高敏结果主动误标为合法低密级标签。

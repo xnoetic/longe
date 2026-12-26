@@ -76,6 +76,17 @@ public sealed partial class SqliteWorkerStore
                 deletedSessions = await delSessions.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            // M11 R-7 §3 / Worker R-9: Delete memory_vectors BEFORE deleting memories so subquery resolves cleanly.
+            int deletedVectors;
+            await using (var delVectors = conn.CreateCommand())
+            {
+                delVectors.Transaction = tx;
+                delVectors.CommandText = "DELETE FROM memory_vectors WHERE memory_id IN (SELECT memory_id FROM memories WHERE tenant_id = $tid AND account_id = $aid)";
+                delVectors.Parameters.AddWithValue("$tid", tenantId);
+                delVectors.Parameters.AddWithValue("$aid", accountId);
+                deletedVectors = await delVectors.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
             int deletedMemories;
             await using (var delMemories = conn.CreateCommand())
             {
@@ -84,6 +95,16 @@ public sealed partial class SqliteWorkerStore
                 delMemories.Parameters.AddWithValue("$tid", tenantId);
                 delMemories.Parameters.AddWithValue("$aid", accountId);
                 deletedMemories = await delMemories.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            int deletedCandidates;
+            await using (var delCandidates = conn.CreateCommand())
+            {
+                delCandidates.Transaction = tx;
+                delCandidates.CommandText = "DELETE FROM memory_candidates WHERE tenant_id = $tid AND account_id = $aid";
+                delCandidates.Parameters.AddWithValue("$tid", tenantId);
+                delCandidates.Parameters.AddWithValue("$aid", accountId);
+                deletedCandidates = await delCandidates.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
             int deletedSecrets;
@@ -161,13 +182,16 @@ public sealed partial class SqliteWorkerStore
             }
 
             await tx.CommitAsync(ct).ConfigureAwait(false);
+            await CheckpointTruncateAsync(conn, ct).ConfigureAwait(false);
             return new AccountPurgeSummary(
                 deletedSessions,
                 deletedMemories,
                 deletedSecrets,
                 deletedRoutines,
                 deletedPersonalMcp,
-                deletedByok);
+                deletedByok,
+                deletedCandidates,
+                deletedVectors);
         }
         finally
         {
