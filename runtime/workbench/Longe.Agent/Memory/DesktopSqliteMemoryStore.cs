@@ -155,6 +155,13 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             );
             CREATE INDEX IF NOT EXISTS idx_memories_owner_status
                 ON memories (tenant_id, client_app_id, account_id, status, scope_kind, scope_id);
+            -- #236: serve the global + project OR in presentation order without a temp sort.
+            CREATE INDEX IF NOT EXISTS idx_memories_owner_ordered
+                ON memories (tenant_id, client_app_id, account_id, status, updated_at_utc DESC, memory_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_memories_owner_pinned_ordered
+                ON memories (tenant_id, client_app_id, account_id, status, pinned, updated_at_utc DESC, memory_id ASC);
+            CREATE INDEX IF NOT EXISTS idx_memories_archived_expiry
+                ON memories (archived_at_utc) WHERE status = 'archived_superseded';
             CREATE INDEX IF NOT EXISTS idx_memories_batch
                 ON memories (tenant_id, client_app_id, account_id, consolidation_batch_id);
 
@@ -176,6 +183,8 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
                 origin_anchors_json TEXT NULL,
                 proposed_at_utc TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_candidates_owner_ordered
+                ON memory_candidates (tenant_id, client_app_id, account_id, proposed_at_utc DESC, candidate_id ASC);
             CREATE INDEX IF NOT EXISTS idx_candidates_owner
                 ON memory_candidates (tenant_id, client_app_id, account_id, scope_kind, scope_id);
 
@@ -256,6 +265,59 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
+    // #236: the EQP gate and benchmark prepare the exact production command, including scope filters.
+    internal static void PrepareMemoryList(SqliteCommand cmd, MemoryQueryFilter filter)
+    {
+        var where = new List<string>
+        {
+            "tenant_id = $t",
+            "client_app_id = $c",
+            "account_id = $a"
+        };
+        cmd.Parameters.AddWithValue("$t", filter.OwnerPartition.TenantId);
+        cmd.Parameters.AddWithValue("$c", filter.OwnerPartition.ClientAppId);
+        cmd.Parameters.AddWithValue("$a", filter.OwnerPartition.AccountId);
+
+        if (!filter.IncludeArchived)
+            where.Add("status = 'active'");
+
+        if (!filter.IncludeAllDesktopScopes && filter.OwnerPartition.HostKind == MemoryHostKind.Desktop)
+        {
+            if (filter.OwnerPartition.ScopeKind == MemoryScopeKind.Project)
+            {
+                where.Add("(scope_kind = 'global' OR (scope_kind = 'project' AND scope_id = $sid))");
+                cmd.Parameters.AddWithValue("$sid", filter.OwnerPartition.NormalizedScopeId);
+            }
+            else
+            {
+                where.Add("scope_kind = 'global'");
+            }
+        }
+
+        if (filter.Category.HasValue)
+        {
+            where.Add("category = $cat");
+            cmd.Parameters.AddWithValue("$cat", FormatCategory(filter.Category.Value));
+        }
+
+        if (filter.PinnedOnly.HasValue)
+        {
+            where.Add("pinned = $pin");
+            cmd.Parameters.AddWithValue("$pin", filter.PinnedOnly.Value ? 1 : 0);
+        }
+
+        cmd.CommandText = $"""
+            SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                   category, content, content_sha256, pinned, pin_order, source_session_id,
+                   source_seq, sensitivity_level, auto_saved, time_zone_id, origin_anchors_json,
+                   status, superseded_by, consolidation_batch_id, archived_at_utc, tokens_text,
+                   created_at_utc, updated_at_utc
+            FROM memories
+            WHERE {string.Join(" AND ", where)}
+            ORDER BY updated_at_utc DESC, memory_id ASC;
+            """;
+    }
+
     public Task<IReadOnlyList<MemoryRecord>> ListMemoriesAsync(MemoryQueryFilter filter, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -264,55 +326,8 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             using var conn = TryOpenRead();
             if (conn is null) return Task.FromResult<IReadOnlyList<MemoryRecord>>([]);
 
-            var where = new List<string>
-            {
-                "tenant_id = $t",
-                "client_app_id = $c",
-                "account_id = $a"
-            };
             using var cmd = conn.CreateCommand();
-            cmd.Parameters.AddWithValue("$t", filter.OwnerPartition.TenantId);
-            cmd.Parameters.AddWithValue("$c", filter.OwnerPartition.ClientAppId);
-            cmd.Parameters.AddWithValue("$a", filter.OwnerPartition.AccountId);
-
-            if (!filter.IncludeArchived)
-                where.Add("status = 'active'");
-
-            if (!filter.IncludeAllDesktopScopes && filter.OwnerPartition.HostKind == MemoryHostKind.Desktop)
-            {
-                if (filter.OwnerPartition.ScopeKind == MemoryScopeKind.Project)
-                {
-                    where.Add("(scope_kind = 'global' OR (scope_kind = 'project' AND scope_id = $sid))");
-                    cmd.Parameters.AddWithValue("$sid", filter.OwnerPartition.NormalizedScopeId);
-                }
-                else
-                {
-                    where.Add("scope_kind = 'global'");
-                }
-            }
-
-            if (filter.Category.HasValue)
-            {
-                where.Add("category = $cat");
-                cmd.Parameters.AddWithValue("$cat", FormatCategory(filter.Category.Value));
-            }
-
-            if (filter.PinnedOnly.HasValue)
-            {
-                where.Add("pinned = $pin");
-                cmd.Parameters.AddWithValue("$pin", filter.PinnedOnly.Value ? 1 : 0);
-            }
-
-            cmd.CommandText = $"""
-                SELECT memory_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                       category, content, content_sha256, pinned, pin_order, source_session_id,
-                       source_seq, sensitivity_level, auto_saved, time_zone_id, origin_anchors_json,
-                       status, superseded_by, consolidation_batch_id, archived_at_utc, tokens_text,
-                       created_at_utc, updated_at_utc
-                FROM memories
-                WHERE {string.Join(" AND ", where)}
-                ORDER BY updated_at_utc DESC, memory_id ASC;
-                """;
+            PrepareMemoryList(cmd, filter);
 
             var list = new List<MemoryRecord>();
             using var reader = cmd.ExecuteReader();
@@ -490,6 +505,36 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
         }
     }
 
+    // #236: the EQP gate and benchmark prepare the exact production command, including scope filters.
+    internal static void PrepareCandidateList(SqliteCommand cmd, MemoryPartition ownerPartition, bool includeAllDesktopScopes)
+    {
+        var scopeClause = "";
+        if (!includeAllDesktopScopes && ownerPartition.HostKind == MemoryHostKind.Desktop)
+        {
+            if (ownerPartition.ScopeKind == MemoryScopeKind.Project)
+            {
+                scopeClause = " AND (scope_kind = 'global' OR (scope_kind = 'project' AND scope_id = $sid))";
+                cmd.Parameters.AddWithValue("$sid", ownerPartition.NormalizedScopeId);
+            }
+            else
+            {
+                scopeClause = " AND scope_kind = 'global'";
+            }
+        }
+
+        cmd.CommandText = $"""
+            SELECT candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
+                   category, content, reason, source_origin_kind, source_session_id, source_refs_json,
+                   sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
+            FROM memory_candidates
+            WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a{scopeClause}
+            ORDER BY proposed_at_utc DESC, candidate_id ASC;
+            """;
+        cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
+        cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
+        cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+    }
+
     public Task<IReadOnlyList<MemoryCandidateRecord>> ListCandidatesAsync(
         MemoryPartition ownerPartition, bool includeAllDesktopScopes = false, CancellationToken ct = default)
     {
@@ -500,31 +545,7 @@ internal sealed class DesktopSqliteMemoryStore : IMemoryStorePort, IDisposable
             if (conn is null) return Task.FromResult<IReadOnlyList<MemoryCandidateRecord>>([]);
 
             using var cmd = conn.CreateCommand();
-            var scopeClause = "";
-            if (!includeAllDesktopScopes && ownerPartition.HostKind == MemoryHostKind.Desktop)
-            {
-                if (ownerPartition.ScopeKind == MemoryScopeKind.Project)
-                {
-                    scopeClause = " AND (scope_kind = 'global' OR (scope_kind = 'project' AND scope_id = $sid))";
-                    cmd.Parameters.AddWithValue("$sid", ownerPartition.NormalizedScopeId);
-                }
-                else
-                {
-                    scopeClause = " AND scope_kind = 'global'";
-                }
-            }
-
-            cmd.CommandText = $"""
-                SELECT candidate_id, tenant_id, client_app_id, account_id, scope_kind, scope_id,
-                       category, content, reason, source_origin_kind, source_session_id, source_refs_json,
-                       sensitivity_level, time_zone_id, origin_anchors_json, proposed_at_utc
-                FROM memory_candidates
-                WHERE tenant_id = $t AND client_app_id = $c AND account_id = $a{scopeClause}
-                ORDER BY proposed_at_utc DESC, candidate_id ASC;
-                """;
-            cmd.Parameters.AddWithValue("$t", ownerPartition.TenantId);
-            cmd.Parameters.AddWithValue("$c", ownerPartition.ClientAppId);
-            cmd.Parameters.AddWithValue("$a", ownerPartition.AccountId);
+            PrepareCandidateList(cmd, ownerPartition, includeAllDesktopScopes);
 
             var list = new List<MemoryCandidateRecord>();
             using var reader = cmd.ExecuteReader();
