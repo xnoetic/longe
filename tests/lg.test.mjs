@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
-import { explainCalls } from '../tools/lg/wiring.mjs'
+import { explainCalls, explainWorkers } from '../tools/lg/wiring.mjs'
 import { standIns } from '../tools/lg/desk.mjs'
 
 const record = { port: 19231, instance: '9'.repeat(32) }
@@ -303,4 +303,24 @@ test('why call puts every wiring reason into words and never invents one', () =>
   assert.deepEqual(explainCalls({ readable:true,rows:[row({ reasons:[{ side:'toString',reason:'constructor',items:[] }] })] }).detail,
     [{ side:'toString',reason:'constructor' }])
   assert.equal(explainCalls({ readable:true,rows:[row({})] },'dev.longe.other').code,'INTERFACE_NOT_DECLARED')
+})
+
+test('R-6, R-40. why worker says how each background program stands, from the state alone', () => {
+  const view = (...workers) => ({ applications:[{ id:'dev.longe.plain' },...workers.map(([id,state,problem]) =>
+    ({ id,worker:{ state,...(problem ? { problem } : {}) } }))] })
+  assert.deepEqual(explainWorkers(view(['a','idle'])),
+    { action:'worker',app:'a',state:'idle',allowed:true,code:'OK',reason:'没在运行，用到时自动启动。' })
+  for (const problem of ['exited','late','program','runtime','files']) {
+    const held = explainWorkers(view(['a','running'],['b','held',problem]),'b')
+    assert.deepEqual([held.app,held.allowed,held.code,held.problem],['b',false,'PROVIDER_STOPPED',problem])
+    assert.match(held.reason,/^起不来：\p{Script=Han}|^起不来：10 秒/u)
+    assert.doesNotMatch(held.reason,/undefined/)
+  }
+  assert.deepEqual(explainWorkers(view(['a','idle'],['b','running'])).workers.map(w => w.state),['idle','running'])
+  for (const app of [undefined,'dev.longe.plain','dev.longe.none'])
+    assert.deepEqual([explainWorkers(view(),app).allowed,explainWorkers(view(),app).code],[false,'NO_APP'])
+  // Why another application gets no answer from it (R-39).
+  const row = { user:{ name:'甲',publisher:'p',packageId:'a' },provider:{ name:'乙',publisher:'p',packageId:'b' },
+    interface:'x.y@1',scope:['read'],code:'PROVIDER_STOPPED',reasons:[{ side:'provider',reason:'held',items:[] }],candidates:[] }
+  assert.equal(explainCalls({ readable:true,rows:[row] }).detail[0].text,'提供方的后台程序起不来')
 })

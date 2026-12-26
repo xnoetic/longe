@@ -15,6 +15,8 @@
     <ProjectReference Include="../../host/Longe.Core/Longe.Core.csproj" />
     <ProjectReference Include="../../host/Longe.Host/Longe.Host.csproj" />
     <ProjectReference Include="../../runtime/cordis/src/Cordis.Hmr/Cordis.Hmr.csproj" />
+    <!-- A-88. Built beside the tests and only ever run in a process of its own, never loaded here. -->
+    <ProjectReference Include="../Longe.AppWorker.Sample/Longe.AppWorker.Sample.csproj" ReferenceOutputAssembly="false" />
     <Content Include="../../semantics/host/specs/lifecycle.json;../../semantics/host/specs/cases.json" Link="specs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../fixtures/workbench/dist/*.json" Link="packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../tests/fixtures/*.json" Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

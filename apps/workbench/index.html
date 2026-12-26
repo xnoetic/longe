@@ -33,12 +33,15 @@ SOFTWARE.
 /* @liupei.css */
 /* @files.css */
 /* @attachments.css */
+/* @memory.css */
 </style>
 </head>
 <body>
 <header class="row" id="header">
   <h1><b id="title">新会话</b><span id="project"></span></h1>
+  <span id="incognitoBadge" hidden>无痕会话 · 零记忆</span>
   <button id="backToWork" hidden>返回工作</button>
+  <button id="openMemory" aria-label="个人记忆" title="个人记忆与待确认建议" aria-haspopup="dialog"><i data-icon="book"></i><span>记忆</span><span id="memoryPendingBadge" class="memBadge" hidden></span></button>
   <button id="more" aria-label="更多操作" title="更多操作" aria-haspopup="menu"><i data-icon="more"></i></button>
 </header>
 <div id="surface">
@@ -151,6 +154,25 @@ SOFTWARE.
   <div id="eraseAsk" role="group" aria-label="删除附件内容" hidden><p id="eraseText"></p><div class="row"><button id="eraseNo">取消</button><button id="eraseYes">删除</button></div></div>
   <div id="viewerBody" tabindex="0"></div>
 </dialog>
+<dialog id="memoryDialog" aria-labelledby="memoryDialogTitle">
+  <div class="memDlgHead">
+    <div class="memDlgTitleGroup">
+      <h2 id="memoryDialogTitle">个人记忆</h2>
+      <span id="memScopePill" class="memTag">全局个人</span>
+    </div>
+    <div class="memDlgHeadActions">
+      <button id="memConsolidateBtn" type="button" class="outline">整理记忆</button>
+      <button id="memExportBtn" type="button" class="outline" aria-haspopup="menu">导出</button>
+      <button id="closeMemoryDialog" type="button" aria-label="关闭个人记忆" title="关闭"><i data-icon="close"></i></button>
+    </div>
+  </div>
+  <nav role="tablist" class="memDlgTabs" aria-label="记忆分类视图">
+    <button role="tab" type="button" id="memTab-active" aria-selected="true">已记住 <span id="memTabCountActive" class="memTabCount">0</span></button>
+    <button role="tab" type="button" id="memTab-candidates" aria-selected="false" tabindex="-1">待确认建议 <span id="memTabCountCandidates" class="memTabCount">0</span></button>
+    <button role="tab" type="button" id="memTab-archived" aria-selected="false" tabindex="-1">30 天软归档 <span id="memTabCountArchived" class="memTabCount">0</span></button>
+  </nav>
+  <div id="memDialogBody" class="memDlgBody"></div>
+</dialog>
 <script>
 'use strict'
 /* @render.js */
@@ -165,6 +187,7 @@ SOFTWARE.
 /* @files.js */
 /* @skills.js */
 /* @liupei.js */
+/* @memory.js */
 /* @workbench.js */
 </script>
 </body>

@@ -75,10 +75,12 @@
       "projects": [
         "Longe.Meeting.Contracts",
         "Longe.Session.Projection",
-        "longe-plugin-meeting"
+        "longe-plugin-meeting",
+        "Longe.Meeting.Worker"
       ],
       "tests": {
-        "Longe.Meeting.Tests": 14
+        "Longe.Meeting.Tests": 14,
+        "Longe.Meeting.Worker.Tests": 3
       }
     },
     "novel": {
@@ -2427,8 +2429,16 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "8f06801fa35f18fbcf4d5591c7dfe2d3a4b061b49b8cc0fe560085c691ff062f",
+      "sha256": "4e490f015947cfb5a567327a9d0cfd515fde909d6cb9ec9a5e3137bbdf8ce68b",
       "reason": "复用批次独立解决方案（与宿主隔离），加入 sandbox 与 office-to-pdf 工程"
+    },
+    "src/Longe.Meeting.Worker/Longe.Meeting.Worker.csproj": {
+      "sha256": "8bdb0876be52033bd00cb9f7ab1340749c09624dbbe21df7bc0391bccb53e111",
+      "reason": "M8 第一步的边界验证（D-72 第一点、D-99）：会议测试应用的后台程序，只编译投影折叠那一份源文件，不带旧插件外壳和 Cordis"
+    },
+    "src/Longe.Meeting.Worker/Program.cs": {
+      "sha256": "1db394c7496459a19db6b79da148efa858156eb4a9d34924b351ada3e287d0a7",
+      "reason": "M8 第一步的边界验证（D-72 第一点、D-99）：一层薄的适配，把会议事件记在私有目录里，用迁入的折叠算出会议现状。只供测试，不随产品附带"
     },
     "tests/Longe.DurableTasks.Tests/ExplicitHomeTests.cs": {
       "sha256": "c91a615cd9b862ff0d8f82faded49a6d74f8355cad3ac69b49de5fa14098049b",
@@ -2437,6 +2447,14 @@
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
       "sha256": "97b8afabf2ebd692ab225b41f04f6ade1cf123c33b732828c5c9d92b35400961",
       "reason": "旧仓持久任务测试原在 Longe.PluginExtensions.Tests，单独成工程，只引用本批工程"
+    },
+    "tests/Longe.Meeting.Worker.Tests/BoundaryTests.cs": {
+      "sha256": "fce9d730a60d411206e749b7ce2cdaa8fba3ff919d24a0d4d2f92f3744ec18ef",
+      "reason": "M8 第一步的边界验证（D-72 第一点、D-99）：真实的宿主核心、签名包和进程，核对会议的程序集不进 Longe 的进程、结束后台程序不影响别的应用、导出不拉起它"
+    },
+    "tests/Longe.Meeting.Worker.Tests/Longe.Meeting.Worker.Tests.csproj": {
+      "sha256": "c478a0cc94698dfae9c9b35f5e14870bec517a046f0b5b58ebfe9704ff3cb6ac",
+      "reason": "M8 第一步的边界验证（D-72 第一点、D-99）：只引用 host/Longe.Core，不引用会议的程序集，好核对 Longe 的进程里实际加载了什么"
     },
     "tests/Longe.Novel.Export.Tests/UnconfiguredRootTests.cs": {
       "sha256": "94450f8e9a895a1c055ebd12f252de7840c88514483c086d31611cad5893bbf6",

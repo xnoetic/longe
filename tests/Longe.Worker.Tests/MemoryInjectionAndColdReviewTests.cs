@@ -46,8 +46,8 @@ public sealed class MemoryInjectionAndColdReviewTests
             Assert.Equal(HttpStatusCode.Accepted, s1.StatusCode);
         await host.ReadSseUntilAsync(token, secretSession, 0, f => f.EventType == "turn.completed");
 
-        // Also add a Public manual memory.
-        using (var pubMem = await host.SendAsync(HttpMethod.Post, "/v1/memories", token, new { content = "普通公共偏好_PUBLIC_OK", sensitivityLevel = "public" }))
+        // Also add a Public manual memory (pinned core preference).
+        using (var pubMem = await host.SendAsync(HttpMethod.Post, "/v1/memories", token, new { content = "普通公共偏好_PUBLIC_OK", sensitivityLevel = "public", pinned = true }))
             Assert.Equal(HttpStatusCode.Created, pubMem.StatusCode);
 
         // (2) Open a brand-new session targeting lower-trust `external-cloud` (MaxSensitivity = Public):
@@ -72,15 +72,18 @@ public sealed class MemoryInjectionAndColdReviewTests
         Assert.Contains("\"skippedHighSensitivityMemoryCount\":1", started.DataJson);
 
         var extModelReq = Assert.Single(host.ModelClient.CapturedRequests);
-        Assert.Contains("普通公共偏好_PUBLIC_OK", extModelReq.SystemPrompt);
-        Assert.DoesNotContain("薪资汇总按税前口径展示", extModelReq.SystemPrompt);
+        // M11 R-4 §1: System Prompt stays strictly static (decoupled from memory); memory is injected via turn messages.
+        Assert.DoesNotContain("<personal_memory", extModelReq.SystemPrompt);
+        var extJoinedMessages = string.Join("\n", extModelReq.Messages.Select(m => m.Content));
+        Assert.Contains("普通公共偏好_PUBLIC_OK", extJoinedMessages);
+        Assert.DoesNotContain("薪资汇总按税前口径展示", extJoinedMessages);
 
         // (3) Bounded memory injection check: external-cloud window is 64 KiB -> 10% = 6,553 bytes (< 32 KiB).
-        // Seed 20 large 1 KiB public memories -> verify injected memory section stays strictly <= 6,553 bytes!
+        // Seed 20 large 1 KiB public memories matching "预算测试" -> verify injected memory section stays strictly <= 6,553 bytes!
         var bigChunk = new string('M', 1000);
         for (var i = 0; i < 20; i++)
         {
-            using var r = await host.SendAsync(HttpMethod.Post, "/v1/memories", token, new { content = $"BIG_{i}_{bigChunk}", sensitivityLevel = "public" });
+            using var r = await host.SendAsync(HttpMethod.Post, "/v1/memories", token, new { content = $"预算测试 BIG_{i}_{bigChunk}", sensitivityLevel = "public" });
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
         }
 
@@ -95,11 +98,13 @@ public sealed class MemoryInjectionAndColdReviewTests
         await host.ReadSseUntilAsync(token, budgetSession, 0, f => f.EventType == "turn.completed");
 
         var budReq = Assert.Single(host.ModelClient.CapturedRequests);
-        var startIdx = budReq.SystemPrompt.IndexOf("<personal_memory", StringComparison.Ordinal);
-        var endIdx = budReq.SystemPrompt.IndexOf("</personal_memory>", StringComparison.Ordinal);
-        Assert.True(startIdx >= 0 && endIdx > startIdx);
-        var memBlock = budReq.SystemPrompt[startIdx..(endIdx + "</personal_memory>".Length)];
-        var memBytes = CoreDigest.Utf8ByteCount(memBlock);
+        Assert.DoesNotContain("<personal_memory", budReq.SystemPrompt);
+        var memBlocks = budReq.Messages
+            .Where(m => m.Content.Contains("<personal_memory", StringComparison.Ordinal))
+            .Select(m => m.Content)
+            .ToArray();
+        Assert.NotEmpty(memBlocks);
+        var memBytes = memBlocks.Sum(CoreDigest.Utf8ByteCount);
         Assert.True(memBytes <= 6553, $"Expected <= 6553 bytes (10% of 64 KiB), got {memBytes}");
         Assert.True(memBytes <= 32 * 1024);
     }

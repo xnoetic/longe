@@ -47,7 +47,7 @@
 | M12 · 原生桌面外壳、二期 NativeAOT 与性能基线 | macOS 原生薄外壳（Swift/AppKit + WKWebView + Sparkle 2，依据 D-76、D-77、D-99，见[桌面客户端规划](desktop-app-plan.md)，[#245](https://github.com/xnoetic/longe/issues/245)）、二期无 JIT NativeAOT 渐进迁移、PR-0 桌面 `.events` 与 M11/Worker SQLite 基线及 `EndpointDataSource` 全路由契约覆盖门禁（规划中，第 9 节未裁定项与发行上传另行授权） | 先立 PR-0 桌面 `.events` 大库与 M11/Worker SQLite `EXPLAIN QUERY PLAN` 门禁，通过独立 `WKContentWorld` 桥、S-10 原生窗、D-77 退出协调、提前会话续期（含 `/api/wiring/follow` WS）、本地更新撤回演练及全路由 JIT/NativeAOT 对拍。 |
 | M13 · 团队主机与端到端远程接入 | 规划里程碑（[#246](https://github.com/xnoetic/longe/issues/246)）：小团队「草稿不出机」团队主机（单向连接无反向 RPC、显式提交与脱敏物化、多写者 CAS 槽位、组织者可控团队 Agent 策略）、`≥ 128-bit` 零知识端到端加密中继 `relayE2E` 及个人桌面远端接入宿主准入与能力收窄边界（[#247](https://github.com/xnoetic/longe/issues/247)，衔接 M10 桌面远端接入） | 动代码前须由所有者正式裁定（D-xx）并经 Lean 证明草稿零出机、单向连接、未物化本机 URI 拒收与远端隧道能力上界；跨语言字节级密文向量、抗 CRIME/BREACH 与本地环回中继零明文审计通过。 |
 
-M4 之后，M5、M6、M7 可以并行。M8 先拿搬来的会议代码做工作进程的边界验证，接着做技能库（[D-99](../semantics/decisions.md)），要调模型的会议和写作等 M5 的模型接口。成圣验证全屏和存档，Xenda 验证租户边界，均按[应用契约](apps.md)接入。窗口必须能独立存在，打开视图本身不产生新任务。
+M4 之后，M5、M6、M7 可以并行。M8 的第一步已经做完：Longe 自己出的应用能带后台程序，并用搬来的会议代码核对过边界（[D-99](../semantics/decisions.md)）。接着做技能库，要调模型的会议和写作等 M5 的模型接口。成圣验证全屏和存档，Xenda 验证租户边界，均按[应用契约](apps.md)接入。窗口必须能独立存在，打开视图本身不产生新任务。
 
 > **M4 至 M9 已按 D-73 改号**　各里程碑的内容、先后和旧号对照见[应用架构 v2](app-architecture.md) 第 7 节和[里程碑](../semantics/milestones.md)。应用之间怎样互相调用见 [D-68](../semantics/decisions.md)。工作台自己保留模型配置、用量与额度、终端，装上提供同一接口的应用时对应那一块换成它，第二款工作台现在不做，见 D-71。M1 至 M3 照常推进。
 

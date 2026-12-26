@@ -612,10 +612,11 @@ export async function startDetachedWindow({
           } catch (error) { reply({ error: error.code || 'DENIED' }) }
           return
         }
-        if (!valid && !['list', 'search', 'skills'].includes(op)) return reply({ error: 'DENIED' })
+        if (!valid && !['list', 'search', 'skills', 'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
         if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'attach', 'detach', 'attachment', 'erase', 'lookup',
-          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills', 'files', 'find'].includes(op)) return reply({ error: 'DENIED' })
+          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills', 'files', 'find',
+          'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
