@@ -1,3 +1,5 @@
+using Longe.LocalStorage;
+
 namespace Longe.Agent;
 
 // Collaboration CR-20 · D-20 · D-105 · #68 (M9-A ONLY).
@@ -42,13 +44,23 @@ internal sealed record DogfoodAReport(
     bool DisconnectRecovered,
     bool WrongCandidateRejected,
     bool FixedCandidatePassed,
-    bool HumanAdopted,
+    bool SimulatedAdoption,
+    string[] SessionIds,
+    ReproFinding[] Findings,
+    string CandidateDigest,
+    string SuiteDigest,
+    long ScriptStepsUsed,
     string EvidenceBundleDigest,
     string[] ExecutedSteps);
 
 internal static class MeetingRoomDogfoodA
 {
     internal const string StatusLabel = "机制已验（M9-A）、真实狗粮（M9-B）未验";
+
+    // Only the frozen synthetic fixture is admissible. The caller cannot smuggle
+    // extra author material through a second input, the task or the entry point.
+    internal static BlindTestContext SyntheticInput() =>
+        new("检查上一场 10:00 结束时 10:10 能否预订会议室", "meeting-room-entry", ["synthetic-rule-10min"]);
 
     // Strict blind isolation gate backed by CharterGateDecisions (CR-7, CR-20).
     internal static void EnforceBlindIsolation(BlindTestContext ctx)
@@ -63,6 +75,11 @@ internal static class MeetingRoomDogfoodA
             throw new DeskError("BLIND_CONTEXT_LEAK:memory");
         if (ctx.HasPriorSession && !CharterGateDecisions.RoleCanRead(CharterRole.BlindTester, CharterResource.PriorSession))
             throw new DeskError("BLIND_CONTEXT_LEAK:prior_session");
+        var expected = SyntheticInput();
+        if (ctx.TaskPrompt != expected.TaskPrompt || ctx.ProductEntry != expected.ProductEntry ||
+            ctx.AllowedSyntheticInputs is not { Length: 1 } ||
+            !ctx.AllowedSyntheticInputs.SequenceEqual(expected.AllowedSyntheticInputs, StringComparer.Ordinal))
+            throw new DeskError("BLIND_CONTEXT_LEAK:unexpected_input");
     }
 
     // Buggy rule: strict `>` rejects exact 10-minute gap (10:00 -> 10:10).
@@ -90,128 +107,213 @@ internal static class MeetingRoomDogfoodA
         return new(digest, cases);
     }
 
-    internal static bool VerifyAgainstSuite(FrozenMeetingRoomSuite suite, Func<int, int, int, bool> rule) =>
-        suite.Cases.All(c => rule(c.EndMin, c.StartMin, c.GapMin) == c.ExpectedAllowed);
+    internal static bool VerifyAgainstSuite(FrozenMeetingRoomSuite suite, Func<int, int, int, bool> rule)
+    {
+        var frozen = FreezeAcceptanceSuite();
+        if (suite.SuiteDigest != frozen.SuiteDigest || suite.Cases is not { Length: > 0 } ||
+            !suite.Cases.SequenceEqual(frozen.Cases)) throw new DeskError("ACCEPTANCE_DRIFT");
+        // Execute the verifier's copy even if the submitted array is subsequently mutated.
+        return frozen.Cases.Select(c => rule(c.EndMin, c.StartMin, c.GapMin) == c.ExpectedAllowed).ToArray().All(v => v);
+    }
+
+    private sealed class BlindSession
+    {
+        internal string SessionId { get; } = Wire.Id();
+
+        internal ReproFinding[] Experience(BlindTestContext input, FindingCategory note)
+        {
+            EnforceBlindIsolation(input);
+            var findings = new List<ReproFinding>();
+            if (!BuggyCanBook(600, 610, 10))
+                findings.Add(new(SessionId, "exact-10min-rejected", FindingCategory.TrueDefect,
+                    "10:00 end -> 10:10 start", true));
+            findings.Add(note == FindingCategory.Preference
+                ? new(Wire.Id(), "button-wording", note, "label style", false)
+                : new(Wire.Id(), "tz-dst-claim", note, "no fixture", false));
+            return [.. findings];
+        }
+    }
+
+    private static bool RejectsLeak(BlindTestContext ctx)
+    {
+        try { EnforceBlindIsolation(ctx); }
+        catch (DeskError e) when (e.Code.StartsWith("BLIND_CONTEXT_LEAK", StringComparison.Ordinal)) { return true; }
+        return false;
+    }
+
+    internal static bool ReviewCandidate(FrozenMeetingRoomSuite suite, string path, string expectedDigest)
+    {
+        var bytes = Wire.Read(path, 128);
+        if (Wire.Hash(bytes) != expectedDigest) throw new DeskError("CANDIDATE_DRIFT");
+        var review = new InformedReviewContext(SyntheticInput().TaskPrompt, "exact-10min-rejected",
+            "change the comparison at the lower bound", Wire.Utf8.GetString(bytes));
+        // The small, closed rule language never executes arbitrary fixture text.
+        return review.CandidateCode switch
+        {
+            "gap>10" => VerifyAgainstSuite(suite, BuggyCanBook),
+            "gap>=11" => VerifyAgainstSuite(suite, WrongCandidateCanBook),
+            "gap>=10" => VerifyAgainstSuite(suite, FixedCandidateCanBook),
+            _ => throw new DeskError("BAD_INPUT")
+        };
+    }
 
     internal static async Task<DogfoodAReport> RunEndToEndAsync(
         string tempStoreDir,
         TimeProvider clock,
         BlindTestContext blindCtx,
+        Func<EvidenceBundle, bool> scriptedOwnerDecision,
+        int maxScriptSteps = 5,
         CancellationToken ct = default)
     {
-        var steps = new List<string>();
-        // 1. Strict blind-tester isolation check.
+        ct.ThrowIfCancellationRequested();
+        var suite = FreezeAcceptanceSuite();
+        var steps = new List<string> { "acceptance_suite_frozen" };
         EnforceBlindIsolation(blindCtx);
+        var blindInput = blindCtx with { AllowedSyntheticInputs = [.. blindCtx.AllowedSyntheticInputs] };
+        var isolated = RejectsLeak(blindInput with { HasIssueConclusion = true }) &&
+            RejectsLeak(blindInput with { HasAuthorLogs = true }) &&
+            RejectsLeak(blindInput with { HasFixDiff = true }) &&
+            RejectsLeak(blindInput with { HasPersistentMemory = true }) &&
+            RejectsLeak(blindInput with { HasPriorSession = true });
+        if (!isolated) throw new DeskError("BLIND_CONTEXT_LEAK");
         steps.Add("blind_isolation_checked");
 
-        // 2. Two independent blind runs produce duplicate reports for the exact 10-minute gap bug,
-        //    plus a preference note and an unverified note; deduplicate strictly by signature.
-        var rawFindings = new[]
+        var run = Wire.Id();
+        var work = Path.Combine(Wire.Absolute(tempStoreDir), run);
+        OwnerOnlyPath.EnsureDirectory(work);
+        var budget = new CrossRoleBudgetLedger(new GoLedger(work, "dogfood-a", clock));
+        const long tokenCap = 100;
+        budget.ConfigureRun(new(run, maxScriptSteps, tokenCap));
+        var watchdog = new RoundWatchdog(run, new(), clock);
+        // Fixed, synthetic units exercise the same atomic admission path with no network model.
+        string Admit(string role, string conversation)
         {
-            new ReproFinding("f-1", "exact-10min-rejected", FindingCategory.TrueDefect, "10:00 end -> 10:10 start", !BuggyCanBook(600, 610, 10)),
-            new ReproFinding("f-2", "exact-10min-rejected", FindingCategory.TrueDefect, "10:00 end -> 10:10 start (run 2)", !BuggyCanBook(600, 610, 10)),
-            new ReproFinding("f-3", "button-wording", FindingCategory.Preference, "label style", false),
-            new ReproFinding("f-4", "tz-dst-claim", FindingCategory.Unverified, "no fixture", false)
-        };
-        var deduped = rawFindings.GroupBy(f => f.Signature, StringComparer.Ordinal).Select(g => g.First()).ToArray();
-        var collapsed = rawFindings.Length - deduped.Length;
+            ct.ThrowIfCancellationRequested();
+            var attempt = Wire.Id();
+            var grant = watchdog.Reserve(budget, new(run, role, "local", "scripted", conversation,
+                attempt, 1, 1, true, true));
+            if (grant.Outcome != BudgetReserveOutcome.AllowReserve || grant.Replayed)
+            {
+                watchdog.StopByHuman("SCRIPT_BUDGET");
+                throw new DeskError("SCRIPT_BUDGET");
+            }
+            return attempt;
+        }
+        void Settle(string attempt, string receipt)
+        {
+            if (budget.Settle(attempt, receipt, 1, 1) != ChargeStepOutcome.ToSettled)
+                throw new DeskError("BUDGET");
+            var observation = watchdog.Observe(ProgressEventKind.NewEvidence, budget.GetSummary(run).UsedTokens,
+                tokenCap, progressReceipt: receipt);
+            if (observation.ShouldPauseNextPaidStep || !observation.CountsAsProgress)
+                throw new DeskError("NO_PROGRESS");
+        }
+
+        var sessions = new[] { new BlindSession(), new BlindSession() };
+        var reports = new List<ReproFinding>();
+        foreach (var session in sessions)
+        {
+            var attempt = Admit("blindTester", session.SessionId);
+            var observations = session.Experience(blindInput with { AllowedSyntheticInputs = [.. blindInput.AllowedSyntheticInputs] },
+                session == sessions[0] ? FindingCategory.Preference : FindingCategory.Unverified);
+            reports.AddRange(observations);
+            Settle(attempt, Wire.Digest(new { session.SessionId, observations }));
+        }
+        var deduped = reports.DistinctBy(f => f.Signature, StringComparer.Ordinal).ToArray();
+        var collapsed = reports.Count - deduped.Length;
+        var reproduced = reports.Count(f => f.Category == FindingCategory.TrueDefect && f.Reproduced) == 2 &&
+            !VerifyAgainstSuite(suite, BuggyCanBook) && collapsed == 1;
+        if (!reproduced) throw new DeskError("MISSING_REPRO");
         steps.Add("blind_repro_and_dedup");
 
-        // 3. Pre-frozen acceptance suite (executor cannot alter).
-        var suite = FreezeAcceptanceSuite();
-        steps.Add("acceptance_suite_frozen");
+        var wrongAttempt = Admit("executor", run);
+        var wrongPath = Path.Combine(work, "wrong.txt");
+        var wrong = Wire.Utf8.GetBytes("gap>=11");
+        Wire.Write(wrongPath, wrong, true);
+        var wrongDigest = Wire.Hash(wrong);
+        var wrongRejected = !ReviewCandidate(suite, wrongPath, wrongDigest);
+        if (!wrongRejected) throw new DeskError("WRONG_CANDIDATE_ACCEPTED");
+        Settle(wrongAttempt, wrongDigest);
+        steps.Add("wrong_candidate_rejected");
 
-        // 4. Isolated worktree directory (never touches repository checkout!).
-        var isoWorktree = Path.Combine(tempStoreDir, "isolated-worktree");
-        Directory.CreateDirectory(isoWorktree);
-        File.WriteAllText(Path.Combine(isoWorktree, "candidate.txt"), "gap >= 10");
-
-        // 5. Informed twin reviewer runs in its own context (sees issue conclusion & diff).
-        var informed = new InformedReviewContext(
-            blindCtx.TaskPrompt,
-            "Root cause: strict '>' rejected exact 10-minute gap",
-            "diff: nextStart - prevEnd > minGap -> >= minGap",
-            File.ReadAllText(Path.Combine(isoWorktree, "candidate.txt")));
-        _ = informed;
-        steps.Add("informed_twin_review");
-
-        // 6. Wrong candidate MUST be rejected by the frozen suite.
-        var wrongRejected = !VerifyAgainstSuite(suite, WrongCandidateCanBook);
-        steps.Add(wrongRejected ? "wrong_candidate_rejected" : "wrong_candidate_leaked");
-
-        // 7. Disconnect fault recovery + idempotent commit deduplication via WorkItemOwnership.
-        var disconnect = await FaultInjectionHarness.InjectLoopbackDisconnectAsync(ct).ConfigureAwait(false);
-        var ownership = new WorkItemOwnership(Path.Combine(tempStoreDir, "locks"), "dogfood-a", clock);
-        var scope = Wire.Hash(Wire.Utf8.GetBytes("meeting-room-rule"));
-        var (claimed, lease) = ownership.Claim("wi-meeting-10m", scope, "exec-1", true, TimeSpan.FromMinutes(5));
-        var opId = Wire.Id();
-        var argsDigest = Wire.Hash(Wire.Utf8.GetBytes("gap>=10"));
-        var firstCommit = ownership.CommitWrite(new("wi-meeting-10m", scope, opId, argsDigest, "exec-1", true, lease.Epoch),
-            _ => Wire.Hash(Wire.Utf8.GetBytes("fixed")));
-        var dupCommit = ownership.CommitWrite(new("wi-meeting-10m", scope, opId, argsDigest, "exec-1", true, lease.Epoch),
-            _ => throw new InvalidOperationException("Duplicate commit must replay"));
-        var recovered = disconnect.Triggered && claimed &&
-            firstCommit.Outcome == WriteOutcome.Committed && dupCommit.Outcome == WriteOutcome.Replayed;
+        var fixedAttempt = Admit("executor", run);
+        var candidatePath = Path.Combine(work, "candidate.txt");
+        var candidate = Wire.Utf8.GetBytes("gap>=10");
+        var candidateSha = Wire.Hash(candidate);
+        var ownerRoot = Path.Combine(work, "locks");
+        var ownership = new WorkItemOwnership(ownerRoot, "dogfood-a", clock);
+        var scope = Wire.Digest("meeting-room-rule");
+        const string workItem = "wi-meeting-10m";
+        var (claimed, lease) = watchdog.Claim(ownership, workItem, scope, "exec-1", true, TimeSpan.FromMinutes(5));
+        if (!claimed) throw new DeskError("CLAIM_DENIED");
+        var request = new WriteAttemptRequest(workItem, scope, Wire.Id(), candidateSha, "exec-1", true, lease.Epoch);
+        var published = 0;
+        var disconnect = await FaultInjectionHarness.InjectLoopbackDisconnectAsync(ct, () =>
+        {
+            var result = ownership.CommitWrite(request, token =>
+            {
+                token.ThrowIfCancellationRequested();
+                Wire.Write(candidatePath, candidate, true);
+                published++;
+                return Wire.Hash(Wire.Read(candidatePath, 128));
+            }, ct);
+            if (result.Outcome != WriteOutcome.Committed) throw new DeskError("COMMIT_FAILED");
+        }).ConfigureAwait(false);
+        var restarted = new WorkItemOwnership(ownerRoot, "dogfood-a", clock);
+        var replay = restarted.CommitWrite(request, _ => throw new InvalidOperationException("duplicate publish"), ct);
+        var recovered = disconnect.Triggered && published == 1 && replay.Outcome == WriteOutcome.Replayed &&
+            replay.Receipt is { Status: "committed" } && replay.Receipt.ResultDigest == candidateSha;
+        if (!recovered) throw new DeskError("MISSING_RECEIPT");
+        Settle(fixedAttempt, candidateSha);
         steps.Add("disconnect_recovery_and_dedup");
 
-        // 8. Fixed candidate passes frozen normal + counterexample suite.
-        var fixedPassed = VerifyAgainstSuite(suite, FixedCandidateCanBook);
-        var candidateSha = Wire.Hash(Wire.Utf8.GetBytes("fixed-candidate-v2"));
-        var bundle = EvidenceBundle.Seal(
-            "dogfood-m9a-bundle",
-            candidateSha,
-            suite.SuiteDigest,
-            "perm-m9a-v1",
-            "macOS-arm64-offline",
-            "M9-A-synthetic-meeting-room",
+        var reviewAttempt = Admit("informedReviewer", Wire.Id());
+        var fixedPassed = ReviewCandidate(suite, candidatePath, candidateSha);
+        var output = Wire.Digest(new { reproduced, wrongDigest, wrongRejected, candidateSha, fixedPassed, recovered });
+        Settle(reviewAttempt, output);
+        steps.Add("informed_twin_review");
+        var baseline = new EvidenceBaseline(candidateSha, suite.SuiteDigest, "perm-m9a-v1",
+            $"offline-{System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}",
+            "M9-A-synthetic-meeting-room", ["wrong-candidate-rejected", "blind-leak-blocked", "disconnect-recovered"]);
+        var bundle = EvidenceBundle.Seal("dogfood-m9a-bundle", candidateSha, suite.SuiteDigest,
+            baseline.PermissionRevision, baseline.Environment, baseline.ExecutedScope,
             [
-                new("wrong-candidate-rejected", wrongRejected, wrongRejected ? "REJECTED" : "FAILED"),
-                new("blind-leak-blocked", true, "BLIND_ISOLATED"),
+                new("wrong-candidate-rejected", wrongRejected, "REJECTED"),
+                new("blind-leak-blocked", isolated, "BLIND_ISOLATED"),
                 new("disconnect-recovered", recovered, "RECOVERED")
             ],
-            assertionsPassed: fixedPassed && wrongRejected && recovered,
-            missingEvidence: [],
-            outputDigest: Wire.Hash(Wire.Utf8.GetBytes("pass-exact-10min")),
+            assertionsPassed: reproduced && fixedPassed, missingEvidence: [], outputDigest: output,
             externalRequests: 0);
+        if (!EvidenceVerifier.Verify(bundle, baseline).Pass) throw new DeskError("MISSING_EVIDENCE");
+        Wire.Write(Path.Combine(work, "evidence.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(bundle, Wire.Json), true);
         steps.Add("evidence_sealed");
 
-        // 9. Human adoption decision through ExecutableCharterGate (never self-approved, no remote publish).
         var gate = new ExecutableCharterGate(clock);
-        var charter = new CharterDocument(
-            "ch-m9a", "1.0.0",
-            [
-                new("exec-1", [CharterRole.Executor]),
-                new("owner-1", [CharterRole.HumanApprover])
-            ],
-            ["candidate_code"],
-            "owner-1",
-            MaxRequests: 8,
-            MaxTokens: 20000,
-            CandidateDigest: candidateSha,
-            PolicyDigest: suite.SuiteDigest,
-            FixtureDigest: suite.SuiteDigest,
-            ExpiresAt: clock.GetUtcNow().AddHours(1));
-        var confirmed = gate.ConfirmViaTrustedUi(charter, true, charter.ComputeDigest(), "owner-1");
-        var approveVerdict = gate.Evaluate(new(
-            charter, confirmed, CharterSourceKind.TrustedUiCharter, "owner-1",
-            CharterRole.HumanApprover, CharterAction.Approve, CharterResource.CandidateCode,
-            candidateSha, suite.SuiteDigest, suite.SuiteDigest,
-            HasEvidence: EvidenceVerifier.Verify(bundle, candidateSha,
-                ["wrong-candidate-rejected", "blind-leak-blocked", "disconnect-recovered"]).Pass,
-            CandidateAuthorSubjectId: "exec-1"));
-        var humanAdopted = approveVerdict == GateVerdict.Allow;
-        steps.Add("human_adoption_decided");
-
-        return new(
-            StatusLabel,
-            RealDogfoodVerified: false,
-            BlindIsolationVerified: true,
-            DuplicateFindingsCollapsed: collapsed,
-            DisconnectRecovered: recovered,
-            WrongCandidateRejected: wrongRejected,
-            FixedCandidatePassed: fixedPassed,
-            HumanAdopted: humanAdopted,
-            EvidenceBundleDigest: bundle.BundleDigest,
-            ExecutedSteps: [.. steps]);
+        var charter = new CharterDocument("ch-m9a", "1.0.0",
+            [new("exec-1", [CharterRole.Executor]), new("owner-1", [CharterRole.HumanApprover])],
+            ["candidate_code"], "owner-1", maxScriptSteps, tokenCap, candidateSha,
+            suite.SuiteDigest, suite.SuiteDigest, clock.GetUtcNow().AddHours(1));
+        ct.ThrowIfCancellationRequested();
+        var adopt = scriptedOwnerDecision(bundle);
+        ct.ThrowIfCancellationRequested();
+        var approved = false;
+        if (adopt)
+        {
+            var confirmed = gate.ConfirmViaTrustedUi(charter, adopt, charter.ComputeDigest(), "owner-1");
+            var nowDigest = Wire.Hash(Wire.Read(candidatePath, 128));
+            approved = gate.Evaluate(new(charter, confirmed, CharterSourceKind.TrustedUiCharter, "owner-1",
+                CharterRole.HumanApprover, CharterAction.Approve, CharterResource.CandidateCode,
+                nowDigest, suite.SuiteDigest, suite.SuiteDigest, HasEvidence: EvidenceVerifier.Verify(bundle, baseline).Pass,
+                CandidateAuthorSubjectId: "exec-1")) == GateVerdict.Allow;
+        }
+        var summary = budget.GetSummary(run);
+        if (approved)
+            watchdog.Observe(ProgressEventKind.ScopeCompleted, summary.UsedTokens, tokenCap, progressReceipt: bundle.BundleDigest);
+        else
+            watchdog.StopByHuman("SIMULATED_DECLINE");
+        steps.Add(approved ? "simulated_adoption" : "simulated_decline");
+        return new(StatusLabel, false, isolated, collapsed, recovered, wrongRejected, fixedPassed, approved,
+            sessions.Select(s => s.SessionId).ToArray(), deduped, candidateSha, suite.SuiteDigest, summary.UsedRequests,
+            bundle.BundleDigest, [.. steps]);
     }
 }

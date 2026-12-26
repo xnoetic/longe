@@ -165,7 +165,8 @@ internal sealed record FaultInjectionRecord(
 // CR-15: Real local offline fault injection (loopback disconnect, isolated child termination, dependency timeout).
 internal static class FaultInjectionHarness
 {
-    internal static async Task<FaultInjectionRecord> InjectLoopbackDisconnectAsync(CancellationToken ct = default)
+    internal static async Task<FaultInjectionRecord> InjectLoopbackDisconnectAsync(
+        CancellationToken ct = default, Action? beforeReply = null)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -177,6 +178,8 @@ internal static class FaultInjectionHarness
         await client.ConnectAsync(IPAddress.Loopback, port, deadline.Token).ConfigureAwait(false);
         using var accepted = await listener.AcceptTcpClientAsync(deadline.Token).ConfigureAwait(false);
         var stream = client.GetStream();
+        deadline.Token.ThrowIfCancellationRequested();
+        beforeReply?.Invoke();
         accepted.LingerState = new LingerOption(true, 0);
         accepted.Close();
         // A failed bind/connect is not evidence of a live connection being lost.

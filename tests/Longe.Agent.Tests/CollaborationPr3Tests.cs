@@ -71,24 +71,34 @@ public sealed class CollaborationPr3Tests : IDisposable
         var healthy = new RoundWatchdog("run-healthy", new WatchdogPolicy(MaxStepsWithoutProgress: 3, MaxBudgetShareWithoutProgress: 0.5m), clock);
         for (var i = 1; i <= 10; i++)
         {
+            if (i > 1)
+                Assert.True(healthy.Observe(ProgressEventKind.NewEvidence, i * 100 - 10, 10000,
+                    progressReceipt: $"approval-{i}").CountsAsProgress);
             Assert.False(healthy.Observe(ProgressEventKind.SelfTickedTodo, i * 100, 10000).ShouldPauseNextPaidStep);
-            Assert.True(healthy.Observe(ProgressEventKind.NewEvidence, i * 100 + 50, 10000).CountsAsProgress);
+            Assert.True(healthy.Observe(ProgressEventKind.NewEvidence, i * 100 + 50, 10000,
+                progressReceipt: $"event-{i}").CountsAsProgress);
+            Assert.False(healthy.Observe(ProgressEventKind.NewEvidence, i * 100 + 50, 10000,
+                progressReceipt: $"event-{i}").CountsAsProgress);
             Assert.False(healthy.Observe(ProgressEventKind.PendingApproval, i * 100 + 50, 10000).ShouldPauseNextPaidStep);
         }
 
+        Assert.Equal(RoundLifecycleState.PausedByWatchdog, wd.Observe(ProgressEventKind.NewEvidence,
+            350, 1000, progressReceipt: "late").RoundState);
+        Assert.True(healthy.Observe(ProgressEventKind.NewEvidence, 1100, 10000,
+            progressReceipt: "approval-done").CountsAsProgress);
         // Watchdog exits -> budget gate stays fail-closed!
         var goLedger = new GoLedger(root, "owner-wd", clock);
         var budget = new CrossRoleBudgetLedger(goLedger);
-        budget.ConfigureRun(new CrossRoleBudgetCap("run-wd", MaxRequests: 5, MaxTokens: 5000, FailClosedWhenWatchdogDown: true));
+        budget.ConfigureRun(new CrossRoleBudgetCap("run-healthy", MaxRequests: 5, MaxTokens: 5000, FailClosedWhenWatchdogDown: true));
         healthy.MarkExited();
-        var denied = budget.Reserve(new("run-wd", "executor", "deepseek", "ds-1", "c1", "att-down", 100, 100,
-            WatchdogOk: healthy.EffectiveWatchdogOk));
+        var denied = healthy.Reserve(budget, new("run-healthy", "executor", "deepseek", "ds-1", "c1", "att-down", 100, 100,
+            RoleAuthorized: true, WatchdogOk: true));
         Assert.Equal(BudgetReserveOutcome.DenyPaused, denied.Outcome);
 
         // Recover watchdog -> reservation succeeds again.
         healthy.Recover();
-        var allowed = budget.Reserve(new("run-wd", "executor", "deepseek", "ds-1", "c1", "att-up", 100, 100,
-            WatchdogOk: healthy.EffectiveWatchdogOk));
+        var allowed = healthy.Reserve(budget, new("run-healthy", "executor", "deepseek", "ds-1", "c1", "att-up", 100, 100,
+            RoleAuthorized: true, WatchdogOk: true));
         Assert.Equal(BudgetReserveOutcome.AllowReserve, allowed.Outcome);
     }
 
@@ -118,12 +128,35 @@ public sealed class CollaborationPr3Tests : IDisposable
         var expiredReview = wd.EvaluateResume(summary, null, ["executor"], true, true, clock.Now.AddMinutes(-1));
         Assert.False(expiredReview.CanResume);
         Assert.Contains("PERMISSIONS_EXPIRED", expiredReview.BlockReasons);
-        Assert.False(wd.TryResume(expiredReview));
+        Assert.False(wd.TryResume(expiredReview, summary, true, true));
+        var blocked = new CrossRoleReserveRequest("run-v", "executor", "local", "test", "c", "att", 10, 10, true, true);
+        Assert.Equal(BudgetReserveOutcome.DenyPaused, wd.Reserve(budget, blocked).Outcome);
+        var ownership = new WorkItemOwnership(Path.Combine(root, "leases"), "inst", clock);
+        Assert.False(wd.Claim(ownership, "w", Wire.Digest("target"), "exec-1", true, TimeSpan.FromMinutes(1)).Accepted);
+        var stale = wd.EvaluateResume(summary, null, ["executor"], true, true, clock.Now.AddMinutes(1));
+        clock.Now = clock.Now.AddMinutes(2);
+        Assert.False(wd.TryResume(stale, summary, true, true));
+        var revoked = wd.EvaluateResume(summary, null, ["executor"], true, true, clock.Now.AddMinutes(1));
+        Assert.False(wd.TryResume(revoked, summary, true, false));
+        var changed = wd.EvaluateResume(summary, null, ["executor"], true, true, clock.Now.AddMinutes(1));
+        Assert.False(wd.TryResume(changed, summary with { RemainingTokens = 0 }, true, true));
+        Assert.Throws<DeskError>(() => wd.BuildReadOnlyView(summary with { RunId = "other" }, [], null, [], []));
 
         // Valid config + valid permissions + budget allow resume.
         var validReview = wd.EvaluateResume(summary, null, ["executor"], true, true, clock.Now.AddMinutes(30));
         Assert.True(validReview.CanResume);
-        Assert.True(wd.TryResume(validReview));
+        Assert.True(wd.TryResume(validReview, summary, true, true));
+        Assert.False(wd.TryResume(validReview, summary, true, true));
+        Assert.True(wd.Claim(ownership, "w", Wire.Digest("target"), "exec-1", true, TimeSpan.FromMinutes(1)).Accepted);
+        Assert.Equal(BudgetReserveOutcome.AllowReserve, wd.Reserve(budget, blocked).Outcome);
+        wd.PauseByHuman();
+        var beforeStop = wd.EvaluateResume(budget.GetSummary("run-v"), null, ["executor"], true, true, clock.Now.AddMinutes(30));
+        wd.StopByHuman();
+        Assert.False(wd.TryResume(beforeStop, budget.GetSummary("run-v"), true, true));
+        Assert.False(wd.InFlightReturnMayStartNextAction);
+        Assert.Equal(ChargeStepOutcome.ToSettled, budget.Settle("att", "rcpt", 5, 10));
+        Assert.Equal(BudgetReserveOutcome.DenyPaused, wd.Reserve(budget, blocked with { AttemptId = "next" }).Outcome);
+        Assert.Equal(RoundLifecycleState.StoppedByHuman, wd.State);
     }
 
     [Fact]
@@ -140,7 +173,7 @@ public sealed class CollaborationPr3Tests : IDisposable
         var report = await MeetingRoomDogfoodA.RunEndToEndAsync(
             Path.Combine(root, "dogfood-a"),
             clock,
-            new("检查上一场 10:00 结束时 10:10 能否预订会议室", "meeting-room-entry", ["synthetic-rule-10min"]));
+            MeetingRoomDogfoodA.SyntheticInput(), bundle => bundle.AssertionsPassed);
 
         Assert.Equal("机制已验（M9-A）、真实狗粮（M9-B）未验", report.VerificationLabel);
         Assert.False(report.RealDogfoodVerified);
@@ -149,7 +182,60 @@ public sealed class CollaborationPr3Tests : IDisposable
         Assert.True(report.DisconnectRecovered);
         Assert.True(report.WrongCandidateRejected);
         Assert.True(report.FixedCandidatePassed);
-        Assert.True(report.HumanAdopted);
+        Assert.True(report.SimulatedAdoption);
+        Assert.Equal(2, report.SessionIds.Distinct().Count());
+        Assert.Equal(3, report.Findings.Select(f => f.Category).Distinct().Count());
+        Assert.Single(report.Findings, f => f.Reproduced && f.Category == FindingCategory.TrueDefect);
+        Assert.Equal(5L, report.ScriptStepsUsed);
+        Assert.Equal("acceptance_suite_frozen", report.ExecutedSteps[0]);
+        Assert.Equal(MeetingRoomDogfoodA.FreezeAcceptanceSuite().SuiteDigest, report.SuiteDigest);
+        var work = Assert.Single(Directory.GetDirectories(Path.Combine(root, "dogfood-a")));
+        Assert.Equal(report.CandidateDigest, Wire.Hash(Wire.Read(Path.Combine(work, "candidate.txt"), 128)));
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<EvidenceBundle>(
+            Wire.Read(Path.Combine(work, "evidence.json"), 8192), Wire.Json);
+        Assert.Equal(report.EvidenceBundleDigest, persisted!.ComputeDigest());
+    }
+
+    [Fact]
+    public async Task CA26_ScriptCannotAlterTheSuiteOrDecideForTheOwner()
+    {
+        var input = MeetingRoomDogfoodA.SyntheticInput();
+        Assert.Throws<DeskError>(() => MeetingRoomDogfoodA.EnforceBlindIsolation(input with
+        {
+            AllowedSyntheticInputs = ["synthetic-rule-10min", "history-retrieval"]
+        }));
+        Assert.Throws<DeskError>(() => MeetingRoomDogfoodA.EnforceBlindIsolation(input with
+        {
+            TaskPrompt = input.TaskPrompt + " author log"
+        }));
+        var suite = MeetingRoomDogfoodA.FreezeAcceptanceSuite();
+        Assert.Throws<DeskError>(() => MeetingRoomDogfoodA.VerifyAgainstSuite(suite with { Cases = [] },
+            MeetingRoomDogfoodA.FixedCandidateCanBook));
+        suite.Cases[0].ExpectedAllowed = false;
+        Assert.Throws<DeskError>(() => MeetingRoomDogfoodA.VerifyAgainstSuite(suite, MeetingRoomDogfoodA.BuggyCanBook));
+        var existing = Path.Combine(root, "isolated-worktree");
+        OwnerOnlyPath.EnsureDirectory(existing);
+        var path = Path.Combine(existing, "candidate.txt");
+        Wire.Write(path, Wire.Utf8.GetBytes("previous"), true);
+        Assert.Throws<DeskError>(() => MeetingRoomDogfoodA.ReviewCandidate(
+            MeetingRoomDogfoodA.FreezeAcceptanceSuite(), path, Wire.Digest("changed")));
+        var declined = await MeetingRoomDogfoodA.RunEndToEndAsync(root, TimeProvider.System, input, _ => false);
+        Assert.False(declined.SimulatedAdoption);
+        Assert.Equal("simulated_decline", declined.ExecutedSteps.Last());
+        Assert.Equal("previous", Wire.Utf8.GetString(Wire.Read(path, 128)));
+        var denied = await Assert.ThrowsAsync<DeskError>(() => MeetingRoomDogfoodA.RunEndToEndAsync(
+            root, TimeProvider.System, input, _ => throw new InvalidOperationException("no adoption"), maxScriptSteps: 3));
+        Assert.Equal("SCRIPT_BUDGET", denied.Code);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => MeetingRoomDogfoodA.RunEndToEndAsync(
+            root, TimeProvider.System, input, _ => true, ct: new CancellationToken(true)));
+        var substituted = await MeetingRoomDogfoodA.RunEndToEndAsync(Path.Combine(root, "swap"),
+            TimeProvider.System, input, _ =>
+            {
+                var run = Assert.Single(Directory.GetDirectories(Path.Combine(root, "swap")));
+                Wire.Write(Path.Combine(run, "candidate.txt"), Wire.Utf8.GetBytes("gap>=11"));
+                return true;
+            });
+        Assert.False(substituted.SimulatedAdoption);
     }
 
     [Fact]
@@ -161,28 +247,66 @@ public sealed class CollaborationPr3Tests : IDisposable
             Wire.Hash(Wire.Utf8.GetBytes("skill-body")));
         Assert.True(submitted.RequiresR13AmendmentForBundledCatalog);
 
-        // Cannot approve before independent verification or by self-approval.
-        Assert.Throws<DeskError>(() => ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-1", false));
-        ledger.RecordIndependentVerification("skill-gap-check", "1.0.0", true);
-        Assert.Throws<DeskError>(() => ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-1", true));
-        ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-1", false);
+        var authority = new CapabilityAuthority(snapshot, "ai.longe.workbench", "project-only",
+            new HashSet<string>(StringComparer.Ordinal) { submitted.ContentDigest },
+            new HashSet<string>(StringComparer.Ordinal) { "task:t1" });
+        var baseline = new EvidenceBaseline(submitted.ContentDigest, Wire.Digest("input"), "perm-v1",
+            "local", "verify-skill", ["bad-version"]);
+        var evidence = EvidenceBundle.Seal("b1", baseline.CandidateSha, baseline.InputDigest,
+            baseline.PermissionRevision, baseline.Environment, baseline.ExecutedScope,
+            [new("bad-version", true, "DENIED")], true, [], Wire.Digest("ok"), 0);
+        Assert.Throws<DeskError>(() => ledger.SubmitCandidate("skill-gap-check", "1.0.0", "another-source",
+            "owner-2", "project-only", Wire.Digest("replacement")));
+        Assert.Throws<DeskError>(() => ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-2"));
+        Assert.Throws<DeskError>(() => ledger.RecordIndependentVerification("skill-gap-check", "1.0.0",
+            "owner-1", evidence, baseline));
+        Assert.False(ledger.RecordIndependentVerification("skill-gap-check", "1.0.0", "reviewer", evidence,
+            baseline with { CandidateSha = Wire.Digest("other") }).IndependentRegressionPassed);
+        Assert.Throws<DeskError>(() => ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-2"));
+        Assert.True(ledger.RecordIndependentVerification("skill-gap-check", "1.0.0", "reviewer",
+            evidence, baseline).IndependentRegressionPassed);
+        Assert.Throws<DeskError>(() => ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-1"));
+        Assert.Throws<DeskError>(() => ledger.ApproveCandidate("skill-gap-check", "1.0.0", "reviewer"));
+        ledger.ApproveCandidate("skill-gap-check", "1.0.0", "owner-2");
 
-        var (_, activeBefore) = ledger.Discover(snapshot);
-        Assert.Single(activeBefore);
+        Assert.Single(ledger.Discover(authority).AvailableCandidates);
+        Assert.Empty(ledger.Discover(authority with { Scope = "another-project" }).AvailableCandidates);
+        Assert.Throws<DeskError>(() => ledger.Discover(authority with { PackageId = "another-app" }));
+        Assert.Throws<DeskError>(() => ledger.Discover(authority with { Snapshot = snapshot with { Generation = 2 } }));
+        Assert.Throws<DeskError>(() => ledger.Discover(authority with { Snapshot = snapshot with
+        {
+            Capabilities = snapshot.Capabilities with
+            {
+                ToolCalling = new(CapabilityAvailability.Available, VerificationStatus.Failed)
+            }
+        } }));
+        Assert.Throws<DeskError>(() => ledger.RegisterAuthoritativeFact(
+            new("cap:skill-gap-check@1.0.0", "task", "forged", "rev1")));
         ledger.RegisterAuthoritativeFact(new CapabilityGraphNode("task:t1", "task", "meeting-room", "rev1"),
             new CapabilityGraphEdge("task:t1", "cap:skill-gap-check@1.0.0", "used"));
-        var graphBefore = ledger.RebuildGraph(snapshot);
+        var graphBefore = ledger.RebuildGraph(authority);
         Assert.False(graphBefore.CanGrantAuthority);
         Assert.Contains(graphBefore.Nodes, n => n.NodeId == "cap:skill-gap-check@1.0.0");
         Assert.False(CapabilityLedger.CanGraphEdgeGrantAuthority(graphBefore.Edges[0]));
 
+        var hidden = ledger.RebuildGraph(authority with { VisibleFactIds = new HashSet<string>() });
+        Assert.DoesNotContain(hidden.Nodes, n => n.NodeId == "task:t1");
+        Assert.DoesNotContain(hidden.Edges, e => e.FromId == "task:t1" || e.ToId == "task:t1");
+        var removed = authority with { AuthorizedContentDigests = new HashSet<string>() };
+        Assert.Empty(ledger.RebuildGraph(removed).Edges);
+        Assert.False(ledger.CanReuseAuthorization(removed, "skill-gap-check", "1.0.0"));
+
         // Revoke -> new discovery excludes it, old auth cannot be reused, rebuild NEVER restores it!
         ledger.Revoke("skill-gap-check", "1.0.0", "regression_found");
-        var (_, activeAfter) = ledger.Discover(snapshot);
+        var (_, activeAfter) = ledger.Discover(authority);
         Assert.Empty(activeAfter);
-        Assert.False(ledger.CanReuseAuthorization("skill-gap-check", "1.0.0"));
-        var graphAfter = ledger.RebuildGraph(snapshot);
+        Assert.False(ledger.CanReuseAuthorization(authority, "skill-gap-check", "1.0.0"));
+        var graphAfter = ledger.RebuildGraph(authority);
         Assert.DoesNotContain(graphAfter.Nodes, n => n.NodeId == "cap:skill-gap-check@1.0.0");
+
+        Assert.Empty(graphAfter.Edges);
+        Assert.Throws<DeskError>(() => ledger.RecordIndependentVerification("skill-gap-check", "1.0.0",
+            "reviewer", evidence, baseline));
 
         // Zero-real-spend heterogeneous/shadow cost ledger.
         var cost = new HeterogeneousShadowCostLedger();
@@ -191,6 +315,9 @@ public sealed class CollaborationPr3Tests : IDisposable
         Assert.Throws<DeskError>(() => cost.Record(new("exp-1", "single_model", "local", "m1",
             SmartRoutingDisabled: true, AcceptedOutput: true, 100, 0, 10, 5, 1000, 0.01m, ActualSpend: 1m)));
 
+        Assert.Throws<DeskError>(() => cost.Record(new("exp-1", "single_model", "local", "m1", true,
+            true, -1, 0, 0, 0, 0, 0m)));
+        Assert.Null(cost.Summarize("exp-1", "single_model").EstimatedShadowCostPerAcceptedOutput);
         cost.Record(new("exp-1", "single_model", "local", "m1", true, false, 400, 200, 15, 20, 2000, 0.02m));
         Assert.Throws<DeskError>(() => cost.Record(new("exp-1", "single_model", "local", "m2", true, true, 300, 0, 10, 10, 1500, 0.01m)));
         cost.Record(new("exp-1", "single_model", "local", "m1", true, true, 300, 0, 10, 10, 1500, 0.02m));
@@ -203,5 +330,10 @@ public sealed class CollaborationPr3Tests : IDisposable
         Assert.Equal(900, singleSum.TotalTokensIncludingRetries);
         Assert.Equal(0.04m, singleSum.EstimatedShadowCostPerAcceptedOutput);
         Assert.Equal(0.01m, heteroSum.EstimatedShadowCostPerAcceptedOutput);
+        var changed = new ShadowCostEntry("exp-1", "heterogeneous", "mock-c", "m3", true,
+            false, 10, 0, 1, 1, 20, 0.01m);
+        cost.Record(changed, switchAuthorized: true);
+        cost.Record(changed);
+        Assert.Throws<DeskError>(() => cost.Record(changed with { ProviderId = "mock-b", ModelId = "m2" }));
     }
 }
