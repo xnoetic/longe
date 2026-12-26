@@ -239,7 +239,7 @@ def formal():
     views_bytes = (ROOT / "formal/vectors/views-vectors.json").read_bytes()
     views_inputs = json.loads(views_bytes)["vectors"]
     views_replays = [r.attrib["testName"] for r in cases if "ViewsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(views_inputs) != 32 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
+    if len(views_inputs) != 132 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
         raise ValueError("Incomplete or duplicate views replay")
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]

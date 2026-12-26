@@ -126,6 +126,134 @@ try
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(health.Save(()=>railGroups.Save(input)));
     });
+    // S-11 / D-72 point 2. Additive layout records separated from shell-rail-v1.json and shell-rail-groups-v1.json.
+    var layouts=new WorkspaceLayoutSettings(home);
+    var presence=new WindowPresence();
+    app.MapGet("/api/layout", () => Results.Json(layouts.ReadBundled()));
+    app.MapPost("/api/layout", (LayoutSaveRequest input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(health.Save(()=>layouts.SaveBundled(input)));
+    });
+    app.MapGet("/api/layout/apps/{key}", (string key) =>
+    {
+        var state=center.State();
+        var match=state.Applications.FirstOrDefault(a=>a.Key==key) ?? throw new HostError("NO_APP",404);
+        var identity=$"{match.Id}@{match.Installation.Fingerprint}";
+        return Results.Json(layouts.ReadApp(identity));
+    });
+    app.MapPost("/api/layout/apps/{key}", (string key,LayoutSaveRequest input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        var state=center.State();
+        var match=state.Applications.FirstOrDefault(a=>a.Key==key) ?? throw new HostError("NO_APP",404);
+        var identity=$"{match.Id}@{match.Installation.Fingerprint}";
+        return Results.Json(health.Save(()=>layouts.SaveApp(identity,input)));
+    });
+    app.MapPost("/api/layout/restore", (LayoutRestoreRequest? input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        var req=input ?? new LayoutRestoreRequest();
+        var state=center.State();
+        LayoutDocument doc;
+        if (string.IsNullOrEmpty(req.Scope) || req.Scope=="bundled")
+        {
+            doc=layouts.ReadBundled();
+        }
+        else
+        {
+            var match=state.Applications.FirstOrDefault(a=>a.Key==req.Scope);
+            if (match==null)
+                return Results.Json(new LayoutRestoreResult(0,[],0,false,true,[LayoutRecovery.FocusManagement]));
+            doc=layouts.ReadApp($"{match.Id}@{match.Installation.Fingerprint}");
+        }
+        return Results.Json(layouts.ResolveRestore(doc,state,state.Home?.Key,req));
+    });
+    // S-32 / R-17 / D-77. Ephemeral window presence and read-only leave summary.
+    app.MapPost("/api/windows/register", (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        var kind=request.Query["kind"].ToString();
+        var id=presence.Register(kind=="detached" ? "detached" : "main");
+        return Results.Json(new { windowId=id, windowCount=presence.Count });
+    });
+    app.MapPost("/api/windows/close", (WindowPresenceCloseRequest? input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        var remaining=presence.Close(input?.WindowId);
+        return Results.Json(new { windowCount=remaining });
+    });
+    app.MapGet("/api/windows/leave-summary", (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        var windowId=request.Query["windowId"].ToString();
+        var scopeWs=request.Query["workspace"].ToString();
+        var running=new List<WindowLeaveItem>();
+        var pending=new List<WindowLeaveItem>();
+        var unresolved=new List<WindowLeaveItem>();
+
+        var state=center.State();
+        foreach (var appSummary in state.Applications)
+        {
+            if (appSummary.Installation.Pending is { } op)
+                pending.Add(new WindowLeaveItem("host_operation",op.RequestId,appSummary.Name,op.Phase,Detail:op.Action));
+        }
+
+        var (desk,deskLease)=services.BorrowWorkbenchDesk();
+        using (deskLease)
+        {
+            if (desk!=null)
+            {
+                try
+                {
+                    var empty=System.Text.Json.JsonSerializer.SerializeToElement(new { },DevelopmentProfile.Json);
+                    var listed=System.Text.Json.JsonSerializer.SerializeToElement(desk.Invoke("list",empty,trusted:false),DevelopmentProfile.Json);
+                    if (listed.TryGetProperty("sessions",out var sessions) && sessions.ValueKind==System.Text.Json.JsonValueKind.Array)
+                    {
+                        foreach (var row in sessions.EnumerateArray())
+                        {
+                            var sid=row.TryGetProperty("session",out var sEl) ? sEl.GetString() : null;
+                            if (string.IsNullOrEmpty(sid)) continue;
+                            var ws=row.TryGetProperty("workspace",out var wsEl) ? wsEl.GetString() ?? "" : "";
+                            var crossScope=!string.IsNullOrEmpty(scopeWs) && !string.IsNullOrEmpty(ws) && ws!=scopeWs;
+                            var isBusy=row.TryGetProperty("busy",out var bEl) && bEl.ValueKind==System.Text.Json.JsonValueKind.True;
+                            var isOrphan=row.TryGetProperty("orphan",out var oEl) && oEl.ValueKind==System.Text.Json.JsonValueKind.True;
+                            var pendKind=row.TryGetProperty("pending",out var pEl) && pEl.ValueKind==System.Text.Json.JsonValueKind.String ? pEl.GetString() : null;
+                            // D-77 / S-11: never leak another workspace's session title or body text!
+                            var rawTitle=row.TryGetProperty("title",out var tEl) && tEl.ValueKind==System.Text.Json.JsonValueKind.String ? tEl.GetString() ?? "会话" : "会话";
+                            var safeLabel=crossScope ? "另一工作区任务" : rawTitle;
+                            if (isBusy && pendKind==null)
+                                running.Add(new WindowLeaveItem("session",sid,safeLabel,"running",crossScope ? null : ws));
+                            if (pendKind!=null)
+                                pending.Add(new WindowLeaveItem("approval",sid,safeLabel,"waiting",crossScope ? null : ws,pendKind));
+                            if (isBusy || isOrphan || pendKind!=null)
+                            {
+                                var snapInput=System.Text.Json.JsonSerializer.SerializeToElement(new { session=sid, after=0 },DevelopmentProfile.Json);
+                                var snap=System.Text.Json.JsonSerializer.SerializeToElement(desk.Invoke("snapshot",snapInput,trusted:false),DevelopmentProfile.Json);
+                                if (snap.TryGetProperty("unresolved",out var uArr) && uArr.ValueKind==System.Text.Json.JsonValueKind.Array)
+                                {
+                                    foreach (var u in uArr.EnumerateArray())
+                                    {
+                                        var opId=u.TryGetProperty("id",out var idEl) ? idEl.GetString() ?? "" : "";
+                                        var opState=u.TryGetProperty("state",out var stEl) ? stEl.GetString() ?? "unknown" : "unknown";
+                                        unresolved.Add(new WindowLeaveItem("operation",opId,safeLabel,opState,crossScope ? null : ws));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is Longe.Agent.DeskError or HostError or System.Text.Json.JsonException or IOException) { }
+            }
+        }
+
+        return Results.Json(new WindowLeaveSummary(
+            presence.Count,
+            presence.IsLastWindow(string.IsNullOrEmpty(windowId) ? null : windowId),
+            running.ToArray(),
+            pending.ToArray(),
+            unresolved.ToArray()));
+    });
     app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
     app.MapGet("/api/history/{key}", async (string key) =>
         Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));

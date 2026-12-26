@@ -756,3 +756,270 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   assert.equal(ctx.external(), 0)
   assert.deepEqual(errors, [])
 })
+
+test('S-31 / #50 detached review window shows trusted context, resolves two-window reject-first vs approve-first, and blocks stale actions', { timeout: 120000 }, async t => {
+  const ctx = await setup(t, './desktop/Longe.command')
+  const { page, context, env, track, errors } = ctx
+  const desk = appFrame(page), owner = page.locator('dialog.ownerSheet[open]')
+  await desk.locator('#input').waitFor()
+  await waitForIframeHover(page, desk)
+
+  const wsRoot = mkdtempSync(join(tmpdir(), 'longe-s31-'))
+  t.after(() => rmSync(wsRoot, { recursive: true, force: true }))
+  const folder = join(wsRoot, 'ProjectP')
+  const model = await loopbackModel(t)
+  await editAwaitingApproval({ page, desk, owner, model, folder })
+
+  // 1. Open detached review window alongside main window; verify all trusted fields appear.
+  await desk.locator('#confirm').click()
+  await owner.waitFor()
+  const [reviewPop] = await Promise.all([
+    context.waitForEvent('page'),
+    button(owner, '独立窗口审阅').click()
+  ])
+  track(reviewPop)
+  await owner.waitFor({ state: 'hidden' })
+  const popOwner = reviewPop.locator('dialog.ownerSheet[open]')
+  await popOwner.waitFor()
+  // Close the modal to inspect the trusted Host summary grid directly.
+  await button(popOwner, '关闭').click()
+  await popOwner.waitFor({ state: 'hidden' })
+  const grid = reviewPop.locator('#detachedInspector .inspectorGrid')
+  await grid.waitFor()
+  const gridText = await grid.innerText()
+  for (const label of ['来源', '工作区', '目标', '计划', '操作', '工具状态', '用量提示', '编辑能力']) {
+    assert.ok(gridText.includes(label), 'Trusted inspector missing label: ' + label)
+  }
+  assert.match(gridText, /ProjectP/)
+  await shot(reviewPop, 'detached-review-trusted')
+
+  // Dark theme & narrow viewport visual check.
+  await reviewPop.locator('#detachedTheme').click()
+  assert.equal(await reviewPop.locator('#layout').evaluate(el => el.classList.contains('dark')), true)
+  await shot(reviewPop, 'detached-review-trusted-dark')
+  await reviewPop.setViewportSize({ width: 420, height: 720 })
+  await shot(reviewPop, 'detached-narrow')
+  await reviewPop.setViewportSize({ width: 920, height: 720 })
+  await reviewPop.locator('#detachedTheme').click()
+
+  // 2. Reject-first across two windows: main opens review sheet, detached opens review sheet,
+  //    detached rejects first -> zero write (still 九点), main's stale approve fails cleanly!
+  await desk.locator('#confirm').click()
+  await owner.waitFor()
+  await button(reviewPop.locator('#detachedInspector'), '审阅操作').click()
+  await popOwner.waitFor()
+  await button(popOwner, '拒绝').click()
+  await popOwner.waitFor({ state: 'hidden' })
+  await desk.locator('#record').filter({ hasText: '已拒绝' }).waitFor()
+  assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /九点/, 'Reject-first must leave file untouched')
+  // Main window stale approve must not write.
+  await button(owner, '批准写入').click()
+  await owner.getByRole('alert').filter({ hasText: /已变化|核对/ }).waitFor()
+  assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /九点/, 'Stale approve after reject must leave zero writes')
+  await button(owner, '关闭').click()
+  await owner.waitFor({ state: 'hidden' })
+  const closed1 = reviewPop.waitForEvent('close')
+  await reviewPop.locator('#closeView').click()
+  await closed1
+  await desk.locator('#record').filter({ hasText: '已记下。' }).waitFor()
+
+  // 3. Approve-first across two windows on a new turn: detached approves first -> exactly one write (十点),
+  //    main's stale reject cannot undo or overwrite it.
+  await desk.locator('#input').fill('动手再改一次 notice.md 把九点改成十点')
+  await desk.locator('#send').click()
+  await desk.locator('#wait').waitFor()
+  await desk.locator('#confirm').click()
+  await owner.waitFor()
+  const [reviewPop2] = await Promise.all([
+    context.waitForEvent('page'),
+    button(owner, '独立窗口审阅').click()
+  ])
+  track(reviewPop2)
+  await owner.waitFor({ state: 'hidden' })
+  const popOwner2 = reviewPop2.locator('dialog.ownerSheet[open]')
+  await popOwner2.waitFor()
+  // Open main review dialog concurrently too.
+  await desk.locator('#confirm').click()
+  await owner.waitFor()
+  await button(popOwner2, '批准写入').click()
+  await popOwner2.waitFor({ state: 'hidden' })
+  await reviewPop2.locator('#detachedInspector .inspectorList').filter({ hasText: '已批准操作' }).waitFor()
+  await desk.locator('#record').filter({ hasText: '已记下。' }).waitFor()
+  assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /十点/)
+  await button(owner, '拒绝').click()
+  await owner.getByRole('alert').filter({ hasText: /已变化|核对/ }).waitFor()
+  await button(owner, '关闭').click()
+  await owner.waitFor({ state: 'hidden' })
+  assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /十点/)
+
+  const closed2 = reviewPop2.waitForEvent('close')
+  await reviewPop2.locator('#closeView').click()
+  await closed2
+  await waitViews(env, v => v.active === 0 && v.pending === 0)
+  assert.equal(ctx.external(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-77 last-window direct leave', { timeout: 120000 }, async t => {
+  const ctx = await setup(t, './desktop/Longe.command')
+  const { page, context, env, track, errors } = ctx
+  const desk = appFrame(page), owner = page.locator('dialog.ownerSheet[open]')
+  await desk.locator('#input').waitFor()
+  await waitForIframeHover(page, desk)
+
+  // 1. D-72 rule 4 & 5: save bundled layout, verify shell-rail-v1.json untouched,
+  //    inject unknown + forbidden entries + off-screen secondary monitor bounds, restore clamps cleanly.
+  const railPath = join(env.LONGE_DEV_HOME, 'shell-rail-v1.json')
+  const railBefore = existsSync(railPath) ? readFileSync(railPath, 'utf8') : null
+  const sessionId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const wsId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  const layoutPath = join(env.LONGE_DEV_HOME, 'workbench-layout-v1.json')
+  writeFileSync(layoutPath, JSON.stringify({
+    version: 1,
+    revision: 1,
+    entries: [
+      {
+        appIdentity: 'ai.longe.workbench',
+        slotId: 'longe.window.main',
+        objectKind: 'session',
+        objectId: sessionId,
+        workspace: wsId,
+        bounds: { x: 2400, y: 120, width: 1000, height: 700 },
+        focusTarget: 'longe.focus.vanished',
+        panel: { mode: 'open', width: 340, activeSlot: 'longe.panel.files', openSlots: ['longe.panel.files', 'app.future.ghost'] }
+      },
+      {
+        appIdentity: 'ai.longe.workbench',
+        slotId: 'longe.window.future',
+        objectKind: 'future_widget',
+        objectId: sessionId
+      },
+      {
+        appIdentity: 'ai.longe.workbench',
+        slotId: 'longe.window.detached.session',
+        objectKind: 'session',
+        objectId: sessionId,
+        viewId: 'cccccccccccccccccccccccccccccccc',
+        generation: 99,
+        ticket: 'leaked-ticket'
+      }
+    ]
+  }))
+  const restoreRes = await page.evaluate(async () => {
+    const token = sessionStorage.getItem('longe:session')
+    const r = await fetch('/api/layout/restore', {
+      method: 'POST',
+      headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scope: 'bundled',
+        displays: [{ x: 0, y: 0, width: 1440, height: 900 }],
+        availableFocusTargets: ['longe.focus.management']
+      })
+    })
+    return r.json()
+  })
+  assert.equal(restoreRes.corrupted, false)
+  assert.equal(restoreRes.skippedCount, 2, 'Unknown kind and forbidden volatile fields must be skipped')
+  assert.equal(restoreRes.entries.length, 1)
+  assert.equal(restoreRes.entries[0].outcome, 'fallbackFocus')
+  assert.equal(restoreRes.entries[0].focusTarget, 'longe.focus.management')
+  assert.ok(restoreRes.entries[0].bounds.x + restoreRes.entries[0].bounds.width <= 1440, 'Window pulled onto primary display')
+  assert.deepEqual(restoreRes.entries[0].panel.openSlots, ['longe.panel.files'])
+  if (railBefore === null) assert.equal(existsSync(railPath), false)
+  else assert.equal(readFileSync(railPath, 'utf8'), railBefore)
+
+  // 2. D-77 / S-32: leave a waiting task in ProjectAlpha, keep a secret draft in ProjectBeta,
+  //    open Alpha tools window, close main window so Alpha is the LAST window, click #closeView ->
+  //    D-77 leave sheet lists Alpha only (no Beta leak), Esc cancels with zero side effects,
+  //    clicking 直接离开（任务继续） closes Alpha without stopping or approving!
+  const wsRoot = mkdtempSync(join(tmpdir(), 'longe-s32-'))
+  t.after(() => rmSync(wsRoot, { recursive: true, force: true }))
+  const dirAlpha = join(wsRoot, 'AlphaWork')
+  const dirBeta = join(wsRoot, 'BetaSecret')
+  mkdirSync(dirBeta, { recursive: true })
+  writeFileSync(join(dirBeta, 'secret.md'), '# 秘密\n\nBETA_SECRET_TOKEN\n')
+  const model = await loopbackModel(t)
+  await editAwaitingApproval({ page, desk, owner, model, folder: dirAlpha })
+  await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
+  await owner.waitFor()
+  await owner.getByLabel('项目文件夹', { exact: true }).fill(dirBeta)
+  await button(owner, '添加项目').click()
+  await owner.waitFor({ state: 'hidden' })
+  await desk.locator('#input').fill('BETA_SECRET_TOKEN 不可泄露')
+  await desk.locator('#draft').filter({ hasText: /已保存/ }).waitFor()
+
+  // Verify cross-workspace masking directly: querying leave-summary from a different workspace
+  // must mask AlphaWork's title to "另一工作区任务" and drop its workspace id.
+  const maskedSummary = await page.evaluate(async () => {
+    const token = sessionStorage.getItem('longe:session')
+    const r = await fetch('/api/windows/leave-summary?workspace=00000000000000000000000000000000', {
+      headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token }
+    })
+    return r.json()
+  })
+  assert.ok(maskedSummary.pending.length >= 1)
+  assert.equal(maskedSummary.pending.every(x => !JSON.stringify(x).includes('AlphaWork') && !JSON.stringify(x).includes('BETA_SECRET_TOKEN')), true)
+  assert.equal(maskedSummary.pending.some(x => x.label === '另一工作区任务' && x.workspace == null), true)
+
+  const alphaRow = page.locator('#projects').getByRole('group', { name: 'AlphaWork' }).locator('.sessionRow').first()
+  await alphaRow.hover()
+  await alphaRow.locator('.rowMenu').click()
+  const [alphaPop] = await Promise.all([
+    context.waitForEvent('page'),
+    page.locator('#projectMenu').getByRole('menuitem', { name: '在新窗口查看工具与轨迹' }).click()
+  ])
+  track(alphaPop)
+  await alphaPop.locator('#detachedInspector .inspectorSummary').waitFor()
+
+  // Close main window; wait for windowCount === 1 so alphaPop is genuinely the LAST window.
+  await page.close()
+  await alphaPop.waitForFunction(async () => {
+    const token = sessionStorage.getItem('longe:session')
+    const r = await fetch('/api/windows/leave-summary', { headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token } })
+    const s = await r.json()
+    return s.isLastWindow === true && s.pending.length >= 1
+  })
+
+  await alphaPop.locator('#closeView').click()
+  const leaveDlg = alphaPop.locator('dialog.leaveSheet[open]')
+  await leaveDlg.waitFor()
+  const leaveText = await leaveDlg.innerText()
+  assert.match(leaveText, /离开（仅收起窗口）/)
+  assert.match(leaveText, /请求停止/)
+  assert.match(leaveText, /已终止/)
+  assert.match(leaveText, /直接离开（任务继续）/)
+  assert.equal(leaveText.includes('BetaSecret'), false, 'Leave dialog must not leak another workspace name')
+  assert.equal(leaveText.includes('BETA_SECRET_TOKEN'), false, 'Leave dialog must not leak another workspace body')
+  await shot(alphaPop, 'leave-d77')
+  // Esc cancels leaving with zero side effects (task still waiting, file untouched).
+  await alphaPop.keyboard.press('Escape')
+  await leaveDlg.waitFor({ state: 'hidden' })
+  assert.match(readFileSync(join(dirAlpha, 'notice.md'), 'utf8'), /九点/)
+  await alphaPop.locator('#detachedTheme').click()
+  await alphaPop.locator('#closeView').click()
+  await leaveDlg.waitFor()
+  await shot(alphaPop, 'leave-d77-dark')
+  // Now leave directly (D-77); window closes, task NOT stopped or approved.
+  const alphaClosed = alphaPop.waitForEvent('close')
+  await button(leaveDlg, '直接离开（任务继续）').click()
+  await alphaClosed
+  assert.match(readFileSync(join(dirAlpha, 'notice.md'), 'utf8'), /九点/)
+
+  // 3. Corrupt layout file fault path: fresh window boots cleanly with banner, 应用管理 stays reachable,
+  //    corrupt file is not silently overwritten.
+  const corrupt = '{corrupt-layout!!!'
+  writeFileSync(layoutPath, corrupt)
+  execFileSync('./lg', ['login', '--open', '--write'], { cwd: root, env, encoding: 'utf8' })
+  const freshUrl = readFileSync(env.LONGE_TEST_FILE, 'utf8')
+  const reopened = await context.newPage()
+  track(reopened)
+  await reopened.goto(freshUrl)
+  await reopened.locator('#note').filter({ hasText: /布局记录已损坏/ }).waitFor()
+  assert.equal(await reopened.locator('#openApps').isVisible(), true)
+  assert.equal(readFileSync(layoutPath, 'utf8'), corrupt)
+  await reopened.close()
+
+  await waitViews(env, v => v.active === 0 && v.pending === 0)
+  assert.equal(ctx.external(), 0)
+  assert.deepEqual(errors, [])
+})

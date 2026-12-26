@@ -68,6 +68,15 @@ public sealed partial class AgentDesk
             if (!TryStepGrant(GrantAction.Reject)) throw new DeskError("STALE");
         }
 
+        internal bool TryComputeReject(out GrantState rejectedState)
+        {
+            rejectedState=State;
+            var next=HarnessDecisions.StepGrant(State,GrantAction.Reject,true);
+            if (next.Kind!=GrantOutcomeKind.Next) return false;
+            rejectedState=next.State!.Value;
+            return true;
+        }
+
         internal void RevokeGrant()=>TryStepGrant(GrantAction.Revoke);
         internal void ExpireGrant()=>TryStepGrant(GrantAction.Expire);
     }

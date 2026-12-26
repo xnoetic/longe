@@ -10,6 +10,7 @@ import { createRightPanel } from './rightpanel.js'
 import { summarizeUsage } from './usage.js'
 import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
+import { SLOTS, isAllowedSandboxPanelSlot, currentDisplays, buildLayoutEntry, resolveFocusTarget, renderLeaveDialog } from './layout-recovery.js'
 import { backdropClose, commandMenu } from './controls.js'
 import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 import { createWiring, relayWiring } from './wiring.js'
@@ -664,7 +665,8 @@ function syncChrome(){
   root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
   season.update(!!page,dark)
   syncUsageEntry(!!page && !page.expired && !connection.ended)
-  rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
+  rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended,
+    terminalAllowed:!!page && !page.expired && !connection.ended && !connection.unavailable})
   syncWorkbenchChrome()
   settingsPage?.sync({reason:'preferences'})
   if (snapshot && !isDetachedWindow) deskband.update()
@@ -2671,7 +2673,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         if (provider) openApp(provider, true).catch(report)
         return
       }
-      if (data?.panel && ['files','info','results'].includes(data.panel) && target === homePage() && target === active && !target.expired) {
+      if (data?.panel && isAllowedSandboxPanelSlot(data.panel) && target === homePage() && target === active && !target.expired) {
         rightPanel.openKind(data.panel)
         return
       }
@@ -2885,6 +2887,147 @@ async function start() {
   el('retryOpen').onclick = () => openWindow(home).catch(stopped)
   await openWindow(home)
 }
+let mainPresenceId = null
+let mainLeaveDialog = null
+let lastLayoutReport = null
+let layoutSaveRev = 0
+
+function sendMainPresenceCloseKeepalive() {
+  if (!token || !mainPresenceId) return
+  const id = mainPresenceId
+  mainPresenceId = null
+  try {
+    fetch('/api/windows/close', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'omit',
+      headers: {
+        'X-Longe-Client': 'ui',
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ windowId: id })
+    }).catch(() => {})
+  } catch { /* best-effort unload */ }
+}
+
+function registerMainPresence() {
+  api('windows/register?kind=main', {})
+    .then(res => { mainPresenceId = res?.windowId || null })
+    .catch(() => {})
+}
+
+function hasMainLeaveWork() {
+  const sessions = homePage()?.sessions || []
+  const hasSessionWork = sessions.some(r => r.busy || r.pending)
+  const hasHostPending = (snapshot?.applications || []).some(a => a.installation?.pending)
+  return hasSessionWork || hasHostPending
+}
+
+async function restoreBundledLayout() {
+  try {
+    const res = await api('layout/restore', {
+      scope: 'bundled',
+      displays: currentDisplays(),
+      availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelInfo, SLOTS.panelResults]
+    })
+    layoutSaveRev = Number.isInteger(res?.revision) ? res.revision : 0
+    lastLayoutReport = res
+    if (res?.corrupted) {
+      notice('布局记录已损坏，已使用默认布局；原有会话和文件未被改动。应用管理入口仍可使用。', true)
+      return res
+    }
+    if (res?.skippedCount > 0) {
+      notice('已跳过 ' + res.skippedCount + ' 条无法识别的布局条目，其余已照常恢复。')
+    }
+    const mainEntry = (res?.entries || []).find(e => e.slotId === SLOTS.windowMain)
+    if (mainEntry) {
+      if (mainEntry.outcome === 'dropToManagement') {
+        navigate('library')
+        notice('上次保存的应用当前不可用，已回到应用管理，未恢复旧授权。')
+        return res
+      }
+      if (mainEntry.panel && rightPanel?.restoreLayout) {
+        const page = homePage()
+        rightPanel.restoreLayout(mainEntry.panel, {
+          terminalAllowed: !!page && !page.expired && !connection.ended && !connection.unavailable
+        })
+      }
+      if (mainEntry.outcome === 'fallbackFocus') {
+        const target = resolveFocusTarget(mainEntry.focusTarget, res.availableFocusTargets || [SLOTS.focusManagement])
+        if (target === SLOTS.focusManagement) el('openApps')?.focus({ preventScroll: true })
+        else el('title')?.focus({ preventScroll: true })
+        if (mainEntry.reason === 'workspace_revoked' || mainEntry.reason === 'workspace_missing') {
+          notice('上次的工作区已失效或已撤回授权，请重新选择目录或前往应用管理；未重新授权或覆盖文件。', true)
+        }
+      }
+    }
+    return res
+  } catch {
+    return null
+  }
+}
+
+async function saveMainLayoutSnapshot() {
+  if (!token || connection.ended || connection.unavailable || !homePage()) return
+  const page = homePage()
+  const ws = page.sessions?.find(r => r.session === page.selected)?.workspace || ''
+  const entry = buildLayoutEntry({
+    appIdentity: 'ai.longe.workbench',
+    slotId: SLOTS.windowMain,
+    objectKind: page.selected ? 'session' : 'application',
+    objectId: page.selected || page.key,
+    workspace: ws,
+    focusTarget: page.selected ? SLOTS.focusComposer : SLOTS.focusManagement,
+    panel: rightPanel?.getLayoutState?.() || null
+  })
+  if (!entry) return
+  try {
+    const saved = await api('layout', { revision: layoutSaveRev, entries: [entry] })
+    if (Number.isInteger(saved?.revision)) layoutSaveRev = saved.revision
+  } catch { /* Non-fatal; layout persistence must never block work. */ }
+}
+
+async function requestCloseMainWindow() {
+  if (mainLeaveDialog?.open) return
+  try {
+    const summary = await api('windows/leave-summary?windowId=' + encodeURIComponent(mainPresenceId || ''))
+    const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
+    if (summary?.isLastWindow && hasItems) {
+      mainLeaveDialog = renderLeaveDialog({
+        node,
+        summary,
+        onLeave: () => {
+          mainLeaveDialog = null
+          saveMainLayoutSnapshot().finally(() => { sendMainPresenceCloseKeepalive(); window.close() })
+        },
+        onStay: () => { mainLeaveDialog = null },
+        onStopTask: async item => {
+          const page = homePage()
+          if ((item.kind !== 'session' && item.kind !== 'approval') || !page?.lease) return
+          const snap = await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'snapshot', input: { session: item.id, after: 0 } })
+          if (snap?.task && snap.busy && snap.phase !== 'stopping') {
+            await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'stop', input: { session: item.id, task: snap.task } })
+            changes.postMessage('sessions')
+          }
+        }
+      })
+      return
+    }
+  } catch { /* Never block leaving if summary lookup fails (D-77). */ }
+  await saveMainLayoutSnapshot()
+  sendMainPresenceCloseKeepalive()
+  window.close()
+}
+
+if (!isDetachedWindow) {
+  window.addEventListener('longe:request-close', () => { requestCloseMainWindow() })
+  window.addEventListener('pagehide', () => { sendMainPresenceCloseKeepalive() }, { once: true })
+  window.addEventListener('beforeunload', e => {
+    if (hasMainLeaveWork()) e.preventDefault()
+  })
+}
+
 async function openWindow(home) {
   const retry = el('retryOpen')
   if (retry.disabled || connection.ended || snapshot) return
@@ -2895,6 +3038,7 @@ async function openWindow(home) {
   try {
     const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper()])
     if (connection.ended) return
+    registerMainPresence()
     // Preparing the home app can take longer than the read. Retire the
     // recovery action before the first launch or it could start a second one.
     if (!retry.hidden) showGate('正在打开 Longe…','')
@@ -2926,6 +3070,7 @@ async function openWindow(home) {
     windowPhase = 'ready'
   }
   if (hasLocalPending()) query().catch(report)
+  await restoreBundledLayout()
 }
 // R-46. Opening an application is the desk's work. This entry goes to application management.
 el('barBrand').onclick = el('openApps').onclick = () => {

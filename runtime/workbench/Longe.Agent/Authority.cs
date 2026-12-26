@@ -384,21 +384,40 @@ public sealed partial class AgentDesk
         return new {fact,text=Wire.Utf8.GetString(current.Bytes).TrimStart('\ufeff')};
     }
 
-    // S-41. The change is for the owner to read. The decision stays bound to the exact content (R-6, R-22).
+    // S-41, S-31. The change is for the owner to read. The decision stays bound to the exact content (R-6, R-22).
+    private static object? UsageHint(Conversation s)
+    {
+        long inputTokens=0,outputTokens=0;
+        var count=0;
+        foreach (var e in s.OwnEvents)
+        {
+            if (e.Item.Kind=="settled" && e.Item.Usage is { } u)
+            {
+                count++;
+                inputTokens+=u.Input;
+                outputTokens+=u.Output;
+            }
+        }
+        return count==0 ? null : new {count,input=inputTokens,output=outputTokens};
+    }
+
     private object Review(StopInput input)
     {
         var job=Waiting(input.Session,input.Task);
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
+        var usageHint=UsageHint(job.Session);
         // R-41 §1. The covenant card: accept or return with advice. Accepting grants no write.
         if (wait.Card is { } card)
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,card,
-                sources=job.Grant.Materials.Select(m=>m.Source),provenance=wait.Provenance};
+                sources=job.Grant.Materials.Select(m=>m.Source),provenance=wait.Provenance,
+                workspace=job.Session.Workspace,project=job.Session.Project,usageHint};
         if (wait.Action is { } act)
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
                 change=act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
-                folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance};
+                folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance,
+                workspace=job.Session.Workspace,project=job.Session.Project,usageHint};
         if (wait.ProjectPlan is { } planDraft)
         {
             var crit=planDraft.EffectiveCriteria();
@@ -411,14 +430,16 @@ public sealed partial class AgentDesk
                     digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
                     permissionRevision=job.Grant.Revision,generation=binding.Generation,
                     access=job.Session.Mode,draft=planDraft,previousPlan=prevPlan,
-                    diff=ProjectPlan.ComputeDiff(prevPlan,planDraft),criteriaCounts,provenance=wait.Provenance};
+                    diff=ProjectPlan.ComputeDiff(prevPlan,planDraft),criteriaCounts,provenance=wait.Provenance,
+                    workspace=job.Session.Workspace,project=job.Session.Project,usageHint};
             }
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 planSeq=wait.PlanSeq,digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
                 permissionRevision=job.Grant.Revision,generation=binding.Generation,
                 access=job.Session.Mode,draft=planDraft,criteriaCounts,
                 instructions=BuildInstructionHealth(job.Session,job,job.Model),
-                provenance=wait.Provenance};
+                provenance=wait.Provenance,
+                workspace=job.Session.Workspace,project=job.Session.Project,usageHint};
         }
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
@@ -426,7 +447,8 @@ public sealed partial class AgentDesk
             target=job.Grant.Target!.Name,create=p!=null && !p.File.Exists,original=p?.Bytes.Original,
             proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact,
             change=p is {File.Exists:true} ? LineDiff.Compare(p.Bytes.Original,p.Bytes.Proposed) : null,
-            provenance=wait.Provenance};
+            provenance=wait.Provenance,
+            workspace=job.Session.Workspace,project=job.Session.Project,usageHint};
     }
 
     // R-27. The signed page may carry an answer, because it only continues the conversation.
@@ -617,6 +639,8 @@ public sealed partial class AgentDesk
             execModel.Preflight(execJob.NextTurn());
         }
 
+        var seqBefore=s.Seq;
+        var committed=false;
         try
         {
             Check(job,false);
@@ -637,35 +661,42 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 if (wait.Kind==ProjectPlan.DecisionKind) CancelColdReview(s.Id);
-                if (!wait.TryStepGrant(GrantAction.Revoke)) throw new DeskError("STALE");
+                var revNext=HarnessDecisions.StepGrant(wait.State,GrantAction.Revoke,true);
+                if (revNext.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
                 var kind=wait.Card!=null ? "covenantReturned" :
                     wait.Kind==ProjectPlan.AmendDecisionKind ? "reviseProjectPlanAmend" :
                     wait.ProjectPlan!=null ? "reviseProjectPlan" : "revisePlan";
                 Move(job,JobSignal.Resume,kind,advice,provenance:provenance);
+                wait.CommitGrantState(revNext.State!.Value);
+                committed=true;
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
             }
             else if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.ProjectPlan is { } amendDraft && wait.PreviousPlan is { } prevPlan)
             {
                 if (!input.Approve)
                 {
-                    wait.RequireReject();
+                    if (!wait.TryComputeReject(out var rejectedState)) throw new DeskError("STALE");
                     Move(job,JobSignal.Resume,"projectPlanAmendDeclined",
                         $"未采纳计划修订，原计划（#{prevPlan.PlanSeq}）保持不变。",provenance:provenance);
+                    wait.CommitGrantState(rejectedState);
+                    committed=true;
                     wait.Answer.TrySetResult(new(Course.Denied));
                 }
                 else
                 {
                     Check(job);
-                    wait.RequireApproveAndConsume();
+                    if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
                     var amendedRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
                         amendDraft.Goal,amendDraft.Criteria,amendDraft.OutOfScope,amendDraft.PlannedFiles,
                         amendDraft.VerifyCommands,job.Project!.Mode,prevPlan.ExecutionRequestId,
                         amendDraft.EffectiveCriteria(),amendDraft.OutOfScopePaths,
                         SupersedesPlanSeq:prevPlan.PlanSeq,AmendReason:amendDraft.AmendReason);
-                    job.ActivePlan=amendedRecord;
                     Move(job,JobSignal.Resume,"projectPlanAmended",
                         $"已批准计划修订（#{wait.PlanSeq}，修订自 #{prevPlan.PlanSeq}；理由：{amendDraft.AmendReason}）。",
                         provenance:provenance with { Consumed=true },projectPlan:amendedRecord);
+                    job.ActivePlan=amendedRecord;
+                    wait.CommitGrantState(consumedState);
+                    committed=true;
                     wait.Answer.TrySetResult(new(Course.Approved));
                 }
             }
@@ -674,8 +705,10 @@ public sealed partial class AgentDesk
                 CancelColdReview(s.Id);
                 if (!input.Approve)
                 {
-                    wait.RequireReject();
+                    if (!wait.TryComputeReject(out var rejectedState)) throw new DeskError("STALE");
                     Move(job,JobSignal.Decline,"declined","未采纳计划契约。",provenance:provenance);
+                    wait.CommitGrantState(rejectedState);
+                    committed=true;
                     wait.Answer.TrySetResult(new(Course.End));
                 }
                 else
@@ -683,11 +716,13 @@ public sealed partial class AgentDesk
                     Check(job);
                     var nextMode=input.Mode!.Value;
                     var (nextCode,nextLabel)=ProjectTools.AccessMeta(nextMode);
-                    wait.RequireApproveAndConsume();
+                    if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
                     var consumedProvenance=provenance with { Consumed=true };
                     Move(job,JobSignal.Resume,"projectPlanAccepted",
                         $"已接受计划契约（#{wait.PlanSeq}），切换至{nextLabel}并开始执行。",
                         provenance:consumedProvenance,projectPlan:acceptedPlanRecord);
+                    wait.CommitGrantState(consumedState);
+                    committed=true;
                     Move(job,JobSignal.Finish,"answer","已确认计划契约，开始按计划执行。");
                     log.Append(s,new Note("access","访问权限改为"+nextLabel,Code:nextCode));
                     (execModel as GroupTask)?.Commit();
@@ -713,9 +748,11 @@ public sealed partial class AgentDesk
             else if (wait.Card!=null)
             {
                 Check(job);
-                wait.RequireApproveAndConsume();
+                if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
                 Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡。这不批准任何写入。",
                     provenance:provenance with { Consumed=true });
+                wait.CommitGrantState(consumedState);
+                committed=true;
                 wait.Answer.TrySetResult(new(Course.Accepted));
             }
             else if (wait.Action!=null)
@@ -726,31 +763,37 @@ public sealed partial class AgentDesk
                     Check(job);
                     if (job.Project==null || (job.Project.Mode==AccessMode.Plan && input.Mode==null))
                         throw new DeskError("STALE");
+                    if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
                     if (input.Mode is { } nextMode && nextMode!=s.Mode)
                     {
                         var (code,label)=ProjectTools.AccessMeta(nextMode);
                         log.Append(s,new Note("access","访问权限改为"+label,Code:code));
                         job.Project.SetMode(nextMode);
                     }
-                    wait.RequireApproveAndConsume();
                     Move(job,JobSignal.Resume,"actionApproved","已批准："+wait.Text,
                         provenance:provenance with { Consumed=true });
+                    wait.CommitGrantState(consumedState);
+                    committed=true;
                     wait.Answer.TrySetResult(new(Course.Approved));
                 }
                 else
                 {
-                    wait.RequireReject();
+                    if (!wait.TryComputeReject(out var rejectedState)) throw new DeskError("STALE");
                     Move(job,JobSignal.Resume,"actionDenied","已拒绝："+wait.Text,provenance:provenance);
+                    wait.CommitGrantState(rejectedState);
+                    committed=true;
                     wait.Answer.TrySetResult(new(Course.Denied));
                 }
             }
             else if (!input.Approve)
             {
-                wait.RequireReject();
+                if (!wait.TryComputeReject(out var rejectedState)) throw new DeskError("STALE");
                 var rejected=wait.Proposal==null ? null :
                     DocumentService.Change(wait.Proposal.Fact,OperationCommand.Reject);
                 Move(job,JobSignal.Decline,"declined",wait.Proposal==null ? "未采纳计划。" : "已拒绝修改，文件未变。",
                     document:rejected,provenance:provenance);
+                wait.CommitGrantState(rejectedState);
+                committed=true;
                 wait.Answer.TrySetResult(new(Course.End));
             }
             else if (wait.Proposal!=null)
@@ -761,6 +804,7 @@ public sealed partial class AgentDesk
                 View(s).ClearTargetId(job.Grant);
                 Move(job,JobSignal.Resume,"confirmed","已记录文档决定。",provenance:consumedProvenance);
                 wait.CommitGrantState(consumedState);
+                committed=true;
                 Move(job,JobSignal.Finish,"published","已写入 "+done.Target+"。可按操作号核对回执。");
                 wait.Answer.TrySetResult(new(Course.End));
             }
@@ -768,9 +812,11 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 job.Grant.Target!.Check();
-                wait.RequireApproveAndConsume();
+                if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
                 var consumedProvenance=provenance with { Consumed=true };
                 Move(job,JobSignal.Resume,"approvedPlan","已接受计划，尚未批准写入。",provenance:consumedProvenance);
+                wait.CommitGrantState(consumedState);
+                committed=true;
                 wait.Answer.TrySetResult(new(Course.Draft));
             }
             return new {s.Seq,s.Phase,s.Document,replayed=false,
@@ -779,11 +825,20 @@ public sealed partial class AgentDesk
         catch (Exception ex)
         {
             if (ex is DeskError { Code: "EXPIRED" }) wait.ExpireGrant();
-            wait.Answer.TrySetException(new DeskError(s.Document?.State==OperationState.Unknown ?
-                "RESULT_UNKNOWN" : ex is DeskError de ? de.Code : "DECISION_FAILED"));
+            var keepPending=!committed && s.Seq==seqBefore && s.Phase==JobState.Waiting &&
+                ex is IOException or UnauthorizedAccessException or DeskError { Code: "STORAGE_PAUSED" };
+            if (!keepPending)
+            {
+                wait.Answer.TrySetException(new DeskError(s.Document?.State==OperationState.Unknown ?
+                    "RESULT_UNKNOWN" : ex is DeskError de ? de.Code : "DECISION_FAILED"));
+                job.Pending=null;
+            }
             throw;
         }
-        finally { job.Pending=null; }
+        finally
+        {
+            if (committed) job.Pending=null;
+        }
     }
 
     private object Stop(StopInput input)

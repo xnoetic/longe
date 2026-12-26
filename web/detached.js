@@ -1,8 +1,9 @@
-// M3 #48, Host S-10, Workbench R-15. Standalone OS window controller for detached views.
-// Explicit phase machine: attaching -> active -> (closed | revoked). First terminal reason wins.
-// Never persists user drafts, message text, paths or credentials in browser storage.
+// M3 #48 / #50 / #51, Host S-10 / S-11, Workbench R-15 / R-17 / S-31 / S-32.
+// Standalone OS window controller for detached views with trusted review context,
+// original-operation-only reconciliation (D-25), D-72 layout safety, and D-77 last-window leave.
 import { brief, userActed } from './storage.js'
 import { relayWiring } from './wiring.js'
+import { clampBoundsToDisplays, currentDisplays, applyWindowBounds, renderLeaveDialog } from './layout-recovery.js'
 const el = id => document.getElementById(id)
 const kindLabels = {
   application: '应用',
@@ -105,6 +106,9 @@ export async function startDetachedWindow({
   let inspectorQueued = false
   let lastInspectorSig = ''
   let unsubStorage = null
+  let presenceId = null
+  let activeReviewKind = null
+  let leaveDialog = null
   const ownerToken = {}
   const isLive = () => phase === 'attaching' || phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
   const isAttachedLive = () => phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
@@ -188,11 +192,61 @@ export async function startDetachedWindow({
     if (port) {
       try { port.postMessage({ stopped: true }) } catch { /* already closed */ }
     }
+    if (leaveDialog?.open) { leaveDialog.close(); leaveDialog.remove(); leaveDialog = null }
     cleanup()
     el('reattachView').disabled = true
     showBanner(reasonText)
     for (const btn of el('detachedInspector').querySelectorAll('button')) btn.disabled = true
   }
+
+  function ensureVisibleBounds() {
+    const displays = currentDisplays()
+    const raw = {
+      x: Number.isFinite(window.screenX) ? window.screenX : 0,
+      y: Number.isFinite(window.screenY) ? window.screenY : 0,
+      width: window.outerWidth || window.innerWidth || 880,
+      height: window.outerHeight || window.innerHeight || 640
+    }
+    const clamped = clampBoundsToDisplays(raw, displays)
+    if (clamped && (clamped.x !== raw.x || clamped.y !== raw.y || clamped.width !== raw.width || clamped.height !== raw.height)) {
+      applyWindowBounds(clamped, displays)
+    }
+  }
+
+  function sendPresenceCloseKeepalive() {
+    const token = getToken()
+    if (!token || !presenceId) return
+    const id = presenceId
+    presenceId = null
+    try {
+      fetch('/api/windows/close', {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'omit',
+        headers: {
+          'X-Longe-Client': 'ui',
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ windowId: id })
+      }).catch(() => {})
+    } catch { /* unload best-effort */ }
+  }
+
+  function registerPresence() {
+    api('windows/register?kind=detached', {})
+      .then(res => {
+        if (isTerminal() && res?.windowId) {
+          presenceId = res.windowId
+          sendPresenceCloseKeepalive()
+          return
+        }
+        presenceId = res?.windowId || null
+      })
+      .catch(() => { /* presence check is best-effort */ })
+  }
+  registerPresence()
+  window.addEventListener('resize', ensureVisibleBounds)
 
   onUnauthorized?.(() => revoke('宿主连接已结束。请复制未保存的内容后重新打开。'))
 
@@ -233,14 +287,52 @@ export async function startDetachedWindow({
       changes.postMessage({ type: 'reattach', view: target })
     }
     const shouldNotifyHost = isLive()
+    const closingPresence = presenceId
+    presenceId = null
     phase = 'closing'
+    window.removeEventListener('resize', ensureVisibleBounds)
+    if (leaveDialog?.open) { leaveDialog.close(); leaveDialog.remove(); leaveDialog = null }
     cleanup()
     try {
+      if (closingPresence) await api('windows/close', { windowId: closingPresence }).catch(() => {})
       if (shouldNotifyHost) await api('views/' + encodeURIComponent(viewId) + '/close', { reason }).catch(() => {})
     } finally {
       phase = 'closed'
     }
     window.close()
+  }
+
+  async function requestCloseView() {
+    if (phase === 'closing' || phase === 'closed' || leaveDialog?.open) return
+    if (phase === 'revoked' || phase === 'failed') return closeAndExit('window_closed', false)
+    // D-77 / R-17 / S-32: when closing the LAST open window while tasks are running/pending/unresolved,
+    // list them and allow leaving directly (tasks continue and remain inspectable on reopen).
+    // Closing a non-last window unsubscribes immediately with zero prompt.
+    try {
+      const qs = 'windowId=' + encodeURIComponent(presenceId || '') + '&workspace=' + encodeURIComponent(view?.workspace || '')
+      const summary = await api('windows/leave-summary?' + qs)
+      if (isTerminal()) return
+      const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
+      if (summary?.isLastWindow && hasItems) {
+        leaveDialog = renderLeaveDialog({
+          node,
+          summary,
+          onLeave: () => { leaveDialog = null; closeAndExit('window_closed', false) },
+          onStay: () => { leaveDialog = null },
+          onStopTask: async item => {
+            if ((item.kind !== 'session' && item.kind !== 'approval') || !view || item.id !== view.objectId) return
+            const snap = await serviceCall('service', 'snapshot', { session: item.id, after: 0 })
+            if (snap?.task && snap.busy && snap.phase !== 'stopping') {
+              await serviceCall('service', 'stop', { session: item.id, task: snap.task })
+              changes.postMessage('sessions')
+              await renderInspector(true)
+            }
+          }
+        })
+        return
+      }
+    } catch { /* Never block leaving if summary lookup fails (D-77). */ }
+    await closeAndExit('window_closed', false)
   }
 
   el('reattachView').onclick = () => {
@@ -249,11 +341,13 @@ export async function startDetachedWindow({
     if (phase === 'attaching') returning = true
     else if (isAttachedLive()) closeAndExit('reattached', true)
   }
-  el('closeView').onclick = () => closeAndExit('window_closed', false)
+  el('closeView').onclick = () => { requestCloseView() }
   window.addEventListener('pagehide', () => {
     const shouldClose = isLive()
     if (!isTerminal()) phase = 'closed'
+    window.removeEventListener('resize', ensureVisibleBounds)
     cleanup()
+    sendPresenceCloseKeepalive()
     if (shouldClose) sendCloseKeepalive('window_closed')
   }, { once: true })
 
@@ -317,13 +411,68 @@ export async function startDetachedWindow({
       updateIdentity(view, projectLabel, s.title || '会话')
 
       const events = (s.history || []).filter(entry => eventLabels[entry.item?.kind])
+      const unresolved = Array.isArray(s.unresolved) ? s.unresolved : []
+      // S-31: dismiss a stale trusted approval sheet immediately when write capability is revoked or the wait ends.
+      if (activeReviewKind) {
+        if (activeReviewKind === 'document' && s.editor !== 'enabled') {
+          dismissAuthority(ownerToken)
+          showBanner('文档编辑能力已撤下，旧批准已不可用；读取与对话仍可继续。')
+        } else if (!s.busy || !s.pending) {
+          dismissAuthority(ownerToken)
+          showBanner('当前待审操作已不再等待决定，请核对下方最新状态与回执。')
+        }
+      }
+      const usageTotals = events.reduce((acc, entry) => {
+        if (entry.item?.kind === 'settled' && entry.item.usage) {
+          acc.count++
+          acc.input += entry.item.usage.input || 0
+          acc.output += entry.item.usage.output || 0
+        }
+        return acc
+      }, { count: 0, input: 0, output: 0 })
+      const planLabel = s.pending === 'projectPlan' ? '待确认计划契约'
+        : s.pending === 'projectPlanAmend' ? '待确认计划修订'
+        : s.pending === 'plan' ? '待确认计划'
+        : s.activePlan ? '已锁定计划 #' + s.activePlan.planSeq
+        : events.some(e => e.item?.kind === 'approvedPlan') ? '已接受计划'
+        : '未生成计划'
+      const lastActionReview = s.pending === 'action'
+        ? [...events].reverse().find(e => e.item?.kind === 'actionReview')
+        : null
+      const targetLabel = s.target || s.action?.path || s.document?.target || unresolved[0]?.target || lastActionReview?.item?.text || s.pendingProjectPlan?.draft?.goal || s.activePlan?.goal || '无目标文件'
+      const opLabel = unresolved.length ? '待核对操作号 ' + unresolved.map(u => u.id).join('、')
+        : s.document?.id ? s.document.id + '（' + s.document.state + '）'
+        : s.action?.tool ? '工具操作 · ' + s.action.tool
+        : s.pending === 'action' ? '待批准工具操作'
+        : s.pending ? '等待 ' + s.pending + ' 决定'
+        : '无活跃操作'
+      const editorLabel = s.editor === 'enabled' ? '已启用'
+        : s.editor === 'disabled' ? '已撤下（保留读取与对话）'
+        : s.editor === 'absent' ? '未安装（保留读取与对话）'
+        : '不可用'
+      const toolStateLabel = unresolved.length ? '结果未知，待按原操作号核对'
+        : s.orphan ? '上次执行已中断'
+        : s.pending === 'action' ? '等待批准工具调用'
+        : s.pending === 'document' ? '等待批准文档写入'
+        : s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend' ? '等待确认计划'
+        : s.phase === 'stopping' ? '停止中（等待执行者确认）'
+        : s.phase === 'stopped' ? '已终止'
+        : s.busy ? '执行中'
+        : '空闲'
+      const usageLabel = usageTotals.count > 0
+        ? `已结算 ${usageTotals.count} 次 · 输入 ${usageTotals.input} / 输出 ${usageTotals.output}`
+        : '暂无用量记录'
+
+      const reviewable = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend' || s.pending === 'document' || s.pending === 'action'
       const sig = JSON.stringify([
-        projectLabel, s.title, s.orphan, s.phase, s.label, s.task, s.pending, s.busy, s.seq,
-        events.length, events.at(-1)?.seq
+        projectLabel, s.title, s.orphan, s.phase, s.label, s.destination, s.task, s.pending, s.busy, s.seq,
+        s.editor, s.target, s.document?.id, s.document?.state, unresolved.map(u => [u.id, u.state]),
+        events.length, events.at(-1)?.seq, usageTotals.count, usageTotals.input, usageTotals.output
       ])
       if (force || sig !== lastInspectorSig) {
         lastInspectorSig = sig
         const header = node('section', null, 'inspectorSummary')
+        header.setAttribute('aria-label', '受信审阅信息')
         const meta = node('div', null, 'inspectorMeta')
         const phaseName = s.orphan ? '上次执行已中断' : (taskPhases[s.phase] || '空闲')
         const facts = node('div', null, 'inspectorFacts')
@@ -335,10 +484,24 @@ export async function startDetachedWindow({
         ].filter(Boolean)) {
           facts.append(node('span', part, 'inspectorFact'))
         }
+        const trustedGrid = node('dl', null, 'inspectorGrid')
+        for (const [k, v] of [
+          ['来源', [view.appName, s.label, s.destination].filter(Boolean).join(' · ') || view.appName],
+          ['工作区', projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目')],
+          ['目标', targetLabel],
+          ['计划', planLabel],
+          ['操作', opLabel],
+          ['工具状态', toolStateLabel],
+          ['用量提示', usageLabel],
+          ['编辑能力', editorLabel]
+        ]) {
+          trustedGrid.append(node('dt', k), node('dd', v, k === '操作' ? 'mono' : ''))
+        }
         meta.append(
           node('h2', s.title || '新会话'),
           facts,
-          node('p', '关闭此独立窗口只解除订阅，不会停止任务或停用应用。', 'inspectorHint')
+          trustedGrid,
+          node('p', '关闭此独立窗口只解除订阅，不停止任务、不批准、不重试。应用内容不能替代本受信区域的确认。', 'inspectorHint')
         )
         const controls = node('div', null, 'inspectorControls')
         const refreshBtn = node('button', '刷新状态', 'secondary')
@@ -346,35 +509,85 @@ export async function startDetachedWindow({
         refreshBtn.onclick = () => renderInspector(true)
         controls.append(refreshBtn)
 
-        if ((s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
-          const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : s.pending === 'action' ? '审阅操作' : '审阅文档修改', 'primary')
-          reviewBtn.type = 'button'
-          reviewBtn.onclick = () => openTrustedReview(s)
-          controls.append(reviewBtn)
+        if (reviewable && s.task) {
+          const canReviewDoc = s.pending !== 'document' || s.editor === 'enabled'
+          if (canReviewDoc) {
+            const label = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend'
+              ? '审阅计划'
+              : s.pending === 'action' ? '审阅操作' : '审阅文档修改'
+            const reviewBtn = node('button', label, 'primary')
+            reviewBtn.type = 'button'
+            reviewBtn.onclick = () => openTrustedReview(s)
+            controls.append(reviewBtn)
+          } else {
+            meta.append(node('p', '文档编辑能力已撤下，旧写入批准不可用；读取和对话仍可继续。', 'inspectorHint'))
+          }
         } else if (s.pending === 'question' && s.task) {
           meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
         }
-        if (s.busy && s.task && s.phase !== 'stopping') {
-          const stopBtn = node('button', '请求停止任务', 'secondary remove')
-          stopBtn.type = 'button'
-          stopBtn.onclick = async () => {
+        if (s.busy && s.task) {
+          if (s.phase === 'stopping') {
+            const stoppingBtn = node('button', '停止中…', 'secondary')
+            stoppingBtn.type = 'button'
+            stoppingBtn.disabled = true
+            controls.append(stoppingBtn)
+          } else {
+            const stopBtn = node('button', '请求停止任务', 'secondary remove')
+            stopBtn.type = 'button'
+            stopBtn.onclick = async () => {
+              if (phase !== 'active') return
+              stopBtn.disabled = true
+              try {
+                await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
+                if (phase !== 'active') return
+                changes.postMessage('sessions')
+                await renderInspector(true)
+              } catch (error) {
+                if (phase === 'active') {
+                  stopBtn.disabled = false
+                  showBanner(message(error.code))
+                }
+              }
+            }
+            controls.append(stopBtn)
+          }
+        }
+        header.append(meta, controls)
+
+        const nodes = [header]
+        // S-31 / D-25: lost replies remain explicitly unknown until checked by original operation ID only.
+        if (unresolved.length) {
+          const card = node('section', null, 'inspectorUnknown')
+          card.setAttribute('role', 'alert')
+          card.append(
+            node('h3', '写入结果待核对（' + unresolved.length + ' 项）'),
+            node('p', '批准后可能已写入但回信丢失。刷新、重开、迟到拒绝或其他请求的成功回执都不能消除未知状态；请仅按原操作号查证，切勿换号或重试写入。')
+          )
+          const ul = node('ul', null, 'inspectorUnknownList')
+          for (const op of unresolved) {
+            ul.append(node('li', `操作号 ${op.id} · 目标 ${op.target} · 状态 ${op.state}`, 'mono'))
+          }
+          const reconcileBtn = node('button', '按原操作号核对', 'primary')
+          reconcileBtn.type = 'button'
+          reconcileBtn.disabled = !!s.busy
+          reconcileBtn.onclick = async () => {
             if (phase !== 'active') return
-            stopBtn.disabled = true
+            reconcileBtn.disabled = true
             try {
-              await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
+              await serviceCall('service', 'reconcile', { session: view.objectId, expected: s.seq })
               if (phase !== 'active') return
               changes.postMessage('sessions')
               await renderInspector(true)
             } catch (error) {
               if (phase === 'active') {
-                stopBtn.disabled = false
+                reconcileBtn.disabled = false
                 showBanner(message(error.code))
               }
             }
           }
-          controls.append(stopBtn)
+          card.append(ul, reconcileBtn)
+          nodes.push(card)
         }
-        header.append(meta, controls)
 
         const ledger = node('section', null, 'inspectorLedger')
         ledger.append(node('h3', '任务、工具与审批记录（共 ' + events.length + ' 条）'))
@@ -404,13 +617,14 @@ export async function startDetachedWindow({
           }
           ledger.append(list)
         }
-        container.replaceChildren(header, ledger)
+        nodes.push(ledger)
+        container.replaceChildren(...nodes)
       }
 
       if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
       else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
 
-      if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+      if (view.objectKind === 'review' && !autoReviewOpened && reviewable && s.task) {
         autoReviewOpened = true
         openTrustedReview(s)
       }
@@ -427,18 +641,23 @@ export async function startDetachedWindow({
 
   async function openTrustedReview(s) {
     if (phase !== 'active' || !s?.pending || !s?.task) return
-    const ok = await present({
-      owner: ownerToken,
-      view: 'review',
-      session: view.objectId,
-      task: s.task,
-      pageName: view.appName + ' · 独立窗口',
-      snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: view.objectId, after }),
-      call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
-    })
-    if (phase === 'active') {
-      if (ok) changes.postMessage('sessions')
-      await renderInspector()
+    activeReviewKind = s.pending
+    try {
+      const ok = await present({
+        owner: ownerToken,
+        view: 'review',
+        session: view.objectId,
+        task: s.task,
+        pageName: view.appName + ' · 独立窗口',
+        snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: view.objectId, after }),
+        call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
+      })
+      if (phase === 'active') {
+        if (ok) changes.postMessage('sessions')
+        await renderInspector()
+      }
+    } finally {
+      activeReviewKind = null
     }
   }
 
@@ -494,6 +713,7 @@ export async function startDetachedWindow({
 
   if (phase !== 'attaching') return // Closed or revoked meanwhile.
   updateIdentity(view)
+  ensureVisibleBounds()
   if (returning) return closeAndExit('reattached', true)
 
   phase = 'loadingPrefs'
