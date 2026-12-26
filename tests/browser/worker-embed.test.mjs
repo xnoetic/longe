@@ -1138,6 +1138,8 @@ test('A-18 / Embedded workbench page behaviour', async t => {
 
   await t.test('routines confirm by payload hash and say when a run was skipped or not verified', async t => {
     const session = await createSession('例行会话')
+    const { eventEpoch, headEventSeq } = await api('GET', '/v1/sessions/' + session.sessionId, tokenA)
+    assert.ok(eventEpoch && Number.isSafeInteger(headEventSeq))
     const { page, ui, errors } = await open(t, {
       before: async page => {
         let first = true
@@ -1148,13 +1150,15 @@ test('A-18 / Embedded workbench page behaviour', async t => {
           const skipped = { routineId: 'r1', routineName: '每日待办简报', status: 'skipped_stale' }
           await route.fulfill({
             contentType: 'text/event-stream',
-            body: `id: e:1\nevent: routine.unverifiedNotice\ndata: ${JSON.stringify(notice)}\n\nid: e:2\nevent: routine.skipped\ndata: ${JSON.stringify(skipped)}\n\n`
+            body: `id: obsolete:999\nevent: routine.skipped\ndata: {"routineName":"过期世代","status":"skipped_stale"}\n\nid: ${eventEpoch}:${headEventSeq + 1}\nevent: routine.unverifiedNotice\ndata: ${JSON.stringify(notice)}\n\nid: ${eventEpoch}:${headEventSeq + 2}\nevent: routine.skipped\ndata: ${JSON.stringify(skipped)}\n\n`
           })
         })
       }
     })
     const outcomes = ui.getByTestId('routine-outcome')
     await outcomes.nth(1).waitFor()
+    assert.equal(await outcomes.count(), 2)
+    assert.doesNotMatch(await timelineText(ui), /过期世代/)
     assert.match(await outcomes.nth(0).innerText(), /每日待办简报.*本次没有执行：未能核实账号状态/)
     assert.match(await outcomes.nth(1).innerText(), /本次没有执行：已过新鲜度窗口/)
 
@@ -1248,7 +1252,9 @@ test('A-18 / Embedded workbench page behaviour', async t => {
   await t.test('a routine draft can still be confirmed after a page refresh', async t => {
     const first = await open(t)
     await first.ui.getByTestId('tab-routines').click()
-    await first.ui.getByTestId('routine-adder').locator('summary').click()
+    // The empty list already opens the form. Also run independently of the previous scenario.
+    const adder = first.ui.getByTestId('routine-adder')
+    if (!(await adder.evaluate(node => node.open))) await adder.locator('summary').click()
     await first.ui.getByTestId('routine-name-input').fill('刷新后确认')
     await first.ui.getByTestId('routine-schedule-input').fill('每 2 小时')
     await first.ui.getByTestId('routine-prompt-input').fill('汇总未读')
