@@ -5,6 +5,7 @@ import { liupeiAgentSeed, liupeiSeed } from './liupei.mjs'
 import { m4Seed } from './m4.mjs'
 import { deskSeed } from './desk.mjs'
 import { explainCalls, explainWorkers } from './wiring.mjs'
+import { parseLifecycleArgs, readLifecycle } from './lifecycle.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 
@@ -15,7 +16,7 @@ const write = flags.has('--write')
 const next = { OFFLINE: './lg doctor', INVALID_TARGET: './lg doctor', UNAVAILABLE: './lg doctor',
   UNAUTHORIZED: './lg login --open --write', PENDING: './lg status', STALE: './lg api state' }
 const usage = () => { throw new Failure('USAGE', 2) }
-const allowed = new Set(['doctor','status','login','whoami','api','code','why','up','down','reset','help','verify','data','pack'])
+const allowed = new Set(['doctor','status','login','whoami','api','lifecycle','code','why','up','down','reset','help','verify','data','pack'])
 
 function reply(code, result, exit = 0, suggestion = null) {
   const output = { version: 1, command: allowed.has(cmd) ? cmd : 'unknown', environment: 'local',
@@ -29,7 +30,13 @@ function tool(name, args) {
   return p.status === 0 ? p.stdout.trim().split('\n').at(-1) : null
 }
 async function run() {
-  if (!allowed.has(cmd) || [...flags].some(x => !['--write','--open','--apps'].includes(x))) usage()
+  if (!allowed.has(cmd)) usage()
+  if (cmd === 'lifecycle') {
+    const opts = parseLifecycleArgs(args)
+    checkHome()
+    return reply('OK', await readLifecycle({ limit: opts.limit }))
+  }
+  if ([...flags].some(x => !['--write','--open','--apps'].includes(x))) usage()
   if ((flags.has('--open') || flags.has('--apps')) && !['up','login'].includes(cmd)) usage()
   const meeting = cmd === 'data' && values[0] === 'seed' && values[1] === 'meeting'
   if (meeting && (values.length !== 3 || !/^(0|[1-9][0-9]{0,9})$/.test(values[2]) ||
@@ -46,7 +53,7 @@ async function run() {
   const needsArg = ['api','code','why','data'].includes(cmd)
   if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || desk ? 2 : Number(needsArg))) usage()
   const [arg] = values
-  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','code NAME','why ACTION','why call','why worker','login'],
+  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','login'],
     change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed desk','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()

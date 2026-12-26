@@ -146,7 +146,7 @@ internal static class LocalServer
         {
             app.MapGet("/api/lifecycle", (int? limit) =>
             {
-                if (limit is <= 0 or > HostLifecycleLog.MaxTailLimit) throw new HostError("BAD_INPUT");
+                if (limit is <= 0 or > HostLifecycleLog.MaxTailLimit) throw new HostError("BAD_INPUT", 400);
                 return Results.Json(lifecycle.ReadRecent(limit ?? HostLifecycleLog.DefaultTailLimit));
             });
         }
