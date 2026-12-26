@@ -136,6 +136,19 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
 
     internal bool Exists(string id)=>LocalPathProbe.InspectKind(FileAt(id))!=null;
 
+    // #224 / #160: Clean up session-owned sidecar files alongside the session lifecycle.
+    internal void DeleteSession(string id)
+    {
+        Own();
+        Wire.RequireId(id);
+        cache.Remove(id);
+        ActiveWorkSidecar.Delete(directory,id);
+        var head=HeadAt(id);
+        var events=FileAt(id);
+        if (LocalPathProbe.InspectKind(head)==LocalPathEntryKind.RegularFile) File.Delete(head);
+        if (LocalPathProbe.InspectKind(events)==LocalPathEntryKind.RegularFile) File.Delete(events);
+    }
+
     internal Conversation Create(string id,bool tutorial=false,Conversation? project=null,bool incognito=false)
     {
         Own();

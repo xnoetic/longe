@@ -58,7 +58,7 @@ internal sealed class DesktopMemoryClusterMerger(IModel model, string sessionId)
             Sources: [],
             Target: null,
             Tools: [],
-            Executor: "longe");
+            Executor: "longe") { CacheRetryWatermark = clusterMaxSensitivity };
 
         var size = model.Measure(turn);
         if (size < 0 || size > model.Profile.MaxInput ||

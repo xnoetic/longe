@@ -24,6 +24,7 @@ internal sealed class BuiltinServices : IApplicationServices
     }
     private readonly string homeDir;
     private readonly StorageHealth? storage;
+    private readonly RearviewLedger? rearview;
     private readonly Func<string?>? userInstructionsDir;
     // D-101, workbench R-50 and R-53. Program fills these in once the centre exists; only the bundled workbench gets them.
     internal Func<IReadOnlyCollection<string>>? RunningApps { get; set; }
@@ -113,19 +114,20 @@ internal sealed class BuiltinServices : IApplicationServices
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
     // D-89 (#179). Production composition root must supply a live StorageHealth rather than falling back to OpenStorage.
-    internal static BuiltinServices ForProduction(string home,StorageHealth health,Func<string?>? userInstructionsDir=null)
+    internal static BuiltinServices ForProduction(string home,StorageHealth health,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
     {
         ArgumentNullException.ThrowIfNull(health);
-        return new BuiltinServices(home,health,userInstructionsDir);
+        return new BuiltinServices(home,health,userInstructionsDir,rearview);
     }
 
-    internal BuiltinServices(string home,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
-        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health,userInstructionsDir) { }
+    internal BuiltinServices(string home,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
+        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health,userInstructionsDir,rearview) { }
 
-    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
+    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
     {
         homeDir=home;
         storage=health;
+        this.rearview=rearview;
         this.userInstructionsDir=userInstructionsDir;
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
@@ -370,6 +372,7 @@ internal sealed class BuiltinServices : IApplicationServices
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
             {Storage=storage==null ? null : new Gate(storage),
+             Rearview=rearview==null ? null : new RearviewSinkAdapter(rearview),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null,
              RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
              Steward=currentWorkbench ? ()=>Steward?.Invoke() : null},
@@ -386,6 +389,21 @@ internal sealed class BuiltinServices : IApplicationServices
         public bool AllowsAutomatic=>health.Admits(StorageWork.Automatic);
         public bool AllowsChange=>health.Admits(StorageWork.Change);
         public bool Report(Exception error,string domain)=>health.Report(error,domain);
+    }
+
+    // R-51..R-55 (#225). Fail-closed bridge into Host's RearviewLedger.
+    private sealed class RearviewSinkAdapter(RearviewLedger ledger) : IRearviewSink
+    {
+        public string? Begin(string waypoint,string? sessionId=null,string? operationId=null)=>
+            ledger.BeginRaw(waypoint,new RearviewLocalColumns(sessionId,operationId));
+        public void Mark(string? trailId,string waypoint,RearviewMark mark)=>
+            ledger.MarkRaw(trailId,waypoint,mark switch
+            {
+                RearviewMark.Ok=>RearviewSlotEvent.ObserveOk,
+                RearviewMark.Failed=>RearviewSlotEvent.ObserveFail,
+                _=>RearviewSlotEvent.ObserveUnknown
+            });
+        public void Finish(string? trailId)=>ledger.Finish(trailId);
     }
 
     private sealed class Scope(BoundDesk bound,Action? onDispose=null) : IScopedServices

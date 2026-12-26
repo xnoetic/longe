@@ -645,6 +645,9 @@ public sealed class HarnessProtocolTests
             if (rounds == 2)
                 return Task.FromResult(new Completion("", [new ToolCall("c2", Contracts.Read,
                     Wire.Text(new Contracts.ReadArgs(turn.Sources[1].Id)))], new(200, 20)));
+            // R-10, #224. Only this intra-turn continuation carries an ephemeral hint.
+            Assert.Single(turn.Messages, m => m.Role=="system" &&
+                m.Content==Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint);
             // Round 3 only fits AFTER an intra-turn TurnCheckpoint summarized Round 1 and kept Round 2 as suffix!
             Assert.Contains(turn.Messages, m => m.Role == "assistant" && m.Content.Contains("## Original Goal") &&
                 m.Content.Contains("## Completed Work") && m.Content.Contains("## Critical References"));
@@ -688,6 +691,7 @@ public sealed class HarnessProtocolTests
 
             Assert.Equal("completed", final.GetProperty("phase").GetString());
             Assert.Equal(3, rounds);
+            Assert.DoesNotContain("不要重新开始已完成步骤",final.GetRawText());
             var checkpoints = final.GetProperty("checkpoints").EnumerateArray().ToArray();
             var cp = Assert.Single(checkpoints);
             Assert.Equal(final.GetProperty("task").GetString(), cp.GetProperty("taskId").GetString());
