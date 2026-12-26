@@ -40,14 +40,28 @@ internal static class AnthropicMessagesWire
                 ((JsonArray)messages[^1]!["content"]!).Add(block);
             else messages.Add(new JsonObject {["role"]=role,["content"]=new JsonArray(block)});
         }
+        var breakpoints=system.Length>0 && call.IncludeCacheControl ? 1 : 0;
         foreach (var line in turn.Messages)
         {
             switch (line.Role)
             {
                 case "system": break;
                 case "user":
-                    foreach (var block in Attachments.MessageBlocks(line)) Add("user",block);
+                {
+                    var added=false;
+                    foreach (var block in Attachments.MessageBlocks(line))
+                    {
+                        Add("user",block);
+                        added=true;
+                    }
+                    if (added && call.IncludeCacheControl && line.CacheBreakpoint && breakpoints<4 &&
+                        messages[^1]!["content"] is JsonArray ua && ua.Count>0 && ua[^1] is JsonObject lastBlock)
+                    {
+                        lastBlock["cache_control"]=new JsonObject {["type"]="ephemeral"};
+                        breakpoints++;
+                    }
                     break;
+                }
                 case "tool":
                     Add("user",new JsonObject {["type"]="tool_result",["tool_use_id"]=line.Correlation,["content"]=line.Content});
                     break;
@@ -83,7 +97,16 @@ internal static class AnthropicMessagesWire
         if (messages.Count>0 && messages[0]!["role"]!.GetValue<string>()=="assistant")
             messages.Insert(0,new JsonObject {["role"]="user",["content"]=new JsonArray(new JsonObject {["type"]="text",["text"]="请基于以下已确认的历史摘录继续。"})});
         var body=new JsonObject {["model"]=call.WireModel,["stream"]=true,["max_tokens"]=call.MaxTokens,["messages"]=messages};
-        if (system.Length>0) body["system"]=system;
+        if (system.Length>0)
+        {
+            if (call.IncludeCacheControl)
+                body["system"]=new JsonArray(new JsonObject
+                {
+                    ["type"]="text",["text"]=system,["cache_control"]=new JsonObject {["type"]="ephemeral"}
+                });
+            else
+                body["system"]=system;
+        }
         if (turn.Tools.Length>0)
         {
             body["tools"]=new JsonArray(turn.Tools.Select(name=>

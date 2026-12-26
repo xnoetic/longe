@@ -78,6 +78,8 @@ function node(name,text,cls){
 }
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
+// #226: Single monotonic ledger unifying #record rows, #live stream, and SendKey (pending.request).
+const ledger=createThreadStateLedger()
 let pending,presenting,applying=false,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
 let continuePlanSeq=null
 function setContinuePlan(seq){
@@ -267,9 +269,10 @@ function render(){
   renderAgent()
   renderSkill()
   if(first&&!s.tutorial&&!s.readOnly&&!catalog)loadSkills().then(()=>{if(!aborted)renderSkillSuggestions()}).catch(()=>{})
-  $('intro').hidden=$('scope').hidden=has
-  $('tabs').hidden=$('thread').hidden=first
-  document.body.classList.toggle('newSession',first)
+  $('intro').hidden=$('scope').hidden=has||!!pending
+  $('tabs').hidden=first
+  $('thread').hidden=first&&!pending
+  document.body.classList.toggle('newSession',first&&!pending)
   updatePlaceholder()
   $('explanation').hidden=!s.tutorial
   $('explanation').textContent=s.tutorial?'练习核对会议室决议，已自动准备好本机练习材料。':''
@@ -287,6 +290,8 @@ function render(){
   $('streamTitle').textContent=activeAgent().label
   $('live').hidden=!s.busy||!s.stream
   $('stream').textContent=s.stream
+  if(s.busy&&s.stream)ledger.writeLiveDelta(s.stream,{mode:'replace',key:s.attempt||'live',afterSeq:through})
+  else if(!s.busy&&ledger.getLiveState().active)ledger.clearLive()
   let label,reason,taskAction
   if(s.orphan||!s.busy&&s.unresolved.length){
     reason=s.orphan?'上次任务已中断，核对不会继续执行。':'原操作的结果待核对，不会重写。'
@@ -337,6 +342,7 @@ function blank() {
   skill=null
   setContinuePlan(null)
   sideVersion=''
+  ledger.applySnapshot([],{reason:'reset'})
   Longe.clear?.()
   render()
   resize()
@@ -397,6 +403,7 @@ function sync(initial){
     let data=initial
     const replay=through===0
     while(true){
+      const fetchMeta=ledger.beginSnapshotFetch()
       data=data||await call('snapshot',{session:selected,after:through})
       if(session!==selected||aborted)return
       // S-20, R-14. Ordinary chat needs no catalogue, even when replaying a long conversation.
@@ -404,14 +411,26 @@ function sync(initial){
         await loadSkills().catch(()=>{})
         if(session!==selected||aborted)return
       }
+      // R-16. Keep the stream and draft revision paired with the server cursor.
+      if(data.seq < ledger.getCursor().headSeq || data.through < through)return
       state=keepFiles(data,state)
       if(state.executor||state.agent)preferredAgent=state.executor||state.agent
       if(data.toolSchemas)schemas=data.toolSchemas
-      for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
+      if(data.history.length){
+        const ordered=ledger.applySnapshot(data.history.map(entry=>({
+          seq:entry.seq,sendKey:entry.item?.kind==='accepted'?entry.item.request:null,item:entry.item,raw:entry
+        })),{startedAt:fetchMeta.startedAt,authoritative:false,headEventSeq:data.seq})
+        const known=new Set(ordered.filter(r=>r.status==='accepted'&&r.seq!=null).map(r=>r.seq))
+        for(const entry of data.history){
+          if(entry.seq<=through||!known.has(entry.seq))continue
+          events.push(entry)
+          renderEvent(entry,replay)
+        }
+      }
+      through=Math.max(through,data.through)
       if(data.history.some(entry=>entry.item.kind==='memorySaved'||entry.item.kind==='memoryProposed')){
         void refreshMemoryCache(true)
       }
-      through=data.through
       if(through>=data.seq)break
       data=null
     }
@@ -484,6 +503,10 @@ input.addEventListener('keydown',event=>{
   if(!$('send').disabled&&!state.busy)guard(send)()
 })
 function unsure(){
+  if(pending?.request){
+    ledger.reconcilePendingFailure(pending.request,'unsure')
+    markPendingSendState(pending.request,'unsure')
+  }
   alertBox('发送结果待核对。请先查询原请求。','核对原请求',lookup)
   actions()
 }
@@ -508,6 +531,10 @@ async function settled(result){
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
   if(result.state==='accepted'&&matched.skill)pick(null)
   if(result.state==='accepted'&&matched.continuePlanSeq!=null)setContinuePlan(null)
+  if(result.state==='voided'){
+    ledger.reconcilePendingFailure(matched.request,'voided')
+    removePendingSend(matched.request)
+  }
   hide()
   await fresh()
   if(result.state==='accepted' && !dirty && input.value===matched.text){
@@ -587,21 +614,30 @@ async function send(){
       attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
       executor:exec,methodOptions:methodOptionsPayload(),
       ...(carry!=null?{continuePlanSeq:carry}:{})}
+    const sendKey=pending.request
+    renderPendingSend(sendKey,pending.text,draftFiles())
     await settled(await call('submit',pending))
   } catch(e){
+    const attemptedKey=pending?.request
     if(pending){
       try{ if(!await call('pending',{session}))pending=null }catch{}
     }
     if(pending)unsure()
-    else if(e?.message==='STORAGE_PAUSED')spaceRefused()
-    else if(e?.message==='STALE'&&skill){
-      await loadSkills(true)
-      alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
+    else{
+      if(attemptedKey){
+        ledger.reconcilePendingFailure(attemptedKey,e?.message||'refused')
+        removePendingSend(attemptedKey)
+      }
+      if(e?.message==='STORAGE_PAUSED')spaceRefused()
+      else if(e?.message==='STALE'&&skill){
+        await loadSkills(true)
+        alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
+      }
+      else if(e?.message==='FOLDER'){
+        alertBox(msg(e),'重新选择项目文件夹',()=>present('project'))
+      }
+      else alertBox(msg(e))
     }
-    else if(e?.message==='FOLDER'){
-      alertBox(msg(e),'重新选择项目文件夹',()=>present('project'))
-    }
-    else alertBox(msg(e))
   } finally{
     sending=false
     actions()
@@ -708,6 +744,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     resetLiupeiOptions()
     closeTransientOverlays()
     sideVersion=''
+    ledger.applySnapshot([],{reason:'reset'})
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()

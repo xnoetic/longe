@@ -131,8 +131,12 @@ public sealed partial class AgentDesk
         internal readonly Dictionary<Line,ArtifactRef> ToolArtifacts=new(ReferenceEqualityComparer.Instance);
         internal int IneffectiveCheckpoints;
         internal int ConsecutiveToolErrors;
+        // #224: Set ONLY on intra-turn auto-compaction continuation (never on idle manual compress).
+        internal bool AutoCompacted;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
+        // R-51..R-55 (#225). Local Rearview correlation handle; never sent to models or written to Journal.
+        internal string? RearviewId;
         internal readonly StringBuilder Visible=new();
         internal int Frame;
         internal string Step="";
@@ -166,7 +170,8 @@ public sealed partial class AgentDesk
                 : sent;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
-            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
+                ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor);
@@ -207,8 +212,8 @@ public sealed partial class AgentDesk
         return bytes>=0 && bytes<=s.MaxInput && (long)bytes+s.Reserve<=s.Capacity;
     }
 
-    private static HistoryItem[] History(Conversation s,Access view)=>
-        ContextView.Authorized(s,view.From,view.Handoff);
+    private HistoryItem[] History(Conversation s,Access view)=>
+        ContextView.Authorized(s,view.From,view.Handoff,ErasedIn(s).ToHashSet(StringComparer.Ordinal));
 
     private object Compress(SessionVersion input)
     {
@@ -220,7 +225,10 @@ public sealed partial class AgentDesk
             !ResolveSnapshot(adapter,view.Grant,false,ReadEditor()).AllowsCompaction)
             throw new DeskError("UNSUPPORTED");
         view.Grant.Check();
-        var result=ContextView.Compact(s,History(s,view));
+        var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+        var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
+        var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased,authorizedAfter:view.From);
         Summarize(s,result);
         return new {s.Seq,result.Before,result.After,result.References};
     }
@@ -230,9 +238,11 @@ public sealed partial class AgentDesk
         // Pure local projection, separate from provider usage. References preserve the original order.
         log.Append(s,new Note("summary",result.Text,Code:"LOCAL_BYTES",References:result.References,
             Usage:new Usage(result.Before,result.After)));
+        if (!s.Incognito && result.ActiveWork!=null)
+            ActiveWorkSidecar.TrySave(log.DirectoryPath,s.Id,result.ActiveWork,binding.Space);
     }
 
-    // R-2, R-10. Only builds the context. The caller persists the summary after every
+    // R-2, R-10, #224. Only builds the context. The caller persists the summary after every
     // admission check has passed, so a refused submission leaves the journal unchanged.
     private Condensed? Prepare(Job job,Access view,bool ignoreBusy=false)
     {
@@ -241,10 +251,15 @@ public sealed partial class AgentDesk
         SetHistory(job,rows);
         if (Fits(job,job.NextTurn())) return null;
         if (!job.Snapshot.AllowsCompaction) throw new DeskError("CAPACITY");
+        var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+        var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
         Condensed result;
-        try { result=ContextView.Compact(s,rows,ignoreBusy); }
+        try { result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased,authorizedAfter:view.From); }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^2..]]);
+        // R-10. Admission is a new user intent, even when the history
+        // needed to shrink first. Only a committed intra-turn checkpoint resumes.
         if (!Fits(job,job.NextTurn())) throw new DeskError("CAPACITY");
         return result;
     }
@@ -263,6 +278,7 @@ public sealed partial class AgentDesk
 
     private async Task DriveAsync(Job job)
     {
+        job.RearviewId=binding.Trace.Begin("turn",job.Session.Id,job.Id);
         try
         {
             if (job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
@@ -473,6 +489,7 @@ public sealed partial class AgentDesk
                                 announcedAction=announced.ActionSummary;
                             }
                         }
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Ok);
                         Move(job,JobSignal.Finish,"answer",reply.Text,answerCode,announcedAction:announcedAction);
                         return;
                     }
@@ -559,9 +576,21 @@ public sealed partial class AgentDesk
                         TimeoutException=>"EXPIRED", _=>"INTERRUPTED"
                     };
                     // Host R-27. Paused storage is not a failure of the task. It waits for the user to check it.
-                    if (code==StorageRules.Code) Move(job,JobSignal.Interrupt,"interrupt","本机存储已暂停保护，这次执行没有继续。",code,s.RecoveredDocument());
-                    else if (s.Phase==JobState.Accepted) Move(job,JobSignal.Interrupt,"interrupt",code:code);
-                    else Move(job,JobSignal.Fail,"failed","执行中断。",code,s.RecoveredDocument());
+                    if (code==StorageRules.Code)
+                    {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Unknown);
+                        Move(job,JobSignal.Interrupt,"interrupt","本机存储已暂停保护，这次执行没有继续。",code,s.RecoveredDocument());
+                    }
+                    else if (s.Phase==JobState.Accepted)
+                    {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Unknown);
+                        Move(job,JobSignal.Interrupt,"interrupt",code:code);
+                    }
+                    else
+                    {
+                        binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Failed);
+                        Move(job,JobSignal.Fail,"failed","执行中断。",code,s.RecoveredDocument());
+                    }
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
             }
@@ -613,7 +642,12 @@ public sealed partial class AgentDesk
                     }
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
-                finally { if (active.TryGetValue(s.Id,out var current) && ReferenceEquals(current,job)) active.Remove(s.Id); }
+                finally
+                {
+                    binding.Trace.Finish(job.RearviewId);
+                    job.RearviewId=null;
+                    if (active.TryGetValue(s.Id,out var current) && ReferenceEquals(current,job)) active.Remove(s.Id);
+                }
             }
             job.Cancel.Dispose();
         }
@@ -715,6 +749,10 @@ public sealed partial class AgentDesk
             job.Messages.Clear();
             job.Messages.AddRange(proposedMessages);
             job.IneffectiveCheckpoints=0;
+            // #224: Append ephemeral continuation hint only when the post-checkpoint turn still fits the window.
+            job.AutoCompacted=true;
+            if (!Fits(job,job.NextTurn()))
+                job.AutoCompacted=false;
             return true;
         }
     }
@@ -827,6 +865,11 @@ public sealed partial class AgentDesk
                         turn=isolatedTurn?.Invoke() ?? job.NextTurn();
                         if (!Fits(job,turn) && job.Project!=null && isolatedTurn==null) turn=Shorten(job,turn);
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
+                        // R-9. Bind the optional retry to this exact payload, including isolated 六辔 steps.
+                        var prior=job.Executor=="longe" && job.Messages.Count<=job.HistoryPrefixCount
+                            ? job.PreTurnWatermark : job.Session.WatermarkLevel;
+                        turn=turn with { CacheRetryWatermark=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(
+                            prior,job.MemoryProjection?.HighestInjectedSensitivity ?? prior) };
                         job.Model.Preflight(turn);
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.
                         var s=job.Snapshot;
@@ -876,6 +919,7 @@ public sealed partial class AgentDesk
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
                         Usage:reply.Usage,Code:job.Snapshot.External ? "PROVIDER" : "LOCAL_BYTES",
                         Timing:Measured(),Generation:binding.Generation));
+                    binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Ok);
                     phase=AttemptPhase.Settled;
                     job.Visible.Clear();
                     return new GenerateOutcome(turn!,reply,callErrors);
@@ -903,6 +947,7 @@ public sealed partial class AgentDesk
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
                         Generation:binding.Generation));
+                    binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Failed);
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
                     if (isLeaked && CanSelfCorrectLeakedToolCall(job,turn))
@@ -953,6 +998,8 @@ public sealed partial class AgentDesk
         {
             if (s.Task!=job.Id || s.ReadOnly || !s.Busy) return;
             var close=Decisions.Abandon(sent,reply!=null || failure is ModelError,job.Cancel.IsCancellationRequested);
+            var wp=job.Model is LocalAgent ? "local_agent" : "provider";
+            binding.Trace.Mark(job.RearviewId,wp,close==AttemptClose.Failed ? RearviewMark.Failed : RearviewMark.Unknown);
             var guarded=closed || View(s).Grant.Revision!=job.Grant.Revision;
             var text=Decisions.KeepsText(close,guarded) ? job.Visible.ToString() : "";
             var usage=reply?.Usage ?? (failure as ModelError)?.Usage;
@@ -990,9 +1037,21 @@ public sealed partial class AgentDesk
             log.Append(job.Session,new Note("tool",text,job.Id,Step:key,Todos:items,Generation:binding.Generation));
             log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
             log.Append(job.Session,new Note("toolResult",text,job.Id,Step:key,Generation:binding.Generation));
+            SaveTodoSidecar(job.Session,items,job.Session.Seq-2);
             said[call.Id]=text;
         }
         return said;
+    }
+
+    private void SaveTodoSidecar(Conversation s,TodoItem[] items,long sourceSeq)
+    {
+        if (s.Incognito || !binding.Space.AllowsChange) return;
+        var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+        var awTodos=items.Select(i=>new Longe.Agent.Core.ActiveWorkTodoItem(i.Text,i.Status,sourceSeq)).ToArray();
+        var res=Longe.Agent.Core.ActiveWorkCompactor.Compact([],new Longe.Agent.Core.ActiveWorkOptions(
+            RedactedThroughSeq:redacted,ThroughSeq:s.Seq,ErasedAttachmentIds:erased,Todos:awTodos));
+        ActiveWorkSidecar.TrySave(log.DirectoryPath,s.Id,res.Snapshot,binding.Space);
     }
 
     private async Task ReadAsync(Job job,Turn turn,Completion reply)
@@ -1026,6 +1085,7 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("tool",text,job.Id,Step:note.Key,Todos:note.Items,Generation:binding.Generation));
                 log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:note.Key,Generation:binding.Generation));
                 log.Append(job.Session,new Note("toolResult",text,job.Id,Step:note.Key,Generation:binding.Generation));
+                SaveTodoSidecar(job.Session,note.Items,job.Session.Seq-2);
                 job.Messages.Add(new("tool",text,Correlation:note.Call.Id));
             }
             foreach (var mc in memCalls)
@@ -1087,7 +1147,12 @@ public sealed partial class AgentDesk
                 if (!stoppingOnly) Check(job);
                 for (int i=0;i<calls.Length;i++)
                 {
-                    if (!tasks[i].IsCompletedSuccessfully) continue;
+                    if (!tasks[i].IsCompletedSuccessfully)
+                    {
+                        binding.Trace.Mark(job.RearviewId,"tool_read",tasks[i].IsFaulted ? RearviewMark.Failed : RearviewMark.Unknown);
+                        continue;
+                    }
+                    binding.Trace.Mark(job.RearviewId,"tool_read",RearviewMark.Ok);
                     var (source,item,fact)=tasks[i].Result;
                     var call=calls[i];
                     if (source.Id!=call.Id || !job.PendingTools.Contains(call.Key))

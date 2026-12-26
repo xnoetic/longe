@@ -14,7 +14,7 @@ const string folder="apps/workbench";
 // D-28. Keep sources reviewable and deliver exactly the same two signed files.
 // Only named local modules are allowed. No runtime loader or extra sandbox origin.
 var source=await PluginArtifactArchive.ReadDirectoryAsync(folder);
-string[] modules=["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","render.js","projection.js","trajectory.js",
+string[] modules=["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","thread-state-ledger.js","render.js","projection.js","trajectory.js",
     "conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","memory.js","workbench.js"];
 var html=source.ReadText("index.html");
 if (source.Paths.Count!=modules.Length+2) throw new InvalidDataException("Unexpected workbench source.");
