@@ -239,7 +239,8 @@ def formal():
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
-                                ("wiring-vectors.json", "WiringFormalVectorTests", 274)):
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 274),
+                                ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -382,6 +383,13 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # Host S-54 to S-56 / R-51 to R-54 (D-104, #247). Personal remote access UI in light/dark themes.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "remote-access.xml"),"tests/browser/remote-access.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","remote-access.xml"])
+    if len(list(ET.parse(output("remote-access.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing remote access UI checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",

@@ -55,6 +55,7 @@ const SEARCH_CATALOG = [
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
   { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
   { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
+  { id: 'remote-access', tab: 'apps', title: '个人远端接入', section: '应用管理', keywords: '远端 远程 隧道 配对 吊销 紧急断开 relay remote' },
   { id: 'help-cover', tab: 'help', helpTopic: 'cover', title: '帮助与教程简介', section: '帮助与教程', keywords: '帮助 教程 文档 说明书 指南 help tutorial manual' },
   { id: 'help-start', tab: 'help', helpTopic: 'start', title: '第一次使用 Longe', section: '帮助与教程', keywords: '入门 新手 安装 签名包 添加应用 start' },
   { id: 'help-agent', tab: 'help', helpTopic: 'agent', title: '使用 Longe Agent 工作台', section: '帮助与教程', keywords: '工作台 agent 权限 上下文 附件 技能' },
@@ -269,7 +270,9 @@ export function createSettingsPage(ctx) {
   // beside its own title, at every width and in every category, and with the 横栏 shows and hides.
   const developerBadge = node('span', '开发者模式', 'modeBadge')
   developerBadge.id = 'settingsDeveloper'
-  const syncDeveloperBadge = () => { developerBadge.hidden = !ctx.developerState().enabled }
+  const syncDeveloperBadge = () => {
+    developerBadge.hidden = !ctx.developerState().enabled
+  }
   syncDeveloperBadge()
 
   const mobileNavBtn = node('button', null, 'spMobileNavBtn')
@@ -1273,7 +1276,7 @@ export function createSettingsPage(ctx) {
         acts
       )
       if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
-      blocks.push(empty, developerSection())
+      blocks.push(empty, developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
       contentEl.replaceChildren(...blocks)
       return
     }
@@ -1371,7 +1374,7 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection())
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }

@@ -3,6 +3,7 @@
     <InternalsVisibleTo Include="Longe.Host.Tests" />
     <InternalsVisibleTo Include="Longe.WiringFixture" />
     <ProjectReference Include="../Longe.Core/Longe.Core.csproj" />
+    <ProjectReference Include="../Longe.Relay/Longe.Relay.csproj" />
     <ProjectReference Include="../Longe.Terminal/Longe.Terminal.csproj" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
     <EmbeddedResource Include="../../apps/development-catalog.json" LogicalName="Longe.BundledCatalog" />
@@ -17,7 +18,7 @@
     <Content Include="../../web/vendor/xterm/*" Link="web/vendor/xterm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/shelf/**/*" Link="web/shelf/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/detached.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/detached.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js;../../web/relay-e2e.js;../../web/remote.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="DescribeEditor" BeforeTargets="GetAssemblyAttributes">
     <GetFileHash Files="../../runtime/workbench/Longe.Agent/DocumentService.cs" Algorithm="SHA256">
