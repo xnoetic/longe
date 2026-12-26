@@ -858,19 +858,23 @@ test('A-18 / Embedded workbench page behaviour', async t => {
   await t.test('a lost answer never sends a message twice, and personal models are offered for chat only', async t => {
     const session = await createSession('重发会话')
     const { page, ui, errors } = await open(t, {
-      before: page => page.route('**/v1/byok', route => route.fulfill({
-        json: [{ keyId: 'k1', aliasId: 'byok:k1', providerTemplate: 'openai', modelName: '我的模型', maxSensitivity: 'public', keyConfigured: true, enabled: true }]
-      }))
+      before: async page => {
+        // Bootstrap may already open the newest session. Intercept before navigation, not after open().
+        await page.route('**/v1/sessions/*/events?*', route => route.fulfill({ status: 503 }))
+        await page.route('**/v1/byok', route => route.fulfill({
+          json: [{ keyId: 'k1', aliasId: 'byok:k1', providerTemplate: 'openai', modelName: '我的模型', maxSensitivity: 'public', keyConfigured: true, enabled: true }]
+        }))
+      }
     })
-    // Lose both acknowledgement paths. With an intact stream, turn.started already proves acceptance.
-    await page.route('**/v1/sessions/*/events?*', route => route.fulfill({ status: 503 }))
     await select(ui, session.sessionId)
     await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
     assert.match(await ui.getByTestId('model-select').locator('option[value="byok:k1"]').textContent(), /我的模型（BYOK） 最高公开/)
     assert.equal(await ui.getByTestId('coldreview-model-select').locator('option[value="byok:k1"]').count(), 0)
 
     let lost = true
+    const ids = []
     await page.route(`**/v1/sessions/${session.sessionId}/turns`, async route => {
+      ids.push(route.request().postDataJSON().requestId)
       if (!lost) return route.continue()
       lost = false
       await route.fetch()
@@ -883,8 +887,10 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Turn did not finish')
     await send(ui, '只发一次')
     await poll(async () => await ui.getByTestId('composer-input').inputValue() === '', 'Second send was not accepted')
-    const detail = await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)
+    const detail = await api('GET', '/v1/sessions/' + session.sessionId, tokenA)
     assert.equal(detail.entries.filter(e => e.role === 'user').length, 1)
+    assert.ok(ids[0])
+    assert.deepEqual(ids, [ids[0], ids[0]])
     assert.equal(await ui.locator('.msg.user').count(), 1)
     assert.deepEqual(errors, [])
   })
