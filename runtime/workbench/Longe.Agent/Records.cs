@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Longe.Agent.Core.Ports;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
@@ -126,7 +127,10 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     bool? Incognito=null,
     Longe.Agent.Core.Ports.SensitivityLevel? Watermark=null,
     Longe.Agent.Core.Memory.MemorySnapshotRef[]? MemorySnapshot=null,
-    MemoryNoticeRecord? MemoryNotice=null);
+    MemoryNoticeRecord? MemoryNotice=null,
+    long? MemoryAnchorSeq=null,
+    SensitivityLevel? PendingMemoryLevel=null,
+    MemoryDelivery? Delivery=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,
@@ -168,7 +172,11 @@ internal sealed class Conversation(string id)
     // M11 (#215): Single-session incognito mode, monotonic watermark, user-controlled cross-project search,
     // reference-only memory snapshots, and latest compaction summary boundary for dedup reset.
     internal bool Incognito { get; private set; }
-    internal Longe.Agent.Core.Ports.SensitivityLevel WatermarkLevel { get; private set; } = Longe.Agent.Core.Ports.SensitivityLevel.Public;
+    private SensitivityLevel confirmedLevel = SensitivityLevel.Public;
+    private (string Step, SensitivityLevel Level)? pendingMemory;
+    // Other readers (including archive search) must fail closed during an unresolved dispatch.
+    internal SensitivityLevel WatermarkLevel => pendingMemory is { } pending
+        ? SensitivityPolicy.Raise(confirmedLevel,pending.Level) : confirmedLevel;
     internal bool CrossProjectArchiveSearch { get; private set; }
     internal List<Longe.Agent.Core.Memory.MemorySnapshotRecord> MemorySnapshots { get; } = [];
     internal long? LastSummarySeq { get; private set; }
@@ -293,6 +301,18 @@ internal sealed class Conversation(string id)
     {
         Validate(frame);
         var note=frame.Item;
+        // A dispatch contains no memory prose. Recovery writes modelInterrupted for
+        // any unmatched dispatch. Keep the possible level unless non-delivery is proven.
+        if (note.Kind=="dispatch" && note.PendingMemoryLevel is { } level && note.Step is { } step)
+            pendingMemory=(step,level);
+        else if (pendingMemory is { } pending && note.Step==pending.Step &&
+            note.Kind is "settled" or "attemptFailed" or "modelInterrupted")
+        {
+            var outcome=note.Delivery ?? (note.Kind=="settled" ? MemoryDelivery.Received :
+                note.Code=="MODEL_NOT_STARTED" ? MemoryDelivery.NotSent : MemoryDelivery.Uncertain);
+            confirmedLevel=MemoryDeliveryPolicy.Resolve(confirmedLevel,pending.Level,outcome);
+            pendingMemory=null;
+        }
         if (note.Kind=="access") Mode=note.Code switch
         {
             "plan" or "read"=>AccessMode.Plan, "ask"=>AccessMode.Ask,
@@ -306,7 +326,7 @@ internal sealed class Conversation(string id)
             Tutorial=Model=="practice";
             Incognito=note.Incognito==true;
             if (note.Watermark.HasValue)
-                WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+                confirmedLevel=SensitivityPolicy.Raise(confirmedLevel,note.Watermark.Value);
             Origin=note.Origin;
             if (Origin!=null)
             {
@@ -318,18 +338,18 @@ internal sealed class Conversation(string id)
         {
             // S-1, S-17. An inherited prefix is evidence, never a request, grant, effect or live draft.
             if (note.Watermark.HasValue)
-                WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+                confirmedLevel=SensitivityPolicy.Raise(confirmedLevel,note.Watermark.Value);
             if (note.Kind=="summary") LastSummarySeq=frame.Seq;
             if (note.Kind==Longe.Agent.Core.Memory.MemorySnapshotCodec.PinnedSnapshotEntryKind && note.MemorySnapshot is {Length:>0})
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
             else if (note.Kind==Longe.Agent.Core.Memory.MemorySnapshotCodec.RecallSnapshotEntryKind && note.MemorySnapshot is {Length:>0})
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
             Events.Add(frame);
             Head=hash;
             return;
         }
         if (note.Watermark.HasValue)
-            WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+            confirmedLevel=SensitivityPolicy.Raise(confirmedLevel,note.Watermark.Value);
         switch (note.Kind)
         {
             case "rename": Title=note.Text; Named=true; break;
@@ -342,10 +362,10 @@ internal sealed class Conversation(string id)
             case "summary": LastSummarySeq=frame.Seq; break;
             case "memoryScope": CrossProjectArchiveSearch=note.Text=="cross"; break;
             case Longe.Agent.Core.Memory.MemorySnapshotCodec.PinnedSnapshotEntryKind when note.MemorySnapshot is {Length:>0}:
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
                 break;
             case Longe.Agent.Core.Memory.MemorySnapshotCodec.RecallSnapshotEntryKind when note.MemorySnapshot is {Length:>0}:
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
                 break;
         }
         if (note.Workspace != null)

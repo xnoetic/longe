@@ -610,6 +610,7 @@ public sealed partial class AgentDesk
                     ? PinnedInstructions.Discover(execProject.Root,execUserDir,resolvedMaxIn)
                     : null;
             }
+            RequireMemoryEgress(s,execModel);
             execFingerprint=Wire.Digest(new {s.Id,execReqId,decision=wait.Id,digest=wait.ProjectPlanDigest,nextMode,s.Model});
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
                 project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord);
@@ -692,10 +693,11 @@ public sealed partial class AgentDesk
                     log.Append(s,new Note("access","访问权限改为"+nextLabel,Code:nextCode));
                     (execModel as GroupTask)?.Commit();
                     if (execSummary!=null) Summarize(s,execSummary);
-                    log.Append(s,new Note("accepted",execText!,execJob!.Id,JobState.Accepted,execReqId,execFingerprint,
+                    var accepted=log.Append(s,new Note("accepted",execText!,execJob!.Id,JobState.Accepted,execReqId,execFingerprint,
                         Model:s.Model,Sources:job.Grant.Materials.Select(m=>m.Source).ToArray(),
                         Generation:binding.Generation,Capability:execJob.Snapshot.ToStamp(),
                         ProjectPlan:acceptedPlanRecord));
+                    execJob.AcceptedUserSeq=accepted.Seq;
                     if (execJob.PinnedInstructions!=null) lockedInstructions[s.Id]=execJob.PinnedInstructions;
                     else lockedInstructions.Remove(s.Id);
                     freshGroups.Remove(s.Id);

@@ -16,10 +16,12 @@ internal sealed record Turn(string Session,string Task,string Step,Stage Stage,s
     string Executor="longe");
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
-internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null) : Exception(code)
+internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null,
+    bool refused=false) : Exception(code)
 {
     internal string Code { get; }=code;
     internal bool Settled=>settled;
+    internal bool Refused=>refused;
     internal TimeSpan? RetryAfter=>after;
     internal Usage? Usage=>usage;
 }

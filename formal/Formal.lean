@@ -31,6 +31,8 @@ import Formal.WorkerIsolationVectors
 import Formal.WorkerConfig
 import Formal.WorkerConfigVectors
 import Formal.WorkerTaint
+import Formal.MemoryDelivery
+import Formal.MemoryDeliveryVectors
 import Formal.WorkerTaintVectors
 import Formal.WorkerLifecycle
 import Formal.WorkerLifecycleVectors

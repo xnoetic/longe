@@ -9,7 +9,7 @@ using Longe.Agent.Memory;
 namespace Longe.Agent.Tests;
 
 // M11 (#215), D-102, D-107, Memory R-1..R-8, A-1, A-3..A-12 (Desktop side).
-public sealed class DesktopMemoryTests
+public sealed partial class DesktopMemoryTests
 {
     private sealed class ScriptedModel : IModel
     {
@@ -111,7 +111,7 @@ public sealed class DesktopMemoryTests
             Call("route", new { session = sessionId, expected = seq, model = modelId, references = Array.Empty<long>(), external }, owner: true);
         }
 
-        internal async Task<JsonElement> SendAndWaitAsync(string sessionId, string text)
+        internal async Task<JsonElement> SendAndWaitAsync(string sessionId, string text, string? executor = null)
         {
             var snap = Call("snapshot", new { session = sessionId });
             var ver = snap.GetProperty("draftVersion").GetInt64();
@@ -125,7 +125,7 @@ public sealed class DesktopMemoryTests
                 snap.GetProperty("revision").GetString()!,
                 snap.GetProperty("model").GetString()!,
                 text,
-                false);
+                false, Executor: executor);
             Assert.Equal("accepted", Call("submit", req).GetProperty("state").GetString());
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));

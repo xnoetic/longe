@@ -112,10 +112,15 @@ public sealed partial class AgentDesk
         model.Profile.Dialogue &&
         LocalAgents.Seat(s.Model) == null;
 
-    private MemoryProjectionResult? ProjectMemoryForJob(
-        Job job,
-        IReadOnlyList<MemorySnapshotRecord>? priorSnapshotsOverride = null,
-        SensitivityLevel? sessionWatermarkOverride = null)
+    private static bool AllowsMemoryEgress(Conversation session, IModel model) =>
+        SensitivityPolicy.AllowsEgress(session.WatermarkLevel, DesktopEgressTrustMapper.MaxAllowedSensitivity(model));
+
+    private static void RequireMemoryEgress(Conversation session, IModel model)
+    {
+        if (!AllowsMemoryEgress(session, model)) throw new DeskError("WATERMARK_EXCEEDED");
+    }
+
+    private MemoryProjectionResult? ProjectMemoryForJob(Job job)
     {
         var s = job.Session;
         if (job.Executor != "longe" || s.Tutorial || s.Incognito || LocalAgents.Seat(s.Model) != null)
@@ -135,46 +140,20 @@ public sealed partial class AgentDesk
             CurrentTurnQuery: job.Question,
             EffectiveMaxInputBytes: effectiveMaxInput,
             TargetModelMaxLevel: targetMaxLevel,
-            PriorSnapshots: priorSnapshotsOverride ?? s.MemorySnapshots,
+            PriorSnapshots: s.MemorySnapshots,
             LastCompactionSummarySeq: s.LastSummarySeq,
             AsOfUtc: Now,
-            SessionWatermark: sessionWatermarkOverride ?? s.WatermarkLevel)).GetAwaiter().GetResult();
+            SessionWatermark: s.WatermarkLevel)).GetAwaiter().GetResult();
     }
 
-    private void ReprojectMemoryOnHandover(Job job)
+    // Reapply eviction and trust to the actual source at dispatch. Regenerate
+    // only history and the current question, never discard the in-turn suffix.
+    private void RefreshMemoryForDispatch(Job job)
     {
-        var s = job.Session;
-        if (job.Executor != "longe" || s.Tutorial || s.Incognito || LocalAgents.Seat(s.Model) != null)
-            return;
-
-        var newTargetMax = DesktopEgressTrustMapper.MaxAllowedSensitivity(job.Model);
-        var midTurnProgress = job.Messages.Count > job.HistoryPrefixCount;
-        var effectiveWatermark = midTurnProgress ? s.WatermarkLevel : job.PreTurnWatermark;
-
-        // D-107 #1: Reject failover to a lower-trust source once prior turns or mid-turn steps already carry higher sensitivity.
-        if (effectiveWatermark > newTargetMax)
-            throw new DeskError("WATERMARK_EXCEEDED");
-
         if (job.MemoryProjection is null) return;
-
-        // Rebuild ONLY the prefix [0..HistoryPrefixCount) from PreTurnHistoryRows + snapshots <= TurnStartSeq,
-        // preserving any in-turn assistant/tool messages [HistoryPrefixCount..] and never duplicating job.Question.
-        var suffix = job.Messages.Skip(job.HistoryPrefixCount).ToList();
-        var preTurnSnapshots = s.MemorySnapshots.Where(snap => snap.SequenceNumber <= job.TurnStartSeq).ToArray();
-        job.MemoryProjection = ProjectMemoryForJob(job, preTurnSnapshots, effectiveWatermark);
-
-        job.Messages.Clear();
-        job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(
-            job.PreTurnHistoryRows,
-            job.MemoryProjection,
-            job.Question,
-            job.Files,
-            tagSourceSeq: job.MemoryToolsEnabled,
-            currentAcceptedSeq: job.AcceptedUserSeq,
-            session: s));
-        Materialize(job);
-        job.HistoryPrefixCount = job.Messages.Count;
-        if (suffix.Count > 0) job.Messages.AddRange(suffix);
+        var suffix = job.Messages.Skip(job.HistoryPrefixCount).ToArray();
+        SetHistory(job, job.PreTurnHistoryRows);
+        job.Messages.AddRange(suffix);
     }
 
     private static bool IsGenuineUserTypedEntry(Conversation? session, long seq)
@@ -264,6 +243,7 @@ public sealed partial class AgentDesk
                 Task: job.Id,
                 Generation: binding.Generation,
                 Watermark: proj.HighestInjectedSensitivity,
+                MemoryAnchorSeq: job.AcceptedUserSeq,
                 MemorySnapshot: proj.NewPinnedSnapshotRefs.ToArray()));
             watermarkPersisted = true;
         }
@@ -275,6 +255,7 @@ public sealed partial class AgentDesk
                 Task: job.Id,
                 Generation: binding.Generation,
                 Watermark: proj.HighestInjectedSensitivity,
+                MemoryAnchorSeq: job.AcceptedUserSeq,
                 MemorySnapshot: proj.NewRecallSnapshotRefs.ToArray()));
             watermarkPersisted = true;
         }
@@ -288,8 +269,9 @@ public sealed partial class AgentDesk
                 Watermark: proj.HighestInjectedSensitivity));
         }
 
-        if (proj.SkippedHighSensitivityCount > 0)
+        if (proj.SkippedHighSensitivityCount > 0 && proj.SkippedHighSensitivityCount != job.MemorySkipCount)
         {
+            job.MemorySkipCount = proj.SkippedHighSensitivityCount;
             log.Append(s, new Note(
                 "memoryNotice",
                 Text: $"本次因当前模型信任级别限制，少带了 {proj.SkippedHighSensitivityCount} 条较高敏感级别的记忆。",
