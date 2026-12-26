@@ -87,7 +87,7 @@ Host 按包、签名者和版本识别应用，确认安装、装配服务、收
 
 以下只约束 W13 的计量适配器。按 [D-41](../decisions.md)，它已从产品中移除入口，只在回环测试里运行。没有最终用量的请求保留预留并暂停新请求。按 [D-26](../decisions.md) 逐条确认按预留额计入，随后重新检查账户才能继续。按预留额计入不算已结算，各项上限仍按预留额累计。
 
-按 [#227](https://github.com/xnoetic/longe/issues/227)，`AnthropicMessagesWire` 与 `ChatCompletionsWire` 为固定系统头与显式标记的稳定前缀输出 `cache_control` 断点（`ephemeral`）；遇到严格兼容网关返回 HTTP `400` / `422` 或 SSE 首事件拒收 `cache_control` 时，仅在尚未向用户或状态机输出任何文本、推理或工具分片（`!emitted`）的前提下，剥离全部 `cache_control` 字段精准重试一次并按 `(profile.Fingerprint, wireModel)` 记忆拒收（修改提供方配置或 `Forget(route)` 时失效）。该兼容降级重试不计入 `Health.Failures` 冷却，也不向用户输出 `attemptFailed` 噪声；正常流零字节丢失。内部拒收判定仅返回布尔结果，绝不向客户端可见异常泄露上游错误原文或地址。
+按 [#227](https://github.com/xnoetic/longe/issues/227)，`AnthropicMessagesWire` 与 `ChatCompletionsWire` 为固定系统头与显式标记的稳定前缀输出 `cache_control` 断点（`ephemeral`）；遇到严格兼容网关返回 HTTP `400` / `422` 或 SSE 首事件拒收 `cache_control` 时，仅在尚未向用户或状态机输出任何文本、推理或工具分片（`!emitted`）的前提下，剥离全部 `cache_control` 字段精准重试一次并按 `(profile.Fingerprint, wireModel)` 记忆拒收（修改提供方配置或 `Forget(route)` 时失效）。第二次物理发送仍受 R-8、R-9 和 D-107 约束。按本次载荷的会话水位和本轮投影取高，与实际路由的出域上限核对。缺少水位、目的地或凭据改变、授权撤销或任务取消都不得自动重发。这个检查只管缓存兼容重传，不能替代首次分发、切源或独立冷复核各自的出域校验。该兼容降级重试不计入 `Health.Failures` 冷却，也不向用户输出 `attemptFailed` 噪声；正常流零字节丢失。内部拒收判定仅返回布尔结果，绝不向客户端可见异常泄露上游错误原文或地址。
 
 ## R-10 压缩与换模（要形式化）
 

@@ -803,6 +803,11 @@ public sealed partial class AgentDesk
                         turn=isolatedTurn?.Invoke() ?? job.NextTurn();
                         if (!Fits(job,turn) && job.Project!=null && isolatedTurn==null) turn=Shorten(job,turn);
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
+                        // R-9. Bind the optional retry to this exact payload, including isolated 六辔 steps.
+                        var prior=job.Executor=="longe" && job.Messages.Count<=job.HistoryPrefixCount
+                            ? job.PreTurnWatermark : job.Session.WatermarkLevel;
+                        turn=turn with { CacheRetryWatermark=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(
+                            prior,job.MemoryProjection?.HighestInjectedSensitivity ?? prior) };
                         job.Model.Preflight(turn);
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.
                         var s=job.Snapshot;
