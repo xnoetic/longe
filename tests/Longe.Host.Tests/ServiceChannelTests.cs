@@ -24,6 +24,13 @@ public sealed partial class CenterScenarios
         internal ServiceBinding Binding => binding;
         internal bool Closed { get; private set; }
         internal int Calls { get; private set; }
+        internal TaskCompletionSource<object> Model { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<object> ConsolidateMemoryAsync(JsonElement input, CancellationToken token)
+        {
+            Started.TrySetResult();
+            return Model.Task.WaitAsync(token);
+        }
         public object Invoke(string operation, JsonElement input, bool trusted)
         {
             Assert.False(Closed);
@@ -39,6 +46,42 @@ public sealed partial class CenterScenarios
 
     private static ServiceRequest Message(OpenedApplication page, string name = "list") =>
         new(page.Key,page.Generation,page.Token,name,JsonSerializer.SerializeToElement(new {}));
+
+    // Memory R-7 / #284. A model wait must leave the same slot callable.
+    [Fact]
+    public async Task Consolidation_ReleasesHostLeaseButRetainsCapabilityAndCancellation()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        var provider = new ExampleProvider();
+        await using var center = new ApplicationCenter(home, runtime, provider);
+        await center.StartAsync();
+        var desk = Choose(center, Make("desk", api: 2, data: 2, scopes: ["sessions@1", "agent@1"]));
+        var listOnly = Choose(center, Make("readonly", api: 2, data: 2, scopes: ["sessions@1"]));
+        await center.ApplyAsync(desk);
+        await center.ApplyAsync(listOnly);
+        var page = await center.OpenAsync(desk.Key);
+        var other = await center.OpenAsync(listOnly.Key);
+        var input = JsonSerializer.SerializeToElement(new { action = "consolidate" });
+        var request = Message(page, "memoryMaintain") with { Input = input };
+        await Assert.ThrowsAsync<HostError>(() => center.InvokeAsync(request with { Token = other.Token }));
+        await Assert.ThrowsAsync<HostError>(() => center.InvokeAsync(Message(other, "memoryMaintain") with { Input = input }));
+        await Assert.ThrowsAsync<HostError>(() => center.DecideAsync(request));
+        await center.InvokeAsync(Message(page));
+        var scope = Assert.Single(provider.Instances);
+        using var cancel = new CancellationTokenSource();
+        var pending = center.InvokeAsync(request, cancel.Token);
+        try
+        {
+            await scope.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await center.InvokeAsync(Message(page, "snapshot")).WaitAsync(TimeSpan.FromSeconds(3));
+            await scope.Binding.AtBoundary(() => { }, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(pending.IsCompleted);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
+        finally { scope.Model.TrySetResult("synthetic"); }
+    }
 
     [Fact]
     public async Task T01_T06_T19_ServicesRequireTheirLiveChannelAndDeclaredVersion()

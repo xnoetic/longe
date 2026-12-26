@@ -39,7 +39,9 @@ public interface IApplicationServices
 public interface IScopedServices : IAsyncDisposable
 {
     object Invoke(string operation, JsonElement input, bool trusted);
-    // R-23. The one call that outlives the gate: it starts an external request and returns text.
+    // Memory R-7 (#284). An explicit consolidation may need several model calls.
+    Task<object> ConsolidateMemoryAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    // R-23. Suggestions start an external request and return text.
     Task<string?> SuggestAsync(string grant, string line, CancellationToken token) => Task.FromResult<string?>(null);
     // D-43 / R-33. Read-only provider usage queries run outside the slot gate after generation and capability checks.
     Task<object> UsageAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
@@ -231,7 +233,22 @@ public sealed partial class ApplicationCenter
         finally { slot.Gate.Release(); }
     }
 
-    public Task<object> InvokeAsync(ServiceRequest call) => InvokeServiceAsync(call,false);
+    public Task<object> InvokeAsync(ServiceRequest call) => InvokeAsync(call, CancellationToken.None);
+
+    public async Task<object> InvokeAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation=="memoryMaintain" && call.Input.ValueKind==JsonValueKind.Object &&
+            call.Input.TryGetProperty("action", out var action) && action.ValueKind==JsonValueKind.String &&
+            action.GetString()=="consolidate")
+        {
+            // Start under the current lease, then release slot.Gate before the
+            // model wait. Each dispatch and commit must re-enter BoundaryAsync.
+            var pending = await EnterAsync(call,false,scope => scope.ConsolidateMemoryAsync(call.Input,token));
+            return await pending.ConfigureAwait(false);
+        }
+        return await InvokeServiceAsync(call,false).ConfigureAwait(false);
+    }
+
     public Task<object> DecideAsync(ServiceRequest call) => InvokeServiceAsync(call,true);
 
     private Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted) =>

@@ -31,6 +31,7 @@
 | `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型与向量生成器，含 R-22 的重装同一版本：只在启用中、由用户发起，生效后仍为启用 |
 | `Formal/Harness.lean`、`Formal/HarnessVectors.lean` | 工作台 R-3、R-12 的 Longe Agent 驱动模型：尝试收尾、日志检查和修复前写法的反例 |
 | `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10 与工作台 R-15 的独立窗口视图模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变与仅由执行者推进 |
+| `Formal/MemorySelection.lean`、`Formal/MemorySelectionVectors.lean` | 记忆 R-4、R-7（#284、#286）。压缩边界后的回放、中途置顶与同类去重共 40 条向量。实际模型绑定、取消和原子提交由集成测试验证。 |
 | `Formal/Storage.lean`、`Formal/StorageVectors.lean` | 宿主 R-26 至 R-28 的存储健康模型：阈值、写满暂停、接纳、重新检查和快照新旧 |
 | `Formal/Liupei.lean`、`Formal/LiupeiVectors.lean` | 工作台 D-38 与 R-28 至 R-32 的六辔 Agent 编排模型：内核准入拒绝、事实/假设隔离、五类立法闭集、双路平局与 D 组顺序、至多一次换框、五项退路核验、循名验实与受控起草门禁 |
 | `Formal/LiupeiReins.lean`、`Formal/LiupeiReinsVectors.lean` | 工作台 D-47、D-58 与 R-34、R-36 第 6 款、R-40 至 R-43 的六辔 Agent 只读办事模型：第零关分流、八格与六辔读数、约定卡确认、升格门槛、留余与收束、交付卡徽章、察传与察今。对应的条文按 D-98 撤回，代码拆掉之前照旧回放 |

@@ -60,9 +60,17 @@ internal sealed class DesktopMemoryClusterMerger(IModel model, string sessionId)
             Tools: [],
             Executor: "longe");
 
-        var reply = await model.BeginAsync(turn, _ => { }, ct).ConfigureAwait(false);
+        var size = model.Measure(turn);
+        if (size < 0 || size > model.Profile.MaxInput ||
+            model.Profile.Capacity > 0 && (long)size + model.Profile.Reserve > model.Profile.Capacity)
+            throw new DeskError("CAPACITY");
+        model.Preflight(turn);
+        ct.ThrowIfCancellationRequested();
+        var reply = await model.BeginAsync(turn, _ => { }, ct).WaitAsync(ct).ConfigureAwait(false);
         var merged = reply.Text?.Trim();
-        return string.IsNullOrWhiteSpace(merged) ? null : merged;
+        if (reply.Calls.Length != 0 || string.IsNullOrWhiteSpace(merged) || MemoryProvenanceGate.ExceedsContentLimit(merged))
+            throw new DeskError("MODEL_ERROR");
+        return merged;
     }
 }
 
@@ -269,8 +277,8 @@ internal sealed class DesktopMemoryEngine : IDisposable
         Consolidator = new MemoryConsolidator(Store, clusterMerger: null, timeProvider: clock);
     }
 
-    internal MemoryConsolidator CreateConsolidator(IConsolidationClusterMerger? merger) =>
-        merger is null ? Consolidator : new MemoryConsolidator(Store, merger, clock);
+    internal MemoryConsolidator CreateConsolidator(IConsolidationClusterMerger? merger, IConsolidationBoundary boundary) =>
+        new(Store, merger, clock) { Boundary = boundary };
 
     internal static string LocalTimeZoneId()
     {

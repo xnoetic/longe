@@ -245,6 +245,7 @@ def formal():
     m4 = {}
     # Host F-12 (D-99) is checked with them: it widens the same admission and answers the same wirings.
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 660),
+                                ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
