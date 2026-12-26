@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Longe.Agent;
@@ -159,7 +158,7 @@ public sealed class ModelGroupTests
 
     private sealed class Endpoint : IAsyncDisposable
     {
-        private readonly HttpListener server=new();
+        private readonly HttpListener server;
         private readonly Task loop;
         internal readonly Uri Base;
         internal int Status=200;
@@ -167,12 +166,7 @@ public sealed class ModelGroupTests
         internal readonly ConcurrentQueue<string> Seen=new();
         internal Endpoint(string answer)
         {
-            using var port=new TcpListener(IPAddress.Loopback,0);
-            port.Start();
-            Base=new Uri($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
-            port.Stop();
-            server.Prefixes.Add(Base.ToString());
-            server.Start();
+            (server, Base) = LoopbackHttpFixture.Start();
             loop=Task.Run(async ()=>
             {
                 try

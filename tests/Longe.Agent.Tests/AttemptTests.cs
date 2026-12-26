@@ -139,7 +139,8 @@ public sealed class AttemptTests
         public void Preflight(Turn turn)
         {
             if (!Refuse) return;
-            Condensed=turn.Messages.Any(m=>m.Content.StartsWith("历史摘录",StringComparison.Ordinal));
+            Condensed=turn.Messages.Any(m=>m.Content.StartsWith("历史摘录",StringComparison.Ordinal) ||
+                m.Content.StartsWith("## Active work",StringComparison.Ordinal));
             throw new DeskError("BUDGET");
         }
         public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>

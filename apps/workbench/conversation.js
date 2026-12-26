@@ -65,6 +65,39 @@ function receiptRows(questions,text){
   }
   return rows.length?rows:null
 }
+function renderPendingSend(sendKey,text,files){
+  const host=$('record')
+  if(!host||!sendKey)return null
+  ledger.upsertPending(sendKey,{kind:'accepted',request:sendKey,text,attachments:files})
+  let block=host.querySelector(':scope > [data-send-key="'+CSS.escape(sendKey)+'"]')
+  if(!block){
+    block=node('article',null,'user')
+    block.dataset.kind='accepted'
+    block.dataset.sendKey=sendKey
+    block.tabIndex=-1
+    if(text)block.append(node('pre',text))
+    if(files?.length)block.append(fileList(files,true))
+    block.append(node('small','待确认发送','deliveryTag'))
+    host.append(block)
+  }
+  block.dataset.deliveryState='pending'
+  const tag=block.querySelector(':scope > .deliveryTag')
+  if(tag)tag.textContent='待确认发送'
+  return block
+}
+function markPendingSendState(sendKey,deliveryState){
+  if(!sendKey)return
+  const block=$('record')?.querySelector(':scope > [data-send-key="'+CSS.escape(sendKey)+'"]')
+  if(!block)return
+  block.dataset.deliveryState=deliveryState
+  const tag=block.querySelector(':scope > .deliveryTag')
+  if(tag)tag.textContent=deliveryState==='unsure'?'发送结果待核对':'待确认发送'
+}
+function removePendingSend(sendKey){
+  if(!sendKey)return
+  const block=$('record')?.querySelector(':scope > [data-send-key="'+CSS.escape(sendKey)+'"][data-delivery-state]')
+  block?.remove()
+}
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
@@ -223,8 +256,29 @@ function renderEvent(entry,replay=false){
       block.prepend(head)
     }
   }
+  if(e.kind==='accepted'&&e.request){
+    const existing=$('record').querySelector(':scope > [data-send-key="'+CSS.escape(e.request)+'"]')
+    if(existing){
+      if(!existing.hasAttribute('data-delivery-state'))return
+      existing.id='event-'+entry.seq
+      existing.dataset.kind=e.kind
+      if(e.task)existing.dataset.task=e.task
+      existing.removeAttribute('data-delivery-state')
+      existing.replaceChildren(...block.childNodes)
+      ledger.acceptPending(e.request,entry.seq,entry)
+      const actions=node('div',null,'row messageButtons userMeta')
+      actions.append(node('time',localTime(entry.time)),button('复制',()=>copyValue(e.text),null,'copy'))
+      const group=node('details',null,'turnActions')
+      group.id='tools-'+entry.seq
+      group.hidden=true
+      existing.after(actions,group)
+      return
+    }
+  }
+  if($('event-'+entry.seq))return
   if(foldRetry(block,e))return
   const host=$('record')
+  if(e.kind==='accepted'&&e.request)block.dataset.sendKey=e.request
   host.append(block)
   if(type==='user'){
     const actions=node('div',null,'row messageButtons userMeta')

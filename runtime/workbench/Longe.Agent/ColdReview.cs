@@ -768,7 +768,7 @@ public sealed partial class AgentDesk
             +"3) 指出空泛无法验证的口号式条款并给出最小收敛建议。\n"
             +"约束：只读分析，不修改任何文件，不编造未出现的内容。";
         var turn=new Turn(s.Id,run.ReviewId,$"norms/{run.ReviewId}/1",Stage.Answer,packageText,
-            [new("system",systemPrompt),new("user",packageText)],[],null,[]);
+            [new("system",systemPrompt),new("user",packageText)],[],null,[]) { CacheRetryWatermark=s.WatermarkLevel };
         Usage? totalUsage=null;
         try
         {
@@ -891,7 +891,7 @@ public sealed partial class AgentDesk
                 var stepKey=$"cold/{run.ReviewId}/{step}";
                 var turn=new Turn(s.Id,run.ReviewId,stepKey,Stage.Answer,packageText,
                     [new("system",systemPrompt),..messages],
-                    [],null,allowedTools);
+                    [],null,allowedTools) { CacheRetryWatermark=s.WatermarkLevel };
 
                 lock (sync)
                 {
