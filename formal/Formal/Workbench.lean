@@ -284,4 +284,31 @@ theorem recovery_preserves_barrier (last barrier : Nat) (external bound : Bool)
 theorem external_history_requires_consent (last barrier : Nat) (bound : Bool) :
     recoverFrom last barrier true bound = last := by simp [recoverFrom]
 
+/-- R-10, #224. Selection and exact source agreement are independent of sequence bounds.
+    A derived summary, sidecar or old view cannot extend this grant. -/
+def mayCarry (seq revoked through : Nat) (selected matchesSource erased excluded : Bool) : Bool :=
+  decide (revoked < seq ∧ seq ≤ through) && selected && matchesSource && !erased && !excluded
+
+theorem carry_requires_live_source (seq revoked through : Nat) (selected matchesSource erased excluded : Bool)
+    (ok : mayCarry seq revoked through selected matchesSource erased excluded = true) :
+    revoked < seq ∧ seq ≤ through ∧ selected = true ∧ matchesSource = true ∧ erased = false ∧ excluded = false := by
+  simp [mayCarry] at ok
+  exact ⟨ok.1.1.1.1.1, ok.1.1.1.1.2, ok.1.1.1.2, ok.1.1.2, ok.1.2, ok.2⟩
+
+/-- R-16, #226. Resolving a delayed failure for a send key never rejects
+    an accepted row. An uncertain outcome preserves an unconfirmed row. -/
+def pendingFailure (accepted uncertain : Bool) : String :=
+  if accepted then "none" else if uncertain then "verify_banner" else "restore_draft"
+
+theorem accepted_never_restores_draft (uncertain : Bool) :
+    pendingFailure true uncertain = "none" := by rfl
+
+/-- An ordinary snapshot (not an explicit reset) cannot roll the cursor back. -/
+def currentCursor (epoch head incomingEpoch incomingHead : Nat) : Bool :=
+  decide (epoch < incomingEpoch ∨ epoch = incomingEpoch ∧ head ≤ incomingHead)
+
+theorem same_epoch_never_regresses (epoch head incomingHead : Nat)
+    (ok : currentCursor epoch head epoch incomingHead = true) : head ≤ incomingHead := by
+  simpa [currentCursor] using ok
+
 end Formal.Workbench

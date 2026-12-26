@@ -6338,3 +6338,184 @@ test('#175-#179 requisite variety: 3-tier plan, pre-approval cold review, amend_
   assert.ok(overflow<=2,`unexpected horizontal overflow: ${overflow}px`)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, SendKey DOM reuse & STORAGE_PAUSED fallback',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const model=await loopbackModel(t)
+  model.tools.reply='双窗流式回复完整内容'
+
+  const w1=await launch()
+  const desk1=await openApp(w1)
+  await model.connect(w1)
+  await desk1.locator('#model').click()
+  await choose(w1,'回环模型')
+  await models(w1).waitFor({state:'hidden'})
+  await desk1.locator('#label').filter({hasText:'回环模型'}).waitFor()
+
+  // Verify no BroadcastChannel is callable/used from the opaque null-origin srcdoc workbench.
+  assert.equal(await desk1.locator('body').evaluate(()=>document.defaultView.origin),'null')
+
+  // Hold submit briefly so we can verify honest R-5 pending state + exact same DOM node reuse on accepted.
+  const submitSeen=Promise.withResolvers(),submitGate=Promise.withResolvers()
+  await w1.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(body?.operation==='submit'&&String(body.input?.text||'').includes('慢首轮')){
+      submitSeen.resolve(body.input.request)
+      await submitGate.promise
+    }
+    await route.fallback()
+  })
+
+  await desk1.locator('#input').fill('慢首轮消息')
+  await desk1.locator('#send:enabled').click()
+  const sendKey=await submitSeen.promise
+  assert.match(sendKey,/^[a-f0-9]{32}$/)
+
+  const pendingRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
+  await pendingRow.waitFor()
+  assert.equal(await pendingRow.getAttribute('data-delivery-state'),'pending')
+  assert.match(await pendingRow.innerText(),/待确认发送/)
+  // Tag the exact DOM element before server acceptance to prove zero destroy/recreate.
+  await pendingRow.evaluate(el=>{el.dataset.testIdentity='kept'})
+
+  submitGate.resolve()
+  await desk1.locator('#phase').filter({hasText:'运行中'}).waitFor()
+  const acceptedRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
+  assert.equal(await acceptedRow.getAttribute('data-delivery-state'),null)
+  assert.equal(await acceptedRow.getAttribute('data-test-identity'),'kept')
+  assert.equal(await desk1.locator('[data-kind=accepted]').count(),1)
+
+  // Open a second window on the exact same session while Window 1 is streaming!
+  const sessionId=await desk1.locator('body').evaluate(()=>session)
+  const w2=await launch('应用管理')
+  const desk2=await openApp(w2)
+  await desk2.locator('body').evaluate((_,sid)=>{void window.choose(sid)},sessionId)
+  await desk2.locator('#record > article[data-kind=accepted]').waitFor({timeout:15000})
+  await desk2.locator('#phase').filter({hasText:'运行中'}).waitFor({timeout:15000})
+
+  // Simulate one dropped snapshot (disconnect) on Window 1 while streaming, then recover.
+  await w1.unroute('**/api/service')
+  let droppedOnce=false
+  await w1.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(!droppedOnce&&body?.operation==='snapshot'){
+      droppedOnce=true
+      await route.abort('failed')
+      return
+    }
+    await route.fallback()
+  })
+
+  model.release()
+  await desk1.locator('#phase').filter({hasText:'已完成'}).waitFor()
+  await desk2.locator('#phase').filter({hasText:'已完成'}).waitFor()
+  assert.equal(await desk1.locator('[data-kind=accepted]').count(),1)
+  assert.equal(await desk1.locator('[data-kind=answer]').count(),1)
+  assert.equal(await desk1.locator('[data-kind=answer]').innerText(),'双窗流式回复完整内容')
+  assert.equal(await desk2.locator('[data-kind=accepted]').count(),1)
+  assert.equal(await desk2.locator('[data-kind=answer]').count(),1)
+  assert.equal(await desk2.locator('[data-kind=answer]').innerText(),'双窗流式回复完整内容')
+
+  // Simulate STORAGE_PAUSED refusal on submit: pending row removed and draft preserved losslessly.
+  await w1.unroute('**/api/service')
+  let pausedSubmitSeen=false
+  await w1.route('**/api/storage',async route=>{
+    const response=await route.fetch(),now=await response.json()
+    if(!pausedSubmitSeen)return route.fulfill({response,json:now})
+    await route.fulfill({response,json:{...now,status:'paused',admissionPaused:true,automaticPaused:true,
+      snapshotRevision:(now.snapshotRevision||1)+100}})
+  })
+  await w1.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(body?.operation==='submit'&&String(body.input?.text||'').includes('暂停测试')){
+      pausedSubmitSeen=true
+      await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({code:'STORAGE_PAUSED'})})
+      return
+    }
+    await route.fallback()
+  })
+  await desk1.locator('#input').fill('暂停测试草稿')
+  await desk1.locator('#send:enabled').click()
+  await desk1.locator('#storageNotice[data-status="paused"]').waitFor()
+  assert.equal(await desk1.locator('[data-delivery-state]').count(),0)
+  assert.equal(await desk1.locator('#input').inputValue(),'暂停测试草稿')
+  assert.equal(await desk1.locator('[data-kind=accepted]').count(),1)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// Host R-51..R-55, T-61..T-65 (#225). D-67 Settings "运行状态与关于" Rearview 4-column freeze preview & download
+// share exact bytes with zero local correlation IDs, bounded cap in #160 overview, light & dark themes.
+test('S-26 / #225 settings about page previews and exports 4-column rearview freeze snapshot',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await checkGeometry(page,1280,800)
+  await page.locator('#openSettings').click()
+  const sp=page.locator('#settingsPage')
+  await sp.locator('#settingsTab-about').click()
+  const rv=sp.locator('[data-setting-id="rearview"]')
+  await rv.waitFor()
+  await sp.locator('[data-setting-id="storage-cleanup"]').getByText('倒后镜足迹',{exact:false}).waitFor()
+  assert.match(await rv.innerText(),/不会自动上传/)
+  assert.match(await rv.innerText(),/4\.2 MB|4 MB/)
+
+  const save=rv.locator('#settingsRearviewExport')
+  assert.equal(await save.isDisabled(),true)
+  const requests=[]
+  page.on('request',r=>{ if(new URL(r.url()).pathname==='/api/rearview/freeze')requests.push(r) })
+  await rv.locator('#settingsRearviewPreview').press('Enter')
+  const pre=rv.locator('#settingsRearviewText')
+  await pre.waitFor()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'settingsRearviewPreview')
+  const previewText=await pre.textContent()
+  await pre.focus()
+  const originalPre=await pre.elementHandle()
+  await rv.locator('#settingsRearviewRefresh').click()
+  await rv.locator('#settingsRearviewRefresh[aria-busy="false"]').waitFor()
+  assert.equal(await originalPre.evaluate(el=>el.isConnected),true)
+  assert.equal(await pre.textContent(),previewText)
+  assert.match(previewText,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z\t[a-f0-9]{12,32}\t[a-z_]+(->[a-z_]+)*\t[✓?!]$/m)
+  assert.doesNotMatch(previewText,/sessionId|operationId/)
+
+  const dlPromise=page.waitForEvent('download')
+  await rv.locator('#settingsRearviewExport').click()
+  const dl=await dlPromise
+  assert.equal(dl.suggestedFilename(),'longe-rearview-freeze.txt')
+  const downloaded=readFileSync(await dl.path(),'utf8')
+  const finalPreview=await pre.textContent()
+  assert.equal(downloaded,previewText)
+  assert.equal(downloaded,finalPreview)
+  assert.equal(requests.length,1,'export must use reviewed bytes, never request a later snapshot')
+  assert.equal(await originalPre.evaluate(el=>el.isConnected),true)
+  await rv.locator('#settingsRearviewPreview').scrollIntoViewIfNeeded()
+  await shot(page,'rearview-about-light')
+
+  // Dark theme & compact viewport check (no horizontal overflow).
+  await sp.locator('#settingsTab-appearance').click()
+  await sp.locator('#themeDark').click()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+  await sp.locator('#settingsTab-about').click()
+  await rv.locator('#settingsRearviewText').waitFor()
+  await checkGeometry(page,702,587,sp)
+  await rv.locator('#settingsRearviewText').scrollIntoViewIfNeeded()
+  await shot(page,'rearview-about-dark')
+  await page.route('**/api/rearview/freeze',route=>route.fulfill({json:{text:'',lines:0,bytes:0}}))
+  await rv.locator('#settingsRearviewPreview').click()
+  await pre.filter({hasText:'当前还没有可导出的系统足迹'}).waitFor()
+  assert.equal(await save.isDisabled(),true)
+  await page.unroute('**/api/rearview/freeze')
+  await page.route('**/api/rearview/freeze',route=>route.fulfill({status:503,json:{code:'UNAVAILABLE'}}))
+  await rv.locator('#settingsRearviewPreview').click()
+  await rv.getByRole('status').filter({hasText:'请重新预览'}).waitFor()
+  assert.equal(await save.isDisabled(),true)
+  await page.unroute('**/api/rearview/freeze')
+  await rv.locator('#settingsRearviewPreview').click()
+  await pre.waitFor()
+  assert.equal(await save.isEnabled(),true)
+  await page.keyboard.press('Escape')
+  await sp.waitFor({state:'hidden'})
+  assert.equal(await pre.count(),0)
+
+  assert.deepEqual([errors,outside],[[],[]])
+})

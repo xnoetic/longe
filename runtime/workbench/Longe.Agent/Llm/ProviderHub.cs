@@ -51,7 +51,6 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly Dictionary<string,Health> health=new(StringComparer.Ordinal);
     private readonly Dictionary<string,GroupMemory> memories=new(StringComparer.Ordinal);
     private readonly RefusedFieldMemory refusedFields=new();
-    private readonly Action<JsonObject>? decorateBody;
     private readonly TimeProvider clock;
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
@@ -68,10 +67,9 @@ internal sealed class ProviderHub : IAsyncDisposable
     private string PlacesFile=>Path.Combine(folder,"provider-key-places.json");
 
     internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null,TimeProvider? time=null,
-        Func<string,IDeviceSecret>? earlierSecrets=null,Action<JsonObject>? decorateBody=null)
+        Func<string,IDeviceSecret>? earlierSecrets=null)
     {
         clock=time ?? TimeProvider.System;
-        this.decorateBody=decorateBody;
         app=binding;
         folder=app.Providers==null ? Own(app.Store) : Wire.Absolute(app.Providers.Folder);
         // The publisher of the bundled workbench is not part of the shared place. Other apps keep theirs.
@@ -966,17 +964,6 @@ internal sealed class ProviderHub : IAsyncDisposable
                              !string.Equals(explicitCompat.ThinkingFormat,"none",StringComparison.OrdinalIgnoreCase),
         CacheControlLocked:explicitCompat.SupportsCacheControl==true);
 
-    private void RecordRefusedFields(string route,string fingerprint,string modelId,string wireModel,
-        IReadOnlyCollection<RefusedFieldKind> fields)
-    {
-        lock (gate)
-        {
-            if (IsClosed || !settings.Profiles.TryGetValue(route,out var live) || live.Fingerprint!=fingerprint)
-                return;
-            refusedFields.Record(route,fingerprint,modelId,wireModel,fields);
-        }
-    }
-
     private async Task<IReadOnlyList<RefusedFieldKind>?> CheckResponseAsync(HttpResponseMessage response,
         CancellationToken token,RefusedFieldContext? refusedContext=null)
     {
@@ -997,10 +984,11 @@ internal sealed class ProviderHub : IAsyncDisposable
                 if (read>0)
                 {
                     var text=System.Text.Encoding.UTF8.GetString(buf,0,read);
-                    if (text.Contains("context_length",StringComparison.OrdinalIgnoreCase) ||
+                    if (status==400 && (
+                        text.Contains("context_length",StringComparison.OrdinalIgnoreCase) ||
                         text.Contains("maximum context",StringComparison.OrdinalIgnoreCase) ||
                         text.Contains("prompt is too long",StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase))
+                        text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase)))
                         code="CAPACITY";
                     else if (refusedContext!=null)
                     {
@@ -1159,16 +1147,45 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        var dropped=new HashSet<RefusedFieldKind>(refusedFields.GetDropped(call.Route.Fingerprint,call.WireModel));
-        var locks=BuildExplicitLocks(call.Route.ExplicitCompat(call.Model.Id));
-        for (var retry=0;;retry++)
+        void RequireFallbackRetry()
         {
             Require(call.Route,keyRevision);
-            var baseUrl=call.Route.EffectiveBaseUrl();
-            var messages=call.Route.Api==Protocols.Messages;
+            token.ThrowIfCancellationRequested();
+            if (turn.CacheRetryWatermark is not { } watermark ||
+                !Longe.Agent.Core.Ports.SensitivityPolicy.AllowsEgress(watermark,
+                    Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(call.Route)))
+                throw new DeskError("WATERMARK_EXCEEDED");
+        }
+
+        // Never start a request already known to violate its bound transport ceiling (#227).
+        if (turn.CacheRetryWatermark.HasValue) RequireFallbackRetry();
+
+        var dropped=new HashSet<RefusedFieldKind>(refusedFields.GetDropped(call.Route.Fingerprint,call.WireModel));
+        var locks=BuildExplicitLocks(call.Route.ExplicitCompat(call.Model.Id));
+        var baseUrl=call.Route.EffectiveBaseUrl();
+        var messages=call.Route.Api==Protocols.Messages;
+
+        void RememberRefused(IReadOnlyCollection<RefusedFieldKind> newlyDropped)
+        {
+            lock (gate)
+            {
+                RequireFallbackRetry();
+                if (!IsClosed && settings.Profiles.TryGetValue(call.Route.Route,out var live) &&
+                    live.Fingerprint==call.Route.Fingerprint)
+                    refusedFields.Record(call.Route.Route,call.Route.Fingerprint,call.Model.Id,call.WireModel,newlyDropped);
+            }
+        }
+
+        // #282 / #227: Compatible fallback retries up to 4 rounds inside DeliverAsync so it neither increments
+        // Health.Failures nor emits attemptFailed; SSE first-event fallback strictly requires !emitted (R-9).
+        for (var retry=0;;retry++)
+        {
+            // A fallback is a new physical send. Recheck route and key before resolving credentials and again at dispatch.
+            if (retry>0) RequireFallbackRetry();
+            else Require(call.Route,keyRevision);
             var payload=messages
-                ? AnthropicMessagesWire.SerializeWithInfo(call,turn,dropped,decorateBody)
-                : ChatCompletionsWire.SerializeWithInfo(call,turn,dropped,decorateBody);
+                ? AnthropicMessagesWire.SerializeWithInfo(call,turn,dropped)
+                : ChatCompletionsWire.SerializeWithInfo(call,turn,dropped);
             var canFallback=retry<RefusedFieldFallback.MaxRetries;
             var context=new RefusedFieldContext(payload.SentFields,locks);
             using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
@@ -1179,7 +1196,18 @@ internal sealed class ProviderHub : IAsyncDisposable
             // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
             timeout.CancelAfter(TimeSpan.FromSeconds(300));
             HttpResponseMessage response;
-            try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false); }
+            try
+            {
+                Task<HttpResponseMessage> dispatch;
+                lock (gate)
+                {
+                    if (retry>0) RequireFallbackRetry();
+                    else Require(call.Route,keyRevision);
+                    timeout.Token.ThrowIfCancellationRequested();
+                    dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+                }
+                response=await dispatch.ConfigureAwait(false);
+            }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
             catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
             using (response)
@@ -1192,7 +1220,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         if (dropped.Add(field)) newlyDropped.Add(field);
                     if (newlyDropped.Count>0 && canFallback)
                     {
-                        RecordRefusedFields(call.Route.Route,call.Route.Fingerprint,call.Model.Id,call.WireModel,newlyDropped);
+                        RememberRefused(newlyDropped);
                         continue;
                     }
                     throw new ModelError("MODEL_ERROR",false);
@@ -1204,8 +1232,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                 // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
                 var emitted=false;
                 void Generated()=>emitted=true;
-                Func<string,IReadOnlyList<RefusedFieldKind>?>? sseDetector=canFallback
-                    ? data=>emitted ? null : RefusedFieldFallback.DetectSseErrorRefusal(data,context).Fields
+                Func<string?,string,IReadOnlyList<RefusedFieldKind>?>? sseDetector=canFallback
+                    ? (eventType,data)=>emitted ? null : RefusedFieldFallback.DetectSseErrorRefusal(eventType,data,context).Fields
                     : null;
                 try
                 {
@@ -1219,7 +1247,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     foreach (var field in signal.Fields)
                         if (dropped.Add(field)) newlyDropped.Add(field);
                     if (newlyDropped.Count==0) throw new ModelError("MODEL_ERROR",false);
-                    RecordRefusedFields(call.Route.Route,call.Route.Fingerprint,call.Model.Id,call.WireModel,newlyDropped);
+                    RememberRefused(newlyDropped);
                     continue;
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }

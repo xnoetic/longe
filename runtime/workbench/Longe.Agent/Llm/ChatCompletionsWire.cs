@@ -8,7 +8,7 @@ namespace Longe.Agent;
 
 /// <summary>The resolved per-request facts every wire needs. No credential crosses this record.</summary>
 internal sealed record WireCall(ProviderProfile Route,ModelDescriptor Model,string WireModel,LlmCompat Compat,
-    string? Effort,int MaxTokens);
+    string? Effort,int MaxTokens,bool IncludeCacheControl=true);
 
 /// <summary>Serialized request payload paired with the closed-vocabulary optional fields actually emitted (#282).</summary>
 internal sealed record WirePayload(byte[] Bytes,IReadOnlySet<RefusedFieldKind> SentFields);
@@ -101,18 +101,30 @@ internal static class ChatCompletionsWire
     internal static byte[] Serialize(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)=>
         SerializeWithInfo(call,turn,droppedFields).Bytes;
 
-    internal static WirePayload SerializeWithInfo(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null,
-        Action<JsonObject>? decorateBody=null)
+    internal static WirePayload SerializeWithInfo(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)
     {
         bool Dropped(RefusedFieldKind field)=>droppedFields!=null && droppedFields.Contains(field);
         var sent=new HashSet<RefusedFieldKind>();
+        var emitCacheControl=call.IncludeCacheControl && call.Compat.SupportsCacheControl!=false && !Dropped(RefusedFieldKind.CacheControl);
         var replayReasoning=call.Compat.RequiresReasoningContentOnAssistantMessages==true ||
             call.Compat.ThinkingFormat is "deepseek" or "zai";
         var messages=new JsonArray();
+        var breakpoints=0;
         foreach (var line in turn.Messages)
         {
             var role=line.Role=="system" && call.Compat.SupportsDeveloperRole==true ? "developer" : line.Role;
-            var message=new JsonObject {["role"]=role,["content"]=Attachments.ChatContent(line)};
+            var content=Attachments.ChatContent(line);
+            var wantBreakpoint=emitCacheControl && breakpoints<4 && line.Files is not {Length:>0} &&
+                (line.CacheBreakpoint || (breakpoints==0 && line.Role=="system" && line.Content.Length>0));
+            if (wantBreakpoint)
+            {
+                content=new JsonArray(new JsonObject
+                {
+                    ["type"]="text",["text"]=line.Content,["cache_control"]=new JsonObject {["type"]="ephemeral"}
+                });
+                breakpoints++;
+            }
+            var message=new JsonObject {["role"]=role,["content"]=content};
             if (line.Calls is { Length:>0 } calls)
             {
                 message["tool_calls"]=new JsonArray(calls.Select(c=>(JsonNode)new JsonObject
@@ -145,10 +157,9 @@ internal static class ChatCompletionsWire
             }
         }
         ApplyThinking(body,call,droppedFields,sent);
-        decorateBody?.Invoke(body);
-        if (call.Compat.SupportsCacheControl==false || Dropped(RefusedFieldKind.CacheControl))
+        if (!emitCacheControl)
             RefusedFieldFallback.StripCacheControl(body);
-        else if (RefusedFieldFallback.ContainsCacheControl(body))
+        else if (breakpoints>0 || RefusedFieldFallback.ContainsCacheControl(body))
             sent.Add(RefusedFieldKind.CacheControl);
         return new(Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json)),sent);
     }
@@ -265,7 +276,7 @@ internal static class ChatCompletionsWire
     }
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
-        Action? generated=null,Func<string,IReadOnlyList<RefusedFieldKind>?>? detectRefusedSseError=null)
+        Action? generated=null,Func<string?,string,IReadOnlyList<RefusedFieldKind>?>? detectRefusedSseError=null)
     {
         var calls=new SortedDictionary<int,Part>();
         var text=new StringBuilder();
@@ -277,14 +288,19 @@ internal static class ChatCompletionsWire
         int frames=0;
         try
         {
-            await foreach (var (_,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
+            await foreach (var (kind,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
             {
                 if (data=="[DONE]") { phase=StreamPhase.Done; break; }
                 if (++frames>131_072) throw new ModelError("BAD_STREAM");
                 var root=Sse.Parse(data);
-                if (root.TryGetProperty("error",out var errEl) && errEl.ValueKind!=JsonValueKind.Null)
+                var hasErrorProp=root.TryGetProperty("error",out var errEl) && errEl.ValueKind!=JsonValueKind.Null;
+                var isErrorEvent=hasErrorProp ||
+                    string.Equals(kind,"error",StringComparison.OrdinalIgnoreCase) ||
+                    (root.TryGetProperty("type",out var typeEl) && typeEl.ValueKind==JsonValueKind.String &&
+                     string.Equals(typeEl.GetString(),"error",StringComparison.OrdinalIgnoreCase));
+                if (isErrorEvent)
                 {
-                    if (detectRefusedSseError?.Invoke(data) is { Count:>0 } refusedFields)
+                    if (detectRefusedSseError?.Invoke(kind,data) is { Count:>0 } refusedFields)
                         throw new RefusedFieldSignal(refusedFields);
                     throw new ModelError("SERVER",true);
                 }

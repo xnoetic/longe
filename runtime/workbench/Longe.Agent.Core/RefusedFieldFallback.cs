@@ -1,5 +1,5 @@
 // Refused-field fallback classifier, bounded 4 KiB body parser, JSON stripper, compat patch builder,
-// and in-process route/model memory (Issue #282, related to #227, Workbench R-8/R-9, Worker R-8).
+// and in-process route/model memory (Issue #282, unified with #227, Workbench R-8/R-9, Worker R-8).
 //
 // Gateway error phrasing patterns and test vectors ported from yetone/alma (MIT License):
 //   - https://github.com/yetone/alma/blob/5e3ffa4251efebffe32a1e52a1af7836df50fbcd/electron/refusedParamsFallback.ts
@@ -8,7 +8,8 @@
 //
 // Upstream license: MIT License, Copyright (c) 2025-2026 yetone.
 // Adapted for Longe's closed optional-field vocabulary, explicit compat lock semantics,
-// bounded 4 KiB error-body reading, and R-8 redaction (no upstream text or URL ever leaves this module).
+// envelope-aware anti-spoofing JSON inspection, bounded 4 KiB error-body reading, and R-8 redaction
+// (no upstream text or URL ever leaves this module).
 
 using System.Text;
 using System.Text.Json;
@@ -138,16 +139,20 @@ public static partial class RefusedFieldFallback
     private static partial Regex SuffixNamePattern();
 
     // Pydantic / FastAPI / JSON Schema / Zod extra-input markers.
-    [GeneratedRegex(@"extra_forbidden|extra inputs are not permitted|additional properties are not allowed|unrecognized key(?:s|\(s\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"extra_forbidden|extra (?:inputs|fields) (?:are )?not permitted|additional properties are not allowed|unrecognized key(?:s|\(s\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ExtraMarkerPattern();
 
-    // Pydantic JSON loc array starting with "body": ["body","stream_options"] or ["body","messages",0,"cache_control"].
+    // Pydantic JSON loc array starting with "body" (for plain-text/partially-escaped bodies).
     [GeneratedRegex(@"\\*""body\\*""((?:\s*,\s*(?:\d+|\\*""[a-z0-9_\-\.]+\\*""))+?)\s*\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex PydanticLocPattern();
 
     // Pydantic textual path: stream_options: Extra inputs are not permitted / messages[0].system.cache_control — Extra inputs are not permitted.
-    [GeneratedRegex(@"([a-z0-9_\[\]]+(?:\.[a-z0-9_\[\]]+)*)\s*(?::|—|–|-)\s*extra inputs", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"([a-z0-9_\[\]]+(?:\.[a-z0-9_\[\]]+)*)\s*(?::|—|–|-)\s*extra (?:inputs|fields)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ExtraTextPathPattern();
+
+    // Reversed extra phrasing: Extra inputs are not permitted: cache_control / extra fields not permitted: cache_control.
+    [GeneratedRegex(@"extra (?:inputs|fields) (?:are )?not permitted\s*[:：—–-]\s*[\\""'`]*([a-z0-9_\[\]]+(?:\.[a-z0-9_\[\]]+)*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex ExtraSuffixFieldPattern();
 
     // JSON Schema: Additional properties are not allowed ('stream_options' was unexpected).
     [GeneratedRegex(@"additional properties are not allowed\s*\(\s*[\\""'`]*([a-z0-9_\[\]]+(?:\.[a-z0-9_\[\]]+)*)[\\""'`]*\s+was unexpected\s*\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
@@ -168,7 +173,7 @@ public static partial class RefusedFieldFallback
     [GeneratedRegex(@"\b(?:unsupported value|invalid value|invalid_value|value_error)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ValueErrorMarkerPattern();
 
-    [GeneratedRegex(@"(?:unsupported|unknown|unrecognized|unexpected)(?: request| keyword| body| json)? (?:parameter|param|argument|field|name|property)|not support(?:ed)? param(?:eter)?s?:?|extra_forbidden|extra inputs are not permitted|additional properties are not allowed|unrecognized key(?:s|\(s\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"(?:unsupported|unknown|unrecognized|unexpected)(?: request| keyword| body| json)? (?:parameter|param|argument|field|name|property)|not support(?:ed)? param(?:eter)?s?:?|extra_forbidden|extra (?:inputs|fields) (?:are )?not permitted|additional properties are not allowed|unrecognized key(?:s|\(s\))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex ExplicitFieldRefusalMarkerPattern();
 
     [GeneratedRegex(@"\bvalue\b[^.!?\r\n]{0,32}\bfor\s+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
@@ -204,10 +209,9 @@ public static partial class RefusedFieldFallback
     public static string BoundErrorBody(string? text)
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
-        var maxBytes = Math.Min(Encoding.UTF8.GetByteCount(text), MaxErrorBodyBytes);
         if (Encoding.UTF8.GetByteCount(text) <= MaxErrorBodyBytes) return text;
         var bytes = Encoding.UTF8.GetBytes(text);
-        return Encoding.UTF8.GetString(bytes, 0, maxBytes);
+        return Encoding.UTF8.GetString(bytes, 0, MaxErrorBodyBytes);
     }
 
     /// <summary>
@@ -217,7 +221,7 @@ public static partial class RefusedFieldFallback
     public static IReadOnlyList<RefusedFieldKind> DetectUnsupportedFields(int statusCode, string? errorBody)
     {
         if (statusCode is not (400 or 422)) return [];
-        return DetectFromText(BoundErrorBody(errorBody));
+        return DetectFromPayload(BoundErrorBody(errorBody), isSse: false, sseEventIsError: false);
     }
 
     /// <summary>
@@ -227,7 +231,21 @@ public static partial class RefusedFieldFallback
     public static IReadOnlyList<RefusedFieldKind> DetectUnsupportedFields(int statusCode, ReadOnlySpan<byte> errorBodyBytes)
     {
         if (statusCode is not (400 or 422)) return [];
-        return DetectFromText(BoundErrorBody(errorBodyBytes));
+        return DetectFromPayload(BoundErrorBody(errorBodyBytes), isSse: false, sseEventIsError: false);
+    }
+
+    /// <summary>
+    /// Detects unsupported closed-vocabulary fields from a parsed SSE error event payload.
+    /// Enforces envelope anti-spoofing: ignores non-error events and frames carrying generated content.
+    /// </summary>
+    public static IReadOnlyList<RefusedFieldKind> DetectSseErrorFields(string? eventType, string? dataJson)
+    {
+        var bounded = BoundErrorBody(dataJson);
+        if (bounded.Length == 0) return [];
+        return DetectFromPayload(
+            bounded,
+            isSse: true,
+            sseEventIsError: string.Equals(eventType, "error", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -238,7 +256,7 @@ public static partial class RefusedFieldFallback
     {
         ArgumentNullException.ThrowIfNull(context);
         if (statusCode is not (400 or 422)) return RefusedFieldDecision.None;
-        return FilterByContext(DetectFromText(BoundErrorBody(errorBody)), context);
+        return FilterByContext(DetectUnsupportedFields(statusCode, errorBody), context);
     }
 
     /// <summary>
@@ -248,19 +266,23 @@ public static partial class RefusedFieldFallback
     {
         ArgumentNullException.ThrowIfNull(context);
         if (statusCode is not (400 or 422)) return RefusedFieldDecision.None;
-        return FilterByContext(DetectFromText(BoundErrorBody(errorBodyBytes)), context);
+        return FilterByContext(DetectUnsupportedFields(statusCode, errorBodyBytes), context);
     }
 
     /// <summary>
     /// Detects refused optional fields in a parsed SSE error event payload (for <c>!emitted</c>
     /// first-event refusal fallback, #227 / R-9). Non-error payloads always return <see cref="RefusedFieldDecision.None"/>.
     /// </summary>
-    public static RefusedFieldDecision DetectSseErrorRefusal(string? errorEventJson, RefusedFieldContext context)
+    public static RefusedFieldDecision DetectSseErrorRefusal(string? errorEventJson, RefusedFieldContext context) =>
+        DetectSseErrorRefusal(eventType: null, errorEventJson, context);
+
+    /// <summary>
+    /// Detects refused optional fields in a parsed SSE error event payload with optional SSE <c>event:</c> name.
+    /// </summary>
+    public static RefusedFieldDecision DetectSseErrorRefusal(string? eventType, string? errorEventJson, RefusedFieldContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var bounded = BoundErrorBody(errorEventJson);
-        if (bounded.Length == 0 || !IsSseErrorPayload(bounded)) return RefusedFieldDecision.None;
-        return FilterByContext(DetectFromText(bounded), context);
+        return FilterByContext(DetectSseErrorFields(eventType, errorEventJson), context);
     }
 
     /// <summary>
@@ -367,7 +389,10 @@ public static partial class RefusedFieldFallback
         return removed;
     }
 
-    /// <summary>Removes all <c>cache_control</c> properties from top-level, system, messages, content parts, and tools.</summary>
+    /// <summary>
+    /// Removes wire <c>cache_control</c> breakpoints from top-level, system, messages, message content parts,
+    /// and tool entries, never touching tool schemas (<c>input_schema</c>/<c>parameters</c>) or user arguments.
+    /// </summary>
     public static bool StripCacheControl(JsonObject body)
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -378,7 +403,7 @@ public static partial class RefusedFieldFallback
         return found;
     }
 
-    /// <summary>Returns whether a request body contains any <c>cache_control</c> property.</summary>
+    /// <summary>Returns whether a request body contains any wire <c>cache_control</c> breakpoint.</summary>
     public static bool ContainsCacheControl(JsonObject body)
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -446,26 +471,129 @@ public static partial class RefusedFieldFallback
         return outList.Count == 0 ? RefusedFieldDecision.None : new RefusedFieldDecision(outList);
     }
 
-    private static bool IsSseErrorPayload(string json)
+    private static IReadOnlyList<RefusedFieldKind> DetectFromPayload(string text, bool isSse, bool sseEventIsError)
     {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        var trimmed = text.AsSpan().TrimStart();
+        if (!isSse && trimmed[0] is not ('{' or '['))
+            return DetectFromDiagnosticText(text);
+
         try
         {
-            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 });
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
-            if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind != JsonValueKind.Null)
-                return true;
-            if (doc.RootElement.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String &&
-                string.Equals(t.GetString(), "error", StringComparison.OrdinalIgnoreCase))
-                return true;
-            return false;
+            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 16 });
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return isSse ? [] : DetectFromDiagnosticText(text);
+
+            // Anti-spoofing (#227): never classify payloads that also carry generated choices/deltas/reasoning.
+            foreach (var prop in root.EnumerateObject())
+            {
+                if (prop.Name is "choices" or "delta" or "content" or "usage" or
+                    "tool_calls" or "reasoning" or "reasoning_content" or "completion")
+                    return [];
+            }
+
+            if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                return DetectFromJsonDiagnostic(error);
+
+            if (isSse && !sseEventIsError &&
+                (!root.TryGetProperty("type", out var typeProp) ||
+                 typeProp.ValueKind != JsonValueKind.String ||
+                 !string.Equals(typeProp.GetString(), "error", StringComparison.OrdinalIgnoreCase)))
+            {
+                return [];
+            }
+
+            return DetectFromJsonDiagnostic(root);
         }
         catch (JsonException)
         {
-            return false;
+            // Non-JSON or truncated JSON (>4 KiB body cut mid-object): never match SSE; for HTTP 400/422 fall back
+            // to plain-text regex matching only when no echoed "input" field spoofing is present.
+            return isSse ? [] : DetectFromDiagnosticText(text);
         }
     }
 
-    private static IReadOnlyList<RefusedFieldKind> DetectFromText(string text)
+    private static IReadOnlyList<RefusedFieldKind> DetectFromJsonDiagnostic(JsonElement value)
+    {
+        var result = new List<RefusedFieldKind>();
+        var seen = new HashSet<RefusedFieldKind>();
+        void Collect(RefusedFieldKind kind)
+        {
+            if (seen.Add(kind)) result.Add(kind);
+        }
+
+        void Walk(JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.String)
+            {
+                foreach (var f in DetectFromDiagnosticText(el.GetString()!)) Collect(f);
+                return;
+            }
+            if (el.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in el.EnumerateArray()) Walk(item);
+                return;
+            }
+            if (el.ValueKind != JsonValueKind.Object) return;
+
+            if (el.TryGetProperty("detail", out var detail))
+                Walk(detail);
+
+            // Structured Pydantic validation item: check loc ONLY when type/msg signals extra_forbidden / extra inputs,
+            // and NEVER inspect echoed "input" values.
+            var textFields = new StringBuilder();
+            string? itemType = null;
+            string? itemMsg = null;
+            List<string>? locSegments = null;
+
+            foreach (var prop in el.EnumerateObject())
+            {
+                if (prop.Name is "message" or "msg" or "code" or "type" && prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    var s = prop.Value.GetString()!;
+                    if (prop.Name == "type") itemType = s;
+                    if (prop.Name == "msg") itemMsg = s;
+                    if (textFields.Length > 0) textFields.Append(' ');
+                    textFields.Append(s);
+                }
+                else if (prop.Name == "loc" && prop.Value.ValueKind == JsonValueKind.Array)
+                {
+                    locSegments = [];
+                    foreach (var seg in prop.Value.EnumerateArray())
+                    {
+                        if (seg.ValueKind == JsonValueKind.String)
+                            locSegments.Add(seg.GetString()!.ToLowerInvariant());
+                        else if (seg.ValueKind == JsonValueKind.Number)
+                            locSegments.Add(seg.GetRawText());
+                    }
+                }
+            }
+
+            if (locSegments is { Count: >= 2 } && locSegments[0] == "body")
+            {
+                var isExtra = string.Equals(itemType, "extra_forbidden", StringComparison.OrdinalIgnoreCase) ||
+                              (itemMsg != null && ExtraMarkerPattern().IsMatch(itemMsg));
+                if (isExtra)
+                {
+                    AddPydanticLocSegments(locSegments.Skip(1).ToList(), raw =>
+                    {
+                        if (TryMapToken(raw, out var kind)) Collect(kind);
+                    });
+                }
+            }
+
+            if (textFields.Length > 0)
+            {
+                foreach (var f in DetectFromDiagnosticText(textFields.ToString())) Collect(f);
+            }
+        }
+
+        Walk(value);
+        return result;
+    }
+
+    private static IReadOnlyList<RefusedFieldKind> DetectFromDiagnosticText(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return [];
 
@@ -510,12 +638,19 @@ public static partial class RefusedFieldFallback
             AddToken(m.Groups[1].Value);
 
         // 5. Pydantic extra_forbidden / JSON Schema additional properties / Zod unrecognized keys
+        var extraTextPathMatched = false;
         if (ExtraMarkerPattern().IsMatch(text))
         {
             foreach (Match m in PydanticLocPattern().Matches(text))
-                AddPydanticLoc(m.Groups[1].Value, AddToken);
+                AddPydanticLocRaw(m.Groups[1].Value, AddToken);
 
             foreach (Match m in ExtraTextPathPattern().Matches(text))
+            {
+                extraTextPathMatched = true;
+                AddToken(m.Groups[1].Value);
+            }
+
+            foreach (Match m in ExtraSuffixFieldPattern().Matches(text))
                 AddToken(m.Groups[1].Value);
 
             foreach (Match m in AdditionalPropertyPattern().Matches(text))
@@ -528,10 +663,36 @@ public static partial class RefusedFieldFallback
             }
         }
 
+        // 6. Unquoted / camelCase / spaced cache_control refusal directives (#227 compatibility):
+        // e.g. "cache_control is not supported", "cacheControl is unsupported on this model", "invalid cache control directive".
+        if (!seen.Contains(RefusedFieldKind.CacheControl) && !extraTextPathMatched && MatchesCacheControlRefusalText(text))
+            AddToken("cache_control");
+
         return result;
     }
 
-    private static void AddPydanticLoc(string rawSegments, Action<string?> addToken)
+    private static bool MatchesCacheControlRefusalText(string text)
+    {
+        var mentionsCacheControl =
+            text.Contains("cache_control", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("cacheControl", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("cache control", StringComparison.OrdinalIgnoreCase);
+        if (!mentionsCacheControl) return false;
+
+        return text.Contains("unknown", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("extra", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("unsupported", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("not permitted", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("not supported", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("unexpected", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("invalid", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("unrecognized", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("forbidden", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("disallowed", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("not allowed", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void AddPydanticLocRaw(string rawSegments, Action<string?> addToken)
     {
         var segments = new List<string>();
         foreach (Match seg in LocSegmentPattern().Matches(rawSegments))
@@ -539,6 +700,11 @@ public static partial class RefusedFieldFallback
             var val = seg.Groups[1].Success ? seg.Groups[1].Value : seg.Groups[2].Value;
             if (!string.IsNullOrEmpty(val)) segments.Add(val.ToLowerInvariant());
         }
+        AddPydanticLocSegments(segments, addToken);
+    }
+
+    private static void AddPydanticLocSegments(IReadOnlyList<string> segments, Action<string?> addToken)
+    {
         if (segments.Count == 0) return;
 
         // Direct top-level body property: ["body", "stream_options"]
@@ -696,10 +862,25 @@ public sealed class RefusedFieldMemory
         }
     }
 
+    public int ForgetFingerprint(string fingerprint)
+    {
+        lock (gate)
+        {
+            var victims = entries.Keys.Where(k => string.Equals(k.Fingerprint, fingerprint, StringComparison.Ordinal)).ToArray();
+            foreach (var key in victims) entries.Remove(key);
+            return victims.Length;
+        }
+    }
+
     public bool ForgetEntry(string fingerprint, string wireModel)
     {
         lock (gate)
             return entries.Remove(new Key(fingerprint, wireModel));
+    }
+
+    public void Clear()
+    {
+        lock (gate) entries.Clear();
     }
 
     /// <summary>

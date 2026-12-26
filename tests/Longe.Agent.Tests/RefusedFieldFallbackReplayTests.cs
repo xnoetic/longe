@@ -1,21 +1,20 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Longe.Agent;
 using Longe.Agent.Core;
+using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Tests;
 
-// Issue #282 (related to #227), Workbench R-8 & R-9.
+// Issue #282 (unified with #227), Workbench R-8 & R-9.
 // End-to-end loopback gateway replay tests for RefusedFieldFallback:
-// - strict gateways refusing stream_options / tool_choice / reasoning_effort / thinking / cache_control (400, 422, !emitted SSE)
+// - strict gateways refusing stream_options / tool_choice / reasoning_effort / thinking / native cache_control (400, 422, !emitted SSE)
 // - up to 4 sequential retries, stopping cleanly on the 5th refusal
 // - per-(profile.Fingerprint, wireModel) memory isolation and invalidation on config edit / Forget(route)
-// - R-9 !emitted guard (never retry after any emitted output)
+// - R-9 !emitted guard (never retry after any emitted output) and #227 bound watermark enforcement on retries
 // - zero Health.Failures penalty, zero user-visible attemptFailed noise, R-8 zero upstream prose in logs/journal/UI
-// - one-click compat solidification (action: "applyCompat") persisted across ProviderHub reload
+// - one-click compat solidification (action: "applyCompat") for stream_options, tool_choice, and cache_control persisted across reload
 public sealed class RefusedFieldFallbackReplayTests
 {
     private const string SecretUpstreamProse = "SECRET_GATEWAY_TRACE_ID_9F8E7D http://10.88.77.66:9000/internal";
@@ -23,7 +22,7 @@ public sealed class RefusedFieldFallbackReplayTests
     private static string SseData(object payload) => "data: " + Wire.Text(payload) + "\n\n";
     private static string AnthropicEvent(string type, object payload) => "event: " + type + "\n" + SseData(payload);
 
-    private static Turn SampleTurn(string[]? tools = null) => new(
+    private static Turn SampleTurn(string[]? tools = null, SensitivityLevel? watermark = SensitivityLevel.Public) => new(
         Wire.Id(),
         Wire.Id(),
         "1",
@@ -32,11 +31,14 @@ public sealed class RefusedFieldFallbackReplayTests
         [new("system", "policy"), new("user", "你好")],
         [],
         null,
-        tools ?? []);
+        tools ?? [])
+    {
+        CacheRetryWatermark = watermark
+    };
 
     private sealed class StrictGateway : IAsyncDisposable
     {
-        private readonly HttpListener server = new();
+        private readonly HttpListener server;
         private readonly Task loop;
         private readonly Func<string, JsonElement, (int Status, string ContentType, string Body)> handler;
         private volatile bool closing;
@@ -47,12 +49,7 @@ public sealed class RefusedFieldFallbackReplayTests
         internal StrictGateway(Func<string, JsonElement, (int Status, string ContentType, string Body)> handler)
         {
             this.handler = handler;
-            using var port = new TcpListener(IPAddress.Loopback, 0);
-            port.Start();
-            Base = new Uri($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
-            port.Stop();
-            server.Prefixes.Add(Base.ToString());
-            server.Start();
+            (server, Base) = LoopbackHttpFixture.Start();
             loop = Task.Run(async () =>
             {
                 try
@@ -109,12 +106,6 @@ public sealed class RefusedFieldFallbackReplayTests
         AnthropicEvent("content_block_stop", new { type = "content_block_stop", index = 0 }) +
         AnthropicEvent("message_delta", new { type = "message_delta", delta = new { stop_reason = "end_turn" }, usage = new { output_tokens = 4 } }) +
         AnthropicEvent("message_stop", new { type = "message_stop" });
-
-    private static void AttachTestCacheControl(JsonObject body)
-    {
-        if (body["messages"] is JsonArray arr && arr.Count > 0 && arr[0] is JsonObject first)
-            first["cache_control"] = new JsonObject { ["type"] = "ephemeral" };
-    }
 
     [Fact]
     public async Task StrictGatewayRefusesStreamOptions_AutoDropsRemembersMarksUnreported_AndKeepsR8AndHealthClean()
@@ -257,8 +248,8 @@ public sealed class RefusedFieldFallbackReplayTests
     [Fact]
     public async Task SequentialFieldRefusals_SucceedUpTo4Retries_AndStopOn5th()
     {
-        // DeepSeek kind default on openai-completions sends: stream_options, tool_choice, reasoning_effort, thinking,
-        // plus decorateBody adds cache_control -> 5 droppable fields total.
+        // DeepSeek kind default on openai-completions natively emits 5 closed droppable fields:
+        // stream_options, tool_choice, reasoning_effort, thinking, and cache_control (#227).
         var order4 = new[] { "stream_options", "tool_choice", "reasoning_effort", "thinking" };
         await using var gw4 = new StrictGateway((path, root) =>
         {
@@ -285,7 +276,7 @@ public sealed class RefusedFieldFallbackReplayTests
         Assert.Equal(5, gw4.Seen.Count); // 1 initial + 4 retries
         Assert.Equal(0, hub4.FailureCount("deepseek/deepseek-flash"));
 
-        // Now require 5 retries (5th refusal must stop and fail with MODEL_ERROR, never loop past 4 retries)
+        // Now refuse all 5 native fields one by one -> 5th refusal must stop and fail with MODEL_ERROR
         var order5 = new[] { "stream_options", "tool_choice", "reasoning_effort", "thinking", "cache_control" };
         await using var gw5 = new StrictGateway((path, root) =>
         {
@@ -302,7 +293,7 @@ public sealed class RefusedFieldFallbackReplayTests
 
         await using var t5 = new TestSession();
         await t5.Desk.DisposeAsync();
-        var hub5 = new ProviderHub(t5.App, _ => new FixtureSecret(), decorateBody: AttachTestCacheControl);
+        var hub5 = new ProviderHub(t5.App, _ => new FixtureSecret());
         t5.Desk = new AgentDesk(t5.App, [new PracticeModel()], directory: hub5);
         t5.Call("provider", new
         {
@@ -424,8 +415,8 @@ public sealed class RefusedFieldFallbackReplayTests
         Assert.Equal(["已输出分片"], shown);
         Assert.Single(gwMidError.Seen); // strictly zero retry after emitted
 
-        // Case B (#227): 200 SSE whose VERY FIRST event (before any emission) rejects cache_control -> strips & retries
-        await using var gwSseFirst = new StrictGateway((_, root) =>
+        // Case B (#227 + #282): native cache_control rejected on VERY FIRST SSE event (before emission) -> strips & retries
+        await using var gwSseFirst = new StrictGateway((path, root) =>
         {
             if (root.GetRawText().Contains("\"cache_control\"", StringComparison.Ordinal))
             {
@@ -444,7 +435,7 @@ public sealed class RefusedFieldFallbackReplayTests
 
         await using var t2 = new TestSession();
         await t2.Desk.DisposeAsync();
-        var hub2 = new ProviderHub(t2.App, _ => new FixtureSecret(), decorateBody: AttachTestCacheControl);
+        var hub2 = new ProviderHub(t2.App, _ => new FixtureSecret());
         t2.Desk = new AgentDesk(t2.App, [new PracticeModel()], directory: hub2);
         t2.Call("provider", new
         {
@@ -472,7 +463,7 @@ public sealed class RefusedFieldFallbackReplayTests
     public async Task ExplicitCompatLocksAreNeverOverridden()
     {
         await using var gw = new StrictGateway((_, _) =>
-            (400, "application/json", "does not support parameters: ['stream_options', 'tool_choice', 'reasoning_effort']"));
+            (400, "application/json", "does not support parameters: ['stream_options', 'tool_choice', 'reasoning_effort', 'cache_control']"));
 
         await using var t = new TestSession();
         await t.Desk.DisposeAsync();
@@ -491,7 +482,8 @@ public sealed class RefusedFieldFallbackReplayTests
                 {
                     supportsUsageInStreaming = true,
                     supportsToolChoiceAuto = true,
-                    supportsReasoningEffort = true
+                    supportsReasoningEffort = true,
+                    supportsCacheControl = true
                 },
                 models = new object[]
                 {
@@ -511,12 +503,12 @@ public sealed class RefusedFieldFallbackReplayTests
     }
 
     [Fact]
-    public async Task AnthropicWire_DropsCacheControlAndThinkingWhenRefused()
+    public async Task AnthropicWire_DropsNativeCacheControlAndThinkingWhenRefused_AndSolidifiesCompat()
     {
         await using var gw = new StrictGateway((path, root) =>
         {
             if (root.GetRawText().Contains("\"cache_control\"", StringComparison.Ordinal))
-                return (422, "application/json", """{"detail":[{"type":"extra_forbidden","loc":["body","messages",0,"cache_control"],"msg":"Extra inputs are not permitted"}]}""");
+                return (422, "application/json", """{"detail":[{"type":"extra_forbidden","loc":["body","system",0,"cache_control"],"msg":"Extra inputs are not permitted"}]}""");
             if (root.TryGetProperty("thinking", out _))
                 return (400, "application/json", "Unknown parameter: 'thinking'");
             return (200, "text/event-stream", AnthropicOkStream("Anthropic降级成功"));
@@ -524,7 +516,7 @@ public sealed class RefusedFieldFallbackReplayTests
 
         await using var t = new TestSession();
         await t.Desk.DisposeAsync();
-        var hub = new ProviderHub(t.App, _ => new FixtureSecret(), decorateBody: AttachTestCacheControl);
+        var hub = new ProviderHub(t.App, _ => new FixtureSecret());
         t.Desk = new AgentDesk(t.App, [new PracticeModel()], directory: hub);
 
         t.Call("provider", new
@@ -549,8 +541,33 @@ public sealed class RefusedFieldFallbackReplayTests
         var seen = gw.Seen.ToArray();
         Assert.Contains("\"cache_control\"", seen[0].Body);
         Assert.DoesNotContain("\"cache_control\"", seen[1].Body);
+        // When cache_control is dropped, system reverts cleanly to a plain string
+        using (var retryDoc = JsonDocument.Parse(seen[1].Body))
+            Assert.Equal(JsonValueKind.String, retryDoc.RootElement.GetProperty("system").ValueKind);
         Assert.Contains("\"thinking\"", seen[1].Body);
         Assert.DoesNotContain("\"thinking\"", seen[2].Body);
+
+        // Settings page sees cache_control + thinking and one-click applyCompat persists supportsCacheControl: false + thinkingFormat: "none"
+        var before = t.Call("providers", new { }, true).GetProperty("providers").EnumerateArray().Single();
+        var fb = Assert.Single(before.GetProperty("refusedFallbacks").EnumerateArray());
+        Assert.Equal(["cache_control", "thinking"], fb.GetProperty("fields").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.False(fb.GetProperty("compatPatch").GetProperty("supportsCacheControl").GetBoolean());
+        Assert.Equal("none", fb.GetProperty("compatPatch").GetProperty("thinkingFormat").GetString());
+
+        var after = t.Call("provider", new { action = "applyCompat", route = "claude-gw", model = "c1" }, true);
+        var pAfter = after.GetProperty("providers").EnumerateArray().Single();
+        Assert.Empty(pAfter.GetProperty("refusedFallbacks").EnumerateArray());
+        var c1Compat = pAfter.GetProperty("profile").GetProperty("modelCompat").GetProperty("c1");
+        Assert.False(c1Compat.GetProperty("supportsCacheControl").GetBoolean());
+        Assert.Equal("none", c1Compat.GetProperty("thinkingFormat").GetString());
+
+        await using var reloaded = new ProviderHub(t.App, _ => new FixtureSecret());
+        var countBefore = gw.Seen.Count;
+        Assert.Equal("Anthropic降级成功", (await ((RouteModel)reloaded.Find("claude-gw/c1")!).BeginAsync(SampleTurn(), _ => { }, default)).Text);
+        Assert.Equal(countBefore + 1, gw.Seen.Count);
+        var reloadedBody = gw.Seen.ToArray().Last().Body;
+        Assert.DoesNotContain("\"cache_control\"", reloadedBody);
+        Assert.DoesNotContain("\"thinking\"", reloadedBody);
     }
 
     [Fact]

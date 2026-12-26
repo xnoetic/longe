@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using Longe.Agent;
 
@@ -12,6 +11,34 @@ public sealed class ProviderTests
     private static ProviderSettings Settings(object document)=>ProviderSettings.Parse(JsonSerializer.SerializeToUtf8Bytes(document));
     private static Turn Ask(string question="说明一下",string[]? tools=null)=>new(Wire.Id(),Wire.Id(),"1",Stage.Answer,question,
         [new("system","policy"),new("user",question)],[],null,tools ?? []);
+
+    [Fact]
+    public async Task ParallelLoopbackFixturesServeTheirOwnRequests()
+    {
+        var active = new ConcurrentBag<(HttpListener Listener, Uri Address)>();
+        try
+        {
+            await Task.WhenAll(Enumerable.Range(0, 16).Select(_ =>
+                Task.Run(() => active.Add(LoopbackHttpFixture.Start()))));
+            Assert.Equal(16, active.Select(x => x.Address).Distinct().Count());
+            using var client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await Task.WhenAll(active.Select(async item =>
+            {
+                var request = client.GetAsync(item.Address, deadline.Token);
+                var context = await item.Listener.GetContextAsync().WaitAsync(deadline.Token);
+                Assert.Equal(item.Address.Port, context.Request.LocalEndPoint.Port);
+                context.Response.StatusCode = 204;
+                context.Response.Close();
+                using var reply = await request;
+                Assert.Equal(HttpStatusCode.NoContent, reply.StatusCode);
+            }));
+        }
+        finally
+        {
+            foreach (var item in active) item.Listener.Close();
+        }
+    }
 
     [Fact]
     public void ShippedTemplatesAllParseAndKeepLegacyIds()
@@ -158,7 +185,8 @@ public sealed class ProviderTests
         };
         using var body=JsonDocument.Parse(AnthropicMessagesWire.Serialize(Call(s,"deepseek","deepseek-flash"),turn));
         var root=body.RootElement;
-        Assert.Equal("policy",root.GetProperty("system").GetString());
+        Assert.Equal("policy",root.GetProperty("system")[0].GetProperty("text").GetString());
+        Assert.Equal("ephemeral",root.GetProperty("system")[0].GetProperty("cache_control").GetProperty("type").GetString());
         Assert.Equal("enabled",root.GetProperty("thinking").GetProperty("type").GetString());
         Assert.Equal("high",root.GetProperty("output_config").GetProperty("effort").GetString());
         var assistant=root.GetProperty("messages")[1].GetProperty("content");
@@ -170,7 +198,7 @@ public sealed class ProviderTests
 
     internal sealed class Endpoint : IAsyncDisposable
     {
-        private readonly HttpListener server=new();
+        private readonly HttpListener server;
         private readonly Task loop;
         internal readonly Uri Base;
         internal readonly ConcurrentQueue<(string Path,string? Auth,string Body,string? UserAgent,string? AnthropicVersion,string? Session)> Seen=new();
@@ -181,12 +209,7 @@ public sealed class ProviderTests
         internal Endpoint(bool pauseChat=false)
         {
             PauseChat=pauseChat;
-            using var port=new TcpListener(IPAddress.Loopback,0);
-            port.Start();
-            Base=new Uri($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
-            port.Stop();
-            server.Prefixes.Add(Base.ToString());
-            server.Start();
+            (server, Base) = LoopbackHttpFixture.Start();
             loop=Task.Run(async ()=>
             {
                 try

@@ -34,11 +34,11 @@ internal static class AnthropicMessagesWire
     internal static byte[] Serialize(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)=>
         SerializeWithInfo(call,turn,droppedFields).Bytes;
 
-    internal static WirePayload SerializeWithInfo(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null,
-        Action<JsonObject>? decorateBody=null)
+    internal static WirePayload SerializeWithInfo(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)
     {
         bool Dropped(RefusedFieldKind field)=>droppedFields!=null && droppedFields.Contains(field);
         var sent=new HashSet<RefusedFieldKind>();
+        var emitCacheControl=call.IncludeCacheControl && call.Compat.SupportsCacheControl!=false && !Dropped(RefusedFieldKind.CacheControl);
         var system=string.Join("\n\n",turn.Messages.Where(l=>l.Role=="system").Select(l=>l.Content));
         var messages=new JsonArray();
         void Add(string role,JsonNode block)
@@ -47,14 +47,28 @@ internal static class AnthropicMessagesWire
                 ((JsonArray)messages[^1]!["content"]!).Add(block);
             else messages.Add(new JsonObject {["role"]=role,["content"]=new JsonArray(block)});
         }
+        var breakpoints=system.Length>0 && emitCacheControl ? 1 : 0;
         foreach (var line in turn.Messages)
         {
             switch (line.Role)
             {
                 case "system": break;
                 case "user":
-                    foreach (var block in Attachments.MessageBlocks(line)) Add("user",block);
+                {
+                    var added=false;
+                    foreach (var block in Attachments.MessageBlocks(line))
+                    {
+                        Add("user",block);
+                        added=true;
+                    }
+                    if (added && emitCacheControl && line.CacheBreakpoint && breakpoints<4 &&
+                        messages[^1]!["content"] is JsonArray ua && ua.Count>0 && ua[^1] is JsonObject lastBlock)
+                    {
+                        lastBlock["cache_control"]=new JsonObject {["type"]="ephemeral"};
+                        breakpoints++;
+                    }
                     break;
+                }
                 case "tool":
                     Add("user",new JsonObject {["type"]="tool_result",["tool_use_id"]=line.Correlation,["content"]=line.Content});
                     break;
@@ -90,7 +104,16 @@ internal static class AnthropicMessagesWire
         if (messages.Count>0 && messages[0]!["role"]!.GetValue<string>()=="assistant")
             messages.Insert(0,new JsonObject {["role"]="user",["content"]=new JsonArray(new JsonObject {["type"]="text",["text"]="请基于以下已确认的历史摘录继续。"})});
         var body=new JsonObject {["model"]=call.WireModel,["stream"]=true,["max_tokens"]=call.MaxTokens,["messages"]=messages};
-        if (system.Length>0) body["system"]=system;
+        if (system.Length>0)
+        {
+            if (emitCacheControl)
+                body["system"]=new JsonArray(new JsonObject
+                {
+                    ["type"]="text",["text"]=system,["cache_control"]=new JsonObject {["type"]="ephemeral"}
+                });
+            else
+                body["system"]=system;
+        }
         if (turn.Tools.Length>0)
         {
             body["tools"]=new JsonArray(turn.Tools.Select(name=>
@@ -137,10 +160,9 @@ internal static class AnthropicMessagesWire
                 }
             }
         }
-        decorateBody?.Invoke(body);
-        if (call.Compat.SupportsCacheControl==false || Dropped(RefusedFieldKind.CacheControl))
+        if (!emitCacheControl)
             RefusedFieldFallback.StripCacheControl(body);
-        else if (RefusedFieldFallback.ContainsCacheControl(body))
+        else if (breakpoints>0 || RefusedFieldFallback.ContainsCacheControl(body))
             sent.Add(RefusedFieldKind.CacheControl);
         return new(Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json)),sent);
     }
@@ -168,7 +190,7 @@ internal static class AnthropicMessagesWire
     };
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
-        Action? generated=null,Func<string,IReadOnlyList<RefusedFieldKind>?>? detectRefusedSseError=null)
+        Action? generated=null,Func<string?,string,IReadOnlyList<RefusedFieldKind>?>? detectRefusedSseError=null)
     {
         var blocks=new SortedDictionary<int,Block>();
         int input=0,cacheRead=0,cacheWrite=0,output=0;
@@ -189,7 +211,7 @@ internal static class AnthropicMessagesWire
                     case "ping": break;
                     case "error":
                     {
-                        if (detectRefusedSseError?.Invoke(data) is { Count:>0 } refusedFields)
+                        if (detectRefusedSseError?.Invoke(kind,data) is { Count:>0 } refusedFields)
                             throw new RefusedFieldSignal(refusedFields);
                         var code=root.TryGetProperty("error",out var errObj) && errObj.ValueKind==JsonValueKind.Object &&
                             errObj.TryGetProperty("type",out var errType) && errType.ValueKind==JsonValueKind.String ?
