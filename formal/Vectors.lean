@@ -21,6 +21,7 @@ import Formal.LocalAgentVectors
 import Formal.MemoryPolicyVectors
 import Formal.WorkOwnershipVectors
 import Formal.CharterGateVectors
+import Formal.TurnSteeringVectors
 
 /-!
 向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
@@ -33,7 +34,8 @@ def manifest : List Formal.VectorFile :=
     Formal.TurnCheck.vectorFile, Formal.ColdReview.vectorFile,
     Formal.WorkerIsolation.vectorFile, Formal.WorkerConfig.vectorFile, Formal.WorkerTaint.vectorFile, Formal.WorkerLifecycle.vectorFile,
     Formal.Wiring.vectorFile, Formal.AppWorker.vectorFile, Formal.LocalAgent.vectorFile,
-    Formal.MemoryPolicy.vectorFile, Formal.WorkOwnership.vectorFile, Formal.CharterGate.vectorFile ]
+    Formal.MemoryPolicy.vectorFile, Formal.WorkOwnership.vectorFile, Formal.CharterGate.vectorFile,
+    Formal.TurnSteering.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest
