@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -20,64 +21,76 @@ public static class CacheControlFallback
     {
         if (statusCode is not (400 or 422) || utf8Body.IsEmpty)
             return false;
-        var slice = utf8Body.Length > MaxErrorBodyBytes ? utf8Body[..MaxErrorBodyBytes] : utf8Body;
-        var text = Encoding.UTF8.GetString(slice);
-        return MatchesCacheControlRejectionText(text);
+        if (utf8Body.Length > MaxErrorBodyBytes) return false;
+        return RejectsBreakpoint(Encoding.UTF8.GetString(utf8Body), false, false);
     }
 
-    public static bool IsCacheControlRejection(int statusCode, string? responseBody)
-    {
-        if (statusCode is not (400 or 422) || string.IsNullOrEmpty(responseBody))
-            return false;
-        var capped = responseBody.Length > MaxErrorBodyBytes ? responseBody[..MaxErrorBodyBytes] : responseBody;
-        return MatchesCacheControlRejectionText(capped);
-    }
+    public static bool IsCacheControlRejection(int statusCode, string? responseBody) =>
+        statusCode is 400 or 422 && RejectsBreakpoint(responseBody, false, false);
 
-    /// <summary>
-    /// R-9 safe boolean detector for an SSE first-event error packet rejecting cache_control.
-    /// Callers MUST check `!emitted` before retrying.
-    /// </summary>
-    public static bool IsCacheControlSseErrorEvent(string? eventType, string? dataJson)
+    public static bool IsCacheControlSseErrorEvent(string? eventType, string? dataJson) =>
+        RejectsBreakpoint(dataJson, true, string.Equals(eventType, "error", StringComparison.OrdinalIgnoreCase));
+
+    // Inspect the error envelope, never an echo of the request, tool schema,
+    // generated choice or partial reasoning. Count UTF-8 bytes, not UTF-16 code units.
+    private static bool RejectsBreakpoint(string? text, bool stream, bool eventIsError)
     {
-        if (string.IsNullOrWhiteSpace(dataJson)) return false;
-        var capped = dataJson.Length > MaxErrorBodyBytes ? dataJson[..MaxErrorBodyBytes] : dataJson;
-        if (!string.Equals(eventType, "error", StringComparison.OrdinalIgnoreCase))
-        {
-            // OpenAI-compatible SSE streams may emit error JSON without `event: error`.
-            if (!capped.Contains("\"error\"", StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
+        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxErrorBodyBytes ||
+            Encoding.UTF8.GetByteCount(text) > MaxErrorBodyBytes) return false;
+        var trimmed = text.AsSpan().TrimStart();
+        if (!stream && trimmed[0] is not ('{' or '['))
+            return MatchesCacheControlRejectionText(text);
         try
         {
-            using var doc = JsonDocument.Parse(capped, new JsonDocumentOptions { MaxDepth = 16 });
+            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 16 });
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return false;
-            var isError = string.Equals(eventType, "error", StringComparison.OrdinalIgnoreCase) ||
-                          (root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String &&
-                           string.Equals(t.GetString(), "error", StringComparison.OrdinalIgnoreCase)) ||
-                          (root.TryGetProperty("error", out var e) && e.ValueKind != JsonValueKind.Null && e.ValueKind != JsonValueKind.Undefined);
-            if (!isError) return false;
-            return MatchesCacheControlRejectionText(capped);
+            if (root.ValueKind != JsonValueKind.Object ||
+                root.EnumerateObject().Any(p => p.Name is "choices" or "delta" or "content" or "usage" or
+                    "tool_calls" or "reasoning" or "reasoning_content" or "completion")) return false;
+            if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                return Diagnostic(error);
+            if (stream && !eventIsError && (!root.TryGetProperty("type", out var type) ||
+                type.ValueKind != JsonValueKind.String || type.GetString() != "error")) return false;
+            return Diagnostic(root);
         }
-        catch (JsonException)
+        catch (JsonException) { return false; }
+
+        static bool Diagnostic(JsonElement value)
         {
-            return false;
+            if (value.ValueKind == JsonValueKind.String)
+                return MatchesCacheControlRejectionText(value.GetString()!);
+            if (value.ValueKind == JsonValueKind.Array)
+                return value.EnumerateArray().Any(Diagnostic);
+            if (value.ValueKind != JsonValueKind.Object) return false;
+            if (value.TryGetProperty("detail", out var detail) && Diagnostic(detail)) return true;
+            var fields = new StringBuilder();
+            foreach (var p in value.EnumerateObject())
+            {
+                if (p.Name is "param" or "field" or "code" or "msg" or "message" && p.Value.ValueKind == JsonValueKind.String)
+                    fields.Append(' ').Append(p.Value.GetString());
+                if (p.Name == "loc" && p.Value.ValueKind == JsonValueKind.Array)
+                    foreach (var key in p.Value.EnumerateArray())
+                        if (key.ValueKind == JsonValueKind.String) fields.Append(' ').Append(key.GetString());
+            }
+            return MatchesCacheControlRejectionText(fields.ToString());
         }
     }
 
-    /// <summary>Recursively strips every `cache_control` property from a JSON request body in place.</summary>
+    /// <summary>Only remove wire breakpoints, never user-supplied tool arguments or a schema property.</summary>
     public static JsonNode? StripCacheControl(JsonNode? node)
     {
-        if (node is JsonObject obj)
+        static void StripBlocks(JsonNode? blocks)
         {
-            obj.Remove("cache_control");
-            foreach (var prop in obj)
-                StripCacheControl(prop.Value);
+            if (blocks is JsonArray array)
+                foreach (var block in array.OfType<JsonObject>()) block.Remove("cache_control");
         }
-        else if (node is JsonArray arr)
+        if (node is JsonObject request)
         {
-            foreach (var item in arr)
-                StripCacheControl(item);
+            request.Remove("cache_control");
+            StripBlocks(request["system"]);
+            if (request["messages"] is JsonArray messages)
+                foreach (var message in messages.OfType<JsonObject>()) StripBlocks(message["content"]);
+            StripBlocks(request["tools"]);
         }
         return node;
     }
@@ -165,9 +178,9 @@ public static class TurnToolGate
         foreach (var item in catalog)
         {
             var name = nameSelector(item);
-            if (string.IsNullOrEmpty(name)) continue;
+            if (string.IsNullOrWhiteSpace(name) || name != name.Trim()) continue;
             if (TurnSkillGate.IsForbiddenSkillLoaderTool(name)) continue;
-            if (allowedToolNames is not null && !allowedToolNames.Contains(name)) continue;
+            if (allowedToolNames is not null && !allowedToolNames.Contains(name, StringComparer.Ordinal)) continue;
             if (deniedToolNames is not null && deniedToolNames.Contains(name)) continue;
             if (stripDiscoveryWhenRestricted && isRestricted && discoveryToolNames is not null && discoveryToolNames.Contains(name))
                 continue;
@@ -186,7 +199,7 @@ public static class TurnToolGate
     public static bool IsAllowed(IReadOnlyList<string> offeredTools, string toolName)
     {
         ArgumentNullException.ThrowIfNull(offeredTools);
-        if (string.IsNullOrEmpty(toolName) || TurnSkillGate.IsForbiddenSkillLoaderTool(toolName))
+        if (string.IsNullOrWhiteSpace(toolName) || toolName != toolName.Trim() || TurnSkillGate.IsForbiddenSkillLoaderTool(toolName))
             return false;
         for (int i = 0; i < offeredTools.Count; i++)
         {
@@ -213,7 +226,7 @@ public static class TurnSkillGate
             "use_skill",
             "read_skill",
             "get_skill"
-        };
+        }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static bool IsForbiddenSkillLoaderTool(string? toolName) =>
         !string.IsNullOrWhiteSpace(toolName) && ForbiddenSkillLoaderTools.Contains(toolName.Trim());
@@ -254,8 +267,8 @@ public static class TurnSkillGate
             if (!isEnabledSelector(skill)) continue;
             var id = idSelector(skill);
             if (string.IsNullOrEmpty(id)) continue;
-            var isAlwaysOn = alwaysOnIds is not null && alwaysOnIds.Contains(id);
-            var isSelected = selectedIds is not null && selectedIds.Contains(id);
+            var isAlwaysOn = alwaysOnIds is not null && alwaysOnIds.Contains(id, StringComparer.Ordinal);
+            var isSelected = selectedIds is not null && selectedIds.Contains(id, StringComparer.Ordinal);
             if (isAlwaysOn || isSelected)
                 result.Add(skill);
         }

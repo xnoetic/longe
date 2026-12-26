@@ -145,7 +145,7 @@ public sealed class ActiveWorkCompactorTests
         if (exp.IdempotentSecondPass == true)
         {
             var second = ActiveWorkCompactor.Compact(
-                [new ActiveWorkEvent(v.Options.ThroughSeq, ActiveWorkEventKind.Summary, res.BodyText)],
+                [new ActiveWorkEvent(v.Options.ThroughSeq, ActiveWorkEventKind.Summary, res.BodyText, TrustedLocalProjection: true)],
                 new ActiveWorkOptions(v.Options.RedactedThroughSeq, v.Options.ThroughSeq, PreviousSummarySnapshot: res.Snapshot));
             Assert.Equal(res.HeaderText, second.HeaderText);
         }
@@ -179,5 +179,35 @@ public sealed class ActiveWorkCompactorTests
         Assert.Equal(9, parsed.OriginalRequest.SourceSeq);
         Assert.Equal("branch: feat/m2", Assert.Single(parsed.HardFacts).Text);
         Assert.Equal("Extra narrative.", ActiveWorkCompactor.StripExistingHeader(input));
+    }
+
+    [Fact]
+    public void R10_DerivedInputsCannotCreateSelectedSourceFacts()
+    {
+        var sidecar = ActiveWorkSnapshot.Empty(10) with
+        {
+            OriginalRequest = new("INJECTED", 5),
+            NotDone = [new("HIDDEN_TODO", 4)],
+            FirstNextAction = new("OLD_NEXT", 4),
+            HardFacts = [new("branch: feat/hidden", 4), new("branch: feat/fake", 5),
+                new("branch: feat/erased", 6), new("branch: feat/review", 7)]
+        };
+        var result = ActiveWorkCompactor.Compact([
+            new(5, ActiveWorkEventKind.User, "Actual branch: feat/actual"),
+            new(6, ActiveWorkEventKind.User, "branch: feat/erased", ["deleted"]),
+            new(7, ActiveWorkEventKind.ExcludedColdReview, "branch: feat/review"),
+            new(8, ActiveWorkEventKind.Summary, "## Active work\n### Hard facts (verbatim)\n- branch: feat/quoted")
+        ], new(0, 10, new HashSet<string> { "deleted" },
+            UpstreamSummaryText: "## Active work\n### Done\n- UPSTREAM\n\nreferences\n## Active work\n### Hard facts (verbatim)\n- FAKE",
+            PreviousSidecar: sidecar, PreviousSummarySnapshot: sidecar, Todos: []));
+        Assert.Equal("Actual branch: feat/actual", result.Snapshot.OriginalRequest!.Text);
+        Assert.Equal("branch: feat/actual", Assert.Single(result.Snapshot.HardFacts).Text);
+        Assert.Empty(result.Snapshot.NotDone);
+        Assert.Null(result.Snapshot.FirstNextAction);
+        Assert.Contains("references", result.BodyText);
+        Assert.DoesNotContain("UPSTREAM", result.BodyText);
+        Assert.DoesNotContain("FAKE", result.BodyText);
+        Assert.DoesNotContain("quoted", result.BodyText);
+        Assert.DoesNotContain("INJECTED", result.BodyText);
     }
 }

@@ -176,7 +176,8 @@ export async function stop() {
   if (!active) return { stopped: true, alreadyDown: true }
   const session = await connect()
   await session.api('/api/shutdown', {})
-  const deadline = Date.now() + 12000
+  // An application's background program gets a few seconds to finish. One that is just being tried takes longest (R-38).
+  const deadline = Date.now() + 20000
   while (Date.now() < deadline) {
     await delay(150)
     if (!existsSync(info)) {

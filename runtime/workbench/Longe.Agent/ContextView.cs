@@ -71,7 +71,8 @@ internal static class ContextView
 
     // The grant object and the set of selected historical rows are ephemeral. A cold start
     // can display the old history but requires explicit handoff before sending it again.
-    internal static HistoryItem[] Authorized(Conversation s,long from,long[] handoff)
+    internal static HistoryItem[] Authorized(Conversation s,long from,long[] handoff,
+        IReadOnlySet<string>? erasedIds=null)
     {
         var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq))
             // The same model still holds the attachments of messages the user sent to it directly.
@@ -91,7 +92,19 @@ internal static class ContextView
             var source=s.Events[checked((int)row.Seq-1)].Item.References ?? [];
             foreach (var seq in source.Where(no=>no<row.Seq)) closed.Add(seq);
         }
-        return rows.Where(x=>!closed.Contains(x.Seq)).OrderBy(x=>positions[x.Seq]).ToArray();
+        var visible=rows.Where(x=>!closed.Contains(x.Seq)).OrderBy(x=>positions[x.Seq]).ToArray();
+        if (erasedIds is not { Count: > 0 }) return visible;
+        // R-10, D-39. Never promote an old header after deleting its supporting
+        // attachment. Keep the original journal and its name-only references.
+        var affected=new HashSet<long>();
+        foreach (var e in s.Events)
+            if (e.Item.Attachments?.Any(f=>erasedIds.Contains(f.Id))==true ||
+                e.Item.Kind=="summary" && e.Item.References?.Any(affected.Contains)==true)
+                affected.Add(e.Seq);
+        return visible.Select(x=>x.Kind=="summary" && affected.Contains(x.Seq) &&
+                x.Text.StartsWith(ActiveWorkCompactor.Heading+"\n",StringComparison.Ordinal)
+            ? x with { Text=ActiveWorkCompactor.StripExistingHeader(x.Text) } : x)
+            .Where(x=>x.Kind!="summary" || !string.IsNullOrWhiteSpace(x.Text)).ToArray();
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
@@ -99,11 +112,12 @@ internal static class ContextView
             Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
     internal static Condensed Compact(Conversation session,HistoryItem[] rows,bool ignoreBusy=false,
-        ActiveWorkSnapshot? previousSidecar=null,IReadOnlySet<string>? erasedIds=null)
+        ActiveWorkSnapshot? previousSidecar=null,IReadOnlySet<string>? erasedIds=null,long authorizedAfter=0)
     {
         if ((!ignoreBusy && session.Busy) || session.ReadOnly || rows.Length<5) throw new DeskError("NO_SAVING");
         var goal=rows[..^2];
-        var boundary=goal[^1].Seq;
+        // A selected prior summary can precede lower-numbered rows in view order.
+        var boundary=goal.Max(r=>r.Seq);
         var calls=session.Events.TakeWhile(e=>e.Seq<=boundary)
             .Where(e=>e.Item.Kind is "tool" or "toolResult" or "toolInterrupted")
             .Select(e=>(e.Item.Step,e.Item.Kind=="tool"));
@@ -137,9 +151,21 @@ internal static class ContextView
             };
             var attIds=row.Seq<=session.Seq && session.Events[(int)row.Seq-1].Item.Attachments is {Length:>0} att
                 ? att.Select(f=>f.Id).ToArray() : null;
-            awEvents.Add(new ActiveWorkEvent(row.Seq,kind,row.Text,attIds,row.NeedsInput));
+            var trustedSummary=row.Kind=="summary" && row.Seq<=session.Seq &&
+                session.Events[(int)row.Seq-1].Item is { Kind:"summary",Code:"LOCAL_BYTES" } local &&
+                local.Text==row.Text;
+            awEvents.Add(new ActiveWorkEvent(row.Seq,kind,row.Text,attIds,row.NeedsInput,
+                TrustedLocalProjection:trustedSummary));
         }
-        var latestTodosEntry=session.Events.LastOrDefault(e=>e.Seq>redactedThrough && e.Seq<=boundary && e.Item.Todos is {Length:>0});
+        // Tool rows aren't selectable handoff rows. Only include the current
+        // authorized task's list when this destination actually saw that task.
+        var visibleTasks=goal.Where(r=>r.Kind=="accepted" && r.Seq>redactedThrough &&
+                r.Seq>authorizedAfter && r.Seq<=session.Seq)
+            .Select(r=>session.Events[(int)r.Seq-1].Item)
+            .Where(n=>n.Task!=null && n.Attachments?.Any(a=>mergedErased.Contains(a.Id))!=true)
+            .Select(n=>n.Task!).ToHashSet(StringComparer.Ordinal);
+        var latestTodosEntry=session.Events.LastOrDefault(e=>e.Seq>redactedThrough && e.Seq>authorizedAfter &&
+            e.Seq<=boundary && e.Item is { Kind:"tool",Todos:not null,Task:{} task } && visibleTasks.Contains(task));
         var awTodos=latestTodosEntry?.Item.Todos?.Select(t=>new ActiveWorkTodoItem(t.Text,t.Status,latestTodosEntry.Seq)).ToArray();
         var rawGoalBytes=goal.Sum(x=>Wire.Utf8.GetByteCount(x.Text));
 
@@ -152,7 +178,14 @@ internal static class ContextView
                 "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
                 "projectPlanAmendReview" or "projectPlanAmended" or "reviseProjectPlanAmend" or
                 "answered" or "declined")
-                result.Append($"\n#{row.Seq} {row.Text}");
+            {
+                // Carry the already selected excerpt once. Repeating a generated
+                // header in every subsequent summary would multiply stale facts.
+                var text=row.Kind=="summary" && row.Text.StartsWith(ActiveWorkCompactor.Heading+"\n",StringComparison.Ordinal)
+                    && row.Text.Contains("\n\n历史摘录",StringComparison.Ordinal)
+                    ? row.Text[(row.Text.IndexOf("\n\n历史摘录",StringComparison.Ordinal)+2)..] : row.Text;
+                result.Append($"\n#{row.Seq} {text}");
+            }
             else
             {
                 var runes=row.Text.EnumerateRunes().ToArray();
@@ -186,7 +219,7 @@ internal static class ContextView
         int before=Wire.Utf8.GetByteCount(Wire.Text(Lines(goal)));
         int after=Wire.Utf8.GetByteCount(Wire.Text(new[]{new Line("assistant",body)}));
         // #224: Short-session net-saving guard — when the full header + repeated excerpt would exceed
-        // the source bytes, fold to a compact headerbudget so short sessions do not falsely trigger NO_SAVING / CAPACITY.
+        // the source bytes, fold to a compact header budget so short sessions do not falsely trigger NO_SAVING / CAPACITY.
         if ((after>=before || Wire.Utf8.GetByteCount(body)>=rawGoalBytes) && rawGoalBytes>0)
         {
             var tight=ActiveWorkCompactor.Compact(awEvents,awOptions with
@@ -205,7 +238,8 @@ internal static class ContextView
                 after=tightAfter;
             }
             else if (!string.IsNullOrEmpty(tight.HeaderText) &&
-                     !goal.Any(r=>r.NeedsInput || r.Kind is "plan" or "approvedPlan" or "revisePlan" or "published" or "answered" or "declined" or "summary" || r.HasSources || (r.Seq<=session.Seq && session.Events[(int)r.Seq-1].Item.Attachments is {Length:>0})))
+                     !goal.Any(r=>r.NeedsInput || r.Kind is not ("accepted" or "answer") || r.HasSources ||
+                         (r.Seq<=session.Seq && session.Events[(int)r.Seq-1].Item.Attachments is {Length:>0})))
             {
                 var headerOnlyAfter=Wire.Utf8.GetByteCount(Wire.Text(new[]{new Line("assistant",tight.HeaderText)}));
                 if (headerOnlyAfter<before && headerOnlyAfter<=96*1024 && Wire.Utf8.GetByteCount(tight.HeaderText)<rawGoalBytes)
@@ -215,7 +249,7 @@ internal static class ContextView
                     after=headerOnlyAfter;
                 }
             }
-            else if (Wire.Utf8.GetByteCount(excerpt)<rawGoalBytes)
+            if ((after>=before || Wire.Utf8.GetByteCount(body)>=rawGoalBytes) && Wire.Utf8.GetByteCount(excerpt)<rawGoalBytes)
             {
                 var excerptAfter=Wire.Utf8.GetByteCount(Wire.Text(new[]{new Line("assistant",excerpt)}));
                 if (excerptAfter<before && excerptAfter<=96*1024)

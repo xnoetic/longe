@@ -13,7 +13,8 @@ const reasons = {
   disabled:n => n + '已停用。',
   repair:n => n + '需修复。',
   pending:n => n + '有结果待核对的操作。',
-  closed:n => n + '的页面没有打开。'
+  closed:n => n + '的页面没有打开。',
+  held:n => n + '的后台程序起不来。'
 }
 // R-36. Why the last accepted call was dropped, in this run of the Host.
 const drops = {
@@ -35,6 +36,8 @@ function standing(row) {
   if (row.own) return [ '用自己带着的',row.idle ? 'warn' : '' ]
   if (row.code === 'OK') return [ '能用','ok' ]
   if (row.code === 'WIRING_RECONFIRM') return [ '等重新确认','warn' ]
+  // R-39, R-40. Nothing the owner opens would help: the way on is in that application's detail.
+  if (row.code === 'PROVIDER_STOPPED' && row.reasons.some(r => r.reason === 'held')) return [ '起不来','bad' ]
   if (row.code === 'PROVIDER_STOPPED') return [ '对方没在运行','' ]
   if (row.code === 'NO_APP') return [ row.reasons.some(r => r.reason === 'closed') ? '没有打开' : '没在运行','' ]
   return row.provider ? [ '已断开','bad' ] : [ '还没有接线','' ]

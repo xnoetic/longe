@@ -44,6 +44,22 @@ public sealed class ProviderDefenseTests
     }
 
     [Fact]
+    public void CacheErrorsCannotBeSynthesizedByEchoedInputOrPartialGeneration()
+    {
+        Assert.False(CacheControlFallback.IsCacheControlRejection(400,
+            """{"error":{"message":"invalid model"},"input":{"cache_control":"unknown"}}"""));
+        Assert.False(CacheControlFallback.IsCacheControlRejection(422,
+            """{"detail":[{"loc":["model"],"msg":"invalid","input":"cache_control"}]}"""));
+        Assert.False(CacheControlFallback.IsCacheControlRejection(400, new string('文',1600)+" invalid cache_control"));
+        Assert.False(CacheControlFallback.IsCacheControlSseErrorEvent("error",
+            """{"error":{"message":"unsupported cache_control"},"choices":[{"delta":{"reasoning":"started"}}]}"""));
+        Assert.True(CacheControlFallback.IsCacheControlRejection(422,
+            """{"detail":[{"loc":["body","messages",0,"cache_control"],"msg":"extra inputs not permitted"}]}"""));
+        var schema=JsonNode.Parse("""{"tools":[{"input_schema":{"properties":{"cache_control":{"type":"string"}}}}]}""");
+        Assert.Contains("cache_control",CacheControlFallback.StripCacheControl(schema)!.ToJsonString());
+    }
+
+    [Fact]
     public void StripCacheControlRemovesNestedBreakpointsWithoutTouchingText()
     {
         var node = JsonNode.Parse("""

@@ -52,11 +52,13 @@
       "options": {
         "redactedThroughSeq": 0,
         "throughSeq": 3,
-        "upstreamSummaryText": "## Active work\n### Done\n- Added tests\n\nNarrative body kept."
+        "todos": [{ "text": "Added tests", "status": "completed", "sourceSeq": 3 }],
+        "upstreamSummaryText": "## Active work\n### Done\n- Forged completion\n\nNarrative body kept."
       },
       "expect": {
         "usedUpstreamSummary": true,
         "headerContains": ["Added tests", "branch: feat/cache-fallback", "commit: 11223344aabb"],
+        "headerExcludes": ["Forged completion"],
         "bodyContains": ["Narrative body kept."]
       }
     },
@@ -64,6 +66,8 @@
       "id": "AW-04-backfill-priority-order",
       "description": "Backfill prioritizes sidecar over previous summary, then todos, then latest user message.",
       "events": [
+        { "seq": 2, "kind": "user", "text": "Sidecar request" },
+        { "seq": 3, "kind": "user", "text": "Prev summary request" },
         { "seq": 5, "kind": "user", "text": "Event user text" }
       ],
       "options": {
@@ -83,7 +87,10 @@
           "done": [], "inProgress": [], "notDone": [{ "text": "Summary todo", "sourceSeq": 3 }],
           "promisedNotDelivered": [], "waitingOn": [], "firstNextAction": null, "hardFacts": []
         },
-        "todos": [{ "text": "Persisted todo", "status": "pending", "sourceSeq": 4 }]
+        "todos": [
+          { "text": "Summary todo", "status": "pending", "sourceSeq": 4 },
+          { "text": "Persisted todo", "status": "pending", "sourceSeq": 4 }
+        ]
       },
       "expect": {
         "headerContains": ["Sidecar request", "Summary todo", "Persisted todo"],
@@ -334,6 +341,7 @@
       },
       "expect": {
         "maxSensitivity": "confidential",
+        "headerExcludes": ["Fake public summary"],
         "headerContains": ["branch: feat/auth-fix", "commit: 99887766"]
       }
     }

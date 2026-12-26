@@ -134,7 +134,7 @@ public sealed class M2RobustnessTests
     }
 
     [Fact]
-    public async Task Issue224_AutoCompactionHintIsModelOnlyAndIdleManualDoesNotHijackNewTopic()
+    public async Task Issue224_AdmissionAndIdleManualCompactionNeverHijackNewTopic()
     {
         var model = new CapturingModel();
         await using var t = new TestSession([model]);
@@ -158,11 +158,60 @@ public sealed class M2RobustnessTests
             Assert.Equal("completed", (await t.Wait()).GetProperty("phase").GetString());
         }
         model.Window = 6000;
-        t.Send("Continue automatically");
+        var previousSummaries=t.Notes("summary").Count();
+        t.Send("New topic after automatic compaction");
         Assert.Equal("completed", (await t.Wait()).GetProperty("phase").GetString());
-        Assert.Contains(model.Turns[^1].Messages, m => m.Role == "system" && m.Content.Contains("不要重新开始已完成步骤", StringComparison.Ordinal));
+        Assert.True(t.Notes("summary").Count() > previousSummaries);
+        Assert.DoesNotContain(model.Turns[^1].Messages, m => m.Role == "system" && m.Content.Contains("不要重新开始已完成步骤", StringComparison.Ordinal));
         // Continuation hint MUST NEVER enter the Journal or snapshot history.
         Assert.DoesNotContain("不要重新开始已完成步骤", t.Snapshot().GetRawText());
+    }
+
+    [Fact]
+    public void Issue224_AHandoffDoesNotSendUnselectedTasksOrCacheRowsWithinTheSequenceRange()
+    {
+        var s = new Conversation(Wire.Id());
+        void Add(Note n) => s.Apply(new Entry(s.Seq + 1, DateTimeOffset.UnixEpoch, n), Wire.Id());
+        var hidden=Wire.Id();
+        Add(new("created"));
+        Add(new("accepted", "HIDDEN", hidden, JobState.Accepted, Request: Wire.Id()));
+        Add(new("running", Task:hidden, Phase:JobState.Running));
+        Add(new("tool", "hidden", hidden, Step:"step", Todos:[new("HIDDEN_TODO","pending")]));
+        Add(new("toolResult", "hidden", hidden, Step:"step"));
+        Add(new("answer", "HIDDEN_RESULT", hidden, JobState.Completed));
+        for (var i=0;i<4;i++)
+        {
+            Add(new("accepted", "selected " + i + new string('a', 800), Request: Wire.Id()));
+            Add(new("answer", "answer " + i + new string('b', 800)));
+        }
+        var rows=ContextView.Authorized(s, s.Seq, [7,8,9,10,11,12,13,14]);
+        var stale=ActiveWorkSnapshot.Empty(8) with
+        {
+            OriginalRequest = new("HIDDEN",2),
+            HardFacts = [new("branch: feat/hidden", 7)]
+        };
+        var actual=ContextView.Compact(s,rows,previousSidecar:stale,authorizedAfter:s.Seq);
+        Assert.DoesNotContain("HIDDEN",actual.Text);
+        Assert.DoesNotContain("feat/hidden",actual.Text);
+        Assert.NotNull(actual.ActiveWork?.OriginalRequest);
+        Assert.StartsWith("selected 0",actual.ActiveWork!.OriginalRequest!.Text);
+    }
+
+    [Fact]
+    public async Task Issue224_IncognitoNeverWritesAnActiveWorkCache()
+    {
+        var model = new CapturingModel();
+        await using var t = new TestSession([model]);
+        t.Id = Wire.Id();
+        t.Call("create", new {session=t.Id,tutorial=true,incognito=true});
+        for (var i=0;i<4;i++)
+        {
+            t.Send("task " + i + new string('a', 900));
+            Assert.Equal("completed",(await t.Wait()).GetProperty("phase").GetString());
+        }
+        t.Call("compress",new SessionVersion(t.Id,t.Seq));
+        Assert.Single(t.Notes("summary"));
+        Assert.False(File.Exists(ActiveWorkSidecar.PathFor(t.Store,t.Id)));
     }
 
     [Fact]
@@ -219,6 +268,10 @@ public sealed class M2RobustnessTests
     {
         var calls = new List<(string Body, string Path)>();
         var mode = "reject-422";
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string firstFrame = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"";
+        var boundaryText = new string('x',4095-firstFrame.Length)+"文";
         using var listener = new HttpListener();
         var port = GetFreePort();
         var prefix = $"http://127.0.0.1:{port}/";
@@ -236,7 +289,23 @@ public sealed class M2RobustnessTests
                 var body = await reader.ReadToEndAsync();
                 lock (calls) calls.Add((body, ctx.Request.Url!.AbsolutePath));
                 var hasCache = body.Contains("cache_control", StringComparison.Ordinal);
-                if (mode == "reject-422" && hasCache)
+                if (mode == "boundary")
+                {
+                    ctx.Response.StatusCode = 200;
+                    ctx.Response.ContentType = "text/event-stream";
+                    var frame = firstFrame + boundaryText +
+                        "\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                    await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(frame));
+                }
+                else if (mode == "changed" && hasCache)
+                {
+                    ready.TrySetResult();
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    ctx.Response.StatusCode = 422;
+                    await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(
+                        """{"detail":"extra fields not permitted: cache_control"}"""));
+                }
+                else if (mode == "reject-422" && hasCache)
                 {
                     ctx.Response.StatusCode = 422;
                     var err = Encoding.UTF8.GetBytes("""{"detail":"extra fields not permitted: cache_control"}""");
@@ -359,6 +428,27 @@ public sealed class M2RobustnessTests
             Assert.Equal("HELLO_WORLD", streamed.ToString());
             Assert.Equal(8, calls.Count);
             Assert.Null(hub.BlockOf(m1c));
+
+            // The first UTF-8 rune spans the sniff limit. It must reach the parser intact.
+            mode = "boundary";
+            var m2c = (RouteModel)hub.Find("strict/m2")!;
+            var boundary = await m2c.BeginAsync(turn, _ => { }, default);
+            Assert.Equal(boundaryText,boundary.Text);
+            Assert.Equal(9,calls.Count);
+
+            // A route edit between rejection and fallback revokes the old destination.
+            mode = "changed";
+            var pending = m2c.BeginAsync(turn, _ => { }, default);
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            hub.Update(JsonSerializer.SerializeToElement(new
+            {
+                action = "save", route = "strict",
+                profile = new { kind = "openai-compatible", baseURL = prefix+"v2",
+                    models = new object[] { new { id = "m2" } } }
+            }, Wire.Json));
+            release.TrySetResult();
+            Assert.Equal("REVOKED",(await Assert.ThrowsAsync<DeskError>(() => pending)).Code);
+            Assert.Equal(10,calls.Count);
         }
         finally
         {

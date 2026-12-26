@@ -262,6 +262,7 @@ function commands(){
     ['model','选择这段会话使用的模型',()=>present('model')],
     ['models','管理模型提供方和智能路由',()=>present('models')],
     ['compact','整理上下文，保留原始记录',compact],
+    ['memory','查看与管理个人及项目记忆',()=>openMemoryDialog()],
     ['file','查看项目文件',()=>openPanel('files')],
     ['trace','查看轨迹',()=>state.hasTurns?showView('trace'):toast('尚无执行记录')],
     ['export','下载本次会话的记录',()=>present('export')],
@@ -376,7 +377,7 @@ function suggestionKeys(e){
 }
 function initControls(){
   document.querySelectorAll('i[data-icon]').forEach(i=>i.replaceWith(symbol(i.dataset.icon)))
-  initTrace();initPanel();initFiles()
+  initTrace();initPanel();initFiles();initMemory()
   click('chooseProject',projectMenu);click('agent',agentMenu)
   click('permissions',permissions);click('more',sessionOptions);click('add',addOptions)
   click('contextRing',toggleContextPanel)
