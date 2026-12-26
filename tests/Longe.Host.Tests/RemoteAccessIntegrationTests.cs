@@ -409,8 +409,10 @@ public sealed class RemoteAccessIntegrationTests
             Assert.Equal("REMOTE_DEVICE_REVOKED", authErr3.Code);
 
             // Global emergency disconnect immediately revokes device 2 with n_r-bound notice & disables remote access
+            Assert.Single(remoteTunnel.ActiveSessions());
             using (var emRes = await http.SendAsync(UiReq(HttpMethod.Post, "/api/remote/emergency-disconnect", new { })))
                 Assert.Equal(HttpStatusCode.OK, emRes.StatusCode);
+            Assert.Empty(remoteTunnel.ActiveSessions());
             Assert.False(remoteStore.Read().Enabled);
             var notice2 = await ws2.ReceiveFrameAsync(cts.Token);
             Assert.NotNull(notice2);

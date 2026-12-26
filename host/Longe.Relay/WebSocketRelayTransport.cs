@@ -70,6 +70,12 @@ public sealed class WebSocketRelayTransport : IAsyncDisposable
         }
     }
 
+    public async Task CloseOutputAsync(string reason, CancellationToken token)
+    {
+        if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, token);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try

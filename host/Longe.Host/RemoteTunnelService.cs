@@ -43,6 +43,7 @@ internal sealed class RemoteTunnelService(RemoteAccessStore store, ApplicationCe
         public RelayE2ESession Session { get; } = session;
         public CancellationTokenSource Cts { get; } = cts;
         public SemaphoreSlim SendLock { get; } = new(1, 1);
+        public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class PendingPairing(
@@ -138,16 +139,23 @@ internal sealed class RemoteTunnelService(RemoteAccessStore store, ApplicationCe
         foreach (var tunnel in targets)
         {
             active.TryRemove(tunnel.SessionId, out _);
+            var sentClose = false;
             try
             {
                 if (!tunnel.Session.IsClosed)
                 {
                     var notice = tunnel.Session.CreateControlNotice(RelayProtocol.NoticeRevoked);
+                    // Close logical session before awaiting network I/O so no concurrent response can follow.
+                    tunnel.Session.Close(RelayCloseReason.Revoked);
                     await tunnel.SendLock.WaitAsync();
                     try
                     {
                         using var sendCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                         await tunnel.Transport.SendFrameAsync(notice, sendCts.Token);
+                        // Send a graceful WebSocket Close frame behind the notice instead of aborting
+                        // the pending ReceiveAsync via CTS cancellation (which can reset TCP before delivery).
+                        await tunnel.Transport.CloseOutputAsync("revoked", sendCts.Token);
+                        sentClose = true;
                     }
                     finally { tunnel.SendLock.Release(); }
                 }
@@ -157,9 +165,25 @@ internal sealed class RemoteTunnelService(RemoteAccessStore store, ApplicationCe
             }
             finally
             {
+                // Close logical session; ServeOutboundPairingAsync owns sole disposal
+                // of Transport, Session, SendLock, and Cts after its loop exits.
                 tunnel.Session.Close(RelayCloseReason.Revoked);
-                await tunnel.Cts.CancelAsync();
-                await tunnel.Transport.DisposeAsync();
+                if (!sentClose)
+                {
+                    try { await tunnel.Cts.CancelAsync(); }
+                    catch (ObjectDisposedException) { }
+                }
+            }
+            try
+            {
+                await tunnel.Exited.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException)
+            {
+                try { await tunnel.Cts.CancelAsync(); }
+                catch (ObjectDisposedException) { }
+                try { await tunnel.Exited.Task.WaitAsync(TimeSpan.FromSeconds(1)); }
+                catch (TimeoutException) { }
             }
         }
 
@@ -255,7 +279,11 @@ internal sealed class RemoteTunnelService(RemoteAccessStore store, ApplicationCe
             {
                 active.TryRemove(live.SessionId, out _);
                 live.Session.Close(RelayCloseReason.LocalClose);
+                // Ensure any concurrent revocation send has released SendLock before disposing it.
+                await live.SendLock.WaitAsync();
+                live.SendLock.Release();
                 live.SendLock.Dispose();
+                live.Exited.TrySetResult();
             }
             slot.Cts.Dispose();
         }
@@ -264,7 +292,11 @@ internal sealed class RemoteTunnelService(RemoteAccessStore store, ApplicationCe
     private static async Task SendEncryptedAsync(LiveTunnel tunnel, byte[] wire, CancellationToken token)
     {
         await tunnel.SendLock.WaitAsync(token);
-        try { await tunnel.Transport.SendFrameAsync(wire, token); }
+        try
+        {
+            if (tunnel.Session.IsClosed) return;
+            await tunnel.Transport.SendFrameAsync(wire, token);
+        }
         finally { tunnel.SendLock.Release(); }
     }
 
@@ -470,8 +502,10 @@ internal sealed class RemoteTunnelService(RemoteAccessStore store, ApplicationCe
             if (active.TryRemove(tunnel.SessionId, out var removed))
             {
                 removed.Session.Close(RelayCloseReason.LocalClose);
-                await removed.Cts.CancelAsync();
-                await removed.Transport.DisposeAsync();
+                try { await removed.Cts.CancelAsync(); }
+                catch (ObjectDisposedException) { }
+                try { await removed.Exited.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (TimeoutException) { }
             }
         }
     }
