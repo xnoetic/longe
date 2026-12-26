@@ -23,7 +23,7 @@
 | M9 | Agent 协作与狗粮闭环 | 进行中 | 待拆分 |
 | M10 | Longe Worker 服务端运行时 | 进行中 | 14 / 14 |
 | M11 | 统一记忆系统 | 进行中 | 0 / 10 |
-| M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | 进行中 | 4 / 4 |
+| M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | 进行中 | 8 / 8 |
 | M13 | 团队主机与端到端远程接入 | 进行中 | 待拆分 |
 
 ## 主线
@@ -538,6 +538,10 @@
 | S-55 外壳双匿名管道交接与全双工控制 | 完成 | #238　A-103。双匿名管道交接、并发交错不死锁、超长帧拒收、越权拒收、父管道 EOF 优雅停机与子终端 `FD_CLOEXEC` inode 核验已在 Debug 与 R2R 产物验证。 |
 | S-56 偏好全量迁出 `localStorage` 与首帧主题衔接 | 完成 | #238　A-104。栏位/栏宽与右侧栏宽度已全量迁入宿主档案，`web/` 零 `localStorage` 读写，并衔接 `<html data-boot-theme>` 首帧主题标记。 |
 | S-57 生产守卫与终端补全不被误杀 | 完成 | #238　A-105。生产守卫全部负例单测与 HTTP 实测通过，带开发环境变量调用 `longe-host _ suggest` 仍正常返回（Debug 与 R2R 均已验）。 |
+| S-58 快首帧、单实例与双路径冷启应用管理 | 完成 | #240　A-106。`desktop/macos/` 纯 SwiftPM 工程、零 JIT entitlements、`ai.longe.desktop`、`macOS 14.0`（低版本标注未验证）、快首帧（74.74–95.36 ms）、单实例与 A-34 双路径已测通。 |
+| S-59 不落盘 WebKit 存储、导航闸与独立内容世界桥 | 完成 | #240　A-107。共用 `WKWebsiteDataStore.nonPersistent()`、全框架 `NavigationGate` 与独立 `WKContentWorld` 五能力隔离桥已在真机 WKWebView 自测全部为 `true`。 |
+| S-60 原生面板、沙箱拖拽与离线恢复页四列导出 | 完成 | #240　A-108。原生文件/保存/`NSOpenPanel`、访达 `srcdoc` `DataTransfer.files` 兼容、离线恢复页（`DESIGN.md` 亮暗令牌与 `#225` 公开四列 `freeze` 导出）及退出保留页面已验。 |
+| S-61 会话提前无感续期 | 完成 | #240　A-109。压缩 TTL 调度器单测与 `wiring.js` `renewSession()` / `terminal.js` `renewStream()` 零 `401` 换证续租测试通过，性能对照见 `docs/perf/p1-macos-shell-perf.md`。 |
 
 ## M1 的 GitHub 任务
 
