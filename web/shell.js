@@ -1235,6 +1235,8 @@ const settingsPage=createSettingsPage({
     return res
   },
   auditStorage:()=>api('storage/audit',{}),
+  getRearviewSummary:()=>api('rearview/summary'),
+  getRearviewFreeze:()=>api('rearview/freeze'),
   hasPendingApps:()=>!!snapshot && outstanding().size>0,
   glyph,
   isWaiting:waiting,
