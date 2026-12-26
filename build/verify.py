@@ -88,6 +88,8 @@ def unit():
     passed = check_trx("host.trx", 122)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     names = [row.attrib["testName"] for row in records]
+    if "Longe.Host.Tests.CenterScenarios.CA17_LostSessionReply_ReplaysOnlySanitizedReceipts" not in names:
+        raise ValueError("Missing CA-17 lost Host session reply")
     if sum(name.startswith("Longe.Host.Tests.ProjectPickerTests.") for name in names) < 12:
         raise ValueError("Missing desktop chooser contract cases")
     views = {name for name in names if name.startswith("Longe.Host.Tests.ViewWindowTests.")}
@@ -152,6 +154,16 @@ def workbench():
     passed = check_trx("workbench.trx", 490)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
+    for marker in ("CA21_CA22_CA23_", "CA24_", "CA25_CA26_", "CA26_", "CA27_CA28_CA29_"):
+        if not any(".CollaborationPr3Tests." + marker in name for name in names):
+            raise ValueError("Missing round control: " + marker)
+    for marker in ("CA15_", "CA16_", "CA17_", "CA18_CA19_", "CA20_"):
+        if not any(".CollaborationPr2Tests." + marker in name for name in names):
+            raise ValueError("Missing collaboration replay: " + marker)
+    for case in ("CA5_DisjointCommitsActuallyOverlap", "CA6_KillOnlyCheckpointedExecutorThenTransferAndFenceLateWrite",
+                 "CA4_ReplyLost_StaysUnknown_And_ReconcilesOnlyByOriginalProof"):
+        if not any(name.endswith(".CollaborationPr1Tests." + case) for name in names):
+            raise ValueError("Missing collaboration boundary: " + case)
     if sum(".ClassicTests.D28_" in name for name in names) < 8:
         raise ValueError("Missing D-28 session or trajectory cases")
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
@@ -284,6 +296,17 @@ def formal():
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
     worker_total = sum(x["vectors"] for x in worker_vectors.values())
+    # D-105 (#71, #67). M9 collaboration work-item ownership, cross-role budget and executable charter gate.
+    collab_vectors = {}
+    for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
+                                ("charter-gate-vectors.json", "CharterGateFormalVectorTests", 243)):
+        raw = (ROOT / "formal/vectors" / file).read_bytes()
+        rows = json.loads(raw)["vectors"]
+        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
+            raise ValueError(f"Incomplete or duplicate replay of {file}")
+        collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
+    collab_total = sum(x["vectors"] for x in collab_vectors.values())
     # D-102, D-107 (#209, #210). Unified memory policy formal replay.
     memory_policy = (ROOT / "formal/vectors/memory-policy-vectors.json").read_bytes()
     memory_policy_cases = json.loads(memory_policy)["vectors"]
@@ -292,7 +315,8 @@ def formal():
         raise ValueError("Incomplete or duplicate memory-policy replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + worker_total + len(memory_policy_cases) + 3),
+                               + worker_total + collab_total + len(memory_policy_cases) + 3),
+            "collaboration":collab_vectors,
             "worker":worker_vectors,
             "memoryPolicyVectors":len(memory_policy_cases), "memoryPolicySha256":sha256(memory_policy).hexdigest(),
             "hostVectors":count,
