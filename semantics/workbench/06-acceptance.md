@@ -228,6 +228,9 @@ R-2、R-3、R-6、R-7 的模型从上述输入独立推导决定。R-3、R-12 �
 | 契约修订、续跑、消项与交付比 | D-89、[#178](https://github.com/xnoetic/longe/issues/178) | 无冻结计划轮不提供 `amend_plan`；有冻结计划轮调用 `amend_plan` 经受信确认页核对理由与结构化 diff，批准后更新本轮契约与修订链且不改权限档位；后续轮默认不沿用旧计划，显式传 `continuePlanSeq` 可续跑；偏离人工归因与冷复核独立消项写入权威日志、绝不注入主会话上下文、绝不阻断发言；右侧栏「会话详情」正确投影有效交付与漂移事实 |
 | 钉固规范库与存储门禁收紧 | D-83、D-89、[#179](https://github.com/xnoetic/longe/issues/179) | 计划契约派生执行轮确实锁定并下发双链钉固规范；截断时块内逐文件列明状态与被截断章节大纲且根目录规范不归零；`longe-rules` 双链冲突确定性标出 `abstain` 不静默覆盖；指令健康页手动触发「规范冷体检」走零历史只读受信通道并附失效路径扫描；生产 `BuiltinServices` 强制绑定真实 `StorageHealth` |
 | 四机制形式化模型与红队探针 | D-89、[#180](https://github.com/xnoetic/longe/issues/180) | `Formal/TurnCheck.lean` 与 `Formal/ColdReview.lean` 过 `bash formal/gate/formal-gate.sh`（构建、穷尽向量回放、仅标准公理审计）；对抗性合成故障探针测试锁死全部已知绕过姿势 |
+| 回合退化守卫 | D-108、[#273](https://github.com/xnoetic/longe/issues/273) | `RepeatedCallGuard` / `ReasoningLoopGuard` / `RunawayArgsGuard` 在 `Longe.Agent.Core` 零宿主依赖纯函数覆盖连续相同命中、结果变化清零（轮询豁免）、失败报错不同不计、推理换说法不误伤、16 KiB 以下合法重复不误伤、阈值不可调低于默认；端到端回放覆盖 20 次同调用同结果停止并闭合工具对（含 `#64` 分段检查点续跑与「完全访问」）、流内取消推理复读与失控参数、三码不进自动重试与换来源、`STEP_LIMIT` 语义不变，配合成故障探针 |
+| 流式静默看门狗 | D-108、[#274](https://github.com/xnoetic/longe/issues/274) | 替身提供方回放验证流中途静默在阈值处报 `STREAM_IDLE` 且提示含具体秒数；持续有分片的长流超过 15 分钟不被误掐（60 分钟后备上限）；推理请求在 1 倍与 4 倍之间不超时、非推理超时；只发保活在主阈值超时、先保活后全静默在 30 秒短阈值超时；注入本机阻塞时钟时最多重上弦 3 次不判超时、不计 `Health.Failures` 并在 `Timing` 记阻塞时长，3 次后仍静默正常超时；无产出 `STREAM_IDLE` 按 R-9 重试、有产出绝不重发；高级设置安全范围与恢复默认校验通过，配合成故障探针 |
+| 重试分类补全 | D-108、[#275](https://github.com/xnoetic/longe/issues/275) | `ProviderErrorClass` 纯函数向量验证连接被拒与域名解析失败归 `UNREACHABLE`、连接中途重置仍为 `TRANSPORT`、带额度字样的 429/402/403 归 `QUOTA`、普通 429 仍为 `RATE_LIMIT` 并准确提取恢复时刻；回放验证端点不可达单次尝试零 `retry` 记录且智能路由组内立刻换来源；额度用尽单次尝试零重试、恢复时刻前不被路由选中且路由展示「到 X 点前不可用」；上游正文在日志、轨迹与界面零出现（R-8），配合成故障探针 |
 
 ## 本机 Agent（D-101）
 
