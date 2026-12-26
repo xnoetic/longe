@@ -8,6 +8,16 @@ const efforts={off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',x
 const allEfforts=Object.keys(efforts)
 export const effortName=e=>efforts[e]||e
 const protocols={'openai-completions':'OpenAI Chat Completions','anthropic-messages':'Anthropic Messages'}
+const egressTrustLevels={
+  'external-byok':'外部公开（仅带公开记忆）',
+  'standard-cloud':'企业/私有云（公开及内部）',
+  'internal-only':'本机/内网专有（含高敏）'
+}
+const egressTrustShort={
+  'external-byok':'外部公开',
+  'standard-cloud':'企业/私有云',
+  'internal-only':'本机/内网'
+}
 const strategies={
   auto:['自动','综合优先级、正在运行的任务和近期出错情况挑选，条件相近时沿用这段会话上次的来源。'],
   order:['按顺序用','总是先用排在最前面的，用不了才换下一个，恢复后换回来。'],
@@ -309,6 +319,9 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       titleRow.append(name,stateBadge)
       const meta=node('div',null,'mcHeadMeta')
       meta.append(node('span',host(p.baseUrl),'mcHost'),node('span','·','mcMetaSep'),node('span',protocols[p.api]||p.api))
+      if(p.egressTrustLevel){
+        meta.append(node('span','·','mcMetaSep'),node('span',egressTrustShort[p.egressTrustLevel]||p.egressTrustLevel,'mcTrustTag'))
+      }
       text.append(titleRow,meta)
       const more=iconButton('more','更多操作',()=>commandMenu(more,[
         p.suspended?['启用',()=>update({action:'suspend',route:p.route,enabled:true})]:
@@ -506,6 +519,8 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         const url=entry('服务地址',{value:p.profile?.baseURL||p.profile?.baseUrl||'',placeholder:p.defaultBaseUrl||'https://…/v1',mono:true})
         const api=picker('协议',Object.entries(protocols).map(([value,label])=>({value,label})),{value:p.api})
         const retries=picker('自动重试',[0,1,2,3,4,5].map(n=>({value:String(n),label:n?'最多 '+n+' 次':'不重试'})),{value:String(p.maxRetries)})
+        const currentTrust=p.egressTrustLevel||(p.isLoopback?'internal-only':'external-byok')
+        const trust=picker('出域信任级别',Object.entries(egressTrustLevels).map(([value,label])=>({value,label})),{value:currentTrust})
         const secret=entry('API 密钥',{type:'password',mono:true,placeholder:p.key==='saved'?'已保存，填写新的会替换':p.key==='none'?'本机服务通常不需要':'粘贴密钥'})
         const clear=textButton('清除密钥',async()=>{
           if(!await confirmSheet('清除「'+p.label+'」的密钥？','将从这台设备的安全存储移除密钥，正在使用它的任务会立即停止。','清除密钥'))return
@@ -523,7 +538,10 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         body.append(wrong,...(p.key==='none'?[...baseBlock,...keyBlock]:[...keyBlock,...baseBlock]))
         const pair=node('div',null,'mcPair')
         pair.append(field('协议',api),field('自动重试',retries))
-        body.append(pair)
+        body.append(pair,field('出域信任级别',trust,
+          p.isLoopback
+            ?'本机回环地址未显式配置时默认按「本机/内网专有」对待；若该端口实际代理到外部云端（如 LiteLLM Proxy），请显式下调为「外部公开」。'
+            :'远程服务默认按「外部公开」对待（仅携带公开记忆）；受信任的企业或私有云端点可显式标高。'))
         const buildProfile=()=>{
           const next=structuredClone(p.profile||{})
           const label=name.value.trim(),address=url.value.trim()
@@ -532,6 +550,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
           if(address)next.baseURL=address;else delete next.baseURL
           if(api.value!==p.api||next.api)next.api=api.value
           if(Number(retries.value)!==p.maxRetries)next.retryPolicy={mode:'normal',maxRetries:Number(retries.value)}
+          if(trust.value!==currentTrust||next.egressTrustLevel)next.egressTrustLevel=trust.value
           return next
         }
         let source=JSON.stringify(p.profile,null,2)

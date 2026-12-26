@@ -534,6 +534,9 @@ internal sealed class ProviderHub : IAsyncDisposable
                         baseUrl=p.EffectiveBaseUrl().AbsoluteUri,defaultBaseUrl=tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
                         baseUrlEditable=p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
                         maxRetries=p.MaxRetries,template=p.Template,suspended=p.Suspended,
+                        egressTrustLevel=Longe.Agent.Memory.DesktopEgressTrustMapper.FormatWireTrust(
+                            Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(p)),
+                        isLoopback=p.EffectiveBaseUrl().IsLoopback,
                         hasCustomModels=p.Models!=null,
                         hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
                         disableOverrideCount=p.DisabledModels.Count,
@@ -1129,6 +1132,7 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     private int Reserve=>Math.Max(1,Math.Min(model.MaxOutputTokens,Math.Min(65_536,model.ContextTokens/2)));
     internal string Id=>route.Route+"/"+model.Id;
     internal string Route=>route.Route;
+    internal ProviderProfile RouteProfile=>route;
     internal string RouteFingerprint=>route.Fingerprint;
     internal long KeyRevision=>keyRevision;
     internal string ModelId=>model.Id;

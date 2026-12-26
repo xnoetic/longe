@@ -5,8 +5,8 @@ using Longe.Core;
 
 namespace Longe.Host;
 
-// R-30, R-31, R-36. The owner's decisions about wiring, and one socket per window that carries calls between
-// application pages. A socket rather than a held response: a browser allows only a few of those per address,
+// R-30, R-31, R-36, R-39. The owner's decisions about wiring, and one socket per window that carries calls between
+// application pages, and from a page to its own worker. A socket rather than a held response: a browser allows only a few of those per address,
 // and every open window would take one.
 internal static class WiringRoutes
 {
@@ -94,7 +94,7 @@ internal static class WiringRoutes
                 if (message.Op == "attend") Attend(id,message);
                 else if (pages.TryGetValue(id,out var page)) Handle(id,page,message);
                 // A page that was refused or has just left. Its call never reached anyone.
-                else if (message.Op is "call" or "connections") outgoing.Writer.TryWrite(new("result",id,message.Id,Error:"DENIED"));
+                else if (message.Op is "call" or "connections" or "worker") outgoing.Writer.TryWrite(new("result",id,message.Id,Error:"DENIED"));
             }
         }
         finally
@@ -146,7 +146,12 @@ internal static class WiringRoutes
                     center.AnswerWiring(page,message.Id,Parse(message.Output));
                     break;
                 case "call":
-                    _ = CallAsync(id,page,message);
+                    _ = CallAsync(id,message,input =>
+                        center.CallWiringAsync(page,message.Interface ?? "",message.Operation ?? "",input,message.Connection));
+                    break;
+                // R-39. Its own worker, and only that one: there is nothing to name.
+                case "worker":
+                    _ = CallAsync(id,message,input => center.CallWorkerAsync(page,message.Operation ?? "",input));
                     break;
                 case "connections":
                     try
@@ -160,12 +165,11 @@ internal static class WiringRoutes
         }
 
         // R-36. Accepted here in order, then awaited apart from this window's other messages.
-        async Task CallAsync(string id, WiringPage page, Message message)
+        async Task CallAsync(string id, Message message, Func<JsonElement,Task<JsonElement>> ask)
         {
             try
             {
-                var input = Parse(message.Input) ?? throw new HostError("BAD_INPUT",400);
-                var output = await center.CallWiringAsync(page,message.Interface ?? "",message.Operation ?? "",input,message.Connection);
+                var output = await ask(Parse(message.Input) ?? throw new HostError("BAD_INPUT",400));
                 outgoing.Writer.TryWrite(new("result",id,message.Id,Output:output.GetRawText()));
             }
             catch (HostError error) { Refuse(id,message,error.Code); }

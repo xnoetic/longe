@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- D-99. Longe starts it on its own runtime. Only the assemblies go into the program archive. -->
+    <UseAppHost>false</UseAppHost>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The fold alone. The old plugin around it needs Cordis, which has no place in a worker. -->
+    <Compile Include="..\..\extensions\longe-plugin-meeting\MeetingProjectionFold.cs" Link="MeetingProjectionFold.cs" />
+    <ProjectReference Include="..\..\..\app-worker\Longe.AppWorker\Longe.AppWorker.csproj" />
+    <ProjectReference Include="..\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\Longe.Meeting.Contracts\Longe.Meeting.Contracts.csproj" />
+    <ProjectReference Include="..\Longe.Session.Projection\Longe.Session.Projection.csproj" />
+  </ItemGroup>
+</Project>

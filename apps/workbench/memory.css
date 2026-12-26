@@ -1,0 +1,123 @@
+/* M11 (#215), D-102. Personal & project memory inline notices and management dialog.
+   Strictly adheres to DESIGN.md typography & OKLCH/paper-ink tokens (light & dark). */
+
+#openMemory{position:relative;gap:5px;padding-inline:8px}
+#openMemory .memBadge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
+  border-radius:999px;background:color-mix(in srgb,var(--warning) 16%,transparent);color:var(--warning);
+  font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:1;font-variant-numeric:tabular-nums}
+#incognitoBadge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
+  background:var(--soft);border:1px solid var(--hair);color:var(--muted);
+  font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-tight);flex:none}
+
+/* Inline conversation memory bars (reference-only journal -> live resolved preview) */
+.memInline{margin:6px 0 8px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--sheet);font-size:var(--text-sm);line-height:var(--leading-ui)}
+.memInline.memQuiet{background:var(--sunken);border-color:var(--hair);color:var(--muted);padding:7px 11px;font-size:var(--text-xs)}
+.memInlineHead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px}
+.memInlineHead svg{width:15px;height:15px;color:var(--muted);flex:none}
+.memInlineTitle{font-size:var(--text-xs);font-weight:var(--weight-semibold);color:var(--ink)}
+.memInlineBody{color:var(--ink);font-size:var(--text-sm);line-height:var(--leading-ui);margin:2px 0 6px;overflow-wrap:anywhere}
+.memInlineReason{color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-ui);margin:0 0 6px;overflow-wrap:anywhere}
+.memInlineActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.memInlineActions button{min-height:28px;padding:0 9px;font-size:var(--text-xs)}
+
+.memTag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:5px;
+  background:var(--soft);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);
+  line-height:var(--leading-tight);font-variant-numeric:tabular-nums;white-space:nowrap}
+.memTag.memTagProject{color:var(--ink);background:color-mix(in srgb,var(--accent) 9%,var(--soft))}
+.memTag.memTagPinned{color:var(--positive);background:color-mix(in srgb,var(--positive) 12%,transparent)}
+.memTag.memTagSensHigh{color:var(--warning);background:color-mix(in srgb,var(--warning) 13%,transparent)}
+.memTag.memTagSensSecret{color:var(--accent);background:var(--tint)}
+
+.memExtWarn{display:flex;align-items:center;gap:6px;padding:5px 9px;margin:4px 0 6px;border-radius:7px;
+  border:1px solid color-mix(in srgb,var(--warning) 32%,transparent);
+  background:color-mix(in srgb,var(--warning) 11%,transparent);color:var(--warning);
+  font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-ui)}
+.memExtWarn svg{width:14px;height:14px;flex:none}
+
+/* Management & Pending Candidate Dialog */
+#memoryDialog{width:min(760px,calc(100% - 28px));max-height:min(86dvh,740px);padding:0;overflow:hidden;
+  display:flex;flex-direction:column}
+#memoryDialog:not([open]){display:none}
+.memDlgHead{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:14px 18px 10px;border-bottom:1px solid var(--hair);flex:none}
+.memDlgTitleGroup{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.memDlgTitleGroup h2{font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:var(--leading-tight)}
+.memDlgHeadActions{display:flex;align-items:center;gap:6px;flex:none}
+.memDlgTabs{padding:0 18px;gap:22px;flex:none;border-bottom:1px solid var(--hair)}
+.memDlgTabs button{height:38px;gap:6px;font-size:var(--text-sm)}
+.memTabCount{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
+  border-radius:999px;background:var(--soft);color:var(--muted);font-size:var(--text-xs);
+  font-weight:var(--weight-medium);line-height:1;font-variant-numeric:tabular-nums}
+.memTabCount.warn{background:color-mix(in srgb,var(--warning) 16%,transparent);color:var(--warning)}
+
+.memDlgBody{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 18px 18px;display:flex;flex-direction:column;gap:12px}
+.memNoticeBanner{padding:8px 11px;border-radius:8px;border:1px solid color-mix(in srgb,var(--warning) 30%,transparent);
+  background:color-mix(in srgb,var(--warning) 10%,var(--sheet));color:var(--warning);
+  font-size:var(--text-xs);line-height:var(--leading-ui)}
+.memStatusLine{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);margin:0}
+.memStatusLine:empty{display:none}
+.memStatusLine.error{color:var(--accent)}
+.memExportPanel{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--sunken)}
+.memExportHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.memExportHead strong{font-size:var(--text-sm);font-weight:var(--weight-medium)}
+
+/* Quota bar & controls */
+.memToolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.memFilters{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.memFilterBtn{min-height:28px;padding:0 9px;font-size:var(--text-xs);border:1px solid var(--hair);background:var(--paper);color:var(--muted);border-radius:7px}
+.memFilterBtn[aria-pressed=true]{background:var(--soft);border-color:var(--line);color:var(--ink);font-weight:var(--weight-medium)}
+.memSearch{flex:1 1 160px;max-width:240px;min-height:30px;padding:4px 9px;font-size:var(--text-xs);
+  border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink)}
+
+.memQuota{display:flex;flex-direction:column;gap:5px;padding:9px 12px;border:1px solid var(--hair);border-radius:9px;background:var(--sunken)}
+.memQuotaTop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+.memQuotaLabel{font-weight:var(--weight-medium);color:var(--ink)}
+.memQuotaNums{color:var(--muted)}
+.memQuotaTrack{height:5px;border-radius:999px;background:var(--soft);overflow:hidden}
+.memQuotaFill{display:block;height:100%;border-radius:999px;background:var(--ink);transition:width .16s cubic-bezier(.2,0,0,1)}
+.memQuota[data-level=warn] .memQuotaFill{background:var(--warning)}
+.memQuota[data-level=full] .memQuotaFill{background:var(--accent)}
+.memSettingsRow{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--hair);font-size:var(--text-xs)}
+.memToggleBtn{min-height:26px;padding:0 9px;font-size:var(--text-xs);border:1px solid var(--line);background:var(--sheet);border-radius:6px}
+.memToggleBtn[aria-checked=true]{border-color:color-mix(in srgb,var(--positive) 45%,var(--line));color:var(--positive)}
+
+/* Collapsible manual add / inline editor */
+.memFold{border:1px solid var(--hair);border-radius:9px;background:var(--paper)}
+.memFold>summary{display:flex;align-items:center;gap:6px;padding:8px 12px;font-size:var(--text-sm);
+  font-weight:var(--weight-medium);color:var(--ink);list-style:none}
+.memFold>summary::-webkit-details-marker{display:none}
+.memForm{padding:4px 12px 12px;display:flex;flex-direction:column;gap:9px;border-top:1px solid var(--hair)}
+.memForm textarea{min-height:68px;padding:8px 10px;font-size:var(--text-sm);line-height:var(--leading-ui);
+  border:1px solid var(--line);border-radius:7px;background:var(--sheet);resize:vertical}
+.memFormRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.memFormField{display:flex;flex-direction:column;gap:3px;flex:1 1 120px}
+.memFormField label{font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-medium)}
+.memFormField select{min-height:32px;padding:4px 8px;font-size:var(--text-xs);border:1px solid var(--line);
+  border-radius:7px;background:var(--sheet);color:var(--ink)}
+.memFormFoot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px}
+
+/* Hairline list of memories / candidates / archive batches */
+.memList{display:flex;flex-direction:column}
+.memRow{padding:11px 2px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:6px}
+.memRow:first-child{border-top:0}
+.memRowTop{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.memRowMeta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.memRowContent{font-size:var(--text-sm);line-height:var(--leading-ui);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.memRowSub{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.memRowActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.memRowActions button{min-height:28px;padding:0 8px;font-size:var(--text-xs)}
+.memRowActions .memDanger{color:var(--accent)}
+.memEmpty{padding:20px 8px;text-align:center;color:var(--muted);font-size:var(--text-sm);line-height:var(--leading-ui)}
+.memDiffBox{padding:8px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--warning) 32%,transparent);
+  background:color-mix(in srgb,var(--warning) 9%,var(--sheet));font-size:var(--text-xs);line-height:var(--leading-ui);
+  display:flex;flex-direction:column;gap:6px}
+.memExportPre{margin:0;padding:10px 12px;max-height:320px;overflow:auto;border:1px solid var(--hair);border-radius:8px;
+  background:var(--paper);font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);
+  white-space:pre-wrap;overflow-wrap:anywhere}
+
+@media(max-width:560px){
+  #memoryDialog{width:calc(100% - 14px);max-height:92dvh}
+  .memDlgHead{padding:12px 14px 8px}
+  .memDlgBody{padding:12px 14px 16px}
+}

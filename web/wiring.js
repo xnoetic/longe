@@ -1,6 +1,7 @@
-// R-31, R-36. One socket per window, opened only while a page here opens or wants interfaces. It tells the
-// Host which pages are there and carries their calls, answers and results. When it drops, the Host ends this
-// window's pages; they are announced again on the next connection. No call is ever repeated.
+// R-31, R-36, R-39. One socket per window, opened only while a page here opens or wants interfaces or has a
+// worker of its own to ask. It tells the Host which pages are there and carries their calls, answers and
+// results. When it drops, the Host ends this window's pages; they are announced again on the next connection.
+// No call is ever repeated.
 const NAME = /^[\w.@-]{1,200}$/
 const LIMIT = 64 * 1024
 const MAX_CALLS = 256
@@ -133,6 +134,12 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
           return Promise.reject(refusal('BAD_INPUT'))
         return request({ op: 'call', interface: name, operation, input: body, ...(connection ? { connection } : {}) })
       },
+      // R-39. This page's own worker. There is nobody to name and nothing to wire.
+      worker(operation, input = {}) {
+        const body = text(input)
+        if (typeof operation !== 'string' || !NAME.test(operation) || body === null) return Promise.reject(refusal('BAD_INPUT'))
+        return request({ op: 'worker', operation, input: body })
+      },
       connections(name) {
         if (typeof name !== 'string' || !NAME.test(name)) return Promise.reject(refusal('BAD_INPUT'))
         return request({ op: 'connections', interface: name })
@@ -168,7 +175,8 @@ export function relayWiring(page, data, reply) {
   if (!Number.isSafeInteger(data?.id)) return true
   if (!page) { reply({ error: 'INTERFACE_NOT_DECLARED' }); return true }
   const { interface: name, operation, input, connection } = data.text ?? {}
-  const answered = data.revision === 'connections' ? page.connections(name) : page.call(name, operation, input, connection)
+  const answered = data.revision === 'connections' ? page.connections(name) :
+    data.revision === 'worker' ? page.worker(operation, input) : page.call(name, operation, input, connection)
   answered.then(value => reply({ value }), error => reply({ error: error.code || 'UNAVAILABLE', interface: error.interface }))
   return true
 }

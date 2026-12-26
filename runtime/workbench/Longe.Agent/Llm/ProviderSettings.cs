@@ -23,7 +23,7 @@ internal sealed class ProviderSettings
     internal const int MaxRoutes=32, MaxModels=512;
     private static readonly string[] ProfileKeys=["kind","displayName","api","baseUrl","baseURL","headers","models",
         "modelMap","defaultMaxOutputTokens","defaultContextWindow","compat","modelCompat","retryPolicy",
-        "suspended","disabledModels","modelVisibility"];
+        "suspended","disabledModels","modelVisibility","egressTrustLevel"];
     private static readonly string[] ModelKeys=["id","name","description","contextWindow","maxTokens",
         "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended","defaultEnabled"];
     private static readonly string[] TemplateModelKeys=[..ModelKeys,"compat"];
@@ -286,13 +286,20 @@ internal sealed class ProviderSettings
         connection.Remove("disabledModels");
         connection.Remove("modelVisibility");
         connection.Remove("models");
+        Longe.Agent.Core.Ports.EgressTrustLevel? egressTrust=null;
+        if (node.TryGetProperty("egressTrustLevel",out var et) && et.ValueKind!=JsonValueKind.Null)
+        {
+            var rawTrust=et.ValueKind==JsonValueKind.String ? et.GetString() : null;
+            egressTrust=Longe.Agent.Memory.DesktopEgressTrustMapper.ParseWireTrust(rawTrust)
+                ?? throw Invalid("route "+route+" egressTrustLevel must be external-byok, standard-cloud, or internal-only");
+        }
         var profile=new ProviderProfile
         {
             Suspended=suspended,DisabledModels=disabled,ModelVisibility=visibility,
             Route=route,DisplayName=Text(node,"displayName",route),Kind=kind,Api=api,BaseUrl=baseUrl,Headers=headers,
             Models=models,ModelMap=map,DefaultContextWindow=contextWindow,DefaultMaxOutputTokens=maxOutput,
             Compat=node.TryGetProperty("compat",out var c) ? LlmCompat.Parse(c,route) : null,
-            ModelCompat=modelCompat,MaxRetries=retries,Template=template?.Id,
+            ModelCompat=modelCompat,MaxRetries=retries,Template=template?.Id,EgressTrustLevel=egressTrust,
             Fingerprint=Wire.Hash(Wire.Utf8.GetBytes(connection.ToJsonString()))
         };
         _=profile.EffectiveBaseUrl();
