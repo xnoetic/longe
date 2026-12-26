@@ -88,6 +88,8 @@ def unit():
     passed = check_trx("host.trx", 122)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     names = [row.attrib["testName"] for row in records]
+    if "Longe.Host.Tests.CenterScenarios.CA17_LostSessionReply_ReplaysOnlySanitizedReceipts" not in names:
+        raise ValueError("Missing CA-17 lost Host session reply")
     if sum(name.startswith("Longe.Host.Tests.ProjectPickerTests.") for name in names) < 12:
         raise ValueError("Missing desktop chooser contract cases")
     views = {name for name in names if name.startswith("Longe.Host.Tests.ViewWindowTests.")}
@@ -152,6 +154,9 @@ def workbench():
     passed = check_trx("workbench.trx", 490)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
+    for marker in ("CA15_", "CA16_", "CA17_", "CA18_CA19_", "CA20_"):
+        if not any(".CollaborationPr2Tests." + marker in name for name in names):
+            raise ValueError("Missing collaboration replay: " + marker)
     for case in ("CA5_DisjointCommitsActuallyOverlap", "CA6_KillOnlyCheckpointedExecutorThenTransferAndFenceLateWrite",
                  "CA4_ReplyLost_StaysUnknown_And_ReconcilesOnlyByOriginalProof"):
         if not any(name.endswith(".CollaborationPr1Tests." + case) for name in names):
