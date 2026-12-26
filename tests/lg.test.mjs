@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
 import { explainCalls, explainWorkers } from '../tools/lg/wiring.mjs'
 import { standIns } from '../tools/lg/desk.mjs'
+import { parseLifecycleArgs, parseLifecycleLine, readLifecycle } from '../tools/lg/lifecycle.mjs'
 
 const record = { port: 19231, instance: '9'.repeat(32) }
 const health = { ok: true, instance: record.instance, environment: 'development' }
@@ -323,6 +324,102 @@ test('R-6, R-40. why worker says how each background program stands, from the st
   const row = { user:{ name:'甲',publisher:'p',packageId:'a' },provider:{ name:'乙',publisher:'p',packageId:'b' },
     interface:'x.y@1',scope:['read'],code:'PROVIDER_STOPPED',reasons:[{ side:'provider',reason:'held',items:[] }],candidates:[] }
   assert.equal(explainCalls({ readable:true,rows:[row] }).detail[0].text,'提供方的后台程序起不来')
+})
+
+// Issue #280. Read-only ./lg lifecycle reads recent lines from Host API or offline host.lifecycle.
+test('Issue #280. lifecycle subcommand reads recent lines read-only, validates flags and never leaks profile paths', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-lifecycle-lg-'))
+  t.after(() => rmSync(dir, { recursive:true, force:true }))
+
+  // Missing profile / missing file stays read-only and creates nothing.
+  const empty = cli(dir, ['lifecycle'], 0)
+  assert.equal(empty.command, 'lifecycle')
+  assert.equal(empty.result.exists, false)
+  assert.equal(empty.result.total, 0)
+  assert.deepEqual(empty.result.entries, [])
+  assert.deepEqual(readdirSync(dir), [])
+
+  // Flag validation
+  assert.deepEqual(parseLifecycleArgs([]), { limit: 20, json: false })
+  assert.deepEqual(parseLifecycleArgs(['--tail', '5', '--json']), { limit: 5, json: true })
+  assert.deepEqual(parseLifecycleArgs(['--limit=12']), { limit: 12, json: false })
+  for (const bad of [['lifecycle','--tail','0'],['lifecycle','--tail','-1'],['lifecycle','--tail','abc'],
+    ['lifecycle','--limit','1001'],['lifecycle','--tail'],['lifecycle','--tail','5','--limit','5'],
+    ['lifecycle','--write'],['lifecycle','extra']])
+    assert.equal(cli(dir, bad, 2).code, 'USAGE')
+
+  // Prepare an offline owner-only profile with host.lifecycle
+  const profile = join(dir, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  writeFileSync(join(profile, '.longe-dev-v1'), 'longe-dev-v1\n', { mode: 0o600 })
+  writeFileSync(join(profile, 'owner.key'), token, { mode: 0o600 })
+  const lines = [
+    'timestamp=2026-12-26T09:00:00.000Z pid=1001 version=0.1.0 event=launch reason=user-open',
+    'timestamp=2026-12-26T09:01:00.000Z pid=1002 version=0.1.0 event=previous-exit-missing reason=missing-exit previous_pid=1001',
+    'timestamp=2026-12-26T09:01:00.005Z pid=1002 version=0.1.0 event=launch reason=crash-restart',
+    'timestamp=2026-12-26T09:05:00.000Z pid=1002 version=0.1.0 event=quit-requested reason=menu in_flight_count=2 in_flight_tasks=task01,task02',
+    'timestamp=2026-12-26T09:05:00.120Z pid=1002 version=0.1.0 event=exit reason=menu exit_code=0 in_flight_count=0',
+  ]
+  const lifecyclePath = join(profile, 'host.lifecycle')
+  writeFileSync(lifecyclePath, lines.join('\n') + '\n', { mode: 0o600 })
+
+  const all = cli(dir, ['lifecycle'], 0)
+  assert.equal(all.result.source, 'file')
+  assert.equal(all.result.exists, true)
+  assert.equal(all.result.total, 5)
+  assert.equal(all.result.entries.length, 5)
+  assert.equal(all.result.entries[1].previousPid, 1001)
+  assert.deepEqual(all.result.entries[3].inFlightTasks, ['task01', 'task02'])
+  assert.equal(all.result.entries[4].exitCode, 0)
+  assert.equal(JSON.stringify(all).includes(profile), false)
+
+  const tailed = cli(dir, ['lifecycle', '--tail', '2', '--json'], 0)
+  assert.equal(tailed.result.limit, 2)
+  assert.equal(tailed.result.total, 5)
+  assert.deepEqual(tailed.result.entries.map(e => e.event), ['quit-requested', 'exit'])
+
+  const limited = cli(dir, ['lifecycle', '--limit=3'], 0)
+  assert.equal(limited.result.limit, 3)
+  assert.deepEqual(limited.result.entries.map(e => e.event), ['launch', 'quit-requested', 'exit'])
+
+  // Online API path succeeds when Host responds, and rejects non-OFFLINE security errors without fallback.
+  const apiEntry = parseLifecycleLine(lines[0])
+  const online = await readLifecycle({
+    limit: 5,
+    profileHome: profile,
+    connectHost: async () => ({
+      api: async path => {
+        assert.equal(path, '/api/lifecycle?limit=5')
+        return { exists: true, limit: 5, total: 1, entries: [apiEntry] }
+      }
+    })
+  })
+  assert.equal(online.source, 'api')
+  assert.equal(online.entries.length, 1)
+  assert.equal(online.entries[0].event, 'launch')
+
+  // OFFLINE falls back to local file; security failures (e.g. INVALID_TARGET) are never hidden.
+  const offlineFallback = await readLifecycle({
+    limit: 2,
+    profileHome: profile,
+    connectHost: async () => { throw new (await import('../tools/lg/client.mjs')).Failure('OFFLINE', 3) }
+  })
+  assert.equal(offlineFallback.source, 'file')
+  assert.equal(offlineFallback.entries.length, 2)
+  await assert.rejects(readLifecycle({
+    limit: 2,
+    profileHome: profile,
+    connectHost: async () => { throw new (await import('../tools/lg/client.mjs')).Failure('INVALID_TARGET', 3) }
+  }), { code: 'INVALID_TARGET' })
+
+  // Security: unsafe permissions or symlink on host.lifecycle is refused as READ_ONLY.
+  chmodSync(lifecyclePath, 0o644)
+  assert.equal(cli(dir, ['lifecycle'], 1).code, 'READ_ONLY')
+  rmSync(lifecyclePath)
+  const decoy = join(dir, 'decoy.txt')
+  writeFileSync(decoy, lines[0] + '\n', { mode: 0o600 })
+  symlinkSync(decoy, lifecyclePath)
+  assert.equal(cli(dir, ['lifecycle'], 1).code, 'READ_ONLY')
 })
 
 // Host R-51..R-55 (#225). Offline & dev-profile Rearview CLI never contacts Host HTTP.

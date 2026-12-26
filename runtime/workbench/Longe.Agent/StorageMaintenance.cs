@@ -29,6 +29,30 @@ public sealed record StorageLiveState(
 
 public sealed partial class AgentDesk
 {
+    // Issue #280. Read-only, non-blocking-bounded snapshot of opaque in-flight task/job IDs
+    // for host.lifecycle quit attribution only. Never exposes prompts, titles or paths.
+    public string[] SnapshotInFlightTaskIds()
+    {
+        var entered = false;
+        try
+        {
+            Monitor.TryEnter(sync, TimeSpan.FromMilliseconds(200), ref entered);
+            if (!entered || deskState == DeskState.Disposed) return [];
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var job in active.Values)
+                if (!string.IsNullOrEmpty(job.Id)) ids.Add(job.Id);
+            foreach (var review in activeColdReviews.Values)
+                if (!string.IsNullOrEmpty(review.ReviewId)) ids.Add(review.ReviewId);
+            foreach (var verify in activeHostVerifies.Values)
+                if (!string.IsNullOrEmpty(verify.RunId)) ids.Add(verify.RunId);
+            return ids.Count == 0 ? [] : [.. ids.Order(StringComparer.Ordinal)];
+        }
+        finally
+        {
+            if (entered) Monitor.Exit(sync);
+        }
+    }
+
     public StorageLiveState InspectLiveStorage()
     {
         lock (sync)

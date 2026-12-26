@@ -11,9 +11,17 @@ try
     var home = DevelopmentProfile.Home();
     using var lease = DevelopmentProfile.Acquire(home);
     using var endpoint = new LocalEndpoint(home);
+    await using var health = new StorageHealth(home);
+    var lifecycle = new HostLifecycleLog(home, storage: health);
+    using var lifecycleSignals = HostLifecycleSignals.Attach(lifecycle);
+    lifecycle.RecordLaunch(HostLifecycleLog.ResolveLaunchReason(args));
+    var exitCode = 1;
+    var serverStarted = false;
+    using var exitRecord = lifecycle.DeferExit(() => (exitCode,
+        exitCode == 0 ? HostLifecycleLog.ReasonExitNormal
+        : serverStarted ? HostLifecycleLog.ReasonExitError : HostLifecycleLog.ReasonExitStartupFailed));
     var port = DevelopmentProfile.Port(home);
     var access = new LocalAccess(home, TimeProvider.System);
-    await using var health = new StorageHealth(home);
     using var rearview = new RearviewLedger(home, health);
     var bootTrail = rearview.Begin(RearviewWaypoint.HostBoot);
     try
@@ -22,6 +30,7 @@ try
     await runtime.StartAsync();
     var settings=new ShellSettings(home);
     var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir,rearview);
+    lifecycle.BindInFlightTasks(services.SnapshotInFlightTaskIds);
     services.Steward=()=>
     {
         try { return settings.Read().Steward; }
@@ -45,7 +54,7 @@ try
         borrowDesk:services.BorrowWorkbenchDesk);
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
-    await using var app = LocalServer.Create(access,port,health);
+    await using var app = LocalServer.Create(access,port,health,lifecycle);
     TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
     WiringRoutes.Map(app,access,center);
@@ -186,7 +195,8 @@ try
         return Results.Json(center.CloseView(viewId, input?.Reason));
     });
 
-    await LocalServer.RunAsync(app,access,endpoint);
+    await LocalServer.RunAsync(app,access,endpoint,lifecycleSignals,() => serverStarted = true);
+    exitCode = 0;
     return 0;
     }
     catch
