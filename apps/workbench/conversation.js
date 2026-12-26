@@ -207,10 +207,22 @@ function renderEvent(entry,replay=false){
       }
       block.append(list)
     } else block.append(node('p',e.text,'receiptSkip'))
-  } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
+  } else if(e.kind==='failed'){
+    const text=e.text&&e.text!=='执行中断。'?e.text:(e.detail||msg(e.code))
+    block.append(node('pre',text))
+    if(e.code==='UNREACHABLE'){
+      const act=node('div',null,'row original')
+      act.append(button('打开模型提供方',()=>present('models'),'outline'))
+      block.append(act)
+    }else if(e.code==='QUOTA'){
+      const act=node('div',null,'row original')
+      act.append(button('查看用量与额度',()=>present('usage'),'outline'))
+      block.append(act)
+    }
+  }
   else if(e.kind==='attemptFailed'){
     if(!e.text&&e.code==='CANCELLED')return
-    block.append(node('pre',e.text||msg(e.code)))
+    block.append(node('pre',e.text||e.detail||msg(e.code)))
   }
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))

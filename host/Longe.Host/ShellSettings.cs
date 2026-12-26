@@ -1,3 +1,4 @@
+using Longe.Agent.Core;
 using Longe.Core;
 using Longe.LocalStorage;
 
@@ -22,7 +23,21 @@ internal sealed record ShellPreferences(
     bool DeskHints=true,
     string Steward="longe",
     // R-50. What the owner does not want to be reminded of again. Marks computed in the window, never a title.
-    string[]? DeskPassed=null);
+    string[]? DeskPassed=null,
+    // D-108 (#273, #274). Advanced settings: degeneration guards (raise-only, non-disableable) and stream watchdog.
+    int RepeatedCallThreshold=AgentGuardSettings.DefaultRepeatedCallThreshold,
+    int ReasoningLoopMinSpan=AgentGuardSettings.DefaultReasoningLoopMinSpan,
+    int RunawayArgsWindow=AgentGuardSettings.DefaultRunawayArgsWindow,
+    int StreamIdleTimeoutSeconds=AgentGuardSettings.DefaultStreamIdleTimeoutSeconds,
+    int StreamAbsoluteTimeoutMinutes=AgentGuardSettings.DefaultStreamAbsoluteTimeoutMinutes)
+{
+    internal AgentGuardSettings ToGuardSettings()=>new AgentGuardSettings(
+        RepeatedCallThreshold,
+        ReasoningLoopMinSpan,
+        RunawayArgsWindow,
+        StreamIdleTimeoutSeconds,
+        StreamAbsoluteTimeoutMinutes).Normalize();
+}
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -41,7 +56,12 @@ internal sealed record ShellPreferencesPatch(
     bool? DeskHints=null,
     string? Steward=null,
     bool StewardConfirmed=false,
-    string? DeskPass=null);
+    string? DeskPass=null,
+    int? RepeatedCallThreshold=null,
+    int? ReasoningLoopMinSpan=null,
+    int? RunawayArgsWindow=null,
+    int? StreamIdleTimeoutSeconds=null,
+    int? StreamAbsoluteTimeoutMinutes=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -118,7 +138,12 @@ internal sealed class ShellSettings(string home)
                 patch.DeskHints ?? current.DeskHints,
                 nextSteward,
                 patch.DeskPass is not { } pass || current.DeskPassed?.Contains(pass)==true ? current.DeskPassed :
-                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass]);
+                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass],
+                patch.RepeatedCallThreshold ?? current.RepeatedCallThreshold,
+                patch.ReasoningLoopMinSpan ?? current.ReasoningLoopMinSpan,
+                patch.RunawayArgsWindow ?? current.RunawayArgsWindow,
+                patch.StreamIdleTimeoutSeconds ?? current.StreamIdleTimeoutSeconds,
+                patch.StreamAbsoluteTimeoutMinutes ?? current.StreamAbsoluteTimeoutMinutes);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
@@ -166,7 +191,10 @@ internal sealed class ShellSettings(string home)
         a.AutoCleanupArtifacts==b.AutoCleanupArtifacts &&
         a.DeskStyle==b.DeskStyle && a.DeskOpen==b.DeskOpen && a.DeskHints==b.DeskHints && a.Steward==b.Steward &&
         (a.DeskPassed ?? []).SequenceEqual(b.DeskPassed ?? []) &&
-        a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
+        a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes &&
+        a.RepeatedCallThreshold==b.RepeatedCallThreshold && a.ReasoningLoopMinSpan==b.ReasoningLoopMinSpan &&
+        a.RunawayArgsWindow==b.RunawayArgsWindow && a.StreamIdleTimeoutSeconds==b.StreamIdleTimeoutSeconds &&
+        a.StreamAbsoluteTimeoutMinutes==b.StreamAbsoluteTimeoutMinutes;
 
     private static bool Valid(ShellPreferences value) =>
         value.ThemeMode is null or "light" or "dark" or "system" &&
@@ -175,6 +203,8 @@ internal sealed class ShellSettings(string home)
         value.TerminalFontSize is >=12 and <=16 &&
         value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo" &&
         value.Steward is "longe" or "codex" or "claude" or "pi" &&
+        AgentGuardSettings.IsValid(value.RepeatedCallThreshold,value.ReasoningLoopMinSpan,
+            value.RunawayArgsWindow,value.StreamIdleTimeoutSeconds,value.StreamAbsoluteTimeoutMinutes) &&
         (value.DeskPassed==null || value.DeskPassed.Length<=MaxPassed &&
             value.DeskPassed.All(p=>p is {Length:14} && p.All(char.IsAsciiHexDigitLower))) &&
         (value.UserInstructionsDir==null || (value.UserInstructionsDir.Length<=1024 &&

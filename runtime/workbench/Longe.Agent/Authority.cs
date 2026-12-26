@@ -612,7 +612,8 @@ public sealed partial class AgentDesk
             }
             execFingerprint=Wire.Digest(new {s.Id,execReqId,decision=wait.Id,digest=wait.ProjectPlanDigest,nextMode,s.Model});
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
-                project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord);
+                project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord,
+                guardSettings:binding.GuardSettings?.Invoke());
             execSummary=Prepare(execJob,view,ignoreBusy:true);
             execModel.Preflight(execJob.NextTurn());
         }

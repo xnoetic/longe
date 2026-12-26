@@ -21,13 +21,21 @@ internal sealed record Turn(string Session,string Task,string Step,Stage Stage,s
     internal Longe.Agent.Core.Ports.SensitivityLevel? CacheRetryWatermark { get; init; }
 }
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
-    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
-internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null) : Exception(code)
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,
+    [property:System.Text.Json.Serialization.JsonIgnore] long? LocalStallMs=null);
+internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null,
+    string? detail=null,DateTimeOffset? resetAt=null,int? idleSeconds=null,bool localStall=false,
+    long? localStallMs=null) : Exception(code)
 {
     internal string Code { get; }=code;
     internal bool Settled=>settled;
     internal TimeSpan? RetryAfter=>after;
     internal Usage? Usage=>usage;
+    internal string? Detail=>detail;
+    internal DateTimeOffset? ResetAt=>resetAt;
+    internal int? IdleSeconds=>idleSeconds;
+    internal bool LocalStall=>localStall;
+    internal long? LocalStallMs=>localStallMs;
 }
 
 internal interface IModel
@@ -397,12 +405,14 @@ internal static class Contracts
         }
     }
 
-    // A02/A11. Unknown use or unknown effects never reach the retry classifier.
+    // A02/A11, D-108 (#273, #274, #275). Unknown use or unknown effects never reach the retry classifier.
+    // LOOP_REPEATED_CALL, LOOP_REASONING, LOOP_TOOL_INPUT, UNREACHABLE, and QUOTA are intentionally excluded.
+    // STREAM_IDLE retries only when settled == true (!emitted), per R-9.
     internal static TimeSpan? Backoff(ModelError error,int attempt,bool enabled,double jitter)
     {
         if (!enabled || !error.Settled || attempt is <1 or >5 ||
             error.Code is not ("EMPTY_RESPONSE" or "INVALID_TOOL_ARGUMENTS" or "RATE_LIMIT" or
-                "SERVER" or "TIMEOUT" or "TRANSPORT")) return null;
+                "SERVER" or "TIMEOUT" or "STREAM_IDLE" or "TRANSPORT")) return null;
         if (error.RetryAfter is { } after && after>=TimeSpan.Zero)
             return after.TotalSeconds>10 ? null : after;
         return TimeSpan.FromMilliseconds(Math.Min(10000,500*(1<<(attempt-1))*(.9+.2*Math.Clamp(jitter,0,1))));

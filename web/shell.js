@@ -463,10 +463,11 @@ function renderConnection() {
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null,
-  deskStyle:'lacquer',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe'}
+  deskStyle:'lacquer',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe',
+  repeatedCallThreshold:20,reasoningLoopMinSpan:4000,runawayArgsWindow:16384,streamIdleTimeoutSeconds:60,streamAbsoluteTimeoutMinutes:60}
 // The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
-// Neither do the marks of reminders the owner turned down (R-50).
-const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,deskPassed:_marks,...rest}=preferences;return rest}
+// Neither do the marks of reminders the owner turned down (R-50), nor host runtime guard thresholds (D-108).
+const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,deskPassed:_marks,repeatedCallThreshold:_g1,reasoningLoopMinSpan:_g2,runawayArgsWindow:_g3,streamIdleTimeoutSeconds:_g4,streamAbsoluteTimeoutMinutes:_g5,...rest}=preferences;return rest}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -829,7 +830,12 @@ function applyPreferences(value) {
     deskOpen:value.deskOpen!==false,
     deskHints:value.deskHints!==false,
     deskPassed:Array.isArray(value.deskPassed)?value.deskPassed:[],
-    steward:value.steward || 'longe'
+    steward:value.steward || 'longe',
+    repeatedCallThreshold:Number.isInteger(value.repeatedCallThreshold)?Math.max(20,value.repeatedCallThreshold):20,
+    reasoningLoopMinSpan:Number.isInteger(value.reasoningLoopMinSpan)?Math.max(4000,value.reasoningLoopMinSpan):4000,
+    runawayArgsWindow:Number.isInteger(value.runawayArgsWindow)?Math.max(16384,value.runawayArgsWindow):16384,
+    streamIdleTimeoutSeconds:Number.isInteger(value.streamIdleTimeoutSeconds)?value.streamIdleTimeoutSeconds:60,
+    streamAbsoluteTimeoutMinutes:Number.isInteger(value.streamAbsoluteTimeoutMinutes)?value.streamAbsoluteTimeoutMinutes:60
   }
   if (preferences.themeMode && preferences.themeMode!==themeMode) setThemeMode(preferences.themeMode)
   season.setVisible(preferences.showLandscape)
@@ -1892,6 +1898,11 @@ async function scoped(target,payload,data) {
   }
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
+    if (op==='usage') {
+      if (!valid || target!==homePage() || target.pane.hidden || document.querySelector('dialog[open]')) throw failure('DENIED')
+      settingsPage.open('usage', { trigger: el('openUsage') })
+      return true
+    }
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
         !['agent','materials','model','models','editor','review','publication','project','access','material','file','export','coldReview','hostVerify','normsCheckup'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''

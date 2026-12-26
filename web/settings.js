@@ -32,6 +32,11 @@ const SEARCH_CATALOG = [
   { id: 'rail-grouping', tab: 'general', title: '会话分组方式', section: '会话列表', keywords: '项目 项目树 单列表 分组 侧栏' },
   { id: 'rail-sorting', tab: 'general', title: '会话排序方式', section: '会话列表', keywords: '排序 最近更新 创建时间 手动 拖动' },
   { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
+  { id: 'guard-repeated-call', tab: 'general', title: '同调用同结果退化守卫阈值', section: '高级设置 · 回合退化守卫', keywords: '高级 退化 守卫 空转 重复调用 20 loop guard repeated' },
+  { id: 'guard-reasoning-span', tab: 'general', title: '推理逐字复读跨度阈值', section: '高级设置 · 回合退化守卫', keywords: '高级 退化 守卫 推理 复读 4000 reasoning loop' },
+  { id: 'guard-runaway-args', tab: 'general', title: '工具参数失控尾部窗口', section: '高级设置 · 回合退化守卫', keywords: '高级 退化 守卫 参数 失控 重复 16384 runaway args' },
+  { id: 'stream-idle-timeout', tab: 'general', title: '流式基础静默超时（秒）', section: '高级设置 · 流式静默看门狗', keywords: '高级 流式 静默 看门狗 超时 60 推理 240 stream idle watchdog timeout' },
+  { id: 'stream-absolute-timeout', tab: 'general', title: '单次流式后备上限（分钟）', section: '高级设置 · 流式静默看门狗', keywords: '高级 流式 后备 上限 60 分钟 长回答 stream absolute timeout' },
   { id: 'theme-mode', tab: 'appearance', title: '主题模式（浅色 / 深色 / 跟随系统）', section: '主题模式', keywords: '深色 浅色 暗黑 夜间 日间 跟随系统 宣纸清琉 月夜青墨 dark light system theme' },
   { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
   { id: 'show-solar-term-name', tab: 'appearance', title: '显示节气名称', section: '二十四节气画景', keywords: '左上角 二十四节气 节气名称 转盘 solar term' },
@@ -229,6 +234,9 @@ export function createSettingsPage(ctx) {
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
+  let advancedOpen = false
+  let advancedNotice = ''
+  let advancedNoticeBad = false
   let highlightTimer = 0
   let jumpRaf = 0
 
@@ -434,6 +442,11 @@ export function createSettingsPage(ctx) {
       if (!isOpen || activeTab !== entry.tab) return
       const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
       if (!target) return
+      const fold = target.closest('details')
+      if (fold) {
+        fold.open = true
+        if (fold.classList.contains('spAdvancedFold')) advancedOpen = true
+      }
       target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       target.classList.add('spHighlight')
       clearTimeout(highlightTimer)
@@ -713,11 +726,197 @@ export function createSettingsPage(ctx) {
       row({ id: 'user-instructions-dir', title: '用户级指令目录', hint: instrHint, control: instrControls, wrap: true })
     ))
 
+    // 4. D-108 (#273, #274). Advanced settings: turn degeneration guards (raise-only, never disableable) + stream watchdog.
+    const GUARD_DEFAULTS = {
+      repeatedCallThreshold: 20,
+      reasoningLoopMinSpan: 4000,
+      runawayArgsWindow: 16384,
+      streamIdleTimeoutSeconds: 60,
+      streamAbsoluteTimeoutMinutes: 60
+    }
+    const curRepeated = Math.max(GUARD_DEFAULTS.repeatedCallThreshold, Number(prefs.repeatedCallThreshold) || GUARD_DEFAULTS.repeatedCallThreshold)
+    const curReasoning = Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, Number(prefs.reasoningLoopMinSpan) || GUARD_DEFAULTS.reasoningLoopMinSpan)
+    const curRunaway = Math.max(GUARD_DEFAULTS.runawayArgsWindow, Number(prefs.runawayArgsWindow) || GUARD_DEFAULTS.runawayArgsWindow)
+    const curIdle = Number(prefs.streamIdleTimeoutSeconds) || GUARD_DEFAULTS.streamIdleTimeoutSeconds
+    const curAbsolute = Number(prefs.streamAbsoluteTimeoutMinutes) || GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
+    const keepaliveSecs = Math.max(10, Math.min(Math.max(10, curIdle - 5), Math.floor(curIdle / 2)))
+
+    function numField({ id, label, value, min, max, step = 1, unit, floorOnly = false, onCommit }) {
+      const wrap = node('div', null, 'spNumField')
+      const input = node('input', null, 'uiInput spNumInput')
+      input.type = 'number'
+      input.id = id
+      input.inputMode = 'numeric'
+      input.min = String(min)
+      input.max = String(max)
+      input.step = String(step)
+      input.value = String(value)
+      input.setAttribute('aria-label', label)
+      const commit = () => {
+        const raw = Number(input.value.trim())
+        if (!Number.isInteger(raw)) {
+          input.value = String(value)
+          advancedNotice = `${label}须填写整数。`
+          advancedNoticeBad = true
+          if (isOpen && activeTab === 'general') renderActiveTab()
+          return
+        }
+        if (raw < min || raw > max) {
+          input.value = String(value)
+          advancedNotice = floorOnly
+            ? `${label}不可低于默认值 ${min}（最大 ${max}），且不可关闭。`
+            : `${label}须在 ${min} 至 ${max} ${unit}之间。`
+          advancedNoticeBad = true
+          if (isOpen && activeTab === 'general') renderActiveTab()
+          return
+        }
+        if (raw === value) return
+        advancedNotice = ''
+        advancedNoticeBad = false
+        onCommit(raw)
+      }
+      input.addEventListener('change', commit)
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) {
+          e.preventDefault()
+          input.blur()
+        }
+      })
+      wrap.append(input, node('span', unit, 'spNumUnit'))
+      return wrap
+    }
+
+    const atGuardDefaults =
+      curRepeated === GUARD_DEFAULTS.repeatedCallThreshold &&
+      curReasoning === GUARD_DEFAULTS.reasoningLoopMinSpan &&
+      curRunaway === GUARD_DEFAULTS.runawayArgsWindow &&
+      curIdle === GUARD_DEFAULTS.streamIdleTimeoutSeconds &&
+      curAbsolute === GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
+
+    const resetAdvBtn = actionBtn('恢复默认', () => {
+      advancedNotice = ''
+      advancedNoticeBad = false
+      savePref({ ...GUARD_DEFAULTS }, '已恢复高级设置的默认阈值。')
+    }, 'secondary', null, 'resetAdvancedGuards')
+    resetAdvBtn.disabled = atGuardDefaults
+
+    const advFold = node('details', null, 'spAdvancedFold')
+    advFold.id = 'advancedSettingsFold'
+    advFold.open = advancedOpen
+    advFold.addEventListener('toggle', () => { advancedOpen = advFold.open })
+
+    const advSummary = node('summary', null, 'spAdvancedSummary')
+    const advSumText = node('div', null, 'spRowText')
+    advSumText.append(
+      node('span', '高级设置', 'spRowTitle'),
+      node('span', '回合退化守卫（仅可调高、不可关闭）与流式静默看门狗', 'spRowHint')
+    )
+    advSummary.append(advSumText, svgUse('chevron-down'))
+
+    const advBody = node('div', null, 'spAdvancedBody')
+    advBody.append(
+      node('div', '回合退化守卫（不可关闭，仅允许调高；完全访问下同样生效）', 'spAdvSubhead'),
+      row({
+        id: 'guard-repeated-call',
+        title: '同调用同结果次数阈值',
+        hint: `默认 ${GUARD_DEFAULTS.repeatedCallThreshold} 次（下限 20，上限 200，不可关闭）。连续以相同参数调用同一工具并得到相同结果时停下。`,
+        control: numField({
+          id: 'guardRepeatedCallInput',
+          label: '同调用同结果次数阈值',
+          value: curRepeated,
+          min: GUARD_DEFAULTS.repeatedCallThreshold,
+          max: 200,
+          step: 1,
+          unit: '次',
+          floorOnly: true,
+          onCommit: v => savePref({ repeatedCallThreshold: Math.max(GUARD_DEFAULTS.repeatedCallThreshold, v) }, '已保存同调用同结果阈值。')
+        })
+      }),
+      row({
+        id: 'guard-reasoning-span',
+        title: '推理逐字复读最小跨度',
+        hint: `默认 ${GUARD_DEFAULTS.reasoningLoopMinSpan} 字符（下限 4000，上限 32000，不可关闭）。仅认尾部逐字重复且至少 4 遍，换说法不误伤。`,
+        control: numField({
+          id: 'guardReasoningSpanInput',
+          label: '推理逐字复读最小跨度',
+          value: curReasoning,
+          min: GUARD_DEFAULTS.reasoningLoopMinSpan,
+          max: 32000,
+          step: 500,
+          unit: '字符',
+          floorOnly: true,
+          onCommit: v => savePref({ reasoningLoopMinSpan: Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, v) }, '已保存推理复读跨度阈值。')
+        })
+      }),
+      row({
+        id: 'guard-runaway-args',
+        title: '工具参数失控尾部窗口',
+        hint: `默认 ${GUARD_DEFAULTS.runawayArgsWindow} 字符（16 KiB，下限 16384，上限 131072，不可关闭）。尾部完全由长度 ≤256 字符单元重复构成时取消流。`,
+        control: numField({
+          id: 'guardRunawayArgsInput',
+          label: '工具参数失控尾部窗口',
+          value: curRunaway,
+          min: GUARD_DEFAULTS.runawayArgsWindow,
+          max: 131072,
+          step: 1024,
+          unit: '字符',
+          floorOnly: true,
+          onCommit: v => savePref({ runawayArgsWindow: Math.max(GUARD_DEFAULTS.runawayArgsWindow, v) }, '已保存参数失控窗口阈值。')
+        })
+      }),
+      node('div', '流式静默看门狗', 'spAdvSubhead'),
+      row({
+        id: 'stream-idle-timeout',
+        title: '基础分片静默阈值',
+        hint: `默认 60 秒（安全范围 15–600 秒）。开启推理自动 4 倍（当前 ${curIdle * 4} 秒）；见过保活后全静默按 ${keepaliveSecs} 秒判死连接。`,
+        control: numField({
+          id: 'streamIdleTimeoutInput',
+          label: '基础分片静默阈值',
+          value: curIdle,
+          min: 15,
+          max: 600,
+          step: 5,
+          unit: '秒',
+          onCommit: v => savePref({ streamIdleTimeoutSeconds: v }, '已保存流式基础静默阈值。')
+        })
+      }),
+      row({
+        id: 'stream-absolute-timeout',
+        title: '单次流式后备上限',
+        hint: '默认 60 分钟（安全范围 15–240 分钟）。持续收到数据分片的长回答在上限内不会被掐断。',
+        control: numField({
+          id: 'streamAbsoluteTimeoutInput',
+          label: '单次流式后备上限',
+          value: curAbsolute,
+          min: 15,
+          max: 240,
+          step: 5,
+          unit: '分钟',
+          onCommit: v => savePref({ streamAbsoluteTimeoutMinutes: v }, '已保存单次流式后备上限。')
+        })
+      })
+    )
+    if (advancedNotice) {
+      const note = node('p', advancedNotice, 'spStatusNote' + (advancedNoticeBad ? ' bad' : ''))
+      note.id = 'advancedSettingsNotice'
+      note.setAttribute('role', advancedNoticeBad ? 'alert' : 'status')
+      advBody.append(note)
+    }
+    const advFoot = node('div', null, 'spAdvFoot')
+    advFoot.append(
+      node('span', '以上守卫不可关闭，改动自下一轮请求立即生效。', 'spRowHint'),
+      resetAdvBtn
+    )
+    advBody.append(advFoot)
+    advFold.append(advSummary, advBody)
+    const advSection = section('高级设置', card(advFold))
+
     contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入、会话列表与用户级指令偏好。所有改动立即保存到本机配置。'),
+      pageHeader('通用', '调整消息输入、会话列表、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
       inputSection,
       railSection,
-      instrSection
+      instrSection,
+      advSection
     )
   }
 

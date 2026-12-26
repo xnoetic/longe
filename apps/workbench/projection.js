@@ -89,8 +89,10 @@ function buildTrace(events,s){
         request.phase=k==='settled'?'收到回复':e.code==='MODEL_NOT_STARTED'?'尚未发送':
           e.code==='MODEL_OUTCOME_UNKNOWN'?'结果未知':e.code==='CANCELLED'?'已停止':'中断'
         request.code=e.code
+        request.detail=e.detail||null
+        request.resetAt=e.resetAt||null
         request.local=e.code==='LOCAL_BYTES'||request.local
-        request.text=e.text||request.phase
+        request.text=e.text||e.detail||request.phase
         if(request.usage)latest=request
       }
       continue
@@ -168,7 +170,7 @@ function buildTrace(events,s){
     }else if(['approvedPlan','revisePlan','projectPlanReview','projectPlanAccepted','reviseProjectPlan','projectPlanAmendReview','projectPlanAmended','reviseProjectPlanAmend','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
-        e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code})
+        e.text||e.detail||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code,detail:e.detail||null,resetAt:e.resetAt||null})
     }
     if(turn && endedPhases.has(e.phase)){
       turn.end=entry.time;turn.boundary=entry.seq;turn.phase=e.phase

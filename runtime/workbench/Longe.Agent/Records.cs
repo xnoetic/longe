@@ -24,6 +24,8 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     // desk. Only the Host fills these in, and only for the bundled workbench.
     public Func<IReadOnlyCollection<string>>? RunningApps { get; init; }
     public Func<string?>? Steward { get; init; }
+    // D-108 (#273, #274). Live runtime guard & stream watchdog thresholds from Host trusted settings.
+    public Func<Longe.Agent.Core.AgentGuardSettings>? GuardSettings { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.
@@ -99,7 +101,7 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 internal sealed record RequestInfo(Stage Stage, string Label, string Destination, bool External,
     string Instruction, string[] Tools, int Capacity, int Reserve, int MaxInput,
     int EstimatedInput, int MessageCount, string? TargetId=null, string[]? Instructions=null);
-internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
+internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null, long? LocalStallMs=null);
 internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
 internal sealed record ProjectRelation(string Parent,string Child,int Distance);
 internal sealed record Note(string Kind, string Text="", string? Task=null, JobState? Phase=null,
@@ -129,7 +131,10 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     bool? Incognito=null,
     Longe.Agent.Core.Ports.SensitivityLevel? Watermark=null,
     Longe.Agent.Core.Memory.MemorySnapshotRef[]? MemorySnapshot=null,
-    MemoryNoticeRecord? MemoryNotice=null);
+    MemoryNoticeRecord? MemoryNotice=null,
+    // D-108 (#273, #274, #275). Closed-set Longe-formatted summary & optional quota recovery time (NEVER upstream raw text, R-8).
+    string? Detail=null,
+    DateTimeOffset? ResetAt=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,

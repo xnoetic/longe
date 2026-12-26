@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -54,6 +55,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly CacheControlRejectionCache cacheControlRejections=new();
     private readonly Dictionary<string,HashSet<string>> routeFingerprints=new(StringComparer.Ordinal);
     private readonly TimeProvider clock;
+    private readonly LocalStallMonitor stallMonitor;
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
     // D-41. Keys saved before the settings moved here stay where the device keeps them. Route to place.
@@ -69,9 +71,13 @@ internal sealed class ProviderHub : IAsyncDisposable
     private string PlacesFile=>Path.Combine(folder,"provider-key-places.json");
 
     internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null,TimeProvider? time=null,
-        Func<string,IDeviceSecret>? earlierSecrets=null)
+        Func<string,IDeviceSecret>? earlierSecrets=null,HttpMessageHandler? httpHandler=null,
+        LocalStallMonitor? stallMonitor=null)
     {
         clock=time ?? TimeProvider.System;
+        this.stallMonitor=stallMonitor ?? (time==null || ReferenceEquals(time,TimeProvider.System)
+            ? LocalStallMonitor.Shared
+            : new LocalStallMonitor(clock,autoStart:false));
         app=binding;
         folder=app.Providers==null ? Own(app.Store) : Wire.Absolute(app.Providers.Folder);
         // The publisher of the bundled workbench is not part of the shared place. Other apps keep theirs.
@@ -79,13 +85,34 @@ internal sealed class ProviderHub : IAsyncDisposable
         vault=secrets ?? (route=>Device(Place(owner,folder,route)));
         earlier=earlierSecrets ?? (secrets==null ? Device : _=>throw new DeskError("KEYCHAIN"));
         vaultAvailable=secrets!=null || vault("probe").Available;
-        http=new HttpClient(new SocketsHttpHandler
+        http=new HttpClient(httpHandler ?? new SocketsHttpHandler
         {
             AllowAutoRedirect=false,UseCookies=false,UseProxy=false,MaxResponseHeadersLength=64,
             ConnectTimeout=TimeSpan.FromSeconds(15),PooledConnectionLifetime=TimeSpan.FromMinutes(2),
             AutomaticDecompression=DecompressionMethods.None
         }) { Timeout=Timeout.InfiniteTimeSpan };
         Load();
+    }
+
+    private AgentGuardSettings CurrentGuards()=>(app.GuardSettings?.Invoke() ?? AgentGuardSettings.Default).Normalize();
+
+    internal int HealthFailuresOf(string id)
+    {
+        lock (gate) return health.TryGetValue(id,out var h) ? h.Failures : 0;
+    }
+
+    internal static string FormatQuotaDetail(DateTimeOffset? resetAt,TimeProvider clock)
+    {
+        if (resetAt is { } at)
+        {
+            var local=TimeZoneInfo.ConvertTime(at,clock.LocalTimeZone);
+            var nowLocal=clock.GetLocalNow();
+            var when=local.Date==nowLocal.Date
+                ? local.ToString("HH:mm",CultureInfo.InvariantCulture)
+                : local.ToString("M月d日 HH:mm",CultureInfo.InvariantCulture);
+            return $"额度已用尽，约 {when} 恢复。可在「用量与额度」查看详情。";
+        }
+        return "额度已用尽，已冷却约 10 分钟。可在「用量与额度」查看详情。";
     }
 
     private static string Own(string store)=>Path.Combine(Wire.Absolute(store),"connection");
@@ -338,8 +365,10 @@ internal sealed class ProviderHub : IAsyncDisposable
         if (sources.FirstOrDefault(x=>x.Id==s.Id) is not { } live) return new SourceFacts("unavailable");
         if (skipDisabled && IsDisabled(live)) return new SourceFacts("disabled");
         var known=health.GetValueOrDefault(s.Id);
+        var block=BlockOf(live);
+        var until=block!=null && known?.Until is { } u && u>clock.GetUtcNow() ? u : (DateTimeOffset?)null;
         var wanted=string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort : effort;
-        return new SourceFacts(BlockOf(live),known?.Until,known?.Running ?? 0,known?.Failures ?? 0,
+        return new SourceFacts(block,until,known?.Running ?? 0,known?.Failures ?? 0,
             (long)bytes+live.Profile.Reserve<=live.Profile.Capacity && bytes<=live.Profile.MaxInput,
             wanted==null || live.SupportsEffort(wanted));
     }).ToArray();
@@ -363,9 +392,16 @@ internal sealed class ProviderHub : IAsyncDisposable
             if (!keys.Contains(source.Route) && !Keyless(live)) return "noKey";
             return health.TryGetValue(source.Id,out var h) && h.Until>clock.GetUtcNow() ? h.Code switch
             {
-                "RATE_LIMIT"=>"limited","AUTH" or "FORBIDDEN"=>"refused","MODEL"=>"notFound",_=>"unstable"
+                "QUOTA"=>"quota","RATE_LIMIT"=>"limited","UNREACHABLE"=>"unreachable",
+                "AUTH" or "FORBIDDEN"=>"refused","MODEL"=>"notFound",_=>"unstable"
             } : null;
         }
+    }
+
+    internal DateTimeOffset? BlockUntil(RouteModel source)
+    {
+        lock (gate)
+            return health.TryGetValue(source.Id,out var h) && h.Until>clock.GetUtcNow() ? h.Until : null;
     }
 
     internal bool IsDisabled(RouteModel model)
@@ -432,17 +468,23 @@ internal sealed class ProviderHub : IAsyncDisposable
             h.Running=Math.Max(0,h.Running-1);
             if (!liveMatches) return;
             if (error==null) { h.Failures=0; h.Code=null; h.Until=null; return; }
+            // D-108 (#274): Local threadpool/event-loop stall never increments provider Health.Failures or cools down healthy sources.
+            if (error.LocalStall) return;
+            var now=clock.GetUtcNow();
             TimeSpan? rest=error.Code switch
             {
+                "QUOTA"=>error.ResetAt is { } resetAt && resetAt>now && resetAt-now<=TimeSpan.FromDays(31)
+                    ? resetAt-now
+                    : TimeSpan.FromMinutes(10),
                 "RATE_LIMIT"=>error.RetryAfter is { } wait && wait>TimeSpan.Zero && wait<TimeSpan.FromDays(1) ? wait : TimeSpan.FromMinutes(1),
-                "SERVER" or "TIMEOUT" or "TRANSPORT"=>TimeSpan.FromSeconds(30),
+                "SERVER" or "TIMEOUT" or "STREAM_IDLE" or "TRANSPORT" or "UNREACHABLE"=>TimeSpan.FromSeconds(30),
                 "AUTH" or "FORBIDDEN" or "MODEL"=>TimeSpan.FromMinutes(10),
                 _=>null
             };
             if (rest==null) return;
             h.Failures++;
             h.Code=error.Code;
-            h.Until=clock.GetUtcNow()+rest;
+            h.Until=now+rest;
         }
     }
 
@@ -481,7 +523,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                     id=s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
                     name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
                     efforts=live?.Descriptor.ReasoningEfforts ?? [],
-                    block=live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live)
+                    block=live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live),
+                    until=live==null || IsDisabled(live) ? null : BlockUntil(live)
                 };
             }),
             hours=group.Hours.Select(h=>new {h.From,h.To,h.Days,h.Group,name=settings.Group(h.Group)?.Name}),
@@ -889,38 +932,49 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         if (response.StatusCode==HttpStatusCode.OK) return false;
         var status=(int)response.StatusCode;
-        var code=status switch
-        {
-            401=>"AUTH",403=>"FORBIDDEN",404=>"MODEL",408=>"TIMEOUT",429=>"RATE_LIMIT",>=300 and <400=>"REDIRECT",
-            >=500=>"SERVER",_=>"MODEL_ERROR"
-        };
-        if (code=="MODEL_ERROR" && status is 400 or 422)
+        string? bodyPrefix=null;
+        // R-8, R-9, #227, D-108 (#275): read at most 4 KiB on 400/402/403/422/429 strictly for cache_control
+        // fallback check, closed classification and optional recovery timestamp extraction.
+        // Upstream body text is NEVER written to errors, logs, traces or UI.
+        if (status is 400 or 402 or 403 or 422 or 429)
         {
             try
             {
                 await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                var buf=new byte[CacheControlFallback.MaxErrorBodyBytes];
+                var buf=new byte[Math.Max(ProviderErrorClass.MaxBodyPrefixBytes,CacheControlFallback.MaxErrorBodyBytes)];
                 var read=await stream.ReadAtLeastAsync(buf,buf.Length,false,token).ConfigureAwait(false);
                 if (read>0)
                 {
-                    var text=System.Text.Encoding.UTF8.GetString(buf,0,read);
-                    if (allowCacheFallback && CacheControlFallback.IsCacheControlRejection(status,text))
+                    bodyPrefix=System.Text.Encoding.UTF8.GetString(buf,0,read);
+                    if (allowCacheFallback && status is 400 or 422 &&
+                        CacheControlFallback.IsCacheControlRejection(status,bodyPrefix))
                         return true;
-                    if (status==400 && (
-                        text.Contains("context_length",StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("maximum context",StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("prompt is too long",StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase)))
-                        code="CAPACITY";
                 }
             }
             // The status alone still says the request was refused.
             catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException) { }
         }
-        var delay=response.Headers.RetryAfter;
-        var after=delay?.Delta ?? delay?.Date-clock.GetUtcNow();
+        var headerMap=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var h in response.Headers)
+        {
+            var first=h.Value.FirstOrDefault(v=>!string.IsNullOrWhiteSpace(v));
+            if (first!=null) headerMap[h.Key]=first;
+        }
+        foreach (var h in response.Content.Headers)
+        {
+            if (headerMap.ContainsKey(h.Key)) continue;
+            var first=h.Value.FirstOrDefault(v=>!string.IsNullOrWhiteSpace(v));
+            if (first!=null) headerMap[h.Key]=first;
+        }
+        var classified=ProviderErrorClass.Classify(status,headerMap,bodyPrefix,now:clock.GetUtcNow());
+        bodyPrefix=null;
+        if (classified.Code=="QUOTA")
+        {
+            throw new ModelError("QUOTA",settled:false,after:null,resetAt:classified.ResetAt,
+                detail:FormatQuotaDetail(classified.ResetAt,clock));
+        }
         // The provider rejected the request before generating anything (DSH normal retry classes).
-        throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after);
+        throw new ModelError(classified.Code,classified.Retryable,classified.RetryAfter,resetAt:classified.ResetAt);
     }
 
     private static string DiscoveryUrl(ProviderProfile profile)
@@ -1022,6 +1076,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     discovered[profile.Route]=new(DiscoveryState.Failed,gen,profile.Fingerprint,[],e switch
                     {
                         ModelError m=>m.Code, DeskError d=>d.Code, JsonException=>"MODEL_ERROR",
+                        HttpRequestException hre=>ProviderErrorClass.ClassifyException(hre).Code,
                         OperationCanceledException=>"TIMEOUT", _=>"TRANSPORT"
                     });
                 }
@@ -1112,9 +1167,9 @@ internal sealed class ProviderHub : IAsyncDisposable
             request.Headers.Accept.ParseAdd("text/event-stream");
             request.Content=new ByteArrayContent(payload);
             request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
-            // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
-            timeout.CancelAfter(TimeSpan.FromSeconds(300));
+            using var headerCts=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
+            using var headerTimer=clock.CreateTimer(static s=>((CancellationTokenSource)s!).Cancel(),headerCts,
+                TimeSpan.FromSeconds(300),Timeout.InfiniteTimeSpan);
             HttpResponseMessage response;
             try
             {
@@ -1123,16 +1178,23 @@ internal sealed class ProviderHub : IAsyncDisposable
                 {
                     if (pass>0) RequireCacheRetry();
                     else Require(call.Route,keyRevision);
-                    timeout.Token.ThrowIfCancellationRequested();
-                    dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+                    headerCts.Token.ThrowIfCancellationRequested();
+                    dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,headerCts.Token);
                 }
                 response=await dispatch.ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
-            catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
+            catch (HttpRequestException hre)
+            {
+                var classified=ProviderErrorClass.ClassifyException(hre);
+                if (classified.Code=="UNREACHABLE")
+                    throw new ModelError("UNREACHABLE",settled:true,
+                        detail:"连不上这个地址，请核对「模型提供方」中的服务地址，或确认本机服务已启动。");
+                throw new ModelError("TRANSPORT",true);
+            }
             using (response)
             {
-                var cacheRejected=await CheckResponseAsync(response,timeout.Token,allowFallback).ConfigureAwait(false);
+                var cacheRejected=await CheckResponseAsync(response,headerCts.Token,allowFallback).ConfigureAwait(false);
                 if (cacheRejected)
                 {
                     RememberRejection();
@@ -1140,18 +1202,26 @@ internal sealed class ProviderHub : IAsyncDisposable
                 }
                 if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
                     throw new ModelError("BAD_STREAM");
-                timeout.CancelAfter(TimeSpan.FromMinutes(15));
+                headerTimer.Change(Timeout.InfiniteTimeSpan,Timeout.InfiniteTimeSpan);
+
+                // D-108 (#273, #274): per-chunk inactivity watchdog (60s base, 4x reasoning, 30s keepalive dead-socket,
+                // 60m whole-stream backstop, local stall attribution) and streaming degeneration guards.
+                var guards=CurrentGuards();
+                var isReasoning=StreamWatchdogPolicy.IsReasoningRequest(call.Model.ReasoningEfforts.Count,call.Effort);
+                var watchdogOptions=StreamWatchdogPolicy.FromSettings(guards,isReasoning,clock,stallMonitor);
+                using var watchdog=new StreamInactivityWatchdog(watchdogOptions,token,stop.Token);
+                watchdog.Start();
                 // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
                 // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
                 var emitted=false;
                 void Generated()=>emitted=true;
                 try
                 {
-                    await using var rawBody=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                    await using var rawBody=await response.Content.ReadAsStreamAsync(watchdog.Token).ConfigureAwait(false);
                     Stream streamToRead=rawBody;
                     if (allowFallback)
                     {
-                        var (sseCacheRejected,replay)=await PeekFirstSseAsync(rawBody,timeout.Token).ConfigureAwait(false);
+                        var (sseCacheRejected,replay)=await PeekFirstSseAsync(rawBody,watchdog.Token).ConfigureAwait(false);
                         if (sseCacheRejected && !emitted)
                         {
                             RememberRejection();
@@ -1159,10 +1229,37 @@ internal sealed class ProviderHub : IAsyncDisposable
                         }
                         streamToRead=replay;
                     }
-                    return messages ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false) :
-                        await ChatCompletionsWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false);
+                    var result=messages
+                        ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,watchdog.Token,Generated,
+                            watchdog.OnDataFrame,watchdog.OnKeepalive,guards,clock).ConfigureAwait(false)
+                        : await ChatCompletionsWire.ReadAsync(streamToRead,display,watchdog.Token,Generated,
+                            watchdog.OnDataFrame,watchdog.OnKeepalive,guards,clock).ConfigureAwait(false);
+                    var stallMs=watchdog.TotalLocalStallMs;
+                    return stallMs>0 ? result with { LocalStallMs=stallMs } : result;
                 }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested)
+                {
+                    if (watchdog.FiredResult is { } fired)
+                    {
+                        long? stallMs=fired.LocalStallMs>0 ? fired.LocalStallMs : null;
+                        if (fired.Kind==StreamTimeoutKind.AbsoluteCap)
+                        {
+                            var mins=Math.Max(1,(int)Math.Round(fired.Threshold.TotalMinutes));
+                            throw new ModelError("TIMEOUT",!emitted,
+                                detail:$"单次流式回复已达 {mins} 分钟后备上限，已停下。",
+                                localStall:false,localStallMs:stallMs);
+                        }
+                        var secs=Math.Max(1,(int)Math.Round(fired.Threshold.TotalSeconds));
+                        var detail=fired.Kind==StreamTimeoutKind.KeepaliveDead
+                            ? $"连接保活中断，已 {secs} 秒没有收到任何数据，已停下。"
+                            : fired.LocalStall
+                                ? $"已 {secs} 秒没有收到数据（期间本机阻塞约 {Math.Max(1,(int)Math.Round(fired.LocalStallMs/1000.0))} 秒），已停下。"
+                                : $"已 {secs} 秒没有收到数据，已停下。";
+                        throw new ModelError("STREAM_IDLE",!emitted,detail:detail,idleSeconds:secs,
+                            localStall:fired.LocalStall,localStallMs:stallMs);
+                    }
+                    throw new ModelError("TIMEOUT",!emitted);
+                }
                 catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
             }
         }
