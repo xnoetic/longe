@@ -27,6 +27,7 @@
 | 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
 | 运行项目验证 | 在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `./lg verify --write` 或 `bash build/verify.sh`。用 `./lg verify` 预览。[环境和取证](../../docs/m1-start.md#本机验收) |
+| 查看或导出倒后镜足迹（#225） | `./lg rearview show [--limit N] [--file PATH]`、`last`、`stats`、`filter [--waypoint W] [--mark <?\|✓\|!>] [--since YYYY-MM-DDTHH:mmZ]`、`diff FILE_A FILE_B`、`freeze [--file PATH] [--out FILE --write]`。不传 `--file` 时仅读取带 `.longe-dev-v1` 标记的开发档案 `rearview/` 目录；传 `--file` 时离线直读指定本地 JSONL 文件，绝不连接正式版 Host HTTP。`freeze` 严格只输出公开四列纯文本（分钟级时间戳，零本地关联列）；写 `--out` 须显式加 `--write`。只新建文件，不覆盖已有内容，不跟随账本链接。 |
 
 命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断，可查 `install`、`upgrade`、`replace`（重装同一版本）、`disable`、`enable`、`restore`、`reinstall`、`uninstall`。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。被依赖或依赖未满足时，`result.detail` 和应用管理一样逐项列出是哪一款、差在哪里。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。`why call` 按使用方逐条列出接线：能不能用、代码、提供方是谁，`detail` 说明是哪一边、差在哪里，还没接线时 `candidates` 列出开放这个接口的已装应用，`ended` 是上一次受理后没有交付的原因（只记到 Longe 重启）。`why worker` 列出启用中、带后台程序的应用：`state` 是 `idle`（没在运行，用到时自动启动）、`running` 或 `held`（起不来），起不来时 `problem` 和 `reason` 给出原因。
 

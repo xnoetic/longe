@@ -52,7 +52,7 @@ public sealed record AppCall(string Key, long Generation, string Token, string O
 // S-1..S-9. One process lease, independent application journals. The directory is a projection,
 // not a second database. A slow trial or unreadable slot must not block any other identity.
 public sealed partial class ApplicationCenter(string home, HostRuntime runtime, IApplicationServices? extensions = null,
-    StorageHealth? storage = null) : IAsyncDisposable
+    StorageHealth? storage = null, RearviewLedger? rearview = null) : IAsyncDisposable
 {
     private enum CenterPhase { Created, Starting, Running, Disposing, Disposed }
 

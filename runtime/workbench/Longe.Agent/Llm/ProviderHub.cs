@@ -1075,11 +1075,24 @@ internal sealed class ProviderHub : IAsyncDisposable
         var messages=call.Route.Api==Protocols.Messages;
         var includeCache=call.IncludeCacheControl && !cacheControlRejections.IsRejected(call.Route.Fingerprint,call.WireModel);
 
+        void RequireCacheRetry()
+        {
+            Require(call.Route,keyRevision);
+            token.ThrowIfCancellationRequested();
+            if (turn.CacheRetryWatermark is not { } watermark ||
+                !Longe.Agent.Core.Ports.SensitivityPolicy.AllowsEgress(watermark,
+                    Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(call.Route)))
+                throw new DeskError("WATERMARK_EXCEEDED");
+        }
+
+        // Never start a request already known to violate its bound transport ceiling.
+        if (turn.CacheRetryWatermark.HasValue) RequireCacheRetry();
+
         void RememberRejection()
         {
             lock (gate)
             {
-                Require(call.Route,keyRevision);
+                RequireCacheRetry();
                 cacheControlRejections.MarkRejected(call.Route.Fingerprint,call.WireModel);
             }
             includeCache=false;
@@ -1108,7 +1121,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                 Task<HttpResponseMessage> dispatch;
                 lock (gate)
                 {
-                    Require(call.Route,keyRevision);
+                    if (pass>0) RequireCacheRetry();
+                    else Require(call.Route,keyRevision);
                     timeout.Token.ThrowIfCancellationRequested();
                     dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
                 }

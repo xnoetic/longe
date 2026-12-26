@@ -14,7 +14,12 @@ internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,st
     [property:System.Text.Json.Serialization.JsonIgnore] bool CacheBreakpoint=false);
 internal sealed record Turn(string Session,string Task,string Step,Stage Stage,string Question,Line[] Messages,
     SourceStamp[] Sources,string? Target,string[] Tools,SkillUse? Skill=null,MethodStamp? Method=null,
-    string Executor="longe");
+    string Executor="longe")
+{
+    // R-9. Transport-only authorization for the optional cache_control retry. Never model input or history.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Longe.Agent.Core.Ports.SensitivityLevel? CacheRetryWatermark { get; init; }
+}
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
 internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null) : Exception(code)

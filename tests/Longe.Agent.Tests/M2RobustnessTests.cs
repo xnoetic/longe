@@ -272,11 +272,9 @@ public sealed class M2RobustnessTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         const string firstFrame = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"";
         var boundaryText = new string('x',4095-firstFrame.Length)+"文";
-        using var listener = new HttpListener();
-        var port = GetFreePort();
-        var prefix = $"http://127.0.0.1:{port}/";
-        listener.Prefixes.Add(prefix);
-        listener.Start();
+        var endpoint = LoopbackHttpFixture.Start();
+        using var listener = endpoint.Listener;
+        var prefix = endpoint.Address.AbsoluteUri;
         using var cts = new CancellationTokenSource();
         var serverTask = Task.Run(async () =>
         {
@@ -363,7 +361,8 @@ public sealed class M2RobustnessTests
             var m1 = (RouteModel)hub.Find("strict/m1")!;
             var m2 = (RouteModel)hub.Find("strict/m2")!;
             var turn = new Turn(Wire.Id(), Wire.Id(), "1/1/s", Stage.Answer, "hi",
-                [new("system", "sys"), new("user", "hi")], [], null, []);
+                [new("system", "sys"), new("user", "hi")], [], null, [])
+                { CacheRetryWatermark = Longe.Agent.Core.Ports.SensitivityLevel.Public };
 
             // 1. 422 fallback retries once transparently, remembers (fingerprint, m1), zero Health.Failures.
             var r1 = await m1.BeginAsync(turn, _ => { }, default);
@@ -449,6 +448,35 @@ public sealed class M2RobustnessTests
             release.TrySetResult();
             Assert.Equal("REVOKED",(await Assert.ThrowsAsync<DeskError>(() => pending)).Code);
             Assert.Equal(10,calls.Count);
+
+            // Explicit trust beats loopback default. An unbound or over-limit turn must not be replayed.
+            hub.Update(JsonSerializer.SerializeToElement(new
+            {
+                action = "save", route = "strict",
+                profile = new { kind = "openai-compatible", baseURL = prefix+"v3", egressTrustLevel = "external-byok",
+                    models = new object[] { new { id = "m2" } } }
+            }, Wire.Json));
+            var external = (RouteModel)hub.Find("strict/m2")!;
+            var restricted = turn with { CacheRetryWatermark = Longe.Agent.Core.Ports.SensitivityLevel.Secret };
+            Assert.Equal(Wire.Digest(turn),Wire.Digest(restricted));
+            Assert.Equal("WATERMARK_EXCEEDED",(await Assert.ThrowsAsync<DeskError>(()=>
+                external.BeginAsync(restricted,_=>{},default))).Code);
+            Assert.Equal(10,calls.Count);
+            foreach (var reject in new[] { "reject-422", "reject-sse" })
+            {
+                var request=turn with {CacheRetryWatermark=null};
+                mode = reject;
+                var before=calls.Count;
+                var denied=await Assert.ThrowsAsync<DeskError>(()=>external.BeginAsync(request,_=>{},default));
+                Assert.Equal("WATERMARK_EXCEEDED",denied.Code);
+                Assert.Equal(before+1,calls.Count);
+                Assert.Contains("cache_control",calls[^1].Body);
+            }
+            mode="reject-400";
+            Assert.Equal("HELLO_WORLD",(await external.BeginAsync(turn,_=>{},default)).Text);
+            Assert.Equal(14,calls.Count);
+            Assert.Contains("cache_control",calls[^2].Body);
+            Assert.DoesNotContain("cache_control",calls[^1].Body);
         }
         finally
         {
@@ -466,14 +494,5 @@ public sealed class M2RobustnessTests
         public byte[] Resolve() => bytes is null ? throw new DeskError("NO_CREDENTIAL") : [.. bytes];
         public void Save(byte[] secret) => bytes = [.. secret];
         public void Clear() => bytes = null;
-    }
-
-    private static int GetFreePort()
-    {
-        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
     }
 }
