@@ -25,4 +25,5 @@
 
 ## 报告索引
 
+- [PR-0 正式 M11 桌面库与 Worker 双轮实测](pr0-m11-macos-arm64.md)（2026-12-26，2,048 个会话，包含启动与列表样本）。
 - [PR-0 macOS arm64 首份基线报告（历史契约版）](pr0-baseline-macos-arm64.md)（2026-12-25，`Mac16,11` / Apple M4 Pro / macOS 26.6.2）。
