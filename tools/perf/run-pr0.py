@@ -178,6 +178,8 @@ def measure_empty_appkit(work_dir: Path, runs: int) -> dict[str, object]:
         "mainMs": summarize_samples(main_ms),
         "appReadyMs": summarize_samples(ready_ms),
         "t1FirstDrawMs": summarize_samples(t1_ms),
+        "t1FirstDrawSamplesMs": [round(value, 3) for value in t1_ms],
+        "blankWkWebViewCreateSamplesMs": [round(value, 3) for value in wk_ms],
         "blankWkWebViewCreateAfterFirstFrameMs": summarize_samples(wk_ms) if wk_ms else None,
         "emptyWindowMemory": mem,
     }

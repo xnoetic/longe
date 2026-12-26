@@ -16,8 +16,9 @@ private func kernelStartEpochMs() -> Double {
     var info = kinfo_proc()
     var size = MemoryLayout<kinfo_proc>.size
     let rc = sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0)
-    guard rc == 0 else {
-        return Date().timeIntervalSince1970 * 1000.0
+    guard rc == 0, size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_starttime.tv_sec > 0 else {
+        fputs("No kernel process start time is available.\n", stderr)
+        exit(EXIT_FAILURE)
     }
     let tv = info.kp_proc.p_starttime
     return Double(tv.tv_sec) * 1000.0 + Double(tv.tv_usec) / 1000.0
@@ -90,6 +91,10 @@ private final class FloorAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func emitReport() {
+        guard t0EpochMs <= tMainEpochMs, tMainEpochMs <= appReadyEpochMs, appReadyEpochMs <= t1FirstDrawEpochMs else {
+            fputs("Invalid process or wall-clock timing.\n", stderr)
+            exit(EXIT_FAILURE)
+        }
         var payload: [String: Any] = [
             "pid": Int(getpid()),
             "t0EpochMs": t0EpochMs,
