@@ -169,15 +169,35 @@ public sealed class CollaborationPr1Tests : IDisposable
         var (resolvedNoProof, _) = ownership.ReconcileByProof(opId);
         Assert.False(resolvedNoProof);
 
+        // A different operation, even after restart, doesn't release the original reservation.
+        var restarted = new WorkItemOwnership(root, "inst-a", clock);
+        var secondId = Wire.Id();
+        var other = new WriteAttemptRequest("wi-lost", scope, secondId, KeyFor("other"), "exec-1", true, lease.Epoch);
+        Assert.Equal(WriteOutcome.RejectedUnknownPending,
+            restarted.CommitWrite(other, _ => KeyFor("not-run")).Outcome);
+        var wrong = new { format = 1, owner = "inst-a", operation = opId, binding = KeyFor("wrong"), target = scope };
+        var unrelated = new { claim = wrong, before = KeyFor("bef"), after = KeyFor("aft"), publishedIdentity = KeyFor("pid"), at = clock.Now };
+        Wire.Write(Path.Combine(root, opId + ".proof"),
+            JsonSerializer.SerializeToUtf8Bytes(new { proof = unrelated, digest = Wire.Digest(unrelated) }, Wire.Json), true);
+        Assert.False(restarted.ReconcileByProof(opId).Resolved);
+        Assert.Equal(WriteOutcome.RejectedUnknownPending,
+            restarted.CommitWrite(other, _ => KeyFor("not-run")).Outcome);
+
         // Supply authoritative sealed proof for the original OperationId -> resolves.
-        var claim = new { format = 1, owner = "inst-a", operation = opId, binding = KeyFor("b"), target = scope };
+        var claim = new { format = 1, owner = "inst-a", operation = opId, binding = KeyFor("args"), target = scope };
         var proof = new { claim, before = KeyFor("bef"), after = KeyFor("aft"), publishedIdentity = KeyFor("pid"), at = clock.Now };
         Wire.Write(Path.Combine(root, opId + ".proof"),
-            JsonSerializer.SerializeToUtf8Bytes(new { proof, digest = Wire.Digest(proof) }, Wire.Json), true);
+            JsonSerializer.SerializeToUtf8Bytes(new { proof, digest = Wire.Digest(proof) }, Wire.Json));
+        Assert.False(restarted.ReconcileByProof(opId, KeyFor("other-scope")).Resolved);
         var (resolved, receipt) = ownership.ReconcileByProof(opId);
         Assert.True(resolved);
         Assert.Equal("committed", receipt!.Status);
         Assert.Equal(KeyFor("aft"), receipt.ResultDigest);
+        Assert.Equal(WriteOutcome.Committed, restarted.CommitWrite(other, _ => KeyFor("ok")).Outcome);
+        Assert.False(File.Exists(Path.Combine(root, scope + ".pending")));
+        Assert.Equal(WriteOutcome.RejectedUnheld,
+            restarted.CommitWrite(other with { OperationId = Wire.Id(), WorkItemId = "different" }, _ => KeyFor("never")).Outcome);
+        Assert.False(restarted.Transfer("different", scope, "exec-2", true, lease.Epoch, true, TimeSpan.FromMinutes(5)).Accepted);
     }
 
     [Fact]
@@ -197,6 +217,10 @@ public sealed class CollaborationPr1Tests : IDisposable
         var noGrant = WorkItemOwnership.HandoffWorkItem(interrupted, "task-2", goodRef, validCheckpoints, "", "perm-2", true);
         Assert.Equal(HandoffOutcome.DeniedMissingGrant, noGrant.Outcome);
 
+        Assert.Equal(HandoffOutcome.DeniedMissingCheckpoint, WorkItemOwnership.HandoffWorkItem(interrupted,
+            "task-2", goodRef with { PermissionRevision = "wrong" }, validCheckpoints, "snap-2", "perm-2", true).Outcome);
+        Assert.Equal(HandoffOutcome.DeniedMissingGrant, WorkItemOwnership.HandoffWorkItem(interrupted,
+            "task-2", goodRef, validCheckpoints, "snap-old", "perm-2", true).Outcome);
         var ok = WorkItemOwnership.HandoffWorkItem(interrupted, "task-2", goodRef, validCheckpoints, "snap-2", "perm-2", true);
         Assert.Equal(HandoffOutcome.Accepted, ok.Outcome);
         Assert.Equal(JobState.Interrupted, ok.PreviousTask.Phase);
@@ -265,6 +289,35 @@ public sealed class CollaborationPr1Tests : IDisposable
     }
 
     [Fact]
+    public void CA7_CA9_AttemptsBindRunAndConversation_AndGrantOnlyOneSend()
+    {
+        var meter = new GoLedger(root, "inst-a", TimeProvider.System);
+        var budget = new CrossRoleBudgetLedger(meter);
+        var req = new CrossRoleReserveRequest("run-a", "executor", "test", "m", "c", "attempt", 200, 100);
+        budget.ConfigureRun(new("run-a", 2, 1000));
+        Assert.Equal(BudgetReserveOutcome.AllowReserve, budget.Reserve(req).Outcome);
+        Assert.NotEqual(BudgetReserveOutcome.AllowReserve, budget.Reserve(req).Outcome);
+        Assert.NotEqual(BudgetReserveOutcome.AllowReserve, budget.Reserve(req with { WatchdogOk = false }).Outcome);
+        Assert.Throws<DeskError>(() => budget.Reserve(req with { Conversation = "c2" }));
+        Assert.Equal(ChargeStepOutcome.ToUnknown, budget.MarkUnknown("attempt", "TIMEOUT"));
+        budget.ConfigureRun(new("run-b", 3, 2000));
+        Assert.Throws<DeskError>(() => budget.Reserve(req with { RunId = "run-b" }));
+        Assert.Equal(BudgetReserveOutcome.AllowReserve,
+            budget.Reserve(req with { RunId = "run-b", AttemptId = "b" }).Outcome);
+        Assert.Equal(ChargeStepOutcome.ToSettled, budget.Settle("attempt", "r", 90, 10));
+        Assert.Equal(10m, meter.Read().Rows[0].Points);
+        Assert.Equal(ChargeStepOutcome.ConflictMismatch, budget.Settle("b", "r", 90, 10));
+        var restarted = new CrossRoleBudgetLedger(new GoLedger(root, "inst-a", TimeProvider.System));
+        Assert.Equal(900, restarted.GetSummary("run-a").RemainingTokens);
+        Assert.Equal(1700, restarted.GetSummary("run-b").RemainingTokens);
+        Assert.Equal(ChargeStepOutcome.ToUnknown, restarted.MarkUnknown("b", "TIMEOUT"));
+        meter.CloseAtReserve(2);
+        Assert.Equal(1, restarted.GetSummary("run-b").AssumedCount);
+        Assert.Equal(ChargeStepOutcome.ReplayReceipt, restarted.ConfirmUnknownAtReserve("b", true));
+        Assert.Equal(ChargeStepOutcome.DenyInvalidTransition, restarted.Settle("b", "late", 1, 1));
+    }
+
+    [Fact]
     public void CA11_CA12_CA13_CA14_CharterGate_Confirmation_Separation_FailClosed_And_DataBoundary()
     {
         var clock = new ManualClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
@@ -306,12 +359,33 @@ public sealed class CollaborationPr1Tests : IDisposable
         // Confirm with exact SHA-256 digest.
         var confirmed = gate.ConfirmViaTrustedUi(doc, true, doc.ComputeDigest(), "owner-subj");
 
+        var split = doc with { Assignments = [.. doc.Assignments, new("exec-subj", [CharterRole.HumanApprover])] };
+        Assert.Throws<DeskError>(() => gate.ConfirmViaTrustedUi(split, true, split.ComputeDigest(), "owner-subj"));
+        Assert.Throws<DeskError>(() => gate.ConfirmViaTrustedUi(doc, true, doc.ComputeDigest(), "exec-subj"));
+        var noPolicy = doc with { PolicyDigest = "" };
+        Assert.Throws<DeskError>(() => gate.ConfirmViaTrustedUi(noPolicy, true, noPolicy.ComputeDigest(), "owner-subj"));
+        var approval = new CharterEvaluationRequest(doc, confirmed, CharterSourceKind.TrustedUiCharter,
+            "owner-subj", CharterRole.HumanApprover, CharterAction.Approve, CharterResource.CandidateCode,
+            doc.CandidateDigest, doc.PolicyDigest, doc.FixtureDigest, true);
+        Assert.Equal(GateVerdict.DenyRoleSeparation, gate.Evaluate(approval));
+        Assert.Equal(GateVerdict.Allow, gate.Evaluate(approval with { CandidateAuthorSubjectId = "exec-subj" }));
+        Assert.Equal(GateVerdict.DenyRoleSeparation, gate.Evaluate(approval with
+            { Action = CharterAction.Read, Resource = CharterResource.Memory }));
+        var wider = doc with { AllowedResources = ["acceptance_policy", "candidate_code"] };
+        var widerGrant = gate.ConfirmViaTrustedUi(wider, true, wider.ComputeDigest(), "owner-subj");
+        Assert.Equal(GateVerdict.DenyRoleSeparation, gate.Evaluate(approval with
+            { Document = wider, Confirmed = widerGrant, SubjectId = "exec-subj", Role = CharterRole.Executor,
+              Action = CharterAction.WriteCandidate, Resource = CharterResource.AcceptancePolicy }));
+
         // Happy path for executor write.
         var okWrite = gate.Evaluate(new(doc, confirmed, CharterSourceKind.TrustedUiCharter, "exec-subj",
             CharterRole.Executor, CharterAction.WriteCandidate, CharterResource.CandidateCode,
             doc.CandidateDigest, doc.PolicyDigest, doc.FixtureDigest, true));
         Assert.Equal(GateVerdict.Allow, okWrite);
 
+        var expiredGate = new ExecutableCharterGate(new ManualClock(doc.ExpiresAt));
+        Assert.Equal(GateVerdict.DenyExpired, expiredGate.Evaluate(approval with
+            { CandidateAuthorSubjectId = "exec-subj", Now = clock.Now }));
         // Tampering any field invalidates confirmation.
         var tamperedDoc = doc with { MaxTokens = 999999 };
         var tampered = gate.Evaluate(new(tamperedDoc, confirmed, CharterSourceKind.TrustedUiCharter, "exec-subj",
