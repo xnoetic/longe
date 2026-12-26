@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
@@ -30,8 +31,14 @@ internal static class AnthropicMessagesWire
     internal static bool DeepSeekThinking(WireCall call)=>call.Route.Kind==ProviderKind.DeepSeek ||
         call.Compat.ThinkingFormat=="deepseek";
 
-    internal static byte[] Serialize(WireCall call,Turn turn)
+    internal static byte[] Serialize(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)=>
+        SerializeWithInfo(call,turn,droppedFields).Bytes;
+
+    internal static WirePayload SerializeWithInfo(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null,
+        Action<JsonObject>? decorateBody=null)
     {
+        bool Dropped(RefusedFieldKind field)=>droppedFields!=null && droppedFields.Contains(field);
+        var sent=new HashSet<RefusedFieldKind>();
         var system=string.Join("\n\n",turn.Messages.Where(l=>l.Role=="system").Select(l=>l.Content));
         var messages=new JsonArray();
         void Add(string role,JsonNode block)
@@ -95,26 +102,47 @@ internal static class AnthropicMessagesWire
                 };
             }).ToArray());
         }
-        if (call.Model.ReasoningEfforts.Count>0)
+        if (call.Model.ReasoningEfforts.Count>0 && call.Compat.ThinkingFormat!="none")
         {
             if (DeepSeekThinking(call))
             {
                 var effort=call.Effort ?? call.Model.DefaultReasoningEffort ?? "high";
                 var disabled=effort is "off" or "none";
-                body["thinking"]=new JsonObject {["type"]=disabled ? "disabled" : "enabled"};
-                if (!disabled) body["output_config"]=new JsonObject {["effort"]=effort};
+                if (!Dropped(RefusedFieldKind.Thinking))
+                {
+                    body["thinking"]=new JsonObject {["type"]=disabled ? "disabled" : "enabled"};
+                    sent.Add(RefusedFieldKind.Thinking);
+                }
+                if (!disabled && !Dropped(RefusedFieldKind.OutputConfig))
+                {
+                    body["output_config"]=new JsonObject {["effort"]=effort};
+                    sent.Add(RefusedFieldKind.OutputConfig);
+                }
             }
             else if (ChatCompletionsWire.EffortName(call.Effort) is { } level)
             {
                 var budget=Math.Min(Budget(level),call.MaxTokens-1024);
-                if (budget>=1024) body["thinking"]=new JsonObject {["type"]="enabled",["budget_tokens"]=budget};
+                if (budget>=1024 && !Dropped(RefusedFieldKind.Thinking))
+                {
+                    body["thinking"]=new JsonObject {["type"]="enabled",["budget_tokens"]=budget};
+                    sent.Add(RefusedFieldKind.Thinking);
+                }
             }
             else if (call.Effort is "off" or "none")
             {
-                body["thinking"]=new JsonObject {["type"]="disabled"};
+                if (!Dropped(RefusedFieldKind.Thinking))
+                {
+                    body["thinking"]=new JsonObject {["type"]="disabled"};
+                    sent.Add(RefusedFieldKind.Thinking);
+                }
             }
         }
-        return Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json));
+        decorateBody?.Invoke(body);
+        if (call.Compat.SupportsCacheControl==false || Dropped(RefusedFieldKind.CacheControl))
+            RefusedFieldFallback.StripCacheControl(body);
+        else if (RefusedFieldFallback.ContainsCacheControl(body))
+            sent.Add(RefusedFieldKind.CacheControl);
+        return new(Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json)),sent);
     }
 
     private enum StreamPhase { Init, MessageStarted, MessageDelta, MessageStopped }
@@ -140,7 +168,7 @@ internal static class AnthropicMessagesWire
     };
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
-        Action? generated=null)
+        Action? generated=null,Func<string,IReadOnlyList<RefusedFieldKind>?>? detectRefusedSseError=null)
     {
         var blocks=new SortedDictionary<int,Block>();
         int input=0,cacheRead=0,cacheWrite=0,output=0;
@@ -161,6 +189,8 @@ internal static class AnthropicMessagesWire
                     case "ping": break;
                     case "error":
                     {
+                        if (detectRefusedSseError?.Invoke(data) is { Count:>0 } refusedFields)
+                            throw new RefusedFieldSignal(refusedFields);
                         var code=root.TryGetProperty("error",out var errObj) && errObj.ValueKind==JsonValueKind.Object &&
                             errObj.TryGetProperty("type",out var errType) && errType.ValueKind==JsonValueKind.String ?
                             errType.GetString() : null;
@@ -256,13 +286,14 @@ internal static class AnthropicMessagesWire
             }
         }
         catch (ModelError) { throw; }
+        catch (RefusedFieldSignal) { throw; }
         catch (Exception ex) when (Sse.BadPayload(ex)) { throw new ModelError("BAD_STREAM"); }
 
         void Show(Block b,string chunk)
         {
             if ((visible+=chunk.Length)>128*1024) throw new ModelError("LIMIT");
             b.Text.Append(chunk);
-            if (chunk.Length>0) display(chunk);
+            if (chunk.Length>0) { generated?.Invoke(); display(chunk); }
         }
         void Meter(JsonElement u)
         {

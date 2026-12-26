@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Longe.Agent.Core;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
@@ -49,6 +50,8 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly HashSet<Task> inFlight=[];
     private readonly Dictionary<string,Health> health=new(StringComparer.Ordinal);
     private readonly Dictionary<string,GroupMemory> memories=new(StringComparer.Ordinal);
+    private readonly RefusedFieldMemory refusedFields=new();
+    private readonly Action<JsonObject>? decorateBody;
     private readonly TimeProvider clock;
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
@@ -65,9 +68,10 @@ internal sealed class ProviderHub : IAsyncDisposable
     private string PlacesFile=>Path.Combine(folder,"provider-key-places.json");
 
     internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null,TimeProvider? time=null,
-        Func<string,IDeviceSecret>? earlierSecrets=null)
+        Func<string,IDeviceSecret>? earlierSecrets=null,Action<JsonObject>? decorateBody=null)
     {
         clock=time ?? TimeProvider.System;
+        this.decorateBody=decorateBody;
         app=binding;
         folder=app.Providers==null ? Own(app.Store) : Wire.Absolute(app.Providers.Folder);
         // The publisher of the bundled workbench is not part of the shared place. Other apps keep theirs.
@@ -442,8 +446,19 @@ internal sealed class ProviderHub : IAsyncDisposable
         }
     }
 
-    private void Forget(string route,bool remove=false)
+    internal int FailureCount(string id)
     {
+        lock (gate) return health.TryGetValue(id,out var h) ? h.Failures : 0;
+    }
+
+    internal void Forget(string route,bool remove=false)
+    {
+        lock (gate) ForgetLocked(route,remove);
+    }
+
+    private void ForgetLocked(string route,bool remove=false)
+    {
+        refusedFields.ForgetRoute(route);
         if (remove)
         {
             foreach (var id in health.Keys.Where(k=>k.StartsWith(route+"/",StringComparison.Ordinal)).ToArray())
@@ -543,6 +558,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         visibilityOverrideCount=p.ModelVisibility.Count,
                         key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
                         profile=settings.Providers[p.Route]?.DeepClone(),
+                        refusedFallbacks=DescribeRefusedFallbacks(p),
                         discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.StateName,models=d.Models,issue=d.Issue} : null,
                         models=ModelCatalog.CatalogFor(p).Select(m=>new
                         {
@@ -758,6 +774,42 @@ internal sealed class ProviderHub : IAsyncDisposable
                         discovered.Remove(route!);
                         break;
                     }
+                    case "applyCompat":
+                    {
+                        var profile=Known(route);
+                        if (string.IsNullOrWhiteSpace(request.Model)) throw new DeskError("BAD_INPUT");
+                        var modelId=request.Model;
+                        var wireModel=ModelCatalog.WireId(profile,modelId);
+                        var dropped=refusedFields.GetDropped(profile.Fingerprint,wireModel);
+                        if (dropped.Count==0)
+                        {
+                            if (ModelCatalog.Resolve(profile,modelId)==null) throw new DeskError("BAD_INPUT");
+                            break;
+                        }
+                        var patch=RefusedFieldFallback.BuildCompatPatch(dropped);
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        var mc=node["modelCompat"] as JsonObject ?? new JsonObject();
+                        JsonObject entry;
+                        if (mc[modelId] is JsonObject existing)
+                            entry=(JsonObject)existing.DeepClone();
+                        else if (profile.Template!=null &&
+                                 ProviderTemplates.Find(profile.Template)?.ModelCompat.TryGetValue(modelId,out var tmplCompat)==true)
+                            entry=tmplCompat.ToJsonObject();
+                        else
+                            entry=new JsonObject();
+                        if (patch.SupportsUsageInStreaming!=null) entry["supportsUsageInStreaming"]=patch.SupportsUsageInStreaming.Value;
+                        if (patch.SupportsToolChoiceAuto!=null) entry["supportsToolChoiceAuto"]=patch.SupportsToolChoiceAuto.Value;
+                        if (patch.SupportsReasoningEffort!=null) entry["supportsReasoningEffort"]=patch.SupportsReasoningEffort.Value;
+                        if (patch.ThinkingFormat!=null) entry["thinkingFormat"]=patch.ThinkingFormat;
+                        if (patch.SupportsCacheControl!=null) entry["supportsCacheControl"]=patch.SupportsCacheControl.Value;
+                        mc[modelId]=entry;
+                        node["modelCompat"]=mc;
+                        var oldFingerprint=profile.Fingerprint;
+                        Persist(settings.With(route!,node));
+                        var newFingerprint=settings.Profiles[route!].Fingerprint;
+                        refusedFields.RebindRouteAfterSolidify(route!,oldFingerprint,newFingerprint,wireModel);
+                        break;
+                    }
                     case "dismissDiscovery":
                         Known(route);
                         discovered.Remove(route!);
@@ -785,8 +837,8 @@ internal sealed class ProviderHub : IAsyncDisposable
             }
             rejected=null;
             if (request.Route!=null && request.Action is not ("visibility" or "disable" or "resetVisibility" or
-                "enableAll" or "discover" or "dismissDiscovery"))
-                Forget(request.Route,request.Action=="remove");
+                "enableAll" or "discover" or "dismissDiscovery" or "applyCompat"))
+                ForgetLocked(request.Route,request.Action=="remove");
             described=Describe();
         }
         if (notify) Changed?.Invoke(request.Action=="order" ? null : request.Route);
@@ -876,21 +928,71 @@ internal sealed class ProviderHub : IAsyncDisposable
         return message;
     }
 
-    private async Task CheckResponseAsync(HttpResponseMessage response,CancellationToken token)
+    private object[] DescribeRefusedFallbacks(ProviderProfile p)
     {
-        if (response.StatusCode==HttpStatusCode.OK) return;
+        var records=refusedFields.SnapshotForRoute(p.Route,p.Fingerprint);
+        if (records.Count==0) return [];
+        var catalog=ModelCatalog.CatalogFor(p);
+        return records.Select(rec=>
+        {
+            var descriptor=catalog.FirstOrDefault(m=>m.Id==rec.ModelId) ??
+                           catalog.FirstOrDefault(m=>ModelCatalog.WireId(p,m.Id)==rec.WireModel);
+            var modelId=descriptor?.Id ?? rec.ModelId;
+            var modelName=descriptor?.Name ?? modelId;
+            var fieldNames=rec.Fields.Select(RefusedFieldFallback.WireName).ToArray();
+            var patch=RefusedFieldFallback.BuildCompatPatch(rec.Fields);
+            var patchNode=new JsonObject();
+            if (patch.SupportsUsageInStreaming!=null) patchNode["supportsUsageInStreaming"]=patch.SupportsUsageInStreaming.Value;
+            if (patch.SupportsToolChoiceAuto!=null) patchNode["supportsToolChoiceAuto"]=patch.SupportsToolChoiceAuto.Value;
+            if (patch.SupportsReasoningEffort!=null) patchNode["supportsReasoningEffort"]=patch.SupportsReasoningEffort.Value;
+            if (patch.ThinkingFormat!=null) patchNode["thinkingFormat"]=patch.ThinkingFormat;
+            if (patch.SupportsCacheControl!=null) patchNode["supportsCacheControl"]=patch.SupportsCacheControl.Value;
+            var notice=$"此来源的 {modelName} 模型已自动不发送 {string.Join("、",fieldNames)}"+
+                       (patch.UsageUnreported ? "（该来源不提供用量）" : "");
+            return (object)new
+            {
+                route=p.Route,model=modelId,modelName,wireModel=rec.WireModel,
+                fields=fieldNames,compatPatch=patchNode,usageUnreported=patch.UsageUnreported,notice
+            };
+        }).ToArray();
+    }
+
+    private static RefusedFieldExplicitLocks BuildExplicitLocks(LlmCompat explicitCompat)=>new(
+        StreamOptionsLocked:explicitCompat.SupportsUsageInStreaming==true,
+        ToolChoiceAutoLocked:explicitCompat.SupportsToolChoiceAuto==true,
+        ReasoningEffortLocked:explicitCompat.SupportsReasoningEffort==true ||
+                              string.Equals(explicitCompat.ThinkingFormat,"openai",StringComparison.OrdinalIgnoreCase),
+        ThinkingFormatLocked:!string.IsNullOrEmpty(explicitCompat.ThinkingFormat) &&
+                             !string.Equals(explicitCompat.ThinkingFormat,"none",StringComparison.OrdinalIgnoreCase),
+        CacheControlLocked:explicitCompat.SupportsCacheControl==true);
+
+    private void RecordRefusedFields(string route,string fingerprint,string modelId,string wireModel,
+        IReadOnlyCollection<RefusedFieldKind> fields)
+    {
+        lock (gate)
+        {
+            if (IsClosed || !settings.Profiles.TryGetValue(route,out var live) || live.Fingerprint!=fingerprint)
+                return;
+            refusedFields.Record(route,fingerprint,modelId,wireModel,fields);
+        }
+    }
+
+    private async Task<IReadOnlyList<RefusedFieldKind>?> CheckResponseAsync(HttpResponseMessage response,
+        CancellationToken token,RefusedFieldContext? refusedContext=null)
+    {
+        if (response.StatusCode==HttpStatusCode.OK) return null;
         var status=(int)response.StatusCode;
         var code=status switch
         {
             401=>"AUTH",403=>"FORBIDDEN",404=>"MODEL",408=>"TIMEOUT",429=>"RATE_LIMIT",>=300 and <400=>"REDIRECT",
             >=500=>"SERVER",_=>"MODEL_ERROR"
         };
-        if (code=="MODEL_ERROR" && status==400)
+        if (code=="MODEL_ERROR" && status is 400 or 422)
         {
             try
             {
                 await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                var buf=new byte[4096];
+                var buf=new byte[RefusedFieldFallback.MaxErrorBodyBytes];
                 var read=await stream.ReadAtLeastAsync(buf,buf.Length,false,token).ConfigureAwait(false);
                 if (read>0)
                 {
@@ -900,6 +1002,11 @@ internal sealed class ProviderHub : IAsyncDisposable
                         text.Contains("prompt is too long",StringComparison.OrdinalIgnoreCase) ||
                         text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase))
                         code="CAPACITY";
+                    else if (refusedContext!=null)
+                    {
+                        var decision=RefusedFieldFallback.DetectHttpRefusal(status,text,refusedContext);
+                        if (decision.ShouldFallback) return decision.Fields;
+                    }
                 }
             }
             // The status alone still says the request was refused.
@@ -1052,39 +1159,72 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        Require(call.Route,keyRevision);
-        var baseUrl=call.Route.EffectiveBaseUrl();
-        var messages=call.Route.Api==Protocols.Messages;
-        var payload=messages ? AnthropicMessagesWire.Serialize(call,turn) : ChatCompletionsWire.Serialize(call,turn);
-        using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
-        request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Content=new ByteArrayContent(payload);
-        request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
-        // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
-        timeout.CancelAfter(TimeSpan.FromSeconds(300));
-        HttpResponseMessage response;
-        try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
-        catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
-        using (response)
+        var dropped=new HashSet<RefusedFieldKind>(refusedFields.GetDropped(call.Route.Fingerprint,call.WireModel));
+        var locks=BuildExplicitLocks(call.Route.ExplicitCompat(call.Model.Id));
+        for (var retry=0;;retry++)
         {
-            await CheckResponseAsync(response,timeout.Token).ConfigureAwait(false);
-            if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
-                throw new ModelError("BAD_STREAM");
-            timeout.CancelAfter(TimeSpan.FromMinutes(15));
-            // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
-            // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
-            var emitted=false;
-            void Generated()=>emitted=true;
-            try
+            Require(call.Route,keyRevision);
+            var baseUrl=call.Route.EffectiveBaseUrl();
+            var messages=call.Route.Api==Protocols.Messages;
+            var payload=messages
+                ? AnthropicMessagesWire.SerializeWithInfo(call,turn,dropped,decorateBody)
+                : ChatCompletionsWire.SerializeWithInfo(call,turn,dropped,decorateBody);
+            var canFallback=retry<RefusedFieldFallback.MaxRetries;
+            var context=new RefusedFieldContext(payload.SentFields,locks);
+            using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            request.Content=new ByteArrayContent(payload.Bytes);
+            request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
+            // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
+            timeout.CancelAfter(TimeSpan.FromSeconds(300));
+            HttpResponseMessage response;
+            try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
+            catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
+            using (response)
             {
-                await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-                return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false) :
-                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false);
+                var refused=await CheckResponseAsync(response,timeout.Token,canFallback ? context : null).ConfigureAwait(false);
+                if (refused is { Count:>0 })
+                {
+                    var newlyDropped=new List<RefusedFieldKind>();
+                    foreach (var field in refused)
+                        if (dropped.Add(field)) newlyDropped.Add(field);
+                    if (newlyDropped.Count>0 && canFallback)
+                    {
+                        RecordRefusedFields(call.Route.Route,call.Route.Fingerprint,call.Model.Id,call.WireModel,newlyDropped);
+                        continue;
+                    }
+                    throw new ModelError("MODEL_ERROR",false);
+                }
+                if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
+                    throw new ModelError("BAD_STREAM");
+                timeout.CancelAfter(TimeSpan.FromMinutes(15));
+                // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
+                // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
+                var emitted=false;
+                void Generated()=>emitted=true;
+                Func<string,IReadOnlyList<RefusedFieldKind>?>? sseDetector=canFallback
+                    ? data=>emitted ? null : RefusedFieldFallback.DetectSseErrorRefusal(data,context).Fields
+                    : null;
+                try
+                {
+                    await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                    return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token,Generated,sseDetector).ConfigureAwait(false) :
+                        await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated,sseDetector).ConfigureAwait(false);
+                }
+                catch (RefusedFieldSignal signal) when (!emitted && canFallback)
+                {
+                    var newlyDropped=new List<RefusedFieldKind>();
+                    foreach (var field in signal.Fields)
+                        if (dropped.Add(field)) newlyDropped.Add(field);
+                    if (newlyDropped.Count==0) throw new ModelError("MODEL_ERROR",false);
+                    RecordRefusedFields(call.Route.Route,call.Route.Fingerprint,call.Model.Id,call.WireModel,newlyDropped);
+                    continue;
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
+                catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
-            catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
         }
     }
 
