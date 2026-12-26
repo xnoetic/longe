@@ -6362,7 +6362,14 @@ test('S-26 / #225 settings about page previews and exports 4-column rearview fre
   await rv.locator('#settingsRearviewPreview').press('Enter')
   const pre=rv.locator('#settingsRearviewText')
   await pre.waitFor()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'settingsRearviewPreview')
   const previewText=await pre.textContent()
+  await pre.focus()
+  const originalPre=await pre.elementHandle()
+  await rv.locator('#settingsRearviewRefresh').click()
+  await rv.locator('#settingsRearviewRefresh[aria-busy="false"]').waitFor()
+  assert.equal(await originalPre.evaluate(el=>el.isConnected),true)
+  assert.equal(await pre.textContent(),previewText)
   assert.match(previewText,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z\t[a-f0-9]{12,32}\t[a-z_]+(->[a-z_]+)*\t[✓?!]$/m)
   assert.doesNotMatch(previewText,/sessionId|operationId/)
 
@@ -6375,6 +6382,7 @@ test('S-26 / #225 settings about page previews and exports 4-column rearview fre
   assert.equal(downloaded,previewText)
   assert.equal(downloaded,finalPreview)
   assert.equal(requests.length,1,'export must use reviewed bytes, never request a later snapshot')
+  assert.equal(await originalPre.evaluate(el=>el.isConnected),true)
   await rv.locator('#settingsRearviewPreview').scrollIntoViewIfNeeded()
   await shot(page,'rearview-about-light')
 
@@ -6400,6 +6408,9 @@ test('S-26 / #225 settings about page previews and exports 4-column rearview fre
   await rv.locator('#settingsRearviewPreview').click()
   await pre.waitFor()
   assert.equal(await save.isEnabled(),true)
+  await page.keyboard.press('Escape')
+  await sp.waitFor({state:'hidden'})
+  assert.equal(await pre.count(),0)
 
   assert.deepEqual([errors,outside],[[],[]])
 })
