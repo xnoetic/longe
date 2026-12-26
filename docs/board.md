@@ -23,7 +23,7 @@
 | M9 | Agent 协作与狗粮闭环 | 进行中 | 待拆分 |
 | M10 | Longe Worker 服务端运行时 | 进行中 | 14 / 14 |
 | M11 | 统一记忆系统 | 进行中 | 0 / 10 |
-| M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | 进行中 | 8 / 8 |
+| M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | 进行中 | 11 / 11 |
 | M13 | 团队主机与端到端远程接入 | 进行中 | 待拆分 |
 
 ## 主线
@@ -528,7 +528,7 @@
 
 ### host/F-15　原生桌面外壳、正式档案与更新
 
-**提出**　M12、#238/#240/#241　D-76、D-77、D-103。原生桌面外壳、正式档案、双匿名管道、偏好迁出、D-77 退出协调与 Sparkle 2 本地演练。
+**已实现**　M12、#238/#240/#241　D-76、D-77、D-103。正式档案、双匿名管道、macOS 薄外壳、S-10 原生独立窗口、D-77 退出状态机、由里到外签名与 Sparkle 2 本地更新/撤回演练已落地（公证与公网发行按 D-21 另行授权）。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 
@@ -542,6 +542,9 @@
 | S-59 不落盘 WebKit 存储、导航闸与独立内容世界桥 | 完成 | #240　A-107。共用 `WKWebsiteDataStore.nonPersistent()`、全框架 `NavigationGate` 与独立 `WKContentWorld` 五能力隔离桥已在真机 WKWebView 自测全部为 `true`。 |
 | S-60 原生面板、沙箱拖拽与离线恢复页四列导出 | 完成 | #240　A-108。原生文件/保存/`NSOpenPanel`、访达 `srcdoc` `DataTransfer.files` 兼容、离线恢复页（`DESIGN.md` 亮暗令牌与 `#225` 公开四列 `freeze` 导出）及退出保留页面已验。 |
 | S-61 会话提前无感续期 | 完成 | #240　A-109。压缩 TTL 调度器单测与 `wiring.js` `renewSession()` / `terminal.js` `renewStream()` 零 `401` 换证续租测试通过，性能对照见 `docs/perf/p1-macos-shell-perf.md`。 |
+| S-62 S-10 原生独立窗口与可靠视图关闭 | 完成 | #241　A-110。`DetachedWindowManager`、`webViewDidClose` 与 `windowWillClose` 管道直发 `view.close` 及仅存位置布局存储通过 Swift Testing 与自测。 |
+| S-63 关窗留 Dock、退出确认与 D-103 两条退出边界 | 完成 | #241　A-111。`QuitCoordinator` 显式退出状态机覆盖关最后一窗留 Dock、合作式停止、取消退出、超时强制退出逃生阀与系统注销/关机跳过模态。 |
+| S-64 由里到外签名、Sparkle 2 更新门禁与本地更新/撤回演练 | 完成 | #241　A-112、A-113。`deploy/macos/` 由里到外 Mach-O 签名（含 `libe_sqlite3.dylib` 与 D-99 启动器）、Sparkle ≥ 2.9.6 验签、默认开启双开关、`minimumAutoupdateVersion` 机械门禁与 `127.0.0.1` 升级/撤回演练通过；免 XP 许可偏离已记入 `delivery/README.md`。 |
 
 ## M1 的 GitHub 任务
 

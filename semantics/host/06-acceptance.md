@@ -275,3 +275,7 @@
 | A-107 | S-59，R-55、R-56 | 共用同一 `WKWebsiteDataStore.nonPersistent()` 实例；沙箱 `srcdoc` 不可见且不可调用隔离桥；导航闸拦截 `file:` 与异端口并放行 `about:srcdoc`/`about:blank`；五项能力之外的消息被丢弃并计数。 |
 | A-108 | S-60，R-57 | `<input type="file">`、`blob:` 保存面板、`/api/picker` `NSOpenPanel` 与访达拖放文件进 `srcdoc` 附件区可用；离线恢复页遵循 `DESIGN.md` 日夜令牌并导出公开四列 `freeze` 文本；杀死 Host 后原页面输入仍可复制且旧端口立即作废。 |
 | A-109 | S-61，R-58 | 压缩 TTL 夹具验证到期前与休眠唤醒触发主动无感换票续期，不触发 `401`/`stopped()`，`/api/wiring/follow` WebSocket 与活跃终端流持续不断联；输出与 PR-0 对照的原生壳 + WebKit 三进程 `T0–T3` 与 `phys_footprint` 报告。 |
+| A-110 | S-62，R-59 | 原生窗口校验仅放行当前回环端口 `/apps?view=<id>#ticket=...`；`webViewDidClose` 与红灯/`Cmd+W` 关闭均经控制管道发 `view.close` 将视图转为 `closed`；布局持久化只含位置、尺寸与应用身份，不含正文、代次或票据。 |
+| A-111 | S-63，R-60 | 关最后一窗留 Dock 保 Host；`Cmd+Q`/更新重启逐项列出任务并等待合作式停止或取消；超时后才开放显式「强制退出」逃生阀（下次启动按 `Journal.Recover` 落 `interrupt`）；系统注销/关机跳过模态框直接有序停机落盘。 |
+| A-112 | S-64，R-61 | `deploy/` 装配与由里到外 Mach-O 签名脚本不启用 `--deep`、代码目录仅含 Mach-O、`Resources/runtime/` 含托管程序集与按魔数识别的 `libe_sqlite3.dylib`；`longe-host` 保留最小 `allow-jit` 且兼容 D-99 工作进程启动；`delivery/` 记录免 XP 许可偏离（D-103 §9 #8）。 |
+| A-113 | S-64，R-62 | `Info.plist` 配齐 Sparkle ≥ 2.9.6 验签开关且关闭系统信息上报；设置页「自动检查更新」「自动后台下载」默认开启；appcast 生成脚本机械检测契约/试验接口破坏变化并自动写入 `sparkle:minimumAutoupdateVersion`（单测覆盖）；在 `127.0.0.1` 临时源完成升级与坏版撤回演练（无公网上传）。 |

@@ -17,7 +17,7 @@
 | F-11 | 已实现 | #132　D-68 写成词、场景、规则、验收和 Lean 模型，性质已证。M4-30 至 M4-35 由所有者在 D-92 选定。#133 完成清单准入、同意、接替和调用，向量已回放。#134 完成应用管理里的确认、撤回、更换和预检里的接替清单，第一次没装成的再装按 D-93、D-95 写明。S-34 的真实换钥随 D-15，只核对了模型向量和界面。 |
 | F-12 | 语义定稿 | D-99　M8 第一步。运行时由谁带、页面没打开时由谁答复是所有者选定的，其余由 agent 代定，所有者尚未逐条确认。先拿搬来的会议代码做边界验证，不做能用的会议应用。 |
 | F-14 | 已实现 | D-101、#208　案头、默认打开的开发者模式、拆开改应用。样子和分工由所有者看过原型定下，代定的几处见 D-101。默认打开的判定写进 Lean 模型并回放。F-13 留给 [#207](https://github.com/xnoetic/longe/pull/207)。 |
-| F-15 | 提出 | M12、#238/#240/#241　D-76、D-77、D-103。原生桌面外壳、正式档案、双匿名管道、偏好迁出、D-77 退出协调与 Sparkle 2 本地演练。 |
+| F-15 | 已实现 | M12、#238/#240/#241　D-76、D-77、D-103。正式档案、双匿名管道、macOS 薄外壳、S-10 原生独立窗口、D-77 退出状态机、由里到外签名与 Sparkle 2 本地更新/撤回演练已落地（公证与公网发行按 D-21 另行授权）。 |
 
 ## 场景
 
@@ -81,3 +81,6 @@
 | S-59 | 完成 | #240　A-107。共用 `WKWebsiteDataStore.nonPersistent()`、全框架 `NavigationGate` 与独立 `WKContentWorld` 五能力隔离桥已在真机 WKWebView 自测全部为 `true`。 |
 | S-60 | 完成 | #240　A-108。原生文件/保存/`NSOpenPanel`、访达 `srcdoc` `DataTransfer.files` 兼容、离线恢复页（`DESIGN.md` 亮暗令牌与 `#225` 公开四列 `freeze` 导出）及退出保留页面已验。 |
 | S-61 | 完成 | #240　A-109。压缩 TTL 调度器单测与 `wiring.js` `renewSession()` / `terminal.js` `renewStream()` 零 `401` 换证续租测试通过，性能对照见 `docs/perf/p1-macos-shell-perf.md`。 |
+| S-62 | 完成 | #241　A-110。`DetachedWindowManager`、`webViewDidClose` 与 `windowWillClose` 管道直发 `view.close` 及仅存位置布局存储通过 Swift Testing 与自测。 |
+| S-63 | 完成 | #241　A-111。`QuitCoordinator` 显式退出状态机覆盖关最后一窗留 Dock、合作式停止、取消退出、超时强制退出逃生阀与系统注销/关机跳过模态。 |
+| S-64 | 完成 | #241　A-112、A-113。`deploy/macos/` 由里到外 Mach-O 签名（含 `libe_sqlite3.dylib` 与 D-99 启动器）、Sparkle ≥ 2.9.6 验签、默认开启双开关、`minimumAutoupdateVersion` 机械门禁与 `127.0.0.1` 升级/撤回演练通过；免 XP 许可偏离已记入 `delivery/README.md`。 |

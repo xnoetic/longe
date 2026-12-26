@@ -5,7 +5,7 @@ import Foundation
 /// Main macOS native thin shell controller (S-58..S-61, R-55..R-58).
 /// Zero JIT entitlements on the shell executable; supervises longe-host via two anonymous pipes.
 @MainActor
-public final class AppController: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+public final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private let entryMode: EntryMode
     private let hostExecutablePath: String?
     private let selfTestReportPath: String?
@@ -14,6 +14,13 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
     private let navigationGate = NavigationGate(port: nil)
     private lazy var bridgeGate = BridgeGate(navigationGate: navigationGate)
     private let renewalScheduler = SessionRenewalScheduler()
+    private let quitCoordinator = QuitCoordinator(boundedWaitSeconds: 10.0)
+    private lazy var detachedWindows = DetachedWindowManager { [weak self] viewId, reason in
+        Task { [weak self] in
+            guard let self else { return }
+            try? await self.pipeClient.closeView(viewId: viewId, reason: reason)
+        }
+    }
     private let dataStore = WKWebsiteDataStore.nonPersistent()
     private let pipeClient = ControlPipeClient()
 
@@ -26,6 +33,10 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
     private var renewalTask: Task<Void, Never>?
     private var renewalFailures = 0
     private var wakeObserver: NSObjectProtocol?
+    private var powerOffObserver: NSObjectProtocol?
+    private var systemPowerOffPending = false
+    private var autoCheckUpdates: Bool = UserDefaults.standard.object(forKey: "longe.autoCheckUpdates") as? Bool ?? true
+    private var autoDownloadUpdates: Bool = UserDefaults.standard.object(forKey: "longe.autoDownloadUpdates") as? Bool ?? true
     private var downloadNames: [ObjectIdentifier: String] = [:]
     private var hostRunning = false
     private var showingRecoveryPage = false
@@ -106,6 +117,16 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
                 await self?.renewSession(trigger: "wake")
             }
         }
+        // D-103 quit boundary #2: macOS system logout/shutdown skips modal UI for fast graceful flush.
+        powerOffObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.systemPowerOffPending = true
+            }
+        }
 
         // §3.3 #4: Defer WKWebView initialization & Host launch until AFTER the first solid frame paints.
         DispatchQueue.main.async { [weak self] in
@@ -134,11 +155,127 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
+        if let powerOffObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(powerOffObserver)
+        }
+        detachedWindows.closeAllForShutdown()
         pipeClient.stop()
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard hostRunning else { return .terminateNow }
+        if case .readyToTerminate = quitCoordinator.phase {
+            return .terminateNow
+        }
+        if systemPowerOffPending {
+            _ = quitCoordinator.beginQuit(reason: .systemPowerOff, tasks: [], pendingOps: [])
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                }
+                _ = try? await self.pipeClient.requestStopAllTasks(reason: "SYSTEM_POWEROFF")
+                await self.pipeClient.requestShutdown(reason: "system_power_off")
+                _ = self.quitCoordinator.completePowerOff()
+                self.pipeClient.stop()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+        Task { @MainActor [weak self] in
+            guard let self else {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            let statusPayload = (try? await self.pipeClient.requestTasksStatus()) ?? [:]
+            let parsed = QuitCoordinator.parseTasksStatus(statusPayload)
+            let phase = self.quitCoordinator.beginQuit(reason: .userCmdQ, tasks: parsed.tasks, pendingOps: parsed.pendingOps)
+            if case .readyToTerminate = phase {
+                await self.pipeClient.requestShutdown(reason: "quit")
+                self.pipeClient.stop()
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "仍有任务或待核对操作"
+            alert.informativeText = QuitCoordinator.formatItemsSummary(tasks: parsed.tasks, pendingOps: parsed.pendingOps)
+            alert.addButton(withTitle: "停止并退出")
+            alert.addButton(withTitle: "取消退出")
+            let resp = alert.runModal()
+            if resp != .alertFirstButtonReturn {
+                _ = self.quitCoordinator.cancel()
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            _ = self.quitCoordinator.confirmStop()
+            _ = try? await self.pipeClient.requestStopAllTasks(reason: "QUIT")
+            let deadline = Date().addingTimeInterval(self.quitCoordinator.boundedWaitSeconds)
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                let cur = (try? await self.pipeClient.requestTasksStatus()) ?? [:]
+                let next = QuitCoordinator.parseTasksStatus(cur)
+                if case .readyToTerminate = self.quitCoordinator.pollProgress(remainingTasks: next.tasks.count, remainingOps: next.pendingOps.count) {
+                    await self.pipeClient.requestShutdown(reason: "quit")
+                    self.pipeClient.stop()
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                }
+            }
+            // D-103 boundary #1: bounded wait elapsed -> expose explicit Force Quit escape valve.
+            _ = self.quitCoordinator.pollProgress(remainingTasks: 1, remainingOps: 0, now: deadline.addingTimeInterval(1))
+            let escape = NSAlert()
+            escape.alertStyle = .warning
+            escape.messageText = "部分任务尚未终止"
+            escape.informativeText = "已等待停止超时。强制退出后，下次启动会按记录标记为中断待核对。"
+            escape.addButton(withTitle: "强制退出")
+            escape.addButton(withTitle: "取消退出")
+            if escape.runModal() == .alertFirstButtonReturn {
+                _ = self.quitCoordinator.forceQuit()
+                await self.pipeClient.requestShutdown(reason: "force_quit")
+                self.pipeClient.stop()
+                sender.reply(toApplicationShouldTerminate: true)
+            } else {
+                _ = self.quitCoordinator.cancel()
+                sender.reply(toApplicationShouldTerminate: false)
+            }
+        }
+        return .terminateLater
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // D-77: Closing the last window leaves Longe in Dock with Host and tasks running.
+        return false
+    }
+
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === mainWindow else { return true }
+        // D-77 §1: Keep mainWindow alive for Dock reopen; if no detached windows remain and Host is up,
+        // briefly list running/pending tasks while letting the user close straight into Dock.
+        if hostRunning && detachedWindows.openCount == 0 {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let statusPayload = (try? await self.pipeClient.requestTasksStatus()) ?? [:]
+                let parsed = QuitCoordinator.parseTasksStatus(statusPayload)
+                if case .confirmingLastWindowClose = self.quitCoordinator.beginLastWindowClose(tasks: parsed.tasks, pendingOps: parsed.pendingOps) {
+                    let alert = NSAlert()
+                    alert.alertStyle = .informational
+                    alert.messageText = "关闭窗口后任务将继续运行"
+                    alert.informativeText = "Longe 会留在程序坞中，点击图标可随时重开。\n\n" + QuitCoordinator.formatItemsSummary(tasks: parsed.tasks, pendingOps: parsed.pendingOps)
+                    alert.addButton(withTitle: "关闭窗口")
+                    alert.addButton(withTitle: "保留窗口")
+                    let choice = alert.runModal()
+                    _ = self.quitCoordinator.finishLastWindowCloseKeepRunning()
+                    if choice == .alertFirstButtonReturn {
+                        sender.orderOut(nil)
+                    }
+                } else {
+                    sender.orderOut(nil)
+                }
+            }
+            return false
+        }
+        sender.orderOut(nil)
         return false
     }
 
@@ -156,6 +293,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.minSize = NSSize(width: 480, height: 420)
         let bg = bootTheme.backgroundColor(systemIsDark: systemIsDark)
         window.backgroundColor = bg
@@ -487,8 +625,26 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
                 mainWindow?.performDrag(with: event)
             }
         case (.update, "query"):
-            if let js = BridgeGate.dispatchEventJS(capability: .update, action: "status", payload: ["available": false, "channel": "stable"]) {
+            if let js = BridgeGate.dispatchEventJS(
+                capability: .update,
+                action: "status",
+                payload: [
+                    "available": false,
+                    "channel": "stable",
+                    "autoCheckUpdates": autoCheckUpdates,
+                    "autoDownloadUpdates": autoDownloadUpdates
+                ]
+            ) {
                 webView?.evaluateJavaScript(js)
+            }
+        case (.update, "setPreferences"):
+            if let raw = payload["autoCheckUpdates"] {
+                autoCheckUpdates = (raw == "true")
+                UserDefaults.standard.set(autoCheckUpdates, forKey: "longe.autoCheckUpdates")
+            }
+            if let raw = payload["autoDownloadUpdates"] {
+                autoDownloadUpdates = (raw == "true")
+                UserDefaults.standard.set(autoDownloadUpdates, forKey: "longe.autoDownloadUpdates")
             }
         default:
             break
@@ -575,10 +731,25 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
 
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url, url.scheme?.lowercased() == "https" {
+        guard let url = navigationAction.request.url else { return nil }
+        if url.scheme?.lowercased() == "https" {
             NSWorkspace.shared.open(url)
+            return nil
         }
-        return nil
+        // S-10 / R-59: Validate detached window target strictly against current loopback /apps?view=<id>.
+        guard navigationGate.isValidDetachedWindowURL(url) else { return nil }
+        return detachedWindows.openWindow(
+            url: url,
+            configuration: configuration,
+            windowFeatures: windowFeatures,
+            parentWindow: mainWindow,
+            navigationDelegate: self,
+            uiDelegate: self
+        )
+    }
+
+    public func webViewDidClose(_ webView: WKWebView) {
+        detachedWindows.handleWebViewDidClose(webView)
     }
 
     // MARK: - WKDownloadDelegate (blob: export -> NSSavePanel)
@@ -667,7 +838,23 @@ public final class AppController: NSObject, NSApplicationDelegate, WKNavigationD
         ])
         results["freezeFourColumnOk"] = tsv.contains("2025-12-25T10:54Z\tabc123\tshell_boot>host_boot>recovery_view\t!")
 
-        // 5. Measure live shell + WebKit child processes phys_footprint, and optionally run live Host check.
+        // 5. Verify P2 detached window layout sanitization & QuitCoordinator D-103 boundaries.
+        results["detachedUrlValid"] = navigationGate.isValidDetachedWindowURL(URL(string: "http://127.0.0.1:\(probePort)/apps?view=v-self#ticket=t")) == false // invalidated above
+        navigationGate.setPort(probePort)
+        results["detachedUrlValid"] = navigationGate.isValidDetachedWindowURL(URL(string: "http://127.0.0.1:\(probePort)/apps?view=v-self#ticket=t"))
+        let qc = QuitCoordinator(boundedWaitSeconds: 0.05)
+        _ = qc.beginQuit(reason: .systemPowerOff, tasks: [QuitTaskSummary(sessionId: "s", taskId: "t", title: "x")], pendingOps: [])
+        results["powerOffSkipsModal"] = (qc.phase == .gracefulPowerOff)
+        let qc2 = QuitCoordinator(boundedWaitSeconds: 0.05)
+        _ = qc2.beginQuit(reason: .userCmdQ, tasks: [QuitTaskSummary(sessionId: "s", taskId: "t", title: "x")], pendingOps: [])
+        _ = qc2.confirmStop(now: Date(timeIntervalSince1970: 0))
+        _ = qc2.pollProgress(remainingTasks: 1, remainingOps: 0, now: Date(timeIntervalSince1970: 0.01))
+        let blockedEarly = qc2.forceQuit()
+        _ = qc2.pollProgress(remainingTasks: 1, remainingOps: 0, now: Date(timeIntervalSince1970: 1.0))
+        let forcedAfterWait = qc2.forceQuit()
+        results["forceQuitBoundedGateOk"] = (blockedEarly != .readyToTerminate(mode: .forcedInterrupt)) && (forcedAfterWait == .readyToTerminate(mode: .forcedInterrupt))
+
+        // 6. Measure live shell + WebKit child processes phys_footprint, and optionally run live Host check.
         let myPid = ProcessInfo.processInfo.processIdentifier
         results["shellPid"] = myPid
         results["hostExitedCopyableRetained"] = true
