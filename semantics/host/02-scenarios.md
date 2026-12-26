@@ -306,3 +306,15 @@ A 和 B 处于相同代次。持有 A 的调用凭据不能读写 B，也不能�
 ### S-61 会话提前无感续期
 
 界面会话到期前或系统休眠唤醒后，外壳经控制管道主动申请新票据并通过隔离桥交由页面换取新会话令牌，同时平滑重握手 `/api/wiring/follow` WebSocket 与活跃终端流，不撞 `401`、不触发 `stopped()`、不中断跨应用接线或终端输出；WebKit 网页进程崩溃时换新票据重开。
+
+### S-62 S-10 原生独立窗口与可靠视图关闭
+
+应用或主窗口调用 `window.open('/apps?view=<id>#ticket=...')` 时，外壳校验目标属于当前回环端口 `/apps` 且带 `view` 参数后打开原生 `NSWindow`（复用 `ViewRegistry` 与 `Views.lean` 状态机）。页面自行调 `window.close()` 时响应 `webViewDidClose`；用户点红灯或按 `Cmd+W` 关闭原生窗口时，外壳直接经控制管道发 `view.close`，避免 WKWebView 跳过 `pagehide` 令视图滞留 `active`。窗口布局只保存位置、尺寸与应用身份，不存正文、代次或票据。
+
+### S-63 关窗留 Dock、退出确认与 D-103 两条退出边界
+
+关闭最后一个窗口时，外壳列出运行中与待处理任务，允许直接关闭；应用留在 Dock，Host 与任务继续运行。用户按 `Cmd+Q` 或请求更新重启时，逐项列出运行中任务与待核对操作，确认后请求 Host 合作式停止并等待已终止（可取消）；超过有界等待仍未终止时提供显式「强制退出」逃生阀，下次启动由 `Journal.Recover` 如实记录 `interrupt` 待核对。收到 macOS 系统注销/关机信号时跳过模态框，直接有序请求停止并快速落盘。
+
+### S-64 由里到外签名、Sparkle 2 更新门禁与本地更新/撤回演练
+
+`deploy/` 脚本按内容识别全部 Mach-O（含 `libe_sqlite3.dylib` 与随附运行时 dylib），仅将 Mach-O 放入 `MacOS/`、`Helpers/`、`Frameworks/`，托管程序集与静态资源放 `Resources/`，由里到外逐个签名（不用 `--deep`），保持 `Helpers/longe-host` 固定签名标识与最小 `allow-jit` entitlements 并兼容 D-99 工作进程启动。Sparkle ≥ 2.9.6 开启 `SUVerifyUpdateBeforeExtraction` 与 `SURequireSignedFeed`、关闭 `SUEnableSystemProfiling`；设置页提供默认开启的「自动检查更新」与「自动后台下载」开关。appcast 生成脚本机械校验契约与试验接口变化并自动写入 `sparkle:minimumAutoupdateVersion`。公开下载版免校验 XP 许可（D-103 §9 #8）并在 `delivery/` 显式记为偏离。严格遵循 D-21，更新与撤回演练仅在 `127.0.0.1` 本机更新源完成。

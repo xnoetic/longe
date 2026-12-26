@@ -81,3 +81,6 @@
 | S-59 | 完成 | #240　A-107。共用 `WKWebsiteDataStore.nonPersistent()`、全框架 `NavigationGate` 与独立 `WKContentWorld` 五能力隔离桥已在真机 WKWebView 自测全部为 `true`。 |
 | S-60 | 完成 | #240　A-108。原生文件/保存/`NSOpenPanel`、访达 `srcdoc` `DataTransfer.files` 兼容、离线恢复页（`DESIGN.md` 亮暗令牌与 `#225` 公开四列 `freeze` 导出）及退出保留页面已验。 |
 | S-61 | 完成 | #240　A-109。压缩 TTL 调度器单测与 `wiring.js` `renewSession()` / `terminal.js` `renewStream()` 零 `401` 换证续租测试通过，性能对照见 `docs/perf/p1-macos-shell-perf.md`。 |
+| S-62 | 进行中 | #241　S-10 原生独立窗口、`windowWillClose` 管道直闭与只存位置布局恢复。 |
+| S-63 | 进行中 | #241　D-77 关最后一窗留 Dock、显式退出状态机与 D-103 两条退出边界。 |
+| S-64 | 进行中 | #241　应用包由里到外签名、D-99 工作进程兼容、Sparkle 2 门禁与本地更新/撤回演练。 |
