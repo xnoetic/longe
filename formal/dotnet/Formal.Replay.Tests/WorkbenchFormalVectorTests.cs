@@ -32,6 +32,10 @@ public sealed class WorkbenchFormalVectorTests
                 Read<OperationCommand>("command"), v.GetBoolean("valid"))),
             "compact" => ContextView.Balanced(v.GetString("edges").Select(symbol =>
                 ((string?)char.ToUpperInvariant(symbol).ToString(),char.IsUpper(symbol)))) ? "paired" : "denied",
+            "activeSource" => Longe.Agent.Core.ActiveWorkCompactor.MayCarry(
+                long.Parse(v.GetString("seq"), System.Globalization.CultureInfo.InvariantCulture), 6, 13,
+                v.GetBoolean("selected"), v.GetBoolean("matchesSource"), v.GetBoolean("erased"),
+                v.GetBoolean("excluded")) ? "allow" : "deny",
             "restore" => ContextView.RecoverFrom(13,6,v.GetBoolean("external"),v.GetBoolean("bound"))
                 .ToString(System.Globalization.CultureInfo.InvariantCulture),
             _ => throw new InvalidDataException("Unknown workbench operation: " + op),
@@ -43,7 +47,8 @@ public sealed class WorkbenchFormalVectorTests
     public void EntireDomainsIncludingInvalidInputsAreReplayed()
     {
         var cases = FormalVectors.All(FileName);
-        Assert.Equal(636, cases.Count);
+        Assert.Equal(700, cases.Count);
+        Assert.Equal(64, cases.Count(v => v.Op == "activeSource"));
         Assert.Equal(48, cases.Count(v => v.Op == "request"));
         Assert.Equal(81, cases.Count(v => v.Op == "job"));
         Assert.Equal(162, cases.Count(v => v.Op == "operation"));

@@ -861,6 +861,16 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spConfirmDialog h3 { margin:0 0 8px;font-size:var(--text-md);font-weight:var(--weight-semibold);color:var(--ink) }
 .spConfirmDialog p { margin:0 0 16px;font-size:var(--text-sm);color:var(--muted);line-height:var(--leading-reading) }
 .spConfirmFoot { display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap }
+.spRearviewFoot { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 18px }
+.spRearviewFoot .spCleanupHint { flex:1 1 16em;min-width:0 }
+.spRearviewActions { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.spRearviewPreview {
+  margin:0 18px 14px;padding:12px;border-radius:var(--r);border:1px solid var(--line);
+  background:var(--soft);color:var(--ink);font-family:var(--font-mono);font-size:var(--text-xs);
+  line-height:var(--leading-ui);overflow:auto;max-height:220px;white-space:pre;font-variant-numeric:tabular-nums;
+}
+.spRearviewMessage:empty { display:none }
+.spRearviewMessage.bad { color:var(--red) }
 
 /* D-108 (#273, #274). Collapsible Advanced Settings (turn guards & stream watchdog). */
 .spAdvancedFold { width:100% }

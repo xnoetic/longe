@@ -1241,6 +1241,8 @@ const settingsPage=createSettingsPage({
     return res
   },
   auditStorage:()=>api('storage/audit',{}),
+  getRearviewSummary:()=>api('rearview/summary'),
+  getRearviewFreeze:()=>api('rearview/freeze'),
   hasPendingApps:()=>!!snapshot && outstanding().size>0,
   glyph,
   isWaiting:waiting,
@@ -2959,7 +2961,7 @@ if (!isDetachedWindow) {
     if (event.data==='preferences') { readPreferences();return }
     if (event.data==='developer') { readDeveloper().catch(report);return }
     if (event.data==='rail') { readRail();return }
-    if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
+    if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}});return }
     pollUsageBadges()
     autoRefresh(true)
   }

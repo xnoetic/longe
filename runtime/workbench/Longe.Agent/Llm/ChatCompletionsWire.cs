@@ -8,7 +8,7 @@ namespace Longe.Agent;
 
 /// <summary>The resolved per-request facts every wire needs. No credential crosses this record.</summary>
 internal sealed record WireCall(ProviderProfile Route,ModelDescriptor Model,string WireModel,LlmCompat Compat,
-    string? Effort,int MaxTokens);
+    string? Effort,int MaxTokens,bool IncludeCacheControl=true);
 
 internal static class Sse
 {
@@ -93,10 +93,22 @@ internal static class ChatCompletionsWire
         var replayReasoning=call.Compat.RequiresReasoningContentOnAssistantMessages==true ||
             call.Compat.ThinkingFormat is "deepseek" or "zai";
         var messages=new JsonArray();
+        var breakpoints=0;
         foreach (var line in turn.Messages)
         {
             var role=line.Role=="system" && call.Compat.SupportsDeveloperRole==true ? "developer" : line.Role;
-            var message=new JsonObject {["role"]=role,["content"]=Attachments.ChatContent(line)};
+            var content=Attachments.ChatContent(line);
+            var wantBreakpoint=call.IncludeCacheControl && breakpoints<4 && line.Files is not {Length:>0} &&
+                (line.CacheBreakpoint || (breakpoints==0 && line.Role=="system" && line.Content.Length>0));
+            if (wantBreakpoint)
+            {
+                content=new JsonArray(new JsonObject
+                {
+                    ["type"]="text",["text"]=line.Content,["cache_control"]=new JsonObject {["type"]="ephemeral"}
+                });
+                breakpoints++;
+            }
+            var message=new JsonObject {["role"]=role,["content"]=content};
             if (line.Calls is { Length:>0 } calls)
             {
                 message["tool_calls"]=new JsonArray(calls.Select(c=>(JsonNode)new JsonObject

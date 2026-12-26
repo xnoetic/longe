@@ -1,0 +1,13 @@
+{"vectors":[{"op":"pendingFailure","name":"false-false","accepted":false,"uncertain":false,"expected":"restore_draft"},
+{"op":"pendingFailure","name":"false-true","accepted":false,"uncertain":true,"expected":"verify_banner"},
+{"op":"pendingFailure","name":"true-false","accepted":true,"uncertain":false,"expected":"none"},
+{"op":"pendingFailure","name":"true-true","accepted":true,"uncertain":true,"expected":"none"},
+{"op":"cursor","name":"1-6","epoch":1,"head":6,"expected":false},
+{"op":"cursor","name":"1-7","epoch":1,"head":7,"expected":false},
+{"op":"cursor","name":"1-8","epoch":1,"head":8,"expected":false},
+{"op":"cursor","name":"2-6","epoch":2,"head":6,"expected":false},
+{"op":"cursor","name":"2-7","epoch":2,"head":7,"expected":true},
+{"op":"cursor","name":"2-8","epoch":2,"head":8,"expected":true},
+{"op":"cursor","name":"3-6","epoch":3,"head":6,"expected":true},
+{"op":"cursor","name":"3-7","epoch":3,"head":7,"expected":true},
+{"op":"cursor","name":"3-8","epoch":3,"head":8,"expected":true}]}

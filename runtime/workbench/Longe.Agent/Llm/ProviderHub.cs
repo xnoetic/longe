@@ -51,6 +51,9 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly HashSet<Task> inFlight=[];
     private readonly Dictionary<string,Health> health=new(StringComparer.Ordinal);
     private readonly Dictionary<string,GroupMemory> memories=new(StringComparer.Ordinal);
+    // #227: Endpoint+model cache_control rejection memory keyed by (profile.Fingerprint, wireModel).
+    private readonly CacheControlRejectionCache cacheControlRejections=new();
+    private readonly Dictionary<string,HashSet<string>> routeFingerprints=new(StringComparer.Ordinal);
     private readonly TimeProvider clock;
     private readonly LocalStallMonitor stallMonitor;
     private ProviderSettings settings=ProviderSettings.Empty;
@@ -487,6 +490,11 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private void Forget(string route,bool remove=false)
     {
+        if (routeFingerprints.Remove(route,out var fps))
+        {
+            foreach (var fp in fps)
+                cacheControlRejections.InvalidateScope(fp);
+        }
         if (remove)
         {
             foreach (var id in health.Keys.Where(k=>k.StartsWith(route+"/",StringComparison.Ordinal)).ToArray())
@@ -920,21 +928,28 @@ internal sealed class ProviderHub : IAsyncDisposable
         return message;
     }
 
-    private async Task CheckResponseAsync(HttpResponseMessage response,CancellationToken token)
+    private async Task<bool> CheckResponseAsync(HttpResponseMessage response,CancellationToken token,bool allowCacheFallback=false)
     {
-        if (response.StatusCode==HttpStatusCode.OK) return;
+        if (response.StatusCode==HttpStatusCode.OK) return false;
         var status=(int)response.StatusCode;
         string? bodyPrefix=null;
-        // R-8, R-9, D-108 (#275): read at most 4 KiB on 400/402/403/429 strictly for closed classification and
-        // optional recovery timestamp extraction. Upstream body text is NEVER written to errors, logs, traces or UI.
-        if (status is 400 or 402 or 403 or 429)
+        // R-8, R-9, #227, D-108 (#275): read at most 4 KiB on 400/402/403/422/429 strictly for cache_control
+        // fallback check, closed classification and optional recovery timestamp extraction.
+        // Upstream body text is NEVER written to errors, logs, traces or UI.
+        if (status is 400 or 402 or 403 or 422 or 429)
         {
             try
             {
                 await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                var buf=new byte[ProviderErrorClass.MaxBodyPrefixBytes];
+                var buf=new byte[Math.Max(ProviderErrorClass.MaxBodyPrefixBytes,CacheControlFallback.MaxErrorBodyBytes)];
                 var read=await stream.ReadAtLeastAsync(buf,buf.Length,false,token).ConfigureAwait(false);
-                if (read>0) bodyPrefix=System.Text.Encoding.UTF8.GetString(buf,0,read);
+                if (read>0)
+                {
+                    bodyPrefix=System.Text.Encoding.UTF8.GetString(buf,0,read);
+                    if (allowCacheFallback && status is 400 or 422 &&
+                        CacheControlFallback.IsCacheControlRejection(status,bodyPrefix))
+                        return true;
+                }
             }
             // The status alone still says the request was refused.
             catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException) { }
@@ -1104,82 +1119,230 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        Require(call.Route,keyRevision);
+        lock (gate)
+        {
+            Require(call.Route,keyRevision);
+            if (!routeFingerprints.TryGetValue(call.Route.Route,out var fps))
+                routeFingerprints[call.Route.Route]=fps=new(StringComparer.Ordinal);
+            fps.Add(call.Route.Fingerprint);
+        }
         var baseUrl=call.Route.EffectiveBaseUrl();
         var messages=call.Route.Api==Protocols.Messages;
-        var payload=messages ? AnthropicMessagesWire.Serialize(call,turn) : ChatCompletionsWire.Serialize(call,turn);
-        using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
-        request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Content=new ByteArrayContent(payload);
-        request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
-        using var headerCts=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
-        using var headerTimer=clock.CreateTimer(static s=>((CancellationTokenSource)s!).Cancel(),headerCts,
-            TimeSpan.FromSeconds(300),Timeout.InfiniteTimeSpan);
-        HttpResponseMessage response;
-        try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,headerCts.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
-        catch (HttpRequestException hre)
-        {
-            var classified=ProviderErrorClass.ClassifyException(hre);
-            if (classified.Code=="UNREACHABLE")
-                throw new ModelError("UNREACHABLE",settled:true,
-                    detail:"连不上这个地址，请核对「模型提供方」中的服务地址，或确认本机服务已启动。");
-            throw new ModelError("TRANSPORT",true);
-        }
-        using (response)
-        {
-            await CheckResponseAsync(response,headerCts.Token).ConfigureAwait(false);
-            if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
-                throw new ModelError("BAD_STREAM");
-            headerTimer.Change(Timeout.InfiniteTimeSpan,Timeout.InfiniteTimeSpan);
+        var includeCache=call.IncludeCacheControl && !cacheControlRejections.IsRejected(call.Route.Fingerprint,call.WireModel);
 
-            // D-108 (#273, #274): per-chunk inactivity watchdog (60s base, 4x reasoning, 30s keepalive dead-socket,
-            // 60m whole-stream backstop, local stall attribution) and streaming degeneration guards.
-            var guards=CurrentGuards();
-            var isReasoning=StreamWatchdogPolicy.IsReasoningRequest(call.Model.ReasoningEfforts.Count,call.Effort);
-            var watchdogOptions=StreamWatchdogPolicy.FromSettings(guards,isReasoning,clock,stallMonitor);
-            using var watchdog=new StreamInactivityWatchdog(watchdogOptions,token,stop.Token);
-            watchdog.Start();
-            // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
-            // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
-            var emitted=false;
-            void Generated()=>emitted=true;
+        void RequireCacheRetry()
+        {
+            Require(call.Route,keyRevision);
+            token.ThrowIfCancellationRequested();
+            if (turn.CacheRetryWatermark is not { } watermark ||
+                !Longe.Agent.Core.Ports.SensitivityPolicy.AllowsEgress(watermark,
+                    Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(call.Route)))
+                throw new DeskError("WATERMARK_EXCEEDED");
+        }
+
+        // Never start a request already known to violate its bound transport ceiling.
+        if (turn.CacheRetryWatermark.HasValue) RequireCacheRetry();
+
+        void RememberRejection()
+        {
+            lock (gate)
+            {
+                RequireCacheRetry();
+                cacheControlRejections.MarkRejected(call.Route.Fingerprint,call.WireModel);
+            }
+            includeCache=false;
+        }
+
+        // #227: Compatible fallback retries at most once inside DeliverAsync so it neither increments
+        // Health.Failures nor emits attemptFailed; SSE fallback strictly requires !emitted (R-9).
+        for (int pass=0;pass<2;pass++)
+        {
+            var effectiveCall=call with { IncludeCacheControl=includeCache };
+            var payload=messages ? AnthropicMessagesWire.Serialize(effectiveCall,turn) : ChatCompletionsWire.Serialize(effectiveCall,turn);
+            var allowFallback=includeCache && pass==0 && payload.AsSpan().IndexOf("\"cache_control\":"u8)>=0;
+            // A fallback is a second physical send. Recheck route and key
+            // before resolving credentials and again at actual dispatch.
+            Require(call.Route,keyRevision);
+            using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            request.Content=new ByteArrayContent(payload);
+            request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
+            using var headerCts=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
+            using var headerTimer=clock.CreateTimer(static s=>((CancellationTokenSource)s!).Cancel(),headerCts,
+                TimeSpan.FromSeconds(300),Timeout.InfiniteTimeSpan);
+            HttpResponseMessage response;
             try
             {
-                await using var body=await response.Content.ReadAsStreamAsync(watchdog.Token).ConfigureAwait(false);
-                var result=messages
-                    ? await AnthropicMessagesWire.ReadAsync(body,display,watchdog.Token,Generated,
-                        watchdog.OnDataFrame,watchdog.OnKeepalive,guards,clock).ConfigureAwait(false)
-                    : await ChatCompletionsWire.ReadAsync(body,display,watchdog.Token,Generated,
-                        watchdog.OnDataFrame,watchdog.OnKeepalive,guards,clock).ConfigureAwait(false);
-                var stallMs=watchdog.TotalLocalStallMs;
-                return stallMs>0 ? result with { LocalStallMs=stallMs } : result;
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested)
-            {
-                if (watchdog.FiredResult is { } fired)
+                Task<HttpResponseMessage> dispatch;
+                lock (gate)
                 {
-                    long? stallMs=fired.LocalStallMs>0 ? fired.LocalStallMs : null;
-                    if (fired.Kind==StreamTimeoutKind.AbsoluteCap)
-                    {
-                        var mins=Math.Max(1,(int)Math.Round(fired.Threshold.TotalMinutes));
-                        throw new ModelError("TIMEOUT",!emitted,
-                            detail:$"单次流式回复已达 {mins} 分钟后备上限，已停下。",
-                            localStall:false,localStallMs:stallMs);
-                    }
-                    var secs=Math.Max(1,(int)Math.Round(fired.Threshold.TotalSeconds));
-                    var detail=fired.Kind==StreamTimeoutKind.KeepaliveDead
-                        ? $"连接保活中断，已 {secs} 秒没有收到任何数据，已停下。"
-                        : fired.LocalStall
-                            ? $"已 {secs} 秒没有收到数据（期间本机阻塞约 {Math.Max(1,(int)Math.Round(fired.LocalStallMs/1000.0))} 秒），已停下。"
-                            : $"已 {secs} 秒没有收到数据，已停下。";
-                    throw new ModelError("STREAM_IDLE",!emitted,detail:detail,idleSeconds:secs,
-                        localStall:fired.LocalStall,localStallMs:stallMs);
+                    if (pass>0) RequireCacheRetry();
+                    else Require(call.Route,keyRevision);
+                    headerCts.Token.ThrowIfCancellationRequested();
+                    dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,headerCts.Token);
                 }
-                throw new ModelError("TIMEOUT",!emitted);
+                response=await dispatch.ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
+            catch (HttpRequestException hre)
+            {
+                var classified=ProviderErrorClass.ClassifyException(hre);
+                if (classified.Code=="UNREACHABLE")
+                    throw new ModelError("UNREACHABLE",settled:true,
+                        detail:"连不上这个地址，请核对「模型提供方」中的服务地址，或确认本机服务已启动。");
+                throw new ModelError("TRANSPORT",true);
+            }
+            using (response)
+            {
+                var cacheRejected=await CheckResponseAsync(response,headerCts.Token,allowFallback).ConfigureAwait(false);
+                if (cacheRejected)
+                {
+                    RememberRejection();
+                    continue;
+                }
+                if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
+                    throw new ModelError("BAD_STREAM");
+                headerTimer.Change(Timeout.InfiniteTimeSpan,Timeout.InfiniteTimeSpan);
+
+                // D-108 (#273, #274): per-chunk inactivity watchdog (60s base, 4x reasoning, 30s keepalive dead-socket,
+                // 60m whole-stream backstop, local stall attribution) and streaming degeneration guards.
+                var guards=CurrentGuards();
+                var isReasoning=StreamWatchdogPolicy.IsReasoningRequest(call.Model.ReasoningEfforts.Count,call.Effort);
+                var watchdogOptions=StreamWatchdogPolicy.FromSettings(guards,isReasoning,clock,stallMonitor);
+                using var watchdog=new StreamInactivityWatchdog(watchdogOptions,token,stop.Token);
+                watchdog.Start();
+                // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
+                // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
+                var emitted=false;
+                void Generated()=>emitted=true;
+                try
+                {
+                    await using var rawBody=await response.Content.ReadAsStreamAsync(watchdog.Token).ConfigureAwait(false);
+                    Stream streamToRead=rawBody;
+                    if (allowFallback)
+                    {
+                        var (sseCacheRejected,replay)=await PeekFirstSseAsync(rawBody,watchdog.Token).ConfigureAwait(false);
+                        if (sseCacheRejected && !emitted)
+                        {
+                            RememberRejection();
+                            continue;
+                        }
+                        streamToRead=replay;
+                    }
+                    var result=messages
+                        ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,watchdog.Token,Generated,
+                            watchdog.OnDataFrame,watchdog.OnKeepalive,guards,clock).ConfigureAwait(false)
+                        : await ChatCompletionsWire.ReadAsync(streamToRead,display,watchdog.Token,Generated,
+                            watchdog.OnDataFrame,watchdog.OnKeepalive,guards,clock).ConfigureAwait(false);
+                    var stallMs=watchdog.TotalLocalStallMs;
+                    return stallMs>0 ? result with { LocalStallMs=stallMs } : result;
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested)
+                {
+                    if (watchdog.FiredResult is { } fired)
+                    {
+                        long? stallMs=fired.LocalStallMs>0 ? fired.LocalStallMs : null;
+                        if (fired.Kind==StreamTimeoutKind.AbsoluteCap)
+                        {
+                            var mins=Math.Max(1,(int)Math.Round(fired.Threshold.TotalMinutes));
+                            throw new ModelError("TIMEOUT",!emitted,
+                                detail:$"单次流式回复已达 {mins} 分钟后备上限，已停下。",
+                                localStall:false,localStallMs:stallMs);
+                        }
+                        var secs=Math.Max(1,(int)Math.Round(fired.Threshold.TotalSeconds));
+                        var detail=fired.Kind==StreamTimeoutKind.KeepaliveDead
+                            ? $"连接保活中断，已 {secs} 秒没有收到任何数据，已停下。"
+                            : fired.LocalStall
+                                ? $"已 {secs} 秒没有收到数据（期间本机阻塞约 {Math.Max(1,(int)Math.Round(fired.LocalStallMs/1000.0))} 秒），已停下。"
+                                : $"已 {secs} 秒没有收到数据，已停下。";
+                        throw new ModelError("STREAM_IDLE",!emitted,detail:detail,idleSeconds:secs,
+                            localStall:fired.LocalStall,localStallMs:stallMs);
+                    }
+                    throw new ModelError("TIMEOUT",!emitted);
+                }
+                catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
+            }
         }
+        throw new ModelError("MODEL_ERROR");
+    }
+
+    // #227: Peeks the first SSE event frame (<= 4 KiB) without losing a single byte on normal streams.
+    private static async Task<(bool CacheControlRejected,Stream ReplayStream)> PeekFirstSseAsync(Stream body,CancellationToken token)
+    {
+        using var buffered=new MemoryStream();
+        var one=new byte[1];
+        var tail=new List<byte>(4);
+        while (buffered.Length<CacheControlFallback.MaxErrorBodyBytes)
+        {
+            var n=await body.ReadAsync(one.AsMemory(0,1),token).ConfigureAwait(false);
+            if (n==0) break;
+            buffered.WriteByte(one[0]);
+            tail.Add(one[0]);
+            if (tail.Count>4) tail.RemoveAt(0);
+            if ((tail.Count>=2 && tail[^2]==(byte)'\n' && tail[^1]==(byte)'\n') ||
+                (tail.Count==4 && tail[0]==(byte)'\r' && tail[1]==(byte)'\n' && tail[2]==(byte)'\r' && tail[3]==(byte)'\n'))
+                break;
+        }
+        var prefix=buffered.ToArray();
+        // Never decode a truncated UTF-8 sequence or treat a 4 KiB prefix as
+        // a complete refusal. The stream reader owns incomplete frames.
+        if (!prefix.AsSpan().EndsWith("\n\n"u8) && !prefix.AsSpan().EndsWith("\r\n\r\n"u8))
+            return (false,new PrefixStream(prefix,body));
+        var text=Wire.Utf8.GetString(prefix);
+        string? eventType=null;
+        var data=new System.Text.StringBuilder();
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line=rawLine.TrimEnd('\r');
+            if (line.StartsWith("event:",StringComparison.Ordinal))
+                eventType=line[6..].Trim();
+            else if (line.StartsWith("data:",StringComparison.Ordinal))
+            {
+                if (data.Length>0) data.Append('\n');
+                data.Append(line[5..].TrimStart());
+            }
+        }
+        if (data.Length>0 && CacheControlFallback.IsCacheControlSseErrorEvent(eventType,data.ToString()))
+            return (true,Stream.Null);
+        return (false,new PrefixStream(prefix,body));
+    }
+
+    private sealed class PrefixStream(byte[] prefix,Stream inner) : Stream
+    {
+        private int offset;
+        public override bool CanRead=>true;
+        public override bool CanSeek=>false;
+        public override bool CanWrite=>false;
+        public override long Length=>throw new NotSupportedException();
+        public override long Position { get=>throw new NotSupportedException(); set=>throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer,int index,int count)
+        {
+            if (offset<prefix.Length)
+            {
+                var copy=Math.Min(count,prefix.Length-offset);
+                Buffer.BlockCopy(prefix,offset,buffer,index,copy);
+                offset+=copy;
+                return copy;
+            }
+            return inner.Read(buffer,index,count);
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken cancellationToken=default)
+        {
+            if (offset<prefix.Length)
+            {
+                var copy=Math.Min(buffer.Length,prefix.Length-offset);
+                prefix.AsMemory(offset,copy).CopyTo(buffer);
+                offset+=copy;
+                return ValueTask.FromResult(copy);
+            }
+            return inner.ReadAsync(buffer,cancellationToken);
+        }
+        public override Task<int> ReadAsync(byte[] buffer,int index,int count,CancellationToken cancellationToken)=>
+            ReadAsync(buffer.AsMemory(index,count),cancellationToken).AsTask();
+        public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
+        public override void SetLength(long value)=>throw new NotSupportedException();
+        public override void Write(byte[] buffer,int index,int count)=>throw new NotSupportedException();
     }
 
     public ValueTask DisposeAsync()
