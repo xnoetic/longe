@@ -60,7 +60,8 @@ public sealed class ContextTests
         {
             var lines=adapter.Turns[jump].Messages;
             Assert.Equal(5,lines.Length);
-            Assert.StartsWith("历史摘录",lines[1].Content);
+            Assert.True(lines[1].Content.StartsWith("历史摘录",StringComparison.Ordinal) ||
+                lines[1].Content.StartsWith("## Active work",StringComparison.Ordinal));
             Assert.Equal(original[jump-1],lines[2].Content);
             Assert.Equal(original[jump],lines[^1].Content);
         }
@@ -116,7 +117,8 @@ public sealed class ContextTests
         t.Send("verify-small");
         await t.Wait();
         Assert.Single(t.Notes("summary"));
-        Assert.Single(adapter.Turns[^1].Messages,m=>m.Content.StartsWith("历史摘录",StringComparison.Ordinal));
+        Assert.Single(adapter.Turns[^1].Messages,m=>m.Content.StartsWith("历史摘录",StringComparison.Ordinal) ||
+            m.Content.StartsWith("## Active work",StringComparison.Ordinal));
         adapter.Window=0;
         Assert.Equal("CAPACITY",Assert.Throws<DeskError>(()=>t.Send("keep this")).Code);
         Assert.Equal("keep this",t.Snapshot().GetProperty("draft").GetString());

@@ -14,6 +14,9 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
 {
     internal IStorageGate Space=>Storage ?? OpenStorage.Instance;
     public IStorageGate? Storage { get; init; }
+    // R-51..R-55 (#225). Optional closed-vocabulary local Rearview sink; never enters model context.
+    internal IRearviewSink Trace=>Rearview ?? NullRearviewSink.Instance;
+    public IRearviewSink? Rearview { get; init; }
     // D-83, #153. Explicitly owner-authorized user-level instruction directory from Host trusted settings.
     // Null/empty means unconfigured; AgentDesk never reads env vars or scans ~/.claude / ~/.agents.
     public Func<string?>? UserInstructionsDir { get; init; }

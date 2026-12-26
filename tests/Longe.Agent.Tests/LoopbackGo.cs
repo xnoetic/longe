@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using Longe.Agent;
 
@@ -25,7 +24,7 @@ internal sealed record RequestSample(string Model,string? Session,bool UserAgent
     bool RoleTool,bool PrivateReturned,bool Excluded,int Limit,int Length);
 internal sealed class LoopbackGo : IAsyncDisposable
 {
-    private readonly HttpListener server=new();
+    private readonly HttpListener server;
     // Close() can fail the pending accept before IsListening turns false. Decide by our own intent.
     private volatile bool closing;
     private readonly Task loop;
@@ -41,12 +40,7 @@ internal sealed class LoopbackGo : IAsyncDisposable
     internal readonly ConcurrentQueue<(string Path,string? Session)> Metadata=[];
     internal LoopbackGo()
     {
-        using var port=new TcpListener(IPAddress.Loopback,0);
-        port.Start();
-        Endpoint=new Uri($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
-        port.Stop();
-        server.Prefixes.Add(Endpoint.ToString());
-        server.Start();
+        (server, Endpoint) = LoopbackHttpFixture.Start();
         loop=Task.Run(ListenAsync);
     }
     internal static object CatalogRow(string id)=>new

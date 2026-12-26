@@ -704,6 +704,10 @@ public sealed partial class AgentDesk
         }
         log.Append(job.Session,new Note("toolResult",brief,job.Id,Step:key,
             Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,Artifacts:noteArtifacts));
+        // R-51, R-52 (#225). Only closed waypoint + honest receipt mark; never tool name, args, path or output.
+        binding.Trace.Mark(job.RearviewId,
+            ProjectTools.Readers.Contains(call.Name) ? "tool_read" : "tool_write",
+            outcome.Failed ? RearviewMark.Failed : RearviewMark.Ok);
         job.PendingTools.Remove(key);
         Keep(job,key,detail);
         string? targetPath=null;
