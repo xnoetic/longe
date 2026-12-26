@@ -154,6 +154,9 @@ def workbench():
     passed = check_trx("workbench.trx", 490)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
+    for marker in ("CA21_CA22_CA23_", "CA24_", "CA25_CA26_", "CA26_", "CA27_CA28_CA29_"):
+        if not any(".CollaborationPr3Tests." + marker in name for name in names):
+            raise ValueError("Missing round control: " + marker)
     for marker in ("CA15_", "CA16_", "CA17_", "CA18_CA19_", "CA20_"):
         if not any(".CollaborationPr2Tests." + marker in name for name in names):
             raise ValueError("Missing collaboration replay: " + marker)
