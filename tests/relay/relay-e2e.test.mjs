@@ -22,6 +22,9 @@ import {
   deriveRevocationKey,
   deriveRoutingTokenHex,
   generatePairingCode,
+  encryptBusinessMessage,
+  encodeCrockfordBase32,
+  encodeBase64Url,
   hexToBytes,
   parsePairingFragment
 } from '../../web/relay-e2e.js'
@@ -29,7 +32,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 const vectors = JSON.parse(readFileSync(join(here, 'relay-e2e-vectors.json'), 'utf8'))
 
-test('A-1/A-2/A-3/A-5/A-8: WebCrypto matches .NET byte-for-byte shared vectors', async () => {
+test('A-1/A-2/A-3/A-5/A-8: WebCrypto matches .NET byte-for-byte shared vectors', async t => {
   assert.equal(vectors.protocol, 'longe-relay-e2e/v1')
   const { pairing, handshake, frames, notices } = vectors
   const rawPairing = hexToBytes(pairing.rawHex)
@@ -49,16 +52,25 @@ test('A-1/A-2/A-3/A-5/A-8: WebCrypto matches .NET byte-for-byte shared vectors',
     assert.throws(() => parsePairingFragment(badFrag), err => err.code === RELAY_ERRORS.INVALID_PAIRING_CODE || err.code === RELAY_ERRORS.LOW_ENTROPY_PAIRING_CODE)
   }
 
-  const initHs = await createInitiatorHandshake(pairing.base64url, {
-    _privateKeyD: hexToBytes(handshake.initiatorD),
-    _publicKeyEpk: hexToBytes(handshake.initiatorEpk),
-    _nonce: hexToBytes(handshake.initiatorNonce)
+  // Inject deterministic entropy in this test only. Production handshakes have no
+  // caller-supplied private key, nonce or mutable frame counter.
+  const roles = ['initiator', 'responder']
+  const nonces = roles.map(role => hexToBytes(handshake[role + 'Nonce']))
+  const generator = t.mock.method(crypto.subtle, 'generateKey', async (algorithm, extractable, usages) => {
+    const role = roles.shift()
+    const point = hexToBytes(handshake[role + 'Epk'])
+    const jwk = { kty: 'EC', crv: 'P-256', x: encodeBase64Url(point.subarray(1, 33)),
+      y: encodeBase64Url(point.subarray(33)), d: encodeBase64Url(hexToBytes(handshake[role + 'D'])) }
+    return {
+      privateKey: await crypto.subtle.importKey('jwk', jwk, algorithm, extractable, usages),
+      publicKey: await crypto.subtle.importKey('raw', point, algorithm, true, [])
+    }
   })
-  const respHs = await createResponderHandshake(pairing.base64url, {
-    _privateKeyD: hexToBytes(handshake.responderD),
-    _publicKeyEpk: hexToBytes(handshake.responderEpk),
-    _nonce: hexToBytes(handshake.responderNonce)
-  })
+  const random = t.mock.method(crypto, 'getRandomValues', bytes => { bytes.set(nonces.shift()); return bytes })
+  const initHs = await createInitiatorHandshake(pairing.base64url)
+  const respHs = await createResponderHandshake(pairing.base64url)
+  generator.mock.restore()
+  random.mock.restore()
 
   const hiInit = initHs.createHello()
   assert.equal(bytesToHex(hiInit), handshake.hiInit)
@@ -165,9 +177,9 @@ test('A-5/A-6: replay, skip, tamper, wrong direction, truncation and 2^32-1 ceil
   }
 
   {
-    const { initS, respS } = await establishPair()
-    initS._setCountersForTest(MAX_FRAME_SEQ - 1n, 0n)
-    respS._setCountersForTest(0n, MAX_FRAME_SEQ - 1n)
+    assert.equal(MAX_FRAME_SEQ, 0xffff_ffffn)
+    await assert.rejects(establishPair({ maxFrames: MAX_FRAME_SEQ + 1n }), RangeError)
+    const { initS, respS } = await establishPair({ maxFrames: 1n })
     const last = await initS.encrypt('final')
     assert.equal(new TextDecoder().decode((await respS.decrypt(last)).payload), 'final')
     await assert.rejects(() => initS.encrypt('overflow'), err => err.code === RELAY_ERRORS.REKEY_REQUIRED)
@@ -232,4 +244,50 @@ test('A-8: replayed replacement proof from old session is ignored and keeps new 
   assert.equal(await oldInit.handleControlNotice(oldNotice), 'replaced')
   assert.equal(oldInit.isClosed, true)
   await assert.rejects(() => oldInit.handleControlNotice(oldNotice), err => err.code === RELAY_ERRORS.SESSION_CLOSED)
+})
+
+
+test('A-5: asynchronous frames stay ordered in both directions and stop on close', async () => {
+  const { initS, respS } = await establishPair()
+  const inputs = ['x'.repeat(4096), 'two', 'three', 'four']
+  const frames = await Promise.all(inputs.map(text => initS.encrypt(text)))
+  const results = await Promise.all(frames.map(frame => respS.decrypt(frame)))
+  assert.deepEqual(results.map(x => x.sequence), [0n, 1n, 2n, 3n])
+  assert.deepEqual(results.map(x => new TextDecoder().decode(x.payload)), inputs)
+  const final = await initS.encrypt('last')
+  const pending = respS.decrypt(final)
+  respS.close()
+  await assert.rejects(pending, { code: RELAY_ERRORS.SESSION_CLOSED })
+  const send = initS.encrypt('x'.repeat(4096))
+  initS.close()
+  await assert.rejects(send, { code: RELAY_ERRORS.SESSION_CLOSED })
+})
+
+test('A-7: the business codec keeps credentials out of compression and enforces hard limits', async () => {
+  const { initS, respS } = await establishPair()
+  for (const extra of [{ token: 'synthetic' }, { type: 'auth' }, { headers: { 'X-Longe-Client': 'synthetic' } },
+    { headers: { 'Proxy-Authorization': 'synthetic' } }, { headers: { 'x-API-key': 'synthetic' } }]) {
+    const frame = await encryptBusinessMessage(initS, { type: 'http_req', chunk: 'z'.repeat(4096), ...extra })
+    assert.equal(frame[3], FLAG_CONTROL_AUTH)
+    assert.equal((await respS.decrypt(frame)).compressed, false)
+  }
+  await assert.rejects(establishPair({ maxCiphertextBytes: NaN }), RangeError)
+  await assert.rejects(establishPair({ maxDecompressedBytes: 4 * 1024 * 1024 + 1 }), RangeError)
+})
+
+test('A-8: control notices are single use even with simultaneous delivery', async () => {
+  const { initS, respS } = await establishPair()
+  const notice = await initS.createControlNotice(NOTICE_REVOKED)
+  const outcomes = await Promise.allSettled([respS.handleControlNotice(notice), respS.handleControlNotice(notice)])
+  assert.equal(outcomes.filter(x => x.status === 'fulfilled').length, 1)
+  await assert.rejects(respS.createControlNotice(NOTICE_REVOKED), { code: RELAY_ERRORS.SESSION_CLOSED })
+  await assert.rejects(establishPair({ revocationKey: new Uint8Array(8) }), { code: RELAY_ERRORS.LOW_ENTROPY_PAIRING_CODE })
+})
+
+test('A-1: every supported pairing byte length round trips in both encodings', () => {
+  for (let size = 16; size <= 64; size++) {
+    const bytes = Uint8Array.from({ length: size }, (_, i) => i * 7 + 5)
+    assert.deepEqual(decodePairingCode(encodeCrockfordBase32(bytes)), bytes)
+    assert.deepEqual(decodePairingCode(encodeBase64Url(bytes)), bytes)
+  }
 })

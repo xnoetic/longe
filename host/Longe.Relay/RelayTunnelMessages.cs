@@ -54,7 +54,10 @@ public static class RelayTunnelCodec
     /// </summary>
     public static byte[] EncryptBusiness(RelayE2ESession session, TunnelMessage message, bool allowCompression = true)
     {
-        var hasSensitiveHeader = message.Headers != null && message.Headers.Keys.Any(k =>
+        var control = message.Token is not null || message.Type is "auth" or "auth_ok" or "auth_error" ||
+            message.Headers != null && message.Headers.Keys.Any(k =>
+            k.Equals("X-Longe-Client", StringComparison.OrdinalIgnoreCase) ||
+            k.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
             k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
             k.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
             k.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase) ||
@@ -63,7 +66,7 @@ public static class RelayTunnelCodec
         return session.Encrypt(
             Serialize(message),
             new RelayFrameOptions(
-                ControlAuth: hasSensitiveHeader,
-                AllowCompression: allowCompression && !hasSensitiveHeader));
+                ControlAuth: control,
+                AllowCompression: allowCompression && !control));
     }
 }

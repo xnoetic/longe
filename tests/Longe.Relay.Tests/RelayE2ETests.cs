@@ -408,6 +408,44 @@ public sealed class RelayE2ETests
     }
 
     [Fact]
+    public void A1_PairingSizesRoundTripInBothForms()
+    {
+        for (var size = 16; size <= 64; size++)
+        {
+            var bytes = Enumerable.Range(0, size).Select(i => (byte)(i * 7 + 5)).ToArray();
+            Assert.Equal(bytes, RelayProtocol.DecodePairingCode(RelayProtocol.EncodeCrockfordBase32(bytes)));
+            Assert.Equal(bytes, RelayProtocol.DecodePairingCode(RelayProtocol.EncodeBase64Url(bytes)));
+        }
+    }
+
+    [Fact]
+    public void A7_A8_BusinessCredentialsNeverCompressAndClosedSessionsCannotIssueNotices()
+    {
+        var (init, resp, code) = EstablishPair();
+        using (init)
+        using (resp)
+        {
+            var msg = new TunnelMessage { Type = "http_req", Chunk = new string('x', 4096) };
+            foreach (var sensitive in new[] { msg with { Type = "auth" }, msg with { Token = "synthetic" },
+                         msg with { Headers = new() { ["x-Longe-Client"] = "synthetic" } },
+                         msg with { Headers = new() { ["Proxy-Authorization"] = "synthetic" } } })
+            {
+                var frame = resp.Decrypt(RelayTunnelCodec.EncryptBusiness(init, sensitive));
+                Assert.True(frame.ControlAuth);
+                Assert.False(frame.Compressed);
+            }
+            init.Close();
+            Assert.Equal(RelayErrorCodes.SessionClosed, Assert.Throws<RelayE2EException>(
+                () => init.CreateControlNotice(RelayProtocol.NoticeRevoked)).Code);
+        }
+        using var i = new RelayInitiatorHandshake(code);
+        using var r = new RelayResponderHandshake(code);
+        var hi = r.AcceptInitiatorHello(i.CreateHello());
+        Assert.Equal(RelayErrorCodes.LowEntropyPairingCode, Assert.Throws<RelayE2EException>(
+            () => i.AcceptResponderHello(hi, revocationKey: new byte[8])).Code);
+    }
+
+    [Fact]
     public void A7_CrimeBreachAuthCompressionAndBombLimitsAreBlocked()
     {
         // Control/auth frame cannot force compression

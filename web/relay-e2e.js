@@ -214,9 +214,14 @@ export function generatePairingCode(byteLength = DEFAULT_PAIRING_CODE_BYTES, { b
   if (!Number.isInteger(byteLength) || byteLength < MIN_PAIRING_CODE_BYTES || byteLength > MAX_PAIRING_CODE_BYTES) {
     throw new RelayE2EError(RELAY_ERRORS.LOW_ENTROPY_PAIRING_CODE, 'Pairing code entropy must be 16..64 bytes.')
   }
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(byteLength))
+  const bytes = new Uint8Array(byteLength)
   try {
-    return base32 ? encodeCrockfordBase32(bytes) : encodeBase64Url(bytes)
+    for (;;) {
+      globalThis.crypto.getRandomValues(bytes)
+      if (base32) return encodeCrockfordBase32(bytes)
+      const text = encodeBase64Url(bytes)
+      if (text.length < 26 || !CROCKFORD_RE.test(text.replace(/-/g, ''))) return text
+    }
   } finally {
     zero(bytes)
   }
@@ -239,11 +244,15 @@ export function decodePairingCode(code) {
   }
   if (B64URL_RE.test(code)) {
     const hasB64Only = /[a-z_\-]/.test(code)
-    if (!hasB64Only && CROCKFORD_RE.test(code) && (code.length === 26 || code.length === 52)) {
+    if (!hasB64Only && CROCKFORD_RE.test(code) && code.length >= 26) {
       const b32 = tryDecodeCrockfordBase32Strict(code)
-      if (!b32) throw new RelayE2EError(RELAY_ERRORS.INVALID_PAIRING_CODE, 'Invalid Crockford Base32 pairing code.')
-      ensureEntropyBytes(b32)
-      return b32
+      if (b32) {
+        ensureEntropyBytes(b32)
+        return b32
+      }
+      if (code.length === 26 || code.length === 52) {
+        throw new RelayE2EError(RELAY_ERRORS.INVALID_PAIRING_CODE, 'Invalid Crockford Base32 pairing code.')
+      }
     }
     return decodeBase64UrlStrict(code)
   }
@@ -323,20 +332,6 @@ export async function deriveRevocationKey(pairingCodeOrBytes) {
   } finally {
     zero(raw)
   }
-}
-
-async function importPrivateKeyFromRawD(dBytes, epkBytes) {
-  if (epkBytes.byteLength !== PUBLIC_KEY_BYTES || epkBytes[0] !== 0x04) {
-    throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Invalid P-256 public key.')
-  }
-  const jwk = {
-    kty: 'EC',
-    crv: 'P-256',
-    x: encodeBase64Url(epkBytes.subarray(1, 33)),
-    y: encodeBase64Url(epkBytes.subarray(33, 65)),
-    d: encodeBase64Url(dBytes)
-  }
-  return subtle().importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
 }
 
 async function importPeerPublicKey(epkBytes) {
@@ -491,6 +486,10 @@ export class RelayE2ESession {
   #maxDecompressedBytes
   #nextSendSeq = 0n
   #nextRecvSeq = 0n
+  // R-4/R-5: independent FIFO lanes. WebCrypto and deflate both yield.
+  #sending = Promise.resolve()
+  #receiving = Promise.resolve()
+  #maxFrames
   #noticeConsumed = false
   #closed = false
   #closeReason = 'none'
@@ -505,8 +504,20 @@ export class RelayE2ESession {
     transcriptHi,
     transcriptFull,
     maxCiphertextBytes = DEFAULT_MAX_CIPHERTEXT_BYTES,
-    maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES
+    maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES,
+    maxFrames = MAX_FRAME_SEQ
   }) {
+    if (!Number.isSafeInteger(maxCiphertextBytes) || maxCiphertextBytes <= AEAD_TAG_BYTES ||
+        maxCiphertextBytes > DEFAULT_MAX_CIPHERTEXT_BYTES ||
+        !Number.isSafeInteger(maxDecompressedBytes) || maxDecompressedBytes <= 0 ||
+        maxDecompressedBytes > DEFAULT_MAX_DECOMPRESSED_BYTES ||
+        typeof maxFrames !== 'bigint' || maxFrames < 1n || maxFrames > MAX_FRAME_SEQ) {
+      throw new RangeError('Session limits may only narrow the protocol limits.')
+    }
+    if (!(revocationKey instanceof Uint8Array) || revocationKey.byteLength < MIN_PAIRING_CODE_BYTES) {
+      throw new RelayE2EError(RELAY_ERRORS.LOW_ENTROPY_PAIRING_CODE, 'Revocation key must be >= 16 bytes.')
+    }
+    this.#maxFrames = maxFrames
     this.#role = role
     this.#sendDir = role === 'initiator' ? DIRECTION_I2R : DIRECTION_R2I
     this.#recvDir = role === 'initiator' ? DIRECTION_R2I : DIRECTION_I2R
@@ -533,12 +544,12 @@ export class RelayE2ESession {
   get transcriptHi() { return new Uint8Array(this.#transcriptHi) }
   get transcriptFull() { return new Uint8Array(this.#transcriptFull) }
 
-  _setCountersForTest(sendSeq, recvSeq) {
-    this.#nextSendSeq = BigInt(sendSeq)
-    this.#nextRecvSeq = BigInt(recvSeq)
+  #requireOpen() {
+    if (this.#closed) throw new RelayE2EError(RELAY_ERRORS.SESSION_CLOSED, 'Session is closed.')
   }
 
   #failClosed(reason) {
+    if (this.#closed) return
     this.#closed = true
     this.#closeReason = reason
     this.#sendCryptoKey = null
@@ -546,13 +557,24 @@ export class RelayE2ESession {
     zero(this.#revocationKey)
   }
 
-  async encrypt(plaintext, { controlAuth = false, allowCompression = true, compressionThresholdBytes = COMPRESSION_THRESHOLD_BYTES, _forceCompress = false } = {}) {
-    if (this.#closed) throw new RelayE2EError(RELAY_ERRORS.SESSION_CLOSED, 'Session is closed.')
-    if (this.#nextSendSeq >= MAX_FRAME_SEQ) {
+  async encrypt(plaintext, options = {}) {
+    this.#requireOpen()
+    if (plaintext instanceof Uint8Array && plaintext.byteLength > this.#maxDecompressedBytes) {
+      throw new RelayE2EError(RELAY_ERRORS.DECOMPRESSION_LIMIT_EXCEEDED, 'Plaintext exceeds frame limit.')
+    }
+    const raw = plaintext instanceof Uint8Array ? new Uint8Array(plaintext) : encoder.encode(plaintext)
+    const snapshot = { ...options }
+    const next = this.#sending.then(() => this.#encrypt(raw, snapshot))
+    this.#sending = next.then(() => {}, () => {})
+    return next
+  }
+
+  async #encrypt(raw, { controlAuth = false, allowCompression = true, compressionThresholdBytes = COMPRESSION_THRESHOLD_BYTES, _forceCompress = false }) {
+    this.#requireOpen()
+    if (this.#nextSendSeq >= this.#maxFrames) {
       this.#failClosed('rekey_required')
       throw new RelayE2EError(RELAY_ERRORS.REKEY_REQUIRED, 'Frame sequence ceiling (2^32 - 1) reached; re-handshake required.')
     }
-    const raw = plaintext instanceof Uint8Array ? plaintext : encoder.encode(plaintext)
     if (raw.byteLength > this.#maxDecompressedBytes) {
       throw new RelayE2EError(RELAY_ERRORS.DECOMPRESSION_LIMIT_EXCEEDED, 'Plaintext exceeds frame limit.')
     }
@@ -564,9 +586,9 @@ export class RelayE2ESession {
     let body = raw
     if (controlAuth) {
       flags |= FLAG_CONTROL_AUTH
-    } else if (allowCompression && (_forceCompress || raw.byteLength >= compressionThresholdBytes)) {
+    } else if (allowCompression && raw.byteLength >= Math.max(COMPRESSION_THRESHOLD_BYTES, compressionThresholdBytes)) {
       const compressed = await compressRawDeflate(raw)
-      if (_forceCompress || compressed.byteLength < raw.byteLength) {
+      if (compressed.byteLength < raw.byteLength) {
         flags |= FLAG_COMPRESSED
         body = compressed
       }
@@ -576,6 +598,7 @@ export class RelayE2ESession {
       throw new RelayE2EError(RELAY_ERRORS.CIPHERTEXT_LIMIT_EXCEEDED, 'Encrypted frame exceeds maximum ciphertext size.')
     }
 
+    this.#requireOpen()
     const seq = this.#nextSendSeq
     const header = new Uint8Array(FRAME_HEADER_BYTES)
     header[0] = MSG_FRAME_DATA
@@ -590,21 +613,29 @@ export class RelayE2ESession {
       this.#sendCryptoKey,
       body
     ))
+    this.#requireOpen()
     this.#nextSendSeq = seq + 1n
     return concat(header, cipherAndTag)
   }
 
   async decrypt(wireFrame) {
-    if (this.#closed) throw new RelayE2EError(RELAY_ERRORS.SESSION_CLOSED, 'Session is closed.')
-    const frame = wireFrame instanceof Uint8Array ? wireFrame : new Uint8Array(wireFrame)
+    this.#requireOpen()
+    const input = wireFrame instanceof Uint8Array ? wireFrame : new Uint8Array(wireFrame)
+    if (input.byteLength > FRAME_HEADER_BYTES + this.#maxCiphertextBytes) {
+      this.#failClosed('protocol_failure')
+      throw new RelayE2EError(RELAY_ERRORS.CIPHERTEXT_LIMIT_EXCEEDED, 'Encrypted frame exceeds maximum ciphertext bytes.')
+    }
+    const frame = new Uint8Array(input)
+    const next = this.#receiving.then(() => this.#decrypt(frame))
+    this.#receiving = next.then(() => {}, () => {})
+    return next
+  }
+
+  async #decrypt(frame) {
+    this.#requireOpen()
     if (frame.byteLength < FRAME_HEADER_BYTES + AEAD_TAG_BYTES) {
       this.#failClosed('protocol_failure')
       throw new RelayE2EError(RELAY_ERRORS.FRAME_INVALID, 'Truncated encrypted frame.')
-    }
-    const cipherAndTagLen = frame.byteLength - FRAME_HEADER_BYTES
-    if (cipherAndTagLen > this.#maxCiphertextBytes) {
-      this.#failClosed('protocol_failure')
-      throw new RelayE2EError(RELAY_ERRORS.CIPHERTEXT_LIMIT_EXCEEDED, 'Encrypted frame exceeds maximum ciphertext bytes.')
     }
     const header = frame.subarray(0, FRAME_HEADER_BYTES)
     if (header[0] !== MSG_FRAME_DATA || header[1] !== RELAY_VERSION || header[2] !== this.#recvDir) {
@@ -623,7 +654,7 @@ export class RelayE2ESession {
       throw new RelayE2EError(RELAY_ERRORS.COMPRESSION_FORBIDDEN_ON_AUTH_FRAME, 'Control/auth frame with compression flag rejected.')
     }
     const seq = readUInt64BE(header, 4)
-    if (seq >= MAX_FRAME_SEQ) {
+    if (seq >= this.#maxFrames) {
       this.#failClosed('rekey_required')
       throw new RelayE2EError(RELAY_ERRORS.REKEY_REQUIRED, 'Peer frame sequence reached ceiling (2^32 - 1).')
     }
@@ -661,11 +692,16 @@ export class RelayE2ESession {
     } else {
       payload = plain
     }
+    if (this.#closed) {
+      zero(payload)
+      this.#requireOpen()
+    }
     this.#nextRecvSeq = seq + 1n
     return { payload, controlAuth, compressed, sequence: seq }
   }
 
   async createControlNotice(reasonByte, overrideRevocationKey = null) {
+    this.#requireOpen()
     if (reasonByte !== NOTICE_REPLACED && reasonByte !== NOTICE_REVOKED) {
       throw new RelayE2EError(RELAY_ERRORS.INVALID_REVOCATION_PROOF, 'Unsupported control notice reason.')
     }
@@ -674,13 +710,14 @@ export class RelayE2ESession {
       throw new RelayE2EError(RELAY_ERRORS.LOW_ENTROPY_PAIRING_CODE, 'Revocation key must be >= 16 bytes.')
     }
     const proof = await computeRevocationProof(reasonByte, this.#responderNonce, this.#transcriptFull, key)
+    this.#requireOpen()
     return concat(new Uint8Array([MSG_CONTROL_NOTICE, RELAY_VERSION, reasonByte]), this.#responderNonce, proof)
   }
 
   async handleControlNotice(noticeBytes, overrideRevocationKey = null) {
     if (this.#closed) throw new RelayE2EError(RELAY_ERRORS.SESSION_CLOSED, 'Session is already closed.')
     if (this.#noticeConsumed) throw new RelayE2EError(RELAY_ERRORS.INVALID_REVOCATION_PROOF, 'Control notice already consumed.')
-    const notice = noticeBytes instanceof Uint8Array ? noticeBytes : new Uint8Array(noticeBytes)
+    const notice = new Uint8Array(noticeBytes)
     if (notice.byteLength !== CONTROL_NOTICE_BYTES || notice[0] !== MSG_CONTROL_NOTICE || notice[1] !== RELAY_VERSION) {
       throw new RelayE2EError(RELAY_ERRORS.INVALID_REVOCATION_PROOF, 'Malformed control notice.')
     }
@@ -694,7 +731,11 @@ export class RelayE2ESession {
       throw new RelayE2EError(RELAY_ERRORS.INVALID_REVOCATION_PROOF, 'Control notice nonce does not match live session.')
     }
     const key = overrideRevocationKey ?? this.#revocationKey
+    if (!(key instanceof Uint8Array) || key.byteLength < MIN_PAIRING_CODE_BYTES) {
+      throw new RelayE2EError(RELAY_ERRORS.LOW_ENTROPY_PAIRING_CODE, 'Revocation key must be >= 16 bytes.')
+    }
     const expected = await computeRevocationProof(reasonByte, this.#responderNonce, this.#transcriptFull, key)
+    this.#requireOpen()
     if (!constantTimeEqual(expected, proofWire)) {
       throw new RelayE2EError(RELAY_ERRORS.INVALID_REVOCATION_PROOF, 'Control notice HMAC verification failed.')
     }
@@ -709,19 +750,12 @@ export class RelayE2ESession {
   }
 }
 
-export async function createInitiatorHandshake(pairingCode, { _privateKeyD = null, _publicKeyEpk = null, _nonce = null } = {}) {
+export async function createInitiatorHandshake(pairingCode) {
   const pairingBytes = decodePairingCode(pairingCode)
-  let privKey
-  let epkI
-  if (_privateKeyD && _publicKeyEpk) {
-    privKey = await importPrivateKeyFromRawD(_privateKeyD, _publicKeyEpk)
-    epkI = new Uint8Array(_publicKeyEpk)
-  } else {
-    const pair = await subtle().generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
-    privKey = pair.privateKey
-    epkI = new Uint8Array(await subtle().exportKey('raw', pair.publicKey))
-  }
-  const nonceI = _nonce ? new Uint8Array(_nonce) : globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
+  const pair = await subtle().generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])
+  let privKey = pair.privateKey
+  const epkI = new Uint8Array(await subtle().exportKey('raw', pair.publicKey))
+  const nonceI = globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
   const hiInit = concat(new Uint8Array([MSG_HI_INIT, RELAY_VERSION]), epkI, nonceI)
   let consumed = false
 
@@ -729,11 +763,11 @@ export async function createInitiatorHandshake(pairingCode, { _privateKeyD = nul
     createHello() {
       return new Uint8Array(hiInit)
     },
-    async acceptResponderHello(hiRespBytes, { maxCiphertextBytes = DEFAULT_MAX_CIPHERTEXT_BYTES, maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES, revocationKey = null } = {}) {
+    async acceptResponderHello(hiRespBytes, { maxCiphertextBytes = DEFAULT_MAX_CIPHERTEXT_BYTES, maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES, maxFrames = MAX_FRAME_SEQ, revocationKey = null } = {}) {
       if (consumed) throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Handshake already completed.')
       consumed = true
       try {
-        const hiResp = hiRespBytes instanceof Uint8Array ? hiRespBytes : new Uint8Array(hiRespBytes)
+        const hiResp = new Uint8Array(hiRespBytes)
         if (hiResp.byteLength !== HI_RESP_BYTES || hiResp[0] !== MSG_HI_RESP || hiResp[1] !== RELAY_VERSION) {
           throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Malformed HI_RESP message.')
         }
@@ -759,6 +793,7 @@ export async function createInitiatorHandshake(pairingCode, { _privateKeyD = nul
             transcriptHi: derived.transcriptHi,
             transcriptFull: derived.transcriptFull,
             maxCiphertextBytes,
+            maxFrames,
             maxDecompressedBytes
           })
           return { okMessage, session }
@@ -773,19 +808,12 @@ export async function createInitiatorHandshake(pairingCode, { _privateKeyD = nul
   }
 }
 
-export async function createResponderHandshake(pairingCode, { _privateKeyD = null, _publicKeyEpk = null, _nonce = null } = {}) {
+export async function createResponderHandshake(pairingCode) {
   const pairingBytes = decodePairingCode(pairingCode)
-  let privKey
-  let epkR
-  if (_privateKeyD && _publicKeyEpk) {
-    privKey = await importPrivateKeyFromRawD(_privateKeyD, _publicKeyEpk)
-    epkR = new Uint8Array(_publicKeyEpk)
-  } else {
-    const pair = await subtle().generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
-    privKey = pair.privateKey
-    epkR = new Uint8Array(await subtle().exportKey('raw', pair.publicKey))
-  }
-  const nonceR = _nonce ? new Uint8Array(_nonce) : globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
+  const pair = await subtle().generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])
+  let privKey = pair.privateKey
+  const epkR = new Uint8Array(await subtle().exportKey('raw', pair.publicKey))
+  const nonceR = globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
   let responded = false
   let completed = false
   let pending = null
@@ -795,7 +823,7 @@ export async function createResponderHandshake(pairingCode, { _privateKeyD = nul
     async acceptInitiatorHello(hiInitBytes) {
       if (responded) throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Responder hello already emitted.')
       responded = true
-      const hiInit = hiInitBytes instanceof Uint8Array ? hiInitBytes : new Uint8Array(hiInitBytes)
+      const hiInit = new Uint8Array(hiInitBytes)
       if (hiInit.byteLength !== HI_INIT_BYTES || hiInit[0] !== MSG_HI_INIT || hiInit[1] !== RELAY_VERSION) {
         zero(pairingBytes)
         throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Malformed HI_INIT message.')
@@ -810,11 +838,11 @@ export async function createResponderHandshake(pairingCode, { _privateKeyD = nul
         throw err
       }
     },
-    async acceptInitiatorOk(okInitBytes, { maxCiphertextBytes = DEFAULT_MAX_CIPHERTEXT_BYTES, maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES, revocationKey = null } = {}) {
+    async acceptInitiatorOk(okInitBytes, { maxCiphertextBytes = DEFAULT_MAX_CIPHERTEXT_BYTES, maxDecompressedBytes = DEFAULT_MAX_DECOMPRESSED_BYTES, maxFrames = MAX_FRAME_SEQ, revocationKey = null } = {}) {
       if (!responded || completed || !pending) throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Unexpected OK_INIT state.')
       completed = true
       try {
-        const ok = okInitBytes instanceof Uint8Array ? okInitBytes : new Uint8Array(okInitBytes)
+        const ok = new Uint8Array(okInitBytes)
         if (ok.byteLength !== OK_INIT_BYTES || ok[0] !== MSG_OK_INIT || ok[1] !== RELAY_VERSION) {
           throw new RelayE2EError(RELAY_ERRORS.HANDSHAKE_FAILED, 'Malformed OK_INIT message.')
         }
@@ -835,6 +863,7 @@ export async function createResponderHandshake(pairingCode, { _privateKeyD = nul
           transcriptHi: pending.transcriptHi,
           transcriptFull: pending.transcriptFull,
           maxCiphertextBytes,
+          maxFrames,
           maxDecompressedBytes
         })
       } finally {
@@ -859,10 +888,11 @@ export async function encryptAuthMessage(session, message) {
   return session.encrypt(encodeTunnelMessage(message), { controlAuth: true, allowCompression: false })
 }
 
-const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'set-cookie', 'x-longe-token', 'x-api-key'])
+const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-longe-client', 'cookie', 'set-cookie', 'x-longe-token', 'x-api-key'])
 
 export async function encryptBusinessMessage(session, message, { allowCompression = true } = {}) {
-  const hasSensitive = message.headers && Object.keys(message.headers).some(k => SENSITIVE_HEADERS.has(k.toLowerCase()))
+  const hasSensitive = message.token != null || ['auth', 'auth_ok', 'auth_error'].includes(message.type) ||
+    message.headers && Object.keys(message.headers).some(k => SENSITIVE_HEADERS.has(k.toLowerCase()))
   return session.encrypt(encodeTunnelMessage(message), {
     controlAuth: Boolean(hasSensitive),
     allowCompression: allowCompression && !hasSensitive

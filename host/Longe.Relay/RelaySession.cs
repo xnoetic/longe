@@ -453,6 +453,9 @@ public sealed class RelayE2ESession : IDisposable
         if (maxDecompressedBytes is <= 0 or > RelayProtocol.DefaultMaxDecompressedBytes)
             throw new ArgumentOutOfRangeException(nameof(maxDecompressedBytes));
 
+        if (revocationKey.Length < RelayProtocol.MinPairingCodeBytes)
+            throw new RelayE2EException(RelayErrorCodes.LowEntropyPairingCode, "Revocation key must be >= 16 bytes.");
+
         this.role = role;
         sendDir = role == RelayRole.Initiator ? RelayProtocol.DirectionI2R : RelayProtocol.DirectionR2I;
         recvDir = role == RelayRole.Initiator ? RelayProtocol.DirectionR2I : RelayProtocol.DirectionI2R;
@@ -700,6 +703,8 @@ public sealed class RelayE2ESession : IDisposable
     {
         lock (sync)
         {
+            if (closed)
+                throw new RelayE2EException(RelayErrorCodes.SessionClosed, "Session is closed.");
             var key = overrideRevocationKey.IsEmpty ? revocationKey : overrideRevocationKey;
             return RelayHandshakeCrypto.BuildControlNotice(reason, responderNonce, transcriptFull, key);
         }
@@ -732,6 +737,8 @@ public sealed class RelayE2ESession : IDisposable
                 throw new RelayE2EException(RelayErrorCodes.InvalidRevocationProof, "Control notice nonce does not match live session.");
 
             var key = overrideRevocationKey.IsEmpty ? revocationKey : overrideRevocationKey;
+            if (key.Length < RelayProtocol.MinPairingCodeBytes)
+                throw new RelayE2EException(RelayErrorCodes.LowEntropyPairingCode, "Revocation key must be >= 16 bytes.");
             var expected = RelayHandshakeCrypto.ComputeRevocationProof(reasonByte, responderNonce, transcriptFull, key);
             if (!CryptographicOperations.FixedTimeEquals(expected, proofWire))
                 throw new RelayE2EException(RelayErrorCodes.InvalidRevocationProof, "Control notice HMAC verification failed.");
