@@ -58,7 +58,7 @@ internal sealed class DesktopMemoryClusterMerger(IModel model, string sessionId)
             Sources: [],
             Target: null,
             Tools: [],
-            Executor: "longe");
+            Executor: "longe") { CacheRetryWatermark = clusterMaxSensitivity };
 
         var reply = await model.BeginAsync(turn, _ => { }, ct).ConfigureAwait(false);
         var merged = reply.Text?.Trim();

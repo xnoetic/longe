@@ -752,7 +752,7 @@ public sealed class DesktopMemoryTests
 
     private sealed class LoopbackLlmEndpoint : IAsyncDisposable
     {
-        private readonly HttpListener server = new();
+        private readonly HttpListener server;
         private readonly Task loop;
         internal int Status = 200;
         internal readonly ConcurrentQueue<string> Seen = new();
@@ -760,13 +760,8 @@ public sealed class DesktopMemoryTests
 
         internal LoopbackLlmEndpoint(string answer)
         {
-            var port = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-            port.Start();
-            var number = ((IPEndPoint)port.LocalEndpoint).Port;
-            port.Stop();
-            Base = $"http://127.0.0.1:{number}/";
-            server.Prefixes.Add(Base);
-            server.Start();
+            (server, var address) = LoopbackHttpFixture.Start();
+            Base = address.AbsoluteUri;
             loop = Task.Run(async () =>
             {
                 try

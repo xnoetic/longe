@@ -8,15 +8,39 @@ import { explainCalls, explainWorkers } from './wiring.mjs'
 import { parseLifecycleArgs, readLifecycle } from './lifecycle.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
+import { runRearview } from './rearview.mjs'
 
 const [cmd = 'help', ...args] = process.argv.slice(2)
-const flags = new Set(args.filter(x => x.startsWith('--')))
+const rawFlags = args.filter(x => x.startsWith('--'))
+const flags = new Set(rawFlags)
 const values = args.filter(x => !x.startsWith('--'))
 const write = flags.has('--write')
 const next = { OFFLINE: './lg doctor', INVALID_TARGET: './lg doctor', UNAVAILABLE: './lg doctor',
   UNAUTHORIZED: './lg login --open --write', PENDING: './lg status', STALE: './lg api state' }
 const usage = () => { throw new Failure('USAGE', 2) }
-const allowed = new Set(['doctor','status','login','whoami','api','lifecycle','code','why','up','down','reset','help','verify','data','pack'])
+const allowed = new Set(['doctor','status','login','whoami','api','lifecycle','code','why','up','down','reset','help','verify','data','pack','rearview'])
+
+function parseRearviewArgs(raw) {
+  const opts = {}
+  const positional = []
+  let writeFlag = false
+  const valueFlags = new Set(['file','limit','waypoint','mark','since','out'])
+  for (let i = 0; i < raw.length; i++) {
+    const token = raw[i]
+    if (token === '--write') { writeFlag = true; continue }
+    if (token.startsWith('--')) {
+      const eq = token.indexOf('=')
+      const key = eq === -1 ? token.slice(2) : token.slice(2, eq)
+      if (!valueFlags.has(key) || Object.hasOwn(opts, key)) usage()
+      const val = eq === -1 ? raw[++i] : token.slice(eq + 1)
+      if (val === undefined || val === '' || (eq === -1 && val.startsWith('--'))) usage()
+      opts[key] = val
+    } else {
+      positional.push(token)
+    }
+  }
+  return { subcmd: positional[0], opts, positional: positional.slice(1), writeFlag }
+}
 
 function reply(code, result, exit = 0, suggestion = null) {
   const output = { version: 1, command: allowed.has(cmd) ? cmd : 'unknown', environment: 'local',
@@ -36,6 +60,11 @@ async function run() {
     checkHome()
     return reply('OK', await readLifecycle({ limit: opts.limit }))
   }
+  if (cmd === 'rearview') {
+    const parsed = parseRearviewArgs(args)
+    const out = runRearview(parsed.subcmd, parsed.opts, parsed.positional, parsed.writeFlag)
+    return reply(out.code, out.result, 0)
+  }
   if ([...flags].some(x => !['--write','--open','--apps'].includes(x))) usage()
   if ((flags.has('--open') || flags.has('--apps')) && !['up','login'].includes(cmd)) usage()
   const meeting = cmd === 'data' && values[0] === 'seed' && values[1] === 'meeting'
@@ -53,8 +82,8 @@ async function run() {
   const needsArg = ['api','code','why','data'].includes(cmd)
   if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || desk ? 2 : Number(needsArg))) usage()
   const [arg] = values
-  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','login'],
-    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed desk','pack DIRECTORY FILE','verify'], flag: '--write' })
+  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','login','rearview show|last|stats|filter|diff|freeze'],
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed desk','pack DIRECTORY FILE','rearview freeze --out FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })

@@ -23,7 +23,8 @@ public sealed partial class GoContractTests(ITestOutputHelper output)
         foreach (var row in rows[1..])
         {
             if (row.GetProperty("role").GetString()=="tool") materials+=Size(row);
-            else if (row.GetProperty("content").GetString()?.StartsWith("历史摘录",StringComparison.Ordinal)==true)
+            else if (row.GetProperty("content").GetString() is { } c &&
+                (c.StartsWith("历史摘录",StringComparison.Ordinal) || c.StartsWith("## Active work",StringComparison.Ordinal)))
                 summary+=Size(row);
             else history+=Size(row);
         }

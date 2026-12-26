@@ -134,8 +134,38 @@ def coldViews : List String :=
         [("external", boolJson external), ("bound", boolJson bound)]
         (strJson (toString (recoverFrom 13 6 external bound)))
 
+def sourceCases : List String :=
+  [6,7,13,14].flatMap fun seq =>
+    bits.flatMap fun selected =>
+      bits.flatMap fun matchesSource =>
+        bits.flatMap fun erased =>
+          bits.map fun excluded =>
+            let suffix := String.intercalate "-" ([selected,matchesSource,erased,excluded].map boolJson)
+            vec "activeSource" (toString seq ++ "-" ++ suffix)
+              [("seq", strJson (toString seq)), ("selected", boolJson selected),
+               ("matchesSource", boolJson matchesSource), ("erased", boolJson erased), ("excluded", boolJson excluded)]
+              (strJson (if mayCarry seq 6 13 selected matchesSource erased excluded then "allow" else "deny"))
+
+def failureCases : List String :=
+  bits.flatMap fun accepted =>
+    bits.map fun uncertain =>
+      vec "pendingFailure" (boolJson accepted ++ "-" ++ boolJson uncertain)
+        [("accepted", boolJson accepted), ("uncertain", boolJson uncertain)]
+        (strJson (pendingFailure accepted uncertain))
+
+def cursorCases : List String :=
+  [1,2,3].flatMap fun incomingEpoch =>
+    [6,7,8].map fun incomingHead =>
+      vec "cursor" (toString incomingEpoch ++ "-" ++ toString incomingHead)
+        [("epoch", natJson incomingEpoch), ("head", natJson incomingHead)]
+        (boolJson (currentCursor 2 7 incomingEpoch incomingHead))
+
+def ledgerVectorFile : VectorFile :=
+  { fileName := "thread-ledger-vectors.json"
+    vectors := failureCases ++ cursorCases }
+
 def vectorFile : VectorFile :=
   { fileName := "workbench-vectors.json"
-    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews }
+    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews ++ sourceCases }
 
 end Formal.Workbench

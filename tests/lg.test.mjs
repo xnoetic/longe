@@ -421,3 +421,88 @@ test('Issue #280. lifecycle subcommand reads recent lines read-only, validates f
   symlinkSync(decoy, lifecyclePath)
   assert.equal(cli(dir, ['lifecycle'], 1).code, 'READ_ONLY')
 })
+
+// Host R-51..R-55 (#225). Offline & dev-profile Rearview CLI never contacts Host HTTP.
+test('rearview CLI supports offline files, enforces dev marker, strips correlation columns on freeze and previews --out', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-rearview-lg-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const fileA = join(dir, 'a.jsonl')
+  const fileB = join(dir, 'b.jsonl')
+  const row1 = JSON.stringify({ t: '2026-12-25T09:10:45Z', id: '0011223344556677', chain: ['turn', 'evil_step', 'provider'], mark: '✓', sessionId: 'sess-local-1', operationId: 'op-local-1' })
+  const row2 = JSON.stringify({ t: '2026-12-25T09:12Z', id: '8899aabbccddeeff', chain: ['app_wire', 'app'], mark: '!' })
+  const bad = JSON.stringify({ t: '2026-12-25T09:13Z', id: '1122334455667788', chain: ['not_allowed'], mark: '?' })
+  writeFileSync(fileA, [row1, bad, '{broken'].join('\n') + '\n')
+  writeFileSync(fileB, [row1, row2].join('\n') + '\n')
+
+  // Without dev marker, profile reads are refused (never touches non-dev/production profiles).
+  assert.equal(cli(dir, ['rearview', 'show'], 1).code, 'NOT_DEVELOPMENT')
+
+  // With dev marker, reads profile's rearview/ ledger directly.
+  const devHome = join(dir, 'profile')
+  mkdirSync(join(devHome, 'rearview'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(devHome, 'owner.key'), token, { mode: 0o600 })
+  const marker = join(devHome, '.longe-dev-v1')
+  writeFileSync(marker, 'wrong-marker\n', { mode: 0o600 })
+  assert.equal(cli(dir, ['rearview', 'show'], 1).code, 'READ_ONLY')
+  writeFileSync(marker, 'longe-dev-v1\n')
+  writeFileSync(join(devHome, 'rearview', 'rearview-a.jsonl'), row1 + '\n', { mode: 0o600 })
+  assert.equal(cli(dir, ['rearview', 'show'], 0).result.count, 1)
+
+  // Offline --file reads work without a Host or dev profile.
+  const shown = cli(dir, ['rearview', 'show', '--file', fileB, '--limit', '10'], 0).result
+  assert.equal(shown.count, 2)
+  assert.deepEqual(shown.entries[0].chain, ['turn', 'provider'])
+
+  const last = cli(dir, ['rearview', 'last', '--file', fileB], 0).result.entry
+  assert.equal(last.id, '8899aabbccddeeff')
+
+  const stats = cli(dir, ['rearview', 'stats', '--file', fileB], 0).result
+  assert.equal(stats.count, 2)
+  assert.deepEqual(stats.marks, { '✓': 1, '?': 0, '!': 1 })
+  assert.equal(stats.waypoints.turn, 1)
+
+  const filtered = cli(dir, ['rearview', 'filter', '--file', fileB, '--waypoint', 'app', '--mark', '!'], 0).result
+  assert.equal(filtered.count, 1)
+  assert.equal(filtered.entries[0].id, '8899aabbccddeeff')
+
+  const diff = cli(dir, ['rearview', 'diff', fileA, fileB], 0).result
+  assert.equal(diff.countDelta, 1)
+  assert.equal(diff.markDelta['!'], 1)
+  assert.equal(diff.waypointDelta.app_wire, 1)
+
+  // Freeze strips local correlation IDs and truncates seconds to minute precision.
+  const expectedFreeze = '2026-12-25T09:10Z\t0011223344556677\tturn->provider\t✓\n'
+  const frozen = cli(dir, ['rearview', 'freeze', '--file', fileA], 0).result
+  assert.equal(frozen.text, expectedFreeze)
+  assert.equal(frozen.text.includes('sess-local-1'), false)
+  assert.equal(frozen.text.includes(':45'), false)
+
+  // --out previews without writing, writes exact bytes with --write.
+  const outPath = join(dir, 'exported.txt')
+  assert.equal(cli(dir, ['rearview', 'freeze', '--file', fileA, '--out', outPath], 0).status, 'preview')
+  assert.equal(existsSync(outPath), false)
+  assert.equal(cli(dir, ['rearview', 'freeze', '--file', fileA, '--out', outPath, '--write'], 0).result.text, expectedFreeze)
+  assert.equal(readFileSync(outPath, 'utf8'), expectedFreeze)
+  const save = ['rearview', 'freeze', '--file', fileB, '--write', '--out']
+  assert.equal(cli(dir, [...save, outPath], 1).code, 'INVALID_TARGET')
+  assert.equal(readFileSync(outPath, 'utf8'), expectedFreeze)
+  if (process.platform !== 'win32') {
+    const link = join(dir, 'alias')
+    symlinkSync(outPath, link)
+    assert.equal(cli(dir, [...save, link], 1).code, 'INVALID_TARGET')
+    assert.equal(cli(dir, ['rearview', 'show', '--file', link], 1).code, 'INVALID_TARGET')
+    assert.equal(readFileSync(outPath, 'utf8'), expectedFreeze)
+  }
+
+  // Invalid args fail with USAGE (exit 2).
+  for (const args of [
+    ['rearview'],
+    ['rearview', 'filter', '--file', fileA, '--waypoint', 'evil'],
+    ['rearview', 'filter', '--file', fileA, '--mark', 'X'],
+    ['rearview', 'show', '--file', fileA, '--bogus', '1'],
+    ['rearview', 'diff', fileA],
+    ['rearview', 'freeze', '--file', fileA, '--write'],
+    ['rearview', 'filter', '--file', fileA, '--since', '2026-02-30T00:00Z'],
+    ['rearview', 'last', '--file', fileA, '--limit', '1'],
+  ]) assert.equal(cli(dir, args, 2).code, 'USAGE')
+})

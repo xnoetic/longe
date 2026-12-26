@@ -22,17 +22,21 @@ try
         : serverStarted ? HostLifecycleLog.ReasonExitError : HostLifecycleLog.ReasonExitStartupFailed));
     var port = DevelopmentProfile.Port(home);
     var access = new LocalAccess(home, TimeProvider.System);
+    using var rearview = new RearviewLedger(home, health);
+    var bootTrail = rearview.Begin(RearviewWaypoint.HostBoot);
+    try
+    {
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
     var settings=new ShellSettings(home);
-    var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir);
+    var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir,rearview);
     lifecycle.BindInFlightTasks(services.SnapshotInFlightTaskIds);
     services.Steward=()=>
     {
         try { return settings.Read().Steward; }
         catch (Exception ex) when (ex is HostError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return null; }
     };
-    await using var center = new ApplicationCenter(home,runtime,services,health);
+    await using var center = new ApplicationCenter(home,runtime,services,health,rearview);
     services.RunningApps=center.RunningPackages;
     center.OnPackageStopped=packageId=>
     {
@@ -41,6 +45,10 @@ try
     };
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
+    rearview.Mark(bootTrail, RearviewWaypoint.HostBoot,
+        center.State().View == "diagnostics" ? RearviewSlotEvent.ObserveUnknown : RearviewSlotEvent.ObserveOk);
+    rearview.Finish(bootTrail);
+    bootTrail = null;
     await using var cleaner=new StorageCleaner(home,health,settings,
         ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners,
         borrowDesk:services.BorrowWorkbenchDesk);
@@ -78,6 +86,19 @@ try
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(cleaner.Audit());
+    });
+    // R-54, R-55 (#225). Read-only Rearview summary and 4-column freeze snapshot (allowed during STORAGE_PAUSED).
+    app.MapGet("/api/rearview/summary", (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
+        return Results.Json(rearview.Summary());
+    });
+    app.MapGet("/api/rearview/freeze", (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
+        var text = rearview.ExportFreeze();
+        var lines = text.Length == 0 ? 0 : text.Count(c => c == '\n');
+        return Results.Json(new { text, lines, bytes = System.Text.Encoding.UTF8.GetByteCount(text) });
     });
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
     app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
@@ -177,6 +198,16 @@ try
     await LocalServer.RunAsync(app,access,endpoint,lifecycleSignals,() => serverStarted = true);
     exitCode = 0;
     return 0;
+    }
+    catch
+    {
+        if (bootTrail != null)
+        {
+            rearview.Mark(bootTrail, RearviewWaypoint.HostBoot, RearviewSlotEvent.ObserveFail);
+            rearview.Finish(bootTrail);
+        }
+        throw;
+    }
 }
 catch (Exception ex)
 {

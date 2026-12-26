@@ -16,7 +16,8 @@ public sealed record StorageLiveSession(
     StorageAttachmentEntry[] SentAttachments,
     string[] LiveArtifactIds,
     string[] AllArtifactIds,
-    bool Damaged=false);
+    bool Damaged=false,
+    string[]? CompanionFiles=null);
 
 public sealed record StorageAttachmentEntry(string Id,string Name,long Size);
 
@@ -69,7 +70,7 @@ public sealed partial class AgentDesk
                 try
                 {
                     var s=log.Read(id);
-                    list.Add(ProjectLiveSession(s,IsSessionBusy(id)));
+                    list.Add(ProjectLiveSession(s,IsSessionBusy(id),log.DirectoryPath));
                 }
                 catch (Exception ex) when (ex is DeskError or IOException or UnauthorizedAccessException)
                 {
@@ -131,7 +132,7 @@ public sealed partial class AgentDesk
         }
     }
 
-    private static StorageLiveSession ProjectLiveSession(Conversation s,bool isActive)
+    private static StorageLiveSession ProjectLiveSession(Conversation s,bool isActive,string directoryPath)
     {
         var revokeSeq=Math.Max(s.Origin?.RedactedThrough ?? 0,
             s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
@@ -148,6 +149,8 @@ public sealed partial class AgentDesk
             .Select(a=>a.ArtifactId)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+        var companion=File.Exists(Path.Combine(directoryPath,ActiveWorkSidecar.FileName(s.Id)))
+            ? new[]{ActiveWorkSidecar.FileName(s.Id)} : Array.Empty<string>();
         return new StorageLiveSession(
             s.Id,
             s.ListTitle,
@@ -159,7 +162,8 @@ public sealed partial class AgentDesk
             sent.Select(f=>f.Id).ToArray(),
             sent.Select(f=>new StorageAttachmentEntry(f.Id,f.Name,f.Size)).ToArray(),
             liveArtifacts,
-            allArtifacts);
+            allArtifacts,
+            CompanionFiles:companion);
     }
 
     // Read-only fallback when the workbench AgentDesk is not currently bound in Host memory.
@@ -174,8 +178,8 @@ public sealed partial class AgentDesk
         {
             try
             {
-                var s=reader.Read(id);
-                list.Add(ProjectLiveSession(s,false));
+                    var s=reader.Read(id);
+                    list.Add(ProjectLiveSession(s,false,storeDirectory));
             }
             catch
             {
