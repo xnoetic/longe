@@ -29,7 +29,7 @@ import Formal.RearviewVectors
 -/
 
 def manifest : List Formal.VectorFile :=
-  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile, Formal.Liupei.vectorFile,
+  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Workbench.ledgerVectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile, Formal.Liupei.vectorFile,
     Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.DeveloperMode.vectorFile,
     Formal.TurnCheck.vectorFile, Formal.ColdReview.vectorFile,
     Formal.WorkerIsolation.vectorFile, Formal.WorkerConfig.vectorFile, Formal.WorkerTaint.vectorFile, Formal.WorkerLifecycle.vectorFile,

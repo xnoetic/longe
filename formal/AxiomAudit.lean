@@ -61,6 +61,9 @@ import Formal
 #print axioms Formal.Workbench.malformed_pair_stays_invalid
 #print axioms Formal.Workbench.recovery_preserves_barrier
 #print axioms Formal.Workbench.external_history_requires_consent
+#print axioms Formal.Workbench.carry_requires_live_source
+#print axioms Formal.Workbench.accepted_never_restores_draft
+#print axioms Formal.Workbench.same_epoch_never_regresses
 #print axioms Formal.Harness.abandon_never_settles
 #print axioms Formal.Harness.not_started_iff_unsent
 #print axioms Formal.Harness.stopped_iff_cancelled_after_send

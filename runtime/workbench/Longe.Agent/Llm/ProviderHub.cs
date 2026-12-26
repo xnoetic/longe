@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Longe.Agent.Core;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
@@ -49,6 +50,9 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly HashSet<Task> inFlight=[];
     private readonly Dictionary<string,Health> health=new(StringComparer.Ordinal);
     private readonly Dictionary<string,GroupMemory> memories=new(StringComparer.Ordinal);
+    // #227: Endpoint+model cache_control rejection memory keyed by (profile.Fingerprint, wireModel).
+    private readonly CacheControlRejectionCache cacheControlRejections=new();
+    private readonly Dictionary<string,HashSet<string>> routeFingerprints=new(StringComparer.Ordinal);
     private readonly TimeProvider clock;
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
@@ -444,6 +448,11 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private void Forget(string route,bool remove=false)
     {
+        if (routeFingerprints.Remove(route,out var fps))
+        {
+            foreach (var fp in fps)
+                cacheControlRejections.InvalidateScope(fp);
+        }
         if (remove)
         {
             foreach (var id in health.Keys.Where(k=>k.StartsWith(route+"/",StringComparison.Ordinal)).ToArray())
@@ -876,29 +885,32 @@ internal sealed class ProviderHub : IAsyncDisposable
         return message;
     }
 
-    private async Task CheckResponseAsync(HttpResponseMessage response,CancellationToken token)
+    private async Task<bool> CheckResponseAsync(HttpResponseMessage response,CancellationToken token,bool allowCacheFallback=false)
     {
-        if (response.StatusCode==HttpStatusCode.OK) return;
+        if (response.StatusCode==HttpStatusCode.OK) return false;
         var status=(int)response.StatusCode;
         var code=status switch
         {
             401=>"AUTH",403=>"FORBIDDEN",404=>"MODEL",408=>"TIMEOUT",429=>"RATE_LIMIT",>=300 and <400=>"REDIRECT",
             >=500=>"SERVER",_=>"MODEL_ERROR"
         };
-        if (code=="MODEL_ERROR" && status==400)
+        if (code=="MODEL_ERROR" && status is 400 or 422)
         {
             try
             {
                 await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-                var buf=new byte[4096];
+                var buf=new byte[CacheControlFallback.MaxErrorBodyBytes];
                 var read=await stream.ReadAtLeastAsync(buf,buf.Length,false,token).ConfigureAwait(false);
                 if (read>0)
                 {
                     var text=System.Text.Encoding.UTF8.GetString(buf,0,read);
-                    if (text.Contains("context_length",StringComparison.OrdinalIgnoreCase) ||
+                    if (allowCacheFallback && CacheControlFallback.IsCacheControlRejection(status,text))
+                        return true;
+                    if (status==400 && (
+                        text.Contains("context_length",StringComparison.OrdinalIgnoreCase) ||
                         text.Contains("maximum context",StringComparison.OrdinalIgnoreCase) ||
                         text.Contains("prompt is too long",StringComparison.OrdinalIgnoreCase) ||
-                        text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase))
+                        text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase)))
                         code="CAPACITY";
                 }
             }
@@ -1052,40 +1064,188 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        Require(call.Route,keyRevision);
+        lock (gate)
+        {
+            Require(call.Route,keyRevision);
+            if (!routeFingerprints.TryGetValue(call.Route.Route,out var fps))
+                routeFingerprints[call.Route.Route]=fps=new(StringComparer.Ordinal);
+            fps.Add(call.Route.Fingerprint);
+        }
         var baseUrl=call.Route.EffectiveBaseUrl();
         var messages=call.Route.Api==Protocols.Messages;
-        var payload=messages ? AnthropicMessagesWire.Serialize(call,turn) : ChatCompletionsWire.Serialize(call,turn);
-        using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
-        request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Content=new ByteArrayContent(payload);
-        request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
-        // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
-        timeout.CancelAfter(TimeSpan.FromSeconds(300));
-        HttpResponseMessage response;
-        try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
-        catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
-        using (response)
+        var includeCache=call.IncludeCacheControl && !cacheControlRejections.IsRejected(call.Route.Fingerprint,call.WireModel);
+
+        void RequireCacheRetry()
         {
-            await CheckResponseAsync(response,timeout.Token).ConfigureAwait(false);
-            if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
-                throw new ModelError("BAD_STREAM");
-            timeout.CancelAfter(TimeSpan.FromMinutes(15));
-            // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
-            // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
-            var emitted=false;
-            void Generated()=>emitted=true;
+            Require(call.Route,keyRevision);
+            token.ThrowIfCancellationRequested();
+            if (turn.CacheRetryWatermark is not { } watermark ||
+                !Longe.Agent.Core.Ports.SensitivityPolicy.AllowsEgress(watermark,
+                    Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(call.Route)))
+                throw new DeskError("WATERMARK_EXCEEDED");
+        }
+
+        // Never start a request already known to violate its bound transport ceiling.
+        if (turn.CacheRetryWatermark.HasValue) RequireCacheRetry();
+
+        void RememberRejection()
+        {
+            lock (gate)
+            {
+                RequireCacheRetry();
+                cacheControlRejections.MarkRejected(call.Route.Fingerprint,call.WireModel);
+            }
+            includeCache=false;
+        }
+
+        // #227: Compatible fallback retries at most once inside DeliverAsync so it neither increments
+        // Health.Failures nor emits attemptFailed; SSE fallback strictly requires !emitted (R-9).
+        for (int pass=0;pass<2;pass++)
+        {
+            var effectiveCall=call with { IncludeCacheControl=includeCache };
+            var payload=messages ? AnthropicMessagesWire.Serialize(effectiveCall,turn) : ChatCompletionsWire.Serialize(effectiveCall,turn);
+            var allowFallback=includeCache && pass==0 && payload.AsSpan().IndexOf("\"cache_control\":"u8)>=0;
+            // A fallback is a second physical send. Recheck route and key
+            // before resolving credentials and again at actual dispatch.
+            Require(call.Route,keyRevision);
+            using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            request.Content=new ByteArrayContent(payload);
+            request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
+            // Legacy ProviderProfile: 300 s to the first header; the whole stream is bounded as well.
+            timeout.CancelAfter(TimeSpan.FromSeconds(300));
+            HttpResponseMessage response;
             try
             {
-                await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-                return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false) :
-                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false);
+                Task<HttpResponseMessage> dispatch;
+                lock (gate)
+                {
+                    if (pass>0) RequireCacheRetry();
+                    else Require(call.Route,keyRevision);
+                    timeout.Token.ThrowIfCancellationRequested();
+                    dispatch=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+                }
+                response=await dispatch.ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
-            catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
+            catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
+            using (response)
+            {
+                var cacheRejected=await CheckResponseAsync(response,timeout.Token,allowFallback).ConfigureAwait(false);
+                if (cacheRejected)
+                {
+                    RememberRejection();
+                    continue;
+                }
+                if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
+                    throw new ModelError("BAD_STREAM");
+                timeout.CancelAfter(TimeSpan.FromMinutes(15));
+                // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
+                // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
+                var emitted=false;
+                void Generated()=>emitted=true;
+                try
+                {
+                    await using var rawBody=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                    Stream streamToRead=rawBody;
+                    if (allowFallback)
+                    {
+                        var (sseCacheRejected,replay)=await PeekFirstSseAsync(rawBody,timeout.Token).ConfigureAwait(false);
+                        if (sseCacheRejected && !emitted)
+                        {
+                            RememberRejection();
+                            continue;
+                        }
+                        streamToRead=replay;
+                    }
+                    return messages ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false) :
+                        await ChatCompletionsWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
+                catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
+            }
         }
+        throw new ModelError("MODEL_ERROR");
+    }
+
+    // #227: Peeks the first SSE event frame (<= 4 KiB) without losing a single byte on normal streams.
+    private static async Task<(bool CacheControlRejected,Stream ReplayStream)> PeekFirstSseAsync(Stream body,CancellationToken token)
+    {
+        using var buffered=new MemoryStream();
+        var one=new byte[1];
+        var tail=new List<byte>(4);
+        while (buffered.Length<CacheControlFallback.MaxErrorBodyBytes)
+        {
+            var n=await body.ReadAsync(one.AsMemory(0,1),token).ConfigureAwait(false);
+            if (n==0) break;
+            buffered.WriteByte(one[0]);
+            tail.Add(one[0]);
+            if (tail.Count>4) tail.RemoveAt(0);
+            if ((tail.Count>=2 && tail[^2]==(byte)'\n' && tail[^1]==(byte)'\n') ||
+                (tail.Count==4 && tail[0]==(byte)'\r' && tail[1]==(byte)'\n' && tail[2]==(byte)'\r' && tail[3]==(byte)'\n'))
+                break;
+        }
+        var prefix=buffered.ToArray();
+        // Never decode a truncated UTF-8 sequence or treat a 4 KiB prefix as
+        // a complete refusal. The stream reader owns incomplete frames.
+        if (!prefix.AsSpan().EndsWith("\n\n"u8) && !prefix.AsSpan().EndsWith("\r\n\r\n"u8))
+            return (false,new PrefixStream(prefix,body));
+        var text=Wire.Utf8.GetString(prefix);
+        string? eventType=null;
+        var data=new System.Text.StringBuilder();
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line=rawLine.TrimEnd('\r');
+            if (line.StartsWith("event:",StringComparison.Ordinal))
+                eventType=line[6..].Trim();
+            else if (line.StartsWith("data:",StringComparison.Ordinal))
+            {
+                if (data.Length>0) data.Append('\n');
+                data.Append(line[5..].TrimStart());
+            }
+        }
+        if (data.Length>0 && CacheControlFallback.IsCacheControlSseErrorEvent(eventType,data.ToString()))
+            return (true,Stream.Null);
+        return (false,new PrefixStream(prefix,body));
+    }
+
+    private sealed class PrefixStream(byte[] prefix,Stream inner) : Stream
+    {
+        private int offset;
+        public override bool CanRead=>true;
+        public override bool CanSeek=>false;
+        public override bool CanWrite=>false;
+        public override long Length=>throw new NotSupportedException();
+        public override long Position { get=>throw new NotSupportedException(); set=>throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer,int index,int count)
+        {
+            if (offset<prefix.Length)
+            {
+                var copy=Math.Min(count,prefix.Length-offset);
+                Buffer.BlockCopy(prefix,offset,buffer,index,copy);
+                offset+=copy;
+                return copy;
+            }
+            return inner.Read(buffer,index,count);
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken cancellationToken=default)
+        {
+            if (offset<prefix.Length)
+            {
+                var copy=Math.Min(buffer.Length,prefix.Length-offset);
+                prefix.AsMemory(offset,copy).CopyTo(buffer);
+                offset+=copy;
+                return ValueTask.FromResult(copy);
+            }
+            return inner.ReadAsync(buffer,cancellationToken);
+        }
+        public override Task<int> ReadAsync(byte[] buffer,int index,int count,CancellationToken cancellationToken)=>
+            ReadAsync(buffer.AsMemory(index,count),cancellationToken).AsTask();
+        public override long Seek(long offset,SeekOrigin origin)=>throw new NotSupportedException();
+        public override void SetLength(long value)=>throw new NotSupportedException();
+        public override void Write(byte[] buffer,int index,int count)=>throw new NotSupportedException();
     }
 
     public ValueTask DisposeAsync()

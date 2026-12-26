@@ -168,6 +168,12 @@ def workbench():
             raise ValueError("Missing collaboration boundary: " + case)
     if sum(".ClassicTests.D28_" in name for name in names) < 8:
         raise ValueError("Missing D-28 session or trajectory cases")
+    for case in ("Issue224_SidecarRevokeForkErasedAndExcludedKindsZeroResurrection",
+                 "Issue224_AHandoffDoesNotSendUnselectedTasksOrCacheRowsWithinTheSequenceRange",
+                 "Issue224_IncognitoNeverWritesAnActiveWorkCache",
+                 "Issue227_ProviderHubFallsBackOn400And422AndSseFirstEventWithoutCooldown"):
+        if not any(name.endswith(".M2RobustnessTests." + case) for name in names):
+            raise ValueError("Missing M2 authority boundary: " + case)
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
@@ -223,7 +229,7 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(inputs) != 636 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    if len(inputs) != 700 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
     driver = json.loads(harness)["vectors"]
@@ -349,6 +355,12 @@ def worker():
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
     core = check_trx("agent-core.trx", 73)
+    core_names = {r.attrib["testName"] for r in ET.parse(output("agent-core.trx")).findall(".//{*}UnitTestResult")}
+    for case in ("ActiveWorkCompactorTests.R10_DerivedInputsCannotCreateSelectedSourceFacts",
+                 "ProviderDefenseTests.CacheErrorsCannotBeSynthesizedByEchoedInputOrPartialGeneration",
+                 "ProviderDefenseTests.TurnToolGateReturnsNewCopyAndStripsDisallowedAndDiscoveryTools"):
+        if not any(name.endswith("." + case) for name in core_names):
+            raise ValueError("Missing M2 defense: " + case)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
     server = check_trx("worker.trx", 371)
@@ -383,6 +395,15 @@ def python_suite(path, name):
 
 
 def browser():
+    # R-16. Exercise the shared JS directly and require every Lean case by name.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "thread-ledger.xml"),"tests/workbench/thread-state-ledger.test.mjs"])
+    run(["python3","-B","build/check-results.py","thread-ledger.xml"])
+    ledger_rows = list(ET.parse(output("thread-ledger.xml")).iter("testcase"))
+    ledger_vectors = json.loads((ROOT/"formal/vectors/thread-ledger-vectors.json").read_bytes())["vectors"]
+    expected = {"R-16 replay " + v["op"] + "/" + v["name"] for v in ledger_vectors}
+    if len(expected) != 13 or not expected.issubset({r.get("name") for r in ledger_rows}):
+        raise ValueError("Incomplete thread ledger replay")
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "loopback.xml"),"tests/browser/loopback.test.mjs"])
     run(["python3","-B","build/check-results.py","loopback.xml"])
@@ -505,6 +526,7 @@ def browser():
                      "agent-usage-702","agent-usage-390"):
             output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
+    evidence["threadLedger"] = {"cases": len(ledger_rows), "replayed": len(expected)}
     evidence["mainSuiteSeconds"] = main_suite_seconds
     evidence["helpDetail"] = help_detail
     windows = json.loads(output("windows.json").read_bytes())
@@ -563,7 +585,7 @@ def browser():
     for name, expected_count in (("entry.test.mjs",8), ("workbench.test.mjs",33), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("S-26 / #225 ", 1), ("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-66 S-72 S-76 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
+    for prefix, count in (("#226 /", 1), ("S-26 / #225 ", 1), ("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-66 S-72 S-76 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)
