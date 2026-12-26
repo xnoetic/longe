@@ -40,6 +40,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
             }};
         if (name==ProjectPlan.Tool) return ProjectPlan.Schema();
         if (name==ProjectPlan.AmendTool) return ProjectPlan.AmendSchema();
+        if (Longe.Agent.Memory.DesktopMemoryTools.Schema(name) is { } memTool) return memTool;
         if (ProjectTools.Schema(name) is { } project) return project;
         if (name==Contracts.Snapshot) return new {type="function",function=new
         {

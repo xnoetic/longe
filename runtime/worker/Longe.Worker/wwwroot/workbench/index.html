@@ -121,6 +121,21 @@
               <button type="button" id="undoMemoryBtn" class="btn outline" data-testid="undo-memory-btn" data-needs-auth>一键撤销</button>
               <button type="button" id="dismissMemoryToastBtn" class="btn ghost square" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
             </section>
+            <section id="proposalToast" class="notice proposal-notice" role="status" data-testid="proposal-toast" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+              <div class="notice-body">
+                <p><strong>建议记住</strong><span id="proposalToastMeta" class="meta-text"></span></p>
+                <p id="proposalToastWarn" class="warn-line" data-testid="proposal-toast-warn" hidden></p>
+                <p id="proposalToastContent" data-testid="proposal-toast-content"></p>
+                <p id="proposalToastReason" class="meta-text"></p>
+                <p id="proposalToastNote" class="note" role="alert"></p>
+              </div>
+              <div class="notice-actions">
+                <button type="button" id="promoteProposalBtn" class="btn primary" data-testid="promote-proposal-btn" data-needs-auth>确认转正</button>
+                <button type="button" id="ignoreProposalBtn" class="btn outline" data-testid="ignore-proposal-btn" data-needs-auth>忽略</button>
+                <button type="button" id="dismissProposalToastBtn" class="btn ghost square" aria-label="关闭建议"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+              </div>
+            </section>
             <div id="skippedMemoryBanner" class="notice quiet" role="status" data-testid="skipped-memory-banner" hidden></div>
             <p id="composerNote" class="note" role="alert" data-testid="composer-note"></p>
             <div id="slashSkillsBar" class="slash-bar" data-testid="slash-skills-bar" hidden></div>
@@ -162,14 +177,51 @@
               </label>
               <p id="autoSaveNote" class="note" role="status" data-testid="autosave-note"></p>
             </div>
+            <div class="quota-box" data-testid="pinned-quota">
+              <div class="quota-head">
+                <span class="meta-text">置顶核心记忆配额</span>
+                <span id="pinnedQuotaText" class="meta-text" data-testid="pinned-quota-text">0 B / 2048 B</span>
+              </div>
+              <div class="quota-track" aria-hidden="true"><div id="pinnedQuotaFill" class="quota-fill"></div></div>
+            </div>
             <form id="manualMemoryForm" class="writer">
               <label class="sr-only" for="manualMemoryInput">个人偏好或工作背景</label>
               <textarea id="manualMemoryInput" rows="2" placeholder="个人偏好或工作背景，如：汇报先给三行结论再给表格" data-testid="manual-memory-input"></textarea>
-              <button type="submit" class="btn primary" data-testid="add-memory-btn">手动添加</button>
+              <div class="writer-bar">
+                <label class="sr-only" for="manualMemoryCategory">记忆分类</label>
+                <select id="manualMemoryCategory" class="picker" data-testid="manual-memory-category">
+                  <option value="preference">偏好</option>
+                  <option value="context" selected>工作背景</option>
+                  <option value="lesson">经验教训</option>
+                  <option value="status">当前状态</option>
+                </select>
+                <label class="pin-check" for="manualMemoryPinned">
+                  <input type="checkbox" id="manualMemoryPinned" data-testid="manual-memory-pinned">
+                  <span>置顶核心</span>
+                </label>
+                <span class="spring"></span>
+                <button type="submit" class="btn primary" data-testid="add-memory-btn">手动添加</button>
+              </div>
             </form>
             <p id="memoryNote" class="note" role="status" data-testid="memory-note"></p>
-            <p id="memoryEmpty" class="empty-hint" data-testid="memory-empty" hidden></p>
-            <div id="memoryList" class="rows" data-testid="memory-list"></div>
+            <section id="candidateSection" class="group" data-testid="candidate-section" hidden>
+              <h3>待确认建议 <span id="candidateCount" class="meta-text" data-testid="candidate-count"></span></h3>
+              <p class="hint">模型归纳或来自工具的建议不会自动注入，需你逐条核对并显式转正。</p>
+              <div id="candidateList" class="rows" data-testid="candidate-list"></div>
+            </section>
+            <section class="group">
+              <div class="group-head">
+                <h3>已生效记忆</h3>
+                <button type="button" id="consolidateMemoryBtn" class="btn ghost" data-testid="consolidate-memory-btn">整理记忆</button>
+              </div>
+              <p id="memoryEmpty" class="empty-hint" data-testid="memory-empty" hidden></p>
+              <div id="memoryList" class="rows" data-testid="memory-list"></div>
+            </section>
+            <section id="archiveSection" class="group" data-testid="archive-section" hidden>
+              <h3>30 天软归档</h3>
+              <p class="hint">被整理合并替代的原条目保留 30 天，不参与召回，可按批次还原。</p>
+              <div id="archiveList" class="rows" data-testid="archive-list"></div>
+            </section>
             <button type="button" id="exportMemoryBtn" class="btn ghost inset" data-testid="export-memory-btn">导出全部</button>
           </fieldset>
 

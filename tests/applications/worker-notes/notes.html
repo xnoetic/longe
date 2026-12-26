@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>后台随记</title>
+<style>
+/* S-7. The same application can have a full page or a narrow companion pane. */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;padding:clamp(16px,5vw,44px);color:#252621;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:12px;margin-bottom:20px }
+h1 { margin:0;font-size:clamp(19px,3.2vw,25px);font-weight:620;letter-spacing:-.018em;line-height:1.4 }
+p { margin:0 0 0 auto;color:#64675e;font-size:13px;overflow-wrap:anywhere }
+button { border:0;padding:0 18px;min-height:44px;border-radius:9px;cursor:pointer;background:#292a25;color:white;font:inherit;font-weight:540;font-size:14px;flex:none }
+button:not(:disabled):hover { background:#41433e }
+button:disabled { cursor:default;opacity:.6 }
+:focus-visible { outline:2px solid #ac3f2e;outline-offset:2px }
+::placeholder { color:#71736b;opacity:1 }
+@media (max-height:410px) { body { padding-block:10px } header { margin-bottom:10px } }
+body { max-width:740px }
+.entry { display:flex;gap:8px }
+.entry input { min-width:0;flex:1;border:1px solid #d9d9d1;padding:0 12px;border-radius:9px;font:inherit;color:inherit }
+</style></head><body>
+<header><h1>后台随记</h1><p role="status"></p></header>
+<div class="entry"><input aria-label="一行笔记" placeholder="写一行…"><button type="button">存下</button></div>
+<script>
+// S-40, S-44. A synthetic application whose worker keeps the notes and answers for it. This page only asks it.
+const refusals = { PROVIDER_STOPPED:'后台程序起不来，没有存下。',PROVIDER_FAILED:'后台程序中途退出了，不知道存下没有。' }
+const input = document.querySelector('input'), save = document.querySelector('button'), status = document.querySelector('[role=status]')
+let kept = 0
+save.onclick = async () => {
+  save.disabled = true
+  status.textContent = '正在存…'
+  try {
+    await window.Longe.worker('put',{ name:Date.now() + '-' + ++kept,text:input.value })
+    input.value = ''
+    status.textContent = '已存下'
+  } catch (error) { status.textContent = refusals[error.message] ?? '没有存下。' }
+  finally { save.disabled = false }
+}
+window.Longe.read().then(() => {
+  status.textContent = '已打开'
+  window.Longe.ready()
+})
+</script>
+</body></html>

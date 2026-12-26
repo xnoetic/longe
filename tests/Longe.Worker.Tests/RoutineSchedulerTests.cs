@@ -291,8 +291,8 @@ public sealed class RoutineSchedulerTests
             timezone = "UTC"
         })) Assert.Equal(HttpStatusCode.OK, pol.StatusCode);
 
-        // Seed personal memory & personal vault secret for emp-jia to verify preservation during UnreachableOrError!
-        using (var mem = await host.SendAsync(HttpMethod.Post, "/v1/memories", jiaToken, new { content = "JIA_ROUTINE_PREFERENCE_BULLETS" }))
+        // Seed pinned personal memory & personal vault secret for emp-jia to verify injection + preservation during UnreachableOrError!
+        using (var mem = await host.SendAsync(HttpMethod.Post, "/v1/memories", jiaToken, new { content = "JIA_ROUTINE_PREFERENCE_BULLETS", pinned = true }))
             Assert.Equal(HttpStatusCode.Created, mem.StatusCode);
         await host.SecretVault.SetSecretAsync(
             new SecretScope("tenant-a", "emp-jia", "personal-keep"),
@@ -339,9 +339,10 @@ public sealed class RoutineSchedulerTests
         Assert.Equal(routineId, exchangeCall.RoutineId);
         Assert.Equal("emp-jia", exchangeCall.AccountId);
 
-        // Verify account's personal memory from (tenant-a, client-a, emp-jia) was injected into routine prompt!
+        // Verify account's personal memory from (tenant-a, client-a, emp-jia) was injected into routine turn messages (System Prompt stays static per M11 R-4)!
         var modelReq = Assert.Single(host.ModelClient.CapturedRequests);
-        Assert.Contains("JIA_ROUTINE_PREFERENCE_BULLETS", modelReq.SystemPrompt);
+        Assert.DoesNotContain("<personal_memory", modelReq.SystemPrompt);
+        Assert.Contains("JIA_ROUTINE_PREFERENCE_BULLETS", string.Join("\n", modelReq.Messages.Select(m => m.Content)));
 
         // =========================================================================
         // STATE 1B: ConfirmedActive but enterprise DENIES `Purpose=routine` -> skips cleanly, NEVER uses service account!

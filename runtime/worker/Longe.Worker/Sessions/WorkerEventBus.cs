@@ -121,6 +121,19 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
             Drop(sessionId, state, onlyIfUnwatched: false);
     }
 
+    /// <summary>
+    /// Removes matching buffered events (e.g. `memorySaved` or `memoryProposed` after user undo/delete/ignore)
+    /// across all active session buffers while preserving monotonic event sequence numbers (Probe W4).
+    /// </summary>
+    public int PurgeBufferedEvents(Func<WorkerSessionEvent, bool> predicate)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        var removed = 0;
+        foreach (var state in streams.Values)
+            removed += state.PurgeBuffered(predicate);
+        return removed;
+    }
+
     /// <summary>Drops the buffered events of idle, unwatched sessions, so message text does not stay in memory.</summary>
     public void DropIdleStreams()
     {
@@ -227,6 +240,26 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                 lock (sync)
                     return nextSeq;
             }
+        }
+
+        public int PurgeBuffered(Func<WorkerSessionEvent, bool> predicate)
+        {
+            var removed = 0;
+            lock (sync)
+            {
+                var node = buffer.First;
+                while (node is not null)
+                {
+                    var next = node.Next;
+                    if (predicate(node.Value))
+                    {
+                        buffer.Remove(node);
+                        removed++;
+                    }
+                    node = next;
+                }
+            }
+            return removed;
         }
 
         public WorkerSessionEvent? Publish(string sessionId, string eventType, string dataJson, DateTimeOffset timestampUtc, WorkerEventAudience? audience)

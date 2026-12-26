@@ -362,6 +362,15 @@ function sessionOptions(){
   const can=session&&!state.readOnly,sent=can&&(state.hasTurns||state.tutorial)
   const change=verb=>changeSession({session,verb})
   pop($('more'),[
+    !state.tutorial&&['管理个人与项目记忆…',()=>openMemoryDialog()],
+    !state.tutorial&&['新建无痕会话（零记忆）',()=>choose(null,{incognito:true})],
+    can&&state.bound&&!state.tutorial&&['过往会话检索允许跨项目',async()=>{
+      const next=!state.memory?.crossProjectArchiveSearch
+      await call('memorySave',{action:'settings',session,crossProjectArchiveSearch:next})
+      await fresh()
+      toast(next?'当前会话已允许跨项目只读检索过往会话':'已恢复为仅检索当前项目与未绑定会话')
+    },!!state.memory?.crossProjectArchiveSearch],
+    null,
     state.archived&&['恢复会话',()=>change('restore')],
     sent&&['重命名会话',()=>change('rename')],
     sent&&[state.pinned?'取消置顶':'置顶会话',()=>change(state.pinned?'unpin':'pin')],
