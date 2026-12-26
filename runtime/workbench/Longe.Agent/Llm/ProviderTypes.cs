@@ -35,6 +35,8 @@ internal sealed record LlmCompat
     public bool? SupportsDeveloperRole { get; init; }
     public bool? SupportsReasoningEffort { get; init; }
     public bool? SupportsUsageInStreaming { get; init; }
+    public bool? SupportsToolChoiceAuto { get; init; }
+    public bool? SupportsCacheControl { get; init; }
     public bool? RequiresReasoningContentOnAssistantMessages { get; init; }
     public string? MaxTokensField { get; init; }
     public string? ThinkingFormat { get; init; }
@@ -48,6 +50,8 @@ internal sealed record LlmCompat
         SupportsDeveloperRole=top.SupportsDeveloperRole ?? SupportsDeveloperRole,
         SupportsReasoningEffort=top.SupportsReasoningEffort ?? SupportsReasoningEffort,
         SupportsUsageInStreaming=top.SupportsUsageInStreaming ?? SupportsUsageInStreaming,
+        SupportsToolChoiceAuto=top.SupportsToolChoiceAuto ?? SupportsToolChoiceAuto,
+        SupportsCacheControl=top.SupportsCacheControl ?? SupportsCacheControl,
         RequiresReasoningContentOnAssistantMessages=top.RequiresReasoningContentOnAssistantMessages ??
             RequiresReasoningContentOnAssistantMessages,
         MaxTokensField=top.MaxTokensField ?? MaxTokensField,
@@ -66,6 +70,7 @@ internal sealed record LlmCompat
             throw ProviderSettings.Invalid(where+" compat."+name+" must be a string") : null;
         foreach (var p in node.EnumerateObject())
             if (p.Name is not ("supportsDeveloperRole" or "supportsReasoningEffort" or "supportsUsageInStreaming" or
+                "supportsToolChoiceAuto" or "supportsCacheControl" or
                 "requiresReasoningContentOnAssistantMessages" or "maxTokensField" or "thinkingFormat") &&
                 !Ignored.Contains(p.Name))
                 throw ProviderSettings.Invalid(where+" compat has unknown key "+p.Name);
@@ -76,6 +81,8 @@ internal sealed record LlmCompat
         {
             SupportsDeveloperRole=Flag("supportsDeveloperRole"),SupportsReasoningEffort=Flag("supportsReasoningEffort"),
             SupportsUsageInStreaming=Flag("supportsUsageInStreaming"),
+            SupportsToolChoiceAuto=Flag("supportsToolChoiceAuto"),
+            SupportsCacheControl=Flag("supportsCacheControl"),
             RequiresReasoningContentOnAssistantMessages=Flag("requiresReasoningContentOnAssistantMessages"),
             MaxTokensField=field,ThinkingFormat=Text("thinkingFormat")
         };
@@ -85,9 +92,26 @@ internal sealed record LlmCompat
     {
         supportsDeveloperRole=SupportsDeveloperRole,supportsReasoningEffort=SupportsReasoningEffort,
         supportsUsageInStreaming=SupportsUsageInStreaming,
+        supportsToolChoiceAuto=SupportsToolChoiceAuto,
+        supportsCacheControl=SupportsCacheControl,
         requiresReasoningContentOnAssistantMessages=RequiresReasoningContentOnAssistantMessages,
         maxTokensField=MaxTokensField,thinkingFormat=ThinkingFormat
     };
+
+    internal System.Text.Json.Nodes.JsonObject ToJsonObject()
+    {
+        var obj=new System.Text.Json.Nodes.JsonObject();
+        if (SupportsDeveloperRole!=null) obj["supportsDeveloperRole"]=SupportsDeveloperRole.Value;
+        if (SupportsReasoningEffort!=null) obj["supportsReasoningEffort"]=SupportsReasoningEffort.Value;
+        if (SupportsUsageInStreaming!=null) obj["supportsUsageInStreaming"]=SupportsUsageInStreaming.Value;
+        if (SupportsToolChoiceAuto!=null) obj["supportsToolChoiceAuto"]=SupportsToolChoiceAuto.Value;
+        if (SupportsCacheControl!=null) obj["supportsCacheControl"]=SupportsCacheControl.Value;
+        if (RequiresReasoningContentOnAssistantMessages!=null)
+            obj["requiresReasoningContentOnAssistantMessages"]=RequiresReasoningContentOnAssistantMessages.Value;
+        if (MaxTokensField!=null) obj["maxTokensField"]=MaxTokensField;
+        if (ThinkingFormat!=null) obj["thinkingFormat"]=ThinkingFormat;
+        return obj;
+    }
 }
 
 /// <summary>One route's provider settings. Credentials are never part of a profile (R-8).</summary>
@@ -140,6 +164,16 @@ internal sealed record ProviderProfile
     public LlmCompat ResolveCompat(string model)
     {
         var resolved=KindDefaults().Overlay(Compat);
+        return ModelCompat.TryGetValue(model,out var modelCompat) ? resolved.Overlay(modelCompat) : resolved;
+    }
+
+    /// <summary>
+    /// Explicitly declared compat from user settings and/or shipped template (excludes implicit KindDefaults).
+    /// Used by RefusedFieldFallback (#282) so explicit compat choices are never automatically overridden.
+    /// </summary>
+    public LlmCompat ExplicitCompat(string model)
+    {
+        var resolved=Compat ?? new LlmCompat();
         return ModelCompat.TryGetValue(model,out var modelCompat) ? resolved.Overlay(modelCompat) : resolved;
     }
 
@@ -250,7 +284,9 @@ internal static class ModelCatalog
             CatalogFor(profile.Kind) ?? [];
         return catalog.Select(model=>{
             var compat=profile.ResolveCompat(model.Id);
-            return compat.SupportsReasoningEffort==false && string.IsNullOrEmpty(compat.ThinkingFormat)
+            var effortDisabled=compat.SupportsReasoningEffort==false && compat.ThinkingFormat is null or "" or "none" or "openai";
+            var thinkingDisabled=compat.ThinkingFormat=="none" && compat.SupportsReasoningEffort!=true;
+            return effortDisabled || thinkingDisabled
                 ? model with { ReasoningEfforts=[],DefaultReasoningEffort=null } : model;
         }).ToArray();
     }

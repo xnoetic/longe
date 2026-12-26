@@ -341,6 +341,34 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       const found=p.discovery
       if(found?.state==='failed')pane.append(banner('没有拿到模型列表：'+explain(found.issue),'bad',
         textButton('重试',()=>discover(p.route))))
+      if(p.refusedFallbacks?.length){
+        const box=node('div',null,'mcFallbackList')
+        box.setAttribute('role','region')
+        box.setAttribute('aria-label','自动兼容降级记录')
+        for(const fb of p.refusedFallbacks){
+          const item=node('div',null,'mcFallbackItem')
+          const info=node('div',null,'mcFallbackInfo')
+          const headline=node('p',null,'mcFallbackHeadline')
+          headline.append('此来源的 ',node('b',fb.modelName||fb.model),' 模型已自动不发送 ')
+          ;(fb.fields||[]).forEach((name,idx)=>{
+            if(idx)headline.append('、')
+            headline.append(node('code',name,'mcFallbackCode'))
+          })
+          info.append(headline)
+          if(fb.usageUnreported){
+            info.append(node('p','该来源不提供用量，流式回复的用量将标为未上报。','mcFallbackHint'))
+          }
+          const compatSnippet=JSON.stringify({modelCompat:{[fb.model]:fb.compatPatch||{}}})
+          const compatLine=node('div',null,'mcFallbackCompat')
+          compatLine.append(node('span','等价 compat 写法：','mcFallbackLabel'),node('code',compatSnippet,'mcFallbackJson'))
+          info.append(compatLine)
+          const applyBtn=textButton('写入 compat 配置',()=>update({action:'applyCompat',route:p.route,model:fb.model}),'secondary')
+          applyBtn.dataset.key='apply-compat:'+fb.model
+          item.append(info,applyBtn)
+          box.append(item)
+        }
+        pane.append(box)
+      }
 
       const active=p.models.filter(m=>!m.disabled),onOffer=active.filter(m=>m.visible).length,listed=new Set(p.models.map(m=>m.model))
       const extra=found?.state==='done'?found.models.filter(id=>!listed.has(id)):[]

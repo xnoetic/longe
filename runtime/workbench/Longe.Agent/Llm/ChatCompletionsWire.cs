@@ -2,12 +2,25 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
 /// <summary>The resolved per-request facts every wire needs. No credential crosses this record.</summary>
 internal sealed record WireCall(ProviderProfile Route,ModelDescriptor Model,string WireModel,LlmCompat Compat,
     string? Effort,int MaxTokens,bool IncludeCacheControl=true);
+
+/// <summary>Serialized request payload paired with the closed-vocabulary optional fields actually emitted (#282).</summary>
+internal sealed record WirePayload(byte[] Bytes,IReadOnlySet<RefusedFieldKind> SentFields);
+
+/// <summary>
+/// Internal R-8-safe signal raised when an SSE first error event (while <c>!emitted</c>) refuses
+/// closed-vocabulary optional fields (#282, #227, R-9). Never carries raw upstream text or URLs.
+/// </summary>
+internal sealed class RefusedFieldSignal(IReadOnlyList<RefusedFieldKind> fields) : Exception
+{
+    internal IReadOnlyList<RefusedFieldKind> Fields { get; } = fields;
+}
 
 internal static class Sse
 {
@@ -85,8 +98,14 @@ internal static class ChatCompletionsWire
 {
     internal static string Path(Uri baseUrl)=>baseUrl.AbsoluteUri.TrimEnd('/')+"/chat/completions";
 
-    internal static byte[] Serialize(WireCall call,Turn turn)
+    internal static byte[] Serialize(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)=>
+        SerializeWithInfo(call,turn,droppedFields).Bytes;
+
+    internal static WirePayload SerializeWithInfo(WireCall call,Turn turn,IReadOnlySet<RefusedFieldKind>? droppedFields=null)
     {
+        bool Dropped(RefusedFieldKind field)=>droppedFields!=null && droppedFields.Contains(field);
+        var sent=new HashSet<RefusedFieldKind>();
+        var emitCacheControl=call.IncludeCacheControl && call.Compat.SupportsCacheControl!=false && !Dropped(RefusedFieldKind.CacheControl);
         var replayReasoning=call.Compat.RequiresReasoningContentOnAssistantMessages==true ||
             call.Compat.ThinkingFormat is "deepseek" or "zai";
         var messages=new JsonArray();
@@ -95,7 +114,7 @@ internal static class ChatCompletionsWire
         {
             var role=line.Role=="system" && call.Compat.SupportsDeveloperRole==true ? "developer" : line.Role;
             var content=Attachments.ChatContent(line);
-            var wantBreakpoint=call.IncludeCacheControl && breakpoints<4 && line.Files is not {Length:>0} &&
+            var wantBreakpoint=emitCacheControl && breakpoints<4 && line.Files is not {Length:>0} &&
                 (line.CacheBreakpoint || (breakpoints==0 && line.Role=="system" && line.Content.Length>0));
             if (wantBreakpoint)
             {
@@ -123,14 +142,26 @@ internal static class ChatCompletionsWire
             ["model"]=call.WireModel,["messages"]=messages,["stream"]=true,
             [call.Compat.MaxTokensField ?? "max_tokens"]=call.MaxTokens
         };
-        if (call.Compat.SupportsUsageInStreaming!=false) body["stream_options"]=new JsonObject {["include_usage"]=true};
+        if (call.Compat.SupportsUsageInStreaming!=false && !Dropped(RefusedFieldKind.StreamOptions))
+        {
+            body["stream_options"]=new JsonObject {["include_usage"]=true};
+            sent.Add(RefusedFieldKind.StreamOptions);
+        }
         if (turn.Tools.Length>0)
         {
             body["tools"]=JsonSerializer.SerializeToNode(turn.Tools.Select(GoModel.Tool).ToArray(),Wire.Json);
-            body["tool_choice"]="auto";
+            if (call.Compat.SupportsToolChoiceAuto!=false && !Dropped(RefusedFieldKind.ToolChoice))
+            {
+                body["tool_choice"]="auto";
+                sent.Add(RefusedFieldKind.ToolChoice);
+            }
         }
-        ApplyThinking(body,call);
-        return Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json));
+        ApplyThinking(body,call,droppedFields,sent);
+        if (!emitCacheControl)
+            RefusedFieldFallback.StripCacheControl(body);
+        else if (breakpoints>0 || RefusedFieldFallback.ContainsCacheControl(body))
+            sent.Add(RefusedFieldKind.CacheControl);
+        return new(Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json)),sent);
     }
 
     // pi-ai clampThinkingLevel: xhigh and max become high on the chat wire; off sends nothing to think.
@@ -139,42 +170,86 @@ internal static class ChatCompletionsWire
         null or "off" or "none"=>null, "minimal"=>"minimal", "low"=>"low", "medium"=>"medium", _=>"high"
     };
 
-    private static void ApplyThinking(JsonObject body,WireCall call)
+    private static void ApplyThinking(JsonObject body,WireCall call,IReadOnlySet<RefusedFieldKind>? droppedFields,
+        HashSet<RefusedFieldKind> sent)
     {
         if (call.Model.ReasoningEfforts.Count==0) return;
+        bool Dropped(RefusedFieldKind field)=>droppedFields!=null && droppedFields.Contains(field);
         var effort=EffortName(call.Effort);
         var supportsEffort=call.Compat.SupportsReasoningEffort!=false;
-        void Effort() { if (effort!=null && supportsEffort) body["reasoning_effort"]=effort; }
+        void Effort()
+        {
+            if (effort!=null && supportsEffort && !Dropped(RefusedFieldKind.ReasoningEffort))
+            {
+                body["reasoning_effort"]=effort;
+                sent.Add(RefusedFieldKind.ReasoningEffort);
+            }
+        }
         switch (call.Compat.ThinkingFormat)
         {
+            case "none":
+                if (call.Compat.SupportsReasoningEffort==true) Effort();
+                break;
             case "deepseek":
-                body["thinking"]=new JsonObject {["type"]=effort!=null ? "enabled" : "disabled"};
+                if (!Dropped(RefusedFieldKind.Thinking))
+                {
+                    body["thinking"]=new JsonObject {["type"]=effort!=null ? "enabled" : "disabled"};
+                    sent.Add(RefusedFieldKind.Thinking);
+                }
                 Effort();
                 break;
             case "zai":
-                body["thinking"]=effort!=null ? new JsonObject {["type"]="enabled",["clear_thinking"]=false} :
-                    new JsonObject {["type"]="disabled"};
+                if (!Dropped(RefusedFieldKind.Thinking))
+                {
+                    body["thinking"]=effort!=null ? new JsonObject {["type"]="enabled",["clear_thinking"]=false} :
+                        new JsonObject {["type"]="disabled"};
+                    sent.Add(RefusedFieldKind.Thinking);
+                }
                 Effort();
                 break;
             case "qwen":
-                body["enable_thinking"]=effort!=null;
+                if (!Dropped(RefusedFieldKind.EnableThinking))
+                {
+                    body["enable_thinking"]=effort!=null;
+                    sent.Add(RefusedFieldKind.EnableThinking);
+                }
                 Effort();
                 break;
             case "qwen-chat-template":
-                body["chat_template_kwargs"]=new JsonObject {["enable_thinking"]=effort!=null,["preserve_thinking"]=true};
+                if (!Dropped(RefusedFieldKind.ChatTemplateKwargs))
+                {
+                    body["chat_template_kwargs"]=new JsonObject {["enable_thinking"]=effort!=null,["preserve_thinking"]=true};
+                    sent.Add(RefusedFieldKind.ChatTemplateKwargs);
+                }
                 break;
             case "openrouter":
-                body["reasoning"]=new JsonObject {["effort"]=effort ?? "none"};
+                if (!Dropped(RefusedFieldKind.Reasoning))
+                {
+                    body["reasoning"]=new JsonObject {["effort"]=effort ?? "none"};
+                    sent.Add(RefusedFieldKind.Reasoning);
+                }
                 break;
             case "together":
-                body["reasoning"]=new JsonObject {["enabled"]=effort!=null};
+                if (!Dropped(RefusedFieldKind.Reasoning))
+                {
+                    body["reasoning"]=new JsonObject {["enabled"]=effort!=null};
+                    sent.Add(RefusedFieldKind.Reasoning);
+                }
                 Effort();
                 break;
             case "string-thinking":
-                body["thinking"]=effort ?? "none";
+                if (!Dropped(RefusedFieldKind.Thinking))
+                {
+                    body["thinking"]=effort ?? "none";
+                    sent.Add(RefusedFieldKind.Thinking);
+                }
                 break;
             case "ant-ling":
-                if (effort!=null) body["reasoning"]=new JsonObject {["effort"]=effort};
+                if (effort!=null && !Dropped(RefusedFieldKind.Reasoning))
+                {
+                    body["reasoning"]=new JsonObject {["effort"]=effort};
+                    sent.Add(RefusedFieldKind.Reasoning);
+                }
                 break;
             default:
                 Effort();
@@ -201,7 +276,7 @@ internal static class ChatCompletionsWire
     }
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
-        Action? generated=null)
+        Action? generated=null,Func<string?,string,IReadOnlyList<RefusedFieldKind>?>? detectRefusedSseError=null)
     {
         var calls=new SortedDictionary<int,Part>();
         var text=new StringBuilder();
@@ -213,12 +288,22 @@ internal static class ChatCompletionsWire
         int frames=0;
         try
         {
-            await foreach (var (_,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
+            await foreach (var (kind,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
             {
                 if (data=="[DONE]") { phase=StreamPhase.Done; break; }
                 if (++frames>131_072) throw new ModelError("BAD_STREAM");
                 var root=Sse.Parse(data);
-                if (root.TryGetProperty("error",out var errEl) && errEl.ValueKind!=JsonValueKind.Null) throw new ModelError("SERVER",true);
+                var hasErrorProp=root.TryGetProperty("error",out var errEl) && errEl.ValueKind!=JsonValueKind.Null;
+                var isErrorEvent=hasErrorProp ||
+                    string.Equals(kind,"error",StringComparison.OrdinalIgnoreCase) ||
+                    (root.TryGetProperty("type",out var typeEl) && typeEl.ValueKind==JsonValueKind.String &&
+                     string.Equals(typeEl.GetString(),"error",StringComparison.OrdinalIgnoreCase));
+                if (isErrorEvent)
+                {
+                    if (detectRefusedSseError?.Invoke(kind,data) is { Count:>0 } refusedFields)
+                        throw new RefusedFieldSignal(refusedFields);
+                    throw new ModelError("SERVER",true);
+                }
                 if (root.TryGetProperty("choices",out var choices) && choices.ValueKind==JsonValueKind.Array)
                 {
                     foreach (var choice in choices.EnumerateArray())
