@@ -120,6 +120,7 @@ export function createRightPanel({
   let terminalAuthorized = true
   let homeActive = false
   let restored = false
+  let reopenInThisWindow = false
   let width = 0, drag = null
   let summary = null // latest read-only panelSummary from workbench
   let addMenuPopup = null
@@ -1223,7 +1224,9 @@ export function createRightPanel({
       }
       // R-23, S-11. A terminal-only panel has nothing to show after the
       // instance is gone. Keep the explicit new-terminal trigger reachable.
-      const missingTerminal = openSlots.includes(SLOTS.panelTerminal) && !b.tabs.length
+      // On reload sync() may still be awaiting the live terminal list.
+      // The window-local flag keeps the existing connection visible until it arrives.
+      const missingTerminal = !reopenInThisWindow && openSlots.includes(SLOTS.panelTerminal) && !b.tabs.length
       panelMode = missingTerminal ? 'closed' : panelState.mode
       emptyAuthSig = null
       place()
@@ -1260,9 +1263,8 @@ export function createRightPanel({
       terminals?.sync({ usable: usable && terminalAuthorized, connected, isDark, stopped })
       if (usable && homeActive && !restored) {
         restored = true
-        let wasOpen = false
-        try { wasOpen = sessionStorage.getItem(OPEN_KEY) === '1' } catch {}
-        if (wasOpen) {
+        try { reopenInThisWindow = sessionStorage.getItem(OPEN_KEY) === '1' } catch {}
+        if (reopenInThisWindow) {
           panelMode = 'open'
           terminals?.ensureFollowed?.()
         }

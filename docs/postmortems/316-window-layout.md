@@ -12,9 +12,10 @@
 
 ## 修法
 
-PR #316 在 pagehide 发出 keepalive 保存请求，限定为可用的正式会话。重开时核对会话与工作区，草稿由工作台读取。仅有终端槽位且没有可恢复标签时收起侧栏，保留显式打开入口。
+PR #316 在 pagehide 发出 keepalive 保存请求，限定为可用的正式会话。重开时核对会话与工作区，草稿由工作台读取。同窗刷新沿用窗口自己的展开标记并等待原终端重连。跨重启仅有终端槽位且没有可恢复标签时收起侧栏，保留显式打开入口。
 
 ## 防再犯
 
 - `tests/browser/windows.test.mjs` 的 S-11 / normal window close 用例从真实关窗检查布局文件、重开草稿和零提交。
 - `tests/browser/workbench.test.mjs` 的 S-47 S-48 S-49 用例重启后通过终端按钮再次打开面板。
+- `tests/browser/workbench.test.mjs` 中 S-45 S-46 S-49 在刷新后检查原进程号、屏幕回放与单个终端标签。
