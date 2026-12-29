@@ -1221,7 +1221,10 @@ export function createRightPanel({
         const match = b.tabs.find(t => t.slotId === activeSlot || t.id === slotKind(activeSlot))
         if (match) b.activeId = match.id
       }
-      panelMode = panelState.mode
+      // R-23, S-11. A terminal-only panel has nothing to show after the
+      // instance is gone. Keep the explicit new-terminal trigger reachable.
+      const missingTerminal = openSlots.includes(SLOTS.panelTerminal) && !b.tabs.length
+      panelMode = missingTerminal ? 'closed' : panelState.mode
       emptyAuthSig = null
       place()
       if (isOpenPanel() && homeActive) render()
