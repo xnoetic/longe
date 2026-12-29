@@ -14,7 +14,7 @@ import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
 // - install precheck displaying publisher + fingerprint, destinations, account slots, provides, consumes
 // - minimal signed `ai.dengxia.reader` reading 2 volumes, distinguishing 2 same-title books, hiding group-only book
 // - search, compact coordinate-only highlight storage (zero book body persisted), full-capacity clear refusal preserving old marks
-// - "交给 Agent" placeholder excerpt + pointer
+// - "问 Agent" excerpt + pointer
 // - dynamic book invisibility (unreadable & unsearchable)
 // - malicious fragment injection (zero script execution, zero bridge calls, zero forbidden DOM nodes)
 // - pointer click navigation opening `ai.dengxia.reader` at exact volume + span, rejecting spoofed `dev.fake.dengxia`,

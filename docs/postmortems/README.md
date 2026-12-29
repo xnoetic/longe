@@ -47,7 +47,13 @@
 
 - [002-storage-cleanup-corrupt-session-and-settings-conflict.md](002-storage-cleanup-corrupt-session-and-settings-conflict.md) — 会话日志受损时清理误删附件与在用练习副本，且后台回收推进偏好修订号打断设置保存（#160 / PR #170）
 
+### Host / NativeAOT
+
+- [315-m3-transfer-json.md](315-m3-transfer-json.md) — 第一课迁移路由在 NativeAOT 严格发布时触发 IL2026 和 IL3050（PR #367）
+
 ### Workbench / Agent
+
+- [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）
 
 - [003-turn-check-interrupted-exit-zero-and-redraw-error.md](003-turn-check-interrupted-exit-zero-and-redraw-error.md) — 宿主中断后未闭合工具误报「均退出 0」与「只读」，无答复回合重绘核对卡抛 `NotFoundError`（PR #162）
 

@@ -39,6 +39,11 @@
   ],
   "consumes": [
     {
+      "interface": "ai.longe.workbench.ask@1",
+      "scope": ["offer"],
+      "providers": "one"
+    },
+    {
       "interface": "longe.note.capture@1",
       "scope": ["capture"],
       "providers": "one"

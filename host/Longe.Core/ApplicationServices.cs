@@ -104,6 +104,7 @@ internal static class ServiceProtocol
             [(false, "reconcile")] = "agent@1",
             [(false, "skills")] = "agent@1",
             [(false, "reattach")] = "agent@1",
+            [(false, "materialCard")] = "agent@1",
             [(false, "resourceState")] = "agent@1",
             [(false, "resourceWriteState")] = "agent@1",
             [(false, "noteReferences")] = "agent@1",

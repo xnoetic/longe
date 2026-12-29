@@ -5,7 +5,7 @@ namespace Longe.Agent;
 
 // #228, Host R-56..R-60. Bridges immutable Journal conversations with the zero-IO Longe.Agent.Core.References kernel.
 // Persists ONLY ordered URI pointer lists and monotonic sensitivity watermark enum tags — never 600-char summaries.
-internal sealed record ResolveReferenceInput(string Session, string Uri, bool Full = false);
+internal sealed record ResolveReferenceInput(string Session, string Uri, bool Full = false, long? AcceptedSeq = null);
 
 internal static class ReferenceContext
 {

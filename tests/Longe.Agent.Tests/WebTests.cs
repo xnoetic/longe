@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Longe.Agent;
+using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Tests;
 
@@ -489,6 +490,18 @@ public sealed class WebTests
     [InlineData(null, false)]
     public void EveryToolThatReadsLocalMaterialEndsSessionWideApproval(string? tool, bool reads) =>
         Assert.Equal(reads, AgentDesk.ReadsProject(tool));
+
+    // S-97, R-5. A card carries app text without a tool call or a referenced URI in the message.
+    [Fact]
+    public void AcceptedMaterialCardEndsSessionWideApproval()
+    {
+        var s = new Conversation(Wire.Id());
+        s.Events.Add(new(1, DateTimeOffset.UnixEpoch, new("accepted")));
+        Assert.False(AgentDesk.HasProjectInput(s));
+        s.Events.Add(new(2, DateTimeOffset.UnixEpoch, new("accepted",
+            Segments: [new("dengxia", "synthetic-pointer", "synthetic-binding", "synthetic-digest", SensitivityLevel.Public)])));
+        Assert.True(AgentDesk.HasProjectInput(s));
+    }
 
     [Fact]
     public async Task ChildDoesNotShareParentAuthorization()

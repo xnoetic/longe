@@ -116,6 +116,7 @@ SOFTWARE.
             <span id="pendingOrgChip" class="skillChip pendingOrgChip" hidden><button id="pendingOrgEdit" type="button" class="pendingOrgBtn"><i data-icon="tag"></i><span id="pendingOrgName"></span></button><button id="clearPendingOrg" type="button" aria-label="取消待归组设置" title="取消待归组设置"><i data-icon="close"></i></button></span>
             <div id="liupeiBar" hidden></div>
           </div>
+          <div id="materialCards" aria-live="polite"></div>
           <div id="fileRail" role="group" aria-label="待发送附件" hidden></div>
           <p id="fileNote" role="status" hidden>当前模型不支持图片，请换用支持图片的模型或移除图片。</p>
           <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话"></textarea>
@@ -131,7 +132,7 @@ SOFTWARE.
             <div class="row toolsRight">
               <button id="contextRing" aria-label="上下文容量" aria-haspopup="dialog" aria-expanded="false" title="查看上下文与整理" hidden><svg class="ctxRing" viewBox="0 0 20 20" aria-hidden="true"><circle class="ctxTrack" cx="10" cy="10" r="7.5"/><circle class="ctxArc" cx="10" cy="10" r="7.5"/></svg><span id="contextPct"></span></button>
               <button id="model" aria-haspopup="dialog" aria-label="选择模型" title="选择这段会话使用的模型"><span id="label"></span><small id="effort" hidden></small><i data-icon="down"></i></button>
-              <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><i data-icon="send"></i></button>
+              <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><span id="reopenLabel" hidden>打开灯下并发送</span><i data-icon="send"></i></button>
               <button id="stop" title="停止生成 (Esc Esc)" aria-label="停止生成"><i data-icon="stop"></i></button>
             </div>
           </div>

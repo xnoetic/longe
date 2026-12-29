@@ -407,6 +407,8 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(PageInput))]
 [JsonSerializable(typeof(RequestRef))]
 [JsonSerializable(typeof(DraftInput))]
+[JsonSerializable(typeof(MaterialQuery))]
+[JsonSerializable(typeof(MaterialStatus))]
 [JsonSerializable(typeof(Submission))]
 [JsonSerializable(typeof(StopInput))]
 [JsonSerializable(typeof(ReviewInput))]

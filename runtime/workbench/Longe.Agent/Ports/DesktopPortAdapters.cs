@@ -278,6 +278,7 @@ internal static class DesktopOperationPolicy
             (false, "compress") => AgentOperationKind.SessionSubmitTurn,
             (false, "reconcile") => AgentOperationKind.SessionRead,
             (false, "reattach") => AgentOperationKind.SessionRead,
+            (false, "materialCard") => AgentOperationKind.SessionRead,
             (false, "resourceState") => AgentOperationKind.SessionRead,
             (false, "resourceWriteState") => AgentOperationKind.SessionRead,
             (false, "noteReferences") => AgentOperationKind.SessionRead,

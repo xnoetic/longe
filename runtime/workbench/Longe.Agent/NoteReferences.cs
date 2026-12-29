@@ -16,7 +16,7 @@ public sealed partial class AgentDesk
 {
     // One immutable handoff per submission, never shared by session. No full text survives preload.
     private sealed record NoteProjection(string GrantId,
-        IReadOnlyDictionary<string, (ReferenceAccessContext Context, ReferenceTargetObject Target)?> Cards);
+        IReadOnlyDictionary<string, (ReferenceAccessContext Context, ReferenceTargetObject Target)?> Cards, VerifiedSegment[]? Segments=null);
 
     // R-7. The read-only resource interface carries no trusted classification label.
     private const SensitivityLevel ResourcePointerSensitivity = SensitivityLevel.Secret;
@@ -292,6 +292,13 @@ public sealed partial class AgentDesk
             }
         }
         var missing = new ReferenceResolveResponse("missing", ReferencePolicy.MissingPlaceholder);
+        // S-97. History reopens the recorded segment only. A stale stamp never falls
+        // through to a broader book grant, and cannot authorize another model turn.
+        if (req.AcceptedSeq != null)
+        {
+            if (reference.Span == null || !Wire.ValidId(req.Session) || req.Full) return missing;
+            return await ReplaySegmentAsync(req, token).ConfigureAwait(false);
+        }
         Conversation s;
         SensitivityLevel modelMax;
         string grantId;
@@ -355,6 +362,13 @@ public sealed partial class AgentDesk
         var library = wantsLibrary ? await ReadLibraryAsync("submit",input).ConfigureAwait(false) : null;
         var notes = wantsLibrary && library == null ? null :
             await PrepareNotesAsync(req,token).ConfigureAwait(false);
+        if (req.Cards is { Length: > 0 })
+        {
+            var segments = await PrepareSegmentsAsync(req, token).ConfigureAwait(false);
+            if (segments.Length > 0)
+                notes = (notes ?? new NoteProjection("", new Dictionary<string, (ReferenceAccessContext, ReferenceTargetObject)?>()))
+                    with { Segments = segments };
+        }
         object? accepted = null;
         await binding.AtBoundary(() =>
         {
@@ -422,6 +436,15 @@ public sealed partial class AgentDesk
             if (provider.Usable != (card.Context.ProviderRun == ProviderRunState.Running)) return null;
             return card;
         }
-        return ReferenceContext.BuildForTurn(s, currentTurnUris, modelMaxSens, Lookup, registry);
+        var block = ReferenceContext.BuildForTurn(s, currentTurnUris, modelMaxSens, Lookup, registry);
+        foreach (var segment in notes?.Segments ?? [])
+        {
+            var allowed = segment.Stamp.Level <= modelMaxSens;
+            if (!SegmentReceipt.Deliver(segment.Session == s.Id, SegmentLive(segment.Stamp),
+                segment.Stamp.Digest == SegmentDigest(segment.Text), allowed))
+                throw new DeskError(allowed ? "REVOKED" : "WATERMARK_EXCEEDED");
+            block = ReferencePolicy.AppendSegment(block, segment.Stamp.Pointer, segment.Text, segment.Guide, segment.Stamp.Level);
+        }
+        return block;
     }
 }

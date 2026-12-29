@@ -256,7 +256,7 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=!stoppable()
-  $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly
+  $('send').disabled=locked||materialCards.some(c=>c.invalid||c.changed)||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
   if($('clearPlanCarry'))$('clearPlanCarry').disabled=locked||state.readOnly||state.busy||!!pending
@@ -509,6 +509,7 @@ function sync(initial){
       version=state.draftVersion
     }
     render()
+    if(materialCards.length&&!sending)await refreshMaterials()
     const change=[session,state.title,state.busy,state.pending,state.draftVersion,state.project,state.readOnly,state.archived,state.pinned].join('/')
     if(listed!==change){
       await list()
@@ -599,6 +600,10 @@ async function settled(result){
   const matched=pending
   pending=null
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
+  if(result.state==='accepted'&&matched.cards){
+    materialCards.length=0
+    drawMaterials()
+  }
   if(result.state==='accepted'&&matched.skill)pick(null)
   if(result.state==='accepted'&&matched.continuePlanSeq!=null)setContinuePlan(null)
   if(result.state==='accepted'&&(result.promotedGroupId||result.groupAttachSkipped))listed=null
@@ -625,6 +630,103 @@ async function settled(result){
   version=state.draftVersion
   if(dirty)await flush()
   actions()
+}
+// S-97. Only Host-delivered wiring requests reach this handler. Keep previews in
+// this document, outside draft autosave, sessionStorage and the message ledger.
+const materialCards=[]
+const materialStatus=card=>call('materialCard',{session,caller:card.caller,pointer:card.pointer})
+function drawMaterials(){
+  const rail=$('materialCards')
+  rail.replaceChildren()
+  for(const card of materialCards){
+    const row=node('section',null,'materialCard')
+    const remove=button('移除',()=>{
+      if(sending||pending)return
+      materialCards.splice(materialCards.indexOf(card),1)
+      drawMaterials()
+    })
+    const {name,publisher}=card.status
+    const level=card.sensitivity==='public'?'公开':card.sensitivity==='confidential'?'受限':'最高密级'
+    const title=node('strong',card.label)
+    title.title=card.pointer
+    row.append(remove,title,node('small',name+' · 发布者 '+publisher+' · '+[...card.text].length+' 字 · '+level))
+    if(card.invalid)row.append(node('p','应用或接线已变更，请移除后重新交来。','warning'))
+    else if(level!=='公开')row.append(node('p','发送后，这段会话将无法使用信任级别较低的模型。','warning'))
+    row.append(node('blockquote',card.text))
+    if(card.guide)row.append(node('p','读书指引 · '+card.guide))
+    if(card.changed){
+      const before=row.querySelector('blockquote')
+      before.before(node('strong','交来的原文'))
+      row.append(node('strong','灯下当前原文'),node('blockquote',card.changed),button('使用当前原文',()=>{
+        if(sending||pending)return
+        card.text=card.changed
+        delete card.changed
+        drawMaterials()
+      },'outline'))
+    }
+    rail.append(row)
+  }
+  const reopen=materialCards.some(c=>!c.invalid&&c.status.stopped)
+  $('send').classList.toggle('reopen',reopen)
+  $('send').setAttribute('aria-label',reopen?'打开灯下并发送':'发送消息')
+  $('reopenLabel').hidden=!reopen
+  actions()
+}
+async function refreshMaterials(){
+  let dirtyCards=false
+  for(const card of [...materialCards]){
+    if(card.invalid)continue
+    try{
+      const status=await materialStatus(card)
+      card.invalid=status.binding!==card.status.binding
+      dirtyCards||=card.invalid||status.stopped!==card.status.stopped
+      card.status=status
+    }catch(e){
+      if(!['REVOKED','BAD_INPUT'].includes(e.message))throw e
+      card.invalid=true
+      dirtyCards=true
+    }
+  }
+  if(dirtyCards)drawMaterials()
+}
+async function offerMaterial(offer,meta){
+  const refuse=reason=>({accepted:false,reason})
+  if(!offer||typeof offer.pointer!=='string'||typeof offer.label!=='string'||!offer.label.trim()||
+     typeof offer.text!=='string'||!offer.text.trim()||[...offer.text].length>1500||
+     (offer.guide!=null&&(typeof offer.guide!=='string'||[...offer.guide].length>500))||
+     (offer.question!=null&&(typeof offer.question!=='string'||offer.question.length>32000)))return refuse('BAD_INPUT')
+  if(materialCards.length>=5||sending||opening||pending)return refuse('BUSY')
+  try{
+    await ensureSession()
+    const card={caller:meta.callerIdentity,pointer:offer.pointer,label:offer.label,text:offer.text,
+      sensitivity:typeof offer.sensitivity==='string'?offer.sensitivity:'secret',guide:offer.guide}
+    const selected=session
+    card.status=await materialStatus(card)
+    if(selected!==session||sending||pending||opening||materialCards.length>=5)return refuse('BUSY')
+    materialCards.push(card)
+    if(!input.value&&!dirty&&!conflict&&!pending&&!state.readOnly&&offer.question){
+      input.value=offer.question
+      queueSave()
+    }
+    drawMaterials()
+    return {accepted:true}
+  }catch(e){return refuse(e.message==='BAD_INPUT'?'BAD_INPUT':'UNAVAILABLE')}
+}
+async function readyMaterials(){
+  await refreshMaterials()
+  if(materialCards.some(c=>c.invalid||c.changed))throw new Error('REVOKED')
+  const stopped=materialCards.find(c=>c.status.stopped)
+  if(stopped){
+    Longe.openProvider(stopped.status.key)
+    const until=Date.now()+30000
+    while(!aborted&&Date.now()<until){
+      await new Promise(resolve=>setTimeout(resolve,250))
+      await refreshMaterials()
+      if(materialCards.some(c=>c.invalid))throw new Error('REVOKED')
+      if(materialCards.every(c=>!c.status.stopped))return
+    }
+    throw new Error('PROVIDER_STOPPED')
+  }
 }
 async function send(){
   if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||oversizeImages().length>0||aborted||composing)return
@@ -653,11 +755,13 @@ async function send(){
       if(!conflict)alertBox('草稿已变化，请核对后再发。')
       return
     }
+    if(materialCards.length)await readyMaterials()
     pinned=true
     const exec=activeAgentId()
     const writeMode=exec!=='liupei'&&!isLocalAgent(exec)&&!!state.canWrite&&(!skill||!!skill.library)
     const carry=continuePlanSeq!=null&&exec==='longe'&&!writeMode&&!skill&&state.bound?continuePlanSeq:null
-    pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
+    pending={session,cards:materialCards.length?materialCards.map(({caller,pointer,status,text,guide,sensitivity})=>
+      ({caller,pointer,binding:status.binding,text,guide,sensitivity})):undefined,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:writeMode,
       skill:skill?{id:skill.id,digest:skill.digest,catalog:skill.catalog||catalog.catalog,
         ...(skill.library?{library:skill.library}:{})}:null,method:null,
@@ -678,7 +782,16 @@ async function send(){
         ledger.reconcilePendingFailure(attemptedKey,e?.message||'refused')
         removePendingSend(attemptedKey)
       }
-      if(e?.message==='STORAGE_PAUSED')spaceRefused()
+      if(e?.message==='MATERIAL_CHANGED'&&typeof e.detail==='string'){
+        const split=e.detail.indexOf(':')
+        const card=materialCards[Number(e.detail.slice(0,split))]
+        if(card)card.changed=e.detail.slice(split+1)
+        drawMaterials()
+        alertBox('原文有变化，请核对两份内容后再发送。')
+      }
+      else if(e?.message==='PROVIDER_STOPPED')alertBox('灯下未能打开。草稿和材料卡已保留，请重试。')
+      else if(e?.message==='WATERMARK_EXCEEDED')alertBox('当前模型不能接收这个密级的材料，请换用信任级别更高的模型。')
+      else if(e?.message==='STORAGE_PAUSED')spaceRefused()
       else if(e?.message==='STALE'&&skill){
         if(skill.library){pick(null);forgetLibrary()}
         else await loadSkills(true)
@@ -792,6 +905,10 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     if(dirty){
       if(input.value||session)unsaved.set(session||'',{text:input.value,version})
       dirty=false
+    }
+    if(state?.memory?.incognito&&session!==target){
+      materialCards.length=0
+      drawMaterials()
     }
     session=empty?null:target
     if(empty)preferredAgent=steward
@@ -935,5 +1052,6 @@ async function boot(){
 }
 syncSendHint()
 initControls()
+if(!Longe.checking)Longe.provide({'ai.longe.workbench.ask@1':{offer:offerMaterial}})
 Longe.ready()
 if(!Longe.checking)guard(boot)()

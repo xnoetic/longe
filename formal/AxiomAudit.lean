@@ -936,3 +936,7 @@ import Formal
 #print axioms Formal.ManuscriptProvenance.same_volume_in_turn_merges_into_single_card
 #print axioms Formal.ManuscriptProvenance.over_size_merge_denied
 #print axioms Formal.ManuscriptProvenance.different_turn_or_volume_creates_new_card
+#print axioms Formal.Workbench.MaterialCard.read_once
+#print axioms Formal.Workbench.MaterialCard.exact_segment
+#print axioms Formal.Workbench.MaterialCard.no_click
+#print axioms Formal.Workbench.MaterialCard.invalid

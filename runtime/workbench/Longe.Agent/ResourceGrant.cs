@@ -82,6 +82,7 @@ public sealed record ExternalResourceSearchResult(
 
 public interface IExternalResourceBridge
 {
+    long? AskConsent(string readerIdentity) => null;
     IReadOnlyList<ExternalResourceProvider> ListProviders();
     Task<ExternalResourceContainer[]> ListContainersAsync(
         string providerKey, long expectedGeneration, Func<bool>? stillAllowed, CancellationToken token);

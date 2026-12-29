@@ -328,6 +328,12 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
 
   return {
     outdated,soon,dispose,
+    // S-97. Use the normal trusted dialog with both publishers and the complete operation scope.
+    promptConnection(row,provider) {
+      if (!isFree() || isPaused()) return false
+      ask(row,provider,'问 Agent 需要这条接线。确认后继续交材料，发送仍由你决定。')
+      return true
+    },
     // The same content in the main 应用管理 and in Settings. Only called for a list that is on screen.
     content(options) {
       if (stale) refresh().catch(report)

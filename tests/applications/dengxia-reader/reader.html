@@ -138,7 +138,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
     <div class="topBar">
       <div id="volTabs" class="volTabs" role="tablist" aria-label="卷目切换"></div>
       <span id="pointerTag" class="pointerTag"></span>
-      <button id="sendToAgentBtn" type="button" class="primary">交给 Agent</button>
+      <button id="sendToAgentBtn" type="button" class="primary">问 Agent</button>
     </div>
 
     <div id="pointerBanner" class="banner located" hidden>
@@ -152,7 +152,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
     </div>
 
     <div id="agentOfferPanel" class="agentPanel" hidden>
-      <strong>交给 Agent（占位入口 · 完整交接见 #335）</strong>
+      <strong id="offerResult" role="status">正在交给工作台…</strong>
       <div id="agentPointer" class="itemMeta"></div>
       <div id="agentExcerpt" class="agentExcerpt"></div>
       <div><button id="closeAgentBtn" type="button">收起</button></div>
@@ -735,11 +735,33 @@ async function addHighlight() {
   }
 }
 
-async function sendToAgentPlaceholder() {
+// S-97. Offsets in the synthetic corpus are Unicode code points, not UTF-16 indices.
+function selectedOffset(container,offset){
+  const block=(container.parentElement?.closest('[data-at]') || container.closest?.('[data-at]'))
+  if(!block||!fragmentEl.contains(block))return null
+  const prefix=document.createRange()
+  prefix.selectNodeContents(block)
+  prefix.setEnd(container,offset)
+  return Number(block.dataset.at)+[...prefix.toString()].length
+}
+async function askAgent() {
+  const selection=window.getSelection()
+  if(selection.rangeCount&&!selection.isCollapsed){
+    const range=selection.getRangeAt(0)
+    const first=selectedOffset(range.startContainer,range.startOffset)
+    const last=selectedOffset(range.endContainer,range.endOffset)
+    if(first==null||last==null||last<=first)return showError('请在正文内选择一段，标题没有正文坐标。')
+    $('markStart').value=first
+    $('markEnd').value=last
+  }
   if (!activeBookId || !activeVolumeId) return
   const start = Math.max(0, Number($('markStart').value) || 0)
   const rawEnd = Number($('markEnd').value)
   const end = Number.isInteger(rawEnd) && rawEnd > start ? rawEnd : start + 18
+  if(end-start>1500)return showError('一次最多交 1,500 字，请缩短选段。')
+  const book=books.find(b=>b.id===activeBookId)
+  const volume=book?.volumes.find(v=>v.id===activeVolumeId)
+  $('sendToAgentBtn').disabled=true
   try {
     const res = await apiGet(
       `/open/v1/books/${encodeURIComponent(activeBookId)}/${encodeURIComponent(activeVolumeId)}/text`,
@@ -753,15 +775,25 @@ async function sendToAgentPlaceholder() {
     agentPointerEl.textContent = part.pointer
     agentExcerptEl.textContent = part.text
     agentOfferPanelEl.hidden = false
+    $('offerResult').textContent='正在交给工作台…'
+    const result=await window.Longe.call('ai.longe.workbench.ask@1','offer',{
+      pointer:part.pointer,label:book.title+' · '+volume.title,text:part.text,
+      sensitivity:bookSensitivity(book),guide:'结合本卷上下文解释选段。'
+    })
+    $('offerResult').textContent=result.accepted?'工作台已收下，请核对后发送。':
+      result.reason==='BUSY'?'工作台暂时收不下，请稍后再试。':'未收下，请核对选段和接线。'
   } catch (err) {
-    showError(`按坐标取文失败（${err?.message || 'NETWORK_UNREACHABLE'}）。`)
+    $('offerResult').textContent='工作台未收下，请重试。'
+    showError(`问 Agent 失败（${err?.message || 'NETWORK_UNREACHABLE'}）。`)
+  } finally {
+    $('sendToAgentBtn').disabled=false
   }
 }
 
 $('searchBtn').onclick = runSearch
 $('searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch() })
 $('addMarkBtn').onclick = addHighlight
-$('sendToAgentBtn').onclick = sendToAgentPlaceholder
+$('sendToAgentBtn').onclick = askAgent
 $('closeAgentBtn').onclick = () => { agentOfferPanelEl.hidden = true }
 $('clearPointerBtn').onclick = () => { activeSpan = null; highlightLocatedParagraph(null); updatePointerChrome() }
 $('retryBtn').onclick = () => loadCatalog()

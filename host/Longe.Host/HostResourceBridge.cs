@@ -7,6 +7,8 @@ namespace Longe.Host;
 // M6 #136, D-105, M15 #338. Adapts ApplicationCenter's trusted longe.resource.read@1 and longe.resource.write@1 wiring calls to Longe.Agent.
 internal sealed class HostResourceBridge(ApplicationCenter center, string userKey, long userGeneration) : IExternalResourceBridge
 {
+    public long? AskConsent(string readerIdentity) => center.AskConsent(userKey, readerIdentity);
+
     public IReadOnlyList<ExternalResourceProvider> ListProviders() =>
         center.ResourceProviders(userKey).Select(ProjectProvider).ToArray();
 
