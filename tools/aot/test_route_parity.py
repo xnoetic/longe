@@ -58,7 +58,8 @@ class RouteParityTests(unittest.TestCase):
 
     def test_each_mutating_or_parameterized_fixture_has_one_expected_status(self):
         statuses = CODE["EXPECTED_STATUS"]
-        self.assertEqual(len(statuses), sum(map(len, CODE["POST_SAMPLES"].values())) + len(CODE["MISSING_GET"]))
+        self.assertEqual(len(statuses), sum(map(len, CODE["POST_SAMPLES"].values())) +
+                         len(CODE["MISSING_GET"]) + len(CODE["STALE_GET"]))
         routes = CODE["parse_routes_md"](CODE["ROUTES_MD"])
         for method, path, category in routes:
             if (method, path) not in statuses:

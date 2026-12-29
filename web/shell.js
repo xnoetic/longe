@@ -18,9 +18,11 @@ import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
 import { agentMark } from './deskart.js'
+import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
 import { createStandardRegistry, matchesReferenceOwner, parseReferenceUri } from './references.js'
 const el = id => document.getElementById(id)
+mountM3Panels({ api })
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
 const changes = new BroadcastChannel('longe:app-changes')

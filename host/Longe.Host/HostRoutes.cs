@@ -36,6 +36,7 @@ internal static class HostRoutes
         AppNetworkRoutes.Map(app, center);
         AppAccountRoutes.Map(app, center);
         ReferenceRoutes.Map(app, center);
+        M3Routes.Map(app);
         DeskRoutes.Map(app, center);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);

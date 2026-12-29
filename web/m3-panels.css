@@ -1,0 +1,81 @@
+/* S-28 / R-63 (#46). Trusted Host dialog reusing DESIGN.md tokens. */
+.m3Dialog {
+  position:fixed;inset:0;margin:auto;padding:0;border:1px solid var(--line);border-radius:14px;
+  background:var(--paper,#faf8f5);color:var(--ink,#1f2326);box-shadow:var(--pop);
+  width:min(820px,calc(100vw - 32px));max-height:min(760px,calc(100dvh - 40px));
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.m3Dialog::backdrop { background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px) }
+.m3Bar {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 18px;border-bottom:1px solid var(--line);flex:none;
+}
+.m3Bar h2 { margin:0;font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:var(--leading-tight) }
+.m3Close { flex:none;min-height:36px;padding:0 12px }
+.m3Problem {
+  margin:0;padding:10px 18px;font-size:var(--text-sm);line-height:var(--leading-ui);
+  color:var(--red,#a22626);background:var(--soft);border-bottom:1px solid var(--line);flex:none;
+}
+.m3Body {
+  flex:1;min-height:0;overflow:auto;padding:16px 18px;display:flex;flex-direction:column;gap:12px;
+  overflow-wrap:anywhere;
+}
+.m3Body h3 { margin:4px 0 0;font-size:var(--text-md);font-weight:var(--weight-semibold) }
+.m3Body p { margin:0;font-size:var(--text-base);line-height:var(--leading-reading) }
+.m3Footer {
+  display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;
+  padding:12px 18px;border-top:1px solid var(--line);flex:none;
+}
+#layout.dark ~ .m3Dialog {
+  --paper:#0f1419;--card:#151c23;--ink:#e9eef2;--line:#2b3540;--soft:#1b242d;--active:#222e3a;
+  --hover:#273442;--control:#3a4754;--muted:#9fb0be;--red:#f38d84;--amber:#f0b86c;
+}
+#layout.dark ~ .m3Dialog button.secondary { background:var(--soft);color:var(--ink);border:1px solid var(--line) }
+#layout.dark ~ .m3Dialog button.secondary:hover { background:var(--hover) }
+#layout.dark ~ .m3Dialog button.primary { background:var(--ink);color:var(--paper);border:1px solid var(--ink) }
+#layout.dark ~ .m3Dialog button.remove { background:transparent;color:var(--red);border:1px solid var(--red) }
+.m3Card {
+  border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;
+  background:var(--card,var(--paper));color:var(--ink);display:flex;flex-direction:column;gap:8px;
+}
+.m3Grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px }
+.m3Field { display:flex;flex-direction:column;gap:4px;font-size:var(--text-sm);color:var(--muted) }
+.m3Field input,.m3Field textarea {
+  width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;
+  background:var(--paper);color:var(--ink);font:inherit;font-size:var(--text-sm);
+}
+.m3Field textarea { font-family:var(--font-mono);resize:vertical }
+.m3Notice {
+  padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--soft);
+  font-size:var(--text-sm);color:var(--ink);
+}
+.m3Hint { font-size:var(--text-xs);color:var(--muted) }
+.m3Warn { font-size:var(--text-xs);color:var(--amber,#8a5100) }
+.m3Ok { font-size:var(--text-xs);color:var(--ink);font-weight:var(--weight-medium) }
+.m3SummaryRow,.m3ActionRow,.m3CandHead { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.m3Chip {
+  display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
+  border:1px solid var(--line);background:var(--soft);font-size:var(--text-xs);color:var(--ink);
+}
+.m3Chip.warn { border-color:var(--amber,#8a5100);color:var(--amber,#8a5100) }
+.m3Chip.bad { border-color:var(--red,#a22626);color:var(--red,#a22626) }
+.m3Chip.ok { border-color:var(--ink);font-weight:var(--weight-semibold) }
+.m3Diff {
+  border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:220px;
+  font-family:var(--font-mono);font-size:var(--text-xs);background:var(--paper);
+}
+.m3DiffLine { display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;padding:2px 8px;white-space:pre-wrap }
+.m3DiffLine b { color:var(--muted);font-weight:var(--weight-medium) }
+.m3DiffLine.gone { background:var(--soft);border-left:3px solid var(--red,#a22626) }
+.m3DiffLine.came { background:var(--active);border-left:3px solid var(--ink) }
+.m3Details { border:1px solid var(--line);border-radius:8px;padding:8px 10px }
+.m3Details summary { cursor:pointer;font-size:var(--text-sm);font-weight:var(--weight-medium) }
+.m3Details pre {
+  margin:8px 0 0;padding:8px;border-radius:6px;background:var(--soft);
+  font-family:var(--font-mono);font-size:var(--text-xs);overflow:auto;white-space:pre-wrap;
+}
+@media (max-width:680px) {
+  .m3Dialog { width:calc(100vw - 16px);max-height:calc(100dvh - 16px);border-radius:10px }
+  .m3Grid { grid-template-columns:1fr }
+}
+@media (prefers-reduced-motion:reduce) { .m3Dialog * { transition:none;animation:none } }

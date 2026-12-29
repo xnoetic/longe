@@ -289,6 +289,12 @@ internal sealed record NoteCaptureExecuteResponse(string Status, string Pointer,
 [JsonSerializable(typeof(AccountLoginStartResponse))]
 [JsonSerializable(typeof(AccountSignOutResult))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(Longe.Agent.TransferPreviewRequest))]
+[JsonSerializable(typeof(Longe.Agent.TransferApproveRequest))]
+[JsonSerializable(typeof(Longe.Agent.TransferSessionView))]
+[JsonSerializable(typeof(M3Routes.TransferIdInput))]
+[JsonSerializable(typeof(M3Routes.TransferRejectInput))]
+[JsonSerializable(typeof(M3Routes.TransferRecomputeInput))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

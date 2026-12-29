@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 178 |
-| 已配 `// route:` 契约注解 | 178 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 191 |
+| 已配 `// route:` 契约注解 | 191 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -64,6 +64,16 @@
 | `GET` | `/api/layout/apps/{key}` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/layout/apps/{key}` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/layout/restore` | Window Layout (S-11) | `covered` |
+| `POST` | `/api/m3/transfer/approve` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/cancel` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/meaning` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/plan` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/preview` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/recompute` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/reject` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/revoke` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/m3/transfer/verify` | Lesson Transfer (R-63) | `covered` |
+| `GET` | `/api/m3/transfer/{transferId}` | Lesson Transfer (R-63) | `covered` |
 | `GET` | `/api/network/diagnostics` | App Network (R-77..R-81) | `covered` |
 | `GET` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
 | `POST` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
@@ -164,6 +174,9 @@
 | `GET` | `/highlight.js` | Static Asset | `covered` |
 | `GET` | `/landscape.js` | Static Asset | `covered` |
 | `GET` | `/layout-recovery.js` | Static Asset | `covered` |
+| `GET` | `/lesson-core.js` | Static Asset | `covered` |
+| `GET` | `/m3-panels.css` | Static Asset | `covered` |
+| `GET` | `/m3-panels.js` | Static Asset | `covered` |
 | `GET` | `/mark.svg` | Static Asset | `covered` |
 | `GET` | `/models.css` | Static Asset | `covered` |
 | `GET` | `/models.js` | Static Asset | `covered` |

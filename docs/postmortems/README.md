@@ -14,6 +14,10 @@
 
 ## 按模块索引
 
+### Host / Windows
+
+- [316-window-layout.md](316-window-layout.md) — 主窗正常关闭后缺少会话布局引用（PR #316）
+
 ### Host / Terminal
 
 - [001-terminal-dispose-lock-deadlock.md](001-terminal-dispose-lock-deadlock.md) — `TerminalHub` 与核心宿主组件在持锁状态下同步进入异步释放并等待 `ContinueWith` 自旋死锁（PR #193）

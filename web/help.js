@@ -1,6 +1,16 @@
-// S-6 / R-6 / A-32, A-34. All content ships with the shell. No Host calls, storage or URL changes.
+// S-6 / R-6 / A-32, A-34, S-27 / R-62 (#41). All content ships with the shell. No Host calls, storage or URL changes.
 import { mountHelpDetail } from './help-detail/index.js'
 import { mountHelpCover } from './help-cover.js'
+import {
+  MEETING_GAPS,
+  MEETING_TIMES,
+  diffGaps,
+  earliestLabel,
+  evaluateCell,
+  evaluateGrid,
+  evaluatePrediction,
+  explainCell
+} from './lesson-core.js'
 
 const byId = id => document.getElementById(id)
 const reader = byId('helpReader'), reading = byId('helpReading'), chapters = byId('helpChapters')
@@ -387,29 +397,102 @@ reader.onclose = () => {
   target?.focus({preventScroll:true})
 }
 
-// Offline exercise from docs/agent.md. Compare offsets from 10:00, never parse a local date.
+// Offline exercise from S-27 / R-62 (#41). Uses lesson-core.js pure evaluator; zero storage/network.
 const gaps = [...reader.querySelectorAll('[data-gap]')]
-const times = [[-1,'09:59'],[0,'10:00'],[9,'10:09'],[10,'10:10']]
-let gap = 0, selected = 0
-function explain() {
-  for (const option of gaps) option.setAttribute('aria-pressed',String(Number(option.dataset.gap) === gap))
-  byId('helpRule').textContent = gap ? '最早可以在 10:10 开始。' : '最早可以在 10:00 开始。'
-  for (const [i,[minutes,time]] of times.entries()) {
-    const choice = byId('helpTimes').children[i]
-    const verdict = minutes >= gap ? '允许' : '拒绝'
-    choice.setAttribute('aria-pressed',String(minutes === selected))
-    choice.lastElementChild.textContent = verdict
-    if (minutes !== selected) continue
-    const reason = minutes < 0 ? '上一场还没有结束，两场会重叠 1 分钟。' :
-      minutes < gap ? '距离允许开始的时间还差 ' + (gap-minutes) + ' 分钟。' :
-      minutes === gap ? '正好达到最早允许的开始时间。' : '上一场已经结束，且无需额外间隔。'
-    byId('helpReason').textContent = time + ' ' + verdict + '。' + reason
+const predictButtons = [...reader.querySelectorAll('[data-predict]')]
+const revealBtn = byId('helpReveal')
+const resetBtn = byId('helpLessonReset')
+const predictStatus = byId('helpPredictStatus')
+const revealPanel = byId('helpRevealPanel')
+const matrixBody = byId('helpMatrix')?.querySelector('tbody')
+const flipSummary = byId('helpFlipSummary')
+const bringBtn = byId('helpBringToProject')
+let gap = 0, selected = 0, prediction = null, revealed = false
+
+function renderMatrix() {
+  if (!matrixBody) return
+  const grid = evaluateGrid()
+  const diff = diffGaps()
+  const rows = MEETING_GAPS.map(rowGap => {
+    const tr = document.createElement('tr')
+    if (rowGap === gap) tr.className = 'helpActiveRow'
+    const th = element('th', `${rowGap} 分钟`)
+    th.scope = 'row'
+    if (rowGap === gap) th.append(element('span', '当前', 'helpCellBadge current'))
+    tr.append(th)
+    MEETING_TIMES.forEach((slot, i) => {
+      const verdict = grid[rowGap][i]
+      const flipped = diff.flipped.includes(slot.label)
+      const td = element('td', '')
+      td.dataset.rowGap = String(rowGap)
+      td.dataset.time = slot.label
+      td.className = flipped ? 'helpCellFlipped' : 'helpCellUnchanged'
+      const text = element('strong', verdict)
+      const badge = element('span', flipped ? '翻转' : '未变', 'helpCellBadge ' + (flipped ? 'flip' : 'stay'))
+      td.append(text, badge)
+      tr.append(td)
+    })
+    return tr
+  })
+  matrixBody.replaceChildren(...rows)
+  if (flipSummary) {
+    flipSummary.textContent = `切换间隔（0 ↔ 10 分钟）仅翻转：${diff.flipped.join('、')}；保持不变：${diff.unchanged.join('、')}。`
   }
 }
+
+function explain() {
+  for (const option of gaps) option.setAttribute('aria-pressed', String(Number(option.dataset.gap) === gap))
+  byId('helpRule').textContent = `最早可以在 ${earliestLabel(gap)} 开始。`
+  for (const [i, slot] of MEETING_TIMES.entries()) {
+    const choice = byId('helpTimes').children[i]
+    const verdict = evaluateCell(gap, slot.minutes)
+    choice.setAttribute('aria-pressed', String(slot.minutes === selected))
+    choice.lastElementChild.textContent = verdict
+    if (slot.minutes !== selected) continue
+    byId('helpReason').textContent = explainCell(gap, slot.minutes)
+  }
+  for (const btn of predictButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.predict === prediction))
+  }
+  const feedback = evaluatePrediction(gap, prediction)
+  if (revealPanel) revealPanel.hidden = !revealed
+  if (predictStatus) {
+    predictStatus.textContent = revealed
+      ? feedback.message
+      : prediction
+        ? `已记录你的预测「${prediction}」。点「揭示结果」查看八格判定表与翻转原因。`
+        : '尚未揭示。先选你对 10:00 的预测，再揭示结果。'
+  }
+  if (revealed) renderMatrix()
+}
+
 for (const option of gaps) option.onclick = () => { gap = Number(option.dataset.gap); explain() }
-for (const [minutes,time] of times) {
-  const choice = button('',() => { selected = minutes; explain() })
-  choice.append(element('strong',time),element('span'))
+for (const btn of predictButtons) btn.onclick = () => { prediction = btn.dataset.predict; explain() }
+if (revealBtn) revealBtn.onclick = () => {
+  if (!prediction) {
+    if (predictStatus) predictStatus.textContent = '请先选择「预测：允许」或「预测：拒绝」，再揭示结果。'
+    predictButtons[0]?.focus({ preventScroll: true })
+    return
+  }
+  revealed = true
+  explain()
+}
+if (resetBtn) resetBtn.onclick = () => {
+  gap = 0
+  selected = 0
+  prediction = null
+  revealed = false
+  explain()
+  predictButtons[0]?.focus({ preventScroll: true })
+}
+if (bringBtn) bringBtn.onclick = event => {
+  window.dispatchEvent(new CustomEvent('longe:open-m3-transfer', {
+    detail: { returnFocus: event.currentTarget, gap, prediction }
+  }))
+}
+for (const slot of MEETING_TIMES) {
+  const choice = button('', () => { selected = slot.minutes; explain() })
+  choice.append(element('strong', slot.label), element('span'))
   byId('helpTimes').append(choice)
 }
 explain()

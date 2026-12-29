@@ -535,6 +535,21 @@ def browser():
     help_detail = len(list(ET.parse(output("help-detail.xml")).iter("testcase")))
     if help_detail < 2:
         raise ValueError("Missing help detail checks")
+    # S-27 (#41), S-28 (#46). Pure meeting-room core + strict mutant check, and real E2E flow.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "m3-lesson-core.xml"),"tests/m3/lesson-core.test.mjs"])
+    run(["python3","-B","build/check-results.py","m3-lesson-core.xml"])
+    m3_lesson_core = len(list(ET.parse(output("m3-lesson-core.xml")).iter("testcase")))
+    if m3_lesson_core < 3:
+        raise ValueError("Missing M3 lesson-core unit checks")
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "m3-lesson-transfer.xml"),
+         "tests/browser/m3-lesson-transfer.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","m3-lesson-transfer.xml"])
+    m3_e2e = len(list(ET.parse(output("m3-lesson-transfer.xml")).iter("testcase")))
+    if m3_e2e < 1:
+        raise ValueError("Missing M3 lesson/transfer browser check")
     # S-10 / R-15. Real separate OS windows verified via CDP windowId on the prebuilt Host.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "windows.xml"),"tests/browser/windows.test.mjs"],
@@ -695,6 +710,8 @@ def browser():
                  "shiye-app-light","shiye-app-dark","shiye-grant-light","shiye-grant-dark",
                  # M6 #229. Shiye @note: picker, PROVIDER_STOPPED prompt and isolated listing, light and dark.
                  "shiye-pointers-light","shiye-pointers-dark",
+                 # M3 #41, #46. Offline lesson and single-document project transfer.
+                 "m3-lesson-1120","m3-lesson-390","m3-transfer-1120","m3-transfer-dark-390",
                  # M15 #333. Workbench one-click note capture, trusted rewire/incognito modals, and Shiye rebind UI, light and dark.
                  "note-capture-workbench-light","note-capture-workbench-dark","note-capture-shiye-rebind-light",
                  "note-capture-rewire-modal-light","note-capture-incognito-modal-light",
@@ -734,6 +751,8 @@ def browser():
     evidence["threadLedger"] = {"cases": len(ledger_rows), "replayed": len(expected)}
     evidence["mainSuiteSeconds"] = main_suite_seconds
     evidence["helpDetail"] = help_detail
+    evidence["m3LessonCore"] = m3_lesson_core
+    evidence["m3LessonTransfer"] = m3_e2e
     windows = json.loads(output("windows.json").read_bytes())
     window_checks = {"independentBoundsVerified": True, "tutorialReattached": True, "sameSessionTasks": 1,
                      "closeViewPreservedTask": True, "explicitStopTerminated": True, "crossWorkspaceLeaks": 0,

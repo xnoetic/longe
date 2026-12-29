@@ -58,20 +58,25 @@ POST_SAMPLES = {
           "remote/cards/{cardId}/confirm", "remote/cards/{cardId}/reject", "remote/devices/{deviceId}/revoke",
           "remote/emergency-disconnect", "remote/enabled", "remote/pair", "remote/pair/{id}/cancel",
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
-          "team/policy", "team/preview", "team/private", "team/quote", "team/revoke"),
+          "team/policy", "team/preview", "team/private", "team/quote", "team/revoke",
+          "m3/transfer/preview"),
     404: ("layout/apps/{key}", "wiring/revoke", "usage", "call", "picker", "service", "shelf", "views",
           "views/{viewId}/attach", "views/{viewId}/close", "worker/retry",
           "network/request", "accounts/consent-preview", "accounts/connect",
           "accounts/login/{loginId}/cancel", "accounts/status"),
     409: ("terminal/claim", "terminal/close", "terminal/input", "terminal/open", "terminal/resize",
           "terminal/shell", "wiring/confirm", "actions", "storage/clean",
-          "storage/sessions/delete", "trial"),
+          "storage/sessions/delete", "trial",
+          *(f"m3/transfer/{step}" for step in
+            ("meaning", "plan", "approve", "reject", "recompute", "verify", "revoke", "cancel"))),
 }
 MISSING_GET = ("layout/apps/{key}", "export/{key}", "files/{key}", "history/{key}", "open/{key}",
                "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}")
+STALE_GET = ("m3/transfer/{transferId}",)
 EXPECTED_STATUS = {("POST", "/api/" + path): status
                    for status, paths in POST_SAMPLES.items() for path in paths}
 EXPECTED_STATUS.update({("GET", "/api/" + path): 404 for path in MISSING_GET})
+EXPECTED_STATUS.update({("GET", "/api/" + path): 409 for path in STALE_GET})
 WS_MESSAGES = {
     "client": ("hello", "attend", "ready", "leave", "call", "connections", "answer", "worker"),
     "server": ("hello", "refused", "call", "result"),
@@ -436,6 +441,7 @@ def fill_route(path: str) -> str:
             .replace("{id}", "b" * 32)
             .replace("{key}", "0" * 64)
             .replace("{requestId}", "0" * 32)
+            .replace("{transferId}", "0" * 32)
             .replace("{viewId}", "0" * 32)
             .replace("{loginId}", "0" * 32))
 
@@ -499,6 +505,17 @@ def sample_body(path: str) -> bytes:
         "/api/accounts/revoke-app": {"appKey": "not-a-key", "slotId": "missing"},
         "/api/accounts/sign-out": {"issuer": "not-an-origin", "clientId": "missing"},
         "/api/accounts/status": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "slot": "missing"},
+        # Binds the full request, then stops at the read permission before touching any folder.
+        "/api/m3/transfer/preview": {"workspaceRoot": "/nonexistent", "semanticPackage": "semantics", "files": [],
+                                     "candidates": [{"target": "a.md", "content": "x"}],
+                                     "permissions": {"readLocal": False, "sendToModel": False}},
+        "/api/m3/transfer/approve": {"transferId": "0" * 32, "candidateIds": ["0" * 32], "expectedBinding": "",
+                                     "expectedWorkspaceScope": "", "expectedTarget": "a.md", "expectedBaseVersion": "",
+                                     "expectedBeforeDigest": "", "expectedAfterDigest": "", "writePermission": True},
+        "/api/m3/transfer/reject": {"transferId": "0" * 32, "candidateId": "0" * 32},
+        "/api/m3/transfer/recompute": {"transferId": "0" * 32, "candidateId": "0" * 32, "content": "x"},
+        **{f"/api/m3/transfer/{step}": {"transferId": "0" * 32}
+           for step in ("meaning", "plan", "verify", "revoke", "cancel")},
     }
     return json.dumps(bodies.get(path, {})).encode("utf-8")
 

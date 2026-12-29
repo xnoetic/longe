@@ -503,6 +503,8 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ProjectPlanRecord))]
 [JsonSerializable(typeof(ProjectBrowser.Content))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(TransferScopePayload))]
+[JsonSerializable(typeof(TransferBindingPayload))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(JsonObject))]
 [JsonSerializable(typeof(JsonObject[]))]
