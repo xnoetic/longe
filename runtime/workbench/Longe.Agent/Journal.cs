@@ -1,8 +1,57 @@
 using System.Text;
 using System.Text.Json;
+using Longe.Agent.Core;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
+
+// D-113, R-12 (#303). Declares journal-level deletion capability.
+internal sealed record JournalCapabilities(bool CanDelete);
+
+// D-113, R-12 (#303). Two-phase session deletion handle bound to a single SessionId and Journal instance.
+// Rejects cross-session misuse, duplicate commit, and release after commit has started.
+internal sealed class SessionDeletionReservation : IDisposable
+{
+    private enum ReservationState { Active, Committing, Committed, Released }
+
+    private ReservationState state = ReservationState.Active;
+    private bool faulted;
+
+    internal SessionDeletionReservation(Journal owner, string sessionId)
+    {
+        Owner = owner ?? throw new ArgumentNullException(nameof(owner));
+        SessionId = Wire.RequireId(sessionId);
+    }
+
+    internal Journal Owner { get; }
+    internal string SessionId { get; }
+    internal bool IsActive => state == ReservationState.Active;
+    internal bool IsCommitting => state == ReservationState.Committing;
+    internal bool IsCommitted => state == ReservationState.Committed;
+    internal bool IsReleased => state == ReservationState.Released;
+    internal bool Faulted => faulted;
+
+    internal bool TryBeginCommit()
+    {
+        if (state != ReservationState.Active) return false;
+        state = ReservationState.Committing;
+        return true;
+    }
+
+    internal void MarkCommitted() => state = ReservationState.Committed;
+    internal void MarkReleased() => state = ReservationState.Released;
+    internal void MarkFaulted() => faulted = true;
+
+    internal void Commit() => Owner.CommitDeletion(this, SessionId);
+    internal void Commit(string sessionId) => Owner.CommitDeletion(this, sessionId);
+    internal void Release() => Owner.ReleaseDeletion(this);
+
+    public void Dispose()
+    {
+        if (state == ReservationState.Active)
+            Owner.ReleaseDeletionOnDispose(this);
+    }
+}
 
 // Format 1, one private directory per installation identity. No paths, credentials or provider
 // envelopes in the public export. A single writer owns the partition, including recovery.
@@ -10,21 +59,57 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     IReadOnlyList<string>? owners=null,IStorageGate? storage=null) : IDisposable
 {
     private const int MaxBytes=32*1024*1024, MaxEntry=512*1024;
-    private sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
-    private sealed record Frame(string Hash, byte[] Payload);
-    private sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
+    private const string DeletingSuffix=".deleting";
+    internal sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
+    internal sealed record Frame(string Hash, byte[] Payload);
+    internal sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
+    internal sealed record DeletionMarker(int Version,string Owner,string Session,DateTimeOffset ReservedAt);
     private enum JournalState { ReadOnly, WriterOwned, Disposed }
     private readonly string directory=Wire.Absolute(root);
     private readonly HashSet<string> accepted=new(owners ?? new[]{identity},StringComparer.Ordinal){identity};
     private readonly Dictionary<string,(Conversation Projection,long Size,LocalPathIdentity File,LocalFileContentVersion Version)> cache=[];
+    private readonly HashSet<string> reservedDeletions=new(StringComparer.Ordinal);
+    private readonly HashSet<string> committingDeletions=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,SessionDeletionReservation> activeReservations=new(StringComparer.Ordinal);
     private FileStream? writer;
     private JournalState state=JournalState.ReadOnly;
     internal Action<string>? Fault { get; init; }
+    internal JournalCapabilities Capabilities => new(true);
 
     private string FileAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+".events");
     private string HeadAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+".head");
+    private string DeletingAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+DeletingSuffix);
+    internal static bool IsDeletingMarker(string fileName)=>
+        fileName.EndsWith(DeletingSuffix,StringComparison.Ordinal) &&
+        Wire.ValidId(fileName[..^DeletingSuffix.Length]);
     internal string DirectoryPath=>directory;
+    internal int ActiveReservationCount=>reservedDeletions.Count+committingDeletions.Count;
     private static DeskError Broken()=>new("HISTORY_BROKEN");
+
+    internal bool IsDeletionReserved(string id)
+    {
+        if (!Wire.ValidId(id)) return false;
+        if (reservedDeletions.Contains(id) || committingDeletions.Contains(id)) return true;
+        return Present() && LocalPathProbe.InspectKind(DeletingAt(id))!=null;
+    }
+
+    internal SessionDeletionLife DeletionLife(string id)
+    {
+        if (!Wire.ValidId(id)) return SessionDeletionLife.Absent;
+        if (committingDeletions.Contains(id)) return SessionDeletionLife.Committing;
+        if (reservedDeletions.Contains(id) || (Present() && LocalPathProbe.InspectKind(DeletingAt(id))!=null))
+            return SessionDeletionLife.Reserved;
+        return Present() && LocalPathProbe.InspectKind(FileAt(id))!=null
+            ? SessionDeletionLife.Present
+            : SessionDeletionLife.Absent;
+    }
+
+    private void RequireWritableFor(string id, SessionDeletionConcurrentOp op)
+    {
+        var verdict = SessionDeletionCore.CheckConcurrentOp(DeletionLife(id), op);
+        if (verdict == SessionDeletionOpVerdict.RejectDeleting)
+            throw new DeskError("DELETING");
+    }
 
     private bool Present()
     {
@@ -39,7 +124,9 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         if (state==JournalState.Disposed) throw new DeskError("READ_ONLY");
     }
 
-    internal void Own()
+    internal void Own() => OwnCore(completePendingDeletions:true);
+
+    private void OwnCore(bool completePendingDeletions)
     {
         RequireOpen();
         if (state==JournalState.ReadOnly)
@@ -60,9 +147,35 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             writer=lease;
             state=JournalState.WriterOwned;
             cache.Clear();
+            if (completePendingDeletions) CompletePendingDeletionsCore();
             return;
         }
         OwnerOnlyPath.ValidateFile(writer!,OwnerOnlyPath.CaptureFile(Path.Combine(directory,"writer.lock"),false),false);
+    }
+
+    // D-113, R-12 (#303). Scans *.deleting markers left by prior crashes and converges each to absent.
+    internal int CompletePendingDeletions()
+    {
+        OwnCore(completePendingDeletions:false);
+        return CompletePendingDeletionsCore();
+    }
+
+    private int CompletePendingDeletionsCore()
+    {
+        if (!Present()) return 0;
+        var recovered=0;
+        foreach (var markerPath in Directory.EnumerateFiles(directory,"*"+DeletingSuffix)
+                     .Order(StringComparer.Ordinal).ToArray())
+        {
+            var fileName=Path.GetFileName(markerPath);
+            if (!IsDeletingMarker(fileName)) continue;
+            var id=fileName[..^DeletingSuffix.Length];
+            if (reservedDeletions.Contains(id) || committingDeletions.Contains(id)) continue;
+            cache.Remove(id);
+            ExecuteDeletionSteps(id,injectFaults:false);
+            recovered++;
+        }
+        return recovered;
     }
 
     internal string[] List()
@@ -70,11 +183,12 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         RequireOpen();
         if (!Present()) return [];
         return Directory.EnumerateFiles(directory,"*.events").Select(Path.GetFileNameWithoutExtension)
-            .OfType<string>().Where(Wire.ValidId).Order(StringComparer.Ordinal).ToArray();
+            .OfType<string>().Where(id=>Wire.ValidId(id) && !committingDeletions.Contains(id))
+            .Order(StringComparer.Ordinal).ToArray();
     }
 
     private static T Decode<T>(ReadOnlySpan<byte> data) where T:class =>
-        JsonSerializer.Deserialize<T>(data,Wire.Json) ?? throw Broken();
+        JsonSerializer.Deserialize(data,AgentJsonContext.GetStrictTypeInfo<T>()) ?? throw Broken();
 
     // Reads never truncate or repair. An unterminated tail is not a committed event. An invalid
     // complete record cannot be skipped; a head ahead of the trusted prefix is corruption too.
@@ -82,7 +196,10 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     {
         RequireOpen();
         var path=FileAt(id);
-        if (!Present() || LocalPathProbe.InspectKind(path)==null) throw new DeskError("NO_SESSION");
+        // D-113. Once Commit starts removing files (or a crash already removed .events leaving .deleting),
+        // treat the session as absent (NO_SESSION) rather than HISTORY_BROKEN.
+        if (!Present() || committingDeletions.Contains(id) || LocalPathProbe.InspectKind(path)==null)
+            throw new DeskError("NO_SESSION");
         var file=OwnerOnlyPath.CaptureFile(path,false);
         using var handle=RegularFileReader.OpenRead(path);
         OwnerOnlyPath.ValidateFile(handle,file,false);
@@ -134,24 +251,154 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         return result;
     }
 
-    internal bool Exists(string id)=>LocalPathProbe.InspectKind(FileAt(id))!=null;
+    internal bool Exists(string id)=>!committingDeletions.Contains(id) && LocalPathProbe.InspectKind(FileAt(id))!=null;
 
-    // #224 / #160: Clean up session-owned sidecar files alongside the session lifecycle.
-    internal void DeleteSession(string id)
+    // D-113, R-12 (#303). Phase 1: write durable same-directory <id>.deleting marker and register reservation.
+    internal SessionDeletionReservation ReserveDeletion(string id)
     {
         Own();
         Wire.RequireId(id);
-        cache.Remove(id);
-        ActiveWorkSidecar.Delete(directory,id);
+        if (storage?.AllowsChange==false) throw new DeskError(StorageRules.Code);
+        if (IsDeletionReserved(id)) throw new DeskError("DELETING");
+        if (LocalPathProbe.InspectKind(FileAt(id))==null) throw new DeskError("NO_SESSION");
+        var marker=DeletingAt(id);
+        try
+        {
+            Fault?.Invoke("delete:reserve");
+            var payload=JsonSerializer.SerializeToUtf8Bytes(
+                new DeletionMarker(1,identity,id,clock.GetUtcNow()),AgentJsonContext.Strict.DeletionMarker);
+            Wire.Write(marker,payload,newOnly:true);
+            OwnerOnlyPath.SyncDirectory(directory);
+            Fault?.Invoke("delete:afterReserve");
+        }
+        catch (AtomicFileExpectationException)
+        {
+            throw new DeskError("DELETING");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            storage?.Report(ex,"sessions");
+            throw;
+        }
+        var reservation=new SessionDeletionReservation(this,id);
+        reservedDeletions.Add(id);
+        activeReservations[id]=reservation;
+        return reservation;
+    }
+
+    // D-113, R-12 (#303). Phase 2: commit a bound reservation in fixed crash-safe order
+    // (sidecar -> .head -> .events -> .deleting). Rejects cross-session or duplicate commit.
+    internal void CommitDeletion(SessionDeletionReservation reservation,string sessionId)
+    {
+        ArgumentNullException.ThrowIfNull(reservation);
+        RequireOpen();
+        Wire.RequireId(sessionId);
+        if (!ReferenceEquals(reservation.Owner,this) ||
+            !string.Equals(reservation.SessionId,sessionId,StringComparison.Ordinal))
+            throw new DeskError("DENIED");
+        Own();
+        if (!activeReservations.TryGetValue(sessionId,out var active) ||
+            !ReferenceEquals(active,reservation) ||
+            !reservation.TryBeginCommit())
+            throw new DeskError("STALE");
+
+        reservedDeletions.Remove(sessionId);
+        committingDeletions.Add(sessionId);
+        cache.Remove(sessionId);
+        try
+        {
+            ExecuteDeletionSteps(sessionId,injectFaults:true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            reservation.MarkFaulted();
+            storage?.Report(ex,"sessions");
+            throw;
+        }
+        catch
+        {
+            reservation.MarkFaulted();
+            throw;
+        }
+        committingDeletions.Remove(sessionId);
+        activeReservations.Remove(sessionId);
+        reservation.MarkCommitted();
+    }
+
+    internal void ReleaseDeletion(SessionDeletionReservation reservation)
+    {
+        ArgumentNullException.ThrowIfNull(reservation);
+        RequireOpen();
+        if (!ReferenceEquals(reservation.Owner,this)) throw new DeskError("DENIED");
+        if (reservation.IsCommitting || reservation.IsCommitted) throw new DeskError("DELETING");
+        if (!reservation.IsActive) return;
+        Own();
+        ReleaseDeletionCore(reservation);
+    }
+
+    internal void ReleaseDeletionOnDispose(SessionDeletionReservation reservation)
+    {
+        if (state!=JournalState.WriterOwned || !reservation.IsActive) return;
+        try { ReleaseDeletionCore(reservation); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError) { }
+    }
+
+    private void ReleaseDeletionCore(SessionDeletionReservation reservation)
+    {
+        var id=reservation.SessionId;
+        var marker=DeletingAt(id);
+        if (LocalPathProbe.InspectKind(marker)==LocalPathEntryKind.RegularFile)
+        {
+            OwnerOnlyPath.DeleteFile(marker,OwnerOnlyPath.CaptureFile(marker,false));
+            OwnerOnlyPath.SyncDirectory(directory);
+        }
+        reservedDeletions.Remove(id);
+        if (activeReservations.TryGetValue(id,out var cur) && ReferenceEquals(cur,reservation))
+            activeReservations.Remove(id);
+        reservation.MarkReleased();
+    }
+
+    private void ExecuteDeletionSteps(string id,bool injectFaults)
+    {
+        if (injectFaults) Fault?.Invoke("delete:beforeSidecar");
+        var sidecar=ActiveWorkSidecar.PathFor(directory,id);
+        if (LocalPathProbe.InspectKind(sidecar)==LocalPathEntryKind.RegularFile)
+            OwnerOnlyPath.DeleteFile(sidecar,OwnerOnlyPath.CaptureFile(sidecar,false));
+
+        if (injectFaults) Fault?.Invoke("delete:beforeHead");
         var head=HeadAt(id);
+        if (LocalPathProbe.InspectKind(head)==LocalPathEntryKind.RegularFile)
+            OwnerOnlyPath.DeleteFile(head,OwnerOnlyPath.CaptureFile(head,false));
+
+        if (injectFaults) Fault?.Invoke("delete:beforeEvents");
         var events=FileAt(id);
-        if (LocalPathProbe.InspectKind(head)==LocalPathEntryKind.RegularFile) File.Delete(head);
-        if (LocalPathProbe.InspectKind(events)==LocalPathEntryKind.RegularFile) File.Delete(events);
+        if (LocalPathProbe.InspectKind(events)==LocalPathEntryKind.RegularFile)
+            OwnerOnlyPath.DeleteFile(events,OwnerOnlyPath.CaptureFile(events,false));
+
+        // The marker is the only thing that tells a restart to finish. The removals must be durable before it goes,
+        // or a power loss could bring files back with nothing left to say they were being deleted.
+        OwnerOnlyPath.SyncDirectory(directory);
+        if (injectFaults) Fault?.Invoke("delete:beforeMarker");
+        var marker=DeletingAt(id);
+        if (LocalPathProbe.InspectKind(marker)==LocalPathEntryKind.RegularFile)
+            OwnerOnlyPath.DeleteFile(marker,OwnerOnlyPath.CaptureFile(marker,false));
+
+        OwnerOnlyPath.SyncDirectory(directory);
+    }
+
+    // #224 / #160 / D-113 (#303): Two-phase deletion through ReserveDeletion + Commit.
+    internal void DeleteSession(string id)
+    {
+        using var reservation=ReserveDeletion(id);
+        reservation.Commit();
     }
 
     internal Conversation Create(string id,bool tutorial=false,Conversation? project=null,bool incognito=false)
     {
         Own();
+        Wire.RequireId(id);
+        RequireWritableFor(id,SessionDeletionConcurrentOp.Create);
+        if (project!=null && IsDeletionReserved(project.Id)) throw new DeskError("DELETING");
         if (LocalPathProbe.InspectKind(FileAt(id))!=null)
         {
             var existing=Read(id);
@@ -174,6 +421,8 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     {
         Own();
         Wire.RequireId(id);
+        RequireWritableFor(source.Id,SessionDeletionConcurrentOp.Fork);
+        if (IsDeletionReserved(id)) throw new DeskError("DELETING");
         if (id==source.Id || source.ReadOnly || source.Archived || source.Seq!=Read(source.Id).Seq ||
             through<2 || through>source.Seq || !Conversation.Ended(source.Events[(int)through-1]))
             throw new DeskError("STALE");
@@ -206,7 +455,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
                 _=>e.Item with {Request=null,Fingerprint=null,DraftVersion=null,Provenance=null}
             };
             var entry=e with {Item=note};
-            var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,id,child.Head,entry),Wire.Json);
+            var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,id,child.Head,entry),AgentJsonContext.Strict.Envelope);
             var hash=Wire.Hash(payload);
             var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
             if (frame.Length>MaxEntry || output.Length+frame.Length>MaxBytes) throw new DeskError("LIMIT");
@@ -215,7 +464,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         }
         if (Read(source.Id).Head!=source.Head) throw new DeskError("STALE");
         Wire.Write(FileAt(id),output.ToArray(),true);
-        Wire.Write(HeadAt(id),JsonSerializer.SerializeToUtf8Bytes(new Cursor(1,identity,id,child.Seq,child.Head),Wire.Json),true);
+        Wire.Write(HeadAt(id),JsonSerializer.SerializeToUtf8Bytes(new Cursor(1,identity,id,child.Seq,child.Head),AgentJsonContext.Strict.Cursor),true);
         return Read(id);
     }
 
@@ -223,12 +472,13 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     internal Entry Append(Conversation session, Note item)
     {
         Own();
+        RequireWritableFor(session.Id,SessionDeletionConcurrentOp.Append);
         if (session.ReadOnly) throw new DeskError("READ_ONLY");
         var path=FileAt(session.Id);
         var entry=new Entry(session.Seq+1,clock.GetUtcNow(),item);
         // #60: Validate state transition BEFORE writing to disk so a rejected note never bricks the log.
         session.Validate(entry);
-        var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,session.Id,session.Head,entry),Wire.Json);
+        var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,session.Id,session.Head,entry),AgentJsonContext.Strict.Envelope);
         var hash=Wire.Hash(payload);
         var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
         if (frame.Length>MaxEntry) throw new DeskError("LIMIT");
@@ -273,7 +523,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             Fault?.Invoke("committed:"+item.Kind);
             session.Apply(entry,hash);
             Wire.Write(HeadAt(session.Id),JsonSerializer.SerializeToUtf8Bytes(
-                new Cursor(1,identity,session.Id,session.Seq,hash),Wire.Json));
+                new Cursor(1,identity,session.Id,session.Seq,hash),AgentJsonContext.Strict.Cursor));
             Fault?.Invoke("projected:"+item.Kind);
             return entry;
         }
@@ -329,29 +579,26 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             try
             {
                 var session=Read(id);
-                var projection=new
-                {
-                    version=1, owner=identity, session=id, sequence=session.Seq, digest=session.Head,
-                    status=session.Torn ? "incomplete-tail" : "verified",
-                    session.Title, session.Draft, draftAttachments=session.DraftFiles.Length==0 ? null : session.DraftFiles, session.Model, session.Workspace, session.Project,
+                var projection=new ExportProjection(
+                    1, identity, id, session.Seq, session.Head,
+                    session.Torn ? "incomplete-tail" : "verified",
+                    session.Title, session.Draft, session.DraftFiles.Length==0 ? null : session.DraftFiles, session.Model, session.Workspace, session.Project,
                     session.Origin, session.Pinned, session.Archived,
-                    events=session.Events.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(e=>new
-                    {
+                    session.Events.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(e=>new ExportEvent(
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
                         e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step,
-                        e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding,
+                        e.Item.Options,e.Item.Timing,e.Item.ProviderRequestId,e.Item.ProviderTraceId,
+                        e.Item.Skill,e.Item.Method,e.Item.Finding,
                         e.Item.Todos,e.Item.Questions,e.Item.Attachments,
                         e.Item.Generation,e.Item.Capability,e.Item.Provenance,
                         e.Item.Artifacts,e.Item.Checkpoint,e.Item.Executor,e.Item.MethodOptions,e.Item.Liupei,
-                        e.Item.ReferencedUris,e.Item.ReferenceWatermark
-                    })
-                };
+                        e.Item.ReferencedUris,e.Item.ReferenceWatermark)).ToArray());
                 var data=Wire.Text(projection);
-                parts.AppendLine(Wire.Text(new {sha256=Wire.Hash(Wire.Utf8.GetBytes(data)),snapshot=projection}));
+                parts.AppendLine(Wire.Text(new ExportEntry(Wire.Hash(Wire.Utf8.GetBytes(data)),projection)));
             }
             catch (Exception e) when (e is DeskError or IOException or JsonException or UnauthorizedAccessException)
             {
-                parts.AppendLine(Wire.Text(new {version=1,session=id,error="会话校验失败，未导出该会话"}));
+                parts.AppendLine(Wire.Text(new ExportError(1,id,"会话校验失败，未导出该会话")));
             }
             if (parts.Length>32*1024*1024) throw new DeskError("LIMIT");
         }
@@ -361,6 +608,40 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     public void Dispose()
     {
         if (state==JournalState.Disposed) return;
+        // D-113, R-12 (#303). Drain all active deletion reservations before releasing writer.lock:
+        // release uncommitted reservations and finish any non-faulted committing deletions.
+        if (state==JournalState.WriterOwned)
+        {
+            foreach (var id in reservedDeletions.ToArray())
+            {
+                try
+                {
+                    if (activeReservations.TryGetValue(id,out var res))
+                        ReleaseDeletionCore(res);
+                    else
+                    {
+                        var marker=DeletingAt(id);
+                        if (LocalPathProbe.InspectKind(marker)==LocalPathEntryKind.RegularFile)
+                            OwnerOnlyPath.DeleteFile(marker,OwnerOnlyPath.CaptureFile(marker,false));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError) { }
+            }
+            foreach (var id in committingDeletions.ToArray())
+            {
+                if (activeReservations.TryGetValue(id,out var res) && res.Faulted) continue;
+                try
+                {
+                    ExecuteDeletionSteps(id,injectFaults:true);
+                    committingDeletions.Remove(id);
+                    if (activeReservations.Remove(id,out var done)) done.MarkCommitted();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError) { }
+            }
+        }
+        reservedDeletions.Clear();
+        committingDeletions.Clear();
+        activeReservations.Clear();
         state=JournalState.Disposed;
         writer?.Dispose();
         writer=null;

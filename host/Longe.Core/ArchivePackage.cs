@@ -25,7 +25,11 @@ public sealed record ApplicationManifest(string PackageId, string Name, string V
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConsumedInterface[]? Consumes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Supersedes = null,
     // R-37. Its own background program. Only applications that come with Longe may bring one.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkerDeclaration? Worker = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkerDeclaration? Worker = null,
+    // R-77. Declared outbound network destinations proxied by Longe Host.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NetworkDestination[]? Network = null,
+    // R-82, D-118, D-119. Declared remote account slots bound to network destinations.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AccountSlot[]? Accounts = null);
 
 /// <summary>What the folder or archive bytes say, before any signature: the facts R-11 needs apart
 /// from the envelope and the signer, and the parsed application when its fields are well formed.</summary>
@@ -35,6 +39,7 @@ internal sealed record Examined(PackageFacts Facts, ApplicationManifest? Applica
 public sealed partial class VerifiedPackage
 {
     public const int MaxPayload = 512 * 1024;
+    private const int MaxManifestBytes = 16 * 1024;
     public const string LocalPublisher = "本机开发者";
     public const string TrustFile = "author.spki";
     public ApplicationManifest? Application { get; }
@@ -43,7 +48,7 @@ public sealed partial class VerifiedPackage
     // R-11. The only top-level fields. Names are exact and case-sensitive.
     private static readonly HashSet<string> Fields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities", "dependencies", "experimental",
-         "provides", "consumes", "supersedes", "worker"];
+         "provides", "consumes", "supersedes", "worker", "network", "accounts"];
     private static readonly string[] RequiredFields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities"];
 
@@ -68,7 +73,7 @@ public sealed partial class VerifiedPackage
     public static VerifiedPackage Inspect(SignedBundle? bundle, byte[] trustedKey, Signer signer, HostFacts host)
     {
         if (bundle == null || bundle.Archive is not { Length: > 0 and <= 720000 } ||
-            bundle.Signature is not { Length: 88 } || bundle.Manifest is not { Length: > 0 and <= 4096 } ||
+            bundle.Signature is not { Length: 88 } || bundle.Manifest is not { Length: > 0 and <= MaxManifestBytes } ||
             bundle.Runtime != "" || bundle.Html != "")
             throw Refusal(host,Admission.Inspect(host,Unparsed(false,Signer.Unknown)),null);
         byte[] bytes;
@@ -136,11 +141,10 @@ public sealed partial class VerifiedPackage
         verdict.Code switch
         {
             "UNSUPPORTED_DECLARATION" => new HostError(verdict.Code,400,verdict.Detail.ToArray()),
-            "INCOMPATIBLE" => new HostError(verdict.Code,400,new
-            {
-                required = app?.Contract,
-                supported = host.Contracts.Select(c => c.Version.ToString()).ToArray()
-            }),
+            "NETWORK_LOOPBACK_NOT_ALLOWED" => new HostError(verdict.Code,400,verdict.Detail.ToArray()),
+            "INCOMPATIBLE" => new HostError(verdict.Code,400,new IncompatibleContractDetail(
+                app?.Contract,
+                host.Contracts.Select(c => c.Version.ToString()).ToArray())),
             _ => new HostError(verdict.Code,400)
         };
 
@@ -235,8 +239,67 @@ public sealed partial class VerifiedPackage
         if (root.TryGetProperty("supersedes",out var taking) && (supersedes = Interfaces.Supersedes(taking)) == null) return null;
         WorkerDeclaration? worker = null;
         if (root.TryGetProperty("worker",out var brings) && (worker = Interfaces.Worker(brings)) == null) return null;
+        // R-77. Strict structure for declared network destinations; semantic rules checked by Admission/AppNetworkPolicy.
+        NetworkDestination[]? network = null;
+        if (root.TryGetProperty("network", out var netElem))
+        {
+            if (netElem.ValueKind != JsonValueKind.Array) return null;
+            var parsedNet = new List<NetworkDestination>();
+            foreach (var item in netElem.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) return null;
+                var keys = item.EnumerateObject().Select(p => p.Name).ToArray();
+                if (keys.Length != 4 || !keys.OrderBy(k => k, StringComparer.Ordinal)
+                        .SequenceEqual(["id", "methods", "origin", "paths"], StringComparer.Ordinal)) return null;
+                string? Field(string key) => item.GetProperty(key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+                var id = Field("id");
+                var origin = Field("origin");
+                var paths = Strings(item.GetProperty("paths"));
+                var methods = Strings(item.GetProperty("methods"));
+                if (id == null || origin == null || paths == null || methods == null) return null;
+                parsedNet.Add(new NetworkDestination(id, origin, paths, methods));
+            }
+            network = parsedNet.ToArray();
+        }
+        // R-82, D-118, D-119. Strict structure for declared remote account slots; semantic rules checked by Admission/AppAccountPolicy.
+        AccountSlot[]? accounts = null;
+        if (root.TryGetProperty("accounts", out var accElem))
+        {
+            if (accElem.ValueKind != JsonValueKind.Array) return null;
+            var allowedAccKeys = new HashSet<string>(["id", "issuer", "clientId", "destination", "audience", "scopes", "paths", "methods"], StringComparer.Ordinal);
+            var requiredAccKeys = new[] { "id", "clientId", "destination", "scopes", "paths", "methods" };
+            var parsedAcc = new List<AccountSlot>();
+            foreach (var item in accElem.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) return null;
+                var keys = item.EnumerateObject().Select(p => p.Name).ToArray();
+                if (keys.Length != keys.Distinct(StringComparer.Ordinal).Count() ||
+                    !keys.All(allowedAccKeys.Contains) ||
+                    !requiredAccKeys.All(keys.Contains)) return null;
+                string? ReqStr(string key) => item.GetProperty(key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+                bool OptStr(string key, out string? val)
+                {
+                    val = null;
+                    if (!item.TryGetProperty(key, out var prop)) return true;
+                    if (prop.ValueKind != JsonValueKind.String) return false;
+                    val = prop.GetString();
+                    return val != null;
+                }
+                var id = ReqStr("id");
+                var clientId = ReqStr("clientId");
+                var destination = ReqStr("destination");
+                if (!OptStr("issuer", out var issuer) || !OptStr("audience", out var audience)) return null;
+                var scopes = Strings(item.GetProperty("scopes"));
+                var paths = Strings(item.GetProperty("paths"));
+                var methods = Strings(item.GetProperty("methods"));
+                if (id == null || clientId == null || destination == null || scopes == null || paths == null || methods == null)
+                    return null;
+                parsedAcc.Add(new AccountSlot(id, issuer, clientId, destination, audience, scopes, paths, methods));
+            }
+            accounts = parsedAcc.ToArray();
+        }
         return new ApplicationManifest(packageId!,name!,version!,kind,entry,contract,capabilities,dependencies,experimental,
-            provides,consumes,supersedes,worker);
+            provides,consumes,supersedes,worker,network,accounts);
     }
 
     // R-11..R-16, R-22. Everything the bytes say, independent of who signed them. `outer` is the
@@ -251,7 +314,7 @@ public sealed partial class VerifiedPackage
         {
             snapshot = PluginArtifactArchive.Decode(bytes);
             manifest = snapshot.ReadBytes(PluginArtifactArchive.ManifestPath);
-            if (manifest.Length is 0 or > 4096) return failed;
+            if (manifest.Length is 0 or > MaxManifestBytes) return failed;
             document = JsonDocument.Parse(manifest,new JsonDocumentOptions { MaxDepth = PluginArtifactArchive.MaximumDepth });
         }
         catch (Exception error) when (error is InvalidDataException or FileNotFoundException or JsonException or
@@ -295,7 +358,9 @@ public sealed partial class VerifiedPackage
                     Provides=(app?.Provides ?? []).Select(x => x.Interface).ToArray(),
                     Consumes=(app?.Consumes ?? []).Select(x => x.Interface).ToArray(),
                     Supersedes=app?.Supersedes ?? [],
-                    Worker=app?.Worker != null
+                    Worker=app?.Worker != null,
+                    Network=app?.Network ?? [],
+                    Accounts=AppAccountPolicy.NormalizeAll(app?.Network, app?.Accounts)
                 },
                 fields ? app : null,archive,html);
         }
@@ -305,7 +370,7 @@ public sealed partial class VerifiedPackage
     /// the contract's, or the former <c>data</c> field. Null when neither can be read.</summary>
     internal static int? DataVersion(SignedBundle? bundle, IReadOnlyList<Contract> contracts)
     {
-        if (bundle?.Manifest is not { Length: > 0 and <= 4096 } text) return null;
+        if (bundle?.Manifest is not { Length: > 0 and <= MaxManifestBytes } text) return null;
         try
         {
             using var document = JsonDocument.Parse(text,new JsonDocumentOptions { MaxDepth = PluginArtifactArchive.MaximumDepth });
@@ -324,7 +389,7 @@ public sealed partial class VerifiedPackage
     /// is not deleted yet.</summary>
     internal static string? ProgramDigest(SignedBundle? bundle)
     {
-        if (bundle?.Manifest is not { Length: > 0 and <= 4096 } text) return null;
+        if (bundle?.Manifest is not { Length: > 0 and <= MaxManifestBytes } text) return null;
         try
         {
             using var document = JsonDocument.Parse(text,new JsonDocumentOptions { MaxDepth = PluginArtifactArchive.MaximumDepth });

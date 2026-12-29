@@ -101,7 +101,17 @@ public static class WorkerApplication
         services.TryAddSingleton<IWorkerModelRegistry>(_ => new WorkerModelRegistry(options.Models.GlobalTrustLevel));
 
         services.TryAddSingleton<IWorkerStore>(sp =>
-            new SqliteWorkerStore(sp.GetRequiredService<WorkerStorageOptions>(), sp.GetRequiredService<TimeProvider>()));
+        {
+            var storage = sp.GetRequiredService<WorkerStorageOptions>();
+            var clock = sp.GetRequiredService<TimeProvider>();
+            return storage.Provider switch
+            {
+                WorkerDatabaseProvider.Sqlite => new SqliteWorkerStore(storage, clock),
+                WorkerDatabaseProvider.PostgreSql => new PostgresWorkerStoreAdapter(
+                    sp.GetRequiredService<IPostgresConnectionFactory>(), clock),
+                _ => throw new InvalidOperationException("Unsupported Worker storage provider.")
+            };
+        });
         services.TryAddSingleton<IAgentStoragePort>(sp =>
             new WorkerCoreStorageAdapter(sp.GetRequiredService<IWorkerStore>(), sp.GetRequiredService<TimeProvider>()));
 
@@ -156,7 +166,9 @@ public static class WorkerApplication
             sp.GetService<IEmbeddingProviderPort>(),
             sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<WorkerMemoryVectorOptions>(),
-            sp.GetService<WorkerModelPoolService>()));
+            sp.GetService<WorkerModelPoolService>(),
+            sp.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default,
+            sp.GetRequiredService<WorkerActiveCallRegistry>()));
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
@@ -183,6 +195,10 @@ public static class WorkerApplication
             try
             {
                 return await next(ctx).ConfigureAwait(false);
+            }
+            catch (AgentCoreException ex) when (ex.Code == "SECRET_SHAPE_BLOCKED")
+            {
+                return Results.Json(new { errorCode = ex.Code, message = ex.Message }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
             }
             catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
             {
@@ -389,6 +405,7 @@ public static class WorkerApplication
             WorkerTokenAuthenticator auth,
             WorkerSessionService sessions,
             WorkerAccessChangeSignal accessChanges,
+            WorkerMemoryService memories,
             WorkerEventBusOptions busOptions,
             TimeProvider clock,
             CancellationToken ct) =>
@@ -425,12 +442,23 @@ public static class WorkerApplication
 
             // R-1, R-9: Opening the stream proves nothing about later. The right to read is checked again before every frame;
             // false ends the stream, and the page reconnects with its cursor after renewing its token.
-            async Task<bool> SendAsync(long? seq, string eventType, string dataJson)
+            async Task<bool> SendAsync(long? seq, string eventType, string dataJson, WorkerSessionEvent? evt = null)
             {
-                if (clock.GetUtcNow() > a.ValidUntilUtc || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
-                    return false;
-                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, seq, eventType, dataJson, ct).ConfigureAwait(false);
-                return true;
+                Task<bool> MayReadAsync() => clock.GetUtcNow() > a.ValidUntilUtc
+                    ? Task.FromResult(false)
+                    : sessions.MayReadAsync(a.Principal!, id, ct);
+
+                async Task<bool> StartWriteAsync(string payload)
+                {
+                    if (clock.GetUtcNow() > a.ValidUntilUtc)
+                        return false;
+                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, seq, eventType, payload, ct).ConfigureAwait(false);
+                    return true;
+                }
+
+                return evt?.MemoryReference is not null
+                    ? await memories.SendNoticeAsync(a.Principal!, evt, MayReadAsync, StartWriteAsync, ct).ConfigureAwait(false)
+                    : await MayReadAsync().ConfigureAwait(false) && await StartWriteAsync(dataJson).ConfigureAwait(false);
             }
 
             try
@@ -463,9 +491,11 @@ public static class WorkerApplication
 
                     foreach (var evt in subscription.BackfillEvents)
                     {
-                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson, evt).ConfigureAwait(false))
                             return;
                         lastSentSeq = evt.EventSeq;
+                        if (evt.EventSeq == subscription.CurrentHeadSeq && IsTerminalPhishingBlockEvent(evt.EventType, evt.DataJson))
+                            return;
                     }
                 }
 
@@ -477,9 +507,11 @@ public static class WorkerApplication
                     {
                         if (evt.EventSeq <= lastSentSeq)
                             continue;
-                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson, evt).ConfigureAwait(false))
                             return;
                         lastSentSeq = evt.EventSeq;
+                        if (IsTerminalPhishingBlockEvent(evt.EventType, evt.DataJson))
+                            return;
                     }
                     var remaining = a.ValidUntilUtc - clock.GetUtcNow();
                     if (remaining < TimeSpan.Zero || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
@@ -1844,8 +1876,8 @@ public static class WorkerApplication
         app.MapGet("/workbench/workbench.js", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
             await ServeWorkbenchAssetAsync(ctx, "workbench.js", "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
 
-        // DESIGN.md: decoration only; the page works without these two.
-        foreach (var script in new[] { "season.js", "landscape.js" })
+        // DESIGN.md: decoration only; plus shared #226 ThreadStateLedger classic script.
+        foreach (var script in new[] { "season.js", "landscape.js", "thread-state-ledger.js" })
         {
             app.MapGet($"/workbench/{script}", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
                 await ServeWorkbenchAssetAsync(ctx, script, "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
@@ -1947,6 +1979,24 @@ public static class WorkerApplication
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new { errorCode, message }, CoreDigest.Json);
         await ctx.Response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
         await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    // #237 / R-14 §3: Close the SSE stream immediately after flushing a terminal assistant phishing block.
+    private static bool IsTerminalPhishingBlockEvent(string eventType, string dataJson)
+    {
+        if (!string.Equals(eventType, "turn.phishingBlocked", StringComparison.Ordinal))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                   doc.RootElement.TryGetProperty("terminal", out var el) &&
+                   el.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static async Task WriteSseFrameAsync(HttpResponse response, string epoch, long? id, string eventType, string dataJson, CancellationToken ct)

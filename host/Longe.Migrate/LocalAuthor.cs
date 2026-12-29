@@ -13,7 +13,11 @@ internal static class LocalAuthor
         // A-53. With the mode off there is no packing; the detail says why for lg.
         if (!mode.On) throw new HostError("DENIED",403,new { developerMode = false });
         var snapshot = await PluginArtifactArchive.ReadDirectoryAsync(directory);
-        var package = LocalKey.Pack(home,snapshot,new HostFacts(true,Admission.Registered,Admission.Registry),owner:true);
+        var hostFacts = new HostFacts(true,Admission.Registered,Admission.Registry)
+        {
+            LoopbackOrigins = AppNetworkLoopbackStore.Read(home)
+        };
+        var package = LocalKey.Pack(home,snapshot,hostFacts,owner:true);
         using var file = new FileStream(destination,new FileStreamOptions
         {
             Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,

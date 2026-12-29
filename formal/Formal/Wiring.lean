@@ -13,6 +13,7 @@ Longe Host · M4 接线：R-29～R-36 对接线的判定。先于实现写成，
   judge、apply、step   → ApplicationCenter 跨应用互斥内的 WiringCenter 单一写入步骤
   Act.boot            → Wiring.Boot / ApplicationCenter.GiveDefaults（启动时按随附目录的默认计划补接线，R-35）
   begin、delivers      → Wiring.Begin、Wiring.Delivers（一次调用的受理和结果交付，R-36）
+  dispatch            → Wiring.Dispatch（跨应用接线派发与宿主填入调用方身份，R-36、#333）
 
 方向前提：
   * 应用由身份区分，这里写成字符串 `id`；`key` 是当前发布者公钥。D-15 的轮换证明实现之前，
@@ -1560,5 +1561,95 @@ def reinstalled : World :=
 theorem second_write_revives : (reinstalled.consents.map (naiveLive reinstalled) = [true]) ∧
     (wired.consents.map (status wired) = [.usable]) ∧
     (reinstalled.consents.map (status reinstalled) = [.void]) := by decide
+
+/-! ## 调用方应用身份由宿主填入，不可伪造（R-36、#333） -/
+
+/-- 跨应用接线派发通道：提供方页面或工作进程，两条路径由宿主以同一规则填入调用方身份。 -/
+inductive Channel where
+  | page | worker
+  deriving DecidableEq, Repr
+
+/-- 交给提供方的接线信封。`caller` 由 Longe 宿主按实际发起请求的应用身份填入。 -/
+structure Dispatch where
+  caller : String
+  provider : String
+  iface : String
+  deriving DecidableEq, Repr
+
+/-- R-36、#333. 经接线受理并派发给提供方的请求：
+只有实际发起方 `requester` 与同意里的使用方 `c.user` 相同且接线当前可用时才受理；
+无论调用方在输入中自报的 `claimedCaller` 是什么，也无论走页面还是工作进程通道，
+交给提供方的 `caller` 永远由宿主填入为实际发起方 `requester`（即 `c.user`）。 -/
+def dispatch (w : World) (c : Consent) (requester : String) (_claimedCaller : Option String) (_ch : Channel) :
+    Option Dispatch :=
+  if requester = c.user ∧ (begin w c).isSome then
+    some ⟨requester, c.provider, c.iface⟩
+  else none
+
+-- R-36、#333. 交给提供方的调用方身份永远等于实际发起请求的应用身份，也等于同意里的使用方。
+theorem dispatch_caller_is_requester (w : World) (c : Consent) (requester : String)
+    (claimed : Option String) (ch : Channel) (d : Dispatch)
+    (h : dispatch w c requester claimed ch = some d) :
+    d.caller = requester ∧ d.caller = c.user ∧ d.provider = c.provider ∧ d.iface = c.iface := by
+  unfold dispatch at h
+  split at h
+  · rename_i hcond
+    simp only [Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, hcond.1, rfl, rfl⟩
+  · simp at h
+
+-- R-36、#333. 调用方输入中自报任何身份都完全不影响派发结果，不能覆盖宿主填入的身份。
+theorem dispatch_ignores_claimed_caller (w : World) (c : Consent) (requester : String)
+    (claimed₁ claimed₂ : Option String) (ch : Channel) :
+    dispatch w c requester claimed₁ ch = dispatch w c requester claimed₂ ch := rfl
+
+-- R-36、#333. 页面与工作进程两条派发路径填出的调用方身份恒一致。
+theorem dispatch_same_across_channels (w : World) (c : Consent) (requester : String)
+    (claimed : Option String) :
+    dispatch w c requester claimed .page = dispatch w c requester claimed .worker := rfl
+
+-- R-36、#333. 实际发起方不是 `target` 时，无论自报什么身份，交给提供方的调用方永远不是 `target`（不能冒充他人）。
+theorem dispatch_cannot_impersonate (w : World) (c : Consent) (requester target : String)
+    (claimed : Option String) (ch : Channel) (d : Dispatch)
+    (hne : requester ≠ target) (h : dispatch w c requester claimed ch = some d) :
+    d.caller ≠ target := by
+  have hc := (dispatch_caller_is_requester w c requester claimed ch d h).1
+  rw [hc]
+  exact hne
+
+-- R-36、#333. 实际发起方与同意里的使用方不一致时，绝不受理派发。
+theorem dispatch_rejects_wrong_requester (w : World) (c : Consent) (requester : String)
+    (claimed : Option String) (ch : Channel) (hne : requester ≠ c.user) :
+    dispatch w c requester claimed ch = none := by
+  simp [dispatch, hne]
+
+-- R-36、#333. 只有同意存在且当前可用时才会派发给提供方。
+theorem dispatch_requires_usable (w : World) (c : Consent) (requester : String)
+    (claimed : Option String) (ch : Channel) (d : Dispatch)
+    (h : dispatch w c requester claimed ch = some d) :
+    c ∈ w.consents ∧ status w c = .usable := by
+  unfold dispatch at h
+  split at h
+  · rename_i hcond
+    have hb := hcond.2
+    unfold begin at hb
+    split at hb
+    · exact ‹c ∈ w.consents ∧ status w c = .usable›
+    · simp at hb
+  · simp at h
+
+/-- 反例写法：若派发时采信调用方输入里自报的 `claimedCaller`，任意已接线应用都能冒充工作台或其他应用。 -/
+def naiveDispatch (w : World) (c : Consent) (requester : String) (claimed : Option String) :
+    Option Dispatch :=
+  if requester = c.user ∧ (begin w c).isSome then
+    some ⟨claimed.getD requester, c.provider, c.iface⟩
+  else none
+
+-- #333 反例：采信自报身份会让 `"r"` 冒充 `"workbench"`；宿主强制填入时，页面与工作进程两条路径交给提供方的永远是 `"r"`。
+theorem claimed_caller_spoofs_naive :
+    (wired.consents.map (fun c => (naiveDispatch wired c "r" (some "workbench")).map (·.caller)) = [some "workbench"]) ∧
+    (wired.consents.map (fun c => (dispatch wired c "r" (some "workbench") .page).map (·.caller)) = [some "r"]) ∧
+    (wired.consents.map (fun c => (dispatch wired c "r" (some "workbench") .worker).map (·.caller)) = [some "r"]) := by decide
 
 end Formal.Wiring

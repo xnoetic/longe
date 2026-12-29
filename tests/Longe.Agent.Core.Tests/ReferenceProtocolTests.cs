@@ -28,7 +28,9 @@ public sealed class ReferenceProtocolTests
                 Enum.Parse<ReferenceScope>(e.GetProperty("scope").GetString()!, ignoreCase: true),
                 e.GetProperty("modelHint").GetString()!,
                 BuiltIn: false,
-                AllowItemPath: e.TryGetProperty("allowItemPath", out var aip) && aip.GetBoolean()));
+                AllowItemPath: e.TryGetProperty("allowItemPath", out var aip) && aip.GetBoolean(),
+                RequireItemPath: e.TryGetProperty("requireItemPath", out var rip) && rip.GetBoolean(),
+                AllowSpanSuffix: e.TryGetProperty("allowSpanSuffix", out var ass) && ass.GetBoolean()));
         return (doc, ReferenceRegistry.Default.WithExtensions(exts));
     }
 
@@ -59,6 +61,16 @@ public sealed class ReferenceProtocolTests
                         ? ie.GetString()
                         : null;
                     Assert.Equal(expectedItem, result.Reference.ItemId);
+                    if (c.TryGetProperty("span", out var se) && se.ValueKind != JsonValueKind.Null)
+                    {
+                        Assert.NotNull(result.Reference.Span);
+                        Assert.Equal(se.GetProperty("start").GetInt32(), result.Reference.Span!.Start);
+                        Assert.Equal(se.GetProperty("end").GetInt32(), result.Reference.Span.End);
+                    }
+                    else
+                    {
+                        Assert.Null(result.Reference.Span);
+                    }
                 }
                 else
                 {
@@ -86,6 +98,22 @@ public sealed class ReferenceProtocolTests
                         ? null
                         : expTokens[i].GetProperty("slotId").GetString();
                     Assert.Equal(expSlot, parsed.Tokens[i].Reference.SlotId);
+                    if (expTokens[i].TryGetProperty("itemId", out var expItemEl))
+                    {
+                        var expItem = expItemEl.ValueKind == JsonValueKind.Null ? null : expItemEl.GetString();
+                        Assert.Equal(expItem, parsed.Tokens[i].Reference.ItemId);
+                    }
+                    if (expTokens[i].TryGetProperty("span", out var expSpanEl))
+                    {
+                        if (expSpanEl.ValueKind == JsonValueKind.Null)
+                            Assert.Null(parsed.Tokens[i].Reference.Span);
+                        else
+                        {
+                            Assert.NotNull(parsed.Tokens[i].Reference.Span);
+                            Assert.Equal(expSpanEl.GetProperty("start").GetInt32(), parsed.Tokens[i].Reference.Span!.Start);
+                            Assert.Equal(expSpanEl.GetProperty("end").GetInt32(), parsed.Tokens[i].Reference.Span!.End);
+                        }
+                    }
                 }
 
                 var expRejected = c.GetProperty("rejected").EnumerateArray().ToArray();
@@ -238,5 +266,24 @@ public sealed class ReferenceProtocolTests
         Assert.Equal(5, hit2!.Seq);
         Assert.Equal("parent-s", hit2.SessionId);
         Assert.Null(ReferenceSlotResolver.Resolve("parent-s", 3, combined));
+    }
+
+    [Fact]
+    public void DengxiaKindEnforcesPublisherOwnershipAndCodePointSpanSlicing_R87_A144()
+    {
+        var fp = new string('a', 64);
+        var otherFp = new string('b', 64);
+        var reg = ReferenceRegistry.WithStandardExtensions(fp);
+        Assert.True(reg.TryGet("dengxia", out var spec) && spec is not null);
+        Assert.True(spec!.MatchesProvider($"ai.dengxia.reader@{fp}"));
+        Assert.False(spec.MatchesProvider($"ai.dengxia.reader@{otherFp}"));
+        Assert.False(spec.MatchesProvider($"dev.fake.dengxia@{fp}"));
+        Assert.False(ReferenceRegistry.Standard.TryGet("dengxia", out var failClosed) && failClosed!.MatchesProvider($"ai.dengxia.reader@{fp}"));
+
+        // Half-open Unicode code-point slicing preserves surrogate pairs (e.g. CJK Extension B / emoji).
+        var text = "甲𠀀乙丙丁";
+        Assert.Equal("𠀀乙", ReferenceParser.SliceCodePoints(text, 1, 3));
+        Assert.Equal("甲𠀀", ReferenceParser.SliceCodePoints(text, 0, 2));
+        Assert.Equal("", ReferenceParser.SliceCodePoints(text, 3, 3));
     }
 }

@@ -1,10 +1,12 @@
-// #228, Host R-56, T-67, T-68. Zero-IO pure JS URI syntax, kind registry, and inline token parser.
-// Strict parity with runtime/workbench/Longe.Agent.Core/References/ReferenceProtocol.cs.
+// #228, #334, Host R-56, R-87, T-67, T-68, T-95, T-96.
+// Zero-IO pure JS URI syntax, extension kind registry, publisher-fingerprint ownership matching,
+// and inline token parser. Strict parity with ReferenceProtocol.cs and formal/Formal/References.lean.
 
 export const SCHEME = 'longe://'
 export const MAX_KIND_LENGTH = 32
 export const MAX_SEGMENT_LENGTH = 128
 export const MAX_LABEL_LENGTH = 200
+export const MAX_SPAN_DIGITS = 9
 export const MAX_CARD_CHARS = 600
 export const MAX_CURRENT_TURN_CARDS = 24
 export const MAX_PRIOR_TURN_CARDS = 16
@@ -12,6 +14,7 @@ export const MISSING_PLACEHOLDER = '(MISSING)'
 export const PROVIDER_STOPPED_CODE = 'PROVIDER_STOPPED'
 
 export const REARVIEW_PUBLIC_FIELDS = Object.freeze(['minute', 'id', 'chain', 'mark'])
+export const DENGXIA_PACKAGE_ID = 'ai.dengxia.reader'
 
 export const BUILTIN_KINDS = Object.freeze([
   Object.freeze({
@@ -21,7 +24,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'session',
     modelHint: '会话指针；用 resolve 按需读取授权摘要。slotId 仅定位同 sessionId 内逻辑轮次。',
     builtIn: true,
-    publicOnly: false
+    publicOnly: false,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   }),
   Object.freeze({
     kind: 'message',
@@ -30,7 +38,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'session',
     modelHint: '消息指针；用 resolve 按需读取授权正文。',
     builtIn: true,
-    publicOnly: false
+    publicOnly: false,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   }),
   Object.freeze({
     kind: 'file',
@@ -39,7 +52,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'project',
     modelHint: '项目文件指针；仅限当前已授权项目范围。',
     builtIn: true,
-    publicOnly: false
+    publicOnly: false,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   }),
   Object.freeze({
     kind: 'project',
@@ -48,7 +66,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'project',
     modelHint: '项目指针；用 resolve 按需读取项目范围与元信息。',
     builtIn: true,
-    publicOnly: false
+    publicOnly: false,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   }),
   Object.freeze({
     kind: 'memory',
@@ -57,7 +80,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'project',
     modelHint: '记忆条目指针；渲染与解析均受 EffectiveMaxSensitivity 水位限制。',
     builtIn: true,
-    publicOnly: false
+    publicOnly: false,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   }),
   Object.freeze({
     kind: 'rearview',
@@ -66,7 +94,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'global',
     modelHint: '倒后镜公开记录；强制仅暴露公开四列（minute/id/chain/mark），不含本地关联列。',
     builtIn: true,
-    publicOnly: true
+    publicOnly: true,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   }),
   Object.freeze({
     kind: 'app',
@@ -75,7 +108,12 @@ export const BUILTIN_KINDS = Object.freeze([
     scope: 'global',
     modelHint: '已安装应用指针；按当前接线与代次实时鉴权。',
     builtIn: true,
-    publicOnly: false
+    publicOnly: false,
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: null,
+    usesResourceGrant: false
   })
 ])
 
@@ -122,6 +160,36 @@ function validateIdSegment(segment) {
   return null
 }
 
+function parseCanonicalNat(text) {
+  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SPAN_DIGITS) return null
+  if (text.length > 1 && text[0] === '0') return null
+  let acc = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 48 || c > 57) return null
+    acc = acc * 10 + (c - 48)
+  }
+  return acc
+}
+
+// R-87. Mirror of Formal.References.parseSpanSuffix: split at the LAST colon; half-open [start, end) with start < end.
+export function parseSpanSuffix(segment) {
+  const lastColon = segment.lastIndexOf(':')
+  if (lastColon < 0) return { error: null, volume: segment, span: null }
+  const vol = segment.slice(0, lastColon)
+  const rangeStr = segment.slice(lastColon + 1)
+  if (vol.length === 0) return { error: 'INVALID_RANGE', volume: '', span: null }
+  if (vol === '.' || vol === '..') return { error: 'PATH_TRAVERSAL', volume: '', span: null }
+  const bounds = rangeStr.split('-')
+  if (bounds.length !== 2) return { error: 'INVALID_RANGE', volume: '', span: null }
+  const start = parseCanonicalNat(bounds[0])
+  const end = parseCanonicalNat(bounds[1])
+  if (start === null || end === null || start >= end) {
+    return { error: 'INVALID_RANGE', volume: '', span: null }
+  }
+  return { error: null, volume: vol, span: Object.freeze({ start, end }) }
+}
+
 function countCodePoints(text) {
   let count = 0
   for (let i = 0; i < text.length; i++) {
@@ -139,6 +207,26 @@ function isPrecededByOddBackslashes(text, index) {
   let count = 0
   for (let pos = index - 1; pos >= 0 && text[pos] === '\\'; pos--) count++
   return (count & 1) === 1
+}
+
+function freezeOwner(owner) {
+  if (!owner) return null
+  return Object.freeze({
+    packageId: String(owner.packageId ?? ''),
+    publisherFingerprint: String(owner.publisherFingerprint ?? ''),
+    displayName: String(owner.displayName ?? '')
+  })
+}
+
+/**
+ * R-87. Mirror of Formal.References.ownerMatches.
+ * Fails closed when owner binding has an empty packageId or publisherFingerprint.
+ */
+export function matchesReferenceOwner(specOrOwner, providerPackageId, providerFingerprint) {
+  const owner = specOrOwner && Object.hasOwn(specOrOwner, 'owner') ? specOrOwner.owner : specOrOwner
+  if (!owner) return true
+  if (!owner.packageId || !owner.publisherFingerprint) return false
+  return providerPackageId === owner.packageId && providerFingerprint === owner.publisherFingerprint
 }
 
 export function createReferenceRegistry(extensions = []) {
@@ -160,7 +248,11 @@ export function createReferenceRegistry(extensions = []) {
       modelHint: String(ext.modelHint ?? ''),
       builtIn: false,
       publicOnly: Boolean(ext.publicOnly),
-      allowItemPath: Boolean(ext.allowItemPath)
+      allowItemPath: Boolean(ext.allowItemPath),
+      requireItemPath: Boolean(ext.requireItemPath),
+      allowSpanSuffix: Boolean(ext.allowSpanSuffix),
+      owner: freezeOwner(ext.owner),
+      usesResourceGrant: Boolean(ext.usesResourceGrant)
     }))
   }
   return Object.freeze({
@@ -174,12 +266,41 @@ export const NOTE_KIND = Object.freeze({
   kind: 'note',
   label: '笔记',
   scope: 'session',
-  modelHint: '授权单本笔记指针；longe://note/<bookId>/<noteId> 仅在已授权本会话内按实时授权与纯页面状态解析，严禁脑补未打开内容。',
-  allowItemPath: true
+  modelHint: '授权单本笔记指针；longe://note/<bookId>/<noteId>（可带 :<起>-<止> 码点范围，左闭右开）仅在已授权本会话内按实时授权与纯页面状态解析，严禁脑补未打开内容。',
+  allowItemPath: true,
+  requireItemPath: false,
+  allowSpanSuffix: true,
+  owner: null,
+  usesResourceGrant: true
 })
 
+export function createDengxiaKind(publisherFingerprint = '') {
+  return Object.freeze({
+    kind: 'dengxia',
+    label: '灯下',
+    scope: 'session',
+    modelHint: '灯下书目指针；longe://dengxia/<书>/<卷> 或 longe://dengxia/<书>/<卷>:<起>-<止>（Unicode 码点左闭右开），仅包 ID 为 ai.dengxia.reader 且发布者指纹匹配的应用可解析。',
+    allowItemPath: true,
+    requireItemPath: true,
+    allowSpanSuffix: true,
+    owner: Object.freeze({
+      packageId: DENGXIA_PACKAGE_ID,
+      publisherFingerprint: String(publisherFingerprint ?? ''),
+      displayName: '灯下'
+    }),
+    usesResourceGrant: true
+  })
+}
+
+export const DENGXIA_KIND = createDengxiaKind('')
 export const DEFAULT_REGISTRY = createReferenceRegistry()
 export const NOTE_REGISTRY = createReferenceRegistry([NOTE_KIND])
+
+export function createStandardRegistry({ dengxiaPublisherFingerprint = '' } = {}) {
+  return createReferenceRegistry([NOTE_KIND, createDengxiaKind(dengxiaPublisherFingerprint)])
+}
+
+export const STANDARD_REGISTRY = createStandardRegistry()
 
 export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
   if (typeof raw !== 'string' || raw.length === 0) {
@@ -222,9 +343,24 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
     }
     const itemError = validateIdSegment(parts[2])
     if (itemError) return { ok: false, reference: null, error: itemError }
+    if (spec.allowSpanSuffix) {
+      const { error, volume, span } = parseSpanSuffix(parts[2])
+      if (error) return { ok: false, reference: null, error }
+      return {
+        ok: true,
+        reference: {
+          raw, kind, id: parts[1], slotId: null, itemId: volume, span,
+          isSlotAddress: false, isItemAddress: true, hasSpan: span !== null
+        },
+        error: null
+      }
+    }
     return {
       ok: true,
-      reference: { raw, kind, id: parts[1], slotId: null, itemId: parts[2], isSlotAddress: false, isItemAddress: true },
+      reference: {
+        raw, kind, id: parts[1], slotId: null, itemId: parts[2], span: null,
+        isSlotAddress: false, isItemAddress: true, hasSpan: false
+      },
       error: null
     }
   }
@@ -237,13 +373,22 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
     if (slotError) return { ok: false, reference: null, error: slotError }
     return {
       ok: true,
-      reference: { raw, kind, id: parts[1], slotId: parts[3], itemId: null, isSlotAddress: true, isItemAddress: false },
+      reference: {
+        raw, kind, id: parts[1], slotId: parts[3], itemId: null, span: null,
+        isSlotAddress: true, isItemAddress: false, hasSpan: false
+      },
       error: null
     }
   }
+  if (spec.requireItemPath) {
+    return { ok: false, reference: null, error: 'INVALID_PATH' }
+  }
   return {
     ok: true,
-    reference: { raw, kind, id: parts[1], slotId: null, itemId: null, isSlotAddress: false, isItemAddress: false },
+    reference: {
+      raw, kind, id: parts[1], slotId: null, itemId: null, span: null,
+      isSlotAddress: false, isItemAddress: false, hasSpan: false
+    },
     error: null
   }
 }

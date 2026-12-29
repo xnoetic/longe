@@ -3,8 +3,8 @@
   "longe": "785d23edd53008db8ce755d9ff8e8c5e646aa831",
   "legacy": "7d9f6a6c78c72ac2d0db4843995c2861809e18a4",
   "legacyBehavior": "39163dd30f703a79079e2d2446545cff3c453738",
-  "dsh": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
-  "tag": "dsh-v0.3.0-rc.1",
+  "dsh": "22f5e5ba5fe4990824a6d5101e75d752763d9ac0",
+  "tag": "dsh-v0.4.0-alpha.2",
   "roots": [
     "Longe.Core.Contracts",
     "Longe.Core.Session",
@@ -160,57 +160,57 @@
   "dshFiles": {
     "LICENSE": "c1f7a78e89e4e4dc7b86664c3b3c76eb5eee1785",
     "docs/subsystems/credentials.zh.md": "1aeb209dfbf5be72051cffacc8ba533907c2ef51",
-    "docs/user/guide/index.zh.md": "f14b890c5d00d34c1d078e1b2a03b0d393a8913f",
-    "docs/user/guide/providers.zh.md": "f962bc7fa6aa4c894b81497386df4b750708e765",
-    "package.json": "c23c9b36dce032f5cb497768f45f5b8ff4300f58",
+    "docs/user/guide/index.zh.md": "8174c1bc7df17b050e6716b1e1d7dd0bae7ce4a8",
+    "docs/user/guide/providers.zh.md": "7bcdba3f338dbd3f02c4459d3fb5dcd6917a40b4",
+    "package.json": "dff85c98f9f9db99e4424523a6c2eaa82cf827ee",
     "packages/api/session-controller/tests/session-pending-submissions.client.spec.ts": "09b411ecdf306afbdb308cad3ed712cd75b204da",
-    "packages/bundle/base/cordis.patch.yml": "11f668adbdcebd4c033cab8d17f90c709279a132",
+    "packages/bundle/base/cordis.patch.yml": "fc37512759a12a830bd302f2fd90a492b2dae18e",
     "packages/client/ui-conversation/src/client/input/machine.ts": "8545f964e5f005807f4058424d8bd415048fbffc",
     "packages/client/ui-conversation/tests/submit-machine.client.spec.ts": "785c73ae49781db203a9df2cf2fcd2d7d0b49b00",
-    "packages/client/ui-model-selection/src/client/ModelSelect.tsx": "3cb84c2e132e9cd54cdf2b2451d24d1ca20c0bbe",
-    "packages/compaction/compaction-basic/src/region.ts": "6b5ceca60c8fb3f61417f90176b1772f96686bf2",
-    "packages/compaction/compaction-basic/tests/compaction-loop-repro.spec.ts": "e86f403b12056f9d6c408a0a85578cd8af5b4bc2",
+    "packages/client/ui-model-selection/src/client/ModelSelect.tsx": "520c8d911ffade739e5ff5352f4216d4229fbdc4",
+    "packages/compaction/compaction-basic/src/region.ts": "d5003fd5f71080c7ccadf7792a029cea399ac67f",
+    "packages/compaction/compaction-basic/tests/compaction-loop-repro.spec.ts": "49154a33a4da55d9f940de1f3c90d76b47e5eed8",
     "packages/compaction/compaction/tests/tool-pairing.spec.ts": "3f2cb892bfee4784559d3c50c2d299ea83457237",
     "packages/context/agent-instructions/src/config.ts": "b14dfede84a3fdc89cf75240573eaea0434649c6",
     "packages/context/agent-instructions/src/files.ts": "8c97f3515452cf613eb39e41b0bcb4814206290d",
-    "packages/core/agent-loop/src/agent.ts": "6b8ec17d40d1b3e8c224b27260fb7e5b241763ca",
+    "packages/core/agent-loop/src/agent.ts": "c07836b886c743aa38fff613d7d9e6c8d2535b38",
     "packages/core/agent-loop/src/assistant-stream.ts": "18f5164d96313432f18b0391e543495ddee3a2ed",
-    "packages/core/agent-loop/tests/cancel.spec.ts": "55537d4d9d459c9e30d8e18835556539b7be610e",
+    "packages/core/agent-loop/tests/cancel.spec.ts": "28e51063f1c96b41550d7b44372808bfbd9b8228",
     "packages/core/agent-loop/tests/input-lifecycle.spec.ts": "8d2094231ec2a0573d8fe7541f626cb554b6cda9",
-    "packages/core/agent-loop/tests/loop.spec.ts": "7c2d583ece8e845108c41329a3f46052b9f5fe9a",
+    "packages/core/agent-loop/tests/loop.spec.ts": "7c7b942292ad7f03ca442bc41bacef396ed469f8",
     "packages/core/agent-loop/tests/model.spec.ts": "2cdab5206281e1c520e59abc5814c9277a2b76ec",
-    "packages/core/agent-loop/tests/request-freeze.spec.ts": "7b1ee600c3e2c7ea790c7b6ba48eee41d30c1ed5",
-    "packages/core/agent-loop/tests/resume.spec.ts": "033eec60ad5f30173f983fde4de8d47a55ac13aa",
-    "packages/core/agent-loop/tests/tool-calls.spec.ts": "03da1f4024bbbf0cf95a325ec071964283830176",
-    "packages/core/agent-loop/tests/tool-executors.spec.ts": "94aa58359792835bca61b90a846c50452a930a2f",
-    "packages/core/agent-loop/tests/tool-order.spec.ts": "ef5795a0cddb41e2581da3d552b1862fe1bbe83c",
+    "packages/core/agent-loop/tests/request-freeze.spec.ts": "3a9c1690146e766fc6bdd46e630fa5d6cb90aaa7",
+    "packages/core/agent-loop/tests/resume.spec.ts": "60ccf7a1e190ea69209bffe289d88dc70fba3dca",
+    "packages/core/agent-loop/tests/tool-calls.spec.ts": "632d6aad2592bd5e591c1267ec2496900755ed66",
+    "packages/core/agent-loop/tests/tool-executors.spec.ts": "a1f061defb464df4d2c7abd9021f2fed7dc4714f",
+    "packages/core/agent-loop/tests/tool-order.spec.ts": "fc725b56257f887df4f4ffe19c8de20c2116b444",
     "packages/core/session/src/repair.ts": "bb32f01ca06af2c496fa4c68fed287297e1b7fce",
-    "packages/core/session/src/types.ts": "39237f1b4d807504b1f0fd40e088073598f44f92",
+    "packages/core/session/src/types.ts": "a269c9e65a0ba440d7b3517c31417fe13c281581",
     "packages/core/session/tests/repair.spec.ts": "a0bf48af75f6bb7764c29d5fc37d9a215e296460",
     "packages/core/system-prompt/src/admission.ts": "c20a7d0af9591b90c4e5c0ec17ccb3a198a81a7d",
     "packages/core/system-prompt/tests/admission.spec.ts": "7b219952373fa4733c85e7c113bfdc140f1b47c4",
     "packages/core/tools/src/step.ts": "22b4d3d9bce2c9cfff0bee3ebaeec3bb142006d4",
-    "packages/fs/tool-fs/src/apply-patch.ts": "4051db67037a04aa6d153c4c454c0e99ab7178dd",
+    "packages/fs/tool-fs/src/apply-patch.ts": "36693fd708d8c752f386ae9fa09ca6cc6ee878cf",
     "packages/fs/tool-fs/tests/apply-patch.spec.ts": "bf11aeab728cd933ef9bf32a9ef7763c06351263",
-    "packages/interaction/user-approval/src/index.ts": "2dda47ff1d1a07be83f58d0c2696bd1554fa9edf",
-    "packages/interaction/user-approval/tests/approval.spec.ts": "a775971250c752c0845c5be89f26ed7cc14315fc",
-    "packages/llm/llm-deepseek/tests/stream.spec.ts": "0eb8c8b6d8b030afc82c65b29118422249d62c6a",
-    "packages/llm/llm-retry/src/index.ts": "0844f07248c78e1dfdc79351fd3a34ba3904bb06",
-    "packages/llm/llm-retry/tests/transport-recovery.spec.ts": "452524a3ab79e0702924512a7c6a626b79cf6e38",
+    "packages/interaction/user-approval/src/index.ts": "33e4170b35b851ef79cb4c61b040efc825abcdae",
+    "packages/interaction/user-approval/tests/approval.spec.ts": "3f313a7760c662f9712d24422d93a0cd08613fe0",
+    "packages/llm/llm-deepseek/tests/stream.spec.ts": "a52d46b28cc97f5cdf724a89af2784b1611c5b64",
+    "packages/llm/llm-retry/src/index.ts": "79ee907328120662417272b4ba3a72a052092145",
+    "packages/llm/llm-retry/tests/transport-recovery.spec.ts": "d85860cd132fbbbf08986e595d4385df05afb157",
     "packages/llm/llm/src/retry-policy.ts": "c99b2165ca6249f7f4cf6295401347a4f5ab3e1b",
     "packages/llm/llm/tests/retry-policy.spec.ts": "b5d1ebb2d8c166961905c61d202a470aa9e43972",
-    "packages/plan/plan-mode/src/index.ts": "62e222a203647ddb25d83712bacc5bc7de445a74",
-    "packages/plan/plan-mode/tests/integration.spec.ts": "b3e57bdff7f7e8a2161ad7a95ac1827fca54bed9",
+    "packages/plan/plan-mode/src/index.ts": "b54ac3d50cd0371f8f930e5c972ee9029d3d0b17",
+    "packages/plan/plan-mode/tests/integration.spec.ts": "bfc5031ad70ed69d19d69f2b65b658ea5a66027a",
     "packages/session/session-checkpoint-policy/src/index.ts": "0fc456eb08853b9fe54d0bf9ca3a26c05b4413cf",
     "packages/session/session-checkpoint-policy/tests/crash-recovery.e2e.ts": "d7150bbba4cc19425244cb73e4df45b6553ee251",
     "packages/session/session-persistence-jsonl/tests/lease.two-process.e2e.ts": "b168a3705dc6e65de80299dac7aa096ae6efbb90",
-    "packages/session/session-projection/src/index.ts": "a640015eace00e443e68bd34bfa4329ab57aa0bb",
+    "packages/session/session-projection/src/index.ts": "878d73fc3b2e62ac7d6721d96e5be319f5bc7049",
     "packages/session/session-projection/tests/registry.spec.ts": "0e5d4756ed2bfd759d8793e91656ef7a798f93a3",
-    "packages/session/working-directory/src/index.ts": "cf1840bfb2492cc0d1b008f86d6b59a969dcd364",
-    "packages/session/working-directory/tests/working-directory.spec.ts": "b587de5e09caed8ff2ffc6dbbc6cd8454c1a6e1f",
-    "packages/test-support/agent-loop-testkit/package.json": "5bb8a631ed0a44f3212a446c0efe879aef4582f0",
-    "packages/test-support/llm-mock-server/package.json": "5b3878e688d7ef9fb7400968d8b052abfa67f46a",
-    "packages/util/output-retention/src/index.ts": "9d90d6b7013331662f79eabab1ca1105e9cf22c1",
+    "packages/session/working-directory/src/index.ts": "cc190b0f05715ba1d2168651ee3375d0c6a48cea",
+    "packages/session/working-directory/tests/working-directory.spec.ts": "b1bbc9f5ef77f2e6998d321089af724e23024b63",
+    "packages/test-support/agent-loop-testkit/package.json": "9ff35be24db46820929a0385eedc7c3de78b38a4",
+    "packages/test-support/llm-mock-server/package.json": "d32b17565c6007c971e7a737a52f7009358573fb",
+    "packages/util/output-retention/src/index.ts": "f2bd7da6e86878f059049f63c31071f066f806f6",
     "packages/util/output-retention/tests/output-retention.spec.ts": "e1f5c93d92fe4051c5af6bfed2147e6757e6e69c"
   },
   "comparisons": [
@@ -219,8 +219,8 @@
       "title": "选择项目和模型",
       "owner": 22,
       "sources": [
-        "docs/user/guide/index.zh.md#L5-L23",
-        "packages/client/ui-model-selection/src/client/ModelSelect.tsx#L1-L22",
+        "docs/user/guide/index.zh.md#L5-L33",
+        "packages/client/ui-model-selection/src/client/ModelSelect.tsx#L1-L6",
         "packages/core/agent-loop/tests/model.spec.ts#L32-L78"
       ],
       "expected": "对齐工作区与会话明确选模。无工作区不能发项目任务，无模型能安全留稿。恢复不落到进程当前目录。T01、T12"
@@ -241,9 +241,9 @@
       "title": "一轮多步",
       "owner": 25,
       "sources": [
-        "packages/core/agent-loop/src/agent.ts#L315-L375",
-        "packages/core/agent-loop/src/agent.ts#L569-L589",
-        "packages/core/agent-loop/tests/loop.spec.ts#L95-L230"
+        "packages/core/agent-loop/src/agent.ts#L320-L380",
+        "packages/core/agent-loop/src/agent.ts#L591-L611",
+        "packages/core/agent-loop/tests/loop.spec.ts#L115-L250"
       ],
       "expected": "对齐受理、步骤准入、模型、工具、结果回送、终态。空步骤不花 token。失败已取得的结果保留。限制轮数、调用数、用时及费用，防止空转。T02、T10、T14"
     },
@@ -252,8 +252,8 @@
       "title": "计划与批准",
       "owner": 24,
       "sources": [
-        "packages/plan/plan-mode/src/index.ts#L1-L17",
-        "packages/plan/plan-mode/tests/integration.spec.ts#L99-L110",
+        "packages/plan/plan-mode/src/index.ts#L1-L6",
+        "packages/plan/plan-mode/tests/integration.spec.ts#L100-L111",
         "packages/interaction/user-approval/src/index.ts#L230-L249",
         "packages/interaction/user-approval/tests/approval.spec.ts#L56-L95"
       ],
@@ -266,7 +266,7 @@
       "sources": [
         "packages/core/tools/src/step.ts",
         "packages/core/agent-loop/tests/tool-calls.spec.ts#L128-L267",
-        "packages/core/agent-loop/tests/tool-executors.spec.ts#L129-L193"
+        "packages/core/agent-loop/tests/tool-executors.spec.ts#L130-L194"
       ],
       "expected": "对齐每步固定名称、schema、实现摘要和调用归属，拒绝旧注册，结果按原调用配对。只允许限量并行读取，写入串行。T06、T10、T19"
     },
@@ -286,10 +286,10 @@
       "title": "压缩与换模",
       "owner": 26,
       "sources": [
-        "packages/compaction/compaction-basic/src/region.ts#L350-L376",
-        "packages/compaction/compaction-basic/src/region.ts#L421-L429",
+        "packages/compaction/compaction-basic/src/region.ts#L427-L454",
+        "packages/compaction/compaction-basic/src/region.ts#L652-L679",
         "packages/compaction/compaction/tests/tool-pairing.spec.ts#L78-L144",
-        "packages/compaction/compaction-basic/tests/compaction-loop-repro.spec.ts#L394-L482"
+        "packages/compaction/compaction-basic/tests/compaction-loop-repro.spec.ts#L395-L485"
       ],
       "expected": "对齐保护系统头、近期尾段和工具对，完整保留原日志。目标窗口扣掉输出预留再算。历史变化、摘要不缩小、未闭合调用或权限收缩时丢弃候选，停止并提供手动缩小，不无限再压。T11、T12"
     },
@@ -299,8 +299,8 @@
       "owner": 27,
       "sources": [
         "packages/core/agent-loop/src/assistant-stream.ts#L50-L108",
-        "packages/core/agent-loop/src/agent.ts#L482-L521",
-        "packages/core/agent-loop/tests/loop.spec.ts#L95-L230",
+        "packages/core/agent-loop/src/agent.ts#L513-L552",
+        "packages/core/agent-loop/tests/loop.spec.ts#L115-L250",
         "packages/llm/llm-deepseek/tests/stream.spec.ts#L105-L136"
       ],
       "expected": "对齐开始、增量、结算或放弃。按尝试和序号去重，断线后依据持久事件补齐。取消后部分文字带中断标记，未完成工具参数绝不执行，提交失败不显示成功。T08、T09"
@@ -310,8 +310,8 @@
       "title": "取消与退出",
       "owner": 25,
       "sources": [
-        "packages/core/agent-loop/src/agent.ts#L189-L220",
-        "packages/core/agent-loop/tests/cancel.spec.ts#L155-L298",
+        "packages/core/agent-loop/src/agent.ts#L194-L225",
+        "packages/core/agent-loop/tests/cancel.spec.ts#L155-L376",
         "packages/core/agent-loop/tests/input-lifecycle.spec.ts#L61-L135"
       ],
       "expected": "对齐空闲取消不污染下次，区分申请、等待回收、实际终止。关视图仅解绑，停用撤权。取消、自然结束和销毁竞争只有一个终态，已经发生的效果仍查原回执。T06、T09"
@@ -324,7 +324,7 @@
         "packages/session/session-checkpoint-policy/src/index.ts#L53-L81",
         "packages/session/session-checkpoint-policy/tests/crash-recovery.e2e.ts#L93-L119",
         "packages/session/session-persistence-jsonl/tests/lease.two-process.e2e.ts#L34-L56",
-        "packages/core/agent-loop/tests/resume.spec.ts#L138-L206"
+        "packages/core/agent-loop/tests/resume.spec.ts#L138-L204"
       ],
       "expected": "对齐先落意图、再执行，重启回到唯一会话，第二个写入者被拒绝。仅不完整的可修尾段按明确规则处理，完整段损坏不得当空白。上游硬杀用例跳过 Windows，其他平台单独取证。T07、T15、T18"
     },
@@ -356,7 +356,7 @@
       "title": "投影与可恢复性",
       "owner": 21,
       "sources": [
-        "packages/session/session-projection/src/index.ts#L191-L222",
+        "packages/session/session-projection/src/index.ts#L179-L210",
         "packages/session/session-projection/tests/registry.spec.ts#L258-L304"
       ],
       "expected": "对齐故障键停在最后可证明前缀，不污染其他视图。缺少权限或审批投影时该动作关闭。客户端不泄露私有故障详情。T15、T17"
@@ -366,10 +366,10 @@
       "title": "必要扩展",
       "owner": 20,
       "sources": [
-        "packages/session/working-directory/src/index.ts#L57-L98",
-        "packages/session/working-directory/tests/working-directory.spec.ts#L178-L215",
+        "packages/session/working-directory/src/index.ts#L71-L112",
+        "packages/session/working-directory/tests/working-directory.spec.ts#L401-L438",
         "packages/core/agent-loop/tests/tool-order.spec.ts#L86-L114",
-        "packages/fs/tool-fs/src/apply-patch.ts#L24-L28"
+        "packages/fs/tool-fs/src/apply-patch.ts#L25-L29"
       ],
       "expected": "保留可替换的模型、工具、提示段、压缩器、存储接口及必选工作区。拒绝未声明工具，工作目录不能替代授权根。收窄为本地签名能力。T05、T12、T19"
     }

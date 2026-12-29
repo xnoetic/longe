@@ -24,6 +24,22 @@ internal sealed class BuiltinServices : IApplicationServices
             key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),bytes,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     }
+    // T-55, R-44. Another application that comes with Longe: its signed package, the program that package names,
+    // the identities of its earlier development signatures, and the interfaces the workbench uses of it without
+    // the owner having to agree to each (R-35).
+    internal sealed record Supply(Func<Stream?> Catalog,Func<Stream?>? Program=null,Func<Stream?>? Earlier=null,
+        params string[] Wired);
+    // Source: digest of the sources the program was built from. build/PrepareBundledApp compares it.
+    internal sealed record Parcel(byte[] PublicKey,SignedBundle Bundle,string? Source=null);
+    private static readonly Supply[] Supplies=
+    [
+        // D-78. The skill library.
+        new(()=>Resource("Longe.SkillLibraryCatalog"),()=>Resource("Longe.SkillLibraryProgram"),()=>Resource("Longe.RetiredSkillLibraryIdentities"),ApplicationCenter.LibraryInterface),
+        // M15-5 (#332), M15-8/M15-9 (#333), M15-10 (#338), D-116. Shiye Notes with worker & private directory,
+        // default wired to workbench for longe.resource.read@1, longe.note.capture@1 and longe.resource.write@1 (R-35).
+        new(()=>Resource("Longe.ShiyeCatalog"),()=>Resource("Longe.ShiyeProgram"),()=>Resource("Longe.RetiredShiyeIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.NoteCaptureInterface,Longe.Core.Admission.ResourceWriteInterface)
+    ];
+
     private readonly string homeDir;
     private readonly StorageHealth? storage;
     private readonly RearviewLedger? rearview;
@@ -32,7 +48,10 @@ internal sealed class BuiltinServices : IApplicationServices
     internal Func<IReadOnlyCollection<string>>? RunningApps { get; set; }
     internal Func<string?>? Steward { get; set; }
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers. Only bundled workbench gets it.
+    internal Func<string,long,ILibrarySource>? LibrarySource { get; set; }
     internal Func<string,long,IExternalResourceBridge>? ResourceBridge { get; set; }
+    // M15 #334 (R-56, R-87). Live pointer kind registry bound to registered publisher fingerprints.
+    internal Func<ReferenceRegistry>? ReferenceRegistryProvider { get; set; }
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -100,8 +119,11 @@ internal sealed class BuiltinServices : IApplicationServices
 
     private readonly object storeGate=new();
     private BoundDesk? activeWorkbench;
-    private static readonly HashSet<string> Historical=LoadHistorical();
-    public IReadOnlyList<BundledPackage> Included { get; }=[];
+    private static readonly HashSet<string> Historical=LoadHistorical(()=>Resource("Longe.RetiredWorkbenchIdentities"));
+    private readonly HashSet<string> earlier=new(StringComparer.Ordinal);
+    private readonly HashSet<string> current=new(StringComparer.Ordinal);
+    public IReadOnlyList<BundledPackage> Included { get; }
+    public IReadOnlyList<WiringLink> DefaultWirings { get; }
 
     internal string WorkbenchStore=>Path.Combine(homeDir,"workbench-sessions-v1");
     internal AgentDesk? ActiveWorkbenchDesk { get { lock (storeGate) return activeWorkbench?.Desk; } }
@@ -125,9 +147,10 @@ internal sealed class BuiltinServices : IApplicationServices
     }
 
     internal BuiltinServices(string home,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
-        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health,userInstructionsDir,rearview) { }
+        : this(home,()=>Resource("Longe.BundledCatalog"),health,userInstructionsDir,rearview) { }
 
-    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
+    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null,
+        IReadOnlyList<Supply>? supplies=null)
     {
         homeDir=home;
         storage=health;
@@ -136,42 +159,75 @@ internal sealed class BuiltinServices : IApplicationServices
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
         applications=Path.Combine(home,"applications");
+        var included=new List<BundledPackage>();
         try
         {
-            var assembly=typeof(BuiltinServices).Assembly;
             using var input=openCatalog();
-            if (input==null) return;
-            var signed=JsonSerializer.Deserialize<Distribution>(input,DevelopmentProfile.Json);
-            if (signed is not {PublicKey.Length:>0,Bundle:not null}) return;
-            var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
-            Included=[new(signed.PublicKey,"Longe · 开发版",signed.Bundle,
-                Home:package.Application?.PackageId=="ai.longe.workbench")];
-            // R-22. The signed workbench stands on its own, even if the optional skill proof fails.
-            if (Included[0].Home) (workbench,workbenchDigest)=(package.Owner,package.Digest);
-            var current=assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-                .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
-            using var key=ECDsa.Create();
-            key.ImportSubjectPublicKeyInfo(signed.PublicKey,out _);
-            if (current!=null && current==signed.Editor && signed.EditorSignature!=null &&
-                key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+current),signed.EditorSignature,
-                HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-                editor="1.0.0+"+current.ToLowerInvariant();
-            skillsVerified=workbench!=null && signed.VerifySkills(package,key);
+            if (input!=null && JsonSerializer.Deserialize(input,HostJsonContext.Strict.Distribution) is
+                {PublicKey.Length:>0,Bundle:not null} signed)
+            {
+                var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
+                var first=new BundledPackage(signed.PublicKey,Publisher,signed.Bundle,Home:package.Application?.PackageId=="ai.longe.workbench");
+                included.Add(first);
+                current.Add(package.Owner);
+                // R-22. The signed workbench stands on its own, even if the optional skill proof fails.
+                if (first.Home) (workbench,workbenchDigest)=(package.Owner,package.Digest);
+                var built=typeof(BuiltinServices).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                    .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
+                using var key=ECDsa.Create();
+                key.ImportSubjectPublicKeyInfo(signed.PublicKey,out _);
+                if (built!=null && built==signed.Editor && signed.EditorSignature!=null &&
+                    key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+built),signed.EditorSignature,
+                    HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                    editor="1.0.0+"+built.ToLowerInvariant();
+                skillsVerified=workbench!=null && signed.VerifySkills(package,key);
+            }
         }
-        catch (Exception error) when (error is HostError or JsonException or CryptographicException or
-            InvalidDataException or IOException or ArgumentException or InvalidOperationException)
+        catch (Exception error) when (Unreadable(error))
         {
             // A damaged optional catalogue must not make management, recovery or other apps unavailable.
         }
+        // R-44. Each on its own, so a damaged one is missing alone.
+        var wirings=new List<WiringLink>();
+        foreach (var supply in supplies ?? Supplies)
+        {
+            if (supply.Earlier!=null) earlier.UnionWith(LoadHistorical(supply.Earlier));
+            try
+            {
+                using var input=supply.Catalog();
+                if (input==null || JsonSerializer.Deserialize(input,HostJsonContext.Strict.Parcel) is not
+                    {PublicKey.Length:>0,Bundle:not null} signed) continue;
+                var owner=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey).Owner;
+                if (!current.Add(owner)) continue;
+                included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program)));
+                if (workbench!=null) wirings.AddRange(supply.Wired.Select(name=>new WiringLink(workbench,owner,name)));
+            }
+            catch (Exception error) when (Unreadable(error)) { }
+        }
+        (Included,DefaultWirings)=(included,wirings);
     }
 
-    private static HashSet<string> LoadHistorical()
+    private const string Publisher="Longe · 开发版";
+    private static Stream? Resource(string name)=>typeof(BuiltinServices).Assembly.GetManifestResourceStream(name);
+    private static bool Unreadable(Exception error)=>error is HostError or JsonException or CryptographicException or
+        InvalidDataException or IOException or ArgumentException or InvalidOperationException;
+
+    private static byte[]? ReadProgram(Func<Stream?>? open)
+    {
+        using var input=open?.Invoke();
+        if (input==null) return null;
+        using var bytes=new MemoryStream();
+        input.CopyTo(bytes);
+        return bytes.ToArray();
+    }
+
+    private static HashSet<string> LoadHistorical(Func<Stream?> open)
     {
         try
         {
-            using var input=typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.RetiredWorkbenchIdentities");
+            using var input=open();
             if (input==null) return new(StringComparer.Ordinal);
-            var values=JsonSerializer.Deserialize<string[]>(input,DevelopmentProfile.Json) ?? [];
+            var values=JsonSerializer.Deserialize(input,HostJsonContext.Strict.StringArray) ?? [];
             return new(values.Where(v=>v is {Length:>0}),StringComparer.Ordinal);
         }
         catch (Exception error) when (error is JsonException or IOException)
@@ -182,7 +238,7 @@ internal sealed class BuiltinServices : IApplicationServices
 
     // D-27, D-59. Known public development fixture fingerprints. Export and bundled session
     // history only. No application code, editor capability, grants or approvals are carried.
-    public bool Retired(string identity)=>identity!=workbench && Historical.Contains(identity);
+    public bool Retired(string identity)=>!current.Contains(identity) && (Historical.Contains(identity) || earlier.Contains(identity));
 
     private static string[] Accepted(string identity,IEnumerable<string>? earlier=null)
     {
@@ -203,6 +259,11 @@ internal sealed class BuiltinServices : IApplicationServices
         lock (storeGate) TakeOver(home,fixedStore);
         return fixedStore;
     }
+
+    // R-45. What a bundled application's worker keeps lies in one place of this profile, whichever development
+    // key the application was last signed with. Only what this Host's own catalogue vouches for gets there.
+    public string Place(string home,string identity,string fallback)=>
+        current.Contains(identity) ? Path.Combine(home,"bundled-"+identity.Split('@')[0]+"-v1") : fallback;
 
     private sealed record Candidate(string Sessions,string Key);
 
@@ -228,7 +289,7 @@ internal sealed class BuiltinServices : IApplicationServices
                 OwnerOnlyPath.ValidateFile(identityFile,false);
                 var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
                 if (label.Identity is not {Length: >65 and <=193} identity) continue;
-                if (identity!=workbench && !Retired(identity)) continue;
+                if (identity!=workbench && !Historical.Contains(identity)) continue;
                 if (key!=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))) continue;
                 var sessions=Path.Combine(path,"sessions-v1");
                 if (!PrivateDirectory(sessions)) continue;
@@ -389,11 +450,13 @@ internal sealed class BuiltinServices : IApplicationServices
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
             {Storage=storage==null ? null : new Gate(storage),
+             ReferenceRegistryProvider=currentWorkbench ? ReferenceRegistryProvider : null,
              ReferenceResolver=currentWorkbench && rearview!=null ? ReadPublicReference : null,
              Rearview=rearview==null ? null : new RearviewSinkAdapter(rearview),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null,
              RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
              Steward=currentWorkbench ? ()=>Steward?.Invoke() : null,
+             LibrarySource=currentWorkbench ? LibrarySource?.Invoke(binding.Owner.Key,binding.Generation) : null,
              ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         var bound=new BoundDesk(desk);
@@ -429,9 +492,15 @@ internal sealed class BuiltinServices : IApplicationServices
     {
         private int disposed;
         public object Invoke(string operation,JsonElement input,bool trusted)=>bound.Desk.Invoke(operation,input,trusted);
+        public Task<Func<object>> PrepareLibraryAsync(string operation,JsonElement input)=>bound.Desk.PrepareLibraryAsync(operation,input);
         public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>bound.Desk.SuggestAsync(grant,line,token);
         public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>bound.Desk.UsageAsync(input,token);
+        public Task<object> ConsolidateMemoryAsync(JsonElement input,CancellationToken token)=>
+            bound.Desk.ConsolidateMemoryAsync(input,token);
         public Task<object> ResourceContainersAsync(JsonElement input,CancellationToken token)=>bound.Desk.ResourceContainersHostAsync(input,token);
+        public Task<object> ResourceWriteContainersAsync(JsonElement input,CancellationToken token)=>bound.Desk.ResourceWriteContainersHostAsync(input,token);
+        public Task<object> ResourceWriteDecideAsync(JsonElement input,CancellationToken token)=>bound.Desk.ResourceWriteDecideHostAsync(input,token);
+        public Task<object> ResourceWriteReconcileAsync(JsonElement input,CancellationToken token)=>bound.Desk.ResourceWriteReconcileHostAsync(input,token);
         public Task<object> NoteReferencesAsync(JsonElement input,CancellationToken token)=>bound.Desk.NoteReferencesAsync(input,token);
         public async Task<object> ResolveReferenceAsync(JsonElement input,CancellationToken token)=>await bound.Desk.ResolveReferenceAsync(input,token).ConfigureAwait(false);
         public Task<object> SubmitWithReferencesAsync(JsonElement input,CancellationToken token)=>bound.Desk.SubmitWithReferencesAsync(input,token);

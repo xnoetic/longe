@@ -246,11 +246,9 @@ internal sealed class CrossRoleBudgetLedger(GoLedger ledger)
             var remTok = Math.Max(0, cap.MaxTokens - usedTok);
 
             var validAttempt = !string.IsNullOrWhiteSpace(req.AttemptId) && req.EstimatedInput >= 0 && req.ReservedOutput >= 0;
-            var argsDigest = Wire.Digest(new
-            {
+            var argsDigest = Wire.Digest(new M9ReservationArgs(
                 req.RunId, req.Role, req.ProviderId, req.ModelId, req.Conversation,
-                req.EstimatedInput, req.ReservedOutput
-            });
+                req.EstimatedInput, req.ReservedOutput));
 
             // Idempotent retry on same AttemptId.
             var existing = validAttempt

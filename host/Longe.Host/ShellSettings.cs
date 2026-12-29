@@ -25,7 +25,19 @@ internal sealed record ShellPreferences(
     bool DeskHints=true,
     string Steward="longe",
     // R-50. What the owner does not want to be reminded of again. Marks computed in the window, never a title.
-    string[]? DeskPassed=null);
+    string[]? DeskPassed=null,
+    // R-63. Window layout geometry and right panel width migrated out of browser localStorage.
+    string LayoutNav="left",
+    string LayoutSide="right",
+    int? LayoutNavWidth=null,
+    int LayoutSideWidth=360,
+    int LayoutSideHeight=330,
+    bool LayoutRail=true,
+    bool LayoutTabs=true,
+    int RightPanelWidth=0,
+    // D-103 §9 #10 / R-72: Default-ON desktop update switches synced to the native shell.
+    bool AutoCheckUpdates=true,
+    bool AutoDownloadUpdates=true);
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -46,7 +58,18 @@ internal sealed record ShellPreferencesPatch(
     bool? DeskHints=null,
     string? Steward=null,
     bool StewardConfirmed=false,
-    string? DeskPass=null);
+    string? DeskPass=null,
+    string? LayoutNav=null,
+    string? LayoutSide=null,
+    int? LayoutNavWidth=null,
+    bool ClearLayoutNavWidth=false,
+    int? LayoutSideWidth=null,
+    int? LayoutSideHeight=null,
+    bool? LayoutRail=null,
+    bool? LayoutTabs=null,
+    int? RightPanelWidth=null,
+    bool? AutoCheckUpdates=null,
+    bool? AutoDownloadUpdates=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -64,7 +87,7 @@ internal sealed class ShellSettings(string home)
         {
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(false,0);
-            var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,8192);
+            var value=DevelopmentProfile.Load(home,Name,8192,HostJsonContext.Strict.ShellPreferences);
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
@@ -81,7 +104,7 @@ internal sealed class ShellSettings(string home)
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.ShellPreferences);
             return next;
         }
     }
@@ -125,11 +148,21 @@ internal sealed class ShellSettings(string home)
                 patch.DeskHints ?? current.DeskHints,
                 nextSteward,
                 patch.DeskPass is not { } pass || current.DeskPassed?.Contains(pass)==true ? current.DeskPassed :
-                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass]);
+                    [..(current.DeskPassed ?? []).TakeLast(MaxPassed-1),pass],
+                patch.LayoutNav ?? current.LayoutNav,
+                patch.LayoutSide ?? current.LayoutSide,
+                patch.ClearLayoutNavWidth ? null : patch.LayoutNavWidth ?? current.LayoutNavWidth,
+                patch.LayoutSideWidth ?? current.LayoutSideWidth,
+                patch.LayoutSideHeight ?? current.LayoutSideHeight,
+                patch.LayoutRail ?? current.LayoutRail,
+                patch.LayoutTabs ?? current.LayoutTabs,
+                patch.RightPanelWidth ?? current.RightPanelWidth,
+                patch.AutoCheckUpdates ?? current.AutoCheckUpdates,
+                patch.AutoDownloadUpdates ?? current.AutoDownloadUpdates);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.ShellPreferences);
             return next;
         }
     }
@@ -142,7 +175,7 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             var next=current with {Revision=Math.Max(1,current.Revision),LastCleanupAt=at,LastCleanupBytes=freedBytes};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.ShellPreferences);
         }
     }
 
@@ -175,6 +208,10 @@ internal sealed class ShellSettings(string home)
         a.WorktreeQuietMinutes==b.WorktreeQuietMinutes &&
         a.DeskStyle==b.DeskStyle && a.DeskOpen==b.DeskOpen && a.DeskHints==b.DeskHints && a.Steward==b.Steward &&
         (a.DeskPassed ?? []).SequenceEqual(b.DeskPassed ?? []) &&
+        a.LayoutNav==b.LayoutNav && a.LayoutSide==b.LayoutSide && a.LayoutNavWidth==b.LayoutNavWidth &&
+        a.LayoutSideWidth==b.LayoutSideWidth && a.LayoutSideHeight==b.LayoutSideHeight &&
+        a.LayoutRail==b.LayoutRail && a.LayoutTabs==b.LayoutTabs && a.RightPanelWidth==b.RightPanelWidth &&
+        a.AutoCheckUpdates==b.AutoCheckUpdates && a.AutoDownloadUpdates==b.AutoDownloadUpdates &&
         a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
 
     private static bool Valid(ShellPreferences value) =>
@@ -185,6 +222,12 @@ internal sealed class ShellSettings(string home)
         value.WorktreeQuietMinutes is >=Longe.Agent.WorktreeAutoCleanup.MinQuietMinutes and <=Longe.Agent.WorktreeAutoCleanup.MaxQuietMinutes &&
         value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo" &&
         value.Steward is "longe" or "codex" or "claude" or "pi" &&
+        value.LayoutNav is "left" or "right" &&
+        value.LayoutSide is "left" or "right" &&
+        value.LayoutNavWidth is null or (>=144 and <=1024) &&
+        value.LayoutSideWidth is >=144 and <=1024 &&
+        value.LayoutSideHeight is >=144 and <=1024 &&
+        value.RightPanelWidth is 0 or (>=240 and <=820) &&
         (value.DeskPassed==null || value.DeskPassed.Length<=MaxPassed &&
             value.DeskPassed.All(p=>p is {Length:14} && p.All(char.IsAsciiHexDigitLower))) &&
         (value.UserInstructionsDir==null || (value.UserInstructionsDir.Length<=1024 &&
@@ -210,7 +253,7 @@ internal sealed class RailSettings(string home)
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName))
                 return new("project","updated","hide",[],[],0);
-            var value=DevelopmentProfile.Load<RailView>(home,Name,1024*1024);
+            var value=DevelopmentProfile.Load(home,Name,1024*1024,HostJsonContext.Strict.RailView);
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
@@ -225,7 +268,7 @@ internal sealed class RailSettings(string home)
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.RailView);
             return next;
         }
     }
@@ -264,7 +307,7 @@ internal sealed class RailGroupSettings(string home)
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName))
                 return new([],0);
             RailGroupView value;
-            try { value=DevelopmentProfile.Load<RailGroupView>(home,Name,256*1024); }
+            try { value=DevelopmentProfile.Load(home,Name,256*1024,HostJsonContext.Strict.RailGroupView); }
             catch (System.Text.Json.JsonException) { throw new HostError("READ_ONLY"); }
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
@@ -280,7 +323,7 @@ internal sealed class RailGroupSettings(string home)
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (input.CollapsedGroups.SequenceEqual(current.CollapsedGroups)) return current;
             var next=input with {Revision=current.Revision+1};
-            DevelopmentProfile.Store(home,Name,next);
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.RailGroupView);
             return next;
         }
     }

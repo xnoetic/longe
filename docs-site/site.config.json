@@ -33,7 +33,8 @@
     "marker": "sym:",
     "sourceDirs": [
       "../formal/Formal",
-      "../host"
+      "../host",
+      "../runtime/reuse/src/Longe.Skill.Worker"
     ],
     "extensions": [
       ".cs",

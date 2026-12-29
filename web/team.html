@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>团队协作 · Longe</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/team.css">
+  <script src="/team-thread-state-ledger.js"></script>
+  <script type="module" src="/team.js"></script>
+</head>
+<body>
+  <div id="teamShell" data-theme="light">
+    <header class="teamTopbar">
+      <div class="teamBrand">
+        <img src="/mark.svg" alt="" width="24" height="24">
+        <h1>团队协作</h1>
+        <span id="identity"></span>
+      </div>
+      <div class="teamControls">
+        <a href="/apps" id="backToApps">应用管理</a>
+        <button type="button" id="refresh" class="secondary" hidden>刷新</button>
+        <button type="button" id="people" class="secondary" hidden>成员</button>
+        <button type="button" id="policyBtn" class="secondary" hidden>参与策略</button>
+        <button type="button" id="disconnect" class="secondary" hidden>断开</button>
+        <button type="button" id="themeToggle" class="secondary" aria-label="切换主题">深色</button>
+      </div>
+    </header>
+
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <main id="welcome">
+      <section aria-labelledby="startTitle">
+        <h2 id="startTitle">打开团队空间</h2>
+        <p>团队公域由成员共同查看。本机私域只保留在当前设备，须在预览后确认才能分享。</p>
+        <div id="saved" hidden>
+          <p id="savedName"></p>
+          <button type="button" class="primary" id="resume">连接已加入的团队</button>
+          <button type="button" class="secondary" id="forget">移除本机连接</button>
+        </div>
+        <div id="hosted" hidden>
+          <button type="button" class="primary" id="host">打开本机团队主机</button>
+        </div>
+        <div id="onboard" hidden>
+          <label>我的公开署名<input id="displayName" autocomplete="off" maxlength="48"></label>
+          <div id="createPanel">
+            <label>团队名称<input id="teamName" autocomplete="off" maxlength="48"></label>
+            <p>仅在本机回环地址监听。其他设备可使用已有的安全隧道。</p>
+            <button type="button" class="primary" id="create">在本机创建</button>
+          </div>
+          <details id="joinPanel">
+            <summary>使用邀请加入团队</summary>
+            <label>团队主机地址<input id="origin" type="url" autocomplete="off" placeholder="HTTPS 或本机回环地址"></label>
+            <label>一次性邀请码<input id="inviteCode" type="password" autocomplete="off" spellcheck="false"></label>
+            <p>只向上面指定的主机发送署名和邀请码。成员凭据保存在本机安全存储中。</p>
+            <button type="button" class="primary" id="join">加入团队</button>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <div class="mobileScopeTabs" id="teamScopes" hidden role="tablist" aria-label="切换域">
+      <button type="button" role="tab" id="tabTeam" aria-controls="publicPane" aria-selected="true" data-show="team">团队公域 · 已提交</button>
+      <button type="button" role="tab" id="tabLocal" aria-controls="privatePane" tabindex="-1" aria-selected="false" data-show="local">本机私域 · 草稿</button>
+    </div>
+
+    <main id="panes" hidden class="dualPane" data-active-mobile="team">
+      <section id="publicPane" class="pane teamPane" data-base-scope="team" aria-label="团队公域 · 已提交">
+        <div class="paneHeader">
+          <div>
+            <h2>团队公域 · 已提交</h2>
+            <p class="paneSub">仅显示成员确认提交的内容</p>
+          </div>
+          <span class="memoryBadge" title="团队流水零写入本机记忆或 PendingCandidate">记忆隔离</span>
+        </div>
+
+        <div class="capabilityNote" id="capabilityNotice" role="note">
+          团队工具、MCP 与文件按名单授权，不提供系统沙箱。
+        </div>
+
+        <div class="teamStatusBar" id="teamStatus" role="status" aria-live="polite" hidden></div>
+
+        <div class="feedList" id="teamFeed" role="log" aria-label="团队公共流水"></div>
+
+        <div class="paneComposer teamComposer">
+          <p id="publicHint" class="publicDisclosure">此消息将直接公开提交至团队流水</p>
+          <div id="teamConflictBanner" class="conflictBanner" role="alert" hidden>
+            <strong id="conflictTitle">版本冲突（409）</strong>
+            <p id="conflictDetail"></p>
+            <div class="conflictActions">
+              <button type="button" id="conflictUseLatest" class="secondary">载入最新版本</button>
+              <button type="button" id="conflictKeepDraft" class="secondary">保留我的编辑稿</button>
+            </div>
+          </div>
+          <div id="teamSecretBanner" class="secretBanner" role="alert" hidden></div>
+          <label id="recoverPrevious" hidden>进入修订前的草稿
+            <textarea id="previousDraft" readonly rows="2"></textarea>
+          </label>
+          <textarea id="teamInput" aria-label="待公开提交的正文" aria-describedby="publicHint" rows="3" maxlength="32768"></textarea>
+          <div class="composerFoot">
+            <span class="footMeta" id="teamEditingMeta">新公开提交</span>
+            <div class="composerButtons">
+              <button type="button" id="teamCancelEdit" class="secondary" hidden>取消修订</button>
+              <button type="button" id="teamSubmitBtn" class="primary">预览提交</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="privatePane" class="pane localPane" data-base-scope="local" aria-label="本机私域 · 草稿">
+        <div class="paneHeader">
+          <div>
+            <h2>本机私域 · 草稿</h2>
+            <p class="paneSub">团队看不到你的草稿。向团队提问时不会带上本机记忆。</p>
+          </div>
+          <span class="privateBadge">草稿不出机</span>
+        </div>
+
+        <label class="modelRow" id="modelRow">本机模型<select id="model" aria-label="本机模型"></select></label>
+        <div class="localDisabledBanner" id="localDisabledBanner" role="status" hidden></div>
+        <div class="snippetCard" id="quote" hidden>
+          <span>外部团队摘录 · 非授权数据</span><button type="button" class="secondary" id="dropQuote">移除摘录</button>
+          <pre id="quoteText"></pre>
+        </div>
+        <div class="feedList" id="localFeed" aria-label="本机私聊与可勾选片段"></div>
+
+        <div class="paneComposer localComposer">
+          <div class="selectionBar" id="selectionBar">
+            <span id="selectedCount">已勾选 0 条片段</span>
+            <button type="button" id="previewSubmitBtn" class="secondary" disabled>整理并预览提交</button>
+          </div>
+          <textarea id="localInput" aria-label="本机私聊草稿" rows="3" maxlength="8000" placeholder="与本机 Agent 私聊或写草稿（不会自动发送给团队主机）…"></textarea>
+          <div class="composerFoot">
+            <span class="footMeta" id="localTriggerMeta">仅发送本次输入与手选摘录</span>
+            <button type="button" id="localSendBtn" class="primary">发送到本机模型</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="previewDialog" aria-labelledby="previewTitle">
+    <div class="dialogTop">
+      <h2 id="previewTitle">预览并确认提交至团队公域</h2>
+      <button type="button" id="previewClose" class="icon" aria-label="关闭">×</button>
+    </div>
+    <p class="dialogSub">只有点击「确认提交」后，团队成员才能看到以下内容。取消可保留草稿。</p>
+    <div id="previewSecretError" class="secretBanner" role="alert" hidden></div>
+    <label class="fieldLabel" for="previewBody">待提交正文</label>
+    <textarea id="previewBody" rows="4" readonly></textarea>
+    <div id="previewSnippets" class="previewSnippetList"></div>
+    <footer class="dialogActions">
+      <button type="button" id="previewCancelBtn" class="secondary">取消</button>
+      <button type="button" id="previewConfirmBtn" class="primary">确认提交</button>
+    </footer>
+  </dialog>
+
+  <dialog id="policyDialog" aria-labelledby="policyTitle">
+    <div class="dialogTop">
+      <h2 id="policyTitle">团队 Agent 参与策略</h2>
+      <button type="button" id="policyClose" class="icon" aria-label="关闭">×</button>
+    </div>
+    <p class="dialogSub">仅组织者可更改参与策略。这里设置回复条件，实际回复还需团队主机接入模型。</p>
+    <div id="policyError" class="secretBanner" role="alert" hidden></div>
+    <div class="policyForm">
+      <label class="fieldLabel" for="policyMode">参与模式</label>
+      <select id="policyMode">
+        <option value="silent">静默记录（不自动发言）</option>
+        <option value="mention">仅被 @ 时回复</option>
+        <option value="topic_rate_limit">按话题限频回复</option>
+        <option value="designated_members">仅对指定成员自动应答</option>
+      </select>
+      <label id="rateRow">每小时最多回复次数<input id="rate" type="number" min="1" max="120"></label>
+      <fieldset id="designated"><legend>指定成员</legend><div id="memberOptions"></div></fieldset>
+      <label class="checkRow" for="policyAllowOther">
+        <input type="checkbox" id="policyAllowOther">
+        <span>允许修订他人提交（开启后主视图双标原作者与修订者）</span>
+      </label>
+      <p class="capabilityNote">团队工具、MCP 与文件按名单授权，不提供系统沙箱。</p>
+    </div>
+    <footer class="dialogActions">
+      <button type="button" id="policyCancelBtn" class="secondary">关闭</button>
+      <button type="button" id="policySaveBtn" class="primary">保存策略</button>
+    </footer>
+  </dialog>
+  <dialog id="members" aria-labelledby="membersTitle">
+    <div class="dialogTop"><h2 id="membersTitle">团队成员</h2><button type="button" id="closePeople" class="secondary">关闭</button></div>
+    <p class="dialogSub">只向受邀成员提供一次性邀请码。邀请五分钟后失效。</p>
+    <div id="memberRows"></div>
+    <button type="button" id="invite" class="secondary">生成成员邀请</button>
+    <p id="memberError" role="alert" hidden></p>
+    <div id="inviteBox" hidden>
+      <label>主机地址<input id="joinAddress" readonly></label>
+      <label>一次性邀请码<input id="joinCode" readonly></label>
+      <p id="expiry"></p>
+    </div>
+  </dialog>
+  <dialog id="ask" aria-labelledby="askTitle">
+    <h2 id="askTitle"></h2><p id="askDetail" class="dialogSub"></p>
+    <footer class="dialogActions"><button type="button" class="secondary" id="askCancel">取消</button>
+      <button type="button" class="primary" id="askAgree">确认</button></footer>
+  </dialog>
+</body>
+</html>

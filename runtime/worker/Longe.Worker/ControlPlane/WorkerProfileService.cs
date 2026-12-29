@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Auth;
 using Longe.Worker.Policy;
 using Longe.Worker.Sessions;
@@ -22,7 +23,9 @@ public sealed record ProfileProposalRequest(
     IReadOnlyList<string>? AllowedModelAliases = null,
     IReadOnlyList<string>? EnabledToolNames = null,
     string? Layer0SafetyBaseOverride = null,
-    bool ClearLayer0 = false);
+    bool ClearLayer0 = false,
+    PhishingDefenseMode? PhishingDefenseMode = null,
+    bool? ExternalZeroPermission = null);
 
 public sealed record RollbackProfileRequest(long? TargetRevision = null);
 
@@ -104,7 +107,7 @@ public sealed class WorkerProfileService
         var defaultAliases = (await modelPool.ListVisibleAliasesForDataPlaneAsync(tenantId, ct).ConfigureAwait(false))
             .Select(a => a.AliasId)
             .ToArray();
-        var digest = ComputeProfileDigest(string.Empty, new Dictionary<string, string>(), null, defaultAliases, null);
+        var digest = ComputeProfileDigest(string.Empty, new Dictionary<string, string>(), null, defaultAliases, null, PhishingDefenseMode.Off, false);
         return new WorkerAgentProfileRecord(
             TenantId: tenantId,
             ProfileId: id,
@@ -115,7 +118,9 @@ public sealed class WorkerProfileService
             AllowedModelAliases: defaultAliases,
             EnabledToolNames: null,
             ContentDigest: digest,
-            UpdatedAtUtc: clock.GetUtcNow());
+            UpdatedAtUtc: clock.GetUtcNow(),
+            PhishingDefenseMode: PhishingDefenseMode.Off,
+            ExternalZeroPermission: false);
     }
 
     private async Task<WorkerAgentProfileRecord> GetPublishBaseAsync(string tenantId, string profileId, CancellationToken ct) =>
@@ -144,6 +149,9 @@ public sealed class WorkerProfileService
 
         var current = await GetPublishBaseAsync(tenantId, NormalizeId(profileId), ct).ConfigureAwait(false);
         var merged = MergeProposal(current, proposal);
+        var phishingCheck = ValidatePhishingDefensePolicy(merged);
+        if (!phishingCheck.Succeeded)
+            return ServiceOutcome<ProfilePreviewResponse>.Fail(phishingCheck.StatusCode, phishingCheck.ErrorCode!, phishingCheck.ErrorMessage!);
 
         var capacity = await EvaluateCapacityAsync(
             tenantId,
@@ -183,6 +191,9 @@ public sealed class WorkerProfileService
         var id = NormalizeId(profileId);
         var current = await GetPublishBaseAsync(tenantId, id, ct).ConfigureAwait(false);
         var merged = MergeProposal(current, proposal);
+        var phishingCheck = ValidatePhishingDefensePolicy(merged);
+        if (!phishingCheck.Succeeded)
+            return ServiceOutcome<ProfilePublishResponse>.Fail(phishingCheck.StatusCode, phishingCheck.ErrorCode!, phishingCheck.ErrorMessage!);
 
         var capacity = await EvaluateCapacityAsync(
             tenantId,
@@ -214,7 +225,9 @@ public sealed class WorkerProfileService
             merged.WhiteLabelVariables,
             merged.AlwaysOnSkillIds,
             merged.AllowedModelAliases,
-            merged.EnabledToolNames);
+            merged.EnabledToolNames,
+            merged.PhishingDefenseMode,
+            merged.ExternalZeroPermission);
 
         var profile = new WorkerAgentProfileRecord(
             TenantId: tenantId,
@@ -226,7 +239,9 @@ public sealed class WorkerProfileService
             AllowedModelAliases: merged.AllowedModelAliases,
             EnabledToolNames: merged.EnabledToolNames,
             ContentDigest: digest,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            PhishingDefenseMode: merged.PhishingDefenseMode,
+            ExternalZeroPermission: merged.ExternalZeroPermission);
 
         var revRecord = new WorkerProfileRevisionRecord(
             TenantId: tenantId,
@@ -238,7 +253,9 @@ public sealed class WorkerProfileService
             AllowedModelAliases: merged.AllowedModelAliases,
             EnabledToolNames: merged.EnabledToolNames,
             ContentDigest: digest,
-            CreatedAtUtc: now);
+            CreatedAtUtc: now,
+            PhishingDefenseMode: merged.PhishingDefenseMode,
+            ExternalZeroPermission: merged.ExternalZeroPermission);
 
         await store.PublishAgentProfileRevisionAsync(profile, revRecord, ct).ConfigureAwait(false);
 
@@ -259,7 +276,9 @@ public sealed class WorkerProfileService
                 revision = nextRev,
                 digest,
                 allowedModelAliases = merged.AllowedModelAliases,
-                alwaysOnSkillCount = merged.AlwaysOnSkillIds.Count
+                alwaysOnSkillCount = merged.AlwaysOnSkillIds.Count,
+                phishingDefenseMode = merged.PhishingDefenseMode.ToString(),
+                externalZeroPermission = merged.ExternalZeroPermission
             }, CoreDigest.Json),
             CreatedAtUtc: now), ct).ConfigureAwait(false);
 
@@ -291,7 +310,9 @@ public sealed class WorkerProfileService
             WhiteLabelVariables: historical.WhiteLabelVariables,
             AlwaysOnSkillIds: historical.AlwaysOnSkillIds,
             AllowedModelAliases: historical.AllowedModelAliases,
-            EnabledToolNames: historical.EnabledToolNames);
+            EnabledToolNames: historical.EnabledToolNames,
+            PhishingDefenseMode: historical.PhishingDefenseMode,
+            ExternalZeroPermission: historical.ExternalZeroPermission);
 
         // R-4 §4: Rollback publishes historical content as a NEW monotonic revision (never overwrites history).
         return await PublishAsync(tenantId, id, proposal, actor, ct).ConfigureAwait(false);
@@ -495,6 +516,28 @@ public sealed class WorkerProfileService
         }
     }
 
+    // R-14 §1: External/zero-permission profiles MUST explicitly enforce Block mode.
+    private static ServiceOutcome<bool> ValidatePhishingDefensePolicy(MergedProfile merged)
+    {
+        if (!Enum.IsDefined(merged.PhishingDefenseMode))
+        {
+            return ServiceOutcome<bool>.Fail(
+                StatusCodes.Status400BadRequest,
+                "INVALID_PHISHING_DEFENSE_MODE",
+                "钓鱼防御策略取值非法，仅支持 off、warnConfirm 或 block（R-14）。");
+        }
+
+        if (merged.ExternalZeroPermission && merged.PhishingDefenseMode != PhishingDefenseMode.Block)
+        {
+            return ServiceOutcome<bool>.Fail(
+                StatusCodes.Status400BadRequest,
+                "PHISHING_BLOCK_REQUIRED",
+                "对外或零权限 Profile 必须强制设置 phishingDefenseMode=block（R-14）。");
+        }
+
+        return ServiceOutcome<bool>.Ok(true);
+    }
+
     // An omitted list keeps the previous revision's; the first publish starts from none, never from "unrestricted" (R-4).
     private static MergedProfile MergeProposal(WorkerAgentProfileRecord current, ProfileProposalRequest proposal) =>
         new(
@@ -504,21 +547,27 @@ public sealed class WorkerProfileService
                 : new Dictionary<string, string>(current.WhiteLabelVariables, StringComparer.Ordinal),
             AlwaysOnSkillIds: proposal.AlwaysOnSkillIds is not null ? [..proposal.AlwaysOnSkillIds] : [..current.AlwaysOnSkillIds ?? []],
             AllowedModelAliases: proposal.AllowedModelAliases is not null ? [..proposal.AllowedModelAliases] : [..current.AllowedModelAliases],
-            EnabledToolNames: proposal.EnabledToolNames is not null ? [..proposal.EnabledToolNames] : [..current.EnabledToolNames ?? []]);
+            EnabledToolNames: proposal.EnabledToolNames is not null ? [..proposal.EnabledToolNames] : [..current.EnabledToolNames ?? []],
+            PhishingDefenseMode: proposal.PhishingDefenseMode ?? current.PhishingDefenseMode,
+            ExternalZeroPermission: proposal.ExternalZeroPermission ?? current.ExternalZeroPermission);
 
     private static string ComputeProfileDigest(
         string layer1Prompt,
         IReadOnlyDictionary<string, string> whiteLabelVars,
         IReadOnlyList<string>? alwaysOnSkills,
         IReadOnlyList<string> allowedAliases,
-        IReadOnlyList<string>? enabledTools) =>
+        IReadOnlyList<string>? enabledTools,
+        PhishingDefenseMode phishingDefenseMode,
+        bool externalZeroPermission) =>
         CoreDigest.ObjectSha256(new
         {
             layer1Prompt,
             whiteLabelVars = whiteLabelVars.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToArray(),
             alwaysOnSkills,
             allowedAliases,
-            enabledTools
+            enabledTools,
+            phishingDefenseMode,
+            externalZeroPermission
         });
 
     private static string BuildUnifiedDiff(WorkerAgentProfileRecord before, MergedProfile after)
@@ -546,6 +595,16 @@ public sealed class WorkerProfileService
         AppendListDiff(sb, "alwaysOnSkillIds", before.AlwaysOnSkillIds, after.AlwaysOnSkillIds);
         AppendListDiff(sb, "allowedModelAliases", before.AllowedModelAliases, after.AllowedModelAliases);
         AppendListDiff(sb, "enabledToolNames", before.EnabledToolNames, after.EnabledToolNames);
+        if (before.PhishingDefenseMode != after.PhishingDefenseMode)
+        {
+            sb.Append("- phishingDefenseMode: ").AppendLine(before.PhishingDefenseMode.ToString());
+            sb.Append("+ phishingDefenseMode: ").AppendLine(after.PhishingDefenseMode.ToString());
+        }
+        if (before.ExternalZeroPermission != after.ExternalZeroPermission)
+        {
+            sb.Append("- externalZeroPermission: ").AppendLine(before.ExternalZeroPermission ? "true" : "false");
+            sb.Append("+ externalZeroPermission: ").AppendLine(after.ExternalZeroPermission ? "true" : "false");
+        }
         return sb.ToString().TrimEnd();
     }
 
@@ -562,5 +621,7 @@ public sealed class WorkerProfileService
         Dictionary<string, string> WhiteLabelVariables,
         IReadOnlyList<string> AlwaysOnSkillIds,
         IReadOnlyList<string> AllowedModelAliases,
-        IReadOnlyList<string> EnabledToolNames);
+        IReadOnlyList<string> EnabledToolNames,
+        PhishingDefenseMode PhishingDefenseMode,
+        bool ExternalZeroPermission);
 }

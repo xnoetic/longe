@@ -122,9 +122,9 @@ public sealed class LiupeiHarnessTests
         Assert.Equal("entered",f.Route);
         Assert.NotNull(f.Harness);
         // Deterministic offline replay: identical output byte-for-byte.
-        Assert.Equal(Wire.Text(f),Wire.Text(Run(TongguanTable())));
+        Assert.Equal(TestWire.Text(f),TestWire.Text(Run(TongguanTable())));
         // R-20: raw evidence text must never leak into journaled MethodFact/HarnessFact.
-        Assert.DoesNotContain("抢占",Wire.Text(f));
+        Assert.DoesNotContain("抢占",TestWire.Text(f));
         // R-29: 8 explicit steps + isolated hypothesis check.
         Assert.Equal(8,f.Harness!.EightSteps.Length);
         Assert.Equal(["立问","起局","定位","取用","论势","成破救","发用","断与验"],
@@ -189,7 +189,7 @@ public sealed class LiupeiHarnessTests
             var seed="seed-"+i;
             var d=Run(ContrastTieTable(),new(LiupeiToggles.AllOn,seed));
             Assert.True(d.Harness!.Contrast!.GroupDApplied);
-            Assert.Equal(Wire.Text(d),Wire.Text(Run(ContrastTieTable(),new(LiupeiToggles.AllOn,seed))));
+            Assert.Equal(TestWire.Text(d),TestWire.Text(Run(ContrastTieTable(),new(LiupeiToggles.AllOn,seed))));
             if (d.Harness.Contrast.ChosenId=="cell-x") pickXSeed??=seed;
             if (d.Harness.Contrast.ChosenId=="cell-y") pickYSeed??=seed;
         }

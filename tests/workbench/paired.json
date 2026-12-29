@@ -108,11 +108,14 @@
   },
   "A10": {
     "input": {
-      "question": "在发出请求的瞬间记下状态"
+      "question": "在发出请求的瞬间记下状态",
+      "crashedQuestion": "崩溃未恢复的第二轮"
     },
     "facts": {
       "recordedBeforeDispatch": true,
-      "requests": 1
+      "requests": 1,
+      "forkOmitsUnrecoveredTurn": true,
+      "forkRejectsOnlyUnrecoveredTurn": true
     }
   },
   "A11": {

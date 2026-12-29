@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Longe.Agent;
 
@@ -40,8 +41,8 @@ internal static class Dialogue
         +"需要横向对比 2 到 3 个架构或实现方向时，可在 "+Ask+" 中设 layout=\"compare\"，逐项写明核心做法、反例、主要代价与淘汰条件。"
         +"不要索取密码或密钥，也不要用提问代替计划确认或写入批准，用户的回答不是批准。";
 
-    private sealed record TodoArgs(JsonElement Items);
-    private sealed record AskArgs(AskItem[] Questions);
+    internal sealed record TodoArgs(JsonElement Items);
+    internal sealed record AskArgs(AskItem[] Questions);
 
     private static ModelError Invalid()=>new("INVALID_TOOL_ARGUMENTS",true);
     private static bool Short(string? text,int max)=>!string.IsNullOrWhiteSpace(text) && text.Length<=max && !text.Contains('\0');
@@ -67,7 +68,7 @@ internal static class Dialogue
                 using var inner=JsonDocument.Parse(raw.GetString()!,new JsonDocumentOptions { MaxDepth=4,AllowDuplicateProperties=false });
                 raw=inner.RootElement.Clone();
             }
-            var list=raw.Deserialize<TodoItem[]>(Wire.Json);
+            var list=raw.Deserialize(AgentJsonContext.Strict.TodoItemArray);
             if (list is not {Length:<=40})
             {
                 error="update_todos 的 items 须为数组且不超过 40 项。";
@@ -330,67 +331,81 @@ internal static class Dialogue
         return text.ToString();
     }
 
-    internal static object? Schema(string name)
+    internal static JsonObject? Schema(string name)
     {
-        object Text(string about)=>new {type="string",description=about};
+        static JsonObject Text(string about)=>new() { ["type"]="string", ["description"]=about };
+        static JsonArray StrArr(params string[] values)=>new(values.Select(v=>(JsonNode)JsonValue.Create(v)!).ToArray());
         return name switch
         {
-            Todo=>new
+            Todo=>new JsonObject
             {
-                type="object",additionalProperties=false,required=new[]{"items"},
-                properties=new
+                ["type"]="object",
+                ["additionalProperties"]=false,
+                ["required"]=StrArr("items"),
+                ["properties"]=new JsonObject
                 {
-                    items=new
+                    ["items"]=new JsonObject
                     {
-                        type="array",description="完整清单，每次提交都会整体替换上一份",
-                        items=new
+                        ["type"]="array",
+                        ["description"]="完整清单，每次提交都会整体替换上一份",
+                        ["items"]=new JsonObject
                         {
-                            type="object",additionalProperties=false,required=new[]{"text","status"},
-                            properties=new
+                            ["type"]="object",
+                            ["additionalProperties"]=false,
+                            ["required"]=StrArr("text","status"),
+                            ["properties"]=new JsonObject
                             {
-                                text=Text("这一项要做什么"),
-                                status=new {type="string",@enum=States}
+                                ["text"]=Text("这一项要做什么"),
+                                ["status"]=new JsonObject { ["type"]="string", ["enum"]=StrArr(States) }
                             }
                         }
                     }
                 }
             },
-            Ask=>new
+            Ask=>new JsonObject
             {
-                type="object",additionalProperties=false,required=new[]{"questions"},
-                properties=new
+                ["type"]="object",
+                ["additionalProperties"]=false,
+                ["required"]=StrArr("questions"),
+                ["properties"]=new JsonObject
                 {
-                    questions=new
+                    ["questions"]=new JsonObject
                     {
-                        type="array",description="一到四个问题；layout=\"compare\" 时至多一组单选对比问题",
-                        items=new
+                        ["type"]="array",
+                        ["description"]="一到四个问题；layout=\"compare\" 时至多一组单选对比问题",
+                        ["items"]=new JsonObject
                         {
-                            type="object",additionalProperties=false,required=new[]{"question"},
-                            properties=new
+                            ["type"]="object",
+                            ["additionalProperties"]=false,
+                            ["required"]=StrArr("question"),
+                            ["properties"]=new JsonObject
                             {
-                                question=Text("一个具体的问题"),
-                                shortLabel=Text("可选，2 到 6 字短标题，用于多题步进导航（≤ 16 字）"),
-                                layout=new {type="string",@enum=new[]{"default","compare"},description="展示模式：default 为选择题访谈，compare 为 2 到 3 个候选方案的横向结构化对比"},
-                                options=new
+                                ["question"]=Text("一个具体的问题"),
+                                ["shortLabel"]=Text("可选，2 到 6 字短标题，用于多题步进导航（≤ 16 字）"),
+                                ["layout"]=new JsonObject { ["type"]="string", ["enum"]=StrArr("default","compare"), ["description"]="展示模式：default 为选择题访谈，compare 为 2 到 3 个候选方案的横向结构化对比" },
+                                ["options"]=new JsonObject
                                 {
-                                    type="array",description="二到八个候选（compare 模式下必须为 2 到 3 个）。用户总能另外填写，不要加「其他」",
-                                    items=new
+                                    ["type"]="array",
+                                    ["description"]="二到八个候选（compare 模式下必须为 2 到 3 个）。用户总能另外填写，不要加「其他」",
+                                    ["items"]=new JsonObject
                                     {
-                                        type="object",additionalProperties=false,required=new[]{"label"},
-                                        properties=new
+                                        ["type"]="object",
+                                        ["additionalProperties"]=false,
+                                        ["required"]=StrArr("label"),
+                                        ["properties"]=new JsonObject
                                         {
-                                            label=Text("候选或方案名称（compare 模式 ≤ 60 字）"),
-                                            detail=Text("选它意味着什么 / 核心做法（≤ 300 字，compare 模式必填）"),
-                                            counterexample=Text("反例：选这个选项可能造成的不良后果或翻车场景（每项均建议填写，≤ 240 字）"),
-                                            tradeOff=Text("主要代价或放弃了什么（compare 模式必填，≤ 240 字）"),
-                                            rejectWhen=Text("什么条件下应淘汰此方案（compare 模式必填，≤ 240 字）"),
-                                            scopeHint=Text("预计影响面（可选，≤ 160 字）"),
-                                            recommended=new {type="boolean",description="是否为推荐默认选项（每题至多 1 项，default 与 compare 模式均可用）"},
-                                            recommendReason=Text("推荐理由（recommended=true 时填写，compare 模式必填，≤ 160 字）")
+                                            ["label"]=Text("候选或方案名称（compare 模式 ≤ 60 字）"),
+                                            ["detail"]=Text("选它意味着什么 / 核心做法（≤ 300 字，compare 模式必填）"),
+                                            ["counterexample"]=Text("反例：选这个选项可能造成的不良后果或翻车场景（每项均建议填写，≤ 240 字）"),
+                                            ["tradeOff"]=Text("主要代价或放弃了什么（compare 模式必填，≤ 240 字）"),
+                                            ["rejectWhen"]=Text("什么条件下应淘汰此方案（compare 模式必填，≤ 240 字）"),
+                                            ["scopeHint"]=Text("预计影响面（可选，≤ 160 字）"),
+                                            ["recommended"]=new JsonObject { ["type"]="boolean", ["description"]="是否为推荐默认选项（每题至多 1 项，default 与 compare 模式均可用）" },
+                                            ["recommendReason"]=Text("推荐理由（recommended=true 时填写，compare 模式必填，≤ 160 字）")
                                         }
                                     }
                                 },
-                                multiple=new {type="boolean",description="可否选多个（compare 模式必须为 false）"}
+                                ["multiple"]=new JsonObject { ["type"]="boolean", ["description"]="可否选多个（compare 模式必须为 false）" }
                             }
                         }
                     }

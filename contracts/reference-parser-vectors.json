@@ -1,6 +1,7 @@
 {
   "extensions": [
-    { "kind": "note", "label": "笔记", "scope": "project", "modelHint": "拾页笔记扩展指针", "allowItemPath": true },
+    { "kind": "note", "label": "笔记", "scope": "session", "modelHint": "拾页笔记扩展指针", "allowItemPath": true, "allowSpanSuffix": true },
+    { "kind": "dengxia", "label": "灯下", "scope": "session", "modelHint": "灯下书目扩展指针", "allowItemPath": true, "requireItemPath": true, "allowSpanSuffix": true },
     { "kind": "meeting", "label": "会议", "scope": "project", "modelHint": "会议记录扩展指针" },
     { "kind": "writing", "label": "写作", "scope": "project", "modelHint": "写作文档扩展指针" }
   ],
@@ -18,6 +19,21 @@
     { "name": "ext_note_item_rejected_on_meeting", "input": "longe://meeting/m-1/x-2", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
     { "name": "ext_note_item_four_segments_rejected", "input": "longe://note/bk_a/nt_1/extra", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
     { "name": "ext_note_rejected_without_registry", "input": "longe://note/n-101", "useExtensions": false, "ok": false, "error": "UNKNOWN_KIND" },
+    { "name": "ext_note_range", "input": "longe://note/bk_a/nt_1:4-9", "useExtensions": true, "ok": true, "kind": "note", "id": "bk_a", "slotId": null, "itemId": "nt_1", "span": { "start": 4, "end": 9 } },
+    { "name": "ext_note_range_reversed", "input": "longe://note/bk_a/nt_1:9-4", "useExtensions": true, "ok": false, "error": "INVALID_RANGE" },
+    { "name": "ext_dengxia_volume", "input": "longe://dengxia/shanlin-jia/v1", "useExtensions": true, "ok": true, "kind": "dengxia", "id": "shanlin-jia", "slotId": null, "itemId": "v1", "span": null },
+    { "name": "ext_dengxia_span", "input": "longe://dengxia/shanlin-jia/v1:0-18", "useExtensions": true, "ok": true, "kind": "dengxia", "id": "shanlin-jia", "slotId": null, "itemId": "v1", "span": { "start": 0, "end": 18 } },
+    { "name": "ext_dengxia_last_colon_span", "input": "longe://dengxia/book1/vol:part2:5-20", "useExtensions": true, "ok": true, "kind": "dengxia", "id": "book1", "slotId": null, "itemId": "vol:part2", "span": { "start": 5, "end": 20 } },
+    { "name": "ext_dengxia_missing_volume", "input": "longe://dengxia/shanlin-jia", "useExtensions": true, "ok": false, "error": "INVALID_PATH" },
+    { "name": "ext_dengxia_reversed_span", "input": "longe://dengxia/shanlin-jia/v1:20-10", "useExtensions": true, "ok": false, "error": "INVALID_RANGE" },
+    { "name": "ext_dengxia_empty_span", "input": "longe://dengxia/shanlin-jia/v1:10-10", "useExtensions": true, "ok": false, "error": "INVALID_RANGE" },
+    { "name": "ext_dengxia_missing_end", "input": "longe://dengxia/shanlin-jia/v1:10-", "useExtensions": true, "ok": false, "error": "INVALID_RANGE" },
+    { "name": "ext_dengxia_negative_start", "input": "longe://dengxia/shanlin-jia/v1:-1-10", "useExtensions": true, "ok": false, "error": "INVALID_RANGE" },
+    { "name": "ext_dengxia_non_numeric", "input": "longe://dengxia/shanlin-jia/v1:a-10", "useExtensions": true, "ok": false, "error": "INVALID_RANGE" },
+    { "name": "ext_dengxia_hash_forbidden", "input": "longe://dengxia/shanlin-jia/v1#0-10", "useExtensions": true, "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "ext_dengxia_query_forbidden", "input": "longe://dengxia/shanlin-jia/v1?span=0-10", "useExtensions": true, "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "ext_dengxia_percent_forbidden", "input": "longe://dengxia/shanlin-jia/v1%3A0-10", "useExtensions": true, "ok": false, "error": "FORBIDDEN_CHAR" },
+    { "name": "ext_dengxia_rejected_without_registry", "input": "longe://dengxia/shanlin-jia/v1", "useExtensions": false, "ok": false, "error": "UNKNOWN_KIND" },
     { "name": "ext_meeting", "input": "longe://meeting/m-2026", "useExtensions": true, "ok": true, "kind": "meeting", "id": "m-2026", "slotId": null },
     { "name": "ext_writing", "input": "longe://writing/doc-7", "useExtensions": true, "ok": true, "kind": "writing", "id": "doc-7", "slotId": null },
     { "name": "slot_valid", "input": "longe://session/sess-01/slot/t2", "ok": true, "kind": "session", "id": "sess-01", "slotId": "t2" },
@@ -60,6 +76,17 @@
       "tokens": [{ "label": "周会纪要", "uri": "longe://note/n-101", "kind": "note", "id": "n-101", "slotId": null }],
       "rejected": [],
       "uniqueUris": ["longe://note/n-101"]
+    },
+    {
+      "name": "dengxia_span_inline_token",
+      "input": "核对 @[山林考略·上卷](longe://dengxia/shanlin-jia/v1:4-16) 与 @[全卷](longe://dengxia/shanlin-jia/v2)",
+      "useExtensions": true,
+      "tokens": [
+        { "label": "山林考略·上卷", "uri": "longe://dengxia/shanlin-jia/v1:4-16", "kind": "dengxia", "id": "shanlin-jia", "slotId": null, "itemId": "v1", "span": { "start": 4, "end": 16 } },
+        { "label": "全卷", "uri": "longe://dengxia/shanlin-jia/v2", "kind": "dengxia", "id": "shanlin-jia", "slotId": null, "itemId": "v2", "span": null }
+      ],
+      "rejected": [],
+      "uniqueUris": ["longe://dengxia/shanlin-jia/v1:4-16", "longe://dengxia/shanlin-jia/v2"]
     },
     {
       "name": "escaped_brackets_and_backslash_in_label",

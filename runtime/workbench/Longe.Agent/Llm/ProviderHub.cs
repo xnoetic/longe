@@ -63,6 +63,8 @@ internal sealed class ProviderHub : IAsyncDisposable
     private HubLifecycle lifecycle=HubLifecycle.Open;
     private Task? disposeTask;
     private bool IsClosed=>lifecycle!=HubLifecycle.Open;
+    // Optional override for deterministic stream-timeout tests; production uses 15 minutes.
+    internal TimeSpan? StreamTimeout { get; set; }
 
     private string SettingsFile=>Path.Combine(folder,"providers.json");
     private string KeysFile=>Path.Combine(folder,"provider-keys.json");
@@ -90,7 +92,7 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private static string Own(string store)=>Path.Combine(Wire.Absolute(store),"connection");
     internal static string Place(string identity,string folder,string route)=>
-        Wire.Digest(new {Identity=identity,folder,provider=route});
+        Wire.Digest(new ProviderPlacePayload(identity,folder,route));
     private static IDeviceSecret Device(string place)=>
         OperatingSystem.IsLinux() ? new LinuxSecretService(place) : new DeviceKeychain(place);
     private IDeviceSecret Key(string route)=>places.TryGetValue(route,out var place) ? earlier(place) : vault(route);
@@ -110,13 +112,13 @@ internal sealed class ProviderHub : IAsyncDisposable
         var found=ProviderSettings.Parse(Wire.Read(last.File,4*1024*1024));
         var marker=Path.Combine(last.Folder,"provider-keys.json");
         var saved=LocalPathProbe.InspectKind(marker)==null ? [] :
-            JsonSerializer.Deserialize<string[]>(Wire.Read(marker,64*1024),Wire.Json) ?? [];
+            JsonSerializer.Deserialize(Wire.Read(marker,64*1024),AgentJsonContext.Strict.StringArray) ?? [];
         var nextKeys=new HashSet<string>(saved.Where(found.Profiles.ContainsKey),StringComparer.Ordinal);
         var nextPlaces=nextKeys.ToDictionary(route=>route,route=>Place(last.Identity,last.Folder,route),StringComparer.Ordinal);
         // The settings file comes last. Until it exists, the next start does all of this again.
         OwnerOnlyPath.EnsureDirectory(folder);
-        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(nextPlaces,Wire.Json));
-        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(nextKeys.Order(StringComparer.Ordinal).ToArray(),Wire.Json));
+        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(nextPlaces,AgentJsonContext.Strict.DictionaryStringString));
+        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(nextKeys.Order(StringComparer.Ordinal).ToArray(),AgentJsonContext.Strict.StringArray));
         Wire.Write(SettingsFile,found.Serialize());
         places=nextPlaces;
         keys=nextKeys;
@@ -132,7 +134,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             var nextPlaces=new Dictionary<string,string>(StringComparer.Ordinal);
             if (LocalPathProbe.InspectKind(PlacesFile)!=null)
             {
-                nextPlaces=new(JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(PlacesFile,256*1024),Wire.Json) ?? [],
+                nextPlaces=new(JsonSerializer.Deserialize(Wire.Read(PlacesFile,256*1024),AgentJsonContext.Strict.DictionaryStringString) ?? [],
                     StringComparer.Ordinal);
                 if (nextPlaces.Values.Any(p=>p is not {Length:64} || !p.All(char.IsAsciiHexDigitLower))) throw new DeskError("STORAGE");
             }
@@ -140,7 +142,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                 ? ProviderSettings.Parse(Wire.Read(SettingsFile,4*1024*1024))
                 : ProviderSettings.Empty;
             var nextKeys=LocalPathProbe.InspectKind(KeysFile)!=null
-                ? new HashSet<string>(JsonSerializer.Deserialize<string[]>(Wire.Read(KeysFile,64*1024),Wire.Json) ?? [],StringComparer.Ordinal)
+                ? new HashSet<string>(JsonSerializer.Deserialize(Wire.Read(KeysFile,64*1024),AgentJsonContext.Strict.StringArray) ?? [],StringComparer.Ordinal)
                 : new HashSet<string>(StringComparer.Ordinal);
             places=nextPlaces;
             settings=nextSettings;
@@ -169,13 +171,13 @@ internal sealed class ProviderHub : IAsyncDisposable
     private void PersistPlaces()
     {
         OwnerOnlyPath.EnsureDirectory(folder);
-        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(places,Wire.Json));
+        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(places,AgentJsonContext.Strict.DictionaryStringString));
     }
 
     private void PersistKeys()
     {
         OwnerOnlyPath.EnsureDirectory(folder);
-        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(keys.Order(StringComparer.Ordinal).ToArray(),Wire.Json));
+        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(keys.Order(StringComparer.Ordinal).ToArray(),AgentJsonContext.Strict.StringArray));
     }
 
     internal ModelSelection? Default { get { lock (gate) return settings.Default; } }
@@ -273,7 +275,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     }
 
     /// <summary>Binds one source for a new task. The destination set is fixed from here on.</summary>
-    internal GroupTask Start(GroupModel chosen,string? last,int bytes,string? effort=null)
+    internal GroupTask Start(GroupModel chosen,string? last,int bytes,string? effort=null,int requiredImageDimension=0)
     {
         lock (gate)
         {
@@ -281,17 +283,18 @@ internal sealed class ProviderHub : IAsyncDisposable
             var sources=group.Sources.Where(s=>!s.Off)
                 .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort ?? "" : effort))
                 .OfType<RouteModel>().ToArray();
-            var first=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true);
+            var first=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true,requiredImageDimension);
             // D-66: an already-bound session keeps working if every active source was later disabled, preferring its last source.
             if (first==null && !chosen.ForNew)
             {
-                if (last!=null && sources.FirstOrDefault(s=>s.Id==last && BlockOf(s)==null) is { } kept)
+                if (last!=null && sources.FirstOrDefault(s=>s.Id==last && BlockOf(s)==null &&
+                    (requiredImageDimension<=0 || (s.Profile.Images && (s.Profile.MaxImageDimension<=0 || requiredImageDimension<=s.Profile.MaxImageDimension)))) is { } kept)
                     first=kept;
                 else
-                    first=PickSource(group,sources,last,bytes,effort,out commit,skipDisabled:false);
+                    first=PickSource(group,sources,last,bytes,effort,out commit,skipDisabled:false,requiredImageDimension);
             }
             if (first==null) throw new DeskError("NO_SOURCE");
-            return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit);
+            return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit,requiredImageDimension);
         }
     }
 
@@ -302,22 +305,23 @@ internal sealed class ProviderHub : IAsyncDisposable
         return group.Hours.FirstOrDefault(h=>h.Covers(local)) is { } rule && settings.Group(rule.Group) is { } other ? other : group;
     }
 
-    internal RouteModel? Choose(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,string? effort=null)
+    internal RouteModel? Choose(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,
+        string? effort=null,int requiredImageDimension=0)
     {
         lock (gate)
         {
-            var picked=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true);
+            var picked=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true,requiredImageDimension);
             commit?.Invoke();
             return picked;
         }
     }
 
     private RouteModel? PickSource(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,
-        string? effort,out Action? commit,bool skipDisabled=false)
+        string? effort,out Action? commit,bool skipDisabled=false,int requiredImageDimension=0)
     {
         commit=null;
         var memory=memories.TryGetValue(group.Id,out var m) ? m : memories[group.Id]=new();
-        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,skipDisabled),memory,last);
+        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,skipDisabled,requiredImageDimension),memory,last);
         if (pick.Index is not { } index) return null;
         var id=group.Sources[index].Id;
         commit=()=>
@@ -332,15 +336,20 @@ internal sealed class ProviderHub : IAsyncDisposable
         return sources.First(s=>s.Id==id);
     }
 
-    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null,bool skipDisabled=false)=>
+    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null,
+        bool skipDisabled=false,int requiredImageDimension=0)=>
         group.Sources.Select(s=>
     {
         if (sources.FirstOrDefault(x=>x.Id==s.Id) is not { } live) return new SourceFacts("unavailable");
         if (skipDisabled && IsDisabled(live)) return new SourceFacts("disabled");
         var known=health.GetValueOrDefault(s.Id);
         var wanted=string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort : effort;
+        // D-114 (#304): Check both context window capacity and single-side image limit for current message images.
+        var imageFit=requiredImageDimension<=0 ||
+            (live.Profile.Images && (live.Profile.MaxImageDimension<=0 || requiredImageDimension<=live.Profile.MaxImageDimension));
         return new SourceFacts(BlockOf(live),known?.Until,known?.Running ?? 0,known?.Failures ?? 0,
-            (long)bytes+live.Profile.Reserve<=live.Profile.Capacity && bytes<=live.Profile.MaxInput,
+            imageFit && ContextBudgetCore.EvaluateProfile(live.Profile.Capacity,live.Profile.Reserve,
+                live.Profile.MaxInput,live.Profile.DynamicOutputCeiling,bytes).Fits,
             wanted==null || live.SupportsEffort(wanted));
     }).ToArray();
 
@@ -463,40 +472,34 @@ internal sealed class ProviderHub : IAsyncDisposable
             if (id.StartsWith(route+"/",StringComparison.Ordinal)) { h.Failures=0; h.Code=null; h.Until=null; }
     }
 
-    private object DescribeGroup(ModelGroup group)
+    private ProviderGroupView DescribeGroup(ModelGroup group)
     {
         var bundle=Bundle(group);
         var active=InForce(group);
         var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0,skipDisabled:true),
             memories.GetValueOrDefault(active.Id) ?? new GroupMemory(),null);
-        return new
-        {
-            group.Id,modelId=group.ModelId,group.Name,group.Note,group.Strategy,group.Effort,group.AutoSwitch,
-            efforts=bundle.Efforts,ready=pick.Index!=null,
-            sources=group.Sources.Select(s=>
+        return new ProviderGroupView(
+            group.Id,group.ModelId,group.Name,group.Note,group.Strategy,group.Effort,group.AutoSwitch,
+            bundle.Efforts.ToArray(),pick.Index!=null,
+            group.Sources.Select(s=>
             {
                 var live=Source(s.Id);
-                return new
-                {
-                    id=s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
-                    name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
-                    efforts=live?.Descriptor.ReasoningEfforts ?? [],
-                    block=live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live)
-                };
-            }),
-            hours=group.Hours.Select(h=>new {h.From,h.To,h.Days,h.Group,name=settings.Group(h.Group)?.Name}),
-            preview=new
-            {
-                via=active.Id==group.Id ? null : active.Name,
-                trace=pick.Trace.Select(t=>
+                return new ProviderGroupSourceView(
+                    s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
+                    live?.Descriptor.Name ?? s.Model,live?.ProviderLabel ?? s.Provider,
+                    live?.Descriptor.ReasoningEfforts.ToArray() ?? [],
+                    live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live));
+            }).ToArray(),
+            group.Hours.Select(h=>new ProviderGroupHoursView(h.From,h.To,h.Days,h.Group,settings.Group(h.Group)?.Name)).ToArray(),
+            new ProviderGroupPreviewView(
+                active.Id==group.Id ? null : active.Name,
+                pick.Trace.Select(t=>
                 {
                     var s=active.Sources[t.Index];
                     var live=Source(s.Id);
-                    return new {id=s.Id,name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
-                        t.State,t.Why,t.Until};
-                })
-            }
-        };
+                    return new ProviderGroupTraceView(s.Id,live?.Descriptor.Name ?? s.Model,live?.ProviderLabel ?? s.Provider,
+                        t.State,t.Why,t.Until);
+                }).ToArray()));
     }
 
     private static bool Keyless(ProviderProfile p)=>p.EffectiveBaseUrl().IsLoopback ||
@@ -504,6 +507,16 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     /// <summary>Cheap admission: no keychain access, only the saved-key marker.</summary>
     internal void Require(ProviderProfile profile,long keyRevision)
+    {
+        try { RequireCurrent(profile,keyRevision); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            error.Data[BeforeTransport]=true;
+            throw;
+        }
+    }
+
+    private void RequireCurrent(ProviderProfile profile,long keyRevision)
     {
         lock (gate)
         {
@@ -528,54 +541,42 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         lock (gate)
         {
-            return new
-            {
-                available=vaultAvailable,issue,rejected,
-                @default=settings.Default==null ? null : new {settings.Default.Provider,settings.Default.Model,
-                    settings.Default.ReasoningEffort,id=settings.Default.Id},
-                groups=settings.Groups.Select(DescribeGroup),
-                providers=settings.Profiles.Values.Select(p=>
+            return new ProviderDirectoryView(
+                vaultAvailable,issue,rejected,
+                settings.Default==null ? null : new ProviderDefaultView(settings.Default.Provider,settings.Default.Model,
+                    settings.Default.ReasoningEffort,settings.Default.Id),
+                settings.Groups.Select(DescribeGroup).ToArray(),
+                settings.Profiles.Values.Select(p=>
                 {
                     var tmpl=p.Template==null ? null : ProviderTemplates.Find(p.Template);
-                    return new
-                    {
-                        route=p.Route,label=p.Label,displayName=p.DisplayName,kind=ProviderDefaults.NameOf(p.Kind),api=p.Api,
-                        baseUrl=p.EffectiveBaseUrl().AbsoluteUri,defaultBaseUrl=tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
-                        baseUrlEditable=p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
-                        maxRetries=p.MaxRetries,template=p.Template,suspended=p.Suspended,
-                        egressTrustLevel=Longe.Agent.Memory.DesktopEgressTrustMapper.FormatWireTrust(
-                            Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(p)),
-                        isLoopback=p.EffectiveBaseUrl().IsLoopback,
-                        hasCustomModels=p.Models!=null,
-                        hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
-                        disableOverrideCount=p.DisabledModels.Count,
-                        visibilityOverrideCount=p.ModelVisibility.Count,
-                        key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
-                        profile=settings.Providers[p.Route]?.DeepClone(),
-                        discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.StateName,models=d.Models,issue=d.Issue} : null,
-                        models=ModelCatalog.CatalogFor(p).Select(m=>new
-                        {
-                            id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
-                            maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
-                            defaultReasoningEffort=m.DefaultReasoningEffort,defaultEnabled=m.DefaultEnabled,
-                            visible=p.IsVisible(m),disabled=p.DisabledModels.Contains(m.Id),
-                            // Kept as an alias for older trusted pages; new pages use visible and disabled separately.
-                            enabled=p.IsVisible(m)
-                        })
-                    };
-                }),
-                templates=ProviderTemplates.All.Select(t=>new
-                {
-                    t.Id,t.Name,t.Api,baseUrl=t.BaseUrl,t.NeedsBaseUrl,t.BaseUrlEditable,t.RequiresApiKey,t.DocsUrl,t.RegionHint,
-                    models=t.Models.Count,added=settings.Profiles.ContainsKey(t.Id)
-                }),
-                kinds=ProviderDefaults.All.Select(k=>new
-                {
-                    id=ProviderDefaults.NameOf(k),name=ProviderDefaults.DisplayNameOf(k,"OpenAI Compatible"),
-                    api=ProviderDefaults.ApiOf(k),baseUrl=ProviderDefaults.BaseUrlFor(k),
-                    added=settings.Profiles.ContainsKey(ProviderDefaults.NameOf(k))
-                })
-            };
+                    return new ProviderItemView(
+                        p.Route,p.Label,p.DisplayName,ProviderDefaults.NameOf(p.Kind),p.Api,
+                        p.EffectiveBaseUrl().AbsoluteUri,tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
+                        p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
+                        p.MaxRetries,p.DefaultMaxImageDimension,p.Template,p.Suspended,
+                        Longe.Agent.Memory.DesktopEgressTrustMapper.FormatWireTrust(
+                            Longe.Agent.Memory.DesktopEgressTrustMapper.ResolveForProfile(p)),p.EffectiveBaseUrl().IsLoopback,
+                        p.Models!=null,
+                        tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
+                        p.DisabledModels.Count,
+                        p.ModelVisibility.Count,
+                        keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
+                        settings.Providers[p.Route]?.DeepClone(),
+                        discovered.TryGetValue(p.Route,out var d) ? new ProviderDiscoveryView(d.StateName,d.Models,d.Issue) : null,
+                        ModelCatalog.CatalogFor(p).Select(m=>new ProviderModelView(
+                            p.Route+"/"+m.Id,m.Id,m.Name,m.Description,m.ContextTokens,
+                            m.MaxOutputTokens,ModelCatalog.EffectiveMaxImageDimension(p,m),m.InputModalities.ToArray(),m.ReasoningEfforts.ToArray(),
+                            m.DefaultReasoningEffort,m.DefaultEnabled,
+                            p.IsVisible(m),p.DisabledModels.Contains(m.Id),
+                            p.IsVisible(m))).ToArray());
+                }).ToArray(),
+                ProviderTemplates.All.Select(t=>new ProviderTemplateView(
+                    t.Id,t.Name,t.Api,t.BaseUrl,t.NeedsBaseUrl,t.BaseUrlEditable,t.RequiresApiKey,t.DocsUrl,t.RegionHint,
+                    t.DefaultMaxImageDimension,t.Models.Count,settings.Profiles.ContainsKey(t.Id))).ToArray(),
+                ProviderDefaults.All.Select(k=>new ProviderKindView(
+                    ProviderDefaults.NameOf(k),ProviderDefaults.DisplayNameOf(k,"OpenAI Compatible"),
+                    ProviderDefaults.ApiOf(k),ProviderDefaults.BaseUrlFor(k),
+                    settings.Profiles.ContainsKey(ProviderDefaults.NameOf(k)))).ToArray());
         }
     }
 
@@ -814,6 +815,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         if (m.ReasoningEfforts.Count>0) node["reasoningEfforts"]=new JsonArray(m.ReasoningEfforts.Select(x=>(JsonNode)x).ToArray());
         if (m.DefaultReasoningEffort!=null) node["defaultReasoningEffort"]=m.DefaultReasoningEffort;
         if (!m.DefaultEnabled) node["defaultEnabled"]=false;
+        if (m.MaxImageDimension is { } maxDim) node["maxImageDimension"]=maxDim;
         return node;
     }
 
@@ -855,7 +857,23 @@ internal sealed class ProviderHub : IAsyncDisposable
         Remember(id[..slash],id[(slash+1)..],effort);
     }
 
+    // Require and request construction run inside the async adapter. Their
+    // failures can arrive as faulted tasks even though no call reached HTTP.
+    // Keep the original exception type and never infer delivery from retryability.
+    private static readonly object BeforeTransport=new();
+    internal static bool WasNotSent(Exception? error)=>error?.Data.Contains(BeforeTransport)==true;
+
     private HttpRequestMessage Request(HttpMethod method,ProviderProfile profile,string url,string? session=null)
+    {
+        try { return PrepareRequest(method,profile,url,session); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            error.Data[BeforeTransport]=true;
+            throw;
+        }
+    }
+
+    private HttpRequestMessage PrepareRequest(HttpMethod method,ProviderProfile profile,string url,string? session)
     {
         var message=new HttpRequestMessage(method,url);
         if (!profile.Headers.ContainsKey("User-Agent"))
@@ -885,7 +903,8 @@ internal sealed class ProviderHub : IAsyncDisposable
         return message;
     }
 
-    private async Task<bool> CheckResponseAsync(HttpResponseMessage response,CancellationToken token,bool allowCacheFallback=false)
+    private async Task<bool> CheckResponseAsync(HttpResponseMessage response,CancellationToken token,bool allowCacheFallback=false,
+        ProviderIds ids=default)
     {
         if (response.StatusCode==HttpStatusCode.OK) return false;
         var status=(int)response.StatusCode;
@@ -919,8 +938,11 @@ internal sealed class ProviderHub : IAsyncDisposable
         }
         var delay=response.Headers.RetryAfter;
         var after=delay?.Delta ?? delay?.Date-clock.GetUtcNow();
-        // The provider rejected the request before generating anything (DSH normal retry classes).
-        throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after);
+        // A timeout, proxy failure or lost connection is retryable but not proof
+        // that the provider refused the prompt. Only mark explicit rejections.
+        throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after,
+            refused:status is 400 or 401 or 403 or 404 or 413 or 415 or 422 or 429,
+            providerRequestId:ids.RequestId,providerTraceId:ids.TraceId);
     }
 
     private static string DiscoveryUrl(ProviderProfile profile)
@@ -1030,6 +1052,7 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal Task<Completion> SendAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var route=call.Route.Route;
         var id=route+"/"+call.Model.Id;
         var fingerprint=call.Route.Fingerprint;
@@ -1132,15 +1155,20 @@ internal sealed class ProviderHub : IAsyncDisposable
             catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
             using (response)
             {
-                var cacheRejected=await CheckResponseAsync(response,timeout.Token,allowFallback).ConfigureAwait(false);
+                // D-112, R-8 (#302). Extract sanitized provider ids immediately on response headers before
+                // status validation or body streaming so errors, disconnects, and cancellations preserve them.
+                var ids=ProviderResponseIds.Extract(call.Route,response);
+                turn.OnResponseIds?.Invoke(ids.RequestId,ids.TraceId);
+                var cacheRejected=await CheckResponseAsync(response,timeout.Token,allowFallback,ids).ConfigureAwait(false);
                 if (cacheRejected)
                 {
                     RememberRejection();
+                    turn.OnResponseIds?.Invoke(null,null);
                     continue;
                 }
                 if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
-                    throw new ModelError("BAD_STREAM");
-                timeout.CancelAfter(TimeSpan.FromMinutes(15));
+                    throw new ModelError("BAD_STREAM",providerRequestId:ids.RequestId,providerTraceId:ids.TraceId);
+                timeout.CancelAfter(StreamTimeout ?? TimeSpan.FromMinutes(15));
                 // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
                 // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
                 var emitted=false;
@@ -1155,15 +1183,27 @@ internal sealed class ProviderHub : IAsyncDisposable
                         if (sseCacheRejected && !emitted)
                         {
                             RememberRejection();
+                            turn.OnResponseIds?.Invoke(null,null);
                             continue;
                         }
                         streamToRead=replay;
                     }
-                    return messages ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false) :
+                    var reply=messages ? await AnthropicMessagesWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false) :
                         await ChatCompletionsWire.ReadAsync(streamToRead,display,timeout.Token,Generated).ConfigureAwait(false);
+                    return reply with { ProviderRequestId=ids.RequestId,ProviderTraceId=ids.TraceId };
                 }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
-                catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
+                catch (ModelError err) when (ids.Any && (err.ProviderRequestId==null || err.ProviderTraceId==null))
+                {
+                    throw err.WithProviderIds(ids.RequestId,ids.TraceId);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested)
+                {
+                    throw new ModelError("TIMEOUT",!emitted,providerRequestId:ids.RequestId,providerTraceId:ids.TraceId);
+                }
+                catch (Exception ex) when (ex is IOException or HttpRequestException)
+                {
+                    throw new ModelError("TRANSPORT",!emitted,providerRequestId:ids.RequestId,providerTraceId:ids.TraceId);
+                }
             }
         }
         throw new ModelError("MODEL_ERROR");
@@ -1287,9 +1327,10 @@ internal sealed class ProviderHub : IAsyncDisposable
 internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDescriptor model,long keyRevision,
     string? effort=null) : IModel
 {
-    // Reserve the model's declared output, capped so a mis-declared catalogue cannot demand more than
-    // the provider accepts; the task driver also needs this to fit beside the input (Fits).
-    private int Reserve=>Math.Max(1,Math.Min(model.MaxOutputTokens,Math.Min(65_536,model.ContextTokens/2)));
+    // D-111 (#299), R-10. Declared output ceiling O = min(MaxOutputTokens, 65536, W) (no W/2 cut);
+    // per-request max_tokens is dynamically clamped in ContextBudgetCore.EvaluateBudget.
+    private int DeclaredCeiling=>ContextBudgetCore.DeclaredCeiling(model.ContextTokens,model.MaxOutputTokens);
+    private int EffectiveMaxInput=>ContextBudgetCore.EffectiveMaxInput(model.ContextTokens,model.MaxOutputTokens);
     internal string Id=>route.Route+"/"+model.Id;
     internal string Route=>route.Route;
     internal ProviderProfile RouteProfile=>route;
@@ -1312,17 +1353,33 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     };
 
     public ModelProfile Profile=>new(Id,model.Name+" · "+route.Label,route.Label+" · "+route.EffectiveBaseUrl().AbsoluteUri,
-        true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve),true,
+        true,model.ContextTokens,DeclaredCeiling,true,EffectiveMaxInput,true,
         model.InputModalities.Contains("image"),
         ProtocolId:route.Api==Protocols.Messages ? "anthropic-messages-sse" : "openai-chat-completions-sse",
         ProviderId:route.Route,
-        AdapterBuild:route.Kind.ToString().ToLowerInvariant()+"-1.0");
+        AdapterBuild:route.Kind.ToString().ToLowerInvariant()+"-1.0",
+        MaxImageDimension:ModelCatalog.EffectiveMaxImageDimension(route,model),
+        DynamicOutputCeiling:true);
     public bool AllowRetry=>route.MaxRetries>0;
     public int MaxRetries=>route.MaxRetries;
     public void Check(string session,string? task)=>hub.Require(route,keyRevision);
+    public void Preflight(Turn turn)
+    {
+        // D-114 (#304): Defense-in-depth invariant — never dispatch an image exceeding this route's single-side limit.
+        var limit=Profile.MaxImageDimension;
+        if (limit<=0) return;
+        foreach (var f in turn.Messages.SelectMany(m=>m.Files ?? []))
+        {
+            if (f.Data is not {Length:>0} data) continue;
+            var (width,height)=Attachments.Measure(data);
+            if (Math.Max(width,height)>limit)
+                throw new DeskError("IMAGE_DIMENSION_LIMIT",
+                    Attachments.DimensionLimitMessage(f.Stamp.Name,width,height,Profile.Label,limit));
+        }
+    }
 
-    internal WireCall Call()=>new(route,model,ModelCatalog.WireId(route,model.Id),route.ResolveCompat(model.Id),
-        Effort,Reserve);
+    internal WireCall Call(int? maxTokensOverride=null)=>new(route,model,ModelCatalog.WireId(route,model.Id),route.ResolveCompat(model.Id),
+        Effort,maxTokensOverride ?? DeclaredCeiling);
 
     public int Measure(Turn turn)
     {
@@ -1335,9 +1392,22 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     // R-23. One shell line, no tools, no conversation, no reasoning and no retry. R-8: the consent
     // stands in for a conversation where the provider needs a stable id. Enabling again or restarting changes it.
     internal Task<Completion> SuggestAsync(string grant,string line,int tokens,CancellationToken token)=>
-        hub.SendAsync(Call() with {Effort="off",MaxTokens=Math.Min(tokens,Reserve)},keyRevision,
+        hub.SendAsync(Call(Math.Min(tokens,DeclaredCeiling)) with {Effort="off"},keyRevision,
             new(grant,"","",Stage.Answer,line,[new("user",ShellContinuation.Prompt(line))],[],null,[]),_=>{},token);
 
-    public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>
-        hub.SendAsync(Call(),keyRevision,turn,onText,token);
+    public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+    {
+        // D-111 (#299): send per-request clamped max_tokens computed by ContextBudgetCore.
+        int maxTokens;
+        if (turn.EffectiveMaxTokens is >0 and var overridden)
+        {
+            maxTokens=Math.Min(overridden,DeclaredCeiling);
+        }
+        else
+        {
+            var budget=ContextBudgetCore.EvaluateBudget(model.ContextTokens,model.MaxOutputTokens,Measure(turn));
+            maxTokens=budget.Fits ? budget.EffectiveMaxTokens : DeclaredCeiling;
+        }
+        return hub.SendAsync(Call(maxTokens),keyRevision,turn,onText,token);
+    }
 }

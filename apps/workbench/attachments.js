@@ -3,7 +3,7 @@
 // the executor checks the bytes again. Only data: addresses are used, so nothing leaves the frame.
 const fileLimits={count:10,total:16*1024*1024,picked:20*1024*1024,image:3584*1024,text:256*1024,
   side:8192,source:64e6,pixels:2048*2048,piece:513*1024}
-const fileNotes=new Map(),fileThumbs=new Map()
+const fileNotes=new Map(),fileThumbs=new Map(),fileFacts=new Map()
 let adding=[],fileTurn=0,dragDepth=0,settling=[]
 const draftFiles=()=>state?.attachments||[]
 const isErased=f=>!!state?.erased?.includes(f.id)
@@ -13,6 +13,25 @@ const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presentin
 const canWait=()=>!!state&&!aborted&&!presenting&&!pending&&!conflict&&!spacePaused()&&!state.readOnly&&unsettled()
 // A model that has not been chosen yet cannot refuse anything.
 const imageRefused=()=>!!state?.model&&!state.images&&draftFiles().some(isImage)
+// D-114 (#304). Read pixel dimensions from attachment stamp, session snapshot dimensions map, or local cache.
+function imageSize(file){
+  if(!isImage(file))return null
+  if(file.width>0&&file.height>0)return {width:file.width,height:file.height}
+  const fromState=state?.attachmentDimensions?.[file.id]
+  if(fromState?.width>0&&fromState?.height>0)return fromState
+  const cached=fileFacts.get(file.id)
+  return cached?.width>0&&cached?.height>0?cached:null
+}
+function oversizeImages(){
+  const limit=state?.maxImageDimension
+  if(!state?.model||!state.images||!(limit>0))return []
+  const list=[]
+  for(const file of draftFiles()){
+    const size=imageSize(file)
+    if(size&&Math.max(size.width,size.height)>limit)list.push({file,width:size.width,height:size.height,limit})
+  }
+  return list
+}
 
 // ---- Reading what the user handed over
 function u32(d,i,little){return new DataView(d.buffer,d.byteOffset).getUint32(i,little)}
@@ -68,7 +87,7 @@ async function preparePicture(data,type){
   try{bitmap=await createImageBitmap(new Blob([data],{type}))}catch{throw Error('ATTACHMENT_BROKEN')}
   try{
     const {width,height}=bitmap,small=width*height<=fileLimits.pixels
-    if(facts.clean&&small&&data.length<=fileLimits.image)return {type,data,thumb:thumbOf(bitmap)}
+    if(facts.clean&&small&&data.length<=fileLimits.image)return {type,data,width,height,thumb:thumbOf(bitmap)}
     let scale=Math.min(1,Math.sqrt(fileLimits.pixels/(width*height))),result
     const canvas=document.createElement('canvas')
     for(let round=0;round<6&&!result;round++,scale*=.75){
@@ -86,7 +105,7 @@ async function preparePicture(data,type){
       tries.push(...[.92,.85,.75,.6].map(q=>[clear?'image/webp':'image/jpeg',q]))
       for(const [format,quality] of tries){
         const blob=await encode(canvas,format,quality)
-        if(blob.size<=fileLimits.image){result={type:blob.type,data:new Uint8Array(await blob.arrayBuffer()),shrunk:canvas.width<width};break}
+        if(blob.size<=fileLimits.image){result={type:blob.type,data:new Uint8Array(await blob.arrayBuffer()),width:canvas.width,height:canvas.height,shrunk:canvas.width<width};break}
       }
     }
     if(!result)throw Error('ATTACHMENT_LIMIT')
@@ -185,6 +204,7 @@ async function storeFile(row){
         offset:at,data:base64(row.data.subarray(at,at+fileLimits.piece))}),turn)
     if(row.thumb)fileThumbs.set(row.id,Promise.resolve(row.thumb))
     if(row.note)fileNotes.set(row.id,row.note)
+    if(row.width>0&&row.height>0)fileFacts.set(row.id,{width:row.width,height:row.height})
   })().catch(e=>{
     if(e?.message==='STORAGE_PAUSED'){spaceRefused();error=e}
     else if(!draftConflict(e))error=e
@@ -198,6 +218,8 @@ function apply(data,turn){
   if(turn!==fileTurn||!data.attachments)return
   version=state.draftVersion=data.draftVersion
   state.attachments=data.attachments
+  if(data.attachmentDimensions)state.attachmentDimensions=data.attachmentDimensions
+  else delete state.attachmentDimensions
 }
 async function removeFile(file){
   if(!canAttach())return
@@ -219,8 +241,8 @@ async function removeFile(file){
 // The draft moves to another project. The content is stored there before it is removed here.
 async function moveFiles(from){
   for(const file of from.files){
-    const whole=await readFile(file,from.session),data=Uint8Array.from(atob(whole),c=>c.charCodeAt(0))
-    await storeFile({...file,id:id(),data,thumb:await fileThumbs.get(file.id)?.catch(()=>null),note:fileNotes.get(file.id)})
+    const whole=await readFile(file,from.session),data=Uint8Array.from(atob(whole),c=>c.charCodeAt(0)),size=imageSize(file)
+    await storeFile({...file,id:id(),data,width:size?.width,height:size?.height,thumb:await fileThumbs.get(file.id)?.catch(()=>null),note:fileNotes.get(file.id)})
   }
   let at=from.version
   for(const file of from.files)at=(await call('detach',{session:from.session,version:at,id:file.id})).draftVersion
@@ -232,6 +254,7 @@ function resetFiles(){if(adding.length)toast('未添加完的附件没有保留'
 function keepFiles(next,prior){
   if(next.session===prior?.session&&next.draftVersion<prior.draftVersion){
     next.attachments=prior.attachments;next.draftVersion=prior.draftVersion
+    next.attachmentDimensions=prior.attachmentDimensions
   }
   return next
 }
@@ -282,17 +305,22 @@ function renderErased(){
   const box=$('viewer')
   if(box.open)viewerActions()
 }
-function fileCard(file,{large=false,remove=false}={}){
+function fileCard(file,{large=false,remove=false,oversize=null}={}){
   if(isErased(file))return erasedCard(file)
-  const from=session,note=fileNotes.get(file.id)
-  const card=node('div',null,'file'+(large&&isImage(file)?' large':''))
+  const from=session,note=fileNotes.get(file.id),size=remove||oversize?imageSize(file):null
+  const card=node('div',null,'file'+(large&&isImage(file)?' large':'')+(oversize?' oversize':''))
   card.dataset.file=file.id;card.file=file
   const open=button('',()=>openAttachment(file,from),'fileOpen')
   const face=node('span',null,'fileFace')
-  open.title=(isImage(file)?'查看原图 · ':'查看内容 · ')+file.name+(note?' · '+note:'')
-  open.setAttribute('aria-label',(isImage(file)?'查看原图 ':'查看内容 ')+file.name+'，'+byteLabel(file.size))
+  const dimText=size?`${size.width}×${size.height} px`:''
+  const overText=oversize?`超出当前模型单边上限 ${oversize.limit} px`:''
+  open.title=[(isImage(file)?'查看原图 · ':'查看内容 · ')+file.name,dimText,overText,note].filter(Boolean).join(' · ')
+  open.setAttribute('aria-label',[(isImage(file)?'查看原图 ':'查看内容 ')+file.name,byteLabel(file.size),dimText,overText].filter(Boolean).join('，'))
   const facts=node('span',null,'fileFacts')
-  facts.append(node('b',file.name),node('small',byteLabel(file.size)+(remove&&note?' · 已处理':'')))
+  const sub=oversize
+    ? `${size.width}×${size.height} · 超出上限 ${oversize.limit} px`
+    : byteLabel(file.size)+(size?' · '+size.width+'×'+size.height:'')+(remove&&note?' · 已处理':'')
+  facts.append(node('b',file.name),node('small',sub))
   open.append(face,facts)
   open.onclick=e=>{e.stopPropagation();guard(()=>openAttachment(file,from))()}
   card.append(open)
@@ -317,13 +345,27 @@ function fileList(files,large){
 }
 function renderAttachments(){
   const rail=$('fileRail'),files=draftFiles(),warn=$('fileNote')
-  const stamp=[session,canAttach(),...files.map(f=>f.id+fileNotes.has(f.id)),'+',...adding.map(a=>a.id)].join()
-  warn.hidden=!imageRefused()
+  const refused=imageRefused(),oversized=refused?[]:oversizeImages()
+  const overMap=new Map(oversized.map(x=>[x.file.id,x]))
+  const limit=state?.maxImageDimension||0
+  if(refused){
+    warn.textContent='当前模型不支持图片，请换用支持图片的模型或移除图片。'
+    warn.hidden=false
+  }else if(oversized.length){
+    const items=oversized.map(x=>`「${x.file.name}」（${x.width}×${x.height} px）`).join('、')
+    warn.textContent=`${items} 超出当前模型单边上限 ${limit} px，请裁剪或缩小后重新添加，或切换至支持更高分辨率上限的模型。`
+    warn.hidden=false
+  }else{
+    warn.hidden=true
+  }
+  const stamp=[session,canAttach(),state?.model||'',state?.images?'1':'0',limit,
+    ...files.map(f=>{const s=imageSize(f);return `${f.id}:${fileNotes.has(f.id)?1:0}:${s?s.width+'x'+s.height:''}:${overMap.has(f.id)?1:0}`}),
+    '+',...adding.map(a=>a.id)].join('|')
   if(stamp===renderAttachments.stamp)return
   renderAttachments.stamp=stamp
   const grew=files.length+adding.length>rail.childElementCount,left=rail.scrollLeft
   rail.hidden=!files.length&&!adding.length
-  rail.replaceChildren(...files.map(f=>fileCard(f,{remove:canAttach()})),...adding.filter(a=>!files.some(f=>f.id===a.id)).map(a=>{
+  rail.replaceChildren(...files.map(f=>fileCard(f,{remove:canAttach(),oversize:overMap.get(f.id)})),...adding.filter(a=>!files.some(f=>f.id===a.id)).map(a=>{
     const card=node('div',null,'file adding'),facts=node('span',null,'fileFacts'),face=node('span',null,'fileFace')
     face.append(symbol('clock'));facts.append(node('b',a.name),node('small','正在添加'))
     card.append(face,facts)

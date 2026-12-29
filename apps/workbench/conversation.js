@@ -98,10 +98,95 @@ function removePendingSend(sendKey){
   const block=$('record')?.querySelector(':scope > [data-send-key="'+CSS.escape(sendKey)+'"][data-delivery-state]')
   block?.remove()
 }
+function fillResourceWriteCard(block,card){
+  const statusLabels={
+    pending:'待确认（未写入）',
+    accepted:'写入核对中',
+    applied:'已写入',
+    rejected:'已拒绝（原文未变）',
+    voided:'已作废（未写入）',
+    outcome_unknown:'结果不明（未自动重试）'
+  }
+  const isApplied=card.status==='applied'&&card.applied===true
+  const isCreate=card.mode==='create'
+  const deltaSign=card.charDelta>0?'+':''
+  const mergedTag=(card.mergedEdits||1)>1?` · 已合并 ${card.mergedEdits} 次提议`:''
+  const charLine=isCreate
+    ?`新增条目 · ${card.afterChars} 字（+${card.afterChars} 字）`
+    :`${card.beforeChars} 字 → ${card.afterChars} 字（${deltaSign}${card.charDelta} 字${card.majorChange?' · 改动超一半':''}${mergedTag}）`
+  const titleLine=isCreate
+    ?`新增：${card.afterTitle}`
+    :(card.beforeTitle&&card.beforeTitle!==card.afterTitle?`${card.beforeTitle} → ${card.afterTitle}`:card.afterTitle)
+  block.dataset.cardId=card.cardId
+  block.dataset.status=card.status
+  block.dataset.applied=String(isApplied)
+  const head=node('div',null,'rwHead')
+  head.append(
+    node('strong',titleLine,'rwTitle'),
+    node('span',statusLabels[card.status]||card.status,'rwBadge rwState-'+(card.status||'pending'))
+  )
+  const meta=node('div',null,'rwMeta')
+  meta.append(
+    node('span',`${card.appName}（代次 ${card.appGeneration}） · 容器「${card.containerName}」(${card.containerId}) · 条目 ${card.itemId}`),
+    node('span',`${charLine} · 提议者 ${card.proposer}`)
+  )
+  const nodes=[head,meta]
+  if(card.message)nodes.push(node('p',card.message,'rwMsg'))
+  const actRow=node('div',null,'row rwActions')
+  const digestText=isApplied&&card.newDigest
+    ?`写入后摘要 ${card.newDigest.slice(0,12)}`
+    :`提议摘要 ${(card.proposedDigest||'').slice(0,12)}`
+  actRow.append(node('small',digestText,'secondary'))
+  const btnText=card.status==='pending'?'核对差异并决定…'
+    :card.status==='outcome_unknown'?'核对最新摘要…'
+    :'查看差异记录'
+  const btnCls=card.status==='pending'||card.status==='outcome_unknown'?'primary':'outline'
+  const openBtn=button(btnText,()=>present('resourceWriteReview',card.cardId),btnCls+' rwOpenBtn')
+  openBtn.disabled=aborted||opening||starting||sending||!!presenting||!!state?.readOnly||!!pending
+  actRow.append(openBtn)
+  nodes.push(actRow)
+  block.replaceChildren(...nodes)
+}
+function renderResourceWriteCards(){
+  const cards=state?.resourceWrite?.cards
+  if(!cards?.length)return
+  const byId=new Map(cards.map(c=>[c.cardId,c]))
+  for(const el of document.querySelectorAll('#record > .rwCard[data-card-id]')){
+    const latest=byId.get(el.dataset.cardId)
+    if(!latest)continue
+    const sig=JSON.stringify(latest)+'|'+(state?.readOnly?1:0)
+    if(el.dataset.sig===sig)continue
+    el.dataset.sig=sig
+    fillResourceWriteCard(el,latest)
+  }
+}
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(e.kind==='memorySaved'||e.kind==='memoryProposed'||e.kind==='memoryNotice')return renderMemoryInlineEvent(entry)
+  if(e.kind==='resourceWriteProposed'&&e.resourceWriteCard){
+    if($('event-'+entry.seq))return
+    const live=(state?.resourceWrite?.cards||[]).find(c=>c.cardId===e.resourceWriteCard.cardId)
+    const model=live||e.resourceWriteCard
+    const sig=JSON.stringify(model)+'|'+(state?.readOnly?1:0)
+    const existingCard=[...document.querySelectorAll('#record > .rwCard[data-card-id]')].find(el=>el.dataset.cardId===e.resourceWriteCard.cardId)
+    if(existingCard){
+      if(existingCard.dataset.sig!==sig){
+        existingCard.dataset.sig=sig
+        fillResourceWriteCard(existingCard,model)
+      }
+      return
+    }
+    const block=node('article',null,'rwCard')
+    block.id='event-'+entry.seq
+    block.dataset.kind=e.kind
+    if(e.task)block.dataset.task=e.task
+    block.tabIndex=-1
+    block.dataset.sig=sig
+    fillResourceWriteCard(block,model)
+    $('record').append(block)
+    return
+  }
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
@@ -294,6 +379,32 @@ function renderEvent(entry,replay=false){
     actions.dataset.task=e.task
     if(type!=='done'){
       actions.append(button('复制',()=>copyValue(e.text),null,'copy'))
+      if(type==='answer'){
+        let openNoteBtn=null
+        const captureBtn=button('收进笔记',async()=>{
+          if(!session||captureBtn.disabled)return
+          captureBtn.disabled=true
+          try{
+            const res=await window.Longe.captureNote(session,entry.seq)
+            if(res?.cancelled)return
+            const openShiye=()=>{if(res?.shiyeKey&&window.Longe.openProvider)window.Longe.openProvider(res.shiyeKey)}
+            if(!openNoteBtn&&res?.shiyeKey){
+              openNoteBtn=button('去看看',openShiye,'noteOpenLink')
+              captureBtn.after(openNoteBtn)
+            }
+            captureBtn.dataset.captured='true'
+            if(res?.status==='existing')toast('已收，去看看','去看看',openShiye)
+            else toast('已收进拾页笔记','去看看',openShiye)
+          }catch(err){
+            toast(msg(err))
+          }finally{
+            captureBtn.disabled=false
+          }
+        },'noteCaptureBtn')
+        captureBtn.prepend(symbol('book'))
+        captureBtn.dataset.answerSeq=String(entry.seq)
+        actions.append(captureBtn)
+      }
       for(const [value,label] of [['up','好的回答'],['down','有问题的回答']]){
         const rate=button(label,()=>editSession('rating',{at:entry.seq,text:traceModel.ratings.get(entry.seq)===value?'clear':value}),null,'like')
         rate.dataset.rating=value

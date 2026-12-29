@@ -49,6 +49,9 @@ test('compatible with PrepareBundledApp strict inline concat and Worker classic 
   const ledger = ctx.createThreadStateLedger()
   ledger.upsertPending('req-1', { text: 'hello' })
   assert.equal(ledger.getOrderedEntries().length, 1)
+  // #235: Worker embedded workbench MUST consume the exact shared source (zero drift).
+  const workerLedgerPath = join(root, 'runtime/worker/Longe.Worker/wwwroot/workbench/thread-state-ledger.js')
+  assert.equal(readFileSync(workerLedgerPath, 'utf8'), src, 'Worker copy of thread-state-ledger.js must stay byte-identical')
 })
 
 test('stale snapshot does not swallow live or newer entries (monotonic performance.now + tie-breaker)', () => {

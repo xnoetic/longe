@@ -1,5 +1,6 @@
 /-
-Shiye & app-agnostic external read-only resource grants (M6 #136, D-64, D-68, D-71 §7, D-105).
+Shiye & app-agnostic external read-only resource grants (M6 #136, D-64, D-68, D-71 §7, D-105;
+M15 #336 M15-4 optional search + Unicode code point ranged readItem).
 
 实现到模型的映射表
 
@@ -9,13 +10,19 @@ Shiye & app-agnostic external read-only resource grants (M6 #136, D-64, D-68, D-
 | `ResourceGrantPolicy.AuthorizeRead` | `authorizeRead` | R-3 / #62 / #136 单本只读与一次性消费 |
 | `ResourceGrantPolicy.DeliverResult` | `deliverResult` | R-3 / #136 撤权与代次迟到丢弃 |
 | `ResourceGrantPolicy.ExposeContainer` | `exposeContainer` | R-7 / #136 未授权容器零泄露 |
+| `ResourceGrantPolicy.CheckRange` | `checkRange` | R-6 / #336 Unicode 码点左闭右开范围与代理对边界安全 |
+| `ResourceGrantPolicy.MergeChunk` | `mergeChunk` | R-6 / #336 整条内容摘要变更拒拼重头读 |
+| `ResourceGrantPolicy.AuthorizeOp` | `authorizeOp` | R-3 / R-5 / R-7 / #336 搜索与分段读鉴权、重确认前失效与不可区分 `(MISSING)` |
+| `ResourceGrantPolicy.ExposeTool` | `exposeTool` | R-5 / #336 按提供方声明动态暴露工具与老版本兼容 |
+| `ResourceGrantPolicy.DeliverEgress` | `deliverEgress` | R-3 / R-4 / R-8 / #336 撤权迟到丢弃、密级外发与宿主自拼出处指针 |
+| `ResourceGrantPolicy.ClampSearchLimit` | `clampSearchLimit` | R-6 / #336 搜索单次命中上限 20 条 |
 
 方向前提
 
 * `sameSession`、`sameAppIdentity`、`sameAppGeneration`、`sameResourceId`、`sameExecutor`、`wiringUsable`、
-  `snapshotValid` 与 `revoked` 均由可信宿主与单一写入者日志比对后产生，不由应用页面或模型提供。
-* `wiringUsable` 要求原接线同意序号与接口摘要仍匹配。失效或过期的回执按 `revoked` 处理。
-* 密码学指纹、沙箱隔离、跨进程原子性、磁盘 `draft.json` 保留与浏览器跨窗口撤权时序由单测、宿主测试与浏览器回归验证。
+  `wiringConfirmed`、`snapshotValid`、`revoked`、`egressAllowed` 与 `hostPointerOnly` 均由可信宿主与单一写入者日志比对后产生，不由应用页面或模型提供。
+* `wiringUsable` / `wiringConfirmed` 要求原接线同意序号与接口摘要仍匹配且无待重新确认。失效或过期的回执按 `revoked` 处理。
+* 密码学指纹、沙箱隔离、跨进程原子性、工作进程私有目录与旧 `draft.json` 保留、跨身份迁移、真实 UTF-16 扩展区汉字切分及浏览器跨窗口撤权时序由单测、宿主测试与浏览器回归验证。
 -/
 namespace Formal.ResourceGrant
 
@@ -142,5 +149,233 @@ theorem exposeContainer_iff
     exposeContainer gr ri rv ag = true ↔
       gr = true ∧ ri = true ∧ rv = false ∧ ag = true := by
   cases gr <;> cases ri <;> cases rv <;> cases ag <;> simp [exposeContainer]
+
+-- ---- M15 #336 (M15-4): optional search + Unicode code point ranged readItem ----
+
+inductive ReadOp where
+  | readContainer
+  | readItem
+  | search
+  | writeAttempt
+  deriving DecidableEq
+
+inductive RangeVerdict where
+  | valid
+  | invalidNegative
+  | invalidOrder
+  | invalidPastEnd
+  | invalidSurrogateSplit
+  deriving DecidableEq
+
+inductive ChunkMergeVerdict where
+  | allowConcat
+  | resetOnDigestChange
+  | denyInvalidRange
+  deriving DecidableEq
+
+inductive ProbeOutcome where
+  | allow
+  | missing
+  | providerStopped
+  | denyWrite
+  | denyCapability
+  deriving DecidableEq
+
+/-- #336 R-6. Half-open Unicode code point range [start, end) validity: non-negative start,
+end >= start, start <= totalLength, and cut positions never split a surrogate pair / CJK extension char. -/
+def checkRange
+    (startNonNeg endGeStart startWithinTotal boundarySafe : Bool) : RangeVerdict :=
+  if !startNonNeg then .invalidNegative
+  else if !endGeStart then .invalidOrder
+  else if !startWithinTotal then .invalidPastEnd
+  else if !boundarySafe then .invalidSurrogateSplit
+  else .valid
+
+/-- #336 R-6. Two readItem segments may be concatenated only when the range is valid, the whole-item
+content digest has not changed between reads, and the new segment starts contiguously at the prior end.
+When the digest changes, callers must discard prior segments and re-read from start=0. -/
+def mergeChunk
+    (rangeOk contiguous sameWholeDigest : Bool) : ChunkMergeVerdict :=
+  if !rangeOk then .denyInvalidRange
+  else if !sameWholeDigest then .resetOnDigestChange
+  else if !contiguous then .denyInvalidRange
+  else .allowConcat
+
+/-- #336 R-3 / R-5 / R-7. Unified access decision for readContainer, ranged readItem, and search:
+- Write attempts are always denied.
+- Unauthorized container, cross-executor, inactive/revoked/expired grant, or un-reconfirmed wiring
+  after schema digest change collapses to indistinguishable `missing` WITHOUT revealing provider run
+  state, capability, or remote container existence.
+- Only with active grant + confirmed wiring + exact container + executor:
+  missing optional capability returns `denyCapability`; stopped provider returns `providerStopped`;
+  absent or remotely-invisible container returns `missing` (indistinguishable from unauthorized). -/
+def authorizeOp
+    (op : ReadOp) (grantActive wiringConfirmed sameContainer sameExecutor
+     capSupported providerUp remoteVisible : Bool) : ProbeOutcome :=
+  match op with
+  | .writeAttempt => .denyWrite
+  | _ =>
+    if !(grantActive && wiringConfirmed && sameContainer && sameExecutor) then .missing
+    else if !capSupported then .denyCapability
+    else if !providerUp then .providerStopped
+    else if !remoteVisible then .missing
+    else .allow
+
+/-- #336 R-5. Workbench exposes an optional tool (`search_resource` / `read_resource_item`) only when
+the single-container grant is active, wiring is confirmed (not pending reconfirmation), executor matches,
+and the provider's manifest declares that capability. -/
+def exposeTool
+    (grantActive wiringConfirmed sameExecutor capDeclared : Bool) : Bool :=
+  grantActive && wiringConfirmed && sameExecutor && capDeclared
+
+/-- #336 R-3 / R-4 / R-8. Post-await delivery gate for search & ranged readItem:
+drops late answers on revoke/un-reconfirmed wiring/session/identity/generation/container drift,
+blocks when sensitivity exceeds target model egress ceiling, and requires Longe-assembled citation pointers. -/
+def deliverEgress
+    (revoked wiringConfirmed sameSession sameAppIdentity sameAppGeneration
+     sameResourceId egressAllowed hostPointerOnly : Bool) : Bool :=
+  !revoked && wiringConfirmed && sameSession && sameAppIdentity &&
+    sameAppGeneration && sameResourceId && egressAllowed && hostPointerOnly
+
+/-- #336 R-6. Search returns at most 20 hits per page. -/
+def maxSearchHits : Nat := 20
+
+def clampSearchLimit (requested : Nat) : Nat :=
+  min requested maxSearchHits
+
+theorem checkRange_valid_iff
+    (sn eg st bs : Bool) :
+    checkRange sn eg st bs = .valid ↔
+      sn = true ∧ eg = true ∧ st = true ∧ bs = true := by
+  cases sn <;> cases eg <;> cases st <;> cases bs <;> simp [checkRange]
+
+theorem surrogate_split_always_rejected
+    (sn eg st : Bool) :
+    checkRange sn eg st false ≠ .valid := by
+  cases sn <;> cases eg <;> cases st <;> decide
+
+theorem negative_or_reversed_range_rejected
+    (sn eg st bs : Bool)
+    (h : sn = false ∨ eg = false) :
+    checkRange sn eg st bs ≠ .valid := by
+  rcases h with rfl | rfl <;> cases st <;> cases bs <;>
+    first | (cases eg <;> decide) | (cases sn <;> decide)
+
+theorem digest_change_never_concatenates
+    (rk ct : Bool) :
+    mergeChunk rk ct false ≠ .allowConcat := by
+  cases rk <;> cases ct <;> decide
+
+theorem mergeChunk_allow_iff
+    (rk ct sd : Bool) :
+    mergeChunk rk ct sd = .allowConcat ↔
+      rk = true ∧ ct = true ∧ sd = true := by
+  cases rk <;> cases ct <;> cases sd <;> simp [mergeChunk]
+
+theorem authorizeOp_write_always_denied
+    (ga wc sc se cs pu rv : Bool) :
+    authorizeOp .writeAttempt ga wc sc se cs pu rv = .denyWrite := by
+  simp [authorizeOp]
+
+theorem unauthorized_indistinguishable_from_absent
+    (op : ReadOp) (hop : op ≠ .writeAttempt)
+    (ga wc sc se cs1 pu1 rv1 cs2 pu2 rv2 : Bool)
+    (hunauth : ga = false ∨ sc = false) :
+    authorizeOp op ga wc sc se cs1 pu1 rv1 = .missing ∧
+    authorizeOp op ga wc sc se cs1 pu1 rv1 = authorizeOp op ga wc sc se cs2 pu2 rv2 := by
+  cases op with
+  | writeAttempt => exact absurd rfl hop
+  | readContainer =>
+    rcases hunauth with rfl | rfl <;> cases wc <;> cases se <;>
+      simp [authorizeOp]
+  | readItem =>
+    rcases hunauth with rfl | rfl <;> cases wc <;> cases se <;>
+      simp [authorizeOp]
+  | search =>
+    rcases hunauth with rfl | rfl <;> cases wc <;> cases se <;>
+      simp [authorizeOp]
+
+theorem remote_invisible_indistinguishable_from_unauthorized
+    (op : ReadOp) (hop : op ≠ .writeAttempt)
+    (wc sc se cs pu : Bool) :
+    authorizeOp op true true true true true true false = .missing ∧
+    authorizeOp op false wc sc se cs pu true = .missing := by
+  cases op with
+  | writeAttempt => exact absurd rfl hop
+  | readContainer => simp [authorizeOp]
+  | readItem => simp [authorizeOp]
+  | search => simp [authorizeOp]
+
+theorem unreconfirmed_wiring_blocks_old_grant
+    (op : ReadOp) (ga sc se cs pu rv : Bool) :
+    authorizeOp op ga false sc se cs pu rv ≠ .allow := by
+  cases op <;> cases ga <;> cases sc <;> cases se <;> cases cs <;> cases pu <;> cases rv <;> decide
+
+theorem legacy_provider_without_search_not_allowed
+    (ga wc sc se pu rv : Bool) :
+    authorizeOp .search ga wc sc se false pu rv ≠ .allow := by
+  cases ga <;> cases wc <;> cases sc <;> cases se <;> cases pu <;> cases rv <;> decide
+
+theorem provider_stopped_requires_active_auth
+    (op : ReadOp) (ga wc sc se cs pu rv : Bool)
+    (h : authorizeOp op ga wc sc se cs pu rv = .providerStopped) :
+    op ≠ .writeAttempt ∧ ga = true ∧ wc = true ∧ sc = true ∧ se = true ∧ cs = true ∧ pu = false := by
+  cases op <;> cases ga <;> cases wc <;> cases sc <;> cases se <;> cases cs <;> cases pu <;> cases rv <;>
+    simp [authorizeOp] at h ⊢
+
+theorem authorizeOp_allow_iff
+    (op : ReadOp) (ga wc sc se cs pu rv : Bool) :
+    authorizeOp op ga wc sc se cs pu rv = .allow ↔
+      op ≠ .writeAttempt ∧ ga = true ∧ wc = true ∧ sc = true ∧ se = true ∧
+      cs = true ∧ pu = true ∧ rv = true := by
+  cases op <;> cases ga <;> cases wc <;> cases sc <;> cases se <;> cases cs <;> cases pu <;> cases rv <;>
+    simp [authorizeOp]
+
+theorem legacy_never_exposes_search
+    (ga wc se : Bool) :
+    exposeTool ga wc se false = false := by
+  simp [exposeTool]
+
+theorem unreconfirmed_never_exposes_tool
+    (ga se cd : Bool) :
+    exposeTool ga false se cd = false := by
+  simp [exposeTool]
+
+theorem exposeTool_iff
+    (ga wc se cd : Bool) :
+    exposeTool ga wc se cd = true ↔
+      ga = true ∧ wc = true ∧ se = true ∧ cd = true := by
+  cases ga <;> cases wc <;> cases se <;> cases cd <;> simp [exposeTool]
+
+theorem deliverEgress_revoked_drops
+    (wc ss ai ag ri eg hp : Bool) :
+    deliverEgress true wc ss ai ag ri eg hp = false := by
+  simp [deliverEgress]
+
+theorem deliverEgress_unreconfirmed_drops
+    (rv ss ai ag ri eg hp : Bool) :
+    deliverEgress rv false ss ai ag ri eg hp = false := by
+  simp [deliverEgress]
+
+theorem deliverEgress_over_sensitivity_blocks
+    (rv wc ss ai ag ri hp : Bool) :
+    deliverEgress rv wc ss ai ag ri false hp = false := by
+  simp [deliverEgress]
+
+theorem deliverEgress_rejects_provider_pointer
+    (rv wc ss ai ag ri eg : Bool) :
+    deliverEgress rv wc ss ai ag ri eg false = false := by
+  simp [deliverEgress]
+
+theorem deliverEgress_iff
+    (rv wc ss ai ag ri eg hp : Bool) :
+    deliverEgress rv wc ss ai ag ri eg hp = true ↔
+      rv = false ∧ wc = true ∧ ss = true ∧ ai = true ∧ ag = true ∧
+      ri = true ∧ eg = true ∧ hp = true := by
+  cases rv <;> cases wc <;> cases ss <;> cases ai <;> cases ag <;> cases ri <;> cases eg <;> cases hp <;>
+    simp [deliverEgress]
+
+theorem search_limit_bounded (n : Nat) : clampSearchLimit n ≤ 20 :=
+  Nat.min_le_right n maxSearchHits
 
 end Formal.ResourceGrant

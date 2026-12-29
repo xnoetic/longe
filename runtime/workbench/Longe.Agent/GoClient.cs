@@ -58,7 +58,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         app=binding;
         clock=time ?? TimeProvider.System;
         folder=Path.Combine(Wire.Absolute(app.Store),"connection");
-        var partition=Wire.Digest(new {app.Identity,folder,Api});
+        var partition=Wire.Digest(new GoPartitionPayload(app.Identity,folder,Api));
         secret=vault ?? (OperatingSystem.IsLinux() ? new LinuxSecretService(partition) : new DeviceKeychain(partition));
         ledger=new GoLedger(folder,partition,clock);
         if (LocalPathProbe.InspectKind(Marker)!=null) phase=GoClientPhase.Unverified;
@@ -107,10 +107,10 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
 
     public object Describe()
     {
-        lock (gate) return new {available=secret.Available,status=PhaseName(phase),issue,plan,destination=Api,windows,
-            models=catalogue.Select(p=>p.Model).ToArray(),calibration=new {first=First,second=Second},
-            armed=armed?.Price.Model,
-            stage=armed?.Limit.Stage,until=armed?.Until,inFlight=arming==GoArmingState.BoundInFlight || !flight.IsCompleted,meter=ledger.Summary()};
+        lock (gate) return new GoClientStatusView(secret.Available,PhaseName(phase),issue,plan,Api,windows,
+            catalogue.Select(p=>p.Model).ToArray(),new GoCalibrationView(First,Second),
+            armed?.Price.Model,
+            armed?.Limit.Stage,armed?.Until,arming==GoArmingState.BoundInFlight || !flight.IsCompleted,ledger.Summary());
     }
 
     public object Update(JsonElement input)
@@ -200,8 +200,8 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
     // Use the same opaque partition for this conversation on every allowed route. No
     // application name, path, user identifier or provider credential is sent as the header.
     internal const string SessionHeader="x-opencode-session";
-    internal static string ConversationId(DeskBinding app,string session)=>Wire.Digest(new {app.Identity,
-        store=Wire.Hash(Wire.Utf8.GetBytes(app.Store)),Session=Wire.RequireId(session),provider="opencode-go"});
+    internal static string ConversationId(DeskBinding app,string session)=>Wire.Digest(new GoConversationIdPayload(app.Identity,
+        Wire.Hash(Wire.Utf8.GetBytes(app.Store)),Wire.RequireId(session),"opencode-go"));
     private string ConversationId(string session)=>ConversationId(app,session);
 
     private HttpRequestMessage Request(HttpMethod method,string path,string session)

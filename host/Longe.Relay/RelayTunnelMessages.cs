@@ -30,6 +30,10 @@ public sealed record TunnelMessage
     [JsonPropertyName("code")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Code { get; init; }
 }
 
+[JsonSerializable(typeof(TunnelMessage))]
+[JsonSerializable(typeof(RelayEnvelope))]
+internal sealed partial class RelayJsonContext : JsonSerializerContext;
+
 public static class RelayTunnelCodec
 {
     public static readonly JsonSerializerOptions Json = new()
@@ -38,10 +42,12 @@ public static class RelayTunnelCodec
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public static byte[] Serialize(TunnelMessage message) => JsonSerializer.SerializeToUtf8Bytes(message, Json);
+    internal static readonly RelayJsonContext Wire = new(new JsonSerializerOptions(Json));
+
+    public static byte[] Serialize(TunnelMessage message) => JsonSerializer.SerializeToUtf8Bytes(message, Wire.TunnelMessage);
 
     public static TunnelMessage Deserialize(ReadOnlySpan<byte> utf8) =>
-        JsonSerializer.Deserialize<TunnelMessage>(utf8, Json)
+        JsonSerializer.Deserialize(utf8, Wire.TunnelMessage)
         ?? throw new RelayE2EException(RelayErrorCodes.FrameInvalid, "Empty tunnel message.");
 
     /// <summary>R-6. Auth/control messages always travel with ControlAuth=true and compression disabled.</summary>
@@ -57,6 +63,7 @@ public static class RelayTunnelCodec
         var control = message.Token is not null || message.Type is "auth" or "auth_ok" or "auth_error" ||
             message.Headers != null && message.Headers.Keys.Any(k =>
             k.Equals("X-Longe-Client", StringComparison.OrdinalIgnoreCase) ||
+            k.Equals("X-Longe-Confirmation", StringComparison.OrdinalIgnoreCase) ||
             k.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
             k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
             k.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||

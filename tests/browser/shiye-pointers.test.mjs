@@ -6,11 +6,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
-// M6 #229, D-92 §4, D-105. Real-browser E2E for longe://note/<bookId>/<noteId>:
-// @note: isolation, PROVIDER_STOPPED -> one-click 打开, rename resilience, <=600-char card,
-// indistinguishable (MISSING) for unauthorized book B, and live replay collapse on revoke & reinstall.
-const report = join(root, 'artifacts', 'verification')
+// M6 #229 + M15 #332, D-92 §4, D-105, D-116. Real-browser E2E for longe://note/<bookId>/<noteId>:
+// 1) Legacy pure-page Shiye: PROVIDER_STOPPED -> one-click 打开, @note: isolation, <=600-char card, live collapse.
+// 2) Bundled worker-backed Shiye (after cross-identity migration): window CLOSED still resolves migrated pointer
+//    directly without opening Shiye, unauthorized book B stays indistinguishable (MISSING).
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/opt/google/chrome/google-chrome',
@@ -42,12 +43,13 @@ async function press(page, target) {
   assert.fail('The application frame never received the pointer')
 }
 
-test('M6 #229 / Shiye longe://note/<bookId>/<noteId> @note: picker, PROVIDER_STOPPED, rename and live collapse', { timeout: 180000 }, async t => {
+test('M6 #229 + M15 #332 / Shiye longe://note pointers: legacy PROVIDER_STOPPED + worker closed-window & live collapse' + variant, { timeout: 240000 }, async t => {
   assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
   mkdirSync(report, { recursive: true })
   const dir = mkdtempSync(join(tmpdir(), 'longe-shiye-ptr-e2e-'))
   const env = {
     ...process.env,
+    TMPDIR: dir,
     LONGE_DEV_HOME: join(dir, 'profile'),
     LONGE_TEST_FILE: join(dir, 'entry'),
     LONGE_DEV_PREBUILT: '1',
@@ -56,22 +58,21 @@ test('M6 #229 / Shiye longe://note/<bookId>/<noteId> @note: picker, PROVIDER_STO
   writeFileSync(join(dir, process.platform === 'darwin' ? 'open' : 'xdg-open'),
     '#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n', { mode: 0o700 })
   const run = (...args) => JSON.parse(execFileSync(args[0], args.slice(1), { cwd: root, env, encoding: 'utf8' })).result
-  let browser, up = false, seeded
+  let browser, host
   const outside = [], errors = []
 
   t.after(async () => {
     try { await browser?.close() }
     finally {
-      if (up) run('bash', 'build/local.sh', 'down')
-      if (seeded?.folder) rmSync(seeded.folder, { recursive: true, force: true })
-      rmSync(dir, { recursive: true, force: true })
+      try { await host?.stop() }
+      finally { rmSync(dir, { recursive: true, force: true }) }
     }
   })
 
-  const origin = run('./desktop/应用管理.command').origin
-  up = true
-  seeded = run('./lg', 'data', 'seed', 'shiye', '--write')
-  const shiyePkg = JSON.parse(readFileSync(seeded.package, 'utf8'))
+  host = await launchShiyeHost(env, run)
+  const { origin } = host
+  const seeded = run('./lg', 'data', 'seed', 'shiye', '--write')
+  const legacyShiyePkg = JSON.parse(readFileSync(seeded.legacyPackage, 'utf8'))
   const seedData = JSON.parse(readFileSync(seeded.seedFile, 'utf8'))
 
   browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--disable-background-networking'] })
@@ -98,25 +99,22 @@ test('M6 #229 / Shiye longe://note/<bookId>/<noteId> @note: picker, PROVIDER_STO
   }
 
   let st = await trusted(page, '/api/state')
-  let wbApp = st.applications.find(a => a.id === 'ai.longe.workbench')
-  if (!wbApp) {
-    const cat = await trusted(page, '/api/catalogue')
-    await installBundle(cat[0].bundle)
-    st = await trusted(page, '/api/state')
-    wbApp = st.applications.find(a => a.id === 'ai.longe.workbench')
-  }
-  const wbKey = wbApp.key
-  const shiyeKey = await installBundle(shiyePkg)
+  const cat = await trusted(page, '/api/catalogue')
+  const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
+  const bundledShiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  if (!st.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)
+  const wbKey = wbEntry.key
+  const legacyKey = await installBundle(legacyShiyePkg)
   st = await trusted(page, '/api/state')
   await trusted(page, '/api/wiring/confirm', {
-    user: wbKey, provider: shiyeKey, interface: 'longe.resource.read@1',
+    user: wbKey, provider: legacyKey, interface: 'longe.resource.read@1',
     userRevision: st.applications.find(a => a.key === wbKey).installation.revision,
-    providerRevision: st.applications.find(a => a.key === shiyeKey).installation.revision
+    providerRevision: st.applications.find(a => a.key === legacyKey).installation.revision
   })
 
-  const shOpen = await trusted(page, `/api/open/${shiyeKey}`)
+  const shOpen = await trusted(page, `/api/open/${legacyKey}`)
   await trusted(page, '/api/call', {
-    key: shiyeKey, generation: shOpen.generation, token: shOpen.token,
+    key: legacyKey, generation: shOpen.generation, token: shOpen.token,
     operation: 'data.write',
     edit: { text: JSON.stringify(seedData), revision: 0, generation: shOpen.generation }
   })
@@ -141,7 +139,7 @@ test('M6 #229 / Shiye longe://note/<bookId>/<noteId> @note: picker, PROVIDER_STO
     await target.locator('#settingsPage').waitFor({ state: 'hidden' })
   }
 
-  // Open Shiye briefly in a second window only to authorize book A, then close it to test PROVIDER_STOPPED!
+  // Part 1: Legacy pure-page Shiye -> PROVIDER_STOPPED when page is closed, one-click 打开, and live collapse.
   run('./desktop/应用管理.command')
   const shTab = await ctx.newPage()
   await shTab.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
@@ -156,13 +154,15 @@ test('M6 #229 / Shiye longe://note/<bookId>/<noteId> @note: picker, PROVIDER_STO
   await press(page, wb.locator('#add'))
   await press(page, wb.getByText('授权外部资料…'))
   const sheet = page.locator('dialog.ownerSheet')
+  await sheet.locator(`input[name="resourceProvider"][value="${legacyKey}"]`).waitFor()
+  await sheet.locator(`input[name="resourceProvider"][value="${legacyKey}"]`).check()
   await sheet.locator('input[value="bk_valley_alpha001"]').waitFor()
   await sheet.locator('input[value="bk_valley_alpha001"]').check()
   await sheet.getByRole('button', { name: '授权只读一次' }).click()
   await sheet.waitFor({ state: 'hidden' })
   await wb.locator('#resourceChip').waitFor({ state: 'visible' })
 
-  // Close Shiye pure page -> @note: must show 「拾页未打开」 and NEVER silently launch it!
+  // Close legacy pure-page Shiye -> @note: must show 「拾页未打开」 and NEVER silently launch it!
   await shTab.close()
   await page.waitForTimeout(300)
   await wb.locator('#input').fill('@note:')
@@ -210,16 +210,58 @@ test('M6 #229 / Shiye longe://note/<bookId>/<noteId> @note: picker, PROVIDER_STO
   await press(page, wb.locator('#send'))
   await wb.getByText('(MISSING)').first().waitFor({ timeout: 20000 })
 
-  // Uninstall -> Reinstall Shiye preserves original full content when opened independently!
+  // Part 2 (M15 #332): Ensure bundled worker-backed Shiye is active alongside legacy Shiye, migrate legacy notes,
+  // verify deterministic bundled-first priority and CLOSED-WINDOW resolution of the exact same legacy URI!
   st = await trusted(page, '/api/state')
-  const shInst = st.applications.find(a => a.key === shiyeKey).installation
-  await trusted(page, '/api/actions', {
-    key: shiyeKey,
-    change: { action: 'uninstall', requestId: crypto.randomUUID().replaceAll('-', ''), digest: null, revision: shInst.revision, generation: shInst.generation }
+  const bundledKey = bundledShiyeEntry.key
+  if (!st.applications.some(a => a.key === bundledKey)) await installBundle(bundledShiyeEntry.bundle)
+  const migRes = await trusted(page, '/api/shiye/migrate', { sourceKey: legacyKey, targetKey: bundledKey })
+  assert.equal(migRes.ok, true)
+  assert.equal(migRes.booksImported, 3)
+
+  // Authorize book A on bundled Shiye (which is deterministically listed FIRST ahead of legacy Shiye!).
+  await press(page, wb.locator('#add'))
+  await press(page, wb.getByText('授权外部资料…'))
+  await sheet.locator(`input[name="resourceProvider"][value="${bundledKey}"]:checked`).waitFor()
+  await sheet.locator('input[value="bk_valley_alpha001"]').waitFor()
+  await sheet.locator('input[value="bk_valley_alpha001"]').check()
+  await sheet.getByRole('button', { name: '授权只读一次' }).click()
+  await sheet.waitFor({ state: 'hidden' })
+
+  // Even with ZERO bundled Shiye windows opened, @note: lists book A directly via worker!
+  await wb.locator('#input').fill('@note:')
+  await wb.locator('#suggestions').getByText('冬季书单').waitFor()
+  assert.ok(!(await wb.locator('#suggestions').innerText()).includes('SHIYEX-UNAUTH-BETA-99142'))
+
+  // #334, R-87. Clicking the pointer in an answer opens the bundled application, not the legacy one, at that very note.
+  await wb.locator('#input').fill('')
+  await press(page, wb.locator('button.refLink[data-ref-uri="longe://note/bk_valley_alpha001/nt_valley_a_0001"]').first())
+  const notes = page.locator('#surface .appPane[data-slot="side"]:not([hidden])').frameLocator('iframe')
+  await notes.locator('#noteTitle').waitFor()
+  await assert.doesNotReject(async () => {
+    for (let i = 0; i < 100; i++) {
+      if ((await notes.locator('#noteTitle').inputValue()).includes('冬季书单')) return
+      await page.waitForTimeout(100)
+    }
+    throw new Error('The note a pointer names was not opened')
   })
-  const exported = await trusted(page, `/api/export/${shiyeKey}`)
-  assert.ok(exported.text.includes('山中来信'))
-  assert.ok(exported.text.includes('SHIYEX-UNAUTH-BETA-99142'))
+  await page.screenshot({ path: join(report, 'shiye-pointer-opened.png') })
+  // #336. The same pointer with a range selects just those code points in the note.
+  await wb.locator('button.refLink').first().evaluate(btn => {
+    const uri = btn.dataset.refUri + ':1-4'
+    btn.onclick = () => window.Longe.openReference(uri)
+  })
+  await press(page, wb.locator('button.refLink').first())
+  await assert.doesNotReject(async () => {
+    for (let i = 0; i < 100; i++) {
+      const got = await notes.locator('#noteBody').evaluate(el => ({
+        picked: el.value.slice(el.selectionStart, el.selectionEnd), want: [...el.value].slice(1, 4).join('')
+      }))
+      if (got.want && got.picked === got.want) return
+      await page.waitForTimeout(100)
+    }
+    throw new Error('The range a pointer names was not selected')
+  })
 
   assert.deepEqual(outside, [])
   assert.deepEqual(errors, [])

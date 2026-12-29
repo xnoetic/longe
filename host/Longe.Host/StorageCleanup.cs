@@ -118,6 +118,27 @@ internal sealed record StorageAuditResult(
     DateTimeOffset AuditedAt,
     string Summary);
 
+// D-113 (#303). Trusted Host-only single archived-session permanent deletion input & result.
+internal sealed record StorageDeleteSessionInput(
+    string Session,
+    long Expected,
+    bool Confirmed=false);
+
+internal sealed record StorageDeleteSessionResult(
+    bool Deleted,
+    string SessionId,
+    int RemovedAttachments,
+    int KeptSharedAttachments,
+    int RemovedArtifacts,
+    int KeptSharedArtifacts,
+    bool RemovedSidecar,
+    bool RemovedFromOrganization,
+    bool GroupDisbanded,
+    string? DisbandedGroupId,
+    long OrgRevision,
+    StorageOverview Overview,
+    StorageAuditResult Audit);
+
 internal sealed class StorageCleaner : IAsyncDisposable
 {
     internal const long DefaultArtifactSoftCapBytes=1_000_000_000L; // D-86: decimal 1 GB
@@ -132,12 +153,14 @@ internal sealed class StorageCleaner : IAsyncDisposable
         return string.Equals(name,ProtectedOrganizationCatalogFile,StringComparison.Ordinal) ||
             string.Equals(name,"writer.lock",StringComparison.Ordinal) ||
             name.EndsWith(".events",StringComparison.Ordinal) ||
-            name.EndsWith(".head",StringComparison.Ordinal);
+            name.EndsWith(".head",StringComparison.Ordinal) ||
+            name.EndsWith(".deleting",StringComparison.Ordinal);
     }
 
     private enum CleanerPhase { Active, Disposing, Disposed }
 
     private readonly string home;
+    internal string Home => home;
     private readonly StorageHealth health;
     private readonly ShellSettings settings;
     private readonly Func<string> getStore;
@@ -366,6 +389,64 @@ internal sealed class StorageCleaner : IAsyncDisposable
     {
         var evals=EvaluateWorktrees();
         return evals.Select(ToWorktreeView).ToArray();
+    }
+
+    internal static void MapDeletionRoute(WebApplication app,StorageCleaner cleaner)
+    {
+        // D-113 (#303). Trusted Host-only single archived-session permanent deletion
+        // (requires X-Longe-Client: ui + trusted UI bearer + explicit confirmed: true).
+        app.MapPost("/api/storage/sessions/delete", (StorageDeleteSessionInput input,HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+            return Results.Json(cleaner.DeleteArchivedSession(input), HostJsonContext.Strict.StorageDeleteSessionResult);
+        });
+    }
+
+    // D-113, R-12, R-58 (#303). Trusted Host-only permanent deletion of a single archived idle session.
+    // Requires explicit second confirmation (`Confirmed == true`), rejects under STORAGE_PAUSED,
+    // never supports batch project deletion, and refreshes storage overview & audit afterwards.
+    internal StorageDeleteSessionResult DeleteArchivedSession(StorageDeleteSessionInput input)
+    {
+        if (CurrentPhase!=CleanerPhase.Active) throw new HostError("UNAVAILABLE",503);
+        if (input==null || !input.Confirmed || string.IsNullOrWhiteSpace(input.Session))
+            throw new HostError("BAD_INPUT");
+        health.Require(StorageWork.Change);
+
+        lock (runGate)
+        {
+            if (CurrentPhase!=CleanerPhase.Active) throw new HostError("UNAVAILABLE",503);
+            health.Require(StorageWork.Change);
+            lock (gate) scans.Clear();
+
+            var owners=getOwners();
+            var store=getStore();
+            var result=WithDesk(desk => desk!=null
+                ? (SessionDeletionResult)desk.DeleteArchivedSession(input.Session,input.Expected)
+                : AgentDesk.DeleteArchivedSessionOffline(store,input.Session,input.Expected,owners,new CleanerGate(health)));
+
+            return new StorageDeleteSessionResult(
+                result.Deleted,
+                result.SessionId,
+                result.RemovedAttachments,
+                result.KeptSharedAttachments,
+                result.RemovedArtifacts,
+                result.KeptSharedArtifacts,
+                result.RemovedSidecar,
+                result.RemovedFromOrganization,
+                result.GroupDisbanded,
+                result.DisbandedGroupId,
+                result.OrgRevision,
+                GetOverview(),
+                Audit());
+        }
+    }
+
+    private sealed class CleanerGate(StorageHealth health) : IStorageGate
+    {
+        public bool AllowsRequest=>health.Admits(StorageWork.Request);
+        public bool AllowsAutomatic=>health.Admits(StorageWork.Automatic);
+        public bool AllowsChange=>health.Admits(StorageWork.Change);
+        public bool Report(Exception error,string domain)=>health.Report(error,domain);
     }
 
     // Read-only audit: reports counts only, NEVER deletes or modifies any file.

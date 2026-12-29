@@ -15,7 +15,7 @@ internal static class AppWorkerRoutes
         app.MapPost("/api/worker/retry", async (WorkerRetry input,HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
-            return Results.Json(await center.RetryWorkerAsync(input.Key));
+            return Results.Json(await center.RetryWorkerAsync(input.Key), HostJsonContext.Strict.WorkerView);
         });
         // R-43. The headers go out when the files are at rest, so the window can tell waiting from packing.
         // A failure after that breaks the connection: half an archive never looks like a whole one.

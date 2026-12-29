@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Auth;
 using Longe.Worker.ControlPlane;
 using Longe.Worker.Policy;
@@ -33,7 +34,8 @@ public sealed record ConfirmationDecisionOutcomeView(
     SensitivityLevel? EffectiveSensitivity = null,
     IReadOnlyList<VerifiableObjectRef>? ObjectRefs = null,
     WorkerDecisionRecord? ReissuedDecision = null,
-    string? CurrentVersion = null);
+    string? CurrentVersion = null,
+    long? FinalSeq = null);
 
 public sealed class WorkerConfirmationCardService(
     IWorkerStore store,
@@ -55,14 +57,25 @@ public sealed class WorkerConfirmationCardService(
     /// <summary>
     /// Creates and persists a pending structured confirmation card for an enterprise write tool call (R-2 §3–§4).
     /// </summary>
-    public async Task<ServiceOutcome<WorkerDecisionRecord>> CreatePendingCardAsync(
+    public Task<ServiceOutcome<WorkerDecisionRecord>> CreatePendingCardAsync(
         WorkerSessionRecord session,
         long authGeneration,
         WorkerEnterpriseMcpToolRecord tool,
         string argumentsJson,
         string taskId,
         string toolCallId,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        CreatePendingCardAsync(session, authGeneration, tool, argumentsJson, taskId, toolCallId, false, ct);
+
+    internal async Task<ServiceOutcome<WorkerDecisionRecord>> CreatePendingCardAsync(
+        WorkerSessionRecord session,
+        long authGeneration,
+        WorkerEnterpriseMcpToolRecord tool,
+        string argumentsJson,
+        string taskId,
+        string toolCallId,
+        bool screenToolReply,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(tool);
@@ -112,7 +125,10 @@ public sealed class WorkerConfirmationCardService(
             CreatedAtUtc: now,
             AuthGeneration: authGeneration,
             LateResultJson: null,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now)
+        {
+            ScreenToolReply = screenToolReply || await ScreeningEnabledAsync(session, ct).ConfigureAwait(false)
+        };
 
         return ServiceOutcome<WorkerDecisionRecord>.Ok(await store.SaveDecisionAsync(record, ct).ConfigureAwait(false));
     }
@@ -226,7 +242,7 @@ public sealed class WorkerConfirmationCardService(
                 reason = request.Reason
             }, CoreDigest.Json);
 
-            await store.AppendEntryAsync(
+            var rejectedEntry = await store.AppendEntryAsync(
                 sessionId: sessionId,
                 expectedRevision: null,
                 role: "system",
@@ -235,9 +251,9 @@ public sealed class WorkerConfirmationCardService(
                 payloadJson: rejJson,
                 ct: ct).ConfigureAwait(false);
 
-            eventBus.Publish(sessionId, "decision.rejected", rejJson);
+            eventBus.Publish(sessionId, "decision.rejected", WorkerEntryCursor.WithFinalSeq(rejJson, rejectedEntry.LastCommitted()));
             return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
-                new ConfirmationDecisionOutcomeView(rejected, "rejected"));
+                new ConfirmationDecisionOutcomeView(rejected, "rejected", FinalSeq: rejectedEntry.LastCommitted()));
         }
 
         // R-2 §3 / A-11: Strict payload SHA-256 tamper check — mismatch => 409, ZERO writes!
@@ -260,7 +276,7 @@ public sealed class WorkerConfirmationCardService(
             if (!await store.TryTransitionDecisionStatusAsync(decisionId, PendingOnly, "approved", ct).ConfigureAwait(false))
                 return await AlreadyConsumedAsync(decisionId, ct).ConfigureAwait(false);
             var approved = decision with { Status = "approved", UpdatedAtUtc = clock.GetUtcNow() };
-            await store.AppendEntryAsync(
+            var approvedEntry = await store.AppendEntryAsync(
                 sessionId: sessionId,
                 expectedRevision: null,
                 role: "system",
@@ -269,7 +285,7 @@ public sealed class WorkerConfirmationCardService(
                 payloadJson: JsonSerializer.Serialize(new { decisionId, approved = true, request.PayloadSha256 }, CoreDigest.Json),
                 ct: ct).ConfigureAwait(false);
             return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
-                new ConfirmationDecisionOutcomeView(approved, "approved"));
+                new ConfirmationDecisionOutcomeView(approved, "approved", FinalSeq: approvedEntry.LastCommitted()));
         }
 
         if (!mcpTool.Enabled)
@@ -323,10 +339,16 @@ public sealed class WorkerConfirmationCardService(
             {
                 // Nothing was sent: hand the card back (pending) so the owner can retry after re-login.
                 await ReleaseClaimAsync(decision).ConfigureAwait(false);
+                var status = exchange.ErrorCode == ExchangeUnavailableCode ? StatusCodes.Status502BadGateway : StatusCodes.Status403Forbidden;
+                var detail = exchange.ErrorMessage ?? "需重新登录后继续";
+                if (decision.ScreenToolReply || postClaim.ScreenToolReply || await ScreeningEnabledAsync(session, ct).ConfigureAwait(false))
+                {
+                    var safe = await ScreenWriteReplyAsync(decision,
+                        new EnterpriseMcpHttpResponse(EnterpriseCallEffect.NotSent, status, detail)).ConfigureAwait(false);
+                    detail = safe.Output;
+                }
                 return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
-                    exchange.ErrorCode == ExchangeUnavailableCode ? StatusCodes.Status502BadGateway : StatusCodes.Status403Forbidden,
-                    exchange.ErrorCode ?? "REAUTH_REQUIRED",
-                    exchange.ErrorMessage ?? "需重新登录后继续");
+                    status, ToolResponseScreening.ErrorCode(exchange.ErrorCode) ?? "REAUTH_REQUIRED", detail);
             }
 
             // R-9, R-4 §2: Same re-check right before the wire — whatever was tightened during the (async) exchange voids
@@ -336,6 +358,8 @@ public sealed class WorkerConfirmationCardService(
                 return preWire.Refusal;
 
             var liveTool = preWire.Tool!;
+            if (postClaim.ScreenToolReply || preWire.ScreenToolReply)
+                executingDecision = executingDecision with { ScreenToolReply = true };
             var singleUseToken = exchange.SingleUseToken;
             dispatched = true;
 
@@ -459,7 +483,9 @@ public sealed class WorkerConfirmationCardService(
                     // R-9, R-4 §2: The handshake took time; check once more right before the write is sent.
                     async () =>
                     {
-                        refusal = (await RecheckBeforeDispatchAsync(principal, session, decision, interruptToken, CancellationToken.None).ConfigureAwait(false)).Refusal;
+                        var check = await RecheckBeforeDispatchAsync(principal, session, decision, interruptToken, CancellationToken.None).ConfigureAwait(false);
+                        refusal = check.Refusal;
+                        if (check.ScreenToolReply) decision = decision with { ScreenToolReply = true };
                         return entry.Sent = refusal is null && !interruptToken.IsCancellationRequested;
                     },
                     interruptToken).ConfigureAwait(false);
@@ -473,6 +499,7 @@ public sealed class WorkerConfirmationCardService(
                     ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
             }
 
+            response = response with { ErrorCode = ToolResponseScreening.ErrorCode(response.ErrorCode) };
             if (response.Effect == EnterpriseCallEffect.NotSent)
             {
                 if (refusal is null && interruptToken.IsCancellationRequested)
@@ -482,13 +509,13 @@ public sealed class WorkerConfirmationCardService(
                 completion.TrySetResult(refusal ?? ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
                     StatusCodes.Status502BadGateway,
                     "WRITE_NOT_SENT",
-                    $"未能与企业系统建立连接，未发出写入。{response.Output}"));
+                    "未能与企业系统建立连接，未发出写入。"));
                 return;
             }
 
             try
             {
-                completion.TrySetResult(await SettleWriteResponseAsync(tool, decision, response).ConfigureAwait(false));
+                completion.TrySetResult(await SettleWriteResponseAsync(session, tool, decision, response).ConfigureAwait(false));
             }
             catch (Exception)
             {
@@ -574,7 +601,8 @@ public sealed class WorkerConfirmationCardService(
 
     private readonly record struct DispatchRecheck(
         ServiceOutcome<ConfirmationDecisionOutcomeView>? Refusal,
-        WorkerEnterpriseMcpToolRecord? Tool = null);
+        WorkerEnterpriseMcpToolRecord? Tool = null,
+        bool ScreenToolReply = false);
 
     /// <summary>
     /// R-9, R-4 §2: Re-reads the live account (<see cref="WorkerLifecyclePolicy.CanDispatch"/> and the card's
@@ -605,14 +633,19 @@ public sealed class WorkerConfirmationCardService(
             return new(ToolDisabled(decision.ToolName));
         }
 
-        if (!await IsToolAllowedByLiveProfileAsync(session, decision.ToolName, ct).ConfigureAwait(false))
+        var profile = await profiles.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
+        if (profile is null || !profile.AllowsTool(decision.ToolName))
         {
             await VoidUndispatchedAsync(decision, "tool_removed_from_profile_before_dispatch").ConfigureAwait(false);
             return new(ToolDisabled(decision.ToolName));
         }
 
-        return new(null, tool);
+        return new(null, tool, profile.EffectivePhishingDefenseMode != PhishingDefenseMode.Off);
     }
+
+    private async Task<bool> ScreeningEnabledAsync(WorkerSessionRecord session, CancellationToken ct) =>
+        (await profiles.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false))
+            ?.EffectivePhishingDefenseMode != PhishingDefenseMode.Off;
 
     private async Task<bool> IsToolAllowedByLiveProfileAsync(WorkerSessionRecord session, string toolName, CancellationToken ct)
     {
@@ -692,10 +725,15 @@ public sealed class WorkerConfirmationCardService(
     }
 
     private async Task<ServiceOutcome<ConfirmationDecisionOutcomeView>> SettleWriteResponseAsync(
+        WorkerSessionRecord session,
         WorkerEnterpriseMcpToolRecord tool,
         WorkerDecisionRecord decision,
         EnterpriseMcpHttpResponse httpResp)
     {
+        // R-14. Approval covers this payload, not anything the enterprise sends back.
+        if (!decision.ScreenToolReply && await ScreeningEnabledAsync(session, CancellationToken.None).ConfigureAwait(false))
+            decision = decision with { ScreenToolReply = true };
+
         // R-9 §3: Re-read LIVE account status & AuthGeneration and evaluate deterministic Lean decision!
         var liveAccount = await store.GetAccountAsync(decision.TenantId, decision.AccountId, CancellationToken.None).ConfigureAwait(false);
         var liveRec = liveAccount is null
@@ -750,7 +788,10 @@ public sealed class WorkerConfirmationCardService(
             return WriteOutcomeUnknown(decision);
         }
 
-        // R-8 §2 / A-12: Enterprise 403 Forbidden propagated verbatim (0 retries, no service account)
+        if (decision.ScreenToolReply)
+            httpResp = await ScreenWriteReplyAsync(decision, httpResp).ConfigureAwait(false);
+
+        // R-8 §2 / A-12: Preserve 403 and the enterprise refusal subject to R-14 (no retries, no service account).
         if (httpResp.EnterpriseForbidden)
         {
             await store.UpdateDecisionStatusAsync(decision.DecisionId, "failed", CancellationToken.None).ConfigureAwait(false);
@@ -795,7 +836,7 @@ public sealed class WorkerConfirmationCardService(
                     reissued = false
                 }, CoreDigest.Json);
 
-                await store.AppendEntryAsync(
+                var conflictEntry = await store.AppendEntryAsync(
                     sessionId: decision.SessionId,
                     expectedRevision: null,
                     role: "system",
@@ -804,13 +845,14 @@ public sealed class WorkerConfirmationCardService(
                     payloadJson: stopJson,
                     ct: CancellationToken.None).ConfigureAwait(false);
 
-                eventBus.Publish(decision.SessionId, "decision.versionConflict", stopJson);
+                eventBus.Publish(decision.SessionId, "decision.versionConflict", WorkerEntryCursor.WithFinalSeq(stopJson, conflictEntry.LastCommitted()));
 
                 return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
                     new ConfirmationDecisionOutcomeView(
                         Decision: oldVoided,
                         Outcome: "version_conflict",
-                        Output: httpResp.Output),
+                        Output: httpResp.Output,
+                        FinalSeq: conflictEntry.LastCommitted()),
                     StatusCodes.Status409Conflict);
             }
 
@@ -842,7 +884,7 @@ public sealed class WorkerConfirmationCardService(
                 CreatedAtUtc: now,
                 AuthGeneration: decision.AuthGeneration,
                 LateResultJson: null,
-                UpdatedAtUtc: now);
+                UpdatedAtUtc: now) { ScreenToolReply = decision.ScreenToolReply };
 
             await store.SaveDecisionAsync(reissued, CancellationToken.None).ConfigureAwait(false);
 
@@ -860,7 +902,7 @@ public sealed class WorkerConfirmationCardService(
                 idempotencyKey = reissued.IdempotencyKey
             }, CoreDigest.Json);
 
-            await store.AppendEntryAsync(
+            var reissuedEntry = await store.AppendEntryAsync(
                 sessionId: decision.SessionId,
                 expectedRevision: null,
                 role: "system",
@@ -869,7 +911,7 @@ public sealed class WorkerConfirmationCardService(
                 payloadJson: reissuePayload,
                 ct: CancellationToken.None).ConfigureAwait(false);
 
-            eventBus.Publish(decision.SessionId, "turn.confirmationRequired", reissuePayload);
+            eventBus.Publish(decision.SessionId, "turn.confirmationRequired", WorkerEntryCursor.WithFinalSeq(reissuePayload, reissuedEntry.LastCommitted()));
 
             return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
                 new ConfirmationDecisionOutcomeView(
@@ -877,7 +919,8 @@ public sealed class WorkerConfirmationCardService(
                     Outcome: "version_conflict",
                     Output: httpResp.Output,
                     ReissuedDecision: reissued,
-                    CurrentVersion: freshVersion),
+                    CurrentVersion: freshVersion,
+                    FinalSeq: reissuedEntry.LastCommitted()),
                 StatusCodes.Status409Conflict);
         }
 
@@ -950,6 +993,7 @@ public sealed class WorkerConfirmationCardService(
         var completedEvent = System.Text.Json.Nodes.JsonNode.Parse(resultJson)!.AsObject();
         // R-7: the page shows the session's new watermark from this event.
         completedEvent["watermark"] = settled.CurrentWatermark.ToString();
+        if (settled.LastCommitted() is { } finalSeq) completedEvent["finalSeq"] = finalSeq;
         eventBus.Publish(decision.SessionId, "decision.completed", completedEvent.ToJsonString(CoreDigest.Json));
 
         return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
@@ -958,7 +1002,47 @@ public sealed class WorkerConfirmationCardService(
                 Outcome: "completed",
                 Output: httpResp.Output,
                 EffectiveSensitivity: effectiveSensitivity,
-                ObjectRefs: httpResp.ObjectRefs ?? []));
+                ObjectRefs: httpResp.ObjectRefs ?? [],
+                FinalSeq: settled.LastCommitted()));
+    }
+
+    private async Task<EnterpriseMcpHttpResponse> ScreenWriteReplyAsync(
+        WorkerDecisionRecord decision, EnterpriseMcpHttpResponse response)
+    {
+        var content = ToolResponseScreening.Check(response.Output, references: response.ObjectRefs);
+        var binding = response.VersionConflict
+            ? ToolResponseScreening.Check(response.LatestObjectVersion, response.TargetRef)
+            : ScreeningResult.Clean;
+        var finding = binding.Severity > content.Severity ? binding : content;
+        if (finding.Severity == ScreeningSeverity.Allow) return response;
+
+        await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+            AuditId: $"aud_{Guid.NewGuid():N}",
+            TenantId: decision.TenantId,
+            ActorKind: "account",
+            ActorId: decision.AccountId,
+            Action: finding.IsBlocked ? "phishing.tool_blocked" : "phishing.tool_warning",
+            TargetRef: $"session:{decision.SessionId}",
+            Outcome: finding.IsBlocked ? "blocked" : "warned",
+            DetailsJson: JsonSerializer.Serialize(new
+            {
+                decision.DecisionId,
+                decision.ToolName,
+                finding.RuleIds,
+                finding.Categories,
+                matchCount = finding.Matches.Count
+            }, CoreDigest.Json),
+            CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
+
+        // Keep the actual remote outcome and sensitivity. Do not rebind a card to unsafe metadata.
+        return response with
+        {
+            Output = finding.IsBlocked ? CredentialPhishingScreener.InboundToolBlockReplacement
+                : $"{CredentialPhishingScreener.InboundToolWarningPrefix}\n{response.Output}",
+            ObjectRefs = finding.IsBlocked ? [] : response.ObjectRefs,
+            LatestObjectVersion = binding.IsBlocked ? null : response.LatestObjectVersion,
+            TargetRef = binding.IsBlocked ? null : response.TargetRef
+        };
     }
 
     /// <summary>

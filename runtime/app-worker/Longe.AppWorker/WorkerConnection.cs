@@ -6,9 +6,16 @@ using System.Threading.Channels;
 
 namespace Longe.AppWorker;
 
-/// <summary>R-39. One request. <c>Interface</c> is null when the application's own page asks, otherwise the
-/// interface it came through. It never says which application is asking.</summary>
-public sealed record WorkerRequest(string? Interface, string Operation, JsonElement Input);
+/// <summary>R-39, R-36 (#333). One request. <c>Interface</c> is null when the application's own page asks, otherwise the
+/// interface it came through. For cross-application wiring calls, <c>CallerIdentity</c> is filled by Longe Host from the
+/// verified requesting application (never from caller input); <c>CallerTrustedProxy</c> is set only by Host for trusted
+/// bundled-workbench cross-source delegation.</summary>
+public sealed record WorkerRequest(
+    string? Interface,
+    string Operation,
+    JsonElement Input,
+    string? CallerIdentity = null,
+    bool CallerTrustedProxy = false);
 
 /// <summary>Answers one request with exactly the output fields the manifest names, in at most 64 KiB of JSON
 /// (R-36). Requests may overlap. An exception, or an answer that is larger, ends that request as failed, and
@@ -111,8 +118,12 @@ public static class WorkerConnection
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
             id = root.GetProperty("id").GetInt64();
+            var callerIdentity = root.TryGetProperty("callerIdentity", out var callerEl) && callerEl.ValueKind == JsonValueKind.String
+                ? callerEl.GetString()
+                : null;
+            var callerTrustedProxy = root.TryGetProperty("callerTrustedProxy", out var proxyEl) && proxyEl.ValueKind == JsonValueKind.True;
             var text = Text(await answer(new WorkerRequest(root.GetProperty("interface").GetString(),
-                root.GetProperty("operation").GetString()!,root.GetProperty("input").Clone()),stop));
+                root.GetProperty("operation").GetString()!,root.GetProperty("input").Clone(),callerIdentity,callerTrustedProxy),stop));
             if (Encoding.UTF8.GetByteCount(text) > MaxAnswer) throw new InvalidOperationException("An answer holds at most 64 KiB.");
             Write(output,"{\"id\":" + id + ",\"output\":" + text + "}");
         }

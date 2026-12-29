@@ -29,6 +29,7 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   ATTACHMENT:'附件内容已损坏或丢失，请移除后重新添加。',ATTACHMENT_TYPE:'只支持 PNG、JPEG、WebP、GIF 图片和 UTF-8 文本文件。',
   ERASED:'附件内容已由用户删除。',
   ATTACHMENT_BROKEN:'内容为空或不完整，无法读取。',NO_IMAGES:'当前模型不支持图片，请换用支持图片的模型或移除图片。',
+  IMAGE_DIMENSION_LIMIT:'图片尺寸超出当前模型的单边像素上限。请先裁剪/缩小图片后再添加，或切换至支持更高分辨率上限的模型。',
   ATTACHMENT_LIMIT:'超出上限。图片 20 MB，文本 256 KB，每条消息最多 10 个附件，合计 16 MB。',
   FOLDER:'项目文件夹已移动或改变。请重新选择文件夹后再发送。',
   WORKTREE_CLEANED:'原隔离工作树已清理。为避免误写父项目主目录，请选择重建隔离工作树或确认切换目录。',
@@ -36,6 +37,7 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   TOOL_FAILED:'工具没有完成这次操作。',
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
   MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源',
+  OVERFLOW_COMPACT_RETRY:'上下文超限，已本地压缩后重发一次。',
   STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
   UNSUPPORTED:'当前模型暂不支持这项操作。',
   AGENT_AWAY:'这位 Agent 现在不在案头上。请先把它装上或启用，或者换一位。',AGENT_MISSING:'这台电脑上还没有找到它的程序。装好后再发，或者换一位 Agent。',
@@ -51,14 +53,27 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   BAD_CREDENTIAL:'保存的密钥格式有误，请在模型提供方里重新保存。',
   SAME_ORIGIN:'所选复核模型与作者同源，请先在受信确认页明确勾选确认。',
   CROSS_PROJECT:'不能把不同项目的会话放进同一个会话组。请先移出冲突项目会话，或单独建组。',
-  DUPLICATE_NAME:'已存在同名标签（忽略大小写），请换一个名称。'}
+  DUPLICATE_NAME:'已存在同名标签（忽略大小写），请换一个名称。',
+  CAPTURE_TOO_LARGE:'单条内容超过 64 KiB 上限，已拒绝收进拾页笔记，未做截断。',
+  CONFIRM_REQUIRED:'收进笔记需先在受信确认框中确认。',
+  WIRING_MISSING:'工作台与拾页笔记尚未接线，请在确认框中点击「接上并收进」。',
+  WIRING_RECONFIRM:'收进笔记接线需要重新确认，请在确认框中确认。',
+  PROVIDER_STOPPED:'拾页后台程序暂不可用，请到应用管理检查或重试。',
+  PROVIDER_FAILED:'拾页笔记未能完成答复，请重试。',
+  PAYLOAD_TOO_LARGE:'单条写入内容超过 64 KiB 上限，未提交。',
+  PENDING_LIMIT_EXCEEDED:'单轮待决差异卡已达 10 张上限，请先处理已有差异卡。',
+  DELETE_FORBIDDEN:'本接口仅支持修改和新增，禁止删除条目。',
+  DIGEST_MISMATCH:'原条目已发生变化，原差异卡已作废，请让 Agent 重读后再提议。',
+  CONTENT_MISMATCH:'落盘内容与所接受的文本不一致，已按失败处理，请核对最新内容。',
+  OUTCOME_UNKNOWN:'写入结果不明（工作进程中断或超时），未自动重试，请核对最新摘要。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
   review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'访谈已确认',retry:'等待重试',failed:'执行中断',attemptFailed:'已中断的片段',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执',
   covenant:'约定卡',covenantAccepted:'已接受约定卡',covenantReturned:'退回约定卡的意见',
   projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见',
   projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见',
-  memorySaved:'个人记忆',memoryProposed:'建议记住',memoryNotice:'记忆提示'}
+  memorySaved:'个人记忆',memoryProposed:'建议记住',memoryNotice:'记忆提示',
+  resourceWriteGrant:'外部写入授权',resourceWriteRevoked:'已撤回外部写入授权',resourceWriteProposed:'外部写入差异卡'}
 const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
@@ -70,9 +85,13 @@ const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划'
   coldReviewIntent:'独立冷复核请求',coldReviewRead:'冷复核外发读取',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断',coldReviewTriage:'冷复核消项',
   normsCheckupIntent:'规范冷体检请求',normsCheckupResult:'规范冷体检结果',normsCheckupFailed:'规范冷体检中断',
   memorySaved:'个人记忆直存',memoryProposed:'提交建议记住',memoryNotice:'记忆水位提示',
-  pinned_memory_snapshot:'置顶记忆快照',memory_recall_snapshot:'动态召回快照'}
+  pinned_memory_snapshot:'置顶记忆快照',memory_recall_snapshot:'动态召回快照',
+  resourceWriteGrant:'授予外部写入提议权',resourceWriteRevoked:'撤回外部写入授权',resourceWriteProposed:'提交外部写入差异卡',
+  resourceWriteAccepted:'用户接受外部写入',resourceWriteApplied:'外部写入已落盘',resourceWriteRejected:'用户拒绝外部写入',
+  resourceWriteVoided:'外部写入差异卡已作废',resourceWriteUnknown:'外部写入结果不明',resourceWriteReconciled:'外部写入核对最新摘要'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
-const msg=e=>causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
+const msg=e=>e?.message==='IMAGE_DIMENSION_LIMIT'&&typeof e.detail==='string'&&e.detail?e.detail:
+  causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
 function node(name,text,cls){
   const n=document.createElement(name)
   if(text!=null)n.textContent=text
@@ -237,13 +256,16 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=!stoppable()
-  $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
+  $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
   if($('clearPlanCarry'))$('clearPlanCarry').disabled=locked||state.readOnly||state.busy||!!pending
   if($('clearPendingOrg'))$('clearPendingOrg').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   if($('pendingOrgEdit'))$('pendingOrgEdit').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   if($('clearResource'))$('clearResource').disabled=locked||state.readOnly||!!pending
+  if($('clearResourceWrite'))$('clearResourceWrite').disabled=locked||state.readOnly||!!pending
+  if($('rwOpenPending'))$('rwOpenPending').disabled=locked||state.readOnly||!!pending
+  for(const b of document.querySelectorAll('.rwOpenBtn'))b.disabled=locked||state.readOnly||!!pending
   $('confirm').disabled=locked||!!pending
   $('agent').disabled=locked||state.readOnly||state.busy||!!pending
   $('permissions').disabled=isLocalAgent(activeAgentId())||locked||spacePaused()||state.readOnly||!!pending
@@ -282,6 +304,7 @@ function render(){
   renderGroupBar()
   renderPendingOrgChip()
   renderResourceChip()
+  renderResourceWriteChip()
   if(first&&!s.tutorial&&!s.readOnly&&!catalog)loadSkills().then(()=>{if(!aborted)renderSkillSuggestions()}).catch(()=>{})
   $('intro').hidden=$('scope').hidden=has||!!pending
   $('tabs').hidden=first
@@ -327,6 +350,29 @@ function render(){
   }
   renderTodos()
   renderAsk()
+  renderResourceWriteCards()
+  const rwCards=s.resourceWrite?.cards||[]
+  const rwPending=rwCards.filter(c=>c.status==='pending')
+  const rwUnknown=rwCards.filter(c=>c.status==='outcome_unknown')
+  const rwBar=$('rwPendingBar'),rwText=$('rwPendingText'),rwBtn=$('rwOpenPending')
+  if(rwBar&&rwText&&rwBtn){
+    if(rwPending.length){
+      rwBar.hidden=false
+      rwBar.dataset.state='pending'
+      rwText.textContent=`有 ${rwPending.length} 张外部写入差异卡待你确认（仅你点击接受后才落盘）`
+      rwBtn.textContent='核对差异卡'
+      rwBtn.onclick=guard(()=>present('resourceWriteReview',rwPending[0].cardId))
+    }else if(rwUnknown.length){
+      rwBar.hidden=false
+      rwBar.dataset.state='outcome_unknown'
+      rwText.textContent=`有 ${rwUnknown.length} 张外部写入结果不明（系统未自动重试，请核对最新摘要）`
+      rwBtn.textContent='核对最新摘要'
+      rwBtn.onclick=guard(()=>present('resourceWriteReview',rwUnknown[0].cardId))
+    }else{
+      rwBar.hidden=true
+      rwBtn.onclick=null
+    }
+  }
   $('wait').hidden=!label
   $('reason').textContent=reason||''
   $('confirm').textContent=label||''
@@ -429,6 +475,11 @@ function sync(initial){
       if(!catalog&&data.history.some(entry=>entry.item.skill)){
         await loadSkills().catch(()=>{})
         if(session!==selected||aborted)return
+      }
+      if(data.history.some(entry=>entry.item.skill?.provider)){
+        const rows=await libraryRows(true).catch(()=>null)
+        if(session!==selected||aborted)return
+        libraryHistory=rows
       }
       // R-16. Keep the stream and draft revision paired with the server cursor.
       if(data.seq < ledger.getCursor().headSeq || data.through < through)return
@@ -576,7 +627,7 @@ async function settled(result){
   actions()
 }
 async function send(){
-  if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
+  if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||oversizeImages().length>0||aborted||composing)return
   sending=true
   hide();actions()
   let delegatedToModelPicker=false
@@ -604,11 +655,12 @@ async function send(){
     }
     pinned=true
     const exec=activeAgentId()
-    const writeMode=exec!=='liupei'&&!isLocalAgent(exec)&&!!state.canWrite&&!skill
+    const writeMode=exec!=='liupei'&&!isLocalAgent(exec)&&!!state.canWrite&&(!skill||!!skill.library)
     const carry=continuePlanSeq!=null&&exec==='longe'&&!writeMode&&!skill&&state.bound?continuePlanSeq:null
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:writeMode,
-      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:null,
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:skill.catalog||catalog.catalog,
+        ...(skill.library?{library:skill.library}:{})}:null,method:null,
       attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
       executor:exec,methodOptions:methodOptionsPayload(),
       ...(carry!=null?{continuePlanSeq:carry}:{})}
@@ -628,7 +680,8 @@ async function send(){
       }
       if(e?.message==='STORAGE_PAUSED')spaceRefused()
       else if(e?.message==='STALE'&&skill){
-        await loadSkills(true)
+        if(skill.library){pick(null);forgetLibrary()}
+        else await loadSkills(true)
         alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
       }
       else if(e?.message==='WORKTREE_CLEANED'){
@@ -730,6 +783,10 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     if(next&&!empty){
       preview=await call('snapshot',{session:target,after:0})
     }
+    // R-16. A poll that started while the preview was on its way may be for this same conversation. Its late answer
+    // would move the cursor past history the cleared view has yet to draw, and the conversation would stay blank.
+    clearTimeout(timer)
+    await refreshing
     clearTimeout(timer)
     // Reading other conversations stays possible. The unsaved text waits under its own conversation.
     if(dirty){
@@ -846,7 +903,8 @@ Longe.signal.addEventListener('abort',()=>{
   openedColdReviews.clear()
   openedTurnChecks.clear()
   openedCalls.clear()
-  catalog=skill=null
+  catalog=skill=libraryHistory=null
+  forgetLibrary()
   setContinuePlan(null)
   preferredAgent='longe'
   resetLiupeiOptions()

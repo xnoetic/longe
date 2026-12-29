@@ -888,7 +888,7 @@ export async function encryptAuthMessage(session, message) {
   return session.encrypt(encodeTunnelMessage(message), { controlAuth: true, allowCompression: false })
 }
 
-const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-longe-client', 'cookie', 'set-cookie', 'x-longe-token', 'x-api-key'])
+const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-longe-client', 'x-longe-confirmation', 'cookie', 'set-cookie', 'x-longe-token', 'x-api-key'])
 
 export async function encryptBusinessMessage(session, message, { allowCompression = true } = {}) {
   const hasSensitive = message.token != null || ['auth', 'auth_ok', 'auth_error'].includes(message.type) ||

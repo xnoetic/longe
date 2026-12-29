@@ -350,19 +350,23 @@ public static class MemoryPolicyDecisions
         ArgumentNullException.ThrowIfNull(targetId);
         ArgumentNullException.ThrowIfNull(tables);
 
+        // Follow the reverse supersession edges in this partition, even across
+        // multiple consolidation batches. Each id enters the queue at most once.
+        var sources = tables.Archive.Where(e => e.SupersededBy is not null)
+            .ToLookup(e => e.SupersededBy!, e => e.Id, StringComparer.Ordinal);
         var cascadedIds = new HashSet<string>(StringComparer.Ordinal) { targetId };
-        foreach (var arch in tables.Archive)
+        var frontier = new Queue<string>();
+        frontier.Enqueue(targetId);
+        while (frontier.TryDequeue(out var id))
         {
-            if (string.Equals(arch.SupersededBy, targetId, StringComparison.Ordinal))
-                cascadedIds.Add(arch.Id);
+            foreach (var source in sources[id])
+                if (cascadedIds.Add(source)) frontier.Enqueue(source);
         }
 
         return new PartitionedMemoryTables(
             Active: tables.Active.Where(e => !cascadedIds.Contains(e.Id)).ToArray(),
             Candidates: tables.Candidates.Where(e => !cascadedIds.Contains(e.Id)).ToArray(),
-            Archive: tables.Archive.Where(e =>
-                !cascadedIds.Contains(e.Id) &&
-                !string.Equals(e.SupersededBy, targetId, StringComparison.Ordinal)).ToArray(),
+            Archive: tables.Archive.Where(e => !cascadedIds.Contains(e.Id)).ToArray(),
             Vectors: tables.Vectors.Where(e => !cascadedIds.Contains(e.Id)).ToArray());
     }
 

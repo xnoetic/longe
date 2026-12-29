@@ -28,8 +28,10 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     public Func<string?>? Steward { get; init; }
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers.
     public IExternalResourceBridge? ExternalResources { get; init; }
-    // #228, Host R-56..R-59. Optional structured reference resolver, extension registry, and model sensitivity cap.
+    public ILibrarySource? LibrarySource { get; init; }
+    // #228, #334, Host R-56..R-59, R-87. Optional structured reference resolver, live extension registry provider, and model sensitivity cap.
     public ReferenceRegistry? ReferenceRegistry { get; init; }
+    public Func<ReferenceRegistry>? ReferenceRegistryProvider { get; init; }
     public Func<ParsedReference, (ReferenceAccessContext Context, ReferenceTargetObject Target)?>? ReferenceResolver { get; init; }
     public Func<string, bool, SensitivityLevel>? ModelMaxSensitivity { get; init; }
 }
@@ -46,18 +48,22 @@ internal static class Wire
         RespectRequiredConstructorParameters=true, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
         NumberHandling=JsonNumberHandling.Strict, DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,
         Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters={new AccessModeJson(),new JsonStringEnumConverter(JsonNamingPolicy.CamelCase,false)}
+        Converters={new AccessModeJson()},
+        TypeInfoResolver=AgentJsonContext.Default
     };
     internal static readonly UTF8Encoding Utf8 = new(false,true);
-    internal static string Text(object item) => JsonSerializer.Serialize(item,Json);
+    internal static string Text(object item)=>
+        JsonSerializer.Serialize(item,AgentJsonContext.GetStrictTypeInfo(item.GetType()));
     internal static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-    internal static string Digest(object item) => Hash(JsonSerializer.SerializeToUtf8Bytes(item,Json));
+    internal static string Digest(object item)=>
+        Hash(JsonSerializer.SerializeToUtf8Bytes(item,AgentJsonContext.GetStrictTypeInfo(item.GetType())));
     internal static string Id() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
     internal static bool ValidId(string? v) => v is { Length:32 } && v.All(char.IsAsciiHexDigitLower);
     internal static string RequireId(string? v) => ValidId(v) ? v! : throw new DeskError("BAD_INPUT");
     internal static T Input<T>(this JsonElement value) where T:class
     {
-        try { return value.Deserialize<T>(Json) ?? throw new DeskError("BAD_INPUT"); }
+        var info=AgentJsonContext.GetStrictTypeInfo<T>();
+        try { return value.Deserialize(info) ?? throw new DeskError("BAD_INPUT"); }
         catch (JsonException) { throw new DeskError("BAD_INPUT"); }
     }
     internal static string Plain(string? text, int max, bool empty=false)
@@ -98,6 +104,14 @@ internal static class Wire
 }
 
 internal sealed record SourceStamp(string Id, string Name, string Digest, bool Instruction, bool Truncated);
+/// <summary>M15 #333 / #335. Authoritative provenance of one material attached to a turn (never taken from model output text).</summary>
+public sealed record TurnMaterialSource(
+    string ProviderIdentity,
+    string ContainerId,
+    string BookTitle,
+    string Pointer,
+    string? ProviderName = null,
+    bool AuthorizedToShiye = false);
 internal sealed record DocumentFact(string Id, string Target, string TargetKey, string Before,
     string After, string Binding, string Format, OperationState State);
 internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Allowance=null,
@@ -106,7 +120,8 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 // In particular no tool payload, document body, credential or model-private field.
 internal sealed record RequestInfo(Stage Stage, string Label, string Destination, bool External,
     string Instruction, string[] Tools, int Capacity, int Reserve, int MaxInput,
-    int EstimatedInput, int MessageCount, string? TargetId=null, string[]? Instructions=null);
+    int EstimatedInput, int MessageCount, string? TargetId=null, string[]? Instructions=null,
+    int? EffectiveMaxTokens=null, bool? MaxTokensClamped=null);
 internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
 internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
 internal sealed record ProjectRelation(string Parent,string Child,int Distance);
@@ -140,9 +155,20 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     MemoryNoticeRecord? MemoryNotice=null,
     // M6 #136, D-71 §7, D-105. Opaque metadata for single-resource grants (never stores note bodies).
     ResourceGrantMeta? ResourceGrant=null,
+    // M15 #338. Durable trace metadata for external write diff cards (proposer, target, digests, user decision).
+    ResourceWriteCardMeta? ResourceWriteCard=null,
     // #228, Host R-58. Ordered URI pointers ONLY (never 600-char card summaries) + monotonic sensitivity watermark.
     string[]? ReferencedUris=null,
-    SensitivityLevel? ReferenceWatermark=null);
+    SensitivityLevel? ReferenceWatermark=null,
+    long? MemoryAnchorSeq=null,
+    SensitivityLevel? PendingMemoryLevel=null,
+    MemoryDelivery? Delivery=null,
+    // D-112, R-8, R-12 (#302). Sanitized provider request & trace ids recorded on attempt end records
+    // (always null for incognito sessions, local agents, and practice models; never sent to models).
+    string? ProviderRequestId=null,
+    string? ProviderTraceId=null,
+    // M15 #333 / #335. Authoritative material provenance attached to this turn (never parsed from model prose).
+    TurnMaterialSource[]? MaterialSources=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,
@@ -154,7 +180,7 @@ internal sealed record MemoryNoticeRecord(
     string? SensitivityLevel=null,
     string? SourceOriginKind=null,
     int? SkippedCount=null);
-internal sealed record HostVerifyRecord(string Command,int? ExitCode,bool TimedOut,bool Failed,string Duration);
+internal sealed record HostVerifyRecord(string Command,bool TimedOut,bool Failed,string Duration,int? ExitCode=null);
 internal sealed record ColdReviewCitation(string Path,bool Verified,string Reason,string? Quote=null);
 internal sealed record ColdReviewMeta(string OriginKind,string OriginLabel,bool SameOrigin,
     string[]? TruncatedFiles=null,ColdReviewCitation[]? Citations=null);
@@ -184,7 +210,11 @@ internal sealed class Conversation(string id)
     // M11 (#215): Single-session incognito mode, monotonic watermark, user-controlled cross-project search,
     // reference-only memory snapshots, and latest compaction summary boundary for dedup reset.
     internal bool Incognito { get; private set; }
-    internal Longe.Agent.Core.Ports.SensitivityLevel WatermarkLevel { get; private set; } = Longe.Agent.Core.Ports.SensitivityLevel.Public;
+    private SensitivityLevel confirmedLevel = SensitivityLevel.Public;
+    private (string Step, SensitivityLevel Level)? pendingMemory;
+    // Other readers (including archive search) must fail closed during an unresolved dispatch.
+    internal SensitivityLevel WatermarkLevel => pendingMemory is { } pending
+        ? SensitivityPolicy.Raise(confirmedLevel,pending.Level) : confirmedLevel;
     internal bool CrossProjectArchiveSearch { get; private set; }
     internal List<Longe.Agent.Core.Memory.MemorySnapshotRecord> MemorySnapshots { get; } = [];
     internal long? LastSummarySeq { get; private set; }
@@ -311,6 +341,18 @@ internal sealed class Conversation(string id)
     {
         Validate(frame);
         var note=frame.Item;
+        // A dispatch contains no memory prose. Recovery writes modelInterrupted for
+        // any unmatched dispatch. Keep the possible level unless non-delivery is proven.
+        if (note.Kind=="dispatch" && note.PendingMemoryLevel is { } level && note.Step is { } step)
+            pendingMemory=(step,level);
+        else if (pendingMemory is { } pending && note.Step==pending.Step &&
+            note.Kind is "settled" or "attemptFailed" or "modelInterrupted")
+        {
+            var outcome=note.Delivery ?? (note.Kind=="settled" ? MemoryDelivery.Received :
+                note.Code=="MODEL_NOT_STARTED" ? MemoryDelivery.NotSent : MemoryDelivery.Uncertain);
+            confirmedLevel=MemoryDeliveryPolicy.Resolve(confirmedLevel,pending.Level,outcome);
+            pendingMemory=null;
+        }
         if (note.Kind=="access") Mode=note.Code switch
         {
             "plan" or "read"=>AccessMode.Plan, "ask"=>AccessMode.Ask,
@@ -326,7 +368,7 @@ internal sealed class Conversation(string id)
             Tutorial=Model=="practice";
             Incognito=note.Incognito==true;
             if (note.Watermark.HasValue)
-                WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+                confirmedLevel=SensitivityPolicy.Raise(confirmedLevel,note.Watermark.Value);
             Origin=note.Origin;
             if (Origin!=null)
             {
@@ -338,18 +380,18 @@ internal sealed class Conversation(string id)
         {
             // S-1, S-17. An inherited prefix is evidence, never a request, grant, effect or live draft.
             if (note.Watermark.HasValue)
-                WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+                confirmedLevel=SensitivityPolicy.Raise(confirmedLevel,note.Watermark.Value);
             if (note.Kind=="summary") LastSummarySeq=frame.Seq;
             if (note.Kind==Longe.Agent.Core.Memory.MemorySnapshotCodec.PinnedSnapshotEntryKind && note.MemorySnapshot is {Length:>0})
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
             else if (note.Kind==Longe.Agent.Core.Memory.MemorySnapshotCodec.RecallSnapshotEntryKind && note.MemorySnapshot is {Length:>0})
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
             Events.Add(frame);
             Head=hash;
             return;
         }
         if (note.Watermark.HasValue)
-            WatermarkLevel=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(WatermarkLevel,note.Watermark.Value);
+            confirmedLevel=SensitivityPolicy.Raise(confirmedLevel,note.Watermark.Value);
         switch (note.Kind)
         {
             case "rename": Title=note.Text; Named=true; break;
@@ -362,10 +404,10 @@ internal sealed class Conversation(string id)
             case "summary": LastSummarySeq=frame.Seq; break;
             case "memoryScope": CrossProjectArchiveSearch=note.Text=="cross"; break;
             case Longe.Agent.Core.Memory.MemorySnapshotCodec.PinnedSnapshotEntryKind when note.MemorySnapshot is {Length:>0}:
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Pinned,note.MemorySnapshot));
                 break;
             case Longe.Agent.Core.Memory.MemorySnapshotCodec.RecallSnapshotEntryKind when note.MemorySnapshot is {Length:>0}:
-                MemorySnapshots.Add(new(frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
+                MemorySnapshots.Add(new(note.MemoryAnchorSeq ?? frame.Seq,Longe.Agent.Core.Memory.MemorySnapshotKind.Recall,note.MemorySnapshot));
                 break;
         }
         if (note.Workspace != null)

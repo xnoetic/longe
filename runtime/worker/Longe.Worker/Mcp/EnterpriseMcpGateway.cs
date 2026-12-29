@@ -543,6 +543,7 @@ public sealed class EnterpriseMcpGateway(
         }
 
         // R-7 §2, A-11: Missing or unrecognized sensitivity tag fails closed to SensitivityLevel.Secret!
+        resp = resp with { ErrorCode = ToolResponseScreening.ErrorCode(resp.ErrorCode) };
         // An error text written by the tool is tool output too.
         var effectiveSensitivity = resp.HasToolOutput
             ? WorkerTaintPolicy.ClassifyRawToolOutputTag(liveTool.DefaultSensitivity, resp.RawSensitivityTag)

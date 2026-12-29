@@ -96,6 +96,7 @@ SOFTWARE.
       <div class="row" id="banner" role="alert" hidden><span id="message"></span><button id="resolve" hidden></button><button id="hideError">关闭</button></div>
       <details id="todos" hidden><summary><b id="todoCount"></b><span id="todoNow"></span></summary><div id="todoItems"></div></details>
       <section id="ask" aria-label="需要你回答" hidden></section>
+      <div class="row" id="rwPendingBar" hidden><span id="rwPendingText"></span><button class="primary" id="rwOpenPending" type="button">核对差异卡</button></div>
       <div class="row" id="wait" hidden><span id="reason"></span><button class="primary" id="confirm">查看</button></div>
       <section class="row" id="storageNotice" aria-label="存储健康" hidden>
         <i data-icon="alert"></i><span id="storageText" role="status"></span>
@@ -111,6 +112,7 @@ SOFTWARE.
             <span id="skillChip" class="skillChip" hidden><i data-icon="sparkle"></i><span id="skillName"></span><button id="clearSkill" type="button" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></span>
             <span id="planCarryChip" class="skillChip planCarryChip" hidden><span id="planCarryName"></span><button id="clearPlanCarry" type="button" aria-label="取消沿用计划契约" title="取消沿用计划契约"><i data-icon="close"></i></button></span>
             <span id="resourceChip" class="skillChip" hidden><i data-icon="file"></i><span id="resourceName"></span><button id="clearResource" type="button" aria-label="撤回外部资料授权" title="撤回外部资料授权"><i data-icon="close"></i></button></span>
+            <span id="resourceWriteChip" class="skillChip" hidden><i data-icon="edit"></i><span id="resourceWriteName"></span><button id="clearResourceWrite" type="button" aria-label="撤回外部资料写入授权" title="撤回外部资料写入授权"><i data-icon="close"></i></button></span>
             <span id="pendingOrgChip" class="skillChip pendingOrgChip" hidden><button id="pendingOrgEdit" type="button" class="pendingOrgBtn"><i data-icon="tag"></i><span id="pendingOrgName"></span></button><button id="clearPendingOrg" type="button" aria-label="取消待归组设置" title="取消待归组设置"><i data-icon="close"></i></button></span>
             <div id="liupeiBar" hidden></div>
           </div>

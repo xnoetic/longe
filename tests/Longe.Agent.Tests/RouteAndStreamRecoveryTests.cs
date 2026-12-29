@@ -10,7 +10,7 @@ public sealed class RouteAndStreamRecoveryTests : IDisposable
     public void Dispose() => Directory.Delete(_root, true);
     private DeskBinding Binding() => new("ai.longe.workbench@test",_root,1,new string('b',64),["sessions@1","agent@1","models@1"],"",
         (a,_)=>{a();return Task.CompletedTask;});
-    private static JsonElement J(object v)=>JsonSerializer.SerializeToElement(v,Wire.Json);
+    private static JsonElement J(object v)=>JsonSerializer.SerializeToElement(v,TestWire.Json);
     private sealed class Clock:TimeProvider { DateTimeOffset n=new(2026,12,16,10,0,0,TimeSpan.Zero); public override DateTimeOffset GetUtcNow()=>n; public void Advance(TimeSpan d)=>n+=d; }
     private ProviderHub Hub(params string[] routes)
     {
@@ -65,7 +65,7 @@ public sealed class RouteAndStreamRecoveryTests : IDisposable
     private static async Task<Completion> Chat(string s){await using var b=new MemoryStream(Wire.Utf8.GetBytes(s));return await ChatCompletionsWire.ReadAsync(b,_=>{},default);}
     [Fact] public async Task ChatCompletions_FinishReasonOnEveryChunk()
     {
-        string C(string t)=>"data: "+Wire.Text(new{choices=new[]{new{index=0,delta=new{content=t},finish_reason="stop"}}})+"\n\n";
+        string C(string t)=>"data: "+TestWire.Text(new{choices=new[]{new{index=0,delta=new{content=t},finish_reason="stop"}}})+"\n\n";
         Assert.Equal("你好",(await Chat(C("你")+C("好")+"data: [DONE]\n\n")).Text);
     }
     [Fact] public async Task ChatCompletions_EmptyFragmentsAfterFinish()

@@ -16,6 +16,12 @@ internal sealed record AppLease(RunningApp Info, string Token, string[] Capabili
     public IReadOnlyList<ConsumedInterface> Consumes { get; init; } = [];
     // R-39. With a worker, everything it opens is answered by the worker and never by a page.
     public WorkerDeclaration? Worker { get; init; }
+    // R-77, R-79. Verified declared network destinations and signer for this generation.
+    public IReadOnlyList<NetworkDestination> Network { get; init; } = [];
+    // R-82, R-85. Verified normalized account slots and publisher key fingerprint for this generation.
+    public IReadOnlyList<NormalizedAccountSlot> Accounts { get; init; } = [];
+    public string KeyFingerprint { get; init; } = "";
+    public Signer Signer { get; init; } = Signer.Bundled;
 }
 
 public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
@@ -172,7 +178,15 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
             var directory = ctx.Require<DirectoryService>();
             var entry = new AppLease(new RunningApp(key,generation,ctx.FiberId!),
                 DevelopmentProfile.Secret(),application.Capabilities,ctx.Scope.Cancellation)
-                { Provides=application.Provides ?? [],Consumes=application.Consumes ?? [],Worker=application.Worker };
+                {
+                    Provides=application.Provides ?? [],
+                    Consumes=application.Consumes ?? [],
+                    Worker=application.Worker,
+                    Network=application.Network ?? [],
+                    Accounts=AppAccountPolicy.NormalizeAll(application.Network, application.Accounts),
+                    KeyFingerprint=package.KeyFingerprint,
+                    Signer=package.Signer
+                };
             ctx.On<Inspection>(InspectEvent,query =>
             {
                 if (query.Key == key) query.Count++;

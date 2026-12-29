@@ -51,6 +51,7 @@
   <Project Path="src/Longe.Shell/Longe.Shell.csproj" />
   <Project Path="src/Longe.Skill.Library.Local/Longe.Skill.Library.Local.csproj" />
   <Project Path="src/Longe.Skill.Library/Longe.Skill.Library.csproj" />
+  <Project Path="src/Longe.Skill.Worker/Longe.Skill.Worker.csproj" />
   <Project Path="src/Longe.Skill/Longe.Skill.csproj" />
   <Project Path="src/Longe.Storage.Gc.Contracts/Longe.Storage.Gc.Contracts.csproj" />
   <Project Path="src/Longe.Storage.Json/Longe.Storage.Json.csproj" />
@@ -80,6 +81,7 @@
   <Project Path="tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj" />
   <Project Path="tests/Longe.Sandbox.Local.Tests/Longe.Sandbox.Local.Tests.csproj" />
   <Project Path="tests/Longe.Skill.Library.Local.Tests/Longe.Skill.Library.Local.Tests.csproj" />
+  <Project Path="tests/Longe.Skill.Worker.Tests/Longe.Skill.Worker.Tests.csproj" />
   <Project Path="tests/Longe.Storage.Json.Tests/Longe.Storage.Json.Tests.csproj" />
   <Project Path="tests/Longe.Storage.Tests/Longe.Storage.Tests.csproj" />
   <Project Path="tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj" />

@@ -22,10 +22,10 @@ public sealed record WorkerView(string State, string? Problem);
 /// done by a single loop, in order and holding no lock, so a callback may take the cross-application lock.</summary>
 internal sealed class AppWorker : IAsyncDisposable
 {
-    /// <summary>R-42, inside the application's own folder. The lock lies beside it, not in it.</summary>
-    internal const string Folder = "private", LockFile = "private.lock";
+    private const string Folder = "private";
 
-    private sealed record Asked(string? Interface, string Operation, JsonElement Input, Action<WorkerEnd,JsonElement?> Done, Timer Expiry);
+    private sealed record Asked(string? Interface, string Operation, JsonElement Input, string? CallerIdentity,
+        bool CallerTrustedProxy, Action<WorkerEnd,JsonElement?> Done, Timer Expiry);
 
     private readonly Lock gate = new();
     private readonly string home;
@@ -50,13 +50,25 @@ internal sealed class AppWorker : IAsyncDisposable
     private WorkerProcess? process;
     private Timer? clock;
 
-    internal AppWorker(string application, Func<string,byte[]?> supplied, Func<IEnumerable<string>> recorded,
+    /// <summary><c>place</c>: where its private folder is, the application's own folder or a fixed one (R-45).</summary>
+    internal AppWorker(string application, string place, Func<string,byte[]?> supplied, Func<IEnumerable<string>> recorded,
         WorkerLimits limits, Action<Exception> report)
     {
-        home = Path.Combine(application,Folder);
-        program = new WorkerProgram(Path.Combine(application,"program"),supplied,recorded);
+        home = Path.Combine(place,Folder);
+        program = new WorkerProgram(Path.Combine(application,WorkerProgram.Folder),supplied,recorded);
         (this.limits,this.report) = (limits,report);
         loop = Task.Run(RunAsync);
+    }
+
+    /// <summary>R-42. Its private folder. A worker holds the lock beside it while it runs.</summary>
+    internal string Home => home;
+    internal string LockFile => home + ".lock";
+
+    /// <summary>R-42, R-45. Creates the private folder when it is missing.</summary>
+    internal void Furnish()
+    {
+        DevelopmentProfile.EnsureFolder(Path.GetDirectoryName(home)!);
+        DevelopmentProfile.EnsureFolder(home);
     }
 
     /// <summary>R-38. Follows the installation record: the generation that is enabled and the worker it brings.
@@ -96,14 +108,16 @@ internal sealed class AppWorker : IAsyncDisposable
                 new WorkerView(state.Run == null ? "idle" : "running",null);
     }
 
-    /// <summary>R-36, R-39. Asks the worker, starting it when needed. <c>done</c> runs exactly once, later, on
-    /// another thread and under no lock.</summary>
-    internal void Call(string? name, string operation, JsonElement input, TimeSpan limit, Action<WorkerEnd,JsonElement?> done)
+    /// <summary>R-36, R-39 (#333). Asks the worker, starting it when needed. <c>callerIdentity</c> is filled by
+    /// Longe Host for cross-application wiring calls and cannot be forged by caller input. <c>done</c> runs exactly
+    /// once, later, on another thread and under no lock.</summary>
+    internal void Call(string? name, string operation, JsonElement input, TimeSpan limit, Action<WorkerEnd,JsonElement?> done,
+        string? callerIdentity = null, bool callerTrustedProxy = false)
     {
         lock (gate)
         {
             var number = state.Calls;
-            asked.Add(number,new Asked(name,operation,input,done,After(limit,new WorkerEvent.Expire(number))));
+            asked.Add(number,new Asked(name,operation,input,callerIdentity,callerTrustedProxy,done,After(limit,new WorkerEvent.Expire(number))));
             Tell(new WorkerEvent.Call());
         }
     }
@@ -267,7 +281,7 @@ internal sealed class AppWorker : IAsyncDisposable
             else if (program.Prepare(brings) is not { } files) cause = "program";
             else
             {
-                DevelopmentProfile.EnsureFolder(home);
+                Furnish();
                 var started = WorkerProcess.Start(runtime.Starter,program.Settings(runtime.Settings),Path.Combine(files,brings.Entry),
                     home,() => Tell(new WorkerEvent.Ready(run)),(number,output) => Tell(new WorkerEvent.Answer(run,number),output));
                 process = started;
@@ -284,12 +298,14 @@ internal sealed class AppWorker : IAsyncDisposable
         Tell(new WorkerEvent.Exit(run),cause:cause);
     }
 
-    // R-39. It learns what is asked and, for another application, through which interface. Never who asks.
+    // R-36, R-39 (#333). Host fills callerIdentity (and trusted-proxy flag only for bundled workbench) on
+    // cross-application wiring calls; caller input can never override it.
     private byte[]? Line(long number)
     {
         lock (gate)
             return !asked.TryGetValue(number,out var call) ? null : JsonSerializer.SerializeToUtf8Bytes(
-                new { id=number,@interface=call.Interface,operation=call.Operation,input=call.Input });
+                new WorkerCallMessage(number,call.Interface,call.Operation,call.Input,call.CallerIdentity,call.CallerTrustedProxy),
+                CoreJsonContext.Strict.WorkerCallMessage);
     }
 
     private void Finish(long number, WorkerEnd end, JsonElement? output = null)

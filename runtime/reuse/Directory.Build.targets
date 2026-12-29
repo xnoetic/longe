@@ -13,7 +13,7 @@
     在还原和解析引用之前改写；目标内才能按条目元数据判断。
   -->
   <Target Name="LongeRedirectCordisReferences"
-          BeforeTargets="_GenerateRestoreProjectPathWalk;_GenerateRestoreProjectReferencePaths;_GetProjectReferenceTargetFrameworkProperties;AssignProjectConfiguration;ResolveProjectReferences;CollectPackageReferences">
+          BeforeTargets="_GenerateRestoreProjectPathWalk;_GenerateRestoreProjectReferencePaths;_GenerateProjectRestoreGraphPerFramework;_GenerateRestoreProjectPathItemsPerFramework;_GetProjectReferenceTargetFrameworkProperties;AssignProjectConfiguration;ResolveProjectReferences;CollectPackageReferences">
     <ItemGroup>
       <_LongeCordisRedirect Include="@(ProjectReference)"
                             Condition="!Exists('%(FullPath)') and ('%(Filename)' == 'Cordis' or '%(Filename)' == 'Cordis.Loader' or '%(Filename)' == 'Longe.LocalStorage' or '%(Filename)' == 'Longe.PluginArtifacts')" />

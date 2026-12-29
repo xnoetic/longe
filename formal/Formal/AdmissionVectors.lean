@@ -129,15 +129,27 @@ def interfaceVectors : List String :=
 
 /-! ## 单包判定 -/
 
+def destJson (d : NetworkDest) : String :=
+  objJson [("id", strJson d.id), ("origin", strJson d.origin), ("paths", strs d.paths), ("methods", strs d.methods)]
+
+def destsJson (ds : List NetworkDest) : String := listJson destJson ds
+
+def accountJson (a : AccountSlot) : String :=
+  objJson [("id", strJson a.id), ("issuer", strJson a.issuer), ("clientId", strJson a.clientId),
+           ("destination", strJson a.destination), ("audience", strJson a.audience),
+           ("scopes", strs a.scopes), ("paths", strs a.paths), ("methods", strs a.methods)]
+
+def accountsJson (xs : List AccountSlot) : String := listJson accountJson xs
+
 def factsJson (h : HostFacts) (p : Facts) : List (String × String) :=
   [("envelope", boolJson p.envelope), ("signer", strJson (signerName p.signer)),
    ("declarations", strs (declNames p.declarations)), ("outdated", boolJson p.outdated),
    ("fields", boolJson p.fields), ("contract", strJson p.contract),
    ("capabilities", strs p.capabilities), ("experimental", strs p.experimental),
    ("provides", strs p.provides), ("consumes", strs p.consumes), ("supersedes", strs p.supersedes),
-   ("worker", boolJson p.worker),
+   ("worker", boolJson p.worker), ("network", destsJson p.network), ("accounts", accountsJson p.accounts),
    ("mode", boolJson h.mode), ("registered", strs h.registered), ("contracts", contractsJson h.contracts),
-   ("interfaces", strs h.interfaces)]
+   ("interfaces", strs h.interfaces), ("loopbackOrigins", strs h.loopbackOrigins)]
 
 def baseline : Facts :=
   { envelope := true, signer := .bundled, declarations := [], outdated := false, fields := true,
@@ -230,7 +242,63 @@ def inspectVectors : List String :=
       let q : Facts := { p with signer := s, worker := true }
       vec "inspect" s!"worker-{signerName s}-{if m then "on" else "off"}-{cname}" (factsJson h q)
         (strJson (verdictText (inspect h q)))
-  main ++ envelope ++ dropped ++ interfaces ++ workers
+  -- R-77。清单 `network` 字段：规范 HTTPS、非法写法、通配/IP/用户信息/非默认端口、开发者模式回环例外。
+  let goodDest : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/"], ["GET", "POST"]⟩
+  let loopDest : NetworkDest := ⟨"mock", "http://127.0.0.1:17399", ["/open/v1/"], ["GET"]⟩
+  let loopTlsDest : NetworkDest := ⟨"mock-tls", "https://localhost:18443", ["/open/v1/"], ["GET"]⟩
+  let netCases : List (String × Signer × Bool × List String × List NetworkDest) :=
+    [ ("https-bundled", .bundled, false, [], [goodDest]),
+      ("https-local-on", .localKey, true, [], [goodDest]),
+      ("https-local-off", .localKey, false, [], [goodDest]),
+      ("wildcard-origin", .localKey, true, [], [⟨"bad", "https://*.dengxia.ai", ["/open/v1/"], ["GET"]⟩]),
+      ("ip-literal", .localKey, true, [], [⟨"bad", "https://1.1.1.1", ["/open/v1/"], ["GET"]⟩]),
+      ("userinfo", .localKey, true, [], [⟨"bad", "https://user:pass@dengxia.ai", ["/open/v1/"], ["GET"]⟩]),
+      ("custom-port", .localKey, true, [], [⟨"bad", "https://dengxia.ai:8443", ["/open/v1/"], ["GET"]⟩]),
+      ("http-nonloopback", .localKey, true, [], [⟨"bad", "http://dengxia.ai", ["/open/v1/"], ["GET"]⟩]),
+      ("path-traversal", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1/../admin"], ["GET"]⟩]),
+      ("path-encoded-slash", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1/%2fadmin"], ["GET"]⟩]),
+      ("path-backslash", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1\\admin"], ["GET"]⟩]),
+      ("bad-method", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1/"], ["CONNECT"]⟩]),
+      ("dup-id", .localKey, true, [], [goodDest, ⟨"dengxia", "https://other.example", ["/api/"], ["GET"]⟩]),
+      ("loopback-bundled-on-allowed", .bundled, true, ["http://127.0.0.1:17399"], [loopDest]),
+      ("loopback-local-unallowed", .localKey, true, [], [loopDest]),
+      ("loopback-local-other-port", .localKey, true, ["http://127.0.0.1:17398"], [loopDest]),
+      ("loopback-local-allowed", .localKey, true, ["http://127.0.0.1:17399"], [loopDest]),
+      ("loopback-tls-allowed", .localKey, true, ["https://localhost:18443"], [loopTlsDest]),
+      ("loopback-local-off", .localKey, false, ["http://127.0.0.1:17399"], [loopDest]) ]
+  let networkInspect := netCases.map fun (cname, s, m, allowedLb, net) =>
+    let h : HostFacts := { mode := m, registered := [], contracts := registry, loopbackOrigins := allowedLb }
+    let q : Facts := { baseline with signer := s, network := net }
+    vec "inspect" s!"network-{cname}" (factsJson h q) (strJson (verdictText (inspect h q)))
+  -- R-82。清单 `accounts` 字段：有效槽位、缺失 clientId、带空白 clientId、audience 错配、越出 destination 子集与回环 issuer 例外。
+  let goodAcc : AccountSlot :=
+    ⟨"main", "https://id.example.com", "client-app", "dengxia", "https://dengxia.ai",
+     ["books:read"], ["/open/v1/"], ["GET"]⟩
+  let loopAcc : AccountSlot :=
+    ⟨"main", "http://127.0.0.1:17401", "client-app", "mock", "http://127.0.0.1:17399",
+     ["books:read"], ["/open/v1/"], ["GET"]⟩
+  let accCases : List (String × Signer × Bool × List String × List NetworkDest × List AccountSlot) :=
+    [ ("https-valid", .bundled, false, [], [goodDest], [goodAcc]),
+      ("single-site-issuer-eq-dest", .localKey, true, [], [goodDest],
+        [{ goodAcc with issuer := "https://dengxia.ai" }]),
+      ("empty-clientId", .localKey, true, [], [goodDest], [{ goodAcc with clientId := "" }]),
+      ("space-clientId", .localKey, true, [], [goodDest], [{ goodAcc with clientId := "bad client" }]),
+      ("unknown-dest", .localKey, true, [], [goodDest], [{ goodAcc with destination := "missing" }]),
+      ("audience-mismatch", .localKey, true, [], [goodDest], [{ goodAcc with audience := "https://other.example" }]),
+      ("path-not-subset", .localKey, true, [], [goodDest], [{ goodAcc with paths := ["/open/v2/"] }]),
+      ("method-not-subset", .localKey, true, [], [goodDest], [{ goodAcc with methods := ["DELETE"] }]),
+      ("empty-scopes", .localKey, true, [], [goodDest], [{ goodAcc with scopes := [] }]),
+      ("dup-slot-id", .localKey, true, [], [goodDest], [goodAcc, goodAcc]),
+      ("loopback-issuer-bundled-refused", .bundled, true, ["http://127.0.0.1:17399", "http://127.0.0.1:17401"],
+        [loopDest], [loopAcc]),
+      ("loopback-issuer-unlisted-refused", .localKey, true, ["http://127.0.0.1:17399"], [loopDest], [loopAcc]),
+      ("loopback-issuer-allowed", .localKey, true, ["http://127.0.0.1:17399", "http://127.0.0.1:17401"],
+        [loopDest], [loopAcc]) ]
+  let accountInspect := accCases.map fun (cname, s, m, allowedLb, net, accs) =>
+    let h : HostFacts := { mode := m, registered := [], contracts := registry, loopbackOrigins := allowedLb }
+    let q : Facts := { baseline with signer := s, network := net, accounts := accs }
+    vec "inspect" s!"account-{cname}" (factsJson h q) (strJson (verdictText (inspect h q)))
+  main ++ envelope ++ dropped ++ interfaces ++ workers ++ networkInspect ++ accountInspect
 
 /-! ## 升级与恢复 -/
 
@@ -299,9 +367,81 @@ def packVectors : List String :=
         vec "pack" s!"{actorName who}-{if m then "on" else "off"}-{fname}"
           (("who", strJson (actorName who)) :: fields) (strJson (packText (pack h who input)))
 
+def updateNetworkVectors : List String :=
+  let baseDest : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/books/"], ["GET"]⟩
+  let sameDest := baseDest
+  let narrowerPath : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/books/public/"], ["GET"]⟩
+  let widerPath : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/"], ["GET"]⟩
+  let addedMethod : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/books/"], ["GET", "POST"]⟩
+  let changedOrigin : NetworkDest := ⟨"dengxia", "https://other.example", ["/open/v1/books/"], ["GET"]⟩
+  let extraDest : NetworkDest := ⟨"cdn", "https://cdn.dengxia.ai", ["/styles/"], ["GET"]⟩
+  let cases : List (String × List NetworkDest × List NetworkDest × Bool) :=
+    [ ("unchanged", [baseDest], [sameDest], false),
+      ("removed-dest", [baseDest], [], false),
+      ("narrowed-path", [baseDest], [narrowerPath], false),
+      ("added-dest-unconfirmed", [baseDest], [baseDest, extraDest], false),
+      ("added-dest-confirmed", [baseDest], [baseDest, extraDest], true),
+      ("first-dest-unconfirmed", [], [baseDest], false),
+      ("first-dest-confirmed", [], [baseDest], true),
+      ("widened-path-unconfirmed", [baseDest], [widerPath], false),
+      ("widened-path-confirmed", [baseDest], [widerPath], true),
+      ("added-method-unconfirmed", [baseDest], [addedMethod], false),
+      ("added-method-confirmed", [baseDest], [addedMethod], true),
+      ("changed-origin-unconfirmed", [baseDest], [changedOrigin], false),
+      ("changed-origin-confirmed", [baseDest], [changedOrigin], true) ]
+  cases.map fun (name, curNet, candNet, reconfirmed) =>
+    let h : HostFacts := { mode := false, registered := [], contracts := registry }
+    let cur : Contract := ⟨⟨1, 0, 0⟩, 1⟩
+    let p : Facts := { baseline with network := candNet }
+    vec "updateNetwork" name
+      ([("current", strJson (contractText cur)), ("currentNetwork", destsJson curNet),
+        ("networkReconfirmed", boolJson reconfirmed)] ++ factsJson h p)
+      (strJson (updateText (updateNetwork h cur curNet p reconfirmed)))
+
+def updateAccountsVectors : List String :=
+  let baseDest : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/"], ["GET", "POST"]⟩
+  let baseAcc : AccountSlot :=
+    ⟨"main", "https://id.example.com", "client-a", "dengxia", "https://dengxia.ai",
+     ["books:read"], ["/open/v1/books/"], ["GET"]⟩
+  let narrowAcc : AccountSlot :=
+    { baseAcc with paths := ["/open/v1/books/public/"] }
+  let changedClient : AccountSlot :=
+    { baseAcc with clientId := "client-b" }
+  let changedIssuer : AccountSlot :=
+    { baseAcc with issuer := "https://id2.example.com" }
+  let addedScope : AccountSlot :=
+    { baseAcc with scopes := ["books:read", "books:write"] }
+  let widenedPath : AccountSlot :=
+    { baseAcc with paths := ["/open/v1/"] }
+  let addedMethod : AccountSlot :=
+    { baseAcc with methods := ["GET", "POST"] }
+  let cases : List (String × List AccountSlot × List AccountSlot × Bool) :=
+    [ ("unchanged", [baseAcc], [baseAcc], false),
+      ("removed-slot", [baseAcc], [], false),
+      ("narrowed-path", [baseAcc], [narrowAcc], false),
+      ("changed-clientId-unconfirmed", [baseAcc], [changedClient], false),
+      ("changed-clientId-confirmed", [baseAcc], [changedClient], true),
+      ("changed-issuer-unconfirmed", [baseAcc], [changedIssuer], false),
+      ("changed-issuer-confirmed", [baseAcc], [changedIssuer], true),
+      ("added-scope-unconfirmed", [baseAcc], [addedScope], false),
+      ("added-scope-confirmed", [baseAcc], [addedScope], true),
+      ("widened-path-unconfirmed", [baseAcc], [widenedPath], false),
+      ("widened-path-confirmed", [baseAcc], [widenedPath], true),
+      ("added-method-unconfirmed", [baseAcc], [addedMethod], false),
+      ("added-method-confirmed", [baseAcc], [addedMethod], true) ]
+  cases.map fun (name, curAccs, candAccs, accReconf) =>
+    let h : HostFacts := { mode := false, registered := [], contracts := registry }
+    let cur : Contract := ⟨⟨1, 0, 0⟩, 1⟩
+    let p : Facts := { baseline with network := [baseDest], accounts := candAccs }
+    vec "updateAccounts" name
+      ([("current", strJson (contractText cur)), ("currentNetwork", destsJson [baseDest]),
+        ("currentAccounts", accountsJson curAccs),
+        ("networkReconfirmed", boolJson false), ("accountReconfirmed", boolJson accReconf)] ++ factsJson h p)
+      (strJson (updateText (updateAccounts h cur [baseDest] curAccs p false accReconf)))
+
 def vectorFile : VectorFile :=
   { fileName := "admission-vectors.json"
-    vectors := rangeVectors ++ selectVectors ++ capVectors ++ interfaceVectors ++ inspectVectors ++ updateVectors ++ reinstallVectors ++
+    vectors := rangeVectors ++ selectVectors ++ capVectors ++ interfaceVectors ++ inspectVectors ++ updateVectors ++ updateNetworkVectors ++ updateAccountsVectors ++ reinstallVectors ++
       packVectors }
 
 end Formal.Admission

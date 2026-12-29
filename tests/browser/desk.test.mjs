@@ -135,11 +135,31 @@ async function settings(page,tab,act) {
 
 test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and changes nothing',{ timeout:240000 },async t => {
   const own = await start(t), { launch,down,installed,errors,outside } = own
-  let page = await launch()
-  // A-95. Nothing but the Agent at first. A tall window shows it open.
-  assert.equal(await band(page).getAttribute('data-open'),'true')
-  assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent'])
-  assert.equal(await band(page).locator('.deskTiles .deskTile').count(),0)
+  // R-44 / A-95. Hold only the second bundled application's real trial.
+  // A quick trial must not race the assertion that the workbench opens first.
+  let page, release
+  const waiting = new Promise(resolve => { release = resolve })
+  const skills = 'ai.longe.skills', shiye = 'ai.longe.shiye'
+  await own.context.route('**/api/trial', async route => {
+    const request = route.request()
+    if (request.method() === 'POST' && new URL(request.url()).hostname === '127.0.0.1') {
+      const manifest = request.postDataJSON()?.package?.manifest
+      if (manifest && [skills,shiye].includes(JSON.parse(manifest).packageId)) await waiting
+    }
+    return route.fallback()
+  })
+  try {
+    page = await launch()
+    assert.equal(await band(page).getAttribute('data-open'),'true')
+    assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent'])
+    assert.equal(await band(page).locator('.deskTiles .deskTile').count(),0)
+  } finally { release() }
+  await tile(page,'技能库').waitFor()
+  await tile(page,'拾页笔记').waitFor()
+  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记'].includes(name))
+  assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),bundledNames)
+  assert.equal(installed(skills).state,'active')
+  assert.equal(installed(shiye).state,'active')
   // A-98. The same window from the desk and from 应用管理.
   await adding(page)
   const offered = () => modal(page).locator('.shelfRow b').allInnerTexts()
@@ -166,8 +186,8 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-95. One tile each. Every Agent shares one card, narrower than a tile.
   await tile(page,'待办').waitFor()
   // R-46. In the same order as 应用管理.
-  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['随记','待办'].includes(name))
-  assert.equal(listed.length,2)
+  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','随记','待办'].includes(name))
+  assert.equal(listed.length,4)
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),listed)
   assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent','Codex','Claude Code'])
   const width = async item => (await item.boundingBox()).width
@@ -180,7 +200,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   await shot(page,'open-1440')
 
   // Only looking, folding, opening and unfolding. Installations, receipts, generations and content stay as they were.
-  const before = [installed(NOTES),installed(TASKS)]
+  const before = [installed(skills),installed(NOTES),installed(TASKS)]
   await unfold(page,false)
   // One line once it has settled.
   await page.waitForFunction(() => document.getElementById('deskband').getBoundingClientRect().height === 48)
@@ -196,7 +216,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   assert.deepEqual((await page.getByRole('menuitem').allInnerTexts()).map(x => x.trim()),['打开','并排打开','拆开看看','管理…'])
   await page.keyboard.press('Escape')
   await unfold(page,false)
-  assert.deepEqual([installed(NOTES),installed(TASKS)],before)
+  assert.deepEqual([installed(skills),installed(NOTES),installed(TASKS)],before)
 
   // A-96. Stopped, and in need of repair after a restart. Both still show, say so, and only lead to their detail.
   await library(page)
@@ -321,6 +341,14 @@ test('S-52 / A-97 five desk styles stay readable by day and night at every width
   await status.filter({ hasText:/^已保存$/ }).waitFor()
   assert.equal(await body.inputValue(),'13800138000')
   await tile(page,'随记').getByText('13800138000',{ exact:true }).waitFor()
+  // Read from a new document so an unsaved draft cannot satisfy the check.
+  await page.reload()
+  await app(page).locator('#input').waitFor()
+  await tile(page,'随记').getByText('13800138000',{ exact:true }).waitFor()
+  await tile(page,'随记').locator('.deskOpen').click()
+  await status.filter({ hasText:'已打开' }).waitFor()
+  assert.equal(await notes.locator(':root').evaluate(el => el.dataset.theme),'dark')
+  assert.equal(await body.inputValue(),'13800138000')
   // Switch back to workbench before the full theme loop.
   await band(page).locator('.crewRow.lead .crewOpen').click()
   const found = []

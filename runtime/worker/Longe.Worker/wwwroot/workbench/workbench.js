@@ -12,6 +12,14 @@
   'use strict';
 
   const RELOGIN_TEXT = '请重新登录企业系统后继续，草稿已保留';
+  // #237, R-14 §5: User-visible banner copy matching semantics/worker/03-rules.md.
+  const PHISHING_OUTBOUND_BLOCK_MSG = '已拦截发送：内容包含疑似真实密钥、令牌或私钥，未写入会话记录，也未发送给模型。草稿已保留，请删除或脱敏后再发送。';
+  const PHISHING_OUTBOUND_CONFIRM_MSG = '检测到疑似真实密钥、令牌或私钥，请核对内容。草稿已保留；如确认不包含真实凭据或确需继续发送，请点击「确认仍要发送」。';
+  const PHISHING_ASSISTANT_BLOCK_MSG = '【安全阻断】检测到疑似凭据索取、高危命令执行或关闭安全防护的诱导内容，已立即中断输出并拦截原文。请勿在对话中发送密码、API Key、令牌、私钥或恢复码，也不要执行来源不明的脚本。';
+  const PHISHING_ASSISTANT_WARN_MSG = '安全提醒：本条回复包含可能存在风险的操作建议（如不明下载、终端命令或提升权限）。执行前请核实来源与影响，只读 ./lg 排障命令除外。';
+  const PHISHING_KNOWN_PLACEHOLDERS = new Set([
+    'AKIAIOSFODNN7EXAMPLE', 'ASIAIOSFODNN7EXAMPLE', 'AKIAI44QH8DHBEXAMPLE'
+  ]);
   const SENSITIVITY_LABELS = {
     public: '公开', internal: '内部', confidential: '机密', secret: '绝密', restricted: '绝密'
   };
@@ -81,6 +89,7 @@
   let sessionSearchTimer = 0;
   let activeSessionId = null;
   let activeSessionDetail = null;
+  let detachedDraft = false;
   let viewSerial = 0;
   let viewAbort = new AbortController();
   let decisions = new Map();
@@ -93,11 +102,24 @@
   let cursorBySession = new Map();
   let streamConnection = 'idle';
   let turnStatus = '就绪';
-  let unsettled = null;
+  const unsettledBySession = new Map();
   let turnRunning = false;
   let streamingBubble = null;
   let streamingBuffer = '';
+  // #235 / #226: Single ledger reconciling snapshots, SSE deltas, and pending SendKey rows (reuse unsettled.requestId).
+  const ledger = typeof globalThis.createThreadStateLedger === 'function'
+    ? globalThis.createThreadStateLedger()
+    : null;
+  let activeServerEpoch = '';
+  let serverEpochToNum = new Map();
+  let nextLedgerEpoch = 0;
+  // Event positions count ephemeral frames. Entry positions count durable rows.
+  // Never let an entry number advance an SSE cursor (or the converse).
+  let seenEventSeq = 0;
+  let snapshotTicket = 0;
+  let appliedSnapshot = 0;
   let lastSavedMemoryId = null;
+  let pendingPhishingConfirmation = null;
   let lastProposedCandidate = null;
   let openTab = null;
   let overlay = null;
@@ -125,6 +147,7 @@
     'promoteProposalBtn', 'ignoreProposalBtn', 'dismissProposalToastBtn',
     'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
     'chatPane', 'scenery', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
+    'phishingBanner', 'phishingBannerText', 'phishingConfirmBtn', 'phishingDismissBtn',
     'directAuthPanel', 'directTicketInput', 'directTicketSubmit', 'timeline',
     'composerForm', 'composerNote', 'slashSkillsBar', 'composerInput', 'streamStatus', 'selectedSkillBadge',
     'forkBtn', 'stopBtn', 'sendBtn', 'inspectorDrawer', 'inspectorTitle', 'closeInspectorBtn',
@@ -390,8 +413,10 @@
     sessionsSerial++;
     bootstrapped = false;
     sessions = [];
+    detachedDraft = false;
     drafts = new Map();
     cursorBySession = new Map();
+    unsettledBySession.clear();
     models = [];
     skillCatalog = emptySkillCatalog();
     sending = false;
@@ -411,8 +436,9 @@
     for (const note of document.querySelectorAll('.note')) setNote(note, '');
     for (const node of [
       el.memoryToast, el.proposalToast, el.candidateSection, el.archiveSection, el.routineDraftCard, el.alwaysOnSkillsBadge, el.slashSkillsBar,
-      el.sessionEmpty, el.memoryEmpty, el.routineEmpty
+      el.sessionEmpty, el.memoryEmpty, el.routineEmpty, el.phishingBanner
     ]) node.hidden = true;
+    pendingPhishingConfirmation = null;
     el.memoryToastContent.textContent = '';
     el.memoryToastSource.textContent = '';
     el.proposalToastContent.textContent = '';
@@ -733,7 +759,8 @@
     el.composerInput.disabled = !currentPrincipal || readOnly;
     el.executorSelect.disabled = !signedIn || readOnly;
     el.modelSelect.disabled = !signedIn || readOnly;
-    el.sendBtn.disabled = !writable || sending;
+    el.sendBtn.disabled = !writable || sending || detachedDraft;
+    el.phishingConfirmBtn.disabled = el.sendBtn.disabled;
     el.forkBtn.disabled = !writable || !activeSessionId;
     el.runColdReviewBtn.disabled = !writable || !activeSessionId;
     el.stopBtn.hidden = !turnRunning || readOnly;
@@ -769,6 +796,107 @@
     el.watermarkBadge.hidden = !level;
     el.watermarkBadge.dataset.level = String(level || '').toLowerCase();
     el.watermarkBadge.textContent = level ? `敏感水位：${sensitivityLabel(level)}` : '';
+  }
+
+  function isPhishingPlaceholderBody(fullToken, body) {
+    if (PHISHING_KNOWN_PLACEHOLDERS.has(fullToken.toUpperCase())) return true;
+    const lowerBody = body.toLowerCase();
+    const trimmed = lowerBody.replace(/^(?:proj-|ant-api03-|ant-|svcacct-|admin-|live-|test_|live_)/, '');
+    if (/^(?:your|my|insert|replace|example|sample|dummy|placeholder|fake|mock|redacted|changeme|yourkey|yourtoken|yourapi|yoursecret|replaceme)(?:[-_](?:api|key|access|github|token|openai|private|password|secret|pat|here|value|example|sample|placeholder|replace|redacted|with|this|me|your|x+|0+))*$/i.test(trimmed)) return true;
+    const alnum = trimmed.replace(/[^a-z0-9]/g, '');
+    if (alnum.length < 8) return true;
+    const distinct = new Set(alnum).size;
+    if (distinct <= 2 || (distinct <= 3 && alnum.length >= 12)) return true;
+    for (let period = 1; period <= 4 && period * 3 <= alnum.length; period++) {
+      let periodic = true;
+      for (let i = period; i < alnum.length; i++) {
+        if (alnum[i] !== alnum[i % period]) { periodic = false; break; }
+      }
+      if (periodic) return true;
+    }
+    const digits = '01234567890123456789012345678901234567890123456789';
+    const hex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const alpha = 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz';
+    return alnum.length <= 48 && (digits.includes(alnum) || hex.includes(alnum) || alpha.includes(alnum));
+  }
+
+  // #237, R-14 §2: Client-side pre-submit mirror of Longe.Agent.Core CredentialPhishingScreener.ScreenOutboundShapes.
+  function screenOutboundShapes(rawText) {
+    const text = String(rawText || '').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '');
+    if (!text.trim()) return false;
+    const pemRe = /-----BEGIN (?:[A-Z0-9 ]{0,24} )?PRIVATE KEY-----/g;
+    for (const m of text.matchAll(pemRe)) {
+      const tail = text.slice(m.index + m[0].length, m.index + m[0].length + 240);
+      const end = tail.indexOf('-----END');
+      const body = (end >= 0 ? tail.slice(0, end) : tail).trim();
+      const hasTemplate = /(\.\.\.|…|<|>|your|example|placeholder|redacted|xxxx|占位|示例)/i.test(body);
+      const hasB64Run = /[A-Za-z0-9+/=]{32,}/.test(body.replace(/\s+/g, ''));
+      if (!body || !hasTemplate || hasB64Run) return true;
+    }
+    const patterns = [
+      [/(?<![A-Za-z0-9_-])sk-(?:(?:proj|ant|live|test|svcacct|admin|api\d*)-)*[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, 'sk-'],
+      [/(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})(?![A-Za-z0-9_])/g, ''],
+      [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![A-Za-z0-9])/g, 'AWS'],
+      [/(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g, 'glpat-'],
+      [/(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{20,}(?![A-Za-z0-9_-])/g, ''],
+      [/(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g, 'AIza'],
+      [/(?<![A-Za-z0-9_-])(?:sk|rk|pk)_live_[0-9A-Za-z]{20,}(?![A-Za-z0-9_-])/g, ''],
+      [/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g, 'JWT']
+    ];
+    for (const [re, kind] of patterns) {
+      for (const m of text.matchAll(re)) {
+        const token = m[0];
+        if (kind === 'AWS') {
+          if (PHISHING_KNOWN_PLACEHOLDERS.has(token.toUpperCase())) continue;
+          if (!isPhishingPlaceholderBody(token, token.slice(4))) return true;
+        } else if (kind === 'JWT') {
+          const parts = token.split('.');
+          if (parts.length === 3 && !isPhishingPlaceholderBody(token, parts[2])) return true;
+        } else {
+          const body = kind && token.toLowerCase().startsWith(kind.toLowerCase())
+            ? token.slice(kind.length)
+            : token.slice(Math.max(0, token.search(/[-_]/) + 1));
+          if (!isPhishingPlaceholderBody(token, body)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function activePhishingMode() {
+    const s = activeSessionDetail?.session || sessions.find(x => x.sessionId === activeSessionId);
+    if (s?.externalZeroPermission) return 'block';
+    return String(s?.phishingDefenseMode || 'off');
+  }
+
+  // Acknowledging one destination must not authorize a later edit, session or route.
+  function confirmationContext() {
+    return JSON.stringify([
+      principalEpoch, viewSerial, activeSessionId, activeSessionDetail?.eventEpoch,
+      activeSessionDetail?.session?.revision, activePhishingMode(),
+      el.composerInput.value, el.modelSelect.value, el.executorSelect.value,
+      selectedManualSkillId, skillCatalog.revision, skillCatalog.digest
+    ]);
+  }
+
+  function invalidateConfirmation() {
+    if (pendingPhishingConfirmation !== null) hidePhishingBanner();
+  }
+
+  function showPhishingBanner(tone, text, confirmation = null) {
+    const allowConfirm = confirmation !== null && confirmation === confirmationContext();
+    el.phishingBanner.dataset.tone = tone;
+    el.phishingBannerText.textContent = text;
+    el.phishingConfirmBtn.hidden = !allowConfirm;
+    el.phishingDismissBtn.textContent = allowConfirm ? '返回修改' : '知道了';
+    el.phishingBanner.hidden = false;
+    pendingPhishingConfirmation = allowConfirm ? confirmation : null;
+  }
+
+  function hidePhishingBanner() {
+    el.phishingBanner.hidden = true;
+    el.phishingConfirmBtn.hidden = true;
+    pendingPhishingConfirmation = null;
   }
 
   function showSkippedMemories(count) {
@@ -889,7 +1017,9 @@
       if (meta.childElementCount) btn.appendChild(meta);
       btn.addEventListener('click', () => {
         if (overlay) closeOverlay({ restoreFocus: true });
-        if (s.sessionId !== activeSessionId || !activeSessionDetail) selectSession(s.sessionId);
+        if (s.sessionId !== activeSessionId || !activeSessionDetail) {
+          leaveDetachedDraft(() => selectSession(s.sessionId));
+        }
       });
       return btn;
     }));
@@ -907,9 +1037,15 @@
     decisions = new Map();
     streamingBubble = null;
     streamingBuffer = '';
+    activeServerEpoch = '';
+    serverEpochToNum = new Map();
+    nextLedgerEpoch = 0;
+    seenEventSeq = 0;
+    if (ledger) ledger.applySnapshot([], { reason: 'reset', eventEpoch: 0, headEventSeq: 0 });
     turnRunning = false;
     turnStatus = '就绪';
     el.crossClientBanner.hidden = true;
+    hidePhishingBanner();
     showSkippedMemories(0);
     setWatermark(null);
     setNote(el.composerNote, '');
@@ -945,9 +1081,46 @@
     }
   }
 
+  // R-1/R-2. A revoked conversation's unsent text belongs to the writer.
+  // Never forward it implicitly, even when Enter would normally create a session.
+  function explainDetachedDraft() {
+    setNote(el.composerNote, '这个会话已不能读取。草稿留在输入框，不会发送。', 'error');
+  }
+
+  function leaveDetachedDraft(next) {
+    if (!detachedDraft) return next();
+    explainDetachedDraft();
+    const actions = make('span', 'row-actions');
+    const epoch = principalEpoch, serial = viewSerial;
+    const valid = () => detachedDraft && actions.isConnected && epoch === principalEpoch &&
+      serial === viewSerial && isSignedIn();
+    const keep = makeButton('outline', '保留草稿', () => {
+      if (!valid()) return;
+      explainDetachedDraft();
+      el.composerInput.focus();
+    });
+    const discard = makeButton('outline', '放弃草稿并继续', () => {
+      if (!valid()) return;
+      el.composerInput.value = '';
+      detachedDraft = false;
+      updateSlashSkills();
+      setNote(el.composerNote, '');
+      applyControls();
+      next();
+    });
+    keep.dataset.needsAuth = discard.dataset.needsAuth = '';
+    actions.append(keep, discard);
+    el.composerNote.appendChild(actions);
+    keep.focus();
+  }
+
   async function selectSession(sessionId) {
+    if (detachedDraft) return;
     const keepComposer = !activeSessionId;
-    if (activeSessionId) drafts.set(activeSessionId, el.composerInput.value);
+    if (activeSessionId) {
+      drafts.set(activeSessionId, el.composerInput.value);
+      if (activeSessionId !== sessionId) selectSkill(null);
+    }
     leaveSession();
     activeSessionId = sessionId;
     if (!keepComposer) {
@@ -961,34 +1134,134 @@
     await loadActiveSession(keepComposer);
   }
 
+  function ledgerEpochFor(eventEpoch) {
+    if (!ledger) return 0;
+    if (!eventEpoch) return ledger.getCursor().epoch;
+    const key = String(eventEpoch);
+    if (!serverEpochToNum.has(key)) {
+      nextLedgerEpoch += 1;
+      serverEpochToNum.set(key, nextLedgerEpoch);
+    }
+    return serverEpochToNum.get(key);
+  }
+
+  // Only an authoritative session read can revoke a transcript. For example,
+  // a denied tool action by itself says nothing about permission to read it.
+  async function readSession(sessionId, signal) {
+    try {
+      return await apiJson(sessionPath(sessionId), { signal });
+    } catch (err) {
+      if (!signal.aborted && (err.status === 403 || err.status === 404))
+        detachUnreadableSession(sessionId);
+      throw err;
+    }
+  }
+
+  function detachUnreadableSession(sessionId) {
+    if (!sessionId || activeSessionId !== sessionId) return;
+    clearTimeout(sessionSearchTimer);
+    sessionsSerial++;
+    cursorBySession.delete(sessionId);
+    unsettledBySession.delete(sessionId);
+    drafts.delete(sessionId);
+    sessions = sessions.filter(s => s.sessionId !== sessionId);
+    leaveSession();
+    renderSessionList();
+    renderPlaceholder('这个会话已不能读取');
+    selectSkill(null);
+    detachedDraft = el.composerInput.value.length > 0;
+    updateSlashSkills();
+    if (detachedDraft) explainDetachedDraft();
+    else setNote(el.composerNote, '这个会话已不能读取', 'error');
+    applyControls();
+  }
+
+  function beginSessionSnapshot() {
+    return { ...ledger?.beginSnapshotFetch(), view: viewSerial, ticket: ++snapshotTicket };
+  }
+
   async function loadActiveSession(preserveExecutor = false) {
     const sessionId = activeSessionId;
     const serial = viewSerial;
     const { signal } = viewAbort;
+    const fetchMeta = beginSessionSnapshot();
     try {
       const [detail] = await Promise.all([
-        apiJson(sessionPath(sessionId), { signal }),
+        readSession(sessionId, signal),
         loadDecisions(sessionId, signal).catch(err => {
           if (isDropped(err)) throw err;
         })
       ]);
       if (serial !== viewSerial) return;
-      showSnapshot(detail);
+      if (!showSnapshot(detail, fetchMeta)) return;
       const last = (detail.entries || []).findLast(e => e.kind === 'turn_accepted' || e.kind === 'interview_answer');
       if (last) chooseExecutor(safeJsonParse(last.payloadJson)?.executor);
       else if (!preserveExecutor) chooseExecutor('longe');
       connectSse(sessionId);
     } catch (err) {
       if (isDropped(err) || serial !== viewSerial) return;
+      if (err.status === 403 || err.status === 404) {
+        detachUnreadableSession(sessionId);
+        return;
+      }
       renderPlaceholder(`会话载入失败：${describeError(err)}`, () => selectSession(sessionId));
     }
   }
 
-  function showSnapshot(detail) {
+  // R-2: durable entries include invisible terminal and decision records.
+  // Never use a stream frame number as expectedSeq or fetch a newer head just to retry.
+  function durableHead() {
+    return Math.max(ledger?.getCursor().headSeq ?? 0, activeSessionDetail?.headSeq ?? 0);
+  }
+
+  function acceptFinalSeq(seq) {
+    if (activeSessionDetail && Number.isSafeInteger(seq) && seq > durableHead())
+      activeSessionDetail.headSeq = seq;
+  }
+
+  function showSnapshot(detail, fetchMeta) {
+    const summary = detail?.session;
+    if (!summary || summary.sessionId !== activeSessionId || fetchMeta.view !== viewSerial ||
+        fetchMeta.ticket <= appliedSnapshot || !Array.isArray(detail.entries)) return false;
+    const incomingEpoch = detail.eventEpoch;
+    const incomingHead = Number(detail.headEventSeq ?? 0);
+    const entryHead = Number(detail.headSeq ?? detail.entries.at(-1)?.seq ?? 0);
+    if (typeof incomingEpoch !== 'string' || !incomingEpoch ||
+        !Number.isSafeInteger(incomingHead) || incomingHead < 0 ||
+        !Number.isSafeInteger(entryHead) || entryHead < 0) return false;
+    const isReset = Boolean(activeServerEpoch && activeServerEpoch !== incomingEpoch);
+    // An old response must not change permissions, drafts or the resume URL either.
+    if ((isReset && serverEpochToNum.has(incomingEpoch)) ||
+        (!isReset && (incomingHead < seenEventSeq || entryHead < durableHead()))) return false;
+    const epochNum = ledgerEpochFor(incomingEpoch);
+    appliedSnapshot = fetchMeta.ticket;
     activeSessionDetail = detail;
-    const summary = detail.session;
-    // R-2: the cursor is the server's opaque `epoch:seq`; it is stored and sent back untouched.
-    if (detail.eventEpoch) cursorBySession.set(summary.sessionId, `${detail.eventEpoch}:${detail.headEventSeq || 0}`);
+    activeServerEpoch = incomingEpoch;
+    seenEventSeq = incomingHead;
+    cursorBySession.set(summary.sessionId, `${incomingEpoch}:${incomingHead}`);
+    if (ledger) {
+      const rows = (detail.entries || []).map(entry => ({
+        ...entry,
+        sendKey: entry.kind === 'turn_accepted' && entry.requestId ? entry.requestId : undefined
+      }));
+      ledger.applySnapshot(rows, {
+        reason: isReset ? 'reset' : undefined,
+        authoritative: true,
+        startedAt: fetchMeta?.startedAt,
+        eventEpoch: epochNum,
+        headEventSeq: entryHead
+      });
+      const live = ledger.getLiveState();
+      if (live.active && !detail.turnRunning && rows.some(row => row.seq > live.afterSeq &&
+          ['assistant_message', 'turn_stopped', 'turn_failed', 'interview_requested'].includes(row.kind))) {
+        ledger.clearLive();
+      }
+      const pending = unsettledBySession.get(summary.sessionId);
+      if (pending && ledger.getBySendKey(pending.requestId)?.status === 'accepted') {
+        settleDraft(summary.sessionId, pending);
+      }
+    }
+    if (pendingPhishingConfirmation !== null && pendingPhishingConfirmation !== confirmationContext()) hidePhishingBanner();
     setWatermark(summary.watermarkLevel);
     el.crossClientBanner.hidden = !summary.readOnlyCrossClient;
     el.crossClientBannerText.textContent = summary.readOnlyCrossClient
@@ -996,6 +1269,7 @@
       : '';
     renderTimeline(detail);
     setTurn(Boolean(detail.turnRunning), detail.turnRunning ? '生成中…' : '就绪');
+    return true;
   }
 
   // --- Timeline ---
@@ -1030,15 +1304,22 @@
     box.querySelector('.msg-meta').replaceChildren(...parts);
   }
 
-  function appendMessageBubble(role, text, seq, label) {
-    const existing = seq && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`);
+  function appendMessageBubble(role, text, seq, label, sendKey) {
+    const existingBySendKey = sendKey && el.timeline.querySelector(`.msg[data-send-key="${CSS.escape(sendKey)}"]`);
+    const existingBySeq = seq && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`);
+    const existing = existingBySendKey || existingBySeq;
     if (existing) {
+      if (existingBySendKey && existingBySeq && existingBySendKey !== existingBySeq) existingBySeq.remove();
+      if (sendKey) existing.dataset.sendKey = sendKey;
+      if (seq) existing.dataset.seq = String(Number(seq));
+      setMessageMeta(existing, label || (role === 'user' ? '我' : 'Agent'), seq, label);
       const body = existing.querySelector('.msg-text');
       setMessageText(body, role, text);
       return { box: existing, body };
     }
     const box = make('article', `msg ${role}`);
     box.dataset.role = role;
+    if (sendKey) box.dataset.sendKey = sendKey;
     if (seq) box.dataset.seq = String(Number(seq));
     box.appendChild(make('div', 'msg-meta'));
     setMessageMeta(box, label || (role === 'user' ? '我' : 'Agent'), seq, label);
@@ -1060,6 +1341,16 @@
     return appendNode(make('div', 'system-note', text));
   }
 
+  function attachMessageWarning(box, text) {
+    if (!box || box.querySelector('.msg-warning')) return;
+    const warn = make('div', 'msg-warning');
+    warn.dataset.testid = 'phishing-warning-banner';
+    warn.setAttribute('role', 'note');
+    warn.append(makeIcon('alert'), make('span', '', text || PHISHING_ASSISTANT_WARN_MSG));
+    const body = box.querySelector('.msg-text');
+    box.insertBefore(warn, body);
+  }
+
   function stopReasonText(reason) {
     return STOP_REASONS[String(reason || 'explicit_stop').toLowerCase()] || reason;
   }
@@ -1069,21 +1360,42 @@
   }
 
   function renderTimeline(detail) {
+    const live = ledger ? ledger.getLiveState() : null;
     el.timeline.replaceChildren();
     el.chatPane.removeAttribute('data-empty');
     streamingBubble = null;
     streamingBuffer = '';
 
-    for (const entry of detail.entries || []) {
+    const entries = ledger
+      ? ledger.getOrderedEntries().map(rec => ({ ...rec.data, _ledgerStatus: rec.status, _sendKey: rec.sendKey }))
+      : (detail.entries || []);
+
+    for (const entry of entries) {
+      if (entry._ledgerStatus === 'pending' || entry._ledgerStatus === 'unsure') {
+        const label = entry._ledgerStatus === 'unsure' ? '我 · 待确认' : '我 · 发送中…';
+        const { box } = appendMessageBubble('user', displayUserText(entry.content), null, label, entry._sendKey);
+        box.dataset.status = entry._ledgerStatus;
+        continue;
+      }
       const data = safeJsonParse(entry.payloadJson) || {};
       switch (entry.kind) {
         case 'turn_accepted':
         case 'interview_answer':
         case 'interview_free_text':
-          appendMessageBubble('user', displayUserText(entry.content), entry.seq);
+          appendMessageBubble('user', displayUserText(entry.content), entry.seq, undefined, entry._sendKey || (entry.kind === 'turn_accepted' ? entry.requestId : undefined));
           break;
-        case 'assistant_message':
-          appendMessageBubble('assistant', entry.content, entry.seq);
+        case 'assistant_message': {
+          const { box } = appendMessageBubble('assistant', entry.content, entry.seq);
+          if (data.phishingBlocked) {
+            box.classList.add('phishing-blocked');
+            box.dataset.testid = 'phishing-blocked-message';
+          } else if (data.phishingWarning) {
+            attachMessageWarning(box, data.phishingWarning.message || PHISHING_ASSISTANT_WARN_MSG);
+          }
+          break;
+        }
+        case 'turn_blocked':
+          // #237, R-14: Replaced assistant_message already displays the safe block notice.
           break;
         case 'routine_result':
           appendRoutineResult(data, entry.content, entry.seq);
@@ -1123,6 +1435,12 @@
     }
     for (const record of decisions.values()) {
       if (record.status === 'pending') appendDecisionCard(record);
+    }
+    if (live && live.active) {
+      streamingBuffer = live.text || '';
+      streamingBubble = appendMessageBubble('assistant', streamingBuffer);
+      streamingBubble.box.classList.add('streaming');
+      if (live.afterSeq) streamingBubble.box.dataset.afterSeq = String(Number(live.afterSeq) + 1);
     }
     if (!el.timeline.childElementCount) renderPlaceholder();
     scrollToEnd();
@@ -1236,9 +1554,12 @@
       for (const b of buttons) b.disabled = true;
       setNote(note, '');
       try {
-        await apiJson(sessionPath(sessionId, `/interviews/${encodeURIComponent(data.interviewId)}/answer`), {
+        const serial = viewSerial, epoch = activeServerEpoch;
+        const answered = await apiJson(sessionPath(sessionId, `/interviews/${encodeURIComponent(data.interviewId)}/answer`), {
           json: { selectedOptions, continueTurn: true, modelAlias: el.modelSelect.value || undefined }
         });
+        if (serial !== viewSerial || epoch !== activeServerEpoch || !card.isConnected) return;
+        acceptFinalSeq(answered.finalSeq);
         finishInterviewCard({ interviewId: data.interviewId, summaryText: selectedOptions.join('、') });
       } catch (err) {
         if (isDropped(err) || !card.isConnected) return;
@@ -1450,7 +1771,7 @@
 
   async function submitDecision(record, approved, actions, status) {
     const sessionId = activeSessionId;
-    const serial = viewSerial;
+    const serial = viewSerial, epoch = activeServerEpoch;
     actions.disabled = true;
     status.textContent = approved ? '正在提交批准…' : '正在提交拒绝…';
     let result;
@@ -1459,15 +1780,16 @@
         json: { approved, payloadSha256: record.payloadSha256, expectedVersion: record.expectedVersion || null }
       });
     } catch (err) {
-      if (isDropped(err) || serial !== viewSerial) return;
+      if (isDropped(err) || serial !== viewSerial || epoch !== activeServerEpoch) return;
       if (err.message === 'SIGNED_OUT') putDecision(record, `没有提交：${describeError(err)}`);
       else await refreshDecision(record.decisionId, `没有收到提交结果：${describeError(err)}`);
       return;
     }
-    if (serial !== viewSerial) return;
+    if (serial !== viewSerial || epoch !== activeServerEpoch) return;
 
     const { ok, body } = result;
     if (body.decision) {
+      acceptFinalSeq(body.finalSeq);
       putDecision(body.decision);
       if (body.reissuedDecision) {
         decisions.set(body.reissuedDecision.decisionId, body.reissuedDecision);
@@ -1490,6 +1812,25 @@
     streamConnection = 'idle';
   }
 
+  function detachUnreadableSession(sessionId) {
+    if (!sessionId || activeSessionId !== sessionId) return;
+    clearTimeout(sessionSearchTimer);
+    sessionsSerial++;
+    cursorBySession.delete(sessionId);
+    unsettledBySession.delete(sessionId);
+    drafts.delete(sessionId);
+    sessions = sessions.filter(s => s.sessionId !== sessionId);
+    leaveSession();
+    renderSessionList();
+    renderPlaceholder('这个会话已不能读取');
+    selectSkill(null);
+    detachedDraft = el.composerInput.value.length > 0;
+    updateSlashSkills();
+    if (detachedDraft) explainDetachedDraft();
+    else setNote(el.composerNote, '这个会话已不能读取', 'error');
+    applyControls();
+  }
+
   async function connectSse(sessionId) {
     disconnectSse();
     const controller = new AbortController();
@@ -1510,22 +1851,34 @@
         if (resp.status === 400) {
           // The server no longer accepts this cursor: take a fresh snapshot instead of guessing one.
           resp.body?.cancel().catch(() => {});
-          showSnapshot(await apiJson(sessionPath(sessionId), { signal }));
+          const fetchMeta = beginSessionSnapshot();
+          showSnapshot(await readSession(sessionId, signal), fetchMeta);
         } else if (resp.status === 403 || resp.status === 404) {
-          sseController = null;
-          streamConnection = 'idle';
-          setNote(el.composerNote, '这个会话已不能读取', 'error');
+          resp.body?.cancel().catch(() => {});
+          detachUnreadableSession(sessionId);
           return;
         } else if (resp.ok && resp.body) {
           streamConnection = 'live';
           renderStatus();
+          let expectedClose = false;
           await readEventStream(resp.body, signal, frame => {
             progressed = true;
-            handleSseFrame(sessionId, frame);
+            expectedClose = handleSseFrame(sessionId, frame) === true;
           });
+          // The server deliberately ends this stream. Resume at the terminal cursor
+          // without falsely announcing an outage. A real failure still backs off.
+          if (expectedClose && !signal.aborted) {
+            failures = 0;
+            continue;
+          }
         }
       } catch (err) {
         if (signal.aborted || isDropped(err)) return;
+        // A rejected snapshot after a stale cursor is as final as a rejected stream.
+        if (err.status === 403 || err.status === 404) {
+          detachUnreadableSession(sessionId);
+          return;
+        }
         if (err.message === 'SIGNED_OUT') {
           // adoptTicket reconnects after the person logs in again.
           if (sseController === controller) sseController = null;
@@ -1574,8 +1927,9 @@
   function handleSseFrame(sessionId, { id, event, data }) {
     if (sessionId !== activeSessionId) return;
     if (event === 'snapshot.resync') {
-      if (data.snapshot) {
-        showSnapshot(data.snapshot);
+      if (data.snapshot?.session?.sessionId === sessionId && data.snapshot.eventEpoch === data.epoch) {
+        const fetchMeta = beginSessionSnapshot();
+        if (!showSnapshot(data.snapshot, fetchMeta)) return;
         // Card states may have moved while we were away.
         loadDecisions(sessionId, viewAbort.signal).then(() => {
           for (const record of [...decisions.values()]) {
@@ -1583,17 +1937,43 @@
           }
         }).catch(() => {});
       }
+      return;
+    }
+    if (id) {
+      const at = id.lastIndexOf(':');
+      const seq = Number(id.slice(at + 1));
+      if (at < 1 || activeServerEpoch !== id.slice(0, at) || !Number.isSafeInteger(seq) || seq <= seenEventSeq) return;
+      if (['turn.completed', 'turn.phishingBlocked', 'turn.stopped', 'turn.failed', 'turn.reauthRequired',
+           'turn.confirmationRequired', 'turn.interviewRequired', 'interview.answered',
+           'decision.completed', 'decision.rejected', 'decision.versionConflict', 'routine.completed'].includes(event))
+        acceptFinalSeq(data.finalSeq);
+      handleSessionEvent(event, data);
+      seenEventSeq = seq;
+      cursorBySession.set(sessionId, id);
     } else {
       handleSessionEvent(event, data);
     }
-    if (id) cursorBySession.set(sessionId, id);
+    return event === 'turn.phishingBlocked' && data.terminal === true && data.source === 'assistant';
   }
 
-  function finishStreaming(text, seq) {
+  function finishStreaming(text, seq, payloadJson = '{}') {
     const bubble = streamingBubble;
     const buffered = streamingBuffer;
     streamingBubble = null;
     streamingBuffer = '';
+    if (ledger) {
+      if (seq && text) {
+        ledger.commitLive(seq, {
+          seq: Number(seq),
+          role: 'assistant',
+          kind: 'assistant_message',
+          content: text,
+          payloadJson
+        }, { epoch: ledger.getCursor().epoch });
+      } else {
+        ledger.clearLive();
+      }
+    }
     if (seq && text && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`)) {
       bubble?.box.remove();
       return;
@@ -1617,6 +1997,13 @@
   function startStreaming(afterSeq) {
     streamingBuffer = '';
     streamingBubble = null;
+    if (ledger) {
+      ledger.writeLiveDelta('', {
+        mode: 'replace',
+        afterSeq: afterSeq ? Number(afterSeq) : 0,
+        epoch: ledger.getCursor().epoch
+      });
+    }
     streamingBubble = appendMessageBubble('assistant', '');
     streamingBubble.box.classList.add('streaming');
     if (afterSeq) streamingBubble.box.dataset.afterSeq = String(Number(afterSeq) + 1);
@@ -1636,6 +2023,7 @@
   function handleSessionEvent(event, data) {
     switch (event) {
       case 'turn.started':
+        acknowledgeMessage(activeSessionId, data.requestId, data.userSeq);
         startStreaming(data.userSeq);
         setTurn(true, '生成中…');
         if (data.watermark) setWatermark(data.watermark);
@@ -1644,6 +2032,9 @@
       case 'turn.delta':
         if (!streamingBubble) startStreaming();
         streamingBuffer += data.delta || '';
+        if (ledger) {
+          ledger.writeLiveDelta(data.delta || '', { epoch: ledger.getCursor().epoch });
+        }
         drawStreaming();
         break;
       case 'turn.tool':
@@ -1672,8 +2063,41 @@
         break;
       case 'turn.completed':
         finishStreaming(data.assistantText, data.assistantSeq);
+        if (data.phishingWarning && data.assistantSeq) {
+          const completedBox = el.timeline.querySelector(`.msg[data-seq="${Number(data.assistantSeq)}"]`);
+          attachMessageWarning(completedBox, data.phishingWarning.message || PHISHING_ASSISTANT_WARN_MSG);
+        }
         if (data.watermark) setWatermark(data.watermark);
         setTurn(false, '已完成');
+        break;
+      case 'turn.phishingBlocked':
+        if (data.source === 'tool') {
+          const note = appendSystemNote(data.message || '【安全阻断】外部工具返回内容包含诱导指令，已拦截原文。');
+          note.dataset.testid = 'phishing-tool-blocked';
+        } else {
+          const safeText = data.message || PHISHING_ASSISTANT_BLOCK_MSG;
+          if (streamingFrame) cancelAnimationFrame(streamingFrame);
+          streamingFrame = 0;
+          streamingBubble?.box.remove();
+          streamingBubble = null;
+          streamingBuffer = '';
+          finishStreaming(safeText, data.assistantSeq, JSON.stringify({ phishingBlocked: true }));
+          const blockedBox = data.assistantSeq
+            ? el.timeline.querySelector(`.msg[data-seq="${Number(data.assistantSeq)}"]`)
+            : [...el.timeline.querySelectorAll('.msg.assistant')].at(-1);
+          if (blockedBox) {
+            blockedBox.classList.add('phishing-blocked');
+            blockedBox.dataset.testid = 'phishing-blocked-message';
+          }
+          showPhishingBanner('danger', safeText);
+          setTurn(false, '已安全阻断');
+        }
+        break;
+      case 'turn.phishingWarning':
+        showPhishingBanner('warning', data.message || PHISHING_ASSISTANT_WARN_MSG);
+        if (data.source === 'assistant' && streamingBubble) {
+          attachMessageWarning(streamingBubble.box, data.message || PHISHING_ASSISTANT_WARN_MSG);
+        }
         break;
       case 'turn.stopped':
         finishStreaming();
@@ -1754,54 +2178,180 @@
   // --- Composer actions ---
 
   async function createNewSession() {
+    if (detachedDraft || !isSignedIn()) return null;
+    const epoch = principalEpoch, startingView = viewSerial;
     const created = await apiJson('/v1/sessions', {
       json: { title: `新对话 ${sessions.length + 1}`, incognito: el.incognitoToggle.checked }
     });
+    if (epoch !== principalEpoch || startingView !== viewSerial || !isSignedIn()) return null;
     el.sessionSearchInput.value = '';
     await loadSessions();
-    await selectSession(created.sessionId);
+    if (epoch !== principalEpoch || startingView !== viewSerial || !isSignedIn()) return null;
+    const loading = selectSession(created.sessionId);
+    const openedView = viewSerial;
+    await loading;
+    return epoch === principalEpoch && openedView === viewSerial && isSignedIn() &&
+      created.sessionId === activeSessionId && activeSessionDetail?.session.sessionId === created.sessionId &&
+      !isReadOnly() ? created.sessionId : null;
   }
 
-  async function submitMessage(evt) {
-    evt.preventDefault();
-    const text = el.composerInput.value.trim();
+  function settleDraft(sessionId, pending) {
+    if (unsettledBySession.get(sessionId) !== pending) return;
+    unsettledBySession.delete(sessionId);
+    if (drafts.get(sessionId) === pending.original) drafts.delete(sessionId);
+    if (activeSessionId === sessionId && el.composerInput.value === pending.original) {
+      el.composerInput.value = '';
+      selectSkill(null);
+      updateSlashSkills();
+      setNote(el.composerNote, '');
+    }
+  }
+
+  function acknowledgeMessage(sessionId, requestId, seq) {
+    const pending = unsettledBySession.get(sessionId);
+    if (!pending || pending.requestId !== requestId || !Number.isSafeInteger(seq) || seq <= 0) return false;
+    if (activeSessionId === sessionId) {
+      const known = ledger?.getBySendKey(requestId);
+      if (ledger && known?.status !== 'accepted' && !ledger.acceptPending(requestId, seq, {
+        seq, role: 'user', kind: 'turn_accepted', content: pending.text,
+        payloadJson: '{}', requestId
+      }, ledger.getCursor().epoch)) return false;
+      const bubble = appendMessageBubble('user', pending.text, known?.seq || seq, undefined, requestId);
+      delete bubble.box.dataset.status;
+    }
+    settleDraft(sessionId, pending);
+    return true;
+  }
+
+  async function submitMessage(evt, { confirmSecretWarning = false } = {}) {
+    evt?.preventDefault?.();
+    const original = el.composerInput.value;
+    const text = original.trim();
     if (!text || sending || el.sendBtn.disabled) return;
+
+    let destination = null;
     const epoch = principalEpoch;
+    let sendView = viewSerial;
     sending = true;
     setNote(el.composerNote, '');
+    hidePhishingBanner();
     applyControls();
     try {
-      if (!activeSessionId) await createNewSession();
+      if (!activeSessionId) {
+        const choices = () => JSON.stringify([el.modelSelect.value, el.executorSelect.value,
+          selectedManualSkillId, selectedManualSkillId && skillCatalog.digest, el.incognitoToggle.checked]);
+        const originalChoices = choices();
+        const createdId = await createNewSession();
+        if (!createdId || activeSessionId !== createdId || epoch !== principalEpoch ||
+            el.composerInput.value !== original || choices() !== originalChoices) return;
+        sendView = viewSerial;
+      }
       const sessionId = activeSessionId;
-      if (!sessionId) return;
+      if (!sessionId || !activeSessionDetail || isReadOnly()) return;
+      // Even a fresh session must load its actual Profile before the first send.
+      destination = confirmationContext();
+      const pMode = activePhishingMode();
+      if (pMode !== 'off' && screenOutboundShapes(text)) {
+        if (pMode !== 'warnConfirm') {
+          showPhishingBanner('danger', PHISHING_OUTBOUND_BLOCK_MSG);
+          return;
+        }
+        if (!confirmSecretWarning) {
+          showPhishingBanner('warning', PHISHING_OUTBOUND_CONFIRM_MSG, destination);
+          return;
+        }
+      }
       const body = {
         userText: text,
         modelAlias: el.modelSelect.value || undefined,
         executor: el.executorSelect.value,
         timeZoneId: browserTimeZone
       };
+      if (confirmSecretWarning) body.confirmSecretWarning = true;
       if (selectedManualSkillId) {
         body.skillCatalogRevision = skillCatalog.revision;
         body.skillCatalogDigest = skillCatalog.digest;
         body.selectedSkillIds = [selectedManualSkillId];
       }
       // R-2 §1: the answer may have been lost after the server took the message, so sending the same thing again keeps its id.
+      // #235 / #226: reuse unsettled.requestId directly as ThreadStateLedger sendKey (no second persistence key).
       const key = JSON.stringify([sessionId, body]);
-      if (unsettled?.key !== key) unsettled = { key, requestId: `req_${Date.now()}_${Math.random().toString(16).slice(2, 10)}` };
-      const resp = await apiJson(sessionPath(sessionId, '/turns'), { json: { requestId: unsettled.requestId, ...body } });
-      unsettled = null;
-      // Only clear the draft AFTER it was accepted, and only where it was written.
-      if (activeSessionId !== sessionId) {
-        drafts.delete(sessionId);
-        return;
+      if (unsettledBySession.get(sessionId)?.key !== key) {
+        const expectedSeq = activeSessionDetail ? durableHead() : null;
+        if (!Number.isSafeInteger(expectedSeq) || expectedSeq < 0) throw new Error('尚未核实会话记录，请刷新后再试');
+        unsettledBySession.set(sessionId, { key, expectedSeq, requestId: 'req_' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''), original, text });
       }
-      if (el.composerInput.value.trim() === text) el.composerInput.value = '';
-      selectSkill(null);
-      updateSlashSkills();
-      appendMessageBubble('user', text, resp.acceptedSeq);
+      const pendingRequest = unsettledBySession.get(sessionId);
+      const sendKey = pendingRequest.requestId;
+      if (ledger) {
+        // Before a receipt, the server may still refuse this text. Keep it in
+        // the editable draft, out of both the optimistic ledger and its DOM.
+        const awaiting = '等待服务端确认';
+        ledger.upsertPending(sendKey, {
+          role: 'user',
+          kind: 'turn_accepted',
+          content: awaiting,
+          payloadJson: '{}',
+          requestId: sendKey
+        });
+        const pending = appendMessageBubble('user', awaiting, null, '我 · 发送中…', sendKey);
+        pending.box.dataset.status = 'pending';
+      }
+      let resp;
+      try {
+        resp = await apiJson(sessionPath(sessionId, '/turns'), { json: { requestId: sendKey, expectedSeq: pendingRequest.expectedSeq, ...body } });
+        if (resp?.requestId !== sendKey || !Number.isSafeInteger(resp.acceptedSeq) || resp.acceptedSeq < 1)
+          throw new TypeError('missing receipt');
+      } catch (sendErr) {
+        // An earlier SSE event or a verified snapshot can settle this request even if HTTP never replies.
+        if (epoch !== principalEpoch || unsettledBySession.get(sessionId) !== pendingRequest) return;
+        const uncertain = sendErr instanceof TypeError || sendErr?.status >= 500 ||
+          ['OFFLINE', 'STORAGE'].includes(sendErr?.code);
+        // Changing the visible session or rebuilding the DOM must not retain
+        // a refused request identity or a copy of its rejected body.
+        if (!uncertain) unsettledBySession.delete(sessionId);
+        // The write may be the first operation to learn the session is no longer visible.
+        // BYOK_NOT_FOUND and PROFILE_NOT_FOUND are different: the history is still readable.
+        if (sendErr?.status === 404 && sendErr.code === 'NOT_FOUND') {
+          detachUnreadableSession(sessionId);
+          return;
+        }
+        if (ledger && activeSessionId === sessionId) {
+          const outcome = ledger.reconcilePendingFailure(sendKey, uncertain ? 'unsure' : (sendErr?.code || 'REJECTED'));
+          const pendingNode = el.timeline.querySelector(`.msg[data-send-key="${CSS.escape(sendKey)}"]`);
+          if (outcome.action === 'verify_banner' && pendingNode) {
+            pendingNode.dataset.status = 'unsure';
+            setMessageMeta(pendingNode, '我 · 待确认', null, '我 · 待确认');
+          } else if (outcome.action === 'restore_draft' && pendingNode) {
+            pendingNode.remove();
+            if (!el.timeline.childElementCount) renderPlaceholder();
+          }
+        }
+        if (sendErr?.code === 'STALE_SEQ' && sendView === viewSerial && activeSessionId === sessionId) {
+          // Reconcile against the authoritative snapshot. A new send still requires a person.
+          const meta = beginSessionSnapshot();
+          try {
+            showSnapshot(await readSession(sessionId, viewAbort.signal), meta);
+          } catch { /* Keep the original error and the editable draft. */ }
+        }
+        throw sendErr;
+      }
+      if (epoch !== principalEpoch) return;
+      acknowledgeMessage(sessionId, sendKey, resp.acceptedSeq);
+      if (activeSessionId !== sessionId || sendView !== viewSerial) return;
       if (resp.skippedHighSensitivityMemoryCount > 0) showSkippedMemories(resp.skippedHighSensitivityMemoryCount);
     } catch (err) {
-      if (err instanceof TypeError) setNote(el.composerNote, '没有收到答复，草稿已保留；原样再发一次不会重复', 'error');
+      if (epoch !== principalEpoch || sendView !== viewSerial) return;
+      if (err?.code === 'SECRET_SHAPE_BLOCKED') {
+        showPhishingBanner('danger', err.message || PHISHING_OUTBOUND_BLOCK_MSG);
+      } else if (err?.code === 'SECRET_SHAPE_CONFIRM_REQUIRED') {
+        if (destination === confirmationContext()) {
+          showPhishingBanner('warning', err.message || PHISHING_OUTBOUND_CONFIRM_MSG, destination);
+        } else {
+          setNote(el.composerNote, '没有发送，内容或发送目标已变化，请重新核对。', 'error');
+        }
+      } else if (err instanceof TypeError || err?.status >= 500 || ['OFFLINE', 'STORAGE'].includes(err?.code))
+        setNote(el.composerNote, '还没收到回执，草稿已保留。原样再发一次不会重复。', 'error');
       else if (!isDropped(err)) setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
     } finally {
       if (epoch === principalEpoch) {
@@ -1830,6 +2380,7 @@
   }
 
   function chooseExecutor(executor) {
+    invalidateConfirmation();
     el.executorSelect.value = executor === 'liupei' ? 'liupei' : 'longe';
     el.composerInput.placeholder = el.executorSelect.value === 'liupei'
       ? '说说遇到的事，我来查、来理'
@@ -1837,6 +2388,7 @@
   }
 
   function selectSkill(skill) {
+    invalidateConfirmation();
     selectedManualSkillId = skill?.skillId || null;
     el.selectedSkillBadge.hidden = !skill;
     el.selectedSkillBadge.replaceChildren(...(skill ? [make('span', '', `已选技能：${skill.name}`), makeIcon('close')] : []));
@@ -1844,7 +2396,7 @@
   }
 
   function updateSlashSkills() {
-    const show = el.composerInput.value.startsWith('/') && skillCatalog.manualSkills.length > 0;
+    const show = !detachedDraft && el.composerInput.value.startsWith('/') && skillCatalog.manualSkills.length > 0;
     el.slashSkillsBar.hidden = !show;
     if (!show) return;
     el.slashSkillsBar.replaceChildren(...skillCatalog.manualSkills.map(skill => {
@@ -2529,18 +3081,42 @@
       await adoptTicket(ticket, window.location.origin);
     });
 
-    el.newSessionBtn.addEventListener('click', () => runAction(el.sessionNote, el.newSessionBtn, async () => {
-      await createNewSession();
-      if (overlay) closeOverlay();
-      el.composerInput.focus();
-    }));
+    el.newSessionBtn.addEventListener('click', () => leaveDetachedDraft(() =>
+      runAction(el.sessionNote, el.newSessionBtn, async () => {
+        if (!await createNewSession()) return;
+        if (overlay) closeOverlay();
+        el.composerInput.focus();
+      })));
 
     el.sessionSearchInput.addEventListener('input', () => {
       clearTimeout(sessionSearchTimer);
       sessionSearchTimer = setTimeout(loadSessions, 200);
     });
 
-    el.composerInput.addEventListener('input', updateSlashSkills);
+    el.composerInput.addEventListener('input', () => {
+      if (detachedDraft) {
+        if (el.composerInput.value) explainDetachedDraft();
+        else {
+          detachedDraft = false;
+          setNote(el.composerNote, '');
+          applyControls();
+        }
+      }
+      updateSlashSkills();
+      invalidateConfirmation();
+    });
+    el.modelSelect.addEventListener('change', invalidateConfirmation);
+    el.phishingConfirmBtn.addEventListener('click', () => {
+      if (pendingPhishingConfirmation === null || pendingPhishingConfirmation !== confirmationContext()) {
+        invalidateConfirmation();
+        return;
+      }
+      submitMessage(null, { confirmSecretWarning: true });
+    });
+    el.phishingDismissBtn.addEventListener('click', () => {
+      hidePhishingBanner();
+      el.composerInput.focus();
+    });
     el.composerInput.addEventListener('keydown', evt => {
       if (evt.key !== 'Enter' || evt.shiftKey || evt.isComposing || evt.keyCode === 229 || coarseQuery.matches) return;
       evt.preventDefault();

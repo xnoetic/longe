@@ -69,6 +69,12 @@ mark{background:#ffdf96;color:#472607;border-radius:2px}
 #detailBody :is(.codebox,.prose,.outline,.textlink){margin-block:9px}
 #detailBody .codebox pre{max-height:none}
 #detailBody pre{font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui)}
+.pairCopy{align-items:center}
+.pairCopy .pairValue{display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0;max-width:65%;text-align:right}
+.pairCopy .monoId{font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-tight);user-select:text;overflow-wrap:anywhere;word-break:break-all;background:var(--code);padding:2px 6px;border-radius:4px;color:var(--ink)}
+.pairCopy .copyIdBtn{flex:none;display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:0 7px;border-radius:6px;border:1px solid var(--line);background:var(--paper);color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-tight)}
+.pairCopy .copyIdBtn:hover,.pairCopy .copyIdBtn:focus-visible{color:var(--ink);border-color:var(--accent);background:var(--soft)}
+.pairCopy .copyIdBtn svg{width:12px;height:12px}
 .jsonFields{font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);padding:6px 9px;overflow-wrap:anywhere}
 .jsonFields summary,.fieldPair{padding:4px 3px}
 .jsonFields summary{cursor:pointer;list-style:inside disclosure-closed}

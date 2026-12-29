@@ -11,10 +11,12 @@ internal enum TurnStage { Empty, Accepted, Running, Waiting, Stopping, Terminal 
 internal enum TurnEventKind { Accept, Start, Execute, Stop, Terminal, LateReconcile }
 internal enum TurnVerdict { Allow, ReconcileOnly, Deny }
 
+[System.Text.Json.Serialization.JsonConverter(typeof(ResourceStateJson))]
 internal enum ResourceState
 {
     Registered, Running, Stopping, CancelledBeforeStart, Completed, Failed, Stopped, Unknown
 }
+internal sealed class ResourceStateJson() : System.Text.Json.Serialization.JsonStringEnumConverter<ResourceState>(JsonNamingPolicy.CamelCase, false);
 internal enum ResourceAction
 {
     Start, Stop, Complete, Fail, Halt, LoseReceipt, CancelBeforeStart
@@ -36,8 +38,12 @@ internal readonly record struct GrantOutcome(GrantOutcomeKind Kind, GrantState? 
     internal static GrantOutcome To(GrantState state) => new(GrantOutcomeKind.Next, state);
 }
 
+[System.Text.Json.Serialization.JsonConverter(typeof(CapabilityAvailabilityJson))]
 internal enum CapabilityAvailability { Available, Limited, Unavailable }
+internal sealed class CapabilityAvailabilityJson() : System.Text.Json.Serialization.JsonStringEnumConverter<CapabilityAvailability>(JsonNamingPolicy.CamelCase, false);
+[System.Text.Json.Serialization.JsonConverter(typeof(VerificationStatusJson))]
 internal enum VerificationStatus { Unverified, Verified, Failed }
+internal sealed class VerificationStatusJson() : System.Text.Json.Serialization.JsonStringEnumConverter<VerificationStatus>(JsonNamingPolicy.CamelCase, false);
 internal enum RequestedAction { PureChat, ReadMaterial, WriteDocument, Compact, Fork, Cancel }
 internal enum DegradationOutcome { Allow, AllowDegraded, Deny }
 
@@ -346,7 +352,9 @@ internal sealed record RuntimeCapabilitySnapshot(
     ModelCapabilities Capabilities,
     int SchemaVersion = 1,
     // M6 #136, D-71 §7, D-105. Frozen read-only external resource tool capabilities for this turn.
-    ExternalToolCapability[]? ExternalTools = null)
+    ExternalToolCapability[]? ExternalTools = null,
+    // D-111 (#299). Frozen dynamic per-request output ceiling flag from ModelProfile.
+    bool DynamicOutputCeiling = false)
 {
     internal bool ContextKnown =>
         Capacity > 0 && Reserve > 0 && MaxInput > 0 &&
@@ -360,9 +368,8 @@ internal sealed record RuntimeCapabilitySnapshot(
         bool hasDocumentsService, string editorVersion, string toolCatalogDigest, DateTimeOffset now)
     {
         var caps = profile.Capabilities ?? ModelCapabilities.DefaultFor(profile, hasDocumentsService, editorVersion);
-        var contractDigest = Wire.Digest(new
-        {
-            runtimeId = "longe-agent",
+        var contractDigest = Wire.Digest(new CapabilityContractDigestPayload(
+            "longe-agent",
             caps.RuntimeVersion,
             caps.ProviderId,
             profile.Id,
@@ -375,6 +382,7 @@ internal sealed record RuntimeCapabilitySnapshot(
             profile.Capacity,
             profile.Reserve,
             profile.MaxInput,
+            profile.DynamicOutputCeiling,
             caps.Streaming,
             caps.Cancellation,
             caps.Resume,
@@ -385,21 +393,21 @@ internal sealed record RuntimeCapabilitySnapshot(
             caps.UsageAccounting,
             caps.FilePreview,
             caps.BackgroundExecution,
-            caps.Fork
-        });
-        var snapshotId = Wire.Digest(new { app.Identity, app.Generation, app.PackageHash, contractDigest });
+            caps.Fork));
+        var snapshotId = Wire.Digest(new CapabilitySnapshotDigestPayload(app.Identity, app.Generation, app.PackageHash, contractDigest));
         return new(snapshotId, "longe-agent", caps.RuntimeVersion, app.Generation, caps.ProviderId,
             profile.Id, profile.Label, profile.Destination, profile.External, caps.ProtocolId,
             caps.ProtocolVersion, caps.AdapterBuild, contractDigest, toolCatalogDigest,
-            profile.Capacity, profile.Reserve, profile.MaxInput, now, caps);
+            profile.Capacity, profile.Reserve, profile.MaxInput, now, caps,
+            DynamicOutputCeiling: profile.DynamicOutputCeiling);
     }
 
     internal static RuntimeCapabilitySnapshot FreezeWithExternal(RuntimeCapabilitySnapshot baseSnap,
         ExternalToolCapability[] externalTools)
     {
         if (externalTools.Length == 0) return baseSnap;
-        var contractDigest = Wire.Digest(new { baseSnap.ContractDigest, externalTools });
-        var snapshotId = Wire.Digest(new { baseSnap.Generation, contractDigest, externalTools });
+        var contractDigest = Wire.Digest(new ExternalContractDigest(baseSnap.ContractDigest, externalTools));
+        var snapshotId = Wire.Digest(new ExternalCapabilityDigest(baseSnap.Generation, contractDigest, externalTools));
         return baseSnap with
         {
             ContractDigest = contractDigest,
@@ -471,7 +479,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
     private const int DefaultInlineMaxBytes = 8 * 1024;
     private const int DefaultInlineMaxLines = 200;
     private const int MaxCommandArtifactBytes = 4 * 1024 * 1024;
-    private sealed record Meta(int SchemaVersion, string Owner, string ArtifactId, string SessionId,
+    internal sealed record Meta(int SchemaVersion, string Owner, string ArtifactId, string SessionId,
         string Digest, string MediaType, int Bytes, int Lines, string SourceId, string SourceName,
         string SourceDigest, string PermissionRevision,
         string? Kind=null, string? Workspace=null, long DroppedBeyondCapBytes=0, bool Cleaned=false);
@@ -516,10 +524,8 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             rawBytes = rawBytes[..MaxCommandArtifactBytes];
         var lineCount = fullText.Length == 0 ? 0 : fullText.Count(ch => ch == '\n') + 1;
         var digest = Wire.Hash(rawBytes);
-        var artifactId = Wire.Digest(new
-        {
-            identity, session = session.Id, step = stepKey, command, contentDigest = digest
-        })[..32];
+        var artifactId = Wire.Digest(new CommandArtifactIdPayload(
+            identity, session.Id, stepKey, command, digest))[..32];
 
         try
         {
@@ -530,7 +536,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             var meta = new Meta(1, identity, artifactId, session.Id, digest, "text/plain; charset=utf-8",
                 rawBytes.Length, lineCount, "cmd:" + stepKey, command, digest, grant.Revision,
                 Kind: "command_output", Workspace: session.Workspace, DroppedBeyondCapBytes: droppedBeyondCapBytes, Cleaned: false);
-            Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+            Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, AgentJsonContext.Strict.Meta), false);
             ClearCleanedTombstone(artifactId);
         }
         catch (IOException ex) when (storage?.Report(ex, "artifacts") == true)
@@ -561,7 +567,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         {
             try
             {
-                var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+                var meta = JsonSerializer.Deserialize(Wire.Read(metaPath, 8192), AgentJsonContext.Strict.Meta);
                 digestToDrop = meta?.Digest;
             }
             catch { }
@@ -586,7 +592,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
                 {
                     try
                     {
-                        var m = JsonSerializer.Deserialize<Meta>(Wire.Read(path, 8192), Wire.Json);
+                        var m = JsonSerializer.Deserialize(Wire.Read(path, 8192), AgentJsonContext.Strict.Meta);
                         return m != null && !m.Cleaned && m.Digest == digestToDrop;
                     }
                     catch { return true; }
@@ -597,6 +603,74 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
                 if (LocalPathProbe.InspectKind(blob) == LocalPathEntryKind.RegularFile) File.Delete(blob);
             }
         }
+    }
+
+    // D-113 (#303). Enumerates artifact IDs whose .meta belongs to the given session.
+    internal string[] ListSessionArtifactIds(string sessionId)
+    {
+        Wire.RequireId(sessionId);
+        if (!Directory.Exists(directory)) return [];
+        var list = new List<string>();
+        foreach (var path in Directory.EnumerateFiles(directory, "*.meta"))
+        {
+            try
+            {
+                if (LocalPathProbe.InspectKind(path) != LocalPathEntryKind.RegularFile) continue;
+                var m = JsonSerializer.Deserialize(Wire.Read(path, 8192), AgentJsonContext.Strict.Meta);
+                if (m != null && string.Equals(m.SessionId, sessionId, StringComparison.Ordinal) &&
+                    Wire.ValidId(m.ArtifactId))
+                    list.Add(m.ArtifactId);
+            }
+            catch { }
+        }
+        return list.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    // D-113 (#303). Permanently deletes an artifact exclusive to a deleted session (.meta, .cleaned,
+    // and content-addressed .blob only when no remaining uncleaned .meta references that digest).
+    internal bool DeleteExclusiveArtifact(string artifactId)
+    {
+        Wire.RequireId(artifactId);
+        var metaPath = MetaPath(artifactId);
+        var cleanedPath = CleanedPath(artifactId);
+        string? digestToDrop = null;
+        var removed = false;
+        if (LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile)
+        {
+            try
+            {
+                var meta = JsonSerializer.Deserialize(Wire.Read(metaPath, 8192), AgentJsonContext.Strict.Meta);
+                digestToDrop = meta?.Digest;
+            }
+            catch { }
+            OwnerOnlyPath.DeleteFile(metaPath, OwnerOnlyPath.CaptureFile(metaPath, false));
+            removed = true;
+        }
+        if (LocalPathProbe.InspectKind(cleanedPath) == LocalPathEntryKind.RegularFile)
+        {
+            OwnerOnlyPath.DeleteFile(cleanedPath, OwnerOnlyPath.CaptureFile(cleanedPath, false));
+            removed = true;
+        }
+        if (!string.IsNullOrEmpty(digestToDrop))
+        {
+            var stillReferenced = Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.meta")
+                .Any(path =>
+                {
+                    try
+                    {
+                        var m = JsonSerializer.Deserialize(Wire.Read(path, 8192), AgentJsonContext.Strict.Meta);
+                        return m != null && !m.Cleaned && m.Digest == digestToDrop;
+                    }
+                    catch { return true; }
+                });
+            if (!stillReferenced)
+            {
+                var blob = BlobPath(digestToDrop);
+                if (LocalPathProbe.InspectKind(blob) == LocalPathEntryKind.RegularFile)
+                    OwnerOnlyPath.DeleteFile(blob, OwnerOnlyPath.CaptureFile(blob, false));
+            }
+        }
+        return removed;
     }
 
     internal (ArtifactRef Reference, string Text) ResolveCommandOutput(
@@ -627,7 +701,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         if (slot != ArtifactSlotState.Stored)
             throw new DeskError("NOT_FOUND");
         var metaPath = MetaPath(artifactId);
-        var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+        var meta = JsonSerializer.Deserialize(Wire.Read(metaPath, 8192), AgentJsonContext.Strict.Meta);
         if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) ||
             meta.ArtifactId != artifactId || meta.Kind != "command_output")
             throw new DeskError("DENIED");
@@ -663,11 +737,8 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             return (raw, null, false);
 
         var digest = Wire.Hash(rawBytes);
-        var artifactId = Wire.Digest(new
-        {
-            identity, session = session.Id, revision = grant.Revision,
-            sourceId = material.Source.Id, sourceDigest = material.Source.Digest, contentDigest = digest
-        })[..32];
+        var artifactId = Wire.Digest(new MaterialArtifactIdPayload(
+            identity, session.Id, grant.Revision, material.Source.Id, material.Source.Digest, digest))[..32];
 
         OwnerOnlyPath.EnsureDirectory(directory);
         var blob = BlobPath(digest);
@@ -676,7 +747,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         var meta = new Meta(1, identity, artifactId, session.Id, digest, "text/plain; charset=utf-8",
             rawBytes.Length, lineCount, material.Source.Id, material.Source.Name,
             material.Source.Digest, grant.Revision);
-        Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+        Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, AgentJsonContext.Strict.Meta), false);
         ClearCleanedTombstone(artifactId);
 
         // Clip head + tail using surrogate-safe clipping without splitting UTF-16 pairs or UTF-8 runes.
@@ -722,7 +793,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         if (slot != ArtifactSlotState.Stored)
             throw new DeskError("DENIED");
         var metaPath = MetaPath(artifactId);
-        var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+        var meta = JsonSerializer.Deserialize(Wire.Read(metaPath, 8192), AgentJsonContext.Strict.Meta);
         if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) || meta.SessionId != session.Id ||
             meta.ArtifactId != artifactId || meta.Digest != entry.Digest ||
             meta.SourceId != entry.SourceId || meta.SourceDigest != entry.SourceDigest ||
@@ -745,15 +816,14 @@ internal static class ApprovalVerifier
         RuntimeCapabilitySnapshot snapshot, string grantId, string action, string step,
         string? toolCallId, string? operationId, string toolId, string toolVersion,
         string toolSchemaDigest, string? originalVersion, string? originalDigest,
-        string? candidateDigest, DateTimeOffset until) => Wire.Digest(new
-    {
-        schemaVersion = 1,
-        subject = "local-owner",
+        string? candidateDigest, DateTimeOffset until) => Wire.Digest(new ApprovalFingerprintPayload(
+        1,
+        "local-owner",
         app.Identity,
         app.Generation,
         app.PackageHash,
-        session = session.Id,
-        task = session.Task,
+        session.Id,
+        session.Task,
         step,
         toolCallId,
         operationId,
@@ -761,42 +831,23 @@ internal static class ApprovalVerifier
         toolVersion,
         toolSchemaDigest,
         action,
-        workspace = session.Workspace,
-        rootIdentity = grant.Target?.RootIdentity,
+        session.Workspace,
+        grant.Target?.RootIdentity,
         originalVersion,
         originalDigest,
         candidateDigest,
-        permissionRevision = grant.Revision,
-        snapshotId = snapshot.SnapshotId,
+        grant.Revision,
+        snapshot.SnapshotId,
         grantId,
-        until
-    });
+        until));
 
     internal static string ResourceFingerprint(DeskBinding app, Conversation session, AccessGrant grant,
         RuntimeCapabilitySnapshot snapshot, string grantId, string appIdentity, long appGeneration,
         string resourceId, string resourceAction, string executor, string interfaceId, string providerDigest,
-        string toolId, string toolVersion, string toolSchemaDigest, DateTimeOffset until) => Wire.Digest(new
-    {
-        schemaVersion = 2,
-        subject = "local-owner",
-        workbenchIdentity = app.Identity,
-        workbenchGeneration = app.Generation,
-        session = session.Id,
-        appIdentity,
-        appGeneration,
-        resourceId,
-        resourceAction,
-        executor,
-        interfaceId,
-        providerDigest,
-        toolId,
-        toolVersion,
-        toolSchemaDigest,
-        permissionRevision = grant.Revision,
-        snapshotId = snapshot.SnapshotId,
-        grantId,
-        until
-    });
+        string toolId, string toolVersion, string toolSchemaDigest, DateTimeOffset until) => Wire.Digest(new ExternalGrantDigest(
+        2, "local-owner", app.Identity, app.Generation, session.Id, appIdentity, appGeneration, resourceId,
+        resourceAction, executor, interfaceId, providerDigest, toolId, toolVersion, toolSchemaDigest,
+        grant.Revision, snapshot.SnapshotId, grantId, until));
 
     internal static AuthorizationProvenance CreateResourceProvenance(DeskBinding app, Conversation session,
         AccessGrant grant, RuntimeCapabilitySnapshot snapshot, string grantId, string appIdentity,

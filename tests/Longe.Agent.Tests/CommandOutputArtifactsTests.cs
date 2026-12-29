@@ -37,7 +37,7 @@ public sealed class CommandOutputArtifactsTests
 
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(1,1));
     private static Func<Turn,Completion> Use(params (string Name,object Args)[] calls)=>turn=>new("",
-        calls.Select((c,i)=>new ToolCall($"c{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,Wire.Json))).ToArray(),new(1,1));
+        calls.Select((c,i)=>new ToolCall($"c{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),new(1,1));
 
     [Fact]
     public void EvaluateAllowsAllFourLongeModesAndDeniesProbesOnly()

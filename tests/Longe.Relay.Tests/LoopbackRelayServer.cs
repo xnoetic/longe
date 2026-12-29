@@ -25,6 +25,8 @@ public sealed class LoopbackRelayServer : IAsyncDisposable
         public readonly object Gate = new();
         public WebSocket? Initiator;
         public WebSocket? Responder;
+        public readonly SemaphoreSlim InitiatorSend = new(1, 1);
+        public readonly SemaphoreSlim ResponderSend = new(1, 1);
         public readonly Queue<byte[]> PendingForInitiator = new();
         public readonly Queue<byte[]> PendingForResponder = new();
     }
@@ -73,6 +75,9 @@ public sealed class LoopbackRelayServer : IAsyncDisposable
         var rooms = new ConcurrentDictionary<string, Room>(StringComparer.Ordinal);
         var captured = new ConcurrentQueue<string>();
 
+        // A redirect would silently connect to a destination the local user did not choose.
+        app.MapGet("/wrong-relay", (HttpContext ctx) => Results.Redirect("/relay" + ctx.Request.QueryString));
+
         app.MapGet("/relay", async (HttpContext ctx) =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest)
@@ -106,7 +111,12 @@ public sealed class LoopbackRelayServer : IAsyncDisposable
                 }
             }
             foreach (var queued in backlog)
-                await ws.SendAsync(queued, WebSocketMessageType.Text, endOfMessage: true, ctx.RequestAborted);
+            {
+                var ownLock = role == "initiator" ? room.InitiatorSend : room.ResponderSend;
+                await ownLock.WaitAsync(ctx.RequestAborted);
+                try { await ws.SendAsync(queued, WebSocketMessageType.Text, endOfMessage: true, ctx.RequestAborted); }
+                finally { ownLock.Release(); }
+            }
 
             var buffer = new byte[16 * 1024];
             try
@@ -118,7 +128,23 @@ public sealed class LoopbackRelayServer : IAsyncDisposable
                     do
                     {
                         result = await ws.ReceiveAsync(buffer, ctx.RequestAborted);
-                        if (result.MessageType == WebSocketMessageType.Close) return;
+                        if (result.MessageType == WebSocketMessageType.Close)
+                        {
+                            var ownLock = role == "initiator" ? room.InitiatorSend : room.ResponderSend;
+                            using var closeCts = CancellationTokenSource.CreateLinkedTokenSource(app.Lifetime.ApplicationStopping);
+                            closeCts.CancelAfter(TimeSpan.FromSeconds(2));
+                            await ownLock.WaitAsync(closeCts.Token);
+                            try
+                            {
+                                if (ws.State == WebSocketState.CloseReceived)
+                                    await ws.CloseOutputAsync(
+                                        result.CloseStatus ?? WebSocketCloseStatus.NormalClosure,
+                                        result.CloseStatusDescription ?? "closed",
+                                        closeCts.Token);
+                            }
+                            finally { ownLock.Release(); }
+                            return;
+                        }
                         ms.Write(buffer, 0, result.Count);
                     } while (!result.EndOfMessage);
 
@@ -126,6 +152,7 @@ public sealed class LoopbackRelayServer : IAsyncDisposable
                     captured.Enqueue(Encoding.UTF8.GetString(rawBytes));
 
                     WebSocket? peer;
+                    SemaphoreSlim? peerLock = null;
                     lock (room.Gate)
                     {
                         peer = role == "initiator" ? room.Responder : room.Initiator;
@@ -135,9 +162,25 @@ public sealed class LoopbackRelayServer : IAsyncDisposable
                             q.Enqueue(rawBytes);
                             peer = null;
                         }
+                        else
+                        {
+                            peerLock = role == "initiator" ? room.ResponderSend : room.InitiatorSend;
+                        }
                     }
-                    if (peer != null)
-                        await peer.SendAsync(rawBytes, WebSocketMessageType.Text, endOfMessage: true, ctx.RequestAborted);
+                    if (peer != null && peerLock != null)
+                    {
+                        // Never bind peer forwarding to sender's RequestAborted: a sender that transmits
+                        // a revocation notice and immediately closes must not abort delivery to its peer.
+                        using var forwardCts = CancellationTokenSource.CreateLinkedTokenSource(app.Lifetime.ApplicationStopping);
+                        forwardCts.CancelAfter(TimeSpan.FromSeconds(5));
+                        await peerLock.WaitAsync(forwardCts.Token);
+                        try
+                        {
+                            if (peer.State == WebSocketState.Open)
+                                await peer.SendAsync(rawBytes, WebSocketMessageType.Text, endOfMessage: true, forwardCts.Token);
+                        }
+                        finally { peerLock.Release(); }
+                    }
                 }
             }
             catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException)

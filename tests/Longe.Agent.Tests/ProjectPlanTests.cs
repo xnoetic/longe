@@ -21,7 +21,7 @@ public sealed class ProjectPlanTests
 
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(8,4));
     private static Func<Turn,Completion> Call(params (string Name,object Args)[] calls)=>turn=>new("",
-        calls.Select((c,i)=>new ToolCall($"pp-{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,Wire.Json))).ToArray(),
+        calls.Select((c,i)=>new ToolCall($"pp-{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),
         new(10,5));
 
     private static (TestSession T,string Folder) CreateBoundProject(IModel model,string mode="plan")

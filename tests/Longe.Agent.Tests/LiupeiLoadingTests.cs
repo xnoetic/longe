@@ -34,7 +34,7 @@ public sealed class LiupeiLoadingTests
 
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(1,1));
     private static Func<Turn,Completion> Use(params (string Id,string Name,object Args)[] calls)=>_=>new("",
-        calls.Select(c=>new ToolCall(c.Id,c.Name,JsonSerializer.Serialize(c.Args,Wire.Json))).ToArray(),new(1,1));
+        calls.Select(c=>new ToolCall(c.Id,c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),new(1,1));
     private static (string,string,object) Read(string id,string path=Rules)=>(id,ProjectTools.ReadFile,new {path});
     private static (string,string,object) Stage(string id,object args)=>(id,Contracts.Snapshot,args);
 

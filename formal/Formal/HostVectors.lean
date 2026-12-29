@@ -51,6 +51,14 @@ def homeVectors : List String :=
         vec "home" id [("state", strJson name), ("trusted", boolJson trusted),
           ("running", boolJson running)] (strJson (home s trusted running))
 
+def besideVectors : List String :=
+  let states := slots.map (fun x => (x.1, some x.2)) ++ [("unreadable", none)]
+  ["prepare", "open", "management"].flatMap fun h =>
+    states.flatMap fun (name, s) =>
+      bits.map fun trusted =>
+        vec "beside" (h ++ "-" ++ name ++ "-" ++ boolJson trusted) [("home", strJson h), ("state", strJson name),
+          ("trusted", boolJson trusted)] (boolJson (beside h s trusted))
+
 def lifecycleVectors : List String :=
   slots.flatMap fun (s, slot) =>
     actions.flatMap fun (a, action) =>
@@ -113,7 +121,7 @@ def callVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "host-vectors.json"
-    vectors := startupVectors ++ homeVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ voidVectors ++
+    vectors := startupVectors ++ homeVectors ++ besideVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ voidVectors ++
       callVectors }
 
 end Formal.Host

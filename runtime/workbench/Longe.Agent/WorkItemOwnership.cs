@@ -6,6 +6,7 @@ namespace Longe.Agent;
 // Collaboration CR-1..CR-4, CR-12 · D-25 · D-105 · #71.
 // Mirrors Formal.WorkOwnership 1-to-1. LeaseEpoch is a per-scope write-lease epoch,
 // distinct from Host T-15 application instance Generation.
+[System.Text.Json.Serialization.JsonConverter(typeof(LeaseStateJson))]
 internal enum LeaseState { Free, Held, Expired, Released }
 internal enum LeaseAction { Claim, Renew, Release, Expire, Transfer }
 internal enum WorkActor { Exec1, Exec2, Supervisor }
@@ -161,9 +162,9 @@ internal sealed class WorkItemOwnership(string store, string identity, TimeProvi
 {
     // Matches DocumentService's exact R-7/D-25 on-disk reservation & sealed proof shape so both
     // layers share ONE publish lock per target key without duplicating locks or touching DocumentService.cs.
-    private sealed record PendingReservation(int Format, string Owner, string Operation, string Binding, string Target);
-    private sealed record PublishedProof(PendingReservation Claim, string Before, string After, string PublishedIdentity, DateTimeOffset At);
-    private sealed record SealedPublishedProof(PublishedProof Proof, string Digest);
+    internal sealed record PendingReservation(int Format, string Owner, string Operation, string Binding, string Target);
+    internal sealed record PublishedProof(PendingReservation Claim, string Before, string After, string PublishedIdentity, DateTimeOffset At);
+    internal sealed record SealedPublishedProof(PublishedProof Proof, string Digest);
 
     private readonly string root = Wire.Absolute(store);
 

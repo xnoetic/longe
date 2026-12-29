@@ -1,0 +1,23 @@
+{
+  "packageId": "ai.longe.shiye",
+  "name": "拾页笔记",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "shiye.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [
+    "data.read",
+    "data.write"
+  ],
+  "provides": [
+    {
+      "interface": "longe.resource.read@1",
+      "operations": [
+        { "name": "listContainers", "effect": "read", "input": [], "output": ["containers"] },
+        { "name": "listItems", "effect": "read", "input": ["containerId"], "output": ["container", "items"] },
+        { "name": "readContainer", "effect": "read", "input": ["containerId"], "output": ["container", "items", "digest"] },
+        { "name": "readItem", "effect": "read", "input": ["containerId", "itemId"], "output": ["container", "item", "digest"] }
+      ]
+    }
+  ]
+}

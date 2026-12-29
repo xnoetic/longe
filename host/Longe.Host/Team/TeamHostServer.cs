@@ -21,13 +21,8 @@ internal sealed class TeamHostServer : IAsyncDisposable
         "authorMemberId", "submittedAtUtc", "recordedAtUtc", "hostVerified"
     };
 
-    private static readonly JsonSerializerOptions StrictJson = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = false,
-        AllowDuplicateProperties = false,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
-    };
+    private static IResult Reply<T>(T value, int? statusCode = null) =>
+        Results.Json(value, TeamJsonContext.Contract<T>(), statusCode: statusCode);
 
     private readonly WebApplication app;
     private readonly TeamHostStore store;
@@ -87,39 +82,31 @@ internal sealed class TeamHostServer : IAsyncDisposable
             }
         });
 
-        app.MapGet("/team/health", () => Results.Json(new
-        {
-            ok = true,
-            teamHostId = store.TeamHostId,
-            teamName = store.TeamName,
-            protocolDirection = "member_to_host_only",
-            reverseRpcSupported = false,
-            capabilityBoundaryNotice = TeamHostPolicy.CapabilityBoundaryNotice,
-            isOsSandbox = false
-        }, StrictJson));
+        app.MapGet("/team/health", () => Reply(new TeamHostHealth(true, store.TeamHostId, store.TeamName,
+            "member_to_host_only", false, TeamHostPolicy.CapabilityBoundaryNotice, false)));
 
         // R-7. Invite redemption (unauthenticated, rate-limited, lockout-protected, atomic single-use).
         app.MapPost("/team/api/invites/redeem", async (HttpContext ctx) =>
         {
             using var doc = await ReadStrictJsonAsync(ctx.Request);
             RejectForbiddenKeys(doc.RootElement);
-            var req = doc.RootElement.Deserialize<TeamInviteRedeemRequest>(StrictJson)
+            var req = doc.RootElement.Deserialize(TeamJsonContext.Wire.TeamInviteRedeemRequest)
                 ?? throw new TeamProtocolException("BAD_INPUT", 400, "缺少兑换请求体。");
             var clientKey = ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var resp = store.RedeemInvite(clientKey, req);
-            return Results.Json(resp, StrictJson);
+            return Reply(resp);
         });
 
         app.MapGet("/team/api/feed", (HttpRequest req) =>
         {
             var reader=store.Authenticate(ExtractBearer(req), TeamHostOp.ReadFeed, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.GetFeed(reader), StrictJson);
+            return Reply(store.GetFeed(reader));
         });
 
         app.MapGet("/team/api/objects/{kind}/{id}", (string kind, string id, HttpRequest req) =>
         {
             var reader=store.Authenticate(ExtractBearer(req), TeamHostOp.ReadObject, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.GetHostObject(reader,kind,id), StrictJson);
+            return Reply(store.GetHostObject(reader,kind,id));
         });
 
         // R-1, R-3, R-4, R-8. Explicit human-confirmed submission only.
@@ -136,7 +123,7 @@ internal sealed class TeamHostServer : IAsyncDisposable
             var isPublicMention = ReadOptionalBool(root, "isPublicMention");
             var rawSnippets = ReadRawArray(root, "snippets");
             var slot = store.Submit(member, body, rawSnippets, humanConfirmed, isPublicMention, uriScanner);
-            return Results.Json(slot, StrictJson, statusCode: StatusCodes.Status201Created);
+            return Reply(slot, statusCode: StatusCodes.Status201Created);
         });
 
         // R-11. Optimistic-concurrency revision requiring exact expectedSlotVersion.
@@ -155,13 +142,13 @@ internal sealed class TeamHostServer : IAsyncDisposable
             var humanConfirmed = ReadOptionalBool(root, "humanConfirmed");
             var rawSnippets = ReadRawArray(root, "snippets");
             var slot = store.ReviseSlot(member, slotId, expectedVersion, body, rawSnippets, humanConfirmed, uriScanner);
-            return Results.Json(slot, StrictJson);
+            return Reply(slot);
         });
 
         app.MapGet("/team/api/policy", (HttpRequest req) =>
         {
             var reader=store.Authenticate(ExtractBearer(req), TeamHostOp.ReadFeed, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.GetPolicy(reader), StrictJson);
+            return Reply(store.GetPolicy(reader));
         });
 
         // R-12. Organizer-only participation policy update.
@@ -172,15 +159,15 @@ internal sealed class TeamHostServer : IAsyncDisposable
             var root = doc.RootElement;
             var actorClaim = ActorClaim(ctx.Request, root);
             var member = store.Authenticate(ExtractBearer(ctx.Request), TeamHostOp.ManagePolicy, actorClaim);
-            var req = root.Deserialize<TeamPolicyUpdateRequest>(StrictJson)
+            var req = root.Deserialize(TeamJsonContext.Wire.TeamPolicyUpdateRequest)
                 ?? throw new TeamProtocolException("BAD_INPUT", 400, "缺少策略请求体。");
-            return Results.Json(store.UpdatePolicy(member, req), StrictJson);
+            return Reply(store.UpdatePolicy(member, req));
         });
 
         app.MapGet("/team/api/members", (HttpRequest req) =>
         {
             var reader=store.Authenticate(ExtractBearer(req), TeamHostOp.ReadFeed, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.ListMembers(reader), StrictJson);
+            return Reply(store.ListMembers(reader));
         });
 
         app.MapPost("/team/api/members/invites", async (HttpContext ctx) =>
@@ -188,27 +175,27 @@ internal sealed class TeamHostServer : IAsyncDisposable
             var member = store.Authenticate(ExtractBearer(ctx.Request), TeamHostOp.IssueInvite, ctx.Request.Headers["X-Longe-Actor"]);
             using var doc = await ReadStrictJsonAsync(ctx.Request);
             RejectForbiddenKeys(doc.RootElement);
-            var req = doc.RootElement.Deserialize<TeamInviteIssueRequest>(StrictJson)
+            var req = doc.RootElement.Deserialize(TeamJsonContext.Wire.TeamInviteIssueRequest)
                 ?? new TeamInviteIssueRequest();
-            return Results.Json(store.IssueInvite(member, req), StrictJson, statusCode: StatusCodes.Status201Created);
+            return Reply(store.IssueInvite(member, req), statusCode: StatusCodes.Status201Created);
         });
 
         app.MapPost("/team/api/members/{memberId}/revoke", (string memberId, HttpRequest req) =>
         {
             var member = store.Authenticate(ExtractBearer(req), TeamHostOp.RevokeMember, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.RevokeMember(member, memberId), StrictJson);
+            return Reply(store.RevokeMember(member, memberId));
         });
 
         app.MapGet("/team/api/capabilities", (HttpRequest req) =>
         {
             var member = store.Authenticate(ExtractBearer(req), TeamHostOp.ReadFeed, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.GetCapabilities(member), StrictJson);
+            return Reply(store.GetCapabilities(member));
         });
 
         app.MapGet("/team/api/agent-prompt-preview", (HttpRequest req) =>
         {
             var reader=store.Authenticate(ExtractBearer(req), TeamHostOp.ReadFeed, req.Headers["X-Longe-Actor"]);
-            return Results.Json(store.GetAgentPromptPreview(reader), StrictJson);
+            return Reply(store.GetAgentPromptPreview(reader));
         });
     }
 
@@ -303,7 +290,7 @@ internal sealed class TeamHostServer : IAsyncDisposable
     private static Task WriteError(HttpContext context, TeamProtocolException ex)
     {
         var body = new TeamErrorBody(ex.Code, ex.Message, ex.CurrentSlot);
-        return Results.Json(body, StrictJson, statusCode: ex.StatusCode).ExecuteAsync(context);
+        return Reply(body, statusCode: ex.StatusCode).ExecuteAsync(context);
     }
 
     public async ValueTask DisposeAsync() => await app.DisposeAsync().ConfigureAwait(false);

@@ -77,6 +77,15 @@ public sealed class TerminalHub : IAsyncDisposable
 
     public IReadOnlyList<ShellChoice> Shells=>shells??=ShellCatalog.Find();
     public AssistView Assist { get { lock (gate) return assist.ToView(); } }
+    public IReadOnlyList<TerminalView> ActiveTerminals()
+    {
+        lock (gate)
+            return entries.Values
+                .Where(e => e.Phase == EntryPhase.Running)
+                .Select(e => e.View)
+                .ToArray();
+    }
+
     // R-55 (#230). Read-only snapshot of active terminal working directories for worktree cleanup protection.
     public IReadOnlyList<string> ActiveFolders()
     {

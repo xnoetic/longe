@@ -1,14 +1,20 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Longe.Agent.Core.Ports;
 
 // D-88, R-4, R-6, R-13, R-14. Port 3: Skill Source Port.
 // Skills describe working procedures only; they never grant tool/egress permissions or bypass confirmation cards.
 // Submissions carrying stale catalog revisions or digests are deterministically rejected without losing drafts.
 
+[JsonConverter(typeof(SkillTriggerModeJson))]
 public enum SkillTriggerMode
 {
     Manual = 0,
     AlwaysOn = 1
 }
+
+internal sealed class SkillTriggerModeJson() : JsonStringEnumConverter<SkillTriggerMode>(JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
 public sealed record SkillPackageDescriptor(
     string Id,
@@ -59,13 +65,13 @@ public interface ISkillSourcePort
 public static class SkillCatalogValidator
 {
     public static string ComputeCatalogDigest(long revision, IReadOnlyList<SkillPackageDescriptor> skills) =>
-        CoreDigest.ObjectSha256(new
-        {
-            revision,
-            skills = skills.OrderBy(s => s.Id, StringComparer.Ordinal)
-                .Select(s => new { s.Id, s.Version, s.TriggerMode, s.ContentSha256 })
-                .ToArray()
-        });
+        CoreDigest.ObjectSha256(
+            new SkillCatalogDigestPayload(
+                revision,
+                skills.OrderBy(s => s.Id, StringComparer.Ordinal)
+                    .Select(s => new SkillDigestItem(s.Id, s.Version, s.TriggerMode, s.ContentSha256))
+                    .ToArray()),
+            AgentCoreJsonContext.Strict.SkillCatalogDigestPayload);
 
     public static SkillSelectionValidationResult Validate(
         SkillCatalogSnapshot current,

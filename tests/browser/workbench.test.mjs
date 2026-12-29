@@ -13,6 +13,7 @@ import { root } from '../../tools/lg/client.mjs'
 import { meetingSeed } from '../../tools/lg/meeting.mjs'
 import { liupeiAgentSeed, liupeiSeed } from '../../tools/lg/liupei.mjs'
 import { solarTerm } from '../../web/season.js'
+import { weekly } from '../../tools/lg/skills.mjs'
 
 const output=join(root,'artifacts/verification')
 const appName='Agent 工作台'
@@ -170,6 +171,7 @@ async function loopbackModel(t){
       return
     }
     let body=''
+    req.setEncoding('utf8')
     req.on('data',d=>{body+=d})
     req.on('end',()=>{
       bodies.push(JSON.parse(body||'{}'))
@@ -475,7 +477,8 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   await input.fill('请挑出这条规则的漏洞。')
   await input.press('Enter')
   await desk.locator('[data-kind=accepted]').nth(3).waitFor()
-  assert.equal(await chip.isVisible(),false)
+  // The record can be drawn a moment before the composer clears its tag.
+  await chip.waitFor({state:'hidden'})
   assert.deepEqual(submissions,['longe-verify-result',null,null,'longe-find-holes'])
   await desk.locator('[data-kind=answer]').nth(3).waitFor()
   const notes=await desk.locator('#record .skillNote').allTextContents()
@@ -775,7 +778,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   const {launch,down,run,temp,outside,errors}=await entry(t)
   const page=await launch()
   const desk=await openApp(page)
-  const state=()=>run('./lg','api','state').applications
+  const state=()=>run('./lg','api','state').applications.filter(item=>item.name===appName)
   assert.equal(state().length,1)
   assert.equal(state()[0].installation.receiptCount,1)
   assert.equal(state()[0].installation.state,'active')
@@ -800,6 +803,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await page.locator('#openApps').press('Enter')
   await page.locator('#library').waitFor()
   assert.equal(await page.locator('#deskband').isVisible(),false)
+  // S-46. The second application is installed without a prompt even if management opens immediately.
+  await page.locator('#list article').getByRole('heading',{name:'技能库',exact:true}).waitFor({timeout:30000})
   await shot(page,'apps-menu')
   await openApp(page)
   assert.equal(await page.locator('#deskband').isVisible(),true)
@@ -1566,9 +1571,9 @@ test('D-27 / simultaneous first launch, deliberate disable and removal never rev
   const [left,right]=await Promise.all([launch(),launch()])
   await Promise.all([app(left).locator('#input').waitFor(),app(right).locator('#input').waitFor()])
   const installation=()=>{
-    const state=run('./lg','api','state')
-    assert.equal(state.applications.length,1)
-    return state.applications[0].installation
+    const found=run('./lg','api','state').applications.filter(item=>item.name===appName)
+    assert.equal(found.length,1)
+    return found[0].installation
   }
   assert.equal(installation().receiptCount,1)
   assert.equal(installation().generation,1)
@@ -2686,7 +2691,7 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   const {launch,down,errors,outside,temp}=await entry(t)
   const page=await launch(),model=await loopbackModel(t)
   await openApp(page)
-  await model.connect(page,[{id:'eyes',name:'看图模型',contextWindow:131072,maxTokens:8192,input:['text','image']}])
+  await model.connect(page,[{id:'eyes',name:'看图模型',contextWindow:131072,maxTokens:8192,input:['text','image'],maxImageDimension:4096}])
   const desk=app(page)
   const rail=desk.locator('#fileRail'),cards=rail.locator('.file:not(.adding)'),notice=desk.locator('#message')
   const draw=(width,height,type)=>page.evaluate(([width,height,type])=>{
@@ -4115,6 +4120,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
       return
     }
     let text=''
+    req.setEncoding('utf8')
     req.on('data',d=>{text+=d}).on('end',()=>{
       const {model}=JSON.parse(text)
       asked.push(model)
@@ -6398,6 +6404,33 @@ test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, Send
   await desk2.locator('#record > article[data-kind=accepted]').waitFor({timeout:15000})
   await desk2.locator('#phase').filter({hasText:'运行中'}).waitFor({timeout:15000})
 
+  // Reopen the same conversation while one of its own polls is still unanswered. The late answer belongs to the
+  // view that was cleared, so it must not move the cursor of the new one past the history it has yet to draw.
+  await desk2.locator('body').evaluate(async()=>{while(opening)await new Promise(r=>setTimeout(r,20))})
+  const previewSeen=Promise.withResolvers(),previewGate=Promise.withResolvers()
+  const pollSeen=Promise.withResolvers(),pollGate=Promise.withResolvers()
+  let previewing=false
+  await w2.route('**/api/service',async route=>{
+    const body=route.request().postDataJSON()
+    if(body?.operation==='snapshot'&&body.input?.session===sessionId){
+      if(body.input.after===0){previewing=true;previewSeen.resolve();await previewGate.promise}
+      else if(previewing){pollSeen.resolve();await pollGate.promise}
+    }
+    await route.fallback()
+  })
+  await desk2.locator('body').evaluate((_,sid)=>{window.reopened=window.choose(sid)},sessionId)
+  await previewSeen.promise
+  await pollSeen.promise
+  const previewAnswered=w2.waitForResponse(r=>r.url().endsWith('/api/service')&&
+    r.request().postDataJSON()?.operation==='snapshot'&&r.request().postDataJSON().input.after===0)
+  previewGate.resolve()
+  await (await previewAnswered).finished()
+  await w2.waitForTimeout(200)
+  pollGate.resolve()
+  await desk2.locator('body').evaluate(()=>window.reopened)
+  assert.equal(await desk2.locator('[data-kind=accepted]').count(),1)
+  await w2.unroute('**/api/service')
+
   // Simulate one dropped snapshot (disconnect) on Window 1 while streaming, then recover.
   await w1.unroute('**/api/service')
   let droppedOnce=false
@@ -6475,6 +6508,20 @@ test('S-26 / #225 settings about page previews and exports 4-column rearview fre
   const previewText=await pre.textContent()
   await pre.focus()
   const originalPre=await pre.elementHandle()
+  // A full runtime read while selecting the frozen text used to detach it.
+  await pre.evaluate(el=>{
+    const selection=window.getSelection()
+    const range=document.createRange()
+    range.selectNodeContents(el)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  const liveRead=page.waitForResponse(r=>new URL(r.url()).pathname==='/health/ready')
+  await sp.locator('#settingsReloadRuntime').evaluate(button=>button.click())
+  assert.equal((await liveRead).status(),200)
+  await sp.locator('#settingsReloadRuntime:enabled').waitFor()
+  assert.equal(await originalPre.evaluate(el=>el.isConnected && el===document.activeElement),true)
+  assert.equal(await page.evaluate(()=>window.getSelection().rangeCount ? window.getSelection().getRangeAt(0).toString() : null),previewText)
   await rv.locator('#settingsRearviewRefresh').click()
   await rv.locator('#settingsRearviewRefresh[aria-busy="false"]').waitFor()
   assert.equal(await originalPre.evaluate(el=>el.isConnected),true)
@@ -6674,4 +6721,147 @@ test('S-90 / retained branch, ignored files and per-session recovery after pause
   await desk.locator('#send:enabled').click()
   await desk.locator('#record [data-kind=accepted]').filter({hasText:next}).waitFor()
   assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-78, skills S-2. A real signed worker and owner surfaces. Only the model is a loopback fixture.
+test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring without bringing permission',
+  {timeout:180000},async t=>{
+  const home=mkdtempSync(join(tmpdir(),'longe-library-user-'))
+  t.after(()=>rmSync(home,{recursive:true,force:true}))
+  const source=join(home,'.claude/skills/weekly')
+  mkdirSync(join(source,'scripts'),{recursive:true})
+  const document=join(source,'SKILL.md')
+  writeFileSync(document,weekly('1.0'))
+  writeFileSync(join(source,'scripts/collect.sh'),'NEVER_SEND_SCRIPT_22181')
+  writeFileSync(join(source,'scripts/format.py'),'NEVER_SEND_SCRIPT_22332')
+  const {launch,temp,errors,outside,down}=await entry(t,{HOME:home})
+  const folder=join(temp,'通知项目')
+  mkdirSync(join(folder,'.agents/skills/deploy'),{recursive:true})
+  writeFileSync(join(folder,'.agents/skills/deploy/SKILL.md'),'---\nname: deploy\ndescription: 只在项目\n---\nPROJECT_ONLY_413')
+  const file=join(folder,'notice.md')
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  const model=await loopbackModel(t)
+  model.tools.steps[2]=['run_command',{command:'echo SHOULD_NOT_RUN > denied.txt'}]
+  const page=await launch()
+  const desk=await openApp(page),owner=dialog(page),input=desk.locator('#input')
+  const controls=await launch('应用管理')
+  const openLibrary=async()=>{
+    await button(row(controls,'技能库'),'打开').click({timeout:30000})
+    const lib=app(controls)
+    await lib.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
+    await lib.locator('#sheet h2').filter({hasText:'写周报'}).waitFor()
+    return lib
+  }
+  const lib=await openLibrary()
+  await button(lib.locator('#bar'),'导入').click()
+  await lib.locator('#note').filter({hasText:'已收进技能库'}).waitFor()
+  await controls.close()
+  await model.connect(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
+  const chip=desk.locator('#skillChip')
+  const select=async version=>{
+    await input.fill('/写周报')
+    const option=desk.locator('#suggestions .fromLibrary').filter({hasText:'写周报'})
+    await option.waitFor({timeout:25000})
+    assert.match(await option.getAttribute('title'),new RegExp('技能库 · '+version))
+    assert.equal(await desk.locator('#suggestions [role=option]').count(),1)
+    if(version==='1.0')await shot(page,'library-choice')
+    await input.press('Enter')
+    await chip.filter({hasText:'写周报'}).waitFor()
+  }
+  await select('1.0')
+  await say(page,'动手把集合通知写进周报',false)
+  const accepted=desk.locator('#record [data-kind=accepted]')
+  await desk.locator('#confirm').filter({hasText:'核对操作'}).waitFor()
+  assert.match(readFileSync(file,'utf8'),/九点/)
+  await desk.locator('#confirm').click()
+  await button(owner,'批准写入').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#reason').filter({hasText:'denied.txt'}).waitFor()
+  assert.match(readFileSync(file,'utf8'),/十点/)
+  await desk.locator('#confirm').click()
+  await button(owner,'拒绝').click()
+  await owner.waitFor({state:'hidden'})
+  const answers=desk.locator('#record [data-kind=answer]')
+  await answers.first().waitFor()
+  assert.equal(existsSync(join(folder,'denied.txt')),false)
+  await chip.waitFor({state:'hidden'})
+  await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.0'}).waitFor()
+  // R-9. A transport can encode the same instruction as cacheable text blocks.
+  const messageText=m=>Array.isArray(m?.content)
+    ?m.content.filter(p=>p.type==='text').map(p=>p.text).join(''):m?.content
+  const instructions=b=>b.messages.filter(m=>m.role==='system'||m.role==='developer').map(messageText).join('\n')
+  const selected=model.bodies.find(b=>instructions(b).includes('按项目分节'))
+  assert.ok(selected)
+  assert.doesNotMatch(JSON.stringify(model.bodies),/NEVER_SEND_SCRIPT|PROJECT_ONLY_413|load_skill/)
+  const beforeOrdinary=model.bodies.length
+  await say(page,'再核对一遍当前通知',false)
+  await answers.nth(1).waitFor()
+  // M11 tags genuine typed entries with the durable accepted sequence when memory tools are on.
+  const ordinary=model.bodies.slice(beforeOrdinary).find(b=>b.messages?.at(-1)?.role==='user' &&
+    /^(?:\[sourceSeq=[1-9]\d*\]\n)?再核对一遍当前通知$/.test(messageText(b.messages.at(-1))))
+  assert.ok(ordinary)
+  assert.deepEqual(selected.tools,ordinary.tools)
+  assert.doesNotMatch(instructions(ordinary),/按项目分节/)
+  // The owner updates from a separate window. A fresh slash command must see the new revision.
+  const management=await launch('应用管理')
+  await button(row(management,'技能库'),'打开').click()
+  const updated=app(management)
+  await updated.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
+  writeFileSync(document,weekly('1.1').replace('每节只写三句','每节只写四句'))
+  await button(updated.locator('#bar'),'检查更新').click()
+  await button(updated.locator('#bar'),'更新').click()
+  await updated.locator('#note').filter({hasText:'更新'}).waitFor()
+  await select('1.1')
+  await say(page,'再写一份周报',false)
+  await answers.nth(2).waitFor()
+  assert.ok(model.bodies.some(b=>instructions(b).includes('每节只写四句')))
+  await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.1'}).waitFor()
+  await management.locator('#openApps').click()
+  const manageLibrary=row(management,'技能库')
+  const modal=management.locator('#modal')
+  const draft='草稿不丢 📝  本周继续'
+  const stale=async()=>{
+    await input.fill(draft)
+    await desk.locator('#send:enabled').click()
+    await desk.locator('#banner').filter({hasText:'请重新选择技能'}).waitFor()
+    assert.equal(await input.inputValue(),draft)
+    assert.equal(await accepted.count(),3)
+    await chip.waitFor({state:'hidden'})
+  }
+  await select('1.1')
+  for(const action of ['停用','启用']){
+    if(action==='停用')await button(manageLibrary,'管理技能库').click()
+    await button(action==='停用'?modal:manageLibrary,action).click()
+    await modal.locator('#actions .primary').click()
+    await modal.waitFor({state:'hidden'})
+  }
+  await stale()
+  await select('1.1')
+  await management.getByRole('button',{name:/^撤回，Agent 工作台用技能库/}).click()
+  await management.locator('#note').filter({hasText:'已撤回'}).waitFor()
+  await stale()
+  await input.fill('/')
+  await desk.locator('#suggestions [role=option]').first().waitFor()
+  await desk.getByText('正在读取技能库…').waitFor({state:'hidden'})
+  assert.equal(await desk.locator('#suggestions .fromLibrary').count(),0)
+  assert.equal(await desk.locator('#suggestions').getByText('/定需求',{exact:true}).count(),1)
+  await input.press('Escape')
+  await say(page,'接线断开后继续普通对话',false)
+  await answers.nth(3).waitFor()
+  await management.close()
+  await page.close()
+  down()
+  const reopen=await launch()
+  const restored=await openApp(reopen)
+  await reopen.locator('#projects .sessionRow').filter({hasText:'动手把集合通知'}).locator('button').first().click()
+  await restored.locator('#record .skillNote').filter({hasText:'写周报 1.0'}).waitFor()
+  assert.equal(await restored.locator('#record .skillNote').count(),2)
+  assert.equal(await restored.getByRole('button',{name:'重做'}).count(),0)
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
 })

@@ -4,6 +4,13 @@
 
 > **文档性质**　本文记录 [D-88](../semantics/decisions.md) 与 [D-90](../semantics/decisions.md) 定稿的新模块 **Longe Worker** 的架构、边界、协议与分期路线，同时回应 [Xenda 提案 #183](https://github.com/xnoetic/longe/issues/183)，并已吸收 [#184](https://github.com/xnoetic/longe/issues/184) 至 [#192](https://github.com/xnoetic/longe/issues/192) 的全部评审修订与所有者裁定。一期与二期的服务端已经实现，各场景的状态与未覆盖项见[进度](../semantics/worker/progress.md)；业务规则、词表、场景与验收样例以[语义包](../semantics/worker/03-rules.md)为准，二/三期延后事项见[待裁定清单](../semantics/worker/open-questions.md)。
 
+
+## 存储验收
+
+Worker 默认使用 SQLite。宿主若显式选用 `WorkerDatabaseProvider.PostgreSql`，需要提供 `IPostgresConnectionFactory`。连接不存在时启动失败。两种后端共用请求回执、分区、记忆、会话修订和撤权检查。
+
+本机原生门禁验证 SQLite。持有本仓库验证锁时，可独立执行 `python3 -B build/test-worker-postgres.py`。脚本仅创建临时 PostgreSQL 集群，关闭 TCP 监听，每个 Worker 使用各自的合成账户与数据库模式，退出时停止该临时集群。短检查加 `--quick`，覆盖 A-21、真实 HTTP 提交、独立连接读取、同修订竞写与离职后清理。回执单列当前提交、工作树状态、测试数和实际运行套件，不代表部署或生产压测。
+
 ## 1. 定位与边界
 
 桌面版 Longe（`Longe Host`）面向本机单人，监听 `127.0.0.1`，使用单用户档案、本机目录与 OS 钥匙串，无法直接作为多用户服务端部署。**Longe Worker** 是独立于桌面宿主的**服务端多账户 Agent 运行时模块**，面向私有化单机或企业服务端部署，让接入客户端在浏览器或其他终端使用完整的 Longe Agent 能力。

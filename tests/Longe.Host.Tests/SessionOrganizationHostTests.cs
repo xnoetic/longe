@@ -58,6 +58,10 @@ public sealed class SessionOrganizationHostTests : IAsyncDisposable
         Assert.Equal("READ_ONLY", Assert.Throws<HostError>(() => groups.Read()).Code);
     }
 
+    // Freeze the shape the previous receiver accepted, independent of this build's RailView.
+    private sealed record LegacyRailV1(string Grouping, string Sorting, string Archive,
+        IReadOnlyList<string> Sessions, IReadOnlyList<string> Projects, long Revision);
+
     [Fact]
     public void ShellRailV1_StrictUpgradeAndRollbackCompatibilityUnderDevelopmentProfileJson()
     {
@@ -67,8 +71,7 @@ public sealed class SessionOrganizationHostTests : IAsyncDisposable
 
         // Simulate a legacy profile containing only shell-rail-v1.json
         var legacyRailJson = JsonSerializer.Serialize(
-            new RailView("project", "manual", "hide", [s1], [p1], 3),
-            DevelopmentProfile.Json);
+            new LegacyRailV1("project", "manual", "hide", [s1], [p1], 3), TestPackages.FixtureJson);
         var railPath = Path.Combine(home, "shell-rail-v1.json");
         File.WriteAllText(railPath, legacyRailJson);
 
@@ -93,7 +96,11 @@ public sealed class SessionOrganizationHostTests : IAsyncDisposable
         }
 
         // Rollback simulation: strict old schema deserialization (Disallow unmapped + required ctor params) succeeds
-        var rollbackLoaded = DevelopmentProfile.Load<RailView>(home, "shell-rail-v1.json", 1024 * 1024);
+        var rollbackLoaded = JsonSerializer.Deserialize<LegacyRailV1>(File.ReadAllBytes(railPath),
+            TestPackages.FixtureJson)!;
+        Assert.Equal(rollbackLoaded.Revision, rail.Read().Revision);
+        Assert.Equal([s1], rollbackLoaded.Sessions);
+        Assert.Equal([p1], rollbackLoaded.Projects);
         Assert.Equal("tree", rollbackLoaded.Grouping);
         Assert.Equal(4, rollbackLoaded.Revision);
     }

@@ -3,21 +3,65 @@
   "name": "拾页笔记",
   "version": "1.0.0",
   "kind": "bundle",
-  "entry": "shiye.html",
+  "entry": "index.html",
   "contract": ">=1.0.0 <2.0.0",
-  "capabilities": [
-    "data.read",
-    "data.write"
-  ],
+  "capabilities": [],
   "provides": [
     {
       "interface": "longe.resource.read@1",
       "operations": [
         { "name": "listContainers", "effect": "read", "input": [], "output": ["containers"] },
-        { "name": "listItems", "effect": "read", "input": ["containerId"], "output": ["container", "items"] },
-        { "name": "readContainer", "effect": "read", "input": ["containerId"], "output": ["container", "items", "digest"] },
-        { "name": "readItem", "effect": "read", "input": ["containerId", "itemId"], "output": ["container", "item", "digest"] }
+        { "name": "listItems", "effect": "read", "input": ["containerId"], "output": ["container", "items", "sensitivity"] },
+        { "name": "readContainer", "effect": "read", "input": ["containerId"], "output": ["container", "items", "digest", "sensitivity"] },
+        { "name": "readItem", "effect": "read", "input": ["containerId", "itemId", "start", "end"], "output": ["container", "item", "digest", "range", "totalLength", "nextStart", "sensitivity"] },
+        { "name": "search", "effect": "read", "input": ["containerId", "query", "cursor"], "output": ["container", "hits", "nextCursor", "sensitivity"] }
+      ]
+    },
+    {
+      "interface": "longe.note.capture@1",
+      "operations": [
+        {
+          "name": "capture",
+          "effect": "write",
+          "input": ["sourceKey", "bookTitle", "sourcePointers", "entries", "sessionPointer", "dedupeKey", "color", "contentVersion", "deleted"],
+          "output": ["status", "pointer", "refused", "detail"]
+        }
+      ]
+    },
+    {
+      "interface": "longe.resource.write@1",
+      "operations": [
+        { "name": "propose", "effect": "read", "input": ["containerId", "itemId", "mode", "expectedDigest", "title", "proposedDigest", "proposedBytes"], "output": ["ok", "code", "container", "item", "currentDigest", "detail"] },
+        { "name": "apply", "effect": "write", "input": ["containerId", "itemId", "mode", "expectedDigest", "proposedDigest", "receiptId", "title", "body"], "output": ["ok", "code", "container", "item", "previousDigest", "newDigest", "contentDigest", "detail"] }
       ]
     }
-  ]
+  ],
+  "worker": {
+    "entry": "Longe.Shiye.Worker.dll",
+    "operations": [
+      { "name": "state", "effect": "read", "input": ["from"], "output": ["revision", "books", "next", "migrationDismissed", "refused", "detail"] },
+      { "name": "book", "effect": "read", "input": ["bookId", "from"], "output": ["revision", "book", "notes", "next", "refused", "detail"] },
+      { "name": "note", "effect": "read", "input": ["bookId", "noteId", "from"], "output": ["revision", "note", "text", "next", "totalLength", "refused", "detail"] },
+      { "name": "createBook", "effect": "write", "input": ["name", "revision"], "output": ["revision", "book", "refused", "detail"] },
+      { "name": "renameBook", "effect": "write", "input": ["bookId", "name", "revision"], "output": ["revision", "book", "refused", "detail"] },
+      { "name": "rebindSource", "effect": "write", "input": ["bookId", "sourceKey", "revision"], "output": ["revision", "book", "refused", "detail"] },
+      { "name": "deleteBook", "effect": "write", "input": ["bookId", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "saveNote", "effect": "write", "input": ["bookId", "noteId", "title", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "note", "refused", "detail"] },
+      { "name": "deleteNote", "effect": "write", "input": ["bookId", "noteId", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "dismissMigration", "effect": "write", "input": ["dismissed"], "output": ["revision", "migrationDismissed", "refused", "detail"] },
+      { "name": "migrateBook", "effect": "write", "input": ["bookId", "name", "createdAt", "updatedAt", "bookDigest", "noteIds", "noteDigests"], "output": ["revision", "targetBookId", "created", "collided", "refused", "detail"] },
+      { "name": "migrateNote", "effect": "write", "input": ["bookId", "sourceBookId", "noteId", "title", "createdAt", "updatedAt", "chunk", "offset", "total", "uploadId", "commit"], "output": ["revision", "uploadId", "targetNoteId", "status", "refused", "detail"] },
+      { "name": "manuscripts", "effect": "read", "input": ["from"], "output": ["revision", "manuscripts", "next", "refused", "detail"] },
+      { "name": "manuscript", "effect": "read", "input": ["manuscriptId", "from"], "output": ["revision", "manuscript", "volumes", "next", "refused", "detail"] },
+      { "name": "volume", "effect": "read", "input": ["manuscriptId", "volumeId", "from"], "output": ["revision", "volume", "paragraphs", "next", "totalParagraphs", "refused", "detail"] },
+      { "name": "createManuscript", "effect": "write", "input": ["title", "author", "summary", "coverColor", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
+      { "name": "copyBookToManuscript", "effect": "write", "input": ["bookId", "title", "author", "summary", "coverColor", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
+      { "name": "updateManuscript", "effect": "write", "input": ["manuscriptId", "title", "author", "summary", "coverColor", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
+      { "name": "deleteManuscript", "effect": "write", "input": ["manuscriptId", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "createVolume", "effect": "write", "input": ["manuscriptId", "title", "revision"], "output": ["revision", "volume", "refused", "detail"] },
+      { "name": "saveVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "title", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "volume", "refused", "detail"] },
+      { "name": "reorderVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "toIndex", "revision"], "output": ["revision", "volumes", "refused", "detail"] },
+      { "name": "deleteVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "revision"], "output": ["revision", "refused", "detail"] }
+    ]
+  }
 }

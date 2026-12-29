@@ -25,6 +25,20 @@ public sealed class SkillDocument
         _metadata.TryGetValue("name", out var name) && !string.IsNullOrWhiteSpace(name)
         && _metadata.TryGetValue("description", out var description) && !string.IsNullOrWhiteSpace(description);
 
+    /// <summary>文档自己声明的 <c>name</c>，去掉首尾空白；没有或为空时是 null。</summary>
+    public string? Name => Declared("name");
+
+    /// <summary>文档自己声明的 <c>description</c>，去掉首尾空白；没有或为空时是 null。</summary>
+    public string? Description => Declared("description");
+
+    /// <summary>文档自己声明的版本：<c>version</c>，没有时取 <c>metadata.version</c>；都没有或为空时是 null。</summary>
+    public string? Version => Declared("version") ?? Declared(MetadataVersion);
+
+    private const string MetadataVersion = "metadata\0version";
+
+    private string? Declared(string key)
+        => _metadata.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
+
     /// <summary>解析文档声明；不执行模板、脚本或 hooks。</summary>
     /// <param name="text">完整 SKILL.md 文本。</param>
     /// <returns>解析后的文档。</returns>
@@ -55,6 +69,11 @@ public sealed class SkillDocument
                 {
                     if (!metadata.TryAdd(name, scalar))
                         throw new InvalidDataException($"Skill frontmatter declares '{name}' more than once.");
+                }
+                else if (value is YamlMappingNode nested && name.Equals("metadata", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (nested.Children.TryGetValue(new YamlScalarNode("version"), out var version) && version is YamlScalarNode { Value: { } written })
+                        metadata[MetadataVersion] = written;
                 }
                 else if (name.ToLowerInvariant() is "invocation" or "disable-model-invocation" or "user-invocable" or "rank" or "title" or "name" or "description")
                     throw new InvalidDataException($"Skill '{name}' must be a scalar value.");

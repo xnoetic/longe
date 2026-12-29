@@ -92,6 +92,10 @@ internal sealed class Access(string workspace,string model,long from)
 
 // W04, W05, W08. All transitions occur under this scope's lock. The lifecycle gate is only
 // reacquired in generation -> scope order. Long I/O and waiting for a decision never hold it.
+public sealed record LeaveTaskSummary(string Session, string Title, string Workspace, bool Busy,
+    string? Pending, string[] Unresolved);
+public sealed record ActiveTaskSummary(string SessionId,string TaskId,string Title,string? PendingKind);
+
 public sealed partial class AgentDesk : IAsyncDisposable
 {
     private readonly DeskBinding binding;
@@ -128,10 +132,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // R-13. The descriptor pins the exact workbench package and the reviewed embedded bytes.
     // Only the Host checks the developer signature. An app cannot opt itself in.
-    public static byte[] BundledSkillDescriptor(string packageHash)=>Wire.Utf8.GetBytes("agent@1/skills/"+Wire.Digest(new
-    {
-        packageHash,skills=SkillCatalog.Bundled.Select(s=>new {s.Id,s.Version,s.Digest,s.Outputs})
-    }));
+    public static byte[] BundledSkillDescriptor(string packageHash)=>Wire.Utf8.GetBytes("agent@1/skills/"+Wire.Digest(
+        new BundledSkillDescriptorPayload(packageHash,SkillCatalog.Bundled.Select(s=>new BundledSkillDigestItem(s.Id,s.Version,s.Digest,s.Outputs)).ToArray())));
 
     // R-13, R-22. The Host grants these independently. ProjectFor still checks the live directory and model.
     public AgentDesk(DeskBinding app,bool useBundledSkills=false,bool useWorkspaceTools=false)
@@ -167,6 +169,23 @@ public sealed partial class AgentDesk : IAsyncDisposable
         checkpointSummarizer=summarizer;
         RestoreProjectRoots();
         RestoreSuggestions();
+        RecoverPendingDeletionsOnBoot();
+    }
+
+    // D-113, R-12 (#303). Automatically finishes any *.deleting crash residuals on startup when
+    // no other live writer holds writer.lock. Does nothing when the store has no *.deleting files.
+    private void RecoverPendingDeletionsOnBoot()
+    {
+        try
+        {
+            if (!Directory.Exists(log.DirectoryPath)) return;
+            if (!Directory.EnumerateFiles(log.DirectoryPath, "*.deleting").Any()) return;
+            log.CompletePendingDeletions();
+        }
+        catch (Exception ex) when (ex is DeskError or IOException or UnauthorizedAccessException)
+        {
+            // Another live writer owns the partition or storage is read-only/paused; leave untouched.
+        }
     }
 
     public static string? Export(string store,string identity,IReadOnlyList<string>? owners=null)
@@ -175,17 +194,23 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return original.Export();
     }
 
-    public object Invoke(string operation,JsonElement input,bool trusted)=>
-        InvokeWithNotes(operation,input,trusted,null);
-
-    private object InvokeWithNotes(string operation,JsonElement input,bool trusted,NoteProjection? notes)
+    private void AuthorizeOperation(string operation,bool trusted)
     {
         // D-88, R-1. Authorize every invocation against the Port 6 default-deny operation whitelist
         // instead of relying on an opaque boolean gate alone.
         if (!DesktopOperationPolicy.TryMap(operation,trusted,out var actor,out var opKind) ||
             !operationAuthorizer.IsAllowed(actor,opKind))
             throw new DeskError("DENIED");
+    }
+
+    public object Invoke(string operation,JsonElement input,bool trusted)=>InvokePrepared(operation,input,trusted,null);
+
+    private object InvokePrepared(string operation,JsonElement input,bool trusted,PreparedLibrary? library,NoteProjection? notes=null)
+    {
+        AuthorizeOperation(operation,trusted);
         if (Browses(operation,trusted)) return Browse(operation,input);
+        if (!trusted && operation=="memoryMaintain" && input.Input<MemoryMaintainInput>() is { Action:"consolidate" } request)
+            return RunConsolidationAsync(request,CancellationToken.None).GetAwaiter().GetResult();
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
@@ -203,14 +228,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"fork")=>Fork(input.Input<ForkInput>()),
                     (false,"create")=>Create(input.Input<CreateInput>()),
                     (false,"snapshot")=>Snapshot(input.Input<PageInput>()),
-                    (false,"skills")=>Skills(),
+                    (false,"skills")=>Skills(library),
                     (false,"draft")=>Save(input.Input<DraftInput>()),
                     (false,"attach")=>Attach(input.Input<AttachInput>()),
                     (false,"detach")=>Detach(input.Input<DetachInput>()),
                     (false,"attachment")=>ReadAttachment(input.Input<AttachmentRef>()),
                     (false,"erase")=>Erase(input.Input<EraseInput>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
-                    (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void",notes),
+                    (false,"submit" or "void")=>LibrarySubmit(input.Input<Submission>(),operation=="void",library,notes),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
                     (false,"answer")=>Answer(input.Input<AnswerInput>()),
                     (false,"output")=>Output(input.Input<OutputInput>()),
@@ -218,6 +243,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (false,"reattach")=>Reattach(input.Input<ReattachInput>()),
                     (false,"resourceState")=>ResourceStateFor(input.Input<ResourceStatusInput>()),
+                    (false,"resourceWriteState")=>ResourceWriteStateFor(input.Input<ResourceStatusInput>()),
                     (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
                     (false,"attributeDeviation")=>AttributeDeviation(input.Input<DeviationAttributionInput>()),
                     (false,"triageColdReview")=>TriageColdReview(input.Input<ColdReviewTriageInput>()),
@@ -237,9 +263,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"resourceGrant")=>GrantResource(input.Input<ResourceGrantInput>()),
                     (true,"resourceRevoke")=>RevokeResource(input.Input<ResourceRevokeInput>()),
                     (true,"resourceStatus")=>ResourceStateFor(input.Input<ResourceStatusInput>()),
+                    (true,"resourceWriteProviders")=>ResourceWriteProviders(input.Input<ResourceProvidersInput>()),
+                    (true,"resourceWriteGrant")=>GrantResourceWrite(input.Input<ResourceWriteGrantInput>()),
+                    (true,"resourceWriteRevoke")=>RevokeResourceWrite(input.Input<ResourceWriteRevokeInput>()),
+                    (true,"resourceWriteStatus")=>ResourceWriteStateFor(input.Input<ResourceStatusInput>()),
+                    (true,"resourceWriteCard")=>ResourceWriteCardFor(input.Input<ResourceWriteCardInput>()),
                     (true,"access")=>ChangeAccess(input.Input<AccessInput>()),
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
-                    (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
+                    (true,"picker")=>new AvailabilityView(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()),
                     (true,"publication")=>Publication(input.Input<SessionInput>()),
                     (true,"project")=>LinkProject(input.Input<ProjectLink>()),
                     (true,"worktreePreview")=>WorktreePreview(input.Input<SessionInput>()),
@@ -251,9 +282,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"grant")=>Grant(input.Input<GrantInput>()),
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
                     (true,"editor")=>ConfigureEditor(input.Input<EditorInput>()),
-                    (true,"providers")=>providers?.Describe() ?? new {available=false},
+                    (true,"providers")=>providers?.Describe() ?? new AvailabilityView(false),
                     (true,"provider")=>Rechecked(()=>ConfigureProvider(input)),
-                    (true,"connection")=>settings?.Describe() ?? new {available=false},
+                    (true,"connection")=>settings?.Describe() ?? new AvailabilityView(false),
                     (true,"credential")=>ConfigureConnection(input),
                     (true,"handoff")=>PreviewRoute(input.Input<SessionInput>()),
                     (true,"route")=>Route(input.Input<RouteInput>()),
@@ -261,7 +292,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"suggest")=>Suggestion(input.Input<SuggestionInput>()),
                     _=>throw new DeskError("DENIED")
                 };
-                return JsonSerializer.SerializeToElement(result,Wire.Json);
+                return JsonSerializer.SerializeToElement(result,AgentJsonContext.GetStrictTypeInfo(result.GetType()));
             }
             catch (ModelError e) { throw new DeskError(e.Code); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
@@ -330,6 +361,26 @@ public sealed partial class AgentDesk : IAsyncDisposable
         StopResourcesForPackage(packageId);
     }
 
+    /// <summary>D-77, R-62. Snapshot of in-flight tasks for the native shell close/quit dialog.</summary>
+    public IReadOnlyList<ActiveTaskSummary> ActiveTasks()
+    {
+        lock (sync)
+            return active.Values
+                .Select(job => new ActiveTaskSummary(job.Session.Id, job.Id, job.Session.Title, job.Pending?.Kind))
+                .ToArray();
+    }
+
+    /// <summary>D-77, R-62. Cooperatively requests cancellation of every in-flight task without claiming completion.</summary>
+    public int RequestStopAllTasks(string reason = "SHUTDOWN")
+    {
+        lock (sync)
+        {
+            var jobs = active.Values.ToArray();
+            foreach (var job in jobs) Cancel(job, reason);
+            return jobs.Length;
+        }
+    }
+
     private object Create(CreateInput request)
     {
         var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
@@ -338,6 +389,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (request.Agent!=null && request.Agent is not ("longe" or "liupei") &&
             (request.Tutorial || Local(request.Agent)==null)) throw new DeskError("BAD_INPUT");
         var sessionId=Wire.RequireId(request.Session);
+        if (log.IsDeletionReserved(sessionId) || (source!=null && log.IsDeletionReserved(source.Id)))
+            throw new DeskError("DELETING");
         var existed=log.Exists(sessionId);
         string? seat=null;
         // A repeated create finds its conversation already seated.
@@ -352,7 +405,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s,seat);
         // D-40. Tutorial exercises bind and read their own local practice files automatically without a picker modal.
         if (request.Tutorial && request.Exercise && s.Workspace.Length==0) SetupPracticeProject(s);
-        return new { session=s.Id,s.Seq };
+        return new SessionSeqView(s.Id,s.Seq);
     }
 
     // D-35. A new conversation starts on the default the user set on the trusted surface. It has no
@@ -382,14 +435,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
     }
 
     // What the composer shows. Never an address, a key state or a decision.
-    private static object Naming(IModel? model,string id,string? effort)=>new
-    {
+    private static ModelNamingView Naming(IModel? model,string id,string? effort)=>new(
         id,
-        name=model switch {RouteModel r=>r.Descriptor.Name,null=>id=="" ? "选择模型" : "模型不可用",_=>model.Profile.Label},
-        provider=model switch {RouteModel r=>r.ProviderLabel,GroupModel=>"智能路由",_=>null},
-        group=model is GroupModel,
-        effort=model switch {RouteModel r=>r.Effort,GroupModel g=>g.Efforts.Count==0 ? null : string.IsNullOrEmpty(effort) ? g.Group.Effort : effort,_=>null}
-    };
+        model switch {RouteModel r=>r.Descriptor.Name,null=>id=="" ? "选择模型" : "模型不可用",_=>model.Profile.Label},
+        model switch {RouteModel r=>r.ProviderLabel,GroupModel=>"智能路由",_=>null},
+        model is GroupModel,
+        model switch {RouteModel r=>r.Effort,GroupModel g=>g.Efforts.Count==0 ? null : string.IsNullOrEmpty(effort) ? g.Group.Effort : effort,_=>null});
 
     private string? ModelLabelFor(Conversation s)
     {
@@ -444,6 +495,37 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return facts;
     }
 
+    // D-77. Reading a leave summary must not consume list notices or change session state.
+    public IReadOnlyList<LeaveTaskSummary> LeaveTasks()
+    {
+        var rows = new List<LeaveTaskSummary>();
+        lock (sync)
+        {
+            foreach (var id in log.List())
+            {
+                try
+                {
+                    var s = log.Read(id);
+                    var busy = active.TryGetValue(id, out var job);
+                    var unresolved = UnresolvedDocuments(s);
+                    if (busy || unresolved.Length != 0)
+                        rows.Add(new(id, s.ListTitle, s.Workspace, busy, job?.Pending?.Kind,
+                            unresolved.Select(d => d.Id).ToArray()));
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
+                {
+                    // As in ListSessions, a damaged record must not hide other sessions.
+                    rows.Add(new(id, "会话记录损坏", "", false, "damaged", []));
+                }
+            }
+        }
+        return rows;
+    }
+
+    private static DocumentFact[] UnresolvedDocuments(Conversation s) =>
+        s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
+            .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
+
     private object ListSessions()
     {
         var entries=new List<(string Id,DateTimeOffset Updated,Conversation? Conv,Note? Naming,DateTimeOffset? NamingTime,
@@ -474,7 +556,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             }
         }
         var orgSnap=org.ReadSnapshot(facts,persistReconcile:true,consumeDetachNotice:true);
-        var rows=new List<(DateTimeOffset Updated,object Row)>(entries.Count);
+        var rows=new List<(DateTimeOffset Updated,SessionListRowView Row)>(entries.Count);
         // Only a presentation hint. Resolve again at the operation boundary before opening a path.
         var worktrees=new Dictionary<string,ManagedWorktreeEntry?>(StringComparer.Ordinal);
         foreach (var item in entries)
@@ -483,53 +565,41 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var tagIds=orgSnap.SessionTags.GetValueOrDefault(item.Id) ?? [];
             if (item.Broken || item.Conv==null)
             {
-                rows.Add((DateTimeOffset.MinValue,new
-                {
-                    session=item.Id,title="会话记录损坏",readOnly=true,broken=true,
-                    groupId,tagIds,pendingGroupId=(string?)null,pendingTagIds=Array.Empty<string>(),modelLabel=(string?)null
-                }));
+                rows.Add((DateTimeOffset.MinValue,new SessionListRowView(item.Id,"会话记录损坏",true,
+                    Broken:true,GroupId:groupId,TagIds:tagIds,PendingTagIds:[])));
                 continue;
             }
             var s=item.Conv;
             if (!worktrees.TryGetValue(s.Workspace,out var wt))
                 worktrees.Add(s.Workspace,wt=managedWorktrees.FindByWorkspace(s.Workspace));
             orgSnap.PendingIntents.TryGetValue(item.Id,out var pendingIntent);
-            rows.Add((item.Updated,new
-            {
-                session=item.Id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=item.Updated,created=s.Events[0].Time,
-                s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,agent=Seated(s),
-                parentWorkspace=wt?.CleanedAt!=null ? wt.ParentWorkspaceId : null,
-                parentProject=wt?.CleanedAt!=null ? Path.GetFileName(wt.ParentRootPath) : null,
-                worktreeState=wt==null ? null : wt.CleanedAt!=null ? "cleaned" : "active",
-                worktreeBranch=wt?.BranchName,
-                task=s.Task,orphan=s.Busy && !active.ContainsKey(item.Id),
-                boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
-                alias=item.Naming?.Text,aliasTime=item.NamingTime,
-                grouped=item.Grouped,groupTime=item.GroupTime,
-                busy=active.ContainsKey(item.Id),hasDraft=s.Draft.Length+s.DraftFiles.Length!=0,blank=s.Blank,
-                pending=active.GetValueOrDefault(item.Id)?.Pending?.Kind,
-                groupId,tagIds,
-                pendingGroupId=pendingIntent?.GroupId,
-                pendingTagIds=pendingIntent?.TagIds ?? [],
-                modelLabel=ModelLabelFor(s)
-            }));
+            rows.Add((item.Updated,new SessionListRowView(item.Id,s.ListTitle,s.ReadOnly,s.Seq,item.Updated,
+                s.Events[0].Time,s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,Seated(s),
+                s.Task,s.Busy && !active.ContainsKey(item.Id),s.Events.LastOrDefault(Conversation.Ended)?.Seq,
+                item.Naming?.Text,item.NamingTime,item.Grouped,item.GroupTime,active.ContainsKey(item.Id),
+                s.Draft.Length+s.DraftFiles.Length!=0,s.Blank,active.GetValueOrDefault(item.Id)?.Pending?.Kind,
+                ParentWorkspace:wt?.CleanedAt!=null ? wt.ParentWorkspaceId : null,
+                ParentProject:wt?.CleanedAt!=null ? Path.GetFileName(wt.ParentRootPath) : null,
+                WorktreeState:wt==null ? null : wt.CleanedAt!=null ? "cleaned" : "active",
+                WorktreeBranch:wt?.BranchName,GroupId:groupId,TagIds:tagIds,
+                PendingGroupId:pendingIntent?.GroupId,PendingTagIds:pendingIntent?.TagIds ?? [],
+                ModelLabel:ModelLabelFor(s))));
         }
         var preferred=providers?.Default;
         var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort,forNew:true);
         if (initial!=null && !providers!.IsOffered(initial)) initial=null;
         if (initial!=null)
             try { initial.Check("",null); } catch (DeskError) { initial=null; }
-        return new {locals=adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
-                .Select(a=>new {id=a.Kind.Id,label=a.Kind.Label,description=a.Kind.Description,ready=a.Found}),
-            steward=LocalAgentRules.Open(ReadSteward(),null,null,RunningLocal).Seat ?? "longe",
-            model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),
-            sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
-            projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child}),
-            orgRevision=orgSnap.OrgRevision,
-            organizationBroken=orgSnap.OrganizationBroken,
-            reconciledDetachments=orgSnap.ReconciledDetachments.Select(d=>new {session=d.SessionId,groupId=d.GroupId,groupName=d.GroupName}),
-            tags=orgSnap.Tags.Select(t=>new {t.Id,t.Name,t.Order}),
-            groups=orgSnap.Groups.Select(g=>new {g.Id,g.Name,g.AnchoredWorkspace,g.PreferredTagId,g.Pinned,g.CreatedAt,g.UpdatedAt})};
+        return new SessionListView(
+            adapters.Values.OfType<LocalAgent>().Where(a=>a.Running)
+                .Select(a=>new LocalAgentView(a.Kind.Id,a.Kind.Label,a.Kind.Description,a.Found)).ToArray(),
+            LocalAgentRules.Open(ReadSteward(),null,null,RunningLocal).Seat ?? "longe",
+            initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),
+            rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row).ToArray(),
+            links.OrderBy(t=>t.Distance).Select(t=>new ProjectEdgeView(t.Parent,t.Child)).ToArray(),
+            orgSnap.OrgRevision, orgSnap.OrganizationBroken,
+            orgSnap.ReconciledDetachments.Select(d=>new DetachmentView(d.SessionId,d.GroupId,d.GroupName)).ToArray(),
+            orgSnap.Tags, orgSnap.Groups);
     }
 
     private object Snapshot(PageInput input)
@@ -542,84 +612,61 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var history=s.Events.Skip((int)input.After).Take(240).ToArray();
         var grant=view.Grant;
         var editor=ReadEditor();
-        var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
-            .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
+        var unresolved=UnresolvedDocuments(s);
         var chosen=Resolve(s);
         var model=chosen?.Profile;
         var live=!s.Archived;
         var resolvedCapability=job?.Snapshot.ToStamp() ??
             (chosen is { } liveAdapter ?
                 ResolveSnapshot(liveAdapter,grant,false,editor,executor:s.Executor).ToStamp() : null);
-        var activeTurn=s.Task!=null && s.Turns.TryGetValue(s.Task,out var turnLedger) ? new
-        {
+        var activeTurn=s.Task!=null && s.Turns.TryGetValue(s.Task,out var turnLedger) ? new TurnView(
             turnLedger.TaskId,turnLedger.AcceptedSeq,turnLedger.StartedSeq,turnLedger.StoppingSeq,
             turnLedger.TerminalSeq,turnLedger.Phase,turnLedger.TerminalCode,
-            turnLedger.Generation,turnLedger.SnapshotId
-        } : null;
+            turnLedger.Generation,turnLedger.SnapshotId) : null;
         var turnChecks=TurnChecksFor(s,orphan);
-        return new
-        {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,erased=ErasedIn(s),images=model?.Images,s.Model,s.Tutorial,executor=Seated(s),
-            naming=Naming(chosen,s.Model,s.Effort),
-            label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
-            destination=model?.Destination, external=model?.External,authorized=live && grant.External,
-            readOnly=s.ReadOnly || s.Archived,s.Archived,s.Pinned,s.Origin,s.HasTurns,
-            capacity=job?.Snapshot.Capacity ?? model?.Capacity,reserve=job?.Snapshot.Reserve ?? model?.Reserve,
-            s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
-            document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
-            busy=job!=null,pending=job?.Pending?.Kind,
-            ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,lead=wait.Lead,questions} : null,
-            pendingProjectPlan=job?.Pending is {Kind:ProjectPlan.DecisionKind,ProjectPlan:{} draft} planWait ? new
-            {
-                decision=planWait.Id,
-                planSeq=planWait.PlanSeq,
-                digest=planWait.ProjectPlanDigest,
-                until=planWait.Until,
-                draft
-            } : null,
-            pendingProjectPlanAmend=job?.Pending is {Kind:ProjectPlan.AmendDecisionKind,ProjectPlan:{} amendDraft,PreviousPlan:{} prevPlan} amendWait ? new
-            {
-                decision=amendWait.Id,
-                planSeq=amendWait.PlanSeq,
-                supersedesPlanSeq=prevPlan.PlanSeq,
-                reason=amendDraft.AmendReason,
-                digest=amendWait.ProjectPlanDigest,
-                until=amendWait.Until,
-                draft=amendDraft,
-                diff=ProjectPlan.ComputeDiff(prevPlan,amendDraft)
-            } : null,
-            // T-98, D-89 (#156, #178): the frozen criteria belong to the execution task (or amended plan) of
-            // that contract. They stay visible while it runs and after it ends, until the owner sends the next
-            // ordinary task (which is not held to the old plan unless continuePlanSeq was explicitly requested).
-            activePlan=ActivePlanFor(s),
-            action=job?.Pending?.Action?.Subject,
-            access=projectTools && LocalAgents.Seat(s.Model)==null ? s.Mode : (AccessMode?)null,
-            agent=Seated(s),
-            folder=HasPresentWorkspace(s.Workspace,s.Tutorial),
-            worktreeCleaned=NeedsWorktreeChoice(s) is { } cleanedWt ? new
-            {
-                parentWorkspace=cleanedWt.ParentWorkspaceId,
-                branch=cleanedWt.BranchName
-            } : null,
-            stream=job?.Visible.ToString() ?? "",
-            streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
-            attempt=job?.Step,generation=binding.Generation,
-            capability=resolvedCapability,
-            resource=DescribeResourceState(s),
-            turn=activeTurn,
+        return new SnapshotView(
+            s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.DraftFiles,DraftImageDimensions(s),ErasedIn(s),model?.Images,
+            model is {Images:true} ? model.MaxImageDimension : null,s.Model,s.Tutorial,Seated(s),
+            Naming(chosen,s.Model,s.Effort),
+            model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
+            model?.Destination,model?.External,live && grant.External,
+            s.ReadOnly || s.Archived,s.Archived,s.Pinned,s.Origin,s.HasTurns,
+            job?.Snapshot.Capacity ?? model?.Capacity,job?.Snapshot.Reserve ?? model?.Reserve,
+            s.Torn,s.Task,orphan ? JobState.Interrupted : s.Phase,orphan,
+            orphan ? s.RecoveredDocument() : s.Document,unresolved,
+            job!=null,job?.Pending?.Kind,
+            job?.Pending is {Questions:{} questions} wait ? new AskWaitView(wait.Id,wait.Until,wait.Lead,questions) : null,
+            job?.Pending is {Kind:ProjectPlan.DecisionKind,ProjectPlan:{} draft} planWait ? new PendingProjectPlanView(
+                planWait.Id,planWait.PlanSeq,planWait.ProjectPlanDigest,planWait.Until,draft) : null,
+            job?.Pending is {Kind:ProjectPlan.AmendDecisionKind,ProjectPlan:{} amendDraft,PreviousPlan:{} prevPlan} amendWait ? new PendingProjectPlanAmendView(
+                amendWait.Id,amendWait.PlanSeq,prevPlan.PlanSeq,amendDraft.AmendReason,amendWait.ProjectPlanDigest,
+                amendWait.Until,amendDraft,ProjectPlan.ComputeDiff(prevPlan,amendDraft)) : null,
+            ActivePlanFor(s),
+            job?.Pending?.Action?.Subject,
+            projectTools && LocalAgents.Seat(s.Model)==null ? s.Mode : null,
+            Seated(s),
+            HasPresentWorkspace(s.Workspace,s.Tutorial),
+            NeedsWorktreeChoice(s) is { } cleanedWt ? new WorktreeCleanedView(
+                cleanedWt.ParentWorkspaceId,cleanedWt.BranchName) : null,
+            job?.Visible.ToString() ?? "",
+            job?.Visible.Length ?? 0,job?.Frame ?? 0,
+            job?.Step,binding.Generation,
+            resolvedCapability,
+            DescribeResourceState(s),
+            DescribeResourceWriteState(s),
+            activeTurn,
             turnChecks,
-            hostVerifying=activeHostVerifies.ContainsKey(s.Id),
-            deliveryMetrics=TurnCheck.ProjectMetrics(s,turnChecks),
-            instructions=BuildInstructionHealth(s,job,chosen),
-            skillCriteria=SkillLinkage.Project(s),
-            coldReviews=ProjectColdReviews(s),
-            normsCheckups=ProjectNormsCheckups(s),
-            memory=ProjectMemorySummaryForSnapshot(s),
-            resources=s.Resources.Values.ToArray(),
-            checkpoints=s.Checkpoints.ToArray(),
-            s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
-            // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
-            toolSchemas=input.After==0 ? (object[])[GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),
+            activeHostVerifies.ContainsKey(s.Id),
+            TurnCheck.ProjectMetrics(s,turnChecks),
+            BuildInstructionHealth(s,job,chosen),
+            SkillLinkage.Project(s),
+            ProjectColdReviews(s),
+            ProjectNormsCheckups(s),
+            ProjectMemorySummaryForSnapshot(s),
+            s.Resources.Values.ToArray(),
+            s.Checkpoints.ToArray(),
+            s.Project,s.Workspace,s.Workspace.Length>0,grant.Revision,
+            input.After==0 ? [GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),
                 GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose),
                 GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),GoModel.Tool(ProjectPlan.Tool),
                 GoModel.Tool(ProjectPlan.AmendTool),
@@ -627,15 +674,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory),
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions),
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
-            executors=input.After==0 ? new[]{
-                new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
-                new {id="liupei",label="六辔 Agent",description="独立可选执行者。用白话交代一件事，先交约定卡由你确认，再用只读探针取证，按账交付四段卡。不写文件，不运行命令。"}
-            } : null,
-            sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
-            editor=editor.State,canWrite=live && editor.State==EditorState.Enabled && grant.TargetId!=null,
-            history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
-            available=ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq)
-        };
+            input.After==0 ? [
+                new ExecutorView("longe","Longe Agent","默认执行者，按会话处理材料、对话与受控文档起草。"),
+                new ExecutorView("liupei","六辔 Agent","独立可选执行者。用白话交代一件事，先交约定卡由你确认，再用只读探针取证，按账交付四段卡。不写文件，不运行命令。")
+            ] : null,
+            live ? grant.Materials.Select(m=>m.Source).ToArray() : [],live ? grant.Target?.Name : null,
+            editor.State,live && editor.State==EditorState.Enabled && grant.TargetId!=null,
+            history.Where(e=>e.Item.Kind is not ("draft" or "omitted")).ToArray(),history.LastOrDefault()?.Seq ?? input.After,
+            ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq).ToArray());
     }
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
@@ -673,18 +719,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
             if (outcome==AttachOutcome.Delta)
             {
                 var start=(int)input.Cursor;
-                return new
-                {
-                    resourceId=liveId,outcome="delta",resync=false,generation=binding.Generation,
-                    state=ResourceState.Running,cursor=head,
-                    delta=job.Visible.ToString(start,head-start),frame=job.Frame,seq=s.Seq
-                };
+                return new ReattachDeltaView(
+                    liveId,"delta",false,binding.Generation,
+                    ResourceState.Running,head,
+                    job.Visible.ToString(start,head-start),job.Frame,s.Seq);
             }
-            return new
-            {
-                resourceId=liveId,outcome="snapshotResync",resync=true,generation=binding.Generation,
-                state=ResourceState.Running,cursor=head,text=job.Visible.ToString(),frame=job.Frame,seq=s.Seq
-            };
+            return new ReattachLiveResyncView(
+                liveId,"snapshotResync",true,binding.Generation,
+                ResourceState.Running,head,job.Visible.ToString(),job.Frame,s.Seq);
         }
         if (s.Resources.TryGetValue(input.ResourceId,out var recorded))
         {
@@ -694,13 +736,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 input.Cursor>recorded.OutputCursor ? CursorRelation.Ahead : CursorRelation.InRange;
             var outcome=HarnessDecisions.AttachCursor(relation,sameGen,false);
             if (outcome==AttachOutcome.RejectedGeneration) throw new DeskError("STALE");
-            return new
-            {
-                resourceId=recorded.ResourceId,outcome="snapshotResync",resync=true,
-                generation=recorded.Generation ?? binding.Generation,
-                recorded.State,cursor=recorded.OutputCursor,recorded.CompletionEvidence,
-                recorded.ConflictDetected,recorded.Artifacts,seq=s.Seq
-            };
+            return new ReattachRecordedResyncView(
+                recorded.ResourceId,"snapshotResync",true,
+                recorded.Generation ?? binding.Generation,
+                recorded.State,recorded.OutputCursor,recorded.CompletionEvidence,
+                recorded.ConflictDetected,recorded.Artifacts,s.Seq);
         }
         throw new DeskError("STALE");
     }
@@ -712,13 +752,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var grant=View(s).Grant;
         if (grant.Revision!=input.Revision || s.Archived) throw new DeskError("REVOKED");
         var (reference,text)=artifacts.Resolve(s,grant,input.ArtifactId);
-        return new {reference,text};
+        return new ArtifactView(reference,text);
     }
 
     // R-13, R-14. Read only and app wide, so a blank composer (D-27) can list skills without
     // creating a journal. Whether an old task's digest is still present is decided by the page
     // from this list; the original stamp in the history is never rewritten.
-    private object Skills()=>skills.Describe();
+    private object Skills(PreparedLibrary? reply)=>reply==null ? skills.Describe() : Present(reply);
 
     private object Save(DraftInput input)
     {
@@ -731,7 +771,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 Attachments:s.DraftFiles.Length==0 ? null : s.DraftFiles));
             ClearUploadsForSession(s.Id);
         }
-        return new {s.DraftVersion,s.Seq};
+        return new DraftVersionView(s.DraftVersion,s.Seq);
     }
 
     private object Lookup(RequestRef input,SubmitOrgSyncResult? orgSync=null)
@@ -741,45 +781,31 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var note=s.Requests.GetValueOrDefault(request);
         var turn=note?.Task!=null ? s.Turns.GetValueOrDefault(note.Task) : null;
         var unresolved=note?.Task!=null ? s.UnresolvedFor(note.Task) : [];
-        if (orgSync!=null && (orgSync.Promoted || orgSync.GroupAttachSkipped!=null))
-        {
-            return new
-            {
-                request,state=note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
-                acceptedSeq=turn?.AcceptedSeq,phase=turn?.Phase,terminalSeq=turn?.TerminalSeq,
-                terminalCode=turn?.TerminalCode,generation=turn?.Generation,snapshotId=turn?.SnapshotId,
-                unresolved,
-                promotedGroupId=orgSync.GroupId,
-                groupAttachSkipped=orgSync.GroupAttachSkipped,
-                orgRevision=orgSync.OrgRevision
-            };
-        }
-        return new
-        {
-            request,state=note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
-            acceptedSeq=turn?.AcceptedSeq,phase=turn?.Phase,terminalSeq=turn?.TerminalSeq,
-            terminalCode=turn?.TerminalCode,generation=turn?.Generation,snapshotId=turn?.SnapshotId,
-            unresolved
-        };
+        var update=orgSync!=null && (orgSync.Promoted || orgSync.GroupAttachSkipped!=null) ? orgSync : null;
+        return new LookupView(
+            request,note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
+            turn?.AcceptedSeq,turn?.Phase,turn?.TerminalSeq,
+            turn?.TerminalCode,turn?.Generation,turn?.SnapshotId,
+            unresolved,update?.GroupId,update?.GroupAttachSkipped,update?.OrgRevision);
     }
 
-    private object Submit(Submission input,bool retire,NoteProjection? notes)
+    private object Submit(Submission input,bool retire,PreparedLibrary? library,NoteProjection? notes)
     {
         var s=log.Read(input.Session);
         Wire.RequireId(input.Request);
         Wire.Plain(input.Text,32000,input.Attachments is {Length:>0});
         var view=View(s);
         var grant=view.Grant;
-        var fingerprint=Wire.Digest(new {binding.Identity,input});
+        var fingerprint=Wire.Digest(new SubmissionFingerprintPayload(binding.Identity,input));
         var prior=s.Requests.GetValueOrDefault(input.Request);
         var state=prior==null ? RequestState.Missing :
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
         // R-13. A stale catalogue revision or an unknown digest is an invalid request, not a new skill.
-        var skill=skills.Resolve(input.Skill);
+        var skill=library?.Skill ?? skills.Resolve(input.Skill);
         // R-18, R-28, D-40. Explicit executor ("longe" default or "liupei") or persisted session executor.
         // Unknown executor or illegal combinations reject the submission without touching the journal.
         var executor=input.Executor ?? s.Executor;
-        var executorOk=executor is "longe" or "liupei";
+        var executorOk=executor=="longe" || executor=="liupei" && input.Skill?.Library==null;
         // R-50. A local agent only reads and answers. What asks for more is refused as it stands, before anything is compared.
         var seat=LocalAgents.Seat(s.Model);
         var verdict=LocalAgentRules.Judge(seat,grant.External ? seat : null,input.Executor,input.Write,input.Skill!=null,
@@ -843,11 +869,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var extResources=executor=="longe" ? ResourceCapabilitiesFor(s,executor) : [];
         var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
-        // M11 D-107 #1: Once a session has injected high-sensitivity memory or matched a high-sensitivity past session,
-        // switching to a lower-trust model in the same session rejects the turn to prevent assistant-reply leakage.
-        if (executor=="longe" && !s.Tutorial && !s.Incognito && model is not GroupModel &&
-            s.WatermarkLevel > Longe.Agent.Memory.DesktopEgressTrustMapper.MaxAllowedSensitivity(model))
-            throw new DeskError("WATERMARK_EXCEEDED");
+        // D-107. All executors can carry history, even without memory tools.
+        if (model is not GroupModel) RequireMemoryEgress(s,model);
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
@@ -868,24 +891,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources)
-                .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
+            var estimated=EstimateAdmissionTokens(
+                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources),
+                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources),
+                History(s,view),input.Text);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
-                instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
-                Wire.Utf8.GetByteCount(input.Text),s.Effort);
+                estimated,s.Effort,MaxDraftImageDimension(files));
             snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
-            if (executor=="longe" && !s.Tutorial && !s.Incognito &&
-                s.WatermarkLevel > Longe.Agent.Memory.DesktopEgressTrustMapper.MaxAllowedSensitivity(model))
-                throw new DeskError("WATERMARK_EXCEEDED");
+            RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
         var userInstructionsDir=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue
             ? ReadUserInstructionsDir() : null;
-        var effectiveMaxInput=snapshot.Capacity>0
-            ? Math.Min(snapshot.MaxInput,Math.Max(0,snapshot.Capacity-snapshot.Reserve))
-            : snapshot.MaxInput;
+        var effectiveMaxInput=EffectiveMaxInputOf(snapshot);
         var pinnedInstructions=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue &&
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
@@ -897,7 +916,6 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock)
         {
             Notes=notes,
-            PreTurnWatermark=s.WatermarkLevel,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
         };
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
@@ -912,6 +930,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
         model.Preflight(job.NextTurn());
+        // From here a storage failure can leave an already accepted journal record. A repeated
+        // request is resolved by the fingerprint above, never by spending the selection again.
+        if (library?.Choice?.Library is { } use) issuedLibrary.Remove(use.Ticket);
         (model as GroupTask)?.Commit();
         var wasBlank=s.Blank;
         if (summary!=null) Summarize(s,summary);
@@ -919,11 +940,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         Longe.Agent.Core.Ports.SensitivityLevel? raisedWatermark=referencesBlock.UpdatedWatermark>s.ReferenceWatermark
             ? referencesBlock.UpdatedWatermark
             : null;
-        job.TurnStartSeq=s.Seq;
-        CommitTurnMemorySnapshots(s,job);
         var acceptedEntry=log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
-            Skill:skill==null ? null : skills.Stamp(skill),Method:method,
+            Skill:skill==null ? null : library?.Choice is { Library: { } origin } selection ?
+                new(skill.Id,skill.Label,skill.Version,skill.Digest,selection.Catalog,origin.Provider,origin.Revision) :
+                skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
             ProjectPlan:carriedPlan,
@@ -1040,7 +1061,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (active.ContainsKey(s.Id)) throw new DeskError("BUSY");
         log.Recover(s);
         documents.Reconcile(log,s);
-        return new {s.Seq};
+        return new SeqView(s.Seq);
     }
 
     // D-43 / R-33. Read-only provider usage queries run outside slot.Gate and sync lock; cancelled on dispose.
@@ -1058,7 +1079,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         try
         {
             var result=await service.DispatchAsync(input,token).ConfigureAwait(false);
-            return JsonSerializer.SerializeToElement(result,UsageService.ResponseJson);
+            return JsonSerializer.SerializeToElement(result,UsageJsonContext.GetResponseTypeInfo(result.GetType()));
         }
         // The workbench stopped while the query ran. A caller that went away itself is not told anything.
         catch (Exception e) when (e is ObjectDisposedException ||
@@ -1077,6 +1098,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             deskState=DeskState.Draining;
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             CancelAllColdReviews();
+            foreach (var run in consolidations.Values.ToArray()) run.Revoke();
             CancelAllHostVerifies();
             uploads.Clear();
             tasks=workers.ToArray();

@@ -11,7 +11,20 @@ internal static class LocalServer
     internal sealed record Exchange(string? Ticket);
 
     internal static IResult Error(string code, int status, object? detail = null) =>
-        detail == null ? Results.Json(new { code }, statusCode: status) : Results.Json(new { code, detail }, statusCode: status);
+        detail == null
+            ? Results.Json(new ErrorPayload(code), HostJsonContext.Strict.ErrorPayload, statusCode: status)
+            : detail is string s
+                ? Results.Json(new ErrorDetailPayload(code, JsonSerializer.SerializeToElement(s, HostJsonContext.Strict.String)),
+                    HostJsonContext.Strict.ErrorDetailPayload, statusCode: status)
+                : Results.Json(new ErrorDetailPayload(code, JsonSerializer.SerializeToElement(detail, HostJsonContext.ResolveStrict(detail.GetType()))),
+                    HostJsonContext.Strict.ErrorDetailPayload, statusCode: status);
+
+    internal static IResult JsonValue(object? value) => value switch
+    {
+        null => Results.Text("null", "application/json; charset=utf-8"),
+        JsonElement el => Results.Json(el, HostJsonContext.Strict.JsonElement),
+        _ => Results.Json(value, HostJsonContext.ResolveStrict(value.GetType()))
+    };
 
     internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null)
     {
@@ -29,6 +42,9 @@ internal static class LocalServer
             options.Limits.MaxRequestBodySize = 1024 * 1024;
             options.Listen(IPAddress.Loopback, port);
         });
+        // The source-generated binder would otherwise return a bare 400 before
+        // the handler runs. Use the same redacted error as explicit JSON readers.
+        builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.PropertyNameCaseInsensitive = false;
@@ -36,6 +52,7 @@ internal static class LocalServer
             options.SerializerOptions.AllowDuplicateProperties = false;
             options.SerializerOptions.NumberHandling = DevelopmentProfile.Json.NumberHandling;
             options.SerializerOptions.UnmappedMemberHandling = DevelopmentProfile.Json.UnmappedMemberHandling;
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, HostJsonContext.Strict);
         });
         var app = builder.Build();
 
@@ -62,6 +79,25 @@ internal static class LocalServer
                 await Error("INVALID_TARGET", 403).ExecuteAsync(context);
                 return;
             }
+            if (access.IsProduction)
+            {
+                var headerVerdict = ProductionGuards.CheckRequestHeaders(
+                    request.Headers["X-Longe-Client"].ToString(),
+                    request.Headers["X-Longe-Challenge"].ToString(),
+                    request.Headers["X-Longe-Debug"].ToString(),
+                    request.Headers["X-Longe-Dev"].ToString());
+                if (!headerVerdict.Allowed)
+                {
+                    await Error(headerVerdict.Code, 403).ExecuteAsync(context);
+                    return;
+                }
+                var routeVerdict = ProductionGuards.CheckRouteAccess(request.Path.Value ?? "", isProduction: true);
+                if (!routeVerdict.Allowed)
+                {
+                    await Error(routeVerdict.Code, 403).ExecuteAsync(context);
+                    return;
+                }
+            }
             if (request.Path.StartsWithSegments("/api") && !WiringRoutes.Opening(context,"http://" + endpoint))
             {
                 var path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
@@ -82,7 +118,7 @@ internal static class LocalServer
             }
             catch (Longe.Agent.DeskError failure) when (!response.HasStarted)
             {
-                await Error(failure.Code, failure.Code=="DENIED" ? 403 : 409).ExecuteAsync(context);
+                await Error(failure.Code, failure.Code=="DENIED" ? 403 : 409, failure.Detail).ExecuteAsync(context);
             }
             catch (HostError failure) when (!response.HasStarted)
             {
@@ -101,41 +137,44 @@ internal static class LocalServer
 
         foreach (var phase in new[] { "live", "startup", "ready" })
         {
-            app.MapGet("/health/" + phase, (HttpRequest request) => Results.Json(new
-            {
-                ok = true,
-                environment = "development",
-                instance = access.Instance,
-                version = typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
-                revision = Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
-                proof = phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null
-            }));
+            app.MapGet("/health/" + phase, (HttpRequest request) => Results.Json(new HealthPayload(
+                Ok: true,
+                Environment: access.IsProduction ? "production" : "development",
+                Instance: access.Instance,
+                Version: typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
+                Revision: access.IsProduction ? typeof(LocalServer).Assembly.GetName().Version?.ToString(3) ?? "unversioned"
+                    : Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
+                Proof: !access.IsProduction && phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null),
+                HostJsonContext.Strict.HealthPayload));
         }
-        app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new
-        {
-            subject = "local-owner", environment = "development", instance = access.Instance,
-            client = access.Authorize(request, ownerOnly: true) ? "lg" : "ui"
-        }));
+        app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new WhoAmIPayload(
+            Subject: "local-owner",
+            Environment: access.IsProduction ? "production" : "development",
+            Instance: access.Instance,
+            Client: !access.IsProduction && access.Authorize(request, ownerOnly: true) ? "lg" : "ui"),
+            HostJsonContext.Strict.WhoAmIPayload));
         app.MapPost("/api/ticket", (HttpRequest request) =>
         {
+            if (access.IsProduction) return Error("LG_ROUTE_FORBIDDEN", 403);
             if (!access.Authorize(request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
             var ticket = access.Issue();
-            return ticket == null ? Error("UNAVAILABLE", 429) : Results.Json(new { ticket });
+            return ticket == null ? Error("UNAVAILABLE", 429) : Results.Json(new TicketPayload(ticket), HostJsonContext.Strict.TicketPayload);
         });
         app.MapPost("/api/session", (Exchange input) =>
         {
-            var session = access.Exchange(input.Ticket);
-            return session == null ? Error("UNAUTHORIZED", 401) : Results.Json(new { session });
+            var grant = access.ExchangeSession(input.Ticket);
+            return grant == null ? Error("UNAUTHORIZED", 401) : Results.Json(grant, HostJsonContext.Strict.SessionGrant);
         });
         app.MapPost("/api/shutdown", (HttpContext context) =>
         {
+            if (access.IsProduction) return Error("LG_ROUTE_FORBIDDEN", 403);
             if (!access.Authorize(context.Request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
             context.Response.OnCompleted(() =>
             {
                 app.Lifetime.StopApplication();
                 return Task.CompletedTask;
             });
-            return Results.Json(new { ok = true });
+            return Results.Json(new OkPayload(true), HostJsonContext.Strict.OkPayload);
         });
 
         // Explicit allowlist. Never serve the profile, file paths, package directory or raw app scripts.
@@ -176,6 +215,7 @@ internal static class LocalServer
             ("/wirings.js", "wirings.js", "text/javascript; charset=utf-8"),
             ("/appworker.js", "appworker.js", "text/javascript; charset=utf-8"),
             ("/references.js", "references.js", "text/javascript; charset=utf-8"),
+            ("/fragment-sanitizer.js", "fragment-sanitizer.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
             ("/layout-recovery.js", "layout-recovery.js", "text/javascript; charset=utf-8"),
             ("/storage.js", "storage.js", "text/javascript; charset=utf-8"),
@@ -187,6 +227,8 @@ internal static class LocalServer
             ("/deskband.js", "deskband.js", "text/javascript; charset=utf-8"),
             ("/deskband.css", "deskband.css", "text/css; charset=utf-8"),
             ("/deskart.js", "deskart.js", "text/javascript; charset=utf-8"),
+            ("/relay-e2e.js", "relay-e2e.js", "text/javascript; charset=utf-8"),
+            ("/remote.js", "remote.js", "text/javascript; charset=utf-8"),
             ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),
             ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
             ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),
@@ -195,6 +237,11 @@ internal static class LocalServer
             ("/terminal.css", "terminal.css", "text/css; charset=utf-8"),
             ("/rightpanel.js", "rightpanel.js", "text/javascript; charset=utf-8"),
             ("/rightpanel.css", "rightpanel.css", "text/css; charset=utf-8"),
+            ("/team-thread-state-ledger.js", "team-thread-state-ledger.js", "text/javascript; charset=utf-8"),
+            ("/team", "team.html", "text/html; charset=utf-8"),
+            ("/team.css", "team.css", "text/css; charset=utf-8"),
+            ("/team.js", "team.js", "text/javascript; charset=utf-8"),
+            ("/team-ledger.js", "team-ledger.js", "text/javascript; charset=utf-8"),
             ("/vendor/xterm/xterm.mjs", "vendor/xterm/xterm.mjs", "text/javascript; charset=utf-8"),
             ("/vendor/xterm/xterm.css", "vendor/xterm/xterm.css", "text/css; charset=utf-8"),
             ("/vendor/xterm/addon-fit.mjs", "vendor/xterm/addon-fit.mjs", "text/javascript; charset=utf-8"),
@@ -226,6 +273,31 @@ internal static class LocalServer
             await app.StopAsync();
         }
     }
+
+    internal static async Task RunWithPipeAsync(WebApplication app, LocalAccess access, ShellPipe pipe,
+        Func<PipeFrame, CancellationToken, Task<object?>> controlHandler)
+    {
+        await app.StartAsync();
+        try
+        {
+            var bound = app.Services.GetRequiredService<IServer>().Features
+                .Get<IServerAddressesFeature>()!.Addresses.Single();
+            var uri = new Uri(bound);
+            if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || uri.Port < 1024)
+                throw new InvalidOperationException("Unexpected listener.");
+            var ticket = access.Issue() ?? throw new InvalidOperationException("Unable to issue startup ticket.");
+            var version = typeof(LocalServer).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+            // R-62: handoff goes solely over the anonymous pipe; never writes endpoint.json or owner.key.
+            await pipe.SendHandoffAsync(uri.Port, access.Instance, version, ticket);
+            pipe.Start(controlHandler, () => app.Lifetime.StopApplication());
+            await app.WaitForShutdownAsync();
+        }
+        finally
+        {
+            ProjectPicker.BindShellPicker(null);
+            await app.StopAsync();
+        }
+    }
 }
 
 // The file that tells the launcher and lg where this Longe answers. It is taken back last, after the workers
@@ -233,7 +305,8 @@ internal static class LocalServer
 internal sealed class LocalEndpoint(string home) : IDisposable
 {
     internal void Announce(int port, string instance) =>
-        DevelopmentProfile.Store(home, DevelopmentProfile.Endpoint, new { port, instance });
+        DevelopmentProfile.Store(home, DevelopmentProfile.Endpoint,
+            new EndpointRecord(port, instance), HostJsonContext.Strict.EndpointRecord);
 
     public void Dispose() => File.Delete(Path.Combine(home, DevelopmentProfile.Endpoint));
 }

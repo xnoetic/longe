@@ -13,8 +13,8 @@ internal sealed record ProjectFile(string Root,string Name,string Path,string Pa
     LocalPathIdentity? Entry,byte[] Bytes,long Modified,string RootIdentity)
 {
     internal bool Exists=>Entry!=null;
-    internal string Key=>Wire.Digest(new {Parent,Name=System.IO.Path.GetFileName(Name).Normalize().ToUpperInvariant()});
-    internal string Version=>Wire.Digest(new {RootIdentity,Parent,Identity,Digest,Modified});
+    internal string Key=>Wire.Digest(new FileKeyPayload(Parent,System.IO.Path.GetFileName(Name).Normalize().ToUpperInvariant()));
+    internal string Version=>Wire.Digest(new FileVersionPayload(RootIdentity,Parent,Identity,Digest,Modified));
     internal void Check()
     {
         if (Read(Root,Name,!Exists).Version!=Version) throw new DeskError("CHANGED");
@@ -152,11 +152,9 @@ internal sealed class ProjectSelection
     internal required DateTimeOffset Until { get; init; }
     private static readonly string[] Instructions=["AGENTS.md","CLAUDE.md","AGENTS.local.md","CLAUDE.local.md"];
 
-    internal object Review()=>new
-    {
-        Selection=Id,Root,Model,Until,Target=Target?.Name,Exists=Target?.Exists,
-        Sources=Materials.Select(m=>new {m.Source,m.Parts}),Skipped
-    };
+    internal object Review()=>new ProjectSelectionReviewView(
+        Id,Root,Model,Until,Target?.Name,Target?.Exists,
+        Materials.Select(m=>new SelectionSourceView(m.Source,m.Parts)).ToArray(),Skipped);
 
     private static string Decode(byte[] bytes)
     {
@@ -232,7 +230,7 @@ internal sealed class ProjectSelection
     internal static ProjectSelection Prepare(ProjectInput input,string model,string workspace,DateTimeOffset now)
     {
         var root=ProjectFile.RootPath(input.Root);
-        var scope=Wire.Digest(new {root,LocalPathProbe.Inspect(root).Identity});
+        var scope=Wire.Digest(new WorkspaceScopePayload(root,LocalPathProbe.Inspect(root).Identity));
         if (workspace.Length>0 && workspace!=scope) throw new DeskError("WORKSPACE");
         if (input.Files==null || input.Files.Length>16) throw new DeskError("LIMIT");
         List<Material> items=[];

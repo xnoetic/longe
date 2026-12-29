@@ -76,8 +76,112 @@ def exposeVectors : List String :=
 example : exposeVectors.length = exhaustiveCard ((Bool × Bool) × (Bool × Bool)) :=
   exhaustiveVectors_length _
 
+instance : FiniteDomain ReadOp where
+  all := [.readContainer, .readItem, .search, .writeAttempt]
+  complete := by intro o; cases o <;> simp
+
+def readOpName : ReadOp → String
+  | .readContainer => "readContainer"
+  | .readItem => "readItem"
+  | .search => "search"
+  | .writeAttempt => "writeAttempt"
+
+/-- Short label used only in case names. xUnit cuts a displayed string at 50 characters, and two names that agree up
+to there would be counted as one case. -/
+def readOpTag : ReadOp → String
+  | .readContainer => "rc"
+  | .readItem => "ri"
+  | .search => "s"
+  | .writeAttempt => "w"
+
+def rangeVerdictName : RangeVerdict → String
+  | .valid => "valid"
+  | .invalidNegative => "invalid_negative"
+  | .invalidOrder => "invalid_order"
+  | .invalidPastEnd => "invalid_past_end"
+  | .invalidSurrogateSplit => "invalid_surrogate_split"
+
+def mergeVerdictName : ChunkMergeVerdict → String
+  | .allowConcat => "allow_concat"
+  | .resetOnDigestChange => "reset_on_digest_change"
+  | .denyInvalidRange => "deny_invalid_range"
+
+def probeOutcomeName : ProbeOutcome → String
+  | .allow => "allow"
+  | .missing => "missing"
+  | .providerStopped => "provider_stopped"
+  | .denyWrite => "deny_write"
+  | .denyCapability => "deny_capability"
+
+def rangeVectors : List String :=
+  exhaustiveVectors (α := (Bool × Bool) × (Bool × Bool)) fun
+    ((sn, eg), (st, bs)) =>
+      vec "checkRange"
+        (String.intercalate "-" ([sn, eg, st, bs].map boolJson))
+        [("startNonNeg", boolJson sn), ("endGeStart", boolJson eg),
+         ("startWithinTotal", boolJson st), ("boundarySafe", boolJson bs)]
+        (strJson (rangeVerdictName (checkRange sn eg st bs)))
+
+example : rangeVectors.length = exhaustiveCard ((Bool × Bool) × (Bool × Bool)) :=
+  exhaustiveVectors_length _
+
+def mergeVectors : List String :=
+  exhaustiveVectors (α := (Bool × Bool) × Bool) fun
+    ((rk, ct), sd) =>
+      vec "mergeChunk"
+        (String.intercalate "-" ([rk, ct, sd].map boolJson))
+        [("rangeOk", boolJson rk), ("contiguous", boolJson ct),
+         ("sameWholeDigest", boolJson sd)]
+        (strJson (mergeVerdictName (mergeChunk rk ct sd)))
+
+example : mergeVectors.length = exhaustiveCard ((Bool × Bool) × Bool) :=
+  exhaustiveVectors_length _
+
+def authorizeOpVectors : List String :=
+  exhaustiveVectors (α := (ReadOp × (Bool × Bool)) × ((Bool × Bool) × ((Bool × Bool) × Bool))) fun
+    ((op, (ga, wc)), ((sc, se), ((cs, pu), rv))) =>
+      vec "authorizeOp"
+        (String.intercalate "-" (readOpTag op :: ([ga, wc, sc, se, cs, pu, rv].map boolJson)))
+        [("readOp", strJson (readOpName op)), ("grantActive", boolJson ga),
+         ("wiringConfirmed", boolJson wc), ("sameContainer", boolJson sc),
+         ("sameExecutor", boolJson se), ("capSupported", boolJson cs),
+         ("providerUp", boolJson pu), ("remoteVisible", boolJson rv)]
+        (strJson (probeOutcomeName (authorizeOp op ga wc sc se cs pu rv)))
+
+example : authorizeOpVectors.length =
+    exhaustiveCard ((ReadOp × (Bool × Bool)) × ((Bool × Bool) × ((Bool × Bool) × Bool))) :=
+  exhaustiveVectors_length _
+
+def exposeToolVectors : List String :=
+  exhaustiveVectors (α := (Bool × Bool) × (Bool × Bool)) fun
+    ((ga, wc), (se, cd)) =>
+      vec "exposeTool"
+        (String.intercalate "-" ([ga, wc, se, cd].map boolJson))
+        [("grantActive", boolJson ga), ("wiringConfirmed", boolJson wc),
+         ("sameExecutor", boolJson se), ("capDeclared", boolJson cd)]
+        (boolJson (exposeTool ga wc se cd))
+
+example : exposeToolVectors.length = exhaustiveCard ((Bool × Bool) × (Bool × Bool)) :=
+  exhaustiveVectors_length _
+
+def deliverEgressVectors : List String :=
+  exhaustiveVectors (α := ((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool))) fun
+    (((rv, wc), (ss, ai)), ((ag, ri), (eg, hp))) =>
+      vec "deliverEgress"
+        (String.intercalate "-" ([rv, wc, ss, ai, ag, ri, eg, hp].map boolJson))
+        [("revoked", boolJson rv), ("wiringConfirmed", boolJson wc),
+         ("sameSession", boolJson ss), ("sameAppIdentity", boolJson ai),
+         ("sameAppGeneration", boolJson ag), ("sameResourceId", boolJson ri),
+         ("egressAllowed", boolJson eg), ("hostPointerOnly", boolJson hp)]
+        (boolJson (deliverEgress rv wc ss ai ag ri eg hp))
+
+example : deliverEgressVectors.length =
+    exhaustiveCard (((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool))) :=
+  exhaustiveVectors_length _
+
 def vectorFile : VectorFile :=
   { fileName := "resource-grant-vectors.json"
-    vectors := bindingsVectors ++ authorizeVectors ++ deliverVectors ++ exposeVectors }
+    vectors := bindingsVectors ++ authorizeVectors ++ deliverVectors ++ exposeVectors ++
+      rangeVectors ++ mergeVectors ++ authorizeOpVectors ++ exposeToolVectors ++ deliverEgressVectors }
 
 end Formal.ResourceGrant

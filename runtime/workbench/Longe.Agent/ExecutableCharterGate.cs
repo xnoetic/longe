@@ -191,16 +191,13 @@ internal sealed record CharterDocument(
     DateTimeOffset ExpiresAt,
     bool AllowsRemotePublish = false)
 {
-    internal string ComputeDigest() => Wire.Digest(new
-    {
+    internal string ComputeDigest() => Wire.Digest(new M9Charter(
         CharterId,
         Version,
-        Assignments = Assignments.Select(a => new
-        {
+        Assignments.Select(a => new M9Role(
             a.SubjectId,
-            Roles = a.Roles.Select(r => r.ToString()).Order(StringComparer.Ordinal).ToArray()
-        }).OrderBy(a => a.SubjectId, StringComparer.Ordinal).ToArray(),
-        AllowedResources = AllowedResources.Order(StringComparer.Ordinal).ToArray(),
+            a.Roles.Select(r => r.ToString()).Order(StringComparer.Ordinal).ToArray())).OrderBy(a => a.SubjectId, StringComparer.Ordinal).ToArray(),
+        AllowedResources.Order(StringComparer.Ordinal).ToArray(),
         ApproverSubjectId,
         MaxRequests,
         MaxTokens,
@@ -208,8 +205,7 @@ internal sealed record CharterDocument(
         PolicyDigest,
         FixtureDigest,
         ExpiresAt,
-        AllowsRemotePublish
-    });
+        AllowsRemotePublish));
 }
 
 // A deserialized project file cannot manufacture a confirmation. Only the trusted

@@ -61,13 +61,13 @@ public sealed class LiupeiTests
         Assert.Contains(f.Steps,s=>s.Rule=="R-19.5" && s.Changed);
         Assert.Contains(f.Steps,s=>s.Rule=="R-19.6" && s.Terms.SequenceEqual(["回头克"]));
         // R-20. Evidence is used for the run but never leaves it.
-        Assert.DoesNotContain("抢占",Wire.Text(f));
+        Assert.DoesNotContain("抢占",TestWire.Text(f));
     }
 
     [Fact]
     public void S33_SameTableGivesTheSameResult()
     {
-        Assert.Equal(Wire.Text(Run(AliasCase())),Wire.Text(Run(AliasCase())));
+        Assert.Equal(TestWire.Text(Run(AliasCase())),TestWire.Text(Run(AliasCase())));
     }
 
     [Fact]
@@ -291,7 +291,7 @@ public sealed class LiupeiTests
         {
             Asked.TrySetResult();
             await Release.Task.WaitAsync(token);
-            return new("",[new("graph-0",Contracts.Graph,Wire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))],new(1,1));
+            return new("",[new("graph-0",Contracts.Graph,TestWire.Text(new Contracts.ReadArgs(turn.Sources[0].Id)))],new(1,1));
         }
     }
 
@@ -382,7 +382,7 @@ public sealed class LiupeiTests
         // R-19.6. Back-edges follow table row order: row 7 (G->K1) precedes row 8 (U->K1), and K2's row 6 is excluded.
         Assert.Contains("表中第 7 条",Assert.Single(f.Checks));
         Assert.Contains("表中第 8 条",Assert.Single(f.Handed));
-        Assert.DoesNotContain("表中第 6 条",Wire.Text(f));
+        Assert.DoesNotContain("表中第 6 条",TestWire.Text(f));
 
         // Two branches sharing the same unknown direct edge report that edge once, not twice.
         var sharedUnknown=JsonNode.Parse("""
@@ -417,8 +417,8 @@ public sealed class LiupeiTests
             var outputs=turn.Messages.Where(l=>l.Role=="tool").ToArray();
             if (outputs.Length==0)
                 return Task.FromResult(new Completion("",[new("g0",Contracts.Graph,
-                    Wire.Text(new Contracts.ReadArgs(turn.Sources.First(s=>!s.Instruction).Id)))],new(10,5)));
-            var fact=JsonSerializer.Deserialize<MethodFact>(outputs[0].Content,Wire.Json)!;
+                    TestWire.Text(new Contracts.ReadArgs(turn.Sources.First(s=>!s.Instruction).Id)))],new(10,5)));
+            var fact=JsonSerializer.Deserialize<MethodFact>(outputs[0].Content,TestWire.Json)!;
             return Task.FromResult(new Completion("结论："+fact.Candidates[0].Action,[],new(20,10)));
         }
     }

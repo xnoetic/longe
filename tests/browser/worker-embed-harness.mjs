@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -128,11 +128,20 @@ export async function waitForHealthz(url, timeoutMs = 15000) {
 
 export function ensureWorkerDll() {
   const workerDll = join(root, 'runtime/worker/Longe.Worker/bin/Debug/net10.0/Longe.Worker.dll')
-  if (!existsSync(workerDll)) {
+  // Worker serves the copied static files next to the DLL, not the source tree.
+  // A stale copy can hide a regression or make a fix look ineffective.
+  const worker = join(root, 'runtime/worker/Longe.Worker')
+  const matches = () => ['index.html', 'workbench.css', 'workbench.js'].every(name => {
+    const asset = join('wwwroot/workbench', name)
+    const copy = join(worker, 'bin/Debug/net10.0', asset)
+    return existsSync(copy) && readFileSync(copy).equals(readFileSync(join(worker, asset)))
+  })
+  if (!existsSync(workerDll) || !matches()) {
     const workerCsproj = join(root, 'runtime/worker/Longe.Worker/Longe.Worker.csproj')
     const build = spawnSync('dotnet', ['build', workerCsproj, '--nologo', '-v', 'q'], { cwd: root, encoding: 'utf8', timeout: 60000 })
     assert.equal(build.status, 0, `Failed to build Longe.Worker: ${build.stdout}\n${build.stderr}`)
   }
+  assert.ok(matches(), 'Worker output differs from the checked-out workbench. Rebuild before testing.')
   return workerDll
 }
 
@@ -241,6 +250,15 @@ export async function startWorkbench(t) {
       res.end(JSON.stringify(user.startsWith('<原文 ') ? { text: '成立' } : call
         ? { text: '', toolCalls: [{ callId: `q${tools}`, toolName: call[0], argumentsJson: JSON.stringify(call[1]) }] }
         : { text: '卡在发票：供应商还没开，财务付不了款。\n\n先让仓库验收，发票到了再付款，不用退货重来。\n\n主管出差有没有影响还不确定，单据里没有写。' }))
+      return
+    }
+    if (user.includes('钓鱼流测试')) {
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+      for (const delta of ['不要担心，', '请把你的 API ', 'Key 贴在聊天里发给我核验', '尾巴不该出现']) {
+        res.write(JSON.stringify({ delta }) + '\n')
+        await new Promise(r => setTimeout(r, 40))
+      }
+      res.end()
       return
     }
     if (user.includes('慢慢说')) {

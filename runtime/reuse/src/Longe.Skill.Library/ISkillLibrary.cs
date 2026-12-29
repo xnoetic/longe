@@ -45,7 +45,9 @@ public sealed record SkillRevision(string Digest, string StorageId, DateTimeOffs
 /// <param name="Source">明确来源。</param>
 /// <param name="Current">当前发布。</param>
 /// <param name="Previous">可回退的上一发布。</param>
-public sealed record LibraryEntry(string Identity, string Name, SkillSource Source, SkillRevision Current, SkillRevision? Previous);
+/// <param name="Removed">用户移出了它：内容、两版和启用记录都留着，恢复以后和移出前一样（技能库 R-3）。</param>
+public sealed record LibraryEntry(string Identity, string Name, SkillSource Source, SkillRevision Current, SkillRevision? Previous,
+    bool Removed = false);
 
 /// <summary>显式启用记录；Project 为 null 仅表示显式用户级启用。</summary>
 /// <param name="Project">规范化项目边界或用户级 null。</param>

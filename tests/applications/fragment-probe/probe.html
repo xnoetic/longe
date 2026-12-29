@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>片段摸底</title>
+<style>
+/* Synthetic reading-fragment probe stylesheet for M15 #329.
+   Zero external URLs, zero @font-face, zero @import; follows Longe light/dark theme via data-theme. */
+:root {
+  --bg: #f6f4ee;
+  --paper: #fdfcf8;
+  --paper-edge: #e3dfd4;
+  --ink: #24221d;
+  --ink-2: #625d52;
+  --accent: #9c3824;
+  --mark-bg: rgba(156, 56, 36, 0.14);
+  --grid: #cfc9bc;
+  --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --sans: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+}
+:root[data-theme="dark"] {
+  --bg: #17201e;
+  --paper: #1e2826;
+  --paper-edge: #303f3c;
+  --ink: #e8ebe6;
+  --ink-2: #aeb8b2;
+  --accent: #d9b45a;
+  --mark-bg: rgba(217, 180, 90, 0.18);
+  --grid: #40524e;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 20px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 var(--sans);
+}
+header {
+  max-width: 780px;
+  margin: 0 auto 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+header h1 { margin: 0; font: 600 20px/1.3 var(--serif); }
+header [role="status"] { margin: 0 auto 0 0; font-size: 13px; color: var(--ink-2); }
+.bar-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px/1 var(--sans);
+  cursor: pointer;
+}
+.bar-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+main.page {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 28px 32px 40px;
+  background: var(--paper);
+  border: 1px solid var(--paper-edge);
+  border-radius: 8px;
+}
+.text {
+  font: 19px/2 var(--serif);
+  line-break: strict;
+}
+.text h2 { font: 600 1.25em/1.4 var(--serif); margin: 1.8em 0 0.7em; }
+.text h3 { font: 600 1.05em/1.4 var(--serif); margin: 1.5em 0 0.6em; }
+.text > :first-child { margin-top: 0; }
+.text p { margin: 0 0 1.3em; white-space: pre-line; text-align: justify; }
+.text .verse { font-size: 1.25em; font-weight: 600; line-height: 1.85; text-align: start; }
+.text .verse > span {
+  display: inline-block;
+  text-emphasis: open circle var(--accent);
+  text-emphasis-position: under right;
+}
+.text .note { font-size: 0.88em; color: var(--ink-2); padding-inline-start: 1.25em; }
+.text .note b { font-weight: 600; color: var(--ink); }
+.text .inote-raw { font-size: 0.85em; color: var(--ink-2); }
+.text .inote-pin { display: none; }
+.text mark {
+  color: inherit;
+  background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 2px no-repeat, var(--mark-bg);
+  padding-bottom: 0.1em;
+}
+.text .elision { color: var(--ink-2); user-select: none; }
+.text table { width: 100%; border-collapse: collapse; margin: 1.2em 0 1.6em; font-size: 0.85em; line-height: 1.75; }
+.text td { padding: 0.5em 0.65em; border: 1px solid var(--grid); vertical-align: top; }
+.text table.pair td { border: 0; border-bottom: 1px solid var(--paper-edge); }
+.text table.pair td:first-child { width: 1%; white-space: nowrap; font-weight: 600; padding-inline-end: 1.2em; }
+.text figure.case {
+  margin: 1.8em 0;
+  padding: 0.9em 0;
+  border-block: 3px double var(--grid);
+  font: 15px/1.5 var(--sans);
+}
+.text .pillars { display: flex; justify-content: center; }
+.text .pillar {
+  flex: 0 1 5rem;
+  display: grid;
+  justify-items: center;
+  border-inline-start: 1px solid var(--grid);
+}
+.text .pillar:first-child { border-inline-start: 0; }
+.text .when { font-size: 13px; color: var(--ink-2); }
+.text .pillar button, .text .luck button {
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 22px/1.2 var(--serif);
+  padding: 4px 6px;
+}
+.text .luck { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+.text .luck button { font-size: 15px; font-weight: 400; }
+.text .status { margin: 8px 0 0; text-align: center; font-size: 13px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>合成古籍片段摸底</h1>
+  <p id="status" role="status">准备中…</p>
+  <button type="button" class="bar-btn" id="mode-clean" aria-pressed="true">正常合成片段</button>
+  <button type="button" class="bar-btn" id="mode-sanitized" aria-pressed="false">恶意片段（白名单清洗）</button>
+</header>
+<main class="page">
+  <article id="reader" class="text" lang="zh-Hans"></article>
+</main>
+<script>
+// M15 #329 synthetic reading-fragment probe & reference whitelist sanitizer (no external data).
+const SYNTHETIC_FRAGMENT = [
+  '<h2 id="sec-1">第一卷 合成体例总纲</h2>',
+  '<p class="verse" data-at="0"><span>四时有序，</span><span>寒暑相推，</span><span>观其常理而知其变。</span></p>',
+  '<p class="note" data-at="20" data-author="yuanzhu" data-tone="zhu"><b>原注：</b>此系完全合成的示例正文，用于验证隔离页面内断句圈点、原注、夹注、表格与静态条目渲染。</p>',
+  '<h3 id="sec-1-1">一、正文与夹注</h3>',
+  '<p data-at="62">凡读合成样卷者，先明<mark>篇目纲要</mark><span class="inote" data-nid="n1" data-nlen="12"><span class="inote-raw">（此处为合成行内夹注示例）</span><button type="button" class="inote-pin" data-ui="1" aria-expanded="false" aria-label="展开原书夹注"></button></span>，次考前后文例，再以表格比对名实。</p>',
+  '<table class="pair"><tr><td data-at="108">纲目</td><td data-at="111">合成条目一，用于验证两栏细横线表格样式。</td></tr><tr><td data-at="131">条目</td><td data-at="134">合成条目二，确认正文字符偏移与标签剥除后一致。</td></tr></table>',
+  '<figure class="case" aria-label="合成样例四栏" lang="zh-Hans" data-case-at="157"><div class="pillars">' +
+    '<div class="pillar"><span class="when">甲</span><button type="button" disabled data-kind="stem">子<i></i></button><button type="button" disabled data-kind="branch">丑<i></i></button></div>' +
+    '<div class="pillar"><span class="when">乙</span><button type="button" disabled data-kind="stem">寅<i></i></button><button type="button" disabled data-kind="branch">卯<i></i></button></div>' +
+    '<div class="pillar"><span class="when">丙</span><button type="button" disabled data-kind="stem">辰<i></i></button><button type="button" disabled data-kind="branch">巳<i></i></button></div>' +
+    '<div class="pillar"><span class="when">丁</span><button type="button" disabled data-kind="stem">午<i></i></button><button type="button" disabled data-kind="branch">未<i></i></button></div>' +
+  '</div><div class="luck"><span class="when">序列</span><button type="button" disabled aria-pressed="false">示例一</button><button type="button" disabled aria-pressed="false">示例二</button></div><p class="status" aria-live="polite"></p></figure>',
+  '<p class="elision" title="此处有删节">……</p>'
+].join('\n')
+
+// Reference DOM whitelist sanitizer candidate for M15 #334.
+// Rebuilds nodes from scratch; drops scripts, styles, iframes, forms, SVG/MathML,
+// event handlers (on*), inline style, javascript:/data: URLs, and unlisted tags/attrs.
+const ALLOWED_TAGS = new Set([
+  'h2', 'h3', 'p', 'span', 'b', 'i', 'small', 'mark', 'br',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'figure', 'figcaption', 'div', 'button'
+])
+const DROP_SUBTREE_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math',
+  'template', 'noscript', 'form', 'input', 'textarea', 'select',
+  'link', 'meta', 'base', 'audio', 'video', 'source', 'img'
+])
+const ALLOWED_CLASSES = new Set([
+  'verse', 'note', 'comment', 'aside-note', 'note-body',
+  'inote', 'inote-raw', 'inote-pin', 'elision', 'pair',
+  'case', 'pillars', 'pillar', 'when', 'luck', 'status',
+  'lit', 'asked', 'cited'
+])
+const ALLOWED_ATTRS_BY_TAG = {
+  '*': new Set(['class', 'lang', 'dir', 'title', 'aria-label', 'aria-expanded', 'aria-pressed', 'aria-live']),
+  h2: new Set(['id']),
+  h3: new Set(['id']),
+  p: new Set(['data-at', 'data-author', 'data-tone']),
+  td: new Set(['data-at', 'colspan', 'rowspan']),
+  th: new Set(['colspan', 'rowspan']),
+  span: new Set(['data-nid', 'data-nlen']),
+  figure: new Set(['data-case-at']),
+  button: new Set(['type', 'disabled', 'data-ui', 'data-kind'])
+}
+const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
+const SAFE_INT = /^-?[0-9]{1,10}$/
+const SAFE_TOKEN = /^[A-Za-z0-9_-]{1,40}$/
+
+function sanitizeFragment(rawHtml) {
+  const parser = new DOMParser()
+  const parsed = parser.parseFromString(String(rawHtml ?? ''), 'text/html')
+  const frag = document.createDocumentFragment()
+
+  function walk(sourceNode, targetParent) {
+    for (const child of sourceNode.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        targetParent.appendChild(document.createTextNode(child.nodeValue || ''))
+        continue
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue
+      const tag = child.localName.toLowerCase()
+      if (DROP_SUBTREE_TAGS.has(tag)) continue
+      if (!ALLOWED_TAGS.has(tag)) {
+        // Unknown inline/container tag (e.g. <a>): unwrap safe text descendants, discard element & href/events.
+        walk(child, targetParent)
+        continue
+      }
+      const clean = document.createElement(tag)
+      const common = ALLOWED_ATTRS_BY_TAG['*']
+      const extra = ALLOWED_ATTRS_BY_TAG[tag]
+      for (const attr of child.attributes) {
+        const name = attr.name.toLowerCase()
+        if (name.startsWith('on') || name === 'style' || name === 'srcdoc') continue
+        if (!common.has(name) && !(extra && extra.has(name))) continue
+        const val = attr.value
+        if (name === 'class') {
+          const kept = val.split(/\s+/).filter(c => ALLOWED_CLASSES.has(c))
+          if (kept.length) clean.setAttribute('class', kept.join(' '))
+        } else if (name === 'id') {
+          if (SAFE_ID.test(val)) clean.setAttribute('id', val)
+        } else if (name === 'data-at' || name === 'data-case-at' || name === 'data-nlen') {
+          if (SAFE_INT.test(val)) clean.setAttribute(name, val)
+        } else if (name === 'data-author' || name === 'data-tone' || name === 'data-nid' || name === 'data-kind') {
+          if (SAFE_TOKEN.test(val)) clean.setAttribute(name, val)
+        } else if (name === 'data-ui') {
+          if (val === '1') clean.setAttribute('data-ui', '1')
+        } else if (name === 'type' && tag === 'button') {
+          clean.setAttribute('type', 'button')
+        } else if (name === 'disabled' && tag === 'button') {
+          clean.setAttribute('disabled', '')
+        } else if (name === 'colspan' || name === 'rowspan') {
+          if (/^[1-9][0-9]?$/.test(val)) clean.setAttribute(name, val)
+        } else {
+          clean.setAttribute(name, val)
+        }
+      }
+      if (tag === 'button') {
+        clean.setAttribute('type', 'button')
+        clean.setAttribute('disabled', '')
+      }
+      walk(child, clean)
+      targetParent.appendChild(clean)
+    }
+  }
+
+  walk(parsed.body, frag)
+  return frag
+}
+
+const reader = document.getElementById('reader')
+const statusEl = document.getElementById('status')
+const btnClean = document.getElementById('mode-clean')
+const btnSanitized = document.getElementById('mode-sanitized')
+
+function renderSanitized(html) {
+  reader.replaceChildren(sanitizeFragment(html))
+}
+
+function renderRawForProbe(html) {
+  reader.innerHTML = html
+}
+
+window.__probe = {
+  SYNTHETIC_FRAGMENT,
+  sanitizeFragment,
+  renderSanitized,
+  renderRawForProbe,
+  hits: [],
+  record(tag) { this.hits.push(tag) },
+  resetHits() { this.hits.length = 0 }
+}
+
+const paintTheme = theme => {
+  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+}
+if (window.Longe) {
+  paintTheme(window.Longe.theme)
+  window.addEventListener('longe:workspace', ({ detail }) => {
+    if (detail?.preferences?.theme) paintTheme(detail.preferences.theme)
+  })
+}
+
+btnClean.onclick = () => {
+  btnClean.setAttribute('aria-pressed', 'true')
+  btnSanitized.setAttribute('aria-pressed', 'false')
+  renderSanitized(SYNTHETIC_FRAGMENT)
+  statusEl.textContent = '已渲染合成片段'
+}
+btnSanitized.onclick = () => {
+  btnClean.setAttribute('aria-pressed', 'false')
+  btnSanitized.setAttribute('aria-pressed', 'true')
+  renderSanitized(SYNTHETIC_FRAGMENT + '<img src="data:," onerror="window.__probe.record(\'sanitized-onerror\')"><script>window.__probe.record("sanitized-script")<\/script>')
+  statusEl.textContent = '已按白名单清洗'
+}
+
+renderSanitized(SYNTHETIC_FRAGMENT)
+;(async () => {
+  if (window.Longe) {
+    try { await window.Longe.read() } catch {}
+    statusEl.textContent = '已打开'
+    window.Longe.ready()
+  } else {
+    statusEl.textContent = '独立模式'
+  }
+})()
+</script>
+</body>
+</html>

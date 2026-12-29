@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
@@ -87,7 +88,7 @@ internal static partial class ProjectPlan
     internal const string AmendGuide="当前任务绑定了冻结计划契约。若执行中发现原计划有误或确需正当偏离，可调用只读独占工具 "+AmendTool
         +"（必填 reason 偏离理由及修订后的契约字段），由用户在宿主受信确认页对照新旧差异后决定是否批准修订；修订绝不扩大访问权限。";
 
-    private sealed record RawPlanArgs(
+    internal sealed record RawPlanArgs(
         string Goal,
         JsonElement[] Criteria,
         string[] OutOfScope,
@@ -561,65 +562,67 @@ internal static partial class ProjectPlan
         return [..parts];
     }
 
-    private static object CriteriaItemSchema()=>new
+    private static JsonArray StrArr(params string[] values)=>new(values.Select(v=>(JsonNode)JsonValue.Create(v)!).ToArray());
+
+    private static JsonObject CriteriaItemSchema()=>new()
     {
-        type="object",
-        additionalProperties=false,
-        required=new[]{"text","mode"},
-        properties=new
+        ["type"]="object",
+        ["additionalProperties"]=false,
+        ["required"]=StrArr("text","mode"),
+        ["properties"]=new JsonObject
         {
-            text=new {type="string",description="具体可判对错的验收判据（鼓励含至少 1 条反例）"},
-            mode=new {type="string",@enum=new[]{"command","cold_review","manual"},description="核验方式：command（机器命令实测）、cold_review（独立冷复核）或 manual（人工核对）"},
-            verifyCommand=new {type="string",description="当 mode=command 时，绑定 verifyCommands 中对应的验证命令原文"}
+            ["text"]=new JsonObject { ["type"]="string", ["description"]="具体可判对错的验收判据（鼓励含至少 1 条反例）" },
+            ["mode"]=new JsonObject { ["type"]="string", ["enum"]=StrArr("command","cold_review","manual"), ["description"]="核验方式：command（机器命令实测）、cold_review（独立冷复核）或 manual（人工核对）" },
+            ["verifyCommand"]=new JsonObject { ["type"]="string", ["description"]="当 mode=command 时，绑定 verifyCommands 中对应的验证命令原文" }
         }
     };
 
-    internal static object Schema()=>new
+    internal static JsonObject Schema()=>new()
     {
-        type="function",
-        function=new
+        ["type"]="function",
+        ["function"]=new JsonObject
         {
-            name=Tool,
-            description="在项目计划模式下提交结构化计划契约草案（严格只读、独占当前步），供用户在宿主受信确认页核对并决定是否按选定权限执行。",
-            parameters=new
+            ["name"]=Tool,
+            ["description"]="在项目计划模式下提交结构化计划契约草案（严格只读、独占当前步），供用户在宿主受信确认页核对并决定是否按选定权限执行。",
+            ["parameters"]=new JsonObject
             {
-                type="object",
-                additionalProperties=false,
-                required=new[]{"goal","criteria","outOfScope","plannedFiles","verifyCommands"},
-                properties=new
+                ["type"]="object",
+                ["additionalProperties"]=false,
+                ["required"]=StrArr("goal","criteria","outOfScope","plannedFiles","verifyCommands"),
+                ["properties"]=new JsonObject
                 {
-                    goal=new {type="string",description="本次要达成的目标（1–2 句白话）"},
-                    criteria=new {type="array",description="三档结构化验收判据列表（1–20 项，也兼容纯字符串）",items=CriteriaItemSchema()},
-                    outOfScope=new {type="array",description="明确不碰的范围说明（可为空数组）",items=new {type="string"}},
-                    outOfScopePaths=new {type="array",description="明确禁止触碰的项目相对路径或目录前缀清单（可为空数组，供回合核对卡机械核对）",items=new {type="string"}},
-                    plannedFiles=new {type="array",description="预计新增或修改的项目相对路径清单（可为空数组）",items=new {type="string"}},
-                    verifyCommands=new {type="array",description="计划执行完成后拟运行的验证命令清单（可为空数组）",items=new {type="string"}}
+                    ["goal"]=new JsonObject { ["type"]="string", ["description"]="本次要达成的目标（1–2 句白话）" },
+                    ["criteria"]=new JsonObject { ["type"]="array", ["description"]="三档结构化验收判据列表（1–20 项，也兼容纯字符串）", ["items"]=CriteriaItemSchema() },
+                    ["outOfScope"]=new JsonObject { ["type"]="array", ["description"]="明确不碰的范围说明（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } },
+                    ["outOfScopePaths"]=new JsonObject { ["type"]="array", ["description"]="明确禁止触碰的项目相对路径或目录前缀清单（可为空数组，供回合核对卡机械核对）", ["items"]=new JsonObject { ["type"]="string" } },
+                    ["plannedFiles"]=new JsonObject { ["type"]="array", ["description"]="预计新增或修改的项目相对路径清单（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } },
+                    ["verifyCommands"]=new JsonObject { ["type"]="array", ["description"]="计划执行完成后拟运行的验证命令清单（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } }
                 }
             }
         }
     };
 
-    internal static object AmendSchema()=>new
+    internal static JsonObject AmendSchema()=>new()
     {
-        type="function",
-        function=new
+        ["type"]="function",
+        ["function"]=new JsonObject
         {
-            name=AmendTool,
-            description="在绑定冻结计划契约的执行轮中提交修订草案（严格只读、独占当前步，必填偏离理由），供用户在宿主受信确认页核对与原计划的差异；批准仅更新契约基准，绝不扩大访问权限。",
-            parameters=new
+            ["name"]=AmendTool,
+            ["description"]="在绑定冻结计划契约的执行轮中提交修订草案（严格只读、独占当前步，必填偏离理由），供用户在宿主受信确认页核对与原计划的差异；批准仅更新契约基准，绝不扩大访问权限。",
+            ["parameters"]=new JsonObject
             {
-                type="object",
-                additionalProperties=false,
-                required=new[]{"reason","goal","criteria","outOfScope","plannedFiles","verifyCommands"},
-                properties=new
+                ["type"]="object",
+                ["additionalProperties"]=false,
+                ["required"]=StrArr("reason","goal","criteria","outOfScope","plannedFiles","verifyCommands"),
+                ["properties"]=new JsonObject
                 {
-                    reason=new {type="string",description="为何需要修订原计划的客观理由（必填）"},
-                    goal=new {type="string",description="修订后的目标（1–2 句白话）"},
-                    criteria=new {type="array",description="修订后的三档结构化验收判据列表（1–20 项）",items=CriteriaItemSchema()},
-                    outOfScope=new {type="array",description="修订后的明确不碰范围说明（可为空数组）",items=new {type="string"}},
-                    outOfScopePaths=new {type="array",description="修订后的禁止触碰相对路径或目录前缀清单（可为空数组）",items=new {type="string"}},
-                    plannedFiles=new {type="array",description="修订后的预计改动项目相对路径清单（可为空数组）",items=new {type="string"}},
-                    verifyCommands=new {type="array",description="修订后的验证命令清单（可为空数组）",items=new {type="string"}}
+                    ["reason"]=new JsonObject { ["type"]="string", ["description"]="为何需要修订原计划的客观理由（必填）" },
+                    ["goal"]=new JsonObject { ["type"]="string", ["description"]="修订后的目标（1–2 句白话）" },
+                    ["criteria"]=new JsonObject { ["type"]="array", ["description"]="修订后的三档结构化验收判据列表（1–20 项）", ["items"]=CriteriaItemSchema() },
+                    ["outOfScope"]=new JsonObject { ["type"]="array", ["description"]="修订后的明确不碰范围说明（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } },
+                    ["outOfScopePaths"]=new JsonObject { ["type"]="array", ["description"]="修订后的禁止触碰相对路径或目录前缀清单（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } },
+                    ["plannedFiles"]=new JsonObject { ["type"]="array", ["description"]="修订后的预计改动项目相对路径清单（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } },
+                    ["verifyCommands"]=new JsonObject { ["type"]="array", ["description"]="修订后的验证命令清单（可为空数组）", ["items"]=new JsonObject { ["type"]="string" } }
                 }
             }
         }

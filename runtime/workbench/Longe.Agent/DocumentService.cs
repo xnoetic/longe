@@ -61,12 +61,10 @@ internal sealed record Proposal(ProjectFile File,DocumentBytes Bytes,DocumentFac
     }
 
     private static string Stamp(DeskBinding app,Conversation s,AccessGrant grant,string operation,
-        ProjectFile file,string digest,DateTimeOffset until)=>Wire.Digest(new
-    {
-        actor="local-owner",app.Identity,app.Generation,app.PackageHash,app.EditorVersion,s.Workspace,
+        ProjectFile file,string digest,DateTimeOffset until)=>Wire.Digest(new ProposalStampPayload(
+        "local-owner",app.Identity,app.Generation,app.PackageHash,app.EditorVersion,s.Workspace,
         grant.Revision,s.Id,s.Task,operation,grant.TargetId,file.Name,file.RootIdentity,file.Parent,
-        file.Version,file.Digest,after=digest,until
-    });
+        file.Version,file.Digest,digest,until));
 
     internal void Verify(DeskBinding app,Conversation session,AccessGrant grant,DateTimeOffset now)
     {
@@ -82,9 +80,9 @@ internal sealed record Proposal(ProjectFile File,DocumentBytes Bytes,DocumentFac
 // identical file contents cannot. Different sessions share the exclusion record for the target.
 internal sealed class DocumentService(string store,string identity,TimeProvider time)
 {
-    private sealed record Reservation(int Format,string Owner,string Operation,string Binding,string Target);
-    private sealed record Proof(Reservation Claim,string Before,string After,string PublishedIdentity,DateTimeOffset At);
-    private sealed record SealedProof(Proof Proof,string Digest);
+    internal sealed record Reservation(int Format,string Owner,string Operation,string Binding,string Target);
+    internal sealed record Proof(Reservation Claim,string Before,string After,string PublishedIdentity,DateTimeOffset At);
+    internal sealed record SealedProof(Proof Proof,string Digest);
     private readonly string root=Wire.Absolute(store);
     internal Action<string>? Fault { get; init; }
 
@@ -114,12 +112,12 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
     {
         try
         {
-            var claim=JsonSerializer.Deserialize<Reservation>(Wire.Read(path,4096),Wire.Json);
+            var claim=JsonSerializer.Deserialize(Wire.Read(path,4096),AgentJsonContext.Strict.Reservation);
             if (claim is not {Format:1} || claim.Owner!=identity || claim.Target!=target ||
                 !Wire.ValidId(claim.Operation)) return false;
             var receipt=Path.Combine(root,claim.Operation+".proof");
             if (LocalPathProbe.InspectKind(receipt)!=LocalPathEntryKind.RegularFile) return false;
-            var data=JsonSerializer.Deserialize<SealedProof>(Wire.Read(receipt,8192),Wire.Json);
+            var data=JsonSerializer.Deserialize(Wire.Read(receipt,8192),AgentJsonContext.Strict.SealedProof);
             return data?.Proof?.Claim==claim && data.Proof.PublishedIdentity is {Length:64} &&
                 Wire.Digest(data.Proof)==data.Digest;
         }
@@ -130,7 +128,7 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
     {
         OwnerOnlyPath.EnsureDirectory(root);
         Available(fact);
-        try { Wire.Write(Pending(fact),JsonSerializer.SerializeToUtf8Bytes(Claim(fact),Wire.Json),true); }
+        try { Wire.Write(Pending(fact),JsonSerializer.SerializeToUtf8Bytes(Claim(fact),AgentJsonContext.Strict.Reservation),true); }
         catch (AtomicFileExpectationException) { throw new DeskError("RESULT_UNKNOWN"); }
     }
 
@@ -140,14 +138,14 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
         var path=Pending(fact);
         if (LocalPathProbe.InspectKind(path)==null) return;
         var original=OwnerOnlyPath.CaptureFile(path,false);
-        if (JsonSerializer.Deserialize<Reservation>(Wire.Read(path,4096),Wire.Json)!=Claim(fact)) return;
+        if (JsonSerializer.Deserialize(Wire.Read(path,4096),AgentJsonContext.Strict.Reservation)!=Claim(fact)) return;
         OwnerOnlyPath.DeleteFileStrict(path,original);
     }
 
     internal bool Proven(DocumentFact fact)
     {
         if (!Valid(fact) || LocalPathProbe.InspectKind(Receipt(fact))!=LocalPathEntryKind.RegularFile) return false;
-        var data=JsonSerializer.Deserialize<SealedProof>(Wire.Read(Receipt(fact),8192),Wire.Json);
+        var data=JsonSerializer.Deserialize(Wire.Read(Receipt(fact),8192),AgentJsonContext.Strict.SealedProof);
         return data?.Proof?.Claim==Claim(fact) && data.Proof.After==fact.After && data.Proof.Before==fact.Before &&
             data.Proof.PublishedIdentity.Length==64 && Wire.Digest(data.Proof)==data.Digest;
     }
@@ -215,7 +213,7 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
             OwnerOnlyPath.ValidateFile(file.Path,capture.Receipt.Identity,false);
             var proof=new Proof(Claim(fact),fact.Before,fact.After,
                 OwnerOnlyPath.DescribeIdentity(capture.Receipt.Identity),time.GetUtcNow());
-            Wire.Write(Receipt(fact),JsonSerializer.SerializeToUtf8Bytes(new SealedProof(proof,Wire.Digest(proof)),Wire.Json),true);
+            Wire.Write(Receipt(fact),JsonSerializer.SerializeToUtf8Bytes(new SealedProof(proof,Wire.Digest(proof)),AgentJsonContext.Strict.SealedProof),true);
             Fault?.Invoke("receipt");
             Move(OperationCommand.ProvePublished,"receipt");
             Release(fact);

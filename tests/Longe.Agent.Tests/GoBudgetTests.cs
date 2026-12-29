@@ -23,7 +23,7 @@ public sealed partial class GoContractTests
         await using var t=new TestSession();
         GoLedger Open()=>new(Path.Combine(t.Root,"allowance"),t.App.Identity,TimeProvider.System);
         var session=Wire.Id();
-        var conversation=Wire.Digest(new {session});
+        var conversation=TestWire.Digest(new {session});
         const string a=GoClient.First,b=GoClient.Second;
         int charges=0;
         var jobs=new HashSet<string>();
@@ -73,7 +73,7 @@ public sealed partial class GoContractTests
         Assert.Equal(18,jobs.Count);
         Assert.Equal(90,charges);
         Assert.Throws<DeskError>(()=>Arm("regression",a));
-        var totals=JsonSerializer.SerializeToElement(Open().Summary(),Wire.Json);
+        var totals=JsonSerializer.SerializeToElement(Open().Summary(),TestWire.Json);
         Assert.Equal(90,totals.GetProperty("requests").GetInt32());
         Assert.Equal(659456,totals.GetProperty("input").GetInt32());
         Assert.Equal(164864,totals.GetProperty("output").GetInt32());
@@ -106,7 +106,7 @@ public sealed partial class GoContractTests
         Assert.Equal("BILLING",Assert.Throws<DeskError>(()=>Open().Settle(job,hold,bad,"settled")).Code);
         Assert.Throws<DeskError>(()=>Open().RequireSettled());
         Assert.Equal("UNSETTLED",Assert.Throws<DeskError>(()=>Open().Reserve(job,session,1)).Code);
-        var summary=JsonSerializer.SerializeToElement(Open().Summary(),Wire.Json);
+        var summary=JsonSerializer.SerializeToElement(Open().Summary(),TestWire.Json);
         Assert.Equal(1234,summary.GetProperty("input").GetInt32());
         Assert.Equal(hold.ReservedPoints,summary.GetProperty("points").GetDecimal());
     }
@@ -118,7 +118,7 @@ public sealed partial class GoContractTests
         await using var t=new TestSession();
         GoLedger Open()=>new(Path.Combine(t.Root,"closing"),t.App.Identity,TimeProvider.System);
         var session=Wire.Id();
-        var conversation=Wire.Digest(new {session});
+        var conversation=TestWire.Digest(new {session});
         var first=Permit("smokeA",GoClient.First,session);
         var hold=Open().Reserve(first,conversation,2048);
         foreach (var number in new[]{0,2,-1})
@@ -129,7 +129,7 @@ public sealed partial class GoContractTests
         Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Open().CloseAtReserve(1)).Code);
         // A late answer cannot replace the owner's decision.
         Assert.Equal("UNSETTLED",Assert.Throws<DeskError>(()=>Open().Settle(first,hold,Full(hold),"settled")).Code);
-        var totals=JsonSerializer.SerializeToElement(Open().Summary(),Wire.Json);
+        var totals=JsonSerializer.SerializeToElement(Open().Summary(),TestWire.Json);
         Assert.False(totals.GetProperty("blocked").GetBoolean());
         Assert.Equal(2048,totals.GetProperty("input").GetInt32());
         Assert.Equal(512,totals.GetProperty("output").GetInt32());
@@ -146,7 +146,7 @@ public sealed partial class GoContractTests
         var next=Open().Reserve(normal,conversation,1);
         Open().Settle(normal,next,Full(next),"settled");
         Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Open().CloseAtReserve(2)).Code);
-        Assert.Equal("assumed",JsonSerializer.SerializeToElement(Open().Summary(),Wire.Json)
+        Assert.Equal("assumed",JsonSerializer.SerializeToElement(Open().Summary(),TestWire.Json)
             .GetProperty("attempts")[0].GetProperty("state").GetString());
     }
 

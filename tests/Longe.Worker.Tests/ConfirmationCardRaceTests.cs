@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Policy;
 
 namespace Longe.Worker.Tests;
@@ -70,6 +71,97 @@ public sealed class ConfirmationCardRaceTests
             approved = true,
             payloadSha256 = sha
         });
+
+    [Theory]
+    [InlineData("relax")]
+    [InlineData("tighten")]
+    [InlineData("during")]
+    [InlineData("dispatch")]
+    [InlineData("escaped")]
+    [InlineData("object")]
+    [InlineData("conflict")]
+    [InlineData("forbidden")]
+    [InlineData("warn")]
+    [InlineData("off")]
+    public async Task A22_ConfirmedWriteScreensReplyWithoutChangingOutcome(string scenario)
+    {
+        var c = await StartAsync(endpoint: scenario == "forbidden" ? "/mcp/write-forbidden" : "/mcp/write-doc");
+        await using var mcp = c.Mcp;
+        await using var host = c.Host;
+        async Task ProfileAsync(string mode)
+        {
+            using var response = await host.SendAsync(HttpMethod.Post, $"/admin/v1/tenants/{Tenant}/profiles/default/publish",
+                c.AdminToken, new { phishingDefenseMode = mode, allowedModelAliases = new[] { "internal-default" },
+                    enabledToolNames = new[] { "mcp_update_doc" } });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        const string target = "doc/22";
+        const string unsafeText = MockEnterpriseMcpServer.UnsafeReply;
+        const string marker = "CARD_RESPONSE_MARKER";
+        mcp.SetDocumentVersion(target, "v1");
+        if (scenario == "object")
+            mcp.WriteLabel = unsafeText;
+        else
+            mcp.WriteResult = scenario switch
+            {
+                "escaped" => JsonSerializer.Serialize(new { result = new[] { unsafeText } }),
+                "warn" => MockEnterpriseMcpServer.RiskyReply,
+                _ => unsafeText
+            };
+        var initiallyOff = scenario is "tighten" or "during" or "dispatch" or "off";
+        await ProfileAsync(initiallyOff ? "off" : "warnConfirm");
+        var (id, sha, seq) = await RequestCardAsync(c, """{"targetRef":"doc/22","expectedVersion":"v1"}""", "card-screen");
+        if (scenario is "relax" or "tighten" or "dispatch")
+            await ProfileAsync(scenario == "relax" ? "off" : "block");
+        if (scenario == "conflict") mcp.SetDocumentVersion(target, unsafeText);
+        HttpResponseMessage response;
+        if (scenario is "during" or "dispatch")
+        {
+            var (entered, release) = mcp.ArmWriteHold();
+            var pending = ApproveAsync(c, id, sha);
+            try
+            {
+                await entered.WaitAsync(TimeSpan.FromSeconds(20));
+                await ProfileAsync(scenario == "during" ? "block" : "off");
+            }
+            finally { release.TrySetResult(); }
+            response = await pending;
+        }
+        else response = await ApproveAsync(c, id, sha);
+        using var reply = response;
+        var forbidden = scenario == "forbidden";
+        var conflict = scenario == "conflict";
+        var done = !forbidden && !conflict;
+        Assert.Equal(forbidden ? HttpStatusCode.Forbidden : conflict ? HttpStatusCode.Conflict : HttpStatusCode.OK, reply.StatusCode);
+        var decision = (await host.Store.GetDecisionByIdAsync(id))!;
+        Assert.Equal(forbidden ? "failed" : conflict ? "version_conflict" : "completed", decision.Status);
+        var entries = await host.Store.GetEntriesAsync(c.SessionId, 0);
+        var audits = await host.Store.ListAuditLogsAsync(Tenant, 50);
+        var surfaces = await reply.Content.ReadAsStringAsync() + JsonSerializer.Serialize(new { decision, entries, audits });
+        if (done)
+        {
+            var frames = await host.ReadSseUntilAsync(c.DataToken, c.SessionId, seq, f => f.EventType == "decision.completed");
+            surfaces += JsonSerializer.Serialize(frames);
+            var result = Assert.Single(entries, e => e.Kind == "tool_result");
+            Assert.Equal(scenario switch
+            {
+                "warn" => CredentialPhishingScreener.InboundToolWarningPrefix + "\n" + MockEnterpriseMcpServer.RiskyReply,
+                "off" => unsafeText,
+                _ => CredentialPhishingScreener.InboundToolBlockReplacement
+            }, result.Content);
+            Assert.Equal(SensitivityLevel.Internal, (await host.Store.GetSessionByIdAsync(c.SessionId))!.WatermarkLevel);
+        }
+        if (conflict) Assert.Single(entries, e => e.Kind == "confirmation_requested");
+        if (scenario != "off")
+        {
+            Assert.DoesNotContain(marker, surfaces, StringComparison.Ordinal);
+            Assert.Contains(audits, a => a.Action == (scenario == "warn" ? "phishing.tool_warning" : "phishing.tool_blocked"));
+        }
+        using var duplicate = await ApproveAsync(c, id, sha);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal(done ? 1 : 0, mcp.GetDocumentWriteCount(target));
+    }
 
     // R-2 §3, A-11: Two concurrent approvals of the same card -> exactly one enterprise write.
     [Fact]

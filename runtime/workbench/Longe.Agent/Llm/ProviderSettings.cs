@@ -22,10 +22,10 @@ internal sealed class ProviderSettings
 {
     internal const int MaxRoutes=32, MaxModels=512;
     private static readonly string[] ProfileKeys=["kind","displayName","api","baseUrl","baseURL","headers","models",
-        "modelMap","defaultMaxOutputTokens","defaultContextWindow","compat","modelCompat","retryPolicy",
+        "modelMap","defaultMaxOutputTokens","defaultContextWindow","defaultMaxImageDimension","compat","modelCompat","retryPolicy",
         "suspended","disabledModels","modelVisibility","egressTrustLevel"];
     private static readonly string[] ModelKeys=["id","name","description","contextWindow","maxTokens",
-        "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended","defaultEnabled"];
+        "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended","defaultEnabled","maxImageDimension"];
     private static readonly string[] TemplateModelKeys=[..ModelKeys,"compat"];
     private static readonly string[] CredentialKeys=["apiKey","apiKeyEnv","credentialId","credentialRecordKey","key","token"];
 
@@ -113,7 +113,7 @@ internal sealed class ProviderSettings
             chosen["reasoningEffort"]=Default.ReasoningEffort==null ? null : JsonValue.Create(Default.ReasoningEffort);
             root["default"]=chosen;
         }
-        return JsonSerializer.SerializeToUtf8Bytes(root,new JsonSerializerOptions {WriteIndented=true});
+        return JsonSerializer.SerializeToUtf8Bytes(root,AgentJsonContext.Indented.JsonObject);
     }
 
     internal ProviderSettings With(string route,JsonObject? profile)
@@ -216,6 +216,7 @@ internal sealed class ProviderSettings
         }
         var contextWindow=Count("defaultContextWindow",100_000_000);
         var maxOutput=Count("defaultMaxOutputTokens",10_000_000);
+        var defaultMaxImageDimension=ParseImageDimension(node,"defaultMaxImageDimension","route "+route);
         IReadOnlyList<ModelDescriptor>? models=null;
         if (node.TryGetProperty("models",out var list))
         {
@@ -298,6 +299,7 @@ internal sealed class ProviderSettings
             Suspended=suspended,DisabledModels=disabled,ModelVisibility=visibility,
             Route=route,DisplayName=Text(node,"displayName",route),Kind=kind,Api=api,BaseUrl=baseUrl,Headers=headers,
             Models=models,ModelMap=map,DefaultContextWindow=contextWindow,DefaultMaxOutputTokens=maxOutput,
+            DefaultMaxImageDimension=defaultMaxImageDimension,
             Compat=node.TryGetProperty("compat",out var c) ? LlmCompat.Parse(c,route) : null,
             ModelCompat=modelCompat,MaxRetries=retries,Template=template?.Id,EgressTrustLevel=egressTrust,
             Fingerprint=Wire.Hash(Wire.Utf8.GetBytes(connection.ToJsonString()))
@@ -323,6 +325,16 @@ internal sealed class ProviderSettings
         if (!node.TryGetProperty(name,out var v)) return null;
         return v.ValueKind==JsonValueKind.String && v.GetString() is {Length:>0 and <=2048} s && !s.Any(char.IsControl) ? s :
             throw Invalid(where+" "+name+" must be a non-empty string");
+    }
+
+    /// <summary>D-114 (#304): optional single-side pixel limit must be an integer within [64, 8192].</summary>
+    internal static int? ParseImageDimension(JsonElement node,string name,string where)
+    {
+        if (!node.TryGetProperty(name,out var v)) return null;
+        return v.ValueKind==JsonValueKind.Number && v.TryGetInt32(out var n) &&
+            n>=Attachments.MinImageDimension && n<=Attachments.MaxSide
+            ? n
+            : throw Invalid($"{where} {name} must be an integer between {Attachments.MinImageDimension} and {Attachments.MaxSide}");
     }
 
     /// <summary>Model entry of a route or template. Missing capacities stay 0 until the route fills them.</summary>
@@ -361,10 +373,11 @@ internal sealed class ProviderSettings
             JsonValueKind.True=>true,JsonValueKind.False=>false,
             _=>throw Invalid(where+"/"+id+" defaultEnabled must be a boolean")
         });
+        var maxImageDimension=ParseImageDimension(m,"maxImageDimension",where+"/"+id);
         return new ModelDescriptor(id,Number("contextWindow"),Number("maxTokens"),input,efforts)
         {
             Name=Text(m,"name",where) ?? id,Description=Text(m,"description",where),DefaultReasoningEffort=preferred,
-            DefaultEnabled=defaultEnabled
+            DefaultEnabled=defaultEnabled,MaxImageDimension=maxImageDimension
         };
     }
 }

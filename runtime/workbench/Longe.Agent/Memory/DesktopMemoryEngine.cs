@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 
@@ -60,9 +61,17 @@ internal sealed class DesktopMemoryClusterMerger(IModel model, string sessionId)
             Tools: [],
             Executor: "longe") { CacheRetryWatermark = clusterMaxSensitivity };
 
-        var reply = await model.BeginAsync(turn, _ => { }, ct).ConfigureAwait(false);
+        var size = model.Measure(turn);
+        if (size < 0 || size > model.Profile.MaxInput ||
+            model.Profile.Capacity > 0 && (long)size + model.Profile.Reserve > model.Profile.Capacity)
+            throw new DeskError("CAPACITY");
+        model.Preflight(turn);
+        ct.ThrowIfCancellationRequested();
+        var reply = await model.BeginAsync(turn, _ => { }, ct).WaitAsync(ct).ConfigureAwait(false);
         var merged = reply.Text?.Trim();
-        return string.IsNullOrWhiteSpace(merged) ? null : merged;
+        if (reply.Calls.Length != 0 || string.IsNullOrWhiteSpace(merged) || MemoryProvenanceGate.ExceedsContentLimit(merged))
+            throw new DeskError("MODEL_ERROR");
+        return merged;
     }
 }
 
@@ -92,62 +101,62 @@ internal static class DesktopMemoryTools
         string Query,
         int? Limit = null);
 
-    internal static object? Schema(string name) => name switch
+    internal static JsonObject? Schema(string name) => name switch
     {
-        SaveMemory => new
+        SaveMemory => new JsonObject
         {
-            type = "function",
-            function = new
+            ["type"] = "function",
+            ["function"] = new JsonObject
             {
-                name = SaveMemory,
-                description = "直存一条用户亲口键入的个人记忆（用户消息开头带有 [sourceSeq=N] 标记；程序会按空白归一化逐字核对 sourceSeq 对应的用户原话，工具输出或改写内容会被 422 拒收）。",
-                parameters = new
+                ["name"] = SaveMemory,
+                ["description"] = "直存一条用户亲口键入的个人记忆（用户消息开头带有 [sourceSeq=N] 标记；程序会按空白归一化逐字核对 sourceSeq 对应的用户原话，工具输出或改写内容会被 422 拒收）。",
+                ["parameters"] = new JsonObject
                 {
-                    type = "object",
-                    properties = new
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
                     {
-                        content = new { type = "string", description = "必须逐字出自 sourceSeq 用户原话的片段（不含 [sourceSeq=N] 前缀）" },
-                        sourceSeq = new { type = "integer", minimum = 1, description = "当前会话用户消息前缀 [sourceSeq=N] 中的正整数序号 N" },
-                        category = new { type = "string", @enum = new[] { "preference", "context", "lesson", "status" }, description = "记忆类别，默认 preference" },
-                        scope = new { type = "string", @enum = new[] { "global", "project" }, description = "global（全局个人）或 project（当前绑定项目）" }
+                        ["content"] = new JsonObject { ["type"] = "string", ["description"] = "必须逐字出自 sourceSeq 用户原话的片段（不含 [sourceSeq=N] 前缀）" },
+                        ["sourceSeq"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["description"] = "当前会话用户消息前缀 [sourceSeq=N] 中的正整数序号 N" },
+                        ["category"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("preference", "context", "lesson", "status"), ["description"] = "记忆类别，默认 preference" },
+                        ["scope"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("global", "project"), ["description"] = "global（全局个人）或 project（当前绑定项目）" }
                     },
-                    required = new[] { "content", "sourceSeq" },
-                    additionalProperties = false
+                    ["required"] = new JsonArray("content", "sourceSeq"),
+                    ["additionalProperties"] = false
                 }
             }
         },
-        ProposeMemory => new
+        ProposeMemory => new JsonObject
         {
-            type = "function",
-            function = new
+            ["type"] = "function",
+            ["function"] = new JsonObject
             {
-                name = ProposeMemory,
-                description = "提交一条「建议记住」待确认记忆（适合多轮归纳结论、项目排障经验或避坑清单；写入待确认队列，不会自动注入，需经用户显式点击记住后生效）。",
-                parameters = new
+                ["name"] = ProposeMemory,
+                ["description"] = "提交一条「建议记住」待确认记忆（适合多轮归纳结论、项目排障经验或避坑清单；写入待确认队列，不会自动注入，需经用户显式点击记住后生效）。",
+                ["parameters"] = new JsonObject
                 {
-                    type = "object",
-                    properties = new
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
                     {
-                        content = new { type = "string", description = "拟建议用户记住的简明正文" },
-                        category = new { type = "string", @enum = new[] { "preference", "context", "lesson", "status" }, description = "记忆类别，默认 lesson" },
-                        scope = new { type = "string", @enum = new[] { "global", "project" }, description = "global 或 project（当前绑定项目）" },
-                        sourceSeqs = new { type = "array", items = new { type = "integer", minimum = 1 }, description = "来源消息序号列表" },
-                        reason = new { type = "string", description = "为什么建议记住这条内容" }
+                        ["content"] = new JsonObject { ["type"] = "string", ["description"] = "拟建议用户记住的简明正文" },
+                        ["category"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("preference", "context", "lesson", "status"), ["description"] = "记忆类别，默认 lesson" },
+                        ["scope"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("global", "project"), ["description"] = "global 或 project（当前绑定项目）" },
+                        ["sourceSeqs"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["description"] = "来源消息序号列表" },
+                        ["reason"] = new JsonObject { ["type"] = "string", ["description"] = "为什么建议记住这条内容" }
                     },
-                    required = new[] { "content", "reason" },
-                    additionalProperties = false
+                    ["required"] = new JsonArray("content", "reason"),
+                    ["additionalProperties"] = false
                 }
             }
         },
-        SearchPastSessions => new
+        SearchPastSessions => new JsonObject
         {
-            type = "function",
-            function = new
+            ["type"] = "function",
+            ["function"] = new JsonObject
             {
-                name = SearchPastSessions,
-                description = PastSessionSearchToolContract.Description,
+                ["name"] = SearchPastSessions,
+                ["description"] = PastSessionSearchToolContract.Description,
                 // R-6 §2 / A-10: Strict schema exposing ONLY (query, limit?) — NEVER cross-project or cross-client flags!
-                parameters = JsonSerializer.Deserialize<JsonElement>(PastSessionSearchToolContract.ParametersJsonSchema)
+                ["parameters"] = JsonNode.Parse(PastSessionSearchToolContract.ParametersJsonSchema)!.AsObject()
             }
         },
         _ => null
@@ -269,8 +278,8 @@ internal sealed class DesktopMemoryEngine : IDisposable
         Consolidator = new MemoryConsolidator(Store, clusterMerger: null, timeProvider: clock);
     }
 
-    internal MemoryConsolidator CreateConsolidator(IConsolidationClusterMerger? merger) =>
-        merger is null ? Consolidator : new MemoryConsolidator(Store, merger, clock);
+    internal MemoryConsolidator CreateConsolidator(IConsolidationClusterMerger? merger, IConsolidationBoundary boundary) =>
+        new(Store, merger, clock) { Boundary = boundary };
 
     internal static string LocalTimeZoneId()
     {

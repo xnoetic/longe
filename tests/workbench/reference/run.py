@@ -21,7 +21,7 @@ ROOT = HERE.parents[2]
 LOCK = json.loads((HERE.parent / "baselines.json").read_bytes())
 REVISION = LOCK["dsh"]
 # Sorted relative filename -> unmodified git blob id for the selected tree.
-TREE = "1b42261b8b1de1e9aab4dcd108448c9f04ba1c427067ee00c5c007dcefd292bc"
+TREE = "57221e51503449842aeb3f87e928a7a74f6a0b2574106e76249b5d8ad7832524"
 CACHE = ROOT / "artifacts/dsh-acceptance"
 SOURCE = CACHE / "source"
 RUNNER = CACHE / "runner"
@@ -52,7 +52,7 @@ def verify_source():
         data = path.read_bytes()
         found[str(relative)] = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
     tree = hashlib.sha256(json.dumps(found, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    if len(found) != 14686 or tree != TREE:
+    if len(found) != 15037 or tree != TREE:
         raise ValueError("Wrong DSH content, use a fresh ignored artifacts/dsh-acceptance directory")
     for filename in json.loads((HERE / "counts.longe.json").read_bytes()):
         if found.get(filename) != LOCK["dshFiles"][filename]:
@@ -90,9 +90,21 @@ def runtimes():
         raise ValueError("Use the DSH Node engine ^24.22.3 or >=26.13.1")
     # The full source lane needs a local outbound filter. The normal, small
     # reference and the Longe side of these cases also run without this lane.
-    if sys.platform != "darwin" or not Path("/usr/bin/sandbox-exec").exists():
-        raise ValueError("This launcher currently enforces loopback-only traffic on macOS")
+    if not loopback_only():
+        raise ValueError("Loopback-only traffic needs sandbox-exec on macOS or bwrap on Linux")
     return node, actual
+
+
+def loopback_only():
+    """The command prefix that keeps the original suites off the network, or nothing when this machine has none."""
+    if sys.platform == "darwin" and Path("/usr/bin/sandbox-exec").exists():
+        return ["/usr/bin/sandbox-exec", "-p",
+                '(version 1)(allow default)(deny network-outbound (remote tcp))(deny network-outbound (remote udp))'
+                '(allow network-outbound (remote tcp "localhost:*"))']
+    if sys.platform == "linux" and shutil.which("bwrap"):
+        # A new network namespace has its own loopback interface and no route out.
+        return [shutil.which("bwrap"), "--dev-bind", "/", "/", "--unshare-net", "--die-with-parent", "--"]
+    return []
 
 
 def isolated(node, home):
@@ -109,10 +121,12 @@ def prepare(node):
     if modules.is_symlink():
         raise ValueError("Unexpected runner link")
     # No real profile, credential settings, npm lifecycle scripts or paid inference.
+    # Only the download needs the machine's extra trusted roots, e.g. behind a company proxy.
+    trusted = {key: os.environ[key] for key in ("NODE_EXTRA_CA_CERTS",) if key in os.environ}
     with tempfile.TemporaryDirectory(dir=CACHE) as home:
         subprocess.run(["npm", "ci", "--ignore-scripts", "--legacy-peer-deps", "--no-fund", "--no-audit",
                         "--registry=https://registry.npmjs.org", "--maxsockets=5", "--fetch-retries=2"],
-                       cwd=RUNNER, env=isolated(node, home), check=True, timeout=600)
+                       cwd=RUNNER, env=isolated(node, home) | trusted, check=True, timeout=600)
     link = SOURCE / "node_modules"
     if not link.exists():
         link.symlink_to(modules, target_is_directory=True)
@@ -129,18 +143,21 @@ def prepare(node):
                 continue
             if not (modules / name).exists():
                 (modules / name).symlink_to(path.parent, target_is_directory=True)
-    arch = {"arm64": "arm64", "x86_64": "x64"}[platform.machine()]
-    addon = scope / ("node-addon-system-darwin-" + arch)
-    (addon / "bin").mkdir(parents=True, exist_ok=True)
+    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}[platform.machine()]
+    addon = scope / f"node-addon-system-{sys.platform}-{arch}"
+    # The upstream loader looks for the C library's own directory on Linux only.
+    linux = sys.platform == "linux"
+    binary = addon / "bin" / ("glibc" if linux else "") / "system.node"
+    binary.parent.mkdir(parents=True, exist_ok=True)
     (addon / "package.json").write_text(json.dumps({"name": "@deepseek-ai/" + addon.name}))
     headers = next((p for p in [Path(node).resolve().parents[1] / "include/node",
                                 Path("/opt/homebrew/include/node"), Path("/usr/local/include/node")]
                     if (p / "node_api.h").exists()), None)
     if not headers:
         raise ValueError("Node-API headers are required for the native flock tests")
-    subprocess.run(["clang", "-bundle", "-undefined", "dynamic_lookup", "-I" + str(headers),
-                    str(SOURCE / "native/system/packages/entry/src/flock.c"), "-o", str(addon / "bin/system.node")],
-                   check=True)
+    compiler = ["cc", "-shared", "-fPIC"] if linux else ["clang", "-bundle", "-undefined", "dynamic_lookup"]
+    subprocess.run([*compiler, "-I" + str(headers), str(SOURCE / "native/system/packages/entry/src/flock.c"),
+                    "-o", str(binary)], check=True)
     print("Prepared verified DSH source files", REVISION, TREE)
 
 
@@ -173,11 +190,9 @@ def run(node, version):
         shutil.copyfile(src, dst)
     shutil.copyfile(HERE / "build-holder.mjs", RUNNER / "build-holder.mjs")
     REPORT.parent.mkdir(exist_ok=True, parents=True)
-    rules = ('(version 1)(allow default)(deny network-outbound (remote tcp))(deny network-outbound (remote udp))'
-             '(allow network-outbound (remote tcp "localhost:*"))')
     with tempfile.TemporaryDirectory(dir=CACHE) as home:
         def execute(*args):
-            subprocess.run(["/usr/bin/sandbox-exec", "-p", rules, node, *args],
+            subprocess.run([*loopback_only(), node, *args],
                            env=isolated(node, home), cwd=SOURCE, timeout=240, check=True)
 
         execute("../runner/build-holder.mjs")
@@ -193,7 +208,7 @@ def run(node, version):
                 "--reporter=junit", "--outputFile.junit=" + str(result))
         check_report(result)
         shutil.copyfile(result, REPORT)
-    print("DSH source comparison, Node", version, "originals 644, shared inputs 14, skipped 0")
+    print("DSH source comparison, Node", version, "originals 679, shared inputs 14, skipped 0")
 
 
 if __name__ == "__main__":

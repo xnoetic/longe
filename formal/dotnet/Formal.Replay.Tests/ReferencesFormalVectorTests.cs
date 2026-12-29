@@ -144,6 +144,65 @@ public sealed class ReferencesFormalVectorTests
                 }
                 break;
             }
+            case "parse_uri":
+            {
+                var useExt = v.Get("useExtensions").GetBoolean();
+                var raw = v.Get("raw").GetString()!;
+                var reg = useExt ? ReferenceRegistry.Standard : ReferenceRegistry.Default;
+                var actual = ReferenceParser.ParseUri(raw, reg);
+                var expOk = v.Expected.GetProperty("ok").GetBoolean();
+                Assert.True(expOk == actual.Ok, $"{name}: expected ok={expOk}, got ok={actual.Ok}, err={actual.Error}");
+                if (expOk)
+                {
+                    Assert.NotNull(actual.Reference);
+                    Assert.Equal(v.Expected.GetProperty("kind").GetString(), actual.Reference!.Kind);
+                    Assert.Equal(v.Expected.GetProperty("id").GetString(), actual.Reference.Id);
+                    var expSlot = v.Expected.GetProperty("slotId").ValueKind == JsonValueKind.Null ? null : v.Expected.GetProperty("slotId").GetString();
+                    var expItem = v.Expected.GetProperty("itemId").ValueKind == JsonValueKind.Null ? null : v.Expected.GetProperty("itemId").GetString();
+                    Assert.Equal(expSlot, actual.Reference.SlotId);
+                    Assert.Equal(expItem, actual.Reference.ItemId);
+                    var expSpan = v.Expected.GetProperty("span");
+                    if (expSpan.ValueKind == JsonValueKind.Null)
+                    {
+                        Assert.Null(actual.Reference.Span);
+                    }
+                    else
+                    {
+                        Assert.NotNull(actual.Reference.Span);
+                        Assert.Equal(expSpan.GetProperty("start").GetInt32(), actual.Reference.Span!.Start);
+                        Assert.Equal(expSpan.GetProperty("end").GetInt32(), actual.Reference.Span.End);
+                    }
+                }
+                else
+                {
+                    Assert.Equal(v.Expected.GetProperty("error").GetString(), actual.Error);
+                }
+                break;
+            }
+            case "owner":
+            {
+                var ctx = ReadContext(v.Element);
+                var obj = ReadTarget(v.Element);
+                var bindingEl = v.Get("binding");
+                ReferenceKindOwner? owner = bindingEl.ValueKind == JsonValueKind.Null
+                    ? null
+                    : new ReferenceKindOwner(
+                        bindingEl.GetProperty("packageId").GetString()!,
+                        bindingEl.GetProperty("publisherFingerprint").GetString()!);
+                var spec = new ReferenceKindSpec(
+                    obj.Kind, obj.Kind, $"longe://{obj.Kind}/", ReferenceScope.Session, "",
+                    BuiltIn: false, AllowItemPath: true, RequireItemPath: obj.Kind == "dengxia",
+                    AllowSpanSuffix: obj.Kind == "dengxia", Owner: owner, UsesResourceGrant: true);
+                var reg = ReferenceRegistry.Default.WithExtensions([spec]);
+                var providerPkg = v.Get("providerPackageId").GetString()!;
+                var providerFp = v.Get("providerFingerprint").GetString()!;
+                var actual = ReferencePolicy.ResolveOwned(spec, providerPkg, providerFp, ctx, obj, reg);
+                AssertOutcome(v.Expected, actual);
+                // Also verify string-identity overload matches identically.
+                var identity = $"{providerPkg}@{providerFp}";
+                Assert.Equal(actual, ReferencePolicy.ResolveOwned(spec, identity, ctx, obj, reg));
+                break;
+            }
             default:
                 throw new InvalidDataException($"Unknown vector op: {op}");
         }

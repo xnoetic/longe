@@ -4,7 +4,8 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>M6 #136, D-68, D-71 §7, D-105. Exhaustive replay of Formal.ResourceGrant on ResourceGrantPolicy.</summary>
+/// <summary>M6 #136, D-68, D-71 §7, D-105; M15 #336 (M15-4 optional search + ranged readItem).
+/// Exhaustive replay of Formal.ResourceGrant (1,240 vectors) on ResourceGrantPolicy.</summary>
 public sealed class ResourceGrantFormalVectorTests
 {
     private const string FileName = "resource-grant-vectors.json";
@@ -32,6 +33,43 @@ public sealed class ResourceGrantFormalVectorTests
         ResourceReadVerdict.DenyBinding => "deny_binding",
         ResourceReadVerdict.DenyState => "deny_state",
         _ => throw new InvalidOperationException(verdict.ToString())
+    };
+
+    private static ResourceReadOp ParseReadOp(string text) => text switch
+    {
+        "readContainer" => ResourceReadOp.ReadContainer,
+        "readItem" => ResourceReadOp.ReadItem,
+        "search" => ResourceReadOp.Search,
+        "writeAttempt" => ResourceReadOp.WriteAttempt,
+        _ => throw new InvalidOperationException(text)
+    };
+
+    private static string FormatRangeVerdict(ResourceRangeVerdict verdict) => verdict switch
+    {
+        ResourceRangeVerdict.Valid => "valid",
+        ResourceRangeVerdict.InvalidNegative => "invalid_negative",
+        ResourceRangeVerdict.InvalidOrder => "invalid_order",
+        ResourceRangeVerdict.InvalidPastEnd => "invalid_past_end",
+        ResourceRangeVerdict.InvalidSurrogateSplit => "invalid_surrogate_split",
+        _ => throw new InvalidOperationException(verdict.ToString())
+    };
+
+    private static string FormatMergeVerdict(ResourceChunkMergeVerdict verdict) => verdict switch
+    {
+        ResourceChunkMergeVerdict.AllowConcat => "allow_concat",
+        ResourceChunkMergeVerdict.ResetOnDigestChange => "reset_on_digest_change",
+        ResourceChunkMergeVerdict.DenyInvalidRange => "deny_invalid_range",
+        _ => throw new InvalidOperationException(verdict.ToString())
+    };
+
+    private static string FormatProbeOutcome(ResourceProbeOutcome outcome) => outcome switch
+    {
+        ResourceProbeOutcome.Allow => "allow",
+        ResourceProbeOutcome.Missing => "missing",
+        ResourceProbeOutcome.ProviderStopped => "provider_stopped",
+        ResourceProbeOutcome.DenyWrite => "deny_write",
+        ResourceProbeOutcome.DenyCapability => "deny_capability",
+        _ => throw new InvalidOperationException(outcome.ToString())
     };
 
     [Theory]
@@ -76,6 +114,48 @@ public sealed class ResourceGrantFormalVectorTests
                     v.GetBoolean("revoked"),
                     v.GetBoolean("sameAppGeneration")));
                 break;
+            case "checkRange":
+                Assert.Equal(v.GetString("expected"), FormatRangeVerdict(ResourceGrantPolicy.CheckRange(
+                    v.GetBoolean("startNonNeg"),
+                    v.GetBoolean("endGeStart"),
+                    v.GetBoolean("startWithinTotal"),
+                    v.GetBoolean("boundarySafe"))));
+                break;
+            case "mergeChunk":
+                Assert.Equal(v.GetString("expected"), FormatMergeVerdict(ResourceGrantPolicy.MergeChunk(
+                    v.GetBoolean("rangeOk"),
+                    v.GetBoolean("contiguous"),
+                    v.GetBoolean("sameWholeDigest"))));
+                break;
+            case "authorizeOp":
+                Assert.Equal(v.GetString("expected"), FormatProbeOutcome(ResourceGrantPolicy.AuthorizeOp(
+                    ParseReadOp(v.GetString("readOp")),
+                    v.GetBoolean("grantActive"),
+                    v.GetBoolean("wiringConfirmed"),
+                    v.GetBoolean("sameContainer"),
+                    v.GetBoolean("sameExecutor"),
+                    v.GetBoolean("capSupported"),
+                    v.GetBoolean("providerUp"),
+                    v.GetBoolean("remoteVisible"))));
+                break;
+            case "exposeTool":
+                Assert.Equal(v.GetBoolean("expected"), ResourceGrantPolicy.ExposeTool(
+                    v.GetBoolean("grantActive"),
+                    v.GetBoolean("wiringConfirmed"),
+                    v.GetBoolean("sameExecutor"),
+                    v.GetBoolean("capDeclared")));
+                break;
+            case "deliverEgress":
+                Assert.Equal(v.GetBoolean("expected"), ResourceGrantPolicy.DeliverEgress(
+                    v.GetBoolean("revoked"),
+                    v.GetBoolean("wiringConfirmed"),
+                    v.GetBoolean("sameSession"),
+                    v.GetBoolean("sameAppIdentity"),
+                    v.GetBoolean("sameAppGeneration"),
+                    v.GetBoolean("sameResourceId"),
+                    v.GetBoolean("egressAllowed"),
+                    v.GetBoolean("hostPointerOnly")));
+                break;
             default:
                 throw new InvalidOperationException(op);
         }
@@ -85,10 +165,19 @@ public sealed class ResourceGrantFormalVectorTests
     public void ExhaustiveDomainHasExactSizeAndAllOpsReplayed()
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(["authorizeRead", "bindingsMatch", "deliverResult", "exposeContainer"], counts.Keys.Order());
+        Assert.Equal([
+            "authorizeOp", "authorizeRead", "bindingsMatch", "checkRange",
+            "deliverEgress", "deliverResult", "exposeContainer", "exposeTool", "mergeChunk"
+        ], counts.Keys.Order());
         Assert.Equal(256, counts["bindingsMatch"]);
         Assert.Equal(6 * 2 * 2 * 2 * 2, counts["authorizeRead"]);
         Assert.Equal(64, counts["deliverResult"]);
         Assert.Equal(16, counts["exposeContainer"]);
+        Assert.Equal(16, counts["checkRange"]);
+        Assert.Equal(8, counts["mergeChunk"]);
+        Assert.Equal(4 * 128, counts["authorizeOp"]);
+        Assert.Equal(16, counts["exposeTool"]);
+        Assert.Equal(256, counts["deliverEgress"]);
+        Assert.Equal(1240, counts.Values.Sum());
     }
 }

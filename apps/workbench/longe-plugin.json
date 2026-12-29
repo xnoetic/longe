@@ -14,12 +14,33 @@
   ],
   "consumes": [
     {
+      "interface": "ai.longe.skills.library@1",
+      "scope": ["list", "read"],
+      "providers": "one"
+    },
+    {
       "interface": "longe.resource.read@1",
       "scope": [
         "listContainers",
         "listItems",
         "readContainer",
-        "readItem"
+        "readItem",
+        "search"
+      ],
+      "providers": "many"
+    },
+    {
+      "interface": "longe.note.capture@1",
+      "scope": [
+        "capture"
+      ],
+      "providers": "one"
+      },
+      {
+      "interface": "longe.resource.write@1",
+      "scope": [
+        "propose",
+        "apply"
       ],
       "providers": "many"
     }

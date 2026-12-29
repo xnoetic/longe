@@ -462,6 +462,8 @@ async function selectAgent(nextId){
   if(session&&spacePaused())throw Error('STORAGE_PAUSED')
   const prevId=activeAgentId()
   if(nextId===prevId)return
+  closeSuggestions(true)
+  if(nextId!=='longe'&&skill?.library)pick(null)
   // R-51, S-85. Handing over sends the content somewhere else, so the owner confirms it on the trusted surface.
   if(isLocalAgent(nextId)){
     if(skill)pick(null)

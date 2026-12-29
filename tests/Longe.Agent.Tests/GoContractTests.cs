@@ -113,7 +113,7 @@ public sealed partial class GoContractTests
             using var bad=new HttpRequestMessage(path.StartsWith("openai",StringComparison.Ordinal) ? HttpMethod.Post : HttpMethod.Get,new Uri(server.Endpoint,path));
             if (omit!="user-agent") bad.Headers.UserAgent.ParseAdd("Longe/0.1");
             if (omit!="session") bad.Headers.Add("x-opencode-session","fixture");
-            if (bad.Method==HttpMethod.Post) bad.Content=new StringContent(Wire.Text(new{model}));
+            if (bad.Method==HttpMethod.Post) bad.Content=new StringContent(TestWire.Text(new{model}));
             using var response=await plain.SendAsync(bad);
             Assert.Equal(400,(int)response.StatusCode);
         }

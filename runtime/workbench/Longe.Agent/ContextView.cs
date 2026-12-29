@@ -12,7 +12,7 @@ internal sealed record HistoryItem(long Seq,string Kind,string Text)
     internal bool NeedsInput { get; init; }
     internal AttachmentStamp[]? Files { get; init; }
 }
-internal sealed record Condensed(string Text,long[] References,int Before,int After,ActiveWorkSnapshot? ActiveWork=null);
+internal sealed record Condensed(string Text,long[] References,int Before,int After,ActiveWorkSnapshot? ActiveWork=null,int RetainedCount=2);
 internal static class ContextView
 {
     // R-10. Check the journal prefix by invocation identity, even with parallel reads.
@@ -41,10 +41,11 @@ internal static class ContextView
 
     // D-85, D-89. Cold review results, triage records, deviation attributions and norms checkups
     // are intentionally EXCLUDED here so they NEVER auto-inject into main session context.
-    private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
+    private static bool CanShareKind(string kind) => kind is "accepted" or "answer" or "plan" or
         "approvedPlan" or "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
         "projectPlanAmendReview" or "projectPlanAmended" or "reviseProjectPlanAmend" or
         "answered" or "declined" or "published" or "summary";
+    private static bool CanShare(Entry e) => CanShareKind(e.Item.Kind);
     internal static HistoryItem[] Candidates(Conversation s)
     {
         var start=Math.Max(s.Origin?.RedactedThrough ?? 0,
@@ -111,20 +112,53 @@ internal static class ContextView
         new Line(x.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend" ? "user" : "assistant",x.Text,
             Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
+    // D-111 (#301), R-10. Retains a budgeted recent tail (up to 16% of effectiveMaxInputTokens, capped at 32,768 tokens)
+    // in whole pairs from newest backwards, falling back to fixed last 2 rows when window is unknown, and never splitting
+    // across an unclosed tool call pair. Retained and summarized rows are strictly filtered against redactions, erased
+    // attachments (D-39), and isolated cold-review/audit records (D-85/D-89).
     internal static Condensed Compact(Conversation session,HistoryItem[] rows,bool ignoreBusy=false,
-        ActiveWorkSnapshot? previousSidecar=null,IReadOnlySet<string>? erasedIds=null,long authorizedAfter=0)
+        ActiveWorkSnapshot? previousSidecar=null,IReadOnlySet<string>? erasedIds=null,long authorizedAfter=0,
+        int? effectiveMaxInputTokens=null)
     {
-        if ((!ignoreBusy && session.Busy) || session.ReadOnly || rows.Length<5) throw new DeskError("NO_SAVING");
-        var goal=rows[..^2];
-        // A selected prior summary can precede lower-numbered rows in view order.
-        var boundary=goal.Max(r=>r.Seq);
-        var calls=session.Events.TakeWhile(e=>e.Seq<=boundary)
-            .Where(e=>e.Item.Kind is "tool" or "toolResult" or "toolInterrupted")
-            .Select(e=>(e.Item.Step,e.Item.Kind=="tool"));
-        if (!Balanced(calls)) throw new DeskError("TOOL_OPEN");
-
         var redactedThrough=Math.Max(session.Origin?.RedactedThrough ?? 0,
             session.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var visibleRows=rows.Where(r=>r.Seq>redactedThrough && CanShareKind(r.Kind)).ToArray();
+        if ((!ignoreBusy && session.Busy) || session.ReadOnly || visibleRows.Length<5) throw new DeskError("NO_SAVING");
+
+        bool BoundaryBalanced(long upToSeq)
+        {
+            var toolEvents=session.Events.TakeWhile(e=>e.Seq<=upToSeq)
+                .Where(e=>e.Item.Kind is "tool" or "toolResult" or "toolInterrupted")
+                .Select(e=>(e.Item.Step,e.Item.Kind=="tool"));
+            return Balanced(toolEvents);
+        }
+
+        var retainBudget=effectiveMaxInputTokens is >0 and var maxIn
+            ? ContextBudgetCore.ComputeRetainBudgetTokens(maxIn) : 0;
+        var retainRows=new RetainRow[visibleRows.Length];
+        var minSplitIdx=visibleRows.Length-2;
+        long prefixMaxSeq=0;
+        for (var i=0;i<visibleRows.Length;i++)
+        {
+            var safeSplit=false;
+            if (i>=1 && i<=minSplitIdx)
+            {
+                var balanced=BoundaryBalanced(prefixMaxSeq);
+                safeSplit=i==minSplitIdx ? balanced : (balanced && visibleRows[i].Kind=="accepted");
+            }
+            var fileOverhead=visibleRows[i].Files is {Length:>0} files ? files.Length*16 : 0;
+            retainRows[i]=new RetainRow(ContextBudgetCore.EstimateRowTokens(visibleRows[i].Text,fileOverhead),safeSplit);
+            if (visibleRows[i].Seq>prefixMaxSeq) prefixMaxSeq=visibleRows[i].Seq;
+        }
+
+        var retainedCount=ContextBudgetCore.SelectRetainedTailCount(retainRows,retainBudget);
+        if (retainedCount<=0) throw new DeskError("TOOL_OPEN");
+
+        var goal=visibleRows[..^retainedCount];
+        // A selected prior summary can precede lower-numbered rows in view order.
+        var boundary=goal.Max(r=>r.Seq);
+        if (!BoundaryBalanced(boundary)) throw new DeskError("TOOL_OPEN");
+
         var mergedErased=new HashSet<string>(StringComparer.Ordinal);
         if (erasedIds is {Count:>0}) mergedErased.UnionWith(erasedIds);
         foreach (var ev in session.Events)
@@ -262,6 +296,6 @@ internal static class ContextView
         // Saving per-message JSON overhead alone cannot justify adding a longer summary.
         if (after>=before || after>96*1024 || Wire.Utf8.GetByteCount(body)>=rawGoalBytes)
             throw new DeskError("NO_SAVING");
-        return new(body,goal.Select(x=>x.Seq).ToArray(),before,after,aw.Snapshot);
+        return new(body,goal.Select(x=>x.Seq).ToArray(),before,after,aw.Snapshot,retainedCount);
     }
 }

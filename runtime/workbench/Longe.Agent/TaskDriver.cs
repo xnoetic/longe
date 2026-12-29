@@ -105,9 +105,28 @@ public sealed partial class AgentDesk
         // Only refreshed within the same authorized GroupModel when smart routing switches sources (D-35).
         internal readonly string Selection=model.Selection;
         internal RuntimeCapabilitySnapshot Snapshot=snapshot;
-        internal readonly ExternalToolCapability? BoundResource=snapshot.ExternalTools?.SingleOrDefault();
+        internal readonly ExternalToolCapability? BoundResource=snapshot.ExternalTools?.FirstOrDefault(t=>t.ToolId==ResourceGrantPolicy.ToolName);
+        internal readonly ExternalToolCapability? BoundSearchResource=snapshot.ExternalTools?.FirstOrDefault(t=>t.ToolId==ResourceGrantPolicy.SearchToolName);
+        internal readonly ExternalToolCapability? BoundRangeResource=snapshot.ExternalTools?.FirstOrDefault(t=>t.ToolId==ResourceGrantPolicy.ReadItemToolName);
+        internal readonly ExternalToolCapability? BoundWriteResource=snapshot.ExternalTools?.FirstOrDefault(t=>t.ToolId==ResourceWritePolicy.ToolName);
+        internal readonly ExternalToolCapability[]? BoundResources=snapshot.ExternalTools is { Length:>0 } ext ? ext : null;
         internal bool ResourceConsumed;
-        internal ExternalToolCapability[]? OfferedResources=>ResourceConsumed ? null : Snapshot.ExternalTools;
+        internal bool ResourceStoppedNotified;
+        internal string? ActiveResourceTurnGrantId;
+        internal readonly Dictionary<(string AppIdentity, string ContainerId, string ItemId), string> ItemReadDigests = new();
+        internal ExternalToolCapability[]? OfferedResources
+        {
+            get
+            {
+                if (!ResourceConsumed) return BoundResources;
+                if (ActiveResourceTurnGrantId != null)
+                {
+                    var keep = BoundResources?.Where(r => r.ToolId != ResourceGrantPolicy.ToolName).ToArray();
+                    return keep is { Length: > 0 } ? keep : null;
+                }
+                return BoundWriteResource != null ? [BoundWriteResource] : null;
+            }
+        }
         internal readonly string Question=question;
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
@@ -124,8 +143,10 @@ public sealed partial class AgentDesk
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
         internal Longe.Agent.Core.Memory.MemoryProjectionResult? MemoryProjection;
         internal HistoryItem[] PreTurnHistoryRows=[];
-        internal long TurnStartSeq;
-        internal Longe.Agent.Core.Ports.SensitivityLevel PreTurnWatermark;
+        // The floor before a new attempt includes earlier steps of this turn.
+        // Never retain the lower admission value across a retry or handover.
+        internal Longe.Agent.Core.Ports.SensitivityLevel PreTurnWatermark => Session.WatermarkLevel;
+        internal int MemorySkipCount;
         internal long AcceptedUserSeq;
         internal int TurnProposalCount;
         internal bool TurnHadExternalOrToolOutput;
@@ -180,17 +201,23 @@ public sealed partial class AgentDesk
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
         }
         // The instruction as kept in the session record: the pinned file text is replaced by a description (R-22).
-        internal string RecordedInstruction(string sent)=>
-            PinnedInstructions is {PinnedBlock.Length:>0} p && sent.EndsWith("\n\n"+p.PinnedBlock,StringComparison.Ordinal)
-                ? sent[..^p.PinnedBlock.Length]+Longe.Agent.PinnedInstructions.Describe(p)
-                : sent;
+        internal string RecordedInstruction(string sent)
+        {
+            if (PinnedInstructions is {PinnedBlock.Length:>0} p && sent.EndsWith("\n\n"+p.PinnedBlock,StringComparison.Ordinal))
+                sent=sent[..^p.PinnedBlock.Length]+Longe.Agent.PinnedInstructions.Describe(p);
+            if (Skill is not {FromLibrary:true}) return sent;
+            // R-4. A format change must not silently put private skill content into the journal.
+            var section=SkillCatalog.Instruction(Skill);
+            var receipt=SkillCatalog.Instruction(Skill,record:true);
+            return sent.Contains(section,StringComparison.Ordinal) ? sent.Replace(section,receipt,StringComparison.Ordinal) : receipt;
+        }
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources),
-            Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResource is { } original ? [original] : null);
+            Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources);
 
         // R-40. Only the tools of the move the program allows this round.
         private Turn LoadingTurn(LiupeiCase c,Line[]? overrideMessages)
@@ -217,21 +244,37 @@ public sealed partial class AgentDesk
     {
         job.PreTurnHistoryRows=rows;
         job.MemoryProjection=ProjectMemoryForJob(job);
+        var annotated=AnnotateOversizeHandoff(job.Session,job.Model.Profile,rows);
         job.Messages.Clear();
         job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(
-            rows,job.MemoryProjection,job.Question,job.Files,
+            annotated,job.MemoryProjection,job.Question,job.Files,
             tagSourceSeq:job.MemoryToolsEnabled,currentAcceptedSeq:job.AcceptedUserSeq,session:job.Session));
         InsertReferences(job);
         Materialize(job);
         job.HistoryPrefixCount=job.Messages.Count;
     }
 
-    private static bool Fits(Job job,Turn turn)
-    {
-        var s=job.Snapshot;
-        var bytes=job.Model.Measure(turn);
-        return bytes>=0 && bytes<=s.MaxInput && (long)bytes+s.Reserve<=s.Capacity;
-    }
+    // D-111 (#299, #301). Single unified context budget evaluation via ContextBudgetCore.
+    private static Longe.Agent.Core.ContextBudgetEvaluation EvaluateBudget(RuntimeCapabilitySnapshot s,int estimatedInput)=>
+        Longe.Agent.Core.ContextBudgetCore.EvaluateProfile(s.Capacity,s.Reserve,s.MaxInput,s.DynamicOutputCeiling,estimatedInput);
+
+    private static int EffectiveMaxInputOf(RuntimeCapabilitySnapshot s)=>
+        Longe.Agent.Core.ContextBudgetCore.EffectiveMaxInputOfProfile(s.Capacity,s.Reserve,s.MaxInput,s.DynamicOutputCeiling);
+
+    private static int? RetainWindowTokensOf(RuntimeCapabilitySnapshot? s)=>
+        s is { External:true, ContextKnown:true } ? EffectiveMaxInputOf(s) : null;
+
+    // D-111 (#299). Group source selection happens before a Job exists, so it estimates the same parts of the
+    // request in tokens. Submit and an accepted plan's derived task share it; windows are never compared with bytes.
+    internal static int EstimateAdmissionTokens(string instruction,IEnumerable<string> tools,
+        IEnumerable<HistoryItem> history,string question)=>checked(
+        Longe.Agent.Core.ContextBudgetCore.EstimateTextTokens(instruction)+
+        tools.Sum(name=>Longe.Agent.Core.ContextBudgetCore.EstimateTextTokens(Wire.Text(GoModel.Tool(name)))+24)+
+        history.Sum(r=>Longe.Agent.Core.ContextBudgetCore.EstimateRowTokens(r.Text))+
+        Longe.Agent.Core.ContextBudgetCore.EstimateRowTokens(question)+128);
+
+    private static bool Fits(Job job,Turn turn)=>
+        EvaluateBudget(job.Snapshot,job.Model.Measure(turn)).Fits;
 
     private HistoryItem[] History(Conversation s,Access view)=>
         ContextView.Authorized(s,view.From,view.Handoff,ErasedIn(s).ToHashSet(StringComparer.Ordinal));
@@ -239,19 +282,24 @@ public sealed partial class AgentDesk
     private object Compress(SessionVersion input)
     {
         var s=log.Read(input.Session);
+        if (log.IsDeletionReserved(s.Id)) throw new DeskError("DELETING");
         Fresh(s,input.Expected);
         Idle(s);
         var view=View(s);
-        if (Resolve(s.Model) is { } adapter &&
-            !ResolveSnapshot(adapter,view.Grant,false,ReadEditor()).AllowsCompaction)
-            throw new DeskError("UNSUPPORTED");
+        RuntimeCapabilitySnapshot? snapshot=null;
+        if (Resolve(s.Model) is { } adapter)
+        {
+            snapshot=ResolveSnapshot(adapter,view.Grant,false,ReadEditor());
+            if (!snapshot.AllowsCompaction) throw new DeskError("UNSUPPORTED");
+        }
         view.Grant.Check();
         var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
         var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
         var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
-        var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased,authorizedAfter:view.From);
+        var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased,
+            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot));
         Summarize(s,result);
-        return new {s.Seq,result.Before,result.After,result.References};
+        return new CompressView(s.Seq,result.Before,result.After,result.References);
     }
 
     private void Summarize(Conversation s,Condensed result)
@@ -263,7 +311,7 @@ public sealed partial class AgentDesk
             ActiveWorkSidecar.TrySave(log.DirectoryPath,s.Id,result.ActiveWork,binding.Space);
     }
 
-    // R-2, R-10, #224. Only builds the context. The caller persists the summary after every
+    // R-2, R-10, #224, D-111 (#301). Only builds the context. The caller persists the summary after every
     // admission check has passed, so a refused submission leaves the journal unchanged.
     private Condensed? Prepare(Job job,Access view,bool ignoreBusy=false)
     {
@@ -276,9 +324,13 @@ public sealed partial class AgentDesk
         var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
         var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
         Condensed result;
-        try { result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased,authorizedAfter:view.From); }
+        try
+        {
+            result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased,
+                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+        }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
-        SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^2..]]);
+        SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^result.RetainedCount..]]);
         // R-10. Admission is a new user intent, even when the history
         // needed to shrink first. Only a committed intra-turn checkpoint resumes.
         if (!Fits(job,job.NextTurn())) throw new DeskError("CAPACITY");
@@ -320,7 +372,10 @@ public sealed partial class AgentDesk
                 return;
             }
             // R-9. Eight steps without the user, and a hard limit however often they answer.
-            var (steps,rounds)=job.Project==null ? (MaxSteps,MaxRounds) : (ProjectSteps,ProjectRounds);
+            // #336. Ranged reading of 300k-char notes / multi-page search may take 20+ chunks in one turn.
+            var (steps,rounds)=job.Project!=null ? (ProjectSteps,ProjectRounds)
+                : (job.BoundSearchResource!=null || job.BoundRangeResource!=null) ? (64,128)
+                : (MaxSteps,MaxRounds);
             int left=steps;
             for (var round=1;round<=rounds && left-->0;round++)
             {
@@ -364,7 +419,8 @@ public sealed partial class AgentDesk
                     if (await WorkAsync(job,turn,reply).ConfigureAwait(false)) left=steps;
                     continue;
                 }
-                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceGrantPolicy.ToolName ||
+                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceWritePolicy.ToolName ||
+                    ResourceGrantPolicy.IsReadTool(c.Name) ||
                     Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name)))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
@@ -409,7 +465,7 @@ public sealed partial class AgentDesk
                         var questions=Dialogue.Questions(askCall);
                         var until=Now+Dialogue.Patience;
                         var lead=string.IsNullOrWhiteSpace(reply.Text) ? null : reply.Text.Trim();
-                        decision=new(Wire.Digest(new {job.Id,job.Step,questions,job.Grant.Revision,until}),"question",
+                        decision=new(Wire.Digest(new QuestionGrantIdPayload(job.Id,job.Step,questions,job.Grant.Revision,until)),"question",
                             string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions,lead:lead);
                         log.Append(job.Session,new Note("question",decision.Text,job.Id,
                             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
@@ -423,7 +479,7 @@ public sealed partial class AgentDesk
                         var draft=ProjectPlan.Parse(planCall,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
                         var until=Now+Dialogue.Patience;
-                        var grantId=Wire.Digest(new {kind=ProjectPlan.DecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new ProjectPlanGrantIdPayload(ProjectPlan.DecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,"accept_project_plan",job.Step,planCall.Id,null,
                             ProjectPlan.Tool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.Tool),null,until);
@@ -440,7 +496,7 @@ public sealed partial class AgentDesk
                         var draft=ProjectPlan.ParseAmend(amendCall,job.ActivePlan,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
                         var until=Now+Dialogue.Patience;
-                        var grantId=Wire.Digest(new {kind=ProjectPlan.AmendDecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new ProjectPlanGrantIdPayload(ProjectPlan.AmendDecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,"amend_project_plan",job.Step,amendCall.Id,null,
                             ProjectPlan.AmendTool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.AmendTool),null,until);
@@ -468,7 +524,7 @@ public sealed partial class AgentDesk
                     {
                         if (job.Grant.Materials.Length>0 && !job.ReceivedEvidence) throw new DeskError("NO_EVIDENCE");
                         var until=Now.AddMinutes(10);
-                        var grantId=Wire.Digest(new {job.Id,job.Step,reply.Text,job.Grant.Revision,until});
+                        var grantId=Wire.Digest(new PlanApprovalGrantIdPayload(job.Id,job.Step,reply.Text,job.Grant.Revision,until));
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,"approve_plan",job.Step,null,null,"plan_approval",
                             job.Snapshot.RuntimeVersion,job.Snapshot.ToolCatalogDigest,null,until);
@@ -644,7 +700,7 @@ public sealed partial class AgentDesk
     // #64. Safe-boundary intra-turn checkpointing when a single Turn's accumulated tool steps
     // exceed the target model input budget. Never splits a tool call from its result, never
     // commits across stale history/revocation/generation drift, and never loops infinitely.
-    private async Task<bool> TryCheckpointTurnAsync(Job job,string continuationStep,CancellationToken token)
+    private async Task<bool> TryCheckpointTurnAsync(Job job,string continuationStep,CancellationToken token,bool requireAutomatic=false)
     {
         List<List<Line>> units;
         long baseRevision;
@@ -654,6 +710,7 @@ public sealed partial class AgentDesk
         {
             Check(job);
             if (!job.Snapshot.AllowsCompaction) return false;
+            if (requireAutomatic && (!binding.Space.AllowsAutomatic || !binding.Space.AllowsChange)) return false;
             var turnMessages=job.Messages.Skip(job.HistoryPrefixCount).ToList();
             units=TurnCheckpointer.PartitionTurnUnits(turnMessages);
             if (units.Count<2) return false;
@@ -662,9 +719,7 @@ public sealed partial class AgentDesk
             permRev=job.Grant.Revision;
             beforeBytes=job.Model.Measure(job.NextTurn());
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
-            var effectiveMaxInput=job.Snapshot.Capacity>job.Snapshot.Reserve
-                ? Math.Min(job.Snapshot.MaxInput,job.Snapshot.Capacity-job.Snapshot.Reserve)
-                : job.Snapshot.MaxInput;
+            var effectiveMaxInput=EffectiveMaxInputOf(job.Snapshot);
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
                 job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
         }
@@ -683,6 +738,7 @@ public sealed partial class AgentDesk
             var noPendingApproval=job.Pending==null;
             var noActiveIssuing=s.Document?.State is not (OperationState.Issuing or OperationState.Unknown);
             var freshState=!closed && !token.IsCancellationRequested && !job.Cancel.IsCancellationRequested &&
+                (!requireAutomatic || (binding.Space.AllowsAutomatic && binding.Space.AllowsChange)) &&
                 active.TryGetValue(s.Id,out var cur) && ReferenceEquals(cur,job) &&
                 s.Task==job.Id && s.Phase==JobState.Running &&
                 s.Seq==baseRevision && s.Head==basePrefixDigest &&
@@ -707,8 +763,7 @@ public sealed partial class AgentDesk
             var afterBytes=job.Model.Measure(trialTurn);
             var sufficientGain=afterBytes>=0 && afterBytes<beforeBytes &&
                 (beforeBytes-afterBytes)>=TurnCheckpointer.MinSavingBytes;
-            var fitsWindow=afterBytes>=0 && afterBytes<=job.Snapshot.MaxInput &&
-                (long)afterBytes+job.Snapshot.Reserve<=job.Snapshot.Capacity;
+            var fitsWindow=EvaluateBudget(job.Snapshot,afterBytes).Fits;
             var underLoopLimit=job.IneffectiveCheckpoints<TurnCheckpointer.MaxConsecutiveIneffective;
 
             var verdict=HarnessDecisions.EvaluateCheckpoint(toolsBalanced,noPendingApproval,noActiveIssuing,
@@ -755,28 +810,195 @@ public sealed partial class AgentDesk
         }
     }
 
-    private void ApplyHandover(Job job)
+    private bool ApplyHandover(Job job)
     {
-        if ((job.Model as GroupTask)?.TakeNotice() is not { } handover) return;
+        if ((job.Model as GroupTask)?.TakeNotice() is not { } handover) return false;
         // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
         for (var i=0;i<job.Messages.Count;i++)
             if (job.Messages[i].PrivateReasoning!=null)
                 job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
         job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,job.OfferedResources);
-        // M11 R-1 §2 / R-4 §3 / D-107 #1: Re-evaluate desktop EgressTrustLevel & unified live eviction gate on failover
-        // without duplicating job.Question or wiping in-turn assistant/tool messages!
-        ReprojectMemoryOnHandover(job);
         log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
+        return true;
+    }
+
+    // D-111 (#300), R-9. Overflow classification & guarded single-step safe-boundary recovery.
+    private static Longe.Agent.Core.OverflowCode ClassifyOverflowCode(ModelError err,string visible)=>err.Code switch
+    {
+        "CAPACITY" when visible.Length==0 => Longe.Agent.Core.OverflowCode.CapacityNoOutput,
+        "TRUNCATED" => Longe.Agent.Core.OverflowCode.TruncatedMaxTokens,
+        _ => Longe.Agent.Core.OverflowCode.Other
+    };
+
+    private bool IsRevokedLocked(Job job)
+    {
+        var s=job.Session;
+        if (closed || s.Task!=job.Id || s.ReadOnly || !active.TryGetValue(s.Id,out var cur) ||
+            !ReferenceEquals(cur,job) || View(s).Grant.Revision!=job.Grant.Revision ||
+            binding.Generation!=job.Snapshot.Generation)
+            return true;
+        try { job.Grant.Check(); return false; }
+        catch { return true; }
+    }
+
+    private bool HasOverflowSafeBoundaryLocked(Job job,bool isIsolated)
+    {
+        if (isIsolated || !job.Snapshot.AllowsCompaction || job.PendingTools.Count>0 || job.Pending!=null)
+            return false;
+        var s=job.Session;
+        if (s.Document?.State is OperationState.Issuing or OperationState.Unknown)
+            return false;
+        return ContextView.Balanced(s.Events
+            .Where(e=>e.Item.Task==job.Id && e.Item.Kind is "tool" or "toolResult" or "toolInterrupted")
+            .Select(e=>(e.Item.Step,e.Item.Kind=="tool")));
+    }
+
+    private bool CanAttemptOverflowRecoveryLocked(Job job,Longe.Agent.Core.OverflowCode code,bool wasClamped,
+        bool settled,bool alreadyRecovered,int attempt,bool isIsolated,CancellationToken token)
+    {
+        var cancelled=token.IsCancellationRequested || job.Cancel.IsCancellationRequested ||
+            job.Session.Phase==JobState.Stopping;
+        var revoked=IsRevokedLocked(job);
+        var coldRecovery=job.Session.ReadOnly || job.Session.Phase!=JobState.Running;
+        var hasSafeBoundary=HasOverflowSafeBoundaryLocked(job,isIsolated);
+        var underRetryBudget=attempt<=job.Model.MaxRetries && attempt<=5;
+        return Longe.Agent.Core.ContextBudgetCore.DecideOverflowRecovery(
+            code,wasClamped,settled,alreadyRecovered,
+            allowRetry:job.Model.AllowRetry,
+            underRetryBudget:underRetryBudget,
+            allowsAutomatic:binding.Space.AllowsAutomatic && binding.Space.AllowsChange,
+            cancelled:cancelled,
+            revoked:revoked,
+            coldRecovery:coldRecovery,
+            hasSafeBoundary:hasSafeBoundary,
+            compactionSaved:true,
+            postCompactionFits:true)==Longe.Agent.Core.OverflowDecision.RecoverOnce;
+    }
+
+    private async Task<bool> TryRecoverOverflowAsync(Job job,ModelError err,Longe.Agent.Core.OverflowCode code,
+        bool wasClamped,int beforeEstimate,string failedStep,string nextStep,int attempt,bool alreadyRecovered,
+        bool isIsolated,CancellationToken token)
+    {
+        bool hasTurnUnits;
+        lock (sync)
+        {
+            if (!CanAttemptOverflowRecoveryLocked(job,code,wasClamped,err.Settled,alreadyRecovered,attempt,isIsolated,token))
+                return false;
+            var turnMessages=job.Messages.Skip(job.HistoryPrefixCount).ToList();
+            hasTurnUnits=TurnCheckpointer.PartitionTurnUnits(turnMessages).Count>=2;
+        }
+        if (hasTurnUnits)
+        {
+            var checkpointed=await TryCheckpointTurnAsync(job,nextStep,token,requireAutomatic:true).ConfigureAwait(false);
+            if (checkpointed)
+            {
+                lock (sync)
+                {
+                    var afterEstimate=job.Model.Measure(job.NextTurn());
+                    var compactionSaved=afterEstimate>=0 && afterEstimate<beforeEstimate;
+                    var postFits=EvaluateBudget(job.Snapshot,afterEstimate).Fits;
+                    var cancelled=token.IsCancellationRequested || job.Cancel.IsCancellationRequested ||
+                        job.Session.Phase==JobState.Stopping;
+                    var revoked=IsRevokedLocked(job);
+                    var coldRecovery=job.Session.ReadOnly || job.Session.Phase!=JobState.Running;
+                    var hasSafeBoundary=HasOverflowSafeBoundaryLocked(job,isIsolated);
+                    var underRetryBudget=attempt<=job.Model.MaxRetries && attempt<=5;
+                    var decision=Longe.Agent.Core.ContextBudgetCore.DecideOverflowRecovery(
+                        code,wasClamped,err.Settled,alreadyRecovered,
+                        job.Model.AllowRetry,underRetryBudget,
+                        binding.Space.AllowsAutomatic && binding.Space.AllowsChange,
+                        cancelled,revoked,coldRecovery,hasSafeBoundary,compactionSaved,postFits);
+                    if (decision!=Longe.Agent.Core.OverflowDecision.RecoverOnce)
+                        return false;
+                    log.Append(job.Session,new Note("retry","上下文超限，已本地压缩后重发一次。",job.Id,
+                        Code:Longe.Agent.Core.ContextBudgetCore.OverflowCompactRetryCode,
+                        Step:failedStep,Generation:binding.Generation));
+                    return true;
+                }
+            }
+        }
+
+        lock (sync)
+        {
+            var cancelled=token.IsCancellationRequested || job.Cancel.IsCancellationRequested ||
+                job.Session.Phase==JobState.Stopping;
+            var revoked=IsRevokedLocked(job);
+            var coldRecovery=job.Session.ReadOnly || job.Session.Phase!=JobState.Running;
+            var hasSafeBoundary=HasOverflowSafeBoundaryLocked(job,isIsolated);
+            var underRetryBudget=attempt<=job.Model.MaxRetries && attempt<=5;
+            var automatic=binding.Space.AllowsAutomatic && binding.Space.AllowsChange;
+            var preDecision=Longe.Agent.Core.ContextBudgetCore.DecideOverflowRecovery(
+                code,wasClamped,err.Settled,alreadyRecovered,
+                job.Model.AllowRetry,underRetryBudget,automatic,
+                cancelled,revoked,coldRecovery,hasSafeBoundary,true,true);
+            if (preDecision!=Longe.Agent.Core.OverflowDecision.RecoverOnce)
+                return false;
+
+            var s=job.Session;
+            var rows=job.PreTurnHistoryRows;
+            if (rows.Length<5) return false;
+
+            var view=View(s);
+            var erased=ErasedIn(s).ToHashSet(StringComparer.Ordinal);
+            var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+            var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
+            Condensed result;
+            try
+            {
+                result=ContextView.Compact(s,rows,ignoreBusy:true,previousSidecar:sidecar,erasedIds:erased,
+                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+            }
+            catch (DeskError)
+            {
+                return false;
+            }
+
+            // Evaluate compacted payload non-destructively before persisting summary or mutating job state.
+            var prevRows=job.PreTurnHistoryRows;
+            var prevMessages=job.Messages.ToArray();
+            var prevProjection=job.MemoryProjection;
+            var prevPrefixCount=job.HistoryPrefixCount;
+            var inTurnTail=prevMessages.Skip(prevPrefixCount).ToArray();
+
+            HistoryItem[] nextRows=[new(s.Seq+1,"summary",result.Text),..rows[^result.RetainedCount..]];
+            SetHistory(job,nextRows);
+            if (inTurnTail.Length>0) job.Messages.AddRange(inTurnTail);
+            var afterEstimate=job.Model.Measure(job.NextTurn());
+            var compactionSaved=afterEstimate>=0 && afterEstimate<beforeEstimate;
+            var postFits=EvaluateBudget(job.Snapshot,afterEstimate).Fits;
+            var finalDecision=Longe.Agent.Core.ContextBudgetCore.DecideOverflowRecovery(
+                code,wasClamped,err.Settled,alreadyRecovered,
+                job.Model.AllowRetry,underRetryBudget,automatic,
+                cancelled,revoked,coldRecovery,hasSafeBoundary,compactionSaved,postFits);
+            if (finalDecision!=Longe.Agent.Core.OverflowDecision.RecoverOnce)
+            {
+                job.PreTurnHistoryRows=prevRows;
+                job.MemoryProjection=prevProjection;
+                job.Messages.Clear();
+                job.Messages.AddRange(prevMessages);
+                job.HistoryPrefixCount=prevPrefixCount;
+                return false;
+            }
+
+            Summarize(s,result);
+            log.Append(s,new Note("retry","上下文超限，已本地压缩后重发一次。",job.Id,
+                Code:Longe.Agent.Core.ContextBudgetCore.OverflowCompactRetryCode,
+                Step:failedStep,Generation:binding.Generation));
+            return true;
+        }
     }
 
     private async Task<GenerateOutcome> GenerateAsync(Job job,int round,Func<Turn>? isolatedTurn=null)
     {
         var token=job.Cancel.Token;
+        var overflowRecovered=false;
+        string? plannedStep=null;
         for (int attempt=1;;attempt++)
         {
             token.ThrowIfCancellationRequested();
-            var step=$"{round}/{attempt}/{Wire.Id()}";
+            var step=plannedStep ?? $"{round}/{attempt}/{Wire.Id()}";
+            plannedStep=null;
             // #64 / R-22. For project tasks, omit older bulky tool outputs first (keeping every tool pair
             // intact); fall back to a safe-boundary TurnCheckpoint only if the turn still exceeds the window.
             bool needsCheckpoint;
@@ -795,12 +1017,35 @@ public sealed partial class AgentDesk
             Completion? reply=null;
             Exception? failure=null;
             TimeSpan? delay=null;
+            var attemptWasClamped=false;
+            var attemptEstimatedInput=0;
+            var tryOverflowCompact=false;
+            var overflowCode=Longe.Agent.Core.OverflowCode.Other;
             var observing=true;
             // R-3, R-12. Explicit monotonic attempt lifecycle: Preparing -> IntentLogged -> Dispatched -> Settled|Failed|Abandoned.
             var phase=AttemptPhase.Preparing;
             long? started=null,firstText=null;
+            string? providerRequestId=null,providerTraceId=null;
             long Elapsed()=>Math.Max(0,(long)time.GetElapsedTime(started!.Value).TotalMilliseconds);
             RequestTime? Measured()=>started==null ? null : new RequestTime(Elapsed(),firstText);
+            // Never persist an admission-time projection. Confirm exactly once,
+            // before partial output becomes visible or a tool reply can be used.
+            var observed=false;
+            void ObserveReply()
+            {
+                if (observed || isolatedTurn!=null) return;
+                observed=true;
+                CommitTurnMemorySnapshots(job.Session,job);
+            }
+            void OnResponseIds(string? reqId,string? traceId)
+            {
+                lock (sync)
+                {
+                    if (!observing || job.Step!=step) return;
+                    providerRequestId=reqId;
+                    providerTraceId=traceId;
+                }
+            }
             void OnText(string text)
             {
                 lock (sync)
@@ -808,7 +1053,11 @@ public sealed partial class AgentDesk
                     if (!observing || job.Step!=step || token.IsCancellationRequested || closed ||
                         job.Session.Phase!=JobState.Running) return;
                     if (job.Visible.Length+text.Length>128*1024) throw new ModelError("LIMIT");
-                    if (text.Length>0) firstText??=Elapsed();
+                    if (text.Length>0)
+                    {
+                        firstText??=Elapsed();
+                        ObserveReply();
+                    }
                     job.Visible.Append(text);
                     job.Frame++;
                 }
@@ -822,7 +1071,7 @@ public sealed partial class AgentDesk
                         Check(job);
                         binding.Space.RequireRequest();
                         ApplyHandover(job);
-                        CheckResourceDelivery(job);
+                        CheckResourceDelivery(job, allowStopped: job.ResourceStoppedNotified);
                         if (job.Project!=null || job.BoundResource!=null)
                         {
                             // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
@@ -831,47 +1080,54 @@ public sealed partial class AgentDesk
                             if (refreshed.ToolCatalogDigest!=job.Snapshot.ToolCatalogDigest)
                                 job.Snapshot=refreshed;
                         }
-                        ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
-                        if ((job.Model as GroupTask)?.TakeNotice() is { } checkedHandover)
-                        {
-                            // GroupTask.Check may have failed over during ValidateModel; scrub R-10 private state and refresh snapshot immediately.
-                            for (var i=0;i<job.Messages.Count;i++)
-                                if (job.Messages[i].PrivateReasoning!=null)
-                                    job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
-                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,job.OfferedResources);
-                            log.Append(job.Session,new Note("retry",checkedHandover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
-                            ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
-                        }
+                        // Check can itself switch sources. Bind capabilities, trust
+                        // and projection to the same concrete source before dispatch.
+                        do { ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id); }
+                        while (ApplyHandover(job));
+                        RequireMemoryEgress(job.Session,job.Model);
+                        if (isolatedTurn==null) RefreshMemoryForDispatch(job);
                         CheckReferences(job);
                         job.Step=step;
                         job.Visible.Clear();
                         job.Frame=0;
                         turn=isolatedTurn?.Invoke() ?? job.NextTurn();
                         if (!Fits(job,turn) && job.Project!=null && isolatedTurn==null) turn=Shorten(job,turn);
-                        if (!Fits(job,turn)) throw new DeskError("CAPACITY");
-                        // R-9. Bind the optional retry to this exact payload, including isolated 六辔 steps.
+                        var estimatedInput=job.Model.Measure(turn);
+                        var budget=EvaluateBudget(job.Snapshot,estimatedInput);
+                        if (!budget.Fits) throw new DeskError("CAPACITY");
+                        attemptWasClamped=budget.WasClamped;
+                        attemptEstimatedInput=estimatedInput;
+                        // R-9, D-111 (#299). Bind the optional retry watermark and dynamic max_tokens to this exact payload.
                         var prior=job.Executor=="longe" && job.Messages.Count<=job.HistoryPrefixCount
                             ? job.PreTurnWatermark : job.Session.WatermarkLevel;
                         prior=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(prior,job.Session.ReferenceWatermark);
-                        turn=turn with { CacheRetryWatermark=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(
-                            prior,job.MemoryProjection?.HighestInjectedSensitivity ?? prior) };
+                        turn=turn with
+                        {
+                            CacheRetryWatermark=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(
+                                prior,job.MemoryProjection?.HighestInjectedSensitivity ?? prior),
+                            OnResponseIds=OnResponseIds,
+                            EffectiveMaxTokens=job.Snapshot.DynamicOutputCeiling ? budget.EffectiveMaxTokens : null
+                        };
                         job.Model.Preflight(turn);
-                        // D-28 / #63. Capture the actual step from the frozen capability snapshot.
+                        // D-28 / #63 / D-111 (#299). Record configured Reserve separately from actual EffectiveMaxTokens.
                         var s=job.Snapshot;
                         var options=new RequestInfo(turn.Stage,s.Label,s.Destination,s.External,
                             job.RecordedInstruction(turn.Messages[0].Content),turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
-                            job.Model.Measure(turn),turn.Messages.Length,turn.Target,
-                            PinnedInstructions.TraceDigests(job.PinnedInstructions));
+                            estimatedInput,turn.Messages.Length,turn.Target,
+                            PinnedInstructions.TraceDigests(job.PinnedInstructions),
+                            EffectiveMaxTokens:budget.EffectiveMaxTokens,
+                            MaxTokensClamped:budget.WasClamped);
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:s.ModelId,Fingerprint:Wire.Digest(turn),Options:options,
                             Generation:binding.Generation,Capability:s.ToStamp()));
                         phase=AttemptPhase.IntentLogged;
                         Check(job);
+                        var projected=isolatedTurn==null ? job.MemoryProjection?.HighestInjectedSensitivity : null;
                         log.Append(job.Session,new Note("dispatch",Task:job.Id,Step:step,
-                            Generation:binding.Generation));
+                            Generation:binding.Generation,
+                            PendingMemoryLevel:projected>job.PreTurnWatermark ? projected : null));
                         started=time.GetTimestamp();
-                        CheckResourceDelivery(job);
+                        CheckResourceDelivery(job, allowStopped: job.ResourceStoppedNotified);
                         CheckReferences(job);
                         pending=job.Model.BeginAsync(turn,OnText,token);
                         phase=AttemptPhase.Dispatched;
@@ -882,6 +1138,7 @@ public sealed partial class AgentDesk
                 {
                     observing=false;
                     Check(job);
+                    ObserveReply();
                     CheckReferences(job);
                     Dictionary<string,string>? callErrors=null;
                     if (job.Executor=="longe" && job.Stage!=Stage.Propose && job.Model.Profile.Dialogue &&
@@ -905,9 +1162,12 @@ public sealed partial class AgentDesk
                         Contracts.Verify(reply,turn!);
                         job.ConsecutiveToolErrors=0;
                     }
+                    var (reqId,traceId)=RecordedProviderIds(job,reply.ProviderRequestId ?? providerRequestId,
+                        reply.ProviderTraceId ?? providerTraceId);
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
                         Usage:reply.Usage,Code:job.Snapshot.External ? "PROVIDER" : "LOCAL_BYTES",
-                        Timing:Measured(),Generation:binding.Generation));
+                        Timing:Measured(),Generation:binding.Generation,
+                        ProviderRequestId:reqId,ProviderTraceId:traceId));
                     binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Ok);
                     phase=AttemptPhase.Settled;
                     job.Visible.Clear();
@@ -929,15 +1189,34 @@ public sealed partial class AgentDesk
                         job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
                     delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
                         automatic && job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
+                    var (reqId,traceId)=RecordedProviderIds(job,
+                        err.ProviderRequestId ?? reply?.ProviderRequestId ?? providerRequestId,
+                        err.ProviderTraceId ?? reply?.ProviderTraceId ?? providerTraceId);
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
-                        Generation:binding.Generation));
+                        Delivery:observed ? MemoryDelivery.Received :
+                            phase!=AttemptPhase.Dispatched || ProviderHub.WasNotSent(err) ? MemoryDelivery.NotSent :
+                            err.Refused ? MemoryDelivery.Refused : MemoryDelivery.Uncertain,
+                        Generation:binding.Generation,
+                        ProviderRequestId:reqId,ProviderTraceId:traceId));
                     binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Failed);
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
-                    if (delay==null) throw;
-                    if (!moved) log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
-                        Code:err.Code,Step:step,Generation:binding.Generation));
+                    if (delay==null)
+                    {
+                        // D-111 (#300). Evaluate single-step overflow recovery pre-gate before stopping.
+                        overflowCode=ClassifyOverflowCode(err,visible);
+                        if (CanAttemptOverflowRecoveryLocked(job,overflowCode,attemptWasClamped,err.Settled,
+                            overflowRecovered,attempt,isolatedTurn!=null,token))
+                            tryOverflowCompact=true;
+                        else
+                            throw;
+                    }
+                    else if (!moved)
+                    {
+                        log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
+                            Code:err.Code,Step:step,Generation:binding.Generation));
+                    }
                 }
             }
             catch (Exception err) when (err is not OutOfMemoryException)
@@ -954,21 +1233,41 @@ public sealed partial class AgentDesk
                     // record, and before the task's terminal record. Formal.Harness.react fixed.
                     if (phase is AttemptPhase.IntentLogged or AttemptPhase.Dispatched)
                     {
-                        var sent=phase==AttemptPhase.Dispatched;
+                        var sent=observed || phase==AttemptPhase.Dispatched && !ProviderHub.WasNotSent(failure);
                         phase=AttemptPhase.Abandoned;
-                        Abandon(job,step,sent,reply,failure,Measured());
+                        Abandon(job,step,sent,reply,failure,Measured(),providerRequestId,providerTraceId);
                     }
                 }
+            }
+            if (tryOverflowCompact)
+            {
+                var nextStep=$"{round}/{attempt+1}/{Wire.Id()}";
+                var recovered=await TryRecoverOverflowAsync(job,(ModelError)failure!,overflowCode,
+                    attemptWasClamped,attemptEstimatedInput,step,nextStep,attempt,overflowRecovered,
+                    isolatedTurn!=null,token).ConfigureAwait(false);
+                if (!recovered) throw failure!;
+                overflowRecovered=true;
+                plannedStep=nextStep;
+                continue;
             }
             await Task.Delay(delay!.Value,time,token).ConfigureAwait(false);
             if (!binding.Space.AllowsAutomatic) throw binding.Space.AllowsRequest ? failure! : new DeskError(StorageRules.Code);
         }
     }
 
+    // D-112, R-8, R-12 (#302). Incognito sessions, local agents (R-50..R-53), and offline practice
+    // never persist provider request or trace identifiers.
+    private static (string? RequestId,string? TraceId) RecordedProviderIds(Job job,string? requestId,string? traceId)
+    {
+        if (job.Session.Incognito || job.Model is LocalAgent or PracticeModel) return (null,null);
+        return (ProviderResponseIds.Sanitize(requestId),ProviderResponseIds.Sanitize(traceId));
+    }
+
     // R-3, R-12. The single end record of an attempt that did not settle normally. A
     // refusal before sending is "not started"; a stop or revocation is "stopped"; a
     // definite failure keeps its code; a lost reply after sending stays "unknown".
-    private void Abandon(Job job,string step,bool sent,Completion? reply,Exception? failure,RequestTime? timing)
+    private void Abandon(Job job,string step,bool sent,Completion? reply,Exception? failure,RequestTime? timing,
+        string? providerRequestId=null,string? providerTraceId=null)
     {
         var s=job.Session;
         try
@@ -979,22 +1278,36 @@ public sealed partial class AgentDesk
             binding.Trace.Mark(job.RearviewId,wp,close==AttemptClose.Failed ? RearviewMark.Failed : RearviewMark.Unknown);
             var guarded=closed || View(s).Grant.Revision!=job.Grant.Revision;
             var text=Decisions.KeepsText(close,guarded) ? job.Visible.ToString() : "";
-            var usage=reply?.Usage ?? (failure as ModelError)?.Usage;
-            log.Append(s,close switch
+            var err=failure as ModelError;
+            var usage=reply?.Usage ?? err?.Usage;
+            var (reqId,traceId)=close==AttemptClose.NotStarted
+                ? (null,null)
+                : RecordedProviderIds(job,
+                    err?.ProviderRequestId ?? reply?.ProviderRequestId ?? providerRequestId,
+                    err?.ProviderTraceId ?? reply?.ProviderTraceId ?? providerTraceId);
+            var terminal=close switch
             {
                 AttemptClose.NotStarted=>new Note("modelInterrupted",Task:job.Id,Step:step,Code:"MODEL_NOT_STARTED",
                     Generation:binding.Generation),
                 AttemptClose.Unknown=>new Note("modelInterrupted",text,job.Id,Step:step,
-                    Code:"MODEL_OUTCOME_UNKNOWN",Timing:timing,Generation:binding.Generation),
+                    Code:"MODEL_OUTCOME_UNKNOWN",Timing:timing,Generation:binding.Generation,
+                    ProviderRequestId:reqId,ProviderTraceId:traceId),
                 AttemptClose.Stopped when !job.Snapshot.HasProvenCancellation=>
                     new Note("modelInterrupted",text,job.Id,Step:step,Code:"CANCELLATION_UNPROVEN",
-                        Usage:usage,Timing:timing,Generation:binding.Generation),
+                        Usage:usage,Timing:timing,Generation:binding.Generation,
+                        ProviderRequestId:reqId,ProviderTraceId:traceId),
                 AttemptClose.Stopped=>new Note("attemptFailed",text,job.Id,Step:step,Code:"CANCELLED",
-                    Usage:usage,Timing:timing,Generation:binding.Generation),
+                    Usage:usage,Timing:timing,Generation:binding.Generation,
+                    ProviderRequestId:reqId,ProviderTraceId:traceId),
                 _=>new Note("attemptFailed",text,job.Id,Step:step,Usage:usage,Timing:timing,
                     Generation:binding.Generation,
-                    Code:failure switch { DeskError e=>e.Code, ModelError e=>e.Code, _=>"INTERRUPTED" }),
-            });
+                    Code:failure switch { DeskError e=>e.Code, ModelError e=>e.Code, _=>"INTERRUPTED" },
+                    ProviderRequestId:reqId,ProviderTraceId:traceId),
+            };
+            // Cancellation can race the HTTP rejection. A confirmed refusal is
+            // still evidence, even if Check(job) prevented normal settlement.
+            log.Append(s,failure is ModelError { Refused:true } && reply==null && job.Visible.Length==0
+                ? terminal with { Delivery=MemoryDelivery.Refused } : terminal);
         }
         catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
         finally { job.Visible.Clear(); }
@@ -1035,22 +1348,37 @@ public sealed partial class AgentDesk
     {
         var all=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
-        var externalCalls=all.Where(c=>c.Call.Name==ResourceGrantPolicy.ToolName).ToArray();
+        var externalCalls=all.Where(c=>ResourceGrantPolicy.IsReadTool(c.Call.Name)).ToArray();
+        var externalWriteCalls=all.Where(c=>c.Call.Name==ResourceWritePolicy.ToolName).ToArray();
         var memCalls=all.Where(c=>Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && c.Call.Name!=ResourceGrantPolicy.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         lock (sync)
         {
             Check(job);
             foreach (var ext in externalCalls)
             {
-                log.Append(job.Session,new Note("tool","读取外部资料",job.Id,
-                    Step:ext.Key,Code:ResourceGrantPolicy.ToolName,Generation:binding.Generation));
+                var label = ext.Call.Name switch
+                {
+                    ResourceGrantPolicy.SearchToolName => "搜索外部资料",
+                    ResourceGrantPolicy.ReadItemToolName => "分段读取外部资料",
+                    _ => "读取外部资料"
+                };
+                log.Append(job.Session,new Note("tool",label,job.Id,
+                    Step:ext.Key,Code:ext.Call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(ext.Key);
             }
             foreach (var ext in externalCalls)
                 log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:ext.Key,Generation:binding.Generation));
+            foreach (var extW in externalWriteCalls)
+            {
+                log.Append(job.Session,new Note("tool","提议修改外部资料",job.Id,
+                    Step:extW.Key,Code:ResourceWritePolicy.ToolName,Generation:binding.Generation));
+                job.PendingTools.Add(extW.Key);
+            }
+            foreach (var extW in externalWriteCalls)
+                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:extW.Key,Generation:binding.Generation));
             foreach (var call in calls)
             {
                 var source=turn.Sources.Single(m=>m.Id==call.Id);
@@ -1080,11 +1408,16 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:mc.Key,Generation:binding.Generation));
             }
         }
-        if (externalCalls.Length>0 || calls.Length>0 || all.Any(c=>ProjectTools.Known(c.Call.Name))) job.TurnHadExternalOrToolOutput=true;
-        // M6 #136. Execute single-resource read-only tool calls with strict pre- & post-await checks.
+        if (externalCalls.Length>0 || externalWriteCalls.Length>0 || calls.Length>0 || all.Any(c=>ProjectTools.Known(c.Call.Name))) job.TurnHadExternalOrToolOutput=true;
+        // M6 #136, M15 #336. Execute single-resource read/search/ranged-read tool calls with strict pre- & post-await checks.
         foreach (var ext in externalCalls)
         {
-            var (output,stamps,failed)=await ExecuteResourceReadAsync(job,ext.Call,job.Cancel.Token).ConfigureAwait(false);
+            var (output,stamps,failed,watermark)=ext.Call.Name switch
+            {
+                ResourceGrantPolicy.SearchToolName => await ExecuteResourceSearchAsync(job,ext.Call,job.Cancel.Token).ConfigureAwait(false),
+                ResourceGrantPolicy.ReadItemToolName => await ExecuteResourceReadItemAsync(job,ext.Call,job.Cancel.Token).ConfigureAwait(false),
+                _ => await ExecuteResourceReadAsync(job,ext.Call,job.Cancel.Token).ConfigureAwait(false)
+            };
             lock (sync)
             {
                 var alive=!closed && job.Session.Task==job.Id && !job.Session.ReadOnly &&
@@ -1092,14 +1425,39 @@ public sealed partial class AgentDesk
                     job.Session.Phase==JobState.Running;
                 if (alive && job.PendingTools.Contains(ext.Key))
                 {
-                    CheckResourceDelivery(job);
+                    CheckResourceDelivery(job, allowStopped: failed);
+                    if (failed && output.Contains("PROVIDER_STOPPED", StringComparison.Ordinal))
+                        job.ResourceStoppedNotified = true;
+                    var raised = !failed && watermark is { } w && w > job.Session.WatermarkLevel ? w : (Longe.Agent.Core.Ports.SensitivityLevel?)null;
+                    var raisedRef = !failed && watermark is { } wr && wr > job.Session.ReferenceWatermark ? wr : (Longe.Agent.Core.Ports.SensitivityLevel?)null;
                     log.Append(job.Session,new Note("toolResult",
                         failed ? "外部只读资料读取未通过" : "已读取 "+(stamps.Length>0 ? stamps[0].Name : "外部资料"),
                         job.Id,Sources:stamps.Length>0 ? stamps : null,Step:ext.Key,
-                        Code:failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
+                        Code:failed ? "TOOL_FAILED" : null,Generation:binding.Generation,
+                        Watermark:raised,ReferenceWatermark:raisedRef));
                     job.PendingTools.Remove(ext.Key);
                     job.Messages.Add(new("tool",output,Correlation:ext.Call.Id));
                     if (!failed) job.ReceivedEvidence=true;
+                }
+            }
+        }
+        // M15 #338. Execute external resource write proposal calls (propose NEVER writes; stages diff card only).
+        foreach (var extW in externalWriteCalls)
+        {
+            var (output,stamps,failed)=await ExecuteResourceWriteProposeAsync(job,extW.Call,extW.Key,job.Cancel.Token).ConfigureAwait(false);
+            lock (sync)
+            {
+                var alive=!closed && job.Session.Task==job.Id && !job.Session.ReadOnly &&
+                    active.TryGetValue(job.Session.Id,out var cur) && ReferenceEquals(cur,job) &&
+                    job.Session.Phase==JobState.Running;
+                if (alive && job.PendingTools.Contains(extW.Key))
+                {
+                    log.Append(job.Session,new Note("toolResult",
+                        failed ? "外部资料写入提议未通过" : "已生成待决差异卡（等待用户确认）："+(stamps.Length>0 ? stamps[0].Name : "外部资料"),
+                        job.Id,Sources:stamps.Length>0 ? stamps : null,Step:extW.Key,
+                        Code:failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
+                    job.PendingTools.Remove(extW.Key);
+                    job.Messages.Add(new("tool",output,Correlation:extW.Call.Id));
                 }
             }
         }

@@ -44,7 +44,17 @@ const errors={
   PROVIDER_STOPPED:'提供该资料的应用页面尚未打开。请先在案头或应用管理中打开它的页面，再重试。',
   WIRING_MISSING:'尚未接线或接线已作废。请先在应用管理中确认与该应用的接线。',
   WIRING_RECONFIRM:'这条接线需要重新确认。请先在应用管理中处理。',
-  WIRING_ENDED:'授权或应用版本在读取期间已变化，结果未交付。'
+  WIRING_ENDED:'授权或应用版本在读取期间已变化，结果未交付。',
+  PAYLOAD_TOO_LARGE:'单条写入内容超过 64 KiB 上限，未提交。',
+  PENDING_LIMIT_EXCEEDED:'单轮待决差异卡已达 10 张上限，请先处理已有差异卡。',
+  DELETE_FORBIDDEN:'本接口仅支持修改和新增，禁止删除条目。',
+  DIGEST_MISMATCH:'原条目在提出差异后已被修改，本次差异卡已作废。请让 Agent 重新读取后再提议。',
+  CONTENT_MISMATCH:'落盘内容与你接受的文本不一致，已按失败处理，请核对最新内容。',
+  OUTCOME_UNKNOWN:'写入结果不明（工作进程中断或超时）。系统不会自动重试，请点击「核对最新摘要」查看实际状态。',
+  NO_CHANGE:'改后标题与正文与原文完全一致，无需写入。',
+  RECEIPT_SPENT:'本次写入回执已使用，不能重复落盘。',
+  NOT_FOUND:'未找到对应的条目或差异卡。',
+  CONFLICT:'目标状态冲突，请刷新后重试。'
 }
 export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function group(...children){
@@ -519,7 +529,7 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
   dialog.showModal()
   // D-45. Approval dialogs keep initial focus on the close button; read-only previews focus the heading
   // so pointer clicks do not paint a stray ring on ×.
-  const initialFocus=()=>((view==='review'?exit:heading).focus({preventScroll:true}))
+  const initialFocus=()=>(((view==='review'||view==='resourceWriteReview')?exit:heading).focus({preventScroll:true}))
   initialFocus()
   // S-10. The first read changes nothing and its page has no buttons yet. Only 「独立窗口审阅」 can be
   // clicked meanwhile. It must not wait: the new window reads for itself, and the browser lets a page
@@ -1312,8 +1322,13 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       const radio=node('input')
       radio.type='radio';radio.name='resourceProvider';radio.value=p.appKey;radio.checked=idx===0
       radio.onchange=()=>{chosenProvider=p;loadContainers()}
-      const st=p.usable?'页面已就绪':p.statusCode==='PROVIDER_STOPPED'?'页面未打开':p.statusCode
-      label.append(radio,node('span',`${p.appName}（${p.appIdentity.split('@')[0]} · 代次 ${p.appGeneration} · ${st}）`))
+      const st=p.usable
+        ? (p.hasWorker?'后台程序已就绪':'页面已就绪')
+        : p.statusCode==='PROVIDER_STOPPED'
+          ? (p.hasWorker?'后台程序暂不可用':'页面未打开')
+          : p.statusCode
+      const tag=p.isBundled?'随附 · ':''
+      label.append(radio,node('span',`${p.appName}（${tag}${p.appIdentity.split('@')[0]} · 代次 ${p.appGeneration} · ${st}）`))
       provList.append(label)
     }
     provArea.append(provList)
@@ -1345,7 +1360,262 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       commit('撤回授权','resourceRevoke',()=>({session,grantId:st.grantId}))
     ])
   }
+  // M15 #338, Shiye R-14 / R-15, Workbench R-60. Independent write-side grant (longe.resource.write@1).
+  async function resourceWriteGrant(){
+    resetViewClass()
+    const infoData=await call('resourceWriteProviders',{session})
+    const providers=infoData.providers||[]
+    const hasModel=!!infoData.modelLabel
+    if(!providers.length){
+      page('授权外部资料写入提议',[
+        node('p','当前没有已接线的写入资源应用（longe.resource.write@1）。请先在应用管理中安装并确认接线。','ownerNote'),
+        node('p','只读授权不会自动升级为写入授权。','ownerNote')
+      ],[back()])
+      return
+    }
+    let chosenProvider=providers[0]
+    let chosenContainer=null, choice=null, listRequest=0
+    const publisher=info('发布者指纹',chosenProvider.publisher)
+    let containers=[]
+    let loadError=''
+    const containerArea=node('section')
+    containerArea.setAttribute('aria-live','polite')
+    const confirmBtn=commit('授权单本写入提议','resourceWriteGrant',()=>{
+      if(!chosenProvider||!chosenContainer||!choice||!hasModel)throw {code:'BAD_INPUT'}
+      return {
+        session,
+        providerKey:chosenProvider.appKey,
+        choice,
+        resourceId:chosenContainer.id,
+        resourceLabel:chosenContainer.name,
+        executor:infoData.executor||'longe'
+      }
+    })
+    confirmBtn.disabled=true
+    function renderContainers(){
+      containerArea.textContent=''
+      containerArea.append(node('h3','选择允许提议写入的单个容器'))
+      if(loadError){
+        containerArea.append(node('p',loadError,'ownerWarning'))
+        confirmBtn.disabled=true
+        return
+      }
+      if(!containers.length){
+        containerArea.append(node('p','该应用中目前没有可写入的容器或笔记本。','ownerNote'))
+        confirmBtn.disabled=true
+        return
+      }
+      const counts=new Map()
+      for(const c of containers)counts.set(c.name,(counts.get(c.name)||0)+1)
+      const list=node('div',null,'ownerLines')
+      for(const c of containers){
+        const label=node('label',null,'ownerItem')
+        const radio=node('input')
+        radio.type='radio';radio.name='resourceWriteContainer';radio.value=c.id
+        radio.checked=chosenContainer?.id===c.id
+        radio.onchange=()=>{chosenContainer=c;confirmBtn.disabled=!hasModel||!choice}
+        const dup=counts.get(c.name)>1?' · 同名区分':''
+        label.classList.add('resourceChoice')
+        const text=node('span')
+        text.append(node('strong',c.name+' · '+c.itemCount+' 条'+dup),node('small','稳定编号 '+c.id))
+        label.append(radio,text)
+        list.append(label)
+      }
+      containerArea.append(list)
+      confirmBtn.disabled=!hasModel||!chosenContainer||!choice
+    }
+    async function loadContainers(){
+      const request=++listRequest, provider=chosenProvider
+      publisher.lastElementChild.textContent=provider.publisher
+      chosenContainer=null
+      choice=null
+      containers=[]
+      loadError=''
+      confirmBtn.disabled=true
+      containerArea.textContent=''
+      containerArea.append(node('p','正在读取可写入容器清单…','ownerNote'))
+      try{
+        const res=await call('resourceWriteContainers',{session,providerKey:provider.appKey,stamp:provider.stamp})
+        if(closed||request!==listRequest)return
+        if(res.provider?.appKey!==provider.appKey||res.provider?.appIdentity!==provider.appIdentity||
+            res.provider?.appGeneration!==provider.appGeneration||!res.choice)throw {code:'STALE'}
+        choice=res.choice
+        containers=res.containers||[]
+      }catch(e){
+        if(closed||request!==listRequest)return
+        loadError=explain(e)
+      }
+      renderContainers()
+    }
+    const provArea=node('section')
+    provArea.append(node('h3','选择提供写入接口的应用'))
+    const provList=node('div',null,'ownerLines')
+    for(const [idx,p] of providers.entries()){
+      const label=node('label',null,'ownerItem')
+      label.classList.add('resourceChoice')
+      const radio=node('input')
+      radio.type='radio';radio.name='resourceWriteProvider';radio.value=p.appKey;radio.checked=idx===0
+      radio.onchange=()=>{chosenProvider=p;loadContainers()}
+      const st=p.usable
+        ? (p.hasWorker?'后台程序已就绪':'页面已就绪')
+        : p.statusCode==='PROVIDER_STOPPED'
+          ? (p.hasWorker?'后台程序暂不可用':'页面未打开')
+          : p.statusCode
+      const tag=p.isBundled?'随附 · ':''
+      label.append(radio,node('span',`${p.appName}（${tag}${p.appIdentity.split('@')[0]} · 代次 ${p.appGeneration} · ${st}）`))
+      provList.append(label)
+    }
+    provArea.append(provList)
+    const rows=[
+      provArea,
+      publisher,
+      info('写入范围','仅限所选单个容器内的「修改已有条目」与「新增条目」，禁止删除；单条不超过 64 KiB，每轮最多挂 10 张待决差异卡。'),
+      info('确认纪律','与只读授权完全独立。无论会话处于哪一档访问模式（含完全访问），每条写入都须由你在宿主受信差异卡上逐次点击接受后才落盘。'),
+      !hasModel&&node('p','当前会话尚未选择模型，请先选择模型后再授权。','ownerWarning'),
+      node('p','撤回授权或停用/更新提供方应用后，所有在途及待决写入提议立即作废，须重新申请。','ownerNote'),
+      containerArea
+    ]
+    page('授权外部资料写入提议',rows,[back(),confirmBtn])
+    await loadContainers()
+  }
+  async function resourceWriteRevoke(){
+    resetViewClass()
+    const st=await call('resourceWriteStatus',{session})
+    if(!st.hasGrant){
+      page('外部资料写入授权',[node('p','当前会话没有外部资源写入授权。','ownerNote')],[back()])
+      return
+    }
+    const statusText={approved:'可用（仅允许提议，须逐次确认）',revoked:'已撤回',stale:'已失效（应用代次已变化）',void:'已失效（接线已断开）',stopped:'提供方暂不可用',expired:'已过期'}[st.status]||st.status
+    page('撤回外部资料写入授权',[
+      info('提供方',`${st.appName}（代次 ${st.appGeneration}）`),
+      info('已授权容器',`${st.resourceLabel}（${st.resourceId}）`),
+      info('当前状态',statusText),
+      info('待决差异卡',`${st.pendingCount||0} 张`),
+      node('p','撤回立即生效（即使本机处于存储暂停期间），新的写入提议立刻被拒，所有在途和待决差异卡立即作废，不会再落盘。','ownerWarning')
+    ],[
+      back(),
+      commit('撤回写入授权','resourceWriteRevoke',()=>({session,grantId:st.grantId}),'remove')
+    ])
+  }
+  // M15 #338, Shiye R-14 / R-15, Workbench R-60. Trusted Host diff card for longe.resource.write@1.
+  // Before-text is fetched directly by Host from provider; acceptance happens strictly here on trusted click.
+  async function resourceWriteReview(){
+    resetViewClass()
+    dialog.classList.add('ownerReview')
+    const cardId=material
+    if(!cardId)throw {code:'NOT_FOUND'}
+    const statusLabels={
+      pending:'待你确认（尚未写入）',
+      accepted:'写入核对中',
+      applied:'已写入提供方',
+      rejected:'已拒绝（原文逐字未变）',
+      voided:'已作废（未写入）',
+      outcome_unknown:'结果不明（未自动重试）'
+    }
+    function renderCard(data,extraNotice=null){
+      const isCreate=data.mode==='create'
+      const pct=Math.round((data.changeRatio||0)*100)
+      const deltaSign=data.charDelta>0?'+':''
+      const mergedNote=(data.mergedEdits||1)>1?` · 已合并本卷 ${data.mergedEdits} 次提议`:''
+      const spotCount=data.change?.spots?.length||0
+      const spotNote=!isCreate&&spotCount>1?` · 共 ${spotCount} 处改动`:''
+      const charText=isCreate
+        ?`新增条目 · 共 ${data.afterChars} 字（+${data.afterChars} 字）`
+        :`原文 ${data.beforeChars} 字 → 改后 ${data.afterChars} 字（${deltaSign}${data.charDelta} 字 · 约改动 ${pct}%${spotNote}${mergedNote}）`
+      const statusText=statusLabels[data.status]||data.status
+      const headMeta=node('div',null,'changeMeta')
+      const headTop=node('div',null,'changeMetaTop')
+      const titleLine=isCreate
+        ?`新增：${data.afterTitle}`
+        :(data.beforeTitle!==data.afterTitle?`${data.beforeTitle} → ${data.afterTitle}`:data.afterTitle)
+      headTop.append(
+        node('strong',titleLine,'changeFileName'),
+        node('span',statusText,'changeStat'+(data.status==='applied'?' rwStatApplied':data.status==='outcome_unknown'||data.status==='voided'?' rwStatWarn':''))
+      )
+      headMeta.append(
+        headTop,
+        node('span',`${data.appName}（${data.appIdentity.split('@')[0]} · 代次 ${data.appGeneration}） · 容器「${data.containerName}」(${data.containerId}) · 条目 ${data.itemId}`,'changeFileBase'),
+        node('span',charText,'changeFileBase')
+      )
+      const rows=[
+        headMeta,
+        info('发布者指纹',data.appPublisher),
+        info('提议者',data.proposer),
+        !isCreate&&data.beforeTitle!==data.afterTitle?info('标题变化',`原：${data.beforeTitle} → 改后：${data.afterTitle}`):null
+      ]
+      const noticeText=extraNotice||(data.status==='pending'?null:data.message)
+      if(noticeText){
+        const cls=data.status==='applied'||data.status==='rejected'?'ownerNote':'ownerWarning'
+        rows.push(node('p',noticeText,cls))
+      }
+      if(!data.beforeBody&&!data.afterBody&&data.status!=='pending'){
+        rows.push(node('p','正文仅在当次核对期间暂存于宿主内存；已结束的差异卡在会话轨迹中仅保留目标编号、字数变化、摘要与决定记录。','ownerNote'))
+      }else if(isCreate){
+        rows.push(...comparison({create:true,change:null},'',data.afterBody,'拟新增的全文'))
+      }else if(data.majorChange){
+        rows.push(
+          node('p','改动超过原文一半，先展示字数变化与改后全文；需要逐行比对时可展开下方改前原文与逐行差异。','ownerNote'),
+          (()=>{
+            const sec=node('section',null,'after')
+            sec.append(node('h3','改后全文（'+data.afterChars+' 字）'),node('pre',data.afterBody))
+            return sec
+          })(),
+          details('展开查看改前原文与逐行差异',...comparison({create:false,change:data.change},data.beforeBody,data.afterBody,'改后全文'))
+        )
+      }else{
+        rows.push(...comparison({create:false,change:data.change},data.beforeBody,data.afterBody,'改后全文'))
+      }
+      rows.push(details('摘要、回执与轨迹编号',
+        info('差异卡编号',data.cardId),
+        info('目标容器编号',data.containerId),
+        info('目标条目编号',data.itemId),
+        info('改前摘要',data.beforeDigest||'（新增无原摘要）'),
+        info('提议内容摘要',data.proposedDigest),
+        data.newDigest?info('写入后新摘要',data.newDigest):null,
+        data.receiptId?info('一次性写入回执',data.receiptId):null,
+        data.reconciledState?info('核对结论',data.reconciledState):null
+      ))
+      if(data.status==='pending'){
+        rows.push(node('p','原文由宿主直接向提供方读取核验。仅在你点击「接受并写入」后才会携带一次性回执落盘；点击「拒绝」不会向提供方写入任何正文。','ownerNote'))
+      }
+      const actions=[]
+      const closeBtn=node('button',data.status==='pending'?'稍后决定':'关闭','secondary')
+      closeBtn.type='button'
+      closeBtn.onclick=e=>{if(e.isTrusted)finish(data.status!=='pending')}
+      if(data.status==='pending'){
+        actions.push(
+          closeBtn,
+          button('拒绝',async()=>{
+            const res=await call('resourceWriteDecide',{session,cardId:data.cardId,accept:false})
+            if(res?.ok){finish(true);return}
+            const refreshed=await call('resourceWriteCard',{session,cardId:data.cardId})
+            renderCard(refreshed,res?.message||null)
+          },'secondary',true),
+          button('接受并写入',async()=>{
+            const res=await call('resourceWriteDecide',{session,cardId:data.cardId,accept:true,proposedDigest:data.proposedDigest})
+            if(res?.ok&&res.status==='applied'){finish(true);return}
+            const refreshed=await call('resourceWriteCard',{session,cardId:data.cardId})
+            renderCard(refreshed,res?.message||null)
+          },'primary',true)
+        )
+      }else if(data.status==='outcome_unknown'){
+        actions.push(
+          closeBtn,
+          button('核对最新摘要',async()=>{
+            const res=await call('resourceWriteReconcile',{session,cardId:data.cardId})
+            const refreshed=await call('resourceWriteCard',{session,cardId:data.cardId})
+            renderCard(refreshed,res?.message||null)
+          },'primary',true)
+        )
+      }else{
+        actions.push(closeBtn)
+      }
+      page(isCreate?'核对外部资源新增差异':'核对外部资源写入差异',rows,actions)
+    }
+    const data=await call('resourceWriteCard',{session,cardId})
+    renderCard(data)
+  }
   // Not awaited: a view closed during its first read is over at once, however long that read takes.
-  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup,resourceGrant,resourceRevoke})[view],true)
+  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview})[view],true)
   return result
 }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Longe.Agent;
 using Longe.Host;
 using Microsoft.AspNetCore.Builder;
@@ -51,16 +52,16 @@ public sealed partial class CenterScenarios
                 client.PostAsJsonAsync("/api/session", new { ticket }));
             Assert.True(dropped);
             trace.Add(new(1, "first", "session-test", "exchange", "REPLY_LOST",
-                Wire.Digest(new { delivered = false }), DateTimeOffset.UtcNow));
+                Wire.Hash(JsonSerializer.SerializeToUtf8Bytes(new { delivered = false })), DateTimeOffset.UtcNow));
             // Explicit negative probe, distinct from replay. No second session can be created.
             using var duplicate = await client.PostAsJsonAsync("/api/session", new { ticket });
             Assert.Equal(HttpStatusCode.Unauthorized, duplicate.StatusCode);
             trace.Add(new(2, "duplicate", "session-test", "exchange", "ALREADY_CONSUMED",
-                Wire.Digest(new { status = (int)duplicate.StatusCode }), DateTimeOffset.UtcNow));
+                Wire.Hash(JsonSerializer.SerializeToUtf8Bytes(new { status = (int)duplicate.StatusCode })), DateTimeOffset.UtcNow));
         }
         finally { await app.StopAsync(); }
 
-        Assert.DoesNotContain(ticket, Wire.Text(trace), StringComparison.Ordinal);
+        Assert.DoesNotContain(ticket, Wire.Text(trace.ToArray()), StringComparison.Ordinal);
         var replay = EventReplayEngine.Replay([.. trace]);
         Assert.Empty(replay.Divergences);
         Assert.Equal(2, replay.ReceiptsReplayed);

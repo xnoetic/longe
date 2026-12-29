@@ -48,7 +48,7 @@ public sealed class ReferenceIntegrationTests
     }
 
     private static JsonElement Call(AgentDesk desk, string op, object payload, bool owner = false) =>
-        (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(payload, Wire.Json), owner);
+        (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(payload, TestWire.Json), owner);
 
     private static async Task WaitIdleAsync(AgentDesk desk, string session)
     {
@@ -326,5 +326,116 @@ public sealed class ReferenceIntegrationTests
             await desk.DisposeAsync();
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
+    }
+
+    private sealed class StubResourceBridge(ExternalResourceProvider provider, string bookId, string volId, string body)
+        : IExternalResourceBridge
+    {
+        public IReadOnlyList<ExternalResourceProvider> ListProviders() => [provider];
+        public Task<ExternalResourceContainer[]> ListContainersAsync(string providerKey, long expectedGeneration, Func<bool>? stillAllowed, CancellationToken token) =>
+            Task.FromResult(new[] { new ExternalResourceContainer(bookId, "山林考略", 1, "2026-12-28T00:00:00Z") });
+        public Task<ExternalResourceListResult> ListItemsAsync(string providerKey, long expectedGeneration, string containerId, Func<bool>? stillAllowed, CancellationToken token) =>
+            Task.FromResult(new ExternalResourceListResult(
+                new ExternalResourceContainer(bookId, "山林考略", 1, ""),
+                [new ExternalResourceItem(volId, "上卷", "", "dg-1")]));
+        public Task<ExternalResourceReadResult> ReadContainerAsync(string providerKey, long expectedGeneration, string containerId, Func<bool>? stillAllowed, CancellationToken token) =>
+            throw new NotSupportedException();
+        public Task<ExternalResourceItemResult> ReadItemAsync(string providerKey, long expectedGeneration, string containerId, string itemId, Func<bool>? stillAllowed, CancellationToken token) =>
+            Task.FromResult(new ExternalResourceItemResult(
+                new ExternalResourceContainer(bookId, "山林考略", 1, ""),
+                new ExternalResourceItem(volId, "上卷", "", "dg-1", body), "dg-1"));
+    }
+
+    [Fact]
+    public async Task DengxiaPointerRegistryEnforcesOwnerBindingAndCodePointSpanSlicing_R87_A144()
+    {
+        var genuineFp = new string('a', 64);
+        var otherFp = new string('b', 64);
+        var body = "甲𠀀乙丙丁戊己庚";
+        var uri = "longe://dengxia/shanlin-jia/v1:1-4";
+
+        async Task<ReferenceResolveResponse> RunWithProvider(string pkgId, string providerFp, string registeredFp)
+        {
+            var identity = $"{pkgId}@{providerFp}";
+            var appKey = new string('1', 64);
+            var consentDigest = new string('c', 64);
+            var provider = new ExternalResourceProvider(appKey, identity, "灯下", "本机开发者", 1,
+                consentDigest, ResourceGrantPolicy.InterfaceId, "OK", true, true);
+            var root = Path.Combine(Path.GetTempPath(), "longe-dx-" + Wire.Id());
+            Directory.CreateDirectory(root);
+            var store = Path.Combine(root, "journal");
+            var binding = new DeskBinding("signed@owner", store, 1, "bundle",
+                ["sessions@1", "agent@1", "materials@1", "documents@1", "models@1"], "doc-v1",
+                (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; })
+            {
+                ReferenceRegistryProvider = () => ReferenceRegistry.WithStandardExtensions(registeredFp),
+                ExternalResources = new StubResourceBridge(provider, "shanlin-jia", "v1", body),
+                ModelMaxSensitivity = (_, _) => SensitivityLevel.Secret
+            };
+            await using var desk = new AgentDesk(binding, [new CapturingModel("practice")], TimeProvider.System,
+                journal: new Journal(store, binding.Identity, TimeProvider.System),
+                effects: new DocumentService(Path.Combine(store, "effects"), binding.Identity, TimeProvider.System));
+            try
+            {
+                var sid = Wire.Id();
+                Call(desk, "create", new { session = sid, tutorial = true });
+                var info = Call(desk, "resourceProviders", new { session = sid }, owner: true).GetProperty("providers")[0];
+                var listed = Assert.IsType<JsonElement>(await desk.ResourceContainersHostAsync(
+                    JsonSerializer.SerializeToElement(new
+                    {
+                        session = sid,
+                        providerKey = info.GetProperty("appKey").GetString(),
+                        stamp = info.GetProperty("stamp").GetString()
+                    }, TestWire.Json), CancellationToken.None));
+                Call(desk, "resourceGrant", new
+                {
+                    session = sid,
+                    providerKey = appKey,
+                    choice = listed.GetProperty("choice").GetString(),
+                    resourceId = "shanlin-jia",
+                    resourceLabel = "山林考略",
+                    executor = "longe"
+                }, owner: true);
+
+                // The picker names items by the kind whose owner answered, never a note for a book.
+                // It comes first because a full read uses up the one-time grant.
+                var picked = Assert.IsType<JsonElement>(await desk.NoteReferencesAsync(
+                    JsonSerializer.SerializeToElement(new { session = sid }, TestWire.Json), CancellationToken.None));
+                var owned = pkgId == "ai.dengxia.reader" && providerFp == registeredFp;
+                Assert.Equal(owned ? "longe://dengxia/shanlin-jia/v1" : "longe://note/shanlin-jia/v1",
+                    picked.GetProperty("items")[0].GetProperty("uri").GetString());
+                var res = await desk.ResolveReferenceAsync(
+                    JsonSerializer.SerializeToElement(new { session = sid, uri, full = true }, TestWire.Json),
+                    CancellationToken.None);
+                return res;
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        // Genuine ai.dengxia.reader with matching registered publisher fingerprint resolves exact code-point span [1, 4).
+        var ok = await RunWithProvider("ai.dengxia.reader", genuineFp, genuineFp);
+        Assert.Equal("card", ok.Status);
+        Assert.Equal("OK", ok.Code);
+        Assert.Equal("dengxia", ok.Kind);
+        Assert.Equal("𠀀乙丙", ok.Content);
+
+        // Spoofed package ID with same fingerprint collapses to indistinguishable (MISSING).
+        var spoofPkg = await RunWithProvider("dev.fake.dengxia", genuineFp, genuineFp);
+        Assert.Equal("missing", spoofPkg.Status);
+        Assert.Equal("(MISSING)", spoofPkg.Code);
+        Assert.Null(spoofPkg.Content);
+
+        // Same package ID with mismatched fingerprint collapses to (MISSING).
+        var spoofFp = await RunWithProvider("ai.dengxia.reader", otherFp, genuineFp);
+        Assert.Equal("missing", spoofFp.Status);
+        Assert.Equal("(MISSING)", spoofFp.Code);
+
+        // Unregistered publisher fingerprint (empty) fails closed to (MISSING).
+        var failClosed = await RunWithProvider("ai.dengxia.reader", genuineFp, "");
+        Assert.Equal("missing", failClosed.Status);
+        Assert.Equal("(MISSING)", failClosed.Code);
     }
 }

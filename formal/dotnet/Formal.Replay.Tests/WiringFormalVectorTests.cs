@@ -171,6 +171,23 @@ public sealed class WiringFormalVectorTests
                 Assert.Equal(expectedDeliver, Wiring.Delivers(now.Single(n => n.Id == expectedCall.Consent.User),
                     now.Single(n => n.Id == expectedCall.Consent.Provider), Ledger(v), expectedCall));
                 break;
+            case "dispatch":
+                var dWorld = World(v);
+                var dLedger = Ledger(v);
+                var dConsent = Consent(v.Get("consent"));
+                var dRequester = v.GetString("requester");
+                // Formal.Wiring.dispatch ignores claimedCaller and gives identical results on page and worker channels.
+                var dUser = dWorld.FirstOrDefault(n => n.Id == dConsent.User) ?? WiringNode.Blank(dConsent.User);
+                var dProvider = dWorld.FirstOrDefault(n => n.Id == dConsent.Provider) ?? WiringNode.Blank(dConsent.Provider);
+                var dispatched = Wiring.Dispatch(dUser, dProvider, dLedger, dConsent, dRequester);
+                var actual = dispatched == null ? "" : $"{dispatched.CallerIdentity}>{dispatched.Provider}:{dispatched.Interface}";
+                Assert.Equal(v.GetString("expected"), actual);
+                if (dispatched != null)
+                {
+                    Assert.Equal(dRequester, dispatched.CallerIdentity);
+                    Assert.Equal(dConsent.User, dispatched.CallerIdentity);
+                }
+                break;
             default:
                 throw new InvalidDataException("Case has no implementation replay: " + op);
         }
@@ -178,5 +195,5 @@ public sealed class WiringFormalVectorTests
 
     [Fact]
     public void EveryOpIsReplayed() =>
-        Assert.Equal(new[] { "status", "taken", "answer", "play", "deliver" }, FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray());
+        Assert.Equal(new[] { "status", "taken", "answer", "play", "deliver", "dispatch" }, FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray());
 }

@@ -85,10 +85,14 @@ public sealed partial class CenterScenarios
         Assert.Equal(HttpStatusCode.BadRequest,(await Resolve(new {uri="longe://note/n1",modelMaxSensitivity="secret"})).Status);
         Assert.Equal(HttpStatusCode.BadRequest,(await Resolve(new {uri="longe://note/n1",callerProject="p1"})).Status);
 
-        // Shared pure JS parser is served from the explicit allowlist.
+        // Shared pure JS parser and fragment sanitizer are served from the explicit allowlist.
         var jsResp = await client.GetAsync("/references.js");
         Assert.Equal(HttpStatusCode.OK, jsResp.StatusCode);
         Assert.Contains("parseReferenceUri", await jsResp.Content.ReadAsStringAsync());
+
+        var sanResp = await client.GetAsync("/fragment-sanitizer.js");
+        Assert.Equal(HttpStatusCode.OK, sanResp.StatusCode);
+        Assert.Contains("sanitizeFragment", await sanResp.Content.ReadAsStringAsync());
 
         // Real WiringCenter integration: before confirmation -> indistinguishable (MISSING).
         var bodyReq = new ReferenceRoutes.ResolveBody(

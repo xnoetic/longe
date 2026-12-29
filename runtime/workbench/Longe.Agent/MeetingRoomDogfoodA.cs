@@ -7,6 +7,7 @@ namespace Longe.Agent;
 // Proves blind isolation, dedup, disconnect recovery, bad-candidate rejection, and human adoption.
 // Does NOT prove M9-B real dogfood tasks — MUST remain labelled "机制已验（M9-A）、真实狗粮（M9-B）未验".
 
+[System.Text.Json.Serialization.JsonConverter(typeof(FindingCategoryJson))]
 internal enum FindingCategory { TrueDefect, Preference, Unverified }
 
 internal sealed record BlindTestContext(
@@ -103,7 +104,7 @@ internal static class MeetingRoomDogfoodA
             (600, 609, 10, false, "counterexample-9min"),
             (600, 599, 10, false, "counterexample-overlap")
         };
-        var digest = Wire.Digest(cases.Select(c => new { c.Item1, c.Item2, c.Item3, c.Item4, c.Item5 }).ToArray());
+        var digest = Wire.Digest(cases.Select(c => new M9MeetingCase(c.Item1, c.Item2, c.Item3, c.Item4, c.Item5)).ToArray());
         return new(digest, cases);
     }
 
@@ -217,7 +218,7 @@ internal static class MeetingRoomDogfoodA
             var observations = session.Experience(blindInput with { AllowedSyntheticInputs = [.. blindInput.AllowedSyntheticInputs] },
                 session == sessions[0] ? FindingCategory.Preference : FindingCategory.Unverified);
             reports.AddRange(observations);
-            Settle(attempt, Wire.Digest(new { session.SessionId, observations }));
+            Settle(attempt, Wire.Digest(new M9Observations(session.SessionId, observations)));
         }
         var deduped = reports.DistinctBy(f => f.Signature, StringComparer.Ordinal).ToArray();
         var collapsed = reports.Count - deduped.Length;
@@ -269,7 +270,7 @@ internal static class MeetingRoomDogfoodA
 
         var reviewAttempt = Admit("informedReviewer", Wire.Id());
         var fixedPassed = ReviewCandidate(suite, candidatePath, candidateSha);
-        var output = Wire.Digest(new { reproduced, wrongDigest, wrongRejected, candidateSha, fixedPassed, recovered });
+        var output = Wire.Digest(new M9MeetingResult(reproduced, wrongDigest, wrongRejected, candidateSha, fixedPassed, recovered));
         Settle(reviewAttempt, output);
         steps.Add("informed_twin_review");
         var baseline = new EvidenceBaseline(candidateSha, suite.SuiteDigest, "perm-m9a-v1",

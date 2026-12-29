@@ -16,4 +16,11 @@
     <ProjectReference Include="../../runtime/workbench/Longe.Agent.Core/Longe.Agent.Core.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
+  <!-- Opt-in isolated database exercise. No provider dependency in the product or default gate. -->
+  <PropertyGroup Condition="'$(LongePostgresTests)' == 'true'">
+    <DefineConstants>$(DefineConstants);LONGE_TEST_POSTGRES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LongePostgresTests)' == 'true'">
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+  </ItemGroup>
 </Project>

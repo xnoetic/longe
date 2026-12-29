@@ -11,6 +11,7 @@ import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import { it, expect, onTestFinished } from 'vitest'
 import { z } from 'zod'
 import { MockAdapter, textResponse } from './packages/core/agent-loop/tests/mock-adapter.ts'
+import { resolveForkBoundary } from './packages/api/session-controller/src/fork-cut.ts'
 import { SubmitMachine } from './packages/client/ui-conversation/src/client/input/machine.ts'
 import { translate } from './packages/llm/llm-deepseek/src/translate.ts'
 import { parseSse } from './packages/llm/llm-deepseek/src/sse.ts'
@@ -154,8 +155,26 @@ async function observe(key, x) {
         recordedBeforeDispatch = ['request/header', 'request/context'].every(type => log.some(e => e.type === type))
         return textResponse('end')
       }])
-      await send(x.question)
-      return { recordedBeforeDispatch, requests: adapter.requests.length }
+      const storedTurn1 = await send(x.question)
+      const turn1End = storedTurn1.findLast(e => e.type === 'turn/end')!
+      const crashedMsg = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: x.crashedQuestion }] })
+      const withCrashedTurn2 = [
+        ...storedTurn1,
+        { type: 'turn/start', seq: storedTurn1.length, time: turn1End.time + 1, data: { turn: 2 } },
+        { type: 'user/message', seq: storedTurn1.length + 1, time: turn1End.time + 2, surfaceOp: 'append', data: { turn: 2, step: 1, message: crashedMsg } },
+      ]
+      const cutTwoTurns = resolveForkBoundary(withCrashedTurn2 as any, { kind: 'latest-completed-turn' })
+      const onlyCrashed = [
+        { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+        { type: 'user/message', seq: 1, time: 2, surfaceOp: 'append', data: { turn: 1, step: 1, message: crashedMsg } },
+      ]
+      const cutSingleCrashed = resolveForkBoundary(onlyCrashed as any, { kind: 'latest-completed-turn' })
+      return {
+        recordedBeforeDispatch,
+        requests: adapter.requests.length,
+        forkOmitsUnrecoveredTurn: cutTwoTurns === storedTurn1.at(-1)!.seq && cutTwoTurns < storedTurn1.length,
+        forkRejectsOnlyUnrecoveredTurn: cutSingleCrashed === undefined,
+      }
     }
     case 'A11': {
       const tracker = new ToolCallRecovery()

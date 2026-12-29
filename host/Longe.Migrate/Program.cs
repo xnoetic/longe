@@ -29,7 +29,15 @@ catch (HostError refused)
 {
     // R-6, R-24. lg reports the same code and itemized detail as the management UI.
     Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { code = refused.Code, detail = refused.Detail },
-        DevelopmentProfile.Json));
+        new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+        {
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+            PropertyNameCaseInsensitive = false,
+            RespectRequiredConstructorParameters = true,
+            AllowDuplicateProperties = false,
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        }));
     return 4;
 }
 catch (Exception ex)

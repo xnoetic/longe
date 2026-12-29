@@ -7,6 +7,15 @@ using Longe.Host;
 using Longe.LocalStorage;
 using Longe.PluginArtifacts;
 
+// Only a loopback relay, without starting or opening any Host profile.
+if (args is ["--test-relay"])
+{
+    await using var relay = await Longe.Relay.Tests.LoopbackRelayServer.StartAsync();
+    Console.WriteLine(relay.WebSocketUri);
+    await Console.In.ReadLineAsync();
+    return;
+}
+
 // The real Host, journals, consent file and trusted page, with a catalogue the product does not have yet. Only
 // tests/browser starts this, on a throwaway profile.
 //   dotnet Longe.WiringFixture.dll <user identity> <provider identity> <interface>
@@ -14,6 +23,17 @@ using Longe.PluginArtifacts;
 //   dotnet Longe.WiringFixture.dll <folder>
 //     F-12, A-80 to A-85. Applications that came with Longe and bring a worker. Each subfolder has a
 //     longe-plugin.json, the page it names and program/*.dll.
+//   dotnet Longe.WiringFixture.dll <folder> beside
+//     F-13, A-91 to A-93. The same ones after everything this build of Longe brings.
+//   dotnet Longe.WiringFixture.dll --team-tests local|none
+//     A-15. Use the ordinary catalogue with an isolated member profile.
+// Distinguish by mode, not argument count. Never treat an option as a directory.
+var teamTests = args is ["--team-tests", "local" or "none"];
+var beside = args is [_, "beside"];
+var fromFolder = args.Length == 1 || beside;
+if (args.Length == 2 && !teamTests && !beside ||
+    fromFolder && (args[0].StartsWith("--", StringComparison.Ordinal) || !Directory.Exists(args[0])))
+    throw new ArgumentException("Expected a fixture directory, a wiring plan or a team test mode.");
 var home = DevelopmentProfile.Home();
 using var lease = DevelopmentProfile.Acquire(home);
 using var endpoint = new LocalEndpoint(home);
@@ -22,18 +42,24 @@ await using var health = new StorageHealth(home);
 await using var runtime = new HostRuntime();
 await runtime.StartAsync();
 await using var center = new ApplicationCenter(home,runtime,new Supplied(new BuiltinServices(home,health),
-    args.Length == 1 ? Shelf(args[0]) : [],args.Length == 3 ? [new WiringLink(args[0],args[1],args[2])] : []),health);
+    fromFolder ? Shelf(args[0]) : [],beside,
+    args.Length == 3 ? [new WiringLink(args[0],args[1],args[2])] : []),health);
 access.BindViewLiveness(center.IsViewLive);
 await center.StartAsync();
 await using var app = LocalServer.Create(access,DevelopmentProfile.Port(home),health);
 WiringRoutes.Map(app,access,center);
 AppWorkerRoutes.Map(app,center);
 DeskRoutes.Map(app,center);
+await using var teams = teamTests
+    ? new TestTeamDesk(args[1] == "local").Open(app, home) : null;
 var (settings,rail) = (new ShellSettings(home),new RailSettings(home));
 app.MapGet("/api/state",() => Results.Json(center.State()));
 app.MapGet("/api/storage",() => Results.Json(health.Snapshot));
 app.MapGet("/api/preferences",() => Results.Json(settings.Read()));
 app.MapGet("/api/rail",() => Results.Json(rail.Read()));
+var groups = new RailGroupSettings(home);
+app.MapGet("/api/rail/groups",() => Results.Json(groups.Read()));
+app.MapGet("/api/remote",() => Results.Json(RemoteAccessState.Default));
 app.MapGet("/api/developer",() => Results.Json(center.DeveloperState()));
 app.MapGet("/api/catalogue",() => Results.Json(center.Catalogue()));
 app.MapPost("/api/preview",(SignedBundle package) => Results.Json(center.Inspect(package)));
@@ -45,6 +71,8 @@ app.MapPost("/api/call",async (AppCall input) =>
     var data = await center.CallAsync(input);
     return Results.Json(new { data.Text,data.Revision });
 });
+// The workbench page.
+app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
 await LocalServer.RunAsync(app,access,endpoint);
 
 static BundledPackage[] Shelf(string folder)
@@ -80,13 +108,15 @@ static BundledPackage[] Shelf(string folder)
     }).ToArray();
 }
 
-internal sealed class Supplied(BuiltinServices current, BundledPackage[] shelf, WiringLink[] plan) : IApplicationServices
+internal sealed class Supplied(BuiltinServices current, BundledPackage[] shelf, bool beside, WiringLink[] plan) : IApplicationServices
 {
-    // Without the workbench: 「随附应用」 offers only that one while it is there.
-    public IReadOnlyList<BundledPackage> Included => shelf.Length > 0 ? shelf : current.Included;
+    // Alone on the shelf nothing installs itself: that waits for the workbench (R-44).
+    public IReadOnlyList<BundledPackage> Included { get; } = shelf.Length == 0 ? current.Included :
+        beside ? [..current.Included,..shelf] : shelf;
     public IReadOnlyList<WiringLink> DefaultWirings => plan;
     public bool Retired(string identity) => current.Retired(identity);
     public string Store(string home, string identity, string fallback) => current.Store(home,identity,fallback);
+    public string Place(string home, string identity, string fallback) => current.Place(home,identity,fallback);
     public IScopedServices Bind(ServiceBinding binding) => current.Bind(binding);
     public string? Export(AppOwner owner) => current.Export(owner);
 }

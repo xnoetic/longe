@@ -204,6 +204,19 @@ function pair(key,value){
   row.append(node('span',key),node('span',value??'未记录'))
   return row
 }
+// D-112 (#302). Read-only identifier row with one-click copy; never triggers model calls.
+function copyablePair(key,value){
+  const row=node('div',null,'pair pairCopy')
+  const wrap=node('span',null,'pairValue')
+  const code=node('code',value,'monoId')
+  const copy=button('复制',()=>copyValue(value),'copyIdBtn')
+  copy.prepend(symbol('copy'))
+  copy.title='复制'+key
+  copy.setAttribute('aria-label','复制'+key)
+  wrap.append(code,copy)
+  row.append(node('span',key),wrap)
+  return row
+}
 const hlWords=text=>new Set(text.split(' '))
 const hlCLike=hlWords('abstract as assert async await base bool boolean break byte case catch char class const continue decimal default defer delegate delete do double dynamic else enum event explicit export extends extern false final finally fixed float fn for foreach from func function get go goto if impl implements implicit import in init inout instanceof int interface internal is let lock long loop map match mod module move mut namespace nameof native new nil null object of operator out override package params private protected protocol public readonly record ref register required return sbyte sealed select self set short sizeof static string struct super switch synchronized template this throw throws trait transient true try type typedef typename typeof uint ulong undefined union unsafe unsigned use using val var virtual void volatile when where while with yield')
 const hlHashLike=hlWords('and as assert async await begin break case class continue def del do done elif else elsif end ensure esac except export false False fi finally for from function global if import in is lambda let local module nil None nonlocal not or pass raise require rescue return self set source then true True try unless until when while with yield FROM RUN COPY WORKDIR ENV ARG CMD ENTRYPOINT EXPOSE')
@@ -285,11 +298,29 @@ function markdown(source){
   const lines=source.replaceAll('\r','').split('\n')
   if(lines.length>900)return node('pre',source,'prose')
   const tick=String.fromCharCode(96),fence=tick.repeat(3)
+  const refButton=(label,uri)=>{
+    const btn=node('button',label,'refLink')
+    btn.type='button'
+    btn.dataset.refUri=uri
+    btn.title='打开指针 '+uri
+    btn.onclick=guard(async()=>{
+      if(!window.Longe?.openReference)return
+      // The main window names a missing or stopped application itself; saying it again here would only repeat it.
+      const res=await window.Longe.openReference(uri)
+      if(res?.code==='DETACHED_WINDOW')toast(res.message)
+    })
+    return btn
+  }
   const inline=(target,text)=>{
     let start=0,n=0
-    for(const m of text.matchAll(/\x60([^\x60\r\n]+)\x60|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~/g)){
+    for(const m of text.matchAll(/\x60([^\x60\r\n]+)\x60|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|@\[([^\]\r\n]{1,200})\]\((longe:\/\/[a-z][a-z0-9-]{0,31}\/[A-Za-z0-9._:/-]+)\)|(longe:\/\/(?:dengxia|note)\/[A-Za-z0-9._:/-]*[A-Za-z0-9_])/g)){
       if(++n>90)break
-      target.append(text.slice(start,m.index),node(m[1]?'code':m[2]?'strong':'s',m[1]||m[2]||m[3]))
+      target.append(text.slice(start,m.index))
+      if(m[1])target.append(node('code',m[1]))
+      else if(m[2])target.append(node('strong',m[2]))
+      else if(m[3])target.append(node('s',m[3]))
+      else if(m[4]&&m[5])target.append(refButton(m[4],m[5]))
+      else if(m[6])target.append(refButton(m[6],m[6]))
       start=m.index+m[0].length
     }
     target.append(text.slice(start))

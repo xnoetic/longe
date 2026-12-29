@@ -1,12 +1,19 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Longe.Agent;
 
 // R-2, R-3, R-6, R-7, R-12. These are internal decisions, never values accepted from a client.
 // Identity, binding and authenticated receipts must already be checked by the writer.
 internal enum RequestState { Missing, Accepted, Voided }
 internal enum Admission { Accept, Seal, Replay, Retired, Conflict, Stale, Busy }
+[JsonConverter(typeof(JobStateJson))]
 internal enum JobState { Accepted, Running, Waiting, Stopping, Completed, Declined, Failed, Stopped, Interrupted }
+internal sealed class JobStateJson() : JsonStringEnumConverter<JobState>(JsonNamingPolicy.CamelCase, false);
 internal enum JobSignal { Start, Prompt, Resume, Finish, Decline, Fail, Stop, Halted, Interrupt }
+[JsonConverter(typeof(OperationStateJson))]
 internal enum OperationState { Review, Approved, Prepared, Issuing, Rejected, Expired, Unknown, Published, NotExecuted }
+internal sealed class OperationStateJson() : JsonStringEnumConverter<OperationState>(JsonNamingPolicy.CamelCase, false);
 internal enum OperationCommand { Approve, Reject, Prepare, Dispatch, Revoke, Recover, Lost, ProvePublished, ProveAbsent }
 // R-3, R-12. How one model attempt ended, as the trajectory shows it. Formal.Harness.Close.
 internal enum AttemptClose { Settled, Failed, Stopped, NotStarted, Unknown }

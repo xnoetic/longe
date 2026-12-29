@@ -4,8 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Longe.Worker.Tests;
 
-/// <summary>Real SQLite store with hooks around each call, to place a race at an exact point.</summary>
-public class InterceptedStore : DispatchProxy
+/// <summary>Real store selected by the test build with hooks around each call, to place a race at an exact point.</summary>
+public class InterceptedStore : DispatchProxy, IDisposable
 {
     private static readonly MethodInfo WrapMethod = typeof(InterceptedStore).GetMethod(nameof(WrapAsync), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
@@ -18,14 +18,21 @@ public class InterceptedStore : DispatchProxy
         services.AddSingleton<IWorkerStore>(sp =>
         {
             var proxy = Create<IWorkerStore, InterceptedStore>();
+#if LONGE_TEST_POSTGRES
+            ((InterceptedStore)(object)proxy).inner = new PostgresWorkerStoreAdapter(
+                sp.GetRequiredService<IPostgresConnectionFactory>(), sp.GetRequiredService<TimeProvider>());
+#else
             ((InterceptedStore)(object)proxy).inner = new SqliteWorkerStore(
                 sp.GetRequiredService<WorkerStorageOptions>(), sp.GetRequiredService<TimeProvider>());
+#endif
             return proxy;
         });
 
     public static InterceptedStore Of(WorkerTestHost host) => (InterceptedStore)(object)host.Store;
 
     public static IWorkerStore Unwrap(IWorkerStore store) => (object)store is InterceptedStore proxy ? proxy.inner : store;
+
+    public void Dispose() => (inner as IDisposable)?.Dispose();
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {

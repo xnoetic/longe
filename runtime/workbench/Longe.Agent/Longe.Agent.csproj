@@ -24,7 +24,9 @@
     <InternalsVisibleTo Include="Longe.Agent.Tests" />
     <InternalsVisibleTo Include="Longe.Agent.CrashFixture" />
     <InternalsVisibleTo Include="Formal.Replay.Tests" />
+    <InternalsVisibleTo Include="Longe.Host" />
     <InternalsVisibleTo Include="Longe.Host.Tests" />
+    <InternalsVisibleTo Include="Longe.WiringFixture" />
     <InternalsVisibleTo Include="Longe.PerfHarness" />
   </ItemGroup>
 </Project>

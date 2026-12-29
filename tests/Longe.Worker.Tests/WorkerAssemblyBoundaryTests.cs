@@ -42,7 +42,8 @@ public sealed class WorkerAssemblyBoundaryTests
     [Fact]
     public async Task PostgresStoreAdapterDocumentsCanonicalSchemaAndProvider_D20()
     {
-        var adapter = new PostgresWorkerStoreAdapter(new StubPgFactory());
+        var missing = new StubPgFactory();
+        using var adapter = new PostgresWorkerStoreAdapter(missing);
         Assert.Equal(WorkerDatabaseProvider.PostgreSql, adapter.Provider);
         Assert.Contains("CREATE TABLE IF NOT EXISTS tenants", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS accounts", adapter.SchemaSql);
@@ -55,6 +56,12 @@ public sealed class WorkerAssemblyBoundaryTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS secrets", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS skill_packages", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS skill_catalog_revisions", adapter.SchemaSql);
+        // Schema parity only. An actual provider check requires the PostgreSQL integration tree.
+        const string flag = "screen_tool_reply INT NOT NULL DEFAULT 1";
+        var decisions = adapter.SchemaSql.Split("CREATE TABLE IF NOT EXISTS decisions (", StringSplitOptions.None);
+        Assert.Equal(2, decisions.Length);
+        Assert.Contains(flag, decisions[1].Split(");", StringSplitOptions.None)[0]);
+        Assert.Contains("ALTER TABLE decisions ADD COLUMN IF NOT EXISTS " + flag + ";", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS agent_profiles", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS profile_revisions", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS model_providers", adapter.SchemaSql);
@@ -70,7 +77,10 @@ public sealed class WorkerAssemblyBoundaryTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS personal_byok_models", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_embed_origins", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS embed_used_tickets", adapter.SchemaSql);
-        await Assert.ThrowsAsync<NotSupportedException>(() => adapter.InitializeAsync());
+        Assert.Contains("CREATE TABLE IF NOT EXISTS session_active_work", adapter.SchemaSql);
+        // Explicitly unavailable is a negative test, never evidence of a successful PostgreSQL operation.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.InitializeAsync());
+        Assert.Equal(1, missing.Calls);
     }
 
     [Fact]
@@ -134,7 +144,11 @@ public sealed class WorkerAssemblyBoundaryTests
 
     private sealed class StubPgFactory : IPostgresConnectionFactory
     {
-        public ValueTask<System.Data.Common.DbConnection> OpenConnectionAsync(CancellationToken ct = default) =>
-            throw new NotSupportedException();
+        public int Calls { get; private set; }
+        public ValueTask<System.Data.Common.DbConnection> OpenConnectionAsync(CancellationToken ct = default)
+        {
+            Calls++;
+            throw new InvalidOperationException("No test factory connection");
+        }
     }
 }

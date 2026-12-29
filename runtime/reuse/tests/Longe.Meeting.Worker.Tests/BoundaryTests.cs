@@ -163,6 +163,15 @@ public sealed class BoundaryTests : IDisposable
             Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20),"The worker is still there.");
     }
 
+    // The process being gone and Longe having handled its exit are two moments. A call between them belongs to the
+    // old process and fails with it, so a test about the next process has to wait for the second.
+    private static async Task Idle(ApplicationCenter center, string key)
+    {
+        for (var waited = Stopwatch.StartNew(); View()?.State != "idle"; await Task.Delay(20))
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20),$"The worker is still {View()?.State}.");
+        WorkerView? View() => Assert.Single(center.State().Applications,a => a.Key == key).Worker;
+    }
+
     [Fact]
     public async Task A80_A88_The_meeting_answers_from_a_process_of_its_own_and_none_of_it_is_loaded_here()
     {
@@ -203,6 +212,7 @@ public sealed class BoundaryTests : IDisposable
         var worker = Assert.Single(Children());
         using (var process = Process.GetProcessById(worker)) process.Kill();
         await Gone();
+        await Idle(center,meeting);
 
         var opened = await center.OpenAsync(reader);
         await center.CallAsync(new AppCall(reader,opened.Generation,opened.Token,"data.write",new DraftEdit("照常",0,opened.Generation)));

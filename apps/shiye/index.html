@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾页笔记</title>
+<style>/* @shiye.css */</style>
+<script>document.documentElement.dataset.theme = window.Longe?.theme ?? 'light'</script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.5a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM5.5 2.5v11M7.5 6h3M7.5 8.5h3"/></svg>
+      <h1>拾页笔记</h1>
+    </div>
+    <span class="guardNote">打开笔记或书稿不会自动启动模型任务，也不会联网</span>
+    <div class="topActions">
+      <button id="openMigrateBtn" type="button" class="quiet" hidden>搬运旧笔记…</button>
+      <span id="status" class="status" role="status" aria-live="polite">正在加载…</span>
+      <button id="saveBtn" type="button" class="primary" disabled>保存</button>
+    </div>
+  </header>
+
+  <div id="migrateBanner" class="migrateBanner" role="region" aria-label="迁移旧拾页笔记" hidden>
+    <p class="migrateCopy">检测到本机旧版拾页留有笔记。可以把旧笔记搬过来，旧应用和旧内容会原样保留。</p>
+    <div class="migrateActions">
+      <button id="migrateNowBtn" type="button" class="primary">把旧笔记搬过来</button>
+      <button id="dismissMigrateBtn" type="button">以后再说</button>
+    </div>
+  </div>
+
+  <main class="panes">
+    <section class="pane books" aria-label="容器列表">
+      <div class="paneHead containerHead">
+        <div class="modeTabs" role="tablist" aria-label="容器类型">
+          <button id="tabBooks" type="button" role="tab" class="modeTab active" aria-selected="true">笔记本 <span id="booksTabCount" class="tabCount">0</span></button>
+          <button id="tabManuscripts" type="button" role="tab" class="modeTab" aria-selected="false">书稿 <span id="manuscriptsTabCount" class="tabCount">0</span></button>
+        </div>
+        <button id="newBookBtn" type="button" title="新建笔记本">新建</button>
+        <button id="newManuscriptBtn" type="button" title="新建书稿" hidden>新建</button>
+      </div>
+      <div id="newBookForm" class="renameBox" hidden>
+        <input id="newBookName" class="textInput" type="text" maxlength="48" placeholder="笔记本名称" aria-label="新笔记本名称">
+        <button id="confirmNewBook" type="button" class="primary">添加</button>
+      </div>
+      <div id="newManuscriptForm" class="renameBox" hidden>
+        <input id="newManuscriptTitle" class="textInput" type="text" maxlength="64" placeholder="书稿书名" aria-label="新书稿书名">
+        <button id="confirmNewManuscript" type="button" class="primary">添加</button>
+      </div>
+      <div id="bookList" class="list" role="listbox" aria-label="笔记本列表"></div>
+      <div id="manuscriptList" class="list" role="listbox" aria-label="书稿列表" hidden></div>
+    </section>
+
+    <section class="pane notes" aria-label="条目列表">
+      <div class="paneHead">
+        <b id="middlePaneTitle">笔记</b>
+        <span class="spacer"></span>
+        <button id="newNoteBtn" type="button" disabled title="在当前笔记本新建笔记">新建</button>
+        <button id="newVolumeBtn" type="button" disabled title="在当前书稿新建分卷" hidden>新建分卷</button>
+      </div>
+      <div id="noteList" class="list" role="listbox" aria-label="笔记列表"></div>
+      <div id="volumeList" class="list" role="listbox" aria-label="分卷列表" hidden></div>
+    </section>
+
+    <section class="pane editor" aria-label="编辑区">
+      <div id="bookEditorPane" class="modePane">
+        <div id="bookBar" class="bookBar" hidden>
+          <label class="metaLabel" for="bookNameInput">当前笔记本</label>
+          <input id="bookNameInput" class="textInput" type="text" maxlength="48" aria-label="笔记本展示名">
+          <span id="bookIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
+          <span id="bookSourceTag" class="sourceTag" hidden title="来源书目键，用于自动归类；改名不影响归类"></span>
+          <button id="rebindSourceBtn" type="button" class="quiet" title="发布者换钥后手动关联新来源书目键">把这本关联到新来源</button>
+          <button id="copyBookToManuscriptBtn" type="button" class="quiet" title="从这本笔记本生成独立书稿副本（改书稿不影响原笔记本）。收进的模型回答和模型写入的笔记会标为模型写；早先由模型写入、没有记录的旧笔记会按人写记">整理成书稿</button>
+          <span class="spacer"></span>
+          <button id="deleteNoteBtn" type="button" class="danger" disabled>删除笔记</button>
+        </div>
+        <div id="rebindSourceForm" class="rebindBar" hidden>
+          <label class="metaLabel" for="rebindSourceInput">新来源书目键</label>
+          <input id="rebindSourceInput" class="textInput sourceInput" type="text" maxlength="320" placeholder="<提供方应用身份>/<容器编号>（留空则解除关联）" aria-label="新来源书目键">
+          <button id="confirmRebindBtn" type="button" class="primary">确认关联</button>
+          <button id="cancelRebindBtn" type="button">取消</button>
+        </div>
+        <div id="emptyEditor" class="emptyPane" style="margin:auto">
+          <p id="emptyMessage">新建或选择一本笔记本开始写作。</p>
+        </div>
+        <div id="editorBody" class="editorBody" hidden>
+          <div class="metaRow">
+            <span class="metaLabel">笔记编号</span>
+            <span id="noteIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
+            <span id="noteChars" class="metaLabel"></span>
+            <span id="noteUpdated" class="metaLabel metaRight"></span>
+          </div>
+          <input id="noteTitle" class="titleInput" type="text" maxlength="120" placeholder="笔记标题" aria-label="笔记标题">
+          <textarea id="noteBody" class="bodyInput" placeholder="写下正文…（仅已保存内容可被授权读取）" aria-label="笔记正文"></textarea>
+        </div>
+      </div>
+
+      <div id="manuscriptEditorPane" class="modePane" hidden>
+        <div id="manuscriptBar" class="bookBar manuscriptBar" hidden>
+          <span id="msCoverDot" class="coverDot" aria-hidden="true"></span>
+          <span class="msField">
+            <label class="metaLabel" for="msTitleInput">书名</label>
+            <input id="msTitleInput" class="textInput msTitleField" type="text" maxlength="64" placeholder="书稿书名" aria-label="书稿书名">
+          </span>
+          <span class="msField">
+            <label class="metaLabel" for="msAuthorInput">署名</label>
+            <input id="msAuthorInput" class="textInput msAuthorField" type="text" maxlength="64" placeholder="署名（可选）" aria-label="书稿署名">
+          </span>
+          <span id="msIdTag" class="idTag" title="书稿不透明稳定编号"></span>
+          <span id="msPublishedTag" class="pubTag" title="只留当前稿与一份上次发布稿占位，不留每次差异历史">尚无已发布稿</span>
+          <span class="spacer"></span>
+          <button id="deleteManuscriptBtn" type="button" class="danger">删除书稿</button>
+        </div>
+        <div id="manuscriptMetaRow" class="msMetaBar" hidden>
+          <div class="msSummaryWrap">
+            <label class="metaLabel" for="msSummaryInput">简介</label>
+            <input id="msSummaryInput" class="textInput msSummaryField" type="text" maxlength="1000" placeholder="写一句书稿简介（可选）" aria-label="书稿简介">
+          </div>
+          <div class="msCoverWrap">
+            <span class="metaLabel">封面配色</span>
+            <div id="msCoverPicker" class="coverPicker" role="group" aria-label="封面配色"></div>
+          </div>
+        </div>
+        <div id="emptyManuscript" class="emptyPane" style="margin:auto">
+          <p id="emptyManuscriptMessage">新建书稿，或在笔记本中点击「整理成书稿」生成独立副本。</p>
+        </div>
+        <div id="volumeEditor" class="editorBody volumeEditorBody" hidden>
+          <div class="metaRow">
+            <span class="metaLabel">分卷编号</span>
+            <span id="volumeIdTag" class="idTag" title="分卷不透明稳定编号"></span>
+            <span id="volumeChars" class="metaLabel"></span>
+            <span id="volumeProvSummary" class="metaLabel provSummary"></span>
+            <span class="spacer"></span>
+            <button id="deleteVolumeBtn" type="button" class="danger quiet">删除分卷</button>
+          </div>
+          <p id="provenanceNotice" class="provNotice">来源按操作记：直接输入或粘贴新段均记为人写，不区分粘贴内容的原始出处；修改或粘贴进既有模型段任一字记为模型写经人修改，拆段与并段绝不退回人写。</p>
+          <input id="volumeTitleInput" class="titleInput" type="text" maxlength="120" placeholder="分卷标题" aria-label="分卷标题">
+          <div id="paragraphList" class="paragraphList" aria-label="分卷段落列表"></div>
+          <div class="paragraphFoot">
+            <button id="addParagraphBtn" type="button">添加段落</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+'use strict'
+/* @provenance.js */
+/* @shiye.js */
+</script>
+</body>
+</html>

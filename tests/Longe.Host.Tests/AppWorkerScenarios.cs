@@ -14,6 +14,38 @@ namespace Longe.Host.Tests;
 // meeting code, which is the boundary check itself, is in runtime/reuse/tests/Longe.Meeting.Worker.Tests.
 public sealed partial class CenterScenarios
 {
+    [Fact]
+    public void StandaloneWorkerSharesHostRuntimeAndNeverSearchesOtherFolders()
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        var folder = Directory.CreateTempSubdirectory("longe-worker-layout-");
+        try
+        {
+            var root = folder.FullName;
+            var binary = Path.Combine(root, "Longe.Host");
+            var launcher = Path.Combine(root, "Longe.BundledWorker");
+            foreach (var name in new[] { "Longe.Host", "Longe.Host.dll", "libhostfxr.dylib", "libcoreclr.dylib",
+                "System.Private.CoreLib.dll", "Longe.BundledWorker", "Longe.BundledWorker.dll",
+                "Longe.BundledWorker.runtimeconfig.json", "Longe.BundledWorker.deps.json" })
+                File.WriteAllBytes(Path.Combine(root, name), []);
+            var found = WorkerRuntime.Published(binary, root + Path.DirectorySeparatorChar);
+            Assert.NotNull(found);
+            Assert.Equal(launcher, found.Value.Starter);
+            Assert.Equal("""{"longeWorker":1}""", Encoding.UTF8.GetString(found.Value.Settings));
+            Assert.Null(WorkerRuntime.Published(binary, Path.GetTempPath()));
+            Assert.Null(WorkerRuntime.Published("Longe.Host", root));
+            var dev = launcher + ".runtimeconfig.dev.json";
+            File.WriteAllText(dev, "{}");
+            Assert.Null(WorkerRuntime.Published(binary, root));
+            File.Delete(dev);
+            File.Delete(launcher);
+            Assert.Null(WorkerRuntime.Published(binary, root));
+            File.CreateSymbolicLink(launcher, binary);
+            Assert.Null(WorkerRuntime.Published(binary, root));
+        }
+        finally { folder.Delete(recursive:true); }
+    }
+
     private const string Box = "test.box.notes@1";
     private static readonly TimeSpan Soon = TimeSpan.FromSeconds(30);
     private static readonly WorkerLimits Quick = new(TimeSpan.FromSeconds(20),TimeSpan.FromMinutes(5),TimeSpan.FromSeconds(3));

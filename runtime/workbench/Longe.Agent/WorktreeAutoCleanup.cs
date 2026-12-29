@@ -202,7 +202,7 @@ public sealed class ManagedWorktreeStore
                     return [];
                 }
                 var raw = Wire.Read(path, 2 * 1024 * 1024);
-                var loaded = JsonSerializer.Deserialize<List<ManagedWorktreeEntry>>(raw, Wire.Json);
+                var loaded = JsonSerializer.Deserialize(raw, AgentJsonContext.GetStrictTypeInfo<List<ManagedWorktreeEntry>>());
                 memory = loaded?.Where(e => e is { IsManagedByLonge: true } &&
                     !string.IsNullOrWhiteSpace(e.WorkspaceId) && !string.IsNullOrWhiteSpace(e.ParentWorkspaceId) &&
                     !string.IsNullOrWhiteSpace(e.BranchName) && Path.IsPathFullyQualified(e.WorktreePath ?? "") &&
@@ -278,7 +278,7 @@ public sealed class ManagedWorktreeStore
     private void SaveLocked(List<ManagedWorktreeEntry> entries)
     {
         OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(path)!);
-        Wire.Write(path, JsonSerializer.SerializeToUtf8Bytes(entries, Wire.Json));
+        Wire.Write(path, JsonSerializer.SerializeToUtf8Bytes(entries, AgentJsonContext.GetStrictTypeInfo<List<ManagedWorktreeEntry>>()));
     }
 }
 
@@ -427,7 +427,7 @@ public static class WorktreeAutoCleanup
     public static string ComputeWorkspaceId(string rootPath)
     {
         var norm = Normalize(rootPath);
-        return Wire.Digest(new { root = norm, LocalPathProbe.Inspect(norm).Identity });
+        return Wire.Digest(new WorkspaceScopePayload(norm, LocalPathProbe.Inspect(norm).Identity));
     }
 
     public static bool RebuildFromBranch(

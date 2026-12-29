@@ -71,15 +71,17 @@ public enum Declaration { Patches, Replaces, Assembly, Sensors, Blueprints, Them
 public enum Signer { Bundled, Local, Unknown }
 
 /// <summary>The screen reads the signer as "bundled", "local" or "unknown".</summary>
-internal sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEnumConverter<Signer>(
+public sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEnumConverter<Signer>(
     System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
-/// <summary>R-11. Only this Longe's facts: developer mode, registered experimental interfaces and
-/// supported contract versions. Never another application's state.</summary>
+/// <summary>R-11. Only this Longe's facts: developer mode, registered experimental interfaces,
+/// supported contract versions and developer-mode loopback allowlist. Never another application's state.</summary>
 public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered, IReadOnlyList<Contract> Contracts)
 {
     /// <summary>R-29. Interfaces named by Longe itself. None is registered yet.</summary>
     public IReadOnlyCollection<string> Interfaces { get; init; } = Admission.Interfaces;
+    /// <summary>R-77. Exact loopback origins explicitly allowed in developer mode for local mock servers.</summary>
+    public IReadOnlyCollection<string> LoopbackOrigins { get; init; } = [];
     /// <summary>R-22. Developer mode off, with this Longe's registries.</summary>
     public static HostFacts Closed => new(false, Admission.Registered, Admission.Registry);
     public static HostFacts Open => new(true, Admission.Registered, Admission.Registry);
@@ -95,6 +97,10 @@ public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<De
     public IReadOnlyList<string> Supersedes { get; init; } = [];
     /// <summary>R-37. The manifest names a worker.</summary>
     public bool Worker { get; init; }
+    /// <summary>R-77. The manifest declares network destinations.</summary>
+    public IReadOnlyList<NetworkDestination> Network { get; init; } = [];
+    /// <summary>R-82. The manifest declares normalized remote account slots.</summary>
+    public IReadOnlyList<NormalizedAccountSlot> Accounts { get; init; } = [];
 }
 
 /// <summary>Accepted with its contract, or rejected with a code and its itemized detail.</summary>
@@ -114,9 +120,12 @@ public static class Admission
     /// <summary>M4-25 is open: no experimental interface is registered yet.</summary>
     public static readonly IReadOnlyCollection<string> Registered = [];
 
-    /// <summary>R-29, D-64 third point, D-105. Formal interfaces named by Longe itself.</summary>
+    /// <summary>R-29, D-64 third point, D-105, M15 #333, #336 (M15-4 optional search + ranged readItem on @1), #338.
+    /// Formal interfaces named by Longe itself.</summary>
     public const string ResourceReadInterface = "longe.resource.read@1";
-    public static readonly IReadOnlyCollection<string> Interfaces = [ResourceReadInterface];
+    public const string NoteCaptureInterface = "longe.note.capture@1";
+    public const string ResourceWriteInterface = "longe.resource.write@1";
+    public static readonly IReadOnlyCollection<string> Interfaces = [ResourceReadInterface, NoteCaptureInterface, ResourceWriteInterface];
 
     public static readonly IReadOnlyList<Declaration> Order =
         [Declaration.Patches, Declaration.Replaces, Declaration.Assembly, Declaration.Sensors,
@@ -176,6 +185,22 @@ public static class Admission
     /// whether or not developer mode is on.</summary>
     public static bool WorkerAllowed(PackageFacts p) => !p.Worker || p.Signer == Signer.Bundled;
 
+    private static bool LoopbackOriginAllowed(HostFacts host, Signer signer, string origin) =>
+        !AppNetworkPolicy.IsLoopbackOrigin(origin) ||
+        host.Mode && signer == Signer.Local && host.LoopbackOrigins.Contains(origin);
+
+    /// <summary>R-77, R-82 (loopbackOk). Loopback destinations and loopback account issuers are allowed
+    /// only for local-key packages when developer mode is on and each exact loopback origin is on this profile's allowlist.</summary>
+    public static bool LoopbackAllowed(HostFacts host, PackageFacts p) =>
+        p.Network.All(d => LoopbackOriginAllowed(host, p.Signer, d.Origin)) &&
+        p.Accounts.All(a => LoopbackOriginAllowed(host, p.Signer, a.Issuer));
+
+    private static string[] DisallowedLoopbackOrigins(HostFacts host, PackageFacts p) =>
+        p.Network.Select(d => d.Origin)
+            .Concat(p.Accounts.Select(a => a.Issuer))
+            .Where(o => AppNetworkPolicy.IsLoopbackOrigin(o) && !LoopbackOriginAllowed(host, p.Signer, o))
+            .Distinct(StringComparer.Ordinal).ToArray();
+
     private static bool Distinct(IReadOnlyList<string> names) =>
         names.Distinct(StringComparer.Ordinal).Count() == names.Count;
 
@@ -196,7 +221,8 @@ public static class Admission
         if (p.Declarations.Count > 0)
             return AdmissionVerdict.Reject("UNSUPPORTED_DECLARATION", Listed(p.Declarations).Select(Name).ToArray());
         if (p.Outdated) return AdmissionVerdict.Reject("OUTDATED_MANIFEST");
-        if (VersionRange.ParseContract(p.Contract) is not { } range || !p.Fields || !Formed(p))
+        if (VersionRange.ParseContract(p.Contract) is not { } range || !p.Fields || !Formed(p) ||
+            !AppNetworkPolicy.NetworkFormed(p.Network) || !AppAccountPolicy.AccountsFormed(p.Network, p.Accounts))
             return AdmissionVerdict.Reject("BAD_PACKAGE");
         if (Select(host.Contracts, range) is not { } contract) return AdmissionVerdict.Reject("INCOMPATIBLE");
         return Allowed(contract.Version, p.Capabilities) && Known(host.Interfaces, p) ? AdmissionVerdict.Accept(contract) :
@@ -204,7 +230,7 @@ public static class Admission
     }
 
     /// <summary>R-11 (inspect). Envelope, signature, the mode-independent middle, then experimental
-    /// interfaces, then the worker. Answers the first check that fails.</summary>
+    /// interfaces, then the worker, then loopback destinations. Answers the first check that fails.</summary>
     public static AdmissionVerdict Inspect(HostFacts host, PackageFacts p)
     {
         if (!p.Envelope) return AdmissionVerdict.Reject("BAD_PACKAGE");
@@ -212,7 +238,9 @@ public static class Admission
         var middle = FormalCheck(host, p);
         if (middle.Accepted == null) return middle;
         if (!ExperimentalAllowed(host, p.Experimental)) return AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
-        return WorkerAllowed(p) ? middle : AdmissionVerdict.Reject("WORKER_NOT_ALLOWED");
+        if (!WorkerAllowed(p)) return AdmissionVerdict.Reject("WORKER_NOT_ALLOWED");
+        return LoopbackAllowed(host, p) ? middle :
+            AdmissionVerdict.Reject("NETWORK_LOOPBACK_NOT_ALLOWED", DisallowedLoopbackOrigins(host, p));
     }
 
     /// <summary>R-15 (update). An upgrade or restore keeps the data version implied by the contract.</summary>
@@ -223,6 +251,32 @@ public static class Admission
         return candidate.Data == current.Data ? verdict :
             AdmissionVerdict.Reject("DATA_VERSION_CHANGED", [current.Data.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 candidate.Data.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+    }
+
+    /// <summary>R-78 (updateNetwork). Upgrade or same-version replace requiring explicit reconfirmation
+    /// when declared network destinations widen.</summary>
+    public static AdmissionVerdict UpdateNetwork(HostFacts host, Contract current,
+        IReadOnlyList<NetworkDestination> currentNetwork, PackageFacts p, bool networkReconfirmed)
+    {
+        var verdict = Update(host, current, p);
+        if (verdict.Accepted == null) return verdict;
+        return AppNetworkPolicy.IsWidened(currentNetwork, p.Network) && !networkReconfirmed
+            ? AdmissionVerdict.Reject("NETWORK_RECONFIRM")
+            : verdict;
+    }
+
+    /// <summary>R-82, D-119 (updateAccounts). Upgrade or same-version replace requiring explicit reconfirmation
+    /// when declared account slots widen or change <c>issuer</c>/<c>clientId</c>/<c>destination</c>/<c>audience</c>.</summary>
+    public static AdmissionVerdict UpdateAccounts(HostFacts host, Contract current,
+        IReadOnlyList<NetworkDestination> currentNetwork,
+        IReadOnlyList<NormalizedAccountSlot> currentAccounts,
+        PackageFacts p, bool networkReconfirmed, bool accountReconfirmed)
+    {
+        var verdict = UpdateNetwork(host, current, currentNetwork, p, networkReconfirmed);
+        if (verdict.Accepted == null) return verdict;
+        return AppAccountPolicy.IsAccountsWidened(currentAccounts, p.Accounts) && !accountReconfirmed
+            ? AdmissionVerdict.Reject("ACCOUNT_RECONFIRM")
+            : verdict;
     }
 
     /// <summary>R-15, D-74 second point (reinstall). After an uninstall the candidate keeps the data version of

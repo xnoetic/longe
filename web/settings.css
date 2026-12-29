@@ -912,3 +912,35 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spTrailReference input[readonly],.spTrailReference .spCleanupHint { flex-basis:100% }
 .spRearviewMessage:empty { display:none }
 .spRearviewMessage.bad { color:var(--red) }
+
+/* 远端配对。摘要、设备名和配对片段都来自长度不固定的数据。 */
+.remoteDevice .spRowHint { overflow-wrap:anywhere; user-select:text; font-variant-numeric:tabular-nums }
+.remoteDevice .spRowTitle, [data-setting-id="remote-confirm"] .spRowText { overflow-wrap:anywhere }
+.remoteHash, #remotePairingFragment { overflow-wrap:anywhere; user-select:text; min-width:0 }
+#remoteRelayUrl { width:100%; max-width:100%; box-sizing:border-box }
+.remoteInputError:empty { display:none }
+[data-setting-id="remote-pairing"] .spRowControl { flex-wrap:wrap }
+
+/* M15 R-77. Developer-mode per-origin loopback allowlist controls. */
+.spLoopbackBox { display:flex;flex-direction:column;gap:8px;width:100%;max-width:440px }
+.spLoopbackForm { display:flex;align-items:center;gap:8px;width:100% }
+.spLoopbackInput {
+  flex:1;min-width:0;min-height:36px;padding:0 12px;border-radius:var(--r);
+  border:1px solid var(--control);background:var(--paper);color:var(--ink);
+  font-family:var(--font-mono);font-size:var(--text-sm);
+}
+.spLoopbackInput:focus { outline:2px solid var(--focus);outline-offset:1px }
+.spLoopbackBox .relations { margin:0 }
+
+/* M15 R-83..R-86, D-119. Trusted remote account slots management page. */
+.spAccountGroup { margin-bottom:16px;padding:16px 20px;display:flex;flex-direction:column;gap:12px }
+.spAccountHead { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap }
+.spAccountTitle { display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0 }
+.spAccountIssuer { font-size:var(--text-base);font-weight:var(--weight-semibold);color:var(--ink);word-break:break-all }
+.spAccountMeta { margin:0;font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);word-break:break-word }
+.spAccountApps { display:flex;flex-direction:column;border-top:1px solid var(--hair);padding-top:8px;gap:8px }
+.spAccountAppRow { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;flex-wrap:wrap }
+.spAccountAppRow + .spAccountAppRow { border-top:1px solid var(--hair) }
+.spAccountAppInfo { display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 }
+.spAccountAppInfo small { font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);word-break:break-word }
+.spAccountWaiting { font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-medium) }

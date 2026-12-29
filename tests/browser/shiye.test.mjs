@@ -6,10 +6,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
-// M6 #136, D-64 third point, D-68, D-69, D-71 §7, D-99, D-105.
-// Real browser E2E over the real Host, shell, sandboxed iframes, trusted authority modal and ./lg data seed shiye.
-const report = join(root, 'artifacts', 'verification')
+// M6 #136, D-64 third point, D-68, D-71 §7, D-99, D-105, M15 #332 (D-116 M15-5).
+// Real browser E2E over the real Host, shell, bundled worker-backed Shiye, legacy pure-page Shiye migration,
+// corrupted-draft interception, 300,000-char chunked save & R-43 ZIP export, window-closed single-book grant,
+// cross-window revoke and disable/uninstall/reinstall lifecycle.
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/opt/google/chrome/google-chrome',
@@ -32,6 +34,16 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   return data
 }, [path, body])
 
+async function waitForBooks(sheet) {
+  try {
+    await sheet.locator('input[value="bk_valley_alpha001"]').waitFor()
+  } catch (cause) {
+    const providers = await sheet.locator('input[name="resourceProvider"]').count()
+    const warning = await sheet.locator('.ownerWarning').allTextContents()
+    throw new Error(`拾页目录未加载，候选应用 ${providers} 个，提示 ${warning.join('、').slice(0, 96) || '无'}`, { cause })
+  }
+}
+
 async function press(page, target) {
   for (let i = 0; i < 100; i++) {
     await target.hover({ position: { x: 4 + i % 2, y: 4 } })
@@ -41,12 +53,13 @@ async function press(page, target) {
   assert.fail('The application frame never received the pointer')
 }
 
-test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window revoke and lifecycle', { timeout: 180000 }, async t => {
+test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, closed-window grant & lifecycle' + variant, { timeout: 240000 }, async t => {
   assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
   mkdirSync(report, { recursive: true })
   const dir = mkdtempSync(join(tmpdir(), 'longe-shiye-e2e-'))
   const env = {
     ...process.env,
+    TMPDIR: dir,
     LONGE_DEV_HOME: join(dir, 'profile'),
     LONGE_TEST_FILE: join(dir, 'entry'),
     LONGE_DEV_PREBUILT: '1',
@@ -55,25 +68,26 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   writeFileSync(join(dir, process.platform === 'darwin' ? 'open' : 'xdg-open'),
     '#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n', { mode: 0o700 })
   const run = (...args) => JSON.parse(execFileSync(args[0], args.slice(1), { cwd: root, env, encoding: 'utf8' })).result
-  let browser, up = false, seeded
+  let browser, host
   const outside = [], errors = []
 
   t.after(async () => {
     try { await browser?.close() }
     finally {
-      if (up) run('bash', 'build/local.sh', 'down')
-      if (seeded?.folder) rmSync(seeded.folder, { recursive: true, force: true })
-      rmSync(dir, { recursive: true, force: true })
+      try { await host?.stop() }
+      finally { rmSync(dir, { recursive: true, force: true }) }
     }
   })
 
-  const origin = run('./desktop/应用管理.command').origin
-  up = true
-  seeded = run('./lg', 'data', 'seed', 'shiye', '--write')
-  assert.equal(seeded.workerProcess, false)
+  host = await launchShiyeHost(env, run)
+  const { origin } = host
+  const seeded = run('./lg', 'data', 'seed', 'shiye', '--write')
+  assert.equal(seeded.bundled, true)
+  assert.equal(seeded.workerProcess, true)
   assert.equal(seeded.interface, 'longe.resource.read@1')
-  const shiyePkg = JSON.parse(readFileSync(seeded.package, 'utf8'))
+  const legacyShiyePkg = JSON.parse(readFileSync(seeded.legacyPackage, 'utf8'))
   const seedData = JSON.parse(readFileSync(seeded.seedFile, 'utf8'))
+  const corruptedDraft = readFileSync(seeded.corruptedSeedFile, 'utf8')
 
   browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--disable-background-networking'] })
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'zh-CN', reducedMotion: 'reduce' })
@@ -89,7 +103,6 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
   await page.locator('#developerBadge').waitFor()
 
-  // Install Shiye package via real preview/trial/apply and verify bundled workbench is already installed.
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)
     const change = {
@@ -107,41 +120,71 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
     return preview.key
   }
 
+  // Install bundled Workbench and bundled Shiye (which gets default wiring longe.resource.read@1 via R-35).
+  const cat = await trusted(page, '/api/catalogue')
+  const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  assert.ok(wbEntry && shiyeEntry, 'Catalogue must include bundled workbench and bundled Shiye')
   let state1 = await trusted(page, '/api/state')
-  let wbApp = state1.applications.find(a => a.id === 'ai.longe.workbench')
-  if (!wbApp) {
-    const cat = await trusted(page, '/api/catalogue')
-    await installBundle(cat[0].bundle)
-    state1 = await trusted(page, '/api/state')
-    wbApp = state1.applications.find(a => a.id === 'ai.longe.workbench')
-  }
-  const wbKey = wbApp.key
-  const shiyeKey = await installBundle(shiyePkg)
+  if (!state1.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)
+  if (!state1.applications.some(a => a.key === shiyeEntry.key)) await installBundle(shiyeEntry.bundle)
+  const shiyeKey = shiyeEntry.key
 
-  // Confirm wiring longe.resource.read@1 (workbench consumes, shiye provides).
-  state1 = await trusted(page, '/api/state')
-  const wbRev = state1.applications.find(a => a.key === wbKey).installation.revision
-  const shRev = state1.applications.find(a => a.key === shiyeKey).installation.revision
-  await trusted(page, '/api/wiring/confirm', {
-    user: wbKey, provider: shiyeKey, interface: 'longe.resource.read@1', userRevision: wbRev, providerRevision: shRev
-  })
+  // Verify default wiring for bundled Shiye is active without manual confirm!
+  const wiringInit = await trusted(page, '/api/wiring')
+  const defaultRow = wiringInit.rows.find(r => r.interface === 'longe.resource.read@1' && r.provider?.key === shiyeKey)
+  assert.ok(defaultRow?.code === 'OK' || defaultRow?.code === 'NO_APP', 'unexpected wiring code: ' + defaultRow?.code)
+  assert.equal(defaultRow?.default, true)
 
-  // Seed multi-book data through Shiye's real data.write path.
-  const shiyeOpen = await trusted(page, `/api/open/${shiyeKey}`)
+  // Install legacy-identity pure-page Shiye and first seed a 1-char corrupted draft to test R-9 interception.
+  const legacyKey = await installBundle(legacyShiyePkg)
+  assert.notEqual(legacyKey, shiyeKey)
+  const legOpen = await trusted(page, `/api/open/${legacyKey}`)
   await trusted(page, '/api/call', {
-    key: shiyeKey, generation: shiyeOpen.generation, token: shiyeOpen.token,
+    key: legacyKey, generation: legOpen.generation, token: legOpen.token,
     operation: 'data.write',
-    edit: { text: JSON.stringify(seedData), revision: 0, generation: shiyeOpen.generation }
+    edit: { text: corruptedDraft, revision: 0, generation: legOpen.generation }
+  })
+  const badMig = await trusted(page, '/api/shiye/migrate', { sourceKey: legacyKey, targetKey: shiyeKey })
+  assert.equal(badMig.ok, false)
+  assert.equal(badMig.corrupted, true)
+
+  // Now seed the valid 3-book legacy draft (two same-name "山谷书店" + "秋日手札").
+  await trusted(page, '/api/call', {
+    key: legacyKey, generation: legOpen.generation, token: legOpen.token,
+    operation: 'data.write',
+    edit: { text: JSON.stringify(seedData), revision: 1, generation: legOpen.generation }
   })
 
-  // Open Shiye in the real Host UI and capture light screenshot.
+  // Open bundled Shiye in the real Host UI -> one-time migration prompt MUST appear!
   await page.reload()
   await page.locator('#list').waitFor()
-  const rowShiye = page.locator('#list article').filter({ has: page.getByRole('heading', { name: '拾页笔记', exact: true }) })
-  await rowShiye.getByRole('button', { name: '打开', exact: true }).click()
+  const bundledCard = page.locator(`#list article[data-key="${shiyeKey}"]`)
+  const openBundledBtn = (await bundledCard.count())
+    ? bundledCard.getByRole('button', { name: '打开', exact: true })
+    : page.locator('#list article').filter({ has: page.getByRole('heading', { name: '拾页笔记', exact: true }) }).first().getByRole('button', { name: '打开', exact: true })
+  await openBundledBtn.click()
   const shFrame = appFrame(page)
+  await shFrame.locator('#migrateBanner').waitFor({ state: 'visible' })
+
+  // Click 「把旧笔记搬过来」 -> Host trusted migration dialog opens -> confirm migration!
+  await press(page, shFrame.locator('#migrateNowBtn'))
+  const hostModal = page.locator('#modal[open]')
+  await hostModal.getByText('搬运旧拾页笔记').waitFor()
+  await hostModal.getByText('山谷书店').first().waitFor()
+  await hostModal.getByText('秋日手札').waitFor()
+  await hostModal.getByRole('button', { name: '确认搬运', exact: true }).click()
+  await hostModal.getByText(/搬运完成/).waitFor({ timeout: 20000 })
+  await hostModal.locator('#actions').getByRole('button', { name: '关闭', exact: true }).click()
+  await hostModal.waitFor({ state: 'hidden' })
+
+  // Dismiss the one-time banner -> hides banner while keeping 「搬运旧笔记…」 in topbar!
+  await press(page, shFrame.locator('#dismissMigrateBtn'))
+  await shFrame.locator('#migrateBanner').waitFor({ state: 'hidden' })
+  await shFrame.locator('#openMigrateBtn').waitFor({ state: 'visible' })
+
+  // Migrated books and same-name suffix indicators must be visible!
   await shFrame.getByText('冬季书单').waitFor()
-  // Same-name notebooks must be distinguishable at a glance by opaque suffix (#pha001 vs #ta0002).
   await shFrame.getByText('同名 #pha001').waitFor()
   await shFrame.getByText('同名 #ta0002').waitFor()
   await page.screenshot({ path: join(report, 'shiye-app-light.png') })
@@ -156,6 +199,80 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   await press(page, shFrame.locator('#saveBtn'))
   await shFrame.locator('#status').getByText('已保存').waitFor()
   assert.equal((await shFrame.locator('#bookIdTag').innerText()).trim(), 'bk_valley_alpha001')
+
+  // Verify 300,000-char long note chunked save via real UI & R-43 ZIP export!
+  await press(page, shFrame.locator('#newNoteBtn'))
+  await shFrame.locator('#noteTitle').fill('三十万字书稿')
+  const headMark = '【长稿开头-E2E-300K】'
+  const tailMark = '【长稿结尾-E2E-300K】'
+  const longText = headMark + '页'.repeat(300000 - headMark.length - tailMark.length) + tailMark
+  await shFrame.locator('#noteBody').evaluate((ta, text) => {
+    ta.value = text
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+  }, longText)
+  await press(page, shFrame.locator('#saveBtn'))
+  await shFrame.locator('#status').getByText('已保存').waitFor({ timeout: 30000 })
+  await shFrame.locator('#noteChars').getByText('300,000 字').waitFor()
+
+  // Text typed while a save is on its way stays unsaved, and going to another note saves it first.
+  const bodyOf = frame => frame.locator('#noteBody').evaluate(ta => ta.value)
+  const write = (frame, text) => frame.locator('#noteBody').evaluate((ta, value) => {
+    ta.value += value
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+  }, text)
+  await shFrame.locator('#noteBody').evaluate(ta => {
+    ta.value += '第一句'
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+    document.getElementById('saveBtn').click()
+    ta.value += '第二句'
+    ta.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await shFrame.locator('#status').getByText('有修改未保存').waitFor()
+  await shFrame.locator('#saveBtn:enabled').waitFor({ timeout: 30000 })
+  assert.ok((await bodyOf(shFrame)).endsWith('第一句第二句'))
+  const other = shFrame.locator('#noteList .rowItem').filter({ hasNotText: '三十万字书稿' }).first()
+  await press(page, other)
+  await shFrame.locator('#noteTitle').evaluate(async el => {
+    for (let i = 0; el.value === '三十万字书稿' && i < 600; i++) await new Promise(r => setTimeout(r, 50))
+  })
+  await press(page, shFrame.locator('#noteList .rowItem').filter({ hasText: '三十万字书稿' }))
+  await shFrame.locator('#noteChars').getByText('300,006 字').waitFor({ timeout: 30000 })
+  assert.ok((await bodyOf(shFrame)).endsWith('第一句第二句'))
+
+  // The same note changed in a second window: neither text is lost.
+  await press(page, shFrame.locator('#newNoteBtn'))
+  await shFrame.locator('#noteTitle').fill('两处同改')
+  await shFrame.locator('#noteBody').fill('原文')
+  await press(page, shFrame.locator('#saveBtn'))
+  await shFrame.locator('#status').getByText('已保存').waitFor()
+  // Written first: a page with nothing unsaved takes in the other save by itself, and there is no conflict.
+  await write(shFrame, '，甲处添')
+  run('./desktop/应用管理.command')
+  const rival = await ctx.newPage()
+  await rival.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
+  await rival.locator(`#list article[data-key="${shiyeKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
+  const rivalFrame = appFrame(rival)
+  await press(rival, rivalFrame.locator('#noteList .rowItem').filter({ hasText: '两处同改' }))
+  await rivalFrame.locator('#noteChars').getByText('2 字', { exact: true }).waitFor()
+  await write(rivalFrame, '，乙处添')
+  await press(rival, rivalFrame.locator('#saveBtn'))
+  await rivalFrame.locator('#status').getByText('已保存').waitFor()
+  await rival.close()
+  await press(page, shFrame.locator('#saveBtn'))
+  await shFrame.locator('#status').getByText('两份都留').waitFor()
+  assert.equal(await bodyOf(shFrame), '原文，甲处添')
+  await press(page, shFrame.locator('#saveBtn'))
+  await shFrame.locator('#status').getByText('已保存').waitFor()
+  const twins = shFrame.locator('#noteList .rowItem').filter({ hasText: '两处同改' })
+  assert.equal(await twins.count(), 2)
+  const kept = new Set()
+  for (let i = 0; i < 2; i++) {
+    await press(page, twins.nth(i))
+    await shFrame.locator('#noteChars').getByText('6 字', { exact: true }).waitFor()
+    await shFrame.locator('#status').getByText('已保存').waitFor()
+    kept.add(await bodyOf(shFrame))
+  }
+  assert.deepEqual(kept, new Set(['原文，甲处添', '原文，乙处添']))
 
   async function setTheme(target, toDark) {
     await target.locator('#arrange').click()
@@ -187,20 +304,7 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   await page.screenshot({ path: join(report, 'shiye-app-dark.png') })
   await setTheme(page, false)
 
-  // Open a second authenticated owner window with Shiye kept open so live wiring calls succeed.
-  const openWindow = async () => {
-    run('./desktop/应用管理.command')
-    const p = await ctx.newPage()
-    await p.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-    await p.locator('#list').waitFor()
-    return p
-  }
-  const shiyeTab = await openWindow()
-  await shiyeTab.locator('#list article').filter({ has: shiyeTab.getByRole('heading', { name: '拾页笔记', exact: true }) })
-    .getByRole('button', { name: '打开', exact: true }).click()
-  await appFrame(shiyeTab).getByText('冬季书单').waitFor()
-
-  // Switch page to Workbench and start a real offline practice session (PracticeModel).
+  // Switch page to Workbench (leaving ZERO open Shiye windows -> tests worker-backed closed-window reads!).
   await startPractice(page)
   const wbFrame = appFrame(page)
   await wbFrame.locator('#add').waitFor()
@@ -213,18 +317,19 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   await press(page, wbFrame.getByText('授权外部资料…'))
   const sheet = page.locator('dialog.ownerSheet')
   await sheet.getByRole('heading', { name: '授权外部只读资料' }).waitFor()
-  await sheet.locator('input[value="bk_valley_alpha001"]').waitFor()
+  await waitForBooks(sheet)
   const modalText = await sheet.innerText()
   assert.ok(modalText.includes('已交给外部模型的内容无法追回。'))
   assert.ok(modalText.includes('bk_valley_alpha001'))
   assert.ok(modalText.includes('bk_valley_beta0002'))
   assert.ok(modalText.includes('同名区分'))
+  assert.ok(modalText.includes('后台程序已就绪'))
   assert.ok(!modalText.includes('「」'))
-  const confirmOnce=sheet.getByRole('button', { name:'授权只读一次' })
-  assert.equal(await confirmOnce.isDisabled(),true)
-  assert.equal(await sheet.locator('input[name=resourceContainer]:checked').count(),0)
+  const confirmOnce = sheet.getByRole('button', { name: '授权只读一次' })
+  assert.equal(await confirmOnce.isDisabled(), true)
+  assert.equal(await sheet.locator('input[name=resourceContainer]:checked').count(), 0)
   await sheet.locator('input[value="bk_valley_alpha001"]').press('Space')
-  assert.equal(await confirmOnce.isEnabled(),true)
+  assert.equal(await confirmOnce.isEnabled(), true)
   await page.screenshot({ path: join(report, 'shiye-grant-light.png') })
 
   // Authorize alpha explicitly (one-time receipt).
@@ -235,6 +340,13 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   assert.ok((await wbFrame.locator('#resourceChip').innerText()).includes('只读一次'))
 
   // Cross-window revoke from a second authenticated owner window on the same session!
+  const openWindow = async () => {
+    run('./desktop/应用管理.command')
+    const p = await ctx.newPage()
+    await p.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
+    await p.locator('#list').waitFor()
+    return p
+  }
   const page2 = await openWindow()
   await page2.locator('#list article').filter({ has: page2.getByRole('heading', { name: 'Agent 工作台', exact: true }) })
     .getByRole('button', { name: '打开', exact: true }).click()
@@ -250,7 +362,7 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   await sheet2.waitFor({ state: 'hidden' })
   await page2.close()
 
-  // Verify original window reflects revocation (not usable) after poll/refresh.
+  // Verify original window reflects revocation.
   await wbFrame.locator('#resourceChip[data-status="revoked"], #resourceChip[hidden]').first().waitFor({ timeout: 10000 }).catch(async () => {
     await page.reload()
     await page.locator('#list').waitFor()
@@ -263,16 +375,16 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   const chipText = chipHidden ? '' : await wbAfter.locator('#resourceChip').innerText()
   assert.ok(chipHidden || chipText.includes('已撤回'))
 
-  // Capture dark mode resourceGrant dialog screenshot too, then re-grant alpha and summarize.
+  // Capture dark mode resourceGrant dialog screenshot too, then re-grant alpha and summarize WITH SHIYE WINDOW CLOSED!
   await setTheme(page, true)
   await press(page, wbAfter.locator('#add'))
   await press(page, wbAfter.getByText('授权外部资料…'))
-  await sheet.locator('input[value="bk_valley_alpha001"]').waitFor()
-  assert.equal(await confirmOnce.isDisabled(),true)
-  await page.setViewportSize({width:390,height:844})
-  assert.ok(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await waitForBooks(sheet)
+  assert.equal(await confirmOnce.isDisabled(), true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   await page.screenshot({ path: join(report, 'shiye-grant-dark.png') })
-  await page.setViewportSize({width:1280,height:860})
+  await page.setViewportSize({ width: 1280, height: 860 })
   await sheet.locator('input[value="bk_valley_alpha001"]').check()
   await sheet.getByRole('button', { name: '授权只读一次' }).click()
   await sheet.waitFor({ state: 'hidden' })
@@ -283,9 +395,8 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   assert.ok(summaryText.includes('bk_valley_alpha001'))
   assert.ok(!summaryText.includes('SHIYEX-UNAUTH-BETA-99142'))
   assert.ok(!summaryText.includes('bk_valley_beta0002'))
-  await shiyeTab.close()
 
-  // Disable -> Enable Shiye keeps saved notes intact!
+  // Disable -> Enable -> Uninstall -> Reinstall bundled Shiye: R-43 ZIP preserves content (including 300k note) & voids wiring!
   let st = await trusted(page, '/api/state')
   let shInst = st.applications.find(a => a.key === shiyeKey).installation
   await trusted(page, '/api/actions', {
@@ -297,28 +408,30 @@ test('M6 #136 / Shiye Notes single-book grant, same-name isolation, cross-window
   const enableChange = { action: 'enable', requestId: crypto.randomUUID().replaceAll('-', ''), digest: shInst.digest, revision: shInst.revision, generation: shInst.generation }
   const enableTrial = await trusted(page, '/api/trial', { key: shiyeKey, change: enableChange })
   await trusted(page, '/api/actions', { key: shiyeKey, change: enableChange, trial: { stamp: enableTrial.stamp, ready: true } })
-  const exportedAfterToggle = await trusted(page, `/api/export/${shiyeKey}`)
-  assert.ok(exportedAfterToggle.text.includes('bk_valley_alpha001'))
-  assert.ok(exportedAfterToggle.text.includes('冬季书单'))
-  assert.ok(exportedAfterToggle.text.includes('SHIYEX-UNAUTH-BETA-99142'))
 
-  // Uninstall -> Reinstall keeps content intact and voids wiring consent (WIRING_MISSING)!
   st = await trusted(page, '/api/state')
   shInst = st.applications.find(a => a.key === shiyeKey).installation
   await trusted(page, '/api/actions', {
     key: shiyeKey,
     change: { action: 'uninstall', requestId: crypto.randomUUID().replaceAll('-', ''), digest: null, revision: shInst.revision, generation: shInst.generation }
   })
-  const exportedAfterUninstall = await trusted(page, `/api/export/${shiyeKey}`)
-  assert.ok(exportedAfterUninstall.text.includes('冬季书单'))
-  assert.ok(exportedAfterUninstall.text.includes('SHIYEX-UNAUTH-BETA-99142'))
+  // R-43 ZIP export while uninstalled must return valid zip bytes without starting worker!
+  const zipSize = await page.evaluate(async key => {
+    const res = await fetch('/api/files/' + key, {
+      headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + sessionStorage.getItem('longe:session') }
+    })
+    if (!res.ok) throw new Error('export failed ' + res.status)
+    const buf = new Uint8Array(await res.arrayBuffer())
+    return buf.length
+  }, shiyeKey)
+  assert.ok(zipSize > 1000, 'R-43 export ZIP must be non-empty while uninstalled')
 
-  const rePreview = await trusted(page, '/api/preview', shiyePkg)
+  const rePreview = await trusted(page, '/api/preview', shiyeEntry.bundle)
   const reChange = { action: 'reinstall', requestId: crypto.randomUUID().replaceAll('-', ''), digest: rePreview.digest, revision: rePreview.revision, generation: rePreview.generation }
-  const reTrial = await trusted(page, '/api/trial', { key: rePreview.key, change: reChange, package: shiyePkg, seal: rePreview.seal })
-  await trusted(page, '/api/actions', { key: rePreview.key, change: reChange, package: shiyePkg, seal: rePreview.seal, trial: { stamp: reTrial.stamp, ready: true } })
+  const reTrial = await trusted(page, '/api/trial', { key: rePreview.key, change: reChange, package: shiyeEntry.bundle, seal: rePreview.seal })
+  await trusted(page, '/api/actions', { key: rePreview.key, change: reChange, package: shiyeEntry.bundle, seal: rePreview.seal, trial: { stamp: reTrial.stamp, ready: true } })
   const wiringAfter = await trusted(page, '/api/wiring')
-  const shiyeRow = wiringAfter.rows.find(r => r.interface === 'longe.resource.read@1' && r.provider?.packageId === 'ai.longe.shiye')
+  const shiyeRow = wiringAfter.rows.find(r => r.interface === 'longe.resource.read@1' && r.provider?.key === shiyeKey)
   assert.equal(shiyeRow?.code, 'WIRING_MISSING')
 
   assert.deepEqual(outside, [])

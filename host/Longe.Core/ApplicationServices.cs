@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -20,6 +22,9 @@ public sealed record ServiceBinding(AppOwner Owner, long Generation, string Dige
 public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBundle Bundle, bool Home=false,
     byte[]? Program=null);
 public sealed record LaunchPlan(string? Key, string Action);
+// T-55, R-44. One application that came with this Longe. Offer: what its owner can do with that copy now
+// (install, reinstall, restore, upgrade), null when nothing. Prepare: Longe installs it by itself this once.
+public sealed record BundledView(string Key, string Name, string Version, string? Offer, bool Prepare);
 public sealed record RetainedHistory(string Key, string Name);
 
 public interface IApplicationServices
@@ -30,6 +35,8 @@ public interface IApplicationServices
     // D-59. The composition root may place a bundled application's saved user content in a
     // profile-fixed store. A file-installed application always keeps its own partition.
     string Store(string home, string identity, string fallback) => fallback;
+    // R-45. The same for the folder its worker keeps its files in. `fallback` is the application's own partition.
+    string Place(string home, string identity, string fallback) => fallback;
     // R-35. Wirings between bundled applications, given once when both are installed.
     IReadOnlyList<WiringLink> DefaultWirings => [];
     IScopedServices Bind(ServiceBinding binding);
@@ -39,12 +46,21 @@ public interface IApplicationServices
 public interface IScopedServices : IAsyncDisposable
 {
     object Invoke(string operation, JsonElement input, bool trusted);
-    // R-23. The one call that outlives the gate: it starts an external request and returns text.
+    // Memory R-7 (#284). An explicit consolidation may need several model calls.
+    Task<object> ConsolidateMemoryAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    // D-78. Only the signed workbench prepares library reads. I/O completes outside the application gate.
+    Task<Func<object>> PrepareLibraryAsync(string operation, JsonElement input) =>
+        Task.FromResult<Func<object>>(() => Invoke(operation,input,false));
+    // R-23. This call outlives the gate: it starts an external request and returns text.
     Task<string?> SuggestAsync(string grant, string line, CancellationToken token) => Task.FromResult<string?>(null);
     // D-43 / R-33. Read-only provider usage queries run outside the slot gate after generation and capability checks.
     Task<object> UsageAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // M6 #136. Trusted owner-only container listing runs outside the slot gate so waiting on a provider page never deadlocks.
     Task<object> ResourceContainersAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    // M15 #338. Trusted owner-only write-grant container listing, diff-card accept/reject & unknown-outcome reconcile run outside slot.Gate.
+    Task<object> ResourceWriteContainersAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    Task<object> ResourceWriteDecideAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
+    Task<object> ResourceWriteReconcileAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // M6 #229. Live pointer references run outside slot.Gate so waiting on a pure-page provider never deadlocks.
     Task<object> NoteReferencesAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     Task<object> ResolveReferenceAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
@@ -89,6 +105,7 @@ internal static class ServiceProtocol
             [(false, "skills")] = "agent@1",
             [(false, "reattach")] = "agent@1",
             [(false, "resourceState")] = "agent@1",
+            [(false, "resourceWriteState")] = "agent@1",
             [(false, "noteReferences")] = "agent@1",
             [(false, "coldReviewStop")] = "agent@1",
             [(false, "attributeDeviation")] = "agent@1",
@@ -113,6 +130,14 @@ internal static class ServiceProtocol
             [(true, "resourceGrant")] = "agent@1",
             [(true, "resourceRevoke")] = "agent@1",
             [(true, "resourceStatus")] = "agent@1",
+            [(true, "resourceWriteProviders")] = "agent@1",
+            [(true, "resourceWriteContainers")] = "agent@1",
+            [(true, "resourceWriteGrant")] = "agent@1",
+            [(true, "resourceWriteRevoke")] = "agent@1",
+            [(true, "resourceWriteStatus")] = "agent@1",
+            [(true, "resourceWriteCard")] = "agent@1",
+            [(true, "resourceWriteDecide")] = "agent@1",
+            [(true, "resourceWriteReconcile")] = "agent@1",
             [(true, "project")] = "materials@1",
             [(true, "folder")] = "materials@1",
             [(true, "worktreePreview")] = "materials@1",
@@ -139,6 +164,8 @@ internal static class ServiceProtocol
     internal static string? Required(string method, bool owner) => Operations.GetValueOrDefault((owner, method));
 }
 
+public sealed record CatalogueEntry(string Key, string Name, string Version, string KeyFingerprint, string Publisher, SignedBundle Bundle);
+
 public sealed partial class ApplicationCenter
 {
     private BundledPackage? Included(string identity) => extensions?.Included.FirstOrDefault(p =>
@@ -158,45 +185,85 @@ public sealed partial class ApplicationCenter
         return VerifiedPackage.Inspect(bundle,key,Signer.Local,facts);
     }
 
-    // R-11. A bundled package that does not pass admission makes the catalogue unavailable for it only.
-    public object[] Catalogue() => extensions?.Included.Select(p =>
-    {
-        try
-        {
-            var package = Complete(p,Facts());
-            return (object?)new { key=Key(package.Owner), name=package.Application!.Name, package.Version,
-                package.KeyFingerprint, p.Publisher, p.Bundle };
-        }
-        catch (HostError) { return null; }
-    }).OfType<object>().ToArray() ?? [];
+    private readonly ConditionalWeakTable<BundledPackage,ConcurrentDictionary<bool,VerifiedPackage?>> admitted=[];
 
-    // D-27. Never infer a fresh installation from an absent lease, an unreadable slot or a
-    // retired publisher's explicit stop. Only the Host composition root can designate Home.
-    private LaunchPlan Plan(List<AppSummary> apps, bool diagnostic)
+    // R-11. A bundled package that does not pass admission is unavailable itself, and only it: null. What it says
+    // never changes while Longe runs, and the state is read often, so each answer is worked out once.
+    private VerifiedPackage? Admitted(BundledPackage item)
     {
-        var item=extensions?.Included.SingleOrDefault(p=>p.Home);
-        if (item==null) return new(null,"management");
-        var key=Key(VerifiedPackage.Inspect(item.Bundle,item.PublicKey).Owner);
-        var current=apps.SingleOrDefault(a=>a.Key==key);
-        var state=current?.Installation.State;
-        if (current==null && !diagnostic && !slots.ContainsKey(key) &&
-            !Directory.Exists(Path.Combine(directory,key)) && retired.Values.All(x=>x.State=="active"))
-            state="fresh";
-        else if (state=="fresh") state=null; // Pre-existing record, possibly awaiting reconciliation.
-        var next=Lifecycle.Home(state,!unavailable,current?.Running==true);
-        // R-27. Preparing the bundled workbench is an installation like any other.
-        return new(key,next=="prepare" && storage?.Snapshot.AdmissionPaused==true ? "management" : next);
+        var facts=Facts();
+        return admitted.GetValue(item,_=>new()).GetOrAdd(facts.Mode,_=>
+        {
+            try { return Complete(item,facts); }
+            catch (HostError) { return null; }
+        });
     }
 
-    private readonly Dictionary<string,(AppLabel Label,string State)> retired=new();
+    public CatalogueEntry[] Catalogue() => extensions?.Included.Select(p => Admitted(p) is { } package ?
+        new CatalogueEntry(Key(package.Owner), package.Application!.Name, package.Version,
+            package.KeyFingerprint, p.Publisher, p.Bundle) : null).OfType<CatalogueEntry>().ToArray() ?? [];
+
+    // D-27, R-44. What came with this Longe. Only the Host composition root can designate Home, and only that one
+    // may be opened. The others wait until it is open.
+    private (LaunchPlan Home,BundledView[] Bundled) Plan(List<AppSummary> apps, bool diagnostic)
+    {
+        // Never infer a fresh installation from an absent lease, an unreadable slot or a retired publisher's
+        // explicit stop. "fresh" on record is an install that may still await reconciliation.
+        string? Settled(string key, string owner) => apps.SingleOrDefault(a=>a.Key==key)?.Installation.State switch
+        {
+            null => !diagnostic && !slots.ContainsKey(key) && !Directory.Exists(Path.Combine(directory,key)) &&
+                retired.Values.All(x=>x.Node.State=="active" || !SamePackage(x.Label.Identity,owner)) ? "fresh" : null,
+            "fresh" => null,
+            var state => state
+        };
+        var paused=storage?.Snapshot.AdmissionPaused==true;
+        var home=new LaunchPlan(null,"management");
+        if (extensions?.Included.SingleOrDefault(p=>p.Home) is { } first && Admitted(first) is { } workbench)
+        {
+            var key=Key(workbench.Owner);
+            var next=Lifecycle.Home(Settled(key,workbench.Owner),!unavailable,apps.SingleOrDefault(a=>a.Key==key)?.Running==true);
+            // R-27. Preparing the bundled workbench is an installation like any other.
+            home=new(key,next=="prepare" && paused ? "management" : next);
+        }
+        return (home,(extensions?.Included ?? []).Select(item=>(item.Home,Package:Admitted(item))).Where(x=>x.Package!=null).Select(x=>
+        {
+            var key=Key(x.Package!.Owner);
+            return new BundledView(key,x.Package.Application!.Name,x.Package.Version,
+                Offer(key,x.Package,apps.SingleOrDefault(a=>a.Key==key)?.Installation),
+                !x.Home && !paused && Lifecycle.Beside(home.Action,Settled(key,x.Package.Owner),!unavailable));
+        }).ToArray());
+    }
+
+    // R-44. What the owner can still do with a bundled copy. The preview has the last word, and says why not.
+    private string? Offer(string key, VerifiedPackage package, HostState? state) => state switch
+    {
+        _ when unavailable => null,
+        null => slots.ContainsKey(key) || Directory.Exists(Path.Combine(directory,key)) ? null : "install",
+        { Pending: not null } => null,
+        { State: "fresh" } => "install",
+        { State: "removed" } => "reinstall",
+        { State: "repair" } => "restore",
+        { State: "active" } => Version3.Parse(state.Version) is { } now && now < package.Semantic ? "upgrade" : null,
+        _ => null
+    };
+
+    private static bool SamePackage(string left, string right) =>
+        left.Split('@')[0].Equals(right.Split('@')[0],StringComparison.Ordinal);
+
+    // D-27, R-45. What an earlier development signature of a bundled application left. It never runs again.
+    private readonly Dictionary<string,(AppLabel Label,WiringNode Node)> retired=new();
 
     private bool Retain(string key, AppLabel label)
     {
         if (label.Identity==null || extensions?.Retired(label.Identity)!=true) return false;
-        var registry=DevelopmentProfile.Load<Registry>(Path.Combine(directory,key),DevelopmentProfile.Registry,16*1024*1024);
+        var path=Path.Combine(directory,key);
+        var registry=DevelopmentProfile.Load<Registry>(path,DevelopmentProfile.Registry,16*1024*1024);
         if (key!=Key(label.Identity) || !registry.Valid(label.Identity) || registry.Pending!=null ||
             label.Name is not {Length:>0 and <=48}) throw new HostError("READ_ONLY");
-        retired.Add(key,(label,registry.State));
+        retired.Add(key,(label,registry.Node(label.Identity.Split('@')[^1])));
+        // R-45. The program files are copies Longe made of what it once shipped. What the owner saved stays.
+        try { WorkerProgram.Discard(path); }
+        catch (Exception error) when (BadFile(error)) { }
         return true;
     }
 
@@ -248,11 +315,38 @@ public sealed partial class ApplicationCenter
         finally { slot.Gate.Release(); }
     }
 
-    public Task<object> InvokeAsync(ServiceRequest call) => InvokeServiceAsync(call,false);
+    public Task<object> InvokeAsync(ServiceRequest call) => InvokeAsync(call, CancellationToken.None);
+
+    public async Task<object> InvokeAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation=="memoryMaintain" && call.Input.ValueKind==JsonValueKind.Object &&
+            call.Input.TryGetProperty("action", out var action) && action.ValueKind==JsonValueKind.String &&
+            action.GetString()=="consolidate")
+        {
+            // Start under the current lease, then release slot.Gate before the
+            // model wait. Each dispatch and commit must re-enter BoundaryAsync.
+            var pending = await EnterAsync(call,false,scope => scope.ConsolidateMemoryAsync(call.Input,token));
+            return await pending.ConfigureAwait(false);
+        }
+        return await InvokeServiceAsync(call,false).ConfigureAwait(false);
+    }
+
     public Task<object> DecideAsync(ServiceRequest call) => InvokeServiceAsync(call,true);
 
-    private Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted) =>
-        EnterAsync(call,trusted,scope => scope.Invoke(call.Operation,call.Input,trusted));
+    private async Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted)
+    {
+        if (!trusted && call.Operation == "submit")
+            return await SubmitWithReferencesAsync(call,CancellationToken.None);
+        if (!trusted && call.Input.ValueKind == JsonValueKind.Object && call.Operation == "skills" &&
+            call.Input.TryGetProperty("library",out var ask) && ask.ValueKind == JsonValueKind.True)
+        {
+            var (owner,read) = await EnterAsync(call,false,scope => (scope,scope.PrepareLibraryAsync(call.Operation,call.Input)));
+            var finish = await read;
+            // A new mount with the same application id must never inherit the old result.
+            return await EnterAsync(call,false,scope => ReferenceEquals(owner,scope) ? finish() : throw new HostError("DENIED",403));
+        }
+        return await EnterAsync(call,trusted,scope => scope.Invoke(call.Operation,call.Input,trusted));
+    }
 
     // R-23. Same identity, generation and capability checks, then wait for the model outside the gate.
     public async Task<string?> SuggestAsync(ServiceRequest call, string grant, string line, CancellationToken token)
@@ -273,6 +367,25 @@ public sealed partial class ApplicationCenter
     {
         if (call.Operation != "resourceContainers") throw new HostError("DENIED",403);
         return await await EnterAsync(call,true,scope => scope.ResourceContainersAsync(call.Input,token));
+    }
+
+    // M15 #338. Trusted write-side resource operations that contact the provider run outside slot.Gate.
+    public async Task<object> ResourceWriteContainersAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "resourceWriteContainers") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,true,scope => scope.ResourceWriteContainersAsync(call.Input,token));
+    }
+
+    public async Task<object> ResourceWriteDecideAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "resourceWriteDecide") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,true,scope => scope.ResourceWriteDecideAsync(call.Input,token));
+    }
+
+    public async Task<object> ResourceWriteReconcileAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "resourceWriteReconcile") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,true,scope => scope.ResourceWriteReconcileAsync(call.Input,token));
     }
 
     // M6 #229. Live note reference operations run outside slot.Gate after identity/generation/capability checks.
@@ -317,7 +430,8 @@ public sealed partial class ApplicationCenter
             {
                 scope = extensions.Bind(new ServiceBinding(Owner(call.Key,slot),call.Generation,
                     state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token))
-                    { Earlier=[..retired.Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
+                    { Earlier=[..retired.Where(x => SamePackage(x.Value.Label.Identity,slot.Label.Identity))
+                        .Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
                 slot.Runtime = mounted with { Extensions = scope };
             }
             var result = action(scope);

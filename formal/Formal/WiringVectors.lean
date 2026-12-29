@@ -8,7 +8,8 @@ import Formal.AdmissionVectors
 * `taken`：安装预检的接替清单；
 * `answer`：一次调用由谁承接，没有人时是空的；
 * `play`：从新档案起的一串动作，逐步的答复和最后每条同意的指向、编号与能不能用；
-* `deliver`：受理一次调用之后再经过一串动作，结果还交不交付。
+* `deliver`：受理一次调用之后再经过一串动作，结果还交不交付；
+* `dispatch`：经页面与工作进程两条路径派发调用时，宿主填入的调用方身份与反冒充判定（#333）。
 
 接替范围、只在安装时接替、页面未开、变宽后回到原范围和范围的含义照 D-92 算。
 -/
@@ -398,8 +399,43 @@ def deliverVectors : List String :=
     deliverCase "taken-over" [install "memo" memoPkg, on "memo"],
     deliverCase "taken-over-and-back" [install "memo" memoPkg, on "memo", agree "tasks" "notes" notesRead] ]
 
+/-! ## 调用方应用身份派发（R-36、#333） -/
+
+def channelName : Channel → String
+  | .page => "page" | .worker => "worker"
+
+def dispatchText : Option Dispatch → String
+  | some d => s!"{d.caller}>{d.provider}:{d.iface}"
+  | none => ""
+
+def dispatchCase (name : String) (before : List Do) (requester : String)
+    (claimed : Option String) (ch : Channel) : String :=
+  let w := (play empty before).1
+  let c := match w.consents with
+    | head :: _ => head
+    | [] => agreed
+  vec "dispatch" name (worldFields w ++ [
+      ("consent", consentJson c),
+      ("requester", strJson requester),
+      ("claimedCaller", match claimed with | some s => strJson s | none => "null"),
+      ("channel", strJson (channelName ch))])
+    (strJson (dispatchText (dispatch w c requester claimed ch)))
+
+def dispatchVectors : List String :=
+  [ dispatchCase "page-honest" joined "tasks" none .page,
+    dispatchCase "worker-honest" joined "tasks" none .worker,
+    dispatchCase "page-spoofed-workbench" joined "tasks" (some "workbench") .page,
+    dispatchCase "worker-spoofed-workbench" joined "tasks" (some "workbench") .worker,
+    dispatchCase "page-spoofed-other" joined "tasks" (some "reader") .page,
+    dispatchCase "worker-spoofed-other" joined "tasks" (some "reader") .worker,
+    dispatchCase "wrong-requester-page" joined "memo" (some "tasks") .page,
+    dispatchCase "wrong-requester-worker" joined "memo" (some "tasks") .worker,
+    dispatchCase "revoked-consent" (joined ++ [undo "tasks" "notes" notesRead]) "tasks" none .worker,
+    dispatchCase "stopped-provider" (joined ++ [stop "notes"]) "tasks" none .page,
+    dispatchCase "widened-provider" (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 7)] [] [] [1, 2]), on "notes"]) "tasks" none .worker ]
+
 def vectorFile : VectorFile :=
   { fileName := "wiring-vectors.json"
-    vectors := statusVectors ++ takenVectors ++ answerVectors ++ playVectors ++ deliverVectors }
+    vectors := statusVectors ++ takenVectors ++ answerVectors ++ playVectors ++ deliverVectors ++ dispatchVectors }
 
 end Formal.Wiring

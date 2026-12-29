@@ -13,18 +13,43 @@ async function loadSkills(force=false){
   const run=(async()=>{
     const next=await call('skills',{})
     if(aborted||epoch!==skillsEpoch)return
-    if(skill&&(next.catalog!==catalog?.catalog||!next.skills.some(x=>x.digest===skill.digest)))pick(null)
+    if(skill&&!skill.library&&(next.catalog!==catalog?.catalog||!next.skills.some(x=>x.digest===skill.digest)))pick(null)
     catalog=next
   })().finally(()=>{if(loadingSkills===run)loadingSkills=null})
   loadingSkills=run
   return run
 }
+// Skills R-2 and R-5. Each slash menu owns its read, even if the same text is
+// typed again. Only a selection sends a ticket. No document or script comes to the page.
+let libraryMenu=null,libraryView=null,libraryHistory=null,historyView=null
+function libraryKnown(stamp){
+  return libraryHistory?.some(row=>row.library.provider===stamp.provider&&row.id===stamp.id&&row.digest===stamp.digest)
+}
+async function libraryRows(history=false){
+  const view=history?(historyView??=id()):(libraryView??=id())
+  const result=await call('skills',{library:true,view})
+  return result.library||[]
+}
+function forgetLibrary(){libraryMenu=null}
+function slashLibrary(){
+  if(activeAgentId()!=='longe'||state?.tutorial){forgetLibrary();return null}
+  if(libraryMenu&&libraryMenu.session===session)return libraryMenu
+  const issued=libraryMenu={session,items:[],loading:true}
+  libraryRows().then(items=>{
+    if(libraryMenu===issued)issued.items=items
+  }).catch(()=>{}).finally(()=>{
+    if(aborted||libraryMenu!==issued||session!==issued.session||activeAgentId()!=='longe')return
+    issued.loading=false
+    if(document.activeElement===input&&suggestDismissedValue!==input.value)suggestions(true)
+  })
+  return issued
+}
 // R-14. The stamp in the history is the original basis. A digest that the current catalogue no
 // longer lists stays readable and is never redone with a newer version.
 function skillNote(stamp){
-  const gap=!catalog?' · 目录暂不可用，仍可查看原记录':
-    catalog.skills.some(x=>x.digest===stamp.digest)?'':' · 当前目录没有这个版本，历史仍可读，不会用新版重做'
-  return node('small','技能 · '+stamp.label+' '+stamp.version+' · 摘要 '+stamp.digest.slice(0,8)+
+  const known=stamp.provider?libraryKnown(stamp):catalog?.skills.some(x=>x.digest===stamp.digest)
+  const gap=known==null?' · 目录暂不可用，仍可查看原记录':known?'':' · 当前目录没有这个版本，历史仍可读，不会用新版重做'
+  return node('small',(stamp.provider?'技能库 · ':'技能 · ')+stamp.label+(stamp.version?' '+stamp.version:'')+' · 摘要 '+stamp.digest.slice(0,8)+
     ' · 未使用教程'+gap,'skillNote')
 }
 function skillSummary(item){
@@ -60,7 +85,7 @@ function renderSkillSuggestions(){
   host.replaceChildren(head,list)
 }
 function syncActiveTags(){
-  $('activeTags').hidden=$('skillChip').hidden&&($('planCarryChip')?.hidden??true)&&($('resourceChip')?.hidden??true)&&($('pendingOrgChip')?.hidden??true)&&($('liupeiBar')?.hidden??true)
+  $('activeTags').hidden=$('skillChip').hidden&&($('planCarryChip')?.hidden??true)&&($('resourceChip')?.hidden??true)&&($('resourceWriteChip')?.hidden??true)&&($('pendingOrgChip')?.hidden??true)&&($('liupeiBar')?.hidden??true)
 }
 function renderSkill(){
   const active=!!skill
@@ -68,7 +93,7 @@ function renderSkill(){
   syncActiveTags()
   if(active){
     $('skillName').textContent=skill.label
-    $('skillChip').title=skill.label+' '+skill.version+' · 只用于这一次发送，能不能改文件看当前的访问权限'
+    $('skillChip').title=(skill.library?'技能库 · ':'')+skill.label+' '+skill.version+' · 只用于这一次发送，能不能改文件看当前的访问权限'
   }
   renderSkillSuggestions()
 }

@@ -9,7 +9,7 @@
 | Longe | [785d23ed](https://github.com/xnoetic/longe/commit/785d23edd53008db8ce755d9ff8e8c5e646aa831) | 源码比对时的主干，包含 D-14、D-20。保留此版本以便复算清单。 |
 | 本轮接入 | [6aa44aed](https://github.com/xnoetic/longe/commit/6aa44aed4fb5bf8d5b1c657fb830e8e55ddbec13) | #33 合入后，M1 为 8/9，S-5 已完成，S-1 仍待专用设备的离线实测。#17 已关闭，未单独合入。 |
 | longe-legacy | [7d9f6a6c](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) | 独立旧仓。其后端对照 [39163dd3](https://github.com/deepseek-ai/deepseek-harness/tree/39163dd30f703a79079e2d2446545cff3c453738)，前端已自行演进。 |
-| DeepSeek Harness | [dsh-v0.3.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87) | 按选定用户行为核对，未照搬上游的任意工具和项目环境。开工时重新核实 master、标签与预发布版本。同一 SHA 也曾用于 M1 Cordis，覆盖范围分开计算。 |
+| DeepSeek Harness | [dsh-v0.4.0-alpha.2](https://github.com/deepseek-ai/deepseek-harness/tree/22f5e5ba5fe4990824a6d5101e75d752763d9ac0) | 按选定用户行为核对，未照搬上游的任意工具和项目环境。M14（[#298](https://github.com/xnoetic/longe/issues/298)）由原 `dsh-v0.3.0-rc.1`（`bb6cdc38`）换版至 `dsh-v0.4.0-alpha.2`。M1 Cordis 仍保持独立的 `bb6cdc38` 钉版，覆盖范围分开计算。 |
 
 [可重算清单](../build/review-workbench.py)固定 94 份旧仓源码、测试和许可，以及 54 份上游文件。按根工程的 ProjectReference 计算 18 个入口、3 个现有程序集和 23 个间接依赖。每个工程有工程文件、源码树摘要和直接引用者。清单的 indirect 逐项说明间接依赖取舍。UI 按四个入口的内部 dependencies 和 peerDependencies 计算，共 68 / 234 包，记录对应 package.json 的 blob。没有把这些依赖加进产品。
 
@@ -33,20 +33,33 @@
 
 | 对照项 | 主责 | 预期与刻意收窄 |
 | --- | --- | --- |
-| [A01 选择项目和模型](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/docs/user/guide/index.zh.md#L5-L23) | [#22](https://github.com/xnoetic/longe/issues/22) | 对齐工作区与会话明确选模。无工作区不能发项目任务，无模型能安全留稿。恢复不落到进程当前目录。T01、T12 |
-| [A02 发送与输入](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/client/ui-conversation/src/client/input/machine.ts#L178-L215) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐按请求认领回声。接受后才清对应草稿，失败不吞下一条。同文两次倒序返回仍可区分。首版每会话串行，保留下一条草稿，暂缓执行中插入新指令。T04、T17 |
-| [A03 一轮多步](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/core/agent-loop/src/agent.ts#L315-L375) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐受理、步骤准入、模型、工具、结果回送、终态。空步骤不花 token。失败已取得的结果保留。限制轮数、调用数、用时及费用，防止空转。T02、T10、T14 |
-| [A04 计划与批准](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/plan/plan-mode/src/index.ts#L1-L17) | [#24](https://github.com/xnoetic/longe/issues/24) | 收窄。上游计划不代替权限。M2 只读阶段不给写句柄，计划接受后仍须人审确切文件和字节。审批无人应答、日志写失败、授权变动一律不提交。T03、T05、T06 |
-| [A05 工具装配与顺序](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/core/tools/src/step.ts) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐每步固定名称、schema、实现摘要和调用归属，拒绝旧注册，结果按原调用配对。只允许限量并行读取，写入串行。T06、T10、T19 |
-| [A06 上下文与指令](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/core/system-prompt/src/admission.ts#L82-L116) | [#26](https://github.com/xnoetic/longe/issues/26) | 对齐按来源提交、变更、退役、重建。压缩和重试不重复注入废弃指令。收窄材料、工具结果和历史摘要的权限，均不可批准动作。T11、T13 |
-| [A07 压缩与换模](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/compaction/compaction-basic/src/region.ts#L350-L376) | [#26](https://github.com/xnoetic/longe/issues/26) | 对齐保护系统头、近期尾段和工具对，完整保留原日志。目标窗口扣掉输出预留再算。历史变化、摘要不缩小、未闭合调用或权限收缩时丢弃候选，停止并提供手动缩小，不无限再压。T11、T12 |
-| [A08 流式输出](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/core/agent-loop/src/assistant-stream.ts#L50-L108) | [#27](https://github.com/xnoetic/longe/issues/27) | 对齐开始、增量、结算或放弃。按尝试和序号去重，断线后依据持久事件补齐。取消后部分文字带中断标记，未完成工具参数绝不执行，提交失败不显示成功。T08、T09 |
-| [A09 取消与退出](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/core/agent-loop/src/agent.ts#L189-L220) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐空闲取消不污染下次，区分申请、等待回收、实际终止。关视图仅解绑，停用撤权。取消、自然结束和销毁竞争只有一个终态，已经发生的效果仍查原回执。T06、T09 |
-| [A10 检查点和历史恢复](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/session/session-checkpoint-policy/src/index.ts#L53-L81) | [#21](https://github.com/xnoetic/longe/issues/21) | 对齐先落意图、再执行，重启回到唯一会话，第二个写入者被拒绝。仅不完整的可修尾段按明确规则处理，完整段损坏不得当空白。上游硬杀用例跳过 Windows，其他平台单独取证。T07、T15、T18 |
-| [A11 中断工具](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/core/session/src/repair.ts#L116-L178) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐 `TOOL_NOT_STARTED` 与 `TOOL_OUTCOME_UNKNOWN`。先补缺失工具结果再闭步骤与轮。收窄未知写入的恢复，只核对，即使模型建议重试也不重做。多文件补丁、删除和移动关闭。T05、T07、T10 |
-| [A12 提供方错误](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/llm/llm/src/retry-policy.ts#L15-L27) | [#27](https://github.com/xnoetic/longe/issues/27) | 对齐异常分类，区分空答、拒答、坏参数、截断、过限、超时、模型不兼容。对齐 normal 的六类有界重试，未知效果和无授权时收窄。W13 真实批次明确禁用。终结信号或 usage 单独出现不代表成功。T08、T14 |
-| [A13 投影与可恢复性](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/session/session-projection/src/index.ts#L191-L222) | [#21](https://github.com/xnoetic/longe/issues/21) | 对齐故障键停在最后可证明前缀，不污染其他视图。缺少权限或审批投影时该动作关闭。客户端不泄露私有故障详情。T15、T17 |
-| [A14 必要扩展](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/session/working-directory/src/index.ts#L57-L98) | [#20](https://github.com/xnoetic/longe/issues/20) | 保留可替换的模型、工具、提示段、压缩器、存储接口及必选工作区。拒绝未声明工具，工作目录不能替代授权根。收窄为本地签名能力。T05、T12、T19 |
+| [A01 选择项目和模型](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/docs/user/guide/index.zh.md#L5-L33) | [#22](https://github.com/xnoetic/longe/issues/22) | 对齐工作区与会话明确选模。无工作区不能发项目任务，无模型能安全留稿。恢复不落到进程当前目录。T01、T12 |
+| [A02 发送与输入](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/client/ui-conversation/src/client/input/machine.ts#L178-L215) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐按请求认领回声。接受后才清对应草稿，失败不吞下一条。同文两次倒序返回仍可区分。首版每会话串行，保留下一条草稿，暂缓执行中插入新指令。T04、T17 |
+| [A03 一轮多步](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/agent-loop/src/agent.ts#L320-L380) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐受理、步骤准入、模型、工具、结果回送、终态。空步骤不花 token。失败已取得的结果保留。限制轮数、调用数、用时及费用，防止空转。T02、T10、T14 |
+| [A04 计划与批准](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/plan/plan-mode/src/index.ts#L1-L6) | [#24](https://github.com/xnoetic/longe/issues/24) | 收窄。上游计划不代替权限。M2 只读阶段不给写句柄，计划接受后仍须人审确切文件和字节。审批无人应答、日志写失败、授权变动一律不提交。T03、T05、T06 |
+| [A05 工具装配与顺序](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/tools/src/step.ts) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐每步固定名称、schema、实现摘要和调用归属，拒绝旧注册，结果按原调用配对。只允许限量并行读取，写入串行。T06、T10、T19 |
+| [A06 上下文与指令](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/system-prompt/src/admission.ts#L82-L116) | [#26](https://github.com/xnoetic/longe/issues/26) | 对齐按来源提交、变更、退役、重建。压缩和重试不重复注入废弃指令。收窄材料、工具结果和历史摘要的权限，均不可批准动作。T11、T13 |
+| [A07 压缩与换模](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/compaction/compaction-basic/src/region.ts#L427-L454) | [#26](https://github.com/xnoetic/longe/issues/26) | 对齐保护系统头、近期尾段和工具对，完整保留原日志。按 D-111（#299、#301）由 `ContextBudgetCore` 统一计算有效输入上限与按请求动态调低的 `max_tokens`，压缩尾段按目标模型有效输入窗口的 16%（上限 32,768 tokens）整行成对保留（窗口未知回落固定最后两行），保持零模型本机派生视图且不引入 `<recent-messages>`。历史变化、摘要不缩小、未闭合调用或权限收缩时丢弃候选，停止并提供手动缩小，不无限再压。T11、T12 |
+| [A08 流式输出](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/agent-loop/src/assistant-stream.ts#L50-L108) | [#27](https://github.com/xnoetic/longe/issues/27) | 对齐开始、增量、结算或放弃。按尝试和序号去重，断线后依据持久事件补齐。取消后部分文字带中断标记，未完成工具参数绝不执行，提交失败不显示成功。T08、T09 |
+| [A09 取消与退出](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/agent-loop/src/agent.ts#L194-L225) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐空闲取消不污染下次，区分申请、等待回收、实际终止。关视图仅解绑，停用撤权。取消、自然结束和销毁竞争只有一个终态，已经发生的效果仍查原回执。T06、T09 |
+| [A10 检查点和历史恢复](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/session/session-checkpoint-policy/src/index.ts#L53-L81) | [#21](https://github.com/xnoetic/longe/issues/21) | 对齐先落意图、再执行，重启回到唯一会话，第二个写入者被拒绝。仅不完整的可修尾段按明确规则处理，完整段损坏不得当空白。崩溃未恢复会话分叉只在已存储终态事件处截断。上游硬杀用例跳过 Windows，其他平台单独取证。T07、T15、T18 |
+| [A11 中断工具](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/core/session/src/repair.ts#L116-L178) | [#25](https://github.com/xnoetic/longe/issues/25) | 对齐 `TOOL_NOT_STARTED` 与 `TOOL_OUTCOME_UNKNOWN`。先补缺失工具结果再闭步骤与轮。收窄未知写入的恢复，只核对，即使模型建议重试也不重做。多文件补丁、删除和移动关闭。T05、T07、T10 |
+| [A12 提供方错误](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/llm/llm/src/retry-policy.ts#L15-L27) | [#27](https://github.com/xnoetic/longe/issues/27) | 对齐异常分类，区分空答、拒答、坏参数、截断、过限、超时、模型不兼容。对齐 normal 的六类有界重试，未知效果和无授权时收窄。按 D-111（#300），仅在提供方超长拒收（`CAPACITY` 零输出）或已调低上限的已结算 `TRUNCATED` 下，于安全边界压缩有净收益且压缩后放得下时至多恢复一次（计入 R-9 重试预算并单列 `OVERFLOW_COMPACT_RETRY`）；未调低截断、无收益、仍超限与受保护状态恒停下，不自动换模型。W13 真实批次明确禁用。终结信号或 usage 单独出现不代表成功。T08、T14 |
+| [A13 投影与可恢复性](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/session/session-projection/src/index.ts#L179-L210) | [#21](https://github.com/xnoetic/longe/issues/21) | 对齐故障键停在最后可证明前缀，不污染其他视图。缺少权限或审批投影时该动作关闭。客户端不泄露私有故障详情。T15、T17 |
+| [A14 必要扩展](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/packages/session/working-directory/src/index.ts#L71-L112) | [#20](https://github.com/xnoetic/longe/issues/20) | 保留可替换的模型、工具、提示段、压缩器、存储接口及必选工作区。拒绝未声明工具，工作目录不能替代授权根。收窄为本地签名能力。T05、T12、T19 |
+
+## M14 复核记录（dsh-v0.4.0-alpha.2）
+
+[#298](https://github.com/xnoetic/longe/issues/298) 逐格复核 `dsh-v0.3.0-rc.1`（`bb6cdc38`）至 `dsh-v0.4.0-alpha.2`（`22f5e5ba`）对 A01–A14 的影响，结果如下：
+
+| 格子 | 复核结论 | 后续跟踪与验证 |
+| --- | --- | --- |
+| A01–A06、A08–A09、A11、A13–A14 | **规则与对齐语义未变**。部分上游源文件有注释精简或邻近代码增删导致行号偏移，已按 `22f5e5ba` 逐项校对并修正行号；R-5 引用的 `packages/context/agent-instructions/src/files.ts` 与 R-9 引用的 `packages/llm/llm/src/retry-policy.ts` 均零差异；随库裁剪库 `packages/util/output-retention/src/index.ts` 仅注释精简，行为零变化。 | 随库 `dsh-output-retention` vitest 与 Longe 侧 `PairedTests` 通过。 |
+| A07（压缩与换模） | 上游在 `compaction-basic` 调整了压缩触发策略与输出预算扣减细节，检查点生成与表面变更保护的既有不变量不变。 | 压缩触发与输出上限调整拆入 [#299](https://github.com/xnoetic/longe/issues/299)、[#301](https://github.com/xnoetic/longe/issues/301)。 |
+| A10（检查点和历史恢复） | 上游 `session.fork` 收紧为只在已存储事件处截断（不把冷读取在内存中补出的 `interrupted` 视作可分叉边界）。Longe 本身只在已存储终态事件处分叉并拦截未闭合工具对，本轮已在 [A10 共享输入](../tests/workbench/paired.json) 与 [CrashForkRegressionTests.cs](../tests/Longe.Agent.Tests/CrashForkRegressionTests.cs) 补齐崩溃未恢复会话分叉回归用例。 | 崩溃分叉回归已在本轮补齐并验证；会话删除预留归 [#303](https://github.com/xnoetic/longe/issues/303)。 |
+| A12（提供方错误） | R-9 引用的 `packages/llm/llm/src/retry-policy.ts` 零差异；上游新增提供方上下文溢出与调低输出上限后的截断恢复，以及出站请求号/追踪号关联。 | 溢出与截断恢复归 [#300](https://github.com/xnoetic/longe/issues/300)；请求号与追踪号归 [#302](https://github.com/xnoetic/longe/issues/302)。 |
+
+> **上游套件复跑**：在 Linux x86_64、Node `v24.24.0` 上按 `22f5e5ba` 重新取源（15,037 个文件逐项核对 Git blob），`tests/workbench/reference/run.py` 全部通过：上游原断言 679 条（旧固定版本 644 条，25 份文件不变，六份各有新增用例），共享输入 14 组，跳过 0。`build/review-workbench.py` 对 54 份 `dshFiles` 的校验、随库 `tests/workbench/dsh`（40 条 + 9 条）、Longe 侧 `PairedTests` 与 `CrashForkRegressionTests` 也已通过。**未验证**：该固定版本在 macOS 上的上游套件复跑（当时本机 Node 为 `v24.19.0`，低于要求）。
 
 ## 怎样复验
 
@@ -56,7 +69,7 @@
 
 ```sh
 mkdir -p artifacts/reference
-gh api 'repos/deepseek-ai/deepseek-harness/git/trees/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87?recursive=1' > artifacts/reference/dsh-tree.json
+gh api 'repos/deepseek-ai/deepseek-harness/git/trees/22f5e5ba5fe4990824a6d5101e75d752763d9ac0?recursive=1' > artifacts/reference/dsh-tree.json
 python3 -B build/review-workbench.py --legacy ../longe-legacy --dsh-tree artifacts/reference/dsh-tree.json
 ```
 
@@ -64,9 +77,9 @@ python3 -B build/review-workbench.py --legacy ../longe-legacy --dsh-tree artifac
 
 [W12](https://github.com/xnoetic/longe/issues/29) 的两侧驱动读取[同一组合成输入](../tests/workbench/paired.json)。[Longe 侧](../tests/Longe.Agent.Tests/PairedTests.cs)随普通验证执行。[DSH 侧](../tests/workbench/reference/paired.longe.spec.ts)使用固定版本的 AgentLoop、SubmitMachine、流解码器、投影和修复器。对照的是可观察事实，包括模型隔离、受理数、调用与结果序、空闲取消、工具对能否压缩、撤销后的可见性、意图是否先于分派、中断结果和重试表。A08 分别编码 Messages 与 Chat Completions，只有输入文本、分片大小和终止条件相同。A13 分别注入异常视图和本地投影失败，要求健康结果仍可用。每项只覆盖该输入，差异和未覆盖范围以本页矩阵为准。
 
-### 在 Mac 上重跑固定版本
+### 重跑固定版本
 
-先在本机准备 Node `^24.22.3 || >=26.13.1`、Node-API 头文件、clang、npm、Python 3.11 以上及 gh。独立驱动只取测试需要的源码类型，并按 14,686 个相对文件名和 Git blob 的整体 SHA-256 校验，25 份原始测试再对照逐份摘要。专用 npm 锁固定测试依赖，禁用安装脚本。这里使用独立的 Vitest 配置和上游生产源文件，未运行整套 pnpm 工作区。双进程测试从相同源文件编译原生锁和 Node 子进程入口。
+先在本机准备 Node `^24.22.3 || >=26.13.1`、Node-API 头文件、npm、Python 3.11 以上及 gh。macOS 另需 clang，Linux 另需 cc 与 bubblewrap（`bwrap`）。独立驱动只取测试需要的源码类型，并按 15,037 个相对文件名和 Git blob 的整体 SHA-256 校验，25 份原始测试再对照逐份摘要。专用 npm 锁固定测试依赖，禁用安装脚本。这里使用独立的 Vitest 配置和上游生产源文件，未运行整套 pnpm 工作区。双进程测试从相同源文件编译原生锁和 Node 子进程入口。
 
 ```sh
 python3 -B tests/workbench/reference/run.py --prepare
@@ -74,7 +87,7 @@ python3 -B tests/workbench/reference/run.py
 dotnet test tests/Longe.Agent.Tests --filter FullyQualifiedName~PairedTests
 ```
 
-如果系统默认版本不同，可以把兼容的 Node 可执行文件路径设为环境变量 `LONGE_DSH_NODE`，只影响上游对照。第一条只下载公开源码和准备依赖。第二条用空的用户目录并限制 TCP 到回环，验收上游 644 条原断言与 14 组共享输入。文件数、用例数和 A01–A14 标识必须齐全，跳过、失败和漏项都报错。结果只写本机 `artifacts/verification/dsh-source.xml`。第三条可单独重跑 Longe 一侧。支持本机完整入口时，可在准备之后用 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write` 合验。未指定环境变量时，常规验证只运行随库的 40 条上游裁剪断言、9 个裁剪对照和 Longe 一侧的共享输入。完整上游对照明确记为未请求。
+如果系统默认版本不同，可以把兼容的 Node 可执行文件路径设为环境变量 `LONGE_DSH_NODE`，只影响上游对照。第一条只下载公开源码和准备依赖。第二条用空的用户目录，并只留回环网络（macOS 用 `sandbox-exec`，Linux 用 `bwrap` 的独立网络空间），两者都没有时拒绝运行。它验收上游 679 条原断言与 14 组共享输入。文件数、用例数和 A01–A14 标识必须齐全，跳过、失败和漏项都报错。结果只写本机 `artifacts/verification/dsh-source.xml`。第三条可单独重跑 Longe 一侧。支持本机完整入口时，可在准备之后用 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write` 合验。未指定环境变量时，常规验证只运行随库的 40 条上游裁剪断言、9 个裁剪对照和 Longe 一侧的共享输入。完整上游对照明确记为未请求。
 
 ### 假服务的用量核对
 

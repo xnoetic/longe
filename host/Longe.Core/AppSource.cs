@@ -46,7 +46,7 @@ public sealed partial class ApplicationCenter
         if (name.Length is 0 or > 48 || name.Any(char.IsControl) || string.IsNullOrWhiteSpace(rawText) || rawText.Contains('\0'))
             throw new HostError("BAD_INPUT",400);
         var facts = Facts();
-        if (!facts.Mode) throw new HostError("DENIED",403,new { developerMode = false });
+        if (!facts.Mode) throw new HostError("DENIED",403,new DeveloperModeRefusalDetail(false));
         storage?.Require(StorageWork.Change);
         var slot = Resolve(key);
         var state = slot.Service.State();

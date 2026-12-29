@@ -23,7 +23,7 @@ public sealed class UsageLinkTests : IDisposable
         "",
         (action, _) => { action(); return Task.CompletedTask; });
 
-    private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, Wire.Json);
+    private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, TestWire.Json);
 
     [Fact]
     public async Task S64_ProviderHub_auto_links_five_supported_providers_and_skips_keyless_loopback()

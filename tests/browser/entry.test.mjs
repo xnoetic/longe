@@ -800,10 +800,12 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   await sizes(manager,'retry-start',[1120,390,320])
   await manager.locator('#retryOpen').press('Enter')
   await manager.locator('#first').waitFor()
-  const nonLifecyclePosts = () => posts.filter(p => p !== '/api/windows/register' && p !== '/api/layout/restore')
-  assert.deepEqual(nonLifecyclePosts(),['/api/session'])
-  assert.ok(posts.filter(p => p === '/api/windows/register').length <= 1)
-  assert.ok(posts.filter(p => p === '/api/layout/restore').length <= 1)
+  function assertNoReplay() {
+    const lifecycle = ['/api/windows/register', '/api/layout/restore']
+    assert.deepEqual(posts.filter(path => !lifecycle.includes(path)), ['/api/session'])
+    for (const path of lifecycle) assert.ok(posts.filter(p => p === path).length <= 1, path)
+  }
+  assertNoReplay()
 
   // A brief outage clears itself without a reload or another ticket.
   let reads=0
@@ -836,7 +838,7 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   assert.equal(await manager.evaluate(()=>document.activeElement.id),'runtimeHeading')
   await manager.mouse.click(8, 8)
   await manager.locator('#runtimeDialog').waitFor({state:'hidden'})
-  assert.deepEqual(nonLifecyclePosts(),['/api/session'])
+  assertNoReplay()
   await manager.unroute('**/api/state')
 
   // A tab opened without the trusted desktop launcher has no retryable session.
@@ -850,11 +852,12 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
 
   const expired=await context.newPage()
   const catalogue=Promise.withResolvers(), preparing=Promise.withResolvers()
-  let exchanges=0, installs=0
+  let exchanges=0
+  const installs=[]
   expired.on('request',request=>{
     const path=new URL(request.url()).pathname
     if(path==='/api/session')exchanges++
-    if(path==='/api/actions')installs++
+    if(path==='/api/actions')installs.push(request.postDataJSON().key)
   })
   await expired.route('**/api/state',route=>route.abort('failed'),{times:1})
   await expired.route('**/api/catalogue',async route=>{
@@ -872,7 +875,14 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
     assert.match(await expired.locator('#opening').innerText(),/正在打开/)
   } finally {catalogue.resolve()}
   await expired.locator('#surface iframe').waitFor()
-  assert.deepEqual([exchanges,installs],[1,1])
+  // The workbench once, and what else came with this Longe once (S-46: skill library and Shiye Notes).
+  const settled=()=>run('./lg','api','state').applications.filter(item=>item.installation.state==='active').map(item=>item.key).sort()
+  for (let i=0; settled().length<3; i++) {
+    assert.ok(i<100,'The other bundled applications did not come up')
+    await expired.waitForTimeout(100)
+  }
+  assert.equal(exchanges,1)
+  assert.deepEqual(installs.toSorted(),settled())
   const draft=frame(expired).locator('#input')
   await draft.waitFor()
   const unsent='只在这个窗口里，保留给我复制。'
@@ -948,7 +958,7 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   assert.equal(await draft.inputValue(),unsent)
   assert.equal(refusals,1)
   assert.deepEqual(stateFor(run,'ai.longe.workbench'),statusBefore)
-  assert.deepEqual(nonLifecyclePosts(),['/api/session'])
+  assertNoReplay()
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
@@ -1413,7 +1423,9 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
   await row(second.page,'随记').getByText('已停用',{exact:true}).waitFor()
   assert.deepEqual(stateFor(run),disabled)
   const live=run('./lg','api','state')
-  assert.deepEqual(live.runtime.applications.map(app=>app.key),[live.home.key])
+  const alive=live.runtime.applications.map(app=>app.key)
+  assert.ok(alive.includes(live.home.key))
+  assert.ok(!alive.includes(live.applications.find(app=>app.id==='dev.longe.notes').key))
   assert.equal(live.applications.find(app=>app.key===live.home.key).installation.receiptCount,1)
   await row(second.page,'随记').getByRole('button',{name:'启用'}).click()
   await approve(second.page,'启用')
@@ -1433,6 +1445,77 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
     noProject:true,emptyAfterCancel:true,installReceipts:installed.receiptCount,externalRequests,
     preservedDisabled:true,restoredAfterEnable:true}
   writeFileSync(join(report,'prepared.json'),JSON.stringify(evidence,null,2)+'\n')
+})
+
+test('A-108 / shell appearance before modules and profile preferences arrive', {timeout:90000}, async t => {
+  assert.ok(chrome)
+  const dir = mkdtempSync(join(tmpdir(),'longe-first-paint-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  let running = false
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  for (const [marker,scheme] of [['dark','light'],['system','dark']]) {
+    const {origin} = run('./desktop/应用管理.command')
+    running = true
+    const context = await browser.newContext({colorScheme:scheme,locale:'zh-CN'})
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    // This is just the native marker. Use a real ticket, CSS, settings endpoint and profile.
+    await page.addInitScript(value=>{
+      if (window.top!==window) return
+      window.__LONGE_BOOT_THEME__=value
+      const mark = ()=>{ document.documentElement.dataset.bootTheme=value }
+      if (document.documentElement) mark()
+      else {
+        const observer=new MutationObserver(()=>{
+          if (!document.documentElement) return
+          observer.disconnect()
+          mark()
+        })
+        observer.observe(document,{childList:true})
+      }
+    },marker)
+    const script = Promise.withResolvers(), settings = Promise.withResolvers()
+    await page.route('**/*',async route=>{
+      const url = new URL(route.request().url())
+      if (url.origin!==origin) return route.abort()
+      if (url.pathname==='/shell.js') await script.promise
+      if (url.pathname==='/api/preferences') {
+        await settings.promise
+      }
+      return route.continue()
+    })
+    async function checkPaint(){
+      assert.deepEqual(await page.evaluate(()=>{
+        const root = document.documentElement
+        return [root,document.body].map(el=>getComputedStyle(el).backgroundColor)
+      }),['rgb(10, 15, 19)','rgb(10, 15, 19)'])
+    }
+    try {
+      await page.goto(take(),{waitUntil:'commit'})
+      await page.waitForFunction(()=>document.querySelector('#opening') &&
+        [...document.styleSheets].some(sheet=>sheet.href?.endsWith('/shell.css')))
+      await checkPaint()
+      const request = page.waitForRequest(req=>new URL(req.url()).pathname==='/api/preferences')
+      script.resolve()
+      await request
+      await checkPaint()
+      settings.resolve()
+      await page.locator('#first').waitFor()
+      assert.equal(await page.locator('#layout').evaluate(el=>el.classList.contains('dark')),true)
+      assert.equal(await page.evaluate(()=>localStorage.length),0)
+    } finally {
+      script.resolve()
+      settings.resolve()
+      await context.close()
+    }
+  }
 })
 
 test('A-34..36 / multiple pages retain drafts, resize and stop independently', {timeout:120000}, async t => {
@@ -1746,8 +1829,19 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await measure('side'),408)
   assert.equal(actions,managementChanges)
   assert.equal(opens,3)
-  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('longe:layout:1'))),{
-    nav:'right',side:'left',navWidth:268,sideWidth:408,sideHeight:372,rail:true,tabs:true})
+  // R-63. Layout preferences persist in Host profile; browser localStorage remains empty.
+  assert.equal(await page.evaluate(()=>localStorage.length),0)
+  const storedLayout = await page.evaluate(async()=>{
+    const res = await fetch('/api/preferences',{headers:{'X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session')}})
+    return res.json()
+  })
+  assert.equal(storedLayout.layoutNav,'right')
+  assert.equal(storedLayout.layoutSide,'left')
+  assert.equal(storedLayout.layoutNavWidth,268)
+  assert.equal(storedLayout.layoutSideWidth,408)
+  assert.equal(storedLayout.layoutSideHeight,372)
+  assert.equal(storedLayout.layoutRail,true)
+  assert.equal(storedLayout.layoutTabs,true)
 
   // An app that has no visible pane still receives its stop. Other apps keep working.
   await library(page)
@@ -1763,6 +1857,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await todo.press('Enter')
   await beside(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
   await beside(page).getByText('已保存',{exact:true}).waitFor()
+  await page.evaluate(()=>localStorage.clear())
   await page.reload()
   await row(page,'随记').waitFor()
   assert.equal(await at('#surface iframe').count(),0)
@@ -1772,7 +1867,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await click('#resetLayout')
   assert.equal(await measure('nav'),224)
   assert.equal(await at('#layout').getAttribute('data-nav'),'left')
-  await page.evaluate(()=>localStorage.setItem('longe:layout:1','{'))
+  await page.evaluate(()=>{ localStorage.clear(); localStorage.setItem('longe:layout:1','{') })
   await page.reload()
   await row(page,'随记').waitFor()
   assert.equal(await measure('nav'),224)

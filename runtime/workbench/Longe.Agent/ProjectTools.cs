@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Longe.LocalStorage;
@@ -268,7 +269,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     {
         try
         {
-            if (ProjectFile.RootPath(root)!=root || Wire.Digest(new {root,LocalPathProbe.Inspect(root).Identity})!=workspace)
+            if (ProjectFile.RootPath(root)!=root || Wire.Digest(new WorkspaceScopePayload(root,LocalPathProbe.Inspect(root).Identity))!=workspace)
                 throw new DeskError("FOLDER");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or DeskError) { throw new DeskError("FOLDER"); }
@@ -745,34 +746,46 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         }
     }
 
-    internal static object? Schema(string name)
+    internal static JsonObject? Schema(string name)
     {
-        static object Field(string type,string about)=>new {type,description=about};
+        static JsonObject Field(string type,string about)=>new() { ["type"]=type, ["description"]=about };
+        static JsonArray StrArr(params string[] values)=>new(values.Select(v=>(JsonNode)JsonValue.Create(v)!).ToArray());
         var (about,required,fields)=name switch
         {
             Find=>("按路径模式查找项目里的文件。不含 / 时匹配任意目录下的文件名",new[]{"pattern"},
-                new Dictionary<string,object>{["pattern"]=Field("string","例如 *.cs 或 src/**/*.md")}),
-            Search=>("用正则表达式逐行搜索文件内容，返回行号",["pattern"],new()
-                {["pattern"]=Field("string","正则表达式"),["path"]=Field("string","只搜索这个文件或目录"),["include"]=Field("string","只搜索匹配的文件，例如 *.ts")}),
-            ReadFile=>("读取 UTF-8 文本文件，返回带行号的内容",["path"],new()
-                {["path"]=Field("string","相对项目目录的路径"),["offset"]=Field("integer","从第几行开始，默认 1"),["limit"]=Field("integer","最多几行，默认 2000")}),
-            ReadToolOutput=>("按行号区间或正则片段读取被截断并落盘的命令输出受控产物（仅限当前会话有效授权内的产物）",["artifactId"],new()
-                {["artifactId"]=Field("string","32 位产物编号"),["offset"]=Field("integer","从第几行开始，默认 1"),
-                 ["limit"]=Field("integer","最多返回几行或几处匹配，默认 200"),["pattern"]=Field("string","可选正则表达式，按行过滤")}),
-            WriteFile=>("新建文件，或整体替换一份已经读过的文件",["path","content"],new()
-                {["path"]=Field("string","相对项目目录的路径"),["content"]=Field("string","完整内容")}),
-            Edit=>("在已经读过的文件里替换一段原文",["path","old","new"],new()
-                {["path"]=Field("string","相对项目目录的路径"),["old"]=Field("string","原文，不带行号，默认须恰好出现一处"),
-                 ["new"]=Field("string","替换后的文字"),["all"]=Field("boolean","替换所有相同的原文")}),
-            Run=>("在项目目录里用 bash 运行一条非交互命令，返回退出码和输出",["command"],new()
-                {["command"]=Field("string","完整命令"),["timeoutSeconds"]=Field("integer","限时秒数，默认 120，最多 600")}),
-            _=>default((string,string[],Dictionary<string,object>))
+                new JsonObject { ["pattern"]=Field("string","例如 *.cs 或 src/**/*.md") }),
+            Search=>("用正则表达式逐行搜索文件内容，返回行号",["pattern"],new JsonObject
+                { ["pattern"]=Field("string","正则表达式"), ["path"]=Field("string","只搜索这个文件或目录"), ["include"]=Field("string","只搜索匹配的文件，例如 *.ts") }),
+            ReadFile=>("读取 UTF-8 文本文件，返回带行号的内容",["path"],new JsonObject
+                { ["path"]=Field("string","相对项目目录的路径"), ["offset"]=Field("integer","从第几行开始，默认 1"), ["limit"]=Field("integer","最多几行，默认 2000") }),
+            ReadToolOutput=>("按行号区间或正则片段读取被截断并落盘的命令输出受控产物（仅限当前会话有效授权内的产物）",["artifactId"],new JsonObject
+                { ["artifactId"]=Field("string","32 位产物编号"), ["offset"]=Field("integer","从第几行开始，默认 1"),
+                  ["limit"]=Field("integer","最多返回几行或几处匹配，默认 200"), ["pattern"]=Field("string","可选正则表达式，按行过滤") }),
+            WriteFile=>("新建文件，或整体替换一份已经读过的文件",["path","content"],new JsonObject
+                { ["path"]=Field("string","相对项目目录的路径"), ["content"]=Field("string","完整内容") }),
+            Edit=>("在已经读过的文件里替换一段原文",["path","old","new"],new JsonObject
+                { ["path"]=Field("string","相对项目目录的路径"), ["old"]=Field("string","原文，不带行号，默认须恰好出现一处"),
+                  ["new"]=Field("string","替换后的文字"), ["all"]=Field("boolean","替换所有相同的原文") }),
+            Run=>("在项目目录里用 bash 运行一条非交互命令，返回退出码和输出",["command"],new JsonObject
+                { ["command"]=Field("string","完整命令"), ["timeoutSeconds"]=Field("integer","限时秒数，默认 120，最多 600") }),
+            _=>default((string,string[],JsonObject))
         };
-        return about==null ? null : new {type="function",function=new
+        return about==null ? null : new JsonObject
         {
-            name,description=about,
-            parameters=new {type="object",properties=fields,required,additionalProperties=false}
-        }};
+            ["type"]="function",
+            ["function"]=new JsonObject
+            {
+                ["name"]=name,
+                ["description"]=about,
+                ["parameters"]=new JsonObject
+                {
+                    ["type"]="object",
+                    ["properties"]=fields,
+                    ["required"]=StrArr(required),
+                    ["additionalProperties"]=false
+                }
+            }
+        };
     }
 }
 

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <UseEnvironmentScope>true</UseEnvironmentScope>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Longe as it is. The library is only built first: R-7 looks at what this process has loaded, so nothing of it
+         may be referenced here. -->
+    <ProjectReference Include="..\..\..\..\host\Longe.Core\Longe.Core.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Skill.Worker\Longe.Skill.Worker.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+</Project>

@@ -266,7 +266,8 @@ public sealed class WorkerByokService(
         IReadOnlyList<CoreModelMessage> messages,
         IReadOnlyList<ToolDescriptor> tools,
         Func<string, CancellationToken, Task> onTextDelta,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<CancellationToken, Task<bool>>? allowRetry = null)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!IsByokAlias(modelAlias))
@@ -364,7 +365,17 @@ public sealed class WorkerByokService(
                     using var scope = ModelSourceExecutionScope.Enter(execInfo);
                     return await modelClient.CompleteRoutedAsync(
                         coreReq,
-                        new ModelCallRoute(endpoint, record.ModelName, employeeKey),
+                        new ModelCallRoute(endpoint, record.ModelName, employeeKey)
+                        {
+                            AllowRetry = async token =>
+                            {
+                                var now = await store.GetAccountAsync(record.TenantId, record.AccountId, token).ConfigureAwait(false);
+                                return now is { Status: WorkerAccountStatus.Active } && now.AuthGeneration == liveAccount.AuthGeneration &&
+                                    (await store.GetOrDefaultTenantByokPolicyAsync(record.TenantId, token).ConfigureAwait(false)).Enabled &&
+                                    record == await store.GetPersonalByokModelByIdAsync(keyId, token).ConfigureAwait(false) &&
+                                    (allowRetry is null || await allowRetry(token).ConfigureAwait(false));
+                            }
+                        },
                         onTextDelta,
                         secretCt).ConfigureAwait(false);
                 },

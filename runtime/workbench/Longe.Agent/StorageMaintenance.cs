@@ -1,6 +1,21 @@
+using Longe.Agent.Core;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
+
+// D-113, R-12, R-58 (#303). Result of trusted Host-only permanent deletion of a single archived idle session.
+public sealed record SessionDeletionResult(
+    bool Deleted,
+    string SessionId,
+    int RemovedAttachments,
+    int KeptSharedAttachments,
+    int RemovedArtifacts,
+    int KeptSharedArtifacts,
+    bool RemovedSidecar,
+    bool RemovedFromOrganization,
+    bool GroupDisbanded,
+    string? DisbandedGroupId,
+    long OrgRevision);
 
 // D-86 (#160). Trusted Host-only runtime maintenance snapshots and safe archived-attachment erasure.
 // Never exposed through Invoke() / /api/service / /api/authority so signed pages and Agents have zero access.
@@ -93,7 +108,7 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         var wt=NeedsWorktreeChoice(s) ?? throw new DeskError("STALE");
-        return new {s.Seq,parentWorkspace=wt.ParentWorkspaceId,parentRoot=wt.ParentRootPath,branch=wt.BranchName};
+        return new WorktreeResumeView(s.Seq, wt.ParentWorkspaceId, wt.ParentRootPath, wt.BranchName);
     }
 
     private object ChooseWorktreeResume(WorktreeChoiceInput input)
@@ -111,11 +126,11 @@ public sealed partial class AgentDesk
                     throw new DeskError("WORKTREE_REBUILD_FAILED");
                 var rebuilt=managedWorktrees.FindByWorkspace(s.Workspace)!;
                 Remember(rebuilt.EffectiveWorkspaceId ?? rebuilt.WorkspaceId,WorktreeAutoCleanup.Normalize(rebuilt.WorktreePath));
-                return new {ok=true,choice="rebuild",branch=rebuilt.BranchName,path=rebuilt.WorktreePath};
+                return new WorktreeChoiceView(true, "rebuild", rebuilt.BranchName, rebuilt.WorktreePath);
             case "parent":
                 var consent=new Dictionary<string,long>(wt.ParentConsentSessions ?? [],StringComparer.Ordinal) {[s.Id]=s.Seq};
                 managedWorktrees.Upsert(wt with {ParentConsentSessions=consent});
-                return new {ok=true,choice="parent",parentWorkspace=wt.ParentWorkspaceId};
+                return new WorktreeChoiceView(true, "parent", ParentWorkspace: wt.ParentWorkspaceId);
             default:
                 throw new DeskError("BAD_INPUT");
         }
@@ -426,5 +441,356 @@ public sealed partial class AgentDesk
         Wire.Write(path,[]);
         journal.Append(s,new Note("erased","已删除附件「"+stamp.Name+"」的内容",Attachments:[stamp]));
         return true;
+    }
+
+    // D-113, R-12, R-58 (#303). Trusted Host-only permanent deletion of a single archived idle session.
+    // NEVER added to AgentDesk.Invoke(), ServiceProtocol.Operations, DesktopOperationPolicy, or model tools.
+    public object DeleteArchivedSession(string sessionId,long expectedSeq)
+    {
+        lock (sync)
+        {
+            if (closed) throw new DeskError("DENIED");
+            Wire.RequireId(sessionId);
+
+            // Step 1: Pre-read gate via Formal.SessionDeletion model (storage pause, existence, reservation state).
+            var preOutcome=SessionDeletionCore.DecideReserve(
+                log.DeletionLife(sessionId),
+                new SessionDeletionReserveRequest(
+                    TrustedEntry:true,
+                    Archived:true,
+                    StoragePaused:!binding.Space.AllowsChange,
+                    Busy:false,
+                    HasUnresolvedOp:false,
+                    HasPendingDecision:false));
+            if (preOutcome!=SessionDeletionReserveOutcome.Allow)
+                throw new DeskError(SessionDeletionCore.ErrorCodeFor(preOutcome)!);
+
+            var s=log.Read(sessionId);
+            Fresh(s,expectedSeq);
+
+            // Step 2: Full precondition gate (archived, idle, no unresolved Issuing/Unknown op, no pending decision).
+            var busy=s.Busy || IsSessionBusy(s.Id);
+            var hasUnresolvedOp=s.Document?.State is OperationState.Issuing or OperationState.Unknown ||
+                s.UnresolvedFor(null).Length>0;
+            var hasPendingDecision=
+                (active.TryGetValue(s.Id,out var activeJob) && activeJob.Pending!=null) ||
+                s.Phase==JobState.Waiting ||
+                s.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared;
+            var outcome=SessionDeletionCore.DecideReserve(
+                SessionDeletionLife.Present,
+                new SessionDeletionReserveRequest(
+                    TrustedEntry:true,
+                    Archived:s.Archived,
+                    StoragePaused:!binding.Space.AllowsChange,
+                    Busy:busy,
+                    HasUnresolvedOp:hasUnresolvedOp,
+                    HasPendingDecision:hasPendingDecision));
+            if (outcome!=SessionDeletionReserveOutcome.Allow)
+                throw new DeskError(SessionDeletionCore.ErrorCodeFor(outcome)!);
+
+            // Step 3: Reserve deletion in Journal (writes durable <id>.deleting; auto-releases on throw before Commit).
+            using var reservation=log.ReserveDeletion(s.Id);
+
+            // Step 4: Collect all attachment/artifact refs of this session and all surviving sessions under lock.
+            var deletedAttachments=s.DraftFiles.Select(f=>f.Id)
+                .Concat(s.Events.SelectMany(e=>e.Item.Attachments ?? []).Select(f=>f.Id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var deletedArtifacts=s.Events
+                .SelectMany(e=>e.Item.Artifacts ?? [])
+                .Select(a=>a.ArtifactId)
+                .Concat(artifacts.ListSessionArtifactIds(s.Id))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var hadSidecar=LocalPathProbe.InspectKind(ActiveWorkSidecar.PathFor(log.DirectoryPath,s.Id))
+                ==LocalPathEntryKind.RegularFile;
+
+            var otherAttachments=new HashSet<string>(StringComparer.Ordinal);
+            var otherArtifacts=new HashSet<string>(StringComparer.Ordinal);
+            var remainingFacts=new Dictionary<string,OrganizationSessionFact>(StringComparer.Ordinal);
+            var otherDamaged=false;
+            foreach (var (uploadId,upload) in uploads)
+            {
+                if (!string.Equals(upload.Session,s.Id,StringComparison.Ordinal))
+                    otherAttachments.Add(uploadId);
+            }
+            foreach (var otherId in log.List())
+            {
+                if (string.Equals(otherId,s.Id,StringComparison.Ordinal)) continue;
+                try
+                {
+                    var other=log.Read(otherId);
+                    foreach (var f in other.DraftFiles) otherAttachments.Add(f.Id);
+                    foreach (var e in other.Events)
+                    {
+                        if (e.Item.Attachments is {Length:>0} atts)
+                            foreach (var f in atts) otherAttachments.Add(f.Id);
+                        if (e.Item.Artifacts is {Length:>0} arts)
+                            foreach (var a in arts) otherArtifacts.Add(a.ArtifactId);
+                    }
+                    remainingFacts[otherId]=FactFrom(otherId,other);
+                }
+                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or DeskError or UnauthorizedAccessException)
+                {
+                    otherDamaged=true;
+                    remainingFacts[otherId]=new OrganizationSessionFact(
+                        otherId,"",false,false,Broken:true,Blank:false,Busy:false,Pending:false,DateTimeOffset.MinValue);
+                }
+            }
+
+            // Step 5: Remove membership, tags, and pendingIntents from organization-v1.json (auto-disbanding empty groups).
+            var (orgRev,orgRemoved,orgDisbanded,orgGroupId)=org.RemoveDeletedSession(s.Id,remainingFacts);
+
+            // Step 6: M11 boundary — DesktopSessionArchiveSource queries live Journal so committing deletes
+            // this session from past-session search automatically while DesktopSqliteMemoryStore retains
+            // all independent personal memories (including those with SourceSessionId == s.Id).
+
+            // Step 7: Commit two-phase journal deletion (sidecar -> .head -> .events -> .deleting).
+            reservation.Commit();
+
+            // Step 8: Clean exclusive attachments, exclusive controlled artifacts, practice copy, and in-memory maps.
+            var removedAtt=0;
+            var keptSharedAtt=0;
+            foreach (var attId in deletedAttachments)
+            {
+                var action=SessionDeletionCore.DecideAttachmentCleanup(
+                    referencedByDeletedSession:true,
+                    sharedByOtherSession:otherDamaged || otherAttachments.Contains(attId));
+                if (action==SessionDeletionAttachmentAction.DeleteExclusive)
+                {
+                    var path=AttachmentFile(attId);
+                    if (LocalPathProbe.InspectKind(path)==LocalPathEntryKind.RegularFile)
+                    {
+                        Discard(attId);
+                        removedAtt++;
+                    }
+                    erasedIds.Remove(attId);
+                }
+                else
+                {
+                    keptSharedAtt++;
+                }
+            }
+
+            var removedArt=0;
+            var keptSharedArt=0;
+            foreach (var artId in deletedArtifacts)
+            {
+                var action=SessionDeletionCore.DecideAttachmentCleanup(
+                    referencedByDeletedSession:true,
+                    sharedByOtherSession:otherDamaged || otherArtifacts.Contains(artId));
+                if (action==SessionDeletionAttachmentAction.DeleteExclusive)
+                {
+                    if (artifacts.DeleteExclusiveArtifact(artId))
+                        removedArt++;
+                }
+                else
+                {
+                    keptSharedArt++;
+                }
+            }
+
+            DeletePracticeDirectoryIfPresent(log.DirectoryPath,s.Id);
+            ClearDeletedSessionMemoryState(s.Id);
+
+            return new SessionDeletionResult(
+                Deleted:true,
+                SessionId:s.Id,
+                RemovedAttachments:removedAtt,
+                KeptSharedAttachments:keptSharedAtt,
+                RemovedArtifacts:removedArt,
+                KeptSharedArtifacts:keptSharedArt,
+                RemovedSidecar:hadSidecar,
+                RemovedFromOrganization:orgRemoved,
+                GroupDisbanded:orgDisbanded,
+                DisbandedGroupId:orgDisbanded ? orgGroupId : null,
+                OrgRevision:orgRev);
+        }
+    }
+
+    private void ClearDeletedSessionMemoryState(string sessionId)
+    {
+        ClearUploadsForSession(sessionId);
+        access.Remove(sessionId);
+        freshGroups.Remove(sessionId);
+        lockedInstructions.Remove(sessionId);
+        turnCheckCache.Remove(sessionId);
+        instructionHealthCache.Remove(sessionId);
+        foreach (var key in outputs.Keys.Where(k=>string.Equals(k.Session,sessionId,StringComparison.Ordinal)).ToArray())
+            outputs.Remove(key);
+        ForgetChoices(sessionId);
+        lock (resourceSync)
+        {
+            if (resourceGrants.Remove(sessionId,out var grants))
+                foreach (var g in grants)
+                    if (!g.Revoked) g.MarkRevoked(0,Now);
+        }
+        ForgetWriteChoices(sessionId);
+        lock (resourceWriteSync)
+        {
+            if (resourceWriteGrants.Remove(sessionId,out var wGrants))
+                foreach (var g in wGrants)
+                    if (!g.Revoked) g.MarkRevoked(0);
+            resourceWriteCards.Remove(sessionId);
+        }
+    }
+
+    private static void DeletePracticeDirectoryIfPresent(string storeDirectory,string sessionId)
+    {
+        try
+        {
+            var pracDir=Path.Combine(Wire.Absolute(storeDirectory),"practice",Wire.RequireId(sessionId));
+            if (LocalPathProbe.InspectKind(pracDir)==LocalPathEntryKind.Directory &&
+                new DirectoryInfo(pracDir).LinkTarget==null)
+                Directory.Delete(pracDir,recursive:true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError) { }
+    }
+
+    // D-113 (#303). Offline fallback when workbench AgentDesk is not currently mounted in Host memory.
+    public static SessionDeletionResult DeleteArchivedSessionOffline(
+        string storeDirectory,
+        string sessionId,
+        long expectedSeq,
+        IReadOnlyList<string>? owners=null,
+        IStorageGate? storage=null)
+    {
+        Wire.RequireId(sessionId);
+        var gate=storage ?? OpenStorage.Instance;
+        var identity=owners is {Count:>0} ? owners[0] : "offline";
+        using var journal=new Journal(storeDirectory,identity,TimeProvider.System,owners,gate);
+        var preOutcome=SessionDeletionCore.DecideReserve(
+            journal.DeletionLife(sessionId),
+            new SessionDeletionReserveRequest(
+                TrustedEntry:true,
+                Archived:true,
+                StoragePaused:!gate.AllowsChange,
+                Busy:false,
+                HasUnresolvedOp:false,
+                HasPendingDecision:false));
+        if (preOutcome!=SessionDeletionReserveOutcome.Allow)
+            throw new DeskError(SessionDeletionCore.ErrorCodeFor(preOutcome)!);
+
+        var s=journal.Read(sessionId);
+        Fresh(s,expectedSeq);
+
+        var hasUnresolvedOp=s.Document?.State is OperationState.Issuing or OperationState.Unknown ||
+            s.UnresolvedFor(null).Length>0;
+        var hasPendingDecision=s.Phase==JobState.Waiting ||
+            s.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared;
+        var outcome=SessionDeletionCore.DecideReserve(
+            SessionDeletionLife.Present,
+            new SessionDeletionReserveRequest(
+                TrustedEntry:true,
+                Archived:s.Archived,
+                StoragePaused:!gate.AllowsChange,
+                Busy:s.Busy,
+                HasUnresolvedOp:hasUnresolvedOp,
+                HasPendingDecision:hasPendingDecision));
+        if (outcome!=SessionDeletionReserveOutcome.Allow)
+            throw new DeskError(SessionDeletionCore.ErrorCodeFor(outcome)!);
+
+        using var reservation=journal.ReserveDeletion(s.Id);
+        var artStore=new ArtifactStore(Path.Combine(storeDirectory,"artifacts"),identity,owners);
+        var orgStore=new SessionOrganization(journal.DirectoryPath,journal.Own,gate,TimeProvider.System);
+
+        var deletedAttachments=s.DraftFiles.Select(f=>f.Id)
+            .Concat(s.Events.SelectMany(e=>e.Item.Attachments ?? []).Select(f=>f.Id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var deletedArtifacts=s.Events
+            .SelectMany(e=>e.Item.Artifacts ?? [])
+            .Select(a=>a.ArtifactId)
+            .Concat(artStore.ListSessionArtifactIds(s.Id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var hadSidecar=LocalPathProbe.InspectKind(ActiveWorkSidecar.PathFor(journal.DirectoryPath,s.Id))
+            ==LocalPathEntryKind.RegularFile;
+
+        var otherAttachments=new HashSet<string>(StringComparer.Ordinal);
+        var otherArtifacts=new HashSet<string>(StringComparer.Ordinal);
+        var remainingFacts=new Dictionary<string,OrganizationSessionFact>(StringComparer.Ordinal);
+        var otherDamaged=false;
+        foreach (var otherId in journal.List())
+        {
+            if (string.Equals(otherId,s.Id,StringComparison.Ordinal)) continue;
+            try
+            {
+                var other=journal.Read(otherId);
+                foreach (var f in other.DraftFiles) otherAttachments.Add(f.Id);
+                foreach (var e in other.Events)
+                {
+                    if (e.Item.Attachments is {Length:>0} atts)
+                        foreach (var f in atts) otherAttachments.Add(f.Id);
+                    if (e.Item.Artifacts is {Length:>0} arts)
+                        foreach (var a in arts) otherArtifacts.Add(a.ArtifactId);
+                }
+                var stamp=other.Events.Last(e=>e.Item.Kind is not ("read" or "unread")).Time;
+                var boundAt=other.OwnEvents.FirstOrDefault(e=>e.Item.Kind=="project")?.Time;
+                remainingFacts[otherId]=new OrganizationSessionFact(
+                    otherId,other.Workspace,other.Archived,other.Tutorial,false,other.Blank,other.Busy,false,stamp,boundAt);
+            }
+            catch
+            {
+                otherDamaged=true;
+                remainingFacts[otherId]=new OrganizationSessionFact(
+                    otherId,"",false,false,Broken:true,Blank:false,Busy:false,Pending:false,DateTimeOffset.MinValue);
+            }
+        }
+
+        var (orgRev,orgRemoved,orgDisbanded,orgGroupId)=orgStore.RemoveDeletedSession(s.Id,remainingFacts);
+        reservation.Commit();
+
+        var removedAtt=0;
+        var keptSharedAtt=0;
+        foreach (var attId in deletedAttachments)
+        {
+            var action=SessionDeletionCore.DecideAttachmentCleanup(
+                referencedByDeletedSession:true,
+                sharedByOtherSession:otherDamaged || otherAttachments.Contains(attId));
+            if (action==SessionDeletionAttachmentAction.DeleteExclusive)
+            {
+                var path=Path.Combine(journal.DirectoryPath,"attachments",Wire.RequireId(attId)+".bin");
+                if (LocalPathProbe.InspectKind(path)==LocalPathEntryKind.RegularFile)
+                {
+                    try
+                    {
+                        OwnerOnlyPath.DeleteFile(path,OwnerOnlyPath.CaptureFile(path,false));
+                        removedAtt++;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            else keptSharedAtt++;
+        }
+
+        var removedArt=0;
+        var keptSharedArt=0;
+        foreach (var artId in deletedArtifacts)
+        {
+            var action=SessionDeletionCore.DecideAttachmentCleanup(
+                referencedByDeletedSession:true,
+                sharedByOtherSession:otherDamaged || otherArtifacts.Contains(artId));
+            if (action==SessionDeletionAttachmentAction.DeleteExclusive)
+            {
+                if (artStore.DeleteExclusiveArtifact(artId)) removedArt++;
+            }
+            else keptSharedArt++;
+        }
+
+        DeletePracticeDirectoryIfPresent(journal.DirectoryPath,s.Id);
+
+        return new SessionDeletionResult(
+            Deleted:true,
+            SessionId:s.Id,
+            RemovedAttachments:removedAtt,
+            KeptSharedAttachments:keptSharedAtt,
+            RemovedArtifacts:removedArt,
+            KeptSharedArtifacts:keptSharedArt,
+            RemovedSidecar:hadSidecar,
+            RemovedFromOrganization:orgRemoved,
+            GroupDisbanded:orgDisbanded,
+            DisbandedGroupId:orgDisbanded ? orgGroupId : null,
+            OrgRevision:orgRev);
     }
 }

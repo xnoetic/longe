@@ -10,7 +10,8 @@ namespace Longe.Agent;
 // from longe-legacy 7d9f6a6 (Longe.Attachment, RequestAttachmentMaterializer). The journal keeps a
 // reference only. The bytes live beside it, one owner-only file per attachment, never rewritten
 // except to empty it when the user deletes the content (D-39).
-internal sealed record AttachmentStamp(string Id,string Name,string Type,long Size,string Digest)
+internal sealed record AttachmentStamp(string Id,string Name,string Type,long Size,string Digest,
+    int? Width=null,int? Height=null)
 {
     [JsonIgnore] internal bool Image=>Type!=Attachments.Text;
 }
@@ -26,6 +27,8 @@ internal static class Attachments
     internal const string Text="text/plain";
     internal const int MaxCount=10,MaxTotal=16*1024*1024,MaxImage=3584*1024,MaxText=256*1024;
     internal const int MaxSide=8192,MaxPixels=2048*2048,Chunk=513*1024;
+    // D-114 (#304). Per-model single-side image limit bounds and conservative default.
+    internal const int MinImageDimension=64,DefaultMaxImageDimension=2048;
     // A multiple of three, so that the base64 pieces of one file can simply be joined.
     // One request, history included. Older images become names first.
     internal const int MaxImages=20;
@@ -151,6 +154,19 @@ internal static class Attachments
         return (BinaryPrimitives.ReadUInt16LittleEndian(body[6..])&0x3fff,BinaryPrimitives.ReadUInt16LittleEndian(body[8..])&0x3fff);
     }
 
+    internal static int MaxDimension(byte[] data)
+    {
+        var (width,height)=Measure(data);
+        return Math.Max(width,height);
+    }
+
+    // D-114 (#304). User-facing safe refusal text (sanitized filename, pixel size, model label, limit; never paths/secrets).
+    internal static string DimensionLimitMessage(string name,int width,int height,string modelLabel,int limit)=>
+        $"图片「{name}」（{width}×{height} px）超出当前模型「{modelLabel}」的单边上限 {limit} px。请先裁剪/缩小图片后再添加，或切换至支持更高分辨率上限的模型。";
+
+    internal static string OversizePlaceholder(string name,int width,int height,int limit)=>
+        $"（较早的图片「{name}」（{width}×{height} px）超出当前模型单边上限 {limit} px，未重发，需要时请裁剪或换模型后重新附上）";
+
     // Providers count pixels, not base64. 750 pixels a token follows Anthropic's published formula;
     // the floor is longe-legacy's flat estimate for one picture.
     internal static int Tokens(byte[] image)
@@ -163,7 +179,7 @@ internal static class Attachments
     internal static (Turn Turn,int Tokens) Outline(Turn turn)
     {
         if (!turn.Messages.Any(m=>m.Files!=null)) return (turn,0);
-        var tokens=turn.Messages.SelectMany(m=>m.Files ?? []).Sum(f=>Tokens(f.Data!));
+        var tokens=turn.Messages.SelectMany(m=>m.Files ?? []).Where(f=>f.Data is {Length:>0}).Sum(f=>Tokens(f.Data!));
         return (turn with {Messages=turn.Messages.Select(m=>m.Files==null ? m :
             m with {Files=m.Files.Select(f=>f with {Data=[]}).ToArray()}).ToArray()},tokens);
     }
@@ -176,11 +192,11 @@ internal static class Attachments
     {
         if (line.Files is not {Length:>0} files) return line.Content;
         var parts=new JsonArray();
-        if (line.Content.Length>0) parts.Add(new JsonObject {["type"]="text",["text"]=line.Content});
+        if (line.Content.Length>0) parts.Add((JsonNode)new JsonObject {["type"]="text",["text"]=line.Content});
         foreach (var f in files)
         {
-            parts.Add(new JsonObject {["type"]="text",["text"]=Caption(f)});
-            parts.Add(new JsonObject {["type"]="image_url",["image_url"]=new JsonObject
+            parts.Add((JsonNode)new JsonObject {["type"]="text",["text"]=Caption(f)});
+            parts.Add((JsonNode)new JsonObject {["type"]="image_url",["image_url"]=new JsonObject
                 {["url"]="data:"+f.Stamp.Type+";base64,"+Convert.ToBase64String(f.Data!)}});
         }
         return parts;
@@ -223,6 +239,8 @@ public sealed partial class AgentDesk
     private static readonly TimeSpan UploadTtl=TimeSpan.FromMinutes(10);
     // Unfinished uploads stay in memory. A closed page, draft change, or TTL expiry clears them.
     private readonly Dictionary<string,Upload> uploads=new(StringComparer.Ordinal);
+    // D-114 (#304). Header-measured dimensions of immutable attachment blobs on disk (legacy stamps with null Width/Height stay compatible).
+    private readonly Dictionary<string,(int Width,int Height)> imageDimensions=new(StringComparer.Ordinal);
 
     private void PruneExpiredUploads()
     {
@@ -246,7 +264,82 @@ public sealed partial class AgentDesk
         if (size<=0) throw new DeskError("ATTACHMENT_BROKEN");
     }
 
-    private static object DraftState(Conversation s)=>new {s.DraftVersion,s.Seq,attachments=s.DraftFiles};
+    private (int Width,int Height)? TryMeasureImage(AttachmentStamp stamp)
+    {
+        if (!stamp.Image || IsErased(stamp.Id)) return null;
+        if (imageDimensions.TryGetValue(stamp.Id,out var cached)) return cached;
+        if (stamp.Width is >0 and var w && stamp.Height is >0 and var h)
+        {
+            var stored=(w,h);
+            imageDimensions[stamp.Id]=stored;
+            return stored;
+        }
+        try
+        {
+            var measured=Attachments.Measure(Load(stamp));
+            imageDimensions[stamp.Id]=measured;
+            return measured;
+        }
+        catch (DeskError) { return null; }
+    }
+
+    private Dictionary<string,ImageDimensionView>? DraftImageDimensions(Conversation s)
+    {
+        Dictionary<string,ImageDimensionView>? dims=null;
+        foreach (var stamp in s.DraftFiles)
+        {
+            if (!stamp.Image) continue;
+            if (TryMeasureImage(stamp) is { } size)
+                (dims ??= new(StringComparer.Ordinal))[stamp.Id]=new(size.Width,size.Height);
+        }
+        return dims;
+    }
+
+    private int MaxDraftImageDimension(AttachmentStamp[] files)
+    {
+        var max=0;
+        foreach (var stamp in files)
+        {
+            if (!stamp.Image) continue;
+            var (width,height)=Attachments.Measure(Load(stamp));
+            imageDimensions[stamp.Id]=(width,height);
+            max=Math.Max(max,Math.Max(width,height));
+        }
+        return max;
+    }
+
+    // D-114 (#304). After a model switch or fork, handed-off historical user turns carry text only (R-25).
+    // If a prior image exceeds the new vision model's single-side limit, state the dimensions and limit explicitly.
+    private HistoryItem[] AnnotateOversizeHandoff(Conversation s,ModelProfile profile,HistoryItem[] rows)
+    {
+        if (!profile.Images || profile.MaxImageDimension<=0 || rows.Length==0) return rows;
+        var limit=profile.MaxImageDimension;
+        HistoryItem[]? updated=null;
+        for (var i=0;i<rows.Length;i++)
+        {
+            var row=rows[i];
+            if (row.Files!=null || row.Kind!="accepted" || row.Seq<1 || row.Seq>s.Events.Count) continue;
+            var orig=s.Events[(int)row.Seq-1].Item.Attachments;
+            if (orig is not {Length:>0}) continue;
+            List<string>? notes=null;
+            foreach (var stamp in orig)
+            {
+                if (!stamp.Image || IsErased(stamp.Id)) continue;
+                if (TryMeasureImage(stamp) is not { } size) continue;
+                if (Math.Max(size.Width,size.Height)>limit)
+                    (notes ??= []).Add(Attachments.OversizePlaceholder(stamp.Name,size.Width,size.Height,limit));
+            }
+            if (notes==null) continue;
+            updated??=rows.ToArray();
+            var text=string.IsNullOrEmpty(row.Text)
+                ? string.Join("\n\n",notes)
+                : row.Text+"\n\n"+string.Join("\n\n",notes);
+            updated[i]=row with {Text=text};
+        }
+        return updated ?? rows;
+    }
+
+    private DraftAttachmentsView DraftState(Conversation s)=>new(s.DraftVersion,s.Seq,s.DraftFiles,DraftImageDimensions(s));
 
     // S-54. One file arrives in order, in pieces that fit the ordinary request limit. Only the last
     // piece touches the disk: content first, then the draft record that refers to it.
@@ -278,12 +371,13 @@ public sealed partial class AgentDesk
             piece.CopyTo(upload.Data,upload.Filled);
             upload.Filled+=piece.Length;
             upload.UpdatedAt=Now;
-            if (upload.Filled<upload.Data.Length) return new {received=upload.Filled};
+            if (upload.Filled<upload.Data.Length) return new UploadProgressView(upload.Filled);
         }
         catch { uploads.Remove(input.Id); throw; }
         uploads.Remove(input.Id);
         Room(s,upload.Type,upload.Data.Length);
         Attachments.Verify(upload.Data,upload.Type);
+        (int Width,int Height)? measured=upload.Type==Attachments.Text ? null : Attachments.Measure(upload.Data);
         log.Own();
         var path=AttachmentFile(input.Id);
         if (LocalPathProbe.InspectKind(path)!=null) throw new DeskError("CONFLICT");
@@ -295,6 +389,7 @@ public sealed partial class AgentDesk
                 new(input.Id,upload.Name,upload.Type,upload.Data.Length,Wire.Hash(upload.Data))]));
         }
         catch (Exception ex) { if (!Journal.Landed(ex)) Discard(input.Id); throw; }
+        if (measured is { } size) imageDimensions[input.Id]=size;
         return DraftState(s);
     }
 
@@ -308,6 +403,7 @@ public sealed partial class AgentDesk
         if (rest.Length==s.DraftFiles.Length) return DraftState(s);
         log.Append(s,new Note("draft",s.Draft,Attachments:rest.Length==0 ? null : rest));
         ClearUploadsForSession(s.Id);
+        imageDimensions.Remove(input.Id);
         // Nothing else can refer to an attachment that was never sent.
         Discard(input.Id);
         return DraftState(s);
@@ -351,9 +447,10 @@ public sealed partial class AgentDesk
             // Content first. A record that claims a deletion must never outrun it.
             Wire.Write(path,[]);
             erasedIds.Add(stamp.Id);
+            imageDimensions.Remove(stamp.Id);
             log.Append(s,new Note("erased","已删除附件「"+stamp.Name+"」的内容",Attachments:[stamp]));
         }
-        return new {s.Seq,erased=ErasedIn(s)};
+        return new ErasedView(s.Seq,ErasedIn(s));
     }
 
     // S-56. Only a conversation that refers to the attachment can show it, forks included.
@@ -366,8 +463,8 @@ public sealed partial class AgentDesk
         var data=Load(stamp);
         if (input.Offset<0 || input.Offset>=data.Length) throw new DeskError("BAD_INPUT");
         var end=Math.Min(data.Length,input.Offset+Attachments.Chunk);
-        return new {stamp.Type,stamp.Size,data=Convert.ToBase64String(data,(int)input.Offset,(int)(end-input.Offset)),
-            next=end<data.Length ? end : (long?)null};
+        return new AttachmentChunkView(stamp.Type,stamp.Size,Convert.ToBase64String(data,(int)input.Offset,(int)(end-input.Offset)),
+            end<data.Length ? end : null);
     }
 
     private byte[] Load(AttachmentStamp stamp)
@@ -409,9 +506,28 @@ public sealed partial class AgentDesk
                     continue;
                 }
                 if (!stamp.Image) { Say(Attachments.Quote(stamp,data)); continue; }
-                if (!profile.Images && current) throw new DeskError("NO_IMAGES");
+                if (!profile.Images)
+                {
+                    if (current) throw new DeskError("NO_IMAGES");
+                    full=true;
+                    Say("（较早的图片「"+stamp.Name+"」未重发，需要时请用户重新附上）");
+                    continue;
+                }
+                // D-114 (#304): Header-only check against the target model's single-side pixel limit.
+                // Never decode, resize, or alter stored bytes. Current turn refuses; older turns degrade to a placeholder.
+                var (width,height)=Attachments.Measure(data);
+                imageDimensions[stamp.Id]=(width,height);
+                var limit=profile.MaxImageDimension;
+                if (limit>0 && Math.Max(width,height)>limit)
+                {
+                    if (current)
+                        throw new DeskError("IMAGE_DIMENSION_LIMIT",
+                            Attachments.DimensionLimitMessage(stamp.Name,width,height,profile.Label,limit));
+                    Say(Attachments.OversizePlaceholder(stamp.Name,width,height,limit));
+                    continue;
+                }
                 var cost=Attachments.Tokens(data);
-                full|=!profile.Images || !current && (images+1>Attachments.MaxImages ||
+                full|=!current && (images+1>Attachments.MaxImages ||
                     bytes+data.Length>Attachments.MaxTotal || tokens+cost>profile.MaxInput/2);
                 if (full) { Say("（较早的图片「"+stamp.Name+"」未重发，需要时请用户重新附上）"); continue; }
                 images++;

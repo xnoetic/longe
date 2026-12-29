@@ -7824,6 +7824,7 @@
       "api": "openai-completions",
       "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
       "modelsUrl": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "defaultMaxImageDimension": 3072,
       "sourceRuntime": "pi",
       "models": [
         {

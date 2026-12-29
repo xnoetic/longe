@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
+using Longe.Worker.Sessions;
 
 namespace Longe.Worker.Memory;
 
@@ -26,6 +27,7 @@ public sealed class WorkerMemoryVectorOptions
     public int TimeoutMs { get; set; } = 800;
     public int MaxCircuitBreakerFailures { get; set; } = 3;
     public int CircuitOpenSeconds { get; set; } = 60;
+    public int IndexQueueCapacity { get; set; } = 64;
 }
 
 public sealed class HttpEmbeddingProvider : IEmbeddingProviderPort, IDisposable
@@ -139,92 +141,53 @@ public sealed class HttpEmbeddingProvider : IEmbeddingProviderPort, IDisposable
 /// <summary>
 /// Indexes active memories into `memory_vectors` ONLY when optional vector enhancement is enabled AND
 /// `MemoryPolicyDecisions.CanEgressEmbeddingWrite` permits egress to the embedding provider (R-5 §2, A-12).
-/// Includes a write-path circuit breaker wired from <see cref="WorkerMemoryVectorOptions"/> and bounded on-demand
-/// backfill for migrated or version-switched active records.
+/// Query and write share one circuit. Async jobs re-resolve ownership, lifetime and egress policy.
 /// </summary>
 public sealed class WorkerEmbeddingIndexService(
     IMemoryStorePort memoryStore,
     IEmbeddingProviderPort? embeddingProvider = null,
     TimeProvider? timeProvider = null,
-    WorkerMemoryVectorOptions? vectorOptions = null)
+    WorkerMemoryVectorOptions? vectorOptions = null,
+    EmbeddingCircuit? sharedCircuit = null,
+    WorkerEventBus? eventBus = null)
 {
     private readonly IMemoryStorePort memoryStore = memoryStore ?? throw new ArgumentNullException(nameof(memoryStore));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-    private readonly int maxBreakerFailures = Math.Max(1, vectorOptions?.MaxCircuitBreakerFailures ?? 3);
-    private readonly TimeSpan breakerOpenDuration = TimeSpan.FromSeconds(Math.Max(1, vectorOptions?.CircuitOpenSeconds ?? 60));
-    private readonly object breakerLock = new();
-    private int consecutiveFailures;
-    private DateTimeOffset? breakerOpenUntilUtc;
+    private readonly EmbeddingCircuit circuit = sharedCircuit ?? new EmbeddingCircuit(
+        timeProvider, vectorOptions?.MaxCircuitBreakerFailures ?? 3, vectorOptions?.CircuitOpenSeconds ?? 60);
 
-    private bool IsProviderActive =>
-        embeddingProvider is not null &&
-        (embeddingProvider is not HttpEmbeddingProvider http || http.IsEnabled);
+    internal bool Enabled => embeddingProvider is not null &&
+        (embeddingProvider is not HttpEmbeddingProvider http || http.IsEnabled) && !circuit.IsOpen;
 
-    private bool IsCircuitOpen()
+    public Task<bool> TryIndexActiveMemoryAsync(MemoryRecord record, CancellationToken ct = default) =>
+        IndexCurrentAsync(record.ToPartition(MemoryHostKind.Server), record.MemoryId, ct, record);
+
+    internal async Task<bool> IndexCurrentAsync(
+        MemoryPartition owner, string id, CancellationToken ct, MemoryRecord? expected = null)
     {
-        lock (breakerLock)
+        if (!Enabled || embeddingProvider is null)
+            return false;
+
+        var audience = new WorkerEventAudience(owner.TenantId, owner.ClientAppId, owner.AccountId);
+        Task<float[]?> pending;
+        MemoryRecord record;
+        using (eventBus is null ? null : await eventBus.EnterMemoryAsync(audience, ct).ConfigureAwait(false))
         {
-            if (breakerOpenUntilUtc is null) return false;
-            if (clock.GetUtcNow() >= breakerOpenUntilUtc.Value)
-            {
-                breakerOpenUntilUtc = null;
-                consecutiveFailures = 0;
+            var current = await memoryStore.GetMemoryByIdAsync(id, ct).ConfigureAwait(false);
+            if (current is null || !current.ToPartition(MemoryHostKind.Server).HasSameOwnerPartition(owner) ||
+                (expected is not null && current != expected) ||
+                !MemoryPolicyDecisions.CanEgressEmbeddingWrite(current.Status, current.SensitivityLevel, embeddingProvider.MaxSensitivity))
                 return false;
-            }
-            return true;
+            record = current;
+            pending = circuit.EmbedAsync(embeddingProvider, record.Content, ct);
         }
-    }
 
-    private void RecordFailure()
-    {
-        lock (breakerLock)
-        {
-            consecutiveFailures++;
-            if (consecutiveFailures >= maxBreakerFailures)
-                breakerOpenUntilUtc = clock.GetUtcNow().Add(breakerOpenDuration);
-        }
-    }
-
-    private void RecordSuccess()
-    {
-        lock (breakerLock)
-        {
-            consecutiveFailures = 0;
-            breakerOpenUntilUtc = null;
-        }
-    }
-
-    public async Task<bool> TryIndexActiveMemoryAsync(MemoryRecord record, CancellationToken ct = default)
-    {
-        if (!IsProviderActive || embeddingProvider is null || IsCircuitOpen())
+        var vector = await pending.ConfigureAwait(false);
+        if (vector is null)
             return false;
 
-        // R-5 §2, A-12: NEVER send non-Active or over-sensitivity memories to a lower-trust embedding endpoint!
-        if (!MemoryPolicyDecisions.CanEgressEmbeddingWrite(record.Status, record.SensitivityLevel, embeddingProvider.MaxSensitivity))
-            return false;
-
-        float[]? vector;
-        try
-        {
-            vector = await embeddingProvider.EmbedAsync(record.Content, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            RecordFailure();
-            return false;
-        }
-
-        if (vector is null || vector.Length != embeddingProvider.VectorDim)
-        {
-            RecordFailure();
-            return false;
-        }
-
-        RecordSuccess();
+        // The SQL insert checks status, digest and version in one statement. A late response after
+        // deletion, supersession or a sensitivity-only edit cannot recreate a vector.
         await memoryStore.UpsertVectorAsync(new MemoryVectorRecord(
             MemoryId: record.MemoryId,
             EmbeddingProvider: embeddingProvider.ProviderId,
@@ -232,7 +195,7 @@ public sealed class WorkerEmbeddingIndexService(
             VectorDim: embeddingProvider.VectorDim,
             Vector: vector,
             ContentSha256: record.ContentSha256,
-            UpdatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
+            UpdatedAtUtc: clock.GetUtcNow()), ct, record.UpdatedAtUtc).ConfigureAwait(false);
         return true;
     }
 
@@ -245,7 +208,7 @@ public sealed class WorkerEmbeddingIndexService(
         int maxBatch = 16,
         CancellationToken ct = default)
     {
-        if (!IsProviderActive || embeddingProvider is null || maxBatch <= 0 || IsCircuitOpen())
+        if (!Enabled || embeddingProvider is null || maxBatch <= 0)
             return 0;
 
         var active = await memoryStore.ListMemoriesAsync(
@@ -265,9 +228,10 @@ public sealed class WorkerEmbeddingIndexService(
             indexedById[v.MemoryId] = v.ContentSha256;
 
         var indexedCount = 0;
+        var attempts = 0;
         foreach (var rec in active)
         {
-            if (indexedCount >= maxBatch || IsCircuitOpen())
+            if (attempts >= maxBatch || !Enabled)
                 break;
             if (!MemoryPolicyDecisions.CanEgressEmbeddingWrite(rec.Status, rec.SensitivityLevel, embeddingProvider.MaxSensitivity))
                 continue;
@@ -275,6 +239,7 @@ public sealed class WorkerEmbeddingIndexService(
                 string.Equals(sha, rec.ContentSha256, StringComparison.Ordinal))
                 continue;
 
+            attempts++;
             if (await TryIndexActiveMemoryAsync(rec, ct).ConfigureAwait(false))
                 indexedCount++;
         }

@@ -78,7 +78,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -109,6 +109,7 @@ export async function startDetachedWindow({
   let presenceId = null
   let activeReviewKind = null
   let leaveDialog = null
+  const networkAbort = new AbortController()
   const ownerToken = {}
   const isLive = () => phase === 'attaching' || phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
   const isAttachedLive = () => phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
@@ -162,6 +163,7 @@ export async function startDetachedWindow({
   }
 
   function cleanup() {
+    networkAbort.abort()
     clearInterval(pollTimer)
     pollTimer = null
     inspectorEpoch++
@@ -796,6 +798,18 @@ export async function startDetachedWindow({
         catch (error) { reply({ error: error.code || 'OFFLINE' }) }
         return
       }
+      // R-87. Applications open in the main window; a window on its own has no place to show one.
+      if (operation === 'openReference')
+        return reply({ value: { ok: false, code: 'DETACHED_WINDOW', message: '请回到主窗口点击这个指针。' } })
+      if (operation === 'noteCapture') {
+        if (view.objectKind !== 'session' || phase !== 'active' || !captureNote) return reply({ error: 'DENIED' })
+        const sId = data.text?.session, seq = data.text?.answerSeq
+        if (typeof sId !== 'string' || !/^[a-f0-9]{32}$/.test(sId) || !Number.isSafeInteger(seq) || seq <= 0)
+          return reply({ error: 'BAD_INPUT' })
+        try { reply({ value: await captureNote(sId, seq) }) }
+        catch (error) { reply({ error: error.code || 'UNAVAILABLE', ...(typeof error.detail === 'string' && error.detail ? { detail: error.detail } : {}) }) }
+        return
+      }
       if (operation === 'service' || operation === 'authority') {
         if (!payload.capabilities.includes('sessions@1')) return reply({ error: 'DENIED' })
         const op = data.text, input = data.revision
@@ -803,7 +817,7 @@ export async function startDetachedWindow({
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
           if (!valid || document.querySelector('dialog[open]') ||
-              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke'].includes(op))
+              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -835,7 +849,7 @@ export async function startDetachedWindow({
         if (!valid && !['list', 'search', 'skills', 'organization', 'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
         if (!['list', 'search', 'organize', 'organization', 'fork', 'reference', 'create', 'snapshot', 'draft', 'attach', 'detach', 'attachment', 'erase', 'lookup',
-          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'resourceState', 'skills', 'files', 'find',
+          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'resourceState', 'resourceWriteState', 'skills', 'files', 'find',
           'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
@@ -847,7 +861,70 @@ export async function startDetachedWindow({
           reply({ value })
         } catch (error) {
           if (error.code === 'DENIED' || error.code === 'STALE') verifyLiveGeneration()
-          reply({ error: error.code || 'DENIED' })
+          reply({ error: error.code || 'DENIED', ...(typeof error.info === 'string' && error.info ? { detail: error.info } : {}) })
+        }
+        return
+      }
+      if (operation === 'network') {
+        const destination = data.text
+        const opts = data.revision ?? {}
+        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account'])
+        if (typeof destination !== 'string' || !destination || !opts || typeof opts !== 'object' || Array.isArray(opts) ||
+            Object.keys(opts).some(k => !allowedKeys.has(k)))
+          return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+        if (typeof path !== 'string' || !path || typeof method !== 'string' ||
+            (body !== null && typeof body !== 'string') ||
+            (contentType !== null && typeof contentType !== 'string') ||
+            (account !== null && (typeof account !== 'string' || !account)) ||
+            (query !== null && (typeof query !== 'object' || Array.isArray(query))))
+          return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        const reqBody = { key: view.appKey, generation: view.generation, token: payload.token, destination, path, method }
+        if (query !== null) reqBody.query = query
+        if (body !== null) reqBody.body = body
+        if (contentType !== null) reqBody.contentType = contentType
+        if (account !== null) reqBody.account = account
+        const timer = AbortSignal.timeout(35000)
+        const combined = AbortSignal.any([networkAbort.signal, timer])
+        try {
+          const authToken = getToken()
+          const headers = { 'X-Longe-Client': 'ui', 'Content-Type': 'application/json' }
+          if (authToken) headers.Authorization = 'Bearer ' + authToken
+          const resp = await fetch('/api/network/request', {
+            method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+            headers, body: JSON.stringify(reqBody), signal: combined
+          })
+          const val = await resp.json()
+          if (phase !== 'active') return
+          if (!resp.ok) {
+            const code = val?.code || 'NETWORK_UNREACHABLE'
+            if (code === 'NETWORK_CANCELLED' || code === 'DENIED') verifyLiveGeneration()
+            if (code === 'ACCOUNT_SIGNIN_REQUIRED') {
+              changes.postMessage('accounts')
+              port?.postMessage({ accountChanged: true })
+            }
+            return reply({ error: code, detail: message(code) })
+          }
+          reply({ value: val })
+        } catch {
+          if (phase !== 'active') return
+          const code = networkAbort.signal.aborted ? 'NETWORK_CANCELLED' : timer.aborted ? 'NETWORK_TIMEOUT' : 'OFFLINE'
+          reply({ error: code, detail: message(code) })
+        }
+        return
+      }
+      if (operation === 'accountStatus') {
+        const slot = data.text
+        if (typeof slot !== 'string' || !slot)
+          return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const val = await api('accounts/status', { key: view.appKey, generation: view.generation, token: payload.token, slot })
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase !== 'active') return
+          const code = error.code || 'DENIED'
+          if (code === 'NETWORK_CANCELLED' || code === 'DENIED') verifyLiveGeneration()
+          reply({ error: code, detail: message(code) })
         }
         return
       }

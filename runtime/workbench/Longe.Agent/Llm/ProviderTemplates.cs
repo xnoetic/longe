@@ -8,7 +8,8 @@ namespace Longe.Agent;
 
 internal sealed record ProviderTemplate(string Id,string Name,string Api,string BaseUrl,bool RequiresApiKey,
     bool BaseUrlEditable,string? ModelsUrl,string? DocsUrl,string? RegionHint,IReadOnlyDictionary<string,string> Headers,
-    IReadOnlyList<ModelDescriptor> Models,IReadOnlyDictionary<string,LlmCompat> ModelCompat)
+    IReadOnlyList<ModelDescriptor> Models,IReadOnlyDictionary<string,LlmCompat> ModelCompat,
+    int? DefaultMaxImageDimension=null)
 {
     /// <summary>Some endpoints embed an account id, so the user must supply the address.</summary>
     public bool NeedsBaseUrl=>BaseUrl.Contains('{');
@@ -49,12 +50,14 @@ internal static class ProviderTemplates
                 models.Add(model);
                 if (m.TryGetProperty("compat",out var c)) compat[model.Id]=LlmCompat.Parse(c,id+"/"+model.Id);
             }
+            var defaultMaxImageDimension=ProviderSettings.ParseImageDimension(node,"defaultMaxImageDimension","template "+id);
             var template=new ProviderTemplate(id,node.GetProperty("name").GetString()!,api,
                 node.GetProperty("baseURL").GetString()!,node.GetProperty("authMethod").GetString()!="none",
                 node.TryGetProperty("baseUrlEditable",out var e) && e.GetBoolean(),
                 node.TryGetProperty("modelsUrl",out var mu) ? mu.GetString() : null,
                 node.TryGetProperty("docsUrl",out var d) ? d.GetString() : null,
-                node.TryGetProperty("regionHint",out var r) ? r.GetString() : null,headers,models,compat);
+                node.TryGetProperty("regionHint",out var r) ? r.GetString() : null,headers,models,compat,
+                defaultMaxImageDimension);
             list.Add(template);
             byId.Add(id,template);
         }

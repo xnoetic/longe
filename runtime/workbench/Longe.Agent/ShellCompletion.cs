@@ -36,7 +36,7 @@ public sealed partial class AgentDesk
         {
             if (LocalPathProbe.InspectKind(SuggestionFile)==null) return;
             suggestionConsent=SuggestionConsent.Revoked;
-            var kept=JsonSerializer.Deserialize<SuggestionRecord>(Wire.Read(SuggestionFile,16*1024),Wire.Json);
+            var kept=JsonSerializer.Deserialize(Wire.Read(SuggestionFile,16*1024),AgentJsonContext.Strict.SuggestionRecord);
             if (kept!=null && kept.Owner==binding.Identity &&
                 kept.Generation==binding.Generation && kept.Package==binding.PackageHash &&
                 providers.Find(kept.Model) is RouteModel model && model.Profile.Destination==kept.Destination &&
@@ -75,7 +75,7 @@ public sealed partial class AgentDesk
         {
             case "offer":
                 // Practice and metered acceptance routes never complete a shell line.
-                return new {models=AllModels().OfType<RouteModel>().Select(DescribeRouteModel),@default=providers?.Default?.Id};
+                return new SuggestionOfferView(AllModels().OfType<RouteModel>().Select(DescribeRouteModel).ToArray(),providers?.Default?.Id);
             case "enable":
             {
                 if (Resolve(input.Model) is not RouteModel model) throw new DeskError("NO_ROUTE");
@@ -85,7 +85,7 @@ public sealed partial class AgentDesk
                 OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(SuggestionFile)!);
                 Wire.Write(SuggestionFile,JsonSerializer.SerializeToUtf8Bytes(new SuggestionRecord(model.Id,
                     model.Profile.Destination,model.RouteFingerprint,binding.Generation,binding.PackageHash,
-                    binding.Identity),Wire.Json));
+                    binding.Identity),AgentJsonContext.Strict.SuggestionRecord));
                 suggestionConsent=SuggestionConsent.Active(new(Wire.Id(),model,model.Profile.Destination));
                 break;
             }
@@ -98,7 +98,7 @@ public sealed partial class AgentDesk
         }
         if (!suggestionConsent.IsActive)
             return suggestionConsent.Phase==SuggestionConsentPhase.Revoked
-                ? new {enabled=false,issue="REVOKED"} : new {enabled=false};
+                ? new SuggestionDisabledView(false,"REVOKED") : new SuggestionDisabledView(false);
         var live=suggestionConsent.Grant!;
         try
         {
@@ -108,9 +108,9 @@ public sealed partial class AgentDesk
         catch (DeskError)
         {
             ForgetSuggestions(revoked:true);
-            return new {enabled=false,issue="REVOKED"};
+            return new SuggestionDisabledView(false,"REVOKED");
         }
-        return new {enabled=true,grant=live.Id,live.Model.Id,label=live.Model.Profile.Label,live.Destination};
+        return new SuggestionEnabledView(true,live.Id,live.Model.Id,live.Model.Profile.Label,live.Destination);
     }
 
     private RouteModel Suggesting(string? grant)

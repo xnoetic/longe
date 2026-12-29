@@ -22,7 +22,7 @@ public sealed class ProjectToolsTests
     }
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(1,1));
     private static Func<Turn,Completion> Use(params (string Name,object Args)[] calls)=>turn=>new("",
-        calls.Select((c,i)=>new ToolCall($"c{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,Wire.Json))).ToArray(),new(1,1));
+        calls.Select((c,i)=>new ToolCall($"c{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),new(1,1));
     private static (string,object) Read(string path)=>(ProjectTools.ReadFile,new {path});
     private static (string,object) Edit(string path,string old,string @new)=>(ProjectTools.Edit,new {path,old,@new});
     private static (string,object) Run(string command,int timeoutSeconds=20)=>(ProjectTools.Run,new {command,timeoutSeconds});

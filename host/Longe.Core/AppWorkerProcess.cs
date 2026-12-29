@@ -48,7 +48,7 @@ internal sealed class WorkerProcess
         // No debugger, profiler or diagnostics socket in a process nobody attaches to.
         info.Environment["DOTNET_EnableDiagnostics"] = "0";
         var worker = new WorkerProcess(Process.Start(info) ?? throw new IOException("Not started."),ready,answered);
-        worker.Send(JsonSerializer.SerializeToUtf8Bytes(new { longe=1,home }));
+        worker.Send(JsonSerializer.SerializeToUtf8Bytes(new WorkerStartMessage(1,home),CoreJsonContext.Strict.WorkerStartMessage));
         return worker;
     }
 

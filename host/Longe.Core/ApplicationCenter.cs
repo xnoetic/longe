@@ -21,9 +21,15 @@ public sealed record AppSummary(string Key, string Id, string Name, string[] Cap
     // R-43. It has files of its own to export, also after it was disabled or uninstalled.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Files { get; init; }
+    // R-77. Declared outbound network destinations of the installed package.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NetworkDestination[]? Network { get; init; }
+    // R-82. Declared normalized remote account slots of the installed package.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NormalizedAccountSlot[]? Accounts { get; init; }
 }
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
-    bool PreviousContent, string? Diagnostic, LaunchPlan Home, RetainedHistory[] Histories);
+    bool PreviousContent, string? Diagnostic, LaunchPlan Home, RetainedHistory[] Histories, BundledView[] Bundled);
 // R-16, R-22. The preview also lists each dependency (marking another publisher's), the accepted
 // contract version, who signed it and the experimental interfaces it uses.
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
@@ -34,10 +40,21 @@ public sealed record Preview(string Key, ApplicationManifest Application, string
     public TakeoverLine[] Takeover { get; init; } = [];
     // R-33. Which applications lose an interface with this version.
     public LosingLine[] Losing { get; init; } = [];
+    // R-78. Non-null when upgrade or replace widens declared network destinations; commit requires matching digest.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NetworkWidening? NetworkWidened { get; init; }
+    // R-82, D-119. Non-null when upgrade or replace widens or alters declared account slots (incl. clientId change).
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AccountWidening? AccountsWidened { get; init; }
 }
 // R-34. Takeover repeats the list the preview showed. The commit compares it with the list at that moment.
+// R-78, R-82. NetworkWideningDigest and AccountWideningDigest confirm the exact digests shown in preview.
 public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
-    TrialResult? Trial = null, WiringMark[]? Takeover = null);
+    TrialResult? Trial = null, WiringMark[]? Takeover = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? NetworkWideningDigest = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? AccountWideningDigest = null);
 public sealed record TrialResult(string Stamp, bool Ready);
 // R-10. The original window sends back exactly the command it confirmed.
 public sealed record VoidRequest(string Key, Command Change);
@@ -144,7 +161,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         var source = VerifiedPackage.Local(label.Identity,trust,bundle != null ? Signer.Bundled : Signer.Local,Facts) with
             { Publisher=bundle?.Publisher ?? VerifiedPackage.LocalPublisher };
         HostService service = null!;
-        var worker = Watch(key,() => service);
+        var worker = Watch(key,label.Identity,() => service);
         service = new HostService(Path.Combine(directory,key),source,runtime,storage,
             package => worker.TryAsync(package.Application!.Worker!));
         var slot = new Slot(label,service,worker);
@@ -162,6 +179,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         try
         {
             Volatile.Write(ref mode,ReadMode());
+            LoadLoopbackOrigins();
+            LoadAccounts();
             // A pre-D-9 draft is never run or assigned to a new publisher. Offer its owner export
             // independently; unreadable early state never means a fresh install.
             var previous = Path.Combine(home,DevelopmentProfile.PreviousDraft);
@@ -283,6 +302,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             bool live = current.State == "active" && current.Pending == null;
             if (live && slot.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
                 runtime.Lookup(key)?.Info.Generation == current.Generation) return;
+            CancelNetworkFlights(key);
             Quiesce(slot);
             await UnmountSlotAsync(slot,SlotRuntime.Empty);
             if (!live)
@@ -302,6 +322,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             {
                 var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
                 slot.Runtime = new SlotRuntime.Mounted(handle,null);
+                CancelNetworkFlights(key, current.Generation!.Value);
                 views.RevokeApp(key, current.Generation!.Value, "generation_changed");
                 OnPackageGenerationChanged?.Invoke(slot.Label.Identity, current.Generation!.Value);
             }
@@ -378,19 +399,22 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                     meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
                     extensions != null && Directory.Exists(Owner(pair.Key,slot).Store),
                     Statuses(nodes,node.Id,Split(node.Id).Publisher,node.Deps,node.Dev),Dependents(nodes,node.Id),node.Dev)
-                    { Worker=lease == null ? null : slot.Worker.View(),Files=Keeps(pair.Key,state.Data.Saved) });
+                    { Worker=lease == null ? null : slot.Worker.View(),Files=Keeps(slot,state.Data.Saved),
+                      Network=meta?.Network is { Length: > 0 } net ? net : null,
+                      Accounts=meta?.Accounts is { Length: > 0 } ? AppAccountPolicy.NormalizeAll(meta.Network, meta.Accounts) : null });
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }
+        var plan = Plan(summary,broken || unavailable);
         return new CenterView(unavailable ? "diagnostics" : "management",summary.ToArray(),runtime.View(),
-            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null,Plan(summary,broken || unavailable),
+            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null,plan.Home,
             retired.Where(x=>Directory.Exists(Path.Combine(directory,x.Key,"sessions-v1")))
-                .Select(x=>new RetainedHistory(x.Key,x.Value.Label.Name)).ToArray());
+                .Select(x=>new RetainedHistory(x.Key,x.Value.Label.Name)).ToArray(),plan.Bundled);
     }
 
     private string Seal(string key, string action, string digest, long revision, long generation)
     {
-        var canonical = JsonSerializer.SerializeToUtf8Bytes(new { key,action,digest,revision,generation });
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(new SealPayload(key,action,digest,revision,generation),CoreJsonContext.Strict.SealPayload);
         return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,canonical));
     }
 
@@ -420,11 +444,13 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         var rev = state?.Revision ?? 0;
         var generation = state?.Generation ?? 0;
         var (takeover,losing) = WiringPreview(candidate,action,rev);
+        var networkWidened = NetworkWideningFor(key,action,candidate);
+        var accountsWidened = AccountWideningFor(key,action,candidate);
         return new Preview(key,candidate.Application!,Included(candidate.Owner)?.Publisher ?? VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
             action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation),
             Statuses(Nodes(),candidate.Owner,candidate.KeyFingerprint,candidate.Requires,candidate.ReliesOnMode),
             candidate.Contract.Version.ToString(),candidate.Signer,candidate.Experimental.ToArray())
-            { Takeover=takeover,Losing=losing };
+            { Takeover=takeover,Losing=losing,NetworkWidened=networkWidened,AccountsWidened=accountsWidened };
     }
 
     private Receipt? VoidedInstall(string key, Command command)
@@ -480,7 +506,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // Never issue a live app lease or make any changes while preparing the copy.
     private string TrialStamp(Decision input, Draft copy)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { input.Key,input.Change,copy });
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new TrialStampPayload(input.Key,input.Change,copy),CoreJsonContext.Strict.TrialStampPayload);
         return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,bytes));
     }
 
@@ -500,6 +526,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             copy = Draft.Empty(candidate.Owner);
         }
         if (Judge(candidate.Owner,input.Change.Action,candidate) is { } refused) throw refused;
+        if (CheckNetworkReconfirm(input.Key,input.Change.Action,candidate,input.NetworkWideningDigest) is { } netRefused) throw netRefused;
+        if (CheckAccountReconfirm(input.Key,input.Change.Action,candidate,input.AccountWideningDigest) is { } accRefused) throw accRefused;
         var capabilities = candidate.Application?.Capabilities ?? throw new HostError("BAD_PACKAGE");
         return new TrialPage(TrialStamp(input,copy),candidate.Html,capabilities,
             capabilities.Contains("data.read") ? copy.Text : null,copy.Revision);
@@ -528,15 +556,33 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             // R-21. The cross-application decision and this application's intent are one update. The
             // lock covers only that synchronous prefix; the trial runs after it is released.
             // R-34. The takeover list is part of the same decision; what it takes over is committed with the trial's end.
+            var previousAccounts = cmd.Action is "upgrade" or "replace" or "uninstall"
+                ? slot.Service.ActiveAccounts()
+                : [];
             Task<Receipt> started;
             TakeoverRow[] rows = [];
             lock (crossApp)
                 started = slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null,(action,candidate) =>
                     CrossCheck(slot)(action,candidate) ??
+                    CheckNetworkReconfirm(input.Key,action,candidate,input.NetworkWideningDigest) ??
+                    CheckAccountReconfirm(input.Key,action,candidate,input.AccountWideningDigest) ??
                     AcceptTakeover(slot.Label.Identity,action,candidate,input.Takeover,out rows),Committing(() => rows));
+            CancelNetworkFlights(input.Key);
             Quiesce(slot);
             var result = await started;
             await SynchronizeAsync(input.Key,slot);
+            if (result.Phase == "applied")
+            {
+                if (cmd.Action == "uninstall")
+                {
+                    await OnAccountAppUninstalledAsync(input.Key, slot.Label.Identity, previousAccounts).ConfigureAwait(false);
+                }
+                else if (cmd.Action is "upgrade" or "replace")
+                {
+                    var nextAccounts = slot.Service.ActiveAccounts();
+                    await OnAccountUpgradeCommittedAsync(input.Key, slot.Label.Identity, previousAccounts, nextAccounts).ConfigureAwait(false);
+                }
+            }
             return result;
         }
         finally { slot.Gate.Release(); }
@@ -735,6 +781,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     private async Task DisposeCoreAsync()
     {
+        CancelAllNetworkFlights();
+        await DisposeAccountsAsync().ConfigureAwait(false);
         views.RevokeAll("shutdown");
         await resuming.WaitAsync();
         try

@@ -12,12 +12,28 @@ public sealed record SkillDiscoveryLocation(string Provider, string Location);
 /// <param name="Location">实际来源目录。</param>
 /// <param name="Installations">指向同一来源的已知安装入口。</param>
 /// <param name="Identity">与中央库一致的来源身份，包括宿主路径的大小写语义。</param>
-public sealed record DiscoveredSkill(string Name, string Title, string Description, string Location, IReadOnlyList<SkillDiscoveryLocation> Installations, string Identity);
+/// <param name="Declared">文档自己声明的 <c>name</c>；没有时是 null。</param>
+public sealed record DiscoveredSkill(string Name, string Title, string Description, string Location, IReadOnlyList<SkillDiscoveryLocation> Installations, string Identity,
+    string? Declared = null);
 
 /// <summary>不能读取的安装入口或已触发的扫描边界；不影响其余可读取来源。</summary>
 /// <param name="Location">相关目录。</param>
 /// <param name="Message">可展示的原因。</param>
-public sealed record SkillDiscoveryIssue(string Location, string Message);
+/// <param name="Kind">原因的种类；界面按它写说明，不解析 <paramref name="Message"/>。</param>
+public sealed record SkillDiscoveryIssue(string Location, string Message, SkillDiscoveryTrouble Kind = SkillDiscoveryTrouble.Unreadable);
+
+/// <summary>安装入口没有列出来的原因种类。</summary>
+public enum SkillDiscoveryTrouble
+{
+    /// <summary>打不开，或读到一半变了。</summary>
+    Unreadable,
+    /// <summary>有 SKILL.md，但内容或开头的声明读不懂。</summary>
+    Malformed,
+    /// <summary>目录太深，没有往下找。</summary>
+    Deep,
+    /// <summary>到了扫描上限，后面的没有找。</summary>
+    Limit,
+}
 
 /// <summary>全局安装的只读观察，不表示已入库或已启用。</summary>
 /// <param name="Skills">按实际来源去重的技能。</param>

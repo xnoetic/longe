@@ -11,7 +11,6 @@ namespace Longe.Host;
 internal static class UsageRoutes
 {
     private const int MaxBodyBytes = 65536;
-    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
     internal static void Map(WebApplication app, ApplicationCenter center)
     {
@@ -60,7 +59,9 @@ internal static class UsageRoutes
             try
             {
                 var result = await center.UsageAsync(call, cancellation).ConfigureAwait(false);
-                return Results.Json(result, WireJson);
+                return result is JsonElement el
+                    ? Results.Json(el, HostJsonContext.Web.JsonElement)
+                    : Results.Json(result, HostJsonContext.ResolveStrict(result.GetType()));
             }
             catch (UsageException error)
             {
@@ -88,5 +89,6 @@ internal static class UsageRoutes
     }
 
     private static IResult UsageError(int status, string code, string message) =>
-        Results.Json(new { code, message, error = new { code, message } }, WireJson, statusCode: status);
+        Results.Json(new UsageErrorPayload(code, message, new UsageErrorDetailPayload(code, message)),
+            HostJsonContext.Web.UsageErrorPayload, statusCode: status);
 }

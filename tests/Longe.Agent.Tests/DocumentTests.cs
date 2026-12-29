@@ -182,7 +182,7 @@ public sealed class DocumentTests : IDisposable
             case "missing": File.Delete(proof); break;
             case "tampered": File.WriteAllText(proof,File.ReadAllText(proof).Replace(first.After,first.Before)); break;
             case "foreign": File.WriteAllText(claim,File.ReadAllText(claim).Replace(App.Identity,"another")); break;
-            case "otherTarget": File.Move(claim,Path.Combine(Effects,(next=next with {TargetKey=Wire.Digest(new {next.Id})}).TargetKey+".pending")); break;
+            case "otherTarget": File.Move(claim,Path.Combine(Effects,(next=next with {TargetKey=TestWire.Digest(new {next.Id})}).TargetKey+".pending")); break;
             case "malformed": File.WriteAllText(claim,"{"); break;
         }
         if (released)
@@ -297,7 +297,7 @@ public sealed class DocumentTests : IDisposable
             Assert.Equal(["项目 / AGENTS.md","rule.md"],sel.Materials.Select(m=>m.Source.Name));
             Assert.Equal(["项目 / CLAUDE.md","项目 / docs/AGENTS.md"],sel.Skipped);
             Assert.DoesNotContain(sel.Materials,m=>m.Text.Contains("SENTINEL"));
-            var preview=JsonSerializer.SerializeToElement(sel.Review(),Wire.Json);
+            var preview=JsonSerializer.SerializeToElement(sel.Review(),TestWire.Json);
             Assert.Equal(sel.Skipped,preview.GetProperty("skipped").EnumerateArray().Select(n=>n.GetString()!));
             Assert.Empty(Review().Skipped);
             // A file the user names is still refused when it is a link.

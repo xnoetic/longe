@@ -79,7 +79,7 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
         try
         {
             using var doc = JsonDocument.Parse(argumentsJson);
-            args = doc.RootElement.Table<Arguments>();
+            args = doc.RootElement.Deserialize<Arguments>(WorkerLiupei.StrictJson) ?? throw new DeskError("BAD_INPUT");
         }
         catch (Exception ex) when (ex is JsonException or DeskError)
         {
@@ -94,7 +94,7 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
             args.Links.Zip(states, (l, state) => new GraphLink(l.From, l.To, l.Effect, state)).ToArray(), 16, args.Remedies, args.Protect);
         try
         {
-            DependencyKernel.Parse(KernelWire.Text(Table(args.Links.Select(_ => "unknown"))));
+            DependencyKernel.Parse(JsonSerializer.Serialize(Table(args.Links.Select(_ => "unknown")), WorkerLiupei.StrictJson));
         }
         catch (DeskError)
         {
@@ -115,7 +115,7 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
         }
 
         var table = Table(basis.Select(b => b.Status == "confirmed" ? "effective" : "unknown"));
-        var fact = DependencyKernel.Run(DependencyKernel.InlineGraphId, $"```liupei-graph\n{KernelWire.Text(table)}\n```");
+        var fact = DependencyKernel.Run(DependencyKernel.InlineGraphId, $"```liupei-graph\n{JsonSerializer.Serialize(table, WorkerLiupei.StrictJson)}\n```");
         return (new LiupeiResult(Plain(fact), [.. basis]), null);
     }
 

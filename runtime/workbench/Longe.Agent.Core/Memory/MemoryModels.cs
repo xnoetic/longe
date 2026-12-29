@@ -146,14 +146,14 @@ public sealed record OriginAnchorMetadata(
     string TimeZoneId,
     IReadOnlyList<OriginAnchorEntry> Anchors)
 {
-    public string ToJson() => JsonSerializer.Serialize(this, CoreDigest.Json);
+    public string ToJson() => JsonSerializer.Serialize(this, AgentCoreJsonContext.Stored.OriginAnchorMetadata);
 
     public static OriginAnchorMetadata? TryParseJson(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
         try
         {
-            return JsonSerializer.Deserialize<OriginAnchorMetadata>(json, CoreDigest.Json);
+            return JsonSerializer.Deserialize(json, AgentCoreJsonContext.Stored.OriginAnchorMetadata);
         }
         catch (JsonException)
         {

@@ -4,8 +4,12 @@ namespace Longe.Core;
 
 public sealed partial class HostService
 {
-    private static string Hash<T>(T value) =>
-        VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(value,DevelopmentProfile.Json));
+    private static string Hash<T>(T value)
+    {
+        var info = CoreJsonContext.Strict.GetTypeInfo(typeof(T)) as System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"Type '{typeof(T).FullName}' is not registered in CoreJsonContext.");
+        return VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(value, info));
+    }
 
     private static bool LowerHex(string? s, int length) =>
         s != null && s.Length == length && s.All(char.IsAsciiHexDigitLower);
@@ -22,7 +26,7 @@ public sealed partial class HostService
     {
         // Leave enough room for a final receipt and one retained app copy. Never produce
         // a record larger than this reader will accept, even on a long-lived debug profile.
-        if (!r.Valid(source.Identity) || JsonSerializer.SerializeToUtf8Bytes(r,DevelopmentProfile.Json).Length >
+        if (!r.Valid(source.Identity) || JsonSerializer.SerializeToUtf8Bytes(r,CoreJsonContext.Strict.Registry).Length >
             RegistryLimit - (r.Pending == null ? 0 : 2 * 1024 * 1024))
             throw new HostError("UNAVAILABLE",503);
         Store(DevelopmentProfile.Registry,r);

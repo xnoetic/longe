@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Longe.Agent;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Core.Memory;
@@ -51,8 +52,18 @@ internal sealed record FixtureManifest(
     string[] SampleProjectIds,
     string[] SearchHitTerms);
 
-internal static class FixtureGenerator
+internal static partial class FixtureGenerator
 {
+    // Fixture-only DTOs stay out of shipped contracts. Journals use the real Agent types.
+    // Preserve each wire format's exact naming, escaping and null policies.
+    internal sealed record MemoryText(string Text);
+    [JsonSerializable(typeof(CatalogHeader))]
+    [JsonSerializable(typeof(ApplicationManifest))]
+    [JsonSerializable(typeof(MemoryText))]
+    internal sealed partial class FixtureJsonContext : JsonSerializerContext { }
+    private static readonly FixtureJsonContext CatalogJson = new(new JsonSerializerOptions(DevelopmentProfile.Json));
+    private static readonly FixtureJsonContext MemoryJson = new(new JsonSerializerOptions(CoreDigest.Json));
+
     private const UnixFileMode DirMode700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private const UnixFileMode FileMode600 = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
@@ -77,7 +88,7 @@ internal static class FixtureGenerator
         "JournalProjection", "cold_review", "idempotency_key", "hash_chain"
     ];
 
-    private sealed record CatalogHeader(byte[] PublicKey, SignedBundle Bundle, string Editor, byte[] EditorSignature, JsonElement SkillsSignature = default);
+    internal sealed record CatalogHeader(byte[] PublicKey, SignedBundle Bundle, string Editor, byte[] EditorSignature, JsonElement SkillsSignature = default);
 
     public static async Task<FixtureManifest> GenerateAsync(FixtureOptions options)
     {
@@ -197,7 +208,7 @@ internal static class FixtureGenerator
         if (!File.Exists(catalogPath))
             throw new FileNotFoundException($"Missing bundled catalog: {catalogPath}");
         var bytes = File.ReadAllBytes(catalogPath);
-        var catalog = JsonSerializer.Deserialize<CatalogHeader>(bytes, DevelopmentProfile.Json)
+        var catalog = JsonSerializer.Deserialize(bytes, CatalogJson.CatalogHeader)
             ?? throw new InvalidDataException("Invalid development-catalog.json");
         var verified = VerifiedPackage.Inspect(catalog.Bundle, catalog.PublicKey);
         return verified.Owner;
@@ -248,7 +259,7 @@ internal static class FixtureGenerator
                 Provides: provided,
                 Consumes: consumed.Count > 0 ? [.. consumed] : null);
 
-            var manifestJson = JsonSerializer.Serialize(manifest, DevelopmentProfile.Json);
+            var manifestJson = JsonSerializer.Serialize(manifest, CatalogJson.ApplicationManifest);
             var files = new Dictionary<string, byte[]>
             {
                 [PluginArtifactArchive.ManifestPath] = Encoding.UTF8.GetBytes(manifestJson),
@@ -334,10 +345,6 @@ internal static class FixtureGenerator
         return (appInfos.Count, consents.Count);
     }
 
-    private sealed record JournalEnvelope(int Version, string Owner, string Session, string Previous, Entry Event);
-    private sealed record JournalFrame(string Hash, byte[] Payload);
-    private sealed record JournalCursor(int Version, string Owner, string Session, long Seq, string Hash);
-
     private static (string[] SampleIds, int TotalEvents, long DirBytes) GenerateDesktopSessions(
         string sessionsDir,
         string owner,
@@ -375,9 +382,9 @@ internal static class FixtureGenerator
             {
                 seq++;
                 var entry = new Entry(seq, sessionTime.AddSeconds(secOffset), note);
-                var payload = JsonSerializer.SerializeToUtf8Bytes(new JournalEnvelope(1, owner, id, head, entry), Wire.Json);
+                var payload = JsonSerializer.SerializeToUtf8Bytes(new Journal.Envelope(1, owner, id, head, entry), AgentJsonContext.Strict.Envelope);
                 var hash = Wire.Hash(payload);
-                var line = Wire.Utf8.GetBytes(Wire.Text(new JournalFrame(hash, payload)) + "\n");
+                var line = Wire.Utf8.GetBytes(Wire.Text(new Journal.Frame(hash, payload)) + "\n");
                 frameBuf.Write(line);
                 head = hash;
                 totalEvents++;
@@ -419,7 +426,7 @@ internal static class FixtureGenerator
             var eventsPath = Path.Combine(sessionsDir, id + ".events");
             var headPath = Path.Combine(sessionsDir, id + ".head");
             var eventsBytes = frameBuf.ToArray();
-            var headBytes = JsonSerializer.SerializeToUtf8Bytes(new JournalCursor(1, owner, id, seq, head), Wire.Json);
+            var headBytes = JsonSerializer.SerializeToUtf8Bytes(new Journal.Cursor(1, owner, id, seq, head), AgentJsonContext.Strict.Cursor);
             File.WriteAllBytes(eventsPath, eventsBytes);
             File.WriteAllBytes(headPath, headBytes);
             if (!OperatingSystem.IsWindows())
@@ -599,7 +606,7 @@ internal static class FixtureGenerator
                     var content = isUser
                         ? $"请处理合成任务 {i}-{s}：{topic} {eng}"
                         : $"合成答复 {i}-{s}：核对 {EnglishTerms[rng.Next(EnglishTerms.Length)]}";
-                    var payload = JsonSerializer.Serialize(new { text = content }, CoreDigest.Json);
+                    var payload = JsonSerializer.Serialize(new MemoryText(content), MemoryJson.MemoryText);
                     var hash = SessionHashChain.ComputeEntryHash(sid, s, prev, kind, payload, null, null);
                     eSid.Value = sid;
                     eSeq.Value = s;

@@ -79,6 +79,41 @@ window.Longe.ready()
 
 Host 持有管理会话与应用调用凭据。应用页无权指定另一个应用、修改代次或执行管理命令。管理用户能单独导出自己的数据。停用、卸载、版本替换、进程重新启动后，旧调用一律重新校验。
 
+### 跟着 Longe 的深浅色换
+
+`window.Longe.theme` 是页面打开那一刻的 `light` 或 `dark`。用户后来换了，页面会收到 `longe:workspace` 事件，新的值在 `event.detail.preferences.theme`。`prefers-color-scheme` 跟的是系统，和用户在 Longe 里选的可能不一样。
+
+```js
+const paint = theme => { document.documentElement.dataset.theme = theme }
+paint(window.Longe.theme)
+window.addEventListener('longe:workspace', ({ detail }) => {
+  if (detail.preferences?.theme) paint(detail.preferences.theme)
+})
+```
+
+### 渲染远端排版片段：白名单清洗
+
+应用隔离页面运行在 `sandbox="allow-scripts"` 与内容安全策略 `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'` 下。策略可以拦住直接外联和表单提交，但**拦不住**内联事件属性（如 `onerror`、`onclick`、`ontoggle`、`onbegin`）、`Range.createContextualFragment(<script>)` 执行、`<style>` 篡改界面以及恶意脚本借机调用 `window.Longe` 页面桥（实测见[灯下联动规划](dengxia-linkage.md#101-项-1片段显示最小样式512-kib-余量与恶意片段实测)）。
+
+因此，应用向远端服务请求排好的 HTML 片段时，**严禁**直接赋值给 `innerHTML` 或 `createContextualFragment`，必须先用 `DOMParser('text/html')` 解析，并按白名单从零重建 DOM 节点后再插入页面。仓库提供零依赖、可随单文件 HTML 应用包携带的纯 JS 清洗实现 [fragment-sanitizer.js](../web/fragment-sanitizer.js)（最小阅读应用与后续 #339 书稿预览共用）：
+
+- **允许保留的元素**：`h2`、`h3`、`p`、`span`、`b`、`i`、`small`、`mark`、`br`、`table`、`thead`、`tbody`、`tr`、`th`、`td`、`figure`、`figcaption`、`div`、`button`。
+- **整棵移除的子树**：`script`、`style`、`iframe`、`object`、`embed`、`svg`、`math`、`template`、`noscript`、`form`、`input`、`textarea`、`select`、`link`、`meta`、`base`、`audio`、`video`、`source`、`img`（以及 `frame`、`frameset`、`applet`、`canvas`、`portal`、`dialog`）。
+- **其他未列元素**（如 `a`、`details`）：丢弃元素标签及其全部属性（包括 `href="javascript:..."`、`href="data:..."` 与 `ontoggle`），只解包保留内部安全文本与允许子元素。
+- **允许的属性**：仅保留受控类名白名单（`class` 按固定排版类名表过滤）、安全标识（`id`）、整数坐标（`data-at`、`data-case-at`、`data-nlen`）、受控枚举（`data-author`、`data-tone`、`data-nid`、`data-kind`、`data-ui="1"`）及无害语义属性（`lang`、`dir`、`title`、`colspan`、`rowspan`、`aria-label`、`aria-expanded`、`aria-pressed`、`aria-live`）。**一律剥离**所有 `on*` 事件属性、`style`（彻底排除 `url(` 等样式注入）、`srcdoc`、`href`、`src`、`action`、`formaction`；所有 `button` 强制置为 `type="button"` 与 `disabled`。
+
+```js
+// 单文件应用内联或引用 web/fragment-sanitizer.js 的 sanitizeFragment(rawHtml)
+const fragment = sanitizeFragment(remoteResponse.html)
+articleElement.replaceChildren(fragment)
+```
+
+应用随包携带最小阅读样式（不含外部 `url(...)`、`@font-face` 或 `@import`），并通过 `window.Longe.theme` / `longe:workspace` 跟随 Longe 浅色与深色主题。
+
+### 接收指针点击定位
+
+当用户在工作台或其他应用点击已登记种类的指针（例如 `longe://dengxia/<书>/<卷>` 或 `longe://dengxia/<书>/<卷>:<起>-<止>`）时，宿主校验目标应用的包 ID 与发布者公钥指纹与登记表一致后，会打开（或切到）该应用，并通过 `longe:workspace` 事件把 `event.detail.reference`（`{ raw, kind, id, itemId, span }`，`raw` 是指针原文）投递给页面，由页面按坐标定位展示。
+
 ### 如何经接线调用另一款应用
 
 清单里写了 `provides` 的应用，页面打开后用 `window.Longe.provide` 承接调用。写了 `consumes` 的应用用 `window.Longe.call` 发起。完整的例子见[接线随记](../tests/applications/wired-notes/notes.html)和[接线待办](../tests/applications/wired-tasks/tasks.html)。

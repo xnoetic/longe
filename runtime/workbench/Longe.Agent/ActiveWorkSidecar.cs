@@ -36,7 +36,7 @@ internal static class ActiveWorkSidecar
         {
             var path = PathFor(directory, sessionId);
             OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(path)!);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, Wire.Json);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, AgentJsonContext.Strict.ActiveWorkSnapshot);
             Wire.Write(path, bytes);
             return true;
         }
@@ -60,7 +60,7 @@ internal static class ActiveWorkSidecar
             if (LocalPathProbe.InspectKind(path) != LocalPathEntryKind.RegularFile)
                 return null;
             var raw = Wire.Read(path, 256 * 1024);
-            var loaded = JsonSerializer.Deserialize<ActiveWorkSnapshot>(raw, Wire.Json);
+            var loaded = JsonSerializer.Deserialize(raw, AgentJsonContext.Strict.ActiveWorkSnapshot);
             return ActiveWorkCompactor.FilterSnapshot(loaded, redactedThroughSeq, throughSeq, erasedAttachmentIds);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DeskError)

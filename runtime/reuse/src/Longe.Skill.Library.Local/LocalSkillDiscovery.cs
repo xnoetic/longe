@@ -96,7 +96,7 @@ internal static class LocalSkillDiscovery
                     var parsed = SkillDocument.Parse(content.ReadText("SKILL.md"));
                     var summary = parsed.Summarize(name, provider);
                     OwnerOnlyPath.ValidateDirectory(canonical, identity, tightenPermissions: false);
-                    skills.Add(canonical, new(name, Truncate(summary.Title, 128), Truncate(summary.Description, 512), canonical, [installation], LocalSkillLibrary.Identity(new(SkillSourceKind.Local, canonical))));
+                    skills.Add(canonical, new(name, Truncate(summary.Title, 128), Truncate(summary.Description, 512), canonical, [installation], LocalSkillLibrary.Identity(new(SkillSourceKind.Local, canonical)), parsed.Name));
                     // 正文来自与发现记录相同的 exact 文件快照，避免再次按路径读取的竞态。
                     if (skills[canonical].Identity == previewIdentity) preview = new(Truncate(summary.Title, 128), parsed.Body);
                     return;
@@ -114,25 +114,26 @@ internal static class LocalSkillDiscovery
                     {
                         var attributes = File.GetAttributes(child);
                         if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0) continue;
-                        if (depth >= 3) { issues.Add(new(child, "目录超出安装根以下 3 层，请手动导入该目录。")); continue; }
+                        if (depth >= 3) { issues.Add(new(child, "目录超出安装根以下 3 层，请手动导入该目录。", SkillDiscoveryTrouble.Deep)); continue; }
                         // 安装入口与实际读取路径分别保留；只在本条祖先链上判环，深入口不吞掉稍后的浅入口。
                         await Visit(Path.Combine(path, name), provider, depth + 1, new HashSet<string>(visited, PathComparer)).ConfigureAwait(false);
                     }
-                    catch (Exception error) when (IsReadFailure(error)) { issues.Add(new(child, error.Message)); }
+                    catch (Exception error) when (IsReadFailure(error)) { issues.Add(new(child, error.Message, Kind(error))); }
                     if (exhausted) break;
                 }
                 OwnerOnlyPath.ValidateDirectory(canonical, identity, tightenPermissions: false);
             }
-            catch (Exception error) when (IsReadFailure(error)) { issues.Add(new(path, error.Message)); }
+            catch (Exception error) when (IsReadFailure(error)) { issues.Add(new(path, error.Message, Kind(error))); }
         }
 
         void Limit(string path)
         {
             exhausted = true;
-            issues.Add(new(path, "扫描达到目录项或文档大小限制；其余来源可手动导入。"));
+            issues.Add(new(path, "扫描达到目录项或文档大小限制；其余来源可手动导入。", SkillDiscoveryTrouble.Limit));
         }
     }
 
     private static bool IsReadFailure(Exception error) => error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or WorkspaceException;
+    private static SkillDiscoveryTrouble Kind(Exception error) => error is InvalidDataException or System.Text.DecoderFallbackException ? SkillDiscoveryTrouble.Malformed : SkillDiscoveryTrouble.Unreadable;
     private static string Truncate(string value, int length) => value.Length <= length ? value : value[..length] + "…";
 }

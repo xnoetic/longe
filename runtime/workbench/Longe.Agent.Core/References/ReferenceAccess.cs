@@ -115,32 +115,47 @@ public static class ReferencePolicy
     public const string ProviderStoppedModelNotice =
         "[暂不可用: PROVIDER_STOPPED] 提供方页面未打开，请提示用户打开；严禁猜测或脑补内容。";
 
-    /// <summary>R-58 / R-59. Mirror of <c>Formal.References.scopeAllowed</c>.</summary>
-    public static bool ScopeAllowed(ReferenceAccessContext ctx, ReferenceTargetObject obj)
+    /// <summary>R-58 / R-59 / R-87. Mirror of <c>Formal.References.scopeAllowed</c>.
+    /// Extension kinds are dispatched via the registry (never hardcoded to a single kind name).</summary>
+    public static bool ScopeAllowed(ReferenceAccessContext ctx, ReferenceTargetObject obj, ReferenceRegistry? registry = null)
     {
         var sameSession = string.Equals(ctx.CallerSession, obj.TargetSession, StringComparison.Ordinal);
         var sameProject = string.Equals(ctx.CallerProject, obj.TargetProject, StringComparison.Ordinal);
         if (obj.TargetIncognito && !sameSession) return false;
-        return obj.Kind switch
+        switch (obj.Kind)
         {
-            "session" or "message" => ctx.CallerIncognito ? sameSession : sameProject,
-            "note" => !ctx.CallerIncognito && !obj.TargetIncognito && sameSession && sameProject,
-            "memory" or "file" or "project" => !ctx.CallerIncognito && sameProject,
-            "rearview" => true,
-            _ => sameProject
-        };
+            case "session" or "message":
+                return ctx.CallerIncognito ? sameSession : sameProject;
+            case "memory" or "file" or "project":
+                return !ctx.CallerIncognito && sameProject;
+            case "rearview":
+                return true;
+            case "app":
+                return sameProject;
+        }
+        var reg = registry ?? ReferenceRegistry.Standard;
+        if (reg.TryGet(obj.Kind, out var spec) && spec is { BuiltIn: false })
+        {
+            return spec.Scope switch
+            {
+                ReferenceScope.Session => !ctx.CallerIncognito && !obj.TargetIncognito && sameSession && sameProject,
+                ReferenceScope.Global => true,
+                _ => sameProject
+            };
+        }
+        return sameProject;
     }
 
-    /// <summary>R-57 / R-59. Mirror of <c>Formal.References.isAuthorized</c>.</summary>
-    public static bool IsAuthorized(ReferenceAccessContext ctx, ReferenceTargetObject obj) =>
-        ctx.Wiring == WiringAuthState.Active && ctx.HasResourceGrant && ScopeAllowed(ctx, obj);
+    /// <summary>R-57 / R-59 / R-87. Mirror of <c>Formal.References.isAuthorized</c>.</summary>
+    public static bool IsAuthorized(ReferenceAccessContext ctx, ReferenceTargetObject obj, ReferenceRegistry? registry = null) =>
+        ctx.Wiring == WiringAuthState.Active && ctx.HasResourceGrant && ScopeAllowed(ctx, obj, registry);
 
     /// <summary>R-57 / R-58 / R-59. Mirror of <c>Formal.References.resolveRef</c>.
     /// Strictly checks authorization FIRST so unauthorized callers cannot distinguish
     /// nonexistent objects from closed pages or high-sensitivity targets.</summary>
-    public static ReferenceResolveOutcome Resolve(ReferenceAccessContext ctx, ReferenceTargetObject obj)
+    public static ReferenceResolveOutcome Resolve(ReferenceAccessContext ctx, ReferenceTargetObject obj, ReferenceRegistry? registry = null)
     {
-        if (!IsAuthorized(ctx, obj)) return ReferenceResolveOutcome.Missing;
+        if (!IsAuthorized(ctx, obj, registry)) return ReferenceResolveOutcome.Missing;
         if (!obj.Exists) return ReferenceResolveOutcome.Missing;
         if (!SensitivityPolicy.AllowsEgress(obj.Sensitivity, ctx.ModelMaxSensitivity))
             return ReferenceResolveOutcome.Missing;
@@ -155,9 +170,37 @@ public static class ReferencePolicy
             PublicOnly: string.Equals(obj.Kind, "rearview", StringComparison.Ordinal));
     }
 
+    /// <summary>R-87. Mirror of <c>Formal.References.resolveOwnedRef</c>.
+    /// Verifies the registered package ID + publisher fingerprint BEFORE existence, sensitivity, or provider run state,
+    /// collapsing any spoofed/mismatched provider to indistinguishable <c>(MISSING)</c>.</summary>
+    public static ReferenceResolveOutcome ResolveOwned(
+        ReferenceKindSpec? spec,
+        string? providerPackageId,
+        string? providerFingerprint,
+        ReferenceAccessContext ctx,
+        ReferenceTargetObject obj,
+        ReferenceRegistry? registry = null)
+    {
+        if (spec is null || !spec.MatchesProvider(providerPackageId, providerFingerprint))
+            return ReferenceResolveOutcome.Missing;
+        return Resolve(ctx, obj, registry);
+    }
+
+    public static ReferenceResolveOutcome ResolveOwned(
+        ReferenceKindSpec? spec,
+        string? providerAppIdentity,
+        ReferenceAccessContext ctx,
+        ReferenceTargetObject obj,
+        ReferenceRegistry? registry = null)
+    {
+        if (spec is null || !spec.MatchesProvider(providerAppIdentity))
+            return ReferenceResolveOutcome.Missing;
+        return Resolve(ctx, obj, registry);
+    }
+
     /// <summary>R-58. Mirror of <c>Formal.References.renderCard</c>.</summary>
-    public static ReferenceResolveOutcome RenderCardOutcome(ReferenceAccessContext ctx, ReferenceTargetObject obj) =>
-        Resolve(ctx, obj);
+    public static ReferenceResolveOutcome RenderCardOutcome(ReferenceAccessContext ctx, ReferenceTargetObject obj, ReferenceRegistry? registry = null) =>
+        Resolve(ctx, obj, registry);
 
     /// <summary>R-58. Mirror of <c>Formal.References.nextWatermark</c>.</summary>
     public static SensitivityLevel NextWatermark(SensitivityLevel current, ReferenceResolveOutcome outcome) =>
@@ -169,14 +212,15 @@ public static class ReferencePolicy
     /// Journal stores URI references only; every subsequent turn re-evaluates live.</summary>
     public static ReferenceReplayResult Replay(
         ReferenceAccessContext ctx,
-        IReadOnlyList<ReferenceTargetObject> refs)
+        IReadOnlyList<ReferenceTargetObject> refs,
+        ReferenceRegistry? registry = null)
     {
         var outcomes = new List<ReferenceResolveOutcome>(refs.Count);
         var watermark = ctx.SessionWatermark;
         foreach (var target in refs)
         {
             var cur = ctx with { SessionWatermark = watermark };
-            var outcome = RenderCardOutcome(cur, target);
+            var outcome = RenderCardOutcome(cur, target, registry);
             outcomes.Add(outcome);
             watermark = NextWatermark(watermark, outcome);
         }
@@ -269,7 +313,7 @@ public static class ReferencePolicy
                     provided.ModelMaxSensitivity : ctx.ModelMaxSensitivity, SessionWatermark = watermark
             };
             var target = resolved.Value.Target;
-            var outcome = RenderCardOutcome(effectiveCtx, target);
+            var outcome = RenderCardOutcome(effectiveCtx, target, reg);
 
             if (outcome.Status == ReferenceOutcomeStatus.Missing)
             {
@@ -344,14 +388,15 @@ public static class ReferencePolicy
         return ClipRunes(normalized.Replace('<', '＜').Replace('>', '＞'), maxRunes);
     }
 
-    /// <summary>R-57 / R-59. Build structured read-only resolve response with zero existence leakage.</summary>
+    /// <summary>R-57 / R-59 / R-87. Build structured read-only resolve response with zero existence leakage.</summary>
     public static ReferenceResolveResponse ToResponse(
         ParsedReference reference,
         ReferenceAccessContext ctx,
         ReferenceTargetObject target,
-        bool full = false)
+        bool full = false,
+        ReferenceRegistry? registry = null)
     {
-        var outcome = reference.Kind == target.Kind ? Resolve(ctx, target) : ReferenceResolveOutcome.Missing;
+        var outcome = reference.Kind == target.Kind ? Resolve(ctx, target, registry) : ReferenceResolveOutcome.Missing;
         return outcome.Status switch
         {
             ReferenceOutcomeStatus.Missing => new("missing", MissingPlaceholder),

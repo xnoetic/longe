@@ -1,12 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' And '$(RuntimeIdentifier)' != ''">
+    <!-- The default production build stays R2R. NativeAOT remains an explicit parity candidate. -->
+    <PublishReadyToRun Condition="'$(LongePublishAot)' != 'true' And '$(PublishAot)' != 'true'">true</PublishReadyToRun>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="Longe.DistributionTeam" Value="$(LongeDistributionTeam)" Condition="'$(LongeDistributionTeam)' != ''" />
     <InternalsVisibleTo Include="Longe.Host.Tests" />
     <InternalsVisibleTo Include="Longe.WiringFixture" />
     <ProjectReference Include="../Longe.Core/Longe.Core.csproj" />
+    <ProjectReference Include="../Longe.Relay/Longe.Relay.csproj" />
     <ProjectReference Include="../Longe.Terminal/Longe.Terminal.csproj" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
     <EmbeddedResource Include="../../apps/development-catalog.json" LogicalName="Longe.BundledCatalog" />
     <EmbeddedResource Include="../../apps/retired-workbench-identities.json" LogicalName="Longe.RetiredWorkbenchIdentities" />
+    <EmbeddedResource Include="../../apps/skills-catalog.json" LogicalName="Longe.SkillLibraryCatalog" />
+    <EmbeddedResource Include="../../apps/skills-program.zip" LogicalName="Longe.SkillLibraryProgram" />
+    <EmbeddedResource Include="../../apps/retired-skills-identities.json" LogicalName="Longe.RetiredSkillLibraryIdentities" />
+    <EmbeddedResource Include="../../apps/shiye-catalog.json" LogicalName="Longe.ShiyeCatalog" />
+    <EmbeddedResource Include="../../apps/shiye-program.zip" LogicalName="Longe.ShiyeProgram" />
+    <EmbeddedResource Include="../../apps/retired-shiye-identities.json" LogicalName="Longe.RetiredShiyeIdentities" />
     <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/usage.css;../../web/usage.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -14,11 +27,47 @@
     <Content Include="../../web/help-detail/index.js" Link="web/help-detail/index.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/brand/*.svg;../../web/brand/LICENSE*" Link="web/brand/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/terminal.js;../../web/terminal.css;../../web/rightpanel.js;../../web/rightpanel.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../apps/workbench/thread-state-ledger.js" Link="web/team-thread-state-ledger.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/team.html;../../web/team.css;../../web/team.js;../../web/team-ledger.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/vendor/xterm/*" Link="web/vendor/xterm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/shelf/**/*" Link="web/shelf/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/appworker.js;../../web/references.js;../../web/detached.js;../../web/layout-recovery.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/appworker.js;../../web/references.js;../../web/fragment-sanitizer.js;../../web/remote.js;../../web/relay-e2e.js;../../web/detached.js;../../web/layout-recovery.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(LongePublishAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.16" />
+    <RuntimeHostConfigurationOption Include="Cordis.Loader.EnableReflectionConfig" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="Cordis.EnableReflectionVolatile" Value="false" Trim="true" />
+  </ItemGroup>
+  <!-- Release symbols on macOS. Keep an address map outside the package. The SDK's
+       dSYM pass requires build-machine Swift module caches and produces invalid
+       overlapping try-block DWARF for this image. Debug keeps the SDK default. -->
+  <PropertyGroup Condition="'$(LongePublishAot)' == 'true' And '$(Configuration)' == 'Release' And ('$(RuntimeIdentifier)' == 'osx-arm64' Or '$(RuntimeIdentifier)' == 'osx-x64')">
+    <LongeMacSymbols Condition="'$(LongeMacSymbols)' == ''">map</LongeMacSymbols>
+    <_LongeMacMap Condition="'$(LongeMacSymbols)' == 'map'">true</_LongeMacMap>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_LongeMacMap)' == 'true'">
+    <!-- The SDK copies the previous dSYM from NativeOutputPath when it exists.
+         Keep separate link products when switching between both formats. -->
+    <NativeOutputPath Condition="'$(NativeOutputPath)' == ''">$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/native-map/</NativeOutputPath>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <StripSymbols>false</StripSymbols>
+  </PropertyGroup>
+  <Target Name="LongeMacLinkMap" BeforeTargets="LinkNative" Condition="'$(_LongeMacMap)' == 'true'">
+    <MakeDir Directories="$(NativeOutputPath)" />
+    <!-- ld performs the final strip during linking. Avoid embedding local paths.
+         Keep the map under obj so neither staging nor delta signing collects it. -->
+    <ItemGroup>
+      <LinkerArg Include="-Wl,-S,-x,-map,&quot;$(NativeIntermediateOutputPath)$(TargetName).linkmap&quot;" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CheckMacLinkMap" AfterTargets="LinkNative" Condition="'$(_LongeMacMap)' == 'true'">
+    <Error Condition="!Exists('$(NativeIntermediateOutputPath)$(TargetName).linkmap')" Text="NativeAOT linker map missing. Rebuild before packaging." />
+  </Target>
   <Target Name="DescribeEditor" BeforeTargets="GetAssemblyAttributes">
     <GetFileHash Files="../../runtime/workbench/Longe.Agent/DocumentService.cs" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="EditorSourceDigest" />

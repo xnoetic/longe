@@ -102,7 +102,7 @@ public sealed class ShiyePointerTests : IDisposable
         }
     }
 
-    private static JsonElement Elem(object o) => JsonSerializer.SerializeToElement(o, Wire.Json);
+    private static JsonElement Elem(object o) => JsonSerializer.SerializeToElement(o, TestWire.Json);
 
     private static JsonElement Call(AgentDesk desk, string op, object input, bool trusted = false) =>
         Elem(desk.Invoke(op, Elem(input), trusted));
@@ -128,7 +128,7 @@ public sealed class ShiyePointerTests : IDisposable
     {
         var info = Call(desk, "resourceProviders", new { session = sid }, true).GetProperty("providers")[0];
         var input = Elem(new { session = sid, providerKey = info.GetProperty("appKey"), stamp = info.GetProperty("stamp") });
-        var listed = Elem(await desk.ResourceContainersHostAsync(input, default));
+        var listed = Assert.IsType<JsonElement>(await desk.ResourceContainersHostAsync(input, default));
         Call(desk, "resourceGrant", new
         {
             session = sid, providerKey = bridge.AppKey, choice = listed.GetProperty("choice").GetString(),
@@ -158,8 +158,61 @@ public sealed class ShiyePointerTests : IDisposable
         bridge.ConsentDigest = new string('f', 64);
         Assert.Equal(denied, await desk.ResolveReferenceAsync(request, default));
         Assert.Equal(1, bridge.Reads);
-        Assert.Equal("missing", Elem(await desk.NoteReferencesAsync(Elem(new { session = sid }), default))
+        Assert.Equal("missing", Assert.IsType<JsonElement>(await desk.NoteReferencesAsync(Elem(new { session = sid }), default))
             .GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 技能库与指定笔记共同提交_落笔前仍要复核技能授权(bool revoke)
+    {
+        var bridge = new MockBridge();
+        var model = new CapturingModel();
+        var library = new LibrarySkillTests.Source();
+        bool submitting = false;
+        var binding = Binding(bridge) with
+        {
+            LibrarySource = library,
+            AtBoundary = (action, token) =>
+            {
+                if (submitting && revoke) library.Live = null;
+                action();
+                return Task.CompletedTask;
+            }
+        };
+        await using var desk = new AgentDesk(binding, [model], workspaceTools: false);
+        var sid = Wire.Id();
+        desk.Invoke("create", Elem(new { session = sid, tutorial = true }), false);
+        await GrantBook(desk, sid, bridge);
+        var choice = await LibrarySkillTests.Choose(desk);
+        const string prompt = "请写周报 @[冬季书单](longe://note/bk_valley_alpha001/nt_a1)";
+        desk.Invoke("draft", Elem(new { session = sid, version = 0L, text = prompt }), false);
+        var snapshot = Call(desk, "snapshot", new { session = sid, after = 0 });
+        var request = Elem(new
+        {
+            session = sid, request = Wire.Id(), expected = snapshot.GetProperty("seq").GetInt64(),
+            draftVersion = snapshot.GetProperty("draftVersion").GetInt64(),
+            revision = snapshot.GetProperty("revision").GetString(),
+            model = "practice", text = prompt, skill = choice
+        });
+        submitting = true;
+        if (revoke)
+        {
+            var failure = await Assert.ThrowsAsync<DeskError>(() => desk.SubmitWithReferencesAsync(request, default));
+            Assert.Equal("STALE", failure.Code);
+            Assert.Empty(model.Turns);
+            var unchanged = Call(desk, "snapshot", new { session = sid, after = 0 });
+            Assert.Equal(snapshot.GetProperty("seq").GetInt64(), unchanged.GetProperty("seq").GetInt64());
+            return;
+        }
+        await desk.SubmitWithReferencesAsync(request, default);
+        await WaitIdleAsync(desk, sid);
+        var sent = string.Join("\n", model.Turns[0].Messages.Select(m => m.Content));
+        Assert.Contains(LibrarySkillTests.Source.Method, sent);
+        Assert.Contains("SHIYEX-ALPHA-BODY-77412", sent);
+        Assert.DoesNotContain("SHIYEX-UNAUTH-BETA-99142", sent);
+        Assert.DoesNotContain(choice.Library!.Ticket, sent);
     }
 
     [Fact]
@@ -172,7 +225,7 @@ public sealed class ShiyePointerTests : IDisposable
         desk.Invoke("create", Elem(new { session = sid, tutorial = true }), false);
 
         // Before grant: @note: returns missing, zero book exposure.
-        var unauthList = Elem(await desk.NoteReferencesAsync(Elem(new { session = sid }), default));
+        var unauthList = Assert.IsType<JsonElement>(await desk.NoteReferencesAsync(Elem(new { session = sid }), default));
         Assert.Equal("missing", unauthList.GetProperty("status").GetString());
 
         // Grant book A (bk_valley_alpha001) only.
@@ -190,7 +243,7 @@ public sealed class ShiyePointerTests : IDisposable
         Assert.Equal(0, bridge.Reads);
 
         // @note: lists ONLY book A items; same-name book B is completely invisible.
-        var listOk = Elem(await desk.NoteReferencesAsync(Elem(new { session = sid }), default));
+        var listOk = Assert.IsType<JsonElement>(await desk.NoteReferencesAsync(Elem(new { session = sid }), default));
         Assert.Equal("ok", listOk.GetProperty("status").GetString());
         var listRaw = listOk.GetRawText();
         Assert.Contains("longe://note/bk_valley_alpha001/nt_a1", listRaw);
@@ -199,7 +252,7 @@ public sealed class ShiyePointerTests : IDisposable
 
         // Authorized A while Shiye pure page is CLOSED -> PROVIDER_STOPPED (never silently launched!).
         bridge.Usable = false;
-        var stoppedList = Elem(await desk.NoteReferencesAsync(Elem(new { session = sid }), default));
+        var stoppedList = Assert.IsType<JsonElement>(await desk.NoteReferencesAsync(Elem(new { session = sid }), default));
         Assert.Equal("PROVIDER_STOPPED", stoppedList.GetProperty("status").GetString());
         var stoppedResolve = await desk.ResolveReferenceAsync(Elem(new { session = sid, uri = "longe://note/bk_valley_alpha001/nt_a1", full = true }), default);
         Assert.Equal("providerStopped", stoppedResolve.Status);
@@ -306,5 +359,78 @@ public sealed class ShiyePointerTests : IDisposable
         var t3Refs = model.Turns[2].Messages.Single(m => m.Content.Contains("<referenced_objects>", StringComparison.Ordinal)).Content;
         Assert.Contains("(MISSING)", t3Refs);
         Assert.DoesNotContain("SHIYEX-ALPHA-BODY-77412", t3Refs);
+    }
+
+    private sealed class DualProviderBridge(ExternalResourceProvider[] providers) : IExternalResourceBridge
+    {
+        public IReadOnlyList<ExternalResourceProvider> ListProviders() => providers;
+        public Task<ExternalResourceContainer[]> ListContainersAsync(string providerKey, long expectedGeneration, Func<bool>? stillAllowed, CancellationToken token) =>
+            Task.FromResult(new[] { new ExternalResourceContainer("bk_valley_alpha001", "山谷书店", 1, "") });
+        public Task<ExternalResourceListResult> ListItemsAsync(string providerKey, long expectedGeneration, string containerId, Func<bool>? stillAllowed, CancellationToken token) =>
+            Task.FromResult(new ExternalResourceListResult(
+                new ExternalResourceContainer(containerId, "山谷书店", 1, ""),
+                [new ExternalResourceItem("nt_a1", "冬季书单", "", "da1")]));
+        public Task<ExternalResourceReadResult> ReadContainerAsync(string providerKey, long expectedGeneration, string containerId, Func<bool>? stillAllowed, CancellationToken token) =>
+            throw new NotSupportedException();
+        public Task<ExternalResourceItemResult> ReadItemAsync(string providerKey, long expectedGeneration, string containerId, string itemId, Func<bool>? stillAllowed, CancellationToken token) =>
+            Task.FromResult(new ExternalResourceItemResult(
+                new ExternalResourceContainer(containerId, "山谷书店", 1, ""),
+                new ExternalResourceItem(itemId, "冬季书单", "", "da1", $"FROM:{providerKey}"), "da1"));
+    }
+
+    [Fact]
+    public async Task M15_332_DualShiyePriorityIsDeterministicIndependentOfStartupOrder_AndWorkerDownReportsStopped()
+    {
+        var legacy = new ExternalResourceProvider(
+            new string('1', 64), "ai.longe.shiye@" + new string('1', 64), "拾页笔记", "本机开发者",
+            1, new string('a', 64), ResourceGrantPolicy.InterfaceId, "OK", Usable: true, ProviderUp: true,
+            HasWorker: false, IsBundled: false);
+        var bundled = new ExternalResourceProvider(
+            new string('9', 64), "ai.longe.shiye@" + new string('9', 64), "拾页笔记", "Longe · 开发版",
+            1, new string('b', 64), ResourceGrantPolicy.InterfaceId, "OK", Usable: true, ProviderUp: true,
+            HasWorker: true, IsBundled: true);
+
+        // Both [legacy, bundled] and [bundled, legacy] MUST deterministically rank bundled Shiye first!
+        foreach (var order in new[] { new[] { legacy, bundled }, new[] { bundled, legacy } })
+        {
+            Assert.Equal(bundled.AppIdentity, ResourceGrantPolicy.SelectPreferredNoteProvider(order)!.AppIdentity);
+            var bridge = new DualProviderBridge(order);
+            await using var desk = new AgentDesk(
+                new DeskBinding("ai.longe.workbench@test", Path.Combine(root, "dual-" + Guid.NewGuid().ToString("N")),
+                    1, new string('d', 64), ["sessions@1", "agent@1"], "", (a, _) => { a(); return Task.CompletedTask; })
+                { ExternalResources = bridge },
+                [new CapturingModel()], workspaceTools: false);
+            var sid = Wire.Id();
+            desk.Invoke("create", Elem(new { session = sid, tutorial = true }), false);
+            var listed = Call(desk, "resourceProviders", new { session = sid }, true).GetProperty("providers");
+            Assert.Equal(2, listed.GetArrayLength());
+            Assert.Equal(bundled.AppKey, listed[0].GetProperty("appKey").GetString());
+            Assert.True(listed[0].GetProperty("isBundled").GetBoolean());
+            Assert.True(listed[0].GetProperty("hasWorker").GetBoolean());
+            Assert.Equal(legacy.AppKey, listed[1].GetProperty("appKey").GetString());
+        }
+
+        // Worker-backed bundled Shiye when worker is held/down -> PROVIDER_STOPPED with worker hint (not pure-page).
+        var downBundled = bundled with { StatusCode = "PROVIDER_STOPPED", Usable = false, ProviderUp = false };
+        var downBridge = new DualProviderBridge([downBundled]);
+        await using var desk2 = new AgentDesk(
+            new DeskBinding("ai.longe.workbench@test", Path.Combine(root, "down-" + Guid.NewGuid().ToString("N")),
+                1, new string('d', 64), ["sessions@1", "agent@1"], "", (a, _) => { a(); return Task.CompletedTask; })
+            { ExternalResources = new DualProviderBridge([bundled]) },
+            [new CapturingModel()], workspaceTools: false);
+        var sid2 = Wire.Id();
+        desk2.Invoke("create", Elem(new { session = sid2, tutorial = true }), false);
+        var prov0 = Call(desk2, "resourceProviders", new { session = sid2 }, true).GetProperty("providers")[0];
+        var cont = Assert.IsType<JsonElement>(await desk2.ResourceContainersHostAsync(
+            Elem(new { session = sid2, providerKey = bundled.AppKey, stamp = prov0.GetProperty("stamp") }), default));
+        Call(desk2, "resourceGrant", new
+        {
+            session = sid2, providerKey = bundled.AppKey, choice = cont.GetProperty("choice").GetString(),
+            resourceId = "bk_valley_alpha001", resourceLabel = "山谷书店", executor = "longe"
+        }, true);
+        // Resolve succeeds directly via worker!
+        var ok = await desk2.ResolveReferenceAsync(Elem(new { session = sid2, uri = "longe://note/bk_valley_alpha001/nt_a1", full = true }), default);
+        Assert.Equal("card", ok.Status);
+        Assert.Equal($"FROM:{bundled.AppKey}", ok.Content);
     }
 }

@@ -19,7 +19,7 @@ class ReferenceLock(unittest.TestCase):
     def test_matrix_and_dependency_review_are_complete(self):
         self.assertEqual(DATA["version"], 1)
         self.assertEqual(DATA["legacy"], "7d9f6a6c78c72ac2d0db4843995c2861809e18a4")
-        self.assertEqual(DATA["dsh"], "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87")
+        self.assertEqual(DATA["dsh"], "22f5e5ba5fe4990824a6d5101e75d752763d9ac0")
         self.assertNotEqual(DATA["legacyBehavior"], DATA["dsh"])
         self.assertEqual([len(DATA[k]) for k in ("roots", "existing", "indirect", "projects",
                          "webPackages", "localStorage", "legacyFiles", "dshFiles")],
@@ -55,7 +55,7 @@ class ReferenceLock(unittest.TestCase):
         self.assertEqual(list(inputs), [row["id"] for row in DATA["comparisons"]])
         self.assertEqual(set(suites), {path.split("#")[0] for row in DATA["comparisons"]
                                       for path in row["sources"] if "/tests/" in path})
-        self.assertEqual((len(suites), sum(suites.values())), (25, 644))
+        self.assertEqual((len(suites), sum(suites.values())), (25, 679))
         for row in inputs.values():
             self.assertTrue(row["input"])
             self.assertTrue(row["facts"])

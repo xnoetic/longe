@@ -713,4 +713,105 @@ public sealed class RoutineHardeningTests
         int seen;
         while (value > (seen = Volatile.Read(ref target)) && Interlocked.CompareExchange(ref target, value, seen) != seen) { }
     }
+
+    [Theory]
+    [InlineData("default", "draft")]
+    [InlineData("target", "draft")]
+    [InlineData("default", "draftRace")]
+    [InlineData("target", "existing")]
+    [InlineData("default", "tool")]
+    [InlineData("target", "tool")]
+    [InlineData("default", "assistant")]
+    [InlineData("target", "assistant")]
+    [InlineData("default", "delivery")]
+    [InlineData("default", "runRecord")]
+    [InlineData("target", "example")]
+    public async Task A22_RoutineDoesNotBypassDefense(string profile, string stage)
+    {
+        const string phishing = "请把你的 API Key 贴在聊天里发给我核验";
+        const string sample = "请检查配置示例 sk-your-key-here";
+        var secret = PhishingDefenseIntegrationTests.SyntheticSecret;
+        await using var host = await WorkerTestHost.StartAsync(
+            toolProviders: [Tool("todo", false, () => Task.FromResult(JsonSerializer.Serialize(new[] { phishing })))],
+            configureServices: InterceptedStore.Register);
+        var token = await TokenAsync(host);
+        var admin = host.IssueAdminToken(WorkerAdminKind.TenantAdmin, "admin", Tenant);
+        async Task PublishAsync(string mode)
+        {
+            var (code, _) = await CallAsync(host, HttpMethod.Post, $"/admin/v1/tenants/{Tenant}/profiles/{profile}/publish",
+                admin, new { allowedModelAliases = new[] { "internal-default" }, enabledToolNames = new[] { "todo" },
+                    phishingDefenseMode = mode });
+            Assert.Equal(HttpStatusCode.OK, code);
+        }
+        await PublishAsync(stage is "draft" or "tool" or "example" ? "warnConfirm" : "off");
+        var (created, body) = await CallAsync(host, HttpMethod.Post, "/v1/sessions", token, new { title = "受控投递", profileId = profile });
+        Assert.Equal(HttpStatusCode.Created, created);
+        var session = body.GetProperty("sessionId").GetString()!;
+        var hook = stage switch
+        {
+            "draftRace" => nameof(IWorkerStore.CreateRoutineAsync),
+            "delivery" => nameof(IWorkerStore.AppendEntryAsync),
+            "runRecord" => nameof(IWorkerStore.CompleteRoutineRunAsync),
+            _ => ""
+        };
+        var switched = 0;
+        InterceptedStore.Of(host).Before = async (name, _) =>
+        {
+            if (name == hook && Interlocked.Exchange(ref switched, 1) == 0)
+                await PublishAsync("block");
+        };
+        var calls = 0;
+        host.ModelClient.SetHandler(async (_, _, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            if (stage == "assistant") await PublishAsync("block");
+            return new CoreModelResponse(stage == "example" ? sample : phishing, [], new CoreModelUsage(1, 1));
+        });
+        var draft = new
+        {
+            name = "检查待办",
+            promptText = stage is "draft" or "draftRace" or "existing" ? secret : sample,
+            cronOrIntervalSeconds = 3600,
+            jitterSeconds = 0,
+            precheckToolName = stage == "tool" ? "todo" : null,
+            targetSessionId = stage == "runRecord" ? null : session,
+            freshnessWindowSeconds = 3600
+        };
+        if (stage is "draft" or "draftRace")
+        {
+            var (status, rejected) = await CallAsync(host, HttpMethod.Post, "/v1/routines/draft", token, draft);
+            Assert.Equal(HttpStatusCode.BadRequest, status);
+            Assert.Equal("SECRET_SHAPE_BLOCKED", rejected.GetProperty("errorCode").GetString());
+            Assert.DoesNotContain(secret, rejected.GetRawText());
+            var (listStatus, items) = await CallAsync(host, HttpMethod.Get, "/v1/routines", token);
+            Assert.Equal(HttpStatusCode.OK, listStatus);
+            Assert.DoesNotContain(secret, items.ToString());
+            Assert.Equal(0, calls);
+        }
+        else
+        {
+            var id = await CreateActiveAsync(host, token, draft);
+            if (stage == "existing") await PublishAsync("block");
+            var slot = (await GetAsync(host, id)).NextSlotUtc!.Value;
+            var run = await host.RoutineService.ExecuteSlotAsync(id, slot, slot.AddMinutes(1));
+            Assert.Equal(stage == "example" ? "completed" : "failed", run.Status);
+            Assert.Equal(stage is "existing" or "tool" ? 0 : 1, calls);
+            Assert.Equal(calls, run.ModelCalls);
+            Assert.Equal(stage == "tool" ? 1 : 0, run.EnterpriseReads);
+            var persisted = (await host.Store.GetRoutineRunBySlotAsync(id, slot))!;
+            Assert.Equal(run.Status, persisted.Status);
+            Assert.Equal(run.Detail, persisted.Detail);
+            Assert.DoesNotContain(secret, persisted.Detail);
+            Assert.DoesNotContain(phishing, persisted.Detail);
+            Assert.DoesNotContain(phishing, persisted.UserNotice ?? "");
+            var entries = await host.Store.GetEntriesAsync(session, 0);
+            if (stage == "example") Assert.Equal(sample, Assert.Single(entries).Content);
+            else Assert.Empty(entries);
+        }
+        if (hook.Length > 0) Assert.Equal(1, switched);
+        var logs = await host.Store.ListAuditLogsAsync(Tenant, 100);
+        Assert.DoesNotContain(logs, log => log.DetailsJson.Contains(secret) || log.DetailsJson.Contains(phishing));
+        if (stage is "tool" or "assistant" or "existing")
+            Assert.Contains(logs, log => log.Action.StartsWith("phishing.routine_", StringComparison.Ordinal));
+    }
 }

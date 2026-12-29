@@ -10,6 +10,8 @@ const reasons = {
   key:n => n + '换了签名密钥。',
   capabilities:(n,items,name) => n + '多了能力：' + name(items) + '。',
   scope:(n,items) => n + '多要了操作：' + items.join('、') + '。',
+  network:(n,items) => n + '扩大了联网范围：' + items.join('、') + '。',
+  accounts:(n,items) => n + '扩大了远端账户槽位：' + items.join('、') + '。',
   disabled:n => n + '已停用。',
   repair:n => n + '需修复。',
   pending:n => n + '有结果待核对的操作。',
@@ -21,7 +23,7 @@ const drops = {
   revoked:'接线被撤回了', reconfirmed:'接线重新确认过', replaced:'换了提供方',
   generation:'有一边停用、升级或重新启用过', closed:'有一边的页面关闭了',
   disabled:'有一边停用了', repair:'有一边需修复', uninstalled:'有一边卸载了',
-  scope:'有一边多要了操作', capabilities:'有一边多了能力', key:'有一边换了签名密钥',
+  scope:'有一边多要了操作', capabilities:'有一边多了能力', network:'有一边扩大了联网范围', accounts:'有一边扩大了远端账户槽位', key:'有一边换了签名密钥',
   pending:'有一边有结果待核对的操作', withdrawn:'提供方撤掉了接口',
   changed:'接口的结构改了', undeclared:'使用方清单不再声明这个接口',
   narrowed:'使用方改成了只接一个提供方'

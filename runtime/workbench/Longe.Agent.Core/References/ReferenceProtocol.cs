@@ -2,14 +2,42 @@ using System.Text;
 
 namespace Longe.Agent.Core.References;
 
-// #228, Host R-56, T-67, T-68. Zero-IO pure core URI syntax, kind registry, and inline token parser.
-// Shared across Longe.Core/Host, Longe.Agent, Longe.Worker, and parity-tested against web/references.js.
+// #228, #334, Host R-56, R-87, T-67, T-68, T-95, T-96. Zero-IO pure core URI syntax,
+// extension pointer kind registry, publisher-fingerprint ownership binding, and inline token parser.
+// Shared across Longe.Core/Host, Longe.Agent, Longe.Worker, and parity-tested against web/references.js
+// and formal/Formal/References.lean.
 
 public enum ReferenceScope
 {
     Session = 0,
     Project = 1,
     Global = 2
+}
+
+/// <summary>R-87. Half-open Unicode code-point span <c>[Start, End)</c> inside a pointed volume/item.</summary>
+public sealed record ReferenceSpan(int Start, int End);
+
+/// <summary>R-87, T-95. Ownership binding for an extension pointer kind: only an application whose
+/// Host-verified package ID and publisher public-key SHA-256 fingerprint match may resolve or open this kind.
+/// An empty package ID or fingerprint fails closed.</summary>
+public sealed record ReferenceKindOwner(
+    string PackageId,
+    string PublisherFingerprint,
+    string DisplayName = "")
+{
+    public bool Matches(string? providerPackageId, string? providerFingerprint) =>
+        !string.IsNullOrEmpty(PackageId) &&
+        !string.IsNullOrEmpty(PublisherFingerprint) &&
+        string.Equals(providerPackageId, PackageId, StringComparison.Ordinal) &&
+        string.Equals(providerFingerprint, PublisherFingerprint, StringComparison.Ordinal);
+
+    public bool MatchesIdentity(string? appIdentity)
+    {
+        if (string.IsNullOrEmpty(appIdentity)) return false;
+        var at = appIdentity.LastIndexOf('@');
+        if (at <= 0 || at == appIdentity.Length - 1) return false;
+        return Matches(appIdentity[..at], appIdentity[(at + 1)..]);
+    }
 }
 
 public sealed record ReferenceKindSpec(
@@ -20,17 +48,32 @@ public sealed record ReferenceKindSpec(
     string ModelHint,
     bool BuiltIn = true,
     bool PublicOnly = false,
-    bool AllowItemPath = false);
+    bool AllowItemPath = false,
+    bool RequireItemPath = false,
+    bool AllowSpanSuffix = false,
+    ReferenceKindOwner? Owner = null,
+    bool UsesResourceGrant = false)
+{
+    /// <summary>R-87. True when the kind has no ownership restriction, or when the Host-verified
+    /// <c>packageId@fingerprint</c> matches the registered owner.</summary>
+    public bool MatchesProvider(string? appIdentity) =>
+        Owner is null || Owner.MatchesIdentity(appIdentity);
+
+    public bool MatchesProvider(string? providerPackageId, string? providerFingerprint) =>
+        Owner is null || Owner.Matches(providerPackageId, providerFingerprint);
+}
 
 public sealed record ParsedReference(
     string Raw,
     string Kind,
     string Id,
     string? SlotId = null,
-    string? ItemId = null)
+    string? ItemId = null,
+    ReferenceSpan? Span = null)
 {
     public bool IsSlotAddress => SlotId is not null;
     public bool IsItemAddress => ItemId is not null;
+    public bool HasSpan => Span is not null;
 }
 
 public sealed record ReferenceParseResult(
@@ -62,6 +105,8 @@ public sealed class ReferenceRegistry
     public static readonly IReadOnlyList<string> RearviewPublicFields =
         ["minute", "id", "chain", "mark"];
 
+    public const string DengxiaPackageId = "ai.dengxia.reader";
+
     public static readonly IReadOnlyList<ReferenceKindSpec> BuiltInKinds =
     [
         new("session", "会话", "longe://session/", ReferenceScope.Session,
@@ -81,15 +126,32 @@ public sealed class ReferenceRegistry
             "已安装应用指针；按当前接线与代次实时鉴权。")
     ];
 
-    /// <summary>M6 #229, D-105. Extension kind spec for single-book external note pointers
+    /// <summary>M6 #229, D-105, #334 R-56. Registered extension kind for single-book external note pointers
     /// <c>longe://note/&lt;bookId&gt;/&lt;noteId&gt;</c> using opaque stable IDs.</summary>
     public static readonly ReferenceKindSpec NoteKind = new(
         "note", "笔记", "longe://note/", ReferenceScope.Session,
-        "授权单本笔记指针；longe://note/<bookId>/<noteId> 仅在已授权本会话内按实时授权与纯页面状态解析，严禁脑补未打开内容。",
-        BuiltIn: false, PublicOnly: false, AllowItemPath: true);
+        "授权单本笔记指针；longe://note/<bookId>/<noteId>（可带 :<起>-<止> 码点范围，左闭右开）仅在已授权本会话内按实时授权与纯页面状态解析，严禁脑补未打开内容。",
+        BuiltIn: false, PublicOnly: false, AllowItemPath: true, RequireItemPath: false, AllowSpanSuffix: true,
+        Owner: null, UsesResourceGrant: true);
+
+    /// <summary>M15 #334, R-87, T-96. Registered extension kind for Dengxia pointers
+    /// <c>longe://dengxia/&lt;book&gt;/&lt;volume&gt;</c> and <c>longe://dengxia/&lt;book&gt;/&lt;volume&gt;:&lt;start&gt;-&lt;end&gt;</c>.
+    /// Bound strictly to package ID <c>ai.dengxia.reader</c> + registered publisher fingerprint (empty fingerprint fails closed).</summary>
+    public static ReferenceKindSpec CreateDengxiaKind(string publisherFingerprint = "") => new(
+        "dengxia", "灯下", "longe://dengxia/", ReferenceScope.Session,
+        "灯下书目指针；longe://dengxia/<书>/<卷> 或 longe://dengxia/<书>/<卷>:<起>-<止>（Unicode 码点左闭右开），仅包 ID 为 ai.dengxia.reader 且发布者指纹匹配的应用可解析。",
+        BuiltIn: false, PublicOnly: false, AllowItemPath: true, RequireItemPath: true, AllowSpanSuffix: true,
+        Owner: new ReferenceKindOwner(DengxiaPackageId, publisherFingerprint ?? "", "灯下"),
+        UsesResourceGrant: true);
+
+    public static readonly ReferenceKindSpec DengxiaKind = CreateDengxiaKind("");
 
     public static ReferenceRegistry Default { get; } = new(BuiltInKinds);
     public static ReferenceRegistry WithNoteExtension { get; } = Default.WithExtensions([NoteKind]);
+    public static ReferenceRegistry Standard { get; } = WithStandardExtensions("");
+
+    public static ReferenceRegistry WithStandardExtensions(string dengxiaPublisherFingerprint = "") =>
+        Default.WithExtensions([NoteKind, CreateDengxiaKind(dengxiaPublisherFingerprint)]);
 
     private readonly Dictionary<string, ReferenceKindSpec> specs;
 
@@ -106,7 +168,7 @@ public sealed class ReferenceRegistry
         specs.TryGetValue(kind, out spec);
 
     /// <summary>
-    /// R-56. Register M4 wiring-declared extension object kinds (e.g. note, meeting, writing).
+    /// R-56 / T-95. Register extension pointer kinds (e.g. note, dengxia, meeting, writing).
     /// Built-in kinds cannot be overridden or weakened (in particular rearview stays PublicOnly).
     /// </summary>
     public ReferenceRegistry WithExtensions(IEnumerable<ReferenceKindSpec> extensions)
@@ -131,6 +193,7 @@ public static class ReferenceParser
     public const int MaxKindLength = 32;
     public const int MaxSegmentLength = 128;
     public const int MaxLabelLength = 200;
+    public const int MaxSpanDigits = 9;
 
     public static bool IsValidKindSyntax(string? kind)
     {
@@ -180,8 +243,44 @@ public static class ReferenceParser
         return null;
     }
 
-    /// <summary>R-56. Strictly parse a single <c>longe://&lt;kind&gt;/&lt;id&gt;</c> or
-    /// <c>longe://session/&lt;sessionId&gt;/slot/&lt;slotId&gt;</c> URI with zero IO.</summary>
+    /// <summary>R-87. Mirror of <c>Formal.References.parseCanonicalNat</c>: non-empty ASCII digits,
+    /// max 9 digits, no leading zeros except <c>"0"</c>.</summary>
+    private static bool TryParseCanonicalNat(string text, out int value)
+    {
+        value = 0;
+        if (text.Length == 0 || text.Length > MaxSpanDigits) return false;
+        if (text.Length > 1 && text[0] == '0') return false;
+        var acc = 0;
+        foreach (var c in text)
+        {
+            if (c is < '0' or > '9') return false;
+            acc = acc * 10 + (c - '0');
+        }
+        value = acc;
+        return true;
+    }
+
+    /// <summary>R-87. Mirror of <c>Formal.References.parseSpanSuffix</c>: split at the LAST colon;
+    /// parse half-open <c>[start, end)</c> with strict <c>start &lt; end</c>.</summary>
+    private static (string? Error, string Volume, ReferenceSpan? Span) ParseSpanSuffix(string segment)
+    {
+        var lastColon = segment.LastIndexOf(':');
+        if (lastColon < 0) return (null, segment, null);
+        var vol = segment[..lastColon];
+        var rangeStr = segment[(lastColon + 1)..];
+        if (vol.Length == 0) return ("INVALID_RANGE", "", null);
+        if (vol is "." or "..") return ("PATH_TRAVERSAL", "", null);
+        var bounds = rangeStr.Split('-');
+        if (bounds.Length != 2) return ("INVALID_RANGE", "", null);
+        if (!TryParseCanonicalNat(bounds[0], out var start) ||
+            !TryParseCanonicalNat(bounds[1], out var end) ||
+            start >= end)
+            return ("INVALID_RANGE", "", null);
+        return (null, vol, new ReferenceSpan(start, end));
+    }
+
+    /// <summary>R-56 / R-87. Strictly parse a single <c>longe://</c> URI via the kind registry with zero IO.
+    /// Exact mirror of <c>Formal.References.parsePointerUri</c> and <c>web/references.js</c>.</summary>
     public static ReferenceParseResult ParseUri(string? raw, ReferenceRegistry? registry = null)
     {
         if (string.IsNullOrEmpty(raw))
@@ -224,6 +323,13 @@ public static class ReferenceParser
             var itemError = ValidateIdSegment(parts[2]);
             if (itemError is not null)
                 return new(false, null, itemError);
+            if (spec.AllowSpanSuffix)
+            {
+                var (spanError, vol, span) = ParseSpanSuffix(parts[2]);
+                if (spanError is not null)
+                    return new(false, null, spanError);
+                return new(true, new ParsedReference(raw, kind, parts[1], SlotId: null, ItemId: vol, Span: span), null);
+            }
             return new(true, new ParsedReference(raw, kind, parts[1], SlotId: null, ItemId: parts[2]), null);
         }
 
@@ -237,7 +343,26 @@ public static class ReferenceParser
             return new(true, new ParsedReference(raw, kind, parts[1], parts[3]), null);
         }
 
+        if (spec.RequireItemPath)
+            return new(false, null, "INVALID_PATH");
+
         return new(true, new ParsedReference(raw, kind, parts[1], null), null);
+    }
+
+    /// <summary>R-87. Slice a string by Unicode scalar values (code points) using half-open <c>[start, end)</c>.
+    /// Clamps safely to the string's code-point length without splitting surrogate pairs.</summary>
+    public static string SliceCodePoints(string? text, int start, int end)
+    {
+        if (string.IsNullOrEmpty(text) || start < 0 || end <= start) return "";
+        var sb = new StringBuilder();
+        var index = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (index >= end) break;
+            if (index >= start) sb.Append(rune.ToString());
+            index++;
+        }
+        return sb.ToString();
     }
 
     private static int CountCodePoints(string text)

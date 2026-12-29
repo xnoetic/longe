@@ -7,7 +7,7 @@ using Xunit;
 namespace Formal.Replay.Tests;
 
 /// <summary>
-/// Memory R-1, R-2, R-4, R-6, R-7, D-102, D-107 (#209, #210). Exhaustive replay of all 1107 Lean vectors
+/// Memory R-1, R-2, R-4, R-6, R-7, D-102, D-107 (#209, #210). Exhaustive replay of all 1111 Lean vectors
 /// across 20 ops in <c>memory-policy-vectors.json</c> against <see cref="MemoryPolicyDecisions"/>.
 /// </summary>
 public sealed class MemoryPolicyFormalVectorTests
@@ -354,7 +354,7 @@ public sealed class MemoryPolicyFormalVectorTests
     public void ExhaustiveDomainHasExactSizeAndAllOpsReplayed()
     {
         var all = FormalVectors.All(FileName);
-        Assert.Equal(1107, all.Count);
+        Assert.Equal(1111, all.Count);
         var counts = all.GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(
             [
@@ -383,7 +383,7 @@ public sealed class MemoryPolicyFormalVectorTests
         Assert.Equal(8, counts["cluster_max"]);
         Assert.Equal(13, counts["consolidate_cluster"]);
         Assert.Equal(12, counts["restore_batch"]);
-        Assert.Equal(4, counts["purge_memory_cascade"]);
+        Assert.Equal(8, counts["purge_memory_cascade"]);
         Assert.Equal(3, counts["purge_account_partition"]);
         Assert.Equal(all.Count, all.Select(v => (v.Op, v.Name)).Distinct().Count());
     }

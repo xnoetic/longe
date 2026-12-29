@@ -1,6 +1,7 @@
 using System.Collections;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -89,6 +90,21 @@ public static class ConfigTypeProjector
         ArgumentNullException.ThrowIfNull(configType);
         ArgumentException.ThrowIfNullOrEmpty(prefix);
 
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter))
+        {
+            var definitions = new Dictionary<string, JsonNode> { [prefix] = adapter.ExportSchema() };
+            return new TypeSchemaProjection(definitions, AcceptsMissing: true, Limitations: []);
+        }
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException(
+                $"No compile-time generated config schema adapter registered for '{configType.FullName}'.");
+        return ProjectByReflection(configType, prefix);
+    }
+
+    [RequiresUnreferencedCode("Dynamic config schema projection uses reflection.")]
+    [RequiresDynamicCode("Dynamic config schema projection uses JSON reflection.")]
+    private static TypeSchemaProjection ProjectByReflection(Type configType, string prefix)
+    {
         // 与 loader 同源的 volatile 放置校验：坏的嵌套 volatile 在收集期就判 error，
         // 不等 mount（上游 validateVolatilePlacement 同位）。
         VolatileConfig.PathsFor(configType);
@@ -122,6 +138,8 @@ public static class ConfigTypeProjector
 
         public IReadOnlyList<string> Limitations => _limitations;
 
+        [RequiresUnreferencedCode("Dynamic config schema projection uses reflection.")]
+        [RequiresDynamicCode("Dynamic config schema projection uses JSON reflection.")]
         public bool AcceptsMissing(Type configType)
             => configType.GetConstructor(Type.EmptyTypes) is not null
                 && !configType
@@ -133,6 +151,8 @@ public static class ConfigTypeProjector
         /// <c>$defs</c> (deduplicated and recursion-safe); scalar positions return an
         /// <c>anyOf</c> that additionally admits the env-expression marker.
         /// </summary>
+        [RequiresUnreferencedCode("Dynamic config schema projection uses reflection.")]
+        [RequiresDynamicCode("Dynamic config schema projection uses JSON reflection.")]
         public JsonObject Visit(Type type, string path, bool strict, string? defName = null)
         {
             var underlying = Nullable.GetUnderlyingType(type);
@@ -233,13 +253,13 @@ public static class ConfigTypeProjector
                 return core;
             }
 
-            var alternatives = new JsonArray { core };
+            var alternatives = new JsonArray { (JsonNode)core };
             if (nullable)
             {
-                alternatives.Add(new JsonObject { ["type"] = "null" });
+                alternatives.Add((JsonNode)new JsonObject { ["type"] = "null" });
             }
 
-            alternatives.Add(new JsonObject { ["$ref"] = EnvExpressionRef });
+            alternatives.Add((JsonNode)new JsonObject { ["$ref"] = EnvExpressionRef });
             return new JsonObject { ["anyOf"] = alternatives };
         }
 
@@ -285,6 +305,8 @@ public static class ConfigTypeProjector
             }
         }
 
+        [RequiresUnreferencedCode("Dynamic config schema projection uses reflection.")]
+        [RequiresDynamicCode("Dynamic config schema projection uses JSON reflection.")]
         private JsonObject VisitObject(Type type, string path, bool strict, string? defName)
         {
             if (defName is null && _sharedNames.TryGetValue(type, out var shared))
@@ -357,7 +379,7 @@ public static class ConfigTypeProjector
                 }
                 else
                 {
-                    required.Add(property.Name);
+                    required.Add((JsonNode)JsonValue.Create(property.Name));
                 }
 
                 properties[property.Name] = member;
@@ -385,6 +407,8 @@ public static class ConfigTypeProjector
             return candidate;
         }
 
+        [RequiresUnreferencedCode("Dynamic default probing uses reflection.")]
+        [RequiresDynamicCode("Dynamic default probing uses JSON reflection.")]
         private bool TryProbe(PropertyInfo property, object instance, string path, out JsonNode fallback)
         {
             fallback = null!;
@@ -440,6 +464,7 @@ public static class ConfigTypeProjector
         // collectible 程序集的快照不经过 STJ：递归投影为宿主 JSON 节点，同
         // PluginCatalogIntrospection.ProjectDefaults 口径。不可投影成员按字符串
         // 兜底；循环引用截断为 null。
+        [RequiresUnreferencedCode("Dynamic snapshot projection uses reflection.")]
         private static JsonNode? ProjectSnapshot(object? value, HashSet<object> visiting)
         {
             if (value is null)
@@ -516,7 +541,14 @@ public static class ConfigTypeProjector
             }
         }
 
-        private static void Annotate(JsonObject schema, string key, object? value)
+        private static void Annotate(JsonObject schema, string key, bool value)
+        {
+            var extension = schema["x-cordis"] as JsonObject ?? new JsonObject();
+            extension[key] = JsonValue.Create(value);
+            schema["x-cordis"] = extension;
+        }
+
+        private static void Annotate(JsonObject schema, string key, string value)
         {
             var extension = schema["x-cordis"] as JsonObject ?? new JsonObject();
             extension[key] = JsonValue.Create(value);
@@ -527,7 +559,8 @@ public static class ConfigTypeProjector
             => type is { IsPrimitive: false, IsEnum: false }
                 && !type.IsAssignableTo(typeof(IEnumerable));
 
-        private static bool TryGetSequenceElement(Type type, out Type? element)
+        private static bool TryGetSequenceElement(
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type, out Type? element)
         {
             element = null;
             if (type == typeof(string) || type.IsAssignableTo(typeof(IDictionary)))
@@ -556,7 +589,8 @@ public static class ConfigTypeProjector
             return true;
         }
 
-        private static bool TryGetStringDictionary(Type type, out Type? valueType)
+        private static bool TryGetStringDictionary(
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type, out Type? valueType)
         {
             valueType = null;
             var dictionary = type.IsGenericType && IsDictionaryShape(type.GetGenericTypeDefinition())

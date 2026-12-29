@@ -396,7 +396,7 @@ public sealed class PluginCatalog
                 // 的 new() 约束与 RegisterExternal 的 configType 契约都要求无参构造）。
                 try
                 {
-                    materialized = Activator.CreateInstance(configType)!;
+                    materialized = ConfigBinder.CreateDefault(configType);
                 }
                 catch (MissingMethodException ex)
                 {

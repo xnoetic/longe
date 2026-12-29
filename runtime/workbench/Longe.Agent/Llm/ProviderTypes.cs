@@ -15,6 +15,8 @@ internal sealed record ModelDescriptor(string Id,int ContextTokens,int MaxOutput
     public string? DefaultReasoningEffort { get; init; }
     /// <summary>D-66: default picker visibility before the user's explicit override.</summary>
     public bool DefaultEnabled { get; init; }=true;
+    /// <summary>D-114 (#304): optional per-model single-side image pixel limit (64..8192).</summary>
+    public int? MaxImageDimension { get; init; }
 }
 
 /// <summary>Wire families the multi-provider adapter speaks.</summary>
@@ -108,6 +110,8 @@ internal sealed record ProviderProfile
     public IReadOnlyDictionary<string,string> ModelMap { get; init; }=new Dictionary<string,string>(StringComparer.Ordinal);
     public int? DefaultMaxOutputTokens { get; init; }
     public int? DefaultContextWindow { get; init; }
+    /// <summary>D-114 (#304): optional provider-level default single-side image pixel limit (64..8192).</summary>
+    public int? DefaultMaxImageDimension { get; init; }
     public LlmCompat? Compat { get; init; }
     public IReadOnlyDictionary<string,LlmCompat> ModelCompat { get; init; }=new Dictionary<string,LlmCompat>(StringComparer.Ordinal);
     /// <summary>R-9: normal mode only; zero disables automatic retries for this route.</summary>
@@ -222,18 +226,22 @@ internal static class ModelCatalog
         }
     ];
 
+    // D-114 (#304): above 2048 px a side OpenAI does not refuse, it shrinks. Longe refuses instead of losing detail silently
+    // (https://developers.openai.com/api/docs/guides/images-vision).
     private static readonly ModelDescriptor[] OpenAiModels=
     [
-        new("gpt-4o",128_000,16_384,["text","image"],[]),
-        new("gpt-4o-mini",128_000,16_384,["text","image"],[]),
-        new("o3",200_000,100_000,["text","image"],["low","medium","high"]) { DefaultReasoningEffort="medium" }
+        new("gpt-4o",128_000,16_384,["text","image"],[]) { MaxImageDimension=2048 },
+        new("gpt-4o-mini",128_000,16_384,["text","image"],[]) { MaxImageDimension=2048 },
+        new("o3",200_000,100_000,["text","image"],["low","medium","high"]) { DefaultReasoningEffort="medium",MaxImageDimension=2048 }
     ];
 
+    // D-114 (#304): Anthropic Claude vision single-side limit 8000 px within 20 images/request
+    // (https://platform.claude.com/docs/en/build-with-claude/vision).
     private static readonly ModelDescriptor[] AnthropicModels=
     [
-        new("claude-sonnet-4-5",200_000,64_000,["text","image"],["low","medium","high"]),
-        new("claude-opus-5",200_000,64_000,["text","image"],["low","medium","high"]),
-        new("claude-haiku-4-5",200_000,16_000,["text","image"],[])
+        new("claude-sonnet-4-5",200_000,64_000,["text","image"],["low","medium","high"]) { MaxImageDimension=8000 },
+        new("claude-opus-5",200_000,64_000,["text","image"],["low","medium","high"]) { MaxImageDimension=8000 },
+        new("claude-haiku-4-5",200_000,16_000,["text","image"],[]) { MaxImageDimension=8000 }
     ];
 
     public static IReadOnlyList<ModelDescriptor>? CatalogFor(ProviderKind kind)=>kind switch
@@ -262,4 +270,22 @@ internal static class ModelCatalog
     /// <summary>The provider's own id after the route's logical replacement.</summary>
     public static string WireId(ProviderProfile profile,string model)=>
         profile.ModelMap.TryGetValue(model,out var replacement) ? replacement : model;
+
+    /// <summary>
+    /// D-114 (#304). Resolves the effective single-side image pixel limit for one model on one route:
+    /// 1) model.MaxImageDimension -> 2) profile.DefaultMaxImageDimension ->
+    /// 3) template/provider built-in default (Anthropic 8000, OpenAI 2048, Gemini 3072) ->
+    /// 4) conservative default 2048.
+    /// </summary>
+    public static int EffectiveMaxImageDimension(ProviderProfile profile,ModelDescriptor model)
+    {
+        if (model.MaxImageDimension is { } modelLimit) return modelLimit;
+        if (profile.DefaultMaxImageDimension is { } profileLimit) return profileLimit;
+        if (profile.Template!=null && ProviderTemplates.Find(profile.Template)?.DefaultMaxImageDimension is { } templateLimit)
+            return templateLimit;
+        if (profile.Kind==ProviderKind.Anthropic) return 8000;
+        if (profile.Kind==ProviderKind.OpenAi) return 2048;
+        if (profile.Template=="google-gemini-api") return 3072;
+        return Attachments.DefaultMaxImageDimension;
+    }
 }

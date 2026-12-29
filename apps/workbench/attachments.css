@@ -12,6 +12,8 @@
 .fileFacts b{font-weight:var(--weight-medium)}
 .fileFacts small{color:var(--muted)}
 .file.lost .fileFacts small{color:var(--warning)}
+.file.oversize{border-color:var(--warning)}
+.file.oversize .fileFacts small{color:var(--warning)}
 .file.erased{align-items:center;gap:9px;padding:5px;border-style:dashed;background:none;color:var(--muted)}
 .fileRemove{flex:none;align-self:center;width:26px;min-height:26px;padding:0;margin-right:5px;color:var(--muted)}
 .fileRemove svg{width:13px;height:13px}

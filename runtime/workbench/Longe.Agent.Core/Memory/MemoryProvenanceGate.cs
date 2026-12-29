@@ -255,15 +255,11 @@ public sealed class MemoryProvenanceGate(
         var now = clock.GetUtcNow();
         // R-2 §2 / R-3 §2 / A-8: Anchor relative dates at proposed_at_utc in explicit user timezone.
         var anchorMeta = MemoryTimeAnchorParser.Parse(trimmed, now, request.TimeZoneId);
-        var sourceRefsJson = JsonSerializer.Serialize(new
-        {
-            sessionId = request.SessionId,
-            sourceSeqs = request.SourceSeqs,
-            sourceOriginKind = effectiveOriginKind.ToString(),
-            externalOriginWarning = effectiveOriginKind is MemorySourceOriginKind.ToolOrExternal or MemorySourceOriginKind.Mixed
+        var sourceRefsJson = JsonSerializer.Serialize(new CandidateSourceRefs(
+            request.SessionId, request.SourceSeqs, effectiveOriginKind.ToString(),
+            effectiveOriginKind is MemorySourceOriginKind.ToolOrExternal or MemorySourceOriginKind.Mixed
                 ? MemoryPolicyDecisions.ExternalOriginWarningText
-                : null
-        }, CoreDigest.Json);
+                : null), AgentCoreJsonContext.Stored.CandidateSourceRefs);
 
         var candidate = new MemoryCandidateRecord(
             CandidateId: $"cand_{Guid.NewGuid():N}",

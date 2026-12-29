@@ -23,7 +23,7 @@ internal sealed class TeamMemberCredentialStore
     {
         // A remote host controls its own identifiers. They must never select an existing
         // connection's token on another origin or collide across delimiter boundaries.
-        var input = System.Text.Json.JsonSerializer.Serialize(new[]{origin,teamHostId,memberId});
+        var input = System.Text.Json.JsonSerializer.Serialize(new[]{origin,teamHostId,memberId}, Longe.Agent.TeamIdentityJson.Default.StringArray);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 

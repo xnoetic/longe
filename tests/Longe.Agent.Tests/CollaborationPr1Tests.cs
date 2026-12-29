@@ -16,6 +16,43 @@ public sealed class CollaborationPr1Tests : IDisposable
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    [Fact]
+    public void M9_迁移生成式序列化后既有摘要和租约字节保持不变()
+    {
+        const long appGeneration=7;
+        const string packageId="fixture";
+        var capabilities=new CapabilityLedger(appGeneration,packageId);
+        Assert.Equal(TestWire.Digest(new { appGeneration, packageId, seq=0 }), capabilities.CatalogRevision);
+
+        var when=DateTimeOffset.Parse("2026-01-02T03:04:05Z");
+        var lease=new LeaseRecord(1,"a","b","c",LeaseState.Held,2,when);
+        Assert.Equal(TestWire.Text(new {version=1,owner="a",workItemId="b",targetKey="c",state="held",epoch=2,updatedAt=when}),
+            Wire.Text(lease));
+        Assert.Equal(lease,JsonSerializer.Deserialize<LeaseRecord>(Wire.Text(lease),Wire.Json));
+        Assert.Throws<JsonException>(()=>JsonSerializer.Deserialize<LeaseRecord>(
+            Wire.Text(lease).Replace("\"held\"","1"),Wire.Json));
+
+        var role=new CharterRoleAssignment("alice",[CharterRole.Executor]);
+        var charter=new CharterDocument("id","1",[role],["b","a"],"owner",32,1024,
+            "c","p","f",when);
+        var previous=new
+        {
+            charter.CharterId, charter.Version,
+            Assignments=new[] { new {role.SubjectId, Roles=new[] {role.Roles[0].ToString()}} },
+            AllowedResources=new[] {"a","b"}, charter.ApproverSubjectId, charter.MaxRequests, charter.MaxTokens,
+            charter.CandidateDigest, charter.PolicyDigest, charter.FixtureDigest, charter.ExpiresAt, charter.AllowsRemotePublish
+        };
+        Assert.Equal(TestWire.Digest(previous),charter.ComputeDigest());
+        var finding=new ReproFinding("id","summary",FindingCategory.TrueDefect,"steps",true);
+        Assert.Equal(TestWire.Digest(new {SessionId="abc",Observations=new[] {
+            new {finding.FindingId,finding.Signature,Category="trueDefect",finding.MinimalSteps,finding.Reproduced}}}),
+            Wire.Digest(new M9Observations("abc",[finding])));
+        var fixture=new SyntheticFixture("id","v",true,false,1,when,"scope","工作台");
+        Assert.Equal(TestWire.Digest(new {fixture.FixtureId,fixture.Version,fixture.Seed,fixture.FixedClock,
+            fixture.ExpectedSemantics,PayloadHash=Wire.Hash(Wire.Utf8.GetBytes(fixture.SyntheticPayload))}),
+            fixture.InputDigest);
+    }
+
     private readonly string root;
 
     public CollaborationPr1Tests()
@@ -140,7 +177,7 @@ public sealed class CollaborationPr1Tests : IDisposable
         // R-7 / D-25: unresolved .pending file freezes target; matching sealed .proof releases it!
         var pendingOp = Wire.Id();
         var claim = new { format = 1, owner = "inst-a", operation = pendingOp, binding = KeyFor("bind"), target = scope };
-        Wire.Write(Path.Combine(root, scope + ".pending"), JsonSerializer.SerializeToUtf8Bytes(claim, Wire.Json), true);
+        Wire.Write(Path.Combine(root, scope + ".pending"), JsonSerializer.SerializeToUtf8Bytes(claim, TestWire.Json), true);
 
         var frozenOp = Wire.Id();
         var blocked = ownership.CommitWrite(
@@ -151,8 +188,8 @@ public sealed class CollaborationPr1Tests : IDisposable
 
         // Write matching sealed proof -> D-25 auto-releases pending lock and allows write.
         var proof = new { claim, before = KeyFor("before"), after = KeyFor("after"), publishedIdentity = KeyFor("fid"), at = clock.Now };
-        var sealedProof = new { proof, digest = Wire.Digest(proof) };
-        Wire.Write(Path.Combine(root, pendingOp + ".proof"), JsonSerializer.SerializeToUtf8Bytes(sealedProof, Wire.Json), true);
+        var sealedProof = new { proof, digest = TestWire.Digest(proof) };
+        Wire.Write(Path.Combine(root, pendingOp + ".proof"), JsonSerializer.SerializeToUtf8Bytes(sealedProof, TestWire.Json), true);
 
         var afterRelease = ownership.CommitWrite(
             new("wi-1", scope, frozenOp, KeyFor("args-frozen"), "exec-1", true, lease.Epoch),
@@ -189,7 +226,7 @@ public sealed class CollaborationPr1Tests : IDisposable
         var wrong = new { format = 1, owner = "inst-a", operation = opId, binding = KeyFor("wrong"), target = scope };
         var unrelated = new { claim = wrong, before = KeyFor("bef"), after = KeyFor("aft"), publishedIdentity = KeyFor("pid"), at = clock.Now };
         Wire.Write(Path.Combine(root, opId + ".proof"),
-            JsonSerializer.SerializeToUtf8Bytes(new { proof = unrelated, digest = Wire.Digest(unrelated) }, Wire.Json), true);
+            JsonSerializer.SerializeToUtf8Bytes(new { proof = unrelated, digest = TestWire.Digest(unrelated) }, TestWire.Json), true);
         Assert.False(restarted.ReconcileByProof(opId).Resolved);
         Assert.Equal(WriteOutcome.RejectedUnknownPending,
             restarted.CommitWrite(other, _ => KeyFor("not-run")).Outcome);
@@ -198,7 +235,7 @@ public sealed class CollaborationPr1Tests : IDisposable
         var claim = new { format = 1, owner = "inst-a", operation = opId, binding = KeyFor("args"), target = scope };
         var proof = new { claim, before = KeyFor("bef"), after = KeyFor("aft"), publishedIdentity = KeyFor("pid"), at = clock.Now };
         Wire.Write(Path.Combine(root, opId + ".proof"),
-            JsonSerializer.SerializeToUtf8Bytes(new { proof, digest = Wire.Digest(proof) }, Wire.Json));
+            JsonSerializer.SerializeToUtf8Bytes(new { proof, digest = TestWire.Digest(proof) }, TestWire.Json));
         Assert.False(restarted.ReconcileByProof(opId, KeyFor("other-scope")).Resolved);
         var (resolved, receipt) = ownership.ReconcileByProof(opId);
         Assert.True(resolved);

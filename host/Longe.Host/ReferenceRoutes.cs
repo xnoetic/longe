@@ -15,6 +15,7 @@ internal static class ReferenceRoutes
     internal sealed record PointerRequest(string? Key=null, long Generation=0, string? Token=null,
         string? Session=null, string? Uri=null, bool Full=false);
 
+    internal sealed record PointerPayload(string Session, string Uri, bool Full);
     internal sealed record ResolveBody(
         string? Uri,
         bool Full = false,
@@ -36,14 +37,14 @@ internal static class ReferenceRoutes
             if (input.Key is {Length:>0} key && input.Generation>0 && input.Token is {Length:64} token &&
                 input.Session is {Length:>0} session && input.Uri is {Length:>0} uri)
             {
-                var body=JsonSerializer.SerializeToElement(new {session,uri,full=input.Full});
+                var body=JsonSerializer.SerializeToElement(new PointerPayload(session,uri,input.Full),HostJsonContext.Strict.PointerPayload);
                 try
                 {
-                    return Results.Json(await center.ResolveReferenceAsync(new(key,input.Generation,token,"resolveReference",body),cancellation));
+                    return LocalServer.JsonValue(await center.ResolveReferenceAsync(new(key,input.Generation,token,"resolveReference",body),cancellation));
                 }
                 catch (HostError) { /* A stale lease carries no evidence that the target still exists. */ }
             }
-            return Results.Json(new ReferenceResolveResponse("missing",ReferencePolicy.MissingPlaceholder));
+            return LocalServer.JsonValue(new ReferenceResolveResponse("missing",ReferencePolicy.MissingPlaceholder));
         });
     }
 
@@ -53,12 +54,23 @@ internal static class ReferenceRoutes
         Func<ParsedReference, (ReferenceTargetObject Target, bool HasResourceGrant, bool IsPageOnlyProvider, ProviderRunState ProviderRun)>? resolver,
         ReferenceRegistry? registry = null)
     {
-        var parsed = ReferenceParser.ParseUri(input.Uri, registry);
+        var reg = registry ?? ReferenceRegistry.Default;
+        var parsed = ReferenceParser.ParseUri(input.Uri, reg);
         if (!parsed.Ok || parsed.Reference is not { } reference)
+            return new("missing", ReferencePolicy.MissingPlaceholder);
+        if (!reg.TryGet(reference.Kind, out var spec) || spec is null)
             return new("missing", ReferencePolicy.MissingPlaceholder);
 
         if (string.IsNullOrEmpty(input.UserKey) || string.IsNullOrEmpty(input.ProviderKey) || string.IsNullOrEmpty(input.Interface))
             return new("missing", ReferencePolicy.MissingPlaceholder);
+
+        if (spec.Owner is not null)
+        {
+            var providerApp = center.State().Applications.FirstOrDefault(a =>
+                string.Equals(a.Key, input.ProviderKey, StringComparison.Ordinal));
+            if (providerApp is null || !spec.MatchesProvider(providerApp.Id, providerApp.Installation.Fingerprint))
+                return new("missing", ReferencePolicy.MissingPlaceholder);
+        }
 
         var status = center.CheckReferenceWiring(
             input.UserKey, input.ProviderKey, input.Interface, input.UserGeneration, input.ProviderGeneration);
@@ -90,6 +102,6 @@ internal static class ReferenceRoutes
             ProviderRun: providerRun,
             IsPageOnlyProvider: entry.IsPageOnlyProvider);
 
-        return ReferencePolicy.ToResponse(reference, ctx, entry.Target, input.Full);
+        return ReferencePolicy.ToResponse(reference, ctx, entry.Target, input.Full, reg);
     }
 }

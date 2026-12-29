@@ -1604,6 +1604,54 @@ fieldset:disabled :is(.input, .writer, .switch-row, .picker) {
   color: var(--color-text-muted);
 }
 
+/* #237, R-14: Phishing defense & outbound secret-shape banners (DESIGN.md light & dark tokens). */
+.notice[data-tone="warning"] {
+  border-color: var(--color-warning);
+  background: var(--color-surface-sunken);
+  color: var(--color-text);
+}
+
+.notice[data-tone="warning"] > .icon {
+  color: var(--color-warning);
+}
+
+.notice[data-tone="danger"] {
+  border-color: var(--color-danger);
+  background: var(--color-accent-subtle);
+  color: var(--color-text);
+}
+
+.notice[data-tone="danger"] > .icon {
+  color: var(--color-danger);
+}
+
+.msg.phishing-blocked .msg-text {
+  padding: 10px 14px;
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius);
+  background: var(--color-accent-subtle);
+  color: var(--color-danger);
+  font-weight: var(--weight-medium);
+}
+
+.msg-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-warning);
+  border-radius: var(--r);
+  background: var(--color-surface-sunken);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.msg-warning > .icon {
+  margin-top: 2px;
+  color: var(--color-warning);
+}
+
 /* --- Nothing said yet: the sheet comes to the middle, the season's landscape lies below --- */
 
 .chat-pane[data-empty] .timeline {

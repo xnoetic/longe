@@ -1,5 +1,6 @@
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Policy;
 using Longe.Worker.Routines;
 
@@ -146,7 +147,12 @@ public sealed record WorkerDecisionRecord(
     DateTimeOffset CreatedAtUtc,
     long AuthGeneration = 1,
     string? LateResultJson = null,
-    DateTimeOffset? UpdatedAtUtc = null);
+    DateTimeOffset? UpdatedAtUtc = null)
+{
+    // R-14. Never accept this boundary from the owner, the model or the tool.
+    // Legacy pending cards have no proof that screening was disabled.
+    internal bool ScreenToolReply { get; init; } = true;
+}
 
 public sealed record WorkerAuditLogRecord(
     string AuditId,
@@ -197,7 +203,11 @@ public sealed record WorkerEntryDraft(
     string? RequestId = null,
     string? RequestFingerprint = null,
     string? TaskId = null,
-    string? MetadataJson = null);
+    string? MetadataJson = null)
+{
+    // Admission-only. Never serialized, persisted, or inherited by a later turn.
+    internal bool SecretWarningConfirmed { get; init; }
+}
 
 /// <summary>R-2 §1: Result of appending entries together with their turn receipt.</summary>
 public sealed record WorkerTurnCommitResult(
@@ -262,7 +272,9 @@ public sealed record WorkerAgentProfileRecord(
     IReadOnlyList<string> AllowedModelAliases,
     IReadOnlyList<string>? EnabledToolNames,
     string ContentDigest,
-    DateTimeOffset UpdatedAtUtc)
+    DateTimeOffset UpdatedAtUtc,
+    PhishingDefenseMode PhishingDefenseMode = PhishingDefenseMode.Off,
+    bool ExternalZeroPermission = false)
 {
     /// <summary>R-4 §2: The one place that decides whether this profile lets a session use a tool.</summary>
     public bool AllowsTool(string toolName) =>
@@ -271,9 +283,13 @@ public sealed record WorkerAgentProfileRecord(
     /// <summary>R-5, R-6: The one place that decides whether a resident skill belongs to this profile.</summary>
     public bool BindsResidentSkill(string skillId) =>
         AlwaysOnSkillIds is null || AlwaysOnSkillIds.Contains(skillId, StringComparer.Ordinal);
+
+    /// <summary>R-14 §1: External/zero-permission profiles always enforce Block fail-closed.</summary>
+    public PhishingDefenseMode EffectivePhishingDefenseMode =>
+        CredentialPhishingScreener.EffectiveMode(PhishingDefenseMode, ExternalZeroPermission);
 }
 
-/// <summary>R-4, R-5: Immutable historical Agent Profile revision.</summary>
+/// <summary>R-4, R-5, R-14: Immutable historical Agent Profile revision.</summary>
 public sealed record WorkerProfileRevisionRecord(
     string TenantId,
     string ProfileId,
@@ -284,7 +300,9 @@ public sealed record WorkerProfileRevisionRecord(
     IReadOnlyList<string> AllowedModelAliases,
     IReadOnlyList<string> EnabledToolNames,
     string ContentDigest,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    PhishingDefenseMode PhishingDefenseMode = PhishingDefenseMode.Off,
+    bool ExternalZeroPermission = false);
 
 /// <summary>R-7, R-8: Tenant model provider metadata (credentials live strictly in blind secret vault).</summary>
 public sealed record WorkerModelProviderRecord(

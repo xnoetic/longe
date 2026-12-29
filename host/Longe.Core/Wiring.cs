@@ -12,7 +12,11 @@ public sealed record UseClaim(string Interface, bool Many, string[] Scope, long 
 
 /// <summary>R-31, R-33. What wiring needs from an application's own record. Written in the same atomic
 /// update as the installation, so an uninstall alone already ends every consent it was part of.</summary>
-public sealed record WiringClaims(string[] Capabilities, OfferClaim[] Offers, UseClaim[] Uses)
+public sealed record WiringClaims(string[] Capabilities, OfferClaim[] Offers, UseClaim[] Uses,
+    // R-32, R-78. Optional declared network destinations carried on the record when present.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NetworkDestination[]? Network = null,
+    // R-32, R-82. Optional declared normalized account slots carried on the record when present.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NormalizedAccountSlot[]? Accounts = null)
 {
     internal bool Valid(long revision)
     {
@@ -22,7 +26,9 @@ public sealed record WiringClaims(string[] Capabilities, OfferClaim[] Offers, Us
             Offers.All(o => o != null && Interfaces.Named(o.Interface) && Wiring.Hex(o.Digest) && o.Since > 0 && o.Since <= revision) &&
             Uses.All(u => u != null && Interfaces.Named(u.Interface) && u.Scope is { Length: > 0 and <= 32 } &&
                 !u.Scope.Contains(null!) && u.Since > 0 && u.Since <= revision) &&
-            Unique(Offers.Select(o => o.Interface),Offers.Length) && Unique(Uses.Select(u => u.Interface),Uses.Length);
+            Unique(Offers.Select(o => o.Interface),Offers.Length) && Unique(Uses.Select(u => u.Interface),Uses.Length) &&
+            (Network == null || AppNetworkPolicy.NetworkFormed(Network)) &&
+            (Accounts == null || AppAccountPolicy.AccountsFormed(Network, Accounts));
     }
 }
 
@@ -32,13 +38,21 @@ public sealed record WiringClaims(string[] Capabilities, OfferClaim[] Offers, Us
 public sealed record WiringConsent(string User, string Provider, string Interface, string Digest, string[] Scope,
     string UserKey, string ProviderKey, string[] UserCapabilities, string[] ProviderCapabilities,
     long UserAt, long ProviderAt, long Serial,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Given = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Given = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NetworkDestination[]? UserNetwork = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NetworkDestination[]? ProviderNetwork = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NormalizedAccountSlot[]? UserAccounts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NormalizedAccountSlot[]? ProviderAccounts = null)
 {
     internal bool Valid => Identity(User) && Identity(Provider) && User != Provider && Interfaces.Named(Interface) &&
         Wiring.Hex(Digest) && Wiring.Hex(UserKey) && Wiring.Hex(ProviderKey) &&
         Scope is { Length: > 0 and <= 32 } && !Scope.Contains(null!) &&
         UserCapabilities is { Length: <= 32 } && !UserCapabilities.Contains(null!) &&
         ProviderCapabilities is { Length: <= 32 } && !ProviderCapabilities.Contains(null!) &&
+        (UserNetwork == null || AppNetworkPolicy.NetworkFormed(UserNetwork)) &&
+        (ProviderNetwork == null || AppNetworkPolicy.NetworkFormed(ProviderNetwork)) &&
+        (UserAccounts == null || AppAccountPolicy.AccountsFormed(UserNetwork, UserAccounts)) &&
+        (ProviderAccounts == null || AppAccountPolicy.AccountsFormed(ProviderNetwork, ProviderAccounts)) &&
         UserAt > 0 && ProviderAt > 0 && Serial >= 0;
 
     internal static bool Identity(string? value) => value is { Length: > 65 and <= 193 };
@@ -74,6 +88,8 @@ public sealed record WiringNode(string Id, string State, bool Pending, bool Serv
     public OfferClaim? Offer(string name) => Claims?.Offers.FirstOrDefault(o => o.Interface == name);
     public UseClaim? Use(string name) => Claims?.Uses.FirstOrDefault(u => u.Interface == name);
     public string[] Capabilities => Claims?.Capabilities ?? [];
+    public NetworkDestination[] Network => Claims?.Network ?? [];
+    public NormalizedAccountSlot[] Accounts => Claims?.Accounts ?? [];
     [JsonIgnore] public bool Up => State == "active" && !Pending && Serving;
 }
 
@@ -81,6 +97,10 @@ public enum WiringStatus { Usable, Stopped, Reconfirm, Void }
 
 /// <summary>R-36. An accepted call: which consent, and which generation each side was.</summary>
 public sealed record WiringCall(WiringConsent Consent, long UserGeneration, long ProviderGeneration);
+
+/// <summary>R-36, #333. Envelope dispatched to a provider (page or worker). <c>CallerIdentity</c> is always filled by
+/// Host from the verified requesting application and never taken from caller input.</summary>
+public sealed record WiringDispatch(string CallerIdentity, string Provider, string Interface);
 
 /// <summary>R-6. Why a wiring cannot be used now, one item at a time. For the owner only.</summary>
 public sealed record WiringReason(string Side, string Reason, string[] Items);
@@ -100,7 +120,7 @@ public static class Wiring
     /// revision. Going from several providers to one starts again: nobody said which one to keep.</summary>
     public static WiringClaims? Carry(WiringClaims? previous, IReadOnlyList<string> capabilities,
         IReadOnlyList<(string Interface, string Digest)> offers, IReadOnlyList<(string Interface, bool Many, string[] Scope)> uses,
-        long revision)
+        long revision, NetworkDestination[]? network = null, NormalizedAccountSlot[]? accounts = null)
     {
         if (offers.Count + uses.Count == 0) return null;
         return new WiringClaims(capabilities.ToArray(),
@@ -109,24 +129,32 @@ public static class Wiring
                     before.Since : revision)).ToArray(),
             uses.Select(u => new UseClaim(u.Interface,u.Many,u.Scope,
                 previous?.Uses.FirstOrDefault(p => p.Interface == u.Interface) is { } before && !(before.Many && !u.Many) ?
-                    before.Since : revision)).ToArray());
+                    before.Since : revision)).ToArray(),
+            network is { Length: > 0 } ? network : null,
+            accounts is { Length: > 0 } ? accounts : null);
     }
 
     internal static WiringClaims? Carry(WiringClaims? previous, ApplicationManifest? app, long revision) =>
         app == null ? null : Carry(previous,app.Capabilities,
             (app.Provides ?? []).Select(p => (p.Interface,Interfaces.Digest(p))).ToArray(),
-            (app.Consumes ?? []).Select(c => (c.Interface,c.Many,c.Scope)).ToArray(),revision);
+            (app.Consumes ?? []).Select(c => (c.Interface,c.Many,c.Scope)).ToArray(),revision,app.Network,
+            AppAccountPolicy.NormalizeAll(app.Network, app.Accounts));
 
     /// <summary>R-33 (live). Both sides have declared it without a break since the user agreed.</summary>
     public static bool Live(WiringNode user, WiringNode provider, WiringConsent c) =>
         user.Use(c.Interface) is { } use && use.Since <= c.UserAt &&
         provider.Offer(c.Interface) is { } offer && offer.Digest == c.Digest && offer.Since <= c.ProviderAt;
 
-    /// <summary>R-32 (widened). Either side changed key or wants more capabilities, or the user needs more operations.</summary>
+    /// <summary>R-32, R-78, R-82 (widened). Either side changed key, wants more capabilities, widened network
+    /// destinations, widened/changed account slots, or the user needs more operations.</summary>
     public static bool Widened(WiringNode user, WiringNode provider, WiringConsent c) =>
         user.Key != c.UserKey || provider.Key != c.ProviderKey ||
         !Within(user.Capabilities,c.UserCapabilities) || !Within(provider.Capabilities,c.ProviderCapabilities) ||
-        user.Use(c.Interface) is { } use && !Within(use.Scope,c.Scope);
+        user.Use(c.Interface) is { } use && !Within(use.Scope,c.Scope) ||
+        AppNetworkPolicy.IsWidened(c.UserNetwork, user.Network) ||
+        AppNetworkPolicy.IsWidened(c.ProviderNetwork, provider.Network) ||
+        AppAccountPolicy.IsAccountsWidened(c.UserAccounts, user.Accounts) ||
+        AppAccountPolicy.IsAccountsWidened(c.ProviderAccounts, provider.Accounts);
 
     /// <summary>R-31 (status). Computed for each call from the consent and the two records. Never stored.</summary>
     public static WiringStatus Status(WiringNode user, WiringNode provider, WiringConsent c) =>
@@ -142,7 +170,11 @@ public static class Wiring
     public static WiringConsent? Mint(WiringNode user, WiringNode provider, string name, long serial) =>
         user.Id != provider.Id && user.Use(name) is { } use && provider.Offer(name) is { } offer ?
             new WiringConsent(user.Id,provider.Id,name,offer.Digest,use.Scope,user.Key,provider.Key,
-                user.Capabilities,provider.Capabilities,user.Revision,provider.Revision,serial) : null;
+                user.Capabilities,provider.Capabilities,user.Revision,provider.Revision,serial,
+                UserNetwork: user.Network.Length > 0 ? user.Network : null,
+                ProviderNetwork: provider.Network.Length > 0 ? provider.Network : null,
+                UserAccounts: user.Accounts.Length > 0 ? user.Accounts : null,
+                ProviderAccounts: provider.Accounts.Length > 0 ? provider.Accounts : null) : null;
 
     // Mapping: replaced. One provider only: every consent of this user on this interface. Several: the same provider's.
     private static bool Replaced(bool many, WiringLink l, WiringConsent c) =>
@@ -210,6 +242,40 @@ public static class Wiring
         ledger.Consents.Any(x => x.Serial == c.Serial) && Status(user,provider,c) == WiringStatus.Usable ?
             new WiringCall(c,user.Generation,provider.Generation) : null;
 
+    /// <summary>R-36, #333 (dispatch). Cross-application dispatch envelope for both page and worker channels:
+    /// requires requester == consent.User and usable consent; always fills CallerIdentity with the real requester
+    /// and ignores any caller-claimed identity.</summary>
+    public static WiringDispatch? Dispatch(WiringNode user, WiringNode provider, WiringLedger ledger, WiringConsent c,
+        string requester) =>
+        requester == c.User && Begin(user,provider,ledger,c) != null ?
+            new WiringDispatch(requester,c.Provider,c.Interface) : null;
+
+    /// <summary>M15-9 (#333). Validates a notebook <c>sourceKey</c> in <c>&lt;providerIdentity&gt;/&lt;containerId&gt;</c>
+    /// format where <c>providerIdentity</c> is <c>&lt;packageId&gt;@&lt;64-hex&gt;</c>.</summary>
+    public static bool TryParseSourceKey(string? sourceKey, out string providerIdentity, out string containerId)
+    {
+        providerIdentity = "";
+        containerId = "";
+        if (string.IsNullOrEmpty(sourceKey) || sourceKey.Length > 320) return false;
+        var slash = sourceKey.IndexOf('/');
+        if (slash <= 0 || slash == sourceKey.Length - 1 || sourceKey.IndexOf('/', slash + 1) >= 0) return false;
+        var provider = sourceKey[..slash];
+        var container = sourceKey[(slash + 1)..];
+        var at = provider.LastIndexOf('@');
+        if (at <= 0 || at == provider.Length - 1) return false;
+        var pkg = provider[..at];
+        var fp = provider[(at + 1)..];
+        if (!WiringConsent.Identity(provider) || !Hex(fp)) return false;
+        if (pkg.Length is 0 or > 128 || !pkg.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
+            return false;
+        if (container.Length is 0 or > 128 || container is "." or ".." ||
+            !container.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or ':'))
+            return false;
+        providerIdentity = provider;
+        containerId = container;
+        return true;
+    }
+
     /// <summary>R-36 (delivers). Checked again when the result comes back: the same consent, usable now, and
     /// both sides still the generation that was accepted.</summary>
     public static bool Delivers(WiringNode user, WiringNode provider, WiringLedger ledger, WiringCall call) =>
@@ -239,6 +305,14 @@ public static class Wiring
                 if (user.Capabilities.Except(c.UserCapabilities).ToArray() is { Length: > 0 } more) Add("user","capabilities",more);
                 if (provider.Capabilities.Except(c.ProviderCapabilities).ToArray() is { Length: > 0 } wider) Add("provider","capabilities",wider);
                 if (user.Use(c.Interface)!.Scope.Except(c.Scope).ToArray() is { Length: > 0 } scope) Add("user","scope",scope);
+                if (AppNetworkPolicy.ComputeWidening(c.UserNetwork, user.Network) is { } userNet)
+                    Add("user", "network", SummarizeNetworkWidening(userNet));
+                if (AppNetworkPolicy.ComputeWidening(c.ProviderNetwork, provider.Network) is { } provNet)
+                    Add("provider", "network", SummarizeNetworkWidening(provNet));
+                if (AppAccountPolicy.ComputeAccountsWidening(c.UserAccounts, user.Accounts) is { } userAcc)
+                    Add("user", "accounts", SummarizeAccountWidening(userAcc));
+                if (AppAccountPolicy.ComputeAccountsWidening(c.ProviderAccounts, provider.Accounts) is { } provAcc)
+                    Add("provider", "accounts", SummarizeAccountWidening(provAcc));
                 break;
             case WiringStatus.Stopped:
                 foreach (var (side,node) in new[] { ("provider",provider),("user",user) })
@@ -248,4 +322,18 @@ public static class Wiring
         }
         return reasons.ToArray();
     }
+
+    private static string[] SummarizeNetworkWidening(NetworkWidening w) =>
+        w.AddedDestinations.Select(d => d.Origin)
+            .Concat(w.WidenedPaths.Select(p => p.Origin + " (" + string.Join(", ", p.AddedPaths) + ")"))
+            .Concat(w.AddedMethods.Select(m => m.Origin + " (" + string.Join(", ", m.AddedMethods) + ")"))
+            .Distinct(StringComparer.Ordinal).ToArray();
+
+    private static string[] SummarizeAccountWidening(AccountWidening w) =>
+        w.AddedSlots.Select(a => $"{a.Issuer} ({a.ClientId})")
+            .Concat(w.ChangedIdentities.Select(c => $"{c.SlotId}: {c.OldClientId} -> {c.NewClientId}"))
+            .Concat(w.WidenedScopes.Select(s => $"{s.SlotId} ({string.Join(", ", s.AddedScopes)})"))
+            .Concat(w.WidenedPaths.Select(p => $"{p.SlotId} ({string.Join(", ", p.AddedPaths)})"))
+            .Concat(w.AddedMethods.Select(m => $"{m.SlotId} ({string.Join(", ", m.AddedMethods)})"))
+            .Distinct(StringComparer.Ordinal).ToArray();
 }

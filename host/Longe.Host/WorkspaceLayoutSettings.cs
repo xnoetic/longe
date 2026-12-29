@@ -347,13 +347,13 @@ internal sealed class WorkspaceLayoutSettings(string home)
 
         var nextRevision = current.Corrupted ? 1 : current.Revision + 1;
         var payload = new LayoutDocumentWire(1, nextRevision, sanitized.ToArray());
-        var serialized = JsonSerializer.SerializeToUtf8Bytes(payload, DevelopmentProfile.Json);
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(payload, HostJsonContext.Strict.LayoutDocumentWire);
         if (serialized.Length > MaxBytes) throw new HostError("LIMIT", 413);
-        DevelopmentProfile.Store(dir, name, payload);
+        DevelopmentProfile.Store(dir, name, payload, HostJsonContext.Strict.LayoutDocumentWire);
         return new LayoutDocument(1, nextRevision, sanitized.ToArray(), 0, Corrupted: false);
     }
 
-    private sealed record LayoutDocumentWire(int Version, long Revision, LayoutEntry[] Entries);
+    internal sealed record LayoutDocumentWire(int Version, long Revision, LayoutEntry[] Entries);
 
     private static void EnsurePrivateDirectory(string path)
     {

@@ -14,6 +14,34 @@ namespace Longe.Agent;
 // - Model tools `save_memory`, `propose_memory`, `search_past_sessions`;
 // - Workbench memory management & pending-candidate operations guarded by Host IStorageGate.
 
+// Explicit wire records keep the same camel-case fields and omission of absent values under NativeAOT.
+internal sealed record MemoryEntryView(string MemoryId, string ScopeKind, string ScopeId, string Category,
+    string Content, string ContentSha256, bool Pinned, int PinOrder, string? SourceSessionId, long? SourceSeq,
+    string SensitivityLevel, bool AutoSaved, string TimeZoneId, OriginAnchorMetadata? OriginAnchors,
+    string Status, string? SupersededBy, string? ConsolidationBatchId, DateTimeOffset? ArchivedAtUtc,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc);
+internal sealed record MemoryProposalView(string CandidateId, string ScopeKind, string ScopeId, string Category,
+    string Content, string Reason, string SourceOriginKind, bool RequiresExternalOriginWarning,
+    string? ExternalOriginWarningText, string? SourceSessionId, string SensitivityLevel, string TimeZoneId,
+    OriginAnchorMetadata? OriginAnchors, DateTimeOffset ProposedAtUtc);
+internal sealed record ArchivedMemoryBatchView(string BatchId, DateTimeOffset ArchivedAtUtc, string? SupersededBy,
+    int Count, MemoryEntryView[] Items);
+internal sealed record MemoryListView(bool AutoSaveEnabled, bool SessionIncognito, bool CrossProjectArchiveSearch,
+    string ActiveScopeKind, string? ActiveScopeId, string? ActiveProjectName, int PinnedBytesUsed, int PinnedBytesLimit,
+    int CandidateQueueLimit, MemoryEntryView[] Memories, MemoryProposalView[] Candidates, ArchivedMemoryBatchView[] ArchivedBatches);
+internal sealed record MemorySettingsView(bool Ok, bool AutoSaveEnabled, bool CrossProjectArchiveSearch);
+internal sealed record MemoryMutationView(bool Ok, int? StatusCode = null, string? MemoryId = null,
+    string? CandidateId = null, string? ErrorCode = null, string? Error = null, MemoryEntryView? Memory = null);
+internal sealed record MemoryMarkdownView(bool Ok, string Format, string Content);
+internal sealed record MemoryExportView(bool Ok, string Format, DateTimeOffset ExportedAtUtc,
+    MemoryEntryView[] Memories, MemoryProposalView[] Candidates);
+internal sealed record ConsolidateMemoriesView(bool Ok, string? BatchId, int DeduplicatedCount, int MergedClusterCount,
+    int ExpiredStatusReminderCount, IReadOnlyList<string> ExpiredStatusMemoryIds, int SkippedHighSensitivityClusterCount,
+    string? ErrorCode, string? Error);
+internal sealed record RestoreMemoriesView(bool Ok, int RestoredCount, bool RequiresLifoPrecedingBatch,
+    string? BlockingLaterBatchId, bool RequiresManualDiffConfirmation, string? ModifiedProductSummary,
+    string? ErrorCode, string? Error);
+
 internal sealed record MemoryListInput(
     string? Session = null,
     string? Scope = null,
@@ -112,18 +140,21 @@ public sealed partial class AgentDesk
         model.Profile.Dialogue &&
         LocalAgents.Seat(s.Model) == null;
 
-    private MemoryProjectionResult? ProjectMemoryForJob(
-        Job job,
-        IReadOnlyList<MemorySnapshotRecord>? priorSnapshotsOverride = null,
-        SensitivityLevel? sessionWatermarkOverride = null)
+    private static bool AllowsMemoryEgress(Conversation session, IModel model) =>
+        SensitivityPolicy.AllowsEgress(session.WatermarkLevel, DesktopEgressTrustMapper.MaxAllowedSensitivity(model));
+
+    private static void RequireMemoryEgress(Conversation session, IModel model)
+    {
+        if (!AllowsMemoryEgress(session, model)) throw new DeskError("WATERMARK_EXCEEDED");
+    }
+
+    private MemoryProjectionResult? ProjectMemoryForJob(Job job)
     {
         var s = job.Session;
         if (job.Executor != "longe" || s.Tutorial || s.Incognito || LocalAgents.Seat(s.Model) != null)
             return null;
 
-        var effectiveMaxInput = job.Snapshot.Capacity > 0
-            ? Math.Min(job.Snapshot.MaxInput, Math.Max(0, job.Snapshot.Capacity - job.Snapshot.Reserve))
-            : job.Snapshot.MaxInput;
+        var effectiveMaxInput = EffectiveMaxInputOf(job.Snapshot);
 
         var targetMaxLevel = DesktopEgressTrustMapper.MaxAllowedSensitivity(job.Model);
         var partition = ActiveMemoryPartition(s);
@@ -132,50 +163,27 @@ public sealed partial class AgentDesk
             ActorPartition: partition,
             Mode: MemoryInjectionMode.NormalTurn,
             SessionIncognito: s.Incognito,
+            // Prepare may already be planning against the next summary while
+            // the durable sequence still points at an older compaction.
+            PlannedCompactionSummarySeq: job.PreTurnHistoryRows.FirstOrDefault() is { Kind: "summary" } summary
+                ? summary.Seq : null,
             CurrentTurnQuery: job.Question,
             EffectiveMaxInputBytes: effectiveMaxInput,
             TargetModelMaxLevel: targetMaxLevel,
-            PriorSnapshots: priorSnapshotsOverride ?? s.MemorySnapshots,
+            PriorSnapshots: s.MemorySnapshots,
             LastCompactionSummarySeq: s.LastSummarySeq,
             AsOfUtc: Now,
-            SessionWatermark: sessionWatermarkOverride ?? s.WatermarkLevel)).GetAwaiter().GetResult();
+            SessionWatermark: s.WatermarkLevel)).GetAwaiter().GetResult();
     }
 
-    private void ReprojectMemoryOnHandover(Job job)
+    // Reapply eviction and trust to the actual source at dispatch. Regenerate
+    // only history and the current question, never discard the in-turn suffix.
+    private void RefreshMemoryForDispatch(Job job)
     {
-        var s = job.Session;
-        if (job.Executor != "longe" || s.Tutorial || s.Incognito || LocalAgents.Seat(s.Model) != null)
-            return;
-
-        var newTargetMax = DesktopEgressTrustMapper.MaxAllowedSensitivity(job.Model);
-        var midTurnProgress = job.Messages.Count > job.HistoryPrefixCount;
-        var effectiveWatermark = midTurnProgress ? s.WatermarkLevel : job.PreTurnWatermark;
-
-        // D-107 #1: Reject failover to a lower-trust source once prior turns or mid-turn steps already carry higher sensitivity.
-        if (effectiveWatermark > newTargetMax)
-            throw new DeskError("WATERMARK_EXCEEDED");
-
         if (job.MemoryProjection is null) return;
-
-        // Rebuild ONLY the prefix [0..HistoryPrefixCount) from PreTurnHistoryRows + snapshots <= TurnStartSeq,
-        // preserving any in-turn assistant/tool messages [HistoryPrefixCount..] and never duplicating job.Question.
-        var suffix = job.Messages.Skip(job.HistoryPrefixCount).ToList();
-        var preTurnSnapshots = s.MemorySnapshots.Where(snap => snap.SequenceNumber <= job.TurnStartSeq).ToArray();
-        job.MemoryProjection = ProjectMemoryForJob(job, preTurnSnapshots, effectiveWatermark);
-
-        job.Messages.Clear();
-        job.Messages.AddRange(BuildHistoryLinesWithMemorySnapshots(
-            job.PreTurnHistoryRows,
-            job.MemoryProjection,
-            job.Question,
-            job.Files,
-            tagSourceSeq: job.MemoryToolsEnabled,
-            currentAcceptedSeq: job.AcceptedUserSeq,
-            session: s));
-        InsertReferences(job);
-        Materialize(job);
-        job.HistoryPrefixCount = job.Messages.Count;
-        if (suffix.Count > 0) job.Messages.AddRange(suffix);
+        var suffix = job.Messages.Skip(job.HistoryPrefixCount).ToArray();
+        SetHistory(job, job.PreTurnHistoryRows);
+        job.Messages.AddRange(suffix);
     }
 
     private static bool IsGenuineUserTypedEntry(Conversation? session, long seq)
@@ -265,6 +273,7 @@ public sealed partial class AgentDesk
                 Task: job.Id,
                 Generation: binding.Generation,
                 Watermark: proj.HighestInjectedSensitivity,
+                MemoryAnchorSeq: job.AcceptedUserSeq,
                 MemorySnapshot: proj.NewPinnedSnapshotRefs.ToArray()));
             watermarkPersisted = true;
         }
@@ -276,6 +285,7 @@ public sealed partial class AgentDesk
                 Task: job.Id,
                 Generation: binding.Generation,
                 Watermark: proj.HighestInjectedSensitivity,
+                MemoryAnchorSeq: job.AcceptedUserSeq,
                 MemorySnapshot: proj.NewRecallSnapshotRefs.ToArray()));
             watermarkPersisted = true;
         }
@@ -289,8 +299,9 @@ public sealed partial class AgentDesk
                 Watermark: proj.HighestInjectedSensitivity));
         }
 
-        if (proj.SkippedHighSensitivityCount > 0)
+        if (proj.SkippedHighSensitivityCount > 0 && proj.SkippedHighSensitivityCount != job.MemorySkipCount)
         {
+            job.MemorySkipCount = proj.SkippedHighSensitivityCount;
             log.Append(s, new Note(
                 "memoryNotice",
                 Text: $"本次因当前模型信任级别限制，少带了 {proj.SkippedHighSensitivityCount} 条较高敏感级别的记忆。",
@@ -305,7 +316,7 @@ public sealed partial class AgentDesk
         string[] sessionIds;
         lock (sync)
         {
-            sessionIds = log.List();
+            sessionIds = log.List().Where(id => !log.IsDeletionReserved(id)).ToArray();
         }
 
         // Read past session journals outside `sync` using a read-only Journal instance so disk I/O
@@ -501,14 +512,12 @@ public sealed partial class AgentDesk
                 }
             }
 
-            return JsonSerializer.Serialize(new
-            {
-                ok = outcome.Succeeded,
-                statusCode = outcome.StatusCode,
-                memoryId = outcome.Memory?.MemoryId,
-                errorCode = outcome.ErrorCode,
-                error = outcome.ErrorMessage
-            }, CoreDigest.Json);
+            return JsonSerializer.Serialize(new MemoryMutationView(
+                Ok: outcome.Succeeded,
+                StatusCode: outcome.StatusCode,
+                MemoryId: outcome.Memory?.MemoryId,
+                ErrorCode: outcome.ErrorCode,
+                Error: outcome.ErrorMessage), AgentJsonContext.Strict.MemoryMutationView);
         }
 
         if (call.Name == DesktopMemoryTools.ProposeMemory)
@@ -603,14 +612,12 @@ public sealed partial class AgentDesk
                 }
             }
 
-            return JsonSerializer.Serialize(new
-            {
-                ok = outcome.Succeeded,
-                statusCode = outcome.StatusCode,
-                candidateId = outcome.Candidate?.CandidateId,
-                errorCode = outcome.ErrorCode,
-                error = outcome.ErrorMessage
-            }, CoreDigest.Json);
+            return JsonSerializer.Serialize(new MemoryMutationView(
+                Ok: outcome.Succeeded,
+                StatusCode: outcome.StatusCode,
+                CandidateId: outcome.Candidate?.CandidateId,
+                ErrorCode: outcome.ErrorCode,
+                Error: outcome.ErrorMessage), AgentJsonContext.Strict.MemoryMutationView);
         }
 
         await Task.CompletedTask;
@@ -663,32 +670,28 @@ public sealed partial class AgentDesk
         var batches = archivedList
             .Where(m => !string.IsNullOrWhiteSpace(m.ConsolidationBatchId))
             .GroupBy(m => m.ConsolidationBatchId!, StringComparer.Ordinal)
-            .Select(g => new
-            {
-                batchId = g.Key,
-                archivedAtUtc = g.Max(x => x.ArchivedAtUtc ?? x.UpdatedAtUtc),
-                supersededBy = g.First().SupersededBy,
-                count = g.Count(),
-                items = g.Select(FormatMemoryDto).ToArray()
-            })
-            .OrderByDescending(b => b.archivedAtUtc)
+            .Select(g => new ArchivedMemoryBatchView(
+                BatchId: g.Key,
+                ArchivedAtUtc: g.Max(x => x.ArchivedAtUtc ?? x.UpdatedAtUtc),
+                SupersededBy: g.First().SupersededBy,
+                Count: g.Count(),
+                Items: g.Select(FormatMemoryDto).ToArray()))
+            .OrderByDescending(b => b.ArchivedAtUtc)
             .ToArray();
 
-        return new
-        {
-            autoSaveEnabled = settings.AutoSaveEnabled,
-            sessionIncognito = s?.Incognito ?? false,
-            crossProjectArchiveSearch = s?.CrossProjectArchiveSearch ?? false,
-            activeScopeKind = activePartition.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
-            activeScopeId = activePartition.NormalizedScopeId,
-            activeProjectName = s?.Project,
-            pinnedBytesUsed = pinnedBytes,
-            pinnedBytesLimit = MemoryPolicyDecisions.PinnedCoreMaxBytes,
-            candidateQueueLimit = MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit,
-            memories = filtered.Select(FormatMemoryDto).ToArray(),
-            candidates = candidates.Select(FormatCandidateDto).ToArray(),
-            archivedBatches = batches
-        };
+        return new MemoryListView(
+            AutoSaveEnabled: settings.AutoSaveEnabled,
+            SessionIncognito: s?.Incognito ?? false,
+            CrossProjectArchiveSearch: s?.CrossProjectArchiveSearch ?? false,
+            ActiveScopeKind: activePartition.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
+            ActiveScopeId: activePartition.NormalizedScopeId,
+            ActiveProjectName: s?.Project,
+            PinnedBytesUsed: pinnedBytes,
+            PinnedBytesLimit: MemoryPolicyDecisions.PinnedCoreMaxBytes,
+            CandidateQueueLimit: MemoryPolicyDecisions.DefaultPartitionCandidateQueueLimit,
+            Memories: filtered.Select(FormatMemoryDto).ToArray(),
+            Candidates: candidates.Select(FormatCandidateDto).ToArray(),
+            ArchivedBatches: batches);
     }
 
     private object MemorySave(MemorySaveInput input)
@@ -712,7 +715,7 @@ public sealed partial class AgentDesk
                 {
                     log.Append(s, new Note("memoryScope", input.CrossProjectArchiveSearch.Value ? "cross" : "project"));
                 }
-                return new { ok = true, autoSaveEnabled = updated.AutoSaveEnabled, crossProjectArchiveSearch = s?.CrossProjectArchiveSearch ?? false };
+                return new MemorySettingsView(Ok: true, AutoSaveEnabled: updated.AutoSaveEnabled, CrossProjectArchiveSearch: s?.CrossProjectArchiveSearch ?? false);
             }
 
             case "create":
@@ -759,9 +762,9 @@ public sealed partial class AgentDesk
                     CreatedAtUtc: Now,
                     UpdatedAtUtc: Now);
                 if (record.Pinned && WouldExceedPinnedBudget(activePartition, record))
-                    return new { ok = false, errorCode = "PINNED_BUDGET_EXCEEDED", error = "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。" };
+                    return new MemoryMutationView(Ok: false, ErrorCode: "PINNED_BUDGET_EXCEEDED", Error: "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。");
                 Memory.Store.CreateMemoryAsync(record).GetAwaiter().GetResult();
-                return new { ok = true, memory = FormatMemoryDto(record) };
+                return new MemoryMutationView(Ok: true, Memory: FormatMemoryDto(record));
             }
 
             case "update":
@@ -769,6 +772,8 @@ public sealed partial class AgentDesk
                 if (string.IsNullOrWhiteSpace(input.MemoryId)) throw new DeskError("BAD_INPUT");
                 var existing = Memory.Store.GetMemoryByIdAsync(input.MemoryId).GetAwaiter().GetResult()
                     ?? throw new DeskError("NO_SESSION");
+                if (existing.Status != MemoryLifecycleStatus.Active)
+                    return new MemoryMutationView(Ok: false, ErrorCode: "MEMORY_ARCHIVED", Error: "归档记忆只读，请先还原整理批次。");
                 var nextContent = input.Content != null ? Wire.Plain(input.Content, 8000).Trim() : existing.Content;
                 var nextCategory = input.Category != null
                     ? DesktopMemoryTools.ParseCategory(input.Category, existing.Category)
@@ -779,12 +784,10 @@ public sealed partial class AgentDesk
                     : existing.SensitivityLevel;
                 // D-107 #3: Editing a committed memory cannot lower its sensitivity level.
                 if (!MemoryPolicyDecisions.CanEditSensitivity(existing.SensitivityLevel, nextSens))
-                    return new
-                    {
-                        ok = false,
-                        errorCode = MemoryPolicyDecisions.ErrorSensitivityDowngradeDenied,
-                        error = "已提交的高敏记忆不可在原地降敏；如需降敏，请彻底删除该条目后重新创建。"
-                    };
+                    return new MemoryMutationView(
+                        Ok: false,
+                        ErrorCode: MemoryPolicyDecisions.ErrorSensitivityDowngradeDenied,
+                        Error: "已提交的高敏记忆不可在原地降敏；如需降敏，请彻底删除该条目后重新创建。");
 
                 var anchorsJson = existing.OriginAnchorsJson;
                 var tz = existing.TimeZoneId;
@@ -817,9 +820,10 @@ public sealed partial class AgentDesk
                     UpdatedAtUtc = nextUpdatedAt
                 };
                 if (updated.Pinned && WouldExceedPinnedBudget(activePartition, updated))
-                    return new { ok = false, errorCode = "PINNED_BUDGET_EXCEEDED", error = "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。" };
-                Memory.Store.UpdateMemoryAsync(updated).GetAwaiter().GetResult();
-                return new { ok = true, memory = FormatMemoryDto(updated) };
+                    return new MemoryMutationView(Ok: false, ErrorCode: "PINNED_BUDGET_EXCEEDED", Error: "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。");
+                if (Memory.Store.UpdateMemoryAsync(updated, expectedUpdatedAt: existing.UpdatedAtUtc).GetAwaiter().GetResult() is null)
+                    return new MemoryMutationView(Ok: false, ErrorCode: "MEMORY_CHANGED", Error: "记忆已更改，请刷新后重试。");
+                return new MemoryMutationView(Ok: true, Memory: FormatMemoryDto(updated));
             }
 
             case "promote":
@@ -866,7 +870,7 @@ public sealed partial class AgentDesk
                         CreatedAtUtc: Now,
                         UpdatedAtUtc: Now);
                     if (WouldExceedPinnedBudget(actorForPromote, previewRecord))
-                        return new { ok = false, errorCode = "PINNED_BUDGET_EXCEEDED", error = "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。" };
+                        return new MemoryMutationView(Ok: false, ErrorCode: "PINNED_BUDGET_EXCEEDED", Error: "置顶核心记忆超出 2 KiB 上限，请取消其他置顶或精简内容后再置顶。");
                 }
 
                 var outcome = Memory.ProvenanceGate.PromoteCandidateAsync(new PromoteCandidateRequest(
@@ -882,8 +886,8 @@ public sealed partial class AgentDesk
                     TimeZoneId: input.TimeZoneId)).GetAwaiter().GetResult();
 
                 if (!outcome.Succeeded)
-                    return new { ok = false, statusCode = outcome.StatusCode, errorCode = outcome.ErrorCode, error = outcome.ErrorMessage };
-                return new { ok = true, memory = FormatMemoryDto(outcome.Memory!) };
+                    return new MemoryMutationView(Ok: false, StatusCode: outcome.StatusCode, ErrorCode: outcome.ErrorCode, Error: outcome.ErrorMessage);
+                return new MemoryMutationView(Ok: true, Memory: FormatMemoryDto(outcome.Memory!));
             }
 
             default:
@@ -901,20 +905,20 @@ public sealed partial class AgentDesk
             {
                 if (string.IsNullOrWhiteSpace(input.MemoryId)) throw new DeskError("BAD_INPUT");
                 var existing = Memory.Store.GetMemoryByIdAsync(input.MemoryId).GetAwaiter().GetResult();
-                if (existing is null) return new { ok = false, errorCode = "MEMORY_NOT_FOUND" };
+                if (existing is null) return new MemoryMutationView(Ok: false, ErrorCode: "MEMORY_NOT_FOUND");
                 var owner = existing.ToPartition(MemoryHostKind.Desktop);
                 var outcome = Memory.ProvenanceGate.UndoOrDeleteMemoryAsync(owner, input.MemoryId).GetAwaiter().GetResult();
-                return new { ok = outcome.Succeeded, memoryId = input.MemoryId, errorCode = outcome.ErrorCode };
+                return new MemoryMutationView(Ok: outcome.Succeeded, MemoryId: input.MemoryId, ErrorCode: outcome.ErrorCode);
             }
 
             case "ignore":
             {
                 if (string.IsNullOrWhiteSpace(input.CandidateId)) throw new DeskError("BAD_INPUT");
                 var existing = Memory.Store.GetCandidateByIdAsync(input.CandidateId).GetAwaiter().GetResult();
-                if (existing is null) return new { ok = false, errorCode = "CANDIDATE_NOT_FOUND" };
+                if (existing is null) return new MemoryMutationView(Ok: false, ErrorCode: "CANDIDATE_NOT_FOUND");
                 var owner = existing.ToPartition(MemoryHostKind.Desktop);
                 var outcome = Memory.ProvenanceGate.IgnoreCandidateAsync(owner, input.CandidateId, MemoryPromoteActor.UserExplicit).GetAwaiter().GetResult();
-                return new { ok = outcome.Succeeded, candidateId = input.CandidateId, errorCode = outcome.ErrorCode };
+                return new MemoryMutationView(Ok: outcome.Succeeded, CandidateId: input.CandidateId, ErrorCode: outcome.ErrorCode);
             }
 
             default:
@@ -941,62 +945,14 @@ public sealed partial class AgentDesk
                     var sb = new StringBuilder("# Longe 个人记忆导出\n\n");
                     foreach (var m in all.Where(x => x.Status == MemoryLifecycleStatus.Active))
                         sb.Append(MemoryPromptProjector.FormatMemoryLine(m));
-                    return new { ok = true, format = "markdown", content = sb.ToString() };
+                    return new MemoryMarkdownView(Ok: true, Format: "markdown", Content: sb.ToString());
                 }
-                return new
-                {
-                    ok = true,
-                    format = "json",
-                    exportedAtUtc = Now,
-                    memories = all.Select(FormatMemoryDto).ToArray(),
-                    candidates = candidates.Select(FormatCandidateDto).ToArray()
-                };
-            }
-
-            case "consolidate":
-            {
-                binding.Space.RequireChange();
-                // Purge expired 30-day soft archives opportunistically on user-initiated consolidation (R-7 §3).
-                Memory.Store.PurgeExpiredArchivesAsync(Now.AddDays(-MemoryPolicyDecisions.SoftArchiveRetentionDays)).GetAwaiter().GetResult();
-
-                var target = string.Equals(input.ScopeKind, "project", StringComparison.OrdinalIgnoreCase) &&
-                             !string.IsNullOrWhiteSpace(input.ScopeId)
-                    ? MemoryPartition.ForDesktopProject(DesktopMemoryEngine.LocalProfileId, input.ScopeId.Trim())
-                    : string.Equals(input.ScopeKind, "global", StringComparison.OrdinalIgnoreCase)
-                        ? MemoryPartition.ForDesktopGlobal(DesktopMemoryEngine.LocalProfileId)
-                        : activePartition;
-
-                // D-107 #5 / A-11: Phase 2 conflict consolidation runs ONLY on explicit user "整理记忆",
-                // gated strictly by the active dialogue model's EgressTrustLevel.
-                IModel? consolidationModel = s != null && !s.Tutorial && !s.Incognito ? Resolve(s) : null;
-                if (consolidationModel != null && (!consolidationModel.Profile.Dialogue || LocalAgents.Seat(consolidationModel.Selection) != null))
-                    consolidationModel = null;
-
-                var consolidator = consolidationModel != null
-                    ? Memory.CreateConsolidator(new DesktopMemoryClusterMerger(consolidationModel, s?.Id ?? "consolidate"))
-                    : Memory.Consolidator;
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-                var result = consolidator.ConsolidateAsync(new ConsolidationRequest(
-                    ActorPartition: target,
-                    TargetPartition: target,
-                    SessionIncognito: s?.Incognito ?? false,
-                    AllowModelAssistedMerge: consolidationModel != null,
-                    ConsolidatorModelMaxSensitivity: consolidationModel != null
-                        ? DesktopEgressTrustMapper.MaxAllowedSensitivity(consolidationModel)
-                        : SensitivityLevel.Public,
-                    AsOfUtc: Now), cts.Token).GetAwaiter().GetResult();
-                return new
-                {
-                    ok = result.Succeeded,
-                    batchId = result.BatchId,
-                    deduplicatedCount = result.DeduplicatedCount,
-                    mergedClusterCount = result.MergedClusterCount,
-                    expiredStatusReminderCount = result.ExpiredStatusReminderCount,
-                    expiredStatusMemoryIds = result.ExpiredStatusMemoryIds,
-                    skippedHighSensitivityClusterCount = result.SkippedHighSensitivityClusterCount,
-                    errorCode = result.ErrorCode,
-                    error = result.ErrorMessage
-                };
+                return new MemoryExportView(
+                    Ok: true,
+                    Format: "json",
+                    ExportedAtUtc: Now,
+                    Memories: all.Select(FormatMemoryDto).ToArray(),
+                    Candidates: candidates.Select(FormatCandidateDto).ToArray());
             }
 
             case "restore":
@@ -1015,17 +971,15 @@ public sealed partial class AgentDesk
                     ActorPartition: restorePartition,
                     BatchId: input.BatchId,
                     UserConfirmedModifiedProductDiff: input.ConfirmModifiedDiff)).GetAwaiter().GetResult();
-                return new
-                {
-                    ok = res.Succeeded,
-                    restoredCount = res.RestoredCount,
-                    requiresLifoPrecedingBatch = res.RequiresLifoPrecedingBatch,
-                    blockingLaterBatchId = res.BlockingLaterBatchId,
-                    requiresManualDiffConfirmation = res.RequiresManualDiffConfirmation,
-                    modifiedProductSummary = res.ModifiedProductSummary,
-                    errorCode = res.ErrorCode,
-                    error = res.ErrorMessage
-                };
+                return new RestoreMemoriesView(
+                    Ok: res.Succeeded,
+                    RestoredCount: res.RestoredCount,
+                    RequiresLifoPrecedingBatch: res.RequiresLifoPrecedingBatch,
+                    BlockingLaterBatchId: res.BlockingLaterBatchId,
+                    RequiresManualDiffConfirmation: res.RequiresManualDiffConfirmation,
+                    ModifiedProductSummary: res.ModifiedProductSummary,
+                    ErrorCode: res.ErrorCode,
+                    Error: res.ErrorMessage);
             }
 
             default:
@@ -1053,21 +1007,14 @@ public sealed partial class AgentDesk
         return CoreDigest.Utf8ByteCount(rendered) > MemoryPolicyDecisions.PinnedCoreMaxBytes;
     }
 
-    private object ProjectMemorySummaryForSnapshot(Conversation s)
+    private MemorySnapshotView ProjectMemorySummaryForSnapshot(Conversation s)
     {
         var active = ActiveMemoryPartition(s);
         var settings = Memory.Store.GetSettings(DesktopMemoryEngine.LocalProfileId);
         var pendingCount = Memory.Store.ListCandidatesAsync(active, includeAllDesktopScopes: true).GetAwaiter().GetResult().Count;
-        return new
-        {
-            incognito = s.Incognito,
-            autoSaveEnabled = settings.AutoSaveEnabled,
-            crossProjectArchiveSearch = s.CrossProjectArchiveSearch,
-            watermark = s.WatermarkLevel.ToString(),
-            pendingCandidateCount = pendingCount,
-            activeScopeKind = active.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
-            activeScopeId = active.NormalizedScopeId
-        };
+        return new MemorySnapshotView(s.Incognito, settings.AutoSaveEnabled, s.CrossProjectArchiveSearch,
+            s.WatermarkLevel.ToString(), pendingCount, active.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
+            active.NormalizedScopeId);
     }
 
     private Conversation? TryReadSession(string sessionId)
@@ -1079,55 +1026,51 @@ public sealed partial class AgentDesk
     private static SensitivityLevel ParseSensitivityOrDefault(string? raw, SensitivityLevel fallback) =>
         SensitivityPolicy.TryParseTag(raw) ?? fallback;
 
-    private static object FormatMemoryDto(MemoryRecord m) => new
-    {
-        memoryId = m.MemoryId,
-        scopeKind = m.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
-        scopeId = m.ScopeId,
-        category = m.Category.ToString().ToLowerInvariant(),
-        content = m.Content,
-        contentSha256 = m.ContentSha256,
-        pinned = m.Pinned,
-        pinOrder = m.PinOrder,
-        sourceSessionId = m.SourceSessionId,
-        sourceSeq = m.SourceSeq,
-        sensitivityLevel = m.SensitivityLevel.ToString(),
-        autoSaved = m.AutoSaved,
-        timeZoneId = m.TimeZoneId,
-        originAnchors = OriginAnchorMetadata.TryParseJson(m.OriginAnchorsJson),
-        status = m.Status switch
+    private static MemoryEntryView FormatMemoryDto(MemoryRecord m) => new MemoryEntryView(
+        MemoryId: m.MemoryId,
+        ScopeKind: m.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
+        ScopeId: m.ScopeId,
+        Category: m.Category.ToString().ToLowerInvariant(),
+        Content: m.Content,
+        ContentSha256: m.ContentSha256,
+        Pinned: m.Pinned,
+        PinOrder: m.PinOrder,
+        SourceSessionId: m.SourceSessionId,
+        SourceSeq: m.SourceSeq,
+        SensitivityLevel: m.SensitivityLevel.ToString(),
+        AutoSaved: m.AutoSaved,
+        TimeZoneId: m.TimeZoneId,
+        OriginAnchors: OriginAnchorMetadata.TryParseJson(m.OriginAnchorsJson),
+        Status: m.Status switch
         {
             MemoryLifecycleStatus.ArchivedSuperseded => "archived_superseded",
             MemoryLifecycleStatus.PendingCandidate => "pending_candidate",
             _ => "active"
         },
-        supersededBy = m.SupersededBy,
-        consolidationBatchId = m.ConsolidationBatchId,
-        archivedAtUtc = m.ArchivedAtUtc,
-        createdAtUtc = m.CreatedAtUtc,
-        updatedAtUtc = m.UpdatedAtUtc
-    };
+        SupersededBy: m.SupersededBy,
+        ConsolidationBatchId: m.ConsolidationBatchId,
+        ArchivedAtUtc: m.ArchivedAtUtc,
+        CreatedAtUtc: m.CreatedAtUtc,
+        UpdatedAtUtc: m.UpdatedAtUtc);
 
-    private static object FormatCandidateDto(MemoryCandidateRecord c) => new
-    {
-        candidateId = c.CandidateId,
-        scopeKind = c.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
-        scopeId = c.ScopeId,
-        category = c.Category.ToString().ToLowerInvariant(),
-        content = c.Content,
-        reason = c.Reason,
-        sourceOriginKind = c.SourceOriginKind switch
+    private static MemoryProposalView FormatCandidateDto(MemoryCandidateRecord c) => new MemoryProposalView(
+        CandidateId: c.CandidateId,
+        ScopeKind: c.ScopeKind == MemoryScopeKind.Project ? "project" : "global",
+        ScopeId: c.ScopeId,
+        Category: c.Category.ToString().ToLowerInvariant(),
+        Content: c.Content,
+        Reason: c.Reason,
+        SourceOriginKind: c.SourceOriginKind switch
         {
             MemorySourceOriginKind.ToolOrExternal => "tool_or_external",
             MemorySourceOriginKind.Mixed => "mixed",
             _ => "user_multi_turn"
         },
-        requiresExternalOriginWarning = c.RequiresExternalOriginWarning,
-        externalOriginWarningText = c.RequiresExternalOriginWarning ? MemoryPolicyDecisions.ExternalOriginWarningText : null,
-        sourceSessionId = c.SourceSessionId,
-        sensitivityLevel = c.SensitivityLevel.ToString(),
-        timeZoneId = c.TimeZoneId,
-        originAnchors = OriginAnchorMetadata.TryParseJson(c.OriginAnchorsJson),
-        proposedAtUtc = c.ProposedAtUtc
-    };
+        RequiresExternalOriginWarning: c.RequiresExternalOriginWarning,
+        ExternalOriginWarningText: c.RequiresExternalOriginWarning ? MemoryPolicyDecisions.ExternalOriginWarningText : null,
+        SourceSessionId: c.SourceSessionId,
+        SensitivityLevel: c.SensitivityLevel.ToString(),
+        TimeZoneId: c.TimeZoneId,
+        OriginAnchors: OriginAnchorMetadata.TryParseJson(c.OriginAnchorsJson),
+        ProposedAtUtc: c.ProposedAtUtc);
 }

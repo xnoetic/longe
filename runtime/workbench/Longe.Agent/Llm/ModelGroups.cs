@@ -225,13 +225,26 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
     internal IReadOnlyList<RouteModel> Active=>active ?? sources;
     internal IReadOnlyList<string> Efforts=>ModelGroup.Efforts.Where(e=>sources.Any(s=>s.SupportsEffort(e))).ToArray();
     internal string Destination=>string.Join("、",sources.Select(s=>s.Profile.Destination).Distinct());
+    private static int MaxImageDimensionOf(IReadOnlyList<RouteModel> active,IReadOnlyList<RouteModel> all,
+        ProviderHub hub,bool forNew)
+    {
+        var ready=active.Where(s=>s.Profile.Images && hub.BlockOf(s)==null && (!forNew || !hub.IsDisabled(s))).ToArray();
+        if (ready.Length>0) return ready.Max(s=>s.Profile.MaxImageDimension);
+        var activeVision=active.Where(s=>s.Profile.Images).ToArray();
+        if (activeVision.Length>0) return activeVision.Max(s=>s.Profile.MaxImageDimension);
+        var allVision=all.Where(s=>s.Profile.Images).ToArray();
+        return allVision.Length>0 ? allVision.Max(s=>s.Profile.MaxImageDimension) : Attachments.DefaultMaxImageDimension;
+    }
+
     public ModelProfile Profile=>new(group.ModelId,group.Name,Destination,true,
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.Capacity),
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.Reserve),true,
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.MaxInput),
         // A route offers the two dialogue tools and images when every source it can reach does.
         sources.Count>0 && sources.All(s=>s.Profile.Dialogue),
-        sources.Count>0 && sources.All(s=>s.Profile.Images));
+        sources.Count>0 && sources.All(s=>s.Profile.Images),
+        MaxImageDimension:MaxImageDimensionOf(Active,sources,hub,forNew),
+        DynamicOutputCeiling:sources.Count>0 && sources.All(s=>s.Profile.DynamicOutputCeiling));
     public void Check(string session,string? task)
     {
         if (ForNew && !hub.IsOffered(this) || !Active.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");
@@ -251,6 +264,7 @@ internal sealed class GroupTask : IModel
     private readonly ModelGroup group;
     private readonly string selection;
     private readonly string? effort;
+    private readonly int requiredImageDimension;
     private readonly IReadOnlyList<RouteModel> sources;
     private readonly object gate=new();
     private readonly HashSet<string> tried=new(StringComparer.Ordinal);
@@ -262,10 +276,10 @@ internal sealed class GroupTask : IModel
     private static readonly string[] RefusalMovable=["AUTH","FORBIDDEN","MODEL"];
 
     internal GroupTask(ProviderHub hub,string selection,ModelGroup group,IReadOnlyList<RouteModel> sources,
-        RouteModel first,string? effort=null,Action? onCommit=null)
+        RouteModel first,string? effort=null,Action? onCommit=null,int requiredImageDimension=0)
     {
-        (this.hub,this.selection,this.group,this.sources,current,this.effort,this.onCommit)=
-            (hub,selection,group,sources,first,effort,onCommit);
+        (this.hub,this.selection,this.group,this.sources,current,this.effort,this.onCommit,this.requiredImageDimension)=
+            (hub,selection,group,sources,first,effort,onCommit,requiredImageDimension);
         tried.Add(first.Id);
     }
 
@@ -287,6 +301,7 @@ internal sealed class GroupTask : IModel
     public ModelProfile Profile=>Current.Profile with {Label=Current.Profile.Label+" · 经「"+group.Name+"」"};
     public bool AllowRetry=>Current.AllowRetry;
     public int MaxRetries=>Current.MaxRetries;
+    public void Preflight(Turn turn)=>Current.Preflight(turn);
     public int Measure(Turn turn)=>Current.Measure(turn);
 
     public void Check(string session,string? task)
@@ -308,10 +323,11 @@ internal sealed class GroupTask : IModel
         if (!group.AutoSwitch) return false;
         lock (gate)
         {
-            var left=sources.Where(s=>!tried.Contains(s.Id) && hub.BlockOf(s)==null && (turn==null || Fits(s,turn))).ToArray();
+            var left=sources.Where(s=>!tried.Contains(s.Id) && hub.BlockOf(s)==null &&
+                (turn==null ? ImageFits(s,requiredImageDimension) : Fits(s,turn))).ToArray();
             // D-66: a disabled source gets no new routing, not even as a fallback. Finding none is not final:
             // a source may only be resting, or too small for this one request, and `tried` already ends the loop.
-            if (hub.Choose(group,left,null,0,effort) is not { } next) return false;
+            if (hub.Choose(group,left,null,0,effort,requiredImageDimension) is not { } next) return false;
             var before=current;
             tried.Add(next.Id);
             current=next;
@@ -322,14 +338,27 @@ internal sealed class GroupTask : IModel
         }
     }
 
+    private static bool ImageFits(RouteModel model,int requiredImageDimension)=>
+        requiredImageDimension<=0 || (model.Profile.Images &&
+            (model.Profile.MaxImageDimension<=0 || requiredImageDimension<=model.Profile.MaxImageDimension));
+
     private static bool Fits(RouteModel model,Turn turn)
     {
-        if (!model.Profile.Images && turn.Messages.Any(m=>m.Files is {Length:>0})) return false;
+        if (turn.Messages.Any(m=>m.Files is {Length:>0}))
+        {
+            if (!model.Profile.Images) return false;
+            // D-114 (#304): Every attached image in the turn must fit the candidate source's single-side limit.
+            var limit=model.Profile.MaxImageDimension;
+            if (limit>0 && turn.Messages.SelectMany(m=>m.Files ?? [])
+                .Any(f=>f.Data is {Length:>0} data && Attachments.MaxDimension(data)>limit))
+                return false;
+        }
         // R-10. Measure against scrubbed history so another provider's private reasoning format never leaks across protocols.
         var clean=turn.Messages.Any(m=>m.PrivateReasoning!=null) ?
             turn with {Messages=turn.Messages.Select(m=>m with {PrivateReasoning=null}).ToArray()} : turn;
-        var bytes=model.Measure(clean);
-        return bytes>=0 && bytes<=model.Profile.MaxInput && (long)bytes+model.Profile.Reserve<=model.Profile.Capacity;
+        var estimated=model.Measure(clean);
+        return Longe.Agent.Core.ContextBudgetCore.EvaluateProfile(model.Profile.Capacity,model.Profile.Reserve,
+            model.Profile.MaxInput,model.Profile.DynamicOutputCeiling,estimated).Fits;
     }
 
     /// <summary>The unrecorded hand-over, once. The caller drops the former model's private state (R-10).</summary>

@@ -401,7 +401,7 @@ public sealed class RearviewLedger : IDisposable
     public static readonly TimeSpan DefaultOpenChainTimeout = TimeSpan.FromMinutes(60);
     private const int MaxOpenTrails = 1024;
 
-    private sealed class WireRow
+    internal sealed class WireRow
     {
         [JsonPropertyName("t")] public string? T { get; set; }
         [JsonPropertyName("id")] public string? Id { get; set; }
@@ -458,11 +458,11 @@ public sealed class RearviewLedger : IDisposable
         }
     }
 
-    private static readonly JsonSerializerOptions WireJson = new()
+    private static readonly CoreJsonContext WireJson = new(new JsonSerializerOptions
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNameCaseInsensitive = false
-    };
+    });
 
     private readonly string directory;
     private readonly StorageHealth? storage;
@@ -674,7 +674,7 @@ public sealed class RearviewLedger : IDisposable
             SessionId = entry.SessionId,
             OperationId = entry.OperationId
         };
-        var line = JsonSerializer.SerializeToUtf8Bytes(wire, WireJson);
+        var line = JsonSerializer.SerializeToUtf8Bytes(wire, WireJson.WireRow);
         var payload = new byte[line.Length + 1];
         line.CopyTo(payload, 0);
         payload[^1] = (byte)'\n';
@@ -712,7 +712,7 @@ public sealed class RearviewLedger : IDisposable
         if (string.IsNullOrWhiteSpace(line) || line.Length > 4096) return null;
         try
         {
-            var wire = JsonSerializer.Deserialize<WireRow>(line, WireJson);
+            var wire = JsonSerializer.Deserialize(line, WireJson.WireRow);
             if (wire is null) return null;
             var minute = RearviewRules.NormalizeMinute(wire.T);
             var mark = RearviewRules.ParseMark(wire.Mark);

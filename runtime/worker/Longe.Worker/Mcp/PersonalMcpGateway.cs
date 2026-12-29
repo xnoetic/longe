@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
 using Longe.Worker.ControlPlane;
@@ -81,7 +82,8 @@ public sealed record PersonalMcpInvokeResult(
     string ToolName,
     string Output,
     bool UntrustedExternalData,
-    string? ErrorCode = null);
+    string? ErrorCode = null,
+    [property: JsonIgnore] string? RawText = null);
 
 public sealed class PersonalMcpGateway(
     IWorkerStore store,
@@ -625,8 +627,8 @@ public sealed class PersonalMcpGateway(
                 var result = await session.CallToolAsync(McpToolCallRequest.Create(toolName, arguments, meta: null, isWrite: false), ct).ConfigureAwait(false);
                 var output = WrapUntrustedExternal(server.Name, toolName, result.Text);
                 return result.IsError
-                    ? Failed(StatusCodes.Status502BadGateway, "PERSONAL_MCP_TOOL_ERROR", output)
-                    : new PersonalMcpInvokeResult(Succeeded: true, StatusCodes.Status200OK, server.ServerId, toolName, output, UntrustedExternalData: true);
+                    ? Failed(StatusCodes.Status502BadGateway, "PERSONAL_MCP_TOOL_ERROR", output) with { RawText = result.Text }
+                    : new PersonalMcpInvokeResult(Succeeded: true, StatusCodes.Status200OK, server.ServerId, toolName, output, UntrustedExternalData: true, RawText: result.Text);
             }, ct).ConfigureAwait(false);
         }
         catch (McpException ex)

@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../host/Longe.Host/Longe.Host.csproj" />
+    <Compile Include="../Longe.Relay.Tests/LoopbackRelayServer.cs" Link="LoopbackRelayServer.cs" />
   </ItemGroup>
 </Project>

@@ -78,7 +78,7 @@ internal static class EventReplayEngine
                 divergences.Add($"DUPLICATE_RECEIPT:{ev.Seq}");
                 continue;
             }
-            digests.Add(Wire.Digest(new { ev.Seq, ev.OperationId, ev.TaskId, ev.Kind, ev.OutcomeCode, ev.OutputDigest }));
+            digests.Add(Wire.Digest(new M9ReplayEvent(ev.Seq, ev.OperationId, ev.TaskId, ev.Kind, ev.OutcomeCode, ev.OutputDigest)));
             replayed++;
         }
 
@@ -100,15 +100,13 @@ internal sealed record SyntheticFixture(
     string ExpectedSemantics,
     string SyntheticPayload)
 {
-    internal string InputDigest => Wire.Digest(new
-    {
+    internal string InputDigest => Wire.Digest(new M9Fixture(
         FixtureId,
         Version,
         Seed,
         FixedClock,
         ExpectedSemantics,
-        PayloadHash = Wire.Hash(Wire.Utf8.GetBytes(SyntheticPayload))
-    });
+        Wire.Hash(Wire.Utf8.GetBytes(SyntheticPayload))));
 }
 
 internal sealed record ReexecutionResult(
@@ -363,20 +361,18 @@ internal sealed record EvidenceBundle(
     int ExternalRequests,
     string BundleDigest)
 {
-    internal string ComputeDigest() => Wire.Digest(new
-    {
+    internal string ComputeDigest() => Wire.Digest(new M9Evidence(
         BundleId,
         CandidateSha,
         InputDigest,
         PermissionRevision,
         Environment,
         ExecutedScope,
-        NegativeCases = NegativeCases.OrderBy(n => n.CaseId, StringComparer.Ordinal).ToArray(),
+        NegativeCases.OrderBy(n => n.CaseId, StringComparer.Ordinal).ToArray(),
         AssertionsPassed,
-        MissingEvidence = MissingEvidence.Order(StringComparer.Ordinal).ToArray(),
+        MissingEvidence.Order(StringComparer.Ordinal).ToArray(),
         OutputDigest,
-        ExternalRequests
-    });
+        ExternalRequests));
 
     internal static EvidenceBundle Seal(
         string bundleId,

@@ -1,16 +1,26 @@
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Cordis.Loader;
 
 /// <summary>
-/// config 实例的 DataAnnotations 校验：统一走无进程级 Type 缓存的反射路径
-/// （collectible 外部包 config 不依赖宿主缓存），保留 DataAnnotations 的
-/// property → type → IValidatableObject 短路顺序。volatile 属性按快照值校验
-/// （<see cref="IVolatile.Get"/>），约束属性描述的是快照而不是引用本身。
+/// config 实例的 DataAnnotations 校验：优先走编译期源生成的 <see cref="IConfigAdapter"/>
+/// （零反射），JIT 场景下对未注册类型回退到反射路径。
 /// </summary>
 internal static class ConfigValidation
 {
     public static bool Validate(object instance, List<ValidationResult> results)
+    {
+        if (ConfigAdapterRegistry.TryGet(instance.GetType(), out var adapter))
+            return adapter.Validate(instance, results);
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException(
+                $"No compile-time generated config validator registered for '{instance.GetType().FullName}'.");
+        return ValidateByReflection(instance, results);
+    }
+
+    [RequiresUnreferencedCode("Dynamic DataAnnotations validation uses reflection.")]
+    private static bool ValidateByReflection(object instance, List<ValidationResult> results)
     {
         static void ValidateAttributes(object? value, IEnumerable<ValidationAttribute> attributes,
             ValidationContext context, List<ValidationResult> failures)

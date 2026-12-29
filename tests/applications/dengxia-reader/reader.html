@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>灯下 · 最小阅读应用</title>
+<style>
+/* M15 #334 (S-82..S-84, R-87..R-89). Minimal local signed Dengxia reader app.
+   Zero external URLs, zero @font-face, zero @import; follows Longe light/dark theme via data-theme. */
+:root {
+  --bg: #f6f4ee;
+  --surface: #fdfcf8;
+  --line: #dfdad0;
+  --hair: #ece8df;
+  --ink: #24221d;
+  --muted: #666055;
+  --accent: #9c3824;
+  --accent-soft: rgba(156, 56, 36, 0.12);
+  --warn: #a35a12;
+  --warn-soft: rgba(163, 90, 18, 0.12);
+  --jade: rgba(39, 118, 92, 0.18);
+  --amber: rgba(196, 138, 28, 0.22);
+  --crimson: rgba(168, 54, 46, 0.20);
+  --slate: rgba(78, 98, 122, 0.20);
+  --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --sans: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #171f1d;
+  --surface: #1f2926;
+  --line: #32413d;
+  --hair: #293633;
+  --ink: #e8ebe6;
+  --muted: #a8b4ae;
+  --accent: #d9b45a;
+  --accent-soft: rgba(217, 180, 90, 0.16);
+  --warn: #e3a754;
+  --warn-soft: rgba(227, 167, 84, 0.16);
+  --jade: rgba(94, 182, 152, 0.22);
+  --amber: rgba(224, 174, 72, 0.24);
+  --crimson: rgba(216, 102, 92, 0.24);
+  --slate: rgba(132, 158, 186, 0.24);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans); }
+.app { display: grid; grid-template-columns: 240px minmax(0, 1fr) 280px; height: 100%; }
+@media (max-width: 900px) { .app { grid-template-columns: 1fr; height: auto; } }
+aside, main, section { min-width: 0; }
+.rail { border-right: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; overflow: auto; padding: 12px; gap: 10px; }
+.rail h1 { margin: 0; font: 600 17px/1.3 var(--serif); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.badge { font: 500 11px/1.2 var(--mono); padding: 2px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.statusBar { font-size: 12px; color: var(--muted); padding: 6px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--hair); }
+.searchBox { display: flex; gap: 6px; }
+.searchBox input, .markForm input, .markForm select, .markForm textarea {
+  width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--ink); font: inherit;
+}
+button {
+  min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--ink); font: 13px/1.2 var(--sans); cursor: pointer;
+}
+#searchBtn { flex: none; white-space: nowrap; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+:root[data-theme="dark"] button.primary { color: #171f1d; font-weight: 600; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.sectionTitle { margin: 4px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.03em; }
+.list { display: flex; flex-direction: column; gap: 4px; }
+.itemBtn {
+  width: 100%; text-align: left; padding: 7px 9px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; display: flex; flex-direction: column; gap: 2px;
+}
+.itemBtn:hover { background: var(--bg); }
+.itemBtn[aria-current="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.itemTitle { font-weight: 600; font-size: 13px; }
+.itemMeta { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.main { display: flex; flex-direction: column; overflow: auto; padding: 16px 22px 32px; gap: 12px; }
+.topBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.volTabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.volTabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--accent-soft); }
+.pointerTag { font: 12px/1.3 var(--mono); color: var(--muted); margin-left: auto; word-break: break-all; }
+.banner { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.banner.error { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+.banner.located { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.banner[hidden] { display: none; }
+.readerCard { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 22px 26px; }
+.text { font: 18px/2 var(--serif); line-break: strict; }
+.text h2 { font: 600 1.2em/1.4 var(--serif); margin: 0 0 0.8em; }
+.text h3 { font: 600 1.05em/1.4 var(--serif); margin: 1.4em 0 0.6em; }
+.text p { margin: 0 0 1.15em; white-space: pre-line; }
+.text .verse { font-size: 1.15em; font-weight: 600; }
+.text .note { font-size: 0.88em; color: var(--muted); padding-inline-start: 1.1em; }
+.text .note b { color: var(--ink); }
+.text .inote-raw { font-size: 0.85em; color: var(--muted); }
+.text .inote-pin { display: none; }
+.text mark { color: inherit; background: var(--accent-soft); padding: 0 2px; border-radius: 3px; }
+.text table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.86em; }
+.text td, .text th { padding: 0.45em 0.6em; border: 1px solid var(--line); vertical-align: top; }
+.text table.pair td { border: 0; border-bottom: 1px solid var(--hair); }
+.text table.pair td:first-child { width: 1%; white-space: nowrap; font-weight: 600; padding-inline-end: 1em; }
+.text .cited { background: var(--amber); border-radius: 3px; outline: 1px solid var(--accent); }
+.side { border-left: 1px solid var(--line); background: var(--surface); padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+.markForm { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--hair); border-radius: 8px; background: var(--bg); }
+.markRow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.markCard { padding: 8px 10px; border-radius: 7px; border: 1px solid var(--hair); background: var(--bg); display: flex; flex-direction: column; gap: 4px; }
+.markCard[data-color="amber"] { border-left: 4px solid #c48a1c; }
+.markCard[data-color="jade"] { border-left: 4px solid #27765c; }
+.markCard[data-color="crimson"] { border-left: 4px solid #a8362e; }
+.markCard[data-color="slate"] { border-left: 4px solid #4e627a; }
+.markHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 11px/1.2 var(--mono); color: var(--muted); }
+.markThought { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.quota { font: 12px/1.3 var(--mono); color: var(--muted); }
+.quota.warn { color: var(--warn); font-weight: 600; }
+.agentPanel { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.agentPanel[hidden] { display: none; }
+.agentExcerpt { font-family: var(--serif); font-size: 14px; padding: 6px 8px; background: var(--surface); border-radius: 6px; border: 1px solid var(--hair); }
+.searchHits { display: flex; flex-direction: column; gap: 6px; }
+.hitCard { text-align: left; padding: 7px 9px; border: 1px solid var(--hair); border-radius: 6px; background: var(--bg); display: flex; flex-direction: column; gap: 3px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <h1><span>灯下</span><span class="badge">ai.dengxia.reader</span></h1>
+    <div id="status" class="statusBar" role="status">正在连接…</div>
+    <div class="searchBox">
+      <input id="searchInput" type="search" placeholder="搜索书目正文…" aria-label="搜索书目正文">
+      <button id="searchBtn" type="button">搜索</button>
+    </div>
+    <div id="searchSection" hidden>
+      <div class="sectionTitle">搜索结果</div>
+      <div id="searchHits" class="searchHits"></div>
+    </div>
+    <div class="sectionTitle">可见书目</div>
+    <div id="bookList" class="list" role="listbox" aria-label="书目列表"></div>
+  </aside>
+
+  <main class="main">
+    <div class="topBar">
+      <div id="volTabs" class="volTabs" role="tablist" aria-label="卷目切换"></div>
+      <span id="pointerTag" class="pointerTag"></span>
+      <button id="sendToAgentBtn" type="button" class="primary">交给 Agent</button>
+    </div>
+
+    <div id="pointerBanner" class="banner located" hidden>
+      <span id="pointerBannerText"></span>
+      <button id="clearPointerBtn" type="button">关闭定位</button>
+    </div>
+
+    <div id="errorBanner" class="banner error" hidden role="alert">
+      <span id="errorText"></span>
+      <button id="retryBtn" type="button">重试</button>
+    </div>
+
+    <div id="agentOfferPanel" class="agentPanel" hidden>
+      <strong>交给 Agent（占位入口 · 完整交接见 #335）</strong>
+      <div id="agentPointer" class="itemMeta"></div>
+      <div id="agentExcerpt" class="agentExcerpt"></div>
+      <div><button id="closeAgentBtn" type="button">收起</button></div>
+    </div>
+
+    <article id="readerCard" class="readerCard">
+      <div id="fragment" class="text" lang="zh-Hans"></div>
+    </article>
+  </main>
+
+  <section class="side" aria-label="划线与想法">
+    <div class="sectionTitle">划线与想法（仅存坐标与版本）</div>
+    <div id="quota" class="quota">已用 0 / 24000 字符</div>
+    <div id="markNotice" class="banner error" hidden role="alert">
+      <span id="markNoticeText"></span>
+    </div>
+    <form id="markForm" class="markForm" novalidate>
+      <div class="markRow">
+        <label>起点码点<input id="markStart" type="number" min="0" value="0"></label>
+        <label>终点码点<input id="markEnd" type="number" min="1" value="12"></label>
+      </div>
+      <label>颜色
+        <select id="markColor">
+          <option value="amber">琥珀</option>
+          <option value="jade">竹青</option>
+          <option value="crimson">朱砂</option>
+          <option value="slate">黛青</option>
+        </select>
+      </label>
+      <label>想法（可选）
+        <textarea id="markThought" rows="2" placeholder="只保存坐标、颜色、想法与内容版本，不存正文"></textarea>
+      </label>
+      <button id="addMarkBtn" type="button" class="primary">保存划线</button>
+    </form>
+    <div id="markList" class="list"></div>
+  </section>
+</div>
+
+<script>
+// === BEGIN SHARED FRAGMENT SANITIZER (parity-checked against web/fragment-sanitizer.js) ===
+const ALLOWED_TAGS = Object.freeze(new Set([
+  'h2', 'h3', 'p', 'span', 'b', 'i', 'small', 'mark', 'br',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'figure', 'figcaption', 'div', 'button'
+]))
+const DROP_SUBTREE_TAGS = Object.freeze(new Set([
+  'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet',
+  'svg', 'math', 'template', 'noscript', 'form', 'input', 'textarea', 'select',
+  'option', 'optgroup', 'link', 'meta', 'base', 'audio', 'video', 'source',
+  'track', 'img', 'picture', 'canvas', 'portal', 'dialog', 'title', 'head'
+]))
+const ALLOWED_CLASSES = Object.freeze(new Set([
+  'verse', 'note', 'comment', 'aside-note', 'note-body',
+  'inote', 'inote-raw', 'inote-pin', 'elision', 'pair',
+  'case', 'pillars', 'pillar', 'when', 'luck', 'status',
+  'lit', 'asked', 'cited'
+]))
+const ALLOWED_ATTRS_BY_TAG = Object.freeze({
+  '*': Object.freeze(new Set(['class', 'lang', 'dir', 'title', 'aria-label', 'aria-expanded', 'aria-pressed', 'aria-live'])),
+  h2: Object.freeze(new Set(['id'])),
+  h3: Object.freeze(new Set(['id'])),
+  p: Object.freeze(new Set(['data-at', 'data-author', 'data-tone'])),
+  td: Object.freeze(new Set(['data-at', 'colspan', 'rowspan'])),
+  th: Object.freeze(new Set(['colspan', 'rowspan'])),
+  span: Object.freeze(new Set(['data-nid', 'data-nlen'])),
+  figure: Object.freeze(new Set(['data-case-at'])),
+  button: Object.freeze(new Set(['type', 'disabled', 'data-ui', 'data-kind']))
+})
+const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
+const SAFE_INT = /^-?[0-9]{1,10}$/
+const SAFE_TOKEN = /^[A-Za-z0-9_-]{1,40}$/
+const SAFE_SPAN = /^[1-9][0-9]?$/
+const SAFE_LANG = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/
+const SAFE_DIRS = new Set(['ltr', 'rtl', 'auto'])
+const SAFE_BOOL = new Set(['true', 'false'])
+const SAFE_LIVE = new Set(['off', 'polite', 'assertive'])
+const FORBIDDEN_ATTRS = new Set([
+  'style', 'srcdoc', 'src', 'href', 'xlink:href', 'action', 'formaction',
+  'poster', 'background', 'srcset', 'ping', 'dynsrc', 'lowsrc', 'usemap', 'longdesc'
+])
+
+function isAllowedAttrValue(tag, name, val) {
+  if (typeof val !== 'string') return null
+  if (name === 'class') {
+    const kept = val.split(/\s+/).filter(c => ALLOWED_CLASSES.has(c))
+    return kept.length ? kept.join(' ') : null
+  }
+  if (name === 'id') return SAFE_ID.test(val) ? val : null
+  if (name === 'data-at' || name === 'data-case-at' || name === 'data-nlen') return SAFE_INT.test(val) ? val : null
+  if (name === 'data-author' || name === 'data-tone' || name === 'data-nid' || name === 'data-kind') {
+    return SAFE_TOKEN.test(val) ? val : null
+  }
+  if (name === 'data-ui') return val === '1' ? '1' : null
+  if (name === 'type' && tag === 'button') return 'button'
+  if (name === 'disabled' && tag === 'button') return ''
+  if (name === 'colspan' || name === 'rowspan') return SAFE_SPAN.test(val) ? val : null
+  if (name === 'lang') return SAFE_LANG.test(val.trim()) ? val.trim() : null
+  if (name === 'dir') { const lower = val.trim().toLowerCase(); return SAFE_DIRS.has(lower) ? lower : null }
+  if (name === 'aria-expanded' || name === 'aria-pressed') { const lower = val.trim().toLowerCase(); return SAFE_BOOL.has(lower) ? lower : null }
+  if (name === 'aria-live') { const lower = val.trim().toLowerCase(); return SAFE_LIVE.has(lower) ? lower : null }
+  if (name === 'title' || name === 'aria-label') return val.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+  return null
+}
+
+function sanitizeFragment(rawHtml) {
+  const parser = new DOMParser()
+  const parsed = parser.parseFromString(String(rawHtml ?? ''), 'text/html')
+  const frag = document.createDocumentFragment()
+  function walk(sourceNode, targetParent) {
+    for (const child of sourceNode.childNodes) {
+      if (child.nodeType === 3) { targetParent.appendChild(document.createTextNode(child.nodeValue || '')); continue }
+      if (child.nodeType !== 1) continue
+      const tag = String(child.localName || child.nodeName || '').toLowerCase()
+      if (DROP_SUBTREE_TAGS.has(tag)) continue
+      if (!ALLOWED_TAGS.has(tag)) { walk(child, targetParent); continue }
+      const clean = document.createElement(tag)
+      const common = ALLOWED_ATTRS_BY_TAG['*']
+      const extra = Object.hasOwn(ALLOWED_ATTRS_BY_TAG, tag) ? ALLOWED_ATTRS_BY_TAG[tag] : null
+      for (const attr of child.attributes) {
+        const name = String(attr.name || '').toLowerCase()
+        if (name.startsWith('on') || FORBIDDEN_ATTRS.has(name)) continue
+        if (!common.has(name) && !(extra && extra.has(name))) continue
+        const normalized = isAllowedAttrValue(tag, name, attr.value)
+        if (normalized !== null) clean.setAttribute(name, normalized)
+      }
+      if (tag === 'button') { clean.setAttribute('type', 'button'); clean.setAttribute('disabled', '') }
+      walk(child, clean)
+      targetParent.appendChild(clean)
+    }
+  }
+  if (parsed?.body) walk(parsed.body, frag)
+  return frag
+}
+// === END SHARED FRAGMENT SANITIZER ===
+
+const STORAGE_LIMIT = 24000
+const STORAGE_WARN = 20000
+const COLOR_LABELS = { amber: '琥珀', jade: '竹青', crimson: '朱砂', slate: '黛青' }
+
+const $ = id => document.getElementById(id)
+const statusEl = $('status')
+const bookListEl = $('bookList')
+const volTabsEl = $('volTabs')
+const pointerTagEl = $('pointerTag')
+const pointerBannerEl = $('pointerBanner')
+const pointerBannerTextEl = $('pointerBannerText')
+const errorBannerEl = $('errorBanner')
+const errorTextEl = $('errorText')
+const fragmentEl = $('fragment')
+const quotaEl = $('quota')
+const markNoticeEl = $('markNotice')
+const markNoticeTextEl = $('markNoticeText')
+const markListEl = $('markList')
+const searchSectionEl = $('searchSection')
+const searchHitsEl = $('searchHits')
+const agentOfferPanelEl = $('agentOfferPanel')
+const agentPointerEl = $('agentPointer')
+const agentExcerptEl = $('agentExcerpt')
+
+// Local persisted state: ONLY grouped coordinates, color, thought, contentVersion. ZERO book body text.
+let revision = 0
+let store = { s: 1, g: {} }
+let books = []
+let activeBookId = null
+let activeVolumeId = null
+let activeVolumeMeta = null
+let activeSpan = null // { start, end }
+let accountAvailable = false
+let pendingRef = null
+
+function paintTheme(theme) {
+  if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+}
+
+function setStatus(text) { statusEl.textContent = text }
+
+function showError(text) {
+  errorTextEl.textContent = text
+  errorBannerEl.hidden = false
+}
+
+function hideError() {
+  errorBannerEl.hidden = true
+  errorTextEl.textContent = ''
+}
+
+function showMarkNotice(text) {
+  markNoticeTextEl.textContent = text
+  markNoticeEl.hidden = false
+}
+
+function hideMarkNotice() {
+  markNoticeEl.hidden = true
+  markNoticeTextEl.textContent = ''
+}
+
+function parseStore(raw) {
+  if (!raw || typeof raw !== 'string') return { s: 1, g: {} }
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && parsed.s === 1 && parsed.g && typeof parsed.g === 'object' && !Array.isArray(parsed.g)) {
+      return parsed
+    }
+  } catch {}
+  return { s: 1, g: {} }
+}
+
+function serializedLength(obj) {
+  return JSON.stringify(obj).length
+}
+
+function updateQuotaDisplay() {
+  const len = serializedLength(store)
+  quotaEl.textContent = `已用 ${len} / ${STORAGE_LIMIT} 字符`
+  quotaEl.classList.toggle('warn', len >= STORAGE_WARN)
+}
+
+async function persistStore(nextStore) {
+  const text = JSON.stringify(nextStore)
+  if (text.length > STORAGE_LIMIT) {
+    showMarkNotice(`存储空间已满（当前需 ${text.length} 字符，上限 ${STORAGE_LIMIT} 字符），未写入新划线，已有划线已全部保留。`)
+    return false
+  }
+  hideMarkNotice()
+  try {
+    const saved = await window.Longe.save(text, revision)
+    revision = saved.revision
+    store = nextStore
+    updateQuotaDisplay()
+    renderMarks()
+    return true
+  } catch (err) {
+    if (err?.message === 'BAD_INPUT') {
+      showMarkNotice(`存储空间已满（上限 ${STORAGE_LIMIT} 字符），未写入新划线，已有划线已全部保留。`)
+    } else if (err?.message === 'DRAFT_CONFLICT') {
+      const latest = await window.Longe.read()
+      revision = latest.revision
+      store = parseStore(latest.text)
+      updateQuotaDisplay()
+      renderMarks()
+      showMarkNotice('划线数据已在别处更新，已重新载入，请重试。')
+    } else {
+      showMarkNotice('保存划线失败：' + (err?.detail || err?.message || '未知错误') + '。已有划线已保留。')
+    }
+    return false
+  }
+}
+
+async function refreshAccountAvailability() {
+  if (!window.Longe?.accountStatus) { accountAvailable = false; return }
+  try {
+    const st = await window.Longe.accountStatus('xnoetic')
+    accountAvailable = Boolean(st?.available)
+  } catch {
+    accountAvailable = false
+  }
+}
+
+async function apiGet(path, query = null) {
+  const opts = { path, method: 'GET' }
+  if (query) opts.query = query
+  if (accountAvailable) opts.account = 'xnoetic'
+  let res
+  try {
+    res = await window.Longe.request('dengxia', opts)
+  } catch (err) {
+    const code = err?.message || 'NETWORK_UNREACHABLE'
+    if (code === 'ACCOUNT_SIGNIN_REQUIRED' && opts.account) {
+      accountAvailable = false
+      delete opts.account
+      res = await window.Longe.request('dengxia', opts)
+    } else {
+      throw err
+    }
+  }
+  let json = null
+  try { json = JSON.parse(res.body || 'null') } catch {}
+  return { status: res.status, data: json }
+}
+
+function renderBooks() {
+  bookListEl.textContent = ''
+  if (!books.length) {
+    const empty = document.createElement('div')
+    empty.className = 'statusBar'
+    empty.textContent = '暂无可见书目。'
+    bookListEl.append(empty)
+    return
+  }
+  const titleCounts = new Map()
+  for (const b of books) titleCounts.set(b.title, (titleCounts.get(b.title) || 0) + 1)
+  for (const b of books) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'itemBtn'
+    btn.role = 'option'
+    btn.dataset.bookId = b.id
+    btn.setAttribute('aria-current', b.id === activeBookId ? 'true' : 'false')
+    const title = document.createElement('span')
+    title.className = 'itemTitle'
+    title.textContent = b.title + (titleCounts.get(b.title) > 1 ? `（${b.edition || b.id}）` : '')
+    const meta = document.createElement('span')
+    meta.className = 'itemMeta'
+    meta.textContent = `#${b.id} · ${b.volumes.length} 卷` + (b.visibility === 'group' ? ' · 分组可见' : '')
+    btn.append(title, meta)
+    btn.onclick = () => openBook(b.id, b.volumes[0]?.id || null, null)
+    bookListEl.append(btn)
+  }
+}
+
+function renderVolumes(book) {
+  volTabsEl.textContent = ''
+  if (!book) return
+  for (const v of book.volumes) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.role = 'tab'
+    btn.dataset.volumeId = v.id
+    btn.setAttribute('aria-selected', v.id === activeVolumeId ? 'true' : 'false')
+    btn.textContent = v.title
+    btn.onclick = () => openVolume(book.id, v.id, null)
+    volTabsEl.append(btn)
+  }
+}
+
+function highlightLocatedParagraph(span) {
+  for (const el of fragmentEl.querySelectorAll('.cited')) el.classList.remove('cited')
+  if (!span) {
+    fragmentEl.removeAttribute('data-located-span')
+    return
+  }
+  fragmentEl.dataset.locatedSpan = `${span.start}-${span.end}`
+  const blocks = [...fragmentEl.querySelectorAll('[data-at]')]
+  let chosen = null
+  for (const blk of blocks) {
+    const at = Number(blk.getAttribute('data-at'))
+    if (Number.isFinite(at) && at <= span.start) chosen = blk
+  }
+  if (!chosen && blocks.length) chosen = blocks[0]
+  if (chosen) {
+    chosen.classList.add('cited')
+    try { chosen.scrollIntoView({ block: 'nearest' }) } catch {}
+  }
+}
+
+function updatePointerChrome() {
+  if (!activeBookId || !activeVolumeId) {
+    pointerTagEl.textContent = ''
+    pointerBannerEl.hidden = true
+    return
+  }
+  const uri = activeSpan
+    ? `longe://dengxia/${activeBookId}/${activeVolumeId}:${activeSpan.start}-${activeSpan.end}`
+    : `longe://dengxia/${activeBookId}/${activeVolumeId}`
+  pointerTagEl.textContent = uri
+  if (activeSpan) {
+    pointerBannerTextEl.textContent = `已定位至 ${uri}（码点 ${activeSpan.start}–${activeSpan.end}）`
+    pointerBannerEl.hidden = false
+  } else {
+    pointerBannerEl.hidden = true
+  }
+}
+
+function renderMarks() {
+  markListEl.textContent = ''
+  const key = activeBookId && activeVolumeId ? `${activeBookId}/${activeVolumeId}` : null
+  const group = key ? store.g[key] : null
+  const rows = group?.m || []
+  if (!rows.length) {
+    const empty = document.createElement('div')
+    empty.className = 'statusBar'
+    empty.textContent = '当前卷尚无划线。'
+    markListEl.append(empty)
+    return
+  }
+  rows.forEach((row, index) => {
+    const [start, end, color, thought = ''] = row
+    const card = document.createElement('div')
+    card.className = 'markCard'
+    card.dataset.color = color
+    const head = document.createElement('div')
+    head.className = 'markHead'
+    const coord = document.createElement('span')
+    coord.textContent = `${start}-${end} · ${COLOR_LABELS[color] || color} · ${group.v || ''}`
+    const actions = document.createElement('span')
+    const locBtn = document.createElement('button')
+    locBtn.type = 'button'
+    locBtn.textContent = '定位'
+    locBtn.onclick = () => {
+      activeSpan = { start, end }
+      $('markStart').value = String(start)
+      $('markEnd').value = String(end)
+      highlightLocatedParagraph(activeSpan)
+      updatePointerChrome()
+    }
+    const delBtn = document.createElement('button')
+    delBtn.type = 'button'
+    delBtn.textContent = '删除'
+    delBtn.onclick = async () => {
+      const clone = JSON.parse(JSON.stringify(store))
+      clone.g[key].m.splice(index, 1)
+      if (!clone.g[key].m.length) delete clone.g[key]
+      await persistStore(clone)
+    }
+    actions.append(locBtn, ' ', delBtn)
+    head.append(coord, actions)
+    card.append(head)
+    if (thought) {
+      const th = document.createElement('div')
+      th.className = 'markThought'
+      th.textContent = thought
+      card.append(th)
+    }
+    markListEl.append(card)
+  })
+}
+
+let volumeRequest = 0
+async function openVolume(bookId, volumeId, span = null) {
+  const request = ++volumeRequest
+  hideError()
+  activeBookId = bookId
+  activeVolumeId = volumeId
+  activeSpan = span
+  const book = books.find(b => b.id === bookId) || null
+  renderBooks()
+  renderVolumes(book)
+  updatePointerChrome()
+  renderMarks()
+  setStatus(`正在读取 ${bookId}/${volumeId}…`)
+  try {
+    const res = await apiGet(`/open/v1/books/${encodeURIComponent(bookId)}/${encodeURIComponent(volumeId)}`)
+    if (request !== volumeRequest) return
+    if (res.status !== 200 || !res.data || typeof res.data.html !== 'string') {
+      fragmentEl.textContent = ''
+      activeVolumeMeta = null
+      showError(res.status === 404
+        ? `书籍或卷目不可见（${bookId}/${volumeId}，可能已撤回可见权限或需登录分组账号）。`
+        : `读取卷目失败（HTTP ${res.status}）。`)
+      setStatus('无法读取当前卷')
+      return
+    }
+    activeVolumeMeta = res.data
+    // R-88 / T-97. Strictly reconstruct DOM nodes through the whitelist sanitizer; NEVER use innerHTML.
+    fragmentEl.replaceChildren(sanitizeFragment(res.data.html))
+    if (span) {
+      $('markStart').value = String(span.start)
+      $('markEnd').value = String(span.end)
+    }
+    highlightLocatedParagraph(span)
+    updatePointerChrome()
+    setStatus(`已加载「${res.data.bookTitle}」${res.data.volumeTitle}（#${res.data.bookId}）`)
+  } catch (err) {
+    if (request !== volumeRequest) return
+    fragmentEl.textContent = ''
+    activeVolumeMeta = null
+    showError(`连不上灯下服务（${err?.message || 'NETWORK_UNREACHABLE'}）。请检查网络或服务状态后重试；已有划线未受影响。`)
+    setStatus('连不上服务')
+  }
+}
+
+async function openBook(bookId, volumeId = null, span = null) {
+  const book = books.find(b => b.id === bookId)
+  const targetVol = volumeId || book?.volumes?.[0]?.id
+  if (!targetVol) {
+    await openVolume(bookId, volumeId || 'v1', span)
+    return
+  }
+  await openVolume(bookId, targetVol, span)
+}
+
+async function loadCatalog(preferRef = null) {
+  hideError()
+  await refreshAccountAvailability()
+  setStatus('正在加载书目…')
+  try {
+    const res = await apiGet('/open/v1/books')
+    if (res.status !== 200 || !Array.isArray(res.data?.books)) {
+      books = []
+      renderBooks()
+      showError(`获取书目失败（HTTP ${res.status}）。`)
+      setStatus('无法加载书目')
+      return
+    }
+    books = res.data.books
+    renderBooks()
+    const targetRef = preferRef || pendingRef
+    pendingRef = null
+    if (targetRef && targetRef.kind === 'dengxia' && targetRef.id && targetRef.itemId) {
+      await openVolume(targetRef.id, targetRef.itemId, targetRef.span || null)
+      return
+    }
+    if (activeBookId && books.some(b => b.id === activeBookId)) {
+      const b = books.find(x => x.id === activeBookId)
+      const v = b.volumes.some(x => x.id === activeVolumeId) ? activeVolumeId : b.volumes[0]?.id
+      await openBook(b.id, v, activeSpan)
+    } else if (books.length) {
+      await openBook(books[0].id, books[0].volumes[0]?.id || null, null)
+    } else {
+      fragmentEl.textContent = ''
+      setStatus('暂无可见书目')
+    }
+  } catch (err) {
+    books = []
+    renderBooks()
+    fragmentEl.textContent = ''
+    showError(`连不上灯下服务（${err?.message || 'NETWORK_UNREACHABLE'}）。请确认网络或本机服务已启动后点击重试。`)
+    setStatus('连不上服务')
+  }
+}
+
+async function runSearch() {
+  const q = $('searchInput').value.trim()
+  if (!q) { searchSectionEl.hidden = true; return }
+  hideError()
+  searchSectionEl.hidden = false
+  searchHitsEl.textContent = '搜索中…'
+  try {
+    const res = await apiGet('/open/v1/find', { q })
+    if (res.status !== 200 || !Array.isArray(res.data?.hits)) {
+      searchHitsEl.textContent = `搜索失败（HTTP ${res.status}）。`
+      return
+    }
+    searchHitsEl.textContent = ''
+    if (!res.data.hits.length) {
+      const empty = document.createElement('div')
+      empty.className = 'statusBar'
+      empty.textContent = '无命中结果。'
+      searchHitsEl.append(empty)
+      return
+    }
+    for (const hit of res.data.hits) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'hitCard'
+      btn.dataset.pointer = hit.pointer
+      const top = document.createElement('strong')
+      top.textContent = `${hit.bookTitle}（#${hit.bookId}）· ${hit.volumeTitle}`
+      const snip = document.createElement('span')
+      snip.textContent = hit.snippet
+      const meta = document.createElement('span')
+      meta.className = 'itemMeta'
+      meta.textContent = hit.pointer
+      btn.append(top, snip, meta)
+      btn.onclick = () => openVolume(hit.bookId, hit.volumeId, { start: hit.start, end: hit.end })
+      searchHitsEl.append(btn)
+    }
+  } catch (err) {
+    searchHitsEl.textContent = ''
+    showError(`搜索失败：连不上灯下服务（${err?.message || 'NETWORK_UNREACHABLE'}）。`)
+  }
+}
+
+async function addHighlight() {
+  if (!activeBookId || !activeVolumeId || !activeVolumeMeta) {
+    showMarkNotice('请先打开可读取的卷目后再划线。')
+    return
+  }
+  const start = Number($('markStart').value)
+  const end = Number($('markEnd').value)
+  const color = $('markColor').value
+  const thought = $('markThought').value.trim()
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
+    showMarkNotice('请输入有效的码点范围（起点 ≥ 0 且 终点 > 起点）。')
+    return
+  }
+  const key = `${activeBookId}/${activeVolumeId}`
+  const next = JSON.parse(JSON.stringify(store))
+  if (!next.g[key]) next.g[key] = { v: activeVolumeMeta.contentVersion || 'v1', m: [] }
+  next.g[key].v = activeVolumeMeta.contentVersion || next.g[key].v
+  // Strictly store ONLY coordinates, color, optional thought, and contentVersion (NEVER book body text).
+  const tuple = thought ? [start, end, color, thought] : [start, end, color]
+  next.g[key].m.push(tuple)
+  const saved = await persistStore(next)
+  if (saved) {
+    $('markThought').value = ''
+    activeSpan = { start, end }
+    highlightLocatedParagraph(activeSpan)
+    updatePointerChrome()
+  }
+}
+
+async function sendToAgentPlaceholder() {
+  if (!activeBookId || !activeVolumeId) return
+  const start = Math.max(0, Number($('markStart').value) || 0)
+  const rawEnd = Number($('markEnd').value)
+  const end = Number.isInteger(rawEnd) && rawEnd > start ? rawEnd : start + 18
+  try {
+    const res = await apiGet(
+      `/open/v1/books/${encodeURIComponent(activeBookId)}/${encodeURIComponent(activeVolumeId)}/text`,
+      { parts: `${start}-${end}` }
+    )
+    if (res.status !== 200 || !res.data?.parts?.[0]) {
+      showError(`按坐标取文失败（HTTP ${res.status}）。`)
+      return
+    }
+    const part = res.data.parts[0]
+    agentPointerEl.textContent = part.pointer
+    agentExcerptEl.textContent = part.text
+    agentOfferPanelEl.hidden = false
+  } catch (err) {
+    showError(`按坐标取文失败（${err?.message || 'NETWORK_UNREACHABLE'}）。`)
+  }
+}
+
+$('searchBtn').onclick = runSearch
+$('searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch() })
+$('addMarkBtn').onclick = addHighlight
+$('sendToAgentBtn').onclick = sendToAgentPlaceholder
+$('closeAgentBtn').onclick = () => { agentOfferPanelEl.hidden = true }
+$('clearPointerBtn').onclick = () => { activeSpan = null; highlightLocatedParagraph(null); updatePointerChrome() }
+$('retryBtn').onclick = () => loadCatalog()
+
+const RESOURCE_WIRE_ROOM = 48 * 1024
+const RESOURCE_MAX_SEARCH_HITS = 20
+const RESOURCE_MAX_QUERY_CP = 256
+const RESOURCE_MAX_CURSOR_LEN = 128
+const RESOURCE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
+const RESOURCE_CURSOR_RE = /^(0|[1-9][0-9]{0,5}):(0|[1-9][0-9]{0,8})$/
+const textEncoder = new TextEncoder()
+
+function utf8Bytes(str) {
+  return textEncoder.encode(String(str ?? '')).length
+}
+
+function hasControlChars(str) {
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i)
+    if (c < 0x20 || c === 0x7f) return true
+  }
+  return false
+}
+
+function countCodePoints(str) {
+  let count = 0
+  for (let i = 0; i < str.length;) {
+    const c = str.charCodeAt(i)
+    const step = c >= 0xd800 && c <= 0xdbff && i + 1 < str.length &&
+      str.charCodeAt(i + 1) >= 0xdc00 && str.charCodeAt(i + 1) <= 0xdfff ? 2 : 1
+    i += step
+    count++
+  }
+  return count
+}
+
+function clipCodePoints(str, maxCp) {
+  const s = String(str ?? '')
+  let cp = 0
+  let i = 0
+  while (i < s.length && cp < maxCp) {
+    const c = s.charCodeAt(i)
+    const step = c >= 0xd800 && c <= 0xdbff && i + 1 < s.length &&
+      s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff ? 2 : 1
+    i += step
+    cp++
+  }
+  return s.slice(0, i)
+}
+
+function jsonEscapedCpBytes(str, idx, step) {
+  if (step === 2) return 4
+  const c = str.charCodeAt(idx)
+  if (c === 0x22 || c === 0x5c || c === 0x08 || c === 0x0c || c === 0x0a || c === 0x0d || c === 0x09) return 2
+  if (c < 0x20) return 6
+  if (c < 0x80) return 1
+  if (c < 0x800) return 2
+  return 3
+}
+
+function sliceToWireBudget(str, maxJsonBytes) {
+  let utf16 = 0
+  let cpCount = 0
+  let used = 0
+  while (utf16 < str.length) {
+    const c = str.charCodeAt(utf16)
+    const isPair = c >= 0xd800 && c <= 0xdbff && utf16 + 1 < str.length &&
+      str.charCodeAt(utf16 + 1) >= 0xdc00 && str.charCodeAt(utf16 + 1) <= 0xdfff
+    const step = isPair ? 2 : 1
+    const need = jsonEscapedCpBytes(str, utf16, step)
+    if (used + need > maxJsonBytes && cpCount > 0) break
+    used += need
+    utf16 += step
+    cpCount++
+  }
+  return { slice: str.slice(0, utf16), codePoints: cpCount }
+}
+
+function assertAllowedFields(input, allowed) {
+  if (input === undefined || input === null) return {}
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('BAD_INPUT')
+  for (const key of Object.keys(input)) {
+    if (!allowed.has(key)) throw new Error('BAD_INPUT')
+  }
+  return input
+}
+
+// M15-7 / #336: public -> "public" (Public), group -> "confidential" (Confidential), fallback fail-closed "secret".
+function bookSensitivity(book) {
+  if (book?.visibility === 'public') return 'public'
+  if (book?.visibility === 'group') return 'confidential'
+  return 'secret'
+}
+
+// Only an answer that says "you cannot see this" may become an empty container. A failing service is reported as a
+// failure, otherwise the agent would tell the user that an existing book does not exist.
+function visibleBody(res, ok) {
+  if ([401, 403, 404, 410].includes(res.status)) return null
+  if (res.status !== 200 || !res.data || !ok(res.data)) throw new Error('PROVIDER_FAILED')
+  return res.data
+}
+const isBook = d => Array.isArray(d.volumes)
+const isText = d => Boolean(d.parts?.[0])
+const volumeDigestOf = d => d.contentDigest || d.contentVersion || ''
+
+// M15 #336 (M15-4, Shiye R-3..R-8 / S-22). Complete longe.resource.read@1 provider on Dengxia pure-page app:
+// - Container = book, Item = volume; listContainers is reachable only by Host trusted authorization UI.
+// - Never supplies custom pointers (Longe Host assembles citation pointers from authorized container & range).
+// - Hidden/unauthorized/nonexistent books return empty container so Host collapses them to indistinguishable (MISSING).
+// - Surrogate-pair-safe Unicode code point slicing keeps every wire response strictly under 64 KiB.
+function registerResourceProvider() {
+  if (!window.Longe?.provide) return
+  window.Longe.provide({
+    'longe.resource.read@1': {
+      listContainers: async input => {
+        assertAllowedFields(input, new Set())
+        await refreshAccountAvailability()
+        const res = await apiGet('/open/v1/books')
+        if (res.status !== 200 || !Array.isArray(res.data?.books)) throw new Error('PROVIDER_FAILED')
+        const containers = []
+        let room = RESOURCE_WIRE_ROOM
+        for (const b of res.data.books) {
+          const row = { id: b.id, name: b.title, itemCount: b.volumes.length, updatedAt: '' }
+          const need = utf8Bytes(JSON.stringify(row)) + 1
+          if (room - need < 0 && containers.length > 0) break
+          room -= need
+          containers.push(row)
+        }
+        return { containers }
+      },
+      listItems: async input => {
+        const args = assertAllowedFields(input, new Set(['containerId']))
+        const bookId = typeof args.containerId === 'string' ? args.containerId : ''
+        if (!RESOURCE_ID_RE.test(bookId)) return { container: null, items: [] }
+        await refreshAccountAvailability()
+        const res = await apiGet(`/open/v1/books/${encodeURIComponent(bookId)}`)
+        if (!visibleBody(res, isBook)) {
+          return { container: null, items: [] }
+        }
+        const container = { id: res.data.id, name: res.data.title, itemCount: res.data.volumes.length, updatedAt: '' }
+        const items = []
+        let room = RESOURCE_WIRE_ROOM - utf8Bytes(JSON.stringify(container)) - 256
+        for (const v of res.data.volumes) {
+          const row = { id: v.id, title: v.title, updatedAt: '', digest: v.contentDigest || v.contentVersion || '' }
+          const need = utf8Bytes(JSON.stringify(row)) + 1
+          if (room - need < 0 && items.length > 0) break
+          room -= need
+          items.push(row)
+        }
+        return { container, items, sensitivity: bookSensitivity(res.data) }
+      },
+      readContainer: async input => {
+        const args = assertAllowedFields(input, new Set(['containerId']))
+        const bookId = typeof args.containerId === 'string' ? args.containerId : ''
+        if (!RESOURCE_ID_RE.test(bookId)) return { container: null, items: [], digest: '' }
+        await refreshAccountAvailability()
+        const res = await apiGet(`/open/v1/books/${encodeURIComponent(bookId)}`)
+        if (!visibleBody(res, isBook)) {
+          return { container: null, items: [], digest: '' }
+        }
+        const sensitivity = bookSensitivity(res.data)
+        const container = { id: res.data.id, name: res.data.title, itemCount: res.data.volumes.length, updatedAt: '' }
+        const digests = res.data.volumes.map(volumeDigestOf)
+        const items = []
+        let room = RESOURCE_WIRE_ROOM - utf8Bytes(JSON.stringify(container)) - utf8Bytes(digests.join(',')) - 512
+        for (const [index, v] of res.data.volumes.entries()) {
+          // The text answer carries its own version. A book edited after its catalogue was read must not have the new
+          // text labelled with the old digest.
+          let version = v
+          const totalCp = Math.max(0, Number(v.codePointLength) || 0)
+          const overhead = utf8Bytes(JSON.stringify({
+            id: v.id, title: v.title, updatedAt: '', digest: volumeDigestOf(v), contentDigest: v.contentDigest || '',
+            body: '', excerpt: '', truncated: true
+          })) + 256
+          let body = ''
+          let truncated = false
+          if (totalCp > 0 && room - overhead > 256) {
+            const reqEnd = Math.min(totalCp, 8000)
+            const textRes = await apiGet(
+              `/open/v1/books/${encodeURIComponent(bookId)}/${encodeURIComponent(v.id)}/text`,
+              { parts: `0-${reqEnd}` }
+            )
+            if (!visibleBody(textRes, isText)) {
+              return { container: null, items: [], digest: '' }
+            }
+            version = textRes.data
+            digests[index] = volumeDigestOf(version)
+            const raw = String(textRes.data.parts[0].text || '')
+            const { slice, codePoints } = sliceToWireBudget(raw, Math.max(256, room - overhead))
+            body = slice
+            truncated = codePoints < (Number(textRes.data.codePointLength ?? totalCp) || totalCp)
+          } else if (totalCp > 0) {
+            truncated = true
+          }
+          const row = {
+            id: v.id,
+            title: v.title,
+            updatedAt: '',
+            digest: volumeDigestOf(version),
+            contentDigest: version.contentDigest || '',
+            body,
+            excerpt: clipCodePoints(body, 120),
+            ...(truncated ? { truncated: true } : {})
+          }
+          const rowBytes = utf8Bytes(JSON.stringify(row)) + 1
+          if (rowBytes > room && items.length > 0) break
+          room -= rowBytes
+          items.push(row)
+        }
+        return { container, items, digest: digests.join(','), sensitivity }
+      },
+      readItem: async input => {
+        const args = assertAllowedFields(input, new Set(['containerId', 'itemId', 'start', 'end']))
+        const bookId = typeof args.containerId === 'string' ? args.containerId : ''
+        const volId = typeof args.itemId === 'string' ? args.itemId : ''
+        if (!RESOURCE_ID_RE.test(bookId) || !RESOURCE_ID_RE.test(volId)) {
+          return { container: null, item: null, digest: '' }
+        }
+        let startCp = 0
+        if (args.start !== undefined && args.start !== null) {
+          if (!Number.isInteger(args.start) || args.start < 0) throw new Error('BAD_INPUT')
+          startCp = args.start
+        }
+        let endCp = null
+        if (args.end !== undefined && args.end !== null) {
+          if (!Number.isInteger(args.end) || args.end < 0 || args.end < startCp) throw new Error('BAD_INPUT')
+          endCp = args.end
+        }
+        await refreshAccountAvailability()
+        const bookRes = await apiGet(`/open/v1/books/${encodeURIComponent(bookId)}`)
+        if (!visibleBody(bookRes, isBook)) {
+          return { container: null, item: null, digest: '' }
+        }
+        const vol = bookRes.data.volumes.find(v => v.id === volId)
+        if (!vol) return { container: null, item: null, digest: '' }
+
+        const sensitivity = bookSensitivity(bookRes.data)
+        const container = {
+          id: bookRes.data.id,
+          name: bookRes.data.title,
+          itemCount: bookRes.data.volumes.length,
+          updatedAt: ''
+        }
+        const listedTotal = Math.max(0, Number(vol.codePointLength) || 0)
+        if (startCp > listedTotal) throw new Error('BAD_INPUT')
+        const targetEndCp = endCp !== null ? Math.min(endCp, listedTotal) : listedTotal
+        if (targetEndCp < startCp) throw new Error('BAD_INPUT')
+
+        if (startCp === targetEndCp) {
+          const metaRes = await apiGet(`/open/v1/books/${encodeURIComponent(bookId)}/${encodeURIComponent(volId)}`)
+          if (!visibleBody(metaRes, () => true)) return { container: null, item: null, digest: '' }
+          const freshTotal = Math.max(0, Number(metaRes.data.codePointLength ?? listedTotal))
+          if (startCp > freshTotal) throw new Error('BAD_INPUT')
+          const wholeDigest = metaRes.data.contentDigest || metaRes.data.contentVersion || ''
+          const wholeContentDigest = metaRes.data.contentDigest || ''
+          const nextStart = startCp < freshTotal ? startCp : null
+          const truncated = startCp > 0 || nextStart !== null
+          return {
+            container,
+            item: {
+              id: vol.id,
+              title: metaRes.data.volumeTitle || vol.title,
+              updatedAt: '',
+              digest: wholeDigest,
+              contentDigest: wholeContentDigest,
+              body: '',
+              excerpt: '',
+              ...(truncated ? { truncated: true } : {})
+            },
+            digest: wholeDigest,
+            range: { start: startCp, end: startCp },
+            totalLength: freshTotal,
+            nextStart,
+            sensitivity
+          }
+        }
+
+        const reqEndCp = Math.min(targetEndCp, startCp + 16000)
+        const textRes = await apiGet(
+          `/open/v1/books/${encodeURIComponent(bookId)}/${encodeURIComponent(volId)}/text`,
+          { parts: `${startCp}-${reqEndCp}` }
+        )
+        if (!visibleBody(textRes, isText)) {
+          return { container: null, item: null, digest: '' }
+        }
+        const freshTotal = Math.max(0, Number(textRes.data.codePointLength ?? listedTotal))
+        if (startCp > freshTotal) throw new Error('BAD_INPUT')
+        const wholeDigest = textRes.data.contentDigest || textRes.data.contentVersion || vol.contentDigest || vol.contentVersion || ''
+        const wholeContentDigest = textRes.data.contentDigest || ''
+        const volTitle = textRes.data.volumeTitle || vol.title
+        const rawSlice = String(textRes.data.parts[0].text || '')
+        const excerpt = clipCodePoints(rawSlice, 120)
+        const overhead = utf8Bytes(JSON.stringify({
+          container,
+          item: {
+            id: vol.id,
+            title: volTitle,
+            updatedAt: '',
+            digest: wholeDigest,
+            contentDigest: wholeContentDigest,
+            body: '',
+            excerpt,
+            truncated: true
+          },
+          digest: wholeDigest,
+          range: { start: startCp, end: freshTotal },
+          totalLength: freshTotal,
+          nextStart: freshTotal,
+          sensitivity
+        })) + 512
+        const bodyBudget = Math.max(512, RESOURCE_WIRE_ROOM - overhead)
+        const { slice, codePoints } = sliceToWireBudget(rawSlice, bodyBudget)
+        const actualEnd = startCp + codePoints
+        const nextStart = actualEnd < freshTotal ? actualEnd : null
+        const truncated = startCp > 0 || nextStart !== null
+        return {
+          container,
+          item: {
+            id: vol.id,
+            title: volTitle,
+            updatedAt: '',
+            digest: wholeDigest,
+            contentDigest: wholeContentDigest,
+            body: slice,
+            excerpt,
+            ...(truncated ? { truncated: true } : {})
+          },
+          digest: wholeDigest,
+          range: { start: startCp, end: actualEnd },
+          totalLength: freshTotal,
+          nextStart,
+          sensitivity
+        }
+      },
+      search: async input => {
+        const args = assertAllowedFields(input, new Set(['containerId', 'query', 'cursor']))
+        const bookId = typeof args.containerId === 'string' ? args.containerId : ''
+        if (!RESOURCE_ID_RE.test(bookId)) return { container: null, hits: [], nextCursor: null }
+        if (typeof args.query !== 'string') throw new Error('BAD_INPUT')
+        const query = args.query.trim()
+        if (!query || countCodePoints(query) > RESOURCE_MAX_QUERY_CP || hasControlChars(query)) {
+          throw new Error('BAD_INPUT')
+        }
+        let cursor = null
+        if (args.cursor !== undefined && args.cursor !== null) {
+          if (typeof args.cursor !== 'string') throw new Error('BAD_INPUT')
+          const trimmed = args.cursor.trim()
+          if (trimmed.length > 0) {
+            if (trimmed.length > RESOURCE_MAX_CURSOR_LEN || !RESOURCE_CURSOR_RE.test(trimmed)) {
+              throw new Error('BAD_INPUT')
+            }
+            cursor = trimmed
+          }
+        }
+        await refreshAccountAvailability()
+        const bookRes = await apiGet(`/open/v1/books/${encodeURIComponent(bookId)}`)
+        if (!visibleBody(bookRes, isBook)) {
+          return { container: null, hits: [], nextCursor: null }
+        }
+        const sensitivity = bookSensitivity(bookRes.data)
+        const container = {
+          id: bookRes.data.id,
+          name: bookRes.data.title,
+          itemCount: bookRes.data.volumes.length,
+          updatedAt: ''
+        }
+        const findQuery = { q: query, book: bookId, limit: String(RESOURCE_MAX_SEARCH_HITS) }
+        if (cursor) findQuery.cursor = cursor
+        const findRes = await apiGet('/open/v1/find', findQuery)
+        if (findRes.status === 400) throw new Error('BAD_INPUT')
+        if (!visibleBody(findRes, d => Array.isArray(d.hits))) return { container: null, hits: [], nextCursor: null }
+
+        const volIdxById = new Map(bookRes.data.volumes.map((v, i) => [v.id, i]))
+        const hits = []
+        let nextCursor = typeof findRes.data.nextCursor === 'string' && findRes.data.nextCursor
+          ? findRes.data.nextCursor : null
+        let room = RESOURCE_WIRE_ROOM - utf8Bytes(JSON.stringify(container)) - 512
+
+        for (const h of findRes.data.hits) {
+          if (hits.length >= RESOURCE_MAX_SEARCH_HITS) {
+            const vi = volIdxById.get(h.volumeId)
+            if (vi !== undefined) nextCursor = `${vi}:${h.start}`
+            break
+          }
+          // Strip any server-provided pointer; Longe Host assembles citation pointers itself.
+          const row = {
+            itemId: h.volumeId,
+            itemTitle: h.volumeTitle,
+            start: h.start,
+            end: h.end,
+            snippet: h.snippet,
+            digest: h.contentDigest || h.contentVersion || ''
+          }
+          const need = utf8Bytes(JSON.stringify(row)) + 1
+          if (room - need < 0 && hits.length > 0) {
+            const vi = volIdxById.get(h.volumeId)
+            if (vi !== undefined) nextCursor = `${vi}:${h.start}`
+            break
+          }
+          room -= need
+          hits.push(row)
+        }
+        return { container, hits, nextCursor, sensitivity }
+      }
+    }
+  })
+}
+
+window.addEventListener('longe:workspace', ({ detail }) => {
+  if (detail?.preferences?.theme) paintTheme(detail.preferences.theme)
+  if (detail?.reference && detail.reference.kind === 'dengxia') {
+    const ref = detail.reference
+    if (books.length) openVolume(ref.id, ref.itemId, ref.span || null)
+    else { pendingRef = ref; loadCatalog(ref) }
+  }
+})
+
+window.addEventListener('longe:account', () => {
+  loadCatalog()
+})
+
+;(async () => {
+  if (window.Longe) {
+    paintTheme(window.Longe.theme)
+    try {
+      const loaded = await window.Longe.read()
+      revision = loaded.revision || 0
+      store = parseStore(loaded.text)
+    } catch {}
+    updateQuotaDisplay()
+    renderMarks()
+    if (window.Longe.checking) {
+      setStatus('试运行就绪')
+      window.Longe.ready()
+      return
+    }
+    registerResourceProvider()
+    window.Longe.ready()
+    await loadCatalog()
+  } else {
+    setStatus('独立预览模式')
+  }
+})()
+</script>
+</body>
+</html>

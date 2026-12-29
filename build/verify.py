@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 from cordis_storage import directory_exclusions
 from local_run import check_context, local_context
 import workbench_evidence
+import worker_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "artifacts/verification"
@@ -124,9 +125,14 @@ def unit():
     programs = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(8\d|90)_", name))]
     if set(programs) != set(range(80, 91)) or len(programs) < 24:
         raise ValueError(f"Missing background program cases: {sorted(set(range(80, 91)) - set(programs))}, {len(programs)}")
+    # Host F-13, R-44 and R-45. What came with Longe, on real installations: A-91 to A-94.
+    bundled = [int(found[1]) for name in names if (found := re.search(r"\.CenterScenarios\.A(9[1-4])_", name))]
+    if set(bundled) != set(range(91, 95)) or len(bundled) < 23:
+        raise ValueError(f"Missing bundled application cases: {sorted(set(range(91, 95)) - set(bundled))}, {len(bundled)}")
     if sum(".RearviewTests.R5" in row.attrib["testName"] for row in records) < 9:
         raise ValueError("Missing Rearview receipt, storage or freeze tests")
-    required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
+    required = {"A91_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary",
+                "D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
                 "T16_UpgradeAndReinstallKeepWorkButNeverCarryAuthorityAcrossLeases",
@@ -144,9 +150,19 @@ def unit():
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
+    if sum(name.startswith("Longe.Host.Tests.RouteContractTests.") for name in names) < 2:
+        raise ValueError("Missing ROUTES.md EndpointDataSource contract gate")
+    if sum(name.startswith("Longe.Host.Tests.JsonContractTests.") for name in names) < 9:
+        raise ValueError("Missing generated JSON compatibility cases")
+    if sum(name.startswith("Longe.Host.Tests.AppNetworkTests.") for name in names) < 11:
+        raise ValueError("Missing M15 #330 application network egress cases")
+    if sum(name.startswith("Longe.Host.Tests.AppAccountTests.") for name in names) < 11:
+        raise ValueError("Missing M15 #331 remote account slot cases")
+    if sum(name.startswith("Longe.Host.Tests.ShiyeManuscriptTests.") for name in names) < 2:
+        raise ValueError("Missing M15 #339 Part 1 Shiye manuscript container & provenance cases")
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
-            "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs)}
+            "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs), "bundled": len(bundled)}
 
 
 def workbench():
@@ -213,19 +229,32 @@ def workbench():
                          "maxEstimatedInput": max(x["bound"] for x in hops)}}
 
 
+def check_host_replay(rows, cases):
+    # Preserve the 459 existing Host cases and require each bundled companion decision.
+    beside = {(home, state, trusted) for home in ("prepare", "open", "management")
+              for state in ("fresh", "active", "disabled", "removed", "repair", "unreadable")
+              for trusted in (False, True)}
+    choices = [v for v in rows if v["op"] == "beside"]
+    if (len(rows) != 459 + len(beside) or len(choices) != len(beside) or
+            {(v["home"], v["state"], v["trusted"]) for v in choices} != beside):
+        raise ValueError("Incomplete Longe vector coverage")
+    prefix = "Formal.Replay.Tests.HostFormalVectorTests.MatchesLean"
+    expected = {f'{prefix}(op: "{v["op"]}", name: "{v["name"]}")' for v in rows}
+    runs = [r.attrib["testName"] for r in cases if r.attrib["testName"].startswith(prefix + "(")]
+    if len(expected) != len(rows) or len(runs) != len(rows) or set(runs) != expected:
+        raise ValueError("Expected one real replay per distinct Host vector")
+
+
 def formal():
     env = dict(os.environ, LONGE_FORMAL_REPORT=str(OUT / "model.trx"))
     env.pop("FORMAL_VECTORS_DIR", None)
     env.pop("FORMAL_GATE_REPLAY_TESTS", None)
     run(["bash","formal/gate/formal-gate.sh"], env=env)
     vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
-    count = len(json.loads(vectors)["vectors"])
-    if count != 459:
-        raise ValueError("Incomplete Longe vector coverage")
+    host_rows = json.loads(vectors)["vectors"]
+    count = len(host_rows)
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
-    replayed = [r for r in cases if ".HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(replayed) != count:
-        raise ValueError(f"Expected one real replay per vector, ran {len(replayed)}")
+    check_host_replay(host_rows, cases)
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -263,14 +292,20 @@ def formal():
     if len(reins_cases) != 1422 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
-    # Host F-12 (D-99) is checked with them: it widens the same admission and answers the same wirings.
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 660),
+    # Host F-12 (D-99), M15 #330 (R-77..R-81), and M15 #331 (R-82..R-86, D-118, D-119).
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 718),
+                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 87),
+                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 51),
+                                ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
-                                ("wiring-vectors.json", "WiringFormalVectorTests", 274),
-                                ("references-vectors.json", "ReferencesFormalVectorTests", 308),
-                                ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209)):
+                                ("memory-delivery-vectors.json", "MemoryDeliveryFormalVectorTests", 64),
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 285),
+                                ("references-vectors.json", "ReferencesFormalVectorTests", 374),
+                                ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
+                                ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
+                                ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -291,11 +326,11 @@ def formal():
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
-    # M6 #136, D-105. External read-only resource grant & one-time receipt decision core.
+    # M6 #136, D-105, M15 #336. External read-only resource grant (including search & code-point range) decision core.
     resource_grant = (ROOT / "formal/vectors/resource-grant-vectors.json").read_bytes()
     resource_grant_cases = json.loads(resource_grant)["vectors"]
     resource_grant_runs = [r.attrib["testName"] for r in cases if "ResourceGrantFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(resource_grant_cases) != 432 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
+    if len(resource_grant_cases) != 1240 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
         raise ValueError("Incomplete or duplicate resource-grant replay")
     # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
     team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
@@ -322,13 +357,22 @@ def formal():
     org_runs = [r.attrib["testName"] for r in cases if "SessionOrganizationFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(org_cases) != 140 or len(org_runs) != len(org_cases) or len(set(org_runs)) != len(org_cases):
         raise ValueError("Incomplete or duplicate session-organization replay")
-    # #228 / R-56 / A-102: shared C#/JS reference parser parity vectors.
+    # #228 / #334 / #339 / R-56 / R-87 / R-88 / A-102 / A-142 / A-144: shared C#/JS reference parser + Lean parse/owner replay,
+    # fragment sanitizer whitelist parity, local fake Dengxia server unit checks, and Shiye manuscript provenance JS replay.
     run(["node", "--test", "--test-reporter=junit",
-         "--test-reporter-destination=" + str(OUT / "references-js.xml"), "tests/references.test.mjs"])
+         "--test-reporter-destination=" + str(OUT / "references-js.xml"),
+         "tests/references.test.mjs", "tests/fragment-sanitizer.test.mjs", "tests/dengxia-mock.test.mjs",
+         "tests/shiye-provenance.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "references-js.xml"])
     ref_js = len(list(ET.parse(output("references-js.xml")).iter("testcase")))
-    if ref_js < 5:
-        raise ValueError("Missing JS reference parser parity tests")
+    if ref_js < 139:
+        raise ValueError("Missing JS reference parser / fragment sanitizer / dengxia-mock / shiye-provenance parity tests")
+    # M15 #339 Part 1 / Shiye R-17..R-18 / A-50..A-52. Manuscript provenance monotonicity & same-volume card merge formal replay.
+    ms_prov = (ROOT / "formal/vectors/manuscript-provenance-vectors.json").read_bytes()
+    ms_prov_cases = json.loads(ms_prov)["vectors"]
+    ms_prov_runs = [r.attrib["testName"] for r in cases if "ManuscriptProvenanceFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(ms_prov_cases) != 128 or len(ms_prov_runs) != len(ms_prov_cases) or len(set(ms_prov_runs)) != len(ms_prov_cases):
+        raise ValueError("Incomplete or duplicate manuscript-provenance replay")
     rearview = (ROOT / "formal/vectors/rearview-vectors.json").read_bytes()
     rearview_cases = json.loads(rearview)["vectors"]
     rearview_runs = [r.attrib["testName"] for r in cases if "RearviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -349,12 +393,13 @@ def formal():
     memory_policy = (ROOT / "formal/vectors/memory-policy-vectors.json").read_bytes()
     memory_policy_cases = json.loads(memory_policy)["vectors"]
     memory_policy_runs = [r.attrib["testName"] for r in cases if "MemoryPolicyFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(memory_policy_cases) != 1107 or len(memory_policy_runs) != len(memory_policy_cases) or len(set(memory_policy_runs)) != len(memory_policy_cases):
+    if len(memory_policy_cases) != 1111 or len(memory_policy_runs) != len(memory_policy_cases) or len(set(memory_policy_runs)) != len(memory_policy_cases):
         raise ValueError("Incomplete or duplicate memory-policy replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + 3),
+                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + 3),
             "collaboration":collab_vectors,
+            "manuscriptProvenanceVectors":len(ms_prov_cases), "manuscriptProvenanceSha256":sha256(ms_prov).hexdigest(),
             "resourceGrantVectors":len(resource_grant_cases), "resourceGrantSha256":sha256(resource_grant).hexdigest(),
             "referencesJsParity": ref_js,
             "worker":worker_vectors,
@@ -387,6 +432,8 @@ def worker():
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
     core = check_trx("agent-core.trx", 73)
     core_names = {r.attrib["testName"] for r in ET.parse(output("agent-core.trx")).findall(".//{*}UnitTestResult")}
+    if sum(".CredentialPhishingScreenerTests." in name for name in core_names) < 35:
+        raise ValueError("Missing R-14 screening cases")
     for case in ("ActiveWorkCompactorTests.R10_DerivedInputsCannotCreateSelectedSourceFacts",
                  "ProviderDefenseTests.CacheErrorsCannotBeSynthesizedByEchoedInputOrPartialGeneration",
                  "ProviderDefenseTests.TurnToolGateReturnsNewCopyAndStripsDisallowedAndDiscoveryTools"):
@@ -399,6 +446,19 @@ def worker():
     for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests", "LiupeiExecutorTests", "UnifiedMemoryUpgradeTests", "SqliteQueryPlanTests"):
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
+    worker_evidence.check_robustness(names)
+    for marker, expected in (("ProfilePolicyGrading_", 1), ("OutboundSecretShape_", 1),
+                             ("SseSlidingWindow_", 1), ("TightenDuringModelCall_", 2),
+                             ("ToolOutputPhishing_", 2), ("PersonalMcpRawChinesePhishing_", 1),
+                             ("LegacySqliteProfileSchema_", 1), ("ProfileTightensAtWrite_", 9), ("CompactionDoesNotRevive", 3)):
+        if sum(".PhishingDefenseIntegrationTests.A22_" + marker in name for name in names) != expected:
+            raise ValueError("Missing Worker A-22 coverage for " + marker)
+    if sum(".RoutineHardeningTests.A22_RoutineDoesNotBypassDefense(" in name for name in names) != 11:
+        raise ValueError("Missing Worker A-22 scheduled routine checks")
+    if sum(".ConfirmationCardRaceTests.A22_ConfirmedWriteScreensReplyWithoutChangingOutcome(" in name for name in names) != 10:
+        raise ValueError("Missing Worker A-22 confirmation outcome checks")
+    if sum(".ToolResponseScreeningTests.InvalidUtf16DoesNotHideAdjacentFields(" in name for name in names) != 4:
+        raise ValueError("Missing Worker A-22 structured response checks")
     # #236. Keep the optional large-store probe buildable against production APIs on every host.
     run(["dotnet", "build", "tools/perf/Longe.PerfHarness", "--nologo", "-m:1"])
     # S-14 / A-18, A-19, A-20 & M11 Worker memory UI. Runs on the node_modules the browser lane installed.
@@ -406,7 +466,12 @@ def worker():
          "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "worker-embed.xml"])
     embed = len(list(ET.parse(output("worker-embed.xml")).iter("testcase")))
-    if embed < 13:
+    embed_names = {r.get("name", "") for r in ET.parse(output("worker-embed.xml")).iter("testcase")}
+    worker_evidence.check_embed(embed_names)
+    denied = {"A-22 / " + reason + "后撤回凭据确认，隔离未发草稿" for reason in ("重连被拒", "快照被拒")}
+    denied.add("A-22 / 确认发送不替代服务端回执，错配后重试并在撤权时隔离草稿")
+    if embed < 26 or not denied.issubset(embed_names) or not any(
+            name.startswith("A-22 / phishing defense banners") for name in embed_names):
         raise ValueError("Missing worker embed browser check")
     run(["node", "--test", "--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "worker-memory-m11.xml"), "tests/browser/worker-memory-m11.test.mjs"])
@@ -415,7 +480,7 @@ def worker():
     if worker_mem_ui < 1:
         raise ValueError("Missing worker M11 memory UI browser check")
     return {"agentCore": core, "worker": server, "embedBrowser": embed, "workerMemoryBrowser": worker_mem_ui,
-            "postgres": "adapter contract only, no live database (D-20)",
+            "postgres": "not run by this gate, see build/test-worker-postgres.py for isolated HTTP and store verification",
             "optionalVectors": "loopback embedding server only, no live external embedding cloud"}
 
 
@@ -442,6 +507,8 @@ def browser():
         raise ValueError("Missing strict loopback tests")
     run(["npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund"],
         cwd=ROOT/"tests/browser")
+    run(["python3", "-B", "tests/browser/production_entry.py"])
+    run(["python3", "-B", "tests/browser/production_layout.py"])
     # #146: the main browser suite combines entry, connection and workbench tests (57+ cases)
     # and exceeds 900s under concurrent load; give this call 1800s and record its elapsed time.
     main_suite_start = time.monotonic()
@@ -483,14 +550,29 @@ def browser():
     run(["python3","-B","build/check-results.py","wiring.xml"])
     if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing wiring checks between real pages")
-    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. The product has
-    # none yet, so the same Host gets one from outside.
+    # S-40 to S-45 / R-37 to R-43. An application with a background program, as its owner meets it. This one also has
+    # to fail on purpose, so the same Host gets it from outside.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "appworker.xml"),"tests/browser/appworker.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","appworker.xml"])
     if len(list(ET.parse(output("appworker.xml")).iter("testcase"))) < 2:
         raise ValueError("Missing background program checks in real pages")
+    # S-46, S-47 / R-44. The real workbench, and a second application that came with the same Longe.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "bundled.xml"),"tests/browser/bundled.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","bundled.xml"])
+    if len(list(ET.parse(output("bundled.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing bundled application checks in real pages")
+    # semantics/skills F-1, F-2. The signed skill library that comes with this build, in the product's own Host. The
+    # home folder it looks into is a throwaway one.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "skills.xml"),"tests/browser/skills.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","skills.xml"])
+    if len(list(ET.parse(output("skills.xml")).iter("testcase"))) < 6:
+        raise ValueError("Missing skill library checks in real pages")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",
@@ -499,6 +581,16 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # A-15 / D-104. Distinct ledgers and two real loopback hosts, including the no-model path.
+    for result, script, minimum in (("team-ledger.xml","tests/team-ledger.test.mjs",6),
+                                    ("team.xml","tests/browser/team.test.mjs",2)):
+        run(["node","--test","--test-reporter=junit","--test-reporter-destination=" + str(OUT / result),script],
+            env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+        run(["python3","-B","build/check-results.py",result])
+        if len(list(ET.parse(output(result)).iter("testcase"))) < minimum:
+            raise ValueError("Missing local/team isolation checks")
+    for image in ("team-dual-light", "team-dual-dark", "team-public-390", "team-private-390", "team-no-model"):
+        output(image + ".png")
     # M11 / D-102 (#215). Desktop unified memory dialog, dual-track notices, consolidation & archive restore.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "memory-desktop.xml"),"tests/browser/memory-desktop.test.mjs"],
@@ -520,6 +612,20 @@ def browser():
     run(["python3","-B","build/check-results.py","shiye-pointers.xml"])
     if len(list(ET.parse(output("shiye-pointers.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing Shiye pointer references browser check")
+    # M15 #333, M15-8, M15-9. Workbench one-click note capture into Shiye, sourceKey grouping, rewire/reinstall, incognito & rebind.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "note-capture.xml"),"tests/browser/note-capture.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","note-capture.xml"])
+    if len(list(ET.parse(output("note-capture.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M15 note capture browser check")
+    # M15 #339 Part 1, Shiye F-10 / S-23..S-25 / R-16..R-18. Manuscript container, notebook deep copy, provenance evolution, single-card merge & zero-network E2E.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "manuscript.xml"),"tests/browser/manuscript.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","manuscript.xml"])
+    if len(list(ET.parse(output("manuscript.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M15 #339 Part 1 Shiye manuscript browser check")
     # D-106 / F-14 / S-91..S-94 (#261). Session groups, custom tags, preferred target, top bar, @ cross-quoting,
     # pending intent, detached window, two-window STALE and broken catalog degradation on the prebuilt Host.
     run(["node","--test","--test-reporter=junit",
@@ -528,6 +634,37 @@ def browser():
     run(["python3","-B","build/check-results.py","session-groups.xml"])
     if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 2:
         raise ValueError("Missing D-106 session groups browser checks")
+    # Host S-70 to S-72 / R-73 to R-76 (D-104, #247). Personal remote access UI in light/dark themes.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "remote-access.xml"),"tests/browser/remote-access.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","remote-access.xml"])
+    if len(list(ET.parse(output("remote-access.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing remote access UI checks")
+    # Host F-18 / S-73..S-75 / R-77..R-81 (M15 #330). App network allowlist, window.Longe.request, preview/detail/reconfirm.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","app-network.xml"])
+    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M15 #330 app-network browser checks")
+    # Host F-19 / S-76..S-81 / R-82..R-86 (M15 #331, D-118, D-119). Remote account slots, Kestrel loopback login, trusted 账户 page.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "app-accounts.xml"),"tests/browser/app-accounts.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","app-accounts.xml"])
+    if len(list(ET.parse(output("app-accounts.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M15 #331 app-accounts browser checks")
+    # Host F-20 / S-82..S-84 / R-56 / R-87..R-89 (M15 #334) & #336 Part 2 (S-22, host/S-54, workbench/S-89, A-47):
+    # Fragment sanitizer DOMParser, Dengxia minimal reader, full install precheck, local mock service,
+    # pointer registry & owner binding, capacity refusal, offline UI, and longe.resource.read@1 search + ranged read E2E.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "dengxia-app.xml"),
+         "tests/browser/fragment-sanitizer.test.mjs","tests/browser/dengxia-app.test.mjs","tests/browser/dengxia-read-search.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","dengxia-app.xml"])
+    if len(list(ET.parse(output("dengxia-app.xml")).iter("testcase"))) < 3:
+        raise ValueError("Missing M15 #334/#336 fragment sanitizer, dengxia-app & dengxia-read-search browser checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
@@ -539,7 +676,7 @@ def browser():
                  "agent-classic-search","agent-classic-inspect-390","agent-classic-details","agent-classic-replay-chat",
                  "agent-classic-replay-call","agent-home-1440","agent-apps-menu","agent-projects-1024","agent-preferences",
                  "agent-home-390","agent-projects-390","agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
-                 "agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
+                 "agent-library-choice","agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
                  "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
                  "workspace-pair-390","workspace-drawer-390","empty-1120","empty-390","management-1120","management-390","removed-1120",
@@ -558,6 +695,11 @@ def browser():
                  "shiye-app-light","shiye-app-dark","shiye-grant-light","shiye-grant-dark",
                  # M6 #229. Shiye @note: picker, PROVIDER_STOPPED prompt and isolated listing, light and dark.
                  "shiye-pointers-light","shiye-pointers-dark",
+                 # M15 #333. Workbench one-click note capture, trusted rewire/incognito modals, and Shiye rebind UI, light and dark.
+                 "note-capture-workbench-light","note-capture-workbench-dark","note-capture-shiye-rebind-light",
+                 "note-capture-rewire-modal-light","note-capture-incognito-modal-light",
+                 # M15 #339 Part 1. Shiye manuscript container & paragraph provenance editor, light and dark.
+                 "manuscript-editor-light","manuscript-editor-dark",
                  # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
                  "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
                  "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
@@ -576,7 +718,12 @@ def browser():
                  # F-12, S-40 to S-45. What the owner reads about a background program.
                  *(f"appworker-{name}{tone}-{width}" for name in ("preview","detail","held","problem","refused")
                    for tone in ("","-dark") for width in (1120,390)),
-                 *(f"appworker-{name}{tone}-390" for name in ("export","retried") for tone in ("","-dark"))):
+                 *(f"appworker-{name}{tone}-390" for name in ("export","retried") for tone in ("","-dark")),
+                 # F-13, S-47. The list behind 「随附应用」 when more than one can be taken.
+                 *(f"bundled-list{tone}-{width}" for tone in ("","-dark") for width in (1120,390)),
+                 # semantics/skills S-1, S-3. What the owner reads before a skill comes in or changes.
+                 *(f"skills-{name}{tone}-{width}" for name in ("discover","library","compare")
+                   for tone in ("","-dark") for width in (1120,390))):
         output(name + ".png")
     if sys.platform == "darwin":
         for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",
@@ -640,9 +787,15 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
+    if not any(c.get("file", "").endswith("workbench.test.mjs") and
+               c.get("name", "").startswith("S-2 / A-5 A-6 A-7 A-9 A-10 A-20 /") for c in cases):
+        raise ValueError("Missing real skill choice, write approval and live wiring revocation")
     for name, expected_count in (("entry.test.mjs",8), ("workbench.test.mjs",33), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
+    if sum(case.get("file","").endswith("entry.test.mjs") and case.get("name","").startswith("A-108 /")
+           for case in cases) != 1:
+        raise ValueError("Missing initial desktop appearance evidence")
     for prefix, count in (("#226 /", 1), ("S-26 / #225 ", 1), ("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-66 S-72 S-76 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
@@ -757,7 +910,7 @@ def dsh_harness():
         run(["python3", "-B", "tests/workbench/reference/run.py"])
         source = output("dsh-source.xml")
         run(["python3", "-B", "build/check-results.py", source.name])
-        result["fullSourceComparison"] = {"original": 644, "shared": 14, "skipped": 0,
+        result["fullSourceComparison"] = {"original": 679, "shared": 14, "skipped": 0,
                                           "sha256": sha256(source.read_bytes()).hexdigest()}
     return result
 
@@ -824,6 +977,65 @@ def relay_e2e():
             "vectorsSha256": sha256(vectors).hexdigest(),
             "loopbackOnly": True}
 
+def nativeaot_parity():
+    import platform
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    os_prefix = "osx" if sys.platform == "darwin" else "linux"
+    rid = f"{os_prefix}-{arch}"
+    import tempfile
+    run(["python3", "-B", "tools/aot/test_route_parity.py", "-v"])
+    # A rerun must not consume a stale native library or an old parity report.
+    # Both publish folders and the probe target are new, even in a reused checkout.
+    with tempfile.TemporaryDirectory(prefix="host-parity-", dir=OUT) as raw:
+        folder = Path(raw)
+        aot_dir = folder / "aot"
+        jit_dir = folder / "jit"
+        report_path = folder / "route-parity.json"
+        options = ["host/Longe.Host/Longe.Host.csproj", "-c", "Release", "--nologo", "-m:1",
+                   "-p:TreatWarningsAsErrors=true", "-p:PublishReadyToRun=false"]
+        run(["dotnet", "publish", *options, "-r", rid, "--self-contained", "true", "-p:LongePublishAot=true", "-warnaserror", "-o", str(aot_dir)], timeout=900)
+        run(["dotnet", "build", *options, "-o", str(jit_dir)], timeout=300)
+        if sys.platform == "darwin":
+            import apple_link_map
+            symbols = apple_link_map.verify(ROOT, aot_dir, rid)
+        library = "libe_sqlite3.dylib" if sys.platform == "darwin" else "libe_sqlite3.so"
+        if not (aot_dir / library).is_file() or (aot_dir / library).is_symlink():
+            raise ValueError(f"Missing M11 SQLite asset {library}")
+        run(["python3", "-B", "tools/aot/run-route-parity.py",
+             "--jit-dll", str(jit_dir / "Longe.Host.dll"), "--aot-bin", str(aot_dir / "Longe.Host"),
+             "--runs", "3", "--report", str(report_path)], timeout=300)
+        report_path.replace(OUT / "route-parity.json")
+        # Exercise both sides of the resource bridge on the same builds as the transport probes.
+        # A successful denial sample for /api/authority cannot detect a broken positive reply.
+        browser_cases = {}
+        for mode in ("jit", "aot"):
+            name = f"shiye-{mode}.xml"
+            run(["node", "--test", "--test-concurrency=1", "--test-reporter=junit",
+                 "--test-reporter-destination=" + str(OUT / name),
+                 "tests/browser/shiye.test.mjs", "tests/browser/shiye-pointers.test.mjs"],
+                env=dict(os.environ, LONGE_TEST_PARITY_TREE=folder.name, LONGE_TEST_PARITY_MODE=mode),
+                timeout=410)
+            run(["python3", "-B", "build/check-results.py", name])
+            cases = [case.get("name", "") for case in ET.parse(output(name)).iter("testcase")]
+            if len(cases) != 2 or any(not case.endswith(f" [{mode}]") for case in cases) or \
+                    any(not any(case.startswith(issue) for case in cases) for issue in ("M6 #136 ", "M6 #229 ")):
+                raise ValueError(f"Incomplete resource grant coverage on {mode}")
+            browser_cases[mode] = len(cases)
+    evidence = json.loads(output("route-parity.json").read_bytes())
+    inventory = (ROOT / "contracts/ROUTES.md").read_text(encoding="utf-8")
+    live = re.findall(r"^\| `[A-Z]+` \| `/[^`]*` \| [^|]+ \| `covered` \|$", inventory, re.M)
+    if (evidence.get("pass") is not True or evidence.get("diffCount") != 0 or
+            not live or evidence.get("routesChecked") != len(live) or
+            evidence.get("checksExecuted", 0) != evidence["routesChecked"] + 5 or
+            any(len(evidence.get("metrics", {}).get(key, {}).get("productionHandoffMs", [])) != 3
+                for key in ("jit", "aot"))):
+        raise ValueError("Incomplete or failing JIT vs NativeAOT route parity")
+    if sys.platform == "darwin":
+        evidence["localLinkMap"] = symbols
+    evidence["resourceBrowserCases"] = browser_cases
+    return evidence
+
 
 def frozen_evidence():
     built = steps["host-build"].get("evidence", {}).get("candidate")
@@ -852,6 +1064,7 @@ step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
 step("legacy-reuse",legacy_reuse)
 step("reuse-lean",reuse_models)
+step("nativeaot-parity",nativeaot_parity,requires="host-build")
 step("m2-evidence", frozen_evidence, requires="browser")
 
 unchanged = local_context() == CONTEXT
@@ -866,10 +1079,14 @@ result = {
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
                      "Longe Worker on a live PostgreSQL database",
                      "optional semantic vector enhancement against live external embedding clouds",
-                     "a real Codex, Claude Code or pi program with an account"],
+                     "a real Codex, Claude Code or pi program with an account",
+                     "#241 signed .app Sparkle upgrade keychain regression (awaiting #241 merge)",
+                     "osx-x64 NativeAOT runtime execution (requires an Intel Mac, D-20)"],
     "steps": steps,
 }
 result["outsideScope"].extend(directory_exclusions().values())
+if sys.platform != "darwin":
+    result["outsideScope"].append("macOS app bundle signing order and entitlements (requires macOS)")
 if steps["cordis-runtime"]["ok"]:
     storage = steps["cordis-runtime"]["evidence"]["dotnet"]["storage"]
     if storage["procfd"] == "unmapped-proc-refused":

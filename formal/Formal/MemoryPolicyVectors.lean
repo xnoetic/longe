@@ -565,8 +565,24 @@ def sampleTables : PartitionedMemoryTables :=
         ⟨"mem_keep_u1", "t-1", "u-1", none⟩,
         ⟨"mem_other_u2", "t-1", "u-2", none⟩ ] }
 
+/-- Deliberately put A before B. A one-pass filter cannot see that C also replaces A.
+Use a stale candidate and vector to check the same closure across tables. -/
+def multiBatch : PartitionedMemoryTables :=
+  { active := [⟨"C", "t", "u", none⟩, ⟨"keep", "t", "u", none⟩]
+    candidates := [⟨"A", "t", "u", none⟩, ⟨"candidate", "t", "u", none⟩]
+    archive := [⟨"A", "t", "u", some "B"⟩, ⟨"B", "t", "u", some "C"⟩,
+                ⟨"sibling", "t", "u", some "B"⟩, ⟨"unrelated", "t", "u", some "keep"⟩]
+    vectors := [⟨"A", "t", "u", none⟩, ⟨"B", "t", "u", none⟩, ⟨"keep", "t", "u", none⟩] }
+
+def cyclicArchive : PartitionedMemoryTables :=
+  { multiBatch with archive := ⟨"C", "t", "u", some "A"⟩ :: multiBatch.archive }
+
 def purgeCascadeVectors : List String :=
-  [ ("delete-merged-cascades-archive", "mem_merged", sampleTables),
+  [ ("delete-two-hop-and-sibling", "C", multiBatch),
+    ("delete-chain-middle-keeps-parent", "B", multiBatch),
+    ("delete-cycle-halts", "C", cyclicArchive),
+    ("delete-unrelated-keeps-cycle", "keep", cyclicArchive),
+    ("delete-merged-cascades-archive", "mem_merged", sampleTables),
     ("delete-single-keeps-others", "mem_keep_u1", sampleTables),
     ("delete-candidate-only", "cand_u1", sampleTables),
     ("delete-missing-noop", "mem_absent", sampleTables) ].map fun (name, targetId, tables) =>

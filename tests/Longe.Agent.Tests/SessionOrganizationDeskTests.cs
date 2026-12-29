@@ -84,7 +84,7 @@ public sealed class SessionOrganizationDeskTests : IAsyncDisposable
     }
 
     private static JsonElement Call(AgentDesk desk, string op, object input, bool owner = false) =>
-        (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(input, Wire.Json), owner);
+        (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(input, TestWire.Json), owner);
 
     private static string ErrorCode(Action action) => Assert.Throws<DeskError>(action).Code;
 

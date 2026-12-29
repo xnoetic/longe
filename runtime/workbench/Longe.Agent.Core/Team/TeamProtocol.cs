@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Longe.Agent.Core.Team;
 
@@ -237,6 +239,10 @@ public static class TeamPromptBuilder
     }
 }
 
+public sealed record TeamRevokeBody;
+public sealed record TeamHostHealth(bool Ok, string TeamHostId, string TeamName, string ProtocolDirection,
+    bool ReverseRpcSupported, string CapabilityBoundaryNotice, bool IsOsSandbox);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
@@ -255,4 +261,22 @@ public static class TeamPromptBuilder
 [JsonSerializable(typeof(TeamErrorBody))]
 [JsonSerializable(typeof(TeamSharedObjectView))]
 [JsonSerializable(typeof(TeamAgentPromptContext))]
-internal sealed partial class TeamJsonContext : JsonSerializerContext;
+[JsonSerializable(typeof(TeamHostHealth))]
+[JsonSerializable(typeof(TeamRevokeBody))]
+[JsonSerializable(typeof(TeamMemberView))]
+[JsonSerializable(typeof(MaterializedSnippet))]
+public sealed partial class TeamJsonContext : JsonSerializerContext
+{
+    // The same case-sensitive wire rules apply in both directions. Source-generated
+    // contracts never fall back to reflection for an unknown run-time body.
+    public static TeamJsonContext Wire { get; } = new(new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = false,
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    });
+
+    public static JsonTypeInfo<T> Contract<T>() => Wire.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+        ?? throw new NotSupportedException("Unknown team wire type");
+}

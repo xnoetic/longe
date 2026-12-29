@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
+using Longe.Agent.Core.Security;
 using Longe.Worker.Auth;
 using Longe.Worker.ControlPlane;
 using Longe.Worker.Lifecycle;
@@ -275,6 +276,9 @@ public sealed class WorkerRoutineService(
             UpdatedAtUtc: now,
             Schedule: schedule);
 
+        if (RoutineScreening.Outbound(record).IsBlocked && await RequiresProtectionAsync(record, ct).ConfigureAwait(false))
+            return ServiceOutcome<DraftRoutineResponse>.Fail(StatusCodes.Status400BadRequest,
+                "SECRET_SHAPE_BLOCKED", "疑似机密没有保存。请删除或脱敏后再设置例行。");
         await store.CreateRoutineAsync(record, ct).ConfigureAwait(false);
         return ServiceOutcome<DraftRoutineResponse>.Ok(new DraftRoutineResponse(record, BuildConfirmationCard(record)), StatusCodes.Status201Created);
     }
@@ -503,6 +507,7 @@ public sealed class WorkerRoutineService(
         public DateTimeOffset Now { get; } = now;
         public int Reads { get; set; }
         public int ModelCalls { get; set; }
+        public bool Protected { get; set; }
     }
 
     /// <summary>Runs every slot due at <paramref name="nowUtc"/> and waits for all of them.</summary>
@@ -767,9 +772,42 @@ public sealed class WorkerRoutineService(
         }
     }
 
+    private async Task<bool> RequiresProtectionAsync(WorkerRoutineRecord routine, CancellationToken ct)
+    {
+        async Task<bool> Enabled(string profileId) =>
+            (await profileService.FindEffectiveProfileAsync(routine.TenantId, profileId, ct).ConfigureAwait(false))
+                ?.EffectivePhishingDefenseMode != PhishingDefenseMode.Off;
+        if (await Enabled(WorkerProfileService.DefaultProfileId).ConfigureAwait(false)) return true;
+        if (routine.TargetSessionId is null) return false;
+        var target = await store.GetSessionByIdAsync(routine.TargetSessionId, ct).ConfigureAwait(false);
+        if (target is null || target.TenantId != routine.TenantId || target.OriginClientAppId != routine.ClientAppId ||
+            target.AccountId != routine.AccountId) return true;
+        return target.ProfileId != WorkerProfileService.DefaultProfileId && await Enabled(target.ProfileId).ConfigureAwait(false);
+    }
+
+    private async Task<bool> ProtectAsync(SlotRun run, CancellationToken ct) =>
+        run.Protected = run.Protected || await RequiresProtectionAsync(run.Routine, ct).ConfigureAwait(false);
+
+    private Task AuditFindingAsync(SlotRun run, string source, ScreeningResult finding) =>
+        AuditAsync(run, "phishing.routine_" + source, finding.IsBlocked ? "blocked" : "warning", new
+        {
+            ruleIds = finding.RuleIds, categories = finding.Categories, matchCount = finding.Matches.Count
+        });
+
+    private async Task<RoutineSlotExecutionSummary> RefuseAsync(
+        SlotRun run, string source, ScreeningResult finding, string reason)
+    {
+        await AuditFindingAsync(run, source, finding).ConfigureAwait(false);
+        return await FinishAsync(run, "failed", reason, RoutineFailureEffect.Unchanged, reason).ConfigureAwait(false);
+    }
+
     private async Task<RoutineSlotExecutionSummary> RunVerifiedAsync(SlotRun run, AccountRecord account, PrecheckTool? precheck, CancellationToken ct)
     {
         var routine = run.Routine;
+
+        var outbound = RoutineScreening.Outbound(routine);
+        if (await ProtectAsync(run, ct).ConfigureAwait(false) && outbound.IsBlocked)
+            return await RefuseAsync(run, "prompt", outbound, RoutineScreening.PromptBlocked).ConfigureAwait(false);
 
         // R-8 §2, R-11: single-use token for Purpose=routine; when it is refused the run is skipped, never moved to a service account.
         var exchange = await tokenExchangeClient.ExchangeAsync(
@@ -791,17 +829,34 @@ public sealed class WorkerRoutineService(
 
         var watermark = SensitivityLevel.Public;
         var userPrompt = routine.PromptText;
+        var inputFinding = ScreeningResult.Clean;
+        var warned = false;
         if (precheck is not null)
         {
             run.Reads++;
             var outcome = await ExecutePrecheckToolAsync(run, precheck, account, exchange.SingleUseToken, ct).ConfigureAwait(false);
+            inputFinding = RoutineScreening.Inbound(outcome.Succeeded ? outcome.Output : outcome.ErrorMessage);
+            if (await ProtectAsync(run, ct).ConfigureAwait(false))
+            {
+                if (outbound.IsBlocked)
+                    return await RefuseAsync(run, "prompt", outbound, RoutineScreening.PromptBlocked).ConfigureAwait(false);
+                if (inputFinding.IsBlocked)
+                    return await RefuseAsync(run, "tool", inputFinding, CredentialPhishingScreener.InboundToolBlockReplacement).ConfigureAwait(false);
+                if (inputFinding.HasWarning)
+                {
+                    warned = true;
+                    await AuditFindingAsync(run, "tool", inputFinding).ConfigureAwait(false);
+                }
+            }
             if (!outcome.Succeeded)
-                return await FinishAsync(run, "failed", outcome.ErrorMessage!, RoutineFailureEffect.Increment).ConfigureAwait(false);
+                return await FinishAsync(run, "failed", warned ? CredentialPhishingScreener.InboundToolWarningPrefix : outcome.ErrorMessage!,
+                    RoutineFailureEffect.Increment).ConfigureAwait(false);
             if (IsEmptyTodoPayload(outcome.Output))
                 return await FinishAsync(run, "skipped_empty", "前置待办检查为空，静默短路跳过（0 模型调用）", RoutineFailureEffect.Reset).ConfigureAwait(false);
 
             watermark = WorkerTaintPolicy.SessionIngest(watermark, outcome.Sensitivity);
             userPrompt = $"{routine.PromptText}\n\n[前置企业待办数据]\n{outcome.Output}";
+            if (warned) userPrompt = CredentialPhishingScreener.InboundToolWarningPrefix + "\n" + userPrompt;
         }
 
         if (await store.GetRoutineByIdAsync(routine.RoutineId, ct).ConfigureAwait(false) is null)
@@ -854,6 +909,18 @@ public sealed class WorkerRoutineService(
         routineMessages.Add(new CoreModelMessage("user", userPrompt));
 
         var tenant = await store.EnsureTenantAsync(routine.TenantId, false, ct).ConfigureAwait(false);
+        if (await ProtectAsync(run, ct).ConfigureAwait(false))
+        {
+            if (outbound.IsBlocked)
+                return await RefuseAsync(run, "prompt", outbound, RoutineScreening.PromptBlocked).ConfigureAwait(false);
+            if (inputFinding.IsBlocked)
+                return await RefuseAsync(run, "tool", inputFinding, CredentialPhishingScreener.InboundToolBlockReplacement).ConfigureAwait(false);
+            if (!warned && inputFinding.HasWarning)
+            {
+                await AuditFindingAsync(run, "tool", inputFinding).ConfigureAwait(false);
+                routineMessages[^1] = new CoreModelMessage("user", CredentialPhishingScreener.InboundToolWarningPrefix + "\n" + userPrompt);
+            }
+        }
         var routed = await modelPool.CompleteWithRoutingAsync(
             new RoutedModelCallRequest(
                 TenantId: routine.TenantId,
@@ -872,8 +939,20 @@ public sealed class WorkerRoutineService(
 
         if (await store.GetRoutineByIdAsync(routine.RoutineId, CancellationToken.None).ConfigureAwait(false) is null)
             return Deleted(run);
-        await DeliverAsync(run, routed.Response.Text, watermark).ConfigureAwait(false);
-        return await FinishAsync(run, "completed", routed.Response.Text, RoutineFailureEffect.Reset).ConfigureAwait(false);
+        var reply = routed.Response.Text;
+        if (await ProtectAsync(run, CancellationToken.None).ConfigureAwait(false))
+        {
+            var result = RoutineScreening.Inbound(reply);
+            if (result.IsBlocked)
+                return await RefuseAsync(run, "assistant", result, CredentialPhishingScreener.InboundAssistantBlockReplacement).ConfigureAwait(false);
+            if (result.HasWarning)
+            {
+                await AuditFindingAsync(run, "assistant", result).ConfigureAwait(false);
+                reply = CredentialPhishingScreener.InboundAssistantWarningBanner + "\n" + reply;
+            }
+        }
+        await DeliverAsync(run, reply, watermark).ConfigureAwait(false);
+        return await FinishAsync(run, "completed", reply, RoutineFailureEffect.Reset).ConfigureAwait(false);
     }
 
     private const string NoModelMessage = "没有可供例行使用的模型，请管理员检查模型别名与默认配置。";
@@ -917,7 +996,7 @@ public sealed class WorkerRoutineService(
             slotTimeUtc = run.Slot,
             text
         }, CoreDigest.Json);
-        await store.AppendEntryAsync(
+        var saved = await store.AppendEntryAsync(
             sessionId: session.SessionId,
             expectedRevision: null,
             role: "assistant",
@@ -927,7 +1006,7 @@ public sealed class WorkerRoutineService(
             taskId: run.RunId,
             raiseWatermark: watermark,
             ct: CancellationToken.None).ConfigureAwait(false);
-        eventBus.Publish(session.SessionId, "routine.completed", payload);
+        eventBus.Publish(session.SessionId, "routine.completed", WorkerEntryCursor.WithFinalSeq(payload, saved.LastCommitted()));
     }
 
     private static RoutineSlotExecutionSummary Inactive(string routineId, DateTimeOffset slot) =>
@@ -946,10 +1025,11 @@ public sealed class WorkerRoutineService(
     private async Task<RoutineSlotExecutionSummary> FinishAsync(
         SlotRun run, string status, string detail, RoutineFailureEffect? close, string? userNotice = null)
     {
-        await store.CompleteRoutineRunAsync(
+        var written = await store.CompleteRoutineRunAsync(
             new WorkerRoutineRunRecord(run.RunId, run.Routine.RoutineId, run.Slot, status, run.ModelCalls, run.Reads, detail, run.Now, userNotice),
             CancellationToken.None).ConfigureAwait(false);
 
+        if (written.Status != status) close = RoutineFailureEffect.Unchanged;
         if (close is { } effect)
         {
             var after = await AdvanceAsync(run.Routine, run.Policy, run.Slot, run.Now, effect).ConfigureAwait(false);
@@ -962,7 +1042,7 @@ public sealed class WorkerRoutineService(
                 }).ConfigureAwait(false);
             }
         }
-        return new RoutineSlotExecutionSummary(run.Routine.RoutineId, run.Slot, status, run.ModelCalls, run.Reads, false, detail);
+        return new RoutineSlotExecutionSummary(run.Routine.RoutineId, run.Slot, written.Status, run.ModelCalls, run.Reads, false, written.Detail);
     }
 
     private Task<WorkerRoutineRecord?> AdvanceAsync(

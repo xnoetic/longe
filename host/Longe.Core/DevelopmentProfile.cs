@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Longe.Core;
 
@@ -25,7 +26,7 @@ public static class DevelopmentProfile
         RespectRequiredConstructorParameters = true,
         AllowDuplicateProperties = false,
         NumberHandling = JsonNumberHandling.Strict,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        TypeInfoResolver = CoreJsonContext.Default
     };
 
     public static string Home()
@@ -114,6 +115,7 @@ public static class DevelopmentProfile
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var info = new DirectoryInfo(home);
         if (!info.Exists || info.LinkTarget != null || (info.UnixFileMode & ~DirMode700) != 0 ||
+            ProductionProfile.HasMarker(home, ProductionProfile.Marker) ||
             !Read(home, Marker, 32).AsSpan().SequenceEqual("longe-dev-v1\n"u8))
             throw new IOException("Unreadable or unsafe development profile.");
         return Hold(Path.Combine(home, "host.lock"));
@@ -146,11 +148,25 @@ public static class DevelopmentProfile
         return File.ReadAllBytes(info.FullName);
     }
 
-    public static T Load<T>(string home, string file, int limit) where T : class =>
-        JsonSerializer.Deserialize<T>(Read(home, file, limit), Json) ?? throw new JsonException("Missing document.");
+    public static T Load<T>(string home, string file, int limit) where T : class
+    {
+        var typeInfo = CoreJsonContext.Strict.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"Type '{typeof(T).FullName}' is not registered in CoreJsonContext.");
+        return JsonSerializer.Deserialize(Read(home, file, limit), typeInfo) ?? throw new JsonException("Missing document.");
+    }
 
-    public static void Store<T>(string home, string file, T value) =>
-        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    public static T Load<T>(string home, string file, int limit, JsonTypeInfo<T> typeInfo) where T : class =>
+        JsonSerializer.Deserialize(Read(home, file, limit), typeInfo) ?? throw new JsonException("Missing document.");
+
+    public static void Store<T>(string home, string file, T value)
+    {
+        var typeInfo = CoreJsonContext.Strict.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
+            ?? throw new NotSupportedException($"Type '{typeof(T).FullName}' is not registered in CoreJsonContext.");
+        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, typeInfo));
+    }
+
+    public static void Store<T>(string home, string file, T value, JsonTypeInfo<T> typeInfo) =>
+        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, typeInfo));
 
     /// <summary>A folder only this user can read, created when it is missing. Never a link to somewhere else.</summary>
     internal static void EnsureFolder(string path)

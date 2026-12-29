@@ -422,19 +422,113 @@ def isAccountReachable (tenantId accountId : String) (tables : PartitionedMemory
   (∃ e ∈ tables.archive, e.tenantId = tenantId ∧ e.accountId = accountId) ∨
   (∃ e ∈ tables.vectors, e.tenantId = tenantId ∧ e.accountId = accountId)
 
-/-- Memory R-7 §3, D-107 #4. Physical deletion / one-click undo removes `targetId` from all four tables
-AND cascades physical deletion to any `ArchivedSuperseded` source rows superseded by `targetId`
-(and their vectors), preserving S-9's zero-trash guarantee. -/
+/-- R-7 §3, D-107 #4. An independent specification of all reverse supersession
+paths in one partition. It does not depend on table order, path length or acyclicity. -/
+inductive SupersededSource (archive : List TaggedMemoryEntry) (target : String) : String → Prop
+  | root : SupersededSource archive target target
+  | step (e : TaggedMemoryEntry) (parent : String) (row : e ∈ archive)
+      (link : e.supersededBy = some parent) (prior : SupersededSource archive target parent) :
+      SupersededSource archive target e.id
+
+def pointsInto (ids : List String) (e : TaggedMemoryEntry) : Bool :=
+  e.supersededBy.any fun parent => ids.contains parent
+
+/-- Each productive round consumes at least one edge. Even cycles therefore stop
+after at most archive.length rounds. No repeated expansion of an old edge. -/
+def expandArchive : Nat → List TaggedMemoryEntry → List String → List String
+  | 0, _, seen => seen
+  | fuel + 1, rows, seen =>
+    if rows.any (pointsInto seen) then
+      expandArchive fuel (rows.filter (fun e => !pointsInto seen e))
+        (seen ++ (rows.filter (pointsInto seen)).map (·.id))
+    else seen
+
+def archivedSourceIds (target : String) (rows : List TaggedMemoryEntry) : List String :=
+  expandArchive rows.length rows [target]
+
+/-- The result includes the seeds and is closed under every original edge.
+The length precondition is discharged by archivedSourceIds, not assumed of paths. -/
+theorem expansion_closed (fuel : Nat) (rows : List TaggedMemoryEntry) (seen : List String)
+    (enough : rows.length ≤ fuel) :
+    (∀ x ∈ seen, x ∈ expandArchive fuel rows seen) ∧
+    (∀ e ∈ rows, ∀ parent, e.supersededBy = some parent →
+      parent ∈ expandArchive fuel rows seen → e.id ∈ expandArchive fuel rows seen) := by
+  induction fuel generalizing rows seen with
+  | zero =>
+    have h : rows = [] := by simpa using enough
+    simp [h, expandArchive]
+  | succ fuel ih =>
+    rw [expandArchive]
+    split
+    · rename_i anyHit
+      let rest := rows.filter (fun e => !pointsInto seen e)
+      let more := seen ++ (rows.filter (pointsInto seen)).map (·.id)
+      have smaller : rest.length ≤ fuel := by
+        obtain ⟨e, row, hit⟩ := List.any_eq_true.mp anyHit
+        have le : rest.length ≤ rows.length := List.length_filter_le _ _
+        have ne : rest.length ≠ rows.length := by
+          intro eq
+          have h := (List.length_filter_eq_length_iff.mp eq) e row
+          simp [hit] at h
+        omega
+      obtain ⟨preserve, closed⟩ := ih rest more smaller
+      constructor
+      · exact fun x hx => preserve x (List.mem_append_left _ hx)
+      · intro e row parent link reached
+        by_cases hit : pointsInto seen e = true
+        · exact preserve e.id (List.mem_append_right _
+            (List.mem_map.mpr ⟨e, List.mem_filter.mpr ⟨row, hit⟩, rfl⟩))
+        · exact closed e (List.mem_filter.mpr ⟨row, by simp [hit]⟩) parent link reached
+    · rename_i noHit
+      refine ⟨fun _ hx => hx, ?_⟩
+      intro e row parent link reached
+      exact False.elim (noHit (List.any_eq_true.mpr ⟨e, row, by simp [pointsInto, link, reached]⟩))
+
+/-- Expansion only follows actual archive links, hence cannot collect unrelated records. -/
+theorem expansion_sound (archive : List TaggedMemoryEntry) (target : String)
+    (fuel : Nat) (rows : List TaggedMemoryEntry) (seen : List String)
+    (subset : ∀ e ∈ rows, e ∈ archive)
+    (valid : ∀ x ∈ seen, SupersededSource archive target x) :
+    ∀ x ∈ expandArchive fuel rows seen, SupersededSource archive target x := by
+  induction fuel generalizing rows seen with
+  | zero => exact valid
+  | succ fuel ih =>
+    rw [expandArchive]
+    split
+    · apply ih
+      · exact fun e h => subset e (List.mem_filter.mp h).1
+      · intro x hx
+        rcases List.mem_append.mp hx with old | fresh
+        · exact valid x old
+        · obtain ⟨e, row, rfl⟩ := List.mem_map.mp fresh
+          obtain ⟨mem, hit⟩ := List.mem_filter.mp row
+          cases link : e.supersededBy with
+          | none => simp [pointsInto, link] at hit
+          | some parent =>
+            exact .step e parent (subset e mem) link (valid parent (by simpa [pointsInto, link] using hit))
+    · exact valid
+
+theorem archived_sources_exact (archive : List TaggedMemoryEntry) (target x : String) :
+    x ∈ archivedSourceIds target archive ↔ SupersededSource archive target x := by
+  constructor
+  · exact expansion_sound archive target archive.length archive [target]
+      (fun _ h => h) (by intro y hy; simp at hy; subst y; exact .root) x
+  · intro path
+    obtain ⟨seed, closed⟩ := expansion_closed archive.length archive [target] (Nat.le_refl _)
+    induction path with
+    | root => exact seed target (by simp)
+    | step e parent row link _ ih => exact closed e row parent link ih
+
+/-- R-7 §3, D-107 #4. Apply the same closure to each table in the partition. -/
 def purgeMemoryWithArchiveCascade
     (targetId : String)
     (tables : PartitionedMemoryTables) : PartitionedMemoryTables :=
-  let cascadedIds : List String :=
-    targetId :: (tables.archive.filter (fun e => decide (e.supersededBy = some targetId))).map (fun e => e.id)
-  let keepById := fun (e : TaggedMemoryEntry) => !(cascadedIds.contains e.id)
-  { active := tables.active.filter keepById
-    candidates := tables.candidates.filter keepById
-    archive := tables.archive.filter (fun e => keepById e && decide (e.supersededBy ≠ some targetId))
-    vectors := tables.vectors.filter keepById }
+  let cascadedIds := archivedSourceIds targetId tables.archive
+  let keep := fun (e : TaggedMemoryEntry) => !(cascadedIds.contains e.id)
+  { active := tables.active.filter keep
+    candidates := tables.candidates.filter keep
+    archive := tables.archive.filter keep
+    vectors := tables.vectors.filter keep }
 
 /-- Memory R-7 §3, Worker R-9. Selective offboarding purge removes ONLY entries belonging to
 `(targetTenant, targetAccount)` across all four persistent tables while preserving every other account. -/
@@ -956,31 +1050,28 @@ theorem restore_requires_confirmation_if_modified
     canRestoreBatch mergedStatus true false = false := by
   cases mergedStatus <;> simp [canRestoreBatch]
 
-/-- Memory R-7 §3, D-107 #4. Physical deletion / one-click undo makes `targetId` unreachable across
-all four tables AND removes every soft-archive row superseded by `targetId`. -/
+/-- R-7 §3. No path to a removed object survives in any of the four tables,
+including arbitrarily deep chains of original records and associated vectors. -/
 theorem physical_purge_cascade_unreachable
-    (targetId : String) (tables : PartitionedMemoryTables) :
-    ¬ isEntryReachable targetId (purgeMemoryWithArchiveCascade targetId tables) ∧
-    ∀ e ∈ (purgeMemoryWithArchiveCascade targetId tables).archive, e.supersededBy ≠ some targetId := by
-  constructor
-  · intro hReach
-    rcases hReach with ⟨e, hMem, hId⟩ | ⟨e, hMem, hId⟩ | ⟨e, hMem, hId⟩ | ⟨e, hMem, hId⟩
-    · have hKeep := (List.mem_filter.mp hMem).2
-      subst hId
-      simp at hKeep
-    · have hKeep := (List.mem_filter.mp hMem).2
-      subst hId
-      simp at hKeep
-    · have hKeep := (List.mem_filter.mp hMem).2
-      subst hId
-      simp at hKeep
-    · have hKeep := (List.mem_filter.mp hMem).2
-      subst hId
-      simp at hKeep
-  · intro e hMem
-    have hKeep := (List.mem_filter.mp hMem).2
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hKeep
-    exact hKeep.2
+    (targetId : String) (tables : PartitionedMemoryTables) (id : String)
+    (path : SupersededSource tables.archive targetId id) :
+    ¬ isEntryReachable id (purgeMemoryWithArchiveCascade targetId tables) := by
+  have member := (archived_sources_exact tables.archive targetId id).mpr path
+  intro h
+  rcases h with ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ <;>
+    have keep := (List.mem_filter.mp he).2 <;> simp [member] at keep
+
+theorem physical_purge_preserves_unrelated
+    (targetId : String) (tables : PartitionedMemoryTables) (id : String)
+    (outside : ¬ SupersededSource tables.archive targetId id) (h : isEntryReachable id tables) :
+    isEntryReachable id (purgeMemoryWithArchiveCascade targetId tables) := by
+  have miss : id ∉ archivedSourceIds targetId tables.archive :=
+    fun h => outside ((archived_sources_exact tables.archive targetId id).mp h)
+  rcases h with ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩
+  · exact Or.inl ⟨e, List.mem_filter.mpr ⟨he, by simp [miss]⟩, rfl⟩
+  · exact Or.inr (Or.inl ⟨e, List.mem_filter.mpr ⟨he, by simp [miss]⟩, rfl⟩)
+  · exact Or.inr (Or.inr (Or.inl ⟨e, List.mem_filter.mpr ⟨he, by simp [miss]⟩, rfl⟩))
+  · exact Or.inr (Or.inr (Or.inr ⟨e, List.mem_filter.mpr ⟨he, by simp [miss]⟩, rfl⟩))
 
 /-- Memory R-7 §3, Worker R-9. Selective offboarding purge makes EVERY entry of
 `(targetTenant, targetAccount)` unreachable across all four persistent memory tables. -/

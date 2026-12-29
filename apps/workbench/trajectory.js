@@ -302,8 +302,14 @@ function inspectRow(row){
     summary.push(node('pre',row.instruction))
   }else{
     if(row.kind==='assistant')summary.push(pair('模型',options?.label||row.model))
+    if(row.providerRequestId)summary.push(copyablePair('提供方请求号',row.providerRequestId))
+    if(row.providerTraceId)summary.push(copyablePair('提供方追踪号',row.providerTraceId))
+    if(row.kind==='assistant'&&options?.effectiveMaxTokens!=null)
+      summary.push(pair('实发输出上限',options.maxTokensClamped
+        ? options.effectiveMaxTokens.toLocaleString()+'（按余量调低，配置上限 '+options.reserve.toLocaleString()+'）'
+        : options.effectiveMaxTokens.toLocaleString()))
     if(row.code&&!['LOCAL_BYTES','PROVIDER'].includes(row.code))summary.push(pair('原因',causes[row.code]||row.code))
-    if(row.retry)summary.push(pair('重试',row.retry))
+    if(row.retry)summary.push(pair(row.retryCode==='OVERFLOW_COMPACT_RETRY'?'溢出恢复':'重试',row.retry))
     summary.push(markdown(row.body||row.text||'无内容'))
     if(row.files)summary.push(fileList(row.files,true),...row.files.map(f=>pair(f.name,f.type+' · '+f.size.toLocaleString()+' 字节 · '+f.digest)))
     if(row.sources)for(const source of row.sources)summary.push(pair(source.name,source.digest))

@@ -41,6 +41,7 @@ async function loopbackModel(t) {
       return
     }
     let body = ''
+    req.setEncoding('utf8')
     req.on('data', d => { body += d })
     req.on('end', () => {
       const payload = JSON.parse(body || '{}')

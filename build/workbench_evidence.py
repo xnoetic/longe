@@ -55,6 +55,7 @@ def tools():
 # Only the named scenarios belong to these suites. A typo, mixed milestone or
 # future case must still fail until an owner for its evidence is registered.
 ADDITIONAL_CASES = {
+    "S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring without bringing permission": "skills/S-2",
     "S-56 / explicit public trail pointer uses the active signed workbench and leaves the draft intact": "host/S-56",
     "S-90 / retained branch, ignored files and per-session recovery after paused cleanup": "workbench/S-90",
 }
@@ -83,7 +84,7 @@ def browser_scopes(names, *, additional=None):
     if not entry <= set(m3):
         raise ValueError("Missing S-20 or S-21 browser evidence")
     if additional is not None and additional != {key: 1 for key in ADDITIONAL_CASES.values()}:
-        raise ValueError("Missing or repeated Host pointer / worktree evidence")
+        raise ValueError("Missing or repeated Host pointer, worktree or skill library evidence")
     return m2, dict(sorted(m3.items()))
 
 
@@ -99,8 +100,10 @@ def labels(host, agent, browser):
     groups = {"host": count(host, pattern), "agent": count(agent, pattern),
               "browser": count(browser, r'(?<!\w)S-(\d{1,2})(?!\d)')}
     required = set(range(1, 20)) - {18}
-    if set().union(*groups.values()) != required:
-        raise ValueError("Incomplete T01–T19 offline evidence or physical claim in automated runs")
+    found = set().union(*groups.values())
+    if found != required:
+        raise ValueError("Incomplete T01–T19 offline evidence or physical claim in automated runs: "
+                         f"missing {sorted(required - found)}, unexpected {sorted(found - required)}")
     if not {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 19} <= set(groups["browser"]):
         raise ValueError("Missing mandatory workbench entry scenario")
     return {f"T{i:02d}": {key: tally[i] for key, tally in groups.items()} for i in sorted(required)}

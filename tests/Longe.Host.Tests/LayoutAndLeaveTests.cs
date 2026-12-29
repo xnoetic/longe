@@ -277,7 +277,7 @@ public sealed class LayoutAndLeaveTests : IDisposable
             Running: false, Problem: null, AvailableCapabilities: [], HasSessions: false);
         var center = new CenterView("management", [wbState, disabledState],
             new RuntimeView(true, 1, 1, 0, 0, [], [new RunningApp(wbKey, 3, "fiber-wb")]), false, null,
-            new LaunchPlan("open", wbKey), []);
+            new LaunchPlan("open", wbKey), [], []);
 
         var res = settings.ResolveRestore(doc, center, wbKey, new LayoutRestoreRequest(
             Displays: [new DisplayRect(0, 0, 1280, 800)],

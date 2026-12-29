@@ -13,6 +13,7 @@ namespace Longe.Agent.Core.Ports;
 /// Monotonic sensitivity watermark classification (R-7). Higher numeric value means stricter handling.
 /// Missing or unrecognized tags from tools MUST fail closed to <see cref="Secret"/>.
 /// </summary>
+[JsonConverter(typeof(SensitivityLevelJson))]
 public enum SensitivityLevel
 {
     Public = 0,
@@ -25,6 +26,7 @@ public enum SensitivityLevel
 /// Egress trust tier attached to each concrete model source or external tool (R-7).
 /// Logical model aliases inherit the minimum trust level across all backing sources.
 /// </summary>
+[JsonConverter(typeof(EgressTrustLevelJson))]
 public enum EgressTrustLevel
 {
     ExternalByok = 0,
@@ -42,6 +44,9 @@ public sealed record VerifiableObjectRef(
     string? Version = null,
     string? DisplayLabel = null);
 
+internal sealed class SensitivityLevelJson() : JsonStringEnumConverter<SensitivityLevel>(JsonNamingPolicy.CamelCase, allowIntegerValues: false);
+internal sealed class EgressTrustLevelJson() : JsonStringEnumConverter<EgressTrustLevel>(JsonNamingPolicy.CamelCase, allowIntegerValues: false);
+
 /// <summary>
 /// Structured domain error raised by portable core components.
 /// </summary>
@@ -57,16 +62,29 @@ public static class CoreDigest
 {
     public static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    /// <summary>
+    /// Strict web JSON options retained for non-AOT callers (such as Longe.Worker).
+    /// NativeAOT callers inside Longe.Agent.Core, Longe.Agent, and Longe.Host use AgentCoreJsonContext.Strict.
+    /// </summary>
+    public static readonly JsonSerializerOptions Json = CreateOptions();
+
+    private static JsonSerializerOptions CreateOptions()
     {
-        PropertyNameCaseInsensitive = false,
-        AllowDuplicateProperties = false,
-        MaxDepth = 24,
-        NumberHandling = JsonNumberHandling.Strict,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
-    };
+        // The managed Worker still accepts enum types owned by the Worker assembly.
+        // Native Host payloads use generated metadata and enum-specific converters only.
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            return AgentCoreJsonContext.Strict.Options;
+        return new(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = false,
+            AllowDuplicateProperties = false,
+            MaxDepth = 24,
+            NumberHandling = JsonNumberHandling.Strict,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+        };
+    }
 
     public static int Utf8ByteCount(string text) => Utf8.GetByteCount(text);
 
@@ -74,6 +92,11 @@ public static class CoreDigest
 
     public static string Sha256Hex(string text) => Sha256Hex(Utf8.GetBytes(text));
 
+    public static string ObjectSha256<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+        => Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(value, typeInfo));
+
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("Use the JsonTypeInfo<T> overload under NativeAOT.")]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Use the JsonTypeInfo<T> overload under NativeAOT.")]
     public static string ObjectSha256(object value) => Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(value, Json));
 
     /// <summary>

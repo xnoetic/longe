@@ -217,7 +217,7 @@ public sealed class M2RobustnessTests
     [Fact]
     public async Task Issue227_WireOutputsCacheControlBreakpointsAndStripsOnFallback()
     {
-        var s = ProviderSettings.Parse(Wire.Utf8.GetBytes(Wire.Text(new
+        var s = ProviderSettings.Parse(Wire.Utf8.GetBytes(TestWire.Text(new
         {
             version = 1,
             providers = new Dictionary<string, object>
@@ -356,7 +356,7 @@ public sealed class M2RobustnessTests
                     models = new object[] { new { id = "m1" }, new { id = "m2" } }
                 },
                 secret = "sk-test"
-            }, Wire.Json));
+            }, TestWire.Json));
 
             var m1 = (RouteModel)hub.Find("strict/m1")!;
             var m2 = (RouteModel)hub.Find("strict/m2")!;
@@ -398,7 +398,7 @@ public sealed class M2RobustnessTests
                     displayName = "updated-label",
                     models = new object[] { new { id = "m1" }, new { id = "m2" } }
                 }
-            }, Wire.Json));
+            }, TestWire.Json));
             var m1b = (RouteModel)hub.Find("strict/m1")!;
             var r4 = await m1b.BeginAsync(turn, _ => { }, default);
             Assert.Equal("HELLO_WORLD", r4.Text);
@@ -419,7 +419,7 @@ public sealed class M2RobustnessTests
                     displayName = "sse-test",
                     models = new object[] { new { id = "m1" }, new { id = "m2" } }
                 }
-            }, Wire.Json));
+            }, TestWire.Json));
             var m1c = (RouteModel)hub.Find("strict/m1")!;
             var streamed = new StringBuilder();
             var r5 = await m1c.BeginAsync(turn, s => streamed.Append(s), default);
@@ -444,7 +444,7 @@ public sealed class M2RobustnessTests
                 action = "save", route = "strict",
                 profile = new { kind = "openai-compatible", baseURL = prefix+"v2",
                     models = new object[] { new { id = "m2" } } }
-            }, Wire.Json));
+            }, TestWire.Json));
             release.TrySetResult();
             Assert.Equal("REVOKED",(await Assert.ThrowsAsync<DeskError>(() => pending)).Code);
             Assert.Equal(10,calls.Count);
@@ -455,7 +455,7 @@ public sealed class M2RobustnessTests
                 action = "save", route = "strict",
                 profile = new { kind = "openai-compatible", baseURL = prefix+"v3", egressTrustLevel = "external-byok",
                     models = new object[] { new { id = "m2" } } }
-            }, Wire.Json));
+            }, TestWire.Json));
             var external = (RouteModel)hub.Find("strict/m2")!;
             var restricted = turn with { CacheRetryWatermark = Longe.Agent.Core.Ports.SensitivityLevel.Secret };
             Assert.Equal(Wire.Digest(turn),Wire.Digest(restricted));

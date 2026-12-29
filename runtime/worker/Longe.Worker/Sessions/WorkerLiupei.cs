@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Longe.Agent;
 using Longe.Worker.Storage;
 
@@ -39,10 +42,20 @@ internal static class WorkerLiupei
         }
     }
 
-    public static string Serialize(LiupeiResult result) => KernelWire.Text(result);
+    // Strict JSON options matching KernelWire for Worker-local types (non-AOT server runtime).
+    internal static readonly JsonSerializerOptions StrictJson = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false, AllowDuplicateProperties = false, MaxDepth = 24,
+        RespectRequiredConstructorParameters = true, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        NumberHandling = JsonNumberHandling.Strict, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
+
+    public static string Serialize(LiupeiResult result) => JsonSerializer.Serialize(result, StrictJson);
 
     public static string EventPayload(long? seq, string taskId, LiupeiResult result) =>
-        KernelWire.Text(new { seq, taskId, fact = result.Fact, basis = result.Basis });
+        JsonSerializer.Serialize(new { seq, taskId, fact = result.Fact, basis = result.Basis }, StrictJson);
 
     public static string Policy(bool hasTable) => hasTable ? TablePolicy : PlainPolicy;
 
@@ -67,7 +80,7 @@ internal static class WorkerLiupei
         LiupeiResult? result;
         try
         {
-            result = resultJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<LiupeiResult>(resultJson, KernelWire.Json);
+            result = resultJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<LiupeiResult>(resultJson, StrictJson);
         }
         catch (System.Text.Json.JsonException)
         {

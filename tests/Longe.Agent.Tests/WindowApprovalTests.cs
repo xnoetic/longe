@@ -154,7 +154,7 @@ public sealed class WindowApprovalTests : IDisposable
         // A different operation q2 succeeding on a different target does not release q's target or clear q's unknown state.
         var otherFile = Path.Combine(root, "docs/other.md");
         File.WriteAllText(otherFile, "旧\n");
-        var q2Target = Wire.Digest(new { path = otherFile });
+        var q2Target = TestWire.Digest(new { path = otherFile });
         var q2Claim = q with { Id = Wire.Id(), TargetKey = q2Target, Binding = Wire.Id() };
         service.Available(q2Claim);
         Assert.Equal("RESULT_UNKNOWN", Assert.Throws<DeskError>(() => service.Available(q with { Id = Wire.Id() })).Code);
@@ -234,34 +234,34 @@ public sealed class WindowApprovalTests : IDisposable
         try
         {
             var inspected = JsonSerializer.SerializeToElement(
-                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "inspect" }, Wire.Json), trusted: true),
-                Wire.Json);
+                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "inspect" }, TestWire.Json), trusted: true),
+                TestWire.Json);
             var installed = JsonSerializer.SerializeToElement(
-                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "install", revision = inspected.GetProperty("revision").GetString() }, Wire.Json), trusted: true),
-                Wire.Json);
+                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "install", revision = inspected.GetProperty("revision").GetString() }, TestWire.Json), trusted: true),
+                TestWire.Json);
             var enabled = JsonSerializer.SerializeToElement(
-                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "enable", revision = installed.GetProperty("revision").GetString() }, Wire.Json), trusted: true),
-                Wire.Json);
+                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "enable", revision = installed.GetProperty("revision").GetString() }, TestWire.Json), trusted: true),
+                TestWire.Json);
             Assert.Equal("enabled", enabled.GetProperty("state").GetString());
 
             // Create a session and verify read/list work before and after disabling editor.
-            desk.Invoke("create", JsonSerializer.SerializeToElement(new { session = sessionId }, Wire.Json), trusted: false);
+            desk.Invoke("create", JsonSerializer.SerializeToElement(new { session = sessionId }, TestWire.Json), trusted: false);
             var disabled = JsonSerializer.SerializeToElement(
-                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "disable", revision = enabled.GetProperty("revision").GetString() }, Wire.Json), trusted: true),
-                Wire.Json);
+                desk.Invoke("editor", JsonSerializer.SerializeToElement(new { action = "disable", revision = enabled.GetProperty("revision").GetString() }, TestWire.Json), trusted: true),
+                TestWire.Json);
             Assert.Equal("disabled", disabled.GetProperty("state").GetString());
 
             // Read/snapshot/list still succeed after revoking write capability!
             var snap = JsonSerializer.SerializeToElement(
-                desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = sessionId, after = 0 }, Wire.Json), trusted: false),
-                Wire.Json);
+                desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = sessionId, after = 0 }, TestWire.Json), trusted: false),
+                TestWire.Json);
             Assert.Equal("disabled", snap.GetProperty("editor").GetString());
             Assert.False(snap.GetProperty("canWrite").GetBoolean());
 
             // Granting write capability while editor is disabled is denied.
             var sel = JsonSerializer.SerializeToElement(
-                desk.Invoke("select", JsonSerializer.SerializeToElement(new { session = sessionId, root, files = new[] { "notes.md" }, target = DocName }, Wire.Json), trusted: true),
-                Wire.Json);
+                desk.Invoke("select", JsonSerializer.SerializeToElement(new { session = sessionId, root, files = new[] { "notes.md" }, target = DocName }, TestWire.Json), trusted: true),
+                TestWire.Json);
             var sourceId = sel.GetProperty("sources")[0].GetProperty("source").GetProperty("id").GetString()!;
             Assert.Equal("NO_EDITOR", Assert.Throws<DeskError>(() =>
                 desk.Invoke("grant", JsonSerializer.SerializeToElement(new
@@ -271,7 +271,7 @@ public sealed class WindowApprovalTests : IDisposable
                     materials = new[] { new { id = sourceId, parts = new[] { 0 } } },
                     write = true,
                     external = false
-                }, Wire.Json), trusted: true)).Code);
+                }, TestWire.Json), trusted: true)).Code);
         }
         finally
         {

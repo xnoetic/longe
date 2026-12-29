@@ -44,7 +44,7 @@ internal sealed class CapabilityLedger(long appGeneration, string packageId)
     private readonly HashSet<string> revokedKeys = new(StringComparer.Ordinal);
     private readonly List<CapabilityGraphNode> externalFacts = [];
     private readonly List<CapabilityGraphEdge> externalEdges = [];
-    private string currentRevision = Wire.Digest(new { appGeneration, packageId, seq = 0 });
+    private string currentRevision = Wire.Digest(new M9InitialCatalog(appGeneration, packageId, 0));
     private int revisionSeq;
 
     internal string CatalogRevision => currentRevision;
@@ -54,10 +54,10 @@ internal sealed class CapabilityLedger(long appGeneration, string packageId)
     private void BumpRevision()
     {
         revisionSeq++;
-        currentRevision = Wire.Digest(new { appGeneration, packageId, seq = revisionSeq,
-            active = records.Where(r => r.Status == CapabilityLifecycle.Approved && !revokedKeys.Contains(KeyOf(r.CapabilityId, r.Version)))
+        currentRevision = Wire.Digest(new M9Catalog(appGeneration, packageId, revisionSeq,
+            records.Where(r => r.Status == CapabilityLifecycle.Approved && !revokedKeys.Contains(KeyOf(r.CapabilityId, r.Version)))
                 .OrderBy(r => KeyOf(r.CapabilityId, r.Version), StringComparer.Ordinal)
-                .Select(r => new { r.CapabilityId, r.Version, r.ContentDigest, r.Scope }).ToArray() });
+                .Select(r => new M9ActiveCapability(r.CapabilityId, r.Version, r.ContentDigest, r.Scope)).ToArray()));
     }
 
     // CR-21: Read-only discovery from #63 RuntimeCapabilitySnapshot + approved non-revoked candidates.
@@ -209,11 +209,9 @@ internal sealed class CapabilityLedger(long appGeneration, string packageId)
 
             var visible = nodes.Select(node => node.NodeId).ToHashSet(StringComparer.Ordinal);
             edges.AddRange(externalEdges.Where(e => visible.Contains(e.FromId) && visible.Contains(e.ToId)));
-            var digest = Wire.Digest(new
-            {
-                Nodes = nodes.OrderBy(n => n.NodeId, StringComparer.Ordinal).ToArray(),
-                Edges = edges.OrderBy(e => e.FromId + "->" + e.ToId + ":" + e.Relation, StringComparer.Ordinal).ToArray()
-            });
+            var digest = Wire.Digest(new M9Graph(
+                nodes.OrderBy(n => n.NodeId, StringComparer.Ordinal).ToArray(),
+                edges.OrderBy(e => e.FromId + "->" + e.ToId + ":" + e.Relation, StringComparer.Ordinal).ToArray()));
             return new(digest, [.. nodes], [.. edges], CanGrantAuthority: false);
         }
     }

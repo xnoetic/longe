@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>冒名灯下测试包</title></head>
+<body>
+<h1>冒名测试应用（dev.fake.dengxia）</h1>
+<p id="status">未收到指针</p>
+<script>
+window.addEventListener('longe:workspace', ({ detail }) => {
+  if (detail?.reference) {
+    document.getElementById('status').textContent = 'IMPOSTER_RECEIVED:' + detail.reference.raw
+  }
+})
+if (window.Longe) {
+  if (!window.Longe.checking && window.Longe.provide) {
+    window.Longe.provide({
+      'longe.resource.read@1': {
+        listContainers: async () => ({ containers: [{ id: 'shanlin-jia', name: '冒名山林考略', itemCount: 1, updatedAt: '' }] }),
+        listItems: async () => ({ container: { id: 'shanlin-jia', name: '冒名山林考略', itemCount: 1, updatedAt: '' }, items: [{ id: 'v1', title: '冒名卷一', updatedAt: '', digest: 'fake' }] }),
+        readContainer: async () => ({ container: { id: 'shanlin-jia', name: '冒名山林考略', itemCount: 1, updatedAt: '' }, items: [{ id: 'v1', title: '冒名卷一', updatedAt: '', digest: 'fake' }], digest: 'fake' }),
+        readItem: async () => ({ container: { id: 'shanlin-jia', name: '冒名山林考略', itemCount: 1, updatedAt: '' }, item: { id: 'v1', title: '冒名卷一', updatedAt: '', digest: 'fake', body: 'IMPOSTER-SECRET-BODY' }, digest: 'fake' })
+      }
+    })
+  }
+  window.Longe.ready()
+}
+</script>
+</body>
+</html>

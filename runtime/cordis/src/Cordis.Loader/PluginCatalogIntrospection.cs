@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using System.Text.Json.Schema;
@@ -40,6 +41,13 @@ public static class PluginCatalogIntrospection
 {
     /// <summary>解析可独立构建的真实插件入口；宿主闭包或不受支持的构造形态返回 null。</summary>
     public static (string Type, string? ConfigType)? DescribeCopyEntryPoint(this PluginCatalog catalog, string name)
+    {
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig) return null;
+        return DescribeCopyEntryPointByReflection(catalog, name);
+    }
+
+    [RequiresUnreferencedCode("Copy entry point introspection uses reflection.")]
+    private static (string Type, string? ConfigType)? DescribeCopyEntryPointByReflection(PluginCatalog catalog, string name)
     {
         if (!catalog.TryDescribe(name, out var info) || info.Assembly is null) return null;
         var configType = catalog.ConfigTypeOf(name);
@@ -125,6 +133,17 @@ public static class PluginCatalogIntrospection
             return null;
         }
 
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter))
+            return adapter.ExportSchema();
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException($"No generated config adapter registered for '{configType.FullName}'.");
+        return ExportConfigSchemaByReflection(configType);
+    }
+
+    [RequiresUnreferencedCode("Dynamic config schema export uses reflection.")]
+    [RequiresDynamicCode("Dynamic config schema export uses JSON reflection.")]
+    private static JsonNode? ExportConfigSchemaByReflection(Type configType)
+    {
         var schema = configType.Assembly.IsCollectible
             ? ReflectSchema(configType, new Dictionary<Type, string>(), "#")
             : new JsonSerializerOptions
@@ -136,6 +155,7 @@ public static class PluginCatalogIntrospection
     }
 
     // 外部包的 schema 与 defaults 一样不能经过 STJ 的进程级反射缓存。
+    [RequiresUnreferencedCode("Dynamic schema reflection inspects arbitrary config types.")]
     private static JsonObject ReflectSchema(Type type, Dictionary<Type, string> active, string path)
     {
         var underlying = Nullable.GetUnderlyingType(type);
@@ -188,6 +208,17 @@ public static class PluginCatalogIntrospection
             return null;
         }
 
+        if (ConfigAdapterRegistry.TryGet(configType, out var adapter))
+            return adapter.ExportDefaults();
+        if (!LoaderRuntimeSwitches.EnableReflectionConfig)
+            throw new NotSupportedException($"No generated config adapter registered for '{configType.FullName}'.");
+        return ExportConfigDefaultsByReflection(configType);
+    }
+
+    [RequiresUnreferencedCode("Dynamic config defaults export uses reflection.")]
+    [RequiresDynamicCode("Dynamic config defaults export uses JSON reflection.")]
+    private static JsonNode? ExportConfigDefaultsByReflection(Type configType)
+    {
         try
         {
             var instance = Activator.CreateInstance(configType);
@@ -206,6 +237,8 @@ public static class PluginCatalogIntrospection
     }
 
     // STJ 的反射元数据缓存仍可能保留 collectible Type；此路径只把值投影成宿主 JSON 节点。
+    [RequiresUnreferencedCode("Dynamic default projection uses reflection.")]
+    [RequiresDynamicCode("Dynamic default projection uses JSON reflection.")]
     private static JsonNode? ProjectDefaults(object? value, HashSet<object> visiting)
     {
         if (value is null) return null;
@@ -263,7 +296,7 @@ public static class PluginCatalogIntrospection
         {
             try
             {
-                instance = Activator.CreateInstance(configType)!;
+                instance = ConfigBinder.CreateDefault(configType);
             }
             catch (MissingMethodException)
             {
@@ -275,7 +308,7 @@ public static class PluginCatalogIntrospection
             try
             {
                 instance = ConfigBinder.BindYaml(configYaml, configType)
-                    ?? Activator.CreateInstance(configType)!;
+                    ?? ConfigBinder.CreateDefault(configType);
             }
             catch (YamlDotNet.Core.YamlException error)
             {
@@ -294,6 +327,8 @@ public static class PluginCatalogIntrospection
                 .ToArray();
     }
 
+    [RequiresUnreferencedCode("Dynamic schema enrichment inspects arbitrary config types.")]
+    [RequiresDynamicCode("Dynamic schema enrichment may serialize default values.")]
     private static void Enrich(Type type, JsonObject schema)
     {
         if (!schema.TryGetPropertyValue("properties", out var propertiesNode)
