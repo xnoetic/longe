@@ -827,17 +827,21 @@ async function fetchBookNotes(bookId) {
 }
 
 async function fetchNoteBody(bookId, noteId) {
-  let body = ''
-  let from = 0
-  let meta = null
-  while (from != null) {
-    const part = await ask('note', { bookId, noteId, from })
+  // R-2 / A-21: the digest used by sendNote must describe every chunk in the editor.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let part = await ask('note', { bookId, noteId, from: 0 })
+    const meta = part.note
+    let body = part.text || ''
+    while (part.next != null) {
+      part = await ask('note', { bookId, noteId, from: part.next })
+      if (part.note.digest !== meta.digest) break
+      body += part.text || ''
+    }
+    if (part.note.digest !== meta.digest) continue
     revision = part.revision
-    meta = part.note
-    body += part.text || ''
-    from = part.next
+    return { id: meta.id, title: meta.title || '', body, updatedAt: meta.updatedAt || '', digest: meta.digest, isNew: false }
   }
-  return { id: meta.id, title: meta.title || '', body, updatedAt: meta.updatedAt || '', digest: meta.digest, isNew: false }
+  throw Object.assign(new Error('stale'), { refused: true })
 }
 
 async function fetchManuscriptDetail(manuscriptId) {
@@ -1038,7 +1042,10 @@ async function selectNote(noteId, parentSeq = null) {
     setStatus('已保存', 'ok')
     render()
   } catch (err) {
-    if (seq === loadSeq) setStatus(explain(err), 'error')
+    if (seq !== loadSeq) return
+    selectedNoteId = activeNote?.id ?? null
+    setStatus(explain(err), 'error')
+    render()
   }
 }
 

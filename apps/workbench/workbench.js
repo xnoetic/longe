@@ -871,6 +871,11 @@ click('clearPendingOrg',clearPendingOrg)
 click('pendingOrgEdit',()=>{if(session)return openTagDialog([session],{pending:true})})
 click('closeTerm',()=>$('termCard').close())
 click('latest',latest)
+// S-17. Recheck the rail when it reappears after inspecting a trace.
+new ResizeObserver(()=>updatePosition(true)).observe($('jump'))
+$('jump').addEventListener('focusout',event=>{
+  if(!event.currentTarget.contains(event.relatedTarget))updatePosition(true)
+})
 click('hideError',hide)
 click('storageCheck',checkSpace)
 click('storageCleanup',()=>Longe.storage('cleanup'))

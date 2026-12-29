@@ -24,7 +24,7 @@
 | A-18 | 旧身份拾页装着两本同名《山谷书店》和一本《秋日手札》，经受信界面迁移后三本都在、原 `bookId`/`noteId` 不变、不含应用身份的旧指针 `longe://note/...` 按随附新拾页优先序仍能解析（不看启动先后）；再迁一次没有重复；编号碰撞而内容不同时两份都留；旧应用与旧内容不动，旧授权与旧接线不带过来（D-8）。 | `ShiyeWorkerMigrationTests` + `ShiyePointerTests` + `tests/browser/shiye.test.mjs` |
 | A-19 | 旧文本改坏一个字符后迁移，被拦下说明并能原样导出，没有生成空笔记本。 | `ShiyeWorkerMigrationTests` + `tests/browser/shiye.test.mjs` |
 | A-20 | 迁移中途杀掉进程，重开后旧内容完好，可以重来且最终结果无重复、无缺失。 | `ShiyeWorkerMigrationTests` |
-| A-21 | 随附拾页写入 300,000 字长笔记（页面与工作进程每次往返 ≤ 64 KiB 分段存取），保存、重开与 R-43 导出压缩包（含 `files/` 原始文件与人可读文本）内容逐字一致；Agent 读超过 64 KiB 笔记截断并注明。 | `ShiyeWorkerMigrationTests` + `tests/browser/shiye.test.mjs` |
+| A-21 | 随附拾页写入 300,000 字长笔记（页面与工作进程每次往返 ≤ 64 KiB 分段存取），保存、重开与 R-43 导出压缩包（含 `files/` 原始文件与人可读文本）内容逐字一致；另一窗口在读取两段之间改写首尾并保存，编辑器显示完整新版，绝不混入旧段；Agent 读超过 64 KiB 笔记截断并注明。 | `ShiyeWorkerMigrationTests` + `tests/browser/shiye.test.mjs` |
 | A-22 | 随附拾页停用、卸载、重装后私有目录内容完好留存，旧授权与旧接线不恢复；新拾页首次打开发现旧内容时提示一次「把旧笔记搬过来」，点「以后再说」不再弹、入口留在新拾页内。 | `ShiyeWorkerMigrationTests` + `tests/browser/shiye.test.mjs` |
 | A-23 | `./lg data seed shiye` 同步更新（输出旧身份纯页面样例包、双同名合成数据与损坏样例）；`ResourceGrant` / `AppWorker` Lean 向量回放一致，`bash build/verify.sh` 通过。 | `tests/lg.test.mjs` + `formal/gate/formal-gate.sh` + `bash build/verify.sh` |
 | A-24 | 语义包定稿，`Formal/Wiring.lean` 补充调用方身份性质与定理（零 `sorry`），公理审计通过且向量回放一致。 | `formal/gate/formal-gate.sh` + `WiringFormalVectorTests` |

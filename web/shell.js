@@ -3340,7 +3340,8 @@ function acceptState(data) {
   }
   expirePages()
   wirings.outdated()
-  readAccounts().catch(() => {})
+  // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh.
+  if (settingsPage?.openState && settingsPage.activeTab === 'accounts') readAccounts().catch(() => {})
   draw()
 }
 // M15 #333, Shiye R-11..R-13, Workbench R-61.

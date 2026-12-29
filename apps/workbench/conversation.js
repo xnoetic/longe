@@ -977,21 +977,40 @@ function renderTurns(){
       return b
     }))
   }
-  updatePosition()
+  // Background refreshes should let readers browse the rail independently.
+  updatePosition(false)
 }
-function updatePosition(){
-  const jump=$('jump')
-  if(jump.hidden)return
+// S-17. Accepted messages appear in turn order. Read live positions because
+// expanding evidence or reflowing a long answer changes subsequent offsets.
+function readingTurn(buttons){
+  if(pinned)return buttons[buttons.length-1]
   const threshold=reading.getBoundingClientRect().top+reading.clientHeight*.3
-  let current=jump.firstChild
-  for(const b of jump.children){
-    if($('event-'+b.dataset.seq)?.getBoundingClientRect().top>threshold)break
-    current=b
+  let low=0,high=buttons.length
+  while(low+1<high){
+    const mid=Math.floor((low+high)/2)
+    const message=$('event-'+buttons[mid].dataset.seq)
+    if(message?.getBoundingClientRect().top>threshold)high=mid
+    else low=mid
   }
-  if(pinned)current=jump.lastChild
-  if(!current||current.hasAttribute('aria-current'))return
-  jump.querySelector('[aria-current]')?.removeAttribute('aria-current')
-  current.setAttribute('aria-current','step')
+  return buttons[low]
+}
+let currentJump
+function updatePosition(reveal=true){
+  const jump=$('jump')
+  if(jump.hidden||!jump.childElementCount)return
+  const current=readingTurn(jump.children)
+  if(current===currentJump&&!reveal)return
+  if(current!==currentJump){
+    currentJump?.removeAttribute('aria-current')
+    current.setAttribute('aria-current','step')
+    currentJump=current
+  }
+  // Scroll only the positioned nav, never its ancestors or the transcript.
+  if(jump.contains(document.activeElement))return
+  const top=current.offsetTop
+  const bottom=top+current.offsetHeight
+  if(top<jump.scrollTop)jump.scrollTop=top
+  else if(bottom>jump.scrollTop+jump.clientHeight)jump.scrollTop=bottom-jump.clientHeight
 }
 const CTX_CIRCUMFERENCE=2*Math.PI*7.5
 function contextMetrics(){

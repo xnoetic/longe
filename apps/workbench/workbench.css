@@ -394,6 +394,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}
   .askRow{min-height:36px;padding:7px 10px 7px 12px}
   .askActions{padding:7px 14px}
   .askActions button{padding:0 8px}
+  /* S-38 / D-87. Keep the five interview buttons beside the notice in compact windows. */
+  .askBtnGroup button{padding-inline:6px}
   .askBtnGroup{gap:4px}
 }
 /* D-101. The desk takes one row of a low window. Questions get that height back, and the image preview leaves room for the top right buttons. */

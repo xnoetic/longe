@@ -100,6 +100,18 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
   })
 
   const page = await ctx.newPage()
+  let pauseNextChunk
+  await page.routeWebSocket(/.*/, ws => {
+    const server = ws.connectToServer()
+    ws.onMessage(message => {
+      const data = pauseNextChunk && JSON.parse(String(message))
+      const input = data?.operation === 'note' ? JSON.parse(data.input) : null
+      if (input?.from > 0 && input.noteId === pauseNextChunk.noteId) {
+        pauseNextChunk.resolve(() => server.send(message))
+        pauseNextChunk = null
+      } else server.send(message)
+    })
+  })
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
   await page.locator('#developerBadge').waitFor()
 
@@ -239,6 +251,9 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
   await shFrame.locator('#noteChars').getByText('300,006 字').waitFor({ timeout: 30000 })
   assert.ok((await bodyOf(shFrame)).endsWith('第一句第二句'))
 
+  const longId = (await shFrame.locator('#noteIdTag').innerText()).trim()
+  const longRow = frame => frame.locator(`#noteList [data-note-id="${longId}"]`).filter({ hasText: '三十万字书稿' })
+
   // The same note changed in a second window: neither text is lost.
   await press(page, shFrame.locator('#newNoteBtn'))
   await shFrame.locator('#noteTitle').fill('两处同改')
@@ -257,7 +272,17 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
   await write(rivalFrame, '，乙处添')
   await press(rival, rivalFrame.locator('#saveBtn'))
   await rivalFrame.locator('#status').getByText('已保存').waitFor()
-  await rival.close()
+
+  // R-2 / A-21: prepare the draft before the first window changes the book again.
+  // A clean second window can refresh its list on focus after the conflict save.
+  assert.equal((await rivalFrame.locator('#bookIdTag').innerText()).trim(), 'bk_valley_alpha001')
+  await press(rival, longRow(rivalFrame))
+  await rivalFrame.locator('#noteChars').getByText('300,006 字').waitFor()
+  assert.equal((await rivalFrame.locator('#noteIdTag').innerText()).trim(), longId)
+  const revised = '新版' + longText + '第一句第二句末尾'
+  await rivalFrame.locator('#noteBody').fill(revised)
+  await rivalFrame.locator('#saveBtn:enabled').waitFor()
+
   await press(page, shFrame.locator('#saveBtn'))
   await shFrame.locator('#status').getByText('两份都留').waitFor()
   assert.equal(await bodyOf(shFrame), '原文，甲处添')
@@ -273,6 +298,17 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
     kept.add(await bodyOf(shFrame))
   }
   assert.deepEqual(kept, new Set(['原文，甲处添', '原文，乙处添']))
+
+  // R-2 / A-21: another window replaces both ends between two reads of the same note.
+  const paused = new Promise(resolve => { pauseNextChunk = { noteId: longId, resolve } })
+  await press(page, longRow(shFrame))
+  const resume = await paused
+  await press(rival, rivalFrame.locator('#saveBtn'))
+  await rivalFrame.locator('#status').getByText('已保存').waitFor()
+  resume()
+  await shFrame.locator('#status').getByText('已保存').waitFor()
+  assert.ok(await bodyOf(shFrame) === revised, 'Opening a note must never mix two versions')
+  await rival.close()
 
   async function setTheme(target, toDark) {
     await target.locator('#arrange').click()

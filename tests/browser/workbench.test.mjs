@@ -4349,7 +4349,8 @@ function shellHome(t){
   assert.ok(zsh,'zsh is required for the terminal checks')
   const folder=mkdtempSync(join(tmpdir(),'longe-shell-'))
   t.after(()=>rmSync(folder,{recursive:true,force:true}))
-  writeFileSync(join(folder,'.zshrc'),"HISTFILE=$ZDOTDIR/history\nHISTSIZE=100\nSAVEHIST=100\nPROMPT='> '\n")
+  // S-45. Inherited VISUAL/EDITOR can select vi mode, where Escape turns subsequent typing into commands.
+  writeFileSync(join(folder,'.zshrc'),"bindkey -e\nHISTFILE=$ZDOTDIR/history\nHISTSIZE=100\nSAVEHIST=100\nPROMPT='> '\n")
   writeFileSync(join(folder,'history'),'echo status-done\necho one two three\n')
   return {SHELL:zsh,ZDOTDIR:folder}
 }
@@ -5421,8 +5422,10 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await sp.waitFor()
   await shot(page,'settings-general-light')
 
-  // Verify 11 reorganized navigation tabs (including accounts from M15 #346 and web search & fetch from #310) and zero native form controls inside Settings.
-  assert.equal(await sp.locator('.spNavItem[role=tab]').count(),11)
+  // D-67, M15 #331, #310. Check the complete navigation, including the trusted accounts page and web access.
+  assert.deepEqual(await sp.locator('.spNavItem[role=tab]').evaluateAll(items => items.map(item => item.dataset.tab)),[
+    'general','appearance','providers','web','usage','terminal','shortcuts','apps','accounts','help','about'
+  ])
   assert.equal(await sp.locator('#settingsTab-web').isVisible(),true)
   assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)

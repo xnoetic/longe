@@ -456,8 +456,17 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
     mark(b,row.session===current)
     box.append(b)
     if(!row.readOnly&&!multi){
-      const samePin=peers.filter(x=>x.pinned===row.pinned)
-      const i=samePin.indexOf(row),manual=view.sorting==='manual' && !query
+      // D-33. Only the open menu needs the adjacent rows. Keep hidden peers
+      // eligible without retaining a copy of the list for every visible row.
+      function moveOptions(){
+        if(view.sorting!=='manual'||query)return []
+        const samePin=peers.filter(x=>x.pinned===row.pinned)
+        const i=samePin.indexOf(row)
+        return [
+          i>0&&['上移',()=>reorder(row,samePin[i-1],false)],
+          i<samePin.length-1&&['下移',()=>reorder(row,samePin[i+1],true)]
+        ]
+      }
       const canOrg=!row.archived&&!row.broken&&!org.organizationBroken
       const more=action('管理会话「'+name+'」','more',()=>showMenu(more,[
         !row.archived && ['在新窗口打开会话',()=>select({action:'detach',kind:'session',session:row.session,workspace:row.workspace||''})],
@@ -472,8 +481,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
         !row.archived&&row.boundary&&['分叉会话',()=>manage(row,'fork')],
         !row.archived&&removed&&['恢复项目分组',()=>manage(row,'group')],
         ['选择多个会话',()=>{toggleSelect(true);chosen.add(row.session);render()}],
-        manual&&i>0&&['上移',()=>reorder(row,samePin[i-1],false)],
-        manual&&i<samePin.length-1&&['下移',()=>reorder(row,samePin[i+1],true)],
+        ...moveOptions(),
         [row.archived?'恢复会话':'归档',()=>manage(row,row.archived?'restore':'archive')]
       ]),'icon rowMenu')
       more.dataset.ref='more-'+row.session
@@ -498,7 +506,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
           box.classList.remove('dragging')
           for(const el of items.querySelectorAll('[data-drop]'))delete el.dataset.drop
         }
-        const peer=id=>samePin.find(r=>r.session===id)
+        const peer=id=>peers.find(r=>r.session===id&&r.pinned===row.pinned)
         const groupAccepts=gid=>!groupCtx&&topPeers?.some(p=>p.kind==='group'&&p.group.id===gid&&p.isPinned===!!row.pinned)
         box.ondragover=e=>{
           if(e.dataTransfer.types.includes(kind)){
@@ -523,9 +531,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
             return
           }
           const from=e.dataTransfer.getData(kind)
-          if(!from||from===row.session||!peer(from))return
+          const source=from&&from!==row.session&&peer(from)
+          if(!source)return
           e.preventDefault()
-          reorder(peer(from),row,half(e))
+          reorder(source,row,half(e))
         }
       }
     }
@@ -688,7 +697,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
     }
     return wrap
   }
-  function groupHeading(id,source,name,distinguish,siblings){
+  function groupHeading(id,source,name,distinguish,siblings,at){
     const folder=!!id
     const heading=node('div',null,folder?'projectHead':'chatHead')
     const entries=node('div',null,'nested')
@@ -709,7 +718,6 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
     open.setAttribute('aria-expanded',String(!entries.hidden))
     heading.append(open)
     if(folder&&source&&!isMulti()){
-      const at=siblings.indexOf(id)
       const add=action('在「'+open.title+'」新建会话','plus',()=>{
         resetFilter();collapsed.delete(id)
         select({action:'new',projectSession:source.session})
@@ -863,7 +871,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
       for(const id of keys){const group=groups.get(id);groups.delete(id);groups.set(id,group)}
     }
     shownProjects=[...groups.keys()].filter(Boolean)
-    const names=[...meta.values()].filter(p=>!p.removed).map(p=>p.name)
+    const nameCounts=new Map()
+    for(const {name,removed} of meta.values()){
+      if(!removed)nameCounts.set(name,(nameCounts.get(name)||0)+1)
+    }
     const parents=new Map(),children=new Map()
     // Edges are ordered by distance, nearest registered ancestor first. Filtering
     // or removing a group must never hide its remaining descendants.
@@ -875,12 +886,19 @@ export function sessionNavigation({button,node,icon,mark,select,keep,keepGroups,
       if(!children.has(parent))children.set(parent,[])
       children.get(parent).push(id)
     }
+    // D-33. The local conversation bucket participates in layout only.
+    const projectPositions=new Map()
+    for(const ids of children.values()){
+      const siblings=ids.filter(Boolean)
+      siblings.forEach((id,at)=>projectPositions.set(id,{siblings,at}))
+    }
     function place(id,container,level){
       if(placed.has(id))return
       placed.add(id)
       const bucket=groups.get(id),name=meta.get(id)?.name||'对话'
-      const {heading,entries}=groupHeading(id,sources.get(id),name,!!id&&names.filter(n=>n===name).length>1,
-        (children.get(parents.get(id))||[]).filter(Boolean))
+      const position=projectPositions.get(id)
+      const {heading,entries}=groupHeading(id,sources.get(id),name,!!id&&nameCounts.get(name)>1,
+        position?.siblings,position?.at)
       const indent=Math.min(level,5)*13+'px'
       if(view.grouping!=='single'){
         heading.dataset.level=level
