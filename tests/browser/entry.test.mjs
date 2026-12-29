@@ -225,17 +225,13 @@ async function routed(page,target) {
     await page.waitForTimeout(50)
   }
 }
-async function writeNote(page,body,name = '随记') {
-  const entry = await openNote(page,name)
-  await entry.fill(body)
+async function saveNote(page) {
   await frame(page).getByText('有修改未保存',{exact:true}).waitFor()
   // A newly attached cross-origin frame can accept keyboard input before
   // Chrome routes its first pointer event into the document. Verify the actual
   // target before issuing a single click, never retry a potentially committed save.
   const save=frame(page).locator('#save')
-  await entry.hover()
-  await save.hover()
-  await frame(page).locator('#save:hover').waitFor()
+  await routed(page,save)
   const [saved]=await Promise.all([
     page.waitForResponse(response=>new URL(response.url()).pathname==='/api/call' &&
       response.request().postDataJSON()?.operation==='data.write'),
@@ -243,6 +239,11 @@ async function writeNote(page,body,name = '随记') {
   ])
   assert.equal(saved.status(),200)
   await frame(page).getByText('已保存',{exact:true}).waitFor()
+}
+async function writeNote(page,body,name = '随记') {
+  const entry = await openNote(page,name)
+  await entry.fill(body)
+  await saveNote(page)
   await library(page)
 }
 
@@ -1583,8 +1584,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await (await openNote(page)).fill(saved)
   // D-29. A normal signed app must not inherit the workbench's appearance.
   assert.equal(await frame(page).locator('style[data-longe-home]').count(),0)
-  await frame(page).locator('#save').click()
-  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await saveNote(page)
   await frame(page).getByLabel('正文').fill(draft)
   await click('#toggleSide')
   await at('#sideChoices').getByRole('button',{name:'选择待办并排打开'}).click()
@@ -1803,7 +1803,13 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     if ([1120,390].includes(width)) await image('pair-'+width)
     if (width===390) {
       await drag('side',0,-30,30)
-      await at('#sideGrip').press('ArrowUp')
+      // R-63. The optimistic resize can precede the queued Host write.
+      const [resize] = await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/preferences' &&
+          response.request().method()==='POST' && response.request().postDataJSON()?.layoutSideHeight===372),
+        at('#sideGrip').press('ArrowUp')
+      ])
+      assert.equal(resize.status(),200)
       assert.equal(await measure('side'),372)
       await click('#toggleNav')
       await edge('#rail','#hideRail',true)

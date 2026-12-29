@@ -187,7 +187,26 @@ internal static class WorkerRuntime
         if (host is not { Exists:true, LinkTarget:null, Name:"Longe.Host",
             Directory: { Exists:true, LinkTarget:null } root } ||
             Path.TrimEndingDirectorySeparator(runtime) != root.FullName) return null;
-        foreach (var name in new[] { "Longe.Host.dll", "libhostfxr.dylib", "libcoreclr.dylib",
+        if (new FileInfo(Path.Combine(root.FullName,"Longe.Host.dll")) is not { Exists:true, LinkTarget:null }) return null;
+        return Bundled(root, ".dylib");
+    }
+
+    // D-99. The native Host keeps a single managed runtime for all signed workers.
+    internal static (string Starter, byte[] Settings)? Native(string executable)
+    {
+        if (!Path.IsPathFullyQualified(executable)) return null;
+        if (new FileInfo(executable) is not { Exists:true, LinkTarget:null, Name:"Longe.Host",
+            Directory: { Exists:true, LinkTarget:null } root }) return null;
+        var worker = new DirectoryInfo(Path.Combine(root.FullName, "worker"));
+        if (!worker.Exists || worker.LinkTarget != null) return null;
+        var extension = OperatingSystem.IsMacOS() ? ".dylib" : ".so";
+        if (new FileInfo(Path.Combine(worker.FullName, "libhostpolicy" + extension)) is not { Exists:true, LinkTarget:null }) return null;
+        return Bundled(worker, extension);
+    }
+
+    private static (string Starter, byte[] Settings)? Bundled(DirectoryInfo root, string extension)
+    {
+        foreach (var name in new[] { "libhostfxr" + extension, "libcoreclr" + extension,
             "System.Private.CoreLib.dll", "Longe.BundledWorker", "Longe.BundledWorker.dll",
             "Longe.BundledWorker.runtimeconfig.json", "Longe.BundledWorker.deps.json" })
             if (new FileInfo(Path.Combine(root.FullName,name)) is not { Exists:true, LinkTarget:null }) return null;
@@ -200,6 +219,8 @@ internal static class WorkerRuntime
     /// this Longe did not come with one.</summary>
     internal static (string Starter, byte[] Settings)? Current()
     {
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            return Environment.ProcessPath is { } nativeHost ? Native(nativeHost) : null;
         if (OperatingSystem.IsMacOS() && Environment.ProcessPath is { } executable &&
             Path.GetFileName(executable) == "Longe.Host" && Path.GetDirectoryName(executable) ==
             Path.TrimEndingDirectorySeparator(RuntimeEnvironment.GetRuntimeDirectory()))
