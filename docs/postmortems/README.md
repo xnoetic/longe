@@ -14,6 +14,10 @@
 
 ## 按模块索引
 
+### Workbench / Web
+
+- [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
+
 ### Host / Windows
 
 - [316-window-layout.md](316-window-layout.md) — 主窗正常关闭后缺少会话布局引用（PR #316）

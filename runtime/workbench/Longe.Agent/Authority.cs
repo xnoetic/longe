@@ -766,7 +766,10 @@ public sealed partial class AgentDesk
                 wait.Answer.TrySetResult(new(Course.Accepted));
             }
             else if (wait.Web is { } net)
+            {
                 DecideWeb(job,wait,net,input.Approve,provenance);
+                committed=true;
+            }
             else if (wait.Action!=null)
             {
                 // R-22, D-45. A refusal is an answer to the agent, so the task goes on either way.
