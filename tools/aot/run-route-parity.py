@@ -450,6 +450,7 @@ def sample_body(path: str) -> bytes:
     bodies = {
         "/api/session": {"ticket": "0" * 64},
         "/api/storage/scan": {},
+        "/api/windows/close": {"windowId": "0" * 32},
         "/api/layout": {"revision": 0, "entries": []},
         "/api/layout/apps/{key}": {"revision": 0, "entries": []},
         "/api/rail/groups": {"revision": 0, "collapsedGroups": []},
