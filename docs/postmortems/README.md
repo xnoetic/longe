@@ -1,0 +1,39 @@
+# 事故复盘库
+
+[复盘模板](TEMPLATE.md) · [项目裁定](../../semantics/decisions.md) · [演进护栏](../agent-evolution-guardrails.md) · [工作约定](../../AGENTS.md) · [检查脚本](../../build/check-postmortems.py)
+
+本目录按「一事一页」记录 Longe 真实踩过的故障与评审缺陷，回答**为什么会坏、怎么修的、靠什么防止再踩**。
+
+## 编写与使用约定
+
+1. **动手前先查**：排查问题、修 bug 或改动某模块之前，先在本目录按模块或关键词检索历史条目，避免重复踩同一类坑。
+2. **修 bug 必留复盘**：修复真实缺陷的 PR 须新增或更新一页 `NNN-slug.md`（纯文档与纯重构除外），严格使用 [TEMPLATE.md](TEMPLATE.md) 的头部元数据与固定四节（`现象`、`原因`、`修法`、`防再犯`），建议不超过 60 行，并在本页索引登记。
+3. **不产生产品规则**：复盘只记事实与因果，不替代 [decisions.md](../../semantics/decisions.md) 或 issue；若结论需要新规则，另开 `D-xx` 请所有者裁定，再由复盘页回链。
+4. **防再犯与护栏挂钩**：对照[演进护栏第三节](../agent-evolution-guardrails.md)，「防再犯」必须指向仓库内真实存在的测试或探针相对路径，并能被反例撞红；由 `python3 -B build/check-postmortems.py` 离线校验。
+5. **内容红线**：严禁写入真实业务资料、用户数据、凭据、本机私有路径或上游错误原文（工作台 R-8）。
+
+## 按模块索引
+
+### Host / Terminal
+
+- [001-terminal-dispose-lock-deadlock.md](001-terminal-dispose-lock-deadlock.md) — `TerminalHub` 与核心宿主组件在持锁状态下同步进入异步释放并等待 `ContinueWith` 自旋死锁（PR #193）
+
+### Host / Storage
+
+- [002-storage-cleanup-corrupt-session-and-settings-conflict.md](002-storage-cleanup-corrupt-session-and-settings-conflict.md) — 会话日志受损时清理误删附件与在用练习副本，且后台回收推进偏好修订号打断设置保存（#160 / PR #170）
+
+### Workbench / Agent
+
+- [003-turn-check-interrupted-exit-zero-and-redraw-error.md](003-turn-check-interrupted-exit-zero-and-redraw-error.md) — 宿主中断后未闭合工具误报「均退出 0」与「只读」，无答复回合重绘核对卡抛 `NotFoundError`（PR #162）
+
+### Workbench / UI
+
+- [004-workbench-esc-stop-swallowed-during-submit-settle.md](004-workbench-esc-stop-swallowed-during-submit-settle.md) — 停止按钮已可点但发送收尾标记仍为真时第一次 `Esc` 被吞，需按三次才能停止（PR #201）
+
+### Memory / AgentCore
+
+- [005-memory-compaction-pinned-loss-and-watermark-backflow.md](005-memory-compaction-pinned-loss-and-watermark-backflow.md) — 压缩后置顶失忆、记忆总预算超支、非授权围栏逃逸与过往会话检索命中高敏未抬升会话水位（#212、#213 / PR #221）
+
+### Relay / E2E
+
+- [006-relay-concurrent-frame-order-and-close-boundary.md](006-relay-concurrent-frame-order-and-close-boundary.md) — 并发加密帧乱序破坏单调帧序、关闭后仍有在途交付，以及双端配对码与凭据压缩边界漂移（#244 / PR #254）
