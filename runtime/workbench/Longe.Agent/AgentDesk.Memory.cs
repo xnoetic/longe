@@ -130,7 +130,9 @@ public sealed partial class AgentDesk
 
     private static bool HasExternalOrToolContext(Conversation s, AttachmentStamp[]? files) =>
         (files is { Length: > 0 }) ||
-        s.OwnEvents.Any(e => e.Item.Kind == "toolResult" || e.Item.Attachments is { Length: > 0 });
+        s.OwnEvents.Any(e => e.Item.Kind == "toolResult" || e.Item.Attachments is { Length: > 0 }) ||
+        // S-13. A branch can carry the prior assistant reply even though the raw page never entered the journal.
+        s.Events.Any(e => e.Item.Kind == "tool" && e.Item.Code is WebTools.Search or WebTools.Fetch);
 
     private bool MemoryToolsEnabledFor(Conversation s, IModel model, string executor) =>
         executor == "longe" &&
@@ -238,7 +240,10 @@ public sealed partial class AgentDesk
             lines.Add(new Line(
                 role,
                 content,
-                Files: row.Files?.Select(f => new LineFile(f)).ToArray()));
+                Files: row.Files?.Select(f => new LineFile(f)).ToArray(),
+                // S-12. Only originally accepted lines in this authorized projection carry a clock.
+                HistoricalClock: row.Kind=="accepted" && session!=null && row.Seq>session.ClockCutoff && row.Seq<=session.Seq
+                    ? session.Events[(int)row.Seq-1].Item.RuntimeContext : null));
         }
 
         while (snapIdx < replayed.Length)

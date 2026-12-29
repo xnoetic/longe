@@ -294,6 +294,39 @@ const readable = page => band(page).evaluate(desk => {
   return bad
 })
 
+test('S-52 / A-97 focus survives folding and resizing the desk style picker',async t => {
+  const { launch } = await start(t)
+  const page = await launch()
+  await tile(page,'拾页笔记').waitFor()
+  await install(page,'随记')
+  await install(page,'待办')
+  await band(page).locator('.crewOpen').first().focus()
+  await page.setViewportSize({ width:1024,height:720 })
+  await page.locator('#deskToggle:focus[aria-expanded=false]').waitFor()
+  const names = band(page).locator('.deskName:visible')
+  await names.last().focus()
+  await page.setViewportSize({ width:320,height:720 })
+  await page.locator('#deskToggle:focus').waitFor()
+
+  await page.setViewportSize({ width:1024,height:720 })
+  await page.locator('#deskPlace').press('Enter')
+  const selected = page.locator('#deskStyles [role=radio]:focus[aria-checked=true]')
+  assert.equal(await selected.getAttribute('data-desk-style'),'lacquer')
+  assert.equal(await page.locator('#deskStyles [role=radio]').evaluateAll(items => items.filter(b => b.tabIndex === 0).length),1)
+  await page.keyboard.press('ArrowUp')
+  await page.locator('#deskband[data-style=bamboo]').waitFor()
+  assert.equal(await selected.getAttribute('tabindex'),'0')
+  await page.setViewportSize({ width:320,height:300 })
+  await page.waitForFunction(() => {
+    const box = document.activeElement.getBoundingClientRect()
+    return document.activeElement.dataset.deskStyle === 'bamboo' &&
+      box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight - 12
+  })
+  await shot(page,'keyboard')
+  await page.keyboard.press('Escape')
+  await page.locator('#deskPlace:focus').waitFor()
+})
+
 test('S-52 / A-97 five desk styles stay readable by day and night at every width',{ timeout:240000 },async t => {
   const { launch,errors,outside } = await start(t)
   const page = await launch()

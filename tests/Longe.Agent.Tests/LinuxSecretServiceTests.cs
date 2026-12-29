@@ -11,6 +11,22 @@ public sealed class LinuxSecretServiceTests
     private static readonly byte[] Sample="sample-value-only"u8.ToArray();
 
     [Fact]
+    public void S13_CheckPresenceWithoutUnlockingOrRetainingSearchOutput()
+    {
+        var data=Wire.Utf8.GetBytes("sample test-only metadata");
+        var service=new LinuxSecretService(Partition,Runtime,(start,input)=>
+        {
+            Assert.Equal("search",start.ArgumentList[0]);
+            Assert.DoesNotContain("--unlock",start.ArgumentList);
+            Assert.Empty(input);
+            return Task.FromResult((0,data,true));
+        });
+        Assert.True(service.IsPresent());
+        Assert.All(data,n=>Assert.Equal(0,n));
+        Assert.False(new LinuxSecretService(Partition,Runtime,(_,_)=>Task.FromResult((0,Array.Empty<byte>(),true))).IsPresent());
+    }
+
+    [Fact]
     public void T14_TheLocalBusAndPartitionAreFixedAndOnlyThePipeSeesTheValue()
     {
         var operations=new List<string>();

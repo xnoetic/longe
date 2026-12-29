@@ -535,7 +535,9 @@ public sealed partial class AgentDesk
                 tokens+=cost;
                 kept.Add(new(stamp,data));
             }
-            job.Messages[i]=line with {Content=text.ToString(),Files=kept.Count==0 ? null : kept.ToArray()};
+            // S-11. Retain just the split point for the panel, never a second copy of the attachment.
+            job.Messages[i]=line with {Content=text.ToString(),Files=kept.Count==0 ? null : kept.ToArray(),
+                AttachmentTextLength=text.Length-line.Content.Length};
         }
     }
 }

@@ -168,7 +168,7 @@ public sealed partial class CenterScenarios
             (true, "agent@1", "review decide access coldReviewPreview coldReviewStart hostVerifyPreview hostVerify normsCheckupPreview normsCheckupStart resourceProviders resourceContainers resourceGrant resourceRevoke resourceStatus resourceWriteProviders resourceWriteContainers resourceWriteGrant resourceWriteRevoke resourceWriteStatus resourceWriteCard resourceWriteDecide resourceWriteReconcile"),
             (true, "materials@1", "select grant revoke picker practice project folder worktreePreview worktreeChoice material artifact preview"),
             (true, "documents@1", "editor publication"),
-            (true, "models@1", "providers provider handoff route suggest usage nod"),
+            (true, "models@1", "providers provider handoff route suggest usage nod webSettings webSettingsChange"),
         };
         var count = 0;
         foreach (var (owner, service, methods) in expected)

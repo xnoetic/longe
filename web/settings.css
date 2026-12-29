@@ -777,6 +777,15 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
   font-size:var(--text-sm);
 }
 .spTagInput:focus { outline:2px solid var(--focus);outline-offset:1px }
+.spWebSettings {display:grid;gap:24px;min-width:0}
+.spWebSettings .spRowTitle {overflow-wrap:anywhere}
+.spWebSettings .spRowControl {flex-wrap:wrap}
+.spWebSettings .spRowControl:has(.spTagInput) {width:min(420px,70%)}
+@media (max-width:720px) {
+  .spWebSettings .spRow:has(.spTagInput) {flex-direction:column;align-items:stretch;gap:8px}
+  .spWebSettings .spRowControl:has(.spTagInput) {width:100%}
+  .spWebSettings .spTagInput {min-height:44px;font-size:var(--text-base)}
+}
 .spTagSuggest {
   display:flex;
   align-items:center;

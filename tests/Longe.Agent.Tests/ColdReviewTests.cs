@@ -276,6 +276,9 @@ public sealed class ColdReviewTests
         Assert.Equal("failed",failed.GetProperty("status").GetString());
         Assert.Equal("TOO_LARGE",failed.GetProperty("code").GetString());
         Assert.Equal(0,oversized.Sent);
+        // R-22. Like a success, a visible failure must have released the old review slot.
+        var preview=t.Call("coldReviewPreview",new {session=t.Id,task=taskId},owner:true);
+        Assert.Equal(taskId,preview.GetProperty("task").GetString());
     }
 
     [Fact]

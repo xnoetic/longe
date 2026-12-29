@@ -995,18 +995,26 @@ function updatePosition(){
 }
 const CTX_CIRCUMFERENCE=2*Math.PI*7.5
 function contextMetrics(){
-  const {turns,totals,latest}=traceModel
+  const {turns,totals,latest,contextRequest}=traceModel
   const has=!!(state?.hasTurns||turns.length)
-  const option=latest?.options
-  const used=latest?.local?option?.estimatedInput:latest?.usage?.input
-  const cap=option?.capacity||state?.capacity||0
-  const unit=latest?(latest.local?'字节':'token'):(state?.external?'token':'字节')
+  // S-11. Use the same admission snapshot as the task driver, even while the request is in flight.
+  const option=contextRequest?.options,reading=option?.context
+  const used=reading?.input??option?.estimatedInput
+  // D-111. Dynamic providers reserve a floor and a safety margin. The configured output ceiling
+  // is not a fixed deduction. Older snapshots predate per-attempt budget fields.
+  const cap=option?.effectiveMaxInput??(option?.effectiveMaxTokens!=null?option.maxInput:
+    option?Math.max(0,Math.min(option.maxInput,option.capacity-option.reserve)):0)
+  const outputLimit=option?.external?option.effectiveMaxTokens:null
+  const unit=contextRequest?(contextRequest.local?'字节':'token'):(state?.external?'token':'字节')
   const pct=cap&&used!=null?Math.min(100,Math.round(100*used/cap)):null
+  const approximate=!contextRequest?.local&&!reading?.anchored
+  const percent=pct!=null?(approximate?'约 ':'')+pct+'%':null
   const level=pct==null?'idle':pct>=90?'danger':pct>=70?'warn':'ok'
   const speed=latest&&!latest.local&&latest.usage?.output&&latest.timing?.firstTextMs!=null&&latest.ms>latest.timing.firstTextMs
     ?Math.round(latest.usage.output*1000/(latest.ms-latest.timing.firstTextMs)):null
   const cacheRate=totals.cached&&totals.input?Math.round(totals.cached/totals.input*100):null
-  return {has,turns,totals,latest,used,cap,unit,pct,level,speed,cacheRate}
+  return {has,turns,totals,latest,used,cap,unit,pct,percent,level,speed,cacheRate,reading,approximate,
+    outputLimit,clamped:option?.maxTokensClamped===true}
 }
 function renderContextRing(){
   const ring=$('contextRing')
@@ -1022,9 +1030,9 @@ function renderContextRing(){
     arc.style.strokeDashoffset=(CTX_CIRCUMFERENCE*(1-shown/100)).toFixed(2)
   }
   const pctEl=$('contextPct')
-  pctEl.textContent=m.pct!=null?m.pct+'%':''
+  pctEl.textContent=m.percent||''
   pctEl.hidden=m.pct==null
-  ring.title=m.pct!=null?'上下文已用 '+m.pct+'%（'+m.used.toLocaleString()+' / '+m.cap.toLocaleString()+' '+m.unit+'），点击查看或整理':'查看上下文与整理'
-  ring.setAttribute('aria-label',m.pct!=null?'上下文已用 '+m.pct+'%，查看或整理':'查看上下文与整理')
+  ring.title=m.percent?'上下文已用 '+m.percent+'（'+m.used.toLocaleString()+' / '+m.cap.toLocaleString()+' '+m.unit+'），点击查看或整理':'查看上下文与整理'
+  ring.setAttribute('aria-label',m.percent?'上下文已用 '+m.percent+'，查看或整理':'查看上下文与整理')
   if($('contextPanel')?.matches(':popover-open'))renderContextPanel()
 }

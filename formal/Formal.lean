@@ -4,6 +4,8 @@ import Formal.Host
 import Formal.HostVectors
 import Formal.Workbench
 import Formal.WorkbenchVectors
+import Formal.ContextMeter
+import Formal.ContextMeterVectors
 import Formal.Harness
 import Formal.HarnessVectors
 import Formal.Views
@@ -52,6 +54,8 @@ import Formal.CharterGate
 import Formal.CharterGateVectors
 import Formal.Rearview
 import Formal.RearviewVectors
+import Formal.WebPermission
+import Formal.WebPermissionVectors
 import Formal.ResourceGrant
 import Formal.ResourceGrantVectors
 import Formal.ResourceWrite

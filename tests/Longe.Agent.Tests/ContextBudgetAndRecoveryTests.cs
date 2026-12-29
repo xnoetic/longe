@@ -235,7 +235,8 @@ public sealed class ContextBudgetAndRecoveryTests
                                 finish_reason = "tool_calls"
                             }
                         },
-                        usage = new { prompt_tokens = 500, completion_tokens = 20 }
+                        // #309. The calibrated base plus f1 must cross the 5,200-token clamp threshold.
+                        usage = new { prompt_tokens = 4_000, completion_tokens = 20 }
                     }) + "\n\ndata: [DONE]\n\n";
                     return (200, sse, "text/event-stream");
                 }
@@ -278,6 +279,12 @@ public sealed class ContextBudgetAndRecoveryTests
 
             // Step 2: dynamically clamped (< 10000), but still fits -> f1.txt prefix intact & cache_control preserved!
             var step2Doc = JsonDocument.Parse(sentBodies[1]).RootElement;
+            var option=t.Notes("modelIntent").ElementAt(1).GetProperty("options");
+            Assert.True(option.GetProperty("context").GetProperty("anchored").GetBoolean());
+            Assert.Equal(option.GetProperty("estimatedInput").GetInt32(),option.GetProperty("context").GetProperty("input").GetInt32());
+            Assert.Equal(12_000,option.GetProperty("effectiveMaxInput").GetInt32());
+            Assert.Equal(ContextBudgetCore.EvaluateBudget(16_000,10_000,option.GetProperty("estimatedInput").GetInt32()).EffectiveMaxTokens,
+                step2Doc.GetProperty("max_tokens").GetInt32());
             Assert.True(step2Doc.GetProperty("max_tokens").GetInt32() < 10_000);
             Assert.Contains("PREFIX_STABLE_ALPHA", sentBodies[1]);
             Assert.Contains("\"cache_control\"", sentBodies[1]);
@@ -487,6 +494,24 @@ public sealed class ContextBudgetAndRecoveryTests
 
         // Second request is strictly smaller than the rejected attempt.
         var bodies = provider.Bodies.ToArray();
+        var records=t.Notes("modelIntent").ToArray();
+        var attempts=records.Select(n=>n.GetProperty("options")).ToArray();
+        Assert.True(attempts[6].GetProperty("context").GetProperty("anchored").GetBoolean());
+        Assert.False(attempts[7].GetProperty("context").GetProperty("anchored").GetBoolean());
+        // #309. The synthetic provider reports only 100 tokens on every prior success. The
+        // rejected calibrated estimate is thus smaller than the compressed fresh estimate.
+        // Net savings must compare two whole estimates; dispatch still obeys both output bounds.
+        var rejected=attempts[6].GetProperty("estimatedInput").GetInt32();
+        var resent=attempts[7].GetProperty("estimatedInput").GetInt32();
+        Assert.True(rejected<resent);
+        Assert.True(resent<records[6].GetProperty("meterBoundary").GetProperty("localInput").GetInt32());
+        foreach (var i in new[]{6,7})
+        {
+            var budget=ContextBudgetCore.EvaluateBudget(16_000,4_096,attempts[i].GetProperty("estimatedInput").GetInt32());
+            Assert.True(budget.Fits);
+            Assert.Equal(budget.EffectiveMaxTokens,JsonDocument.Parse(bodies[i]).RootElement.GetProperty("max_tokens").GetInt32());
+        }
+        Assert.Equal(2,bodies[7].Split("<longe-runtime").Length);
         Assert.True(bodies[7].Length < bodies[6].Length);
 
         // Upstream raw error message MUST NEVER leak to journal or snapshot!
@@ -529,7 +554,9 @@ public sealed class ContextBudgetAndRecoveryTests
                 truncTriggered = true;
                 return (200, AnthropicMaxTokensSse("PARTIAL_CLAMPED", 5_500, 3_500), "text/event-stream");
             }
-            return (200, AnthropicOkSse($"ok-{call}"), "text/event-stream");
+            // #309. A constant 100-token anchor would leave even the sixth request unclamped.
+            // Report the growing prefix so this exercises a real clamped truncation and recovery.
+            return (200, AnthropicOkSse($"ok-{call}",1_700+call*670), "text/event-stream");
         });
         await using var t2 = await CreateProviderDesk(clampedProvider, Protocols.Messages, contextWindow: 10_000, maxTokens: 8_000);
         for (var i = 0; i < 5; i++)

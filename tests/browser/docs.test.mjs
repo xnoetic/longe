@@ -45,12 +45,23 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)
     assert.equal(new URL(page.url()).hash,'#/flows/'+path)
-    const diagram = page.locator('figure[data-dg-diagram]')
-    await diagram.scrollIntoViewIfNeeded()
-    await page.waitForFunction(() => {
-      const stage = document.querySelector('figure[data-dg-diagram] .dg-stage')
-      return Boolean(stage && (stage.querySelector('svg') || stage.querySelector('img')?.naturalWidth))
-    })
+    const diagrams = page.locator('figure[data-dg-diagram]')
+    await diagrams.first().waitFor()
+    const count = await diagrams.count()
+    assert.ok(count >= (path === 'workbench' ? 3 : 1))
+    for (let i = 0; i < count; i++) {
+      await diagrams.nth(i).scrollIntoViewIfNeeded()
+      await page.waitForFunction(index => {
+        const stage = document.querySelectorAll('figure[data-dg-diagram]')[index]?.querySelector('.dg-stage')
+        return Boolean(stage && (stage.querySelector('svg') || stage.querySelector('img')?.naturalWidth))
+      }, i)
+    }
+    if (path === 'workbench') {
+      await page.getByRole('heading',{name:'搜索和取页前核对外发'}).evaluate(el=>el.scrollIntoView({block:'start'}))
+      await page.screenshot({path:join(root,'artifacts/verification/handbook-web-authorization.png'),animations:'disabled'})
+      await page.getByRole('heading',{name:'续聊时用了多少空间'}).evaluate(el=>el.scrollIntoView({block:'start'}))
+      await page.screenshot({path:join(root,'artifacts/verification/handbook-input.png'),animations:'disabled'})
+    }
     if (['startup','workbench','skills','skill-library'].includes(path)) {
       const prefix = path === 'startup' ? 'handbook' : 'handbook-'+path
       await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}))

@@ -147,13 +147,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
         int? inlineToolBytes=null,int? inlineToolLines=null,
         Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null,
         UsageService? usageService=null,
-        Action<string>? orgFault=null)
+        Action<string>? orgFault=null,WebService? webService=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
         adapters=models.ToDictionary(m=>m.Profile.Id,StringComparer.Ordinal);
         settings=connections;
         providers=directory;
+        web=workspaceTools && app.Services.Contains("models@1") ? webService ?? new WebService(app) : null;
         usage=usageService;
         projectTools=workspaceTools;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
@@ -282,6 +283,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"grant")=>Grant(input.Input<GrantInput>()),
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
                     (true,"editor")=>ConfigureEditor(input.Input<EditorInput>()),
+                    (true,"webSettings")=>WebSettings(),
+                    (true,"webSettingsChange")=>ChangeWebSettings(input.Input<WebSettingsInput>()),
                     (true,"providers")=>providers?.Describe() ?? new AvailabilityView(false),
                     (true,"provider")=>Rechecked(()=>ConfigureProvider(input)),
                     (true,"connection")=>settings?.Describe() ?? new AvailabilityView(false),
@@ -687,13 +690,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
         MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",
-        bool loading=false,bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null)
+        bool loading=false,bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources);
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         var baseSnap=RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -867,7 +870,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var hasExtraGraph=graphInputs is {Count:>0};
         var memoryToolsEnabled=MemoryToolsEnabledFor(s,model,executor);
         var extResources=executor=="longe" ? ResourceCapabilitiesFor(s,executor) : [];
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources);
+        var webSession=WebFor(s,model,executor,method);
+        bool offersWeb=webSession!=null && s.Mode!=AccessMode.Plan;
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources,webTools:offersWeb);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         // D-107. All executors can carry history, even without memory tools.
         if (model is not GroupModel) RequireMemoryEgress(s,model);
@@ -884,20 +889,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ProjectFor(s,model,grant,input.Write || method!=null);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources);
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb);
+        RuntimeStamp? groupClock=null;
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var estimated=EstimateAdmissionTokens(
-                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources),
-                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources),
-                History(s,view),input.Text);
+            var estimate=AdmissionMeter(s,group,
+                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources,offersWeb),
+                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb),
+                History(s,view),input.Text,out groupClock,memoryToolsEnabled);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
-                estimated,s.Effort,MaxDraftImageDimension(files));
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources);
+                0,s.Effort,MaxDraftImageDimension(files),estimate);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
@@ -915,7 +921,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock)
         {
-            Notes=notes,
+            Web=webSession, Clock=groupClock, Notes=notes,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
         };
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
@@ -947,8 +953,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
-            ProjectPlan:carriedPlan,
+            ProjectPlan:carriedPlan,RuntimeContext:job.Clock,
             ReferencedUris:referencedUris.Length==0 ? null : referencedUris,
+            ProjectInput:pinnedInstructions is { PinnedBlock.Length:>0 } ? true : null,
             ReferenceWatermark:raisedWatermark,Watermark:raisedWatermark));
         job.AcceptedUserSeq=acceptedEntry.Seq;
         TagCurrentTurnUserMessage(job);

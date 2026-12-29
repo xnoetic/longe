@@ -33,7 +33,7 @@ function renderPanel(){
     ['模型',s.label],
     ...(s.destination?[['提供方',s.destination]]:[]),
     ...(s.capacity?[['上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')]]:[]),
-    ...(s.reserve?[['输出预留',s.reserve.toLocaleString()]]:[]),
+    ...(s.reserve?[[s.external?'配置输出上限':'输出预留',s.reserve.toLocaleString()]]:[]),
     ['访问权限',isLocalAgent(activeAgentId())?'只看不写':modeText()],
     ...(!s.readOnly&&!isLocalAgent(activeAgentId())?[['__accessAction__','']]:[]),
     ['在线发送',s.external&&s.authorized?'已确认目的地':'未授权']
@@ -51,7 +51,7 @@ function renderPanel(){
     ...(totals.cached?[['缓存读取',totals.cached.toLocaleString()+' tok']]:[]),
     ...(latest?[['最近请求',elapsed(latest.ms)]]:[]),
     ...(latest&&latest.timing?.firstTextMs!=null?[['首段文本延迟',elapsed(latest.timing.firstTextMs)]]:[]),
-    ...(latest?.options?[['上次输入上界',latest.options.estimatedInput+(latest.local?' 字节':' token')]]:[])
+    ...(latest?.options?[['上次请求占用',latest.options.estimatedInput+(latest.local?' 字节':' token')]]:[])
   ]
   const availableHistory=s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史'
   const failed=traceModel.rows
@@ -174,7 +174,7 @@ function renderContextPanel(){
   if(!panel||!state)return
   const m=contextMetrics()
   const head=node('div',null,'ctxHead')
-  head.append(node('b','上下文'),node('span',m.pct!=null?m.pct+'%':'待统计','ctxValue'))
+  head.append(node('b','上下文'),node('span',m.percent||(m.used!=null?'窗口容量未知':'待统计'),'ctxValue'))
   const rows=[head]
   if(m.pct!=null){
     const bar=node('div',null,'ctxBar'),fill=node('span',null,'ctxFill')
@@ -185,6 +185,17 @@ function renderContextPanel(){
   }
   const pairs=node('div',null,'ctxPairs')
   if(m.used!=null&&m.cap)pairs.append(pair('已用容量',m.used.toLocaleString()+' / '+m.cap.toLocaleString()+' '+m.unit))
+  if(m.outputLimit!=null)pairs.append(pair('实发输出上限',m.outputLimit.toLocaleString()+' token'+(m.clamped?'（按余量调低）':'')))
+  if(m.reading){
+    const parts=node('div',null,'ctxBreakdown')
+    parts.setAttribute('role','group')
+    parts.setAttribute('aria-label','上下文构成')
+    parts.append(pair('计量依据',m.reading.anchored?'提供方用量与新增估算':m.approximate?'本地估算':'本机字节数'))
+    for(const [key,label] of [['fixed','固定前缀'],['history','历史'],['tools','工具输出'],['attachments','附件'],['added','新增内容']]){
+      parts.append(pair(label,m.reading.parts[key].toLocaleString()))
+    }
+    pairs.append(parts)
+  }
   pairs.append(pair('对话进度',m.turns.length+' 轮 · '+traceModel.stats.steps+' 步'+(m.speed?' · '+m.speed+' tok/s':'')))
   if(m.totals.requests)pairs.append(pair('累计用量',usageLabel(m.totals)+(m.cacheRate!=null?' · 缓存 '+m.cacheRate+'%':'')))
   rows.push(pairs)

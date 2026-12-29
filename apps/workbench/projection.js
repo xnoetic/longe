@@ -34,7 +34,16 @@ function buildTrace(events,s){
   const turnOf=new Map(),byStep=new Map(),toolsByStep=new Map(),byOperation=new Map()
   const totals=emptyTotals(),steps=new Set(),published=new Set()
   let approvals=0,summaries=0
-  let instruction,previous,latest
+  let instruction,previous,latest,contextRequest
+  function clock(entry,turn){
+    const stamp=entry.item.runtimeContext
+    if(!stamp)return
+    // S-12. Preserve the recorded offset rather than interpreting the date in the viewer's time zone.
+    const at=stamp.at.replace('T',' ').replace(/\.\d+/,'')
+    const text=['运行时上下文 · 宿主提供',at+' · '+(stamp.zone||'时区名未知'),stamp.platform,
+      stamp.gapMinutes!=null?'距上一条消息 '+stamp.gapMinutes+' 分钟':null].filter(Boolean).join('\n')
+    add(entry,'context',text,turn,{key:'clock-'+entry.seq})
+  }
   function add(entry,kind,text,turn,extra={}){
     const row={key:kind+'-'+entry.seq,seq:entry.seq,kind,text,turn,start:entry.time,events:[entry],...extra}
     rows.push(row)
@@ -47,6 +56,7 @@ function buildTrace(events,s){
   }
   for(const entry of events){
     const e=entry.item,k=e.kind,doc=e.document
+    if(['route','summary','turnCheckpoint','erased','revoke'].includes(k))contextRequest=null
     if(k==='review'||k==='plan'||k==='actionReview'||k==='projectPlanReview'||k==='resourceWriteProposed')approvals++
     if(k==='summary')summaries++
     if(k==='receipt'&&e.task&&doc?.state==='published')published.add(e.task)
@@ -54,11 +64,13 @@ function buildTrace(events,s){
     if(k==='accepted'){
       const turn={id:e.task,number:turns.length+1,seq:entry.seq,start:entry.time,requests:[],tools:[],totals:emptyTotals()}
       turns.push(turn);turnOf.set(e.task,turn)
+      clock(entry,turn)
       turn.user=add(entry,'user',e.text||'（仅附件）',turn,{files:e.attachments})
       if(e.sources?.length)turn.materials=add(entry,'context',e.sources.map(m=>m.name).join('、'),turn,{sources:e.sources})
       continue
     }
     const turn=turnOf.get(e.task)
+    if(k==='runtimeContext'){clock(entry,turn);continue}
     if(k==='modelIntent'){
       if(e.options?.instruction && e.options.instruction!==instruction){
         const first=!instruction
@@ -73,6 +85,7 @@ function buildTrace(events,s){
       const r=add(entry,'assistant','准备请求',turn,{step,attempt,model:e.model,options:e.options,index,
         tools:[],phase:'准备请求',phaseCode:'PREPARING',source:e.step,local:e.options?.external===false})
       requests.push(r);turn?.requests.push(r);byStep.set(stepKey(e),r)
+      contextRequest=r
       continue
     }
     const request=byStep.get(stepKey(e))
@@ -201,7 +214,7 @@ function buildTrace(events,s){
     row.title=kindNames[row.kind]+' · '+row.preview.slice(0,190)
     if(row.turn!==previous){row.head=true;previous=row.turn}
   }
-  return {rows,turns,requests,tools,bySeq,ratings,totals,latest,
+  return {rows,turns,requests,tools,bySeq,ratings,totals,latest,contextRequest,
     stats:{steps:steps.size,approvals,summaries,changedTurns:published.size}}
 }
 function searchable(row){

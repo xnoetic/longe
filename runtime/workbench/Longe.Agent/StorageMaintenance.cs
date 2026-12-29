@@ -610,6 +610,8 @@ public sealed partial class AgentDesk
 
     private void ClearDeletedSessionMemoryState(string sessionId)
     {
+        // S-13 / D-113. Archive normally did this already. Do not retain authorization for a reused id.
+        RevokeWeb(sessionId);
         ClearUploadsForSession(sessionId);
         access.Remove(sessionId);
         freshGroups.Remove(sessionId);

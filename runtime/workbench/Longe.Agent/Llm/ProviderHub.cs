@@ -275,7 +275,8 @@ internal sealed class ProviderHub : IAsyncDisposable
     }
 
     /// <summary>Binds one source for a new task. The destination set is fixed from here on.</summary>
-    internal GroupTask Start(GroupModel chosen,string? last,int bytes,string? effort=null,int requiredImageDimension=0)
+    internal GroupTask Start(GroupModel chosen,string? last,int bytes,string? effort=null,int requiredImageDimension=0,
+        Func<RouteModel,int>? estimate=null)
     {
         lock (gate)
         {
@@ -283,7 +284,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             var sources=group.Sources.Where(s=>!s.Off)
                 .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort ?? "" : effort))
                 .OfType<RouteModel>().ToArray();
-            var first=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true,requiredImageDimension);
+            var first=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true,requiredImageDimension,estimate);
             // D-66: an already-bound session keeps working if every active source was later disabled, preferring its last source.
             if (first==null && !chosen.ForNew)
             {
@@ -291,7 +292,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     (requiredImageDimension<=0 || (s.Profile.Images && (s.Profile.MaxImageDimension<=0 || requiredImageDimension<=s.Profile.MaxImageDimension)))) is { } kept)
                     first=kept;
                 else
-                    first=PickSource(group,sources,last,bytes,effort,out commit,skipDisabled:false,requiredImageDimension);
+                    first=PickSource(group,sources,last,bytes,effort,out commit,skipDisabled:false,requiredImageDimension,estimate);
             }
             if (first==null) throw new DeskError("NO_SOURCE");
             return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit,requiredImageDimension);
@@ -317,11 +318,11 @@ internal sealed class ProviderHub : IAsyncDisposable
     }
 
     private RouteModel? PickSource(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,
-        string? effort,out Action? commit,bool skipDisabled=false,int requiredImageDimension=0)
+        string? effort,out Action? commit,bool skipDisabled=false,int requiredImageDimension=0,Func<RouteModel,int>? estimate=null)
     {
         commit=null;
         var memory=memories.TryGetValue(group.Id,out var m) ? m : memories[group.Id]=new();
-        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,skipDisabled,requiredImageDimension),memory,last);
+        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,skipDisabled,requiredImageDimension,estimate),memory,last);
         if (pick.Index is not { } index) return null;
         var id=group.Sources[index].Id;
         commit=()=>
@@ -337,7 +338,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     }
 
     private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null,
-        bool skipDisabled=false,int requiredImageDimension=0)=>
+        bool skipDisabled=false,int requiredImageDimension=0,Func<RouteModel,int>? estimate=null)=>
         group.Sources.Select(s=>
     {
         if (sources.FirstOrDefault(x=>x.Id==s.Id) is not { } live) return new SourceFacts("unavailable");
@@ -349,7 +350,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             (live.Profile.Images && (live.Profile.MaxImageDimension<=0 || requiredImageDimension<=live.Profile.MaxImageDimension));
         return new SourceFacts(BlockOf(live),known?.Until,known?.Running ?? 0,known?.Failures ?? 0,
             imageFit && ContextBudgetCore.EvaluateProfile(live.Profile.Capacity,live.Profile.Reserve,
-                live.Profile.MaxInput,live.Profile.DynamicOutputCeiling,bytes).Fits,
+                live.Profile.MaxInput,live.Profile.DynamicOutputCeiling,estimate?.Invoke(live) ?? bytes).Fits,
             wanted==null || live.SupportsEffort(wanted));
     }).ToArray();
 
@@ -1381,12 +1382,15 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     internal WireCall Call(int? maxTokensOverride=null)=>new(route,model,ModelCatalog.WireId(route,model.Id),route.ResolveCompat(model.Id),
         Effort,maxTokensOverride ?? DeclaredCeiling);
 
-    public int Measure(Turn turn)
+    public int Measure(Turn turn)=>Estimate(turn).Input;
+
+    // R-10. Fingerprint exactly what the adapter counted, including the tool schemas and system head.
+    internal (int Input,byte[] Payload) Estimate(Turn turn)
     {
         (turn,var images)=Attachments.Outline(turn);
         var payload=route.Api==Protocols.Messages ? AnthropicMessagesWire.Serialize(Call(),turn) :
             ChatCompletionsWire.Serialize(Call(),turn);
-        return checked(GoModel.EstimateTokens(payload,turn)+images);
+        return (checked(GoModel.EstimateTokens(payload,turn)+images),payload);
     }
 
     // R-23. One shell line, no tools, no conversation, no reasoning and no retry. R-8: the consent

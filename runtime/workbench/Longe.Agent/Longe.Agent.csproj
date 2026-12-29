@@ -15,6 +15,8 @@
     <EmbeddedResource Include="Llm/provider-templates.json" LogicalName="llm/provider-templates.json" />
   </ItemGroup>
   <ItemGroup>
+    <!-- S-13. DOM parsing only, with no browsing context, script engine or resource loader. -->
+    <PackageReference Include="AngleSharp" Version="1.8.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
   </ItemGroup>

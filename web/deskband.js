@@ -37,6 +37,8 @@ export function createDeskband(ctx) {
 
   // ── 收起与展开 ───────────────────────────────
   function shape() {
+    // S-52 / A-97. Move focus before folding makes the cards inert.
+    if (!open && top.contains(document.activeElement)) toggle.focus({ preventScroll:true })
     band.dataset.open = String(open)
     toggle.setAttribute('aria-expanded',String(open))
     band.style.setProperty('--desk-line',LINE()+'px')
@@ -72,10 +74,13 @@ export function createDeskband(ctx) {
     // 窗口大小变了就直接到位，不放收展的动画。
     band.classList.add('still')
     setTimeout(() => band.classList.remove('still'),300)
-    if (now !== tall) { tall = now;open = tall && wanted;draw() }
+    const changed = now !== tall
+    if (changed) { tall = now;open = tall && wanted }
     shape()
+    if (changed) draw()
     paint()
-    fit()
+    if (!changed) fit()
+    if (panel.matches(':popover-open')) positionPanel()
   })
 
   // ── 那一条 ───────────────────────────────────
@@ -114,6 +119,7 @@ export function createDeskband(ctx) {
     let hidden = 0
     for (const b of all.reverse()) {
       if (hidden && names.scrollWidth <= names.clientWidth) break
+      if (document.activeElement === b) toggle.focus({ preventScroll:true })
       b.hidden = true
       more.textContent = '还有 '+(++hidden)+' 款'
     }
@@ -317,11 +323,19 @@ export function createDeskband(ctx) {
     list.scrollLeft = scroll
     const { waiting,busy } = activity()
     band.dataset.state = waiting.length ? 'asks' : busy.length ? 'busy' : ''
-    if (held) [...band.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === held)?.focus({ preventScroll:true })
+    if (held) {
+      const target = [...band.querySelectorAll('button:not([hidden])')].find(b =>
+        !b.closest('[inert]') && (b.getAttribute('aria-label') || b.textContent) === held)
+      ;(target || toggle).focus({ preventScroll:true })
+    }
   }
 
   // ── 样式 ────────────────────────────────────
   function stylePicker() {
+    function check(option,selected) {
+      option.setAttribute('aria-checked',String(selected))
+      option.tabIndex = selected ? 0 : -1
+    }
     const box = node('div',null,'deskStyleList')
     box.setAttribute('role','radiogroup')
     box.setAttribute('aria-label','案头样式')
@@ -331,14 +345,14 @@ export function createDeskband(ctx) {
       b.type = 'button'
       b.dataset.deskStyle = item.id
       b.setAttribute('role','radio')
-      b.setAttribute('aria-checked',String(style === item.id))
+      check(b,style === item.id)
       const sample = node('canvas')
       paintDesk(sample,{ style:item.id,dark,width:132,height:62,line:16 })
       const text = node('span')
       text.append(node('b',item.name),node('small',item.note))
       b.append(sample,text)
       b.onclick = () => {
-        for (const other of box.children) other.setAttribute('aria-checked',String(other === b))
+        for (const other of box.children) check(other,other === b)
         ctx.save({ deskStyle:item.id }).catch(report)
       }
       box.append(b)
@@ -364,10 +378,14 @@ export function createDeskband(ctx) {
     if (panel.matches(':popover-open')) return panel.hidePopover()
     panel.replaceChildren(node('h2','案头的样式'),stylePicker())
     panel.showPopover()
+    positionPanel()
+    panel.querySelector('[aria-checked=true]')?.focus({ preventScroll:true })
+  }
+  function positionPanel() {
     const at = document.getElementById('deskPlace').getBoundingClientRect()
     panel.style.left = Math.max(8,Math.min(innerWidth-panel.offsetWidth-8,at.right-panel.offsetWidth))+'px'
     panel.style.top = Math.max(8,at.top-panel.offsetHeight-10)+'px'
-    panel.querySelector('[aria-checked=true]')?.focus({ preventScroll:true })
+    panel.querySelector('[aria-checked=true]')?.scrollIntoView({ block:'nearest' })
   }
 
   // ── 放应用、装 Agent ─────────────────────────

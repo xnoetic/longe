@@ -987,6 +987,17 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     resetViewClass()
     const data=await call('review',{session,task})
     const decide=approve=>({session,task,decision:data.decision,approve})
+    // S-13 / R-5. A web request cannot use a file or command approval shortcut, even under full access.
+    if(data.kind==='action' && data.web){
+      const search=data.tool==='web_search'
+      return page('核对联网请求',[
+        search && info('搜索服务',data.service),
+        node('p',search?'要发出的查询词':'要访问的网址'),node('pre',data.value,'ownerCmd'),
+        node('p',data.once?'本会话已读过项目内容。请核对是否含有私密信息，每次联网都要单独批准。':
+          '批准后，本会话可以发送搜索词和访问公开网页。读过项目文件后会逐次询问。可在设置的「搜索与取页」里撤回。','ownerNote')
+      ],[commit('拒绝','decide',decide(false),'secondary'),
+        commit(data.once?'仅允许这一次':'允许本会话联网','decide',decide(true))])
+    }
     if(data.kind==='action')return action(data,decide)
     if(data.kind==='covenant')return covenant(data,decide)
     if(data.kind==='projectPlan')return projectPlan(data)

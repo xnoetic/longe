@@ -8,6 +8,15 @@ namespace Longe.Agent;
 internal interface IDeviceSecret
 {
     bool Available { get; }
+    // R-5 / S-13. Production backends provide a non-interactive presence check. The default is for
+    // injected stores without a separate metadata API and never retains resolved bytes.
+    bool IsPresent()
+    {
+        if (!Available) return false;
+        var bytes=Resolve();
+        try { DeviceKeychain.Check(bytes); return true; }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
     void Save(byte[] value);
     byte[] Resolve();
     void Clear();
@@ -26,6 +35,9 @@ internal sealed class DeviceKeychain(string partition,string serviceName="ai.lon
     [DllImport(Security)]
     private static extern int SecKeychainFindGenericPassword(IntPtr keychain,uint serviceSize,byte[] serviceName,
         uint accountSize,byte[] user,out uint length,out IntPtr data,out IntPtr item);
+    [DllImport(Security,EntryPoint="SecKeychainFindGenericPassword")]
+    private static extern int FindItem(IntPtr keychain,uint serviceSize,byte[] serviceName,
+        uint accountSize,byte[] accountName,IntPtr length,IntPtr data,out IntPtr item);
     [DllImport(Security)]
     private static extern int SecKeychainAddGenericPassword(IntPtr keychain,uint serviceSize,byte[] serviceName,
         uint accountSize,byte[] user,uint length,byte[] data,IntPtr item);
@@ -75,6 +87,16 @@ internal sealed class DeviceKeychain(string partition,string serviceName="ai.lon
             if (data!=IntPtr.Zero) SecKeychainItemFreeContent(IntPtr.Zero,data);
             if (item!=IntPtr.Zero) CFRelease(item);
         }
+    }
+
+    // Request an item reference only. Passing null for both password outputs avoids prompting for the key.
+    public bool IsPresent()
+    {
+        if (!Available) return false;
+        var status=FindItem(IntPtr.Zero,(uint)service.Length,service,(uint)account.Length,account,
+            IntPtr.Zero,IntPtr.Zero,out var item);
+        if (item!=IntPtr.Zero) CFRelease(item);
+        return status==0 && item!=IntPtr.Zero;
     }
 
     internal static void Check(byte[] bytes,int maxBytes=4096)

@@ -143,6 +143,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
             if (operation=="lookup" && result.Code==1 && result.Silent && output.Length==0)
                 throw new DeskError("NO_CREDENTIAL");
             if (result.Code!=0) throw new DeskError("KEYCHAIN");
+            if (operation=="search") return output.Length==0 ? [] : [1];
             if (operation!="lookup")
             {
                 if (output.Length!=0) throw new DeskError("KEYCHAIN");
@@ -166,6 +167,9 @@ internal sealed class LinuxSecretService : IDeviceSecret
         }
     }
 
+    // secret-tool search does not unlock a locked collection unless --unlock is requested.
+    // Access zeroes the entire response, including any attribute values returned by the local service.
+    public bool IsPresent() => Access("search").Length!=0;
     public void Save(byte[] value)=>Access("store",value);
     public byte[] Resolve()=>Access("lookup");
     public void Clear()=>Access("clear");

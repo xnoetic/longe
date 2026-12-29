@@ -352,7 +352,9 @@ public sealed class ImageDimensionLimitTests
         using (var doc=JsonDocument.Parse(oaiCall.Body))
         {
             var msgs=doc.RootElement.GetProperty("messages").EnumerateArray().Where(m=>m.GetProperty("role").GetString()=="user").ToArray();
-            var firstUserText=msgs[0].GetProperty("content").GetString()!;
+            // S-12. The handoff preserves the historical host reading before the user's text.
+            Assert.StartsWith("<longe-runtime",msgs[0].GetProperty("content").GetString());
+            var firstUserText=msgs[1].GetProperty("content").GetString()!;
             Assert.Contains("wide.png",firstUserText);
             Assert.Contains("3000×400 px",firstUserText);
             Assert.Contains("2048 px",firstUserText);

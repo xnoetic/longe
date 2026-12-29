@@ -408,6 +408,7 @@ public sealed partial class AgentDesk
     // and any pending tool approval. Must be called under sync lock.
     private void ApplyLiveAccess(Job job,AccessMode nextMode,string label)
     {
+        if (nextMode==AccessMode.Plan) RevokeWeb(job.Session.Id);
         if (job.Project==null) return;
         job.Project.SetMode(nextMode);
         var s=job.Session;
@@ -721,7 +722,7 @@ public sealed partial class AgentDesk
             Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,Artifacts:noteArtifacts));
         // R-51, R-52 (#225). Only closed waypoint + honest receipt mark; never tool name, args, path or output.
         binding.Trace.Mark(job.RearviewId,
-            ProjectTools.Readers.Contains(call.Name) ? "tool_read" : "tool_write",
+            ProjectTools.Readers.Contains(call.Name) || WebTools.Known(call.Name) ? "tool_read" : "tool_write",
             outcome.Failed ? RearviewMark.Failed : RearviewMark.Ok);
         job.PendingTools.Remove(key);
         Keep(job,key,detail);

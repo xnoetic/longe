@@ -183,7 +183,7 @@
 @media (min-width:760px) { #layout:not(.stack) #termTop { order:-1 } }
 
 /* 样式弹层。 */
-#deskStyles { position:fixed;inset:auto;margin:0;width:min(332px,calc(100vw - 16px));padding:14px;border:0;border-radius:var(--radius);background:var(--card,var(--paper));color:var(--ink);box-shadow:var(--pop) }
+#deskStyles { position:fixed;inset:auto;margin:0;width:min(332px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;scroll-padding:8px;padding:14px;border:0;border-radius:var(--radius);background:var(--card,var(--paper));color:var(--ink);box-shadow:var(--pop) }
 #deskStyles h2 { margin:0 0 10px;font-size:var(--text-sm);font-weight:var(--weight-semibold) }
 .deskStyleList { display:grid;gap:4px }
 #settingsPage .deskStyleList { grid-template-columns:repeat(auto-fill,minmax(210px,1fr));width:100% }

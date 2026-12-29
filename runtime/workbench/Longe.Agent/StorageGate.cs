@@ -27,6 +27,7 @@ internal static class StorageRules
         "create" or "fork" or "organize" or "organization" or "draft" or "attach" or "detach" or "erase" or "answer" or "compress" or
             "access" or "practice" or "worktreeChoice" or "project" or "select" or "grant" or "provider" or "credential" or "route" or
             "hostVerify" or "attributeDeviation" or "triageColdReview" or "memorySave"=>true,
+        "webSettingsChange"=>Action(input)!="revoke",
         "memoryMaintain"=>Action(input)!="export",
         "editor"=>Action(input)!="inspect",
         "suggest"=>Action(input)=="enable",

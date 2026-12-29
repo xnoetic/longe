@@ -18,6 +18,7 @@ const TABS = [
   { id: 'general', label: '通用', icon: 'settings', group: 0 },
   { id: 'appearance', label: '外观与布局', icon: 'palette', group: 0 },
   { id: 'providers', label: '模型提供方', icon: 'models', group: 1, wide: true, fill: true },
+  { id: 'web', label: '搜索与取页', icon: 'search', group: 1 },
   { id: 'usage', label: '用量与额度', icon: 'usage', group: 1, wide: true, fill: true },
   { id: 'terminal', label: '终端', icon: 'terminal', group: 1 },
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
@@ -48,6 +49,7 @@ const SEARCH_CATALOG = [
   { id: 'focus-mode', tab: 'appearance', title: '专注模式（只看主区）', section: '工作区布局', keywords: '专注 只看主区 隐藏侧栏 focus' },
   { id: 'reset-layout', tab: 'appearance', title: '重置布局', section: '工作区布局', keywords: '重置 恢复默认 布局 宽度 reset' },
   { id: 'tab-providers', tab: 'providers', title: '模型提供方与智能路由', section: '模型提供方', keywords: '模型 提供方 密钥 api key openai anthropic deepseek 路由 provider model' },
+  { id: 'tab-web', tab: 'web', title: '搜索服务与联网授权', section: '搜索与取页', keywords: '网站 联网 授权 密钥 搜索 取页 web' },
   { id: 'tab-usage', tab: 'usage', title: '用量与额度总览', section: '用量与额度', keywords: '用量 额度 限额 余额 提醒 耗尽 账号 巡检 usage quota' },
   { id: 'terminal-shell', tab: 'terminal', title: '默认 Shell', section: '终端环境', keywords: '终端 shell zsh bash fish 命令行' },
   { id: 'terminal-font-size', tab: 'terminal', title: '终端字号', section: '终端环境', keywords: '终端 字号 字体 大小 font size' },
@@ -1169,6 +1171,92 @@ export function createSettingsPage(ctx) {
       focus: focusProvider,
       onChanged: () => ctx.onModelsChanged?.()
     })
+  }
+
+  // S-13, R-5. The trusted Host owns the credential field and revocation controls. No iframe receives either.
+  let webLease = ''
+  function renderWebSettings() {
+    const bridge = ctx.getModelsBridge()
+    webLease = bridge?.leaseKey || ''
+    const reload = () => renderWebSettings()
+    const title = pageHeader('搜索与取页', '搜索词会发给你配置的服务，取页会直接访问目标网站。计划模式不提供这两项工具。', [
+      actionBtn('刷新', reload, 'secondary', 'refresh', 'webRefresh')
+    ])
+    const host = node('div', null, 'spWebSettings')
+    contentEl.replaceChildren(title, host)
+    if (!bridge) {
+      const open = ctx.canOpenWorkbench() && actionBtn('打开 Agent 工作台', () => { close(); ctx.openWorkbench() })
+      host.append(card(row({ title: '打开 Agent 工作台后配置搜索服务', control: open })))
+      return
+    }
+    const current = () => isOpen && activeTab === 'web' && host.isConnected && bridge.leaseKey === ctx.getModelsBridge()?.leaseKey
+    const message = node('p', '正在读取设置…', 'spSectionDesc')
+    message.setAttribute('role', 'status')
+    host.append(message)
+    const explain = err => err.code === 'STALE' ? '设置已改变，请刷新后重试。'
+      : err.code === 'BAD_INPUT' ? '请输入公开的 HTTPS 服务地址和有效密钥。地址中不能带查询参数。'
+      : bridge.explain(err)
+    function show(data, notice = '') {
+      if (!current()) return
+      const endpoint = node('input', null, 'spTagInput')
+      endpoint.type = 'url'
+      endpoint.autocomplete = 'off'
+      endpoint.id = 'webEndpoint'
+      endpoint.setAttribute('aria-label', '搜索服务地址')
+      endpoint.placeholder = 'HTTPS 搜索接口地址'
+      endpoint.maxLength = 4096
+      endpoint.value = data.endpoint || ''
+      const secret = node('input', null, 'spTagInput')
+      secret.type = 'password'
+      secret.id = 'webCredential'
+      secret.setAttribute('aria-label', '搜索服务密钥')
+      secret.autocomplete = 'new-password'
+      secret.maxLength = 4096
+      secret.placeholder = data.configured ? '密钥已保存，修改时请重新输入' : '输入密钥'
+      const save = actionBtn('保存', () => change('save', { endpoint: endpoint.value.trim(), secret: secret.value }), 'primary', null, 'webSave')
+      const clear = actionBtn('清除服务和密钥', () => change('clear'), 'secondary', null, 'webClear')
+      function validate() { save.disabled = !data.available || !endpoint.value.trim() || !secret.value }
+      endpoint.oninput = secret.oninput = validate
+      endpoint.disabled = secret.disabled = !data.available
+      validate()
+      const error = node('span', data.available ? notice : '本机安全存储不可用，暂时无法配置。', 'spRowHint')
+      error.setAttribute('role', 'status')
+      const buttons = node('div', null, 'spRowControl')
+      if (data.endpoint) buttons.append(clear)
+      buttons.append(save)
+      const config = card(
+        row({ title: '服务地址', control: endpoint }),
+        row({ title: '密钥', control: secret }),
+        row({ title: data.configured ? '已配置' : data.endpoint ? '密钥不可用，请重新保存' : '未配置', control: buttons, wrap: true })
+      )
+      config.lastChild.firstChild.append(error)
+      const grants = (data.grants || []).map(g => row({
+        title: g.title,
+        hint: g.perCall ? '已读取项目内容，每次联网都要批准' : '已允许本会话联网',
+        control: actionBtn('撤回授权', () => change('revoke', { session: g.session, permission: g.permission }))
+      }))
+      if (!grants.length) grants.push(row({ title: '还没有授权的会话' }))
+      host.replaceChildren(
+        section('搜索服务', config, { desc: '使用兼容 Brave Search API 的接口。密钥仅存入本机安全存储。更改或清除服务将撤回现有授权。' }),
+        section('联网授权', card(...grants), { desc: '首次使用时按会话确认。读过项目文件后，每次发送前都会显示查询词或网址，请逐次核对。' })
+      )
+      async function change(action, args = {}) {
+        if (!current()) return
+        secret.value = ''
+        for (const item of host.querySelectorAll('button, input')) item.disabled = true
+        error.textContent = '正在处理…'
+        try {
+          const next = await bridge.call('webSettingsChange', { action, revision: data.revision, ...args })
+          show(next, action === 'save' ? '已保存' : action === 'clear' ? '已清除服务和密钥' : '已撤回授权')
+        } catch (err) {
+          if (!current()) return
+          error.textContent = explain(err)
+          for (const item of host.querySelectorAll('button, input')) item.disabled = false
+          validate()
+        }
+      }
+    }
+    bridge.call('webSettings').then(data => show(data), err => { if (current()) message.textContent = explain(err) })
   }
 
   function renderUsage() {
@@ -3027,6 +3115,7 @@ export function createSettingsPage(ctx) {
       case 'general': renderGeneral(); break
       case 'appearance': renderAppearance(); break
       case 'providers': renderProviders(opts); break
+      case 'web': renderWebSettings(); break
       case 'usage': renderUsage(); break
       case 'terminal': renderTerminal(); break
       case 'shortcuts': renderShortcuts(); break
@@ -3232,6 +3321,10 @@ export function createSettingsPage(ctx) {
       if (activeTab === 'providers') {
         const bridge = ctx.getModelsBridge()
         if (!bridge || bridge.leaseKey !== providersLeaseKey) renderProviders()
+        return
+      }
+      if (activeTab === 'web') {
+        if ((ctx.getModelsBridge()?.leaseKey || '') !== webLease) renderWebSettings()
         return
       }
       if (activeTab === 'usage') {

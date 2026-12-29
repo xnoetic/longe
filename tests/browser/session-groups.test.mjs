@@ -245,6 +245,8 @@ test('S-91 S-92 / D-106 groups, custom tags, preferred target, top bar, @ cross-
 
   // 4. First-time empty tag dialog shows 4 suggestion chips; create 「设计」 for session A
   await rowA.click()
+  await desk.locator('#title').filter({ hasText: '设计阶段方案要点' }).waitFor({ state: 'attached' })
+  await desk.locator('#input:focus').waitFor()
   await desk.locator('#more').click()
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '管理标签…' }).click()
   const orgDlg = desk.locator('#organizer[open]')
@@ -253,8 +255,12 @@ test('S-91 S-92 / D-106 groups, custom tags, preferred target, top bar, @ cross-
     await orgDlg.getByRole('button', { name: '+ ' + w, exact: true }).waitFor()
   }
   await orgDlg.getByRole('button', { name: '+ 设计', exact: true }).click()
+  // S-91. Creating a tag and assigning it have distinct receipts. Saving before
+  // the create call returns would submit the empty selection from the first paint.
+  await orgDlg.getByRole('button', { name: '设计', exact: true, pressed: true }).waitFor()
   await button(orgDlg, '保存').click()
   await orgDlg.waitFor({ state: 'hidden' })
+  await rowA.locator('.sessionTag').filter({ hasText: '设计' }).waitFor()
 
   // 5. Full-screen Settings -> General -> 「会话标签」: search jump, create, rename, reorder
   await page.locator('#openSettings').click()
@@ -278,14 +284,19 @@ test('S-91 S-92 / D-106 groups, custom tags, preferred target, top bar, @ cross-
   await page.keyboard.press('Escape')
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 
-  // 6. Tag session B with 「实现」
+  // 6. Tag session B with 「实现」. Wait for the D-96 keyboard hand-off so it cannot
+  // dismiss the menu while we are choosing an operation for this conversation.
   await rowB.click()
+  await desk.locator('#title').filter({ hasText: '项目A实现任务' }).waitFor({ state: 'attached' })
+  await desk.locator('#input:focus').waitFor()
   await desk.locator('#more').click()
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '管理标签…' }).click()
   await orgDlg.waitFor()
   await orgDlg.getByRole('button', { name: '实现', exact: true }).click()
+  await orgDlg.getByRole('button', { name: '实现', exact: true, pressed: true }).waitFor()
   await button(orgDlg, '保存').click()
   await orgDlg.waitFor({ state: 'hidden' })
+  await rowB.locator('.sessionTag').filter({ hasText: '实现' }).waitFor()
 
   // 7. Multi-select A & B -> 「聚成一组…」 with preferred tag 「实现」
   await page.locator('#projects button[aria-label="多选会话"]').click()

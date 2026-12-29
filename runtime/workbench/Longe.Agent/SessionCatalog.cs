@@ -72,6 +72,7 @@ public sealed partial class AgentDesk
 
     private void RevokeArchivedSession(string id)
     {
+        RevokeWeb(id);
         ForgetChoices(id);
         lock (resourceSync)
         {

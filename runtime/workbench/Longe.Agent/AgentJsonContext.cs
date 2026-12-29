@@ -83,6 +83,8 @@ internal sealed record LiupeiRelationDigestPayload(
 internal sealed record GoPartitionPayload(string Identity, string Folder, string Api);
 internal sealed record GoConversationIdPayload(string Identity, string Store, string Session, string Provider);
 internal sealed record ProviderPlacePayload(string Identity, string Folder, string Provider);
+internal sealed record ContextPrefixPayload(int Version,string Wire,string[] Images);
+internal sealed record ContextRoutePayload(string Selection,string RouteFingerprint,long KeyRevision);
 internal sealed record UsagePlacePayload(string Identity, string Folder, string UsageAccount);
 
 // Small wire helper records.
@@ -95,7 +97,7 @@ internal sealed record ExportEvent(
     string Text, string? Code, SourceStamp[]? Sources, Usage? Usage, DocumentFact? Document, long[]? References,
     string? Step, RequestInfo? Options, RequestTime? Timing,
     string? ProviderRequestId, string? ProviderTraceId, SkillStamp? Skill, MethodStamp? Method,
-    MethodFact? Finding, TodoItem[]? Todos, AskItem[]? Questions, AttachmentStamp[]? Attachments,
+    MethodFact? Finding, RuntimeStamp? RuntimeContext, TodoItem[]? Todos, AskItem[]? Questions, AttachmentStamp[]? Attachments,
     long? Generation, CapabilityStamp? Capability, AuthorizationProvenance? Provenance,
     ArtifactRef[]? Artifacts, TurnCheckpointRecord? Checkpoint, string? Executor,
     LiupeiOptions? MethodOptions, LiupeiCaseRecord? Liupei,
@@ -454,6 +456,16 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ProjectTools.WriteArgs))]
 [JsonSerializable(typeof(ProjectTools.EditArgs))]
 [JsonSerializable(typeof(ProjectTools.RunArgs))]
+[JsonSerializable(typeof(WebTools.QueryArgs))]
+[JsonSerializable(typeof(WebTools.FetchArgs))]
+[JsonSerializable(typeof(WebSettingsInput))]
+[JsonSerializable(typeof(WebConfiguration))]
+[JsonSerializable(typeof(WebKeyScope))]
+[JsonSerializable(typeof(WebApprovalPayload))]
+[JsonSerializable(typeof(WebSettingsView))]
+[JsonSerializable(typeof(WebReviewView))]
+[JsonSerializable(typeof(WebResultPayload))]
+[JsonSerializable(typeof(WebFailurePayload))]
 [JsonSerializable(typeof(LiupeiStageArgs))]
 // Persisted records & internal wire types
 [JsonSerializable(typeof(AgentDesk.Editor))]
@@ -497,6 +509,14 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(MethodFact))]
 [JsonSerializable(typeof(Completion))]
 [JsonSerializable(typeof(Turn))]
+[JsonSerializable(typeof(ContextRoutePayload))]
+[JsonSerializable(typeof(ContextPrefixPayload))]
+[JsonSerializable(typeof(ContextBoundary))]
+[JsonSerializable(typeof(Core.ContextReading))]
+[JsonSerializable(typeof(Core.ContextParts))]
+[JsonSerializable(typeof(RuntimeStamp))]
+[JsonSerializable(typeof(ToolCall[]))]
+[JsonSerializable(typeof(AttachmentStamp))]
 [JsonSerializable(typeof(Line[]))]
 [JsonSerializable(typeof(HarnessTable))]
 [JsonSerializable(typeof(ProjectPlanDraft))]

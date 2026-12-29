@@ -326,6 +326,8 @@ function inspectRow(row){
       const u=row.usage,unit=row.local?' 字节':' tok'
       if(!u)return [node('p','未报告用量')]
       const list=[pair('输入',u.input+unit),pair('输出',u.output+unit)]
+      if(row.options?.context)list.push(pair('发送前占用',row.options.context.input+unit))
+      if(row.timing?.inputOverrun)list.push(pair('实报超出估算',row.timing.inputOverrun+unit))
       if(!row.local)list.push(pair('推理',u.reasoning+unit),pair('缓存读取',u.cacheRead+unit),
         pair('缓存写入',(u.write5m+u.write1h)+unit))
       list.push(pair('会话累计',usageLabel(traceModel.totals)))

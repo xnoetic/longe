@@ -149,8 +149,19 @@ public sealed class AttachmentTests
         t.Call("provider",new {action="save",route="loop",profile=new {kind="openai-compatible",api,baseURL=endpoint.Base+"v1",
             models=new object[]{new {id="eyes",input=new[]{"text","image"},contextWindow=131072},new {id="blind",contextWindow=131072}}}},true);
         string[] Bodies()=>endpoint.Seen.Where(x=>x.Path is "/v1/chat/completions" or "/v1/messages").Select(x=>x.Body).ToArray();
-        JsonElement User(string body,int index)=>JsonDocument.Parse(body).RootElement.GetProperty("messages").EnumerateArray()
-            .Where(m=>m.GetProperty("role").GetString()=="user").ElementAt(index).GetProperty("content");
+        JsonElement User(string body,int index)
+        {
+            // S-12, S-55. Chat sends a separate host message. Messages coalesces adjacent user blocks.
+            var users=JsonDocument.Parse(body).RootElement.GetProperty("messages").EnumerateArray()
+                .Where(m=>m.GetProperty("role").GetString()=="user").Select(m=>m.GetProperty("content")).ToArray();
+            if (api==Protocols.Chat)
+            {
+                Assert.StartsWith("<longe-runtime",users[index*2].GetString());
+                return users[index*2+1];
+            }
+            Assert.StartsWith("<longe-runtime",users[index][0].GetProperty("text").GetString());
+            return JsonSerializer.SerializeToElement(users[index].EnumerateArray().Skip(1));
+        }
         string Picture(JsonElement content)
         {
             if (api==Protocols.Chat)

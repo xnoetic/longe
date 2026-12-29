@@ -89,6 +89,19 @@ dotnet test tests/Longe.Agent.Tests --filter FullyQualifiedName~PairedTests
 
 如果系统默认版本不同，可以把兼容的 Node 可执行文件路径设为环境变量 `LONGE_DSH_NODE`，只影响上游对照。第一条只下载公开源码和准备依赖。第二条用空的用户目录，并只留回环网络（macOS 用 `sandbox-exec`，Linux 用 `bwrap` 的独立网络空间），两者都没有时拒绝运行。它验收上游 679 条原断言与 14 组共享输入。文件数、用例数和 A01–A14 标识必须齐全，跳过、失败和漏项都报错。结果只写本机 `artifacts/verification/dsh-source.xml`。第三条可单独重跑 Longe 一侧。支持本机完整入口时，可在准备之后用 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write` 合验。未指定环境变量时，常规验证只运行随库的 40 条上游裁剪断言、9 个裁剪对照和 Longe 一侧的共享输入。完整上游对照明确记为未请求。
 
+### 上下文占用与提供方口径
+
+工作台 S-11、R-10（[#309](https://github.com/xnoetic/longe/issues/309)）以最近成功请求的输入量为基准。两种协议先统一到输入总量，缓存命中只算一次。按 D-111 动态分配输出时，输入检查、整理与实发回复上限共用校准值。没有可复用基准的请求按实际装配内容估算，换源、图片降级和已整理内容按新边界重算。
+
+| 协议 | 输入总量 | 回环样例 |
+| --- | --- | --- |
+| [Messages](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) | `input_tokens`、`cache_read_input_tokens` 与 `cache_creation_input_tokens` 相加。流末只报告输出时，沿用开头的输入分项。 | 输入 20、缓存读取 80、写入 50，合计 150。 |
+| [Chat Completions](https://platform.openai.com/docs/guides/prompt-caching) | `prompt_tokens` 已含命中。明细 `prompt_tokens_details.cached_tokens` 或兼容字段 `prompt_cache_hit_tokens` 只用于展示。 | 输入 400、缓存读取 350，合计 400。 |
+
+对照本次请求的来源、模型和上次完整前缀。能沿用时，本次输入等于上次实报输入加两次本地估算之差。没有报告、内容发生替换、整理、换源或撤回时整份重估。固定前缀和历史等分项按本地权重分摊，合计与容量检查一致。实报高于估算时，轨迹用量页记录差额。回环用量为测试数据，未实测提供方的分词误差。
+
+工作台 S-12、R-9（[#311](https://github.com/xnoetic/longe/issues/311)）把宿主读数写入受理记录，单独投影在用户原话前。系统提示和稳定前缀的缓存断点不移动。回合满三十分钟在下一次请求前补记，整理后只取最近读数。
+
 ### 假服务的用量核对
 
 两款 Go 适配器各在回环做一笔校准，随后在同一会话读取、拒绝、再批准，冷重启后只把所选计划交给第二款模型。验证按最后一跳的真实序列化字节加消息与工具边界余量，检查 11 次请求、三个用量窗口、逐跳的系统段、工具、材料、历史和摘要开销，及唯一写入和回执。无摘要时该项为零。模拟结果只证明协议与预算控制，真实计量和推理消耗必须另按 [W13](https://github.com/xnoetic/longe/issues/30) 核对。

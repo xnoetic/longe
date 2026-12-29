@@ -319,8 +319,13 @@ public sealed partial class CenterScenarios
         Assert.Equal(("held","exited"),Now(center,box));
         Assert.Equal("PROVIDER_STOPPED",await AskBox(center,user));
         Assert.Equal(3,Starts(box));
-        // Nothing of the refused version stays.
-        Assert.Equal([VerifiedPackage.Hash(shelf.Items[0].Program!)],Directory.GetDirectories(Path.Combine(home,"applications",box,"program"))
+        // R-2. Settle queues removal behind the worker's exit. Observe the actual cleanup,
+        // then require the complete retained set to contain only the original version.
+        var programs = Path.Combine(home,"applications",box,"program");
+        var rejected = VerifiedPackage.Hash(shelf.Items[1].Program!);
+        await Eventually(() => !Directory.Exists(Path.Combine(programs,rejected)) &&
+            !File.Exists(Path.Combine(programs,rejected + ".zip")),"the refused program is gone");
+        Assert.Equal([VerifiedPackage.Hash(shelf.Items[0].Program!)],Directory.GetDirectories(programs)
             .Select(d => Path.GetFileName(d)!).ToArray());
         await Close(host);
     }
