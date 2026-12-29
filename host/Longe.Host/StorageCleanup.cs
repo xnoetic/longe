@@ -998,6 +998,12 @@ internal sealed class StorageCleaner : IAsyncDisposable
             if (LocalPathProbe.InspectKind(checkTmp)==LocalPathEntryKind.RegularFile &&
                 (includeRecent || IsRegularNotOlderBypass(checkTmp,cutoff)))
                 list.Add(new("temp_file",checkTmp,FileSize(checkTmp)));
+            // Issue #280. Only stale compaction staging files are residuals; host.lifecycle itself is never removed.
+            foreach (var file in SafeEnumerateFiles(home,HostLifecycleLog.TempPrefix+"*"))
+            {
+                if (includeRecent || IsRegularNotOlderBypass(file,cutoff))
+                    list.Add(new("temp_file",file,FileSize(file)));
+            }
         }
         // Store leftover .longe-*.tmp (never Layer 4 journals, heads, locks or organization-v1.json)
         if (Directory.Exists(store))

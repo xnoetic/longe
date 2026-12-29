@@ -258,7 +258,7 @@ public sealed class RouteContractTests : IDisposable
     {
         var p when p.StartsWith("/health/", StringComparison.Ordinal) => 0,
         "/" => 1,
-        var p when p is "/api/whoami" or "/api/ticket" or "/api/session" or "/api/shutdown" => 2,
+        var p when p is "/api/whoami" or "/api/ticket" or "/api/session" or "/api/shutdown" or "/api/lifecycle" => 2,
         var p when p.StartsWith("/api/terminal", StringComparison.Ordinal) => 3,
         var p when p.StartsWith("/api/wiring", StringComparison.Ordinal) => 4,
         var p when p == "/api/usage" => 5,
@@ -270,7 +270,7 @@ public sealed class RouteContractTests : IDisposable
     {
         var p when p.StartsWith("/health/", StringComparison.Ordinal) => "Health",
         "/" => "Static Redirect",
-        var p when p is "/api/whoami" or "/api/ticket" or "/api/session" or "/api/shutdown" => "Auth & Control",
+        var p when p is "/api/whoami" or "/api/ticket" or "/api/session" or "/api/shutdown" or "/api/lifecycle" => "Auth & Control",
         var p when p == "/api/terminal/follow" => "Terminal NDJSON",
         var p when p.StartsWith("/api/terminal", StringComparison.Ordinal) => "Terminal REST",
         var p when p == "/api/wiring/follow" => "Wiring WebSocket",
@@ -409,7 +409,7 @@ public sealed class RouteContractTests : IDisposable
             () => services.WorkbenchStore, () => services.ActiveWorkbenchDesk, () => services.WorkbenchOwners,
             borrowDesk: services.BorrowWorkbenchDesk);
         await using var terminals = new TerminalHub([Environment.ProcessPath!]);
-        await using var app = LocalServer.Create(access, 0, health);
+        await using var app = LocalServer.Create(access, 0, health, new HostLifecycleLog(home, storage: health));
         var rail = new RailSettings(home);
         using var rearview = new RearviewLedger(home, health);
         var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
@@ -466,7 +466,7 @@ public sealed class RouteContractTests : IDisposable
             () => services.WorkbenchStore, () => services.ActiveWorkbenchDesk, () => services.WorkbenchOwners,
             borrowDesk: services.BorrowWorkbenchDesk);
         await using var terminals = new TerminalHub([Environment.ProcessPath!]);
-        await using var app = LocalServer.Create(access, 0, health);
+        await using var app = LocalServer.Create(access, 0, health, new HostLifecycleLog(home, storage: health));
         using var rearview = new RearviewLedger(home, health);
         var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
         await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);

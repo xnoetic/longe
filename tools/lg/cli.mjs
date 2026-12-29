@@ -10,6 +10,7 @@ import { explainRequests, networkSeed } from './network.mjs'
 import { accountsSeed } from './accounts.mjs'
 import { dengxiaSeed } from './dengxia.mjs'
 import { explainCalls, explainWorkers } from './wiring.mjs'
+import { parseLifecycleArgs, readLifecycle } from './lifecycle.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 import { runRearview } from './rearview.mjs'
@@ -22,7 +23,7 @@ const write = flags.has('--write')
 const next = { OFFLINE: './lg doctor', INVALID_TARGET: './lg doctor', UNAVAILABLE: './lg doctor',
   UNAUTHORIZED: './lg login --open --write', PENDING: './lg status', STALE: './lg api state' }
 const usage = () => { throw new Failure('USAGE', 2) }
-const allowed = new Set(['doctor','status','login','whoami','api','code','why','up','down','reset','help','verify','data','pack','worktree','rearview'])
+const allowed = new Set(['doctor','status','login','whoami','api','lifecycle','code','why','up','down','reset','help','verify','data','pack','worktree','rearview'])
 
 function parseRearviewArgs(raw) {
   const opts = {}
@@ -59,6 +60,11 @@ function tool(name, args) {
 }
 async function run() {
   if (!allowed.has(cmd)) usage()
+  if (cmd === 'lifecycle') {
+    const opts = parseLifecycleArgs(args)
+    checkHome()
+    return reply('OK', await readLifecycle({ limit: opts.limit }))
+  }
   if (cmd === 'rearview') {
     const parsed = parseRearviewArgs(args)
     const out = runRearview(parsed.subcmd, parsed.opts, parsed.positional, parsed.writeFlag)
@@ -93,7 +99,7 @@ async function run() {
   const needsArg = ['api','code','why','data'].includes(cmd)
   if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? (values[0] === 'request' ? ![1,2,3].includes(values.length) : ![1,2].includes(values.length)) : cmd === 'worktree' ? false : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || skills || desk || shiye || network || accounts || dengxia ? 2 : Number(needsArg))) usage()
   const [arg] = values
-  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','code NAME','why ACTION','why call','why worker','why request','worktree preview','login','rearview show|last|stats|filter|diff|freeze'],
+  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','why request','worktree preview','login','rearview show|last|stats|filter|diff|freeze'],
     change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed skills','data seed desk','data seed shiye','data seed network','data seed accounts','data seed dengxia','pack DIRECTORY FILE','rearview freeze --out FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()

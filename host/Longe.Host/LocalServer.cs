@@ -9,6 +9,7 @@ namespace Longe.Host;
 internal static class LocalServer
 {
     internal sealed record Exchange(string? Ticket);
+    internal sealed record ShutdownRequest(string? Reason = null);
 
     internal static IResult Error(string code, int status, object? detail = null) =>
         detail == null
@@ -26,7 +27,7 @@ internal static class LocalServer
         _ => Results.Json(value, HostJsonContext.ResolveStrict(value.GetType()))
     };
 
-    internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null)
+    internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null,HostLifecycleLog? lifecycle=null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -165,10 +166,14 @@ internal static class LocalServer
             var grant = access.ExchangeSession(input.Ticket);
             return grant == null ? Error("UNAUTHORIZED", 401) : Results.Json(grant, HostJsonContext.Strict.SessionGrant);
         });
-        app.MapPost("/api/shutdown", (HttpContext context) =>
+        app.MapPost("/api/shutdown", (ShutdownRequest? input, HttpContext context) =>
         {
             if (access.IsProduction) return Error("LG_ROUTE_FORBIDDEN", 403);
             if (!access.Authorize(context.Request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
+            var reason = input?.Reason is null
+                ? HostLifecycleLog.ReasonApi
+                : HostLifecycleLog.NormalizeQuitReason(input.Reason);
+            lifecycle?.RecordQuitRequested(reason);
             context.Response.OnCompleted(() =>
             {
                 app.Lifetime.StopApplication();
@@ -176,6 +181,15 @@ internal static class LocalServer
             });
             return Results.Json(new OkPayload(true), HostJsonContext.Strict.OkPayload);
         });
+        if (lifecycle != null && !access.IsProduction)
+        {
+            app.MapGet("/api/lifecycle", (int? limit, HttpContext context) =>
+            {
+                if (!access.Authorize(context.Request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
+                if (limit is <= 0 or > HostLifecycleLog.MaxTailLimit) throw new HostError("BAD_INPUT", 400);
+                return Results.Json(lifecycle.ReadRecent(limit ?? HostLifecycleLog.DefaultTailLimit), HostJsonContext.Strict.HostLifecycleSnapshot);
+            });
+        }
 
         // Explicit allowlist. Never serve the profile, file paths, package directory or raw app scripts.
         // The browser preserves the one-use fragment while following this same-origin redirect.
@@ -258,9 +272,12 @@ internal static class LocalServer
         return app;
     }
 
-    internal static async Task RunAsync(WebApplication app, LocalAccess access, LocalEndpoint endpoint)
+    internal static async Task RunAsync(WebApplication app, LocalAccess access, LocalEndpoint endpoint,
+        HostLifecycleSignals? lifecycleSignals = null, Action? onStarted = null)
     {
         await app.StartAsync();
+        lifecycleSignals?.BindApplication(app.Lifetime);
+        onStarted?.Invoke();
         try
         {
             var bound = app.Services.GetRequiredService<IServer>().Features
@@ -278,9 +295,12 @@ internal static class LocalServer
     }
 
     internal static async Task RunWithPipeAsync(WebApplication app, LocalAccess access, ShellPipe pipe,
-        Func<PipeFrame, CancellationToken, Task<object?>> controlHandler)
+        Func<PipeFrame, CancellationToken, Task<object?>> controlHandler,
+        HostLifecycleSignals? lifecycleSignals = null, Action? onStarted = null)
     {
         await app.StartAsync();
+        lifecycleSignals?.BindApplication(app.Lifetime);
+        onStarted?.Invoke();
         try
         {
             var bound = app.Services.GetRequiredService<IServer>().Features

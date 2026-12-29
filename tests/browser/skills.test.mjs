@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 import { root } from '../../tools/lg/client.mjs'
 import { skill, skillsSeed, weekly } from '../../tools/lg/skills.mjs'
-import { act, begin, bench, fitWindow, manage, modal, press as meet, report, row, until } from './apps-harness.mjs'
+import { chromium } from 'playwright-core'
+import { act, begin, bench, chrome, fitWindow, manage, modal, press as meet, report, row, until } from './apps-harness.mjs'
 
 // F-1, F-2 of semantics/skills. The signed skill library that comes with this Longe, as its owner uses it: the
 // product's own Host and page, the program in the repository, and a throwaway home folder with synthetic skills.
@@ -390,6 +391,45 @@ async function pictures(page,name) {
   await page.keyboard.press('Escape')
   await page.locator('#settingsPage').waitFor({ state:'hidden' })
 }
+
+// A-18, R-3. Control the revision between pages without timing a second window against the worker.
+test('A-18 / a busy library never shows a partial list and retry only reads', async t => {
+  const browser = await chromium.launch({ executablePath:chrome })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport:{ width:480,height:700 } })
+  const errors = []
+  page.on('pageerror',error => errors.push(error.message))
+  let reads = 0, writes = 0
+  await page.exposeFunction('worker',(operation,{ from }) => {
+    if (operation === 'disable') {
+      writes++
+      return { refused:'stale' }
+    }
+    assert.equal(operation,'state')
+    // Initially stable, five interrupted reads, then one more interruption before recovery.
+    const revision = reads < 2 ? 1 : Math.min(reads,14)
+    reads++
+    const name = revision === 1 ? '写周报' : '修订' + revision
+    const skill = { name:name + from,id:String(from),enabled:true,place:'~/skills' }
+    return { revision,skills:[skill],next:from === 0 ? 1 : null }
+  })
+  await page.evaluate(() => {
+    window.Longe = { worker:window.worker,signal:new AbortController().signal,ready() {} }
+  })
+  const source = file => readFileSync(join(root,'apps/skills',file),'utf8')
+  await page.setContent(source('index.html').replace(/\/\* @([\w.]+) \*\//g,(_,file) => source(file)))
+  await page.locator('#rows [role=switch]').first().click()
+  await page.locator('#note span').waitFor()
+  assert.equal(reads,12)
+  assert.equal(await page.locator('#rows .pick').count(),0)
+  assert.equal(await page.locator('#count').textContent(),'')
+  assert.doesNotMatch(await page.locator('#note').textContent(),/列表已经/)
+  await page.getByRole('button',{ name:'再试一次' }).click()
+  await page.locator('#rows .pick').nth(1).waitFor()
+  assert.deepEqual(await page.locator('#rows .pick b').allTextContents(),['修订140','修订141'])
+  assert.equal(writes,1)
+  assert.deepEqual(errors,[])
+})
 
 // 05-ui. The part of the page that never touches it: what a line is, what nobody would see in it, and how two
 // documents differ.

@@ -12,6 +12,7 @@
 | 直接打开应用管理 | `./lg login --apps --open --write`，不触发预装 |
 | 实际的安装状态与最近回执 | `./lg api state` |
 | 当前活跃或历史系统窗口登记 | `./lg api views` |
+| 只读查看宿主最近启动与退出归因 | `./lg lifecycle`（可选 `--tail <n>` / `--limit <n>` 与 `--json`，宿主运行中优先走只读 API，离线或崩溃后直接只读档案中的 `host.lifecycle`） |
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 一款应用调用另一款为什么被拒 | `./lg why call` 或 `./lg why call dev.longe.wired.tasks`。只读，不能确认或撤回接线。 |
 | 一款应用的后台程序为什么不答复 | `./lg why worker` 或 `./lg why worker <应用 ID>`。只读，不会拉起它，也不能重试。 |

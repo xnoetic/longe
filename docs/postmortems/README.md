@@ -35,6 +35,14 @@
 
 - [034-note-save-pointer.md](034-note-save-pointer.md) — 多页面验收在随记收到首次点击前就开始等待保存回执（A-34 至 A-36）
 
+### Host / Lifecycle
+
+- [291-lifecycle-route.md](291-lifecycle-route.md) — 生命周期查询遗漏路由对拍与所有者鉴权（#280 / PR #291）
+
+### Host / 应用管理
+
+- [359-wiring-late-refresh.md](359-wiring-late-refresh.md) — 旧查询覆盖确认或撤回后的接线列表（PR #359）
+
 ### Host / Storage
 
 - [002-storage-cleanup-corrupt-session-and-settings-conflict.md](002-storage-cleanup-corrupt-session-and-settings-conflict.md) — 会话日志受损时清理误删附件与在用练习副本，且后台回收推进偏好修订号打断设置保存（#160 / PR #170）

@@ -4,6 +4,64 @@ import { join } from 'node:path'
 import { act, app, begin, fitWindow, fixture, install, manage, modal, press, report, review, row, shots, stands, trusted,
   visit, wire, wireAct } from './apps-harness.mjs'
 import { createWiring, relayWiring } from '../../web/wiring.js'
+import { createWirings } from '../../web/wirings.js'
+
+// S-28 / A-64. Hold a poll across the owner's decision and deliver its snapshot last.
+for (const action of ['confirm','revoke']) {
+  test('S-28 / a late poll cannot undo wiring/' + action, async () => {
+    const user = { key:'tasks',name:'待办',packageId:'tasks' }
+    const provider = { key:'notes',name:'随记',packageId:'notes' }
+    const snapshot = connected => ({ readable:true,rows:[{
+      user,interface:'notes.lines@1',scope:['count'],reasons:[],candidates:[provider],
+      provider:connected ? provider : null,code:connected ? 'OK' : 'WIRING_MISSING'
+    }] })
+    const confirming = action === 'confirm'
+    const before = snapshot(!confirming), after = snapshot(confirming)
+    const poll = Promise.withResolvers()
+    let read = Promise.resolve(before)
+    const buttons = new Map(), labels = []
+    const noop = () => {}
+    const node = (_,text) => {
+      labels.push(text)
+      return { append:noop,setAttribute:noop,dataset:{} }
+    }
+    const wiring = createWirings({
+      api:path => {
+        if (path === 'wiring') return read
+        assert.equal(path,'wiring/' + action)
+        return after
+      },
+      node,button:(label,click) => { buttons.set(label,click); return node() },
+      rows:noop,publisherOf:noop,modal:noop,close:noop,notice:noop,announce:noop,onChange:noop,
+      isBusy:noop,isPaused:noop,isUnavailable:noop,exclusive:work => work(),
+      report:error => { throw error }
+    })
+    function check(connected) {
+      buttons.clear()
+      labels.length = 0
+      wiring.content()
+      assert.deepEqual([...buttons.keys()],[connected ? '撤回' : '接线'])
+      assert.ok(labels.includes(connected ? '能用' : '还没有接线'))
+    }
+    wiring.content()
+    await read
+    read = poll.promise
+    wiring.outdated()
+    check(!confirming)
+    if (confirming) buttons.get('接线')()
+    await buttons.get(confirming ? '确认接线' : '撤回')()
+    check(confirming)
+    poll.resolve(before)
+    await read
+    check(confirming)
+    // A new read can still reflect a subsequent change in another window.
+    read = Promise.resolve(before)
+    wiring.outdated()
+    wiring.content()
+    await read
+    check(!confirming)
+  })
+}
 
 // S-28 to S-39 / R-29 to R-36. Real application pages, the real shell, Host and socket. Every decision is
 // taken on the owner's own screens, as the owner would.

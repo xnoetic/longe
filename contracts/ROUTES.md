@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 191 |
-| 已配 `// route:` 契约注解 | 191 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 192 |
+| 已配 `// route:` 契约注解 | 192 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -21,6 +21,7 @@
 | `GET` | `/health/ready` | Health | `covered` |
 | `GET` | `/health/startup` | Health | `covered` |
 | `GET` | `/` | Static Redirect | `covered` |
+| `GET` | `/api/lifecycle` | Auth & Control | `covered` |
 | `POST` | `/api/session` | Auth & Control | `covered` |
 | `POST` | `/api/shutdown` | Auth & Control | `covered` |
 | `POST` | `/api/ticket` | Auth & Control | `covered` |

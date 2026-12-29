@@ -114,6 +114,14 @@ try
 
     using var endpoint = productionMode ? null : new LocalEndpoint(home);
     await using var health = new StorageHealth(home);
+    var lifecycle = new HostLifecycleLog(home, storage: health);
+    using var lifecycleSignals = HostLifecycleSignals.Attach(lifecycle);
+    lifecycle.RecordLaunch(HostLifecycleLog.ResolveLaunchReason(args, isDevelopment: !productionMode));
+    var exitCode = 1;
+    var serverStarted = false;
+    using var exitRecord = lifecycle.DeferExit(() => (exitCode,
+        exitCode == 0 ? HostLifecycleLog.ReasonExitNormal
+        : serverStarted ? HostLifecycleLog.ReasonExitError : HostLifecycleLog.ReasonExitStartupFailed));
     using var rearview = new RearviewLedger(home, health);
     var bootTrail = rearview.Begin(RearviewWaypoint.HostBoot);
     try
@@ -122,6 +130,7 @@ try
     await runtime.StartAsync();
     var settings=new ShellSettings(home);
     var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir,rearview);
+    lifecycle.BindInFlightTasks(services.SnapshotInFlightTaskIds);
     services.Steward=()=>
     {
         try { return settings.Read().Steward; }
@@ -166,7 +175,7 @@ try
         ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners,
         borrowDesk:services.BorrowWorkbenchDesk,
         getActiveTerminalFolders:terminals.ActiveFolders);
-    await using var app = LocalServer.Create(access,port,health);
+    await using var app = LocalServer.Create(access,port,health,lifecycle);
     var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
     await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
@@ -191,12 +200,14 @@ try
     if (shellPipe is not null)
     {
         await LocalServer.RunWithPipeAsync(app, access, shellPipe, (frame, _) =>
-            HandleControlRequestAsync(frame, access, center, services, terminals));
+            HandleControlRequestAsync(frame, access, center, services, terminals, lifecycle),
+            lifecycleSignals, () => serverStarted = true);
     }
     else
     {
-        await LocalServer.RunAsync(app,access,endpoint!);
+        await LocalServer.RunAsync(app,access,endpoint!,lifecycleSignals,() => serverStarted = true);
     }
+    exitCode = 0;
     return 0;
     }
     catch
@@ -229,7 +240,8 @@ static Task<object?> HandleControlRequestAsync(
     LocalAccess access,
     ApplicationCenter? center,
     BuiltinServices? services,
-    TerminalHub? terminals)
+    TerminalHub? terminals,
+    HostLifecycleLog? lifecycle = null)
 {
     switch (frame.Method)
     {
@@ -291,6 +303,11 @@ static Task<object?> HandleControlRequestAsync(
         }
         case "host.shutdown":
         {
+            var reason = frame.Params is { ValueKind: JsonValueKind.Object } p &&
+                p.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String
+                ? HostLifecycleLog.ShellQuitReason(r.GetString())
+                : HostLifecycleLog.ReasonApi;
+            lifecycle?.RecordQuitRequested(reason);
             // ShellPipe stops the application after writing this response.
             return Task.FromResult<object?>(new OkPayload(true));
         }

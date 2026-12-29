@@ -58,6 +58,11 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     seen = text
     onChange()
   }
+  // S-28 / A-64. A successful decision supersedes even polls started while the write was in flight.
+  function acceptDecision(next) {
+    reading++
+    accept(next)
+  }
   async function refresh() {
     const turn = ++reading
     stale = false
@@ -142,7 +147,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     await exclusive(async () => {
       try {
         for (const [i,target] of all.entries()) {
-          accept(await api('wiring/confirm',change(target,providers[i])))
+          acceptDecision(await api('wiring/confirm',change(target,providers[i])))
           made++
         }
       } catch (error) {
@@ -175,7 +180,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     if (isBusy()) return
     const provider = agreed(row)
     await exclusive(async () => {
-      accept(await api('wiring/revoke',change(row,provider)))
+      acceptDecision(await api('wiring/revoke',change(row,provider)))
       announce()
     })
     if (isEnded?.()) return

@@ -126,6 +126,8 @@ internal sealed record NoteCaptureExecuteResponse(string Status, string Pointer,
 [JsonSerializable(typeof(ResourceWriteApplyInput))]
 [JsonSerializable(typeof(BuiltinServices.Parcel))]
 [JsonSerializable(typeof(LocalServer.Exchange))]
+[JsonSerializable(typeof(LocalServer.ShutdownRequest))]
+[JsonSerializable(typeof(HostLifecycleSnapshot))]
 [JsonSerializable(typeof(EndpointRecord))]
 [JsonSerializable(typeof(ErrorPayload))]
 [JsonSerializable(typeof(ErrorDetailPayload))]
