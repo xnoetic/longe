@@ -260,7 +260,20 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         Wire.RequireId(id);
         if (storage?.AllowsChange==false) throw new DeskError(StorageRules.Code);
         if (IsDeletionReserved(id)) throw new DeskError("DELETING");
-        if (LocalPathProbe.InspectKind(FileAt(id))==null) throw new DeskError("NO_SESSION");
+        // D-113 / R-12. The caller checks UI authority and live jobs. Recheck persisted
+        // facts under the writer lease before publishing a marker that recovery will honor.
+        var session=Read(id);
+        var outcome=SessionDeletionCore.DecideReserve(SessionDeletionLife.Present,
+            new SessionDeletionReserveRequest(
+                TrustedEntry:true,
+                Archived:session.Archived,
+                StoragePaused:storage?.AllowsChange==false,
+                Busy:session.Busy,
+                HasUnresolvedOp:session.Document?.State is OperationState.Issuing or OperationState.Unknown ||
+                    session.UnresolvedFor(null).Length>0,
+                HasPendingDecision:session.Phase==JobState.Waiting ||
+                    session.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared));
+        if (SessionDeletionCore.ErrorCodeFor(outcome) is { } code) throw new DeskError(code);
         var marker=DeletingAt(id);
         try
         {

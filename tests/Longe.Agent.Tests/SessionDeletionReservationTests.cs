@@ -99,6 +99,7 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
         var s1 = log.Create(s1Id);
         log.Append(s1, new Note("accepted", "第一轮", Wire.Id(), JobState.Accepted, Wire.Id(), Wire.Id()));
         log.Append(s1, new Note("answer", "完成", s1.Task, JobState.Completed));
+        log.Append(s1, new Note("archive"));
         var s2 = log.Create(s2Id);
 
         using var reservation = log.ReserveDeletion(s1Id);
@@ -186,6 +187,8 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
         var done = await WaitIdle(desk, sid);
         var seq = done.GetProperty("seq").GetInt64();
 
+        Call(desk, "organize", new { session = sid, expected = seq, action = "archive" });
+        seq = Call(desk, "snapshot", new { session = sid }).GetProperty("seq").GetInt64();
         using (var res = journal.ReserveDeletion(sid))
         {
             // Read-only snapshot stays available before Commit begins removing files.
@@ -225,6 +228,7 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
         {
             var s = setup.Create(sid);
             setup.Append(s, new Note("draft", "persisted draft"));
+            setup.Append(s, new Note("archive"));
             Assert.True(ActiveWorkSidecar.TrySave(store, sid, sidecarSnap, storage: null));
         }
 
@@ -328,7 +332,7 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
 
         using (var log = new Journal(store, Owner, TimeProvider.System))
         {
-            log.Create(sid);
+            log.Append(log.Create(sid), new Note("archive"));
             var leaked = log.ReserveDeletion(sid); // deliberately not disposed before Journal.Dispose()
             Assert.True(leaked.IsActive);
             Assert.True(File.Exists(Path.Combine(store, sid + ".deleting")));
@@ -340,7 +344,8 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
         using (var reopen = new Journal(store, Owner, TimeProvider.System))
         {
             Assert.True(reopen.Exists(sid));
-            Assert.Equal(1, reopen.Read(sid).Seq);
+            Assert.Equal(2, reopen.Read(sid).Seq);
+            Assert.True(reopen.Read(sid).Archived);
             Assert.Equal(0, reopen.ActiveReservationCount);
         }
 
@@ -464,6 +469,23 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
             j.Append(b, new Note("accepted", "still busy", t4, JobState.Accepted, Wire.Id(), Wire.Id()));
             j.Append(b, new Note("archive"));
             seqOrphanBusy = b.Seq;
+
+            // D-113 / R-12. Check Journal directly, before the desk's own admission checks.
+            var unarchived = j.Create(Wire.Id());
+            var cases = new[]
+            {
+                (unarchived, "NOT_ARCHIVED"), (b, "BUSY"), (u, "RESULT_UNKNOWN"),
+                (iss, "RESULT_UNKNOWN"), (p, "PENDING")
+            };
+            using var observer = new Journal(store, Owner, TimeProvider.System);
+            foreach (var (session, code) in cases)
+            {
+                var head = session.Head;
+                Assert.Equal(code, Assert.Throws<DeskError>(() => j.ReserveDeletion(session.Id)).Code);
+                Assert.False(j.IsDeletionReserved(session.Id));
+                Assert.Equal(head, observer.Read(session.Id).Head);
+            }
+            Assert.Equal(0, j.ActiveReservationCount);
         }
 
         await using var desk2 = new AgentDesk(MakeBinding(store, gate), [new PracticeModel()]);
