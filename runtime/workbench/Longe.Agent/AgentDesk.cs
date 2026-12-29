@@ -16,7 +16,7 @@ internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
     string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null,
-    long? ContinuePlanSeq=null);
+    long? ContinuePlanSeq=null, OfferedSegment[]? Cards=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null,
     string? ExpectedKind=null,string? PlanDigest=null,long? ExpectedSeq=null,string? PermissionRevision=null,long? Generation=null);
@@ -241,6 +241,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"compress")=>Compress(input.Input<SessionVersion>()),
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (false,"reattach")=>Reattach(input.Input<ReattachInput>()),
+                    (false,"materialCard")=>InspectCard(input.Input<MaterialQuery>()),
                     (false,"resourceState")=>ResourceStateFor(input.Input<ResourceStatusInput>()),
                     (false,"resourceWriteState")=>ResourceWriteStateFor(input.Input<ResourceStatusInput>()),
                     (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
@@ -886,6 +887,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var referencedUris=ReferenceContext.ExtractUris(input.Text,EffectiveReferenceRegistry);
         var modelMaxSens=ReferenceLimit(model);
         if (s.ReferenceWatermark>modelMaxSens) throw new DeskError("WATERMARK_EXCEEDED");
+        if ((input.Cards?.Length ?? 0) != (notes?.Segments?.Length ?? 0)) throw new DeskError("REVOKED");
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock)
         {
@@ -922,6 +924,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
             ProjectPlan:carriedPlan,RuntimeContext:job.Clock,
+            Segments:notes?.Segments?.Select(x => x.Stamp).ToArray(),
+            MaterialSources:notes?.Segments?.Select(x => x.Source).ToArray(),
             ReferencedUris:referencedUris.Length==0 ? null : referencedUris,
             ProjectInput:pinnedInstructions is { PinnedBlock.Length:>0 } ? true : null,
             ReferenceWatermark:raisedWatermark,Watermark:raisedWatermark));

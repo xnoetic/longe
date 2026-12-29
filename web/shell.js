@@ -2317,7 +2317,7 @@ async function scoped(target,payload,data) {
   if (data.operation!=='service' || (!valid && !['list','search','skills','organization','memoryList','memorySave','memoryDelete','memoryMaintain'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','organization','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','resourceState','resourceWriteState','noteReferences','skills','files','find','coldReviewStop','attributeDeviation','triageColdReview','memoryList','memorySave','memoryDelete','memoryMaintain'].includes(op))
+  if (!['list','search','organize','organization','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','materialCard','resourceState','resourceWriteState','noteReferences','skills','files','find','coldReviewStop','attributeDeviation','triageColdReview','memoryList','memorySave','memoryDelete','memoryMaintain'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -2493,6 +2493,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         // M15 #332. Asks the trusted Host window to open the explicit cross-identity Shiye migration dialog.
         openShiyeMigration:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ openShiyeMigration:true }) }) },
         // M15 #333. User-triggered one-click capture of one Workbench Q&A answer into Shiye Notes via trusted Host flow.
+        replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
         // M15 #334 (S-82, R-87). Open a registered longe:// pointer via the Host kind registry (never spoofed apps).
         openReference:uri=>call('openReference',uri),
@@ -3015,6 +3016,51 @@ function activate(page,side=false,keepRailFocus=false) {
   if (side) el('sideTitle').focus({preventScroll:true})
   else if (!keepRailFocus) el('title').focus({preventScroll:true})
 }
+// D-117 / S-97. Resolve both endpoints from Host state, then relay the original offer exactly once.
+async function prepareReaderOffer(reader) {
+  const live=()=>pages.has(reader) && !reader.expired && (reader===active || reader===companion)
+  const dialog=el('modal')
+  const closed=()=>new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}))
+  const desk=homeApp()
+  if (!desk) return false
+  async function ensureWire(user,provider,name) {
+    const find=async()=>{
+      const view=await api('wiring')
+      const matches=view.rows.filter(row=>row.user.key===user && row.interface===name)
+      return matches.find(row=>row.provider?.key===provider) || matches[0]
+    }
+    const connected=row=>row?.provider?.key===provider && ['OK','NO_APP','PROVIDER_STOPPED'].includes(row.code)
+    const row=await find()
+    if (connected(row)) return row
+    const candidate=row?.candidates.find(c=>c.key===provider)
+    if (!live() || !candidate || !wirings.promptConnection(row,candidate)) return null
+    await closed()
+    const updated=await find()
+    return connected(updated) ? updated : null
+  }
+  const ask=await ensureWire(reader.key,desk.key,'ai.longe.workbench.ask@1')
+  if (!ask || !live()) return false
+  if (!await ensureWire(desk.key,reader.key,'longe.resource.read@1') || !live()) return false
+  if (ask.code==='OK') return true
+  if (dialog.open || isBusy()) return false
+  let approved=false
+  modal('打开工作台并交材料？',[node('p','材料会放进工作台输入区，核对后由你发送。')],[
+    button('取消',close,'secondary'),
+    button('打开工作台并交材料',()=>{ approved=true; close() },'primary')
+  ])
+  await closed()
+  if (!approved || !live()) return false
+  await openApp(desk,reader===active)
+  const until=Date.now()+30000
+  while (live() && Date.now()<until) {
+    const view=await api('wiring')
+    if (view.rows.some(row=>row.user.key===reader.key && row.provider?.key===desk.key &&
+        row.interface==='ai.longe.workbench.ask@1' && row.code==='OK')) return live()
+    await new Promise(resolve=>setTimeout(resolve,250))
+  }
+  return false
+}
+
 async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   if (isBusy() || waiting(app)) return
   const seq = side ? ++sideRequest : ++navigationId
@@ -3119,6 +3165,13 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       }
       if (target.expired) return
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
+      if (data?.operation==='wiring' && data.text?.interface==='ai.longe.workbench.ask@1' &&
+          data.text.operation==='offer' && !data.revision && app.id==='ai.dengxia.reader' &&
+          (target===active || target===companion) && userActed()) {
+        try {
+          if (!await prepareReaderOffer(target)) return reply({value:{accepted:false,reason:'UNAVAILABLE'}})
+        } catch (error) { return reply({error:error.code || 'UNAVAILABLE'}) }
+      }
       if (relayWiring(target.wiring,data,reply)) return
       if (!Number.isSafeInteger(data?.id)) return
       const operation = data.operation
@@ -3133,6 +3186,24 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           else if (data.text==='cleanup') openStorage(el('openSettings'),true)
           reply({value:null})
         }
+        return
+      }
+      if (operation==='replayMaterial') {
+        if (target!==homePage() || target.expired) return reply({error:'DENIED'})
+        const {session,uri,acceptedSeq,open}=data.text||{}
+        const visible=()=>target===active||target===companion
+        if (open && (!visible() || !userActed())) return reply({error:'DENIED'})
+        if (!Number.isSafeInteger(acceptedSeq)) return reply({error:'BAD_INPUT'})
+        try {
+          const res=await api('references/resolve',{key:target.key,generation:target.generation,token:payload.token,session,uri,acceptedSeq})
+          if (res.status!=='card' || target.expired) return reply({value:false})
+          if (open) {
+            if (!visible()) return reply({value:false})
+            const result=await handleOpenReference(uri,target)
+            return reply({value:result.ok})
+          }
+          reply({value:true})
+        } catch { reply({value:false}) }
         return
       }
       if (operation==='noteCapture') {

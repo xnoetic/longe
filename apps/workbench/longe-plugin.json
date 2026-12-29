@@ -12,6 +12,14 @@
     "documents@1",
     "models@1"
   ],
+  "provides": [
+    {
+      "interface": "ai.longe.workbench.ask@1",
+      "operations": [
+        { "name": "offer", "effect": "write", "input": ["pointer", "label", "text", "question", "sensitivity", "guide"], "output": ["accepted", "reason"] }
+      ]
+    }
+  ],
   "consumes": [
     {
       "interface": "ai.longe.skills.library@1",

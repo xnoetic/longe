@@ -699,3 +699,12 @@ dialog textarea{min-height:130px}
   .gbGroupName{max-width:96px}
 }
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
+
+/* S-97. Keep the question and send controls accessible even with five long excerpts. */
+#materialCards{max-height:min(40vh,360px);overflow:auto;overflow-wrap:anywhere}
+.materialCard{padding:12px 14px;border-bottom:1px solid var(--line);line-height:var(--leading-reading)}
+.materialCard small{display:block;color:var(--muted)}
+.materialCard blockquote{margin:6px 0;padding-left:10px;border-left:2px solid var(--accent);white-space:pre-wrap}
+.materialCard p{margin:4px 0}
+.materialCard>button:first-child{float:right}
+#buttons #send.reopen{width:auto;padding:0 10px;gap:6px}

@@ -7,6 +7,7 @@ const tools = { Universal:'通用目录',Claude:'Claude Code',Codex:'Codex',Open
 let library = null          // { revision, skills } as last read, or null when that failed
 let found = null            // { skills, issues } as last scanned
 let failed = null           // why there is nothing to show
+let scanFailed = null
 let tab = 'library'
 let view = null             // the right side: { kind:'kept', id } or { kind:'found', path }, plus what was read for it
 let enabling = true         // 导入后启用
@@ -23,16 +24,18 @@ async function ask(operation,input = {}) {
 }
 
 async function load() {
-  for (let round = 0; ; round++) {
+  // A-18, R-3. Publish only after the last page of one revision.
+  for (let round = 0; round < 5; round++) {
     let answer = await ask('state',{ from:0 })
     const { revision } = answer, skills = [...answer.skills]
     while (answer.next != null && (answer = await ask('state',{ from:answer.next })).revision === revision) skills.push(...answer.skills)
     // Changed between two parts of the answer. Read it again from the start.
-    if (answer.revision !== revision && round < 4) continue
+    if (answer.revision !== revision) continue
     skills.sort((a,b) => order.compare(a.name,b.name) || order.compare(a.place,b.place))
     library = { revision,skills }
     return
   }
+  throw new Error('LIBRARY_CHANGING')
 }
 
 async function scan() {
@@ -83,6 +86,7 @@ const refusals = {
   registry:() => '技能库的登记读不了。收进来的技能都没有动过，先到应用管理里导出数据留一份。'
 }
 const host = {
+  LIBRARY_CHANGING:'技能库一直在别处改动，列表没读完。请稍后再试。',
   PROVIDER_STOPPED:'技能库的后台程序起不来。再试一次；还是不行，到应用管理里看原因。',
   STORAGE_PAUSED:'本机空间不足，Longe 暂停了新的写入，这一次没有做。',
   OFFLINE:'和 Longe 的连接断了。连上以后再试一次。'
@@ -170,7 +174,7 @@ function drawTop() {
   }
   $('side').setAttribute('aria-labelledby',tab === 'library' ? 'tabLibrary' : 'tabDiscover')
   $('count').textContent = library ? String(library.skills.filter(s => !s.removed).length) : ''
-  $('rescan').hidden = tab !== 'discover'
+  $('rescan').hidden = tab !== 'discover' || !library
   const label = tab === 'library' ? '筛选技能' : '筛选，或粘贴文件夹的路径'
   $('filter').placeholder = label
   $('filter').setAttribute('aria-label',label)
@@ -179,6 +183,7 @@ function drawTop() {
 function drawRows() {
   const rows = $('rows')
   if (failed) return fill(rows,nothing('现在看不了技能库',failed,button('再试一次',start,'side')))
+  if (library && tab === 'discover' && scanFailed) return fill(rows,nothing('现在看不了发现结果',scanFailed,button('再试一次',rescan,'side')))
   if (!library || tab === 'discover' && !found) return fill(rows,waiting([46,88,64,52,80,70]))
   fill(rows,tab === 'library' ? libraryRows() : discoverRows())
 }
@@ -260,7 +265,7 @@ const others = (count,size) => (count ? '另有 ' + count + ' 个文件，' : '�
 
 function drawDetail() {
   const skill = skillOf()
-  if (!view || view.kind === 'kept' && !skill) {
+  if (!library || !view || view.kind === 'kept' && !skill) {
     view = null
     document.body.classList.remove('reading')
     fill($('bar'))
@@ -434,7 +439,7 @@ function turnTo(name,id) {
 /** What was open on this side, or the first of the library where there is room for both. */
 function reopen(picked) {
   const last = chosen[tab], first = tab === 'library' && library?.skills.find(s => !s.removed)?.id
-  const known = tab === 'library' ? library?.skills.some(s => s.id === last) : last
+  const known = library && (tab === 'library' ? library.skills.some(s => s.id === last) : last)
   if (known && (picked || wide.matches)) tab === 'library' ? openKept(last,picked) : openFound(last,found?.skills.find(s => s.source === last),picked)
   else if (first && wide.matches) openKept(first)
   else drawDetail()
@@ -445,7 +450,7 @@ const focusRow = () => ($('rows').querySelector('[aria-current]') ?? $('rows').q
 
 /** One change, and then how things are. `done` is said when it worked. Returns the code of why it did not. */
 async function change(operation,input,done,act) {
-  if (changing) return 'busy'
+  if (changing || !library) return 'busy'
   changing = true
   quiet()
   document.body.setAttribute('data-busy','')
@@ -454,8 +459,8 @@ async function change(operation,input,done,act) {
     await ask(operation,{ ...input,revision:library.revision })
   } catch (error) {
     refused = error.message
-    words = error.message === 'stale' ? '技能库刚在别处改过，这一次没有做。列表已经是现在的样子，再点一次。' :
-      error.refused || host[error.message] ? why(error) : '后台程序中途停了，不知道做完没有。列表是现在的样子，核对一下。'
+    words = error.message === 'stale' ? '技能库刚在别处改过，这一次没有做。' :
+      error.refused || host[error.message] ? why(error) : '后台程序中途停了，不知道做完没有。请核对列表。'
   }
   try { await load() }
   catch (error) { failed = why(error); library = null }
@@ -466,14 +471,15 @@ async function change(operation,input,done,act) {
   drawRows()
   if (view?.kind === 'kept' && !refused && ['update','rollback'].includes(operation)) openKept(view.id)
   else drawDetail()
-  say(words,{ act:!refused && act,stay:!!refused })
+  if (library && refused === 'stale') words += '列表已经是现在的样子，再点一次。'
+  say(words,{ act:library && !refused && act,stay:!!refused })
   return refused
 }
 
 async function take(seen) {
   const refused = await change('import',{ source:seen.source,digest:seen.digest,enable:enabling },
     quoted(seen.name) + (enabling ? '已收进技能库，在工作台输入 / 就能选。' : '已收进技能库，还没有启用。'))
-  if (refused === 'changed') {
+  if (library && refused === 'changed') {
     say('这个文件夹刚刚又变了，没有导入。这里换成了现在的内容，再看一遍。',{ stay:true })
     openFound(seen.source,view?.hint)
   }
@@ -521,12 +527,13 @@ async function rescan() {
   box.setAttribute('aria-busy','true')
   try {
     await scan()
-    failed = null
-  } catch (error) { if (!found) failed = why(error); else say(why(error),{ stay:true }) }
+    scanFailed = null
+  } catch (error) { if (!found) scanFailed = why(error); else say(why(error),{ stay:true }) }
   box.setAttribute('aria-busy','false')
   if (!Longe.signal.aborted) drawRows()
 }
 async function start() {
+  quiet()
   failed = null
   drawTop()
   drawRows()
@@ -551,7 +558,7 @@ document.querySelector('[role=tablist]').onkeydown = event => {
 }
 $('filter').oninput = drawRows
 $('filter').onkeydown = event => {
-  if (event.key === 'Enter' && !event.isComposing && tab === 'discover' && isPath(typed())) openTyped()
+  if (library && event.key === 'Enter' && !event.isComposing && tab === 'discover' && isPath(typed())) openTyped()
   if (event.key === 'ArrowDown') { event.preventDefault(); $('rows').querySelector('.pick')?.focus() }
 }
 $('rows').onkeydown = event => {

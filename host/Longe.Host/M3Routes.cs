@@ -23,52 +23,52 @@ internal static class M3Routes
         app.MapPost("/api/m3/transfer/preview", (TransferPreviewRequest input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.Preview(input));
+            return Results.Json(transfer.Preview(input), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapGet("/api/m3/transfer/{transferId}", (string transferId, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.Get(transferId));
+            return Results.Json(transfer.Get(transferId), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/meaning", (TransferIdInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.DefineMeaning(input.TransferId));
+            return Results.Json(transfer.DefineMeaning(input.TransferId), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/plan", (TransferIdInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.AcceptPlan(input.TransferId));
+            return Results.Json(transfer.AcceptPlan(input.TransferId), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/approve", (TransferApproveRequest input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.ApproveCandidate(input));
+            return Results.Json(transfer.ApproveCandidate(input), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/reject", (TransferRejectInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.RejectCandidate(input.TransferId, input.CandidateId, input.Reason ?? ""));
+            return Results.Json(transfer.RejectCandidate(input.TransferId, input.CandidateId, input.Reason ?? ""), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/recompute", (TransferRecomputeInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.RecomputeCandidate(input.TransferId, input.CandidateId, input.Content));
+            return Results.Json(transfer.RecomputeCandidate(input.TransferId, input.CandidateId, input.Content), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/verify", (TransferIdInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.RunVerification(input.TransferId));
+            return Results.Json(transfer.RunVerification(input.TransferId), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/revoke", (TransferIdInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.Revoke(input.TransferId));
+            return Results.Json(transfer.Revoke(input.TransferId), HostJsonContext.Strict.TransferSessionView);
         });
         app.MapPost("/api/m3/transfer/cancel", (TransferIdInput input, HttpRequest request) =>
         {
             RequireUi(request);
-            return Results.Json(transfer.Cancel(input.TransferId));
+            return Results.Json(transfer.Cancel(input.TransferId), HostJsonContext.Strict.TransferSessionView);
         });
     }
 }

@@ -118,6 +118,7 @@ internal sealed class BuiltinServices : IApplicationServices
     }
 
     private readonly object storeGate=new();
+    private readonly HashSet<BoundDesk> boundDesks=[];
     private BoundDesk? activeWorkbench;
     private static readonly HashSet<string> Historical=LoadHistorical(()=>Resource("Longe.RetiredWorkbenchIdentities"));
     private readonly HashSet<string> earlier=new(StringComparer.Ordinal);
@@ -132,6 +133,27 @@ internal sealed class BuiltinServices : IApplicationServices
         BoundDesk? current;
         lock (storeGate) current=activeWorkbench;
         return current==null ? (null,null) : current.TryBorrow();
+    }
+    internal string[] SnapshotInFlightTaskIds()
+    {
+        BoundDesk[] snapshot;
+        lock (storeGate) snapshot=[..boundDesks];
+        if (snapshot.Length==0) return [];
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in snapshot)
+        {
+            var (desk,lease)=item.TryBorrow();
+            using (lease)
+            {
+                if (desk==null) continue;
+                try
+                {
+                    foreach (var id in desk.SnapshotInFlightTaskIds()) ids.Add(id);
+                }
+                catch { }
+            }
+        }
+        return ids.Count==0 ? [] : [..ids.Order(StringComparer.Ordinal)];
     }
     internal IReadOnlyList<string> WorkbenchOwners=>workbench==null ? [..Historical] : Accepted(workbench);
     internal bool HasStorageGate=>storage!=null;
@@ -460,8 +482,19 @@ internal sealed class BuiltinServices : IApplicationServices
              ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         var bound=new BoundDesk(desk);
-        if (bundled) lock (storeGate) activeWorkbench=bound;
-        return new Scope(bound,bundled ? () => { lock (storeGate) if (ReferenceEquals(activeWorkbench,bound)) activeWorkbench=null; } : null);
+        lock (storeGate)
+        {
+            boundDesks.Add(bound);
+            if (bundled) activeWorkbench=bound;
+        }
+        return new Scope(bound,() =>
+        {
+            lock (storeGate)
+            {
+                boundDesks.Remove(bound);
+                if (bundled && ReferenceEquals(activeWorkbench,bound)) activeWorkbench=null;
+            }
+        });
     }
 
     // R-26, R-27. One answer for every application scope. The scope never sees a size, a path or the cause.

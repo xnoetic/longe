@@ -13,9 +13,9 @@ internal static class ReferenceRoutes
     // R-59. A missing part of the lease is an unprivileged request. Keep strict rejection of
     // unknown JSON fields (including attempts to supply a scope or sensitivity limit).
     internal sealed record PointerRequest(string? Key=null, long Generation=0, string? Token=null,
-        string? Session=null, string? Uri=null, bool Full=false);
+        string? Session=null, string? Uri=null, bool Full=false, long? AcceptedSeq=null);
 
-    internal sealed record PointerPayload(string Session, string Uri, bool Full);
+    internal sealed record PointerPayload(string Session, string Uri, bool Full, long? AcceptedSeq=null);
     internal sealed record ResolveBody(
         string? Uri,
         bool Full = false,
@@ -37,7 +37,7 @@ internal static class ReferenceRoutes
             if (input.Key is {Length:>0} key && input.Generation>0 && input.Token is {Length:64} token &&
                 input.Session is {Length:>0} session && input.Uri is {Length:>0} uri)
             {
-                var body=JsonSerializer.SerializeToElement(new PointerPayload(session,uri,input.Full),HostJsonContext.Strict.PointerPayload);
+                var body=JsonSerializer.SerializeToElement(new PointerPayload(session,uri,input.Full,input.AcceptedSeq),HostJsonContext.Strict.PointerPayload);
                 try
                 {
                     return LocalServer.JsonValue(await center.ResolveReferenceAsync(new(key,input.Generation,token,"resolveReference",body),cancellation));

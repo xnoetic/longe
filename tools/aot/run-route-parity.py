@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import base64
+from datetime import datetime
 import hashlib
 import http.client
 import json
@@ -535,7 +536,45 @@ def persisted_groups(port, headers, call):
     return responses
 
 
-def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], home: Path, started: float) -> dict:
+def transfer_preview(port: int, headers: dict, home: Path) -> dict:
+    # S-28 / R-63. Refusal samples never serialize a TransferSessionView.
+    workspace = (home / "lesson").resolve()
+    # ProjectFile requires owner-controlled directories even under umask 0002.
+    workspace.mkdir(mode=0o700)
+    (workspace / "semantics").mkdir(mode=0o700)
+    target = "semantics/rules.md"
+    document = workspace / target
+    document.write_bytes(b"before\n")
+    request = {
+        "workspaceRoot": str(workspace), "semanticPackage": "semantics", "files": [target],
+        "candidates": [{"target": target, "content": "after\n"}],
+        "permissions": {"readLocal": True, "sendToModel": False},
+    }
+    path = "/api/m3/transfer/"
+    status, _, body = http_call(port, "POST", path + "preview", headers, json.dumps(request).encode())
+    require(status == 200, f"M3 preview ({status})")
+    view = json.loads(body)
+    require(view["workspaceRoot"] == str(workspace) and view["progress"] == "notStarted"
+            and view["writeCount"] == 0 and len(view["candidates"]) == 1, "M3 initial preview")
+    candidate = view["candidates"][0]
+    require(candidate["target"] == target and candidate["originalText"] == "before\n"
+            and candidate["candidateText"] == "after\n", "M3 preview diff")
+    require(bool(re.fullmatch("[0-9a-f]{32}", view["transferId"])), "M3 transfer id")
+    status, _, body = http_call(port, "GET", path + view["transferId"], headers)
+    require(status == 200 and json.loads(body) == view and document.read_bytes() == b"before\n",
+            "M3 read back without writing")
+    # Only the random IDs, temporary root and file-identity-dependent digests vary.
+    view["workspaceRoot"] = "<ROOT>"
+    view["transferId"] = "<transferId>"
+    for record, field, size in ((view, "taskId", 32),
+                                (candidate, "candidateId", 32), (view, "workspaceScope", 64),
+                                (candidate, "binding", 64), (candidate, "baseVersion", 64)):
+        require(bool(re.fullmatch(rf"[0-9a-f]{{{size}}}", record[field])), "M3 " + field)
+        record[field] = "<" + field + ">"
+    return view
+
+
+def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], home: Path, started: float, pid: int) -> dict:
     # Acquire valid UI session via lg owner key -> /api/ticket -> /api/session.
     st_t, _, raw_t = http_call(port, "POST", "/api/ticket", {
         "Origin": f"http://127.0.0.1:{port}",
@@ -585,6 +624,23 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
             # Exercise the group-level UI guard with a real owner credential. Never
             # create or join a team, start inference, or connect to a relay in this sweep.
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, sample_body(path))
+        elif path == "/api/lifecycle":
+            st, hdrs, body = http_call(port, method, actual_path, lg_headers)
+            snapshot = json.loads(body)
+            launch, = snapshot["entries"]
+            timestamp = launch["timestamp"]
+            require(started - 0.001 <= datetime.fromisoformat(timestamp).timestamp() <= time.time(),
+                    "launch timestamp during this run")
+            version = launch["version"]
+            raw = f"timestamp={timestamp} pid={pid} version={version} event=launch reason=local-debug"
+            require(st == 200 and snapshot == {
+                "exists": True, "limit": 20, "total": 1,
+                "entries": [{"timestamp": timestamp, "pid": pid, "version": version,
+                             "event": "launch", "reason": "local-debug", "raw": raw}]
+            }, "owner reads exactly this host launch")
+            # Compare the version and all stable launch fields after checking the process-specific ones.
+            results[f"{method} {path}"] = {"status": st, "headers": hdrs, "version": version}
+            continue
         elif path == "/api/ticket":
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, b"{}")
         elif path == "/api/session":
@@ -641,6 +697,7 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
         results[f"{method} {path}"] = entry
 
     results["POST /api/rail/groups"]["persistence"] = persisted_groups(port, ui_headers, http_call)
+    results["POST /api/m3/transfer/preview"]["roundtrip"] = transfer_preview(port, ui_headers, home)
 
     # A malformed, non-destructive request must fail before reaching StorageCleaner.
     bad, hdrs, body = http_call(port, "POST", "/api/storage/clean", ui_headers, b'{"unrecognizedField":"private-marker"}')
@@ -680,6 +737,9 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         require(status == 403, check + " refuses wrong client")
     elif path == "/api/session":
         require(status == 401, check + " invalid ticket")
+    elif path.startswith("/api/m3/transfer/"):
+        code = "DENIED" if path.endswith("/preview") else "NOT_FOUND"
+        require(entry.get("json", {}).get("code") == code, check + " expected " + code)
     elif path == "/api/team/status":
         data = entry.get("json", {})
         require(status == 200 and data.get("connected") is False and data.get("hosting") is False and
@@ -777,7 +837,7 @@ def main() -> int:
                     sample["developmentHttpReadyMs"].append(elapsed)
                     sample["developmentFootprintBytes"].append(footprint)
                     if index == 0:
-                        snapshots[label] = exercise_host(port, owner, routes, home.parent, started)
+                        snapshots[label] = exercise_host(port, owner, routes, home.parent, started, proc.pid)
                 finally:
                     stop_host(proc, port, owner)
             if index == 0:

@@ -32,10 +32,11 @@ public sealed partial class AgentDesk
     }
 
     // Use the entire durable lineage, not the compacted prefix or just the current user turn.
-    private static bool HasProjectInput(Conversation session) => session.Events.Any(e =>
+    internal static bool HasProjectInput(Conversation session) => session.Events.Any(e =>
         e.Item.ProjectInput == true || e.Item.Kind == "grant" && e.Item.Sources?.Length > 0 ||
         e.Item.Kind == "accepted" &&
-            (e.Item.Sources?.Length > 0 || e.Item.Attachments?.Length > 0 || e.Item.ReferencedUris?.Length > 0) ||
+            (e.Item.Sources?.Length > 0 || e.Item.Attachments?.Length > 0 || e.Item.ReferencedUris?.Length > 0 ||
+                e.Item.Segments?.Length > 0) ||
         e.Item.Kind == "tool" && ReadsProject(e.Item.Code) || e.Item.Kind == "hostVerifyResult");
 
     // R-5. Every tool that can bring project, app or past-session text into this session counts as a read.

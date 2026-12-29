@@ -623,6 +623,20 @@ public sealed partial class ApplicationCenter
         return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.AppIdentity, b.AppIdentity);
     }
 
+    // S-97. Bind the reverse offer consent independently of the read consent.
+    // A closed reader may be reopened, a disabled or re-wired one invalidates the card.
+    public long? AskConsent(string workbenchKey, string readerIdentity)
+    {
+        lock (crossApp)
+        {
+            if (wiring == null || !slots.TryGetValue(workbenchKey, out var slot)) return null;
+            var provider = slot.Service.WiringNode(serving:true);
+            var reader = Side(readerIdentity, provider:false) with { Serving = true };
+            return wiring.Consents.FirstOrDefault(c => c.Interface == "ai.longe.workbench.ask@1" &&
+                c.User == reader.Id && c.Provider == provider.Id && Wiring.Status(reader,provider,c) == WiringStatus.Usable)?.Serial;
+        }
+    }
+
     /// <summary>M6 #136, R-4, D-105, M15 #332. Providers wired to <paramref name="userKey"/> for <c>longe.resource.read@1</c>,
     /// sorted deterministically (bundled Shiye first, never dependent on startup or wiring order).</summary>
     public ResourceProviderInfo[] ResourceProviders(string userKey) =>

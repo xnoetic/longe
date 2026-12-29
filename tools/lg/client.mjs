@@ -27,7 +27,7 @@ export function validateEndpoint(value) {
 }
 
 export async function request(origin, path, opts = {}) {
-  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !/^\/[a-z0-9/-]+$/i.test(path))
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || !/^\/[a-z0-9/-]+(?:\?limit=[1-9]\d{0,3})?$/i.test(path))
     throw new Failure('INVALID_TARGET', 3)
   let response, payload
   try {

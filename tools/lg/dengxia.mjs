@@ -120,6 +120,12 @@ export function dengxiaSeed() {
       script: mockServerScript,
       command: `node ${mockServerScript} 17420`,
       books: ['shanlin-jia', 'shanlin-yi', 'qunzu-miben'],
+      askAgent: {
+        interface: 'ai.longe.workbench.ask@1', operation: 'offer',
+        pointer: 'longe://dengxia/shanlin-jia/v1:0-12', label: '山林考略 · 卷一',
+        text: '晨雾起于松岗，清泉落于石', sensitivity: 'public', question: '这段写了什么？',
+        guide: '结合本卷上下文解释选段。'
+      },
       samplePointers: [
         'longe://dengxia/shanlin-jia/v1',
         'longe://dengxia/shanlin-jia/v1:0-18',
