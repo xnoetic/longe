@@ -321,14 +321,16 @@ export async function startDetachedWindow({
           summary,
           onLeave: () => { leaveDialog = null; closeAndExit('window_closed', false) },
           onStay: () => { leaveDialog = null },
+          canStop: item => item.id === view?.objectId,
           onStopTask: async item => {
-            if ((item.kind !== 'session' && item.kind !== 'approval') || !view || item.id !== view.objectId) return
+            if (!view || item.id !== view.objectId) throw failure('STALE')
             const snap = await serviceCall('service', 'snapshot', { session: item.id, after: 0 })
-            if (snap?.task && snap.busy && snap.phase !== 'stopping') {
-              await serviceCall('service', 'stop', { session: item.id, task: snap.task })
-              changes.postMessage('sessions')
-              await renderInspector(true)
-            }
+            if (!snap?.task || !snap.busy) return '任务已结束'
+            if (snap.phase === 'stopping') return '停止中'
+            await serviceCall('service', 'stop', { session: item.id, task: snap.task })
+            changes.postMessage('sessions')
+            await renderInspector(true)
+            return '已请求停止'
           }
         })
         return

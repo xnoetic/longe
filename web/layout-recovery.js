@@ -196,7 +196,7 @@ export function buildLayoutEntry({ appIdentity, slotId, objectKind, objectId = '
 }
 
 // Pure D-77 helper for rendering the leave-summary sheet in both shell.js and detached.js.
-export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, title = '关闭最后一扇窗口' }) {
+export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, canStop = () => true, title = '关闭最后一扇窗口' }) {
   const dlg = node('dialog', null, 'leaveSheet')
   dlg.setAttribute('aria-labelledby', 'leaveHeading')
   const head = node('div', null, 'ownerBar')
@@ -221,18 +221,25 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
     for (const item of items) {
       const li = node('li', null, 'leaveItem')
       const text = node('div', null, 'leaveItemText')
+      const status = item.kind === 'session' ? '运行中'
+        : item.kind === 'approval' ? '等待决定'
+        : item.kind === 'operation' ? '结果待核对' : '办理中'
       text.append(
         node('strong', item.label || item.id),
-        node('span', [item.phase, item.detail, item.workspace ? '工作区 ' + item.workspace.slice(0, 6) : ''].filter(Boolean).join(' · '), 'leaveItemMeta')
+        node('span', [status, item.workspace ? '工作区 ' + item.workspace.slice(0, 6) : ''].filter(Boolean).join(' · '), 'leaveItemMeta')
       )
       li.append(text)
-      if ((item.kind === 'session' || item.kind === 'approval') && typeof onStopTask === 'function') {
+      if ((item.kind === 'session' || item.kind === 'approval') && canStop(item) && typeof onStopTask === 'function') {
         const stopBtn = node('button', '请求停止', 'secondary remove')
         stopBtn.type = 'button'
         stopBtn.onclick = async () => {
           stopBtn.disabled = true
-          try { await onStopTask(item) }
-          catch { stopBtn.disabled = false }
+          try {
+            stopBtn.textContent = await onStopTask(item)
+          } catch {
+            stopBtn.disabled = false
+            stopBtn.textContent = '停止未确认，请重试'
+          }
         }
         li.append(stopBtn)
       }

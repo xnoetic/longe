@@ -958,6 +958,7 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
     })
     return r.json()
   })
+  assert.equal(maskedSummary.windowCount, 1)
   assert.ok(maskedSummary.pending.length >= 1)
   assert.equal(maskedSummary.pending.every(x => !JSON.stringify(x).includes('AlphaWork') && !JSON.stringify(x).includes('BETA_SECRET_TOKEN')), true)
   assert.equal(maskedSummary.pending.some(x => x.label === '另一工作区任务' && x.workspace == null), true)
@@ -978,7 +979,7 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
     const token = sessionStorage.getItem('longe:session')
     const r = await fetch('/api/windows/leave-summary', { headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token } })
     const s = await r.json()
-    return s.isLastWindow === true && s.pending.length >= 1
+    return s.windowCount === 1 && s.pending.length >= 1
   })
 
   await alphaPop.locator('#closeView').click()
@@ -987,6 +988,7 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
   const leaveText = await leaveDlg.innerText()
   assert.match(leaveText, /离开（仅收起窗口）/)
   assert.match(leaveText, /请求停止/)
+  assert.doesNotMatch(leaveText, /waiting|action/)
   assert.match(leaveText, /已终止/)
   assert.match(leaveText, /直接离开（任务继续）/)
   assert.equal(leaveText.includes('BetaSecret'), false, 'Leave dialog must not leak another workspace name')
@@ -1022,5 +1024,48 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
 
   await waitViews(env, v => v.active === 0 && v.pending === 0)
   assert.equal(ctx.external(), 0)
+  assert.deepEqual(errors, [])
+})
+
+test('S-11 / normal window close persists only a live session reference and reopens without submitting', { timeout: 90000 }, async t => {
+  const { page, context, env, track, errors } = await setup(t, './desktop/Longe.command')
+  const desk = appFrame(page)
+  const owner = page.locator('dialog.ownerSheet[open]')
+  await desk.locator('#input').waitFor()
+  await waitForIframeHover(page, desk)
+  const folder = mkdtempSync(join(tmpdir(), 'longe-layout-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
+  await owner.getByLabel('项目文件夹', { exact: true }).fill(folder)
+  await button(owner, '添加项目').click()
+  await owner.waitFor({ state: 'hidden' })
+  const draft = '未发送的布局恢复样例'
+  await desk.locator('#input').fill(draft)
+  await desk.locator('#draft').filter({ hasText: /已保存/ }).waitFor()
+  const path = join(env.LONGE_DEV_HOME, 'workbench-layout-v1.json')
+  await page.close()
+  for (let retry = 0; retry < 100 && !existsSync(path); retry++)
+    await new Promise(resolve => setTimeout(resolve, 50))
+  const raw = readFileSync(path, 'utf8')
+  assert.ok(!raw.includes(draft))
+  const [entry] = JSON.parse(raw).entries
+  assert.match(entry.objectId, /^[a-f0-9]{32}$/)
+  assert.ok(entry.workspace && entry.bounds.width > 0)
+  assert.equal(entry.focusTarget, 'longe.focus.composer')
+  execFileSync('./lg', ['login', '--open', '--write'], { cwd: root, env, encoding: 'utf8' })
+  const reopened = await context.newPage()
+  track(reopened)
+  const operations = []
+  reopened.on('request', request => {
+    if (request.url().endsWith('/api/service')) operations.push(request.postDataJSON()?.operation)
+  })
+  const url = new URL(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
+  url.searchParams.set('home', '')
+  await reopened.goto(url.href)
+  const input = appFrame(reopened).locator('#input')
+  for (let retry = 0; retry < 100 && await input.inputValue() !== draft; retry++)
+    await reopened.waitForTimeout(50)
+  assert.equal(await input.inputValue(), draft)
+  assert.equal(operations.includes('submit'), false)
   assert.deepEqual(errors, [])
 })

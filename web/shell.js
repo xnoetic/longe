@@ -2334,6 +2334,7 @@ async function scoped(target,payload,data) {
     if (live() && target===homePage()) {
       if (op==='list') {
         target.sessions=result.sessions
+        restoreSessionReference(target)
         target.projectTree=result.projectTree
         target.org={
           orgRevision:result.orgRevision??0,
@@ -3686,7 +3687,8 @@ async function start() {
 }
 let mainPresenceId = null
 let mainLeaveDialog = null
-let lastLayoutReport = null
+let pendingLayoutSession = null
+let layoutWritable = false
 let layoutSaveRev = 0
 
 function sendMainPresenceCloseKeepalive() {
@@ -3721,6 +3723,20 @@ function hasMainLeaveWork() {
   return hasSessionWork || hasHostPending
 }
 
+function restoreSessionReference(page) {
+  if (!pendingLayoutSession || !page?.sessions || !page.port) return
+  const entry = pendingLayoutSession
+  pendingLayoutSession = null
+  const match = page.sessions.find(row => row.session === entry.objectId &&
+    (row.workspace || '') === entry.workspace && !row.broken && !row.archived && !row.tutorial)
+  if (!match) {
+    el('openApps')?.focus({ preventScroll: true })
+    notice('上次的会话已不可用，请重新选择会话或前往应用管理。')
+    return
+  }
+  page.port.postMessage({ selection: { action: 'open', session: match.session } })
+}
+
 async function restoreBundledLayout() {
   try {
     const res = await api('layout/restore', {
@@ -3729,7 +3745,7 @@ async function restoreBundledLayout() {
       availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelInfo, SLOTS.panelResults]
     })
     layoutSaveRev = Number.isInteger(res?.revision) ? res.revision : 0
-    lastLayoutReport = res
+    layoutWritable = !!res && !res.corrupted && !res.skippedCount && res.entries.every(e => e.slotId === SLOTS.windowMain)
     if (res?.corrupted) {
       notice('布局记录已损坏，已使用默认布局；原有会话和文件未被改动。应用管理入口仍可使用。', true)
       return res
@@ -3743,6 +3759,10 @@ async function restoreBundledLayout() {
         navigate('library')
         notice('上次保存的应用当前不可用，已回到应用管理，未恢复旧授权。')
         return res
+      }
+      if (mainEntry.objectKind === 'session' && mainEntry.outcome !== 'fallbackFocus' && homePage()) {
+        pendingLayoutSession = mainEntry
+        restoreSessionReference(homePage())
       }
       if (mainEntry.panel && rightPanel?.restoreLayout) {
         const page = homePage()
@@ -3765,22 +3785,34 @@ async function restoreBundledLayout() {
   }
 }
 
-async function saveMainLayoutSnapshot() {
-  if (!token || connection.ended || connection.unavailable || !homePage()) return
+async function saveMainLayoutSnapshot(unloading = false) {
+  if (!layoutWritable || !token || connection.ended || connection.unavailable || !homePage()) return
   const page = homePage()
-  const ws = page.sessions?.find(r => r.session === page.selected)?.workspace || ''
+  const row = page.sessions?.find(r => r.session === page.selected)
+  if (!row || row.tutorial || row.archived || row.broken) return
+  const ws = row.workspace || ''
   const entry = buildLayoutEntry({
     appIdentity: 'ai.longe.workbench',
     slotId: SLOTS.windowMain,
-    objectKind: page.selected ? 'session' : 'application',
-    objectId: page.selected || page.key,
+    objectKind: 'session',
+    objectId: page.selected,
+    bounds: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight },
     workspace: ws,
-    focusTarget: page.selected ? SLOTS.focusComposer : SLOTS.focusManagement,
+    focusTarget: SLOTS.focusComposer,
     panel: rightPanel?.getLayoutState?.() || null
   })
   if (!entry) return
   try {
-    const saved = await api('layout', { revision: layoutSaveRev, entries: [entry] })
+    const body = { revision: layoutSaveRev, entries: [entry] }
+    if (unloading) {
+      await fetch('/api/layout', {
+        method: 'POST', keepalive: true, credentials: 'omit', redirect: 'error',
+        headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+      return
+    }
+    const saved = await api('layout', body)
     if (Number.isInteger(saved?.revision)) layoutSaveRev = saved.revision
   } catch { /* Non-fatal; layout persistence must never block work. */ }
 }
@@ -3788,7 +3820,10 @@ async function saveMainLayoutSnapshot() {
 async function requestCloseMainWindow() {
   if (mainLeaveDialog?.open) return
   try {
-    const summary = await api('windows/leave-summary?windowId=' + encodeURIComponent(mainPresenceId || ''))
+    const page = homePage()
+    const workspace = page?.sessions?.find(row => row.session === page.selected)?.workspace || ''
+    const query = new URLSearchParams({ windowId: mainPresenceId || '', workspace })
+    const summary = await api('windows/leave-summary?' + query)
     const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
     if (summary?.isLastWindow && hasItems) {
       mainLeaveDialog = renderLeaveDialog({
@@ -3799,14 +3834,16 @@ async function requestCloseMainWindow() {
           saveMainLayoutSnapshot().finally(() => { sendMainPresenceCloseKeepalive(); window.close() })
         },
         onStay: () => { mainLeaveDialog = null },
+        canStop: item => !!homePage()?.lease && item.workspace != null,
         onStopTask: async item => {
           const page = homePage()
-          if ((item.kind !== 'session' && item.kind !== 'approval') || !page?.lease) return
+          if (!page?.lease) throw failure('STALE')
           const snap = await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'snapshot', input: { session: item.id, after: 0 } })
-          if (snap?.task && snap.busy && snap.phase !== 'stopping') {
-            await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'stop', input: { session: item.id, task: snap.task } })
-            changes.postMessage('sessions')
-          }
+          if (!snap?.task || !snap.busy) return '任务已结束'
+          if (snap.phase === 'stopping') return '停止中'
+          await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'stop', input: { session: item.id, task: snap.task } })
+          changes.postMessage('sessions')
+          return '已请求停止'
         }
       })
       return
@@ -3819,7 +3856,10 @@ async function requestCloseMainWindow() {
 
 if (!isDetachedWindow) {
   window.addEventListener('longe:request-close', () => { requestCloseMainWindow() })
-  window.addEventListener('pagehide', () => { sendMainPresenceCloseKeepalive() }, { once: true })
+  window.addEventListener('pagehide', () => {
+    if (mainPresenceId) saveMainLayoutSnapshot(true)
+    sendMainPresenceCloseKeepalive()
+  }, { once: true })
   window.addEventListener('beforeunload', e => {
     if (hasMainLeaveWork()) e.preventDefault()
   })
