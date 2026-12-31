@@ -16,6 +16,7 @@ import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
+import { createWaitingInbox } from './inbox.js'
 import { agentMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
@@ -1190,10 +1191,74 @@ async function openAgent(agent,text) {
   if (page?.port) await deliverSelection(page,selection)
   else if (page) page.pendingSelection = selection
 }
+let waitingInbox = null
+async function navigateInboxItem(item) {
+  if (!item) return
+  if (item.targetKind === 'session' || item.targetKind === 'resource_write_diff') {
+    const app = homeApp()
+    if (!homePage() && app) await openApp(app)
+    const page = homePage()
+    if (page) {
+      activate(page)
+      const selection = item.targetKind === 'resource_write_diff'
+        ? { action:'open', session:item.targetId, resourceWriteCardId:item.subId }
+        : { action:'open', session:item.targetId }
+      if (page.port) page.port.postMessage({ selection })
+      else page.pendingSelection = selection
+    }
+    return
+  }
+  if (item.targetKind === 'app_detail') {
+    showLibrary()
+    const target = snapshot?.applications?.find(a => a.key === item.targetId)
+    if (target) detail(target)
+    return
+  }
+  if (item.targetKind === 'wiring') {
+    showLibrary()
+    el('wiringTitle')?.scrollIntoView({ behavior:'smooth', block:'start' })
+    el('wiringTitle')?.focus({ preventScroll:true })
+    return
+  }
+  if (item.targetKind === 'publish_reconcile') {
+    const target = snapshot?.applications?.find(a => a.key === item.subId && activeEntry(a))
+    if (target) await openApp(target)
+    else showLibrary()
+    return
+  }
+  if (item.targetKind === 'taskboard_card' || item.targetKind === 'taskboard_review') {
+    if (typeof window.__longeOpenTaskBoard === 'function') {
+      await window.__longeOpenTaskBoard(item.targetId)
+    } else {
+      const app = homeApp()
+      if (!homePage() && app) await openApp(app)
+      const page = homePage()
+      if (page) {
+        activate(page)
+        page.port?.postMessage({ selection:{ action:'openTaskBoard', cardId:item.targetId } })
+      }
+    }
+    return
+  }
+  if (item.targetKind === 'proposal') {
+    if (typeof window.__longeOpenProposal === 'function') await window.__longeOpenProposal(item.targetId)
+    else settingsPage?.open?.('general', { trigger: el('openSettings') })
+    return
+  }
+  if (item.targetKind === 'events_settings') {
+    showLibrary()
+    const target = snapshot?.applications?.find(a => a.key === item.targetId)
+    if (target) detail(target)
+  }
+}
+
 const deskband = createDeskband({
   root:el('layout'), api, node, button, icon, modal, close, report, glyph,
   menu:(trigger,rows) => commandMenu(trigger,rows,'end'),
   snapshot:() => snapshot, ended:() => connection.ended, homePage,
+  inboxCount:() => waitingInbox?.count?.() || 0,
+  openInbox:() => waitingInbox?.open?.().catch(report),
+  settingsOpen:() => !!(settingsPage?.openState || settingsPage?.isOpen?.()),
   save:savePreferences, told:text => notice(text),
   // 磁贴画好以后应用可能已经升级，打开前按现在的记录来。
   openApp(app,side) {
@@ -1218,6 +1283,12 @@ const deskband = createDeskband({
     expectedKey = null
     showReview(preview,bundle,source)
   }
+})
+waitingInbox = createWaitingInbox({
+  api, node, button, icon, report,
+  isUnavailable:() => connection.ended || connection.unavailable || !token,
+  onCountChanged:() => { if (!isDetachedWindow) deskband.update() },
+  onNavigate:navigateInboxItem
 })
 // 应用管理和案头用同一个「添加应用」。
 function addApplication() {
@@ -3648,6 +3719,7 @@ function acceptState(data) {
     refreshWorkbenchModules().catch(() => {})
   // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh.
   if (settingsPage?.openState && settingsPage.activeTab === 'accounts') readAccounts().catch(() => {})
+  if (!isDetachedWindow) waitingInbox?.refresh?.(true).catch(() => {})
   draw()
 }
 // M15 #333, Shiye R-11..R-13, Workbench R-61.
@@ -4897,7 +4969,12 @@ if (!isDetachedWindow) {
     if (event.data==='railGroups') { readRailGroups();return }
     if (event.data==='remote') { remote.refresh().catch(report);return }
     if (event.data==='accounts') { readAccounts().catch(report);return }
-    if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}});return }
+    if (event.data==='sessions') {
+      homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}})
+      waitingInbox?.refresh?.(true).catch(() => {})
+      return
+    }
+    waitingInbox?.refresh?.(true).catch(() => {})
     pollUsageBadges()
     autoRefresh(true)
   }

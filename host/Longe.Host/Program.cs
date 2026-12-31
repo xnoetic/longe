@@ -105,6 +105,12 @@ try
         // The desk requests this when it applies preferences, before it learns
         // that this --apps window has no profile. Do not discover local agents.
         empty.MapGet("/api/shelf", () => Results.Json(Array.Empty<ShelfItemPayload>(), HostJsonContext.Strict.ShelfItemPayloadArray));
+        empty.MapGet("/api/inbox", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new WaitingInboxSnapshot(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 0, [], [], false),
+                HostJsonContext.Strict.WaitingInboxSnapshot);
+        });
         empty.MapGet("/api/storage", () => Results.Json(new StorageHealthSnapshot(StorageStatus.Unknown,
             null, null, null, "none", null, false, true, 0, 0, "READ_ONLY"), HostJsonContext.Strict.StorageHealthSnapshot));
         await LocalServer.RunWithPipeAsync(empty, access, shellPipe!, (frame, _) =>
@@ -265,7 +271,7 @@ static Task<object?> HandleControlRequestAsync(
         case "tasks.status":
         {
             if (services is null || center is null || terminals is null)
-                return Task.FromResult<object?>(new TaskStatusPayload([], [], [], true));
+                return Task.FromResult<object?>(new TaskStatusPayload([], [], [], true, []));
             var (desk, deskLease) = services.BorrowWorkbenchDesk();
             Longe.Agent.ActiveTaskSummary[] activeTasks;
             using (deskLease) activeTasks = desk?.ActiveTasks().ToArray() ?? [];
@@ -276,8 +282,14 @@ static Task<object?> HandleControlRequestAsync(
             var activeTerms = terminals.ActiveTerminals()
                 .Select(t => new ActiveTerminalPayload(t.Id, t.Shell, t.Folder, t.Workspace))
                 .ToArray();
+            var inbox = WaitingInboxRoutes.BuildSnapshot(center, services.BorrowWorkbenchDesk);
+            var waitingPipe = inbox.Items
+                .Select(i => new WaitingPipeItemPayload(i.Id, i.Kind, i.CategoryLabel, i.SourceLabel, i.TargetId, i.ExpiresAtMs))
+                .ToArray();
+            var hasBlockingWaiting = waitingPipe.Any(w => w.Kind != "session_expired");
             return Task.FromResult<object?>(new TaskStatusPayload(activeTasks, pendingOps, activeTerms,
-                activeTasks.Length == 0 && pendingOps.Length == 0 && activeTerms.Length == 0));
+                activeTasks.Length == 0 && pendingOps.Length == 0 && activeTerms.Length == 0 && !hasBlockingWaiting,
+                waitingPipe));
         }
         case "tasks.stop":
         {

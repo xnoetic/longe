@@ -39,6 +39,7 @@ internal static class HostRoutes
         DeskRoutes.Map(app, center);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
+        WaitingInboxRoutes.Map(app, center, borrowDesk);
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);

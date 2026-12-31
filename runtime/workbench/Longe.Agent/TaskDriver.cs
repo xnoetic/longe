@@ -29,6 +29,7 @@ public sealed partial class AgentDesk
         internal string? ProjectPlanDigest { get; }=projectPlanDigest;
         internal ProjectPlanRecord? PreviousPlan { get; }=previousPlan;
         internal long PlanSeq { get; set; }
+        internal DateTimeOffset CreatedAt { get; set; }
         internal GrantState State { get; private set; } = GrantState.Pending;
         internal TaskCompletionSource<Outcome> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -754,6 +755,7 @@ public sealed partial class AgentDesk
                         Move(job,JobSignal.Finish,"answer",reply.Text,answerCode,announcedAction:announcedAction);
                         return;
                     }
+                    decision.CreatedAt=Now;
                     job.Pending=decision;
                 }
                 var remaining=decision.Until-Now;

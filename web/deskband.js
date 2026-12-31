@@ -279,7 +279,8 @@ export function createDeskband(ctx) {
   function draw(force = false) {
     if (!ready || band.hidden) return
     const apps = present().filter(a => !agentOf(a)), id = seated(), foundHabit = habit()
-    const now = JSON.stringify([open,style,id,hints,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
+    const inboxCount = Number(ctx.inboxCount?.() || 0)
+    const now = JSON.stringify([open,style,id,hints,inboxCount,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
       sessions().slice(0,12).map(s => [s.session,s.title,s.busy,s.pending,s.agent,s.blank])])
     if (!force && now === signature) { if (open) apps.forEach(look);return }
     signature = now
@@ -292,6 +293,14 @@ export function createDeskband(ctx) {
       for (const { id:each,app } of roster()) { const { asks,works } = work(each);if (app.running && (asks || works)) names.append(agentButton(each,false)) }
       if (foundHabit) names.append(hint(foundHabit))
     } else {
+      // Host R-98 · #379. Collapsed deskband shows cinnabar 「N 件等你」 pill when items await decision.
+      if (inboxCount > 0 && ctx.openInbox) {
+        const pill = button(inboxCount+' 件等你',() => ctx.openInbox(),'deskInboxPill')
+        pill.dataset.state = 'asks'
+        pill.title = '打开「等你拍板」清单（'+inboxCount+' 件）'
+        pill.setAttribute('aria-label',pill.title)
+        names.append(pill)
+      }
       const group = node('span',null,'deskAgents')
       for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
       if (group.childElementCount) names.append(group)
@@ -318,11 +327,22 @@ export function createDeskband(ctx) {
     plus.setAttribute('aria-label',plus.title)
     add.append(plus)
     const scroll = top.querySelector('.deskTiles')?.scrollLeft || 0
-    // 一位 Agent 都没有时，不留一张空卡片。
-    top.replaceChildren(...(roster().length ? [crew()] : []),list,add)
+    // Host R-98 · #379. Expanded desk places the 「等你拍板」 bar directly above the Agent card.
+    const leadCol = node('div',null,'deskCrewWrap')
+    if (ctx.openInbox) {
+      const inboxBar = button(null,() => ctx.openInbox(),'deskInboxBar')
+      inboxBar.dataset.hasWaiting = String(inboxCount > 0)
+      inboxBar.append(node('span','等你拍板'))
+      if (inboxCount > 0) inboxBar.append(node('b',String(inboxCount)))
+      inboxBar.title = inboxCount > 0 ? '等你拍板：'+inboxCount+' 件' : '等你拍板：当前无待处理项'
+      inboxBar.setAttribute('aria-label',inboxBar.title)
+      leadCol.append(inboxBar)
+    }
+    if (roster().length) leadCol.append(crew())
+    top.replaceChildren(...(leadCol.childElementCount ? [leadCol] : []),list,add)
     list.scrollLeft = scroll
     const { waiting,busy } = activity()
-    band.dataset.state = waiting.length ? 'asks' : busy.length ? 'busy' : ''
+    band.dataset.state = (inboxCount > 0 || waiting.length) ? 'asks' : busy.length ? 'busy' : ''
     if (held) {
       const target = [...band.querySelectorAll('button:not([hidden])')].find(b =>
         !b.closest('[inert]') && (b.getAttribute('aria-label') || b.textContent) === held)
@@ -537,7 +557,7 @@ export function createDeskband(ctx) {
       if (app && open && !band.hidden) look(app)
     },
     update() {
-      const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing()
+      const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing() && !ctx.settingsOpen?.()
       if (band.hidden === show) { band.hidden = !show;if (show) shape() }
       paint()
       draw()

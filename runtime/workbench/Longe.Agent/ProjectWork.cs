@@ -809,7 +809,7 @@ public sealed partial class AgentDesk
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
                             job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);
-                        decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action);
+                        decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action) { CreatedAt=Now };
                         Move(job,JobSignal.Prompt,"actionReview",action.Subject,provenance:provenance);
                         job.Pending=decision;
                     }

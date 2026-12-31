@@ -655,6 +655,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private object Snapshot(PageInput input)
     {
         var s=log.Read(input.Session);
+        viewedExpiredSessions.Add(s.Id);
         var view=View(s);
         if (input.After<0 || input.After>s.Seq) throw new DeskError("STALE");
         active.TryGetValue(s.Id,out var job);

@@ -395,6 +395,17 @@ public sealed partial class ApplicationCenter
         lock (publishGate) publishInFlight.Remove(PublishFlightKey(appKey, manuscriptId));
     }
 
+    /// <summary>Host R-98 · #379. Read-only projection of unresolved unknown-outcome external publish records.
+    /// Never modifies the ledger or initiates any remote request.</summary>
+    public (bool Readable, PersistedUnknownPublish[] Items) ListUnknownPublishOutcomes()
+    {
+        lock (publishGate)
+        {
+            if (!publishLedgerReadable) return (false, []);
+            return (true, publishLedger.UnknownOutcomes.ToArray());
+        }
+    }
+
     /// <summary>Internal test-only seam to simulate a misbehaving worker returning an outside path,
     /// traversal, symlink, hardlink, oversized file, or tampered digest during <c>stageManuscriptPublish</c>.</summary>
     internal Func<string, string, StagedTypesetFilePointer?>? PublishStageOverride { get; init; }

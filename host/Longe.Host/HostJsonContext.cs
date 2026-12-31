@@ -20,8 +20,9 @@ internal sealed record StartupErrorPayload(string Error, bool ReadOnly, string M
 internal sealed record StopPayload(int Requested, int Remaining);
 internal sealed record PendingOpPayload(string Key, string Name, string? Action);
 internal sealed record ActiveTerminalPayload(string Id, string Shell, string Folder, string? Workspace);
+internal sealed record WaitingPipeItemPayload(string Id, string Kind, string CategoryLabel, string SourceLabel, string TargetId, long? ExpiresAtMs);
 internal sealed record TaskStatusPayload(Longe.Agent.ActiveTaskSummary[] ActiveTasks, PendingOpPayload[] PendingOps,
-    ActiveTerminalPayload[] ActiveTerminals, bool CanQuitImmediately);
+    ActiveTerminalPayload[] ActiveTerminals, bool CanQuitImmediately, WaitingPipeItemPayload[]? WaitingItems = null);
 internal sealed record OkPayload(bool Ok);
 internal sealed record FolderPayload(string Folder);
 internal sealed record RootPayload(string Root);
@@ -349,6 +350,17 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(PublishWithdrawPrepareView))]
 [JsonSerializable(typeof(PublishWithdrawExecuteInput))]
 [JsonSerializable(typeof(PublishActionResult))]
+// M16 #379 WaitingInbox
+[JsonSerializable(typeof(WaitingPipeItemPayload))]
+[JsonSerializable(typeof(WaitingPipeItemPayload[]))]
+[JsonSerializable(typeof(WaitingInboxItem))]
+[JsonSerializable(typeof(WaitingInboxItem[]))]
+[JsonSerializable(typeof(WaitingInboxDegradedSource))]
+[JsonSerializable(typeof(WaitingInboxDegradedSource[]))]
+[JsonSerializable(typeof(WaitingInboxSnapshot))]
+[JsonSerializable(typeof(WaitingInboxAckInput))]
+[JsonSerializable(typeof(WaitingInboxCheckInput))]
+[JsonSerializable(typeof(WaitingInboxCheckResult))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;
