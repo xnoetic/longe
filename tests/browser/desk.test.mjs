@@ -96,10 +96,15 @@ const ask = (page,path,body) => page.evaluate(async ([path,body]) => {
 const problem = reply => [reply.status,reply.value.error?.code ?? reply.value.code]
 const unfold = async (page,open) => {
   if (await band(page).getAttribute('data-open') === String(open)) return
-  // Blank space on the line belongs to the one button that spans it.
-  await page.locator('#deskToggle').click({ position:{ x:(await band(page).boundingBox()).width-140,y:24 } })
+  // Blank space on the line belongs to the one button that spans it. Some is always left before the palette.
+  await page.locator('#deskToggle').click({ position:{ x:(await band(page).boundingBox()).width-80,y:24 } })
   await page.locator('#deskband[data-open='+open+']').waitFor()
 }
+// The browser keeps clicks away from an isolated page while its frame is still sliding in (A-34).
+const settled = page => page.waitForFunction(() => {
+  const pane = document.querySelector('#surface .appPane[data-slot="main"]:not([hidden])')
+  return pane && !pane.getAnimations().length
+})
 const shelf = (page,name) => modal(page).locator('.shelfRow').filter({ has:page.locator('b').getByText(name,{ exact:true }) })
 const adding = page => button(band(page),'添加应用').click().then(() => heading(page,'添加应用'))
 async function install(page,name) {
@@ -195,6 +200,10 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   const width = async item => (await item.boundingBox()).width
   assert.ok(await width(band(page).locator('.deskCrew')) < await width(tile(page,'随记')))
   await tile(page,'随记').locator('.deskOpen').click()
+  // The page above is opaque, so the hills fade out under it.
+  await page.locator('#deskband[data-mist=true]').waitFor()
+  await settled(page)
+  await app(page).getByText('已打开',{ exact:true }).waitFor()
   await app(page).getByLabel('正文').fill('周五之前交稿')
   await app(page).locator('#save').click()
   await app(page).getByText('已保存',{ exact:true }).waitFor()
@@ -216,7 +225,42 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-96. The menu opens, sets beside and takes apart. The rest is in 应用管理.
   await more(page,tile(page,'随记'))
   assert.deepEqual((await page.getByRole('menuitem').allInnerTexts()).map(x => x.trim()),['打开','并排打开','拆开看看','管理…'])
-  await page.keyboard.press('Escape')
+  await page.getByRole('menuitem',{ name:'并排打开',exact:true }).click()
+  // Beside the new session only the page beside it is opaque. The hills run on under it, and it stays on top of them.
+  await crew(page,'Longe Agent').locator('.crewOpen').click()
+  await app(page).locator('#input').waitFor()
+  await page.locator('#deskband[data-mist=right]').waitFor()
+  const across = await page.evaluate(() => {
+    const at = id => document.querySelector(id).getBoundingClientRect(), side = at('.appPane[data-slot=side]')
+    return [Math.round(at('#horizon').right-at('#deskband').right),
+      document.elementFromPoint(side.left+side.width/2,side.top+side.height/2).closest('.appPane')?.dataset.slot,
+      Number(getComputedStyle(document.querySelector('.appPane[data-slot=side]')).zIndex) > 0]
+  })
+  assert.deepEqual(across,[0,'side',true])
+  // Dragging #sideGrip updates --mist in lockstep with the resized side panel.
+  const grip = await page.locator('#sideGrip').boundingBox()
+  await page.mouse.move(grip.x+grip.width/2,grip.y+100)
+  await page.mouse.down()
+  await page.mouse.move(grip.x-100,grip.y+100,{ steps:5 })
+  await page.mouse.up()
+  await page.waitForFunction(() => {
+    const s = document.getElementById('sideHead').getBoundingClientRect(), d = document.getElementById('deskband').getBoundingClientRect()
+    return Math.abs(parseFloat(document.getElementById('deskband').style.getPropertyValue('--mist')) - (d.right - s.left)) <= 2
+  })
+  await shot(page,'side-1440')
+  await page.locator('#hideSide').click()
+  // Opening the project right panel (#projectPanel) must keep #horizon full-width and mist over the panel seam.
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#layout.hasProjectPanel').waitFor()
+  await page.locator('#deskband[data-mist=right]').waitFor()
+  await page.waitForFunction(() => {
+    const h = document.getElementById('horizon').getBoundingClientRect(), d = document.getElementById('deskband').getBoundingClientRect()
+    const p = document.getElementById('projectPanel').getBoundingClientRect()
+    return Math.round(h.right - d.right) === 0 &&
+      Math.abs(parseFloat(document.getElementById('deskband').style.getPropertyValue('--mist')) - p.width) <= 2
+  })
+  await page.locator('#projectPanel button[aria-label*="收起"], #projectPanel button[title*="收起"], #projectPanel button[aria-label*="关闭"]').first().click()
+  await page.locator('#deskband[data-mist=false]').waitFor()
   await unfold(page,false)
   assert.deepEqual([installed(skills),installed(NOTES),installed(TASKS)],before)
 
@@ -254,51 +298,48 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
 })
 
 // Everything readable on the desk: inside it, apart from its neighbours, and against what is painted behind it.
-const readable = page => band(page).evaluate(desk => {
-  const bad = [], canvas = desk.querySelector('canvas'), g = canvas.getContext('2d'), frame = canvas.getBoundingClientRect()
-  const ratio = canvas.width/frame.width, box = desk.getBoundingClientRect()
-  const colour = text => { const n = text.match(/[\d.]+/g).map(Number);return text.startsWith('color(') ? [...n.slice(-4,-1).map(x => x*255),n.at(-1)] : [...n.slice(0,3),n[3] ?? 1] }
-  const over = (top,under) => under.map((x,i) => top[i]*top[3]+x*(1-top[3]))
-  const light = c => { const [r,g2,b] = c.map(x => (x /= 255) <= .04045 ? x/12.92 : ((x+.055)/1.055)**2.4);return .2126*r+.7152*g2+.0722*b }
-  const contrast = (a,b) => { const [x,y] = [light(a),light(b)].sort((p,q) => q-p);return (x+.05)/(y+.05) }
-  const seen = el => el.checkVisibility({ opacityProperty:true,visibilityProperty:true })
-  const texts = [...desk.querySelectorAll('span,b,small,p')].filter(el => seen(el) && [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim()))
-  const placed = []
-  for (const el of texts) {
-    const range = document.createRange()
-    range.selectNodeContents(el)
-    let r = range.getBoundingClientRect()
-    // A list that scrolls sideways may be cut at its own edge, never over something else.
-    for (let up = el.closest('.deskTiles,.deskNames,.deskCrew,.deskPeek,.truncate'); up; up = up.parentElement?.closest('.deskTiles,.deskNames,.deskCrew,.deskPeek,.truncate')) {
-      const clip = up.getBoundingClientRect()
-      const left = Math.max(r.left,clip.left), top = Math.max(r.top,clip.top)
-      const right = Math.min(r.right,clip.right), bottom = Math.min(r.bottom,clip.bottom)
-      r = new DOMRect(left,top,Math.max(0,right-left),Math.max(0,bottom-top))
+// D-123. The desk has no ground of its own, so what is behind the words is taken from the screen with the words hidden.
+async function readable(page) {
+  const hide = await page.addStyleTag({ content:'#deskband * { color:transparent !important;transition:none !important }' })
+  const screen = await page.screenshot({ clip:await band(page).boundingBox() })
+  await hide.evaluate(el => el.remove())
+  await band(page).evaluate(desk => desk.getAnimations({ subtree:true }).forEach(a => a instanceof CSSTransition && a.finish()))
+  return band(page).evaluate(async (desk,png) => {
+    const bad = [], frame = desk.getBoundingClientRect(), bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png),c => c.charCodeAt(0))],{ type:'image/png' }))
+    const g = new OffscreenCanvas(bitmap.width,bitmap.height).getContext('2d'), ratio = bitmap.width/frame.width
+    g.drawImage(bitmap,0,0)
+    const colour = text => { const n = text.match(/[\d.]+/g).map(Number);return text.startsWith('color(') ? [...n.slice(-4,-1).map(x => x*255),n.at(-1)] : [...n.slice(0,3),n[3] ?? 1] }
+    const over = (top,under) => under.map((x,i) => top[i]*top[3]+x*(1-top[3]))
+    const light = c => { const [r,g2,b] = c.map(x => (x /= 255) <= .04045 ? x/12.92 : ((x+.055)/1.055)**2.4);return .2126*r+.7152*g2+.0722*b }
+    const contrast = (a,b) => { const [x,y] = [light(a),light(b)].sort((p,q) => q-p);return (x+.05)/(y+.05) }
+    const seen = el => el.checkVisibility({ opacityProperty:true,visibilityProperty:true })
+    const texts = [...desk.querySelectorAll('span,b,small,p,i')].filter(el => seen(el) && [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim()))
+    const placed = []
+    for (const el of texts) {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      let r = range.getBoundingClientRect()
+      // A list that scrolls sideways may be cut at its own edge, never over something else.
+      for (let at = el;at !== desk;at = at.parentElement) {
+        if (!at.matches('.deskTiles,.deskNames,.deskCrew,.deskPeek,.truncate')) continue
+        const clip = at.getBoundingClientRect()
+        r = new DOMRect(Math.max(r.x,clip.x),Math.max(r.y,clip.y),Math.min(r.right,clip.right)-Math.max(r.x,clip.x),Math.min(r.bottom,clip.bottom)-Math.max(r.y,clip.y))
+      }
+      if (r.width < 2 || r.height < 4 || r.bottom > frame.bottom+1 && desk.dataset.open === 'false') continue
+      const label = el.textContent.trim().slice(0,12)
+      if (r.left < frame.left-1 || r.right > frame.right+1 || r.bottom > frame.bottom+1) bad.push('outside '+label)
+      for (const [name,b,owner] of placed) if (!owner.contains(el) && Math.min(r.right,b.right)-Math.max(r.left,b.left) > 1 && Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top) > 3) bad.push('overlap '+label+' / '+name)
+      placed.push([label,r,el])
+      const { data } = g.getImageData((r.x-frame.x)*ratio,(r.y-frame.y)*ratio,Math.max(1,r.width*ratio),Math.max(1,r.height*ratio)), under = [0,0,0]
+      for (let i = 0;i < data.length;i += 4) for (let k = 0;k < 3;k++) under[k] += data[i+k]/(data.length/4)
+      const c = contrast(over(colour(getComputedStyle(el).color),under),under)
+      if (c < 4.5) bad.push('faint '+label+' '+c.toFixed(1))
     }
-    if (r.width < 2 || r.height < 4 || r.bottom > box.bottom+1 && desk.dataset.open === 'false') continue
-    const label = el.textContent.trim().slice(0,12)
-    if (r.left < box.left-1 || r.right > box.right+1 || r.bottom > box.bottom+1) bad.push('outside '+label)
-    for (const [name,b,owner] of placed) if (!owner.contains(el) && Math.min(r.right,b.right)-Math.max(r.left,b.left) > 1 && Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top) > 3) bad.push('overlap '+label+' / '+name)
-    placed.push([label,r,el])
-    const x = Math.max(0,(r.x-frame.x)*ratio), y = Math.max(0,(r.y-frame.y)*ratio)
-    const { data } = g.getImageData(x,y,Math.max(1,r.width*ratio),Math.max(1,r.height*ratio)), mean = [0,0,0]
-    for (let i = 0;i < data.length;i += 4) for (let k = 0;k < 3;k++) mean[k] += data[i+k]/(data.length/4)
-    const faces = []
-    for (let up = el;up !== desk;up = up.parentElement) {
-      const style = getComputedStyle(up)
-      // 竹简的脸是渐变，取它中间那一段的颜色。
-      const face = style.backgroundImage.includes('gradient') && up.matches('.deskCrew,.deskTile') ? getComputedStyle(up).getPropertyValue('--slip').trim() : ''
-      if (face) { const probe = document.createElement('i');probe.style.color = face;desk.append(probe);faces.push(colour(getComputedStyle(probe).color));probe.remove() }
-      else faces.push(colour(style.backgroundColor))
-    }
-    const under = faces.reverse().reduce((base,face) => over(face,base),mean), ink = colour(getComputedStyle(el).color)
-    const c = contrast(over(ink,under),under)
-    if (c < 4.5) bad.push('faint '+label+' '+c.toFixed(1))
-  }
-  if (desk.scrollWidth > desk.clientWidth+1) bad.push('desk too wide')
-  if (document.documentElement.scrollWidth > innerWidth) bad.push('page too wide')
-  return bad
-})
+    if (desk.scrollWidth > desk.clientWidth+1) bad.push('desk too wide')
+    if (document.documentElement.scrollWidth > innerWidth) bad.push('page too wide')
+    return bad
+  },screen.toString('base64'))
+}
 
 test('S-52 / A-97 focus survives folding and resizing the desk style picker',async t => {
   const { launch } = await start(t)
@@ -317,15 +358,15 @@ test('S-52 / A-97 focus survives folding and resizing the desk style picker',asy
   await page.setViewportSize({ width:1024,height:720 })
   await page.locator('#deskPlace').press('Enter')
   const selected = page.locator('#deskStyles [role=radio]:focus[aria-checked=true]')
-  assert.equal(await selected.getAttribute('data-desk-style'),'lacquer')
+  assert.equal(await selected.getAttribute('data-desk-style'),'shore')
   assert.equal(await page.locator('#deskStyles [role=radio]').evaluateAll(items => items.filter(b => b.tabIndex === 0).length),1)
   await page.keyboard.press('ArrowUp')
-  await page.locator('#deskband[data-style=bamboo]').waitFor()
+  await page.locator('#deskband[data-style=glaze]').waitFor()
   assert.equal(await selected.getAttribute('tabindex'),'0')
   await page.setViewportSize({ width:320,height:300 })
   await page.waitForFunction(() => {
     const box = document.activeElement.getBoundingClientRect()
-    return document.activeElement.dataset.deskStyle === 'bamboo' &&
+    return document.activeElement.dataset.deskStyle === 'glaze' &&
       box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight - 12
   })
   await shot(page,'keyboard')
@@ -333,26 +374,35 @@ test('S-52 / A-97 focus survives folding and resizing the desk style picker',asy
   await page.locator('#deskPlace:focus').waitFor()
 })
 
-test('S-52 / A-97 five desk styles stay readable by day and night at every width',{ timeout:240000 },async t => {
+test('S-52 / A-97 both desk styles stay readable by day and night at every width',{ timeout:240000 },async t => {
   const { launch,errors,outside } = await start(t)
   const page = await launch()
   for (const name of ['随记','待办','Codex','Claude Code']) await install(page,name)
   await page.locator('#deskPlace').click()
   const styles = await page.locator('#deskStyles [data-desk-style]').evaluateAll(all => all.map(x => x.dataset.deskStyle))
-  assert.deepEqual(styles,['lacquer','water','scroll','stone','bamboo'])
+  assert.deepEqual(styles,['shore','glaze'])
   await page.keyboard.press('Escape')
   await settings(page,'appearance',at => at.locator('#themeDark').click())
+  // D-123. The owner changes the style in settings; the desk follows at once.
+  for (const to of ['glaze','shore']) {
+    await settings(page,'appearance',async at => {
+      await at.locator('[data-desk-style='+to+']').click()
+      await at.locator('[data-desk-style='+to+'][aria-checked=true]').waitFor()
+      await shot(page,'settings-'+to)
+    })
+    await page.locator('#deskband[data-style='+to+']').waitFor()
+  }
   await page.locator('#deskPlace').click()
   const popBg = await page.locator('#deskStyles').evaluate(el => getComputedStyle(el).backgroundColor)
   assert.notEqual(popBg,'rgb(255, 255, 255)','Dark mode #deskStyles popover must not render white')
   await page.keyboard.press('Escape')
-  // Bamboo crew card must not truncate "Longe Agent" at 1440px.
+  // The card of Agents must not truncate a name at 1440px.
   await page.locator('#deskPlace').click()
-  await page.locator('#deskStyles [data-desk-style=bamboo]').click()
-  await page.locator('#deskband[data-style=bamboo]').waitFor()
+  await page.locator('#deskStyles [data-desk-style=glaze]').click()
+  await page.locator('#deskband[data-style=glaze]').waitFor()
   await page.keyboard.press('Escape')
   const crewOverflow = await band(page).locator('.crewRow.lead .crewOpen .truncate').evaluate(el => el.scrollWidth - el.clientWidth)
-  assert.ok(crewOverflow <= 1,'Longe Agent should not truncate in bamboo mode at 1440px, overflow=' + crewOverflow)
+  assert.ok(crewOverflow <= 1,'Longe Agent should not truncate in glaze at 1440px, overflow=' + crewOverflow)
   // Shelf app follows Longe dark theme (not OS color scheme), and numeric text is never shown as empty.
   await tile(page,'随记').locator('.deskOpen').click()
   // D-18, R-46. Distinguish opening, the user's draft, the app's save receipt,
@@ -419,11 +469,11 @@ test('S-52 / A-97 five desk styles stay readable by day and night at every width
   assert.deepEqual(found,[])
   // Another window shows the same choice. An older one cannot put its own back, and a made-up one is refused.
   const { value:now } = await ask(page,'preferences')
-  assert.equal(now.deskStyle,'bamboo')
+  assert.equal(now.deskStyle,'glaze')
   const second = await launch()
-  assert.equal(await band(second).getAttribute('data-style'),'bamboo')
-  assert.notEqual((await ask(page,'preferences',{ revision:now.revision-1,deskStyle:'stone' })).status,200)
-  assert.notEqual((await ask(page,'preferences',{ revision:now.revision,deskStyle:'neon' })).status,200)
+  assert.equal(await band(second).getAttribute('data-style'),'glaze')
+  assert.notEqual((await ask(page,'preferences',{ revision:now.revision-1,deskStyle:'shore' })).status,200)
+  assert.notEqual((await ask(page,'preferences',{ revision:now.revision,deskStyle:'lacquer' })).status,200)
   assert.deepEqual((await ask(page,'preferences')).value,now)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
@@ -451,6 +501,8 @@ test('S-50 S-51 / A-98 A-99 taking an application apart, changing it and putting
   await closed(page)
   if (await page.locator('#library').isVisible()) await home(page)
   await tile(page,'待办').locator('.deskOpen').click()
+  await settled(page)
+  await app(page).getByText('已打开',{ exact:true }).waitFor()
   await app(page).getByLabel('新待办').fill('给客户回电话')
   await app(page).getByLabel('新待办').press('Enter')
   await app(page).getByText('已保存',{ exact:true }).waitFor()
@@ -636,6 +688,67 @@ test('S-53 / A-100 a thing done three times is offered once, on this computer on
   await rail(page).getByText('写周报，12月31日').waitFor()
   await unfold(page,true)
   assert.equal(await hint(page).count(),0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+test('S-49 / A-186 the desk counts conversations, never calls an Agent busy, and lists which ones',{ timeout:240000 },async t => {
+  const { launch,mode,errors,outside } = await start(t)
+  const page = await launch(), desk = app(page), work = () => crew(page,'Codex').locator('.deskTally')
+  await install(page,'Codex')
+  assert.equal(await band(page).locator('.deskTally').count(),0)
+  mode('codex','slow')
+  const begin = async text => {
+    await newWith(page,'Codex')
+    await desk.locator('#input').fill(text)
+    await desk.locator('#send:enabled').click()
+  }
+  await begin('慢慢看第一件')
+  await work().filter({ hasText:/^1 在做$/ }).waitFor()
+  // The same Agent takes a second one while the first goes on. Its name still starts a new conversation.
+  await begin('慢慢看第二件')
+  await work().filter({ hasText:/^2 在做$/ }).waitFor()
+  assert.equal(await crew(page,'Longe Agent').locator('.deskTally').count(),0)
+  assert.equal(await crew(page,'Codex').locator('.crewOpen').getAttribute('aria-label'),'和 Codex 开一段新会话')
+  // Shore crew row's overflow button sits in the gutter and never overlaps the first app tile.
+  await crew(page,'Codex').hover()
+  const crewGap = await page.evaluate(() => {
+    const m = document.querySelector('#deskband .crewRow:nth-child(2) .deskMore').getBoundingClientRect()
+    const t = document.querySelector('#deskband .deskTile')?.getBoundingClientRect()
+    return t ? Math.round(m.right - t.left) : 0
+  })
+  assert.ok(crewGap <= 0,'crew .deskMore should not overlap first app tile, overlap=' + crewGap)
+  await shot(page,'tally')
+  await work().click()
+  const items = page.getByRole('menuitem')
+  assert.deepEqual((await items.allInnerTexts()).map(x => x.trim()).sort(),['慢慢看第一件 · 未关联项目 · 在做','慢慢看第二件 · 未关联项目 · 在做'])
+  await shot(page,'tally-list')
+  await items.filter({ hasText:'第一件' }).click()
+  await desk.locator('#record').getByText('慢慢看第一件').waitFor()
+  // A conversation above is opaque, so the hills start behind mist and not at a straight cut.
+  assert.equal(await band(page).getAttribute('data-mist'),'true')
+  // Folded, one count for everybody, beside the Agents and not on any of them.
+  await unfold(page,false)
+  const line = band(page).locator('.deskNames>.deskTally')
+  assert.equal(await line.innerText(),'2 件在做')
+  assert.equal(await band(page).locator('.deskAgent small').count(),0)
+  await shot(page,'tally-line')
+  // At 320px folded with an active tally, the count compacts so "还有 N 款" never clips out of view.
+  await page.setViewportSize({ width:320,height:844 })
+  await page.waitForFunction(() => {
+    const names = document.querySelector('#deskband .deskNames'), left = names?.querySelector('.deskLeft')
+    return !!left && names.scrollWidth <= names.clientWidth + 1 &&
+      left.getBoundingClientRect().right <= names.getBoundingClientRect().right + 1
+  })
+  await page.setViewportSize({ width:1440,height:900 })
+  await line.filter({ hasText:/^2 件在做$/ }).waitFor()
+  await desk.getByRole('button',{ name:/停止/ }).first().click()
+  await line.filter({ hasText:/^1 件在做$/ }).waitFor()
+  // Only one left: the count goes straight to it.
+  await line.click()
+  await desk.locator('#record').getByText('慢慢看第二件').waitFor()
+  await desk.getByRole('button',{ name:/停止/ }).first().click()
+  await line.waitFor({ state:'detached' })
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

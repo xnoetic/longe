@@ -47,7 +47,7 @@
 | --- | --- | --- |
 | Desktop.PhotinoX、Longe.Desktop | PhotinoX 窗口、主菜单、目录选择、导航闸（`NavigationGate`）、单实例锁加本机套接字激活（`DesktopSingleInstance`）、有任务在跑时的关闭确认（`DesktopShutdownCoordinator`） | 不搬代码。取导航闸的判定和测试用例（4.3）、关停顺序的测试观察点（2.6）。关窗和退出的做法以本仓工作台 R-17 和 D-77 为准，不照搬旧仓。 |
 | Update、Update.Local、Longe.Updater | 带密钥环的签名清单、暂存、操作日志，以及独立的更新助手：等旧进程退出，原子交换安装目录，探测新版是否健康，不健康就自动换回旧版 | 换成 Sparkle 2，得到增量补丁和成熟的安装器，少维护一套代码。**代价是失去自动回滚**，见 6.3。 |
-| `workers/updates` | Cloudflare Worker 加私有 R2 桶：固定路由，发布前复核摘要，频道指针一次写入 | 不搬。保留「先传不可变制品，最后切指针」的发布顺序（6.4）。它现在还占着 `updates.xnoetic.com`，见 6.5。 |
+| `workers/updates` | Cloudflare Worker 加私有 R2 桶：固定路由，发布前复核摘要，频道指针一次写入 | 不搬。保留「先传不可变制品，最后切指针」的发布顺序（6.4）。它原来占着的 `updates.xnoetic.com` 已在 2026-12-31 连同 Worker 一起删掉（[D-126](../semantics/decisions.md)）。 |
 | `scripts/package-desktop.sh` | 打包、签名、公证，Bundle ID 是 `dev.longe.desktop` | 不搬。新包用新的 Bundle ID，两个应用可以并存，互不接管数据（D-1）。 |
 
 把这几项从「最好搬」改判为不搬，按 D-55 的先例要所有者同意，列在第 9 节第 4 条。
@@ -462,7 +462,7 @@ https://<更新源域名>/longe/macos/
 └── x64/                                   # 以后补 Intel 时按同样的结构
 ```
 
-- **域名现在不空。**评审时（2026-12-17）`https://updates.xnoetic.com/` 由旧仓的更新 Worker 应答：返回它的 JSON 404，响应头里有 `X-Tether-Update-Signature`。`/longe/macos/arm64/appcast.xml` 同样落到这个 Worker 上。旧 Worker 是以自定义域名的方式绑了整个主机名，同一个主机名不能再这样绑给 R2 桶，所以把 R2 直接挂到 `updates.xnoetic.com` 现在做不到。旧客户端的 `stable` 清单返回 404，看不到已发布的旧版本。D-7 写了旧站的发布授权不沿用到新仓库。几种做法列在第 9 节第 5 条。
+- **域名用新的。**更新源用新子域名 `longe-updates.xnoetic.com`，直接绑公开的 R2 桶（[D-103](../semantics/decisions.md)）。评审时（2026-12-17）`updates.xnoetic.com` 被旧仓的更新 Worker 以自定义域名占着，不能再绑给 R2；旧客户端的 `stable` 清单当时就返回 404，看不到已发布的旧版本。这个 Worker 和域名已在 2026-12-31 删掉（D-126）。D-7 写了旧站的发布授权不沿用到新仓库。几种做法列在第 9 节第 5 条。
 - GitHub Releases：仓库是公开的，可以当存档和首次下载页。
 - 国内网络下 Cloudflare 和 GitHub 的下载速度没有测。更新包的完整性靠签名，不靠来源，以后加镜像不影响安全。
 
@@ -500,7 +500,7 @@ XP 的第 ⑨ 项和交付规范是按服务端产品写的（镜像、演示实
 | --- | --- |
 | 新版 Host 起不来，用户回不到旧版 | 6.3：档案兼容规则、分阶段放量、撤回演练。要不要自动回退待裁定。 |
 | EdDSA 私钥只存一处 | 6.2：离线备份。 |
-| 更新域名被旧 Worker 占着 | 6.5，待裁定。 |
+| 更新域名被旧 Worker 占着 | 已解决：更新源用新子域名（D-103），旧 Worker 已删（D-126）。 |
 | 没有 Xcode | 工程只依赖 `swift build`。界面自动化和 Instruments 用不了，界面核对靠真机逐项看和系统自带的工具。 |
 | 只有 macOS 27 的机器 | 更低版本上的行为写「未验证」。最低版本待裁定。 |
 | 外壳崩溃连带停掉任务 | 2.3 第 4 条写明的代价。外壳保持很薄；崩溃后任务的状态按现有的会话恢复处理。 |
