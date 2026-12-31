@@ -2,6 +2,7 @@
 // Strictly offline, zero external network requests, every worker round-trip <= 64 KiB UTF-8 JSON.
 const Almanac = globalThis.LongeAlmanac
 const Scenes = globalThis.LongeCalendarScenes
+const Controls = globalThis.LongeCalendarControls
 const CHUNK_BUDGET = 32 * 1024
 
 const MOODS = [
@@ -11,9 +12,10 @@ const MOODS = [
   ['tired', '疲惫'],
   ['reflective', '沉思']
 ]
-const RECUR_LABELS = {
-  none: '单次', daily: '每天', weekly: '每周', monthly: '每月', yearly: '每年', lunar_yearly: '农历每年'
-}
+const RECUR = [
+  ['none', '单次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['yearly', '每年'], ['lunar_yearly', '农历每年']
+]
+const RECUR_LABELS = Object.fromEntries(RECUR)
 const CAT_LABELS = { preference: '偏好', context: '背景', lesson: '经验', status: '状态' }
 
 const $ = id => document.getElementById(id)
@@ -23,6 +25,36 @@ const node = (tag, text, cls) => {
   if (cls) el.className = cls
   return el
 }
+const button = (text, cls, onclick) => {
+  const b = node('button', text, cls)
+  b.type = 'button'
+  b.onclick = onclick
+  return b
+}
+const iconButton = (name, label, cls, onclick) => {
+  const b = button(null, 'mini' + (cls ? ' ' + cls : ''), onclick)
+  b.append(Controls.icon(name))
+  b.setAttribute('aria-label', label)
+  b.dataset.tip = label.replace(/：.*$/s, '')
+  return b
+}
+const bead = kind => node('i', null, 'bead ' + kind)
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+const isDark = () => document.documentElement.dataset.theme === 'dark'
+const shiftDate = (ds, by) => {
+  const p = Almanac.parseDateStr(ds), to = new Date(p.year, p.month - 1, p.day + by)
+  return Almanac.formatDate(to.getFullYear(), to.getMonth() + 1, to.getDate())
+}
+// 列表重排以后，焦点留在原来那一条上
+const keepFocus = (box, render) => {
+  const from = box.contains(document.activeElement) ? document.activeElement : null, id = from?.closest('[data-id]')?.dataset.id
+  render()
+  if (!id || box.contains(document.activeElement)) return
+  const row = box.querySelector(`[data-id="${CSS.escape(id)}"]`)
+  ;(row?.matches(from.localName) ? row : row?.querySelector(from.localName))?.focus({ preventScroll: true })
+}
+// 重放一次轻动画：换内容时用，减少动态效果时由样式退成淡入
+const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls) }
 
 let revision = 0
 let dayRevision = 0 // 草稿所依据的版本
@@ -51,10 +83,21 @@ let draftTags = []
 let draftMood = ''
 let draftSensitivity = 'public'
 
+let statusTimer = 0
 function setStatus(text, kind = '') {
   const el = $('statusLine')
   el.textContent = text || ''
   el.className = 'statusLine' + (kind ? ' ' + kind : '')
+  clearTimeout(statusTimer)
+  // 做成了的提示过一会儿自己退下，没做成的一直留着
+  if (kind === 'ok') statusTimer = setTimeout(() => { if (el.classList.contains('ok')) setStatus('') }, 6000)
+}
+
+// 没存下来的原因挨着「保存」说。用户已经知道会盖掉别处的内容时，按钮也照实写
+function noteSave(text = '') {
+  $('saveNoteText').textContent = text
+  $('saveNote').hidden = !text
+  $('saveDayBtn').textContent = overwriteKey ? '覆盖保存' : '保存'
 }
 
 function explainError(err) {
@@ -62,7 +105,7 @@ function explainError(err) {
   const map = {
     STORAGE_PAUSED: '磁盘空间不足，当前仅可浏览，暂不能保存。',
     STALE: '内容刚在别处更新过，请再试一次。',
-    CONFLICT: '这一天已在别处改过，草稿还在。再按一次保存会覆盖别处的改动。',
+    CONFLICT: '这一天已在别处改过，草稿还在。再保存一次会盖掉别处的改动。',
     CONFLICT_LEAVING: '这一天已在别处改过。请先保存或放弃草稿，再换日期。',
     INBOX_FULL: '待收提醒已满 50 条，请先处理已有条目。',
     PROVIDER_STOPPED: '日历后台程序未就绪，请稍后重试。',
@@ -87,7 +130,8 @@ function isDirty() {
     $('journalBody').value !== savedSnapshot.body ||
     draftMood !== savedSnapshot.mood ||
     draftSensitivity !== savedSnapshot.sensitivity ||
-    JSON.stringify(draftTags) !== JSON.stringify(savedSnapshot.tags)
+    JSON.stringify(draftTags) !== JSON.stringify(savedSnapshot.tags) ||
+    !!$('tagInput').value.trim() // 写了还没按回车的标签
 }
 
 // 换日期还没读完时，编辑区里仍是上一天，先不让写。
@@ -95,77 +139,221 @@ const locked = () => loadedDate !== selectedDate
 
 function lockEditor() {
   $('dayTitleInput').readOnly = $('journalBody').readOnly = locked()
+  // 右栏这时列的也还是上一天的，先点不动，免得勾错一天
+  $('dayRemList').inert = $('momentList').inert = locked()
 }
 
 function updateSaveBtn() {
   $('saveDayBtn').disabled = busy || locked() || !isDirty() || window.Longe.signal.aborted
-  $('journalChars').textContent = `${$('journalBody').value.length} 字`
+  const n = $('journalBody').value.length
+  $('journalChars').textContent = n ? `${n} 字` : ''
+}
+
+// ---- 当天：题款与岁时画景 ----
+
+let paintedScene = '', paintedSize = ''
+function paintHead() {
+  const canvas = $('sceneCanvas'), ghost = $('sceneGhost'), words = $('inscription'), info = Almanac.dayInfo(selectedDate)
+  const w = canvas.clientWidth, h = canvas.clientHeight
+  if (!w || !h) return
+  // 字写到哪里，画就从哪里往右才显出来：题款底下永远是净的瓷面
+  $('sceneBanner').style.setProperty('--clear', words.offsetLeft + words.scrollWidth + 6 + 'px')
+  const scene = `${info.scene.key}:${info.scene.termIndex}:${isDark()}`, size = `${w}x${h}`
+  if (scene === paintedScene && size === paintedSize) return
+  if (paintedScene && scene !== paintedScene && !calm()) {
+    ghost.width = canvas.width
+    ghost.height = canvas.height
+    ghost.getContext('2d').drawImage(canvas, 0, 0)
+    const fade = { duration: 240, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], fade)
+    canvas.animate([{ opacity: 0 }, { opacity: 1 }], fade)
+  }
+  // 构图的留白只跟版式走，按两位数的日子算：同一节气里先看哪天、后看哪天，都是同一幅
+  const quiet = Math.min(.56, (words.offsetLeft + parseFloat(getComputedStyle($('bigDay')).fontSize) * 1.24 + 102) / w)
+  Scenes.paintScene(canvas, info.scene, isDark(), { quiet, width: w, height: h })
+  paintedScene = scene
+  paintedSize = size
 }
 
 function renderBanner() {
   const info = Almanac.dayInfo(selectedDate)
   if (!info) return
-  $('sceneDate').textContent = `${info.year} 年 ${info.month} 月 ${info.day} 日 · ${info.weekdayText}`
+  const rest = { off: '放假', work: '调休上班' }[info.statutory] || ''
+  const full = `${info.year} 年 ${info.month} 月 ${info.day} 日 ${info.weekdayText}${rest ? '，' + rest : ''}`
+  const moved = $('sceneDate').textContent && $('sceneDate').textContent !== full
+  $('sceneDate').textContent = full
+  $('bigDay').textContent = String(info.day)
+  $('bigWeekday').textContent = info.weekdayText
+  const thisYear = info.date.slice(0, 4) === Almanac.todayStr().slice(0, 4)
+  $('bigMonth').textContent = `${thisYear ? '' : `${info.year} 年 `}${info.month} 月${rest ? ' · ' + rest : ''}`
+  // 印只在交节那天和节日盖
   const seal = $('sceneSeal')
+  seal.hidden = !info.scene.isHoliday && !info.term.isTermDay
   seal.textContent = info.scene.badge
-  seal.className = 'sceneSeal' + (info.scene.isHoliday ? '' : ' termSeal')
-  $('sceneLunar').textContent = info.lunar ? `${info.lunar.fullLabel}（${info.lunar.zodiac}年）` : ''
-  $('sceneTerm').textContent = `${info.term.name} · ${info.term.pentadLabel} · ${info.term.pentadName}` +
-    (info.statutory === 'off' ? ' · 法定节假日' : info.statutory === 'work' ? ' · 调休上班' : '')
+  seal.className = 'seal' + (info.scene.isHoliday ? ' holiday' : '')
+  $('sceneLunar').textContent = info.lunar?.fullLabel || ''
+  $('sceneTerm').textContent = `${info.term.name}${info.term.pentadLabel} · ${info.term.pentadName}`
   $('sceneNote').textContent = info.scene.note || ''
-  const dark = document.documentElement.dataset.theme === 'dark'
-  Scenes.paintScene($('sceneCanvas'), info.scene, dark)
+  if (moved) replay($('inscription'), 'develop')
+  paintHead()
+}
+
+// ---- 月历与这一周 ----
+
+const plate = $('monthPlate'), grid = $('daysGrid'), keycap = node('span', null, 'keycap off')
+keycap.setAttribute('aria-hidden', 'true')
+grid.append(keycap)
+let cells = [], cellButtons = [], gridKey = ''
+let span = 'month', weekLine = 0
+const nearDays = new Map() // 月历两头露出来的邻月日子
+const dayMeta = date => monthDaysMap.get(date) || nearDays.get(date)
+const hasLogOn = meta => !!(meta && (meta.hasBody || meta.momentCount > 0))
+// 每天都有的提醒不在月历上打记号，否则每一格都一样
+const remindersOn = cell => allReminders.filter(r => r.status === 'active' && r.recurrence !== 'daily' && reminderMatchesCell(r, cell))
+
+function buildCell(c) {
+  const btn = button(null, 'dayCell', () => selectDate(c.date))
+  btn.dataset.date = c.date
+  btn.tabIndex = -1
+  return btn
+}
+
+function fillCell(btn, c, today) {
+  const meta = dayMeta(c.date), heat = yearHeatmapMap.get(c.date)
+  const log = hasLogOn(meta) || !!heat, mem = !!(meta && meta.memoryLinkCount > 0) || !!heat?.mem, rems = remindersOn(c), rem = rems.length
+  const chosen = c.date === selectedDate
+  btn.className = 'dayCell' + (c.inMonth ? '' : ' outside') + (c.date === today ? ' today' : '') + (chosen ? ' selected' : '')
+  btn.setAttribute('aria-label', [
+    `${c.month} 月 ${c.day} 日`, c.date === today ? '今天' : '', c.festival || (c.lunar ? c.lunar.monthText + c.lunar.dayText : ''),
+    c.statutory === 'off' ? '休' : c.statutory === 'work' ? '调休上班' : '',
+    log ? '有日志' : '', rem ? `${rem} 项提醒` : '', mem ? '已入记忆' : ''
+  ].filter(Boolean).join('，'))
+  if (chosen) btn.setAttribute('aria-current', 'date')
+  else btn.removeAttribute('aria-current')
+  // 指到有记号的日子，说清楚那天有什么
+  const holds = [meta?.title || (log ? '有日志' : ''), ...rems.slice(0, 3).map(r => r.title), rem > 3 ? `另有 ${rem - 3} 项提醒` : '', mem ? '已入记忆' : ''].filter(Boolean)
+  if (holds.length && !chosen) btn.dataset.tip = holds.join(' · ')
+  else delete btn.dataset.tip
+  const num = node('span', String(c.day), 'dayNum'), parts = [num]
+  const plain = c.cellLabelKind === 'lunar'
+  parts.push(node('span', c.inMonth || !plain ? c.cellLabel : '\u00a0', 'daySub' + (plain ? '' : ' ' + c.cellLabelKind)))
+  const beads = node('span', null, 'beads')
+  if (log) beads.append(bead('log'))
+  if (rem) beads.append(bead('rem'))
+  parts.push(beads)
+  if (c.statutory) num.append(node('span', c.statutory === 'off' ? '休' : '班', 'restMark' + (c.statutory === 'work' ? ' work' : '')))
+  // 没变的格子不重画：后台刷新时，正按下去的那一下才不会落空
+  const face = btn.cloneNode(false)
+  face.append(...parts)
+  if (!btn.isEqualNode(face)) btn.replaceChildren(...parts)
 }
 
 function renderMonthGrid() {
   $('monthTitle').textContent = `${viewYear} 年 ${viewMonth} 月`
-  const grid = $('daysGrid')
-  grid.replaceChildren()
-  const today = Almanac.todayStr()
-  const cells = Almanac.monthGrid(viewYear, viewMonth)
-
-  // Map reminders matching each visible cell date
-  const remDates = new Set()
-  for (const c of cells) {
-    if (allReminders.some(r => r.status === 'active' && reminderMatchesCell(r, c))) remDates.add(c.date)
+  const today = Almanac.todayStr(), key = `${viewYear}-${viewMonth}`, turned = key !== gridKey
+  if (turned) {
+    cells = Almanac.monthGrid(viewYear, viewMonth)
+    for (const b of cellButtons) b.remove()
+    cellButtons = cells.map(buildCell)
+    grid.append(...cellButtons)
+    plate.style.setProperty('--rows', cells.length / 7)
+    if (gridKey) replay(grid, 'settle')
+    gridKey = key
   }
+  cells.forEach((c, i) => fillCell(cellButtons[i], c, today))
 
-  for (const c of cells) {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'dayCell' +
-      (c.inMonth ? '' : ' outside') +
-      (c.date === today ? ' today' : '') +
-      (c.date === selectedDate ? ' selected' : '')
-    btn.dataset.date = c.date
-    btn.setAttribute('aria-label', `${c.date} ${c.lunar ? c.lunar.monthText + c.lunar.dayText : ''} ${c.festival || ''}`.trim())
-    if (c.date === selectedDate) btn.setAttribute('aria-current', 'date')
+  // 键帽滑到所选的那天；翻了月就直接落位
+  const at = cells.findIndex(c => c.date === selectedDate)
+  keycap.classList.toggle('still', turned || keycap.classList.contains('off'))
+  keycap.classList.toggle('off', at < 0)
+  if (at >= 0) {
+    keycap.style.setProperty('--col', at % 7)
+    keycap.style.setProperty('--line', Math.floor(at / 7))
+    weekLine = Math.floor(at / 7)
+  } else if (turned) weekLine = 0
+  void keycap.offsetWidth
+  keycap.classList.remove('still')
+  const stop = cellButtons.includes(document.activeElement) ? cellButtons.indexOf(document.activeElement) : at >= 0 ? at : cells.findIndex(c => c.inMonth)
+  cellButtons.forEach((b, i) => { b.tabIndex = i === stop ? 0 : -1 })
+  renderWeek()
+}
 
-    if (c.statutory === 'off' || c.statutory === 'work') {
-      btn.append(node('span', c.statutory === 'off' ? '休' : '班', 'statBadge ' + c.statutory))
-    }
-    btn.append(node('span', String(c.day), 'dayNum'))
-    btn.append(node('span', c.cellLabel, 'daySub' + (c.cellLabelKind !== 'lunar' ? ' ' + c.cellLabelKind : '')))
-
-    const meta = monthDaysMap.get(c.date)
-    const hasLog = !!(meta && (meta.hasBody || meta.momentCount > 0))
-    const hasMem = !!(meta && meta.memoryLinkCount > 0)
-    const hasRem = remDates.has(c.date)
-    if (hasLog || hasRem || hasMem) {
-      const dots = node('span', null, 'dayDots')
-      if (hasLog) dots.append(node('span', null, 'dot log'))
-      if (hasRem) dots.append(node('span', null, 'dot rem'))
-      if (hasMem) dots.append(node('span', null, 'dot mem'))
-      btn.append(dots)
-    }
-
-    btn.onclick = () => selectDate(c.date)
-    grid.append(btn)
+function renderWeek() {
+  if (!cells.length) return
+  plate.style.setProperty('--line', weekLine)
+  const weekly = span === 'week'
+  cellButtons.forEach((b, i) => { b.inert = weekly && Math.floor(i / 7) !== weekLine })
+  // 只列有内容的日子，没写的那几天在上面的日期里点
+  const week = cells.slice(weekLine * 7, weekLine * 7 + 7), today = Almanac.todayStr()
+  // 已经停在今天，就不用「今天」这一枚
+  $('todayBtn').hidden = selectedDate === today && today.startsWith(`${viewYear}-${String(viewMonth).padStart(2, '0')}`) && (!weekly || week.some(c => c.date === today))
+  const rows = week.filter(c => hasLogOn(dayMeta(c.date)) || remindersOn(c).length)
+  const list = $('weekList'), top = list.dataset.week === week[0].date ? list.scrollTop : 0
+  list.dataset.week = week[0].date
+  keepFocus(list, () => list.replaceChildren(...rows.map(c => {
+    const meta = dayMeta(c.date), rems = remindersOn(c)
+    const row = button(null, 'weekDay', () => selectDate(c.date))
+    row.dataset.id = c.date
+    if (c.date === selectedDate) row.setAttribute('aria-current', 'date')
+    const said = meta?.title || meta?.excerpt?.split('\n')[0] || (meta?.momentCount ? `${meta.momentCount} 条闪念` : '')
+    row.append(node('span', `${c.weekdayText.replace('星期', '周')} ${c.day}`, 'wd'), node('span', said || rems.map(r => r.title).join('、'), 'what' + (said ? '' : ' soft')))
+    return row
+  })))
+  if (!rows.length) list.append(node('p', '这一周还没有记录。', 'weekNone'))
+  // 选中的那天始终露在外面，不落进底边的淡出里
+  list.scrollTop = top
+  const here = list.querySelector('[aria-current]')
+  if (here && list.clientHeight) {
+    const box = list.getBoundingClientRect(), row = here.getBoundingClientRect(), under = row.bottom + 26 - box.bottom
+    list.scrollTop += under > 0 ? under : Math.min(0, row.top - box.top)
   }
+  void loadNearDays(week)
+}
 
-  $('statDays').textContent = String(stats.totalDaysWithLogs || 0)
-  $('statMoments').textContent = String(stats.totalMoments || 0)
-  $('statMemories').textContent = String(stats.totalMemoryLinks || 0)
+// 一周跨月时要列出邻月那几天写了什么；跨年的那几天，当年的年图里没有，也从这里补上记号
+const nearRead = new Map()
+async function loadNearDays(week) {
+  if (window.Longe.checking) return
+  const near = [...($('weekList').offsetHeight ? week : []), ...cells.filter(c => c.year !== viewYear)].filter(c => c.year !== viewYear || c.month !== viewMonth)
+  for (const month of new Set(near.map(c => c.date.slice(0, 7)))) {
+    const seen = revision
+    if (nearRead.get(month) === seen) continue
+    nearRead.set(month, seen)
+    try {
+      const res = await ask('state', { year: +month.slice(0, 4), month: +month.slice(5) })
+      if (nearRead.get(month) !== seen) continue
+      for (const date of nearDays.keys()) if (date.startsWith(month)) nearDays.delete(date)
+      for (const d of res.monthDays || []) nearDays.set(d.date, d)
+      const today = Almanac.todayStr()
+      cells.forEach((c, i) => fillCell(cellButtons[i], c, today))
+      renderWeek()
+    } catch { nearRead.delete(month) } // 旁边那几天只是参考，读不到就留空，下次再试
+  }
+}
+
+let morphTimer = 0
+function setSpan(next, instant = false) {
+  span = next
+  $('spanBtn').setAttribute('aria-expanded', String(next === 'month'))
+  $('spanBtn').firstElementChild.textContent = next === 'week' ? '展开整月' : '收成一周'
+  for (const [id, text] of [['prevMonthBtn', next === 'week' ? '上一周' : '上一月'], ['nextMonthBtn', next === 'week' ? '下一周' : '下一月']]) {
+    $(id).setAttribute('aria-label', text)
+    $(id).dataset.tip = text
+  }
+  clearTimeout(morphTimer)
+  plate.classList.toggle('morph', !instant)
+  if (!instant) morphTimer = setTimeout(() => plate.classList.remove('morph'), 320)
+  plate.dataset.span = next
+  renderWeek()
+}
+
+async function stepWeek(dir) {
+  const monday = shiftDate(cells[weekLine * 7].date, 7 * dir), mid = Almanac.parseDateStr(shiftDate(monday, 3))
+  if (mid.year < 2000 || mid.year > 2050) return
+  if (mid.year !== viewYear || mid.month !== viewMonth) await browseMonth(mid.year, mid.month)
+  const i = cells.findIndex(c => c.date === monday)
+  weekLine = i < 0 ? 0 : i / 7
+  renderWeek()
 }
 
 function reminderMatchesCell(r, cell) {
@@ -192,307 +380,360 @@ function reminderMatchesCell(r, cell) {
   return false
 }
 
-function renderInboxInto(container, items) {
-  container.replaceChildren()
-  for (const r of items) {
-    const box = node('div', null, 'inboxItem')
-    box.append(node('div', r.title, 'inboxItemTitle'))
-    const meta = [
-      r.date + (r.time ? ' ' + r.time : ' 全天'),
-      r.recurrence && r.recurrence !== 'none' ? RECUR_LABELS[r.recurrence] || r.recurrence : '',
-      r.sourceLabel || 'Agent 提议'
-    ].filter(Boolean).join(' · ')
-    box.append(node('div', meta, 'inboxItemMeta'))
-    if (r.notes) box.append(node('div', r.notes, 'inboxItemMeta'))
-    const acts = node('div', null, 'inboxActions')
-    const acceptBtn = node('button', '收下', 'primary')
-    acceptBtn.type = 'button'
-    acceptBtn.onclick = () => resolveInbox(r.id, 'accept')
-    const dismissBtn = node('button', '忽略', 'quiet')
-    dismissBtn.type = 'button'
-    dismissBtn.onclick = () => resolveInbox(r.id, 'dismiss')
-    acts.append(acceptBtn, dismissBtn)
-    if (r.sessionPointer && r.sessionPointer.startsWith('longe://session/')) {
-      const sid = r.sessionPointer.slice('longe://session/'.length)
-      const jumpBtn = node('button', '回原会话', 'quiet')
-      jumpBtn.type = 'button'
-      jumpBtn.onclick = () => window.Longe.calendarOpenSession(sid).catch(() => {})
-      acts.append(jumpBtn)
-    }
-    box.append(acts)
-    container.append(box)
-  }
+// ---- 待收提醒 ----
+
+const sessionOf = r => r.sessionPointer?.startsWith('longe://session/') ? r.sessionPointer.slice('longe://session/'.length) : ''
+const openSession = id => window.Longe.calendarOpenSession(id).catch(() => {})
+
+function inboxRows(items) {
+  return items.map(r => {
+    const box = node('div', null, 'inboxItem'), acts = node('div', null, 'inboxActs'), sid = sessionOf(r)
+    const when = r.recurrence && r.recurrence !== 'none' ? repeatText(r) : nearDate(r.date), meta = node('div', null, 'inboxMeta num')
+    for (const piece of [`${when} ${r.time || '全天'}`, ...(r.sourceLabel || 'Agent 提议').split(' · '), r.notes]) if (piece) meta.append(node('span', piece))
+    if (sid) acts.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
+    acts.append(button('收下', 'btn', () => resolveInbox(r.id, 'accept')), iconButton('close', '忽略：' + r.title, '', () => resolveInbox(r.id, 'dismiss')))
+    box.append(
+      node('div', r.title, 'inboxTitle'),
+      meta,
+      acts)
+    return box
+  })
 }
 
 function renderInbox() {
   const n = pendingReminders.length
-  $('inboxCard').hidden = n === 0
-  $('allInboxPanel').hidden = n === 0
-  $('inboxCount').textContent = String(n)
-  $('remTabBadge').textContent = n > 0 ? ` (${n})` : ''
-  if (n > 0) {
-    renderInboxInto($('inboxList'), pendingReminders)
-    renderInboxInto($('allInboxList'), pendingReminders)
-  }
+  $('inboxStrip').hidden = $('allInboxPanel').hidden = $('remTabBadge').hidden = n === 0
+  $('remTabBadge').textContent = String(n)
+  $('inboxCount').textContent = `${n} 条提醒待收`
+  $('inboxFirst').textContent = pendingReminders[0]?.title || ''
+  $('tabReminders').setAttribute('aria-label', n ? `提醒，${n} 条待收` : '提醒')
+  $('allInboxList').replaceChildren(...inboxRows(pendingReminders))
+  placeTabs()
 }
 
-function renderMoodAndTags() {
-  const mg = $('moodGroup')
-  mg.replaceChildren()
-  for (const [key, label] of MOODS) {
-    const b = node('button', label, 'moodBtn')
-    b.type = 'button'
-    b.setAttribute('aria-pressed', String(draftMood === key))
-    b.onclick = () => {
-      if (locked()) return
-      draftMood = draftMood === key ? '' : key
-      renderMoodAndTags()
-      updateSaveBtn()
-    }
-    mg.append(b)
+// ---- 状态、密级与标签 ----
+
+const glaze = key => {
+  const drop = bead(key ? 'log' : 'none')
+  if (key) drop.style.setProperty('--bead', `var(--glaze-${key})`)
+  return drop
+}
+const setMood = Controls.chooser($('moodBtn'), [['', '不记', '状态'], ...MOODS], {
+  mark: glaze,
+  align: 'start',
+  onPick: key => {
+    if (locked()) return
+    draftMood = key
+    renderMoodAndTags()
+    updateSaveBtn()
   }
+})
 
-  const lock = $('sensitivityBtn')
-  const isSecret = draftSensitivity === 'secret'
-  lock.setAttribute('aria-pressed', String(isSecret))
-  lock.textContent = isSecret ? '仅本机 · 云模型不可读' : '公开 · 允许模型回查'
+function renderMoodAndTags() {
+  setMood(draftMood)
+  $('moodBtn').firstElementChild.style.setProperty('--bead', `var(--glaze-${draftMood})`)
 
-  const tl = $('tagList')
-  tl.replaceChildren()
-  for (const t of draftTags) {
+  const lock = $('sensitivityBtn'), secret = draftSensitivity === 'secret'
+  lock.setAttribute('aria-pressed', String(secret))
+  lock.setAttribute('aria-label', '仅本机')
+  lock.replaceChildren(Controls.icon(secret ? 'lock' : 'open'), secret ? '仅本机' : '')
+  lock.dataset.tip = secret ? '外部云模型读不到这一天' : '已授权的模型可以按需读到这一天，点一下改成仅本机'
+
+  $('tagList').replaceChildren(...draftTags.map(t => {
     const chip = node('span', null, 'tagChip')
-    chip.append(node('span', '#' + t))
-    const rm = node('button', '×')
-    rm.type = 'button'
-    rm.setAttribute('aria-label', '移除标签 ' + t)
-    rm.onclick = () => {
+    chip.append(node('span', '#'), node('b', t), iconButton('close', '移除标签：' + t, '', () => {
       if (locked()) return
       draftTags = draftTags.filter(x => x !== t)
       renderMoodAndTags()
       updateSaveBtn()
-    }
-    chip.append(rm)
-    tl.append(chip)
+    }))
+    return chip
+  }))
+  fitTags()
+}
+
+function fitTags() {
+  const wrap = $('tagWrap'), input = $('tagInput'), chips = [...$('tagList').children], open = wrap.contains(document.activeElement)
+  wrap.classList.toggle('open', open)
+  for (const chip of chips) chip.hidden = false
+  input.placeholder = !chips.length ? '添加标签' : open ? '添加' : '+'
+  if (open || !wrap.clientHeight) return
+  const spills = () => input.getBoundingClientRect().bottom > wrap.getBoundingClientRect().bottom + 1
+  for (let n = 1; n < chips.length && spills(); n++) {
+    chips[chips.length - n].hidden = true
+    input.placeholder = `+${n}`
   }
 }
+
+// ---- 提醒 ----
 
 const isDoneHere = r => r.occurrenceDone ?? r.status === 'done'
 
-function buildReminderRow(r, showDate = false) {
+function nearDate(ds) {
+  const today = Almanac.todayStr()
+  const near = { [today]: '今天', [shiftDate(today, 1)]: '明天', [shiftDate(today, 2)]: '后天', [shiftDate(today, -1)]: '昨天' }[ds]
+  if (near) return near
+  const info = Almanac.dayInfo(ds)
+  if (!info) return ds
+  // 半年以内的日子不写年份
+  const year = ds > shiftDate(today, -184) && ds < shiftDate(today, 184) ? '' : `${info.year} 年 `
+  return `${year}${info.month} 月 ${info.day} 日 ${info.weekdayText.replace('星期', '周')}`
+}
+
+function repeatText(r) {
+  const info = Almanac.dayInfo(r.date)
+  if (!info) return RECUR_LABELS[r.recurrence] || r.recurrence
+  return {
+    daily: '每天', weekly: '每' + info.weekdayText.replace('星期', '周'), monthly: `每月 ${info.day} 日`, yearly: `每年 ${info.month} 月 ${info.day} 日`,
+    lunar_yearly: info.lunar ? `农历每年${info.lunar.monthText}${info.lunar.dayText}` : '农历每年'
+  }[r.recurrence] || r.recurrence
+}
+
+function buildReminderRow(r, showDate = false, dateSaid = false) {
   const repeats = !!r.recurrence && r.recurrence !== 'none'
   const done = showDate ? r.status === 'done' : isDoneHere(r)
   const row = node('div', null, 'remRow' + (done ? ' done' : ''))
+  row.dataset.id = r.id
   const cb = document.createElement('input')
   cb.type = 'checkbox'
   cb.checked = done
-  cb.title = !repeats ? (done ? '标为未完成' : '标为已完成')
+  const action = !repeats ? (done ? '标为未完成' : '标为已完成')
     : showDate ? (done ? '恢复整条重复提醒' : '结束整条重复提醒')
     : r.status === 'done' ? '整条重复提醒已结束，可在「提醒」里恢复' : done ? '标为当天未完成' : '标为当天已完成，以后照常提醒'
-  cb.setAttribute('aria-label', `${cb.title}：${r.title}`)
+  cb.dataset.tip = action
+  cb.setAttribute('aria-label', `${action}：${r.title}`)
   cb.disabled = !showDate && repeats && r.status === 'done'
   cb.onchange = () => showDate ? toggleReminderDone(r) : toggleOccurrence(r)
 
-  const main = node('div', null, 'remMain')
+  // 当天只写标题和时刻，来源和备注指到时再说；「提醒」里照实写全
+  const main = node('div'), facts = [r.source === 'agent' ? r.sourceLabel || 'Agent' : '', r.notes].filter(Boolean)
   main.append(node('div', r.title, 'remTitle'))
-  const meta = node('div', null, 'remMeta')
-  if (showDate) meta.append(node('span', r.date))
-  meta.append(node('span', r.time || '全天'))
-  if (r.recurrence && r.recurrence !== 'none') meta.append(node('span', RECUR_LABELS[r.recurrence] || r.recurrence, 'pill'))
-  if (r.source === 'agent') meta.append(node('span', r.sourceLabel || 'Agent', 'pill agent'))
-  if (r.notes) meta.append(node('span', r.notes))
-  main.append(meta)
-
-  const ops = node('div', null, 'remRowActions')
-  if (r.sessionPointer && r.sessionPointer.startsWith('longe://session/')) {
-    const sid = r.sessionPointer.slice('longe://session/'.length)
-    const jump = node('button', '回会话', 'quiet')
-    jump.type = 'button'
-    jump.onclick = () => window.Longe.calendarOpenSession(sid).catch(() => {})
-    ops.append(jump)
+  if (showDate && facts.length) {
+    const meta = node('div', null, 'remMeta')
+    meta.append(...facts.map(f => node('span', f)))
+    main.append(meta)
+  } else if (!showDate && (facts.length || r.title.length > 24)) {
+    main.dataset.tip = [r.title, ...facts].join(' · ')
+    if (facts.length) main.append(node('span', facts.join('，'), 'vh'))
   }
-  const del = node('button', '删除', 'quiet danger')
-  del.type = 'button'
-  del.onclick = () => removeReminder(r.id)
-  ops.append(del)
 
-  row.append(cb, main, ops)
+  const ops = node('div', null, 'rowActs'), sid = sessionOf(r)
+  if (sid) ops.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
+  ops.append(iconButton('trash', '删除提醒：' + r.title, 'danger', () => removeReminder(r.id)))
+  const day = !showDate ? (repeats ? RECUR_LABELS[r.recurrence] : '') : dateSaid ? '' : repeats ? repeatText(r) : nearDate(r.date)
+  const when = [day, r.time || (day && !showDate ? '' : '全天')].filter(Boolean).join(' ')
+  const side = node('div', null, 'remSide')
+  side.append(node('span', when, 'at'), ops)
+  row.append(cb, main, side)
   return row
 }
 
+const REM_SHOWN = 5
+let remOpenOn = '' // 在哪一天点过「展开其余」
 function renderDayReminders() {
-  const list = $('dayRemList')
-  list.replaceChildren()
-  const activeCount = currentDayReminders.filter(r => !isDoneHere(r)).length
-  $('dayRemSub').textContent = currentDayReminders.length
-    ? `${activeCount} 项待办 / 共 ${currentDayReminders.length} 项`
-    : '今天暂无提醒'
-  if (currentDayReminders.length === 0) {
-    list.append(node('p', '在下方添加今日提醒，或直接告诉工作台 Agent 帮你记下来。', 'emptyHint'))
-    return
+  const box = $('dayRemList'), rest = remOpenOn === selectedDate ? 0 : currentDayReminders.length - REM_SHOWN
+  const rows = (rest > 1 ? currentDayReminders.slice(0, REM_SHOWN) : currentDayReminders).map(r => buildReminderRow(r, false))
+  if (rest > 1) {
+    const more = button(`其余 ${rest} 项`, 'moreRows', () => {
+      remOpenOn = selectedDate
+      renderDayReminders()
+      box.children[REM_SHOWN]?.querySelector('input')?.focus({ preventScroll: true })
+    })
+    more.append(Controls.icon('down'))
+    rows.push(more)
   }
-  for (const r of currentDayReminders) list.append(buildReminderRow(r, false))
+  keepFocus(box, () => box.replaceChildren(...rows))
 }
 
+// ---- 闪念、那年今日与足迹 ----
+
 function renderMoments() {
-  const list = $('momentList')
-  list.replaceChildren()
-  const moments = currentDay?.moments || []
-  if (moments.length === 0) {
-    list.append(node('p', '今天还没有闪念，随时写一句留个时间戳。', 'emptyHint'))
-    return
-  }
-  for (const m of moments) {
-    const row = node('div', null, 'momentRow')
-    row.append(node('span', m.time || '--:--', 'momentTime'))
-    row.append(node('div', m.text, 'momentBody'))
-    const ops = node('div', null, 'momentOps')
+  $('momentList').replaceChildren(...(currentDay?.moments || []).map(m => {
+    const row = node('div', null, 'momentRow'), side = node('span', null, 'momentSide'), ops = node('div', null, 'rowActs')
     if (m.memoryId) {
-      ops.append(node('span', '已入记忆', 'pill mem'))
-    } else {
-      const memBtn = node('button', '记入记忆', 'quiet')
-      memBtn.type = 'button'
-      memBtn.onclick = () => pushSnippetToMemory(m.text, m.id)
-      ops.append(memBtn)
-    }
-    const delBtn = node('button', '删', 'quiet danger')
-    delBtn.type = 'button'
-    delBtn.title = '删除这条闪念'
-    delBtn.onclick = () => deleteMoment(m.id)
-    ops.append(delBtn)
-    row.append(ops)
-    list.append(row)
-  }
+      side.dataset.tip = '已入记忆'
+      side.append(Controls.icon('remembered'), node('span', '已入记忆', 'vh'))
+    } else ops.append(iconButton('memory', '记入记忆', '', () => pushSnippetToMemory(m.text, m.id)))
+    side.append(node('span', m.time || '--:--', 'at'))
+    ops.append(iconButton('trash', '删除闪念', 'danger', () => deleteMoment(m.id)))
+    row.append(node('div', m.text, 'momentBody'), side, ops)
+    return row
+  }))
 }
 
 function renderJournalMemoryLinks() {
-  const bar = $('memLinksBar')
-  bar.replaceChildren()
-  const links = currentDay?.memoryLinks || []
-  for (const l of links) {
-    const pill = node('span', `已入记忆 · ${CAT_LABELS[l.category] || l.category}`, 'pill mem')
-    pill.title = l.excerpt || ''
-    bar.append(pill)
-  }
+  const links = currentDay?.memoryLinks || [], pill = node('span', null, 'pill mem')
+  pill.append(Controls.icon('remembered'), links.length > 1 ? String(links.length) : '')
+  pill.setAttribute('role', 'img')
+  pill.dataset.tip = ['已入记忆', ...links.map(l => `${CAT_LABELS[l.category] || l.category}${l.excerpt ? '：' + l.excerpt : ''}`)].join(' · ')
+  pill.setAttribute('aria-label', pill.dataset.tip)
+  $('memLinksBar').replaceChildren(...links.length ? [pill] : [])
   $('journalSavedMeta').textContent = currentDay?.updatedAt
-    ? '上次保存 ' + new Date(currentDay.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    : '尚未保存'
+    ? new Date(currentDay.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + ' 存过'
+    : ''
+}
+
+// 字在左，时刻或年份在右；放不下的字和多出来的话指到时再说
+function footRow(text, at, onclick, more) {
+  const row = onclick ? button(null, 'footRow', onclick) : node('div', null, 'footRow'), tip = [text.length > 24 ? text : '', more].filter(Boolean).join(' · ')
+  row.append(node('span', text, 't'), node('span', at, 'at'))
+  if (tip) row.dataset.tip = tip
+  return row
 }
 
 function renderSameDayHistory() {
-  const panel = $('sameDayPanel')
-  const list = $('sameDayList')
-  list.replaceChildren()
-  if (!currentSameDay.length) {
-    panel.hidden = true
-    return
-  }
-  panel.hidden = false
-  for (const h of currentSameDay) {
-    const row = node('div', null, 'footRow')
-    const left = node('div')
-    left.append(node('strong', h.date + (h.title ? ' · ' + h.title : '')))
-    if (h.excerpt) left.append(node('div', h.excerpt))
-    const openBtn = node('button', '查看', 'quiet')
-    openBtn.type = 'button'
-    openBtn.onclick = () => selectDate(h.date)
-    row.append(left, openBtn)
-    list.append(row)
-  }
+  $('sameDayPanel').hidden = !currentSameDay.length
+  $('sameDayList').replaceChildren(...currentSameDay.map(h =>
+    footRow(h.title || h.excerpt || `${h.momentCount || ''} 条闪念`, h.date.slice(0, 4), () => visit(h.date), h.title ? h.excerpt : '')))
 }
 
 function renderFootprint() {
-  const list = $('footprintList')
-  list.replaceChildren()
-  const sessions = currentFootprint.sessions || []
-  const memories = currentFootprint.memories || []
-  if (!sessions.length && !memories.length) {
-    list.append(node('p', '这一天暂无非无痕工作台会话或新增记忆记录。', 'emptyHint'))
-    return
-  }
-  for (const s of sessions) {
-    const row = node('div', null, 'footRow')
-    const left = node('div')
-    left.append(node('strong', `${s.time} · ${s.title}`))
-    if (s.project) left.append(node('span', ` （${s.project} · ${s.messageCount} 条消息）`))
-    const jump = node('button', '打开会话', 'quiet')
-    jump.type = 'button'
-    jump.onclick = () => window.Longe.calendarOpenSession(s.sessionId).catch(() => {})
-    row.append(left, jump)
-    list.append(row)
-  }
-  for (const m of memories) {
-    const row = node('div', null, 'footRow')
-    row.append(node('span', `记忆 [${CAT_LABELS[m.category] || m.category}] ${m.content}`), node('span', m.time, 'num'))
-    list.append(row)
-  }
+  const sessions = currentFootprint.sessions || [], memories = currentFootprint.memories || []
+  $('footprintPanel').hidden = !sessions.length && !memories.length
+  $('footprintList').replaceChildren(...sessions.map(s => {
+    const row = footRow(s.title, s.time, () => openSession(s.sessionId), [s.project, `${s.messageCount} 条消息`].filter(Boolean).join(' · '))
+    row.setAttribute('aria-label', `打开会话：${s.title}`)
+    return row
+  }), ...memories.map(m => footRow(m.content, m.time, null, `新记忆 · ${CAT_LABELS[m.category] || m.category}`)))
+}
+
+// ---- 提醒总览：按时间分组 ----
+
+const emptyHub = node('div', null, 'blank')
+emptyHub.append(node('canvas'), node('b', '还没有提醒'), node('p', '新建一条，或者在工作台里跟 Agent 说一声。'))
+emptyHub.firstChild.setAttribute('aria-hidden', 'true')
+function paintHub() {
+  const canvas = emptyHub.firstChild, term = Almanac.dayInfo(Almanac.todayStr()).term.index
+  if (canvas.clientWidth) Scenes.paintScene(canvas, { key: 'term_' + term, isHoliday: false, termIndex: term }, isDark(), { width: canvas.clientWidth, height: canvas.clientHeight })
 }
 
 function renderRemindersHub() {
-  const active = allReminders.filter(r => r.status === 'active')
-  const done = allReminders.filter(r => r.status === 'done')
-  $('activeRemCount').textContent = `${active.length} 项`
-  $('doneRemCount').textContent = `${done.length} 项`
-  const al = $('activeRemList'), dl = $('doneRemList')
-  al.replaceChildren()
-  dl.replaceChildren()
-  if (!active.length) al.append(node('p', '暂无进行中的提醒。', 'emptyHint'))
-  else for (const r of active) al.append(buildReminderRow(r, true))
-  if (!done.length) dl.append(node('p', '暂无已完成提醒。', 'emptyHint'))
-  else for (const r of done) dl.append(buildReminderRow(r, true))
-  if (!$('fullRemDate').value) $('fullRemDate').value = selectedDate
+  const today = Almanac.todayStr()
+  const active = allReminders.filter(r => r.status === 'active'), done = allReminders.filter(r => r.status === 'done')
+  const byTime = (a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99'))
+  const once = active.filter(r => !r.recurrence || r.recurrence === 'none').sort(byTime)
+  const group = (title, rows, { late = false, dateSaid = false } = {}) => {
+    const box = node('section', null, 'group'), head = node('div', null, 'groupHead')
+    head.append(node('h2', title, late ? 'late' : ''), node('span', String(rows.length), 'sub'))
+    box.append(head, ...rows.map(r => buildReminderRow(r, true, dateSaid)))
+    box.setAttribute('aria-label', `${title}，${rows.length} 项`)
+    return box
+  }
+  const groups = [
+    ['之前未完成', once.filter(r => r.date < today), { late: true }],
+    ['今天', once.filter(r => r.date === today), { dateSaid: true }],
+    ['接下来', once.filter(r => r.date > today)],
+    ['重复提醒', active.filter(r => r.recurrence && r.recurrence !== 'none').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'))]
+  ].filter(([, rows]) => rows.length)
+  keepFocus($('activeRemList').parentElement, () => {
+    $('activeRemList').replaceChildren(...groups.length ? groups.map(g => group(...g)) : done.length ? [node('p', '眼下没有要办的提醒。', 'emptyHint')] : [emptyHub])
+    $('doneRemList').replaceChildren(...done.length ? [group('已完成', done.sort((a, b) => byTime(b, a)))] : [])
+  })
+  if (!$('fullRemDate').value) setFullDate(selectedDate)
+  paintHub()
 }
 
+// ---- 岁时足迹：一年的日志与二十四节气图鉴 ----
+
+let heatYear = 0, heatShown = 0, heatCells = [], termCards = [], termsPainted = ''
 function renderYearView() {
-  $('yearHeatmapTitle').textContent = `${viewYear} 年日志足迹`
-  $('termsGalleryTitle').textContent = `${viewYear} 年二十四节气岁时图鉴`
+  $('yearHeatmapTitle').textContent = `${viewYear} 年`
+  $('yearDays').textContent = `写了 ${yearHeatmapMap.size} 天`
+  $('statDays').textContent = String(stats.totalDaysWithLogs || 0)
+  $('statMoments').textContent = String(stats.totalMoments || 0)
+  $('statMemories').textContent = String(stats.totalMemoryLinks || 0)
+  const today = Almanac.todayStr()
 
-  const grid = $('heatmapGrid')
-  grid.replaceChildren()
-  for (let m = 1; m <= 12; m++) {
-    const box = node('div', null, 'hmMonth')
-    box.append(node('div', `${m} 月`, 'hmMonthTitle'))
-    const cells = node('div', null, 'hmCells')
-    const days = new Date(viewYear, m, 0).getDate()
-    for (let d = 1; d <= days; d++) {
-      const ds = Almanac.formatDate(viewYear, m, d)
-      const hm = yearHeatmapMap.get(ds)
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'hmCell' + (hm ? ` lv${hm.score}${hm.mem ? ' hasMem' : ''}` : '')
-      b.title = hm ? `${ds}（已记录${hm.mem ? ' · 已入记忆' : ''}）` : ds
-      b.setAttribute('aria-label', b.title)
-      b.onclick = () => {
-        switchTab('calendar')
-        selectDate(ds)
-      }
-      cells.append(b)
+  if (heatYear !== viewYear) {
+    heatYear = viewYear
+    const box = $('heatmapGrid'), lead = (new Date(viewYear, 0, 1).getDay() + 6) % 7
+    const count = Math.round((Date.UTC(viewYear + 1, 0, 1) - Date.UTC(viewYear, 0, 1)) / 86400000), weeks = Math.ceil((lead + count) / 7)
+    box.parentElement.style.setProperty('--weeks', weeks)
+    heatCells = Array.from({ length: count }, (_, i) => {
+      const ds = shiftDate(`${viewYear}-01-01`, i), b = button(null, 'hmCell', () => visit(ds))
+      b.dataset.date = ds
+      return b
+    })
+    heatCells[0].style.gridRowStart = lead + 1
+    box.replaceChildren(...heatCells)
+    $('heatMonths').replaceChildren(...Array.from({ length: 12 }, (_, m) => {
+      const first = Math.round((Date.UTC(viewYear, m, 1) - Date.UTC(viewYear, 0, 1)) / 86400000), name = node('span', `${m + 1} 月`)
+      name.style.gridColumnStart = Math.floor((lead + first) / 7) + 1
+      return name
+    }))
+    const names = Almanac.solarTermDatesInYear(viewYear)
+    if (!termCards.length) {
+      termCards = names.map(t => {
+        const card = button(null, 'termCard', () => visit(card.dataset.date)), text = node('span', null, 'termText'), canvas = node('canvas')
+        canvas.setAttribute('aria-hidden', 'true')
+        text.append(node('b', t.name), node('time'), node('span', t.note))
+        card.append(canvas, text)
+        return card
+      })
+      $('termsGallery').replaceChildren(...termCards)
     }
-    box.append(cells)
-    grid.append(box)
+    const now = Almanac.dayInfo(today).term
+    names.forEach((t, i) => {
+      const card = termCards[i], p = Almanac.parseDateStr(t.date)
+      card.dataset.date = t.date
+      card.querySelector('time').textContent = `${p.month} 月 ${p.day} 日`
+      card.toggleAttribute('aria-current', now.index === i && now.year === viewYear)
+    })
   }
 
-  const gallery = $('termsGallery')
-  gallery.replaceChildren()
-  for (const t of Almanac.solarTermDatesInYear(viewYear)) {
-    const card = node('button', null, 'termCard')
-    card.type = 'button'
-    card.append(node('strong', t.name), node('span', t.date), node('span', t.note))
-    card.onclick = () => {
-      switchTab('calendar')
-      selectDate(t.date)
-    }
-    gallery.append(card)
+  for (const b of heatCells) {
+    const ds = b.dataset.date, hm = yearHeatmapMap.get(ds), p = Almanac.parseDateStr(ds)
+    b.className = 'hmCell' + (hm ? ` lv${hm.score}${hm.mem ? ' hasMem' : ''}` : '') + (ds === today ? ' today' : '')
+    const words = `${p.month} 月 ${p.day} 日${hm ? ' · 有日志' : ''}${hm?.mem ? ' · 已入记忆' : ''}`
+    b.dataset.tip = words
+    b.setAttribute('aria-label', words)
+    b.tabIndex = -1
   }
+  const now = heatCells.find(b => b.dataset.date === today)
+  ;(now || heatCells[0]).tabIndex = 0
+  // 窄窗口里一年放不下，先停在今天这一段
+  if (heatShown !== viewYear) {
+    heatShown = viewYear
+    const box = $('heatmapGrid').parentElement
+    box.scrollLeft = now ? now.offsetLeft + now.offsetWidth * 4 - box.clientWidth : 0
+  }
+  paintTerms()
 }
 
+// 24 幅小画分到几帧里画，不挡住点按
+function paintTerms() {
+  const card = termCards[0]
+  if (!card || !card.offsetWidth) return
+  const key = `${isDark()}:${card.offsetWidth}`
+  if (key === termsPainted) return
+  termsPainted = key
+  let i = 0
+  const step = () => {
+    if (termsPainted !== key || activeTab !== 'year') { if (termsPainted === key && i < 24) termsPainted = ''; return }
+    const until = performance.now() + 9
+    do {
+      const canvas = termCards[i].firstElementChild
+      Scenes.paintScene(canvas, { key: 'term_' + i, isHoliday: false, termIndex: i }, isDark(), { width: canvas.clientWidth, height: canvas.clientHeight })
+      i++
+    } while (i < 24 && performance.now() < until)
+    if (i < 24) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
+}
+
+const TABS = [['calendar', 'tabCalendar', 'viewCalendar'], ['reminders', 'tabReminders', 'viewReminders'], ['year', 'tabYear', 'viewYear']]
 function switchTab(tab) {
   activeTab = tab
-  $('tabCalendar').setAttribute('aria-selected', String(tab === 'calendar'))
-  $('tabReminders').setAttribute('aria-selected', String(tab === 'reminders'))
-  $('tabYear').setAttribute('aria-selected', String(tab === 'year'))
-  $('viewCalendar').hidden = tab !== 'calendar'
-  $('viewReminders').hidden = tab !== 'reminders'
-  $('viewYear').hidden = tab !== 'year'
+  for (const [name, tabId, viewId] of TABS) {
+    const on = name === tab
+    $(tabId).setAttribute('aria-selected', String(on))
+    $(tabId).tabIndex = on ? 0 : -1
+    if (on && $(viewId).hidden) replay($(viewId), 'settle')
+    $(viewId).hidden = !on
+  }
+  $('exportIcsBtn').hidden = tab !== 'reminders'
+  placeTabs()
+  if (tab === 'calendar') paintHead()
   if (tab === 'reminders') renderRemindersHub()
   if (tab === 'year') renderYearView()
 }
@@ -584,11 +825,12 @@ async function loadDay(date, { discard = false } = {}) {
     overwriteKey = ''
     $('dayTitleInput').value = fresh.content.title
     $('journalBody').value = fresh.content.body
+    $('tagInput').value = ''
     draftMood = fresh.content.mood
     draftTags = [...fresh.content.tags]
     draftSensitivity = fresh.content.sensitivity
     savedSnapshot = readDraft()
-    $('discardDraftBtn').hidden = true
+    noteSave()
   } else if (contentKey(fresh.content) === contentKey(savedSnapshot)) {
     dayRevision = fresh.revision
   }
@@ -608,22 +850,29 @@ async function loadFootprint(date) {
   let fp = null
   try { fp = await window.Longe.calendarFootprint(date) } catch { /* 足迹只是参考，读不到就留空。 */ }
   if (date !== selectedDate) return
-  currentFootprint = fp || { date, sessions: [], memories: [] }
+  const next = fp || { date, sessions: [], memories: [] }
+  // 没有变化就不重排，正点着的那一行才不会被换掉
+  if (JSON.stringify(next) === JSON.stringify(currentFootprint)) return
+  currentFootprint = next
   renderFootprint()
 }
 
 const refreshAll = () => Promise.all([loadState(), loadDay(selectedDate)])
 
+let aim = null // 正翻去的月份。还没读完又点了一下，就从它往下数
 async function browseMonth(year, month) {
+  const to = aim = [year, month]
   try { await loadState(year, month) }
-  catch (err) { setStatus(explainError(err), 'error') }
+  catch (err) { if (aim === to) setStatus(explainError(err), 'error') }
+  if (aim === to) aim = null
 }
 
 async function selectDate(date) {
-  if (!Almanac.parseDateStr(date)) return
+  const day = Almanac.parseDateStr(date)
+  if (!day || day.year < 2000 || day.year > 2050) return
   const nav = ++navSeq
-  if (loadedDate && date !== loadedDate && isDirty()) {
-    // 没存下来就留在原处。这里不算用户同意覆盖别处的改动。
+  // 没存下来就留在原处。这里不算用户同意覆盖别处的改动。存的时候又改了，就再存一次。
+  while (loadedDate && date !== loadedDate && isDirty()) {
     if (!await saveDay({ leaving: true })) return
     if (nav !== navSeq) return
   }
@@ -644,6 +893,14 @@ async function selectDate(date) {
     setStatus(explainError(err), 'error')
   }
 }
+
+// 从别处点到某一天。原来点的那一行没有了，焦点就落在月历里的这一天
+async function visit(date) {
+  switchTab('calendar')
+  await selectDate(date)
+  if (!document.activeElement.offsetParent) focusDay() // 已经回到 body，或者还停在藏起来的那一页上
+}
+const focusDay = () => cellButtons[cells.findIndex(c => c.date === selectedDate)]?.focus({ preventScroll: true })
 
 // 按写进 JSON 以后的字节数切段，不切开一个字符。
 function chunkEnd(body, offset) {
@@ -676,6 +933,7 @@ async function sendDay(date, draft, rev) {
 async function saveDay({ leaving = false } = {}) {
   while (busy && leaving) await busyDone
   if (busy || locked() || window.Longe.signal.aborted) return false
+  commitTag()
   if (!isDirty()) return true
   const date = loadedDate, draft = readDraft()
   setBusy(true)
@@ -701,12 +959,12 @@ async function saveDay({ leaving = false } = {}) {
     dayRevision = res.revision
     overwriteKey = ''
     savedSnapshot = draft
-    $('discardDraftBtn').hidden = true
+    noteSave()
     setStatus('已保存', 'ok')
     window.Longe.calendarChanged()
   } catch (err) {
-    setStatus(explainError(err), 'error')
-    $('discardDraftBtn').hidden = false
+    setStatus('')
+    noteSave(explainError(err))
     return false
   } finally {
     lockEditor()
@@ -902,42 +1160,39 @@ function generateLocalDraftFromFootprint() {
   setStatus('已本地生成草稿（尚未保存，可自行修改）', 'ok')
 }
 
+// ---- 搜索：边打边找，结果浮在搜索框下面 ----
+
+let searchTimer = 0, searchSeq = 0
+const searchList = node('div', null, 'searchList')
+searchList.id = 'searchResults'
+searchList.setAttribute('role', 'group')
+searchList.setAttribute('aria-label', '搜索结果')
+const hits = () => [...searchList.querySelectorAll('.hit')]
+Controls.roam(searchList, hits, 1, step => { if (step < 0) $('searchInput').focus() })
+
 async function runSearch() {
-  const q = $('searchInput').value.trim()
-  const box = $('searchResults')
-  box.replaceChildren()
-  if (!q) return
-  try {
-    const res = await ask('search', { query: q })
-    if (!res.hits?.length && !res.reminders?.length) {
-      box.append(node('p', '没有找到匹配的日志或提醒。', 'emptyHint'))
-      return
-    }
-    for (const h of (res.hits || [])) {
-      const btn = node('button', null, 'searchHit')
-      btn.type = 'button'
-      btn.append(node('strong', `${h.date}${h.title ? ' · ' + h.title : ''}`), node('span', h.snippet || ''))
-      btn.onclick = () => {
-        $('searchBar').hidden = true
-        switchTab('calendar')
-        selectDate(h.date)
-      }
-      box.append(btn)
-    }
-    for (const r of (res.reminders || [])) {
-      const btn = node('button', null, 'searchHit')
-      btn.type = 'button'
-      btn.append(node('strong', `[提醒] ${r.date}${r.time ? ' ' + r.time : ''} · ${r.title}`), node('span', r.notes || r.sourceLabel || ''))
-      btn.onclick = () => {
-        $('searchBar').hidden = true
-        switchTab('calendar')
-        selectDate(r.date)
-      }
-      box.append(btn)
-    }
-  } catch (err) {
-    setStatus(explainError(err), 'error')
+  clearTimeout(searchTimer)
+  const q = $('searchInput').value.trim(), seq = ++searchSeq
+  if (!q) { Controls.hidePop(); return }
+  let res
+  try { res = await ask('search', { query: q }) }
+  catch (err) { setStatus(explainError(err), 'error'); return }
+  if (seq !== searchSeq) return
+  const go = (date, title, text) => {
+    const b = button(null, 'hit', () => {
+      Controls.hidePop()
+      void visit(date)
+    })
+    b.append(node('b', title), node('span', text))
+    return b
   }
+  const rows = [
+    ...(res.hits || []).map(h => go(h.date, `${nearDate(h.date)}${h.title ? ' · ' + h.title : ''}`, h.snippet || '')),
+    ...(res.reminders || []).map(r => go(r.date, `提醒 · ${r.title}`, `${nearDate(r.date)} ${r.time || '全天'}${r.notes ? ' · ' + r.notes : ''}`))
+  ]
+  searchList.replaceChildren(...rows.length ? rows : [node('p', `没有找到「${q}」。`, 'emptyHint')])
+  rows.forEach((b, i) => { b.tabIndex = i ? -1 : 0 })
+  if (!Controls.isOpen($('searchBar'))) Controls.showPop($('searchBar'), searchList, { align: 'end', wide: 420, fit: true, back: $('searchInput') })
 }
 
 async function exportIcsFile() {
@@ -961,119 +1216,167 @@ async function exportIcsFile() {
 
 // ---- Wire Events ----
 
-$('tabCalendar').onclick = () => switchTab('calendar')
-$('tabReminders').onclick = () => switchTab('reminders')
-$('tabYear').onclick = () => switchTab('year')
-$('todayBtn').onclick = () => { switchTab('calendar'); void selectDate(Almanac.todayStr()) }
-$('toggleSearchBtn').onclick = () => {
-  $('searchBar').hidden = !$('searchBar').hidden
-  if (!$('searchBar').hidden) $('searchInput').focus()
+const placeTabs = Controls.glide($('viewTabs'), () => $('viewTabs').querySelector('[aria-selected="true"]'))
+for (const [name, tabId] of TABS) $(tabId).onclick = () => switchTab(name)
+$('viewTabs').addEventListener('keydown', e => {
+  const i = TABS.findIndex(([name]) => name === activeTab)
+  const to = { ArrowRight: (i + 1) % 3, ArrowLeft: (i + 2) % 3, Home: 0, End: 2 }[e.key]
+  if (to == null) return
+  e.preventDefault()
+  switchTab(TABS[to][0])
+  $(TABS[to][1]).focus()
+})
+$('todayBtn').onclick = async () => {
+  const held = document.activeElement === $('todayBtn')
+  await selectDate(Almanac.todayStr())
+  if (held && $('todayBtn').hidden) focusDay()
 }
-$('searchCloseBtn').onclick = () => { $('searchBar').hidden = true }
-$('searchRunBtn').onclick = () => void runSearch()
-$('searchInput').onkeydown = e => {
-  if (e.key === 'Enter') { e.preventDefault(); void runSearch() }
-  else if (e.key === 'Escape') $('searchBar').hidden = true
+$('inboxStrip').onclick = () => {
+  switchTab('reminders')
+  $('allInboxList').querySelector('.btn')?.focus({ preventScroll: true })
 }
 $('exportIcsBtn').onclick = () => void exportIcsFile()
 
-$('prevMonthBtn').onclick = () => {
-  let y = viewYear, m = viewMonth - 1
-  if (m < 1) { m = 12; y-- }
-  void browseMonth(y, m)
+const typed = () => {
+  const some = !!$('searchInput').value
+  $('searchBar').classList.toggle('set', some)
+  $('searchCloseBtn').hidden = !some
 }
-$('nextMonthBtn').onclick = () => {
-  let y = viewYear, m = viewMonth + 1
-  if (m > 12) { m = 1; y++ }
-  void browseMonth(y, m)
+$('searchInput').oninput = e => {
+  typed()
+  clearTimeout(searchTimer)
+  if (!e.isComposing) searchTimer = setTimeout(runSearch, 220)
 }
-$('prevYearBtn').onclick = () => void browseMonth(Math.max(2000, viewYear - 1), viewMonth)
-$('nextYearBtn').onclick = () => void browseMonth(Math.min(2050, viewYear + 1), viewMonth)
-$('hmPrevYearBtn').onclick = () => void browseMonth(Math.max(2000, viewYear - 1), viewMonth)
-$('hmNextYearBtn').onclick = () => void browseMonth(Math.min(2050, viewYear + 1), viewMonth)
+$('searchInput').addEventListener('compositionend', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 220) })
+$('searchInput').onfocus = e => { if ($('searchInput').value.trim() && !searchList.contains(e.relatedTarget)) void runSearch() } // 从结果里退回来的，不再弹一次
+$('searchInput').onkeydown = e => {
+  if (e.isComposing) return
+  if (e.key === 'Enter') { e.preventDefault(); void runSearch() }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); hits()[0]?.focus() }
+  else if (e.key === 'Escape' && !$('searchInput').value) $('searchInput').blur()
+}
+$('searchCloseBtn').onclick = () => {
+  $('searchInput').value = ''
+  typed()
+  Controls.hidePop()
+  $('searchInput').focus()
+}
+
+const stepMonth = by => {
+  const [year, month] = aim || [viewYear, viewMonth], to = new Date(year, month - 1 + by, 1)
+  if (to.getFullYear() >= 2000 && to.getFullYear() <= 2050) return browseMonth(to.getFullYear(), to.getMonth() + 1)
+}
+$('prevMonthBtn').onclick = () => void (span === 'week' ? stepWeek(-1) : stepMonth(-1))
+$('nextMonthBtn').onclick = () => void (span === 'week' ? stepWeek(1) : stepMonth(1))
+Controls.monthField($('monthBtn'), () => [viewYear, viewMonth], (y, m) => void browseMonth(y, m))
+$('hmPrevYearBtn').onclick = () => void stepMonth(-12)
+$('hmNextYearBtn').onclick = () => void stepMonth(12)
+$('spanBtn').onclick = () => setSpan(span === 'week' ? 'month' : 'week')
+
+// 方向键在日期之间走，走出这个月就翻过去
+Controls.roam(grid, () => cellButtons, 7, async (step, i) => {
+  const to = shiftDate(cells[i].date, step), p = Almanac.parseDateStr(to)
+  if (p.year < 2000 || p.year > 2050) return
+  await browseMonth(p.year, p.month)
+  const at = cells.findIndex(c => c.date === to)
+  if (at < 0) return
+  cellButtons.forEach((b, n) => { b.tabIndex = n === at ? 0 : -1 })
+  if (span === 'week') { weekLine = Math.floor(at / 7); renderWeek() }
+  cellButtons[at].focus()
+})
+grid.addEventListener('focusin', () => {
+  const at = cellButtons.indexOf(document.activeElement)
+  if (span === 'week' && at >= 0 && Math.floor(at / 7) !== weekLine) { weekLine = Math.floor(at / 7); renderWeek() }
+})
+Controls.roam($('heatmapGrid'), () => heatCells, 7, null, true)
 
 $('dayTitleInput').oninput = updateSaveBtn
 $('journalBody').oninput = updateSaveBtn
+$('dayTitleInput').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('journalBody').focus() } }
 $('saveDayBtn').onclick = () => void saveDay()
-$('pushMemoryBtn').onclick = () => void pushSnippetToMemory()
-$('distillAgentBtn').onclick = () => void distillRecentWithAgent()
-$('draftFromFootprintBtn').onclick = generateLocalDraftFromFootprint
-$('refreshFootprintBtn').onclick = () => void loadFootprint(selectedDate)
+Controls.menu($('moreBtn'), [
+  { id: 'draftFromFootprintBtn', icon: 'draft', text: '生成今日草稿', hint: '把提醒和会话标题拼成草稿，不调用模型', run: generateLocalDraftFromFootprint },
+  { id: 'distillAgentBtn', icon: 'agent', text: '请 Agent 提炼', hint: '带上最近七天的日志，你看过再发送', run: () => void distillRecentWithAgent() },
+  { id: 'pushMemoryBtn', icon: 'memory', text: '记入记忆', hint: '选中一段就只记这一段，没选就记整天', run: () => void pushSnippetToMemory() }
+])
 
 $('sensitivityBtn').onclick = () => void toggleSensitivity()
 $('discardDraftBtn').onclick = () => void discardDraft()
 
+// 按回车加上一个标签。没按回车的，保存和换日期时也一并算上
+function commitTag() {
+  const raw = $('tagInput').value.trim().replace(/^#+/, '').slice(0, 24)
+  if (locked()) return
+  $('tagInput').value = ''
+  if (raw && !draftTags.includes(raw) && draftTags.length < 16) {
+    draftTags.push(raw)
+    renderMoodAndTags()
+  }
+  updateSaveBtn()
+}
+$('tagWrap').addEventListener('focusin', fitTags)
+$('tagWrap').addEventListener('focusout', () => setTimeout(fitTags))
+$('tagInput').oninput = updateSaveBtn
 $('tagInput').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault()
-    if (locked()) return
-    const raw = $('tagInput').value.trim().replace(/^#+/, '').slice(0, 24)
-    if (raw && !draftTags.includes(raw) && draftTags.length < 16) {
-      draftTags.push(raw)
-      renderMoodAndTags()
-      updateSaveBtn()
+    commitTag()
+  } else if (e.key === 'Backspace' && !$('tagInput').value && draftTags.length && !locked()) {
+    draftTags = draftTags.slice(0, -1)
+    renderMoodAndTags()
+    updateSaveBtn()
+  }
+}
+
+const onEnter = (input, run) => {
+  input.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      run()
     }
-    $('tagInput').value = ''
   }
 }
-
-const submitMoment = () => {
-  void addMoment($('momentInput').value)
+// 鼠标松开了才变高矮，不然按下去的那一下会落在别的东西上
+const composers = [...document.querySelectorAll('.composer:not(.form)')]
+let pressing = false
+const fold = () => setTimeout(() => {
+  if (!pressing) for (const box of composers) box.classList.toggle('open', box.contains(document.activeElement) || Controls.opensFrom(box) || [...box.querySelectorAll('input')].some(i => i.value))
+})
+for (const box of composers) {
+  box.addEventListener('click', e => { if (!e.target.closest('button, input')) box.querySelector('input').focus() })
+  for (const type of ['focusin', 'focusout', 'popclose', 'input']) box.addEventListener(type, fold)
 }
+document.addEventListener('pointerdown', () => { pressing = true }, true)
+for (const type of ['pointerup', 'pointercancel', 'contextmenu']) document.addEventListener(type, () => { pressing = false; fold() }, true)
+const submitMoment = () => void addMoment($('momentInput').value)
 $('momentAddBtn').onclick = submitMoment
-$('momentInput').onkeydown = e => {
-  if (e.key === 'Enter' && !e.isComposing) {
-    e.preventDefault()
-    submitMoment()
-  }
-}
+onEnter($('momentInput'), submitMoment)
 
-const submitQuickRem = () => {
-  const title = $('quickRemTitle').value
-  if (!title.trim()) return
-  void createReminder({
-    title,
-    date: selectedDate,
-    time: $('quickRemTime').value,
-    recurrence: $('quickRemRecur').value
-  }).then(ok => {
-    if (!ok) return
-    $('quickRemTitle').value = ''
-    $('quickRemTime').value = ''
-    $('quickRemRecur').value = 'none'
-  })
-}
-$('quickRemAddBtn').onclick = submitQuickRem
-$('quickRemTitle').onkeydown = e => {
-  if (e.key === 'Enter' && !e.isComposing) {
-    e.preventDefault()
-    submitQuickRem()
+// 两处新建提醒：当天的一条，和总览里带日期的一条
+const setFullDate = Controls.dateField($('fullRemDate'))
+function reminderForm(prefix, dateOf) {
+  const title = $(prefix + 'Title'), clock = Controls.timeField($(prefix + 'Time'), $(prefix + 'TimeBtn')), setRepeat = Controls.chooser($(prefix + 'Recur'), RECUR)
+  const submit = () => {
+    const text = title.value, time = clock.read()
+    if (!text.trim()) { title.focus(); return }
+    if (time === null) {
+      setStatus('没看懂这个时刻，写成 15:00 这样就行。', 'error')
+      $(prefix + 'Time').focus()
+      return
+    }
+    void createReminder({ title: text, date: dateOf(), time, recurrence: $(prefix + 'Recur').value }).then(ok => {
+      if (!ok || title.value !== text) return // 已经接着写下一条了，就别清掉
+      title.value = ''
+      clock.clear()
+      setRepeat('none')
+    })
   }
+  $(prefix + 'AddBtn').onclick = submit
+  onEnter(title, submit)
+  onEnter($(prefix + 'Time'), submit)
 }
-
-const submitFullRem = () => {
-  const title = $('fullRemTitle').value
-  const date = $('fullRemDate').value || selectedDate
-  if (!title.trim()) return
-  void createReminder({
-    title,
-    date,
-    time: $('fullRemTime').value,
-    recurrence: $('fullRemRecur').value
-  }).then(ok => {
-    if (!ok) return
-    $('fullRemTitle').value = ''
-    $('fullRemTime').value = ''
-    $('fullRemRecur').value = 'none'
-  })
-}
-$('fullRemAddBtn').onclick = submitFullRem
-$('fullRemTitle').onkeydown = e => {
-  if (e.key === 'Enter' && !e.isComposing) {
-    e.preventDefault()
-    submitFullRem()
-  }
-}
+reminderForm('quickRem', () => selectedDate)
+reminderForm('fullRem', () => $('fullRemDate').value || selectedDate)
 
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -1082,12 +1385,23 @@ document.addEventListener('keydown', e => {
   }
 })
 
-window.addEventListener('resize', () => renderBanner())
+const repaint = () => {
+  if (activeTab === 'calendar') { paintHead(); fitTags() }
+  if (activeTab === 'reminders') paintHub()
+  if (activeTab === 'year') paintTerms()
+}
+let resizeTimer = 0
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => { renderWeek(); repaint() }, 90)
+}).observe($('calApp'))
+const narrow = matchMedia('(max-width: 819px)')
+narrow.addEventListener('change', () => setSpan(narrow.matches ? 'week' : 'month', true))
 
 window.addEventListener('longe:workspace', ({ detail }) => {
   if (detail?.preferences?.theme) {
     document.documentElement.dataset.theme = detail.preferences.theme
-    renderBanner()
+    repaint()
   }
   if (!detail?.calendarUpdated || window.Longe.checking || window.Longe.signal.aborted) return
   if (detail.calendarUpdated.openToday) {
@@ -1098,6 +1412,7 @@ window.addEventListener('longe:workspace', ({ detail }) => {
 
 async function syncExternalChanges() {
   if (busy || window.Longe.checking || window.Longe.signal.aborted) return
+  void loadFootprint(selectedDate)
   try {
     const res = await ask('state', { year: viewYear, month: viewMonth })
     if (!busy && !window.Longe.signal.aborted && (res.revision !== revision || locked())) await refreshAll()
@@ -1107,13 +1422,15 @@ window.addEventListener('focus', () => void syncExternalChanges())
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncExternalChanges() })
 
 window.Longe.signal.addEventListener('abort', () => {
-  for (const el of document.querySelectorAll('button, input, textarea, select')) el.disabled = true
+  for (const el of document.querySelectorAll('button, input, textarea')) el.disabled = true
   setStatus('应用已停止或版本已变化', 'error')
 })
 
+setSpan(narrow.matches ? 'week' : 'month', true)
 renderBanner()
 renderMonthGrid()
 renderMoodAndTags()
+placeTabs()
 window.Longe.ready()
 if (!window.Longe.checking) {
   void refreshAll().catch(err => setStatus(explainError(err), 'error'))

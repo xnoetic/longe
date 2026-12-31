@@ -84,43 +84,76 @@ test('2027 statutory holidays and Monday-first monthGrid work cleanly', () => {
   assert.equal(jan2027[4].inMonth, true)
 })
 
-test('all 24 solar terms and 9 holiday scenes paint cleanly in both light and dark themes', () => {
-  const makeCanvas = () => {
-    let ops = 0
-    const grad = { addColorStop() {} }
-    const ctx = {
-      setTransform() {}, clearRect() {}, save() {}, restore() {}, translate() {}, rotate() {},
-      beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, bezierCurveTo() {}, quadraticCurveTo() {},
-      arc() {}, ellipse() {},
-      fill() { ops++ }, stroke() { ops++ }, fillRect() { ops++ },
-      createLinearGradient: () => grad,
-      createRadialGradient: () => grad
-    }
-    return {
-      width: 1600, height: 280,
-      getBoundingClientRect: () => ({ width: 800, height: 140 }),
-      getContext: () => ctx,
-      ops: () => ops
+// R-2. A canvas stand-in that knows only the calls the painter makes, so a misspelt one fails here.
+// It keeps the pixels, which is what tells one painting from another.
+const paint = (key, dark, { ratio = 1, quiet = 0.34, width = 360, height = 120, termIndex = 0, isHoliday = true } = {}) => {
+  let pixels = null, strokes = 0
+  const ctx = {
+    globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: '', lineJoin: '',
+    setTransform() {}, clearRect() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, arc() {}, ellipse() {},
+    fill() { strokes++ }, stroke() { strokes++ },
+    createRadialGradient: () => ({ addColorStop() {} }),
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData(image) { pixels = image }
+  }
+  Object.preventExtensions(ctx)
+  const canvas = { width: 0, height: 0, getBoundingClientRect: () => ({ width, height }), getContext: () => ctx }
+  const before = globalThis.window
+  globalThis.window = { devicePixelRatio: ratio }
+  try { Scenes.paintScene(canvas, { key, isHoliday, termIndex }, dark, { quiet, width, height }) }
+  finally { globalThis.window = before }
+  return { canvas, pixels, strokes }
+}
+const HOLIDAYS = ['newyear', 'spring_festival', 'lantern', 'qingming', 'dragon_boat', 'qixi', 'mid_autumn', 'chongyang', 'winter_solstice']
+const EVERY = [...Array(24).keys()].map(i => ['term_' + i, { termIndex: i, isHoliday: false }]).concat(HOLIDAYS.map(key => [key, {}]))
+
+test('R-2: all 24 solar terms and 9 holidays paint a scene of their own in both light and dark themes', () => {
+  const seen = new Set()
+  for (const [key, scene] of EVERY) {
+    for (const dark of [false, true]) {
+      const { pixels, strokes } = paint(key, dark, scene), { data, width, height } = pixels
+      let ink = 0, spill = 0
+      for (let i = 3; i < data.length; i += 4) {
+        if (!data[i]) continue
+        ink++
+        if ((i >> 2) % width < width * 0.2) spill++
+      }
+      assert.ok(ink > width * height * 0.12, `${key} (dark=${dark}) should lay ink on the glaze, got ${ink} pixels`)
+      assert.equal(spill, 0, `${key} (dark=${dark}) must leave the inscription side blank`)
+      assert.ok(strokes >= 15, `${key} (dark=${dark}) should add its own motif, got ${strokes} strokes`)
+      seen.add(Buffer.from(data).toString('base64'))
     }
   }
-  const origWindow = globalThis.window
-  globalThis.window = { devicePixelRatio: 2 }
-  try {
-    for (let i = 0; i < 24; i++) {
-      for (const dark of [false, true]) {
-        const c = makeCanvas()
-        Scenes.paintScene(c, { key: 'term_' + i, isHoliday: false, termIndex: i }, dark)
-        assert.ok(c.ops() >= 10, `term_${i} (dark=${dark}) should execute >= 10 draw ops, got ${c.ops()}`)
-      }
-    }
-    for (const hKey of ['newyear', 'spring_festival', 'lantern', 'qingming', 'dragon_boat', 'qixi', 'mid_autumn', 'chongyang', 'winter_solstice']) {
-      for (const dark of [false, true]) {
-        const c = makeCanvas()
-        Scenes.paintScene(c, { key: hKey, isHoliday: true, termIndex: 0 }, dark)
-        assert.ok(c.ops() >= 15, `holiday ${hKey} (dark=${dark}) should execute >= 15 draw ops, got ${c.ops()}`)
-      }
-    }
-  } finally {
-    globalThis.window = origWindow
-  }
+  assert.equal(seen.size, EVERY.length * 2, 'no two scenes share a painting')
+})
+
+test('R-2: the same day is always the same painting, sized to the screen it is shown on', () => {
+  const [a, b] = [paint('qixi', true), paint('qixi', true)]
+  assert.deepEqual(a.pixels.data, b.pixels.data)
+  assert.equal(a.strokes, b.strokes)
+  const { canvas } = paint('qixi', true, { ratio: 2 })
+  assert.deepEqual([canvas.width, canvas.height], [720, 240])
+})
+
+test('R-3: a typed time is read the way people write it, and anything else is refused', () => {
+  const quiet = { addEventListener() {}, querySelectorAll: () => [] }
+  const before = [globalThis.document, globalThis.addEventListener]
+  globalThis.document = quiet
+  globalThis.addEventListener = () => {}
+  try { require('../apps/calendar/controls.js') }
+  finally { [globalThis.document, globalThis.addEventListener] = before }
+  const { readTime } = globalThis.LongeCalendarControls
+  for (const [typed, expected] of [
+    ['', ''], ['全天', ''], ['15:00', '15:00'], ['9', '09:00'], ['930', '09:30'], ['1530', '15:30'], ['9：05', '09:05'], ['9.30', '09:30'],
+    ['9点', '09:00'], ['9 点半', '09:30'], ['下午3点', '15:00'], ['下午 3 点 20 分', '15:20'], ['晚上8点', '20:00'], ['中午12点', '12:00'], ['中午1点', '13:00'],
+    ['凌晨2点', '02:00'], ['0:00', '00:00'], ['23:59', '23:59']
+  ]) assert.equal(readTime(typed), expected, `「${typed}」`)
+  // 用中文写的、全角的也认
+  for (const [typed, expected] of [
+    ['九点', '09:00'], ['九点半', '09:30'], ['下午三点一刻', '15:15'], ['晚上十点', '22:00'], ['二十点三十', '20:30'], ['两点零五分', '02:05'], ['十点整', '10:00'], ['3点钟', '03:00'], ['９：３０', '09:30'],
+    ['凌晨12点', '00:00'], ['中午十二点', '12:00'], ['中午1点', '13:00'], ['下午12点半', '12:30']
+  ]) assert.equal(readTime(typed), expected, `「${typed}」`)
+  for (const typed of ['24:00', '9:60', '明天', '12345', '-1', '9:3:1', '9点分', '早上23点', '中午9点']) assert.equal(readTime(typed), null, `「${typed}」`)
+  // 夜里十二点到四点说不准是今晚还是明天，宁可说没看懂
+  for (const typed of ['晚上12点', '晚上0点半', '晚上1点']) assert.equal(readTime(typed), null, `「${typed}」`)
 })

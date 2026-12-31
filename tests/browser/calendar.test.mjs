@@ -93,20 +93,16 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   const frame = appFrame(page)
   await frame.locator('#sceneDate').waitFor({ timeout: 20000 })
 
-  // Navigate to January 2027 cleanly via month title check
-  const navigateToMonth = async (targetYear, targetMonth) => {
-    for (let guard = 0; guard < 36; guard++) {
-      const txt = (await frame.locator('#monthTitle').textContent())?.trim() || ''
-      const m = /^(\d{4})\s*年\s*(\d{1,2})\s*月$/.exec(txt)
-      if (!m) break
-      const y = +m[1], mo = +m[2]
-      if (y === targetYear && mo === targetMonth) return
-      if (y < targetYear) await frame.locator('#nextYearBtn').click()
-      else if (y > targetYear) await frame.locator('#prevYearBtn').click()
-      else if (mo < targetMonth) await frame.locator('#nextMonthBtn').click()
-      else await frame.locator('#prevMonthBtn').click()
-      await page.waitForTimeout(80)
-    }
+  // Any month is two steps away: open the month, turn to the year.
+  const navigateToMonth = async (year, month) => {
+    const title = frame.locator('#monthTitle'), want = `${year} 年 ${month} 月`
+    if (await title.textContent() === want) return
+    await frame.locator('#monthBtn').click()
+    const pick = frame.getByRole('dialog', { name: '选择月份' })
+    for (let shown; (shown = parseInt(await pick.locator('b').textContent(), 10)) !== year;)
+      await pick.getByRole('button', { name: shown < year ? '下一年' : '上一年' }).click()
+    await pick.getByRole('button', { name: `${month} 月`, exact: true }).click()
+    await title.filter({ hasText: want }).waitFor()
   }
   await navigateToMonth(2027, 1)
   await frame.locator('.dayCell[data-date="2027-01-01"]').click()
@@ -130,7 +126,8 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await frame.locator('.momentRow').filter({ hasText: '桂花乌龙' }).waitFor()
 
   await frame.locator('#dayTitleInput').fill('2027 元旦 · 岁朝启封')
-  await frame.locator('#moodGroup .moodBtn').filter({ hasText: '喜悦' }).click()
+  await frame.locator('#moodBtn').click()
+  await frame.getByRole('option', { name: '喜悦' }).click()
   await frame.locator('#tagInput').fill('2027')
   await frame.locator('#tagInput').press('Enter')
   await frame.locator('#journalBody').fill('明天上午整理 2027 年度目标，以后每周五下午固定留两小时写周复盘，让 Longe 日历陪伴一整年。')
@@ -144,11 +141,14 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await frame.locator('#dayRemList .remRow').filter({ hasText: '核对 2027 Q1 计划' }).waitFor()
 
   // Push journal to Longe Memory via Host trusted modal!
-  await frame.locator('#pushMemoryBtn').click()
+  await frame.locator('#moreBtn').click()
+  await frame.getByRole('menuitem', { name: /^记入记忆/ }).click()
   const hostDialog = page.locator('#modal')
   await hostDialog.filter({ hasText: '将日志存入 Longe 记忆' }).waitFor()
   await hostDialog.getByRole('button', { name: '存入记忆' }).click()
   await frame.locator('#memLinksBar .pill.mem').waitFor({ timeout: 15000 })
+  // The Host says so in a strip above the page and takes it away after five seconds, which moves the whole page up.
+  await page.locator('#note').filter({ hasText: '已存入 Longe 记忆' }).waitFor({ state: 'hidden', timeout: 15000 })
 
   // Capture light-mode screenshot on 2027-01-01 (元旦 岁朝初日)
   await page.screenshot({ path: join(report, 'calendar-2027-newyear-light.png') })
@@ -166,9 +166,28 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await page.waitForTimeout(300)
   await page.screenshot({ path: join(report, 'calendar-2027-spring-dark.png') })
 
+  // R-2. One solar term is one painting whichever of its days is opened first, and nothing is painted under the words.
+  const cell = date => frame.locator(`.dayCell[data-date="${date}"]`)
+  const painted = async day => {
+    await cell(`2027-02-${String(day).padStart(2, '0')}`).click()
+    await frame.locator('#sceneDate').filter({ hasText: `2027 年 2 月 ${day} 日` }).waitFor({ state: 'attached' })
+    // Compared small: reading the canvas itself makes the browser change how it draws edges.
+    return frame.locator('#sceneCanvas').evaluate(canvas => {
+      const small = new OffscreenCanvas(64, 24).getContext('2d', { willReadFrequently: true })
+      small.drawImage(canvas, 0, 0, 64, 24)
+      const words = document.getElementById('inscription'), clear = parseFloat(getComputedStyle(canvas).getPropertyValue('--clear'))
+      return { ink: [...small.getImageData(0, 0, 64, 24).data].filter((_, i) => i % 4 === 3), covered: words.offsetLeft + words.scrollWidth - clear }
+    })
+  }
+  const apart = (a, b) => Math.max(...a.ink.map((v, i) => Math.abs(v - b.ink[i])))
+  const plain = await painted(17), nextTerm = await painted(20)
+  const holiday = await painted(9) // a public holiday: a longer line of words over the same painting
+  assert.ok(apart(plain, nextTerm) > 60, 'Another solar term must be another painting')
+  assert.ok(apart(plain, holiday) < 12, `The painting moved by ${apart(plain, holiday)} within one solar term`)
+  for (const day of [plain, holiday]) assert.ok(day.covered <= 0, `The painting shows through ${day.covered}px of the words`)
+
   // A-11. A half-written day survives everything done around it.
   const body = frame.locator('#journalBody'), status = frame.locator('#statusLine')
-  const cell = date => frame.locator(`.dayCell[data-date="${date}"]`)
   // Asks the app's own worker, the way another window would.
   const other = (op, input) => frame.locator('body').evaluate(async (_, [op, input]) => {
     const { revision } = await window.Longe.worker('state', { year: 2027, month: 2 })
@@ -185,7 +204,8 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await frame.locator('#momentAddBtn').click()
   await frame.locator('.momentRow').filter({ hasText: '中途记一条' }).waitFor()
   await frame.locator('#quickRemTitle').fill('每天喝水')
-  await frame.locator('#quickRemRecur').selectOption('daily')
+  await frame.locator('#quickRemRecur').click()
+  await frame.getByRole('option', { name: '每天' }).click()
   await frame.locator('#quickRemAddBtn').click()
   const water = frame.locator('#dayRemList .remRow').filter({ hasText: '每天喝水' })
   await water.waitFor()
@@ -207,15 +227,20 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await body.fill('我的第二稿')
   await other('saveDay', { date: '2027-02-10', body: '别处写的', commit: true })
   await cell('2027-02-11').click()
-  await status.filter({ hasText: '已在别处改过' }).waitFor()
+  const note = frame.locator('#saveNote'), save = frame.locator('#saveDayBtn')
+  await note.filter({ hasText: '已在别处改过' }).waitFor()
+  assert.equal(await save.textContent(), '保存')
   assert.equal(await body.inputValue(), '我的第二稿')
   assert.equal(await stored('2027-02-10'), '别处写的')
-  await frame.locator('#saveDayBtn').click()
-  await status.filter({ hasText: '再按一次保存' }).waitFor()
+  await save.click()
+  await note.filter({ hasText: '会盖掉别处的改动' }).waitFor()
+  assert.equal(await save.textContent(), '覆盖保存')
   await page.screenshot({ path: join(report, 'calendar-conflict.png') })
   assert.equal(await stored('2027-02-10'), '别处写的')
-  await frame.locator('#saveDayBtn').click()
+  await save.click()
   await status.filter({ hasText: /^已保存/ }).waitFor()
+  assert.equal(await note.isVisible(), false)
+  assert.equal(await save.textContent(), '保存')
   assert.equal(await stored('2027-02-10'), '我的第二稿')
 
   // Giving the draft up shows what is stored.
@@ -240,8 +265,73 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   assert.equal(await stored('2027-02-10'), '离开前写的')
   assert.equal(await frame.locator('#dayRemList .remRow:not(.done)').filter({ hasText: '每天喝水' }).count(), 1)
 
+  // Holds the app's own requests, so that something can be done while one is under way.
+  const hold = () => frame.locator('body').evaluate(() => {
+    const real = window.ask, gate = new Promise(go => { window.letGo = () => { window.ask = real; go() } })
+    window.ask = async (...call) => { await gate; return real(...call) }
+  })
+  const letGo = () => frame.locator('body').evaluate(() => window.letGo())
+
+  // What is changed while the draft is being saved on the way out is saved too, and so is a tag typed without Enter. Neither follows to the next day.
+  await frame.locator('#tagInput').fill('晨读')
+  await hold()
+  await cell('2027-02-11').click()
+  await frame.locator('#moodBtn').click()
+  await frame.getByRole('option', { name: '沉思' }).click()
+  await letGo()
+  await frame.locator('#sceneDate').filter({ hasText: '2027 年 2 月 11 日' }).waitFor({ state: 'attached' })
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  const left = (await other('day', { date: '2027-02-20' })).day
+  assert.deepEqual([left.tags, left.mood], [['晨读'], 'reflective'])
+  assert.equal(await frame.locator('#tagInput').inputValue(), '')
+
+  // The next reminder can be typed while the last one is still being added.
+  const title = frame.locator('#quickRemTitle')
+  await hold()
+  await title.fill('先加这一条')
+  await title.press('Enter')
+  await title.fill('接着写下一条')
+  await letGo()
+  await frame.locator('#dayRemList .remRow').filter({ hasText: '先加这一条' }).waitFor()
+  await frame.locator('body').evaluate(async () => { await busyDone })
+  assert.equal(await title.inputValue(), '接着写下一条')
+  await title.fill('')
+
+  // Search results open again after they were closed once, and opening one goes to its day.
+  const search = frame.locator('#searchInput'), hits = frame.locator('#searchResults .hit')
+  await search.fill('桂花乌龙')
+  await hits.first().waitFor()
+  await search.press('Escape')
+  await hits.first().waitFor({ state: 'detached' })
+  await search.fill('别的一天')
+  await hits.filter({ hasText: '2 月 20 日' }).click()
+  await frame.locator('#sceneDate').filter({ hasText: '2027 年 2 月 20 日' }).waitFor({ state: 'attached' })
+  await frame.locator('#searchCloseBtn').click()
+
+  // In a smaller window the day's reminders, moments and footprint move below the journal and must still be reachable.
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  assert.equal(await frame.locator('.rail').evaluate(rail => rail.scrollHeight - rail.clientHeight), 0, 'Part of the day is cut off where no scrolling reaches it')
+  await frame.locator('#momentInput').click()
+  await page.setViewportSize(size)
+
+  // A tall window writes the week out under the month. Last year's days that show in January carry the marks that list goes by, and the chosen day is in view there.
+  await page.setViewportSize({ width: size.width, height: 1100 })
+  for (const day of [28, 29, 30, 31]) await other('saveDay', { date: `2026-12-${day}`, title: `十二月 ${day} 日`, body: '去年写的', commit: true })
+  await navigateToMonth(2027, 1)
+  await cell('2027-01-01').click()
+  await cell('2026-12-28').locator('.bead.log').waitFor()
+  const week = frame.locator('#weekList')
+  await week.getByText('十二月 28 日').waitFor()
+  assert.equal(await week.locator('.weekDay').count(), 5)
+  const below = await week.evaluate(list => list.querySelector('[aria-current]').getBoundingClientRect().bottom - list.getBoundingClientRect().bottom)
+  assert.ok(below <= -25, `The chosen day ends ${below}px past the clear part of the week list`)
+  await page.setViewportSize(size)
+
   // Switch to 岁时足迹 (Year Heatmap + 24 Solar Terms) and verify 24 term cards
   await frame.locator('#tabYear').click()
+  assert.equal(await frame.locator('#yearDays').textContent(), '写了 3 天')
+  assert.equal(await frame.locator('#statDays').textContent(), '7')
   assert.equal(await frame.locator('#termsGallery .termCard').count(), 24)
   await frame.locator('#termsGallery .termCard').filter({ hasText: '春分' }).click()
   await frame.locator('#sceneSeal').filter({ hasText: '春分' }).waitFor()
