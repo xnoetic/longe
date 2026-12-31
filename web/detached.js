@@ -480,64 +480,34 @@ export async function startDetachedWindow({
         lastInspectorSig = sig
         const header = node('section', null, 'inspectorSummary')
         header.setAttribute('aria-label', '受信审阅信息')
-        const meta = node('div', null, 'inspectorMeta')
+        const headRow = node('div', null, 'inspectorHead')
+        const titleGroup = node('div', null, 'inspectorTitleGroup')
         const phaseName = s.orphan ? '上次执行已中断' : (taskPhases[s.phase] || '空闲')
+        const statusTone = s.pending || unresolved.length ? 'waiting'
+          : (s.orphan || s.phase === 'stopped' || s.phase === 'stopping') ? 'stopped'
+          : s.busy ? 'running' : 'idle'
         const facts = node('div', null, 'inspectorFacts')
+        const statusFact = node('span', null, 'inspectorFact')
+        const dot = node('span', null, 'inspectorStatusDot')
+        dot.dataset.tone = statusTone
+        dot.setAttribute('aria-hidden', 'true')
+        statusFact.append(dot, document.createTextNode('状态：' + phaseName))
+        facts.append(statusFact)
         for (const part of [
-          projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目'),
-          '状态：' + phaseName,
-          s.label ? '模型：' + s.label : '',
-          s.task ? '任务 ' + s.task.slice(0, 8) : ''
+          projectLabel || (s.workspace ? '当前工作区' : '未关联项目'),
+          s.label ? '模型：' + s.label : ''
         ].filter(Boolean)) {
-          facts.append(node('span', part, 'inspectorFact'))
+          facts.append(node('span', '·', 'inspectorSep'), node('span', part, 'inspectorFact'))
         }
-        const sourceParts = []
-        for (const raw of [view.appName, s.label, s.destination]) {
-          for (const seg of String(raw || '').split(' · ').map(x => x.trim()).filter(Boolean)) {
-            if (sourceParts.at(-1) !== seg) sourceParts.push(seg)
-          }
-        }
-        const trustedGrid = node('dl', null, 'inspectorGrid')
-        for (const [k, v] of [
-          ['来源', sourceParts.join(' · ') || view.appName],
-          ['工作区', projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目')],
-          ['目标', targetLabel],
-          ['计划', planLabel],
-          ['操作', opLabel],
-          ['工具状态', toolStateLabel],
-          ['用量提示', usageLabel],
-          ['编辑能力', editorLabel]
-        ]) {
-          trustedGrid.append(node('dt', k), node('dd', v, k === '操作' ? 'mono' : ''))
-        }
-        meta.append(
-          node('h2', s.title || '新会话'),
-          facts,
-          trustedGrid,
-          node('p', '关闭此独立窗口只解除订阅，不停止任务、不批准、不重试。应用内容不能替代本受信区域的确认。', 'inspectorHint')
-        )
+        titleGroup.append(node('h2', s.title || '新会话'), facts)
+
         const controls = node('div', null, 'inspectorControls')
-        const refreshBtn = node('button', '刷新状态', 'secondary')
+        const refreshBtn = node('button', '刷新状态', 'ghost')
         refreshBtn.type = 'button'
         refreshBtn.onclick = () => renderInspector(true)
         controls.append(refreshBtn)
 
-        if (reviewable && s.task) {
-          const canReviewDoc = s.pending !== 'document' || s.editor === 'enabled'
-          if (canReviewDoc) {
-            const label = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend'
-              ? '审阅计划'
-              : s.pending === 'action' ? '审阅操作' : '审阅文档修改'
-            const reviewBtn = node('button', label, 'primary')
-            reviewBtn.type = 'button'
-            reviewBtn.onclick = () => openTrustedReview(s)
-            controls.append(reviewBtn)
-          } else {
-            meta.append(node('p', '文档编辑能力已撤下，旧写入批准不可用；读取和对话仍可继续。', 'inspectorHint'))
-          }
-        } else if (s.pending === 'question' && s.task) {
-          meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
-        }
+        const footHints = []
         if (s.busy && s.task) {
           if (s.phase === 'stopping') {
             const stoppingBtn = node('button', '停止中…', 'secondary')
@@ -545,7 +515,7 @@ export async function startDetachedWindow({
             stoppingBtn.disabled = true
             controls.append(stoppingBtn)
           } else {
-            const stopBtn = node('button', '请求停止任务', 'secondary remove')
+            const stopBtn = node('button', '请求停止任务', 'remove')
             stopBtn.type = 'button'
             stopBtn.onclick = async () => {
               if (phase !== 'active') return
@@ -565,7 +535,50 @@ export async function startDetachedWindow({
             controls.append(stopBtn)
           }
         }
-        header.append(meta, controls)
+        if (reviewable && s.task) {
+          const canReviewDoc = s.pending !== 'document' || s.editor === 'enabled'
+          if (canReviewDoc) {
+            const label = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend'
+              ? '审阅计划'
+              : s.pending === 'action' ? '审阅操作' : '审阅文档修改'
+            const reviewBtn = node('button', label, 'primary')
+            reviewBtn.type = 'button'
+            reviewBtn.onclick = () => openTrustedReview(s)
+            controls.append(reviewBtn)
+          } else {
+            footHints.push('文档编辑能力已撤下，旧写入批准不可用；读取和对话仍可继续。')
+          }
+        } else if (s.pending === 'question' && s.task) {
+          footHints.push('当前任务正在等待回答，请在会话窗口中回复。')
+        }
+        headRow.append(titleGroup, controls)
+
+        const sourceParts = []
+        for (const raw of [view.appName, s.label, s.destination]) {
+          for (const seg of String(raw || '').split(' · ').map(x => x.trim()).filter(Boolean)) {
+            if (sourceParts.at(-1) !== seg) sourceParts.push(seg)
+          }
+        }
+        const trustedGrid = node('dl', null, 'inspectorGrid')
+        for (const [k, v, wide] of [
+          ['来源', sourceParts.join(' · ') || view.appName, true],
+          ['工作区', projectLabel || (s.workspace ? '当前工作区' : '未关联项目'), false],
+          ['目标', targetLabel, false],
+          ['计划', planLabel, false],
+          ['操作', opLabel, false],
+          ['工具状态', toolStateLabel, false],
+          ['编辑能力', editorLabel, false],
+          ['用量提示', usageLabel, true]
+        ]) {
+          const field = node('div', null, wide ? 'inspectorField wide' : 'inspectorField')
+          field.append(node('dt', k), node('dd', v, k === '操作' ? 'mono' : ''))
+          trustedGrid.append(field)
+        }
+
+        const foot = node('div', null, 'inspectorFoot')
+        foot.append(node('p', '关闭此独立窗口只解除订阅，不停止任务、不批准、不重试。应用内容不能替代本受信区域的确认。', 'inspectorHint'))
+        for (const extra of footHints) foot.append(node('p', extra, 'inspectorHint'))
+        header.append(headRow, trustedGrid, foot)
 
         const nodes = [header]
         // S-31 / D-25: lost replies remain explicitly unknown until checked by original operation ID only.
@@ -603,7 +616,12 @@ export async function startDetachedWindow({
         }
 
         const ledger = node('section', null, 'inspectorLedger')
-        ledger.append(node('h3', '任务、工具与审批记录（共 ' + events.length + ' 条）'))
+        const ledgerHead = node('div', null, 'inspectorLedgerHead')
+        ledgerHead.append(
+          node('h3', '任务、工具与审批记录'),
+          node('span', '共 ' + events.length + ' 条', 'inspectorLedgerCount')
+        )
+        ledger.append(ledgerHead)
         if (!events.length) {
           ledger.append(node('p', '当前会话暂无工具调用或待审操作。', 'inspectorEmpty'))
         } else {
@@ -612,11 +630,17 @@ export async function startDetachedWindow({
             const item = entry.item
             const li = node('li', null, 'inspectorRow')
             const head = node('div', null, 'inspectorRowHead')
+            let stepEl = null
+            if (item.step) {
+              const shortStep = String(item.step).replace(/\/[a-f0-9]{16,}$/i, '')
+              stepEl = node('span', shortStep, 'inspectorRowStep')
+              stepEl.title = item.step
+            }
             head.append(...[
-              node('span', '#' + entry.seq, 'mono'),
+              node('span', '#' + entry.seq, 'inspectorRowSeq'),
               node('strong', eventLabels[item.kind]),
-              item.step ? node('span', item.step, 'mono muted') : null,
-              item.code ? node('span', item.code, 'viewChip') : null
+              stepEl,
+              item.code ? node('span', item.code, 'inspectorRowCode') : null
             ].filter(Boolean))
             li.append(head)
             if (item.text) li.append(node('p', item.text))

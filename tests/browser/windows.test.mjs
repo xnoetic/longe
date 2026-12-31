@@ -266,13 +266,12 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   const tutorialWin = await windowInfo(tutorialPop)
   assert.notEqual(tutorialWin.windowId, mainWin.windowId, 'Detached tutorial must be a separate OS window, not a tab')
   evidence.distinctOsWindows++
+  await shot(tutorialPop, 'detached-tutorial')
   const movedTut = await moveWindow(tutorialPop, { left: 260, top: 120, width: 880, height: 640 })
   const mainAfterMove = await windowInfo(page)
   assert.equal(movedTut.bounds.width, 880)
   assert.equal(mainAfterMove.bounds.width, mainWin.bounds.width)
   evidence.independentBoundsVerified = true
-  await tutorialPop.setViewportSize({ width: 880, height: 640 })
-  await shot(tutorialPop, 'detached-tutorial')
 
   // Reattach tutorial back to Settings → 帮助与教程 in the main window, preserving topic and 10-minute gap.
   const tutorialClosed = tutorialPop.waitForEvent('close')

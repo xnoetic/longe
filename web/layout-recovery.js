@@ -199,12 +199,22 @@ export function buildLayoutEntry({ appIdentity, slotId, objectKind, objectId = '
 export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, canStop = () => true, resolveWorkspaceLabel = null, title = '关闭最后一扇窗口' }) {
   const dlg = node('dialog', null, 'leaveSheet')
   dlg.setAttribute('aria-labelledby', 'leaveHeading')
-  const head = node('div', null, 'ownerBar')
+  const head = node('div', null, 'leaveBar')
   const heading = node('h2', title)
   heading.id = 'leaveHeading'
   heading.tabIndex = -1
-  head.append(heading)
-  const body = node('div', null, 'ownerBody leaveBody')
+  const closeBtn = node('button', null, 'icon leaveClose')
+  closeBtn.type = 'button'
+  closeBtn.setAttribute('aria-label', '关闭')
+  const closeSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  closeSvg.setAttribute('aria-hidden', 'true')
+  const closeUse = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+  closeUse.setAttribute('href', '#i-close')
+  closeSvg.append(closeUse)
+  closeBtn.append(closeSvg)
+  head.append(heading, closeBtn)
+
+  const body = node('div', null, 'leaveBody')
   body.append(node('p', '关闭窗口只是离开当前视图：不会请求停止、不会批准、不会重试，也不会新增费用。任务会在后台继续，重开后可查。', 'leaveLead'))
   body.append(node('p', '区分三件事：离开（仅收起窗口） · 请求停止（进入停止中） · 已终止（执行者已确认结束）。', 'leaveHint'))
 
@@ -220,6 +230,9 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
     const ul = node('ul', null, 'leaveList')
     for (const item of items) {
       const li = node('li', null, 'leaveItem')
+      const dot = node('span', null, 'leaveDot')
+      dot.dataset.kind = item.kind || 'session'
+      dot.setAttribute('aria-hidden', 'true')
       const text = node('div', null, 'leaveItemText')
       const status = item.kind === 'session' ? '运行中'
         : item.kind === 'approval' ? '等待决定'
@@ -231,9 +244,9 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
         node('strong', item.label || item.id),
         node('span', [status, workspaceLabel].filter(Boolean).join(' · '), 'leaveItemMeta')
       )
-      li.append(text)
+      li.append(dot, text)
       if ((item.kind === 'session' || item.kind === 'approval') && canStop(item) && typeof onStopTask === 'function') {
-        const stopBtn = node('button', '请求停止', 'secondary remove')
+        const stopBtn = node('button', '请求停止', 'remove')
         stopBtn.type = 'button'
         stopBtn.onclick = async () => {
           stopBtn.disabled = true
@@ -252,7 +265,7 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
     body.append(sec)
   }
 
-  const actions = node('div', null, 'ownerActions')
+  const actions = node('div', null, 'leaveActions')
   const stayBtn = node('button', '留在这里', 'secondary')
   stayBtn.type = 'button'
   const leaveBtn = node('button', '直接离开（任务继续）', 'primary')
@@ -266,6 +279,7 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
     if (action === 'leave') onLeave?.()
     else onStay?.()
   }
+  closeBtn.onclick = () => finish('stay')
   stayBtn.onclick = () => finish('stay')
   leaveBtn.onclick = () => finish('leave')
   dlg.oncancel = e => { e.preventDefault(); finish('stay') }
