@@ -44,9 +44,11 @@ internal static class HostRoutes
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
         var notif = notifications ?? new NotificationCenter(cleaner.Home, TimeProvider.System, storage: health);
         var board = hostTaskBoard ?? new HostTaskBoard(cleaner.Home, health, borrowDesk, notif, enableReminderTimer: false);
-        WaitingInboxRoutes.Map(app, center, borrowDesk, eventCatalog, board.CollectForWaitingInbox);
+        var events = eventCatalog ?? new EventCatalogCenter(cleaner.Home, TimeProvider.System, storage: health, notifications: notif);
+        WaitingInboxRoutes.Map(app, center, borrowDesk, events, board.CollectForWaitingInbox);
         TaskBoardRoutes.Map(app, board, notif,
-            () => WaitingInboxRoutes.BuildSnapshot(center, borrowDesk, eventCatalog, board.CollectForWaitingInbox));
+            () => WaitingInboxRoutes.BuildSnapshot(center, borrowDesk, events, board.CollectForWaitingInbox));
+        EventCatalogRoutes.Map(app, center, events, board);
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);

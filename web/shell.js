@@ -19,6 +19,7 @@ import { createDeskband } from './deskband.js'
 import { createWaitingInbox } from './inbox.js'
 import { createHostTaskBoard } from './taskboard.js'
 import { createNotifications } from './notifications.js'
+import { createEventsUi } from './events.js'
 import { agentMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
@@ -1323,6 +1324,60 @@ const hostTaskBoard = createHostTaskBoard({
   },
   onRequestNotifyPerm:() => notifications.requestBrowserPermission()
 })
+const eventsUi = createEventsUi({
+  api, node, button, modal, close, report,
+  onChanged:() => {
+    waitingInbox?.refresh?.(true).catch(() => {})
+    waitingInbox?.announce?.()
+  },
+  onExecuteDestination:async res => {
+    if (!res?.navigateAction) return
+    if (res.navigateAction === 'open_taskboard') {
+      await hostTaskBoard.open(res.createdCardId || null)
+      return
+    }
+    if (res.navigateAction === 'open_new_session') {
+      const app = homeApp()
+      const go = () => {
+        const page = homePage()
+        if (!page) return
+        activate(page)
+        page.port?.postMessage({ selection:{ action:'newSession', draft:res.prefillDraft || '' } })
+      }
+      if (!homePage() && app) await openApp(app)
+      go()
+      return
+    }
+    if (res.navigateAction === 'start_cold_review' || res.navigateAction === 'start_host_verify') {
+      const sid = (res.targetPointer || '').replace(/^longe:\/\/session\//, '')
+      const app = homeApp()
+      if (!homePage() && app) await openApp(app)
+      const page = homePage()
+      if (page && sid) {
+        activate(page)
+        page.port?.postMessage({ selection:{ action:'open', session:sid } })
+      }
+      return
+    }
+    if (res.navigateAction === 'open_pointer' && res.targetPointer) {
+      if (res.targetPointer.startsWith('longe://task_card/')) {
+        await hostTaskBoard.open(res.targetPointer.slice('longe://task_card/'.length))
+      } else if (res.targetPointer.startsWith('longe://session/')) {
+        const app = homeApp()
+        if (!homePage() && app) await openApp(app)
+        const page = homePage()
+        if (page) {
+          activate(page)
+          page.port?.postMessage({ selection:{ action:'open', session:res.targetPointer.slice('longe://session/'.length) } })
+        }
+      } else if (res.targetPointer.startsWith('longe://manuscript/') || res.targetPointer.startsWith('longe://note/')) {
+        const shiye = snapshot?.applications?.find(a => a.id === 'ai.longe.shiye' && activeEntry(a))
+        if (shiye) await openApp(shiye)
+      }
+    }
+  }
+})
+window.__longeOpenProposal = id => eventsUi.openProposal(id)
 window.__longeOpenTaskBoard = cardId => hostTaskBoard.open(cardId)
 if (el('openHostTaskBoard')) el('openHostTaskBoard').onclick = () => hostTaskBoard.open().catch(report)
 // 应用管理和案头用同一个「添加应用」。
@@ -1968,6 +2023,12 @@ function detail(app,note) {
     const accSection = group('账户槽位',accountsList(app.accounts,app.network))
     accSection.open = true
     facts.push(accSection)
+  }
+  // R-100. Declared host event subscriptions (bundled worker apps only).
+  if (app.events?.length) {
+    const evHost = node('div', null)
+    eventsUi.buildAppEventsSection(app, evHost, () => waitingInbox?.refresh?.(true).catch(() => {}))
+    facts.push(evHost)
   }
   // R-16, R-18. What this application needs, and which enabled applications need it.
   if (app.dependencies?.length) facts.push(group('依赖',relations(app.dependencies,{subject:s})))

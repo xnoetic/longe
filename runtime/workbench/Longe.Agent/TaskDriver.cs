@@ -503,7 +503,13 @@ public sealed partial class AgentDesk
         // CR-26 (#234). Drive TaskBoard single-writer transitions strictly from authoritative journal phases.
         // A completed job may still append workspaceDiff before releasing its slot.
         if (next != JobState.Completed)
+        {
             NotifyTaskBoardPhase(s.Id,next,code,s.Seq);
+            if (next == JobState.Waiting)
+                EmitTurnWaitingSignal(s, string.Equals(kind, "question", StringComparison.OrdinalIgnoreCase) ? "question" : "approval");
+            else if (Conversation.IsTerminal(next))
+                EmitTurnEndedSignal(s, job.Id, next, code);
+        }
     }
 
     private async Task DriveAsync(Job job)
@@ -921,7 +927,10 @@ public sealed partial class AgentDesk
                         {
                             var terminal = s.Events.LastOrDefault(e => e.Item.Task == job.Id && e.Item.Phase == JobState.Completed);
                             if (terminal != null)
+                            {
                                 NotifyTaskBoardPhase(s.Id, JobState.Completed, terminal.Item.Code, s.Seq);
+                                EmitTurnEndedSignal(s, job.Id, JobState.Completed, terminal.Item.Code);
+                            }
                         }
                     }
                 }

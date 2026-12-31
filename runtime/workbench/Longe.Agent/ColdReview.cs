@@ -972,6 +972,9 @@ public sealed partial class AgentDesk
                             PublishReview(s,run,new Note("coldReviewResult",reply.Text,run.Task,
                                 Code:run.ReviewId,Step:$"cold/{run.ReviewId}/done",Model:run.ModelId,
                                 Usage:totalUsage,Generation:binding.Generation,ColdReviewMeta:finalMeta));
+                            var findingCount = citations.Length;
+                            EmitCheckCompletedSignal(s, "cold_review", passed: findingCount == 0,
+                                unresolvedFindingCount: findingCount);
                         }
                     }
                     return;

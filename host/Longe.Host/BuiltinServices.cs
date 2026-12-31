@@ -62,6 +62,8 @@ internal sealed class BuiltinServices : IApplicationServices
     // M16 #380 (Host R-99). Host-owned TaskBoard engine & task_card pointer resolver.
     internal TaskBoardEngine? ExternalTaskBoard { get; set; }
     internal Func<string, TaskBoardCardRecord?>? TaskCardResolver { get; set; }
+    // M16 #381 (Host R-100). Host EventCatalog signal sink bound to bundled workbench.
+    internal Action<AgentDeskEventSignal>? HostEventSignalSink { get; set; }
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -509,6 +511,7 @@ internal sealed class BuiltinServices : IApplicationServices
              GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         if (currentWorkbench && ExternalTaskBoard!=null) desk.ExternalTaskBoard=ExternalTaskBoard;
+        if (currentWorkbench && HostEventSignalSink!=null) desk.OnHostEventSignal=HostEventSignalSink;
         var bound=new BoundDesk(desk);
         lock (storeGate)
         {

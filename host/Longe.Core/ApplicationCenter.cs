@@ -27,6 +27,9 @@ public sealed record AppSummary(string Key, string Id, string Name, string[] Cap
     // R-82. Declared normalized remote account slots of the installed package.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public NormalizedAccountSlot[]? Accounts { get; init; }
+    // R-100, D-122, #381. Declared structured host event subscriptions of the installed package.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? Events { get; init; }
 }
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
     bool PreviousContent, string? Diagnostic, LaunchPlan Home, RetainedHistory[] Histories, BundledView[] Bundled);
@@ -320,6 +323,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 };
                 views.RevokeApp(key, null, reason);
                 OnPackageStopped?.Invoke(slot.Label.Identity.Split('@')[0]);
+                OnAppEventsStopped?.Invoke(key, current.State == "removed");
                 return;
             }
             try
@@ -329,6 +333,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 CancelNetworkFlights(key, current.Generation!.Value);
                 views.RevokeApp(key, current.Generation!.Value, "generation_changed");
                 OnPackageGenerationChanged?.Invoke(slot.Label.Identity, current.Generation!.Value);
+                slot.Service.Describe(out var activeMeta);
+                if (activeMeta?.Events is { Length: > 0 } evts)
+                    OnAppEventsDeclared?.Invoke(key, activeMeta.Name, activeMeta.PackageId, evts);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -378,6 +385,47 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     public Action<string>? OnPackageStopped { get; set; }
     /// <summary>M6 #136, R-5. Notified when an application mounts a new generation so stale resource grants expire.</summary>
     public Action<string, long>? OnPackageGenerationChanged { get; set; }
+    /// <summary>Host R-100 · #381. Notified when an application declaring host events mounts (for consent sync / upgrade widening).</summary>
+    public Action<string, string, string, string[]>? OnAppEventsDeclared { get; set; }
+    /// <summary>Host R-100 · #381. Notified when an application stops or uninstalls so scheduled wakes &amp; proposals stop immediately.</summary>
+    public Action<string, bool>? OnAppEventsStopped { get; set; }
+
+    /// <summary>Host R-100 · #381. Live runtime check for event delivery and diagnostics.</summary>
+    public (bool Active, string? WorkerState) DescribeAppEventRuntime(string appKey)
+    {
+        if (IsUnavailable || !IsKey(appKey) || !slots.TryGetValue(appKey, out var slot))
+            return (false, null);
+        var state = slot.Service.State();
+        var active = CurrentLease(appKey, slot, state) != null;
+        return (active, slot.Worker.View()?.State);
+    }
+
+    /// <summary>Host R-100 · #381. Returns declared events metadata for an installed application, or null if none.</summary>
+    public (string PackageId, string Name, string[] Events)? DescribeAppDeclaredEvents(string appKey)
+    {
+        if (IsUnavailable || !IsKey(appKey) || !slots.TryGetValue(appKey, out var slot))
+            return null;
+        slot.Service.Describe(out var meta);
+        if (meta?.Events is not { Length: > 0 }) return null;
+        return (meta.PackageId, meta.Name, meta.Events);
+    }
+
+    /// <summary>Host R-100 / R-101 · #381. Checks whether an application owns the domain of a given pointer URI.</summary>
+    public bool DoesAppOwnPointer(string appKey, string pointer)
+    {
+        if (string.IsNullOrWhiteSpace(pointer) || !slots.TryGetValue(appKey, out var slot))
+            return false;
+        var pkgId = slot.Label.Identity.Split('@')[0];
+        return pkgId switch
+        {
+            "ai.longe.shiye" => pointer.StartsWith("longe://note/", StringComparison.Ordinal) ||
+                                pointer.StartsWith("longe://manuscript/", StringComparison.Ordinal),
+            "ai.longe.calendar" => pointer.StartsWith("longe://calendar/", StringComparison.Ordinal),
+            "ai.longe.workbench" => pointer.StartsWith("longe://session/", StringComparison.Ordinal) ||
+                                    pointer.StartsWith("longe://project/", StringComparison.Ordinal),
+            _ => false,
+        };
+    }
 
     /// <summary>Workbench R-50. Package ids of the applications running now. Takes no application's Gate, so a
     /// service may ask while its own application is being served.</summary>
@@ -406,7 +454,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                     Statuses(nodes,node.Id,Split(node.Id).Publisher,node.Deps,node.Dev),Dependents(nodes,node.Id),node.Dev)
                     { Worker=lease == null ? null : slot.Worker.View(),Files=Keeps(slot,state.Data.Saved),
                       Network=meta?.Network is { Length: > 0 } net ? net : null,
-                      Accounts=meta?.Accounts is { Length: > 0 } ? AppAccountPolicy.NormalizeAll(meta.Network, meta.Accounts) : null });
+                      Accounts=meta?.Accounts is { Length: > 0 } ? AppAccountPolicy.NormalizeAll(meta.Network, meta.Accounts) : null,
+                      Events=meta?.Events is { Length: > 0 } evts ? evts : null });
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }

@@ -248,6 +248,7 @@ internal static class LocalServer
             ("/taskboard.js", "taskboard.js", "text/javascript; charset=utf-8"),
             ("/taskboard.css", "taskboard.css", "text/css; charset=utf-8"),
             ("/notifications.js", "notifications.js", "text/javascript; charset=utf-8"),
+            ("/events.js", "events.js", "text/javascript; charset=utf-8"),
             ("/relay-e2e.js", "relay-e2e.js", "text/javascript; charset=utf-8"),
             ("/remote.js", "remote.js", "text/javascript; charset=utf-8"),
             ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),

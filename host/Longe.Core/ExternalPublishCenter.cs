@@ -320,6 +320,8 @@ internal sealed record DengxiaChangeGroupsRequest(long[] Groups);
 
 public sealed partial class ApplicationCenter
 {
+    /// <summary>Host R-100 · #381. Notified when an external manuscript publish reaches succeeded/failed/unknown.</summary>
+    public Action<string, string>? OnExternalPublishOutcome { get; set; }
     public const string PublishWorksBasePath = "/open/v1/works";
     public const string PublishGroupsPath = "/open/v1/works/groups";
     private const string ExternalPublishLedgerFile = "external-publish-ledger.json";
@@ -1600,6 +1602,7 @@ public sealed partial class ApplicationCenter
                         PublishedAt: heldVersion.At ?? nowIso,
                         UpdatedAt: nowIso), updateLastPublished: true).ConfigureAwait(false);
                     Forget();
+                    OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "succeeded");
                     return new PublishExecuteResult(
                         Ok: true,
                         Outcome: heldVersion.State,
@@ -1686,6 +1689,7 @@ public sealed partial class ApplicationCenter
                 UpdatedAt: doneTs);
             var savedFinal = await SaveReceiptAsync(finalReceipt, updateLastPublished: true).ConfigureAwait(false);
             Forget();
+            OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "succeeded");
 
             return new PublishExecuteResult(
                 Ok: true,
@@ -1703,10 +1707,12 @@ public sealed partial class ApplicationCenter
         {
             // Nothing left this machine, or the remote refused outright: the next step is up to the user.
             Forget();
+            OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "failed");
             throw;
         }
         catch (Exception)
         {
+            OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "unknown");
             throw await MarkUnknownAsync().ConfigureAwait(false);
         }
     }

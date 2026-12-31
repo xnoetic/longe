@@ -321,6 +321,8 @@ public sealed partial class AgentDesk
                             Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,
                             Artifacts:noteArtifacts,
                             HostVerify:new HostVerifyRecord(cmd,timedOut,outcome.Failed,duration,exitCode)));
+                        EmitCheckCompletedSignal(s, "host_verify", passed: !outcome.Failed && !timedOut,
+                            unresolvedFindingCount: (outcome.Failed || timedOut) ? 1 : 0);
                     }
                     catch { }
                 }

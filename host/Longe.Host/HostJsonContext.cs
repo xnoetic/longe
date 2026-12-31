@@ -377,6 +377,22 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(DispatchedNotification))]
 [JsonSerializable(typeof(DispatchedNotification[]))]
 [JsonSerializable(typeof(NotificationPollView))]
+[JsonSerializable(typeof(EventConsentInput))]
+[JsonSerializable(typeof(EventRevokeInput))]
+[JsonSerializable(typeof(EventUnmuteRuleInput))]
+[JsonSerializable(typeof(ProposalApproveInput))]
+[JsonSerializable(typeof(ProposalDecisionResult))]
+[JsonSerializable(typeof(PersistedEventConsent))]
+[JsonSerializable(typeof(PersistedProposal))]
+[JsonSerializable(typeof(PersistedProposal[]))]
+[JsonSerializable(typeof(LoopAlertRecord))]
+[JsonSerializable(typeof(LoopAlertRecord[]))]
+[JsonSerializable(typeof(AppEventDiagnosticsView))]
+[JsonSerializable(typeof(AppEventDiagnosticsView[]))]
+[JsonSerializable(typeof(EventConsentResultView))]
+[JsonSerializable(typeof(ProposalsSnapshotView))]
+[JsonSerializable(typeof(ProposalApproveResponse))]
+[JsonSerializable(typeof(EventFlushResponse))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

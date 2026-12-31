@@ -798,7 +798,7 @@ internal sealed partial class ShiyeStore
                     index.Revision++;
                     WriteIndexAtomic(index);
                     WriteReadableAtomic(index);
-                    return Wire(new { status = "updated", pointer });
+                    return Wire(new { status = "updated", pointer, changedObjects = new[] { new { pointer, changeKind = "updated" } } });
                 }
 
                 // R-12 (#333): Q&A captured notes never overwrite once manually edited by the user.
@@ -831,7 +831,7 @@ internal sealed partial class ShiyeStore
                     index.Revision++;
                     WriteIndexAtomic(index);
                     WriteReadableAtomic(index);
-                    return Wire(new { status = "updated", pointer });
+                    return Wire(new { status = "updated", pointer, changedObjects = new[] { new { pointer, changeKind = "updated" } } });
                 }
 
                 var qaChanged = existingNote.Title != title ||
@@ -860,7 +860,7 @@ internal sealed partial class ShiyeStore
                 index.Revision++;
                 WriteIndexAtomic(index);
                 WriteReadableAtomic(index);
-                return Wire(new { status = "updated", pointer });
+                return Wire(new { status = "updated", pointer, changedObjects = new[] { new { pointer, changeKind = "updated" } } });
             }
 
             // Nothing was ever taken in under this key (or the user deleted it here): a deletion must not create a note.
@@ -954,7 +954,8 @@ internal sealed partial class ShiyeStore
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
             // Boundary redline: never reveal whether the notebook previously existed or any existing Shiye content.
-            return Wire(new { status = "created", pointer = $"longe://note/{targetBook.Id}/{note.Id}" });
+            var createdPtr = $"longe://note/{targetBook.Id}/{note.Id}";
+            return Wire(new { status = "created", pointer = createdPtr, changedObjects = new[] { new { pointer = createdPtr, changeKind = "added" } } });
         }
         finally { gate.Release(); }
     }
@@ -1770,11 +1771,13 @@ internal sealed partial class ShiyeStore
 
             var ts = NowIso();
             NoteDoc note;
+            var changeKind = "added";
             if (!string.IsNullOrEmpty(noteId))
             {
                 var existing = book.Notes.FirstOrDefault(n => n.Id == noteId);
                 if (existing != null)
                 {
+                    changeKind = "updated";
                     var nextTitle = NormalizeNoteTitle(title ?? existing.Title);
                     if (existing.Capture != null && (existing.Title != nextTitle || existing.Body != body))
                         existing.Capture.UserEdited = true;
@@ -1806,7 +1809,8 @@ internal sealed partial class ShiyeStore
             return Wire(new
             {
                 revision = index.Revision,
-                note = new { id = note.Id, title = note.Title, createdAt = note.CreatedAt, updatedAt = note.UpdatedAt, digest = NoteDigest(book.Id, note), length = note.Body.Length }
+                note = new { id = note.Id, title = note.Title, createdAt = note.CreatedAt, updatedAt = note.UpdatedAt, digest = NoteDigest(book.Id, note), length = note.Body.Length },
+                changedObjects = new[] { new { pointer = $"longe://note/{book.Id}/{note.Id}", changeKind } }
             });
         }
         finally { gate.Release(); }
@@ -1873,7 +1877,8 @@ internal sealed partial class ShiyeStore
                     sourceDeleted = cap.Deleted ? (bool?)true : null,
                     userNote = cap.UserNote ?? "",
                     userNoteUpdatedAt = cap.UserNoteUpdatedAt
-                }
+                },
+                changedObjects = new[] { new { pointer = $"longe://note/{book.Id}/{note.Id}", changeKind = "updated" } }
             });
         }
         finally { gate.Release(); }
@@ -1896,7 +1901,11 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision });
+            return Wire(new
+            {
+                revision = index.Revision,
+                changedObjects = new[] { new { pointer = $"longe://note/{bookId}/{noteId}", changeKind = "deleted" } }
+            });
         }
         finally { gate.Release(); }
     }

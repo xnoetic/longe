@@ -485,7 +485,8 @@ internal sealed partial class ShiyeStore
             item = new { id = vol.Id, title = vol.Title, updatedAt = vol.UpdatedAt, digest = newDigest },
             previousDigest,
             newDigest,
-            contentDigest
+            contentDigest,
+            changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "updated" } }
         });
     }
 
@@ -606,7 +607,12 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision, manuscript = ManuscriptWire(ms) });
+            return Wire(new
+            {
+                revision = index.Revision,
+                manuscript = ManuscriptWire(ms),
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "added" } }
+            });
         }
         finally { gate.Release(); }
     }
@@ -693,7 +699,12 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision, manuscript = ManuscriptWire(ms) });
+            return Wire(new
+            {
+                revision = index.Revision,
+                manuscript = ManuscriptWire(ms),
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "added" } }
+            });
         }
         finally { gate.Release(); }
     }
@@ -749,7 +760,12 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision, manuscript = ManuscriptWire(ms) });
+            return Wire(new
+            {
+                revision = index.Revision,
+                manuscript = ManuscriptWire(ms),
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "updated" } }
+            });
         }
         finally { gate.Release(); }
     }
@@ -770,7 +786,11 @@ internal sealed partial class ShiyeStore
             var path = ManuscriptPath(manuscriptId);
             if (File.Exists(path) && new FileInfo(path).LinkTarget == null) File.Delete(path);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision });
+            return Wire(new
+            {
+                revision = index.Revision,
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{manuscriptId}", changeKind = "deleted" } }
+            });
         }
         finally { gate.Release(); }
     }
@@ -801,7 +821,12 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision, volume = VolumeSummaryWire(ms.Id, vol) });
+            return Wire(new
+            {
+                revision = index.Revision,
+                volume = VolumeSummaryWire(ms.Id, vol),
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "updated" } }
+            });
         }
         finally { gate.Release(); }
     }
@@ -939,7 +964,12 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision, volume = VolumeSummaryWire(ms.Id, vol) });
+            return Wire(new
+            {
+                revision = index.Revision,
+                volume = VolumeSummaryWire(ms.Id, vol),
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "updated" } }
+            });
         }
         finally { gate.Release(); }
     }
@@ -990,7 +1020,11 @@ internal sealed partial class ShiyeStore
             index.Revision++;
             WriteIndexAtomic(index);
             WriteReadableAtomic(index);
-            return Wire(new { revision = index.Revision });
+            return Wire(new
+            {
+                revision = index.Revision,
+                changedObjects = new[] { new { pointer = $"longe://manuscript/{ms.Id}", changeKind = "updated" } }
+            });
         }
         finally { gate.Release(); }
     }
