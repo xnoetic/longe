@@ -176,6 +176,49 @@ export function shiyeManuscriptSeedData() {
             ]
           }
         ]
+      },
+      {
+        id: 'ms_typeset_demo_02',
+        title: '山谷试排示例稿',
+        author: '拾页合成作者',
+        summary: '合成三卷带三处典型灯下格式问题的书稿，供 #339 试排与「灯下排版」技能验收（幂等固定编号）。',
+        coverColor: 'zhusha',
+        sourceBookId: null,
+        createdAt: '2026-12-29T09:00:00Z',
+        updatedAt: '2026-12-29T09:00:00Z',
+        lastPublished: null,
+        volumes: [
+          {
+            id: 'vol_typeset_0001',
+            title: '第一卷·立意与凡例',
+            createdAt: '2026-12-29T09:00:00Z',
+            updatedAt: '2026-12-29T09:00:00Z',
+            paragraphs: [
+              { id: 'p_ts_v1_0001', text: '## 凡例', provenance: 'human' },
+              { id: 'p_ts_v1_0002', text: '本书试排检查须遵循**灯下书稿格式**，不得夹带通用加粗语法。', provenance: 'human' }
+            ]
+          },
+          {
+            id: 'vol_typeset_0002',
+            title: '第二卷·篇目层级',
+            createdAt: '2026-12-29T09:05:00Z',
+            updatedAt: '2026-12-29T09:05:00Z',
+            paragraphs: [
+              { id: 'p_ts_v2_0001', text: '#### 四级标题示例', provenance: 'human' },
+              { id: 'p_ts_v2_0002', text: '正文中只允许使用二级与三级标题，不应出现四级标题。', provenance: 'human' }
+            ]
+          },
+          {
+            id: 'vol_typeset_0003',
+            title: '第三卷·夹注校勘',
+            createdAt: '2026-12-29T09:10:00Z',
+            updatedAt: '2026-12-29T09:10:00Z',
+            paragraphs: [
+              { id: 'p_ts_v3_0001', text: '## 校记', provenance: 'human' },
+              { id: 'p_ts_v3_0002', text: '此处夹注忘写右括号（见山谷抄本卷三，试排应能指出未闭合括号。', provenance: 'human' }
+            ]
+          }
+        ]
       }
     ]
   }

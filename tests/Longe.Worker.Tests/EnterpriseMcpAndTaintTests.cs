@@ -191,6 +191,10 @@ public sealed class EnterpriseMcpAndTaintTests
             Assert.Equal(1, doc.RootElement.GetProperty("skippedHighSensitivityMemoryCount").GetInt32());
         }
 
+        // A-11, R-7: 202 only queues the turn. Finish it before replacing the shared model script.
+        var extFrames = await host.ReadSseUntilAsync(jiaToken, freshExtSession, 0, f => f.EventType == "turn.completed");
+        Assert.Contains(extFrames, f => f.EventType == "turn.completed" && f.DataJson.Contains("\"watermark\":\"Public\""));
+
         // Also verify invalid/unrecognized sensitivity tag fails closed to Secret!
         var invalidTagSession = await host.CreateSessionAsync(jiaToken, title: "Invalid Tag Session");
         var invStep = 0;
@@ -203,6 +207,13 @@ public sealed class EnterpriseMcpAndTaintTests
         using (var subInv = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{invalidTagSession}/turns", jiaToken, new { requestId = "req-inv-tag", userText = "读非法标签" }))
             Assert.Equal(HttpStatusCode.Accepted, subInv.StatusCode);
         var invFrames = await host.ReadSseUntilAsync(jiaToken, invalidTagSession, 0, f => f.EventType == "turn.completed");
+        var toolFrame = Assert.Single(invFrames, f => f.EventType == "turn.tool");
+        using (var tool = System.Text.Json.JsonDocument.Parse(toolFrame.DataJson))
+        {
+            Assert.Equal("mcp_invalid_tag", tool.RootElement.GetProperty("toolName").GetString());
+            Assert.True(tool.RootElement.GetProperty("succeeded").GetBoolean());
+            Assert.Equal("Secret", tool.RootElement.GetProperty("sensitivity").GetString());
+        }
         Assert.Contains(invFrames, f => f.EventType == "turn.completed" && f.DataJson.Contains("\"watermark\":\"Secret\""));
 
         // (4) Structured Confirmation Card for enterprise write (`mcp_update_doc`):

@@ -65,6 +65,17 @@ public sealed partial class CenterScenarios
     public void D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive()
     {
         var services=new BuiltinServices(home);
+        // D-27. Historical Lead/Legion fixtures must still offer session export.
+        Assert.True(services.Retired("ai.longe.workbench@724c92880be91c4093cb4de96d28ef16bced3c873bab59a8678113ad922460d7"));
+        Assert.True(services.Retired("ai.longe.workbench@84725d76661b4eb224390f3a59c4f5993274aa1e760c4df555c2d5f092e19d16"));
+        Assert.True(services.Retired("ai.longe.workbench@5eb82029533d2c7a7512d739e1faba019578385f997c7ac40aac7f42640956d5"));
+        Assert.True(services.Retired("ai.longe.workbench@428c799b70ad1b973cdc81868b7a02107b5512d79a005e2a3c73dd93a17327d0"));
+        Assert.True(services.Retired("ai.longe.workbench@1b0c9b7aa9340b28d951850e4701d2206559e68eeab6bee1603a2be6404b8931"));
+        Assert.True(services.Retired("ai.longe.workbench@442953d16421498e55c6add456c60430cf5de0d5f3657decda33ac4d98ab958b"));
+        Assert.True(services.Retired("ai.longe.workbench@70b4f876aa75377a370f54cce9e5d9dd2e4155825b3305787c98025c17451c7f"));
+        Assert.True(services.Retired("ai.longe.workbench@02ef45fa1443017016a23dd0056c2a8c924182fb6a81e40fd71a0601b0e58ae5"));
+        Assert.True(services.Retired("ai.longe.workbench@936139f6e68103ea9262a07fc329f39f3035d73b7a988d8066eec9e62c73e325"));
+        Assert.True(services.Retired("ai.longe.workbench@579ccb2a8e55d63de55ccea69f594f56f1309331f9cca2d4bbf5e3c31d12aeed"));
         Assert.True(services.Retired("ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943"));
         Assert.True(services.Retired("ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd"));
         Assert.True(services.Retired("ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5"));

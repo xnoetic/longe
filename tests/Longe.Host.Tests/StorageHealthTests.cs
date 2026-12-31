@@ -147,6 +147,45 @@ public sealed partial class CenterScenarios
         Assert.Equal(StorageStatus.Normal, later.Snapshot.Status);
     }
 
+    // R-26, R-28. A late wrapper carries the original failure, even in a batch.
+    [Fact]
+    public async Task A62_S05_ALateFailureCannotReplaceRecoveryButANewFailureCan()
+    {
+        await using var health = new StorageHealth(home, new FakeVolume());
+        var original = new DiskFull();
+        Assert.True(health.Report(new IOException("first", original), "sessions"));
+        var recovered = await health.RecheckAsync();
+        Assert.False(recovered.AdmissionPaused);
+        var late = new IOException("late", original);
+        Assert.True(health.Report(late, "sessions"));
+        Assert.True(health.Report(new AggregateException(late, original), "sessions"));
+        Assert.Equal(recovered, health.Snapshot);
+        health.Require(StorageWork.Request);
+        Assert.True(health.Report(new AggregateException(late, new DiskFull()), "publication"));
+        Assert.True(health.Snapshot.AdmissionPaused);
+        Assert.Equal("publication", health.Snapshot.FailureDomain);
+    }
+
+    // R-28. A later ordinary probe cannot erase exhaustion during the trial write.
+    [Fact]
+    public async Task A62_S06_ExhaustionThenRoomStillRequiresAnotherCheck()
+    {
+        var disk = new FakeVolume();
+        await using var health = new StorageHealth(home, disk);
+        disk.Writing = () =>
+        {
+            disk.Space = (63_999_999, TB);
+            health.Probe();
+            disk.Space = (TB / 2, TB);
+            health.Probe();
+        };
+        var result = await health.RecheckAsync();
+        Assert.True(result.AdmissionPaused);
+        Assert.Equal(TB / 2, result.FreeBytes);
+        disk.Writing = null;
+        Assert.False((await health.RecheckAsync()).AdmissionPaused);
+    }
+
     [Fact]
     public async Task A62_S05_AFailureDuringTheCheckIsNotClearedByIt()
     {

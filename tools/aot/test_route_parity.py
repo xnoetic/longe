@@ -10,6 +10,27 @@ HEADERS = {"cache-control": "no-store", "referrer-policy": "no-referrer",
 
 
 class RouteParityTests(unittest.TestCase):
+    def test_command_paths_only_allow_this_hosts_three_synthetic_directories(self):
+        def sample(home):
+            return {"shell": "/bin/bash", "inherited": ["/usr/bin", "/bin"], "problem": None,
+                    "added": ["/opt/homebrew/bin", "/usr/local/bin",
+                              *(str(home / name) for name in (".local/bin", ".bun/bin", ".cargo/bin"))]}
+
+        def check(home, value):
+            return CODE["normalize_local"]("/api/command-environment", value, home, 0, 0)
+
+        jit, aot = Path("/jit-fixture"), Path("/aot-fixture")
+        original = sample(jit)
+        self.assertEqual(check(jit, original), check(aot, sample(aot)))
+        self.assertEqual(original, sample(jit))
+        added = original["added"]
+        for bad in (sample(aot), {**original, "shell": "/bin/sh"}, {**original, "problem": "disabled"},
+                    {**original, "added": added[:-1]}, {**original, "added": added + [added[-1]]},
+                    {**original, "added": list(reversed(added))}, {**original, "added": added + ["/other"]},
+                    {**original, "inherited": ["."]}, {**original, "extra": "unexpected"}):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                check(jit, bad)
+
     def test_cleanup_request_must_reach_the_stale_scan_guard(self):
         with self.assertRaises(RuntimeError):
             CODE["validate_route"]("POST", "/api/storage/clean", "Storage",

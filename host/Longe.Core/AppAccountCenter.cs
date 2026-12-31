@@ -72,7 +72,7 @@ public sealed partial class ApplicationCenter
             var store = new ChunkedAccountSecretStore(factory);
             tokenExchangeClient = new TokenExchangeClient(
                 store,
-                () => new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork),
+                () => new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork, ResolveDevTransportOrigin),
                 NetworkClock,
                 NetworkTimeout);
             return tokenExchangeClient;
@@ -362,7 +362,7 @@ public sealed partial class ApplicationCenter
 
         try
         {
-            await browserLauncher.LaunchAsync(authorizeUri, cancellationToken).ConfigureAwait(false);
+            await browserLauncher.LaunchAsync(RewriteDevTransportUri(authorizeUri), cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -525,11 +525,13 @@ public sealed partial class ApplicationCenter
         if (evictedIdentity != null)
         {
             TokenExchange().EvictAppTokens(evictedIdentity, input.SlotId);
+            InvalidateManuscriptTypesetConsentsByApp(input.AppKey, input.SlotId);
             OnAccountStateChanged?.Invoke(affectedIssuer!, affectedClientId!);
         }
         else if (slots.TryGetValue(input.AppKey, out var slot))
         {
             TokenExchange().EvictAppTokens(slot.Label.Identity, input.SlotId);
+            InvalidateManuscriptTypesetConsentsByApp(input.AppKey, input.SlotId);
         }
         return AccountsState();
     }
@@ -548,7 +550,10 @@ public sealed partial class ApplicationCenter
 
         var triple = TripleFor(input.Issuer, input.ClientId);
         RemoveMasterFromLedger(input.Issuer, input.ClientId);
-        var result = await TokenExchange().RevokeAndClearTripleAsync(triple, cancellationToken).ConfigureAwait(false);
+        AccountSignOutResult result;
+        // Credentials go first: a typeset consent file that cannot be saved must not keep them on this device.
+        try { result = await TokenExchange().RevokeAndClearTripleAsync(triple, cancellationToken).ConfigureAwait(false); }
+        finally { InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId); }
         OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
         return result;
     }
@@ -629,7 +634,10 @@ public sealed partial class ApplicationCenter
                 }
             }
             foreach (var slotId in droppedOrChangedSlots)
+            {
                 TokenExchange().EvictAppTokens(appIdentity, slotId);
+                InvalidateManuscriptTypesetConsentsByApp(appKey, slotId);
+            }
         }
 
         await CleanupOrphanedTriplesAsync(previousAccounts).ConfigureAwait(false);
@@ -656,6 +664,7 @@ public sealed partial class ApplicationCenter
             }
         }
         TokenExchange().EvictAppTokens(appIdentity);
+        InvalidateManuscriptTypesetConsentsByApp(appKey);
 
         if (previousAccounts.Count > 0)
             await CleanupOrphanedTriplesAsync(previousAccounts).ConfigureAwait(false);
@@ -677,6 +686,7 @@ public sealed partial class ApplicationCenter
             }
         }
         TokenExchange().EvictAppTokens(appIdentity);
+        InvalidateManuscriptTypesetConsentsByApp(appKey);
     }
 
     private async Task CleanupOrphanedTriplesAsync(IReadOnlyList<NormalizedAccountSlot> candidateRemoved)
@@ -769,6 +779,7 @@ public sealed partial class ApplicationCenter
     internal void HandleTripleSignedOutFromInvalidGrant(AccountTriple triple)
     {
         RemoveMasterFromLedger(triple.Issuer, triple.ClientId);
+        InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
         OnAccountStateChanged?.Invoke(triple.Issuer, triple.ClientId);
     }
 

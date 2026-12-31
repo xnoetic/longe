@@ -744,4 +744,457 @@ public sealed class NoteCaptureTests : IDisposable
             await runtime.DisposeAsync();
         }
     }
+
+    [Fact]
+    public async Task A56_A57_A58_HighlightsSeparateLaneSortingAndUserNoteIsolation()
+    {
+        var (runtime, services, center, _) = await StartHostAsync();
+        try
+        {
+            var (wbKey, shiyeKey) = await LaunchBundledAsync(center, services);
+            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
+
+            // Pack an external non-bundled Dengxia reader consuming longe.note.capture@1.
+            var dxDir = Directory.CreateDirectory(Path.Combine(home, "src-dx-highlights")).FullName;
+            File.WriteAllText(Path.Combine(dxDir, "index.html"), "<!doctype html><title>dx</title>");
+            File.WriteAllText(Path.Combine(dxDir, "longe-plugin.json"), """
+            {
+              "packageId": "ai.dengxia.reader",
+              "name": "灯下",
+              "version": "1.0.0",
+              "kind": "bundle",
+              "entry": "index.html",
+              "contract": ">=1.0.0 <2.0.0",
+              "capabilities": [],
+              "consumes": [
+                { "interface": "longe.note.capture@1", "scope": ["capture"], "providers": "one" }
+              ]
+            }
+            """);
+            var dxPkg = (await center.PackAsync(new PackRequest(dxDir))).Package;
+            var dxIdentity = "ai.dengxia.reader@" + center.Inspect(dxPkg).Fingerprint;
+            var dxKey = await InstallBundleAsync(center, dxPkg);
+
+            // A-56 / R-20: Non-bundled Dengxia MUST NOT get R-35 default wiring!
+            var rowBefore = center.WiringState().Rows.Single(r =>
+                r.User.Key == dxKey && r.Interface == CoreAdmission.NoteCaptureInterface);
+            Assert.Equal("WIRING_MISSING", rowBefore.Code);
+            Assert.False(rowBefore.Default);
+
+            // Confirm wiring explicitly.
+            long RevOf(string key) => center.State().Applications.Single(a => a.Key == key).Installation.Revision!.Value;
+            center.ConfirmWiring(new WiringChange(dxKey, shiyeKey, CoreAdmission.NoteCaptureInterface, RevOf(dxKey), RevOf(shiyeKey)));
+
+            var dxOpen = await center.OpenAsync(dxKey);
+            var dxPage = center.AttendWiring(dxKey, dxOpen.Generation, dxOpen.Token, _ => { });
+            var wbOpen = await center.OpenAsync(wbKey);
+
+            try
+            {
+                var sourceKey = dxIdentity + "/shanlin-jia";
+
+                // Push highlights in intentionally scrambled volume & code-point order:
+                // v10:5-15, v2:30-45, v1:100-120, v2:5-12, v1:10-20
+                var samples = new (string Dedupe, string Pointer, string Quote, string Thought, string Color, string Ver)[]
+                {
+                    ("h_v10", "longe://dengxia/shanlin-jia/v10:5-15", "卷十原文", "卷十想法", "slate", "v10-r1"),
+                    ("h_v2b", "longe://dengxia/shanlin-jia/v2:30-45", "卷二后段", "卷二后想法", "crimson", "v2-r1"),
+                    ("h_v1b", "longe://dengxia/shanlin-jia/v1:100-120", "卷一后段", "卷一后想法", "amber", "v1-r1"),
+                    ("h_v2a", "longe://dengxia/shanlin-jia/v2:5-12", "卷二前段", "卷二前想法", "jade", "v2-r1"),
+                    ("h_v1a", "longe://dengxia/shanlin-jia/v1:10-20", "卷一前段", "初版想法", "jade", "v1-r1")
+                };
+
+                string? firstPtr = null;
+                foreach (var s in samples)
+                {
+                    var res = await center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                        JsonSerializer.SerializeToElement(new
+                        {
+                            sourceKey,
+                            bookTitle = "山林杂记",
+                            sourcePointers = new[] { s.Pointer },
+                            entries = new[]
+                            {
+                                new { role = "quote", text = s.Quote },
+                                new { role = "thought", text = s.Thought }
+                            },
+                            dedupeKey = s.Dedupe,
+                            color = s.Color,
+                            contentVersion = s.Ver,
+                            deleted = false
+                        }));
+                    Assert.Equal("created", res.GetProperty("status").GetString());
+                    if (s.Dedupe == "h_v1a") firstPtr = res.GetProperty("pointer").GetString();
+                }
+                Assert.NotNull(firstPtr);
+                var bookId = firstPtr!.Split('/')[3];
+                var firstNoteId = firstPtr.Split('/')[4];
+
+                // Also capture a Workbench Q&A under the SAME sourceKey -> MUST stay separated as kind="note"!
+                var qaRes = await center.CallNoteCaptureWiringAsync(wbKey, wbOpen.Generation, shiyeKey,
+                    JsonSerializer.SerializeToElement(new NoteCapturePayload(
+                        SourceKey: sourceKey,
+                        BookTitle: "山林杂记",
+                        SourcePointers: ["longe://dengxia/shanlin-jia/v1:10-20"],
+                        Entries: [new("question", "卷一问"), new("answer", "卷一答")],
+                        SessionPointer: "longe://session/12121212121212121212121212121212",
+                        DedupeKey: "longe://session/12121212121212121212121212121212#2"), CoreJsonContext.Strict.NoteCapturePayload));
+                Assert.Equal("created", qaRes.GetProperty("status").GetString());
+                Assert.Equal(bookId, qaRes.GetProperty("pointer").GetString()!.Split('/')[3]);
+
+                // A-57: Verify natural volume order (v1 < v2 < v10) and code-point ascending order, separated from Q&A!
+                var bookView = await AskShiyeWorkerAsync(center, shiyeKey, "book", new { bookId, from = 0 });
+                Assert.Equal(6, bookView.GetProperty("book").GetProperty("noteCount").GetInt32());
+                Assert.Equal(5, bookView.GetProperty("book").GetProperty("highlightCount").GetInt32());
+                Assert.Equal(1, bookView.GetProperty("book").GetProperty("regularNoteCount").GetInt32());
+                var allRows = bookView.GetProperty("notes").EnumerateArray().ToArray();
+                Assert.Single(allRows, r => r.GetProperty("kind").GetString() == "note");
+                var hlRows = allRows.Where(r => r.GetProperty("kind").GetString() == "highlight").ToArray();
+                Assert.Equal(5, hlRows.Length);
+                var actualOrder = hlRows.Select(r => $"{r.GetProperty("volumeId").GetString()}:{r.GetProperty("spanStart").GetInt32()}-{r.GetProperty("spanEnd").GetInt32()}").ToArray();
+                Assert.Equal(
+                    new[] { "v1:10-20", "v1:100-120", "v2:5-12", "v2:30-45", "v10:5-15" },
+                    actualOrder);
+
+                // A-58: User writes personal commentary in Shiye (saveHighlightNote), stored separately from captured content!
+                var myPersonalNote = "我在拾页自己写的话：这段与《卷三》互为表里，绝不能丢。";
+                var rev = bookView.GetProperty("revision").GetInt64();
+                var savedPersonal = await AskShiyeWorkerAsync(center, shiyeKey, "saveHighlightNote", new
+                {
+                    bookId,
+                    noteId = firstNoteId,
+                    userNote = myPersonalNote,
+                    revision = rev
+                });
+                Assert.Equal(myPersonalNote, savedPersonal.GetProperty("note").GetProperty("userNote").GetString());
+
+                // Dengxia updates thought on h_v1a -> SAME note updated, zero duplicate, AND myPersonalNote stays intact!
+                var updatedRes = await center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                    JsonSerializer.SerializeToElement(new
+                    {
+                        sourceKey,
+                        bookTitle = "山林杂记",
+                        sourcePointers = new[] { "longe://dengxia/shanlin-jia/v1:10-20" },
+                        entries = new[]
+                        {
+                            new { role = "quote", text = "卷一前段" },
+                            new { role = "thought", text = "灯下修订后的新想法" }
+                        },
+                        dedupeKey = "h_v1a",
+                        color = "amber",
+                        contentVersion = "v1-r2",
+                        deleted = false
+                    }));
+                Assert.Equal("updated", updatedRes.GetProperty("status").GetString());
+                Assert.Equal(firstPtr, updatedRes.GetProperty("pointer").GetString());
+
+                var afterThoughtUpdate = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId, noteId = firstNoteId, from = 0 });
+                Assert.Equal("灯下修订后的新想法", afterThoughtUpdate.GetProperty("note").GetProperty("thought").GetString());
+                Assert.Equal("amber", afterThoughtUpdate.GetProperty("note").GetProperty("color").GetString());
+                Assert.Equal("v1-r2", afterThoughtUpdate.GetProperty("note").GetProperty("contentVersion").GetString());
+                Assert.Equal(myPersonalNote, afterThoughtUpdate.GetProperty("note").GetProperty("userNote").GetString());
+
+                // Dengxia deletes h_v1a (even with empty entries + deleted=true) -> keeps original quote/thought AND myPersonalNote, marks deleted!
+                var deletedRes = await center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                    JsonSerializer.SerializeToElement(new
+                    {
+                        sourceKey,
+                        bookTitle = "山林杂记",
+                        sourcePointers = new[] { "longe://dengxia/shanlin-jia/v1:10-20" },
+                        entries = Array.Empty<object>(),
+                        dedupeKey = "h_v1a",
+                        color = "amber",
+                        contentVersion = "v1-r2",
+                        deleted = true
+                    }));
+                Assert.Equal("updated", deletedRes.GetProperty("status").GetString());
+                Assert.Equal(firstPtr, deletedRes.GetProperty("pointer").GetString());
+
+                var afterDelete = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId, noteId = firstNoteId, from = 0 });
+                var noteMeta = afterDelete.GetProperty("note");
+                Assert.True(noteMeta.GetProperty("sourceDeleted").GetBoolean());
+                Assert.Equal("卷一前段", noteMeta.GetProperty("quote").GetString());
+                Assert.Equal("灯下修订后的新想法", noteMeta.GetProperty("thought").GetString());
+                Assert.Equal(myPersonalNote, noteMeta.GetProperty("userNote").GetString());
+                var bodyText = afterDelete.GetProperty("text").GetString()!;
+                Assert.Contains("[原划线已删]", bodyText);
+                Assert.Contains("灯下修订后的新想法", bodyText);
+                Assert.Contains(myPersonalNote, bodyText);
+
+                // A deletion without entries never empties a question-and-answer note or turns it into a highlight.
+                var edgeKey = dxIdentity + "/edge-book";
+                Task<JsonElement> Capture(string dedupeKey, bool deleted, params object[] entries) =>
+                    center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                        JsonSerializer.SerializeToElement(new { sourceKey = edgeKey, bookTitle = "边界书", entries, dedupeKey, deleted }));
+                var qa = (await Capture("qa_dx", false, new { role = "question", text = "问在" }, new { role = "answer", text = "答在" }))
+                    .GetProperty("pointer").GetString()!.Split('/');
+                Assert.Equal("updated", (await Capture("qa_dx", true)).GetProperty("status").GetString());
+                Assert.Equal("existing", (await Capture("qa_dx", true)).GetProperty("status").GetString());
+                var qaAfter = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId = qa[3], noteId = qa[4], from = 0 });
+                Assert.Equal("note", qaAfter.GetProperty("note").GetProperty("kind").GetString());
+                Assert.True(qaAfter.GetProperty("note").GetProperty("sourceDeleted").GetBoolean());
+                Assert.Contains("问在", qaAfter.GetProperty("text").GetString());
+                Assert.Contains("答在", qaAfter.GetProperty("text").GetString());
+
+                // A long highlight with long personal words still opens, updates and takes its deletion mark.
+                var longQuote = string.Concat(Enumerable.Repeat("引\n", 4500));
+                var longNote = string.Concat(Enumerable.Repeat("我\n", 7000));
+                var big = (await Capture("hl_big", false, new { role = "quote", text = longQuote }, new { role = "thought", text = "想" }))
+                    .GetProperty("pointer").GetString()!.Split('/');
+                async Task<string> Part(string part)
+                {
+                    var text = "";
+                    for (int? from = 0; from != null;)
+                    {
+                        var page = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId = big[3], noteId = big[4], from, part });
+                        text += page.GetProperty("text").GetString();
+                        from = page.TryGetProperty("next", out var next) && next.ValueKind == JsonValueKind.Number ? next.GetInt32() : null;
+                    }
+                    return text;
+                }
+                var bigBefore = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId = big[3], noteId = big[4], from = 0 });
+                await AskShiyeWorkerAsync(center, shiyeKey, "saveHighlightNote", new
+                {
+                    bookId = big[3], noteId = big[4], userNote = longNote, revision = bigBefore.GetProperty("revision").GetInt64()
+                });
+                Assert.Equal("updated", (await Capture("hl_big", false, new { role = "quote", text = longQuote },
+                    new { role = "thought", text = new string('新', 3000) })).GetProperty("status").GetString());
+                Assert.Equal("updated", (await Capture("hl_big", true)).GetProperty("status").GetString());
+                var bigAfter = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId = big[3], noteId = big[4], from = 0 });
+                Assert.True(bigAfter.GetProperty("note").GetProperty("partsSeparate").GetBoolean());
+                Assert.True(bigAfter.GetProperty("note").GetProperty("sourceDeleted").GetBoolean());
+                Assert.Equal(longQuote.Trim(), (await Part("quote")).Trim());
+                Assert.Equal(new string('新', 3000), await Part("thought"));
+                Assert.Equal(longNote.TrimEnd(), await Part("userNote"));
+
+                // The limit counts what the caller sends. Chinese goes on as \uXXXX, twice the size, and still fits.
+                var wide = new string('长', 15000);
+                Assert.Equal("created", (await center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                    JsonSerializer.SerializeToElement(new { sourceKey = edgeKey, bookTitle = "边界书", entries = new[] { new { role = "quote", text = wide } }, dedupeKey = "hl_wide" },
+                        new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))).GetProperty("status").GetString());
+                // An update that brings no passage keeps the one we have.
+                var wideAt = (await Capture("hl_wide", false, new { role = "thought", text = "只带想法" })).GetProperty("pointer").GetString()!.Split('/');
+                var wideAfter = await AskShiyeWorkerAsync(center, shiyeKey, "note", new { bookId = wideAt[3], noteId = wideAt[4], from = 0 });
+                Assert.Contains(wide[..5000], wideAfter.GetProperty("text").GetString());
+                // Deleting something Shiye never took in adds nothing.
+                var never = await Capture("never-sent", true, new { role = "quote", text = "引" });
+                Assert.Equal("not_found", never.GetProperty("refused").GetString());
+
+                // Count remains 5 highlights (no duplicate, no removal on external delete).
+                var bookAfter = await AskShiyeWorkerAsync(center, shiyeKey, "book", new { bookId, from = 0 });
+                Assert.Equal(5, bookAfter.GetProperty("book").GetProperty("highlightCount").GetInt32());
+
+                // Readable R-43 export (notes.txt) also contains both deletion mark and user's personal commentary.
+                var readable = File.ReadAllText(Path.Combine(home, "bundled-ai.longe.shiye-v1", "private", "notes.txt"));
+                Assert.Contains("[原划线已删]", readable);
+                Assert.Contains(myPersonalNote, readable);
+            }
+            finally
+            {
+                center.LeaveWiring(dxPage);
+            }
+        }
+        finally
+        {
+            await center.DisposeAsync();
+            await runtime.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A59_A60_A61_RevokeCancelsInFlightCapture_DisableReenableIdempotentReplay_AndCallerIsolation()
+    {
+        var (runtime, services, center, _) = await StartHostAsync();
+        try
+        {
+            var (wbKey, shiyeKey) = await LaunchBundledAsync(center, services);
+            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
+
+            // Pack Dengxia reader (consumer) AND a slow page provider of longe.note.capture@1 to test in-flight revoke deterministically.
+            var dxDir = Directory.CreateDirectory(Path.Combine(home, "src-dx-inflight")).FullName;
+            File.WriteAllText(Path.Combine(dxDir, "index.html"), "<!doctype html><title>dx</title>");
+            File.WriteAllText(Path.Combine(dxDir, "longe-plugin.json"), """
+            {
+              "packageId": "ai.dengxia.reader",
+              "name": "灯下",
+              "version": "1.0.0",
+              "kind": "bundle",
+              "entry": "index.html",
+              "contract": ">=1.0.0 <2.0.0",
+              "capabilities": [],
+              "consumes": [
+                { "interface": "longe.note.capture@1", "scope": ["capture"], "providers": "one" }
+              ]
+            }
+            """);
+            var slowDir = Directory.CreateDirectory(Path.Combine(home, "src-slow-capture-provider")).FullName;
+            File.WriteAllText(Path.Combine(slowDir, "index.html"), "<!doctype html><title>slow</title>");
+            File.WriteAllText(Path.Combine(slowDir, "longe-plugin.json"), """
+            {
+              "packageId": "dev.test.slowcapture",
+              "name": "慢速笔记接收端",
+              "version": "1.0.0",
+              "kind": "bundle",
+              "entry": "index.html",
+              "contract": ">=1.0.0 <2.0.0",
+              "capabilities": [],
+              "provides": [
+                {
+                  "interface": "longe.note.capture@1",
+                  "operations": [
+                    {
+                      "name": "capture",
+                      "effect": "write",
+                      "input": ["sourceKey", "bookTitle", "sourcePointers", "entries", "sessionPointer", "dedupeKey", "color", "contentVersion", "deleted"],
+                      "output": ["status", "pointer", "refused", "detail"]
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+            var dxPkg = (await center.PackAsync(new PackRequest(dxDir))).Package;
+            var slowPkg = (await center.PackAsync(new PackRequest(slowDir))).Package;
+            var dxIdentity = "ai.dengxia.reader@" + center.Inspect(dxPkg).Fingerprint;
+            var dxKey = await InstallBundleAsync(center, dxPkg);
+            var slowKey = await InstallBundleAsync(center, slowPkg);
+            long RevOf(string key) => center.State().Applications.Single(a => a.Key == key).Installation.Revision!.Value;
+
+            // 1. A-59: In-flight capture call MUST be cancelled immediately with WIRING_ENDED upon RevokeWiring!
+            center.ConfirmWiring(new WiringChange(dxKey, slowKey, CoreAdmission.NoteCaptureInterface, RevOf(dxKey), RevOf(slowKey)));
+            var dxOpen = await center.OpenAsync(dxKey);
+            var dxPage = center.AttendWiring(dxKey, dxOpen.Generation, dxOpen.Token, _ => { });
+            var slowOpen = await center.OpenAsync(slowKey);
+            var receivedReqTcs = new TaskCompletionSource<WiringRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var slowPage = center.AttendWiring(slowKey, slowOpen.Generation, slowOpen.Token, req => receivedReqTcs.TrySetResult(req));
+            center.ReadyWiring(slowPage);
+
+            try
+            {
+                var inFlightTask = center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                    JsonSerializer.SerializeToElement(new
+                    {
+                        sourceKey = dxIdentity + "/in-flight-book",
+                        bookTitle = "在途测试书",
+                        entries = new[] { new { role = "quote", text = "在途划线" } },
+                        dedupeKey = "inflight-1"
+                    }));
+                var capturedReq = await receivedReqTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(dxIdentity, capturedReq.CallerIdentity);
+
+                // Revoke while call is in-flight -> call immediately fails with WIRING_ENDED, late answer is dropped!
+                center.RevokeWiring(new WiringChange(dxKey, slowKey, CoreAdmission.NoteCaptureInterface, RevOf(dxKey), RevOf(slowKey)));
+                var revokedErr = await Assert.ThrowsAsync<HostError>(() => inFlightTask);
+                Assert.Equal("WIRING_ENDED", revokedErr.Code);
+                center.AnswerWiring(slowPage, capturedReq.Id, JsonSerializer.SerializeToElement(new { status = "created", pointer = "longe://note/bk_x/nt_x" }));
+
+                // Subsequent capture after revoke fails with WIRING_MISSING.
+                var afterRevokeErr = await Assert.ThrowsAsync<HostError>(() =>
+                    center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                        JsonSerializer.SerializeToElement(new
+                        {
+                            sourceKey = dxIdentity + "/in-flight-book",
+                            entries = new[] { new { role = "quote", text = "撤回后划线" } },
+                            dedupeKey = "after-revoke-1"
+                        })));
+                Assert.Equal("WIRING_MISSING", afterRevokeErr.Code);
+
+                // 2. Wire Dengxia to real bundled Shiye -> check connection handle changes across revoke/re-wire,
+                // stays identical across disable/enable, and replays 3 highlights idempotently without duplicates!
+                center.ConfirmWiring(new WiringChange(dxKey, shiyeKey, CoreAdmission.NoteCaptureInterface, RevOf(dxKey), RevOf(shiyeKey)));
+                var conns1 = center.WiringConnections(dxPage, CoreAdmission.NoteCaptureInterface);
+                Assert.Single(conns1);
+                Assert.True(conns1[0].Usable);
+                var handle1 = conns1[0].Connection;
+
+                // Disable Shiye -> same connection handle stays (usable=false), capture returns PROVIDER_STOPPED!
+                await DoActionAsync(center, shiyeKey, "disable");
+                var connsDisabled = center.WiringConnections(dxPage, CoreAdmission.NoteCaptureInterface);
+                Assert.Single(connsDisabled);
+                Assert.Equal(handle1, connsDisabled[0].Connection);
+                Assert.False(connsDisabled[0].Usable);
+                var stoppedErr = await Assert.ThrowsAsync<HostError>(() =>
+                    center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                        JsonSerializer.SerializeToElement(new
+                        {
+                            sourceKey = dxIdentity + "/replay-book",
+                            bookTitle = "停用补送书",
+                            entries = new[] { new { role = "quote", text = "停用期划线" } },
+                            dedupeKey = "replay-1"
+                        })));
+                Assert.Equal("PROVIDER_STOPPED", stoppedErr.Code);
+
+                // Re-enable Shiye -> same handle becomes usable=true; replay 3 highlights (with a duplicate retry of #2) -> exact 3 notes!
+                await DoActionAsync(center, shiyeKey, "enable");
+                var connsEnabled = center.WiringConnections(dxPage, CoreAdmission.NoteCaptureInterface);
+                Assert.Single(connsEnabled);
+                Assert.Equal(handle1, connsEnabled[0].Connection);
+                Assert.True(connsEnabled[0].Usable);
+
+                var replayIds = new[] { "replay-1", "replay-2", "replay-2", "replay-3" };
+                string? replayBookId = null;
+                foreach (var (rid, idx) in replayIds.Select((id, i) => (id, i)))
+                {
+                    var pos = rid switch { "replay-1" => "0-10", "replay-2" => "20-30", _ => "40-50" };
+                    var r = await center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                        JsonSerializer.SerializeToElement(new
+                        {
+                            sourceKey = dxIdentity + "/replay-book",
+                            bookTitle = "停用补送书",
+                            sourcePointers = new[] { $"longe://dengxia/replay-book/v1:{pos}" },
+                            entries = new[] { new { role = "quote", text = "原文-" + rid }, new { role = "thought", text = "想法-" + rid } },
+                            dedupeKey = rid,
+                            color = "jade",
+                            contentVersion = "r1",
+                            deleted = false
+                        }));
+                    Assert.Equal(idx == 2 ? "existing" : "created", r.GetProperty("status").GetString());
+                    replayBookId ??= r.GetProperty("pointer").GetString()!.Split('/')[3];
+                }
+                var replayedBook = await AskShiyeWorkerAsync(center, shiyeKey, "book", new { bookId = replayBookId!, from = 0 });
+                Assert.Equal(3, replayedBook.GetProperty("book").GetProperty("highlightCount").GetInt32());
+
+                // Revoke & re-wire -> opaque connection handle MUST change so Dengxia knows to ask before backfilling!
+                center.RevokeWiring(new WiringChange(dxKey, shiyeKey, CoreAdmission.NoteCaptureInterface, RevOf(dxKey), RevOf(shiyeKey)));
+                Assert.Empty(center.WiringConnections(dxPage, CoreAdmission.NoteCaptureInterface));
+                center.ConfirmWiring(new WiringChange(dxKey, shiyeKey, CoreAdmission.NoteCaptureInterface, RevOf(dxKey), RevOf(shiyeKey)));
+                var conns2 = center.WiringConnections(dxPage, CoreAdmission.NoteCaptureInterface);
+                Assert.Single(conns2);
+                Assert.NotEqual(handle1, conns2[0].Connection);
+
+                // 3. A-61: Dengxia CANNOT read anything from Shiye via longe.note.capture@1 or longe.resource.read@1,
+                // and CANNOT spoof another app's sourceKey!
+                var readAttempt = await Assert.ThrowsAsync<HostError>(() =>
+                    center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "readContainer",
+                        JsonSerializer.SerializeToElement(new { containerId = replayBookId! })));
+                Assert.Equal("INTERFACE_NOT_DECLARED", readAttempt.Code);
+
+                var directResourceRead = await Assert.ThrowsAsync<HostError>(() =>
+                    center.CallWiringAsync(dxPage, CoreAdmission.ResourceReadInterface, "listContainers",
+                        JsonSerializer.SerializeToElement(new { })));
+                Assert.Equal("DENIED", directResourceRead.Code);
+
+                var spoofOther = await Assert.ThrowsAsync<HostError>(() =>
+                    center.CallWiringAsync(dxPage, CoreAdmission.NoteCaptureInterface, "capture",
+                        JsonSerializer.SerializeToElement(new
+                        {
+                            sourceKey = $"dev.other.app@{HexKey('8')}/stolen",
+                            bookTitle = "冒写书",
+                            entries = new[] { new { role = "quote", text = "冒写" } },
+                            dedupeKey = "spoof-other-1"
+                        })));
+                Assert.Equal("DENIED", spoofOther.Code);
+            }
+            finally
+            {
+                center.LeaveWiring(dxPage);
+                center.LeaveWiring(slowPage);
+            }
+        }
+        finally
+        {
+            await center.DisposeAsync();
+            await runtime.DisposeAsync();
+        }
+    }
 }

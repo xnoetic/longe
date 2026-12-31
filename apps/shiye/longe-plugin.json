@@ -6,6 +6,35 @@
   "entry": "index.html",
   "contract": ">=1.0.0 <2.0.0",
   "capabilities": [],
+  "network": [
+    {
+      "id": "dengxia",
+      "origin": "https://dengxia.ai",
+      "paths": ["/open/v1/format", "/open/v1/works"],
+      "methods": ["GET", "POST", "PUT"],
+      "requiresConfirmation": [
+        { "path": "/open/v1/works", "methods": ["POST", "PUT"] },
+        { "path": "/open/v1/works/*/versions/*/publish", "methods": ["POST"] },
+        { "path": "/open/v1/works/*/groups", "methods": ["PUT"] },
+        { "path": "/open/v1/works/*/withdraw", "methods": ["POST"] }
+      ],
+      "confirmNotice": [
+        "内容是自己写的或有权发布。",
+        "不含针对具体个人的断语和诊疗建议。"
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "id": "xnoetic",
+      "issuer": "https://id.xnoetic.com",
+      "clientId": "longe",
+      "destination": "dengxia",
+      "scopes": ["dengxia:works"],
+      "paths": ["/open/v1/works"],
+      "methods": ["GET", "POST", "PUT"]
+    }
+  ],
   "provides": [
     {
       "interface": "longe.resource.read@1",
@@ -41,12 +70,13 @@
     "operations": [
       { "name": "state", "effect": "read", "input": ["from"], "output": ["revision", "books", "next", "migrationDismissed", "refused", "detail"] },
       { "name": "book", "effect": "read", "input": ["bookId", "from"], "output": ["revision", "book", "notes", "next", "refused", "detail"] },
-      { "name": "note", "effect": "read", "input": ["bookId", "noteId", "from"], "output": ["revision", "note", "text", "next", "totalLength", "refused", "detail"] },
+      { "name": "note", "effect": "read", "input": ["bookId", "noteId", "from", "part"], "output": ["revision", "note", "text", "next", "totalLength", "refused", "detail"] },
       { "name": "createBook", "effect": "write", "input": ["name", "revision"], "output": ["revision", "book", "refused", "detail"] },
       { "name": "renameBook", "effect": "write", "input": ["bookId", "name", "revision"], "output": ["revision", "book", "refused", "detail"] },
       { "name": "rebindSource", "effect": "write", "input": ["bookId", "sourceKey", "revision"], "output": ["revision", "book", "refused", "detail"] },
       { "name": "deleteBook", "effect": "write", "input": ["bookId", "revision"], "output": ["revision", "refused", "detail"] },
       { "name": "saveNote", "effect": "write", "input": ["bookId", "noteId", "title", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "note", "refused", "detail"] },
+      { "name": "saveHighlightNote", "effect": "write", "input": ["bookId", "noteId", "userNote", "revision"], "output": ["revision", "note", "refused", "detail"] },
       { "name": "deleteNote", "effect": "write", "input": ["bookId", "noteId", "revision"], "output": ["revision", "refused", "detail"] },
       { "name": "dismissMigration", "effect": "write", "input": ["dismissed"], "output": ["revision", "migrationDismissed", "refused", "detail"] },
       { "name": "migrateBook", "effect": "write", "input": ["bookId", "name", "createdAt", "updatedAt", "bookDigest", "noteIds", "noteDigests"], "output": ["revision", "targetBookId", "created", "collided", "refused", "detail"] },
@@ -61,7 +91,13 @@
       { "name": "createVolume", "effect": "write", "input": ["manuscriptId", "title", "revision"], "output": ["revision", "volume", "refused", "detail"] },
       { "name": "saveVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "title", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "volume", "refused", "detail"] },
       { "name": "reorderVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "toIndex", "revision"], "output": ["revision", "volumes", "refused", "detail"] },
-      { "name": "deleteVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "revision"], "output": ["revision", "refused", "detail"] }
+      { "name": "deleteVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "stageManuscriptTypeset", "effect": "write", "input": ["manuscriptId"], "output": ["file", "digest", "bytes", "manuscriptDigest", "refused", "detail"] },
+      { "name": "saveTypesetResult", "effect": "write", "input": ["manuscriptId", "chunk", "offset", "total", "uploadId", "commit"], "output": ["ok", "revision", "uploadId", "stale", "refused", "detail"] },
+      { "name": "typesetResult", "effect": "read", "input": ["manuscriptId", "volumeId", "from"], "output": ["revision", "hasResult", "ok", "stale", "manuscriptDigest", "currentDigest", "formatVersion", "checkedAt", "destinationId", "destinationOrigin", "accountDisplayName", "issues", "issueCount", "previews", "previewVolumeId", "previewHtml", "next", "totalLength", "refused", "detail"] },
+      { "name": "stageManuscriptPublish", "effect": "write", "input": ["manuscriptId"], "output": ["file", "digest", "bytes", "manuscriptDigest", "refused", "detail"] },
+      { "name": "manuscriptPublishDigest", "effect": "read", "input": ["manuscriptId"], "output": ["manuscriptId", "title", "author", "manuscriptDigest", "volumeCount", "typesetOk", "typesetDigest", "publishReceipt", "refused", "detail"] },
+      { "name": "savePublishReceipt", "effect": "write", "input": ["manuscriptId", "clear", "receipt", "updateLastPublished"], "output": ["ok", "revision", "publishReceipt", "refused", "detail"] }
     ]
   }
 }

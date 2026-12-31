@@ -159,9 +159,11 @@ namespace Longe.Host.Tests;
 // route: GET /api/terminal/follow
 // route: POST /api/usage
 // route: GET /api/wiring
+// route: GET /api/workbench/modules
 // route: POST /api/wiring/confirm
 // route: POST /api/wiring/revoke
 // route: GET /api/wiring/follow
+// route: GET /api/command-environment
 // route: GET /api/shelf
 // route: POST /api/shelf
 // route: GET /api/source/{key}
@@ -202,6 +204,18 @@ namespace Longe.Host.Tests;
 // route: POST /api/shiye/migrate
 // route: POST /api/shiye/capture/prepare
 // route: POST /api/shiye/capture
+// route: POST /api/shiye/typeset/status
+// route: POST /api/shiye/typeset/consent
+// route: POST /api/shiye/typeset/revoke
+// route: POST /api/shiye/typeset
+// route: POST /api/publish/preflight
+// route: POST /api/publish/execute
+// route: POST /api/publish/reconcile
+// route: POST /api/publish/cancel
+// route: POST /api/publish/groups/prepare
+// route: POST /api/publish/groups/execute
+// route: POST /api/publish/withdraw/prepare
+// route: POST /api/publish/withdraw/execute
 public sealed class RouteContractTests : IDisposable
 {
     private readonly string home;
@@ -274,11 +288,14 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/remote", StringComparison.Ordinal) => "Remote Access (D-104)",
         "/api/references/resolve" => "Explicit References",
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
+        "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",
         var p when p.StartsWith("/api/developer", StringComparison.Ordinal) => "Developer Mode (R-22..R-24)",
         var p when p.StartsWith("/api/views", StringComparison.Ordinal) => "System Views (S-10)",
         var p when p.StartsWith("/api/accounts", StringComparison.Ordinal) => "Remote Accounts (R-82..R-86)",
         var p when p.StartsWith("/api/network", StringComparison.Ordinal) => "App Network (R-77..R-81)",
-        var p when p.StartsWith("/api/shelf", StringComparison.Ordinal) || p.StartsWith("/api/source", StringComparison.Ordinal) => "Desk (D-101)",
+        var p when p.StartsWith("/api/publish", StringComparison.Ordinal) => "External Publish (R-95..R-97)",
+        var p when p == "/api/command-environment" || p.StartsWith("/api/shelf", StringComparison.Ordinal) ||
+            p.StartsWith("/api/source", StringComparison.Ordinal) => "Desk (D-101)",
         var p when p.StartsWith("/api/", StringComparison.Ordinal) => "Host & Apps",
         _ => "Static Asset",
     };
@@ -438,6 +455,50 @@ public sealed class RouteContractTests : IDisposable
         Assert.True(File.Exists(routesPath), "contracts/ROUTES.md is missing.");
         var actual = File.ReadAllText(routesPath, new UTF8Encoding(false));
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public async Task S41_Command_environment_is_read_only_and_visible_only_to_the_trusted_window()
+    {
+        var access = new LocalAccess(home, TimeProvider.System);
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        await using var app = LocalServer.Create(access, 0);
+        DeskRoutes.Map(app, center);
+        await app.StartAsync();
+        try
+        {
+            var address = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+                .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Single();
+            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            client.DefaultRequestHeaders.Add("Origin", address);
+            const string path = "/api/command-environment";
+            using var unauthenticated = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+            var owner = Encoding.ASCII.GetString(DevelopmentProfile.Read(home, DevelopmentProfile.OwnerKey, 64));
+            using var cli = new HttpRequestMessage(HttpMethod.Get, path);
+            cli.Headers.Authorization = new AuthenticationHeaderValue("Bearer", owner);
+            cli.Headers.Add("X-Longe-Client", "lg");
+            using var denied = await client.SendAsync(cli);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", access.Exchange(access.Issue()!)!);
+            client.DefaultRequestHeaders.Add("X-Longe-Client", "ui");
+            using var response = await client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var fields = json.RootElement;
+            Assert.All(fields.EnumerateObject(), field => Assert.Contains(field.Name, new[] { "shell", "inherited", "added", "problem" }));
+            Assert.Equal("/bin/bash", fields.GetProperty("shell").GetString());
+            var paths = fields.GetProperty("inherited").EnumerateArray().Concat(fields.GetProperty("added").EnumerateArray())
+                .Select(item => item.GetString()).ToArray();
+            Assert.True(paths.Contains("/usr/bin") && paths.Contains("/bin"));
+            Assert.Equal(paths.Length, paths.Distinct(StringComparer.Ordinal).Count());
+            using var write = await client.PostAsync(path, new StringContent("{}", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, write.StatusCode);
+        }
+        finally { await app.StopAsync(); }
     }
 
     [Fact]

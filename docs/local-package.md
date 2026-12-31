@@ -4,7 +4,7 @@
 
 本页描述 M1 调试版的第一份本机契约。只处理用户自己在当前档案下明确打包的内容。它还没有第三方信任、跨机器分发、原生程序或远程安装能力。
 
-> **M4 的写法**　按 [D-51 至 D-53、D-61 至 D-64、D-68、D-92 与 D-93](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，可以声明依赖 `dependencies`、试验接口 `experimental` 及接口与接线字段 `provides`、`consumes`、`supersedes`，本机开发密钥签的包要在开发者模式下才受信。下文的示例和字段表已按 M4 改写，判定见[宿主规则](../semantics/host/03-rules.md) R-11 至 R-36。M8 另加了 `worker`，只供 Longe 自己出的应用用（D-99，R-37）。调试版已按这套写法实现，以前的调试档案怎样升级见[运行开发版](m1-start.md#从-m4-之前的调试档案升级)。
+> **M4 至 M15 的写法**　按 [D-51 至 D-53、D-61 至 D-64、D-68、D-92 与 D-93](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，可以声明依赖 `dependencies`、试验接口 `experimental` 及接口与接线字段 `provides`、`consumes`、`supersedes`，本机开发密钥签的包要在开发者模式下才受信（[宿主规则](../semantics/host/03-rules.md) R-11 至 R-36）。M8 另加了 `worker`，只供 Longe 自己出的应用用（D-99，R-37）。M15（[D-116、D-118、D-119](../semantics/decisions.md)）又纳入了联网目的地 `network`（含「要确认」路径 `requiresConfirmation` 与发布须知 `confirmNotice`，R-77 至 R-81、R-95 至 R-97）及远端账户槽位 `accounts`（R-82 至 R-86），并落地了应用交材料、收进笔记、差异确认写入与通用对外发布四条链路。调试版已按这套写法实现，以前的调试档案怎样升级见[运行开发版](m1-start.md#从-m4-之前的调试档案升级)。
 
 ## 从两个文件开始
 
@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | `packageId` | 稳定、反向域名形式，小写，最多 128 字符。 | 和发布者公钥指纹共同决定数据归属。换 ID 会成为另一个应用。 |
 | `name` 与 `version` | 名称 1 至 48 字符。版本使用三个不带前导零的非负十进制数。 | 名称可以修改。升级要求同身份且版本更高。 |
-| `kind` 与 `entry` | `bundle` 和一个归档内的 HTML 相对路径。代码和清单合计最多 512 KiB，压缩归档也受同一上限约束。 | 不装载 DLL，不引入宿主脚本。声明配置补丁、替换内置组件、DLL 插件、传感器配方、蓝图模板或主题的包，在确认前拒绝并说出是哪一项（D-51）。 |
+| `kind` 与 `entry` | `bundle` 和一个归档内的 HTML 相对路径。代码和清单解压后合计最多 1 MiB，压缩归档最多 512 KiB。 | 不装载 DLL，不引入宿主脚本。声明配置补丁、替换内置组件、DLL 插件、传感器配方、蓝图模板或主题的包，在确认前拒绝并说出是哪一项（D-51）。 |
 | `contract` | 一个 Longe 契约版本范围，写成 `>=下界 <上界`。两端都是三段数字，不带预发布，范围不跨主版本（宿主 R-14）。只读写本应用草稿的应用写 `>=1.0.0 <2.0.0`。 | 本机 Longe 支持的契约版本不在范围内时，拒绝接入。接口和数据版本由契约版本推出。不再接受 `api`、`data`：带它们的包按清单写法过时拒绝，已装的在更新 Longe 后进入修复，换成新写法的新版本后恢复（D-53）。 |
 | `capabilities` | 需要哪种能力就列出哪种。契约 1.x 只支持本应用的 `data.read` 和 `data.write`。 | 未声明、未知、重复或越界的调用不应生效。能力须属于所落的契约版本。此处未引入 Agent 授权。 |
 | `dependencies` | 可省略。每项写 `publisher`（发布者公钥的 SHA-256 指纹，即预检显示的指纹）、`packageId` 和 `versions`（写法同 `contract`，可以跨主版本），同一应用只写一次，不能依赖自己（宿主 R-16）。可以指向另一位发布者的应用，预检单独标出。 | 被依赖的应用未启用、需修复或版本不在范围内时，不安装、不升级、不启用、不恢复。它还被依赖时，不能停用、卸载或升级、恢复到范围外。会让应用之间依赖成环的包被拒。普通应用不能依赖靠开发者模式安装的应用。依赖只管在场，不能读写、调用或看见对方（D-52、D-63）。被依赖的是随附工作台时也一样：依赖它的应用还在启用、又不接受工作台的新版本时，工作台的升级和恢复在确认前被拒，管理页列出拦住它的应用和各自的发布者，包括另一位发布者的应用。先停用这些应用，再更新工作台（宿主 S-25）。 |
@@ -37,6 +37,8 @@
 | `consumes` | 可省略。要用的接口，每项写 `interface`、`scope`（用到的操作名）和 `providers`（只接一个写 `one`，可以接多个写 `many`）。不能点名是谁，要点名写 `dependencies`。 | 装上不等于能用，每条接线都要用户在应用管理里确认。升级后多用了操作或多要了能力，接线停下来等用户重新确认。 |
 | `supersedes` | 可省略。写在 `provides` 里的接口名，表示安装时接替现在的提供方。 | 只有安装时生效，预检逐款列出会被改接的应用。升级、启用和恢复都不接替（D-92）。第一次没装成、再装一次的仍算安装（D-93）。使用方自己也开放这个接口时，接替它的应用停用、需修复或卸载后，使用方用回自己的（D-71）。 |
 | `worker` | 可省略。带一个后台程序，写三项：入口程序集 `entry`、程序归档的 SHA-256 `digest`、自己的页面能向它要什么 `operations`（写法同 `provides` 的操作，宿主 R-37）。只有随 Longe 附带、由 Longe 签名的应用能带。 | 你自己打包的写了它就拒绝，代码 `WORKER_NOT_ALLOWED`，开发者模式打开时也一样，打包时不签名：后台程序以用户的身份运行，Longe 拦不住它读写别的文件。 |
+| `network` | 可省略。声明应用可请 Longe 代发的远端目的地，每项写 `id`、`origin`（HTTPS 域名，仅本机开发签名包在开发者模式下可逐个放行回环测试服务）、`paths`（前缀列表）、`methods`（方法白名单），以及可选的 `requiresConfirmation`（最多 16 条「要确认」路径规则）与 `confirmNotice`（1 至 8 条发布须知，每条 ≤ 200 字符）（宿主 R-77、R-95）。 | 应用页永远不能直接外联，也不能传入目标地址。安装预检逐项列出目的地与「要确认」路径；升级新增目的地、路径或方法，或削弱/移除「要确认」标记，都会触发重新确认（R-78、R-95）。 |
+| `accounts` | 可省略。声明要使用的远端账户槽位，每项写 `id`、`clientId`、`destination`（须引用 `network` 中声明的目的地）、`scopes`、`paths`、`methods`，以及可选的 `issuer`（缺省等于 `destination` 的来源）与 `audience`（缺省等于 `destination` 的来源）（宿主 R-82）。 | 令牌由 Longe 受信管理并盲注入，应用页、工作进程、Agent 与日志永不接触令牌原文。升级变宽范围、变更 `issuer` / `clientId` / `audience` 须重新确认（R-82 至 R-86）。 |
 
 ## 打包与确认
 
@@ -91,6 +93,67 @@ window.addEventListener('longe:workspace', ({ detail }) => {
 })
 ```
 
+### 声明联网目的地并请 Longe 代发
+
+隔离页面处于 `default-src 'none'` 沙箱中，不能直接发起 `fetch`。需要访问远端服务的应用，须在清单的 `network` 字段预先声明目的地编号、固定来源、允许的路径前缀与 HTTP 方法（[宿主规则](../semantics/host/03-rules.md) R-77 至 R-81）：
+
+```json
+{
+  "network": [
+    {
+      "id": "dengxia",
+      "origin": "https://dengxia.ai",
+      "paths": ["/open/v1/"],
+      "methods": ["GET"]
+    }
+  ]
+}
+```
+
+页面通过 `window.Longe.request(destinationId, { path, method, body, headers, account })` 请 Host 代发。应用**只传目的地编号与相对路径**，不能传完整 URL：
+
+```js
+const resp = await window.Longe.request('dengxia', {
+  path: '/open/v1/books',
+  method: 'GET'
+})
+if (resp.status === 200) {
+  const data = JSON.parse(resp.body)
+}
+```
+
+代发链路的硬边界：
+
+- 请求与响应正文各上限 **1 MiB**（1,048,576 字节），单次超时 **30 秒**，单应用每分钟上限 **60 次**，仅接受 JSON 与文本响应，**不跟随重定向**、**不携带或保存 Cookie**、只返回封闭响应头表。
+- 只允许 `https://` 域名；直连时固定解析地址并拒绝回环、内网与链路本地地址，经系统代理时建加密隧道并核对声明域名与证书（不降级直连）。开发联调时仅开发者模式下的本机开发签名包允许在应用管理中逐个放行回环测试服务（亦可在调试版用 `LONGE_DEV_ORIGIN_MAP` 将正式清单域名改道至已放行的本机假服务）。
+- 应用停用、卸载、换代次或回环地址被移出允许列表时，在途请求立即取消。排查拒收原因用 `./lg why request`。
+- 若业务接口返回单卷排版片段或长书稿，协议层应按块分页（如单页 HTML ≤ 256 KiB）或按卷提交，不要把整部大文本塞进单次 1 MiB 请求内（见[灯下联动规划](dengxia-linkage.md#102-项-2片段与-300000-字书稿体积实测1-mib-上限裁决)）。
+
+### 使用远端账户槽位
+
+需要代表已登录远端账户访问业务接口的应用，在清单中同时声明 `network` 与 `accounts`（[宿主规则](../semantics/host/03-rules.md) R-82 至 R-86）：
+
+```json
+{
+  "accounts": [
+    {
+      "id": "xnoetic",
+      "issuer": "https://id.xnoetic.com",
+      "clientId": "longe",
+      "destination": "dengxia",
+      "audience": "https://dengxia.ai",
+      "scopes": ["dengxia:read"],
+      "paths": ["/open/v1/"],
+      "methods": ["GET"]
+    }
+  ]
+}
+```
+
+- **单站简写与统一身份**：`issuer` 与 `audience` 均可省略，省略时均默认等于 `destination` 的来源；使用统一身份提供方（如 `https://id.xnoetic.com`）时显式写出 `issuer` 与 `clientId`，同一 `(本机档案, issuer, clientId)` 在一份本机档案中只需登录一次，其余应用首次使用时仍在 Longe 受信界面逐款确认，并在需要新受众或更宽范围时拉起系统浏览器免密补确认。
+- **两级凭据隔离与防回显**：主刷新令牌按 `(本机档案, issuer, clientId)` 保存在系统安全存储（超 4,096 字节自动分块），仅由 Host 发往 `issuer` 的换票与吊销端点；发往业务目的地时，Host 串行换取绑定 `(应用身份, 槽位, audience, scopes)` 的短效访问令牌并盲注入 `Authorization: Bearer` 头。响应正文或响应头中若回显任何主凭据或访问令牌（含 URL / Base64 编码变体），整条响应立即丢弃并返回 `ACCOUNT_TOKEN_ECHO_REFUSED`。
+- **应用页能调的接口**：页面可通过 `window.Longe.account(slotId)` 查询自身槽位状态（仅返回是否可用、显示名与已批准范围；未获同意时不可区分「未登录」与「未同意」），在 `window.Longe.request(destId, { path, method, body, account: slotId })` 中指定槽位编号，或引导用户打开受信界面登录。排查账户拒收用 `./lg why account`。
+
 ### 渲染远端排版片段：白名单清洗
 
 应用隔离页面运行在 `sandbox="allow-scripts"` 与内容安全策略 `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'` 下。策略可以拦住直接外联和表单提交，但**拦不住**内联事件属性（如 `onerror`、`onclick`、`ontoggle`、`onbegin`）、`Range.createContextualFragment(<script>)` 执行、`<style>` 篡改界面以及恶意脚本借机调用 `window.Longe` 页面桥（实测见[灯下联动规划](dengxia-linkage.md#101-项-1片段显示最小样式512-kib-余量与恶意片段实测)）。
@@ -112,7 +175,53 @@ articleElement.replaceChildren(fragment)
 
 ### 接收指针点击定位
 
-当用户在工作台或其他应用点击已登记种类的指针（例如 `longe://dengxia/<书>/<卷>` 或 `longe://dengxia/<书>/<卷>:<起>-<止>`）时，宿主校验目标应用的包 ID 与发布者公钥指纹与登记表一致后，会打开（或切到）该应用，并通过 `longe:workspace` 事件把 `event.detail.reference`（`{ raw, kind, id, itemId, span }`，`raw` 是指针原文）投递给页面，由页面按坐标定位展示。
+当用户在工作台或其他应用点击已登记种类的指针（例如 `longe://dengxia/<书>/<卷>` 或 `longe://dengxia/<书>/<卷>:<起>-<止>`）时，宿主校验目标应用的包 ID 与发布者公钥指纹与登记表一致后（[宿主规则](../semantics/host/03-rules.md) R-56、R-87），会打开（或切到）该应用，并通过 `longe:workspace` 事件把 `event.detail.reference`（`{ raw, kind, id, itemId, span }`，`raw` 是指针原文）投递给页面，由页面按坐标定位展示。
+
+### 把材料交给 Agent
+
+阅读或资料类应用可以把用户显式选中的一段原文连同出处交给 Agent 工作台，完整流程见[交材料流转页](../docs-site/content/flows/offer-material.md)与[工作台规则](../semantics/workbench/03-rules.md) R-5（S-97 补充）：
+
+1. 在清单 `consumes` 中声明使用 `ai.longe.workbench.ask@1`（操作 `offer`，`providers: "one"`），同时在 `provides` 中提供 `longe.resource.read@1`（含 `readItem` 分段读取与可选 `search`），供工作台在用户点击发送时按指针重新核对原文。
+2. 用户点击「问 Agent」后，页面经 `window.Longe.call('ai.longe.workbench.ask@1', 'offer', payload)` 递交材料，字段包含：出处指针 `pointer`、给人看的出处标签 `label`、选中摘录 `excerpt`（≤ 1,500 字符）、可选读书指引 `guide`（≤ 500 字符）、可选提问 `question` 与密级 `classification`（`public` 映射 `Public`，`confidential` 映射 `Confidential`，缺省或未知按 `Secret` 处理）。
+3. **不自动开轮**：工作台收到 `offer` 后只在输入区放入一张待发材料卡（每会话最多 5 张），绝不立刻请求模型；用户在受信界面点击发送才算对这一段、这一次的授权，Host 随即按指针向提供方重新读取该段并与卡片摘录逐字核对（不符时停发并展示双份对照），会话日志只存指针与摘要。
+
+如果应用还想把用户问答或阅读划线沉淀进笔记应用，可在 `consumes` 中声明 `longe.note.capture@1`（操作 `capture`，`providers: "one"`），详见[收进笔记流转页](../docs-site/content/flows/note-capture.md)与[拾页规则](../semantics/shiye/03-rules.md) R-11 至 R-13、R-19 至 R-20。宿主会自动向提供方注入不可伪造的调用方身份，笔记应用按 `<提供方应用身份>/<容器编号>` 归类并去重。
+
+### 提供可写资源（差异确认）
+
+希望允许 Agent 协助修改或新增条目的资料/写作类应用，不能复用只读接口，须在清单 `provides` 中**分开**声明只读接口 `longe.resource.read@1` 与写入接口 `longe.resource.write@1`（操作 `propose` 与 `apply`，仅支持修改已有条目与新增条目，禁止删除），详见[差异写入流转页](../docs-site/content/flows/diff-write.md)、[拾页规则](../semantics/shiye/03-rules.md) R-14 至 R-15 与[工作台规则](../semantics/workbench/03-rules.md) R-60：
+
+- **独立授权**：写入授权与只读授权分开申请，按容器单本授权，绑定会话、应用代次、容器与执行者，停用/卸载/换代次后失效。
+- **宿主画差异卡、逐次确认**：Agent 发起写入提议时，单次正文上限 **64 KiB**（UTF-8），必须带上读到时的内容摘要 `expectedDigest`。Host 直接向提供方读取改前原文并绘制差异卡，**无论会话处于哪一档访问模式（含「完全访问」）都必须由用户在受信界面逐次点击接受**。
+- **一次性回执与 CAS 落盘**：用户点接受后，Host 二次核对代次、摘要与未过期授权，签发一次性回执再调用 `apply` 原子落盘；并发改动导致摘要变化时必须拒收并要求 Agent 重读，用户拒绝时原文逐字不变且不留下提议副本；落盘中途失联则先查最新摘要再如实定性，绝不自动重试。
+
+### 标记「要确认」路径（对外发布等不可逆操作）
+
+对于「提交书稿」「上架发布」「修改公开分组」「撤回下架」等对外生效、无法完全追回的写请求，应用必须在清单 `network` 条目中显式标记 `requiresConfirmation`（最多 16 条，每条写 `pathPrefix` 与 `methods`）与 `confirmNotice`（1 至 8 条发布须知，每条 ≤ 200 字符），详见[发布流转页](../docs-site/content/flows/publish.md)与[宿主规则](../semantics/host/03-rules.md) R-95 至 R-97：
+
+```json
+{
+  "network": [
+    {
+      "id": "dengxia",
+      "origin": "https://dengxia.ai",
+      "paths": ["/open/v1/"],
+      "methods": ["GET", "POST", "PUT"],
+      "requiresConfirmation": [
+        { "pathPrefix": "/open/v1/works", "methods": ["POST", "PUT"] }
+      ],
+      "confirmNotice": [
+        "内容是自己写的或有权发布。",
+        "不含针对具体个人的断语和诊疗建议。"
+      ]
+    }
+  ]
+}
+```
+
+- **阻断普通代发**：任何命中 `requiresConfirmation` 的路径与方法，经普通 `window.Longe.request()` 调用一律硬拒绝（`NETWORK_CONFIRMATION_REQUIRED`）且发出零请求。升级时收窄或移除已有「要确认」规则视为权限变宽，须重新确认。
+- **通用受信确认与一次性消费**：应用只能发起带内容摘要、目标分组与动作类型的发布准备请求；由 Host 在受信界面直接向远端实时拉取分组、原样展示清单里的 `confirmNotice` 与模型写作占比（须勾选放行），并在用户点击确认后核对内容摘要未变更、一次性消费确认记录后再代发。
+- **结果不明先查再决定**：首次对外写请求前先持久化「结果不明」（`unknownOutcome`）标记；中途断网绝不自动重试，由用户先只读查询远端状态再决定补办或收尾。Agent 与任何执行者都没有对外发布工具，也不存在「一次性发布许可」（[工作台规则](../semantics/workbench/03-rules.md) R-66）。
 
 ### 如何经接线调用另一款应用
 

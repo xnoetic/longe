@@ -21,16 +21,10 @@ public static class LocalAgents
     public static string? Seat(string? model)=>model?.StartsWith(Prefix,StringComparison.Ordinal)==true ? model[Prefix.Length..] : null;
     public static Kind? Named(string? id)=>All.FirstOrDefault(k=>k.Id==id);
 
-    // A launch from the desktop has a short PATH. These are the usual places a person installs such tools.
-    private static readonly Lazy<string[]> Folders=new(()=>
-    {
-        var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return [..(Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator,StringSplitOptions.RemoveEmptyEntries)
-            .Where(Path.IsPathFullyQualified),"/opt/homebrew/bin","/usr/local/bin",Path.Combine(home,".local/bin"),
-            Path.Combine(home,".bun/bin"),Path.Combine(home,".cargo/bin"),"/usr/bin","/bin"];
-    });
-    internal static string SearchPath=>string.Join(Path.PathSeparator,Folders.Value.Distinct(StringComparer.Ordinal));
-    public static string? Find(string program)=>Folders.Value.Select(f=>Path.Combine(f,program)).FirstOrDefault(File.Exists);
+    // R-22, #306. Launches from a desktop icon and run_command use exactly the same ordered paths.
+    internal static string SearchPath=>CommandRuntime.Environment.Managed["PATH"];
+    public static string? Find(string program)=>CommandRuntime.Environment.SearchPath
+        .Select(f=>Path.Combine(f.Path,program)).FirstOrDefault(File.Exists);
 }
 
 /// <summary>R-50, R-51, R-53. Who does a message or a new conversation, as pure decisions. Modelled in

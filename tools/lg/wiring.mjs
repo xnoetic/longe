@@ -23,7 +23,8 @@ const reasons = {
   generation:side => side + '换了一代',
   revoked:() => '用户撤回了接线',
   reconfirmed:() => '用户重新确认过',
-  replaced:() => '换了提供方'
+  replaced:() => '换了提供方',
+  terminal_locked:() => '终端暂不开放接替（须先修订工作台 R-23，见待裁定 31）'
 }
 
 function explain({ side,reason,items }) {

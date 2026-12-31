@@ -18,7 +18,7 @@
   "worker": {
     "entry": "Longe.Skill.Worker.dll",
     "operations": [
-      { "name": "state", "effect": "read", "input": ["from"], "output": ["revision", "skills", "next", "refused", "detail"] },
+      { "name": "state", "effect": "read", "input": ["from"], "output": ["revision", "skills", "bundled", "next", "refused", "detail"] },
       { "name": "scan", "effect": "read", "input": ["from"], "output": ["skills", "next", "issues", "refused", "detail"] },
       { "name": "look", "effect": "read", "input": ["path"], "output": ["source", "place", "name", "description", "version", "digest", "others", "size", "known", "taken", "refused", "detail"] },
       { "name": "text", "effect": "read", "input": ["digest", "from"], "output": ["text", "next", "refused", "detail"] },

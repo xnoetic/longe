@@ -355,7 +355,7 @@ public sealed partial class ApplicationCenter
         // Execute outbound single-hop request outside slot.Gate so app management stays responsive.
         try
         {
-            var client = new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork);
+            var client = new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork, ResolveDevTransportOrigin);
             AppNetworkSendResult sent;
 
             if (authTriple is { } triple && authConsent is { } consent)
@@ -471,7 +471,8 @@ public sealed partial class ApplicationCenter
     {
         "DENIED" => 403,
         "NETWORK_DESTINATION_UNDECLARED" or "NETWORK_PATH_REFUSED" or "NETWORK_METHOD_REFUSED"
-            or "NETWORK_ADDRESS_REFUSED" or "ACCOUNT_SLOT_UNDECLARED" or "ACCOUNT_AUDIENCE_MISMATCH"
+            or "NETWORK_CONFIRMATION_REQUIRED" or "NETWORK_ADDRESS_REFUSED"
+            or "ACCOUNT_SLOT_UNDECLARED" or "ACCOUNT_AUDIENCE_MISMATCH"
             or "ACCOUNT_CONSENT_REQUIRED" => 403,
         "ACCOUNT_SIGNIN_REQUIRED" => 401,
         "NETWORK_REQUEST_TOO_LARGE" => 413,

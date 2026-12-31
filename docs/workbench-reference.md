@@ -27,6 +27,25 @@
 
 旧代码和测试均保留 [MIT](../runtime/workbench/Longe.Agent/Legacy/LICENSE)。DSH 的原始 [实现](../tests/workbench/dsh/packages/util/output-retention/src/index.ts)、[测试](../tests/workbench/dsh/packages/util/output-retention/tests/output-retention.spec.ts)及 [MIT](../tests/workbench/dsh/LICENSE) 仅进测试目录。Vitest 只改模块解析，逐字核对这三个文件。补丁组件如需引入，先复核旧仓第三方声明及 Apache-2.0 归属。
 
+### 项目命令的启动、写入和回收
+
+[R-22](../semantics/workbench/03-rules.md) 对应 [#306](https://github.com/xnoetic/longe/issues/306)、[#307](https://github.com/xnoetic/longe/issues/307)、[#308](https://github.com/xnoetic/longe/issues/308)。按 [3e2810d3 的原生启动器](https://github.com/xnoetic/longe/blob/3e2810d3d36d6bb7d63968c30d00aef597121fee/runtime/reuse/src/Longe.Subprocess.Local/native/longe-spawn-group.c)和同版 [Longe.Sandbox.Local](https://github.com/xnoetic/longe/tree/3e2810d3d36d6bb7d63968c30d00aef597121fee/runtime/reuse/src/Longe.Sandbox.Local) 拆出工作台所需的部分。宿主仍然不能引用复用区的工程、源码或头文件。宿主构建要有 C 编译器，启动器与宿主构建到同一目录，只随本机构建的目标架构一起复制。
+
+- 监督器单独持有会话，命令另占一个进程组。命令结束先向该组发结束信号，再回收组长。用户决定是否继续时先暂停命令组，宿主崩溃导致控制管道关闭也会触发回收。输出管道和退出回执分开。主动另建进程组或会话的后代超出这项保证。
+- macOS 用 Seatbelt 参数传递目录，Linux 用 Landlock 的目录描述符，最低要求 ABI 3。只约束写入，项目和系统临时目录可写，允许写入空设备。没有额外的读和网络限制。Linux 的文件元数据变更无法全部由 Landlock 约束。这一层也不隔离经其他服务发起的操作。启动前探测和每次受限启动都要成功，没有权限证据时拒绝执行。输出可能由脚本伪造，错误字样仅用于提醒。
+
+按 [#125](https://github.com/xnoetic/longe/issues/125) 的顺序复核接入边界：
+
+| 原问题 | 项目命令如何处理 |
+| --- | --- |
+| 1. ACP 自造审批编号 | 不引入 ACP 回复路径。命令由工作台受信界面决定。 |
+| 2. Claude 等待审批时清理受阻 | 不引入其等待循环。停止和宿主断开由监督器独立处理。 |
+| 3. Claude 读取用户放行设置 | 不加载外部执行者的设置。 |
+| 4. ACP 请求头回显 | 不接入 ACP 或向命令传递模型请求头。命令自己输出的文字仍视为不可信材料。 |
+| 5. 原样继承环境再剥离凭据 | 启动器先清空环境，仅传入工作台解析过的表。不得把登录 shell 的环境写回宿主。 |
+| 6. 旧友元和市场元数据 | 不迁入旧程序集、友元声明或市场条目。 |
+| 7. 依赖不齐时把未运行算成通过 | 直接核对真实后端、正常返回、暂停、交错停止和宿主被杀后的结果。只在实际运行的平台上记通过。 |
+
 ## 对照表
 
 每行只列一张实现主责。源码和测试可从清单的 comparisons 追至固定行号。下表为验收条件。已执行的上游纯函数测试不代替整行对拍。原生崩溃测试和平台排除项按实际系统另记。

@@ -1,0 +1,848 @@
+// Seasons, keyboard rail focus (R-23/D-96), classic rail (D-28) & quota (D-33) (split from workbench.test.mjs for #146).
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { root } from '../../tools/lg/client.mjs'
+import { meetingSeed } from '../../tools/lg/meeting.mjs'
+import { liupeiAgentSeed, liupeiSeed } from '../../tools/lg/liupei.mjs'
+import {
+  output, appName, chrome, app, row, dialog, models, access, centre, sheet,
+  clickBackdrop, openHostView, pick, choose, button, fullTexts, shot, hash,
+  managed, reinstall, openEmbeddedLesson, startPracticeFromSettings, setTheme,
+  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
+  management, checkGeometry, select, propose, entry, addFolder
+} from './workbench-harness.mjs'
+import { solarTerm } from '../../web/season.js'
+
+// D-29 / S-1. The calendar uses local dates. No network or system clock edits.
+// The reference days are from https://www.hko.gov.hk/en/gts/time/calendar/text/files/T2026e.txt
+test('D-29 / local term boundaries, including spring rain and the previous winter solstice',()=>{
+  const starts=[5,20,4,18,5,20,5,20,5,21,5,21,7,23,7,23,7,23,8,23,7,22,7,22]
+  for (const [index,day] of starts.entries()) {
+    const month=index>>1
+    assert.equal(solarTerm(new Date(2026,month,day-1,23,59)).index,(index+23)%24)
+    assert.equal(solarTerm(new Date(2026,month,day)).index,index)
+  }
+  assert.equal(solarTerm(new Date(2027,0,1)).dates,'2026.12.22 – 2027.01.04')
+  assert.equal(solarTerm(new Date(2026,1,18)).name,'雨水')
+  assert.equal(solarTerm(new Date(2024,1,29)).name,'雨水')
+})
+
+test('D-29 / the seasons yield to work and navigation keeps the same signed document',
+  {timeout:90000},async t=>{
+  // The prints below are compared byte for byte. On a GPU canvas the same strokes can round
+  // differently, depending on where Chrome cuts them into submissions. A CPU canvas has one result.
+  const {launch,errors,outside}=await entry(t,{},['--disable-accelerated-2d-canvas'])
+  const page=await launch(),desk=await openApp(page)
+  const input=desk.locator('#input'),trigger=page.locator('#termTop')
+  const dial=page.locator('#seasonDial'),wheel=page.locator('#termWheel'),rail=page.locator('#rail')
+  await checkGeometry(page,1536,960)
+  await trigger.waitFor()
+  assert.equal(await desk.locator('style[data-longe-home]').count(),1)
+  // Host S-6 / D-44. Small chips keep a 44px target, including one extended by ::after.
+  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#termTop','#openUsage','#runtime','#openSettings']
+    .filter(selector=>{
+      const el=document.querySelector(selector),box=el.getBoundingClientRect()
+      const x=box.x+box.width/2,y=box.y+box.height/2
+      return box.width<44||[-21,21].some(dy=>!el.contains(document.elementFromPoint(x,y+dy)))
+    })),[])
+  const date=async (year,month,day)=>{
+    await page.clock.setFixedTime(new Date(year,month-1,day,12))
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    return trigger.textContent()
+  }
+  const paper=()=>desk.locator('body').evaluate(async body=>{
+    // Wait for this short transition alone. Other animations can be endless.
+    const fades=body.getAnimations({subtree:true}).filter(a=>a.effect.target===body &&
+      a.effect.pseudoElement==='::before' && a.transitionProperty==='opacity')
+    await Promise.allSettled(fades.map(a=>a.finished))
+    return getComputedStyle(body,'::before').opacity
+  })
+  assert.equal(await date(2026,12,21),'大雪')
+  assert.equal(await paper(),'0')
+  await shot(page,'season-day')
+  // A filter on an opaque plate is visually indistinguishable from paint.
+  // Check the continuous scene, the real backing, and its translucent tint.
+  const optics=()=>page.evaluate(()=>{
+    const byId=id=>document.getElementById(id)
+    const panes=[['workbar'],['rail','::before'],['horizon']].map(([id,pseudo])=>{
+      const style=getComputedStyle(byId(id),pseudo)
+      return [style.backdropFilter,style.backgroundColor,style.boxShadow]
+    })
+    return {panes,ground:byId('terrain').getClientRects().length>0}
+  })
+  const glass=await optics()
+  assert.ok(glass.ground)
+  for (const [filter,tint,shadow] of glass.panes) {
+    assert.match(filter,/blur\(/)
+    assert.ok(tint.includes(' / ') || tint.startsWith('rgba('),tint)
+    assert.match(shadow,/inset/)
+  }
+  await page.emulateMedia({forcedColors:'active'})
+  const solid=await optics()
+  assert.ok(!solid.ground && solid.panes.every(([filter])=>filter==='none'))
+  await page.emulateMedia({forcedColors:'none'})
+  assert.equal((await optics()).ground,true)
+  assert.equal(await date(2026,12,22),'冬至')
+  assert.equal(await date(2027,1,1),'冬至')
+  assert.equal(await date(2026,2,18),'雨水')
+  const picture=locator=>locator.evaluate(canvas=>{
+    const copy=document.createElement('canvas')
+    copy.width=120;copy.height=40
+    copy.getContext('2d').drawImage(canvas,0,0,120,40)
+    return copy.toDataURL()
+  })
+  // While a print dissolves, its fading copy follows the live canvas.
+  const horizon=page.locator('#horizon canvas').first()
+  // Preserve the sky, ridgelines and round sun on short, wide displays.
+  for (const [width,height] of [[2160,760],[1536,960]]) {
+    await checkGeometry(page,width,height)
+    const {width:w,height:h}=await horizon.boundingBox()
+    assert.ok(h>0 && h<height*.29 && Math.abs(w/h-5)<.02)
+  }
+  const original=await picture(horizon)
+  // D-34. The entry is bare lettering in the top-left corner, with no icon or date.
+  const railPrint=page.locator('#railPainting'),railOriginal=await picture(railPrint)
+  await trigger.hover()
+  assert.deepEqual(await trigger.evaluate(el=>{
+    const {writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle}=getComputedStyle(el)
+    return [el.children.length,writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle]
+  }),[0,'horizontal-tb','rgba(0, 0, 0, 0)','none','none','none'])
+  // The whole window follows the dial: rail lettering, rail print and horizon.
+  const tone=()=>page.locator('#layout').evaluate(el=>el.style.getPropertyValue('--tone'))
+  const springTone=await tone()
+  const borrowed=async name=>{
+    await page.locator('#layout[data-term="'+name+'"]').waitFor()
+    assert.equal(await page.locator('#dialName').textContent(),name)
+    // The corner keeps the day's own term. The dial only previews.
+    assert.equal(await trigger.textContent(),'雨水')
+    assert.match(await wheel.getAttribute('aria-valuetext'),new RegExp('^'+name+' \\d{4}\\.'))
+  }
+  const restored=async()=>{
+    await dial.waitFor({state:'hidden'})
+    await page.locator('#layout[data-term="雨水"]').waitFor()
+    assert.equal(await trigger.textContent(),'雨水')
+    assert.equal(await picture(horizon),original)
+    assert.equal(await picture(railPrint),railOriginal)
+    assert.equal(await tone(),springTone)
+    assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  }
+  await trigger.click()
+  await borrowed('雨水')
+  assert.equal(await page.locator('.valleyMist').isVisible(),false)
+  assert.equal(await page.locator('#termRing g').count(),24)
+  const disc=await wheel.evaluate(async el=>{
+    await Promise.allSettled(el.getAnimations().map(a=>a.finished))
+    const {x,y,width,height}=el.getBoundingClientRect()
+    return {x:x+width/2,y:y+height/2,width,height}
+  })
+  assert.ok(Math.abs(disc.x-768)<1 && Math.abs(disc.y-480)<1 && Math.abs(disc.width-disc.height)<1)
+  // A full turn with D visits every term once and reaches next year's 雨水.
+  const year='惊蛰 春分 清明 谷雨 立夏 小满 芒种 夏至 小暑 大暑 立秋 处暑 白露 秋分 寒露 霜降 立冬 小雪 大雪 冬至 小寒 大寒 立春 雨水'.split(' ')
+  const horizons=new Set(),rails=new Set()
+  for(const name of year) {
+    await page.keyboard.press('d')
+    await borrowed(name)
+    horizons.add(await picture(horizon))
+    rails.add(await picture(railPrint))
+  }
+  assert.deepEqual(await page.evaluate(()=>[document.querySelectorAll('#terrain').length,
+    document.querySelectorAll('#railPainting').length]),[1,1])
+  assert.equal(horizons.size,24)
+  assert.equal(rails.size,24)
+  assert.match(await page.locator('#dialDates').textContent(),/^2027\./)
+  for(const [key,name] of [['ArrowRight','惊蛰'],['ArrowLeft','雨水'],['a','立春'],['A','大寒']]) {
+    await page.keyboard.press(key)
+    await borrowed(name)
+  }
+  assert.notEqual(await tone(),springTone)
+  // Reopening right after closing snaps directly to today without unwinding prior turns.
+  await page.keyboard.press('Escape')
+  await trigger.click()
+  assert.equal(await page.locator('#termRing').evaluate(el=>el.getAnimations().length),0)
+  await borrowed('雨水')
+  await page.keyboard.press('Escape')
+  await restored()
+  // Dragging the ring anticlockwise brings later terms up. Letting go outside
+  // the disc ends the drag and does not count as a click on the page.
+  const spot=(degrees,reach=.42)=>[disc.x+disc.width*reach*Math.sin(degrees*Math.PI/180),
+    disc.y-disc.width*reach*Math.cos(degrees*Math.PI/180)]
+  await trigger.click()
+  await page.mouse.move(...spot(60))
+  await page.mouse.down()
+  for(let at=55;at>=-30;at-=5) await page.mouse.move(...spot(at))
+  await borrowed(year[5])
+  await page.mouse.move(...spot(-30,.62))
+  await page.mouse.up()
+  await borrowed(year[5])
+  // A plain click brings the clicked name up, three places on.
+  await page.mouse.click(...spot(45))
+  await borrowed(year[8])
+  // Anywhere off the disc closes it, without pressing what lies beneath.
+  // D-34. Keep the disc centred while its exit fade runs under allow-discrete.
+  const closingCenters=dial.evaluate(el=>new Promise(resolve=>{
+    const w=el.querySelector('#termWheel'),centers=[]
+    const sample=()=>{
+      const {x,y,width,height}=w.getBoundingClientRect()
+      if (width>0 && height>0) centers.push([x+width/2,y+height/2])
+    }
+    el.addEventListener('close',()=>{
+      sample()
+      requestAnimationFrame(()=>{ sample();resolve(centers) })
+    },{once:true})
+  }))
+  const manage=await page.locator('#barBrand').boundingBox()
+  await page.mouse.click(manage.x+manage.width/2,manage.y+manage.height/2)
+  const centers=await closingCenters
+  assert.ok(centers.length>=2 && centers.every(([x,y])=>Math.abs(x-disc.x)<1 && Math.abs(y-disc.y)<1),JSON.stringify({disc,centers}))
+  await restored()
+  assert.equal(await page.locator('#library').isVisible(),false)
+  // The day can turn while the dial is open. The new day's term wins.
+  await trigger.click()
+  await page.keyboard.press('d')
+  await borrowed('惊蛰')
+  assert.equal(await date(2026,4,5),'清明')
+  await dial.waitFor({state:'hidden'})
+  assert.equal(await trigger.textContent(),'清明')
+  assert.equal(await date(2026,2,18),'雨水')
+  assert.equal(await picture(horizon),original)
+  await setTheme(page,true)
+  await desk.locator('html[data-theme=dark]').waitFor()
+  assert.notEqual(await picture(horizon),original)
+  assert.equal(await trigger.textContent(),'雨水')
+  await trigger.click()
+  for(let i=0;i<14;i++) await page.keyboard.press('ArrowRight')
+  await borrowed('秋分')
+  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+  await shot(page,'season-preview')
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
+  await setTheme(page,false)
+  await desk.locator('html[data-theme=light]').waitFor()
+  // D-37. Typing in a new session keeps the landscape behind the frosted composer.
+  await input.fill('返回时保留这一行草稿。')
+  assert.equal(await paper(),'0')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await desk.locator('#skillSuggestions .skillRow').filter({hasText:'定需求'}).click()
+  await desk.locator('#skillChip').filter({hasText:'定需求'}).waitFor()
+  assert.equal(await paper(),'1')
+  const frame=await page.locator('#surface iframe').elementHandle()
+  const geometry=()=>page.evaluate(()=>[
+    ...['rail','workbar','barBrand','arrange','openApps'].map(id=>document.getElementById(id)),
+    ...document.querySelectorAll('#opened .place')
+  ].map(el=>{
+    const rect=el.getBoundingClientRect()
+    return [rect.x,rect.y,rect.width,rect.height]
+  }))
+  const before=await geometry()
+  await page.locator('#barBrand').click()
+  await page.locator('#library').waitFor()
+  assert.deepEqual(await geometry(),before)
+  assert.equal(await frame.isVisible(),false)
+  assert.equal(await rail.evaluate(r=>r.offsetWidth),280)
+  // With the two panes on the same side the separator belongs in the
+  // gap. On opposite sides, the outer edges line up with the toolbar.
+  await page.locator('#toggleSide').click()
+  const sideEdges=()=>page.evaluate(()=>{
+    const rect=id=>document.getElementById(id).getBoundingClientRect()
+    const bar=rect('workbar'),head=rect('sideHead'),choices=rect('sideChoices')
+    const rail=rect('rail'),grip=rect('navGrip')
+    return {aligned:head.left===choices.left && head.width===choices.width,
+      right:bar.right-head.right,gap:head.left-rail.right,grip:grip.x+grip.width/2-rail.right}
+  })
+  const moveSide=async dock=>{
+    await page.locator('#arrange').click()
+    await page.locator('#sidePosition [data-dock='+dock+']').click()
+    await page.keyboard.press('Escape')
+  }
+  const right=await sideEdges()
+  assert.ok(right.aligned && right.right===0)
+  await moveSide('left')
+  const left=await sideEdges()
+  assert.ok(left.aligned && left.gap>0 && left.grip===left.gap/2)
+  await moveSide('right')
+  await page.locator('#hideSide').click()
+  assert.deepEqual(await geometry(),before)
+  // Reversals are synchronous. An old transition must neither receive input
+  // nor hide the final page. Re-selecting the same page should do nothing.
+  const reverse=()=>page.evaluate(async()=>{
+    const host=document.querySelector('#barBrand')
+    const tab=()=>document.querySelector('#opened .placeName').click()
+    tab();await Promise.resolve()
+    host.click()
+    tab();await Promise.resolve()
+    const pane=document.querySelector('.appPane:not([hidden])')
+    const [animation]=pane.getAnimations()
+    tab();await Promise.resolve()
+    return {
+      retained:animation && pane.getAnimations()[0]===animation,
+      visible:document.querySelectorAll('.appPane:not([hidden])').length,
+      moves:animation?.effect.getKeyframes().some(f=>f.transform && f.transform!=='none'),
+      old:document.getElementById('library').getAnimations().length
+    }
+  })
+  assert.deepEqual(await reverse(),{retained:true,visible:1,moves:true,old:0})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  assert.deepEqual(await reverse(),{retained:true,visible:1,moves:false,old:0})
+  assert.ok(await frame.isVisible())
+  assert.equal(await input.inputValue(),'返回时保留这一行草稿。')
+  assert.ok(await desk.locator('#skillChip').isVisible())
+  assert.equal(await page.locator('#workbar>.locationLine').count(),0)
+  const checkFanFit=()=>page.evaluate(()=>{
+    const fan=document.getElementById('termFan').getBoundingClientRect()
+    const name=document.getElementById('dialName').getBoundingClientRect()
+    const range=document.createRange()
+    range.selectNodeContents(document.getElementById('dialDates'))
+    const dates=range.getBoundingClientRect()
+    const cx=fan.left+fan.width/2,cy=fan.top+fan.height/2,r=fan.width/2
+    const inside=[[dates.left,dates.top],[dates.right,dates.top],[dates.left,dates.bottom],[dates.right,dates.bottom]]
+      .every(([x,y])=>Math.hypot(x-cx,y-cy)<=r+0.5)
+    return {vertical:name.height>name.width*1.4,inside,separated:dates.top>name.bottom}
+  })
+  // Compact landscape keeps vertical lettering and fits the widest cross-year date (冬至).
+  await page.setViewportSize({width:900,height:520})
+  await trigger.click()
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
+  await page.setViewportSize({width:980,height:340})
+  // The corner entry does not depend on how much room the rail has left.
+  assert.equal(await trigger.isVisible(),true)
+  assert.ok(await page.locator('#navigator').evaluate(n=>n.scrollHeight<=n.clientHeight+1))
+  // The narrowest bar has no room for the entry. The dial itself still fits.
+  await page.setViewportSize({width:500,height:844})
+  await trigger.click()
+  await dial.waitFor()
+  await page.setViewportSize({width:390,height:844})
+  await trigger.waitFor({state:'hidden'})
+  const small=await wheel.boundingBox()
+  assert.ok(small.x>0 && small.x+small.width<390 && Math.abs(small.y+small.height/2-422)<1)
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
+  await page.locator('#toggleNav').click()
+  await rail.waitFor()
+  await page.keyboard.press('Escape')
+  await rail.waitFor({state:'hidden'})
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-23, D-96. Two conversations in the rail. Opening one ends with the workbench asking the Host for the
+// keyboard. The snapshot can be held, so a test decides what the person has done by then.
+async function twoConversations(t,second){
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  const rail=page.locator('#projects'),input=desk.locator('#input')
+  const target=name=>rail.locator('.sessionRow').filter({hasText:name})
+  await say(page,'甲的交接安排')
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await say(page,second,false)
+  await target(second).waitFor()
+  const settled=async()=>{
+    await desk.locator('#model').waitFor()
+    await desk.locator('#input:not([readonly])').waitFor()
+    // One more call on the same port comes back after the Host has answered the request for the keyboard.
+    await desk.locator('body').evaluate(()=>window.list())
+  }
+  return {page,desk,rail,input,target,errors,outside,settled,
+    menu:page.locator('#projectMenu:popover-open'),
+    // Runs the action that opens a conversation, and returns what lets the reading finish.
+    async opening(name,action){
+      const read=await hold(page,'service',call=>call.operation==='snapshot')
+      await action()
+      await read.held
+      return async()=>{
+        read.release()
+        await desk.locator('#title').filter({hasText:name}).waitFor({state:'attached'})
+        await settled()
+      }
+    },
+    focused:()=>page.evaluate(()=>{
+      const el=document.activeElement
+      return el.getAttribute('aria-label')||el.querySelector('.truncate')?.textContent||el.id||el.tagName
+    }),
+    async tab(name,key='Tab'){
+      for(let i=0;i<40;i++){
+        await page.keyboard.press(key)
+        if(await this.focused()===name)return
+      }
+      assert.fail('The keyboard never reached '+name)
+    }}
+}
+
+
+test('R-23 D-96 / a click hands the keyboard to the composer, unless the rail is worked from the keyboard since',
+  {timeout:90000},async t=>{
+  const {page,desk,rail,input,target,menu,opening,focused,settled,errors,outside}=await twoConversations(t,'乙的核对清单')
+  const click=name=>()=>target(name).locator('.session').click()
+  // The row's menu button has the keyboard, and Enter has not been pressed yet.
+  let finish=await opening('甲的交接安排',click('甲的交接安排'))
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(),'管理会话「甲的交接安排」')
+  await finish()
+  assert.equal(await focused(),'管理会话「甲的交接安排」')
+  await page.keyboard.press('Enter')
+  await menu.getByRole('menuitem',{name:'归档',exact:true}).waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({state:'hidden'})
+  // The menu is already open.
+  finish=await opening('乙的核对清单',click('乙的核对清单'))
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await menu.waitFor()
+  await finish()
+  assert.ok(await menu.evaluate(el=>el.contains(document.activeElement)))
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await target('乙的核对清单').waitFor({state:'hidden'})
+  // R-23. Archiving removes the row before resumeWork finishes choosing the previous
+  // conversation. Check the hand-off before starting the separate keyboard scenario.
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  await settled()
+  assert.equal(await input.inputValue(),'')
+  // Typing starts before the reading ends. A space presses the row again, which is still not working the rail.
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await settled()
+  finish=await opening('甲的交接安排',click('甲的交接安排'))
+  await page.keyboard.type('a b')
+  await finish()
+  await desk.locator('#input:focus').waitFor()
+  await page.keyboard.type('接着写')
+  assert.equal(await input.inputValue(),'接着写')
+  // The conversation is open already.
+  await page.locator('#title').evaluate(el=>el.focus())
+  assert.notEqual(await focused(),'IFRAME')
+  await target('甲的交接安排').locator('.session').click()
+  await desk.locator('#input:focus').waitFor()
+  await page.keyboard.type('。')
+  assert.equal(await input.inputValue(),'接着写。')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in the rail and never sends its draft',
+  {timeout:90000},async t=>{
+  const two=await twoConversations(t,'乙要分步整理')
+  const {page,desk,rail,input,target,opening,focused,settled,errors,outside}=two
+  await desk.locator('#ask .askRow').first().waitFor()
+  await target('甲的交接安排').locator('.session').click()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  await settled()
+  await input.fill('还没想好的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  // Waiting for an answer. The question must not take the keyboard either, or Enter would answer it.
+  await rail.locator('#findSessions').waitFor({state:'hidden'})
+  const search=async text=>{
+    await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+Alt+KeyK')
+    await rail.locator('#findSessions:focus').waitFor()
+    await page.keyboard.type(text)
+    await rail.locator('.sessionRow').filter({hasText:text}).waitFor()
+    await page.waitForFunction(()=>document.querySelectorAll('#projects .sessionRow').length===1)
+  }
+  await search('分步')
+  let finish=await opening('乙要分步整理',()=>page.keyboard.press('Enter'))
+  await finish()
+  await desk.locator('#ask .askRow').first().waitFor()
+  assert.equal(await focused(),'乙要分步整理')
+  // From row to row, then Enter once more on the conversation that is now open.
+  await two.tab('甲的交接安排','Shift+Tab')
+  finish=await opening('甲的交接安排',()=>page.keyboard.press('Enter'))
+  await finish()
+  assert.equal(await focused(),'甲的交接安排')
+  await page.keyboard.press('Enter')
+  await settled()
+  assert.equal(await focused(),'甲的交接安排')
+  await page.keyboard.press('Enter')
+  await settled()
+  assert.equal(await input.inputValue(),'还没想好的草稿')
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+  // A new conversation is opened from the keyboard in the same way.
+  await two.tab('newSession','Shift+Tab')
+  await page.keyboard.press('Enter')
+  await rail.locator('.blankSession').waitFor()
+  await settled()
+  assert.equal(await focused(),'newSession')
+  // Moving #agent between #scope and #agentSlot must not steal focus back from the rail.
+  await desk.locator('#agent').focus()
+  await page.locator('#newSession').focus()
+  await two.tab('甲的交接安排')
+  finish=await opening('甲的交接安排',()=>page.keyboard.press('Enter'))
+  await finish()
+  assert.equal(await focused(),'甲的交接安排')
+  // Opening a conversation from the rail with the keyboard while viewing management stays in the rail.
+  await page.locator('#openApps').click()
+  await page.locator('#library').waitFor()
+  await two.tab('甲的交接安排')
+  await page.keyboard.press('Enter')
+  await page.locator('#library').waitFor({state:'hidden'})
+  await settled()
+  assert.equal(await focused(),'甲的交接安排')
+  await page.keyboard.press('Enter')
+  await settled()
+  assert.equal(await input.inputValue(),'还没想好的草稿')
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+  // Pressing Enter in an empty search closes the search box and keeps the keyboard on the opened row.
+  await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+Alt+KeyK')
+  await rail.locator('#findSessions:focus').waitFor()
+  await page.keyboard.press('Enter')
+  await rail.locator('#findSessions').waitFor({state:'hidden'})
+  await settled()
+  assert.equal(await focused(),'甲的交接安排')
+  assert.equal(await input.inputValue(),'还没想好的草稿')
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+  // Searching past the five-row quota keeps the keyboard on the opened row instead of dropping to body.
+  for(const text of ['丙一','丙二','丙三','丙四','丙五']){
+    await page.locator('#newSession').click()
+    await rail.locator('.blankSession').waitFor()
+    await say(page,text)
+    await target(text).waitFor()
+  }
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await target('甲的交接安排').waitFor({state:'hidden'})
+  await search('交接安排')
+  finish=await opening('甲的交接安排',()=>page.keyboard.press('Enter'))
+  await rail.locator('#findSessions').waitFor({state:'hidden'})
+  await finish()
+  assert.equal(await focused(),'甲的交接安排')
+  assert.equal(await input.inputValue(),'还没想好的草稿')
+  // In a narrow window the rail folds away. The keyboard waits on the button that brings it back.
+  await checkGeometry(page,390,844)
+  await page.locator('#toggleNav').press('Enter')
+  await two.tab('丙五')
+  finish=await opening('丙五',()=>page.keyboard.press('Enter'))
+  await page.locator('#rail').waitFor({state:'hidden'})
+  await finish()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+  // Narrow window + management -> opening from the keyboard drawer also lands on #toggleNav.
+  await page.locator('#openApps').click()
+  await page.locator('#library').waitFor()
+  await page.locator('#toggleNav').press('Enter')
+  await two.tab('乙要分步整理')
+  finish=await opening('乙要分步整理',()=>page.keyboard.press('Enter'))
+  await page.locator('#rail').waitFor({state:'hidden'})
+  await page.locator('#library').waitFor({state:'hidden'})
+  await finish()
+  await desk.locator('#ask .askRow').first().waitFor()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+test('D-28 / real classic rail, project controls, search, bulk organization and a restored draft',
+  {timeout:115000},async t=>{
+  const {launch,down,errors,outside,temp}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  const rail=page.locator('#projects'),list=rail.locator('.sessionRow')
+  const input=desk.locator('#input')
+  const menu=page.locator('#projectMenu:popover-open')
+  const item=(scope,name)=>scope.getByRole('menuitem',{name,exact:true})
+  const setting=async name=>{
+    await button(rail,'视图选项').click()
+    await menu.getByRole('menuitemradio',{name,exact:true}).click()
+  }
+  const target=name=>list.filter({hasText:name})
+  async function manage(name,action){
+    await target(name).locator('.rowMenu').press('Enter')
+    await item(menu,action).click()
+  }
+  async function rename(text){
+    await desk.locator('#organizer input').fill(text)
+    await desk.locator('#organizer input').press('Enter')
+    await desk.locator('#organizer').waitFor({state:'hidden'})
+  }
+  await page.locator('#layout.classic').waitFor()
+  const [topBar,frame,railBox]=await Promise.all([page.locator('#workbar').boundingBox(),desk.locator('#header').boundingBox(),
+    page.locator('#rail').boundingBox()])
+  assert.ok(topBar.y+topBar.height<=frame.y && topBar.y+topBar.height<=railBox.y)
+  assert.ok(topBar.x<=railBox.x+12 && topBar.width>=railBox.width+frame.width)
+  assert.equal(railBox.width,280)
+  await page.locator('#opened .placeName').filter({hasText:'Agent 工作台'}).waitFor()
+  await shot(page,'classic-blank')
+  const folder=join(temp,'样例仓库')
+  mkdirSync(folder)
+  writeFileSync(join(folder,'README.md'),'NOT_SELECTED_FILE')
+  await button(rail,'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await rail.locator('.projectName').filter({hasText:'样例仓库'}).waitFor()
+  await model.connect(page)
+  await say(page,'明天的交接安排')
+  await input.fill('下一条草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await rail.locator('.projectMore').click()
+  await item(menu,'重命名项目').click()
+  await rename('交付组')
+  await rail.locator('.projectName').filter({hasText:'交付组'}).waitFor()
+  await desk.locator('#project').filter({hasText:'交付组'}).waitFor()
+  await manage('明天的交接安排','重命名')
+  await rename('核对清单')
+  await manage('核对清单','标记为未读')
+  await target('核对清单').locator('.unread').waitFor()
+  await manage('核对清单','置顶')
+  await target('核对清单').locator('.session svg').first().waitFor()
+  await rail.locator('.projectAdd').click()
+  await rail.locator('.blankSession').waitFor()
+  assert.equal(await list.count(),1)
+  await say(page,'第二个会话的问题')
+  await target('第二个会话').waitFor()
+  assert.equal(await rail.locator('.blankSession').count(),0)
+  await shot(page,'classic-projects')
+  await button(rail,'搜索会话').click()
+  const find=rail.locator('#findSessions')
+  await find.fill('不存在')
+  await rail.getByText('未找到会话',{exact:true}).waitFor()
+  await find.fill('第二')
+  await find.fill('交接安排')
+  await target('核对清单').waitFor()
+  assert.equal(await list.count(),1)
+  await find.press('Enter')
+  await desk.locator('#title').filter({hasText:'核对清单'}).waitFor({state:'attached'})
+  assert.equal(await input.inputValue(),'下一条草稿')
+  await target('核对清单').locator('.unread').waitFor({state:'hidden'})
+  await manage('核对清单','归档')
+  await target('核对清单').waitFor({state:'hidden'})
+  await setting('仅显示已归档')
+  await target('核对清单').locator('.session').click()
+  await desk.locator('#project').filter({hasText:'已归档'}).waitFor({state:'attached'})
+  await desk.locator('#input[readonly]').waitFor()
+  await manage('核对清单','恢复会话')
+  await desk.locator('#input:not([readonly])').waitFor()
+  // D-28 / #147: deliver a delayed focus request after the rail regained the keyboard.
+  await page.locator('#newSession').focus()
+  await input.evaluate(()=>window.dispatchEvent(new CustomEvent('longe:workspace',{
+    detail:{selection:{action:'focus'}}
+  })))
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'newSession')
+  await setting('单列表')
+  assert.equal(await rail.locator('.projectHead').count(),0)
+  await button(rail,'多选会话').click()
+  await button(rail,'全选').click()
+  await rail.getByText('已选 2',{exact:true}).waitFor()
+  await button(rail,'操作').click()
+  await item(menu,'取消置顶').click()
+  await button(desk.locator('#organizer'),'取消置顶').click()
+  await desk.locator('#toast').filter({hasText:'2 / 2'}).waitFor()
+  await setting('按项目')
+  await rail.locator('.projectMore').click()
+  await item(menu,'从项目列表移除').click()
+  await button(desk.locator('#organizer'),'移除分组').click()
+  await rail.locator('.projectHead').waitFor({state:'hidden'})
+  await manage('核对清单','恢复项目分组')
+  await rail.locator('.projectName').filter({hasText:'交付组'}).waitFor()
+  // Rail session actions must keep focus in the rail rather than jumping to the hidden classic title.
+  assert.notEqual(await page.evaluate(()=>document.activeElement?.id),'title')
+  await setTheme(page,true)
+  await desk.locator('html[data-theme=dark]').waitFor()
+  await shot(page,'classic-dark')
+  await setTheme(page,false)
+  await desk.locator('html[data-theme=light]').waitFor()
+  const nested=join(folder,'private-ancestor','审校组')
+  mkdirSync(nested,{recursive:true})
+  await button(rail,'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(nested)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await rail.locator('.projectName').filter({hasText:'审校组'}).waitFor()
+  await say(page,'确认最后审校人')
+  await target('确认最后审校人').waitFor()
+  await setting('按项目树')
+  const outer=rail.locator('.projectName').filter({hasText:'交付组'})
+  const child=rail.locator('.nested .projectHead[data-level="1"]').filter({hasText:'审校组'})
+  await child.waitFor()
+  assert.doesNotMatch(await rail.innerText(),/private-ancestor/)
+  await shot(page,'classic-tree')
+  await outer.click()
+  await child.waitFor({state:'hidden'})
+  await button(rail,'搜索会话').click()
+  await find.fill('最后审校人')
+  await target('确认最后审校人').waitFor()
+  await find.press('Enter')
+  await child.waitFor()
+  assert.equal(await outer.getAttribute('aria-expanded'),'true')
+  await setting('按项目')
+  assert.equal(await rail.locator('.nested .projectHead').count(),0)
+  await checkGeometry(page,390,844)
+  await page.locator('#toggleNav').click()
+  await button(rail,'视图选项').click()
+  await menu.getByRole('menuitemradio',{name:'按项目',exact:true}).press('Escape')
+  assert.equal(await page.locator('#rail').isVisible(),true)
+  await page.keyboard.press('Escape')
+  await page.close()
+  down()
+  const fresh=await launch()
+  const next=await openApp(fresh)
+  await fresh.locator('.projectName').filter({hasText:'交付组'}).waitFor()
+  await button(fresh.locator('#projects'),'视图选项').click()
+  await fresh.getByRole('menuitemradio',{name:'按项目树',exact:true}).click()
+  await fresh.locator('.nested .projectHead').filter({hasText:'审校组'}).waitFor()
+  await fresh.locator('.session').filter({hasText:'核对清单'}).click()
+  await next.locator('#project').filter({hasText:'交付组'}).waitFor()
+  assert.equal(await next.locator('#input').inputValue(),'下一条草稿')
+  assert.equal(readFileSync(join(folder,'README.md'),'utf8'),'NOT_SELECTED_FILE')
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+test('D-33 / only sent conversations are listed, with the classic quota, order, marks, undo and keys',
+  {timeout:150000},async t=>{
+  const {launch,down,errors,outside,temp}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  const rail=page.locator('#projects'),list=rail.locator('.sessionRow'),blank=rail.locator('.blankSession')
+  const input=desk.locator('#input'),target=name=>list.filter({hasText:name})
+  const titles=()=>list.locator('.truncate').allInnerTexts()
+  const mod=process.platform==='darwin'?'Meta':'Control'
+  const start=page.locator('#newSession')
+  await blank.waitFor()
+  assert.equal(await list.count(),0)
+  await model.connect(page)
+  // Pressing it again and again leaves nothing behind.
+  for(let i=0;i<4;i++)await start.click()
+  await input.fill('先放在这里的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  for(let i=0;i<3;i++)await start.click()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.deepEqual([await list.count(),await blank.count()],[0,1])
+  // Choosing a project carries the text there instead of hiding it.
+  const folder=join(temp,'周报')
+  mkdirSync(folder)
+  await button(rail,'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await rail.locator('.projectHead.currentProject').waitFor()
+  assert.equal(await input.inputValue(),'')
+  await start.click()
+  await rail.locator('.chatHead.currentProject').waitFor()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  // S-54. An attachment moves with the text, content included.
+  const note=desk.locator('#fileRail .file:not(.adding)')
+  await input.evaluate(el=>{
+    const data=new DataTransfer()
+    data.items.add(new File(['周五前交齐'],'提醒.txt',{type:'text/plain'}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  })
+  await note.waitFor()
+  await desk.locator('#chooseProject').click()
+  await desk.locator('#menu').getByRole('menuitem',{name:'周报'}).click()
+  await rail.locator('.projectHead.currentProject').waitFor()
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  await note.locator('.fileOpen').click()
+  await desk.locator('#viewer').getByText('周五前交齐').waitFor()
+  await page.keyboard.press('Escape')
+  await start.click()
+  await rail.locator('.chatHead.currentProject').waitFor()
+  assert.equal(await input.inputValue(),'')
+  assert.equal(await note.count(),0)
+  assert.equal(await list.count(),0)
+  // An unsent draft is not a search result.
+  await button(rail,'搜索会话').click()
+  await rail.locator('#findSessions').fill('先放在')
+  await rail.getByText('未找到会话',{exact:true}).waitFor()
+  await page.keyboard.press('Escape')
+  for(let i=1;i<=7;i++){
+    await say(page,'第 '+i+' 件事')
+    await target('第 '+i+' 件事').waitFor()
+    await start.click()
+    await blank.waitFor()
+  }
+  assert.deepEqual(await titles(),[7,6,5,4,3].map(i=>'第 '+i+' 件事'))
+  await shot(page,'sessions-quota')
+  assert.equal(await rail.locator('.chatHead').evaluate(chat=>!!(chat.compareDocumentPosition(
+    document.querySelector('#projects .projectHead'))&Node.DOCUMENT_POSITION_PRECEDING)),true)
+  await button(rail,'展开其余 2 个会话').click()
+  assert.equal(await list.count(),7)
+  await button(rail,'收起').click()
+  assert.equal(await list.count(),5)
+  // A task finishing out of sight leaves a mark until its conversation is opened.
+  await say(page,'慢慢整理',false)
+  await target('慢慢整理').getByText('执行中').waitFor()
+  await start.click()
+  await blank.waitFor()
+  while(!model.waiting())await new Promise(resolve=>setTimeout(resolve,50))
+  model.release()
+  await target('慢慢整理').locator('.unread').waitFor({timeout:9000})
+  await target('慢慢整理').locator('.session').click()
+  await target('慢慢整理').locator('.unread').waitFor({state:'hidden'})
+  // Two presses of Escape stop the task. One does not.
+  await say(page,'再慢一点',false)
+  await desk.locator('#stop').waitFor()
+  await input.press('Escape')
+  await desk.locator('#toast').filter({hasText:'再按一次 Esc'}).waitFor()
+  assert.ok(await desk.locator('#stop').isVisible())
+  await input.press('Escape')
+  await desk.locator('#phase').filter({hasText:'已终止'}).waitFor()
+  // Archive needs no dialog and can be undone.
+  await target('第 7 件事').locator('.rowMenu').press('Enter')
+  await page.locator('#projectMenu').getByRole('menuitem',{name:'归档',exact:true}).click()
+  await target('第 7 件事').waitFor({state:'hidden'})
+  const overlap=await desk.locator('#toast').evaluate(toast=>{
+    const a=toast.getBoundingClientRect(),b=document.getElementById('composer').getBoundingClientRect()
+    return a.bottom>b.top&&a.top<b.bottom
+  })
+  assert.equal(overlap,false)
+  await shot(page,'sessions-undo')
+  await button(desk.locator('#toast'),'撤销').click()
+  await desk.locator('#toast').filter({hasText:'已恢复会话'}).waitFor()
+  await target('第 7 件事').waitFor()
+  // A double click renames, also when the first click switches conversation.
+  await target('第 6 件事').locator('.session').dblclick()
+  await desk.locator('#organizer input').fill('   ')
+  assert.equal(await button(desk.locator('#organizer'),'保存').isDisabled(),true)
+  await desk.locator('#organizer input').fill('改过的名字')
+  assert.equal(await button(desk.locator('#organizer'),'保存').isDisabled(),false)
+  await desk.locator('#organizer input').press('Enter')
+  await target('改过的名字').waitFor()
+  // Dragging freezes the order on screen, then keeps it across a restart.
+  const before=await titles()
+  await target(before[2]).locator('.session').dragTo(target(before[0]).locator('.session'),{targetPosition:{x:60,y:3}})
+  const moved=[before[2],before[0],before[1],...before.slice(3)]
+  await page.waitForFunction(first=>document.querySelector('#projects .sessionRow .truncate').textContent===first,moved[0])
+  assert.deepEqual(await titles(),moved)
+  // The same keys work from the page and from the rail.
+  await input.focus()
+  await page.keyboard.press(mod+'+Alt+KeyK')
+  await rail.locator('#findSessions:focus').waitFor()
+  await page.keyboard.press('Escape')
+  await button(rail,'视图选项').click()
+  await page.locator('#projectMenu').getByRole('menuitemradio',{name:'仅显示已归档',exact:true}).click()
+  await rail.locator('.emptyNav').filter({hasText:'暂无归档会话'}).waitFor()
+  await start.click()
+  await blank.waitFor()
+  await target(moved[0]).locator('.session').click()
+  await blank.waitFor({state:'hidden'})
+  await page.keyboard.press(mod+'+Alt+KeyN')
+  await blank.waitFor()
+  await input.focus()
+  await page.keyboard.press(mod+'+Slash')
+  await desk.locator('#organizer').getByText('分叉会话').waitFor()
+  await shot(page,'sessions-keys')
+  await page.keyboard.press(mod+'+Slash')
+  await desk.locator('#organizer').waitFor({state:'hidden'})
+  await page.close()
+  down()
+  const fresh=await launch(),next=await openApp(fresh)
+  await fresh.locator('#projects .sessionRow').nth(4).waitFor()
+  // The open row is listed beside the quota of five.
+  assert.deepEqual((await fresh.locator('#projects .sessionRow .truncate').allInnerTexts()).slice(0,5),moved.slice(0,5))
+  await fresh.locator('#projects .projectAdd').press('Enter')
+  await next.locator('#toast').filter({hasText:'已找回'}).waitFor()
+  assert.equal(await next.locator('#input').inputValue(),'先放在这里的草稿')
+  assert.deepEqual([errors,outside],[[],[]])
+})

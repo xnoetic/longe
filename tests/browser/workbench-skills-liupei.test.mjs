@@ -1,0 +1,557 @@
+// Skills, skill library & Liupei Agent scenarios (split from workbench.test.mjs for #146).
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { root } from '../../tools/lg/client.mjs'
+import { meetingSeed } from '../../tools/lg/meeting.mjs'
+import { liupeiAgentSeed, liupeiSeed } from '../../tools/lg/liupei.mjs'
+import {
+  output, appName, chrome, app, row, dialog, models, access, centre, sheet,
+  clickBackdrop, openHostView, pick, choose, button, fullTexts, shot, hash,
+  managed, reinstall, openEmbeddedLesson, startPracticeFromSettings, setTheme,
+  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
+  management, checkGeometry, select, propose, entry, addFolder
+} from './workbench-harness.mjs'
+import { weekly } from '../../tools/lg/skills.mjs'
+
+// M3 S-20/S-21, D-40. New-session skills recommendations + / grouped palette + one-shot chip.
+test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
+  {timeout:90000},async t=>{
+  const {launch,down,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const rows=desk.locator('#skillSuggestions .skillRow'),chip=desk.locator('#skillChip')
+  const input=desk.locator('#input')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(),3)
+  // D-48. Each skill says what to type, and leaving it restores the ordinary hint.
+  const ordinary=await input.getAttribute('placeholder')
+  for(const [label,hint] of [['定需求','说一句想要什么'],['挑漏洞','贴上方案'],['做验收','说要验收哪件事']]){
+    await rows.filter({hasText:label}).click()
+    await chip.filter({hasText:label}).waitFor()
+    assert.ok((await input.getAttribute('placeholder')).startsWith(hint))
+  }
+  await button(desk,'改回普通对话').click()
+  await chip.waitFor({state:'hidden'})
+  assert.equal(await input.getAttribute('placeholder'),ordinary)
+  await rows.filter({hasText:'定需求'}).click()
+  await chip.filter({hasText:'定需求'}).waitFor()
+  assert.equal(await rows.filter({hasText:'定需求'}).getAttribute('aria-pressed'),'true')
+  assert.equal(await page.locator('#projects .session').count(),0)
+  await shot(page,'skill-blank')
+  await practice(desk,false,true)
+  await chip.waitFor({state:'hidden'})
+  assert.equal(await desk.locator('#skillSuggestions').isVisible(),false)
+  await checkGeometry(page,390,760)
+  const draft='上一场十点结束，按最小间隔给我验收样例。'
+  await input.fill('/挑漏洞')
+  await desk.locator('#suggestions .suggestHead').filter({hasText:'技能'}).waitFor()
+  await desk.locator('#suggestions [role=option]').filter({hasText:'挑漏洞'}).waitFor()
+  await input.press('Enter')
+  await chip.filter({hasText:'挑漏洞'}).waitFor()
+  await button(desk,'改回普通对话').click()
+  await chip.waitFor({state:'hidden'})
+  await input.fill('/做验收')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'做验收'}).waitFor()
+  await input.press('Enter')
+  await chip.filter({hasText:'做验收'}).waitFor()
+  await input.fill(draft)
+  assert.equal(await input.inputValue(),draft)
+  await checkGeometry(page,390,760)
+  await shot(page,'skill-narrow')
+  const submissions=[]
+  // R-13. An optimistic bubble is also data-kind=accepted. Only a journalled bubble
+  // with a task id proves that the host has actually accepted this submission.
+  const committed=desk.locator('#record [data-kind=accepted][data-task]:not([data-delivery-state])')
+  await page.route('**/api/service',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='submit'){
+      submissions.push(input.skill?.id??null)
+      if(submissions.length===1){
+        const response=await route.fetch()
+        assert.equal(response.status(),200)
+        return route.abort('failed')
+      }
+    }
+    await route.fallback()
+  })
+  await desk.locator('#send').click()
+  await button(desk,'核对原请求').click()
+  await desk.locator('#record .skillNote').filter({hasText:'做验收 0.2.0'}).waitFor()
+  await desk.locator('[data-kind=answer]').filter({hasText:'没有调用模型'}).waitFor()
+  assert.match(await desk.locator('#record .skillNote').innerText(),/未使用教程/)
+  await shot(page,'skill-recovered')
+  const showing=await chip.isVisible()
+  // R-13. An answer can be painted before the prior send has finished. Wait for both the
+  // terminal status and the unlocked composer before pressing Enter on each successive turn.
+  const sendNext=async text=>{
+    await desk.locator('#phase').filter({hasText:'已完成'}).waitFor()
+    await desk.locator('#model:enabled').waitFor()
+    await input.fill(text)
+    await desk.locator('#send:enabled').waitFor()
+    await input.press('Enter')
+  }
+  await sendNext('只排两版会议卡，看看哪版更容易读。')
+  await committed.nth(1).waitFor()
+  assert.deepEqual(submissions,['longe-verify-result',null])
+  assert.equal(showing,false)
+  assert.equal(await desk.locator('#record .skillNote').count(),1)
+  await desk.locator('[data-kind=answer]').nth(1).waitFor()
+  await sendNext('为什么关窗后还在跑？')
+  await committed.nth(2).waitFor()
+  await desk.locator('[data-kind=answer]').nth(2).waitFor()
+  await desk.locator('#model:enabled').waitFor()
+  assert.equal(await desk.locator('#record .skillNote').count(),1)
+  await input.fill('/挑漏洞')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'挑漏洞'}).waitFor()
+  await input.press('Enter')
+  await chip.filter({hasText:'挑漏洞'}).waitFor()
+  await input.fill('请挑出这条规则的漏洞。')
+  await desk.locator('#send:enabled').waitFor()
+  const lastSend=await hold(page,'service',call=>call.operation==='submit'&&call.input.skill?.id==='longe-find-holes')
+  try {
+    await input.press('Enter')
+    await desk.locator('#record [data-delivery-state=pending]').filter({hasText:'请挑出这条规则的漏洞。'}).waitFor()
+    assert.equal(await committed.count(),3)
+    assert.equal(await chip.isVisible(),true)
+  } finally {lastSend.release()}
+  await committed.nth(3).waitFor()
+  await chip.waitFor({state:'hidden'})
+  assert.equal(await chip.isVisible(),false)
+  assert.deepEqual(submissions,['longe-verify-result',null,null,'longe-find-holes'])
+  await desk.locator('[data-kind=answer]').nth(3).waitFor()
+  const notes=await desk.locator('#record .skillNote').allTextContents()
+  assert.equal(notes.length,2)
+  await page.close()
+  down()
+  const reopened=await openApp(await launch())
+  await practice(reopened,true)
+  await reopened.locator('[data-kind=answer]').nth(3).waitFor()
+  assert.deepEqual(await reopened.locator('#record .skillNote').allTextContents(),notes)
+  assert.equal(await reopened.locator('#record [data-kind=accepted]').count(),4)
+  assert.equal(await reopened.locator('#skillChip').isVisible(),false)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// R-13. Selecting a skill inside an offline exercise cannot start a plan.
+test('S-21 / an offline skill stays read-only even with an authorized document target',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=meetingSeed(0),sample=seed.scenarios[0]
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const target=join(sample.project,sample.target)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  await practice(desk)
+  await openHostView(desk,'editor')
+  await button(owner,'安装文档编辑').click()
+  await button(owner,'启用文档编辑').click()
+  await owner.waitFor({state:'hidden'})
+  await select(page,sample,true)
+  await desk.locator('#input').fill('/挑漏洞')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'挑漏洞'}).waitFor()
+  await desk.locator('#input').press('Enter')
+  await desk.locator('#skillChip').filter({hasText:'挑漏洞'}).waitFor()
+  await desk.locator('#input').fill('请挑出最短间隔这条规则的漏洞。')
+  await desk.locator('#send').click()
+  await desk.locator('#record [data-kind=answer]').waitFor()
+  assert.equal(existsSync(target),false)
+  await desk.locator('.usageLink').first().click()
+  const requests=desk.locator('#organizer .usageDetail')
+  await requests.first().waitFor()
+  const stages=await requests.allInnerTexts()
+  await shot(page,'skill-readonly')
+  assert.equal(stages.length,2)
+  for(const stage of stages)assert.match(stage,/只读回答/)
+  await clickBackdrop(page,desk.locator('#organizer'))
+  await desk.locator('#input').fill(seed.question)
+  await desk.locator('#send').click()
+  await button(desk,'查看计划').waitFor()
+  assert.equal(existsSync(target),false)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-9, R-18 to R-20, D-38, D-40. Agent selector switches to 六辔 Agent (LiuPei Agent): free dialogue
+// without a table, deterministic kernel on an attached dependency table, and backdrop-closing termCard.
+test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only where a rule acted',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=liupeiSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const page=await launch(),desk=await openApp(page)
+  await practice(desk)
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  // D-40. Without a dependency table, 六辔 Agent still converses and guides table preparation.
+  await desk.locator('#input').fill('先聊聊怎么把关系整理成依赖表')
+  assert.equal(await desk.locator('#send').isDisabled(),false)
+  await desk.locator('#send').click()
+  await desk.locator('#record [data-kind=answer]').first().filter({hasText:/liupei-graph/}).waitFor()
+  async function askWithTable(name){
+    const chooser=page.waitForEvent('filechooser')
+    await desk.locator('#add').click()
+    await desk.getByRole('menuitem',{name:'添加图片或文件…'}).click()
+    await (await chooser).setFiles(join(seed.folder,name+'.md'))
+    await desk.locator('#fileRail .file:not(.adding)').filter({hasText:name+'.md'}).waitFor()
+    const before=await desk.locator('#record [data-kind=finding]').count()
+    const beforeAnswers=await desk.locator('#record [data-kind=answer]').count()
+    await desk.locator('#input').fill(seed.question)
+    await desk.locator('#send').click()
+    await desk.locator('#record [data-kind=finding]').nth(before).waitFor()
+    await desk.locator('#record [data-kind=answer]').nth(beforeAnswers).waitFor()
+    return desk.locator('#record [data-kind=finding]').nth(before)
+  }
+  const card=await askWithTable('keep-path')
+  assert.equal(await card.getAttribute('data-route'),'entered')
+  assert.match(await card.innerText(),/保留通路案/)
+  assert.match(await card.innerText(),/未起卦、未装爻/)
+  assert.deepEqual(await card.locator('.term').evaluateAll(list=>list.map(b=>b.dataset.term)),
+    ['取用','用神','忌神','元神','成破救','回头克','循名验实'])
+  assert.match(await desk.locator('#record .methodNote').filter({hasText:/事版 1/}).last().innerText(),/核心编排底座 事版 1/)
+  await page.waitForTimeout(2600)
+  for(const [width,height] of [[1024,768],[702,587]]){
+    await checkGeometry(page,width,height)
+    const bad=await card.evaluate(block=>{
+      const box=block.getBoundingClientRect(),issues=[]
+      const rows=[...block.querySelectorAll('.steps li')]
+      for(const row of rows){
+        const text=row.querySelector('p').getBoundingClientRect()
+        const terms=[...row.querySelectorAll('.term')].map(t=>t.getBoundingClientRect())
+        for(const r of terms){
+          if(r.left<box.left-1||r.right>box.right+1)issues.push('term outside card')
+          if(r.right>text.left+1&&r.left<text.right-1&&r.bottom>text.top+1&&r.top<text.bottom-1)issues.push('term over text')
+        }
+        terms.forEach((a,i)=>terms.slice(i+1).forEach(b=>{
+          if(a.right>b.left+1&&b.right>a.left+1&&a.bottom>b.top+1&&b.bottom>a.top+1)issues.push('terms overlap')
+        }))
+      }
+      for(const el of block.querySelectorAll('p,li,b,h3'))
+        if(el.scrollWidth>el.clientWidth+1&&getComputedStyle(el).overflow!=='visible')issues.push('clipped '+el.tagName)
+      return issues
+    })
+    assert.deepEqual(bad,[],width+'x'+height)
+    await card.scrollIntoViewIfNeeded()
+    await shot(page,'liupei-'+width)
+  }
+  await card.locator('.term[data-term=回头克]').click()
+  assert.match(await desk.locator('#termCard').innerText(),/改完之后反过来损坏/)
+  await clickBackdrop(page,desk.locator('#termCard'))
+  // Trajectory shows run_liupei_harness (not read_material) with its wire schema.
+  await desk.locator('#traceTab').click()
+  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await toolRow.waitFor()
+  assert.match(await toolRow.innerText(),/run_liupei_harness/)
+  await toolRow.click()
+  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await desk.locator('#chatTab').click()
+  // S-34. Decided by the plain criterion: no term lights.
+  const plain=await askWithTable('ordinary')
+  assert.equal(await plain.getAttribute('data-route'),'ordinary')
+  assert.equal(await plain.locator('.term').count(),0)
+  assert.equal(readdirSync(join(seed.folder,'docs')).length,0)
+  // Switch back to Longe Agent mid-conversation via the toolbar slot.
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'Longe Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'Longe Agent'}).waitFor()
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-10, D-38, D-40, R-28 to R-32. Independent selectable 六辔 Agent via Cindy #agent menu:
+// eight-step contract, five-class legislation closed set, contrast tie-break & toggle ablation,
+// rollback gate, Name/Deed/Result verification, and research-only refusal in the signed workbench.
+test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、立法闭集、对照平局与退路阻断',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=liupeiAgentSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const page=await launch(),desk=await openApp(page)
+  await practice(desk)
+
+  // Default executor stays Longe Agent until explicitly switched.
+  assert.equal(await desk.locator('#agentLabel').innerText(),'Longe Agent')
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  assert.match(await desk.locator('#liupeiControls summary').innerText(),/默认只读/)
+  // LB75-002: rule switches stay collapsed by default.
+  assert.equal(await desk.locator('#liupeiControls').evaluate(d=>d.open),false)
+
+  async function runHarness(name,question=seed.question){
+    const chooser=page.waitForEvent('filechooser')
+    await desk.locator('#add').click()
+    await desk.getByRole('menuitem',{name:'添加图片或文件…'}).click()
+    await (await chooser).setFiles(join(seed.folder,name+'.md'))
+    await desk.locator('#fileRail .file:not(.adding)').filter({hasText:name+'.md'}).waitFor()
+    const beforeFinding=await desk.locator('#record [data-kind=finding]').count()
+    const beforeAnswer=await desk.locator('#record [data-kind=answer]').count()
+    await desk.locator('#input').fill(question)
+    await desk.locator('#send').click()
+    await desk.locator('#record [data-kind=finding]').nth(beforeFinding).waitFor()
+    await desk.locator('#record [data-kind=answer]').nth(beforeAnswer).waitFor()
+    return desk.locator('#record [data-kind=finding]').nth(beforeFinding)
+  }
+
+  // S-58 & S-61: Read-only eight-step contract, legislation TongGuan, hypothesis isolation,
+  // verified Name/Deed/Result, and solar-term terms.
+  const card=await runHarness('legislation-tongguan')
+  assert.equal(await card.getAttribute('data-route'),'entered')
+  assert.equal(await card.getAttribute('data-verdict'),'passed')
+  assert.match(await card.innerText(),/立法选类 · 通关/)
+  assert.match(await card.innerText(),/退路核验：已验/)
+  assert.match(await card.innerText(),/循名验实：通过/)
+  await card.locator('.harnessAudit summary').click()
+  assert.equal(await card.locator('.eightList li').count(),8)
+  assert.match(await card.locator('.harnessAudit').innerText(),/假设区（不作已证事实）/)
+  // Executor stays 六辔 Agent across turns (independent executor).
+  assert.equal(await desk.locator('#agentLabel').innerText(),'六辔 Agent')
+  await page.waitForTimeout(2600)
+  for(const [width,height] of [[1024,768],[702,587]]){
+    await checkGeometry(page,width,height)
+    await card.scrollIntoViewIfNeeded()
+    await shot(page,'liupei-agent-'+width)
+  }
+  await card.locator('.term[data-term=循名验实]').click()
+  assert.match(await desk.locator('#termCard').innerText(),/先锁承诺范围/)
+  await clickBackdrop(page,desk.locator('#termCard'))
+
+  // Trajectory projects run_liupei_harness with its wire schema.
+  await desk.locator('#traceTab').click()
+  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await toolRow.waitFor()
+  assert.match(await toolRow.innerText(),/run_liupei_harness/)
+  await toolRow.click()
+  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await desk.locator('#chatTab').click()
+
+  // S-59 & S-62: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
+  const tieOn=await runHarness('contrast-tie','请比较这组对照格，选出先查项。')
+  assert.match(await tieOn.innerText(),/首查对照 · 单查快照选择 X/)
+  await desk.locator('#liupeiControls summary').click()
+  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').uncheck()
+  const tieOff=await runHarness('contrast-tie','关闭双路平局排序后再查一次。')
+  assert.match(await tieOff.innerText(),/首查对照 · 单查旧页过滤 Y/)
+  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').check()
+  await desk.locator('#liupeiControls summary').click()
+
+  // S-60: Unverified rollback reports 撤回未验 and keeps target untouched (zero writes).
+  const targetFile=join(seed.folder,seed.target)
+  const initialTarget=readFileSync(targetFile,'utf8')
+  const blocked=await runHarness('rollback-unverified','核验退路未就绪时的表现。')
+  assert.match(await blocked.innerText(),/退路核验：撤回未验/)
+  assert.equal(readFileSync(targetFile,'utf8'),initialTarget)
+  assert.equal(await desk.locator('[data-kind=receipt]').count(),0)
+
+  // S-62: Research-only traditional art is explicitly refused with zero lit terms.
+  const refused=await runHarness('research-only','运行太乙。')
+  assert.equal(await refused.getAttribute('data-route'),'research_only')
+  assert.equal(await refused.locator('.term').count(),0)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-11, D-46, D-47, D-79. 六辔 Agent takes a plain-language task: the seven topics are refused without a
+// model call, the card is confirmed on the trusted page, probes stay read-only, and the delivery card's
+// basis and badge come from the program.
+test('S-66 S-72 S-76 / 六辔 Agent 白话办事：不入术、约定卡确认与交付卡',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  // The demo data of `./lg data seed liupei-agent`: bind the folder as the project, ask in plain words.
+  const seed=liupeiAgentSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const rules=join(seed.folder,seed.plain.rules),text=readFileSync(rules,'utf8')
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await addFolder(page,seed.folder)
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  // The switch is saved to the session after the label changes; a snapshot in between may redraw both.
+  await desk.locator('#input[placeholder*="约定卡"]').waitFor()
+
+  // S-66, R-34 §1. A seven-topic question is refused before any model call.
+  const asked=model.bodies.length
+  await say(page,'这只股票要不要加仓？')
+  assert.match(await desk.locator('#record [data-kind=answer]').last().innerText(),/投资方面的事/)
+  assert.equal(model.bodies.length,asked)
+
+  // S-72. The card goes to the trusted page; it can be accepted or returned with advice, never just refused.
+  model.tools.steps=[['stage_liupei_snapshot',{factors:[{id:'gap',name:'最小间隔'}],
+    relations:[{id:'r1',from:'gap',to:'goal',effect:'hinders',claim:'最小间隔挡着十点零九分开下一场'}],
+    covenant:{goal:'说清十点零九分能不能开下一场',target:'docs/rooms.md',scope:['只读 docs'],
+      acceptance:['给出能或不能'],protect:['不改规则文件'],budget:4,readings:['r1']}}]]
+  await say(page,'动手：'+seed.plain.task,false)
+  await desk.locator('#confirm').filter({hasText:'核对约定卡'}).waitFor()
+  await page.locator('#projects .sessionRow').getByText('约定卡待确认').waitFor()
+  await desk.locator('#confirm').click()
+  await owner.getByText('说清十点零九分能不能开下一场',{exact:true}).waitFor()
+  // The key reading names both ends, as the kernel will use it.
+  await owner.getByText('「最小间隔」妨碍「说清十点零九分能不能开下一场」：最小间隔挡着十点零九分开下一场').waitFor()
+  await owner.getByText(/不批准任何写入/).waitFor()
+  assert.equal(await button(owner,'拒绝计划').count(),0)
+  await shot(page,'liupei-covenant')
+  await button(owner,'接受').click()
+  await owner.waitFor({state:'hidden'})
+
+  // S-76, R-43. The model wrote only the result; the basis, what is uncertain and the badge are the program's.
+  const card=desk.locator('#record [data-kind=answer]').last()
+  await card.filter({hasText:'仍待核实'}).waitFor()
+  const delivered=await card.innerText()
+  for(const part of ['结果','依据','还不确定','下一步','人定'])assert.ok(delivered.includes(part),part)
+  assert.match(await card.locator('.methodNote').innerText(),/六辔 Agent/)
+  await shot(page,'liupei-delivery')
+  // R-34 §2. Read probes only, whatever the access mode; nothing was written.
+  const offered=new Set(model.bodies.flatMap(b=>(b.tools||[]).map(x=>x.function?.name)))
+  assert.ok(offered.has('stage_liupei_snapshot'))
+  for(const name of ['run_command','write_file','edit_file','propose_document'])assert.ok(!offered.has(name),name)
+  assert.equal(readFileSync(rules,'utf8'),text)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// D-78, skills S-2. A real signed worker and owner surfaces. Only the model is a loopback fixture.
+test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring without bringing permission',
+  {timeout:180000},async t=>{
+  const home=mkdtempSync(join(tmpdir(),'longe-library-user-'))
+  t.after(()=>rmSync(home,{recursive:true,force:true}))
+  const source=join(home,'.claude/skills/weekly')
+  mkdirSync(join(source,'scripts'),{recursive:true})
+  const document=join(source,'SKILL.md')
+  writeFileSync(document,weekly('1.0'))
+  writeFileSync(join(source,'scripts/collect.sh'),'NEVER_SEND_SCRIPT_22181')
+  writeFileSync(join(source,'scripts/format.py'),'NEVER_SEND_SCRIPT_22332')
+  const {launch,temp,errors,outside,down}=await entry(t,{HOME:home})
+  const folder=join(temp,'通知项目')
+  mkdirSync(join(folder,'.agents/skills/deploy'),{recursive:true})
+  writeFileSync(join(folder,'.agents/skills/deploy/SKILL.md'),'---\nname: deploy\ndescription: 只在项目\n---\nPROJECT_ONLY_413')
+  const file=join(folder,'notice.md')
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  const model=await loopbackModel(t)
+  model.tools.steps[2]=['run_command',{command:'echo SHOULD_NOT_RUN > denied.txt'}]
+  const page=await launch()
+  const desk=await openApp(page),owner=dialog(page),input=desk.locator('#input')
+  const controls=await launch('应用管理')
+  const openLibrary=async()=>{
+    await button(row(controls,'技能库'),'打开').click({timeout:30000})
+    const lib=app(controls)
+    await lib.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
+    await lib.locator('#sheet h2').filter({hasText:'写周报'}).waitFor()
+    return lib
+  }
+  const lib=await openLibrary()
+  await button(lib.locator('#bar'),'导入').click()
+  await lib.locator('#note').filter({hasText:'已收进技能库'}).waitFor()
+  await controls.close()
+  await model.connect(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
+  const chip=desk.locator('#skillChip')
+  const select=async version=>{
+    await input.fill('/写周报')
+    const option=desk.locator('#suggestions .fromLibrary').filter({hasText:'写周报'})
+    await option.waitFor({timeout:25000})
+    assert.match(await option.getAttribute('title'),new RegExp('技能库 · '+version))
+    assert.equal(await desk.locator('#suggestions [role=option]').count(),1)
+    if(version==='1.0')await shot(page,'library-choice')
+    await input.press('Enter')
+    await chip.filter({hasText:'写周报'}).waitFor()
+  }
+  await select('1.0')
+  await say(page,'动手把集合通知写进周报',false)
+  const accepted=desk.locator('#record [data-kind=accepted]')
+  await desk.locator('#confirm').filter({hasText:'核对操作'}).waitFor()
+  assert.match(readFileSync(file,'utf8'),/九点/)
+  await desk.locator('#confirm').click()
+  await button(owner,'批准写入').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#reason').filter({hasText:'denied.txt'}).waitFor()
+  assert.match(readFileSync(file,'utf8'),/十点/)
+  await desk.locator('#confirm').click()
+  await button(owner,'拒绝').click()
+  await owner.waitFor({state:'hidden'})
+  const answers=desk.locator('#record [data-kind=answer]')
+  await answers.first().waitFor()
+  assert.equal(existsSync(join(folder,'denied.txt')),false)
+  await chip.waitFor({state:'hidden'})
+  await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.0'}).waitFor()
+  // R-9. A transport can encode the same instruction as cacheable text blocks.
+  const messageText=m=>Array.isArray(m?.content)
+    ?m.content.filter(p=>p.type==='text').map(p=>p.text).join(''):m?.content
+  const instructions=b=>b.messages.filter(m=>m.role==='system'||m.role==='developer').map(messageText).join('\n')
+  const selected=model.bodies.find(b=>instructions(b).includes('按项目分节'))
+  assert.ok(selected)
+  assert.doesNotMatch(JSON.stringify(model.bodies),/NEVER_SEND_SCRIPT|PROJECT_ONLY_413|load_skill/)
+  const beforeOrdinary=model.bodies.length
+  await say(page,'再核对一遍当前通知',false)
+  await answers.nth(1).waitFor()
+  // M11 tags genuine typed entries with the durable accepted sequence when memory tools are on.
+  const ordinary=model.bodies.slice(beforeOrdinary).find(b=>b.messages?.at(-1)?.role==='user' &&
+    /^(?:\[sourceSeq=[1-9]\d*\]\n)?再核对一遍当前通知$/.test(messageText(b.messages.at(-1))))
+  assert.ok(ordinary)
+  assert.deepEqual(selected.tools,ordinary.tools)
+  assert.doesNotMatch(instructions(ordinary),/按项目分节/)
+  // The owner updates from a separate window. A fresh slash command must see the new revision.
+  const management=await launch('应用管理')
+  await button(row(management,'技能库'),'打开').click()
+  const updated=app(management)
+  await updated.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
+  writeFileSync(document,weekly('1.1').replace('每节只写三句','每节只写四句'))
+  await button(updated.locator('#bar'),'检查更新').click()
+  await button(updated.locator('#bar'),'更新').click()
+  await updated.locator('#note').filter({hasText:'更新'}).waitFor()
+  await select('1.1')
+  await say(page,'再写一份周报',false)
+  await answers.nth(2).waitFor()
+  assert.ok(model.bodies.some(b=>instructions(b).includes('每节只写四句')))
+  await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.1'}).waitFor()
+  await management.locator('#openApps').click()
+  const manageLibrary=row(management,'技能库')
+  const modal=management.locator('#modal')
+  const draft='草稿不丢 📝  本周继续'
+  const stale=async()=>{
+    await input.fill(draft)
+    await desk.locator('#send:enabled').click()
+    await desk.locator('#banner').filter({hasText:'请重新选择技能'}).waitFor()
+    assert.equal(await input.inputValue(),draft)
+    assert.equal(await accepted.count(),3)
+    await chip.waitFor({state:'hidden'})
+  }
+  await select('1.1')
+  for(const action of ['停用','启用']){
+    if(action==='停用')await button(manageLibrary,'管理技能库').click()
+    await button(action==='停用'?modal:manageLibrary,action).click()
+    await modal.locator('#actions .primary').click()
+    await modal.waitFor({state:'hidden'})
+  }
+  await stale()
+  await select('1.1')
+  await management.getByRole('button',{name:/^撤回，Agent 工作台用技能库/}).click()
+  await management.locator('#note').filter({hasText:'已撤回'}).waitFor()
+  await stale()
+  await input.fill('/')
+  await desk.locator('#suggestions [role=option]').first().waitFor()
+  await desk.getByText('正在读取技能库…').waitFor({state:'hidden'})
+  assert.equal(await desk.locator('#suggestions .fromLibrary').count(),0)
+  assert.equal(await desk.locator('#suggestions').getByText('/定需求',{exact:true}).count(),1)
+  await input.press('Escape')
+  await say(page,'接线断开后继续普通对话',false)
+  await answers.nth(3).waitFor()
+  await management.close()
+  await page.close()
+  down()
+  const reopen=await launch()
+  const restored=await openApp(reopen)
+  await reopen.locator('#projects .sessionRow').filter({hasText:'动手把集合通知'}).locator('button').first().click()
+  await restored.locator('#record .skillNote').filter({hasText:'写周报 1.0'}).waitFor()
+  assert.equal(await restored.locator('#record .skillNote').count(),2)
+  assert.equal(await restored.getByRole('button',{name:'重做'}).count(),0)
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
+})

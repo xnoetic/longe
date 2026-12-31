@@ -32,6 +32,7 @@ function stepKey(e){return e.task+'|'+e.step}
 function buildTrace(events,s){
   const rows=[],turns=[],requests=[],tools=[],bySeq=new Map(),ratings=new Map()
   const turnOf=new Map(),byStep=new Map(),toolsByStep=new Map(),byOperation=new Map()
+  const steersBySeq=new Map(),steersByReq=new Map()
   const totals=emptyTotals(),steps=new Set(),published=new Set()
   let approvals=0,summaries=0
   let instruction,previous,latest,contextRequest
@@ -70,6 +71,28 @@ function buildTrace(events,s){
       continue
     }
     const turn=turnOf.get(e.task)
+    if(k==='steerAccepted'){
+      const row=add(entry,'user',e.text||'（仅附件）',turn,{files:e.attachments,phase:'已排队，下一步生效',
+        phaseCode:'STEER_QUEUED',request:e.request})
+      steersBySeq.set(entry.seq,row)
+      if(e.request)steersByReq.set(e.request,row)
+      continue
+    }
+    if(k==='steerDelivered'||k==='steerNotDelivered'){
+      const row=(e.references?.[0]&&steersBySeq.get(e.references[0]))||(e.request&&steersByReq.get(e.request))
+      const round=e.step?e.step.split('/')[0]:''
+      const phase=k==='steerDelivered'?(round?'已送达 · 第 '+round+' 步':'已送达'):'未送达，已退回草稿'
+      const phaseCode=k==='steerDelivered'?'STEER_DELIVERED':'STEER_NOT_DELIVERED'
+      if(row){
+        attach(row,entry)
+        row.phase=phase;row.phaseCode=phaseCode;row.end=entry.time
+        if(e.step)row.deliveredStep=e.step
+        if(e.code)row.code=e.code
+      }else{
+        add(entry,'user',e.text||phase,turn,{files:e.attachments,phase,phaseCode,code:e.code})
+      }
+      continue
+    }
     if(k==='runtimeContext'){clock(entry,turn);continue}
     if(k==='modelIntent'){
       if(e.options?.instruction && e.options.instruction!==instruction){
@@ -105,8 +128,10 @@ function buildTrace(events,s){
         request.phase=k==='settled'?'收到回复':e.code==='MODEL_NOT_STARTED'?'尚未发送':
           e.code==='MODEL_OUTCOME_UNKNOWN'?'结果未知':e.code==='CANCELLED'?'已停止':'中断'
         request.code=e.code
+        request.detail=e.detail||null
+        request.resetAt=e.resetAt||null
         request.local=e.code==='LOCAL_BYTES'||request.local
-        request.text=e.text||request.phase
+        request.text=e.text||e.detail||request.phase
         if(request.usage)latest=request
       }
       continue
@@ -130,13 +155,14 @@ function buildTrace(events,s){
       if(!row){add(entry,'error','调用归属待核对',turn);continue}
       attach(row,entry)
       if(k==='toolStarted'){row.start=entry.time;row.phaseCode='RUNNING';row.phase=row.name==='run_liupei_harness'?'运行六辔编排':
-        row.name==='analyze_dependencies'?'运行内核':isProjectTool(row.name)?'进行中':'正在读取'}
+        row.name==='analyze_dependencies'?'运行内核':row.name==='typeset_manuscript'?'正在试排':isProjectTool(row.name)?'进行中':'正在读取'}
       else{
-        row.failed=e.code==='TOOL_FAILED'
+        row.failed=e.code==='TOOL_FAILED'||Boolean(e.typeset?.blockingCode)
         row.phaseCode=k==='toolResult'?(row.failed?'TOOL_FAILED':'COMPLETED'):e.code==='TOOL_NOT_STARTED'?'TOOL_NOT_STARTED':'MODEL_OUTCOME_UNKNOWN'
-        row.phase=k==='toolResult'?(isProjectTool(row.name)?e.text:'已完成'):e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
+        row.phase=k==='toolResult'?(isProjectTool(row.name)||row.name==='typeset_manuscript'?e.text:'已完成'):e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
         row.end=entry.time
-        row.result={status:row.phase,message:e.text||e.code,source:e.sources?.[0],...(e.finding?{finding:e.finding}:{})}
+        if(e.typeset)row.typeset=e.typeset
+        row.result={status:row.phase,message:e.text||e.code,source:e.sources?.[0],...(e.finding?{finding:e.finding}:{}),...(e.typeset?{typeset:e.typeset}:{})}
       }
       continue
     }
@@ -174,6 +200,9 @@ function buildTrace(events,s){
         k==='normsCheckupResult'?'规范冷体检完成 · '+(e.model||''):
         '规范冷体检未完成 · '+(e.text||'')
       add(entry,k==='coldReviewFailed'||k==='normsCheckupFailed'?'error':'context',label,turn,{model:e.model,options:e.options,usage:e.usage,code:e.code})
+    }else if(k==='commandScope'||k==='commandBackground'||k==='commandEnd'){
+      const label=k==='commandScope'?'命令写入范围':k==='commandBackground'?'后台命令':'后台命令结果'
+      add(entry,['FAILED','UNKNOWN'].includes(e.code)?'error':'context',label+' · '+(e.text||''),turn,{code:e.code})
     }else if(k==='hostVerifyResult'||k==='workspaceDiff'||k==='deviationAttribution'){
       const label=k==='hostVerifyResult'?'宿主独立复验 · '+(e.hostVerify?.command||'')+' · '+(e.text||''):
         k==='workspaceDiff'?'工作区对账 · '+(e.workspaceDiff?.gitAvailable?(e.workspaceDiff.changedPaths?.length||0)+' 处变动':'非 Git 目录'):
@@ -190,7 +219,7 @@ function buildTrace(events,s){
     }else if(['approvedPlan','revisePlan','projectPlanReview','projectPlanAccepted','reviseProjectPlan','projectPlanAmendReview','projectPlanAmended','reviseProjectPlanAmend','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
-        e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code,
+        e.text||e.detail||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code,detail:e.detail||null,resetAt:e.resetAt||null,
           providerRequestId:e.providerRequestId,providerTraceId:e.providerTraceId})
     }
     if(turn && endedPhases.has(e.phase)){
@@ -223,6 +252,6 @@ function searchable(row){
     row.providerRequestId,row.providerTraceId,
     row.index&&'请求 #'+row.index,row.turn&&'第 '+row.turn.number+' 轮',
     ...row.events.map(e=>[e.item.text,e.item.kind,stepLabels[e.item.kind],noteLabels[e.item.kind],e.item.model,
-      e.item.code,e.item.providerRequestId,e.item.providerTraceId,JSON.stringify(e.item.sources),...(e.item.attachments||[]).map(f=>f.name),JSON.stringify(e.item.document),JSON.stringify(e.item.resourceWriteCard),JSON.stringify(e.item.usage)].join(' ')),
+      e.item.code,e.item.providerRequestId,e.item.providerTraceId,JSON.stringify(e.item.sources),...(e.item.attachments||[]).map(f=>f.name),JSON.stringify(e.item.document),JSON.stringify(e.item.resourceWriteCard),JSON.stringify(e.item.typeset),JSON.stringify(e.item.usage)].join(' ')),
     JSON.stringify(row.options),JSON.stringify(row.params),JSON.stringify(row.result)].join('\n').toLocaleLowerCase()
 }

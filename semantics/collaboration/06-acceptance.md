@@ -51,3 +51,38 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | CA-29 | CR-23 | 影子/异构成本对比账本固定模型（禁静默换源），零真实支出与零虚假收入，按验收通过产出核算总成本（含失败、重跑、监督、人工时间）与工期 | `CollaborationPr3Tests` |
 
 > 注：M9-B 真实狗粮任务（`#68`）、异构外部执行端对接（`#70` 需 M7）、组织涌现与经济闭环实验（`#70`）及工作台面板槽位接线（`#72` UI 槽位）均不在 PR 3 宣称完成。
+
+## TaskBoard 四列后端驱动任务看板验收项（#234）
+
+| 编号 | 规则 | 场景与反例 | 验证方式 |
+| --- | --- | --- | --- |
+| CA-30 | CR-24 | 四列 `todo`/`doing`/`review`/`done` 由单一写入者推进；双窗并发操作同一卡片仅一者生效（另一者获 `STALE`）；Agent 请求直接迁 `done` 或 `todo` 确定性被拒 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-31 | CR-25 | 同一卡片重复或并发启动仅建一个会话（零重复派发）；缺少预授权模型目的地或试图静默赋予 `full` 权限被拒；启动失败原子退回 `todo` 并保留错误回执 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-32 | CR-26 | 仅正常 `completed` 在 4 秒防抖到期且 CAS（`HeadSeq == completedSeq && !TurnRunning`）命中后迁入 `review` 并带 `lastReply` 摘要；第 3.5 秒追问开启第 2 轮时 CAS 失配放弃迁移，卡片留在 `doing` | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-33 | CR-26 | `failed` / `stopped` / `interrupted` / `declined` / 步数或预算触顶绝不自动迁入 `review`，留在 `doing` 标异常；待审批/提问置 `needsYou: true` 并直达审批卡 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-34 | CR-27 | 卡片进 `review` 释放 `parallel` 名额；人在 `review` 追问或拖回 `doing` 触发返工优先放行，但不额外触发其他 `todo` 卡自动补位；自动补位绝不超出 `effectiveParallel` | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-35 | CR-28 | 同 Git 项目 `parallel = 2` 写任务看板自动分配两棵独立托管 Worktree（`ManagedWorktreeStore` 可查且目录/分支隔离）；非 Git 目录或建树失败自动退化串行（`effectiveParallel = 1`） | `TaskBoardTests`（真实临时 Git 仓库与非 Git 目录） |
+| CA-36 | CR-29 | `[Board context]` 注入含提示注入载荷、伪造闭合标记与超长文本的兄弟卡片标题被清洗、限长并限制在显式非授权参考数据围栏内；客户端默认折叠该元数据区块 | `TaskBoardTests` + `tests/browser/taskboard.test.mjs` |
+| CA-37 | CR-24..CR-29 | 宿主 `ServiceProtocol` / `DesktopOperationPolicy` / `StorageCleanup` 第 4 层保护、白名单审计与真实 Chromium 宽/窄屏浅/深色双窗同步检查通过 | `ServiceChannelTests` + `TaskBoardHostTests` + `tests/browser/taskboard.test.mjs` |
+
+## M9 07 Lead 协调者验收项（#232）
+
+| 编号 | 规则 | 场景与反例 | 验证方式 |
+| --- | --- | --- | --- |
+| CA-38 | CR-30 | Lead 工具目录物理仅含 5 项协调工具，不含 `write_file`/`edit_file`/`run_command`/`git_push` | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-39 | CR-31 | Lead 传参将子线程设为高于用户天花板（如 `acceptEdits` 下请求 `full`）或未预授外部目的地时被宿主确定性拒绝；放行时生效档位恒为 `min(ceiling, requested)`；预授的请求数与 Token 为子线程共用总额，累计超出即拒绝；重新授权后恢复派发并重新计额 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-40 | CR-32 | 两个以上并发写子线程同目录无租约被拒；分配独立托管 Worktree（`#230`）或 `#71` 非重叠路径租约时放行且无 `WorkspaceAudit` 兄弟写入误报 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-41 | CR-33 | 派发简报在 UI 与 `Journal` 对人可见；`longe://session/<id>` 指针与 ≤ 600 字摘要截断正确；无真实命令与观测结果的口头完工被标为未核验/打回；验证命令非零退出记为出错 | `LeadCoordinatorTests` + `lead-legion.test.mjs` |
+| CA-42 | CR-34 | Lead Stop / `#71` 预算熔断 / `#72` 看门狗停机时原子级联取消全部在途子线程（含真实隔离子进程树收割 `#231`）并撤回未决 `needs_you` 审批，保留已完工 `done` 终态；没有进行中的子线程时停止按钮不可用 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-43 | CR-33 | 单条实时分组摘要正确归类「需要你介入 / 已完成 / 进行中 / 级联中止 / 未核验」，并通过离线狗粮拆解 → 派发 → 人工介入审批 → 证据汇总闭环 | `LeadCoordinatorTests` + `lead-legion.test.mjs` |
+
+## M9 09 Legion 常备小队验收项（#233）
+
+| 编号 | 规则 | 场景与反例 | 验证方式 |
+| --- | --- | --- | --- |
+| CA-44 | CR-35 | 项目扫描脚手架仅只读产出预览建议并默认分配异构 `rev`，未经用户确认不生效；同一项目的新会话可复用最新确认的编制，其他项目和隐身会话不共享；词表与权限矩阵清晰区分 `rev`（零历史知情 diff 评审）与 `#68`（独立盲测） | Lean 定理 + 向量回放 + `LegionSquadTests` + `lead-legion.test.mjs` |
+| CA-45 | CR-36 | `relay`/`pincer`/`race`/`cover` 四阵型可用；`race` 开工前按路数向 `#71` 原子预留 N 倍预算（不足即拒），结算后落选 Worktree 交 `#230` 非强制安全清理 | Lean 定理 + 向量回放 + `LegionSquadTests` |
+| CA-46 | CR-37 | 受信窗口仅供选择当前项目有效的托管工作树，无目标时提示先准备工作树；宿主复核选择后以 `set -o pipefail` 在目标隔离 Worktree 执行冻结命令；工兵口头宣称或 `|| true` 伪绿无效；验收在后台运行，可停止且停止后不记录结果，期间工作台可用 | Lean 定理 + 向量回放 + `LegionSquadTests` |
+| CA-47 | CR-37 | 合成故障探针修改受保护门禁脚本、测试预期或小队军令配置后，机械 diff 核验强制标「门禁被修改，需人工单审」，绝不自动放行 | Lean 定理 + 向量回放 + `LegionSquadTests` |
+| CA-48 | CR-38 | 「禁止直推 `main`」探针覆盖 `git push origin HEAD:main`、`+HEAD:refs/heads/main`、远端 `HEAD`、`--no-verify`、子脚本封装推送与跨目录写 `.git/config`，全部在执行端确定性阻断 | Lean 定理 + 向量回放 + `LegionSquadTests` |
+| CA-49 | CR-39 | 同一会话中小队与行动标识绑定验收目标工作树，跨目标复用或旧目标不明时须换行动标识；结算报告从单一 `Journal` 并列呈现宿主客观命令结果、总成本/失败重试开销与用户采纳状态，无军衔或模型自评分 | `LegionSquadTests` + `lead-legion.test.mjs` |

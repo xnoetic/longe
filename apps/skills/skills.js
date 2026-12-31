@@ -27,12 +27,13 @@ async function load() {
   // A-18, R-3. Publish only after the last page of one revision.
   for (let round = 0; round < 5; round++) {
     let answer = await ask('state',{ from:0 })
-    const { revision } = answer, skills = [...answer.skills]
+    const { revision } = answer, skills = [...answer.skills], bundled = [...(answer.bundled ?? [])]
     while (answer.next != null && (answer = await ask('state',{ from:answer.next })).revision === revision) skills.push(...answer.skills)
     // Changed between two parts of the answer. Read it again from the start.
     if (answer.revision !== revision) continue
     skills.sort((a,b) => order.compare(a.name,b.name) || order.compare(a.place,b.place))
-    library = { revision,skills }
+    bundled.sort((a,b) => order.compare(a.name,b.name))
+    library = { revision,skills,bundled }
     return
   }
   throw new Error('LIBRARY_CHANGING')
@@ -202,10 +203,18 @@ function libraryRows() {
     return item
   }
   const here = library.skills.filter(s => !s.removed), away = matching(library.skills.filter(s => s.removed)), shown = matching(here)
+  const bundledShown = matching(library.bundled ?? [])
   const out = []
   if (shown.length) out.push(el('ul',null,...shown.map(line)))
-  else if (typed() && !away.length) out.push(noMatch())
-  else if (!here.length) out.push(nothing('库里还没有技能','从这台电脑上挑一份收进来，工作台里输入 / 就能选。',button('去「发现」里挑',() => turnTo('discover'),'side')))
+  else if (typed() && !away.length && !bundledShown.length) out.push(noMatch())
+  else if (!here.length && !bundledShown.length) out.push(nothing('库里还没有技能','从这台电脑上挑一份收进来，工作台里输入 / 就能选。',button('去「发现」里挑',() => turnTo('discover'),'side')))
+  if (bundledShown.length) {
+    out.push(el('ul',{ 'aria-label':'随附技能' },...bundledShown.map(b => {
+      const item = row(b.id,b.name,b.description,[el('small',null,'随附 · 版本 ' + b.version)],view?.kind === 'bundled' && view?.id === b.id,enableSwitch(b),() => openBundled(b.id,true))
+      if (!b.enabled) item.classList.add('off')
+      return item
+    })))
+  }
   if (away.length) {
     const open = unfolded.away || !!typed()
     out.push(fold('away','已移出 ' + away.length,open))
@@ -257,6 +266,7 @@ const enableSwitch = skill => {
 // ---- The right side ----
 
 const skillOf = () => view?.kind === 'kept' ? library?.skills.find(s => s.id === view.id) : null
+const bundledOf = () => view?.kind === 'bundled' ? (library?.bundled ?? []).find(s => s.id === view.id) : null
 const fact = (name,...value) => value.some(Boolean) ? [el('dt',null,name),el('dd',null,...value)] : []
 const short = digest => el('code',{ title:digest },digest.slice(0,12))
 // R-2. Only the document goes to the Agent for now.
@@ -264,15 +274,26 @@ const others = (count,size) => (count ? '另有 ' + count + ' 个文件，' : '�
   (count ? '一起存着。Agent 暂时读不到它们，也不会运行。' : '。')
 
 function drawDetail() {
-  const skill = skillOf()
-  if (!library || !view || view.kind === 'kept' && !skill) {
+  const skill = skillOf(), bundled = bundledOf()
+  if (!library || !view || view.kind === 'kept' && !skill || view.kind === 'bundled' && !bundled) {
     view = null
     document.body.classList.remove('reading')
     fill($('bar'))
     return fill($('sheet'),failed || !library ? [] : el('div',{ class:'hint' },el('p',null,tab === 'library' ? '选一份技能，在这里看全文、版本和来源。' : '选一份技能，先在这里看全文再导入。导入只是复制一份，原来的文件夹不会变。')))
   }
-  fill($('sheet'),skill ? keptSheet(skill) : foundSheet())
-  fill($('bar'),skill ? keptBar(skill) : foundBar())
+  fill($('sheet'),skill ? keptSheet(skill) : bundled ? bundledSheet(bundled) : foundSheet())
+  fill($('bar'),skill ? keptBar(skill) : bundled ? [el('p',null,'随附技能随 Longe 技能库一起提供，仅支持启用或停用，不修改原文件。')] : foundBar())
+}
+
+function bundledSheet(skill) {
+  return [
+    heading(skill.name,skill.description,el('label',null,'启用',enableSwitch(skill))),
+    el('dl',null,
+      ...fact('来源',el('code',null,'Longe 随附技能')),
+      ...fact('当前版','版本 ' + skill.version + ' · ',short(skill.digest)),
+      ...fact('文件',others(0))),
+    ...contents()
+  ]
 }
 
 function heading(name,about,end) {
@@ -410,6 +431,11 @@ function openKept(id,picked) {
   if (skill?.broken) { view.trouble = '读不出来了。'; drawDetail() }
   else if (skill) forView(async mine => { mine.text = await readText(skill.digest) })
 }
+function openBundled(id,picked) {
+  show({ kind:'bundled',id },picked)
+  const skill = bundledOf()
+  if (skill) forView(async mine => { mine.text = await readText(skill.digest) })
+}
 function openFound(path,hint,picked) {
   show({ kind:'found',path,hint },picked)
   forView(async mine => {
@@ -438,10 +464,12 @@ function turnTo(name,id) {
 }
 /** What was open on this side, or the first of the library where there is room for both. */
 function reopen(picked) {
-  const last = chosen[tab], first = tab === 'library' && library?.skills.find(s => !s.removed)?.id
-  const known = library && (tab === 'library' ? library.skills.some(s => s.id === last) : last)
-  if (known && (picked || wide.matches)) tab === 'library' ? openKept(last,picked) : openFound(last,found?.skills.find(s => s.source === last),picked)
-  else if (first && wide.matches) openKept(first)
+  const last = chosen[tab], first = tab === 'library' && (library?.skills.find(s => !s.removed)?.id ?? library?.bundled?.[0]?.id)
+  const knownKept = tab === 'library' && library?.skills.some(s => s.id === last)
+  const knownBundled = tab === 'library' && (library?.bundled ?? []).some(s => s.id === last)
+  const known = library && (tab === 'library' ? (knownKept || knownBundled) : last)
+  if (known && (picked || wide.matches)) tab === 'library' ? (knownBundled ? openBundled(last,picked) : openKept(last,picked)) : openFound(last,found?.skills.find(s => s.source === last),picked)
+  else if (first && wide.matches) (library?.skills.some(s => s.id === first) ? openKept(first) : openBundled(first))
   else drawDetail()
 }
 const focusRow = () => ($('rows').querySelector('[aria-current]') ?? $('rows').querySelector('button'))?.focus()

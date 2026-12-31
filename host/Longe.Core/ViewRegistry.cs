@@ -108,17 +108,24 @@ public static class ViewLifecycle
 
 // Opaque identifiers only. Host view metadata never stores user drafts, text, paths or credentials.
 public sealed record ViewOpenRequest(string AppKey, string ObjectKind, string ObjectId,
-    string? Workspace = null, int? Gap = null);
+    string? Workspace = null, int? Gap = null, string? HostAppKey = null, long? ConsentSerial = null);
 public sealed record ViewCloseRequest(string? Reason = null);
 public sealed record ViewSummary(string ViewId, string AppKey, string AppName, string ObjectKind,
-    string ObjectId, string Workspace, long Generation, string Phase, string? Reason, int? Gap);
+    string ObjectId, string Workspace, long Generation, string Phase, string? Reason, int? Gap,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? HostAppKey = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    long? HostGeneration = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    long? ConsentSerial = null);
 public sealed record ViewsSnapshot(int Pending, int Active, int Closed, int Revoked, ViewSummary[] Views);
 
-// S-10 / R-15. Tracks Host-issued system window views in memory for this Host process only.
+// S-10 / R-15, M5 R-93 (D-71 point 8). Tracks Host-issued system and embedded module views in memory.
 public sealed class ViewRegistry
 {
     public const string TutorialAppKey = "host:tutorial";
-    private const int MaxLiveViews = 64;
+    public const int MaxLiveViews = 64;
+    public const int MaxLiveViewsPerApp = 8;
     private const int MaxRetainedClosed = 256;
 
     private sealed class Record
@@ -133,10 +140,14 @@ public sealed class ViewRegistry
         internal ViewPhase Phase;
         internal string? Reason;
         internal int? Gap;
+        internal string? HostAppKey;
+        internal long? HostGeneration;
+        internal long? ConsentSerial;
         internal long Sequence;
 
         internal ViewSummary Summary() => new(ViewId, AppKey, AppName, ObjectKind, ObjectId,
-            Workspace, Generation, ViewLifecycle.Name(Phase), Reason, Gap);
+            Workspace, Generation, ViewLifecycle.Name(Phase), Reason, Gap,
+            HostAppKey, HostGeneration, ConsentSerial);
     }
 
     private readonly Lock sync = new();
@@ -151,6 +162,8 @@ public sealed class ViewRegistry
         "tutorial" => id is "cover" or "start" or "update" or "access" or "data" or "pending" or "agent" or "terms" or "lesson",
         "application" => id is { Length: 64 } && id.All(char.IsAsciiHexDigitLower),
         "session" or "tools" or "review" => id is { Length: 32 } && id.All(char.IsAsciiHexDigitLower),
+        // M5 R-91, R-93. Only replaceable workbench modules may mount embedded module views; terminal never can.
+        "module" => id is "models" or "usage",
         _ => false
     };
 
@@ -158,7 +171,8 @@ public sealed class ViewRegistry
         string.IsNullOrEmpty(workspace) || (workspace is { Length: 32 or 64 } && workspace.All(char.IsAsciiHexDigitLower));
 
     public ViewSummary Register(string appKey, string appName, string objectKind, string objectId,
-        string workspace, long generation, int? gap = null)
+        string workspace, long generation, int? gap = null,
+        string? hostAppKey = null, long? hostGeneration = null, long? consentSerial = null)
     {
         if (!ValidObjectId(objectKind, objectId) || !ValidWorkspace(workspace) || generation < 0)
             throw new HostError("BAD_INPUT", 400);
@@ -166,11 +180,16 @@ public sealed class ViewRegistry
             throw new HostError("BAD_INPUT", 400);
         if (objectKind != "tutorial" && gap != null)
             throw new HostError("BAD_INPUT", 400);
+        if (objectKind == "module" && (string.IsNullOrEmpty(hostAppKey) || hostGeneration is null or < 0 || consentSerial is null or < 0))
+            throw new HostError("BAD_INPUT", 400);
 
         lock (sync)
         {
             var live = records.Values.Count(r => !ViewLifecycle.IsTerminal(r.Phase));
-            if (live >= MaxLiveViews) throw new HostError("UNAVAILABLE", 429);
+            var appLive = records.Values.Count(r => !ViewLifecycle.IsTerminal(r.Phase) &&
+                string.Equals(r.AppKey, appKey, StringComparison.Ordinal));
+            if (!WorkbenchModuleRules.CanOpenView(appLive, live, MaxLiveViewsPerApp, MaxLiveViews))
+                throw new HostError("UNAVAILABLE", 429);
             var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
             var entry = new Record
             {
@@ -183,6 +202,9 @@ public sealed class ViewRegistry
                 Generation = generation,
                 Phase = ViewPhase.Pending,
                 Gap = gap,
+                HostAppKey = hostAppKey,
+                HostGeneration = hostGeneration,
+                ConsentSerial = consentSerial,
                 Sequence = ++nextSequence
             };
             records.Add(id, entry);
@@ -191,16 +213,18 @@ public sealed class ViewRegistry
         }
     }
 
-    public (ViewSummary View, ViewOutcome Outcome) Attach(string viewId, Func<string, long?> liveGeneration)
+    public (ViewSummary View, ViewOutcome Outcome) Attach(string viewId, Func<string, long?> liveGeneration,
+        Func<ViewSummary, bool>? moduleAlive = null)
     {
         if (!ValidViewId(viewId)) throw new HostError("BAD_INPUT", 400);
         lock (sync)
         {
             if (!records.TryGetValue(viewId, out var entry)) throw new HostError("NO_VIEW", 404);
-            var genMatch = MatchesLive(entry, liveGeneration);
+            var genMatch = MatchesLive(entry, liveGeneration, moduleAlive);
             var (next, outcome) = ViewLifecycle.Step(entry.Phase, ViewAction.Attach, genMatch);
             entry.Phase = next;
-            if (outcome == ViewOutcome.StaleRevoked && entry.Reason == null) entry.Reason = "generation_changed";
+            if (outcome == ViewOutcome.StaleRevoked && entry.Reason == null)
+                entry.Reason = entry.ObjectKind == "module" ? "module_binding_changed" : "generation_changed";
             return (entry.Summary(), outcome);
         }
     }
@@ -222,17 +246,41 @@ public sealed class ViewRegistry
         }
     }
 
-    public (ViewSummary View, ViewOutcome Outcome) Check(string viewId, Func<string, long?> liveGeneration)
+    public (ViewSummary View, ViewOutcome Outcome) Check(string viewId, Func<string, long?> liveGeneration,
+        Func<ViewSummary, bool>? moduleAlive = null)
     {
         if (!ValidViewId(viewId)) throw new HostError("BAD_INPUT", 400);
         lock (sync)
         {
             if (!records.TryGetValue(viewId, out var entry)) throw new HostError("NO_VIEW", 404);
-            var genMatch = MatchesLive(entry, liveGeneration);
+            var genMatch = MatchesLive(entry, liveGeneration, moduleAlive);
             var (next, outcome) = ViewLifecycle.Step(entry.Phase, ViewAction.Deliver, genMatch);
             entry.Phase = next;
-            if (outcome == ViewOutcome.StaleRevoked && entry.Reason == null) entry.Reason = "generation_changed";
+            if (outcome == ViewOutcome.StaleRevoked && entry.Reason == null)
+                entry.Reason = entry.ObjectKind == "module" ? "module_binding_changed" : "generation_changed";
             return (entry.Summary(), outcome);
+        }
+    }
+
+    public int RevokeModuleViews(Func<ViewSummary, bool> stillValid, string reason = "module_binding_changed")
+    {
+        lock (sync)
+        {
+            var changed = 0;
+            foreach (var entry in records.Values)
+            {
+                if (entry.ObjectKind != "module" || ViewLifecycle.IsTerminal(entry.Phase)) continue;
+                if (stillValid(entry.Summary())) continue;
+                var previous = entry.Phase;
+                var (next, _) = ViewLifecycle.Step(entry.Phase, ViewAction.Revoke, false);
+                entry.Phase = next;
+                if (previous != ViewPhase.Revoked && next == ViewPhase.Revoked)
+                {
+                    entry.Reason ??= reason;
+                    changed++;
+                }
+            }
+            return changed;
         }
     }
 
@@ -303,11 +351,21 @@ public sealed class ViewRegistry
         }
     }
 
-    private static bool MatchesLive(Record entry, Func<string, long?> liveGeneration)
+    private static bool MatchesLive(Record entry, Func<string, long?> liveGeneration,
+        Func<ViewSummary, bool>? moduleAlive = null)
     {
         if (entry.AppKey == TutorialAppKey) return entry.Generation == 0;
         var current = liveGeneration(entry.AppKey);
-        return current != null && current.Value == entry.Generation;
+        if (current == null || current.Value != entry.Generation) return false;
+        if (entry.ObjectKind == "module")
+        {
+            if (string.IsNullOrEmpty(entry.HostAppKey) || entry.HostGeneration == null || entry.ConsentSerial == null)
+                return false;
+            var hostGen = liveGeneration(entry.HostAppKey);
+            if (hostGen == null || hostGen.Value != entry.HostGeneration.Value) return false;
+            if (moduleAlive != null && !moduleAlive(entry.Summary())) return false;
+        }
+        return true;
     }
 
     private void TrimLocked()

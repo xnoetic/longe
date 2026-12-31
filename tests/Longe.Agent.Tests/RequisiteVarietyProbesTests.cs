@@ -527,6 +527,64 @@ public sealed class RequisiteVarietyProbesTests
         Assert.Equal("command_failed",crits[1].GetProperty("evidenceKind").GetString());
     }
 
+    // CR-37 (#233). Legion verification runs in the background, can be stopped, and defaults to the fork point.
+    [Fact]
+    public async Task CA46_LegionVerifyRunsInBackgroundStopsAndUsesForkPoint()
+    {
+        var model=new FakeModel(new("vendorA/author","作者模型","local",false,262144,2048,Dialogue:true),Say("ok"));
+        var (t,folder)=CreateBoundProject(model,mode:"ask",initGit:true,seedFolder:f=>
+        {
+            Directory.CreateDirectory(Path.Combine(f,"build"));
+            File.WriteAllText(Path.Combine(f,"build","verify.sh"),"#!/bin/sh\nexit 0\n");
+        });
+        await using var _=t;
+        var path=Path.Combine(t.Root,"lane");
+        RunGit(folder,"worktree","add","-b","legion/lane",path,"HEAD");
+        var workspace=WorktreeAutoCleanup.ComputeWorkspaceId(path);
+        t.Desk.RegisterManagedWorktree(new(workspace,path,WorktreeAutoCleanup.ComputeWorkspaceId(folder),
+            folder,"legion/lane",DateTimeOffset.UtcNow));
+
+        JsonElement Confirm(string command)
+        {
+            var orders=JsonSerializer.SerializeToNode(t.Call("legionScan",new {session=t.Id},owner:true)
+                .GetProperty("preview").GetProperty("suggestedOrders"))!;
+            orders["frozenVerifyCommands"]=new System.Text.Json.Nodes.JsonArray(command);
+            return t.Call("legionConfirm",new {session=t.Id,squadId="default",orders,confirmedByOwner=true,
+                roster=new {cmdExecutor="longe",engExecutor="longe",revExecutor="longe",scoExecutor="longe"}},owner:true);
+        }
+        void Verify(string run)=>t.Call("legionVerify",
+            new {session=t.Id,squadId="default",runId=run,targetWorkspace=workspace},owner:true);
+        async Task Idle()
+        {
+            using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (t.Snapshot().GetProperty("hostVerifying").GetBoolean()) await Task.Delay(20,stop.Token);
+        }
+        string? Verdict(string run)=>t.Call("legionState",new {session=t.Id}).GetProperty("reports").EnumerateArray()
+            .Where(r=>r.GetProperty("runId").GetString()==run).Select(r=>r.GetProperty("verifyVerdict").GetString()).SingleOrDefault();
+
+        Confirm("sleep 60");
+        var clock=Stopwatch.StartNew();
+        Verify("run-stop");
+        Assert.True(t.Call("legionState",new {session=t.Id}).GetProperty("verifying").GetBoolean());
+        Assert.Equal("BUSY",Assert.Throws<DeskError>(()=>Verify("run-stop")).Code);
+        t.Call("legionVerify",new {session=t.Id,stop=true},owner:true);
+        await Idle();
+        Assert.True(clock.Elapsed<TimeSpan.FromSeconds(30));
+        Assert.Null(Verdict("run-stop"));
+
+        Confirm("true");
+        Verify("run-pass");
+        await Idle();
+        Assert.Equal("objectivePass",Verdict("run-pass"));
+
+        // A gate edit that is already committed is still caught without naming a baseline.
+        File.WriteAllText(Path.Combine(path,"build","verify.sh"),"#!/bin/sh\ntrue\n");
+        RunGit(path,"commit","-am","weaken gate");
+        Verify("run-gate");
+        await Idle();
+        Assert.Equal("gateModifiedManualReview",Verdict("run-gate"));
+    }
+
     // #178. In-flight amend_plan (zero permission widening), explicit continuePlanSeq vs T-98 non-inheritance,
     // manual attribution, cold-review triage, and DeliveryMetricsSummary projection.
     [Fact]

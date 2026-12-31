@@ -133,7 +133,7 @@ internal sealed class ProviderSettings
         if (selection?.Provider==route)
         {
             if (!updated.Profiles.TryGetValue(route,out var live) ||
-                ModelCatalog.Resolve(live,selection.Model) is not { } model)
+                ModelCatalog.ConfiguredCatalog(live).FirstOrDefault(m=>m.Id==selection.Model) is not { } model)
                 selection=null;
             else if (selection.ReasoningEffort!=null && !model.ReasoningEfforts.Contains(selection.ReasoningEffort))
                 selection=selection with { ReasoningEffort=null };

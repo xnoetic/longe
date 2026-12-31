@@ -32,6 +32,7 @@ internal sealed class SkillShelf
     // must not wait for it, so a second one does that. It changes nothing.
     private readonly LocalSkillLibrary lookout;
     private readonly SkillManagementIntent intent;
+    private readonly string home;
     private readonly string[] homes;
     private readonly SemaphoreSlim changing = new(1,1);
     // What the user is looking at and has not taken in, newest last.
@@ -40,6 +41,7 @@ internal sealed class SkillShelf
 
     internal SkillShelf(string home)
     {
+        this.home = home;
         var folder = Path.Combine(home,"library");
         library = new LocalSkillLibrary(folder);
         lookout = new LocalSkillLibrary(folder);
@@ -73,7 +75,7 @@ internal sealed class SkillShelf
                 "text" => await TextAsync(Text("digest"),from,stop),
                 "check" => await CheckAsync(Text("id"),stop),
                 "import" => await ChangeAsync(Revision(),state => ImportAsync(state,Text("source"),Text("digest"),input.GetProperty("enable").GetBoolean(),stop),stop),
-                "enable" or "disable" => await ChangeAsync(Revision(),state => SwitchAsync(state,Text("id"),request.Operation == "enable",stop),stop),
+                "enable" or "disable" => await SwitchWithBundledAsync(Revision(),Text("id"),request.Operation == "enable",stop),
                 "update" => await ChangeAsync(Revision(),state => UpdateAsync(state,Text("id"),Text("digest"),stop),stop),
                 "rollback" => await ChangeAsync(Revision(),state => RollbackAsync(state,Text("id"),stop),stop),
                 "remove" or "restore" => await ChangeAsync(Revision(),state => SetAsideAsync(state,Text("id"),request.Operation == "remove",stop),stop),
@@ -83,21 +85,45 @@ internal sealed class SkillShelf
         catch (Refusal refusal) { return Answer(new { refused=refusal.Code,detail=refusal.Detail }); }
     }
 
-    // ---- What an application that is wired to it may read (R-2, R-5) ----
+    // ---- What an application that is wired to it may read (R-2, R-5, R-8) ----
+
+    private long EffectiveRevision(SkillLibrarySnapshot state, BundledSkillStateDoc bundled) =>
+        state.Revision + bundled.Revision;
 
     private async Task<object> OfferAsync(int from, CancellationToken stop)
     {
         var state = await library.ReadAsync(stop);
-        var (skills,next) = await PageAsync(Enabled(state),from,async entry => await StoredAsync(entry,entry.Current,stop) is not { } reading ? null :
-            new { id=entry.Identity,name=reading.Name,description=Short(reading.Description),version=reading.Version,digest=reading.Digest,others=reading.Files.Count });
-        return new { revision=state.Revision,skills,next };
+        var bundledState = BundledLibrarySkills.ReadState(home);
+        var disabled = bundledState.DisabledIds.ToHashSet(StringComparer.Ordinal);
+        var offered = new List<object>();
+        foreach (var b in BundledLibrarySkills.All)
+        {
+            if (disabled.Contains(b.Id)) continue;
+            offered.Add(new { id=b.Id,name=b.Name,description=Short(b.Description),version=b.Version,digest=b.Digest,others=0 });
+        }
+        foreach (var entry in Enabled(state))
+        {
+            if (await StoredAsync(entry,entry.Current,stop) is not { } reading) continue;
+            offered.Add(new { id=entry.Identity,name=reading.Name,description=Short(reading.Description),version=reading.Version,digest=reading.Digest,others=reading.Files.Count });
+        }
+        var (skills,next) = await PageAsync(offered,from,item => ValueTask.FromResult<object?>(item));
+        return new { revision=EffectiveRevision(state,bundledState),skills,next };
     }
 
-    // R-5. The revision is compared with the one in force right now. Every change makes a new one, and none comes back.
+    // R-5, R-8. The revision is compared with the one in force right now. Every change makes a new one, and none comes back.
     private async Task<object> HandOverAsync(string id, string digest, long revision, int from, CancellationToken stop)
     {
         var state = await library.ReadAsync(stop);
-        if (state.Revision != revision || Enabled(state).FirstOrDefault(e => e.Identity == id && e.Current.Digest == digest) is not { } entry ||
+        var bundledState = BundledLibrarySkills.ReadState(home);
+        if (EffectiveRevision(state,bundledState) != revision) return new { current=false };
+        if (BundledLibrarySkills.FindById(id) is { } bundled)
+        {
+            if (bundled.Digest != digest || bundledState.DisabledIds.Contains(bundled.Id,StringComparer.Ordinal))
+                return new { current=false };
+            var (bText,bNext) = Piece(bundled.Body,from);
+            return new { current=true,name=bundled.Name,version=bundled.Version,others=0,text=bText,next=bNext };
+        }
+        if (Enabled(state).FirstOrDefault(e => e.Identity == id && e.Current.Digest == digest) is not { } entry ||
             await StoredAsync(entry,entry.Current,stop) is not { } reading) return new { current=false };
         var (text,next) = Piece(reading.Body,from);
         return new { current=true,name=reading.Name,version=reading.Version,others=reading.Files.Count,text,next };
@@ -117,6 +143,8 @@ internal sealed class SkillShelf
     private async Task<object> StateAsync(int from, CancellationToken stop)
     {
         var state = await KeptAsync(stop);
+        var bundledState = BundledLibrarySkills.ReadState(home);
+        var disabled = bundledState.DisabledIds.ToHashSet(StringComparer.Ordinal);
         var on = On(state);
         var (skills,next) = await PageAsync(state.Entries,from,async entry =>
         {
@@ -132,7 +160,12 @@ internal sealed class SkillShelf
                     acquired=entry.Previous.AcquiredAt.ToUnixTimeMilliseconds(),broken=before == null }
             };
         });
-        return new { revision=state.Revision,skills,next };
+        var bundled = from == 0 ? BundledLibrarySkills.All.Select(b => new
+        {
+            id=b.Id,name=b.Name,description=Short(b.Description),version=b.Version,digest=b.Digest,
+            enabled=!disabled.Contains(b.Id),bundled=true,others=0
+        }).ToArray() : null;
+        return new { revision=EffectiveRevision(state,bundledState),skills,bundled,next };
     }
 
     private async Task<object> ScanAsync(int from, CancellationToken stop)
@@ -175,6 +208,11 @@ internal sealed class SkillShelf
 
     private async Task<object> TextAsync(string digest, int from, CancellationToken stop)
     {
+        if (BundledLibrarySkills.FindByDigest(digest) is { } bundled)
+        {
+            var (bText,bNext) = Piece(bundled.FullText,from);
+            return new { text=bText,next=bNext };
+        }
         Reading? reading;
         lock (looked) reading = looked.LastOrDefault(r => r.Digest == digest);
         if (reading == null)
@@ -213,10 +251,27 @@ internal sealed class SkillShelf
         try
         {
             var state = await KeptAsync(stop);
-            if (state.Revision != revision) throw new Refusal("stale");
-            return new { revision=(await change(state)).Revision };
+            var bundledState = BundledLibrarySkills.ReadState(home);
+            if (EffectiveRevision(state,bundledState) != revision) throw new Refusal("stale");
+            return new { revision=EffectiveRevision(await change(state),bundledState) };
         }
         catch (SkillLibraryConflictException) { throw new Refusal("changed"); }
+        finally { changing.Release(); }
+    }
+
+    private async Task<object> SwitchWithBundledAsync(long revision, string id, bool on, CancellationToken stop)
+    {
+        if (BundledLibrarySkills.FindById(id) == null)
+            return await ChangeAsync(revision,state => SwitchAsync(state,id,on,stop),stop);
+        await changing.WaitAsync(stop);
+        try
+        {
+            var state = await KeptAsync(stop);
+            var bundledState = BundledLibrarySkills.ReadState(home);
+            if (EffectiveRevision(state,bundledState) != revision) throw new Refusal("stale");
+            var nextBundled = BundledLibrarySkills.SaveToggle(home,bundledState,id,on);
+            return new { revision=EffectiveRevision(state,nextBundled) };
+        }
         finally { changing.Release(); }
     }
 
@@ -306,10 +361,11 @@ internal sealed class SkillShelf
         return [..names];
     }
 
-    // R-1, R-3. Upper and lower case do not make a different name.
+    // R-1, R-3, R-8. Upper and lower case do not make a different name.
     private static (string Code,string? Detail)? Taken((string Id,string Name,string Place)[] names, string name, string? except)
     {
-        if (Bundled.Contains(name,StringComparer.OrdinalIgnoreCase)) return ("bundled",null);
+        if (Bundled.Contains(name,StringComparer.OrdinalIgnoreCase) ||
+            BundledLibrarySkills.ReservedNames.Contains(name,StringComparer.OrdinalIgnoreCase)) return ("bundled",null);
         var other = names.FirstOrDefault(n => n.Id != except && n.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
         return other.Id == null ? null : ("taken",other.Place);
     }

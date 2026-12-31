@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Core.References;
 using Longe.Agent.Ports;
@@ -17,6 +19,9 @@ internal sealed record Submission(string Session,string Request,long Expected,lo
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
     string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null,
     long? ContinuePlanSeq=null, OfferedSegment[]? Cards=null);
+// R-2, R-3, D-109 (#278). Minimal steering payload: Wire.Json rejects any authority-escalating field.
+internal sealed record SteerInput(string Session,string Task,string Request,long DraftVersion,string Revision,
+    string Text,string[]? Attachments=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null,
     string? ExpectedKind=null,string? PlanDigest=null,long? ExpectedSeq=null,string? PermissionRevision=null,long? Generation=null);
@@ -121,6 +126,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly Dictionary<string,Job> active=[];
     private readonly HashSet<Task> workers=[];
     private readonly object sync=new();
+    private readonly HashSet<string> modelReselectPending=new(StringComparer.Ordinal);
+    private long usageModuleEpoch;
     private DeskState deskState=DeskState.Open;
     private Task? disposeTask;
     private bool closed=>deskState!=DeskState.Open;
@@ -235,6 +242,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"erase")=>Erase(input.Input<EraseInput>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
                     (false,"submit" or "void")=>LibrarySubmit(input.Input<Submission>(),operation=="void",library,notes),
+                    (false,"steer")=>Steer(input.Input<SteerInput>()),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
                     (false,"answer")=>Answer(input.Input<AnswerInput>()),
                     (false,"output")=>Output(input.Input<OutputInput>()),
@@ -251,8 +259,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"memorySave")=>MemorySave(input.Input<MemorySaveInput>()),
                     (false,"memoryDelete")=>MemoryDelete(input.Input<MemoryDeleteInput>()),
                     (false,"memoryMaintain")=>MemoryMaintain(input.Input<MemoryMaintainInput>()),
+                    (false,"taskBoard")=>TaskBoardInvoke(input.Input<TaskBoardInput>()),
+                    (true,"taskBoardAuth")=>TaskBoardAuthInvoke(input.Input<TaskBoardAuthInput>()),
+                    (false,"leadState")=>LeadState(input.Input<SessionInput>()),
+                    (false,"legionState")=>LegionState(input.Input<SessionInput>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
+                    (true,"background")=>BackgroundList(input.Input<BackgroundInput>(),false),
+                    (true,"stopBackground")=>BackgroundList(input.Input<BackgroundInput>(),true),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
+                    (true,"leadConfigure")=>LeadConfigure(input.Input<LeadConfigureInput>()),
+                    (true,"leadDispatch")=>LeadDispatch(input.Input<LeadDispatchInput>()),
+                    (true,"leadStop")=>LeadStop(input.Input<LeadStopInput>()),
+                    (true,"legionScan")=>LegionScan(input.Input<LegionScanInput>()),
+                    (true,"legionConfirm")=>LegionConfirm(input.Input<LegionConfirmInput>()),
+                    (true,"legionVerify")=>LegionVerify(input.Input<LegionVerifyInput>()),
+                    (true,"legionAdopt")=>LegionAdopt(input.Input<LegionAdoptInput>()),
                     (true,"coldReviewPreview")=>PreviewColdReview(input.Input<ColdReviewPreviewInput>()),
                     (true,"coldReviewStart")=>StartColdReview(input.Input<ColdReviewStartInput>()),
                     (true,"hostVerifyPreview")=>PreviewHostVerify(input.Input<StopInput>()),
@@ -382,6 +403,64 @@ public sealed partial class AgentDesk : IAsyncDisposable
             return jobs.Length;
         }
     }
+
+    /// <summary>M5 #135, R-92, D-71. Called when the effective answering provider of a replaceable workbench module
+    /// changes (takeover, manual switch, revoke, disable, repair or uninstall). Never touches built-in settings or secrets (D-17).</summary>
+    public void WorkbenchModuleChanged(string interfaceName,string? providerKey,bool isOwn,string reason)
+    {
+        _=(providerKey,isOwn,reason);
+        lock (sync)
+        {
+            if (closed) return;
+            if (interfaceName=="longe.workbench.usage@1")
+            {
+                usageModuleEpoch++;
+                return;
+            }
+            if (interfaceName!="longe.workbench.models@1") return;
+            // Before cancelling: a freed place must not start the next card on the old choice.
+            TryNotifyTaskBoard(() => Board.WithdrawAuth());
+            foreach (var job in active.Values.ToArray())
+                Cancel(job,"MODULE_CHANGED");
+            CancelAllColdReviews();
+            CancelAllHostVerifies();
+            foreach (var id in log.List())
+            {
+                try
+                {
+                    // R-92. Append to the job's live journal so its stop event follows the reset.
+                    var s=active.TryGetValue(id,out var running) ? running.Session : log.Read(id);
+                    if (s.Tutorial || s.ReadOnly) continue;
+                    modelReselectPending.Add(s.Id);
+                    if (access.TryGetValue(s.Id,out var view)) view.WithdrawExternal();
+                    if (!s.Archived && s.Model.Length>0)
+                    {
+                        log.Append(s,new Note("route","模型配置提供方已切换，请重新选择模型",
+                            Model:"",References:[],Effort:"",Code:"MODULE_CHANGED"));
+                    }
+                }
+                catch (Exception ex) when (ex is DeskError or IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    /// <summary>M5 #135, R-92. Whether a session must reselect its model before submitting again.</summary>
+    public bool IsModelReselectRequired(string sessionId)
+    {
+        lock (sync)
+        {
+            if (modelReselectPending.Contains(sessionId)) return true;
+            try
+            {
+                var s=log.Read(sessionId);
+                return !s.Tutorial && s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="route")?.Item.Code=="MODULE_CHANGED";
+            }
+            catch (DeskError) { return false; }
+        }
+    }
+
+    public long UsageModuleEpoch { get { lock (sync) return usageModuleEpoch; } }
+
 
     private object Create(CreateInput request)
     {
@@ -596,6 +675,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
             turnLedger.TerminalSeq,turnLedger.Phase,turnLedger.TerminalCode,
             turnLedger.Generation,turnLedger.SnapshotId) : null;
         var turnChecks=TurnChecksFor(s,orphan);
+        var steerSlot=job==null ? SteerSlot.Idle :
+            TurnSteeringCore.SlotOf(job.Cancel.IsCancellationRequested ? SteerTurnPhase.Stopping : TurnPhaseOf(s.Phase),WaitKindOf(job));
+        var canSteer=job!=null && !s.ReadOnly && !s.Archived &&
+            job.Executor=="longe" && LocalAgents.Seat(s.Model)==null &&
+            steerSlot is SteerSlot.Accepted or SteerSlot.Running or SteerSlot.WaitingActionApproval;
         return new SnapshotView(
             s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.DraftFiles,DraftImageDimensions(s),ErasedIn(s),model?.Images,
             model is {Images:true} ? model.MaxImageDimension : null,s.Model,s.Tutorial,Seated(s),
@@ -607,6 +691,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             s.Torn,s.Task,orphan ? JobState.Interrupted : s.Phase,orphan,
             orphan ? s.RecoveredDocument() : s.Document,unresolved,
             job!=null,job?.Pending?.Kind,
+            canSteer,job?.SteerQueue.Count ?? 0,TurnSteeringCore.MaxQueue,
             job?.Pending is {Questions:{} questions} wait ? new AskWaitView(wait.Id,wait.Until,wait.Lead,questions) : null,
             job?.Pending is {Kind:ProjectPlan.DecisionKind,ProjectPlan:{} draft} planWait ? new PendingProjectPlanView(
                 planWait.Id,planWait.PlanSeq,planWait.ProjectPlanDigest,planWait.Until,draft) : null,
@@ -615,6 +700,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 amendWait.Until,amendDraft,ProjectPlan.ComputeDiff(prevPlan,amendDraft)) : null,
             ActivePlanFor(s),
             job?.Pending?.Action?.Subject,
+            job?.Commands.Values.Count(c=>!c.Run.Result.IsCompleted) ?? 0,job?.Commands.Count>0,
             projectTools && LocalAgents.Seat(s.Model)==null ? s.Mode : null,
             Seated(s),
             HasPresentWorkspace(s.Workspace,s.Tutorial),
@@ -633,6 +719,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             BuildInstructionHealth(s,job,chosen),
             SkillLinkage.Project(s),
             ProjectColdReviews(s),
+            !s.Tutorial && (modelReselectPending.Contains(s.Id) ||
+                s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="route")?.Item.Code=="MODULE_CHANGED"),
             ProjectNormsCheckups(s),
             ProjectMemorySummaryForSnapshot(s),
             s.Resources.Values.ToArray(),
@@ -681,6 +769,19 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var s=log.Read(input.Session);
         active.TryGetValue(s.Id,out var job);
         var liveId=job!=null && !string.IsNullOrEmpty(job.Step) ? $"model:{job.Id}:{job.Step}" : null;
+        if (job!=null && job.Commands.TryGetValue(input.ResourceId,out var command))
+        {
+            Check(job,false);
+            if (input.Generation!=binding.Generation) throw new DeskError("STALE");
+            var resync=input.Cursor<0 || input.Cursor>command.Run.Cursor;
+            (string Text,int Cursor,bool More) slice;
+            try { slice=command.Run.ReadFrom(resync ? 0 : (int)input.Cursor); }
+            catch (ToolRefusal) { resync=true;slice=command.Run.ReadFrom(0); }
+            return new ReattachCommandView(command.Id,resync ? "snapshotResync" : "delta",resync,
+                binding.Generation,s.Resources[command.Id].State,slice.Cursor,
+                resync ? null : slice.Text,resync ? slice.Text : null,slice.More,s.Seq,
+                command.Run.DroppedBytes,command.OutputNotice);
+        }
         if (liveId!=null && liveId==input.ResourceId)
         {
             var head=job!.Visible.Length;
@@ -753,12 +854,99 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var note=s.Requests.GetValueOrDefault(request);
         var turn=note?.Task!=null ? s.Turns.GetValueOrDefault(note.Task) : null;
         var unresolved=note?.Task!=null ? s.UnresolvedFor(note.Task) : [];
+        if (note?.Kind=="steerAccepted" && s.Steers.TryGetValue(request,out var steer))
+        {
+            return new SteerLookupView(
+                request,steer.StateKind,steer.Status,note.Task,note.DraftVersion,s.Seq,
+                steer.AcceptedSeq,steer.DeliveredStep,steer.SettledSeq,steer.NotDeliveredCode,
+                turn?.Phase,turn?.TerminalSeq,turn?.TerminalCode,turn?.Generation,turn?.SnapshotId,
+                unresolved);
+        }
         var update=orgSync!=null && (orgSync.Promoted || orgSync.GroupAttachSkipped!=null) ? orgSync : null;
         return new LookupView(
             request,note?.Kind ?? "missing",note?.Task,note?.DraftVersion,s.Seq,
             turn?.AcceptedSeq,turn?.Phase,turn?.TerminalSeq,
             turn?.TerminalCode,turn?.Generation,turn?.SnapshotId,
             unresolved,update?.GroupId,update?.GroupAttachSkipped,update?.OrgRevision);
+    }
+
+    // R-2, R-3, R-16, R-17, R-25, R-51, D-109 (#278).
+    // Admit an in-turn steering message for an active Longe Agent task without interrupting the current step,
+    // without escalating authority/access/approvals, and with strict idempotency + queue cap.
+    private static bool FitsReturnedDraft(List<QueuedSteer> queue,string text,AttachmentStamp[] files)
+    {
+        if (queue.Count>=TurnSteeringCore.MaxQueue) return false;
+        var texts=queue.Select(st=>st.Text).Append(text).Where(t=>t.Length>0);
+        if (string.Join("\n\n",texts).Length>32000) return false;
+        var allFiles=queue.SelectMany(st=>st.Attachments).Concat(files).DistinctBy(f=>f.Id).ToArray();
+        return allFiles.Length<=Attachments.MaxCount && allFiles.Sum(f=>f.Size)<=Attachments.MaxTotal;
+    }
+
+    private object Steer(SteerInput input)
+    {
+        var s=log.Read(input.Session);
+        Wire.RequireId(input.Task);
+        Wire.RequireId(input.Request);
+        Wire.Plain(input.Text,32000,input.Attachments is {Length:>0});
+        var fingerprint=Wire.Digest(new SteerFingerprintPayload(binding.Identity,"steer",input));
+        var prior=s.Requests.GetValueOrDefault(input.Request);
+        var seen=prior==null ? SeenSteerKind.Missing :
+            prior.Kind=="steerAccepted" && prior.Task==input.Task && prior.Fingerprint==fingerprint
+                ? SeenSteerKind.Same : SeenSteerKind.Conflict;
+        var activeJob=active.GetValueOrDefault(s.Id);
+        var seat=LocalAgents.Seat(s.Model);
+        var effectiveExecutor=activeJob?.Executor ?? s.Executor;
+        var execKind=seat!=null ? SteerExecutorKind.LocalAgent :
+            effectiveExecutor=="liupei" ? SteerExecutorKind.Liupei : SteerExecutorKind.Longe;
+        var matchedJob=activeJob!=null && activeJob.Id==input.Task && s.Task==input.Task;
+        var phase=matchedJob && activeJob!.Cancel.IsCancellationRequested
+            ? SteerTurnPhase.Stopping
+            : TurnPhaseOf(s.Phase);
+        var slot=TurnSteeringCore.SlotOf(phase,matchedJob ? WaitKindOf(activeJob) : SteerWaitKind.None);
+        var view=View(s);
+        var grant=view.Grant;
+        var validBinding=!s.ReadOnly && !s.Archived && matchedJob &&
+            input.Revision==grant.Revision &&
+            s.Model==activeJob!.Selection &&
+            (!activeJob.Snapshot.External || grant.External) &&
+            input.DraftVersion==s.DraftVersion &&
+            s.Draft==input.Text &&
+            s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []);
+        // D-109: all queued inputs must fit in one draft on stop or restart.
+        var queueFull=matchedJob && !FitsReturnedDraft(activeJob!.SteerQueue,input.Text,s.DraftFiles);
+        var verdict=TurnSteeringCore.DecideAccept(seen,execKind,slot,validBinding,queueFull);
+        if (verdict==SteerAcceptVerdict.Replayed) return Lookup(new(s.Id,input.Request));
+        if (verdict!=SteerAcceptVerdict.Accepted)
+            throw new DeskError(TurnSteeringCore.RejectionErrorCode(verdict) ?? "STALE");
+
+        // Host R-27: check storage gate after replay has been answered.
+        binding.Space.RequireRequest();
+        var job=activeJob!;
+        var files=s.DraftFiles;
+        // R-25 & R-51: validate attachments and egress binding BEFORE persisting steerAccepted.
+        var profile=job.Model.Profile;
+        if (files.Any(f=>f.Image) && !profile.Images) throw new DeskError("NO_IMAGES");
+        foreach (var stamp in files)
+        {
+            var data=Load(stamp);
+            // D-114. The active route may have a lower limit than the selected group.
+            if (!stamp.Image || profile.MaxImageDimension<=0) continue;
+            var (width,height)=Attachments.Measure(data);
+            if (Math.Max(width,height)>profile.MaxImageDimension)
+                throw new DeskError("IMAGE_DIMENSION_LIMIT",
+                    Attachments.DimensionLimitMessage(stamp.Name,width,height,profile.Label,profile.MaxImageDimension));
+        }
+        job.Grant.Check();
+        ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,s.Id,job.Id);
+
+        var order=++job.SteerOrder;
+        var entry=log.Append(s,new Note("steerAccepted",input.Text,job.Id,
+            Request:input.Request,Fingerprint:fingerprint,DraftVersion:input.DraftVersion,
+            Step:order.ToString(CultureInfo.InvariantCulture),
+            Attachments:files.Length==0 ? null : files,Generation:binding.Generation));
+        job.SteerQueue.Add(new QueuedSteer(input.Request,fingerprint,input.Text,files,entry.Seq));
+        ClearUploadsForSession(s.Id);
+        return Lookup(new(s.Id,input.Request));
     }
 
     private object Submit(Submission input,bool retire,PreparedLibrary? library,NoteProjection? notes)
@@ -812,6 +1000,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
             executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk && carryPlanOk &&
             // R-35 §4 (D-46). 六辔 Agent may take one of the semantic skills; the per-request kernel still may not.
             (executor=="liupei" || method==null || skill==null);
+        // M5 #135, R-92 (workbench R-10, R-21). New submissions require explicit model reselection after provider change.
+        if (prior==null && !retire && !s.Tutorial &&
+            (modelReselectPending.Contains(s.Id) ||
+             s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="route")?.Item.Code=="MODULE_CHANGED"))
+            throw new DeskError("MODEL_RESELECT_REQUIRED");
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -889,7 +1082,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (s.ReferenceWatermark>modelMaxSens) throw new DeskError("WATERMARK_EXCEEDED");
         if ((input.Cards?.Length ?? 0) != (notes?.Segments?.Length ?? 0)) throw new DeskError("REVOKED");
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock)
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke())
         {
             Web=webSession, Clock=groupClock, Notes=notes,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
@@ -934,6 +1127,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         freshGroups.Remove(s.Id);
         ClearUploadsForSession(s.Id);
         active.Add(s.Id,job);
+        // CR-26 / CR-27 (#234). Cancel pending 4s debounce or rework review -> doing on human follow-up.
+        NotifyTaskBoardFollowUp(s.Id);
         // R-58 §3 & §4. Primary accepted record is already durable; pending intent promotion runs
         // only on initial blank -> first accepted transition (never on Replay) and must never fail Submit.
         SubmitOrgSyncResult? orgSync=null;
@@ -1038,8 +1233,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var s=log.Read(request.Session);
         Fresh(s,request.Expected);
         if (active.ContainsKey(s.Id)) throw new DeskError("BUSY");
+        var orphan=s.Busy;
         log.Recover(s);
         documents.Reconcile(log,s);
+        // CR-26 (#234). The interruption is recorded here, not by the driver that was cut off.
+        if (orphan) NotifyTaskBoardPhase(s.Id,JobState.Interrupted,"interrupted",s.Seq);
         return new SeqView(s.Seq);
     }
 
@@ -1102,6 +1300,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 lock (sync)
                 {
                     access.Clear();
+                    taskBoard?.Dispose();
                     memoryEngine?.Dispose();
                     log.Dispose();
                     foreach (var adapter in adapters.Values.OfType<IDisposable>()) adapter.Dispose();

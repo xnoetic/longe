@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>测试模型面板甲</title>
+  <style>
+    :root { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif; }
+    body { margin: 0; padding: 20px; background: #151b20; line-height: 1.55; }
+    main { color-scheme: dark; background: #222a30; color: #e5eaee; max-width: 640px; border: 1px solid color-mix(in srgb, canvastext 18%, transparent); border-radius: 10px; padding: 18px 20px; }
+    h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+    p { margin: 6px 0; font-size: 13px; }
+    .meta { opacity: 0.78; font-size: 12px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid color-mix(in srgb, canvastext 22%, transparent); }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">测试专用夹具 · 不随产品预装</span>
+    <h1>测试模型面板甲</h1>
+    <p id="status">已打开</p>
+    <p id="secretCheck">未接收任何密钥或工作台自带设置。</p>
+    <p class="meta" id="originInfo"></p>
+  </main>
+  <script>
+    const info = document.getElementById('originInfo')
+    info.textContent = '沙箱来源：' + String(location.origin)
+    const answer = {
+      'longe.workbench.models@1': {
+        describeConfig: async () => ({
+          title: '测试模型面板甲',
+          summary: '仅展示界面与配置元数据，不含任何密钥',
+          providers: ['fixture-only']
+        }),
+        openPanel: async () => ({
+          heading: '测试模型面板甲',
+          notice: '不碰密钥的测试夹具'
+        })
+      },
+      'longe.workbench.usage@1': {
+        describeOverview: async () => ({
+          title: '测试用量面板',
+          summary: '仅展示界面与占位概览，不含任何凭据',
+          items: ['fixture-only']
+        }),
+        openPanel: async () => ({
+          heading: '测试用量面板',
+          notice: '不碰密钥的测试夹具'
+        })
+      },
+      'longe.workbench.terminal@1': {
+        describeTerminal: async () => ({
+          title: '测试终端面板',
+          notice: '仅声明未接替'
+        })
+      }
+    }
+    if (window.Longe && typeof window.Longe.provide === 'function') {
+      window.Longe.provide(answer)
+    }
+    if (window.Longe && typeof window.Longe.ready === 'function') {
+      window.Longe.ready()
+    }
+  </script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using Longe.Agent.Core;
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
@@ -41,7 +41,8 @@ internal sealed record OutputInput(string Session,string Step);
 
 // One change, computed before it is applied. The approval binds exactly this value.
 internal sealed record ProjectAction(string Tool,string Subject,string? Path=null,string? Before=null,string? After=null,
-    string? Digest=null,string? Command=null,int Seconds=0)
+    string? Digest=null,string? Command=null,int Seconds=0,CommandSpec? Execution=null,
+    string? EscalationReason=null,bool ContinueInBackground=false,bool MatchedFailure=false,CommandScope? RunningScope=null)
 {
     internal bool Create=>Tool!=ProjectTools.Run && Before==null;
 }
@@ -50,19 +51,20 @@ internal sealed record ProjectAction(string Tool,string Subject,string? Path=nul
 // shown (without line-number prefixes), the digest of each whole file at read time, how many hits and
 // whether the read or search covered everything it was asked to. Never persisted.
 internal sealed record ToolOutcome(string Text,string Brief,string? Detail=null,bool Failed=false,ProbeReceipt? Receipt=null,
-    string? FullCapture=null,bool Truncated=false,long DroppedBeyondCapBytes=0,long InlineOmittedBytes=0);
+    string? FullCapture=null,bool Truncated=false,long DroppedBeyondCapBytes=0,long InlineOmittedBytes=0,int? ExitCode=null);
 internal sealed record ProbeReceipt(LiupeiProbeLine[] Lines,IReadOnlyDictionary<string,string> Digests,int Count,bool Complete);
 internal sealed class ToolRefusal(string text) : Exception(text);
 
 // Paths, limits and effects of the project tools. It knows nothing about conversations.
-internal sealed class ProjectTools(string root,string workspace,AccessMode mode,string[] reserved,string[] fixedFiles,
+internal sealed partial class ProjectTools(string root,string workspace,AccessMode mode,string[] reserved,string[] fixedFiles,
     IStorageGate? storage=null)
 {
     internal const string Find="find_files",Search="search_text",ReadFile="read_file",
         ReadToolOutput="read_tool_output",WriteFile="write_file",Edit="edit_file",Run="run_command";
     internal static readonly string[] Readers=[Find,Search,ReadFile,ReadToolOutput];
+    internal const string JobOutput="job_output",JobKill="job_kill";
     internal static readonly string[] Writers=[WriteFile,Edit,Run];
-    internal static bool Known(string name)=>Readers.Contains(name) || Writers.Contains(name);
+    internal static bool Known(string name)=>Readers.Contains(name) || Writers.Contains(name) || name is JobOutput or JobKill;
 
     private const int MaxFile=4*1024*1024,MaxRead=50*1024,MaxLines=2000,MaxLine=2000,MaxHits=250,MaxVisited=200_000;
     internal const int MaxOutput=32*1024,MaxArtifactCaptureBytes=4*1024*1024;
@@ -83,7 +85,8 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal ToolProfile Profile { get; init; } = ToolProfile.Normal;
     internal bool ProbesOnly => Profile == ToolProfile.LiupeiProbes;
     internal bool ColdReview => Profile == ToolProfile.ColdReview;
-    internal string[] Offered => Profile != ToolProfile.Normal ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
+    internal string[] Offered => Profile != ToolProfile.Normal ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers :
+        CommandRuntime.Unavailable(Mode)!=null ? [..Readers,WriteFile,Edit] : [..Readers,..Writers,JobOutput,JobKill];
 
     internal static (string Code,string Label) AccessMeta(AccessMode value)=>value switch
     {
@@ -97,11 +100,12 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     // cold review, and boundary checks.
     internal static ToolPolicy Evaluate(AccessMode current,string toolName,bool probesOnly=false,bool coldReview=false)=>
         coldReview ? (toolName is Find or Search or ReadFile ? ToolPolicy.AllowInProject : ToolPolicy.Deny) :
-        probesOnly && toolName==ReadToolOutput ? ToolPolicy.Deny : (current,toolName) switch
+        probesOnly && toolName is not (Find or Search or ReadFile) ? ToolPolicy.Deny : (current,toolName) switch
     {
         (_,Find or Search or ReadFile)=>current==AccessMode.Full ? ToolPolicy.AllowAny : ToolPolicy.AllowInProject,
         (_,ReadToolOutput)=>ToolPolicy.AllowInProject,
-        (AccessMode.Plan,WriteFile or Edit or Run)=>ToolPolicy.Deny,
+        (AccessMode.Plan,WriteFile or Edit or Run or JobOutput or JobKill)=>ToolPolicy.Deny,
+        (_,JobOutput or JobKill)=>ToolPolicy.AllowInProject,
         (AccessMode.Ask,WriteFile or Edit)=>ToolPolicy.AskInProject,
         (AccessMode.Ask,Run)=>ToolPolicy.Ask,
         (AccessMode.AcceptEdits,WriteFile or Edit)=>ToolPolicy.AllowInProject,
@@ -129,6 +133,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                     _=>"现在是完全访问模式，写文件和运行命令会直接生效，不限于项目目录且无法撤回。只做用户这次要求的事。"
                         +"删除、覆盖未提交的改动、推送、发布等难以恢复的操作，没有明确要求时先用 "+Dialogue.Ask+" 问。"
                 }
+                +(current==AccessMode.Plan || Profile!=ToolProfile.Normal ? "" : CommandRuntime.Guide(current))
                 +(current==AccessMode.Plan ? "" : "小改动用 "+Edit+"，先读后改。改完按项目的办法检查，如实说明结果，没检查就说没检查。");
         }
     }
@@ -139,7 +144,9 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal sealed record ReadToolOutputArgs(string ArtifactId,int Offset=1,int Limit=200,string? Pattern=null);
     internal sealed record WriteArgs(string Path,string Content);
     internal sealed record EditArgs(string Path,string Old,string New,bool All=false);
-    internal sealed record RunArgs(string Command,int TimeoutSeconds=120);
+    internal sealed record RunArgs(string Command,int TimeoutSeconds=120,string? Workdir=null,
+        bool RunInBackground=false,string? EscalationReason=null);
+    internal sealed record JobArgs(string ResourceId,int Cursor=0);
 
     internal static void Verify(ToolCall call)
     {
@@ -182,9 +189,16 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                 if (!Name(e!.Path) || string.IsNullOrEmpty(e.Old) || e.New==null) { error="edit_file 须提供非空 path、old 与 new。"; return false; }
                 if (e.Old==e.New) { error="edit_file 的 old 与 new 内容完全相同，未产生修改。"; return false; }
                 return true;
+            case JobOutput or JobKill:
+                if (!Contracts.TryParse<JobArgs>(call,out var j,out var je)) { error="后台命令参数无效："+je; return false; }
+                if (!Wire.ValidId(j!.ResourceId) || j.Cursor<0 || (call.Name==JobKill && j.Cursor!=0)) { error="请提供有效的后台命令编号和输出游标。";return false; }
+                return true;
             case Run:
                 if (!Contracts.TryParse<RunArgs>(call,out var c,out var ce)) { error="run_command 参数无效："+ce; return false; }
                 if (string.IsNullOrWhiteSpace(c!.Command) || c.Command.Length>16000 || c.Command.Contains('\0')) { error="run_command 的 command 不能为空且不超过 16000 字。"; return false; }
+                if (!CommandSpec.ValidWorkdir(c.Workdir)) { error="workdir 必须是项目的相对目录。";return false; }
+                if (c.EscalationReason is { } reason && (string.IsNullOrWhiteSpace(reason) || reason.Length>500 || reason.Any(char.IsControl)))
+                { error="申请放宽时请用一句话说明原因，最多 500 字。";return false; }
                 if (c.TimeoutSeconds is <1 or >600) { error="run_command 的 timeoutSeconds 须在 1 到 600 秒之间。"; return false; }
                 return true;
             default:
@@ -206,6 +220,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                 : "读取命令输出",
             WriteFile=>"写入 "+Short(Contracts.Parse<WriteArgs>(call).Path,300),
             Edit=>"修改 "+Short(Contracts.Parse<EditArgs>(call).Path,300),
+            JobOutput or JobKill=>(call.Name==JobOutput ? "读取后台命令输出 " : "停止后台命令 ")+Short(Contracts.Parse<JobArgs>(call).ResourceId,8),
             _=>"运行 "+Short(Contracts.Parse<RunArgs>(call).Command)
         };
     }
@@ -317,7 +332,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal bool AllowsAction(AccessMode current,ProjectAction action)
     {
         if (Profile!=ToolProfile.Normal || Evaluate(current,action.Tool,ProbesOnly,ColdReview)==ToolPolicy.Deny) return false;
-        if (action.Tool==Run) return true;
+        if (action.Tool==Run) return CommandStillMatches(action,current);
         try
         {
             var path=Resolve(action.Path!,current);
@@ -529,7 +544,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         if (call.Name==Run)
         {
             var run=Contracts.Parse<RunArgs>(call);
-            return new(Run,Describe(call),Command:run.Command,Seconds:run.TimeoutSeconds);
+            return PrepareCommand(run,Describe(call),current);
         }
         var write=call.Name==WriteFile ? Contracts.Parse<WriteArgs>(call) : null;
         var edit=write==null ? Contracts.Parse<EditArgs>(call) : null;
@@ -615,68 +630,14 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return Refused(e); }
     }
 
-    // The command runs as the user, without a sandbox. Longe's own variables stay out of it.
-    internal async Task<ToolOutcome?> RunAsync(ProjectAction action,Func<Action,Task<bool>> atStart,CancellationToken token)
-    {
-        var info=new ProcessStartInfo("/bin/bash")
-        {
-            WorkingDirectory=root,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
-            StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
-        };
-        info.ArgumentList.Add("-c");
-        info.ArgumentList.Add(action.Command!);
-        foreach (var name in info.Environment.Keys.Where(k=>k.StartsWith("LONGE_",StringComparison.OrdinalIgnoreCase)).ToArray())
-            info.Environment.Remove(name);
-        foreach (var (name,value) in new[]{("NO_COLOR","1"),("TERM","dumb"),("PAGER","cat"),("GIT_PAGER","cat"),("GIT_TERMINAL_PROMPT","0")})
-            info.Environment[name]=value;
-        using var process=new Process {StartInfo=info};
-        using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
-        var watch=Stopwatch.StartNew();
-        try
-        {
-            if (!await atStart(()=>process.Start()).ConfigureAwait(false)) return null;
-        }
-        catch (System.ComponentModel.Win32Exception) { return new("失败：无法启动命令。","无法启动命令",Failed:true); }
-        limit.CancelAfter(TimeSpan.FromSeconds(action.Seconds));
-        var output=new Tail();
-        var late=false;
-        try
-        {
-            process.StandardInput.Close();
-            var pumps=Task.WhenAll(output.Pump(process.StandardOutput),output.Pump(process.StandardError));
-            try { await process.WaitForExitAsync(limit.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { late=true;Kill(process); }
-            // A process left in the background may keep the pipe open. Do not wait for it.
-            await Task.WhenAny(pumps,Task.Delay(TimeSpan.FromSeconds(1),token)).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-        }
-        finally { Kill(process); }
-        var text=output.Text();
-        var full=output.FullText();
-        var truncated=output.InlineTruncated;
-        var state=late ? $"超过 {action.Seconds} 秒，已结束" : "退出码 "+process.ExitCode.ToString(CultureInfo.InvariantCulture);
-        var brief=state+$" · {watch.Elapsed.TotalSeconds.ToString("0.#",CultureInfo.InvariantCulture)} 秒";
-        return new(brief+"\n"+(text.Length==0 ? "（没有输出）" : text),brief,text,
-            late || process.ExitCode!=0,
-            FullCapture:truncated ? full : null,
-            Truncated:truncated,
-            DroppedBeyondCapBytes:output.DroppedBeyondCapBytes,
-            InlineOmittedBytes:output.InlineOmittedBytes);
-    }
-
-    private static void Kill(Process process)
-    {
-        try { if (!process.HasExited) process.Kill(true); }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
-    }
-
     // D-84, #152. Keep head+tail inline (32 KiB) AND simultaneously buffer full output up to 4 MiB for ArtifactStore.
-    private sealed class Tail
+    internal sealed class Tail
     {
         private readonly StringBuilder head=new(),tail=new(),full=new();
         private long dropped;
         private int fullBytes;
         private long droppedBeyondCap;
+        internal int Length { get { lock (head) return full.Length; } }
         internal bool InlineTruncated { get { lock (head) return dropped>0; } }
         internal long DroppedBeyondCapBytes { get { lock (head) return droppedBeyondCap; } }
         internal long InlineOmittedBytes { get { lock (head) return dropped; } }
@@ -689,7 +650,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                     lock (head)
                     {
                         var chunkBytes=Wire.Utf8.GetByteCount(buffer,0,count);
-                        if (fullBytes<MaxArtifactCaptureBytes)
+                        if (fullBytes<MaxArtifactCaptureBytes && droppedBeyondCap==0)
                         {
                             var room=MaxArtifactCaptureBytes-fullBytes;
                             if (chunkBytes<=room)
@@ -740,6 +701,17 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         {
             lock (head) return (head+(dropped>0 ? $"\n…（中间省略 {dropped} 个字符）…\n" : "")+tail).Replace("\0","").TrimEnd();
         }
+        internal (string Text,int Cursor,bool More) ReadFrom(int cursor)
+        {
+            lock (head)
+            {
+                if (cursor<0 || cursor>full.Length || (cursor<full.Length && char.IsLowSurrogate(full[cursor])))
+                    throw new ToolRefusal("输出游标无效，请从头读取。");
+                var end=Math.Min(full.Length,cursor+MaxOutput);
+                if (end>cursor && char.IsHighSurrogate(full[end-1])) end--;
+                return (full.ToString(cursor,end-cursor).Replace("\0",""),end,end<full.Length);
+            }
+        }
         internal string FullText()
         {
             lock (head) return full.ToString().Replace("\0","").TrimEnd();
@@ -766,8 +738,15 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
             Edit=>("在已经读过的文件里替换一段原文",["path","old","new"],new JsonObject
                 { ["path"]=Field("string","相对项目目录的路径"), ["old"]=Field("string","原文，不带行号，默认须恰好出现一处"),
                   ["new"]=Field("string","替换后的文字"), ["all"]=Field("boolean","替换所有相同的原文") }),
-            Run=>("在项目目录里用 bash 运行一条非交互命令，返回退出码和输出",["command"],new JsonObject
-                { ["command"]=Field("string","完整命令"), ["timeoutSeconds"]=Field("integer","限时秒数，默认 120，最多 600") }),
+            JobOutput=>("读取本轮后台命令从游标开始的新输出",["resourceId"],new JsonObject
+                {["resourceId"]=Field("string","本轮后台命令编号"),["cursor"]=Field("integer","上次返回的游标，默认 0")}),
+            JobKill=>("停止本轮的一条后台命令",["resourceId"],new JsonObject
+                {["resourceId"]=Field("string","本轮后台命令编号")}),
+            Run=>("用新的 bash 运行非交互命令。子目录请传 workdir，勿用 cd 或 & 保留进程",["command"],new JsonObject
+                {["command"]=Field("string","完整命令"),["timeoutSeconds"]=Field("integer","前台限时秒数，默认 120，最多 600"),
+                 ["workdir"]=Field("string","相对项目根的工作目录，省略时用根目录"),
+                 ["runInBackground"]=Field("boolean","在本轮后台运行，回合结束自动停止"),
+                 ["escalationReason"]=Field("string","仅在写入可能被挡住后，用原参数和具体理由申请一次放宽")}),
             _=>default((string,string[],JsonObject))
         };
         return about==null ? null : new JsonObject

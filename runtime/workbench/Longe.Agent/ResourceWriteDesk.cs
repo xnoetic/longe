@@ -193,9 +193,11 @@ public sealed partial class AgentDesk
                         Step: card.Step, Code: code, Generation: binding.Generation,
                         ResourceWriteCard: card.ToMeta()));
                 }
+                NotifyPendingWriteWaiters(group.Key);
             }
             catch (DeskError) { }
         }
+        if (sessionId != null) NotifyPendingWriteWaiters(sessionId);
     }
 
     internal void ResourceWriteGenerationChanged(string appIdentity, long newGeneration)
@@ -266,7 +268,7 @@ public sealed partial class AgentDesk
         if (g == null) return [];
         var provider = LiveWriteProviderFor(g.Meta.AppIdentity, g.Meta.AppKey);
         if (!g.Matches(provider) || provider?.Usable != true) return [];
-        return [new ExternalToolCapability(
+        var writeCap = new ExternalToolCapability(
             ResourceWritePolicy.ToolName,
             g.Meta.InterfaceId,
             g.Meta.AppIdentity,
@@ -279,7 +281,24 @@ public sealed partial class AgentDesk
             g.Meta.ProviderDigest,
             g.Meta.GrantId,
             CapabilityAvailability.Available,
-            VerificationStatus.Verified)];
+            VerificationStatus.Verified);
+        if (!ManuscriptTypesetTool.IsManuscriptId(g.Meta.ResourceId))
+            return [writeCap];
+        var typesetCap = new ExternalToolCapability(
+            ManuscriptTypesetTool.ToolName,
+            g.Meta.InterfaceId,
+            g.Meta.AppIdentity,
+            g.Meta.AppName,
+            g.Meta.AppGeneration,
+            g.Meta.ResourceId,
+            g.Meta.ResourceLabel,
+            ResourceWritePolicy.WriteAction,
+            g.Meta.Executor,
+            g.Meta.ProviderDigest,
+            g.Meta.GrantId,
+            CapabilityAvailability.Available,
+            VerificationStatus.Verified);
+        return [writeCap, typesetCap];
     }
 
     // Trusted Host UI: list wired providers for longe.resource.write@1.
@@ -1104,6 +1123,7 @@ public sealed partial class AgentDesk
         finally
         {
             lock (resourceWriteSync) card.Busy = false;
+            NotifyPendingWriteWaiters(input.Session, card.ContainerId);
         }
     }
 

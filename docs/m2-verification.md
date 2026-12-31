@@ -31,7 +31,7 @@ dotnet test tests/Longe.Agent.Tests --logger 'trx;LogFileName=workbench.trx' --r
 LONGE_FORMAL_REPORT="$PWD/artifacts/verification/model.trx" bash formal/gate/formal-gate.sh
 python3 -B build/check-python.py build/tests 'test_*.py' artifacts/verification/workbench-sources.json
 npm ci --prefix tests/browser --prefer-offline --ignore-scripts --no-audit --no-fund
-node --test --test-concurrency=1 --test-reporter=junit --test-reporter-destination=artifacts/verification/desktop-paths.xml tests/browser/entry.test.mjs tests/browser/help-detail.test.mjs tests/browser/workbench.test.mjs tests/browser/loopback.test.mjs
+node --test --test-concurrency=1 --test-reporter=junit --test-reporter-destination=artifacts/verification/desktop-paths.xml tests/browser/entry.test.mjs tests/browser/help-detail.test.mjs tests/browser/workbench-*.test.mjs tests/browser/loopback.test.mjs
 python3 -B build/check-results.py desktop-paths.xml entry.json layout.json workbench.json workbench-stream.json workbench-void.json workbench-competition.json workbench-revocation.json workbench-cycles.json workbench-classic.json
 python3 -B build/workbench_evidence.py
 ```
@@ -40,7 +40,7 @@ python3 -B build/workbench_evidence.py
 
 | 主线 | 本地检查 | 独立复核 |
 | --- | --- | --- |
-| F-1 管理 | [安装和重装](../tests/Longe.Host.Tests/WorkbenchUpgradeTests.cs)，[双入口与撤权](../tests/browser/workbench.test.mjs) | 实机未验证，见下方 T18 |
+| F-1 管理 | [安装和重装](../tests/Longe.Host.Tests/WorkbenchUpgradeTests.cs)，[双入口与撤权](../tests/browser/workbench-lifecycle.test.mjs) | 实机未验证，见下方 T18 |
 | F-2 持续工作 | [任务驱动](../runtime/workbench/Longe.Agent/TaskDriver.cs)、[换模与长会话](../tests/Longe.Agent.Tests/ContextTests.cs) | 三条百轮对话，每 20 轮重连。真实模型另验 |
 | F-3 边界 | [材料](../runtime/workbench/Longe.Agent/ProjectFiles.cs)、[文档](../tests/Longe.Agent.Tests/DocumentTests.cs) | 对比文件字节、旧代次、审批顺序、撤权与受限信息。外部进程、文件系统持久性仍受平台能力限制 |
 | F-4 可恢复 | [240 组次序](../tests/Longe.Agent.Tests/OrderingTests.cs)、[11 处进程中断](../tests/Longe.Agent.Tests/CrashTests.cs)、[请求收尾](../tests/Longe.Agent.Tests/AttemptTests.cs)、[Harness 协议回归](../tests/Longe.Agent.Tests/HarnessProtocolTests.cs) | 两次冷恢复不得重复发布。未知结果只按原号查，不凭内容相同断言成功；回合账本、执行资源游标、授权来源、能力快照与单回合检查点覆盖 C/R/A/D/K 竞态向量 |

@@ -27,9 +27,19 @@ public sealed class CrashTests
     public Task T07_T15_KillOnlySyntheticChildAndRecoverTwice(string phase,string? effect,bool exists)=>
         CheckAsync(phase,effect,exists,0);
 
+    // D-109 / R-3. Compare the same dispatch before and after entering the local model.
+    [Theory]
+    [InlineData("steer-before-start")]
+    [InlineData("steer-started")]
+    [InlineData("steer-partial")]
+    [InlineData("steer-later")]
+    public Task D109_SteerBatchCrash(string phase)=>CheckAsync(phase,null,false,0);
+
     internal static async Task CheckAsync(string phase,string? effect,bool exists,int seed)
     {
         var id=Wire.Id();
+        var steering=phase.StartsWith("steer-",StringComparison.Ordinal);
+        int steerCount=phase=="steer-later" ? 3 : steering ? 2 : 0;
         var root=Path.Combine(Path.GetTempPath(),"longe-crash-"+id);
         Directory.CreateDirectory(root);
         try
@@ -50,7 +60,7 @@ public sealed class CrashTests
                 Assert.True(line=="paused",line==null ? await child.StandardError.ReadToEndAsync() : line);
                 using var other=Open();
                 Assert.Throws<DeskError>(()=>other.Own());
-                Assert.Single(other.Read(id).Requests);
+                Assert.Equal(1+steerCount,other.Read(id).Requests.Count);
             }
             finally
             {
@@ -65,7 +75,38 @@ public sealed class CrashTests
                 using var log=Open();
                 var s=log.Read(id);
                 if (restart==0) Assert.True(s.Busy);
+                if (restart==0 && steering)
+                {
+                    Assert.Equal(2,s.Events.Count(e=>e.Item.Kind=="dispatch"));
+                    Assert.Equal(phase switch { "steer-partial"=>1, "steer-later"=>2, _=>0 },s.Events.Count(e=>e.Item.Kind=="steerDelivered"));
+                }
                 log.Recover(s);
+                if (steering)
+                {
+                    Assert.Contains(s.Events,e=>e.Item.Code=="MODEL_OUTCOME_UNKNOWN");
+                    var sent=s.Events.Where(e=>e.Item.Kind=="steerDelivered").ToArray();
+                    var returned=s.Events.Where(e=>e.Item.Kind=="steerNotDelivered").ToArray();
+                    var accepted=s.Events.Where(e=>e.Item.Kind=="steerAccepted").ToArray();
+                    Assert.Equal(steerCount,accepted.Length);
+                    Assert.Single(s.Events,e=>e.Item.Kind=="accepted");
+                    Assert.Equal(2,s.Events.Count(e=>e.Item.Kind=="dispatch"));
+                    if (phase is "steer-partial" or "steer-later")
+                    {
+                        Assert.Equal(accepted.Skip(2).Select(e=>e.Item.Request),returned.Select(e=>e.Item.Request));
+                        Assert.Equal(phase=="steer-later" ? "补充丙" : "",s.Draft);
+                        var step=s.Events.Last(e=>e.Item.Kind=="dispatch").Item.Step;
+                        Assert.Equal(accepted.Take(2).Select(e=>e.Item.Request),sent.Select(e=>e.Item.Request));
+                        Assert.All(sent,e=>Assert.Equal(step,e.Item.Step));
+                        Assert.Equal(accepted.Take(2).Select(e=>e.Seq),sent.Select(e=>Assert.Single(e.Item.References!)));
+                    }
+                    else
+                    {
+                        // Zero receipts: pre-call and post-call journals are indistinguishable.
+                        Assert.Empty(sent);
+                        Assert.Equal(accepted.Select(e=>e.Item.Request),returned.Select(e=>e.Item.Request));
+                        Assert.Equal("补充甲\n\n补充乙",s.Draft);
+                    }
+                }
                 service.Reconcile(log,s);
                 Assert.Equal(JobState.Interrupted,s.Phase);
                 Assert.Equal(effect,s.Document?.State.ToString());
@@ -78,7 +119,7 @@ public sealed class CrashTests
                     Assert.Contains(s.Events,e=>e.Item.Code=="TOOL_OUTCOME_UNKNOWN");
                 if (phase=="committed:dispatch") Assert.Contains(s.Events,e=>e.Item.Code=="MODEL_OUTCOME_UNKNOWN");
                 if (phase=="committed:modelIntent") Assert.Contains(s.Events,e=>e.Item.Code=="MODEL_NOT_STARTED");
-                Assert.Single(s.Requests);
+                Assert.Equal(1+steerCount,s.Requests.Count);
                 Assert.Single(s.Events,e=>e.Item.Kind=="interrupt");
                 if (restart==0) final=s.Seq;
                 else Assert.Equal(final,s.Seq);

@@ -57,10 +57,34 @@
 | A-51 | Agent 对书稿同一卷提出多处修改（含同轮多次提议改同一卷）合并为该卷一张差异卡；未接受（待决、拒绝、撤权）时书稿正文与来源零变更；接受后原人写修改段变 `model_edited`、未动人写段保持 `human`、新增段记 `model`。 | `ResourceWriteTests` + `ShiyeManuscriptTests` + `tests/browser/manuscript.test.mjs` |
 | A-52 | 打开书稿与切换编辑分卷零自动模型任务、零网络请求（真实浏览器网络监听与模型回环计数均为 0）。 | `tests/browser/manuscript.test.mjs` |
 | A-53 | 书稿容器无缝接入 `#336` 只读接口（`listContainers`、`listItems`、`readContainer`、Unicode 码点分段 `readItem`、`search`）与 `#338` 写入差异接口；`./lg data seed shiye` 补上书稿合成样例。 | `ShiyeManuscriptTests` + `tests/lg.test.mjs` |
-| A-54 | 书稿试排、清洗预览、Host 按文件代发与随附灯下排版技能（`#339` 第 2 部分）。 | 待 `#339` 第 2 个 PR 实现并验收（当前未验证） |
+| A-54 | `Formal.ManuscriptTypeset`（R-21、宿主 R-94、工作台 R-65）Lean 模型零 `sorry`、过公理审计，证明：无对应 `(书稿, 目的地, 账户)` 有效试排同意永不发请求；Agent 无该书稿写入授权永不发试排；收回同意、换账户/目的地或撤写入授权后立刻拒发；工作进程返回目录外路径、符号链接或摘要不符一律拒绝且零请求发出；试排同意永不替代发布同意；C# 真实实现全量向量回放一致。 | `formal/gate/formal-gate.sh` + `ManuscriptTypesetFormalVectorTests` |
+| A-55 | 划线自动收进语义包（`T-23..T-25`、`F-11`、`S-27..S-29`、`R-19..R-20`、`A-55..A-62` 与界面第 10 节）定稿，复用 `#333` 已定好的 `longe.note.capture@1` 接口结构不变。 | 本目录评审 + `build/check-docs.py` + `board/board.py check` |
+| A-56 | 灯下应用不在随附目录，宿主 R-35 不为其建立默认接线；用户在应用管理确认灯下到拾页的 `longe.note.capture@1` 接线时，确认界面清晰展示「灯下里新划的线和写的笔记会自动写进拾页」及调用方发布者与公钥指纹。 | `NoteCaptureTests` + `tests/browser/highlights-capture.test.mjs` |
+| A-57 | 接线后在灯下划一条线、写一句想法，拾页对应书名笔记本下的独立「划线」一栏多一条（与问答分开、按卷号自然序与码点升序排序）；在灯下修改想法后拾页内同一条原位更新、无重复。 | `NoteCaptureTests` + `tests/browser/highlights-capture.test.mjs` |
+| A-58 | 用户在拾页该条下的「个人补充」区写下自己的话并保存，随后在灯下再改想法、再删划线：拾页保留原条并清晰标注「原划线已删」，外部想法更新生效，用户自己写的话完整无损保留。 | `NoteCaptureTests` + `tests/browser/highlights-capture.test.mjs` |
+| A-59 | 撤回灯下到拾页接线后，在途 `capture` 调用立即作废（`WIRING_ENDED`）且不再写入拾页；撤回后再划线拾页不再新增；接线前已有旧划线或撤回重接后，灯下主动询问一次要不要补收，用户确认前绝不静默写入，确认后补收完成。 | `NoteCaptureTests` + `tests/browser/highlights-capture.test.mjs` |
+| A-60 | 拾页停用期间在灯下依次划三条线，全部留在本地待送队列（不落正文）；重新启用拾页后三条按原次序全部自动到达拾页且无重复（未收答复重送靠去重键不重复）。 | `NoteCaptureTests` + `tests/browser/highlights-capture.test.mjs` |
+| A-61 | 本地待送队列满 200 条时在灯下应用界面明示队列已满且保留原有全部 200 条旧条不丢弃；灯下冒写其他应用来源书目键被拒，且经 `longe.note.capture@1` 读不到拾页任何内容。 | `NoteCaptureTests` + `tests/browser/highlights-capture.test.mjs` |
+| A-62 | 划线自动推送全过程绝不触发模型调用、绝不自动写入记忆；拾页划线栏在亮/暗双主题真实 Chromium 截图排版清晰无溢出；`bash build/verify.sh` 通过。 | `tests/browser/highlights-capture.test.mjs` + `bash build/verify.sh` |
+| A-63 | 建一份三卷合成书稿（含三处不合灯下格式的问题，可通过 `./lg data seed shiye --write` 幂等生成）；试排列出三处；在宿主受信界面同意一次后让工作台 Agent 使用「灯下排版」技能排版：三处以差异卡呈现，用户接受后 Agent 自动复试并通过，全过程用户只点了同意与接受；任务依据记录本次试排的格式版本。 | `ShiyeTypesetTests` + `tests/browser/manuscript-typeset.test.mjs` |
+| A-64 | 未同意试排时 Agent 发不起试排并在原处给出同意按钮；收回试排同意、换账户/换目的地或撤掉该书稿写入授权后 Agent 立刻发不起试排；拾页窗口关闭时用户或授权 Agent 照常通过后台工作进程完成试排；Agent 单轮试排上限 20 次并守灯下频率上限，轨迹逐次可见且可随时停止。 | `ShiyeTypesetTests` + `ManuscriptTypesetAgentTests` + `tests/browser/manuscript-typeset.test.mjs` |
+| A-65 | 恶意或故障工作进程返回指向私有目录外路径（含 `..`）、符号链接、多硬链接或摘要不符的文件时，Host 一律拒绝，本机假灯下服务抓包/请求计数为 0；正常试排完成后私有目录临时文件立即被删除。 | `ShiyeTypesetTests` + `ManuscriptTypesetFormalVectorTests` |
+| A-66 | 试排通过或列出问题后，改动书稿任意一个字（正文、分卷标题或书稿头信息），旧试排结果立即标明「不是这一稿的」。 | `ShiyeTypesetTests` + `tests/browser/manuscript-typeset.test.mjs` |
+| A-67 | 试排预览片段与假灯下服务阅读片段里的同一段正文逐字一致（明注对着本机假服务，真实 `dengxia.ai` 标「未验证」）；向假服务开启恶意片段模式时，拾页预览区经 `web/fragment-sanitizer.js` 白名单清洗后显示为真正的段落元素、不出现标签原文、不带远端 `id`，且零脚本执行、零 `window.Longe` 桥调用、零样式篡改。 | `tests/dengxia-mock.test.mjs` + `tests/browser/manuscript-typeset.test.mjs` |
+| A-68 | 未登录灯下账户时能新建与编辑书稿但不能试排，界面与 Agent 均清晰说明缺什么并给出原处登录入口；真实浏览器网络监听证实打开书稿、切换分卷与编辑全程零外部请求、零自动模型任务；试排同意永远不能触发发布。 | `ShiyeTypesetTests` + `tests/browser/manuscript-typeset.test.mjs` |
+| A-69 | 语义包（宿主 `T-102..T-104`、`F-23`、`S-91..S-92`、`R-95..R-97`、`A-159..A-163`，拾页 `T-27..T-28`、`F-12`、`S-30..S-32`、`R-23..R-24`、`A-69..A-77`，工作台 `F-18`、`S-99`、`R-66`）、Lean 模型（`Admission`、`AppNetwork`、`ExternalPublish` 零 `sorry`、过公理审计）与全量 C# 向量回放齐备通过。 | `formal/gate/formal-gate.sh` + `ExternalPublishFormalVectorTests` |
+| A-70 | 未登录点「发布到灯下」先进入宿主受信登录界面；登录后预检有问题（未试排、试排未通过或改字后试排过时）时「发布到灯下」按钮不可用且宿主预检拒绝；打开已发布书稿全程零网络请求。 | `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
+| A-71 | 拾页页面直接经 `window.Longe.request` 调用提交、上架、改分组、撤回任一标了「要确认」的路径均被宿主硬拒绝（`NETWORK_CONFIRMATION_REQUIRED`），假灯下服务收到请求数为 0；令牌严格由宿主盲注入，不经应用页。 | `ShiyePublishTests` + `AppNetworkTests` + `tests/browser/manuscript-publish.test.mjs` |
+| A-72 | 确认界面展示书名、署名、卷数、字数、实时查得的分组（不缓存不推断）、模型写作段落数/比例（M15-14）与清单原样发布须知（未勾选不可发布）；确认界面开着时改动书稿任一字，点发布被拒（`PUBLISH_DRAFT_CHANGED`）并要求重新确认，零出站请求。 | `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
+| A-73 | 发布成功后拾页本地留有回执（编号、版本、摘要、状态、分组、地址 `/w/<id>` 与日期）并更新 `lastPublished`，工作台会话轨迹不另记；确认以后改稿不影响已发版本且拾页标明「发布的不是当前稿」；同一份内容再发一次，假服务没有多出一版；整份超 1 MiB 拒绝不拆分。 | `ShiyePublishTests` + `tests/dengxia-mock.test.mjs` + `tests/browser/manuscript-publish.test.mjs` |
+| A-74 | 分别在新建书稿提交后、既有书稿提交后与请求上架后断网（故障注入）：宿主记录结果不明（`PUBLISH_OUTCOME_UNKNOWN`）且绝不自动重发；对方答复 5xx、确认后关窗同样如此，换了账户时不查也不清这条记录；恢复后点「查询远端状态」先查灯下书稿/版本再决定收尾、补办第二步上架或重新确认，假服务无重复提交。 | `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
+| A-75 | 已上架书稿可经宿主受信确认完成「改分组」（实时查分组）与「撤回」（确认界面写明「已经被读到的收不回」），并支持按需「刷新状态」更新退回/被撤下理由与状态；亮/暗双主题真实浏览器截图目检无重叠溢出。 | `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
+| A-76 | 让工作台 Agent「帮我发布」（包括已获写入授权且已同意试排、试排通过的书稿），Agent 无发布工具也无一次性发布许可，发不出去且假灯下服务收到发布请求数为 0（M15-13）。 | `ManuscriptTypesetAgentTests` + `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
+| A-77 | 对着真实 `id.xnoetic.com` 与线上灯下开放接口发布（分组内读者看得到、组外读者得到和不存在一样的页面）：本机无线上联调环境时诚实标「未验证」，归 `#341` / `dengxia#96`。 | 实机线上联调（本机标「未验证」） |
 
-## 明确未覆盖（留给后续 M6 任务）
+## 明确未覆盖（留给后续 M6 / M15 任务）
 
 - 链接安装（替换链接指向的包、用同一链接重装）。
 - 发布者真实换钥证明（D-15）。
 - 第三方商店。
+- 灯下网站与手机端经账户同步过来的划线（属 `xnoetic/dengxia#95`，不在 `#337` 范围）。

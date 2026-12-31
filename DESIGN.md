@@ -11,7 +11,7 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 | 使用环境 | 桌面优先（1024×768 及宽屏主工作台，702×587 紧凑窗），兼顾窄屏单列抽屉 | [宿主界面](semantics/host/05-ui.md)、[工作台界面](semantics/workbench/05-ui.md) |
 | 语言 | 中文为主，品牌名 `Longe` 与等宽标识符除外 | 语义包 |
 | 主题 | 日、夜双主题；色温分别统一，不混暖棕与冷青 | D-29、2026-12-15 |
-| 标志与品牌色 | 沿用 Longe 朱砂印记（`#i-longe` 与 `web/brand/`），不自造新标 | [品牌资源](web/brand/README.md) |
+| 标志与品牌色 | 统一使用 Longe 朱砂绳结标（`web/mark.svg`、`#i-longe` 与 `web/brand/`），不自造新标 | [品牌资源](web/brand/README.md) |
 | 字体 | 系统字体栈，中文不加载网络字体；正文、控件、新会话 `Longe` 标题与六辔术语统一无衬线；节气题记与节气转盘按 D-34 使用系统行书（`--font-brush`）；宋体（`--font-serif`）仅限 ≥ 24px 的独立纯中文文化题记 | 语义包、D-29、D-34、2026-12-15 |
 | 构建与签名边界 | 静态文件（HTML / CSS / 原生 ES 模块），零外部请求；宿主注入外观由 `web/index.html` 的 `#workbenchAppearance` 提供，改动随附工作台源码须同步更新开发样例签名 | [LocalServer](host/Longe.Host/LocalServer.cs)、[随附应用](apps/README.md) |
 

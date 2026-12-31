@@ -596,8 +596,8 @@ export async function startDetachedWindow({
         const sessionId = input?.session
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
-          if (!valid || document.querySelector('dialog[open]') ||
-              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
+          if ((!valid && op !== 'taskBoardAuth') || document.querySelector('dialog[open]') ||
+              !['taskBoardAuth', 'materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -618,7 +618,9 @@ export async function startDetachedWindow({
               material: input.material,
               anchor,
               pageName: view.appName + ' · 独立窗口',
-              snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
+              snapshot: op === 'taskBoardAuth'
+                ? () => serviceCall('service', 'taskBoard', { action: 'snapshot' })
+                : (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
               call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
             })
             if (phase === 'active' && !['export', 'material', 'file'].includes(op)) changes.postMessage('sessions')
@@ -626,18 +628,18 @@ export async function startDetachedWindow({
           } catch (error) { reply({ error: error.code || 'DENIED' }) }
           return
         }
-        if (!valid && !['list', 'search', 'skills', 'organization', 'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain'].includes(op)) return reply({ error: 'DENIED' })
+        if (!valid && !['list', 'search', 'skills', 'organization', 'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain', 'taskBoard'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
         if (!['list', 'search', 'organize', 'organization', 'fork', 'reference', 'create', 'snapshot', 'draft', 'attach', 'detach', 'attachment', 'erase', 'lookup',
-          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'resourceState', 'resourceWriteState', 'skills', 'files', 'find',
-          'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain'].includes(op)) return reply({ error: 'DENIED' })
+          'submit', 'steer', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'resourceState', 'resourceWriteState', 'skills', 'files', 'find',
+          'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain', 'taskBoard'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
             updateIdentity(view, value.tutorial ? '练习项目' : (value.project || null), value.title || '会话')
           }
-          if (phase === 'active' && ['create', 'draft', 'attach', 'detach', 'erase', 'submit', 'fork', 'organize', 'organization', 'stop', 'answer'].includes(op))
-            changes.postMessage('sessions')
+          if (phase === 'active' && ['create', 'draft', 'attach', 'detach', 'erase', 'submit', 'steer', 'fork', 'organize', 'organization', 'stop', 'answer', 'taskBoard'].includes(op))
+            if (op !== 'taskBoard' || input?.action !== 'snapshot') changes.postMessage('sessions')
           reply({ value })
         } catch (error) {
           if (error.code === 'DENIED' || error.code === 'STALE') verifyLiveGeneration()

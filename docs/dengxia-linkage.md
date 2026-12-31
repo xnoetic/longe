@@ -2,8 +2,13 @@
 
 [应用从哪里来](apps.md) · [应用架构 v2](app-architecture.md) · [本地包](local-package.md) · [拾页笔记语义包](../semantics/shiye/01-glossary.md) · [里程碑](../semantics/milestones.md)
 
-- **日期**：2026-12-27
-- **状态**：M15-1 至 M15-16 已由 [D-116](../semantics/decisions.md) 裁定，全部采用本文的建议；远端账户槽位的身份提供方与业务目的地解耦、两级受众隔离凭据、增量浏览器同意与按 `(本机用户档案, issuer, clientId)` 建键已由 [D-118](../semantics/decisions.md)、[D-119](../semantics/decisions.md) 裁定。第 6.1 节其余未裁定项为 agent 代定的默认值，按 [D-117](../semantics/decisions.md) 改过一轮，所有者尚未逐条确认。还没有实现，也没有写进语义包：语义包、Lean 模型和代码随各票修改（`AGENTS.md` 第 2、5 节）。
+- **日期**：2026-12-27（2026-12-30 按 #341 收尾更新实现状态、第 6.1 节落地取值与第 9 节两轮验收结论）
+- **状态**：**已实现（本机全链路验收通过，真实线上服务待联调）**。M15-1 至 M15-16 已由 [D-116](../semantics/decisions.md) 裁定，远端账户槽位由 [D-118](../semantics/decisions.md)、[D-119](../semantics/decisions.md) 裁定；#329 至 #341 已在 Longe 仓库完成语义包、Lean 4 形式化模型与回放、代码实现、统一幂等合成数据 `./lg data seed`、文档网站四条流转页（[交材料](../docs-site/content/flows/offer-material.md)、[收进笔记](../docs-site/content/flows/note-capture.md)、[差异写入](../docs-site/content/flows/diff-write.md)、[发布](../docs-site/content/flows/publish.md)）及本机 `darwin-arm64` 真实 Chromium 两轮验收（第一轮对着本机假灯下服务连贯走完甲乙丙丁全链路；第二轮对着本地构建的真实 `Dengxia.Web` + 真实 `xnoetic/dengxia/apps/longe` 包验证打包、预检、不登录阅读、搜索、清洗、`/open/v1/format` 与断网提示）。**尚未完成 / 未验证项**如下：
+  1. **真实线上服务联调（未验证）**：尚未对着线上 `https://dengxia.ai` 与 `https://id.xnoetic.com` 使用真实测试账户与真实分组执行登录、免密增量同意、远端账户页吊销、分组可见性、书稿提交审核、改分组与撤回（待所有者使用测试账户在线实测）。灯下线上的开放接口与书稿开关已经打开，2026-12-30 只核过不登录的读取与拒绝路径。`xnoetic/dengxia#96` 已随本机联合验收关闭，其中真账户在线走查同样记为未验证。
+  2. **灯下正式发布者签名指纹固化（未做）**：本机联调使用开发者模式本机开发密钥打包 `ai.dengxia.reader`；正式发布者私钥保管与签名包分发由灯下发布流程另行处理。
+  3. **M15-11 候选二「书稿草稿层 / 整轮总差异」（延后未做）**：裁定时明确留待后续按需再定，当前全部采用逐次差异卡确认。
+  4. **灯下网站与手机端划线同步（归对侧）**：第一版仅收在 Longe 内灯下应用划的线，跨端同步归 `xnoetic/dengxia#95`。
+  5. **跨平台真机验收（部分未验证）**：本机整轮端到端验收运行于 `darwin-arm64` 调试版；macOS 打包原生桌面壳 GUI 拉起系统浏览器回环回调、Windows 实机全链路及 Linux 实机整轮联调均未验证。
 - **对侧文档**：灯下仓库的[灯下与 Longe 联动设计](https://github.com/xnoetic/dengxia/blob/main/docs/superpowers/specs/2026-12-27-longe-linkage-design.md)（私有仓库）。灯下那一侧要做的事以那份为准，这里只写 Longe 用到它的哪一部分。
 - **任务**：索引是 [#328](https://github.com/xnoetic/longe/issues/328)，各批是 #329 至 #341，都挂在里程碑 [M15](https://github.com/xnoetic/longe/milestone/15) 下。灯下那一侧的总览是 xnoetic/dengxia#87。
 - **读的是什么**：Longe `main` `e2ecd6e`，灯下 `main` `5c729d3`。修订时先对着 Longe `6789afd2` 读了相关实现，随后在 Longe `e17c9e9a` 上按 [#329](https://github.com/xnoetic/longe/issues/329) 完成全部五项实测与差距核对（含本机 Chromium 沙箱实测、.NET 10 Kestrel 临时回环回调实测、本机全量古籍体量统计与工作台 R-5 函数级代码审计），结论与未验证项一并记入第 10 节。
@@ -42,6 +47,8 @@ flowchart LR
 ```
 
 ## 2. 现在有什么，缺什么
+
+> **基线说明**　本节表格记录的是 M15 开工前对着 Longe `e2ecd6e` / `6789afd2` 核对的差距基线，保留作为立项对照。截至 #341，下表全部十一项能力已在 #329 至 #340 中按语义包、Lean 4 模型与实现逐批落地，落地细节与验收证据见第 6.1 节、第 9 节与[本地包指南](local-package.md)。
 
 | 需要的能力 | 现在有的 | 缺的 | 第 4 节 |
 | --- | --- | --- | --- |
@@ -205,36 +212,36 @@ M15-6 已定：点发送算对这一段、这一次的授权，发送时 Longe �
 
 十六项已由 [D-116](../semantics/decisions.md) 裁定，全部采用下面标「建议」的那一项。候选和反例留作记录；裁定时明说以后再定的只有 M15-11 的草稿层。
 
-### 6.1 agent 代定的默认值
+### 6.1 agent 代定的默认值与最终落地取值
 
-裁定没有覆盖、又会挡住实现的细节，先按下表做。它们不是所有者的裁定，任何一条都可以改；改了先记 `D-xx`，再改对应的票。
+裁定没有覆盖、又会挡住实现的细节，按下表默认落地。除标明由 D-118 / D-119 正式裁定的两项外，其余默认值由 agent 代定、所有者可随时覆写；改了先记 `D-xx`，再改对应的语义包与实现。下表最后一列写明 #329 至 #340 最终落地的实际取值与对应规则。
 
-| 事项 | 默认值 | 理由或代价 | 票 |
-| --- | --- | --- | --- |
-| 拾页进随附目录，自动装一次 | 照宿主 R-44 的现有规则，不另设例外；用户卸载后不会自己回来 | R-37 只让随附目录签名的应用带工作进程。装好就有默认接线，第一次点「收进笔记」就能用。代价是新用户会多看到一款应用 | #332 |
-| 拾页旧内容 | 旧拾页的签名身份不同，内容不会自动归到新身份；由用户确认后迁移，旧内容保留 | 宿主按签名身份分内容，不能静默跨身份读 | #332 |
-| 联网只给页面 | 工作进程不能联网 | 宿主 R-39、R-41 | #330 |
-| 联网上限 | 请求与响应正文各 1 MiB、30 秒、每款应用每分钟 60 次，只收 JSON 与文本；正文读取必须按块边界分页（单页 HTML ≤ 256 KiB 且 JSON 不转义中文与尖括号），书稿试排、预览与提交必须按卷分次 | #329 实测：全库 2,123 卷正文层有 2 卷单卷 HTML 超过 1 MiB（最大 1,420,317 B），300,000 字合成书稿整部排好 HTML 约 1.37 MiB、JSON 约 1.42 MiB，均超 1 MiB；按 256 KiB 分页或按卷提交后单次仅约 45 至 350 KiB，宿主代理上限保持 1 MiB 不放宽 | #330 |
-| 片段清洗白名单 | 页面插入远端片段前必须用 `DOMParser` 重建白名单节点：仅保留排版元素与受控属性，整棵移除 `script`、`style`、`iframe`、`object`、`embed`、`svg`、`math`、`form`、`input`、`img`、`link`、`meta`、`base`，剥离全部 `on*`、`style`、`srcdoc`、`href`（含 `javascript:`），片段内按钮一律 `disabled` | #329 实测：`applicationDocument` 的 CSP 含 `script-src 'unsafe-inline'` 与 `style-src 'unsafe-inline'`，`img onerror`、`details ontoggle`、`button onclick`、`svg animate onbegin`、`createContextualFragment(<script>)` 均实际执行并可直接调 `window.Longe.read()` / `save()`，`style` 可篡改界面 | #334 |
-| 灯下应用划线容量 | 单段 24,000 UTF-16 代码单元暂不放宽；#334 采用按 `(book, volume)` 分组紧缩编码，满额前预警并拒绝覆盖旧划线，长想法由 #337 同步落拾页保存 | #329 实测：平铺标准 JSON 仅容 74 至 184 条（无想法 184、40 字想法 131、180 字想法 74）；按卷分组紧缩后纯划线可至 1,530 条、40 字想法 372 条、180 字想法 107 条；若需离线存 500 至 2,000+ 条长想法，须走 M15-5 候选二或云端同步 | #334 |
-| 登录回调监听 | Host 在登录与增量同意期间使用 Kestrel `Listen(IPAddress.Loopback, 0)`（及 `[::1]:0`）原子分配临时随机回环端口，不用 `HttpListener` 的 `:0` 前缀；系统浏览器由 Host 直接拉起，不放宽桌面壳 `NavigationGate` 对异端口 HTTP 的拦截 | #329 实测：.NET 10 `HttpListener` 拒绝 `:0` 前缀（`HttpListenerException: Invalid port in prefix.`）；Kestrel 临时监听在初始登录、D-118 免密增量同意二次回调与超时取消后均立刻释放端口无残留；macOS 桌面壳 `NavigationGate` 放行 `https://` 外跳但拦异端口 `http://127.0.0.1` | #331 |
-| 系统代理 | 照系统设置走：直连时核对每个解析地址并固定；要走代理时经代理建加密隧道，由代理解析，Longe 核对证书和声明的域名 | 经代理时本机核不了解析地址，所以只放行清单里写明的 https 域名，不收地址字面量，回环目的地永不经代理 | #330 |
-| 本机签名的包 | 开发者模式下可以声明目的地；只有测试用的假服务可以是回环地址，要在开发者模式里逐个允许 | 联调需要；生产信任的包一律不放行 | #330 |
-| 账户（已由 D-118、D-119 裁定） | `issuer` 与 `destination` 解耦，同一 `(issuer, clientId)` 在一份本机档案里只登录一次；钥匙串按 `(本机档案, issuer, clientId)` 存主刷新令牌（不发给业务 API），按应用与 `audience`（RFC 8707 `resource`）换短效访问令牌隔离注入；每款应用首次使用在受信界面同意（借用已有登录时明示账户），涉及新受众或扩范围时经系统浏览器到 `issuer` 同意页免密确认，可逐应用收回 | 兼容外部单站服务（省略 `issuer` 默认等于 `destination`）与 RFC 6749 客户端绑定，同时支持 XNoetic 统一账户（`https://id.xnoetic.com`，共用 `clientId: "longe"`）一次登录跨产品复用且防万能令牌串用；令牌永不交给应用 | #331 |
-| 模型密钥（已由 D-118 确认） | M5 的模型密钥不并进账户槽位 | 两者的登录、刷新和吊销不同，共用盲注入代发底座但录入与管理分开 | #331 |
-| 无痕会话 | 能收进笔记，也能接应用交来的材料。收的时候说明会在拾页留下副本；不留指回会话的指针 | 是用户自己点的，不该拦；要说清的是留下了什么 | #333、#335 |
-| 缺应用、缺接线、应用没打开 | 在原处给一个按钮补上，补好接着做完刚才那件事 | 安装和接线仍由用户在受信界面确认，只是不用自己找过去再回来重点 | #333、#335 |
-| 交材料的接口名 | `ai.longe.workbench.ask@1` | M15 里只有灯下应用一个使用方，不满足 `longe.` 前缀的条件 | #335 |
-| 写入的接口名 | `longe.resource.write@1`，和只读接口分开 | 与只读接口成对，Longe 按它画差异卡；例外理由要写进应用架构 v2 第 2.1 节 | #338 |
-| 材料进哪段会话 | 默认当前会话，没有就新开，发送前可改 | 不自动建项目 | #335 |
-| 密级对应 | 公开对 `Public`，受限对 `Confidential`，没有标签对 `Secret` | 代码里没有「受限」这一级 | #335 |
-| 分段读取 | 和 `search` 同一次改接口，给读取加可选的段范围 | 改结构会让已有接线重新确认，合在一起只确认一次 | #336 |
-| 授权单位 | 一部书；没有授权时不透露某部书是否存在 | 与拾页 R-7 一致 | #336 |
-| 接线前已有的划线 | 接线后在灯下应用里问一次要不要补收；不做每日提示 | 不静默写入旧内容 | #337 |
-| 写入范围 | 可以改和新增，不能删；四档访问模式都要逐次确认 | 第一版收紧 | #338 |
-| 试排由谁触发 | 每份书稿第一次试排时同意一次「把内容发到灯下试排」，以后用户和 Agent 都能发起。Agent 还要有这份书稿的写入授权；一轮最多 20 次 | 改到通过不用一次次点。发布仍只有用户能点 | #339 |
-| 排版技能 | 由 Longe 随附 | 格式正本仍在灯下 | #339 |
-| 对外发布的确认 | 做成 Longe 通用的受信确认，不写死灯下；声明为要确认的路径不能走普通请求 | 否则页面可以绕过确认直接发 | #340 |
+| 事项 | 默认值 | 理由或代价 | 票 | 最终落地取值与规则 |
+| --- | --- | --- | --- | --- |
+| 拾页进随附目录，自动装一次 | 照宿主 R-44 的现有规则，不另设例外；用户卸载后不会自己回来 | R-37 只让随附目录签名的应用带工作进程。装好就有默认接线，第一次点「收进笔记」就能用。代价是新用户会多看到一款应用 | #332 | 已落地：`ai.longe.shiye` 进入随附目录，照宿主 R-44 首启自动安装一次、卸载不自动装回，随附默认接好工作台只读与收进接线（[拾页 R-1](../semantics/shiye/03-rules.md)、S-10） |
+| 拾页旧内容 | 旧拾页的签名身份不同，内容不会自动归到新身份；由用户确认后迁移，旧内容保留 | 宿主按签名身份分内容，不能静默跨身份读 | #332 | 已落地：宿主受信「搬运旧拾页笔记」弹窗由用户确认后迁入私有目录，旧应用与旧内容原样保留；坏文本拦截并提供原样导出，不生成空笔记本（[拾页 R-9](../semantics/shiye/03-rules.md)、S-11） |
+| 联网只给页面 | 工作进程不能联网 | 宿主 R-39、R-41 | #330 | 已落地：工作进程禁止直接联网（宿主 R-39、R-41）；书稿试排由拾页工作进程写入私有目录普通文件后交宿主核对 SHA-256 摘要按文件代发，发完即删（[宿主 R-94](../semantics/host/03-rules.md)、#339） |
+| 联网上限 | 请求与响应正文各 1 MiB、30 秒、每款应用每分钟 60 次，只收 JSON 与文本；正文读取必须按块边界分页（单页 HTML ≤ 256 KiB 且 JSON 不转义中文与尖括号），书稿试排、预览与提交必须按卷分次 | #329 实测：全库 2,123 卷正文层有 2 卷单卷 HTML 超过 1 MiB（最大 1,420,317 B），300,000 字合成书稿整部排好 HTML 约 1.37 MiB、JSON 约 1.42 MiB，均超 1 MiB；按 256 KiB 分页或按卷提交后单次仅约 45 至 350 KiB，宿主代理上限保持 1 MiB 不放宽 | #330 | 已落地：`AppNetworkPolicy` 固化请求与响应正文上限各 `1,048,576` B（1 MiB）、单次超时 `30` 秒、每应用每分钟 `60` 次、仅收 JSON 与文本、不跟随重定向、无 Cookie（[宿主 R-79、R-80](../semantics/host/03-rules.md)）；正文按块分页（≤ 256 KiB），试排按卷提交；对外发布单份书稿提交总载荷亦守 1 MiB 上限（#340 宿主 R-97） |
+| 片段清洗白名单 | 页面插入远端片段前必须用 `DOMParser` 重建白名单节点：仅保留排版元素与受控属性，整棵移除 `script`、`style`、`iframe`、`object`、`embed`、`svg`、`math`、`form`、`input`、`img`、`link`、`meta`、`base`，剥离全部 `on*`、`style`、`srcdoc`、`href`（含 `javascript:`），片段内按钮一律 `disabled` | #329 实测：`applicationDocument` 的 CSP 含 `script-src 'unsafe-inline'` 与 `style-src 'unsafe-inline'`，`img onerror`、`details ontoggle`、`button onclick`、`svg animate onbegin`、`createContextualFragment(<script>)` 均实际执行并可直接调 `window.Longe.read()` / `save()`，`style` 可篡改界面 | #334 | 已落地：`web/fragment-sanitizer.js`（及灯下 `apps/longe/src/sanitize.js`）以 `DOMParser('text/html')` 零起点重建 19 种允许标签、整棵移除 26 类高危标签、剥离全部 `on*`/`style`/`href`/`src`/`srcdoc`，片段内所有 `button` 强制 `type="button"` 与 `disabled`（[宿主 R-88](../semantics/host/03-rules.md)、[拾页 R-22](../semantics/shiye/03-rules.md)） |
+| 灯下应用划线容量 | 单段 24,000 UTF-16 代码单元暂不放宽；#334 采用按 `(book, volume)` 分组紧缩编码，满额前预警并拒绝覆盖旧划线，长想法由 #337 同步落拾页保存 | #329 实测：平铺标准 JSON 仅容 74 至 184 条（无想法 184、40 字想法 131、180 字想法 74）；按卷分组紧缩后纯划线可至 1,530 条、40 字想法 372 条、180 字长想法 107 条；若需离线存 500 至 2,000+ 条长想法，须走 M15-5 候选二或云端同步 | #334 | 已落地：保持单段 `24,000` UTF-16 代码单元上限不放宽；灯下应用仅存坐标/颜色/想法/内容版本并满额明示拒写不丢旧划线，本地待送拾页队列上限 `200` 条满额明示不丢旧，长想法与「我在拾页写的话」（独立 40 KiB 上限）落拾页工作进程私有目录（[宿主 R-88](../semantics/host/03-rules.md)、[拾页 R-19、R-20](../semantics/shiye/03-rules.md)） |
+| 登录回调监听 | Host 在登录与增量同意期间使用 Kestrel `Listen(IPAddress.Loopback, 0)`（及 `[::1]:0`）原子分配临时随机回环端口，不用 `HttpListener` 的 `:0` 前缀；系统浏览器由 Host 直接拉起，不放宽桌面壳 `NavigationGate` 对异端口 HTTP 的拦截 | #329 实测：.NET 10 `HttpListener` 拒绝 `:0` 前缀（`HttpListenerException: Invalid port in prefix.`）；Kestrel 临时监听在初始登录、D-118 免密增量同意二次回调与超时取消后均立刻释放端口无残留；macOS 桌面壳 `NavigationGate` 放行 `https://` 外跳但拦异端口 `http://127.0.0.1` | #331 | 已落地：`AppAccountCenter` 使用 Kestrel `127.0.0.1:0` / `[::1]:0` 临时回环监听、PKCE `S256`、`5` 分钟（300 秒）超时、完成或取消即刻关端口，Host 直接拉起系统浏览器，未放宽 `NavigationGate`；超 `4,096` B 主凭据自动分块存 `IDeviceSecret`（[宿主 R-83、R-84](../semantics/host/03-rules.md)） |
+| 系统代理 | 照系统设置走：直连时核对每个解析地址并固定；要走代理时经代理建加密隧道，由代理解析，Longe 核对证书和声明的域名 | 经代理时本机核不了解析地址，所以只放行清单里写明的 https 域名，不收地址字面量，回环目的地永不经代理 | #330 | 已落地：`AppNetworkClient` 单次判定直连或系统代理；直连解析固定 IP 拒回环/内网/链路本地，系统代理走 HTTPS CONNECT 隧道核对证书与声明域名且永不降级直连，回环地址永不经代理（[宿主 R-80](../semantics/host/03-rules.md)） |
+| 本机签名的包 | 开发者模式下可以声明目的地；只有测试用的假服务可以是回环地址，要在开发者模式里逐个允许 | 联调需要；生产信任的包一律不放行 | #330 | 已落地：仅开发者模式本机开发签名包可对应用管理中逐个允许的回环地址发请求；生产信任包一律禁回环；调试版支持 `LONGE_DEV_ORIGIN_MAP` 仅将正式域名改道至已允许回环，生产模式恒为空（[宿主 R-77、R-80](../semantics/host/03-rules.md)） |
+| 账户（已由 D-118、D-119 裁定） | `issuer` 与 `destination` 解耦，同一 `(issuer, clientId)` 在一份本机档案里只登录一次；钥匙串按 `(本机档案, issuer, clientId)` 存主刷新令牌（不发给业务 API），按应用与 `audience`（RFC 8707 `resource`）换短效访问令牌隔离注入；每款应用首次使用在受信界面同意（借用已有登录时明示账户），涉及新受众或扩范围时经系统浏览器到 `issuer` 同意页免密确认，可逐应用收回 | 兼容外部单站服务（省略 `issuer` 默认等于 `destination`）与 RFC 6749 客户端绑定，同时支持 XNoetic 统一账户（`https://id.xnoetic.com`，共用 `clientId: "longe"`）一次登录跨产品复用且防万能令牌串用；令牌永不交给应用 | #331 | 已落地：完全按 D-118 / D-119 实现；按 `(本机档案, issuer, clientId)` 存主刷新令牌并串行单飞换票，业务端盲注入受众锁定短效令牌，正文/响应头（含 URL/Base64 变体）回显整条拒收（`ACCOUNT_TOKEN_ECHO_REFUSED`），401 精确分流 `invalid_target` / `invalid_scope` / `invalid_grant`（[宿主 R-82 至 R-86](../semantics/host/03-rules.md)） |
+| 模型密钥（已由 D-118 确认） | M5 的模型密钥不并进账户槽位 | 两者的登录、刷新和吊销不同，共用盲注入代发底座但录入与管理分开 | #331 | 已落地：静态模型密钥继续由工作台独立录入与保管，不并入 `accounts` 槽位（#331、#135） |
+| 无痕会话 | 能收进笔记，也能接应用交来的材料。收的时候说明会在拾页留下副本；不留指回会话的指针 | 是用户自己点的，不该拦；要说清的是留下了什么 | #333、#335 | 已落地：无痕会话可接纯内存材料卡并可点「收进笔记」；首次点击弹出宿主受信提示「会在拾页留下这一条的副本」，确认后写入拾页且 `sessionPointer = null`、零新增 `.events` 与零追溯足迹（[工作台 R-5、R-61](../semantics/workbench/03-rules.md)、[拾页 R-13](../semantics/shiye/03-rules.md)） |
+| 缺应用、缺接线、应用没打开 | 在原处给一个按钮补上，补好接着做完刚才那件事 | 安装和接线仍由用户在受信界面确认，只是不用自己找过去再回来重点 | #333、#335 | 已落地：「收进笔记」提供「装上并收进」/「接上并收进」；「问 Agent」提供原处受信接线与「打开工作台并交材料」；Agent 查书遇纯页面未开返 `PROVIDER_STOPPED` 与「打开」入口；试排缺登录/缺同意原处给受信按钮（#333、#335、#336、#339） |
+| 交材料的接口名 | `ai.longe.workbench.ask@1` | M15 里只有灯下应用一个使用方，不满足 `longe.` 前缀的条件 | #335 | 已落地：`ai.longe.workbench.ask@1`（操作 `offer`），见[交材料流转](../docs-site/content/flows/offer-material.md) |
+| 写入的接口名 | `longe.resource.write@1`，和只读接口分开 | 与只读接口成对，Longe 按它画差异卡；例外理由要写进应用架构 v2 第 2.1 节 | #338 | 已落地：`longe.resource.write@1`（操作 `propose`、`apply`），单提供方例外已写入[应用架构 v2](app-architecture.md)第 2.1 节，见[差异写入流转](../docs-site/content/flows/diff-write.md) |
+| 材料进哪段会话 | 默认当前会话，没有就新开，发送前可改 | 不自动建项目 | #335 | 已落地：默认落当前活动会话，无活动会话则新开，发送前可切换会话或逐张移除；每会话上限 `5` 张材料卡，单张原文 ≤ `1,500` 码点、指引 ≤ `500` 码点（[工作台 R-5 补充 S-97](../semantics/workbench/03-rules.md)） |
+| 密级对应 | 公开对 `Public`，受限对 `Confidential`，没有标签对 `Secret` | 代码里没有「受限」这一级 | #335 | 已落地：`public` → `Public`、`confidential` → `Confidential`、缺省或未知 → `Secret`（[工作台 R-5、R-54](../semantics/workbench/03-rules.md)） |
+| 分段读取 | 和 `search` 同一次改接口，给读取加可选的段范围 | 改结构会让已有接线重新确认，合在一起只确认一次 | #336 | 已落地：`longe.resource.read@1` 一次扩展可选 `search`（含游标分页，单页 20 条）与 `readItem` 可选 Unicode 码点 `[start, end)` 分段读（零拆分代理对，单次守 64 KiB 接线载荷上限）（[宿主 S-54](../semantics/host/progress.md)、[拾页 R-6](../semantics/shiye/03-rules.md)） |
+| 授权单位 | 一部书；没有授权时不透露某部书是否存在 | 与拾页 R-7 一致 | #336 | 已落地：按单部书（单容器）授权；未授权书、不存在书与未登录分组书一律返回逐字节一致的 `(MISSING)` 且发出零提供方请求（[拾页 R-7](../semantics/shiye/03-rules.md)、[工作台 R-54](../semantics/workbench/03-rules.md)） |
+| 接线前已有的划线 | 接线后在灯下应用里问一次要不要补收；不做每日提示 | 不静默写入旧内容 | #337 | 已落地：接好 `longe.note.capture@1` 及撤回重接后均在灯下页顶横幅询问一次是否补收，确认前零静默写入；无每日提示（[拾页 R-20](../semantics/shiye/03-rules.md)） |
+| 写入范围 | 可以改和新增，不能删；四档访问模式都要逐次确认 | 第一版收紧 | #338 | 已落地：仅支持修改与新增、禁止删除；单次正文上限 `64 KiB` UTF-8，每回合最多 `10` 张待决差异卡，同卷多处修改合单卡；四档访问模式一律经宿主受信差异卡逐次接受后凭一次性回执原子落盘（[拾页 R-14、R-15、R-18](../semantics/shiye/03-rules.md)、[工作台 R-60](../semantics/workbench/03-rules.md)） |
+| 试排由谁触发 | 每份书稿第一次试排时同意一次「把内容发到灯下试排」，以后用户和 Agent 都能发起。Agent 还要有这份书稿的写入授权；一轮最多 20 次 | 改到通过不用一次次点。发布仍只有用户能点 | #339 | 已落地：每份书稿一次试排同意绑定 `(书稿, 目的地, 账户)` 且不等于发布同意；Agent 须同时具备书稿写入授权与试排同意，每回合最多 `20` 次，待决差异卡接受后自动唤醒复试（[宿主 R-94](../semantics/host/03-rules.md)、[拾页 R-21](../semantics/shiye/03-rules.md)、[工作台 R-65](../semantics/workbench/03-rules.md)） |
+| 排版技能 | 由 Longe 随附 | 格式正本仍在灯下 | #339 | 已落地：内嵌随附于 `Longe.Skill.Worker` 的「灯下排版」（`dengxia-typeset` v1.0.0），默认启用、零私有目录预写、不硬编码格式规范（[技能库 R-8](../semantics/skills/03-rules.md)） |
+| 对外发布的确认 | 做成 Longe 通用的受信确认，不写死灯下；声明为要确认的路径不能走普通请求 | 否则页面可以绕过确认直接发 | #340 | 已落地：清单 `network` 支持 `requiresConfirmation`（≤ 16 条）与 `confirmNotice`（1–8 条、每条 ≤ 200 字符）；命中路径经普通 `request` 一律硬拒 `NETWORK_CONFIRMATION_REQUIRED`；升级削弱或移除视为变宽；通用受信确认绑定摘要/分组/须知且一次性消费，写前持久化 `unknownOutcome` 断网零自动重发，Agent 绝无发布工具（[宿主 R-95 至 R-97](../semantics/host/03-rules.md)、[拾页 R-23、R-24](../semantics/shiye/03-rules.md)、[工作台 R-66](../semantics/workbench/03-rules.md)） |
 
 ### M15-1 灯下的正文在 Longe 里怎样显示
 
@@ -379,21 +386,27 @@ flowchart LR
 
 ## 9. 整体验收
 
-真做完时，下面每条都要在调试版上走通；现在都是「未验证」。
+本节按 #341 要求分两轮在本机 `darwin-arm64` 调试版上逐条执行验收，并严格区分「本机假灯下服务」、「本机真实 `Dengxia.Web` + 真实 `xnoetic/dengxia/apps/longe` 包」与「线上真实 `https://dengxia.ai` + `https://id.xnoetic.com` 真账户/真分组」：
 
-- 装上灯下应用，不登录，打开一部公开的书读一卷。断开网络，应用说明连不上，不白屏。
-- 选一段点「问 Agent」，工作台输入区出现材料卡；不点发送，没有任何请求发往模型。点发送，回答带出处，点出处回到灯下应用的那一段。
-- 在回答上点「收进笔记」，拾页里出现以这部书命名的笔记本和这一条；再点一次不重复。问一个不带书的问题再收，落在未归类。
-- 两部同名的书各问一次、各收一次，落在两本里。
-- 拾页的窗口关着时点「收进笔记」，照样收得进。
-- 接好接线后在灯下应用里划一条线、写一句想法，拾页里那部书名下多一条；撤回接线后再划，不再多。
-- 让 Agent 查某部书里的一个词，答复带卷名和段落；没有授权的另一部书查不到，也看不出它存在。
-- 让 Agent 把一篇笔记排成灯下格式，出现差异卡；拒绝后原文一个字不变；接受后才变。
-- 没登录点发布，先到登录；登录后预检有问题时不能发布；通过后确认界面列出分组；发布后拾页里有回执，灯下那个分组的读者看得到，别的读者得到的是和没有这本书一样的页面。
-- 在远端账户页（例如 `id.xnoetic.com`）吊销这台 Longe 的登录，Longe 里下一次请求后所有依赖该账户的应用都回到未登录。
-- 两款应用共用同一 `(issuer, clientId)`、指向不同目的地时，各自只注入对应受众的短效访问令牌；把发往目的地 B 的令牌拿去请求目的地 A，被拒绝；单独收回应用 B 后应用 A 照常。
-- 两款应用指向同一 `issuer` 但声明不同 `clientId` 时，各自独立登录与存放主凭据，互不影响；退出其中一条后另一款照常。
-- 抓包：发往 dengxia.ai 的请求只有清单里写的路径；主刷新令牌只发往 `issuer` 的换票与吊销端点；应用页里读不到任何令牌；发往模型的内容里没有令牌。
+- **第一轮（本机假灯下服务）**：在全新干净档案里先通过单条 `./lg data seed --write` 验证统一幂等演示数据（3 部合成书：2 部同名 + 1 部仅分组开放、最小阅读应用 `ai.dengxia.reader`、拾页 2 本带 `sourceKey` 的同名笔记本与 1 份书稿，再跑一次严格幂等），随后在另一干净档案中经 [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) 连贯跑完甲、乙、丙、丁全链路（中间不手工改盘），并辅以各专题真实 Chromium 与 Host 集成测试及 Lean 4 门禁，13 条在本机假服务上**全部走通**。
+- **第二轮（对照真实 `Dengxia.Web` + 真实 `xnoetic/dengxia/apps/longe` 包，以及线上真实服务）**：从 `xnoetic/dengxia` `origin/main`（`b4d255a57b352b84624e601256ad6e69d788435a`）临时导出并在隔离临时目录中构建真实 `apps/longe` 单文件应用（243.1 KiB / 512 KiB，15/15 单元测试通过，样式版本 `2bea8980c28f`）与真实 `Dengxia.Web`（`Open:Enabled=true`、`Works:Enabled=true`，纯合成三书底稿，`/open/v1/format` 版本 `82892c9aeb07`），经 Longe `./lg pack --write` 打包、真实安装预检弹窗与 `LONGE_DEV_ORIGIN_MAP` 在真实 Chromium 中走通第 1 条（不登录读公开书、白名单片段清洗 `scripts=0`/`inlineHandlers=0`、真实 `/open/v1/find` 搜索、`/open/v1/format` 响应、停服断网提示不白屏且零外联零 `pageerror`）。**线上真实 `https://dengxia.ai` 与 `https://id.xnoetic.com` 真账户/真分组联调（第 2 至 13 条涉及真实线上服务与真实账户吊销/分组审核部分）全部据实标为「未验证（待所有者使用测试账户在线实测）」**。
+- **验收后补修（试排预览）**：`xnoetic/dengxia#96` 的联合走查发现，拾页试排预览把 HTML 标签当文字显示。原因是打包时用 `const` 注入清洗模块，页面从 `globalThis` 上取不到，于是退回纯文本；原有断言只查「包含正文」，没有发现。现已改为挂到 `globalThis`，并去掉预览里远端标题的 `id`，以免与拾页控件重名。[manuscript-typeset.test.mjs](../tests/browser/manuscript-typeset.test.mjs) 改为核对真正的段落元素，且不得出现标签原文。
+
+| # | 验收项 | 第一轮（本机假灯下服务，darwin-arm64） | 第二轮（本地真 `Dengxia.Web` + 线上真服务） | 证据（测试 / 规则 / 实测记录） |
+| --- | --- | --- | --- | --- |
+| 1 | 装上灯下应用，不登录，打开一部公开的书读一卷。断开网络，应用说明连不上，不白屏。 | **走通** | 本地真 `Dengxia.Web` + 真实 `apps/longe`（`b4d255a5`）**走通**；线上 `dengxia.ai` **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 1、[dengxia-app.test.mjs](../tests/browser/dengxia-app.test.mjs)；本地真 `Dengxia.Web` 实测：`realBooksFromServer=3`、`styleVersion=2bea8980c28f`、`scripts=0`、`inlineHandlers=0`、断网后 `offlineBodyLen=56`、`pageErrors=0`（宿主 R-77 至 R-81、R-88、R-89） |
+| 2 | 选一段点「问 Agent」，工作台输入区出现材料卡；不点发送，没有任何请求发往模型。点发送，回答带出处，点出处回到灯下应用的那一段。 | **走通** | 线上真服务 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 2（发送前 `mockModel.getRequestCount() === 0`，发送后带 `longe://dengxia/shanlin-jia/v1:0-12` 且点击定位 `data-located-span="0-12"`）、[dengxia-read-search.test.mjs](../tests/browser/dengxia-read-search.test.mjs)（工作台 R-5 补充 S-97、宿主 R-87、[交材料流转](../docs-site/content/flows/offer-material.md)） |
+| 3 | 在回答上点「收进笔记」，拾页里出现以这部书命名的笔记本和这一条；再点一次不重复。问一个不带书的问题再收，落在未归类。 | **走通** | 线上真服务 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 3（含重复点击 `notes.length === 1`、无书落「未归类」、无痕会话显式提示留副本且 `sessionPointer === null`）、[note-capture.test.mjs](../tests/browser/note-capture.test.mjs)（拾页 R-11 至 R-13、工作台 R-61、[收进笔记流转](../docs-site/content/flows/note-capture.md)） |
+| 4 | 两部同名的书各问一次、各收一次，落在两本里。 | **走通** | 线上真服务 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 3（`shanlin-jia` 与 `shanlin-yi` 同名《山林考略》，落入两本独立笔记本且 `sourceKey` 互异）与 `./lg data seed --write` 统一合成数据验证、[note-capture.test.mjs](../tests/browser/note-capture.test.mjs)（拾页 R-12） |
+| 5 | 拾页的窗口关着时点「收进笔记」，照样收得进。 | **走通** | 线上真服务 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 3（断言 `#surface .appPane[aria-label="拾页笔记"]` 计数为 0 时直接经 `Longe.Shiye.Worker` 落盘成功）、[note-capture.test.mjs](../tests/browser/note-capture.test.mjs)（宿主 R-37 至 R-42、拾页 R-1/R-6） |
+| 6 | 接好接线后在灯下应用里划一条线、写一句想法，拾页里那部书名下多一条；撤回接线后再划，不再多。 | **走通** | 线上真服务 **未验证**（网站/手机跨端同步属 `xnoetic/dengxia#95`） | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 4（独立「划线」栏、个人补充「我在拾页写的话」在改/删划线后完整保留并标「原划线已删」、撤回接线后新划线不再入拾页）、[highlights-capture.test.mjs](../tests/browser/highlights-capture.test.mjs)（拾页 R-19/R-20） |
+| 7 | 让 Agent 查某部书里的一个词，答复带卷名和段落；没有授权的另一部书查不到，也看不出它存在。 | **走通** | 本地真 `Dengxia.Web` `/open/v1/find` 响应验证 **走通**；线上真服务 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 5（授权 `shanlin-jia` 查得 `v1` 与 `longe://dengxia/shanlin-jia/v1:...`，未授权 `shanlin-yi` 与不存在书号返回逐字节一致的 `(MISSING)`）、[dengxia-read-search.test.mjs](../tests/browser/dengxia-read-search.test.mjs)（宿主 S-54、拾页 R-6/R-7、工作台 R-54） |
+| 8 | 让 Agent 把一篇笔记排成灯下格式，出现差异卡；拒绝后原文一个字不变；接受后才变。 | **走通** | 本地真 `Dengxia.Web` `/open/v1/format`（`82892c9aeb07`）验证 **走通**；线上真服务与真实在线模型 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 6（从笔记本「整理成书稿」→ 试排检出问题 → 差异卡点拒绝后原稿逐字保留 `**加粗语法**` → `/` 选随附「灯下排版」技能 → 接受差异卡后自动复试通过）、[resource-write.test.mjs](../tests/browser/resource-write.test.mjs)、[manuscript-typeset.test.mjs](../tests/browser/manuscript-typeset.test.mjs)（拾页 R-14 至 R-22、工作台 R-60/R-65、技能库 R-8、[差异写入流转](../docs-site/content/flows/diff-write.md)） |
+| 9 | 没登录点发布，先到登录；登录后预检有问题时不能发布；通过后确认界面列出分组；发布后拾页里有回执，灯下那个分组的读者看得到，别的读者得到的是和没有这本书一样的页面。 | **走通** | 线上 `dengxia.ai` + `id.xnoetic.com` 真账户/真分组发布与审核 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 6–7（未登录点发布先走登录、预检有问题禁用发布按钮、复试通过后受信确认列分组与模型占比并须勾选须知、发布回执落拾页、组成员 `GET /open/v1/w/<id>` 得 200 而未授权外人与不存在书号返回逐字节一致的 404、改分组与撤回、Agent 绝无发布工具）、[manuscript-publish.test.mjs](../tests/browser/manuscript-publish.test.mjs)（宿主 R-95 至 R-97、拾页 R-23/R-24、工作台 R-66、[发布流转](../docs-site/content/flows/publish.md)） |
+| 10 | 在远端账户页（例如 `id.xnoetic.com`）吊销这台 Longe 的登录，Longe 里下一次请求后所有依赖该账户的应用都回到未登录。 | **走通**（对本机假 OIDC `invalid_grant`） | 线上真实 `https://id.xnoetic.com` 账户页吊销 **未验证** | [app-accounts.test.mjs](../tests/browser/app-accounts.test.mjs)、`AppAccountTests`（宿主 S-80、S-81、R-86、A-136、A-137；`invalid_grant` 清本机主凭据与全部派生受众缓存并使同 `(issuer, clientId)` 下所有应用回到未登录） |
+| 11 | 两款应用共用同一 `(issuer, clientId)`、指向不同目的地时，各自只注入对应受众的短效访问令牌；把发往目的地 B 的令牌拿去请求目的地 A，被拒绝；单独收回应用 B 后应用 A 照常。 | **走通**（对本机假 IdP + 双业务服务） | 线上真实 `id.xnoetic.com` 跨产品服务 **未验证** | [app-accounts.test.mjs](../tests/browser/app-accounts.test.mjs)、`AppAccountTests`（宿主 S-77、S-81、R-84、R-85、R-86、A-131、A-137；`AppAccounts.lean` 24 定理与 51 向量回放） |
+| 12 | 两款应用指向同一 `issuer` 但声明不同 `clientId` 时，各自独立登录与存放主凭据，互不影响；退出其中一条后另一款照常。 | **走通**（对本机假 IdP） | 线上真实 `id.xnoetic.com` 多 `clientId` **未验证** | [app-accounts.test.mjs](../tests/browser/app-accounts.test.mjs)、`AppAccountTests`（宿主 S-77、S-78、R-84、R-86、A-130、A-132） |
+| 13 | 抓包：发往 dengxia.ai 的请求只有清单里写的路径；主刷新令牌只发往 `issuer` 的换票与吊销端点；应用页里读不到任何令牌；发往模型的内容里没有令牌。 | **走通**（全链路实时拦截与沙箱审计） | 线上真实 `dengxia.ai` + `id.xnoetic.com` 抓包 **未验证** | [m15-e2e-linkage.test.mjs](../tests/browser/m15-e2e-linkage.test.mjs) Stage 8（拦截核验全部 `/open/v1/*` 路径落清单白名单、零 Cookie、零 `dxrt_` 刷新令牌、模型全部请求体零 `dxrt_`/`dxat_`、沙箱 iframe `document.cookie` 抛 `SecurityError` 且零令牌暴露）、`AppAccountTests`（回显拦截 `ACCOUNT_TOKEN_ECHO_REFUSED`）、`AppNetworkTests`（宿主 R-79/R-80/R-84/R-85） |
 
 ## 10. 读实现得到的，与 #329 摸底实测
 

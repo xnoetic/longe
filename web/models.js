@@ -27,7 +27,7 @@ const strategies={
 }
 const tiers={primary:'主力',secondary:'备用',fallback:'兜底'}
 const blocks={off:'已在这条路由里关闭',unavailable:'提供方里没有这个模型',suspended:'提供方已停用',disabled:'模型已停用',noKey:'还没有保存密钥',
-  limited:'服务限流，稍后恢复',refused:'密钥或权限被拒绝',notFound:'服务找不到这个模型',unstable:'刚出过错，稍后再试',
+  limited:'服务限流，稍后恢复',quota:'额度已用尽，暂不可用',unreachable:'连不上这个地址，稍后再试',refused:'密钥或权限被拒绝',notFound:'服务找不到这个模型',unstable:'刚出过错，稍后再试',
   capacity:'放不下这段会话'}
 const reasons={...blocks,order:'排在最前面的可用来源',rotate:'这次轮到它',only:'现在只有它能用',drain:'接着用它',
   drainNext:'上一个来源用不了，换到它',weighted:'按比例这次分到它',balance:'综合优先级、负载和近期情况选择',
@@ -36,6 +36,31 @@ const reasons={...blocks,order:'排在最前面的可用来源',rotate:'这次�
 const days=['日','一','二','三','四','五','六']
 const size=n=>n>=1e6?(Math.round(n/1e5)/10)+'M':n>=1000?Math.round(n/1000)+'K':String(n)
 const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
+function formatUntil(iso){
+  if(!iso)return ''
+  const d=new Date(iso)
+  if(Number.isNaN(d.getTime()))return ''
+  const now=new Date()
+  const sameDay=d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate()
+  const hm=d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+  return sameDay?hm:(d.getMonth()+1)+'月'+d.getDate()+'日 '+hm
+}
+function blockText(block,until){
+  if(block==='quota'){
+    const at=formatUntil(until)
+    return at?'到 '+at+' 前不可用（额度已用尽）':'额度已用尽，暂不可用'
+  }
+  return blocks[block]||block
+}
+function blockSuffix(block,until){
+  if(block==='disabled'||block==='suspended')return '（已停用）'
+  if(block==='noKey')return '（待填密钥）'
+  if(block==='quota'){
+    const at=formatUntil(until)
+    return at?'（到 '+at+' 前不可用）':'（额度已用尽）'
+  }
+  return block?'（不可用）':''
+}
 const host=url=>{try{const u=new URL(url);return u.host}catch{return url}}
 const newId=()=>[...crypto.getRandomValues(new Uint8Array(6))].map(n=>n.toString(16).padStart(2,'0')).join('')
 
@@ -341,6 +366,34 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       const found=p.discovery
       if(found?.state==='failed')pane.append(banner('没有拿到模型列表：'+explain(found.issue),'bad',
         textButton('重试',()=>discover(p.route))))
+      if(p.refusedFallbacks?.length){
+        const box=node('div',null,'mcFallbackList')
+        box.setAttribute('role','region')
+        box.setAttribute('aria-label','自动兼容降级记录')
+        for(const fb of p.refusedFallbacks){
+          const item=node('div',null,'mcFallbackItem')
+          const info=node('div',null,'mcFallbackInfo')
+          const headline=node('p',null,'mcFallbackHeadline')
+          headline.append(node('b',fb.modelName||fb.model),' 已自动省略 ')
+          ;(fb.fields||[]).forEach((name,idx)=>{
+            if(idx)headline.append('、')
+            headline.append(node('code',name,'mcFallbackCode'))
+          })
+          info.append(headline)
+          if(fb.usageUnreported){
+            info.append(node('p','该来源不提供用量。流式回复的用量将标为未上报。','mcFallbackHint'))
+          }
+          const compatSnippet=JSON.stringify({modelCompat:{[fb.model]:fb.compatPatch||{}}})
+          const compatLine=node('div',null,'mcFallbackCompat')
+          compatLine.append(node('span','等价 compat 写法：','mcFallbackLabel'),node('code',compatSnippet,'mcFallbackJson'))
+          info.append(compatLine)
+          const applyBtn=textButton('写入 compat 配置',()=>update({action:'applyCompat',route:p.route,model:fb.model}),'secondary')
+          applyBtn.dataset.key='apply-compat:'+fb.model
+          item.append(info,applyBtn)
+          box.append(item)
+        }
+        pane.append(box)
+      }
 
       const active=p.models.filter(m=>!m.disabled),onOffer=active.filter(m=>m.visible).length,listed=new Set(p.models.map(m=>m.model))
       const extra=found?.state==='done'?found.models.filter(id=>!listed.has(id)):[]
@@ -738,7 +791,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
           activeSources.forEach((s,i)=>{
             if(i)trail.append(node('span','→','mcTrailArrow'))
             const offBlock=s.block==='disabled'||s.block==='suspended'
-            const suffix=offBlock?'（已停用）':s.block==='noKey'?'（待填密钥）':s.block?'（不可用）':''
+            const suffix=blockSuffix(s.block,s.until)
             const cls=now?.id===s.id?'picked':offBlock?'blocked blocked-off':s.block?'blocked':''
             trail.append(node('span',s.name+suffix,cls))
           })
@@ -834,7 +887,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         grip.append(icon('grip'))
         const text=node('span',null,'mcRowText')
         const sub=node('small',null,s.block&&!s.off?'mcWarn':'')
-        sub.append(s.providerLabel+(s.block&&!s.off?' · '+blocks[s.block]:''))
+        sub.append(s.providerLabel+(s.block&&!s.off?' · '+blockText(s.block,s.until):''))
         if(blockedOff&&!s.off){
           const jump=textButton('去启用',()=>choose(s.provider),'mcInlineLink')
           jump.setAttribute('aria-label','前往 '+s.providerLabel+' 启用 '+s.name)
@@ -882,7 +935,8 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         if(!g.preview.trace.some(t=>t.state==='picked'))trial.append(node('p','现在没有可用的来源，选了这条路由也发不出消息。','mcNote'))
         for(const t of g.preview.trace){
           const line=node('div',null,'mcRow '+t.state),text=node('div',null,'mcRowText')
-          text.append(node('span',t.name+' · '+t.providerLabel),node('small',reasons[t.why]||t.why))
+          const whyText=t.why==='quota'?blockText('quota',t.until):(reasons[t.why]||t.why)
+          text.append(node('span',t.name+' · '+t.providerLabel),node('small',whyText))
           const stateCls=t.state==='picked'?'mcStatus ok':t.state==='skipped'?'mcStatus warn':'mcStatus'
           const stateText={picked:'当前命中',standby:'待命',skipped:'已跳过'}[t.state]
           const stateEl=node('span',null,stateCls)

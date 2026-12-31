@@ -227,6 +227,57 @@ internal sealed class HostResourceBridge(ApplicationCenter center, string userKe
             Bool(raw, "ok"), Text(raw, "code", "PROVIDER_FAILED"), container, item,
             Text(raw, "previousDigest"), Text(raw, "newDigest"), Text(raw, "contentDigest"), Text(raw, "detail", ""));
     }
+
+    public async Task<ExternalManuscriptTypesetResult> TypesetManuscriptAsync(
+        string manuscriptId, bool agentHasWriteGrant, int agentTurnCount, Func<bool>? stillAllowed, CancellationToken token)
+    {
+        try
+        {
+            var res = await center.TypesetManuscriptAsync(
+                manuscriptId,
+                TypesetInitiator.Agent,
+                agentHasWriteGrant: agentHasWriteGrant,
+                agentTurnCount: agentTurnCount,
+                confirmConsentFromTrustedUi: false,
+                agentStillGranted: stillAllowed,
+                cancellationToken: token).ConfigureAwait(false);
+            return new ExternalManuscriptTypesetResult(
+                Ok: res.Ok,
+                ManuscriptId: res.ManuscriptId,
+                ManuscriptDigest: res.ManuscriptDigest,
+                FormatVersion: res.FormatVersion,
+                FormatMarkdown: res.FormatMarkdown,
+                CheckedAt: res.CheckedAt,
+                DestinationOrigin: res.DestinationOrigin,
+                Issues: res.Issues.Select(i => new ExternalManuscriptTypesetIssue(
+                    i.VolumeId, i.VolumeTitle, i.Volume, i.Line, i.Code, i.Message, i.Fix)).ToArray(),
+                Stale: res.Stale);
+        }
+        catch (HostError err)
+        {
+            ExternalManuscriptTypesetStatus? status = null;
+            try
+            {
+                var st = center.ManuscriptTypesetStatus(manuscriptId);
+                status = new ExternalManuscriptTypesetStatus(
+                    st.Ready, st.AccountSignedIn, st.AccountSlotConsented, st.ManuscriptConsented,
+                    st.DestinationOrigin, st.AccountDisplayName, st.BlockingCode, st.BlockingMessage);
+            }
+            catch { }
+            return new ExternalManuscriptTypesetResult(
+                Ok: false,
+                ManuscriptId: manuscriptId,
+                ManuscriptDigest: "",
+                FormatVersion: "",
+                FormatMarkdown: "",
+                CheckedAt: "",
+                DestinationOrigin: status?.DestinationOrigin ?? "https://dengxia.ai",
+                Issues: [],
+                ErrorCode: err.Code,
+                ErrorMessage: status?.BlockingMessage,
+                Status: status);
+        }
+    }
 }
 
 internal sealed record ResourceListInput;

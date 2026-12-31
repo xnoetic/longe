@@ -276,13 +276,10 @@ public sealed partial class AgentDesk
             {
                 if (token.IsCancellationRequested) break;
                 var cmd=commands[i];
-                var action=new ProjectAction(ProjectTools.Run,"宿主独立复验 "+cmd,
-                    Command:"set -o pipefail\n"+cmd,Seconds:120);
                 ToolOutcome? outcome;
                 try
                 {
-                    outcome=await tools.RunAsync(action,start=>{ start();return Task.FromResult(true); },token)
-                        .ConfigureAwait(false);
+                    outcome=await tools.VerifyCommandAsync("set -o pipefail\n"+cmd,token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { break; }
                 if (outcome==null) break;
@@ -438,7 +435,8 @@ public sealed partial class AgentDesk
                 "用户已将访问权限改为"+label+"，没有执行这次操作。请按新的访问权限继续。"));
             return;
         }
-        if (ProjectTools.AllowsWithoutAsking(nextMode,act.Tool) && Now<wait.Until)
+        // A mode change is never an answer to a timeout or a one-command exception.
+        if (!act.ContinueInBackground && act.EscalationReason==null && ProjectTools.AllowsWithoutAsking(nextMode,act.Tool) && Now<wait.Until)
         {
             if (!wait.TryApproveAndConsume()) return;
             job.Pending=null;
@@ -505,14 +503,16 @@ public sealed partial class AgentDesk
     // Tier 3: failed tool outputs and non-zero / timed-out run_command errors;
     // D-84: omitted command outputs keep their ArtifactId.
     // Tier 4 (protected): last 4 tool messages (SkipLast(4)) and pinned dual-chain instructions in system prompt.
-    private static Turn Shorten(Job job,Turn turn)
+    private static Turn Shorten(Job job,Turn turn,List<Line>? steerCandidate=null)
     {
+        // D-109. Keep R-25 image omissions when replacing earlier tool results.
+        Turn Rebuild()=>job.NextTurn(steerCandidate?.ToArray());
         var allTools=job.Messages.Select((m,i)=>(Message:m,Index:i))
             .Where(x=>x.Message.Role=="tool")
             .ToList();
         if (allTools.Count<=1) return turn;
 
-        static void ReplaceToolMessage(Job job,int index)
+        void ReplaceToolMessage(int index)
         {
             var msg=job.Messages[index];
             // D-84: an omitted command output keeps its ArtifactId so the model can still read it back.
@@ -523,6 +523,7 @@ public sealed partial class AgentDesk
             if (job.ToolMeta.Remove(msg,out var meta)) job.ToolMeta[updated]=meta;
             if (job.ToolArtifacts.Remove(msg,out var keptArt)) job.ToolArtifacts[updated]=keptArt;
             job.Messages[index]=updated;
+            if (steerCandidate!=null) steerCandidate[index]=updated;
         }
 
         // Track the latest message index per read_file target path to identify superseded reads.
@@ -565,8 +566,8 @@ public sealed partial class AgentDesk
             foreach (var index in bucket)
             {
                 if (Fits(job,turn)) return turn;
-                ReplaceToolMessage(job,index);
-                turn=job.NextTurn();
+                ReplaceToolMessage(index);
+                turn=Rebuild();
             }
         }
 
@@ -578,8 +579,8 @@ public sealed partial class AgentDesk
                 if (Fits(job,turn)) return turn;
                 if (item.Message.Content.Length<=Omitted.Length*4 ||
                     item.Message.Content.StartsWith("（较早的",StringComparison.Ordinal)) continue;
-                ReplaceToolMessage(job,item.Index);
-                turn=job.NextTurn();
+                ReplaceToolMessage(item.Index);
+                turn=Rebuild();
             }
         }
         return turn;
@@ -654,25 +655,35 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job);
-                    for (int i=0;i<batch.Length;i++) Finish(job,batch[i].Call,batch[i].Key,done[i],done[i].Text);
+                    Longe.Agent.Core.RepeatedCallHit? batchHit=null;
+                    for (int i=0;i<batch.Length;i++)
+                    {
+                        // D-108. Close every completed read before reporting the first hit.
+                        var hit=Finish(job,batch[i].Call,batch[i].Key,done[i],done[i].Text);
+                        batchHit??=hit;
+                    }
+                    if (batchHit!=null) throw RepeatedCallError(batchHit);
                 }
             }
             else
             {
                 var (call,key)=calls[idx++];
-                var (outcome,asked)=await ChangeAsync(job,project,call,key).ConfigureAwait(false);
+                var (outcome,asked)=call.Name is ProjectTools.JobOutput or ProjectTools.JobKill
+                    ? (await ControlCommandAsync(job,call,key).ConfigureAwait(false),false)
+                    : await ChangeAsync(job,project,call,key).ConfigureAwait(false);
                 decided|=asked;
                 lock (sync)
                 {
                     Check(job,false);
-                    Finish(job,call,key,outcome,outcome.Detail);
+                    var hit=Finish(job,call,key,outcome,outcome.Detail);
+                    if (hit!=null) throw RepeatedCallError(hit);
                 }
             }
         }
         return decided;
     }
 
-    private void Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
+    private Longe.Agent.Core.RepeatedCallHit? Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
     {
         if (!job.PendingTools.Contains(key)) throw new DeskError("CALL_MISMATCH");
         var modelText=outcome.Text;
@@ -736,6 +747,11 @@ public sealed partial class AgentDesk
         job.ToolMeta[line]=new ToolMessageMeta(call.Name,targetPath,outcome.Failed,++job.ToolSeq);
         if (storedArtifact!=null) job.ToolArtifacts[line]=storedArtifact;
         job.Messages.Add(line);
+        // R-9, D-108 (#273): hash output without volatile elapsed-seconds prefix from brief.
+        var outputForHash=call.Name==ProjectTools.Run
+            ? (outcome.Brief.StartsWith("超过 ",StringComparison.Ordinal) ? "timeout\0" : "")+(outcome.FullCapture ?? outcome.Detail ?? "")
+            : outcome.Text;
+        return job.RepeatedCalls.Observe(key,call.Name,call.Arguments,!outcome.Failed,outcome.ExitCode,outputForHash);
     }
 
     private enum BoundaryOutcomeKind { Pending, Applied, Refused, RetryForApproval }
@@ -761,6 +777,11 @@ public sealed partial class AgentDesk
                 if (ProjectTools.Evaluate(liveMode,call.Name)==ToolPolicy.Deny)
                     return (new("失败：当前为计划模式，不能修改文件或运行命令。请保持只读规划或请用户调整访问权限。",
                         "计划模式，未执行",Failed:true),asked);
+                // R-22. A fifth background task cannot run even if approved. Do not spend a
+                // one-use exception request or prompt the user for an impossible action.
+                if (call.Name==ProjectTools.Run && Contracts.Parse<ProjectTools.RunArgs>(call).RunInBackground &&
+                    job.Commands.Count>=BackgroundLimit)
+                    return (CommandFailure("本轮最多启动四条后台命令。当前不能再启动。"),asked);
                 action=project.Prepare(call,liveMode);
             }
             catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException)
@@ -825,7 +846,11 @@ public sealed partial class AgentDesk
                         }
                         if (!project.AllowsAction(nowMode,action))
                         {
-                            boundary=new(BoundaryOutcomeKind.Refused,new("失败：这个路径在项目目录之外，当前访问模式不允许。","路径超出项目目录，未执行",Failed:true));
+                            boundary=new(BoundaryOutcomeKind.Refused,action.EscalationReason!=null && nowMode==AccessMode.Full
+                                ? CommandFailure("访问权限已改变，单次放宽申请已取消。")
+                                : action.Tool==ProjectTools.Run
+                                ? CommandFailure("工作目录或命令环境在核对后发生了变化，未执行。")
+                                : CommandFailure("这个路径在项目目录之外，当前访问模式不允许。"));
                             return;
                         }
                         if (!asked && ProjectTools.NeedsApproval(nowMode,action.Tool))
@@ -839,9 +864,10 @@ public sealed partial class AgentDesk
                             return;
                         }
                         log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
+                        // Record entry into the boundary separately from success. A failed spawn
+                        // is a tool failure, not a missing or rejected authorization.
+                        boundary=new(BoundaryOutcomeKind.Applied);
                         effect();
-                        if (boundary.Kind==BoundaryOutcomeKind.Pending)
-                            boundary=new(BoundaryOutcomeKind.Applied);
                     }
                 },token).ConfigureAwait(false);
                 return boundary.Kind==BoundaryOutcomeKind.Applied;
@@ -849,7 +875,8 @@ public sealed partial class AgentDesk
 
             if (action.Tool==ProjectTools.Run)
             {
-                var runOutcome=await project.RunAsync(action,Begin,token).ConfigureAwait(false);
+                var (runOutcome,answered)=await RunProjectCommandAsync(job,project,action,key,call,asked,Begin).ConfigureAwait(false);
+                asked|=answered;
                 switch (boundary.Kind)
                 {
                     case BoundaryOutcomeKind.Refused: return (boundary.Result!,asked);

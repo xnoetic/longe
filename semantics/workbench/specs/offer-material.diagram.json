@@ -1,0 +1,58 @@
+{
+  "kind": "sequence",
+  "alt": "交材料主线时序：用户在灯下选段点问 Agent，宿主核对调用方指纹并把材料卡放进工作台输入区，用户点发送后宿主按段重取原文并过外发密级门禁，回答附出处可跳回原段。",
+  "width": 760,
+  "actors": [
+    { "id": "dengxia", "title": "灯下应用", "lines": ["沙箱阅读页"], "tone": "blue" },
+    { "id": "host", "title": "Longe 宿主", "lines": ["接线与受信重取"], "tone": "navy" },
+    { "id": "workbench", "title": "Agent 工作台", "lines": ["输入区材料卡"], "tone": "teal" },
+    { "id": "user", "title": "本机用户", "lines": ["核对并确认发送"], "tone": "amber" }
+  ],
+  "messages": [
+    {
+      "from": "dengxia",
+      "to": "host",
+      "label": "① 选段点「问 Agent」 `offer`",
+      "lines": ["交指针、出处、摘录与指引"],
+      "tone": "blue"
+    },
+    {
+      "from": "host",
+      "to": "workbench",
+      "label": "② 核验指纹后放进输入区",
+      "lines": ["≤ 1500 字、最多 5 张，零模型请求"],
+      "state": "待发送",
+      "tone": "navy"
+    },
+    {
+      "from": "user",
+      "to": "workbench",
+      "label": "③ 核对预览、密级并点「发送」",
+      "lines": ["可换会话或移卡；签发单次读取回执"],
+      "tone": "amber"
+    },
+    {
+      "from": "host",
+      "to": "dengxia",
+      "label": "④ 按段指针重取真实原文",
+      "lines": ["`longe.resource.read@1` 分段读"],
+      "tone": "navy"
+    },
+    {
+      "from": "dengxia",
+      "to": "host",
+      "label": "⑤ 返回实时原文与密级",
+      "lines": ["不符则停发并给出对照确认"],
+      "style": "dashed",
+      "tone": "slate"
+    },
+    {
+      "from": "host",
+      "to": "workbench",
+      "label": "⑥ 过外发密级门禁并交付",
+      "lines": ["日志仅留指针摘要，点出处回跳"],
+      "state": "附出处",
+      "tone": "green"
+    }
+  ]
+}

@@ -85,6 +85,7 @@ test('M11 #215 desktop memory management UI, consolidation/restore, incognito & 
   await dlg.locator('#memAddFold button[role="switch"]').click()
   await dlg.locator('#memAddSubmit').click()
   await dlg.locator('.memRow', { hasText: '先给三行结论' }).waitFor()
+  await dlg.locator('#memStatusLine', { hasText: '已保存这条个人记忆' }).waitFor()
   assert.match(await dlg.locator('.memQuotaNums').textContent(), /[1-9]\d* \/ 2048 B/)
 
   // Add two identical context memories to exercise consolidation & 30-day archive restore
@@ -93,6 +94,8 @@ test('M11 #215 desktop memory management UI, consolidation/restore, incognito & 
     await dlg.locator('#memAddContent').fill('例会固定在每周三下午两点进行')
     await dlg.locator('#memAddCategory').selectOption('context')
     await dlg.locator('#memAddSubmit').click()
+    await dlg.locator('#memAddContent').waitFor({ state: 'hidden' })
+    await dlg.locator('.memRow', { hasText: '例会固定在每周三下午两点进行' }).nth(i).waitFor()
     await dlg.locator('#memStatusLine', { hasText: '已保存这条个人记忆' }).waitFor()
   }
 

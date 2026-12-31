@@ -220,11 +220,11 @@ public static class Wiring
     public static bool Installs(string action, long generation) =>
         action is "install" or "reinstall" || action == "restore" && generation == 0;
 
-    /// <summary>R-34 (taken). The takeover list. Only an install takes over.</summary>
+    /// <summary>R-34 (taken). The takeover list. Only an install takes over; terminal is never eligible (R-91).</summary>
     public static WiringMark[] Taken(IReadOnlyList<WiringNode> world, WiringLedger ledger, string id,
         IReadOnlyList<(string Interface, string Digest)> offers, IReadOnlyCollection<string> supersedes, string action) =>
         !Installs(action,Find(world,id).Generation) || supersedes.Count == 0 ? [] : world.Where(u => u.Id != id).SelectMany(u => offers
-            .Where(o => supersedes.Contains(o.Interface) && u.Use(o.Interface) is { Many: false } &&
+            .Where(o => o.Interface != Admission.WorkbenchTerminalInterface && supersedes.Contains(o.Interface) && u.Use(o.Interface) is { Many: false } &&
                 Current(world,ledger,u.Id,o.Interface) is { } now && now.Provider != id && now.Digest == o.Digest)
             .Select(o => new WiringMark(u.Id,o.Interface))).ToArray();
 

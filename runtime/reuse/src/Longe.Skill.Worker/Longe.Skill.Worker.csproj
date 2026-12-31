@@ -12,5 +12,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\app-worker\Longe.AppWorker\Longe.AppWorker.csproj" />
     <ProjectReference Include="..\Longe.Skill.Library.Local\Longe.Skill.Library.Local.csproj" />
+    <EmbeddedResource Include="bundled\dengxia-typeset\SKILL.md" LogicalName="Longe.Skill.Worker.bundled.dengxia-typeset.SKILL.md" />
   </ItemGroup>
 </Project>

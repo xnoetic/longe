@@ -486,7 +486,7 @@ public static class WorktreeAutoCleanup
         }
     }
 
-    private static bool TrustedLink(string parent, string tree)
+    internal static bool TrustedLink(string parent, string tree)
     {
         // Never run Git in a replacement directory, a nested unrelated repository, or
         // a worktree whose .git file now redirects to an unrelated project.

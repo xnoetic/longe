@@ -129,8 +129,16 @@ def interfaceVectors : List String :=
 
 /-! ## 单包判定 -/
 
+def confirmRuleJson (r : ConfirmRule) : String :=
+  objJson [("path", strJson r.path), ("methods", strs r.methods)]
+
 def destJson (d : NetworkDest) : String :=
-  objJson [("id", strJson d.id), ("origin", strJson d.origin), ("paths", strs d.paths), ("methods", strs d.methods)]
+  let base := [("id", strJson d.id), ("origin", strJson d.origin), ("paths", strs d.paths), ("methods", strs d.methods)]
+  let withConf := if d.requiresConfirmation.isEmpty then base
+    else base ++ [("requiresConfirmation", listJson confirmRuleJson d.requiresConfirmation)]
+  let withNotice := if d.confirmNotice.isEmpty then withConf
+    else withConf ++ [("confirmNotice", strs d.confirmNotice)]
+  objJson withNotice
 
 def destsJson (ds : List NetworkDest) : String := listJson destJson ds
 
@@ -242,30 +250,43 @@ def inspectVectors : List String :=
       let q : Facts := { p with signer := s, worker := true }
       vec "inspect" s!"worker-{signerName s}-{if m then "on" else "off"}-{cname}" (factsJson h q)
         (strJson (verdictText (inspect h q)))
-  -- R-77。清单 `network` 字段：规范 HTTPS、非法写法、通配/IP/用户信息/非默认端口、开发者模式回环例外。
-  let goodDest : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/"], ["GET", "POST"]⟩
-  let loopDest : NetworkDest := ⟨"mock", "http://127.0.0.1:17399", ["/open/v1/"], ["GET"]⟩
-  let loopTlsDest : NetworkDest := ⟨"mock-tls", "https://localhost:18443", ["/open/v1/"], ["GET"]⟩
+  -- R-77 & R-95。清单 `network` 字段：规范 HTTPS、非法写法、通配/IP/用户信息/非默认端口、开发者模式回环例外，以及 `requiresConfirmation` / `confirmNotice`。
+  let goodDest : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["GET", "POST"] }
+  let loopDest : NetworkDest := { id := "mock", origin := "http://127.0.0.1:17399", paths := ["/open/v1/"], methods := ["GET"] }
+  let loopTlsDest : NetworkDest := { id := "mock-tls", origin := "https://localhost:18443", paths := ["/open/v1/"], methods := ["GET"] }
+  let confirmDest : NetworkDest :=
+    { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/works"], methods := ["GET", "POST", "PUT"],
+      requiresConfirmation :=
+        [⟨"/open/v1/works", ["POST", "PUT"]⟩,
+         ⟨"/open/v1/works/*/versions/*/publish", ["POST"]⟩,
+         ⟨"/open/v1/works/*/groups", ["PUT"]⟩,
+         ⟨"/open/v1/works/*/withdraw", ["POST"]⟩],
+      confirmNotice := ["内容是自己写的或有权发布。", "不含针对具体个人的断语和诊疗建议。"] }
   let netCases : List (String × Signer × Bool × List String × List NetworkDest) :=
     [ ("https-bundled", .bundled, false, [], [goodDest]),
       ("https-local-on", .localKey, true, [], [goodDest]),
       ("https-local-off", .localKey, false, [], [goodDest]),
-      ("wildcard-origin", .localKey, true, [], [⟨"bad", "https://*.dengxia.ai", ["/open/v1/"], ["GET"]⟩]),
-      ("ip-literal", .localKey, true, [], [⟨"bad", "https://1.1.1.1", ["/open/v1/"], ["GET"]⟩]),
-      ("userinfo", .localKey, true, [], [⟨"bad", "https://user:pass@dengxia.ai", ["/open/v1/"], ["GET"]⟩]),
-      ("custom-port", .localKey, true, [], [⟨"bad", "https://dengxia.ai:8443", ["/open/v1/"], ["GET"]⟩]),
-      ("http-nonloopback", .localKey, true, [], [⟨"bad", "http://dengxia.ai", ["/open/v1/"], ["GET"]⟩]),
-      ("path-traversal", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1/../admin"], ["GET"]⟩]),
-      ("path-encoded-slash", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1/%2fadmin"], ["GET"]⟩]),
-      ("path-backslash", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1\\admin"], ["GET"]⟩]),
-      ("bad-method", .localKey, true, [], [⟨"bad", "https://dengxia.ai", ["/open/v1/"], ["CONNECT"]⟩]),
-      ("dup-id", .localKey, true, [], [goodDest, ⟨"dengxia", "https://other.example", ["/api/"], ["GET"]⟩]),
+      ("wildcard-origin", .localKey, true, [], [{ id := "bad", origin := "https://*.dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("ip-literal", .localKey, true, [], [{ id := "bad", origin := "https://1.1.1.1", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("userinfo", .localKey, true, [], [{ id := "bad", origin := "https://user:pass@dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("custom-port", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai:8443", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("http-nonloopback", .localKey, true, [], [{ id := "bad", origin := "http://dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("path-traversal", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/../admin"], methods := ["GET"] }]),
+      ("path-encoded-slash", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/%2fadmin"], methods := ["GET"] }]),
+      ("path-backslash", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1\\admin"], methods := ["GET"] }]),
+      ("bad-method", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["CONNECT"] }]),
+      ("dup-id", .localKey, true, [], [goodDest, { id := "dengxia", origin := "https://other.example", paths := ["/api/"], methods := ["GET"] }]),
       ("loopback-bundled-on-allowed", .bundled, true, ["http://127.0.0.1:17399"], [loopDest]),
       ("loopback-local-unallowed", .localKey, true, [], [loopDest]),
       ("loopback-local-other-port", .localKey, true, ["http://127.0.0.1:17398"], [loopDest]),
       ("loopback-local-allowed", .localKey, true, ["http://127.0.0.1:17399"], [loopDest]),
       ("loopback-tls-allowed", .localKey, true, ["https://localhost:18443"], [loopTlsDest]),
-      ("loopback-local-off", .localKey, false, ["http://127.0.0.1:17399"], [loopDest]) ]
+      ("loopback-local-off", .localKey, false, ["http://127.0.0.1:17399"], [loopDest]),
+      ("confirm-valid", .bundled, false, [], [confirmDest]),
+      ("confirm-path-outside", .localKey, true, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v2/works", ["POST"]⟩] }]),
+      ("confirm-method-outside", .localKey, true, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v1/works", ["DELETE"]⟩] }]),
+      ("confirm-partial-star", .localKey, true, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v1/works/a*b", ["POST"]⟩] }]),
+      ("confirm-empty-notice-item", .localKey, true, [], [{ confirmDest with confirmNotice := [""] }]) ]
   let networkInspect := netCases.map fun (cname, s, m, allowedLb, net) =>
     let h : HostFacts := { mode := m, registered := [], contracts := registry, loopbackOrigins := allowedLb }
     let q : Facts := { baseline with signer := s, network := net }
@@ -368,13 +389,21 @@ def packVectors : List String :=
           (("who", strJson (actorName who)) :: fields) (strJson (packText (pack h who input)))
 
 def updateNetworkVectors : List String :=
-  let baseDest : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/books/"], ["GET"]⟩
+  let baseDest : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/books/"], methods := ["GET"] }
   let sameDest := baseDest
-  let narrowerPath : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/books/public/"], ["GET"]⟩
-  let widerPath : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/"], ["GET"]⟩
-  let addedMethod : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/books/"], ["GET", "POST"]⟩
-  let changedOrigin : NetworkDest := ⟨"dengxia", "https://other.example", ["/open/v1/books/"], ["GET"]⟩
-  let extraDest : NetworkDest := ⟨"cdn", "https://cdn.dengxia.ai", ["/styles/"], ["GET"]⟩
+  let narrowerPath : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/books/public/"], methods := ["GET"] }
+  let widerPath : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }
+  let addedMethod : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/books/"], methods := ["GET", "POST"] }
+  let changedOrigin : NetworkDest := { id := "dengxia", origin := "https://other.example", paths := ["/open/v1/books/"], methods := ["GET"] }
+  let extraDest : NetworkDest := { id := "cdn", origin := "https://cdn.dengxia.ai", paths := ["/styles/"], methods := ["GET"] }
+  let guardedDest : NetworkDest :=
+    { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/works"], methods := ["GET", "POST"],
+      requiresConfirmation := [⟨"/open/v1/works", ["POST"]⟩] }
+  let unguardedDest : NetworkDest :=
+    { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/works"], methods := ["GET", "POST"] }
+  let tighterGuardDest : NetworkDest :=
+    { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/works"], methods := ["GET", "POST"],
+      requiresConfirmation := [⟨"/open/v1/works", ["POST"]⟩, ⟨"/open/v1/works", ["GET"]⟩] }
   let cases : List (String × List NetworkDest × List NetworkDest × Bool) :=
     [ ("unchanged", [baseDest], [sameDest], false),
       ("removed-dest", [baseDest], [], false),
@@ -388,7 +417,11 @@ def updateNetworkVectors : List String :=
       ("added-method-unconfirmed", [baseDest], [addedMethod], false),
       ("added-method-confirmed", [baseDest], [addedMethod], true),
       ("changed-origin-unconfirmed", [baseDest], [changedOrigin], false),
-      ("changed-origin-confirmed", [baseDest], [changedOrigin], true) ]
+      ("changed-origin-confirmed", [baseDest], [changedOrigin], true),
+      ("confirm-removed-unconfirmed", [guardedDest], [unguardedDest], false),
+      ("confirm-removed-confirmed", [guardedDest], [unguardedDest], true),
+      ("confirm-added-no-reconfirm", [unguardedDest], [guardedDest], false),
+      ("confirm-tightened-no-reconfirm", [guardedDest], [tighterGuardDest], false) ]
   cases.map fun (name, curNet, candNet, reconfirmed) =>
     let h : HostFacts := { mode := false, registered := [], contracts := registry }
     let cur : Contract := ⟨⟨1, 0, 0⟩, 1⟩
@@ -399,7 +432,7 @@ def updateNetworkVectors : List String :=
       (strJson (updateText (updateNetwork h cur curNet p reconfirmed)))
 
 def updateAccountsVectors : List String :=
-  let baseDest : NetworkDest := ⟨"dengxia", "https://dengxia.ai", ["/open/v1/"], ["GET", "POST"]⟩
+  let baseDest : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["GET", "POST"] }
   let baseAcc : AccountSlot :=
     ⟨"main", "https://id.example.com", "client-a", "dengxia", "https://dengxia.ai",
      ["books:read"], ["/open/v1/books/"], ["GET"]⟩

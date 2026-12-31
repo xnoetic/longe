@@ -31,8 +31,8 @@ if (which is null or "shiye") await ShiyeAsync();
 async Task WorkbenchAsync()
 {
     const string file = "apps/development-catalog.json";
-    var (snapshot,manifest) = await AssembleAsync("apps/workbench",["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","thread-state-ledger.js","render.js","projection.js","trajectory.js",
-    "conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","memory.js","workbench.js"]);
+    var (snapshot,manifest) = await AssembleAsync("apps/workbench",["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","taskboard.css","collaboration.css","thread-state-ledger.js","render.js","projection.js","trajectory.js",
+    "conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
     var editor = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
     var descriptor = Encoding.UTF8.GetBytes("documents@1/" + editor);
     if (write)
@@ -67,20 +67,32 @@ async Task SkillLibraryAsync()
         file,archive,"apps/retired-skills-identities.json",project,wanted);
 }
 
-// M15-5 (#332), D-116, R-37, R-44, R-45. Shiye Notes with its background worker and private directory.
+// M15-5 (#332), D-116, R-37, R-44, R-45, M15-11 (#339 Part 2). Shiye Notes with its background worker,
+// private directory, and single-source fragment sanitizer (`web/fragment-sanitizer.js`).
 async Task ShiyeAsync()
 {
     const string file = "apps/shiye-catalog.json", archive = "apps/shiye-program.zip";
     const string project = "runtime/app-worker/Longe.Shiye.Worker/Longe.Shiye.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Shiye.Worker.dll"];
     await WorkerBundledAsync("shiye","apps/shiye",["shiye.css","provenance.js","shiye.js"],
-        file,archive,"apps/retired-shiye-identities.json",project,wanted);
+        file,archive,"apps/retired-shiye-identities.json",project,wanted,
+        [("/* @fragment-sanitizer.js */","web/fragment-sanitizer.js",WrapFragmentSanitizer)]);
+}
+
+static string WrapFragmentSanitizer(string esmSource)
+{
+    var stripped = esmSource
+        .Replace("export const ", "const ", StringComparison.Ordinal)
+        .Replace("export function ", "function ", StringComparison.Ordinal);
+    // shiye.js reads it off globalThis. A top-level const is never a property of globalThis.
+    return "globalThis.LongeFragmentSanitizer = (() => {\n" + stripped +
+        "\nreturn { ALLOWED_TAGS, DROP_SUBTREE_TAGS, ALLOWED_CLASSES, ALLOWED_ATTRS_BY_TAG, FRAGMENT_WHITELIST, sanitizeFragment, sanitizeFragmentHtml };\n})();";
 }
 
 async Task WorkerBundledAsync(string label,string folder,string[] modules,string file,string archive,
-    string retiredFile,string project,string[] wanted)
+    string retiredFile,string project,string[] wanted,(string Marker,string Path,Func<string,string>? Transform)[]? shared = null)
 {
-    var (source,manifest) = await AssembleAsync(folder,modules);
+    var (source,manifest) = await AssembleAsync(folder,modules,shared);
     var sources = Sources(project);
     if (write)
     {
@@ -112,7 +124,8 @@ async Task WorkerBundledAsync(string label,string folder,string[] modules,string
 }
 
 // Only named local modules are allowed. No runtime loader or extra sandbox origin.
-static async Task<(LocalContentSnapshot,string)> AssembleAsync(string folder,string[] modules)
+static async Task<(LocalContentSnapshot,string)> AssembleAsync(string folder,string[] modules,
+    (string Marker,string Path,Func<string,string>? Transform)[]? shared = null)
 {
     var source = await PluginArtifactArchive.ReadDirectoryAsync(folder);
     var html = source.ReadText("index.html");
@@ -126,6 +139,19 @@ static async Task<(LocalContentSnapshot,string)> AssembleAsync(string folder,str
             module.Contains("</style",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Invalid inline module: " + name);
         html = html.Replace(marker,module,StringComparison.Ordinal);
+    }
+    if (shared != null)
+    {
+        foreach (var (marker,path,transform) in shared)
+        {
+            var raw = File.ReadAllText(path,Encoding.UTF8);
+            var module = transform != null ? transform(raw) : raw;
+            if (html.Split(marker,StringSplitOptions.None).Length != 2 ||
+                module.Contains("</script",StringComparison.OrdinalIgnoreCase) ||
+                module.Contains("</style",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Invalid shared inline module: " + path);
+            html = html.Replace(marker,module,StringComparison.Ordinal);
+        }
     }
     var snapshot = LocalContentSnapshot.FromFiles(new Dictionary<string,byte[]>
     {
@@ -235,7 +261,7 @@ static string Sources(string project)
         for (var above = folder; above.Length >= root.Length; above = Path.GetDirectoryName(above)!)
             foreach (var name in new[] { "Directory.Build.props","Directory.Build.targets","Directory.Packages.props" })
                 if (File.Exists(Path.Combine(above,name))) files.Add(Path.Combine(above,name));
-        foreach (var item in XDocument.Load(path).Descendants().Where(e => e.Name.LocalName is "ProjectReference" or "Compile" && e.Attribute("Include") != null))
+        foreach (var item in XDocument.Load(path).Descendants().Where(e => e.Name.LocalName is "ProjectReference" or "Compile" or "EmbeddedResource" && e.Attribute("Include") != null))
         {
             var target = Path.GetFullPath(Path.Combine(folder,item.Attribute("Include")!.Value.Replace('\\','/')));
             // runtime/reuse/Directory.Build.targets sends these to runtime/cordis.

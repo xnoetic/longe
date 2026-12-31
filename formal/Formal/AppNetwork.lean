@@ -43,6 +43,7 @@ inductive NetError where
   | destinationUndeclared
   | pathRefused
   | methodRefused
+  | confirmationRequired
   | requestTooLarge
   | rateLimited
   | addressRefused
@@ -60,6 +61,7 @@ def NetError.code : NetError → String
   | .destinationUndeclared => "NETWORK_DESTINATION_UNDECLARED"
   | .pathRefused => "NETWORK_PATH_REFUSED"
   | .methodRefused => "NETWORK_METHOD_REFUSED"
+  | .confirmationRequired => "NETWORK_CONFIRMATION_REQUIRED"
   | .requestTooLarge => "NETWORK_REQUEST_TOO_LARGE"
   | .rateLimited => "NETWORK_RATE_LIMITED"
   | .addressRefused => "NETWORK_ADDRESS_REFUSED"
@@ -114,6 +116,8 @@ def admitRequest (limits : NetLimits) (req : RequestCheck) : AdmitVerdict :=
         .reject .pathRefused
       else if !(dest.methods.contains req.method) then
         .reject .methodRefused
+      else if destRequiresConfirmation dest req.rawPath req.method then
+        .reject .confirmationRequired
       else if req.bodyBytes > limits.maxRequestBytes then
         .reject .requestTooLarge
       else if req.recentCount ≥ limits.maxRequestsPerMinute then
@@ -292,7 +296,9 @@ theorem admitted_origin_in_manifest (limits : NetLimits) (req : RequestCheck) (d
               · simp at h
               · split at h
                 · simp at h
-                · cases h; exact ⟨hmem, hid⟩
+                · split at h
+                  · simp at h
+                  · cases h; exact ⟨hmem, hid⟩
     · simp [hw, ha] at h
   · simp [hw] at h
 
@@ -326,8 +332,10 @@ theorem admitted_path_and_method_whitelisted (limits : NetLimits) (req : Request
               · simp at h
               · split at h
                 · simp at h
-                · cases h
-                  simp_all [List.contains_eq_mem]
+                · split at h
+                  · simp at h
+                  · cases h
+                    simp_all [List.contains_eq_mem]
     · simp [hw, ha] at h
   · simp [hw] at h
 
@@ -361,7 +369,9 @@ theorem over_request_limit_never_admitted (limits : NetLimits) (req : RequestChe
           · simp
           · split
             · simp
-            · simp
+            · split
+              · simp
+              · simp [hover]
     · simp
   · simp
 
@@ -383,7 +393,35 @@ theorem rate_limited_never_admitted (limits : NetLimits) (req : RequestCheck) (d
             · simp
             · split
               · simp
-              · simp
+              · split
+                · simp
+                · simp [hr]
+    · simp
+  · simp
+
+-- R-95：清单标为「要确认」的路径与方法永远不能经普通 `window.Longe.request` 发出。
+theorem confirmation_required_never_admitted (limits : NetLimits) (req : RequestCheck) (d : NetworkDest)
+    (hconf : ∀ x ∈ req.manifest, x.id = req.destId → destRequiresConfirmation x req.rawPath req.method = true) :
+    admitRequest limits req ≠ .allow d := by
+  unfold admitRequest
+  cases hw : (req.isWorker || req.isTrial)
+  · cases ha : (req.appState != .active || req.callerGen != req.appGen)
+    · cases hf : req.manifest.find? (fun x => x.id == req.destId) with
+      | none => simp
+      | some dest =>
+        have hmem := List.mem_of_find?_eq_some hf
+        have hid : dest.id = req.destId := by
+          have := List.find?_some hf
+          simpa using this
+        have hc := hconf dest hmem hid
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        split
+        · simp
+        · split
+          · simp
+          · split
+            · simp
+            · simp [hc]
     · simp
   · simp
 

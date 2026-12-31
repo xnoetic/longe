@@ -247,7 +247,7 @@ public sealed partial class AgentDesk
             : orgSnap.Tags.ToDictionary(t=>t.Id,t=>t.Name,StringComparer.Ordinal);
         foreach (var (id,s) in loaded)
         {
-            var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "answer" or "plan" or
+            var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "steerDelivered" or "answer" or "plan" or
                 "answered" or "summary" or "receipt" or "published") && Match(e.Item.Text));
             var groupMatch=groupNames!=null &&
                 orgSnap.Memberships.TryGetValue(id,out var gid) &&
@@ -274,7 +274,7 @@ public sealed partial class AgentDesk
         if (!org.CanReference(facts,sourceFact,currentFact))
             throw new DeskError("DENIED");
         return new ReferenceView(source.Title,ContextView.Candidates(source)
-            .Where(r=>r.Kind is "answer" or "accepted" or "plan").TakeLast(24).ToArray());
+            .Where(r=>r.Kind is "answer" or "accepted" or "steerDelivered" or "plan").TakeLast(24).ToArray());
     }
 
     // S-1. The owner can bind a folder without previewing or sending any contents.

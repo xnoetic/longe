@@ -624,8 +624,11 @@
       "issues": [
         276
       ],
-      "status": "实现中（PR #294；落地移植正则时须署名）",
-      "portedTargets": []
+      "status": "PR #294 已登记识别逻辑和测试向量",
+      "portedTargets": [
+        "runtime/workbench/Longe.Agent.Core/LeakedToolCallDetector.cs",
+        "tests/Longe.Agent.Core.Tests/LeakedToolCallDetectorTests.cs"
+      ]
     },
     {
       "path": "electron/dsml-tool-calls.test.ts",
@@ -650,8 +653,11 @@
       "issues": [
         276
       ],
-      "status": "实现中（PR #294；落地移植正则时须署名）",
-      "portedTargets": []
+      "status": "PR #294 已登记识别逻辑和测试向量",
+      "portedTargets": [
+        "runtime/workbench/Longe.Agent.Core/LeakedToolCallDetector.cs",
+        "tests/Longe.Agent.Core.Tests/LeakedToolCallDetectorTests.cs"
+      ]
     },
     {
       "path": "server-go/internal/turns/dsml.go",
@@ -676,8 +682,11 @@
       "issues": [
         277
       ],
-      "status": "实现中（PR #294；落地移植正则时须署名）",
-      "portedTargets": []
+      "status": "PR #294 已登记识别逻辑和测试向量",
+      "portedTargets": [
+        "runtime/workbench/Longe.Agent.Core/AnnouncedNextStep.cs",
+        "tests/Longe.Agent.Core.Tests/AnnouncedNextStepTests.cs"
+      ]
     },
     {
       "path": "server-go/internal/turns/runner.go",
@@ -794,8 +803,10 @@
         281,
         282
       ],
-      "status": "实现中（PR #293；钉版后上游新增，落地移植正则须署名）",
-      "portedTargets": []
+      "status": "实现中（PR #293；已登记移植正则与 MIT 署名）",
+      "portedTargets": [
+        "runtime/workbench/Longe.Agent.Core/RefusedFieldFallback.cs"
+      ]
     },
     {
       "path": "electron/refusedParamsFallback.test.ts",
@@ -807,8 +818,10 @@
       "issues": [
         282
       ],
-      "status": "实现中（PR #293；钉版后上游新增，落地移植向量须署名）",
-      "portedTargets": []
+      "status": "实现中（PR #293；已登记移植向量与 MIT 署名）",
+      "portedTargets": [
+        "tests/Longe.Agent.Core.Tests/RefusedFieldFallbackTests.cs"
+      ]
     },
     {
       "path": "electron/reasoning-replay.ts",

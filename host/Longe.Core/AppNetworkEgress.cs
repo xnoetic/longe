@@ -126,7 +126,10 @@ internal sealed record IssuerHttpResult(int Status, string Body, string Route);
 
 /// <summary>R-79, R-80. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
 /// application requests and trusted issuer token exchange.</summary>
-internal sealed class AppNetworkClient(AppEgressPolicy policy, AppEgressNetwork network)
+internal sealed class AppNetworkClient(
+    AppEgressPolicy policy,
+    AppEgressNetwork network,
+    Func<string, string?>? devOriginRewrite = null)
 {
     internal static readonly AppNetworkClient Default = new(AppEgressPolicy.SystemDefault(), new AppEgressNetwork());
 
@@ -144,10 +147,11 @@ internal sealed class AppNetworkClient(AppEgressPolicy policy, AppEgressNetwork 
         Func<string, IReadOnlyList<(string Name, string Value)>, bool>? echoGuard = null,
         bool intercept401ForRefresh = false)
     {
-        var isLoopback = AppNetworkPolicy.IsLoopbackOrigin(destination.Origin);
+        var wireOrigin = devOriginRewrite?.Invoke(destination.Origin) ?? destination.Origin;
+        var isLoopback = AppNetworkPolicy.IsLoopbackOrigin(wireOrigin);
         var fullTarget = string.IsNullOrEmpty(encodedQuery)
-            ? destination.Origin + normalizedPath
-            : destination.Origin + normalizedPath + "?" + encodedQuery;
+            ? wireOrigin + normalizedPath
+            : wireOrigin + normalizedPath + "?" + encodedQuery;
         if (!Uri.TryCreate(fullTarget, UriKind.Absolute, out var uri) ||
             uri.Scheme is not ("https" or "http") ||
             (!isLoopback && !string.Equals(uri.Scheme, "https", StringComparison.Ordinal)) ||
@@ -409,6 +413,16 @@ internal sealed class AppNetworkClient(AppEgressPolicy policy, AppEgressNetwork 
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
+        if (devOriginRewrite != null)
+        {
+            var canonicalOrigin = $"{uri.Scheme}://{uri.Authority}";
+            var mapped = devOriginRewrite(canonicalOrigin);
+            if (!string.IsNullOrEmpty(mapped) && AppNetworkPolicy.IsLoopbackOrigin(mapped))
+            {
+                uri = new Uri(mapped + uri.PathAndQuery);
+                isLoopback = true;
+            }
+        }
         if (uri.Scheme is not ("https" or "http") ||
             (!isLoopback && !string.Equals(uri.Scheme, "https", StringComparison.Ordinal)) ||
             !string.IsNullOrEmpty(uri.UserInfo))

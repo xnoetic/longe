@@ -53,13 +53,18 @@
     </section>
 
     <section class="pane notes" aria-label="条目列表">
-      <div class="paneHead">
-        <b id="middlePaneTitle">笔记</b>
-        <span class="spacer"></span>
+      <div class="paneHead containerHead">
+        <div id="bookSubTabs" class="modeTabs" role="tablist" aria-label="笔记本分栏">
+          <button id="subTabNotes" type="button" role="tab" class="modeTab active" aria-selected="true">笔记 <span id="notesTabCount" class="tabCount">0</span></button>
+          <button id="subTabHighlights" type="button" role="tab" class="modeTab" aria-selected="false">划线 <span id="highlightsTabCount" class="tabCount">0</span></button>
+        </div>
+        <b id="middlePaneTitle" hidden>分卷</b>
+        <span id="middlePaneSpacer" class="spacer" hidden></span>
         <button id="newNoteBtn" type="button" disabled title="在当前笔记本新建笔记">新建</button>
         <button id="newVolumeBtn" type="button" disabled title="在当前书稿新建分卷" hidden>新建分卷</button>
       </div>
       <div id="noteList" class="list" role="listbox" aria-label="笔记列表"></div>
+      <div id="highlightList" class="list" role="listbox" aria-label="划线列表" hidden></div>
       <div id="volumeList" class="list" role="listbox" aria-label="分卷列表" hidden></div>
     </section>
 
@@ -94,6 +99,39 @@
           <input id="noteTitle" class="titleInput" type="text" maxlength="120" placeholder="笔记标题" aria-label="笔记标题">
           <textarea id="noteBody" class="bodyInput" placeholder="写下正文…（仅已保存内容可被授权读取）" aria-label="笔记正文"></textarea>
         </div>
+        <div id="highlightEditor" class="editorBody highlightEditorBody" hidden>
+          <div class="metaRow">
+            <span class="metaLabel">划线编号</span>
+            <span id="hlIdTag" class="idTag" title="不透明稳定编号"></span>
+            <span id="hlColorTag" class="hlColorPill" hidden></span>
+            <span id="hlLocationTag" class="idTag" hidden></span>
+            <span id="hlVersionTag" class="metaLabel" hidden></span>
+            <span id="hlUpdated" class="metaLabel metaRight"></span>
+          </div>
+          <div id="hlDeletedBanner" class="hlDeletedBanner" role="status" hidden>
+            <strong class="hlDeletedTitle">原划线已删</strong>
+            <span>原划线已在外部阅读应用删除；本条内容与你在拾页写下的话均已保留。</span>
+          </div>
+          <div class="hlCapturedCard" aria-label="收来的划线与想法">
+            <div class="hlCardHead">
+              <span class="hlSectionLabel">收来的划线</span>
+              <span id="hlPointerTag" class="idTag hlPointer" hidden></span>
+            </div>
+            <blockquote id="hlQuote" class="hlQuote"></blockquote>
+            <div class="hlThoughtBox">
+              <span class="hlSectionLabel">灯下想法</span>
+              <p id="hlThought" class="hlThought"></p>
+            </div>
+          </div>
+          <div class="hlUserNoteCard" aria-label="我在拾页写的话">
+            <div class="hlCardHead">
+              <label class="hlSectionLabel" for="highlightUserNote">我在拾页写的话</label>
+              <span class="hlSplitHint">与收来的内容分开保存；灯下改想法或删划线不改动这里</span>
+              <button id="saveHighlightNoteBtn" type="button" class="primary hlSaveBtn" disabled>保存我的话</button>
+            </div>
+            <textarea id="highlightUserNote" class="hlUserNoteInput" placeholder="写下你在拾页里的个人补充或心得…（灯下更新想法或删除划线都不会覆盖这里）" aria-label="我在拾页写的话"></textarea>
+          </div>
+        </div>
       </div>
 
       <div id="manuscriptEditorPane" class="modePane" hidden>
@@ -110,6 +148,9 @@
           <span id="msIdTag" class="idTag" title="书稿不透明稳定编号"></span>
           <span id="msPublishedTag" class="pubTag" title="只留当前稿与一份上次发布稿占位，不留每次差异历史">尚无已发布稿</span>
           <span class="spacer"></span>
+          <button id="typesetBtn" type="button" class="primary">试排</button>
+          <button id="typesetToggleBtn" type="button" class="quiet" hidden>试排结果</button>
+          <button id="publishBtn" type="button" class="primary">发布到灯下</button>
           <button id="deleteManuscriptBtn" type="button" class="danger">删除书稿</button>
         </div>
         <div id="manuscriptMetaRow" class="msMetaBar" hidden>
@@ -122,6 +163,46 @@
             <div id="msCoverPicker" class="coverPicker" role="group" aria-label="封面配色"></div>
           </div>
         </div>
+        <section id="typesetBar" class="typesetBar" aria-label="书稿试排状态" hidden>
+          <span id="typesetStatusText" class="typesetStatusText"></span>
+          <span class="spacer"></span>
+          <button id="typesetLoginBtn" type="button" class="quiet" hidden>登录并连接灯下账户…</button>
+          <button id="typesetRevokeBtn" type="button" class="quiet" hidden>收回试排同意</button>
+        </section>
+        <section id="publishReceiptPanel" class="publishReceiptPanel" aria-label="灯下发布回执" hidden>
+          <div class="publishReceiptHead">
+            <strong id="publishReceiptTitle">灯下发布回执</strong>
+            <span id="publishStateBadge" class="publishStateBadge"></span>
+            <span id="publishNotCurrentBadge" class="staleBadge" hidden>发布的不是当前稿</span>
+            <span class="spacer"></span>
+            <button id="publishReconcileBtn" type="button" class="primary" hidden>查询远端状态</button>
+            <button id="publishCompleteBtn" type="button" class="primary" hidden>补办上架</button>
+            <button id="publishRefreshBtn" type="button" class="quiet" hidden>刷新状态</button>
+            <button id="publishGroupsBtn" type="button" class="quiet" hidden>改分组</button>
+            <button id="publishWithdrawBtn" type="button" class="danger quiet" hidden>撤回</button>
+          </div>
+          <div id="publishReceiptMeta" class="publishReceiptMeta"></div>
+          <p id="publishReceiptReason" class="publishReceiptReason" hidden></p>
+        </section>
+        <section id="typesetPanel" class="typesetPanel" aria-label="书稿试排结果与预览" hidden>
+          <div class="typesetPanelHead">
+            <strong id="typesetSummaryTitle">试排结果</strong>
+            <span id="typesetStaleBadge" class="staleBadge" hidden>不是这一稿的</span>
+            <span id="typesetFormatBadge" class="idTag" hidden></span>
+            <span class="spacer"></span>
+            <button id="typesetCloseBtn" type="button" class="quiet">收起</button>
+          </div>
+          <div id="typesetIssuesWrap" class="typesetIssuesWrap">
+            <div id="typesetIssuesList" class="typesetIssuesList" role="list" aria-label="试排问题清单"></div>
+          </div>
+          <div id="typesetPreviewWrap" class="typesetPreviewWrap" hidden>
+            <div class="typesetPreviewHead">
+              <span class="metaLabel">灯下排版只读预览</span>
+              <div id="typesetPreviewTabs" class="typesetPreviewTabs" role="tablist" aria-label="分卷预览切换"></div>
+            </div>
+            <div id="typesetPreviewBody" class="typesetPreviewBody" aria-label="排好书稿只读预览"></div>
+          </div>
+        </section>
         <div id="emptyManuscript" class="emptyPane" style="margin:auto">
           <p id="emptyManuscriptMessage">新建书稿，或在笔记本中点击「整理成书稿」生成独立副本。</p>
         </div>
@@ -147,6 +228,7 @@
 </div>
 <script>
 'use strict'
+/* @fragment-sanitizer.js */
 /* @provenance.js */
 /* @shiye.js */
 </script>

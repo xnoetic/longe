@@ -1,6 +1,10 @@
 /* W05/W06/W07 + D-32. Confirmation is visually and structurally outside the app iframe. */
 .bundleActions,.ownerRow,.ownerActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bundleActions {justify-content:center}
+.ownerBackground+.ownerBackground {padding-top:16px;border-top:1px solid var(--line)}
+.ownerBackground .ownerRow button {margin-left:auto}
+.ownerBackground .ownerCmd {margin:8px 0;max-height:12em;overflow:auto;overflow-wrap:anywhere}
+.ownerBackground .ownerNote {font-variant-numeric:tabular-nums}
 .ownerSheet {
   width:min(688px,calc(100vw - 64px));max-height:min(82dvh,680px);padding:0;border-radius:16px;
   color:var(--ink);background:var(--card,var(--paper));overflow:hidden

@@ -21,7 +21,6 @@
   padding:14px clamp(16px,4.8vw,80px);
 }
 #helpReader .helpBrand { padding:0;white-space:nowrap }
-.helpBrand img,.coverSeal img { image-rendering:pixelated }
 .coverTools { display:flex;align-items:center;gap:4px;color:var(--muted) }
 #coverMotion[aria-pressed=true] svg+svg,#coverMotion[aria-pressed=false] svg:first-child { display:none }
 #helpReader[data-view="intro"] #helpClose,#helpReader[data-view="intro"]:not(.embeddedHelp) #helpDetach { padding:0;width:44px }
@@ -102,9 +101,9 @@
   position:absolute;right:2%;top:-30px;display:grid;justify-items:center;pointer-events:none;
   transform-origin:50% 0
 }
-.coverSeal img { display:block;position:relative;width:clamp(60px,7.5cqi,78px);height:auto;margin-top:12px }
+.coverSeal img { display:block;position:relative;width:clamp(50px,6.2cqi,64px);height:auto;margin-top:16px }
 #helpReader.detachedHelp .coverSeal { top:-38px }
-#helpReader.detachedHelp .coverSeal img { width:clamp(74px,8vw,104px);margin-top:14px }
+#helpReader.detachedHelp .coverSeal img { width:clamp(62px,6.8vw,84px);margin-top:18px }
 .coverSeal::after {
   content:"";position:absolute;top:-3px;width:7px;height:7px;background:#c99645;
   border:1px solid #9c6a2e;border-radius:50%;box-shadow:inset 1px 1px #fff3cc
@@ -205,7 +204,7 @@
   #helpReader #coverDetails { margin-top:12px;min-height:44px }
   .coverSheet { padding:14px 18px }
   .coverSeal { top:-26px }
-  .coverSeal img { width:56px }
+  .coverSeal img { width:48px }
   #coverChart { margin:10px 0 }
   .coverOutput { min-height:4rem }
   .coverAction { margin-top:2px }
@@ -228,7 +227,7 @@
   #helpReader .coverChoices button { min-height:46px }
   .coverSheet { padding:22px 20px }
   .coverSeal { top:-34px }
-  .coverSeal img { width:68px }
+  .coverSeal img { width:56px }
   #coverChart { margin:19px 0 17px }
   .coverLandscape .coverSun { left:23% }
   #coverMotion,#helpReader[data-view="intro"] #helpClose,#coverSearch { flex:none }
@@ -244,7 +243,7 @@
   .coverSpread { padding-inline:14px }
   .coverSheet { padding-inline:14px }
   .coverSeal { right:-4px;top:-30px }
-  .coverSeal img { width:58px }
+  .coverSeal img { width:48px }
   .coverChoices { padding-left:4px }
   #helpReader .coverChoices button { padding-inline:10px }
   #helpReader #coverIntervals button { padding-inline:12px }

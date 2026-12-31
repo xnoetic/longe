@@ -17,6 +17,7 @@
 ### 拾页笔记
 
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
+- [355-shiye-twin-editor.md](355-shiye-twin-editor.md) — 双窗口验收切换同名笔记时重复读到同一份正文（#320 集成验收）
 
 ### Host / Terminal
 
@@ -37,6 +38,8 @@
 
 ### Host / Storage
 
+- [128-storage-recheck.md](128-storage-recheck.md) — 旧写满重复暂停，检查途中耗尽后回升又误解除暂停（#128）
+
 - [002-storage-cleanup-corrupt-session-and-settings-conflict.md](002-storage-cleanup-corrupt-session-and-settings-conflict.md) — 会话日志受损时清理误删附件与在用练习副本，且后台回收推进偏好修订号打断设置保存（#160 / PR #170）
 
 ### Host / NativeAOT
@@ -46,16 +49,33 @@
 ### Workbench / Agent
 
 - [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
+- [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）
+- [293-refused-field-scope.md](293-refused-field-scope.md) — 来源隔离、部分输出与推理档位固化（PR #293）
+- [275-turn-guard-boundaries.md](275-turn-guard-boundaries.md) — 工具完成、流式超时与换源边界（PR #295）
+- [273-reasoning-loop-period.md](273-reasoning-loop-period.md) — 推理段落内部的重复尾缀掩盖整段复读（PR #295）
 
 - [003-turn-check-interrupted-exit-zero-and-redraw-error.md](003-turn-check-interrupted-exit-zero-and-redraw-error.md) — 宿主中断后未闭合工具误报「均退出 0」与「只读」，无答复回合重绘核对卡抛 `NotFoundError`（PR #162）
 
+- [007-steer-draft-capacity.md](007-steer-draft-capacity.md) — 多条插话退回时超出草稿容量导致正文和附件被截断（PR #296）
+
 ### Workbench / UI
+
+- [313-lead-legion-json.md](313-lead-legion-json.md) — 主干切换 JSON 源生成后，协作请求无法读写（PR #313）
+
+- [274-advanced-settings-refresh.md](274-advanced-settings-refresh.md) — 后台刷新使高级设置折回（PR #295）
+- [147-workbench-focus-scroll.md](147-workbench-focus-scroll.md) — 异步刷新抢走左栏焦点、把阅读位置拉回底部（#147 / PR #324）
 
 - [087-interview-first-option.md](087-interview-first-option.md) — 紧凑窗访谈首个选项的反例被操作栏截断（D-87）
 
 - [004-workbench-esc-stop-swallowed-during-submit-settle.md](004-workbench-esc-stop-swallowed-during-submit-settle.md) — 停止按钮已可点但发送收尾标记仍为真时第一次 `Esc` 被吞，需按三次才能停止（PR #201）
+
+- [294-continue-draft-attachments.md](294-continue-draft-attachments.md) — 点击「继续」会带上未发送的草稿附件（PR #294）
+
+### Worker
+
+- [371-worker-a11-script-race.md](371-worker-a11-script-race.md) — A-11 的外部回合抢先取走无效标签工具调用（#294、#295）
 
 ### Memory / AgentCore
 

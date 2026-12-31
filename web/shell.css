@@ -596,7 +596,7 @@ dd .hint { display:block;color:var(--muted);font-size:var(--text-xs);margin-top:
   overflow:auto;overscroll-behavior:contain;
 }
 dialog { width:min(480px,calc(100% - 32px));max-height:min(82dvh,640px);padding:24px;border-radius:14px }
-#modal[open] { display:flex;flex-direction:column;overflow:hidden;max-height:min(86dvh,720px) }
+#modal[open] { display:flex;flex-direction:column;overflow:hidden;max-height:min(90dvh,780px) }
 #modal .dialogTop,#modal #dialogError,#modal #actions { flex:none }
 #modal #body { flex:1;min-height:0;overflow:auto;padding-bottom:4px }
 dialog::backdrop { background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px) }
@@ -618,6 +618,19 @@ summary::after {
 details[open]>summary::after { background-size:12px 1.5px,0 0 }
 details dl { margin-top:0 }
 #body dl { grid-template-columns:6.2em minmax(0,1fr) }
+#modal:has(.publishNoticeBox) #body dl { gap:7px 18px;margin:8px 0 }
+.publishSection { border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0;background:var(--surface,var(--paper)) }
+.publishSection legend { padding:0 6px;font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--muted) }
+.publishCheckList { display:flex;flex-direction:column;gap:7px;margin-top:4px }
+.publishCheckRow { display:flex;align-items:flex-start;gap:8px;font-size:var(--text-base);line-height:var(--leading-ui);cursor:pointer }
+.publishCheckRow input[type=checkbox] { margin-top:2px;flex:none;width:16px;height:16px;accent-color:var(--accent) }
+.publishNoticeBox { border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0 4px;background:var(--sunken,rgba(127,127,127,.06)) }
+.publishNoticeBox strong { display:block;margin-bottom:4px;font-size:var(--text-base) }
+.publishNoticeBox .points { margin:4px 0 8px 18px;padding:0;font-size:var(--text-sm);line-height:var(--leading-ui) }
+.publishNoticeAck { padding-top:8px;border-top:1px solid var(--line);font-weight:var(--weight-medium) }
+.publishFeedback { margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);font-size:var(--text-sm);line-height:var(--leading-ui) }
+.publishFeedback[hidden] { display:none }
+.publishFeedback.error { border-color:var(--danger,#b83a2d);color:var(--danger,#b83a2d);background:rgba(184,58,45,.07) }
 footer { margin-top:24px;padding-top:16px;border-top:1px solid var(--line);justify-content:flex-end;gap:8px;flex-wrap:wrap }
 footer:empty { display:none }
 .split { gap:8px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--line) }
@@ -652,7 +665,7 @@ footer:empty { display:none }
 
 /* D-29 + DESIGN.md (宣纸清琉 × 一体无框). One seamless hairline top bar with a persistent Host destination. */
 .brandName { display:flex;align-items:center;gap:8px;white-space:nowrap }
-.brandName svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;fill:initial }
+svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;fill:initial }
 #barBrand { display:none;position:relative;flex:none;font-weight:var(--weight-semibold);letter-spacing:0;font-size:var(--text-base);padding-inline:8px 14px }
 #barBrand::after { content:"";width:1px;height:16px;background:var(--line);position:absolute;right:0 }
 #workbar :is(#toggleNav,#toggleSide,#arrange,#openApps) svg,#rail #hideRail svg,#sideHead svg { width:16px;height:16px }

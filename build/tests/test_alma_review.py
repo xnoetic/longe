@@ -44,6 +44,22 @@ class AlmaReviewTests(unittest.TestCase):
             shutil.copy2(ROOT / "docs/alma-reference.md", temp_root / "docs/alma-reference.md")
             shutil.copy2(ROOT / "tests/alma/baselines.json", temp_root / "tests/alma/baselines.json")
             shutil.copy2(ROOT / "THIRD-PARTY-NOTICES.md", temp_root / "THIRD-PARTY-NOTICES.md")
+            baseline_file = temp_root / "tests/alma/baselines.json"
+            data = json.loads(baseline_file.read_text(encoding="utf-8"))
+            for row in data["files"]:
+                for target in row.get("portedTargets", []):
+                    self.assertTrue(REVIEW_ALMA.is_safe_rel_path(target))
+                    (temp_root / target).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / target, temp_root / target)
+            errors, _ = REVIEW_ALMA.check_ledger(temp_root)
+            self.assertEqual(errors, [])
+
+            # Include registered ports so only the deliberately damaged fixture fails.
+            manifest = json.loads((ROOT / "tests/alma/baselines.json").read_text(encoding="utf-8"))
+            for entry in manifest["files"]:
+                for target in entry["portedTargets"]:
+                    (temp_root / target).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / target, temp_root / target)
 
             # 1) Tampered blob SHA in docs/alma-reference.md must fail
             doc = temp_root / "docs/alma-reference.md"
@@ -75,8 +91,6 @@ class AlmaReviewTests(unittest.TestCase):
             # 3) Ported target missing MIT header must fail
             ported_file = temp_root / "tests/alma/ported_sample.txt"
             ported_file.write_text("// no attribution here\n", encoding="utf-8")
-            baseline_file = temp_root / "tests/alma/baselines.json"
-            data = json.loads(baseline_file.read_text(encoding="utf-8"))
             for row in data["files"]:
                 if row["path"] == "electron/refusedParamsFallback.ts":
                     row["portedTargets"] = ["tests/alma/ported_sample.txt"]

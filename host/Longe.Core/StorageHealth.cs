@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 
 namespace Longe.Core;
@@ -47,7 +48,7 @@ public static class StorageDecisions
     };
 
     public static State Probe(State s, StorageReading r) =>
-        s with { Seen = r, Latched = s.Latched || r == StorageReading.Exhausted };
+        r == StorageReading.Exhausted ? Full(s) with { Seen = r } : s with { Seen = r };
     public static State Full(State s) => s with { Latched = true, Faults = s.Faults + 1 };
     public static State Restart(bool kept) => new(kept, StorageReading.Unread, 0);
 
@@ -127,7 +128,7 @@ public sealed class StorageHealth : IAsyncDisposable
     // A rename needs no new data block, so the mark can still change on a full disk.
     internal const string ReadyMark = "storage-ready-v1", PausedMark = "storage-paused-v1";
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30), Fresh = TimeSpan.FromSeconds(5);
-    private const string Reported = "longe.storage.reported";
+    private readonly ConditionalWeakTable<Exception, Exception> reported = new();
     private readonly string home;
     private readonly IStorageVolume volume;
     private readonly TimeProvider time;
@@ -263,13 +264,15 @@ public sealed class StorageHealth : IAsyncDisposable
     /// </summary>
     public bool Report(Exception error, string domain)
     {
-        if (!IsFull(error)) return false;
+        var causes = FullCauses(error).ToArray();
+        if (causes.Length == 0) return false;
         lock (gate)
         {
             if (phase != CoordinatorPhase.Active) return true;
-            // One failure passes several layers on its way out. It is still one failure.
-            if (error.Data.Contains(Reported)) return true;
-            error.Data[Reported] = true;
+            // R-28. Wrappers can arrive after recovery. Remember every cause in a batch.
+            var fresh = false;
+            foreach (var cause in causes) fresh |= reported.TryAdd(cause, cause);
+            if (!fresh) return true;
             Publish(StorageDecisions.Full(state), null, false, "writeFailed", domain, "STORAGE_FULL");
         }
         return true;
@@ -277,17 +280,29 @@ public sealed class StorageHealth : IAsyncDisposable
 
     // ENOSPC is 28 on Linux and macOS. EDQUOT is 122 on Linux and 69 on macOS.
     // .NET keeps the raw errno in HResult, and Longe.LocalStorage wraps it in a Win32Exception.
-    public static bool IsFull(Exception? error)
+    public static bool IsFull(Exception? error) => FullCauses(error).Any();
+
+    private static IEnumerable<Exception> FullCauses(Exception? error)
     {
         var quota = OperatingSystem.IsMacOS() ? 69 : 122;
-        return error switch
+        Exception? innermost = null;
+        while (error != null)
         {
-            null => false,
-            AggregateException many => many.InnerExceptions.Any(IsFull),
-            Win32Exception native when native.NativeErrorCode == 28 || native.NativeErrorCode == quota => true,
-            IOException io when io.HResult == 28 || io.HResult == quota => true,
-            _ => IsFull(error.InnerException)
-        };
+            if (error is AggregateException many)
+            {
+                foreach (var cause in many.InnerExceptions.SelectMany(FullCauses))
+                {
+                    innermost = null;
+                    yield return cause;
+                }
+                break;
+            }
+            if (error is Win32Exception native && (native.NativeErrorCode == 28 || native.NativeErrorCode == quota) ||
+                error is IOException io && (io.HResult == 28 || io.HResult == quota))
+                innermost = error;
+            error = error.InnerException;
+        }
+        if (innermost != null) yield return innermost;
     }
 
     /// <summary>R-28. Only an explicit user action calls this. It never sends, retries or replays anything.</summary>
@@ -325,8 +340,6 @@ public sealed class StorageHealth : IAsyncDisposable
                 if (!fresherMeasurement)
                 {
                     if (check != StorageCheck.Failed) next = next with { Seen = state.Seen };
-                    // A newer reading found the disk exhausted while this check ran. The older check cannot clear it.
-                    if (state.Seen == StorageReading.Exhausted) next = next with { Latched = true };
                 }
                 var (reason, domain, code) = ProjectMetadata(was, next, fresherMeasurement ? reading : state.Seen, check);
                 Publish(next, measured, fresherMeasurement, reason, domain, code);

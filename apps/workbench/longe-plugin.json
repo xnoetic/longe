@@ -18,6 +18,51 @@
       "operations": [
         { "name": "offer", "effect": "write", "input": ["pointer", "label", "text", "question", "sensitivity", "guide"], "output": ["accepted", "reason"] }
       ]
+    },
+    {
+      "interface": "longe.workbench.models@1",
+      "operations": [
+        {
+          "name": "describeConfig",
+          "effect": "read",
+          "input": [],
+          "output": ["title", "summary", "providers"]
+        },
+        {
+          "name": "openPanel",
+          "effect": "read",
+          "input": ["section"],
+          "output": ["heading", "notice"]
+        }
+      ]
+    },
+    {
+      "interface": "longe.workbench.usage@1",
+      "operations": [
+        {
+          "name": "describeOverview",
+          "effect": "read",
+          "input": [],
+          "output": ["title", "summary", "items"]
+        },
+        {
+          "name": "openPanel",
+          "effect": "read",
+          "input": ["section"],
+          "output": ["heading", "notice"]
+        }
+      ]
+    },
+    {
+      "interface": "longe.workbench.terminal@1",
+      "operations": [
+        {
+          "name": "describeTerminal",
+          "effect": "read",
+          "input": [],
+          "output": ["title", "notice"]
+        }
+      ]
     }
   ],
   "consumes": [
@@ -51,6 +96,29 @@
         "apply"
       ],
       "providers": "many"
+    },
+    {
+      "interface": "longe.workbench.models@1",
+      "scope": [
+        "describeConfig",
+        "openPanel"
+      ],
+      "providers": "one"
+    },
+    {
+      "interface": "longe.workbench.usage@1",
+      "scope": [
+        "describeOverview",
+        "openPanel"
+      ],
+      "providers": "one"
+    },
+    {
+      "interface": "longe.workbench.terminal@1",
+      "scope": [
+        "describeTerminal"
+      ],
+      "providers": "one"
     }
   ]
 }

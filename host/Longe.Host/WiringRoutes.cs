@@ -30,6 +30,8 @@ internal static class WiringRoutes
         }
 
         app.MapGet("/api/wiring", () => Results.Json(center.WiringState(), HostJsonContext.Strict.WiringView));
+        // M5 #135, R-90..R-93. Read-only ownership view of the three workbench modules.
+        app.MapGet("/api/workbench/modules", () => Results.Json(center.WorkbenchModules(), HostJsonContext.Strict.WorkbenchModulesView));
         // R-30. Only the owner's own window. lg can read a wiring and never make one.
         app.MapPost("/api/wiring/confirm", (WiringChange input,HttpRequest request) =>
         {

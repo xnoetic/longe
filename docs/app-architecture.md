@@ -29,17 +29,14 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | Longe 对应用的整体约定 | Longe | 一个契约版本范围，写成 `>=下界 <上界`，不跨主版本（D-53、D-62） | 清单声明所需能力，安装时确认 |
 | 接口 | 一款应用，或 Longe 自己 | 每个接口各带主版本，名字写成 `<前缀>.<名字>@<主版本>` | 接线，见下 |
 
-应用自己开放的接口用自己的包 ID 作前缀，不用等 Longe 发版。`longe.` 前缀只给已经有两个以上真实使用方的接口，现已正式登记于 `Admission.Interfaces`：
+应用自己开放的接口用自己的包 ID 作前缀，不用等 Longe 发版（例如 M15 交材料接口 `ai.longe.workbench.ask@1`，操作 `offer`，因目前只有灯下阅读应用一个使用方，沿用工作台包 ID 前缀，见[交材料流转](../docs-site/content/flows/offer-material.md)）。`longe.` 前缀原则上只给已经有两个以上真实使用方的接口，现已正式登记于 `Admission.Interfaces`：
 
-| 接口名 | 操作与效果 | 使用方与说明 |
+| 接口名 | 操作与效果 | 规则、流转与说明 |
 | --- | --- | --- |
-| `longe.resource.read@1` | `listContainers`、`listItems`、`readContainer`、`readItem`（均为只读 `read`） | 供工作台等应用经宿主单本授权与一次性回执按需读取外部资料（M6 #136、#332） |
-| `longe.note.capture@1` | `capture`（写 `write`） | 供工作台（#333）与灯下应用（#337）向笔记应用收进条目，按宿主注入的 `callerIdentity` 与来源书目键归类与去重 |
-
-目前由 Longe 正式登记的 `longe.` 接口有两项：
-
-- `longe.resource.read@1`（操作 `listContainers`、`listItems`、`readContainer`、`readItem`，全只读）：用于按资源单本只读授权与双链引用。
-- `longe.resource.write@1`（操作 `propose`、`apply`，仅支持修改已有条目与新增条目，禁止删除）：与只读接口分开，用于 Agent 写入提议与宿主受信差异卡逐次确认（#338）。**单提供方例外**：M15 阶段仅拾页笔记一方提供该接口，尚不满足「两个以上真实使用方」的一般门槛；仍采用 `longe.` 前缀，是因为它与 `longe.resource.read@1` 成对出现、且由 Longe 宿主自身在不认具体应用的受信界面中绘制差异卡并强制校验一次性落盘回执。
+| `longe.resource.read@1` | `listContainers`、`listItems`、`readContainer`、`readItem`（支持可选 Unicode 码点范围）及可选 `search`（均为只读 `read`） | 供工作台等应用经宿主单本授权与一次性回执按需检索与分段读取外部资料（M6 #136、M15 #336，[宿主 S-54](../semantics/host/progress.md)、[拾页 R-3、R-6](../semantics/shiye/03-rules.md)、[工作台 R-54](../semantics/workbench/03-rules.md)） |
+| `longe.note.capture@1` | `capture`（写 `write`） | 供工作台（#333）与灯下应用（#337）向笔记应用收进问答与划线，按宿主注入的 `callerIdentity` 与来源书目键归类与去重（[拾页 R-11 至 R-13、R-19 至 R-20](../semantics/shiye/03-rules.md)、[工作台 R-61](../semantics/workbench/03-rules.md)，见[收进笔记流转](../docs-site/content/flows/note-capture.md)） |
+| `longe.resource.write@1` | `propose`、`apply`（写 `write`，仅支持修改已有条目与新增条目，禁止删除） | 与只读接口分开，用于 Agent 写入提议与宿主受信差异卡逐次确认（#338，[拾页 R-14 至 R-15](../semantics/shiye/03-rules.md)、[工作台 R-60](../semantics/workbench/03-rules.md)，见[差异写入流转](../docs-site/content/flows/diff-write.md)）。**单提供方例外**：M15 阶段仅拾页笔记一方提供该接口，尚不满足「两个以上真实使用方」的一般门槛；仍采用 `longe.` 前缀，是因为它与 `longe.resource.read@1` 成对出现、且由 Longe 宿主自身在不认具体应用的受信界面中绘制差异卡并强制校验一次性落盘回执 |
+| `longe.workbench.models@1`、`longe.workbench.usage@1` | 模型配置与用量面板接替接口 | M5（#135，[宿主 R-90 至 R-93](../semantics/host/03-rules.md)、[工作台 R-64](../semantics/workbench/03-rules.md)）允许别的应用接替界面与配置；终端（`longe.workbench.terminal@1`）仍按宿主 R-91 与工作台 R-23 硬拒绝接替 |
 
 ### 2.2 接线
 
@@ -99,7 +96,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 
 工作进程用 Longe Host 正在用的那一份 .NET 运行时，应用包里只放托管程序集（[D-99](../semantics/decisions.md)）。怎样拉起、停下、答复和导出，见[宿主规则](../semantics/host/03-rules.md) R-37 至 R-43。
 
-应用包 512 KiB 的上限要提高，仍由打包器合成一个文档，隔离方式不变。工作进程的程序另成一份归档，有自己的上限，不占这 512 KiB。按路径取文件的多文件包等有真实需求再开。
+应用包的页面和清单解压后合计最多 1 MiB，压缩归档最多 512 KiB，仍由打包器合成一个文档，隔离方式不变。原来两者同为 512 KiB；到 #313 时随附工作台解压后已超过 512 KiB，归档约 160 KiB。归档上限不变，安装请求（1 MiB）和应用档案的上限就不用改。工作进程的程序另成一份归档，有自己的上限，不占这里的额度。按路径取文件的多文件包等有真实需求再开。
 
 ### 3.2 Longe Agent 的引擎
 
@@ -117,7 +114,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 
 ### 3.4 清单
 
-清单字段是封闭的（D-51、D-61）。在原有字段上已陆续纳入契约版本范围与依赖（R-14、R-16）、接口声明（`provides`、`consumes`、`supersedes`，R-29）、随附应用工作进程（`worker`，R-37）、联网目的地（`network`，R-77，M15-3 / #330）以及远端账户槽位（`accounts`，R-82，D-118、D-119 / #331）；不保留 `api` 1、2 的写法，不用 `minHostVersion` 和 `dataSchemaVersion`。贡献的界面位置与 M5 静态密钥槽位等尚未落地的字段仍按不认识的字段拒绝，待各自能力落地时逐项加进准入。试验接口单列在 `experimental` 字段，开发者模式关着时必须为空（D-64）。所有字段的封闭写法与升级变宽规则以[宿主语义包](../semantics/host/03-rules.md)为准。
+清单字段是封闭的（D-51、D-61）。在原有字段上已陆续纳入契约版本范围与依赖（R-14、R-16）、接口声明（`provides`、`consumes`、`supersedes`，R-29）、随附应用工作进程（`worker`，R-37）、联网目的地（`network`，含「要确认」路径 `requiresConfirmation` 与发布须知 `confirmNotice`，R-77、R-95，M15 #330/#340）以及远端账户槽位（`accounts`，R-82，D-118、D-119 / #331）；不保留 `api` 1、2 的写法，不用 `minHostVersion` 和 `dataSchemaVersion`。贡献的界面位置与 M5 静态密钥槽位等尚未落地的字段仍按不认识的字段拒绝，待各自能力落地时逐项加进准入。试验接口单列在 `experimental` 字段，开发者模式关着时必须为空（D-64）。所有字段的封闭写法、作者示例与升级变宽规则以[宿主语义包](../semantics/host/03-rules.md)和[本机应用包](local-package.md)为准。
 
 ## 4. 钩子、门禁和界面扩展
 
@@ -210,7 +207,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 
 接替的只是界面和配置（所有者选定，D-71 第三点）：
 
-- 接替的应用决定怎么配、怎么显示，拿不到密钥原文。密钥仍只在 Longe 自己的窗口里录，请求由 Longe 代发。按 M15-3（D-116、D-118、D-119，#330、#331），应用代发请求分两级：一级为不带凭据的声明式目的地代发（清单 `network` + 页面桥 `window.Longe.request`，宿主 R-77 至 R-81 已落地，仅 HTTPS、不跟随重定向、单次直连/系统代理决策、独立无 cookie 通道、1 MiB / 30 秒 / 60 次每分钟上限与生命周期在途取消）；二级远端账户槽位在其上叠加（清单 `accounts` + 受信登录与「账户」页 + 盲注入与防回显，宿主 R-82 至 R-86 已落地）。按 D-118 第四项，M5 静态模型密钥不并入远端账户槽位，共用盲注入代发底座但录入与管理分开，模型配置和用量的替换应用待 M5 静态密钥槽位落地后接通。
+- 接替的应用决定怎么配、怎么显示，拿不到密钥原文。密钥仍只在 Longe 自己的窗口里录，请求由 Longe 代发。按 M15（D-116、D-118、D-119，#330、#331、#340），应用代发请求与对外发布分三层守卫：一级为不带凭据的声明式目的地代发（清单 `network` + 页面桥 `window.Longe.request`，[宿主 R-77 至 R-81](../semantics/host/03-rules.md) 已落地，仅 HTTPS、不跟随重定向、单次直连/系统代理决策、独立无 cookie 通道、1 MiB / 30 秒 / 60 次每分钟上限与生命周期在途取消）；二级远端账户槽位在其上叠加（清单 `accounts` + 受信登录与「账户」页 + 受众隔离短效令牌盲注入与防回显，[宿主 R-82 至 R-86](../semantics/host/03-rules.md) 已落地）；三级「要确认」路径门禁在清单中标注 `requiresConfirmation` 与 `confirmNotice`，硬拒绝普通 `request` 并强制走通用受信确认、一次性消费与结果不明先查再决定（[宿主 R-95 至 R-97](../semantics/host/03-rules.md)，见[发布流转](../docs-site/content/flows/publish.md)与[本机应用包](local-package.md)）。按 D-118 第四项，M5 静态模型密钥不并入远端账户槽位，共用盲注入代发底座但录入与管理分开，模型配置和用量的替换应用待 M5 静态密钥槽位落地后接通。
 - 终端先不开放接替。它一被接替，那款应用就能看到口令和用户打印出来的密钥，还能往里送命令。
 - 录密钥（工作台 R-8）、看用量（工作台 R-33）、看终端和键入（工作台 R-23）的规则都不改，工作台自带的三块照旧在 Longe 的受信页面里。
 
@@ -263,6 +260,8 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | M11 | 统一记忆系统 | 将记忆内核下沉至 `Longe.Agent.Core` 同时服务桌面工作台与服务端 Worker：桌面全局/项目硬隔离、服务端分区隔离、逐字直存加「建议记住」待确认双轨写入、缓存友好按轮召回与安全优先回放、零依赖词法与过往会话检索、水位单调保守整理及可选受控向量开关（D-102，[统一记忆系统设计](memory-system.md)） | M2 工作台与 M10 的 `Longe.Agent.Core` 端口，可与 M4 至 M9 并行推进 |
 | M12 | 原生桌面外壳、二期 NativeAOT 与性能基线 | macOS 原生薄外壳（Swift/AppKit + WKWebView + Sparkle 2，D-76、D-77、D-99）、PR-0 桌面 `.events` 与 M11/Worker SQLite `EXPLAIN QUERY PLAN` 门禁、二期无 JIT NativeAOT 绞杀者渐进迁移（保留 D-99 工作进程最小运行时）与全路由契约覆盖表（[桌面客户端规划](desktop-app-plan.md)） | M1 至 M3 宿主与窗口语义；开工前先结案第 9 节未决项，发行上传另行授权（D-21） |
 | M13 | 团队主机与端到端远程接入 | 规划里程碑：小团队「草稿不出机」团队主机（单向连接、显式提交与本机 snippet 脱敏物化、多写者 CAS 槽位、团队 Agent 策略）、`≥ 128-bit` 零知识端到端加密中继 `relayE2E` 及个人桌面远端隧道准入与能力收窄边界（[#247](https://github.com/xnoetic/longe/issues/247)），衔接 M10 桌面远端接入 | M4 双链指针引用、M2 状态账本与 M11 记忆隔离；动代码前须所有者正式裁定（D-xx）并完成 Lean 先证 |
+| M14 | 选择性对齐 DeepSeek Harness v0.4 | 围绕项目工具边界、受限命令沙箱、命令进程生命周期、上下文计量与压缩、稳定提示前缀及受控网页抓取的选择性对齐（[#305](https://github.com/xnoetic/longe/issues/305)，D-115） | M2 工作台核心引擎与四档权限 |
+| M15 | 灯下联动：读书、笔记与书稿发布 | 声明式应用联网、远端账户槽位、拾页工作进程与书稿容器、收进笔记、交材料、搜索与分段读、划线自动收、差异写入、按文件代发试排、随附「灯下排版」技能及通用对外发布受信确认（[#328](https://github.com/xnoetic/longe/issues/328)，D-116 至 D-119，[灯下联动规划](dengxia-linkage.md)） | M4 接线与准入、M6 拾页单本授权、M8 工作进程与技能库 |
 
 ```mermaid
 flowchart LR

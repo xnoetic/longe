@@ -36,6 +36,11 @@ const SEARCH_CATALOG = [
   { id: 'rail-sorting', tab: 'general', title: '会话排序方式', section: '会话列表', keywords: '排序 最近更新 创建时间 手动 拖动' },
   { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
   { id: 'session-tags', tab: 'general', title: '会话标签管理', section: '会话标签', keywords: '标签 分组 会话组 首选 tag group 排序 重命名 删除' },
+  { id: 'guard-repeated-call', tab: 'general', title: '同调用同结果退化守卫阈值', section: '高级设置 · 回合退化守卫', keywords: '高级 退化 守卫 空转 重复调用 20 loop guard repeated' },
+  { id: 'guard-reasoning-span', tab: 'general', title: '推理逐字复读跨度阈值', section: '高级设置 · 回合退化守卫', keywords: '高级 退化 守卫 推理 复读 4000 reasoning loop' },
+  { id: 'guard-runaway-args', tab: 'general', title: '工具参数失控尾部窗口', section: '高级设置 · 回合退化守卫', keywords: '高级 退化 守卫 参数 失控 重复 16384 runaway args' },
+  { id: 'stream-idle-timeout', tab: 'general', title: '流式基础静默超时（秒）', section: '高级设置 · 流式静默看门狗', keywords: '高级 流式 静默 看门狗 超时 60 推理 240 stream idle watchdog timeout' },
+  { id: 'stream-absolute-timeout', tab: 'general', title: '单次流式后备上限（分钟）', section: '高级设置 · 流式静默看门狗', keywords: '高级 流式 后备 上限 60 分钟 长回答 stream absolute timeout' },
   { id: 'theme-mode', tab: 'appearance', title: '主题模式（浅色 / 深色 / 跟随系统）', section: '主题模式', keywords: '深色 浅色 暗黑 夜间 日间 跟随系统 宣纸清琉 月夜青墨 dark light system theme' },
   { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
   { id: 'show-solar-term-name', tab: 'appearance', title: '显示节气名称', section: '二十四节气画景', keywords: '左上角 二十四节气 节气名称 转盘 solar term' },
@@ -73,7 +78,7 @@ const SEARCH_CATALOG = [
   { id: 'storage', tab: 'about', title: '存储健康', section: '存储健康', keywords: '磁盘 硬盘 空间 存储 已满 写满 暂停 重新检查 disk storage' },
   { id: 'storage-cleanup', tab: 'about', title: '存储清理与体检', section: '存储清理与体检', keywords: '清理 磁盘 空间 产物 缓存 释放 体检 自动回收 cleanup audit artifacts' },
   { id: 'rearview', tab: 'about', title: '倒后镜诊断快照', section: '倒后镜诊断快照', keywords: '倒后镜 足迹 诊断 导出 快照 排查 rearview freeze' },
-  { id: 'about-runtime', tab: 'about', title: '运行状态与宿主服务', section: '运行状态', keywords: '运行状态 宿主 服务 插件 实例 刷新 健康 health runtime' }
+  { id: 'about-runtime', tab: 'about', title: '运行状态与宿主服务', section: '运行状态', keywords: '运行状态 宿主 服务 插件 实例 刷新 健康 命令执行环境 命令解释器 搜索路径 health runtime shell PATH' }
 ]
 
 const HOST_SERVICES = {
@@ -244,6 +249,9 @@ export function createSettingsPage(ctx) {
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
+  let advancedOpen = false
+  let advancedNotice = ''
+  let advancedNoticeBad = false
   let orgTagMessage = ''
   let orgTagMessageBad = false
   let orgTagBusy = false
@@ -258,6 +266,10 @@ export function createSettingsPage(ctx) {
   let pendingModelsSession = null // { resolve, focus } when opened from composer authority picker
   let usageHandle = null
   let usageLeaseKey = ''
+  let activeModuleView = null
+  let moduleViewEpoch = 0
+  let renderedProvidersModKey = ''
+  let renderedUsageModKey = ''
   let terminalConfig = null
   let terminalLoading = false
   let terminalPending = 0
@@ -268,6 +280,8 @@ export function createSettingsPage(ctx) {
   let healthInfo = null
   let healthPhase = 'idle'
   let runtimeReloading = false
+  let commandInfo = null, commandPending = false
+  const expandedPaths = new Set()
   let usageSummary = null
 
   // Build static Cindy-style shell inside #settingsPage
@@ -456,6 +470,11 @@ export function createSettingsPage(ctx) {
       if (!isOpen || activeTab !== entry.tab) return
       const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
       if (!target) return
+      const fold = target.closest('details')
+      if (fold) {
+        fold.open = true
+        if (fold.classList.contains('spAdvancedFold')) advancedOpen = true
+      }
       target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       target.classList.add('spHighlight')
       clearTimeout(highlightTimer)
@@ -568,18 +587,30 @@ export function createSettingsPage(ctx) {
     }
   }
 
+  function closeActiveModuleView() {
+    moduleViewEpoch++
+    const current = activeModuleView
+    activeModuleView = null
+    if (current?.viewId) ctx.closeModuleView?.(current.viewId)
+  }
+
   function unmountHeavyTabs(keepTab = null) {
     if (keepTab !== 'providers' && providersHandle) {
       const h = providersHandle
       providersHandle = null
       providersLeaseKey = ''
+      renderedProvidersModKey = ''
       h.close(true)
     }
     if (keepTab !== 'usage' && usageHandle) {
       const h = usageHandle
       usageHandle = null
       usageLeaseKey = ''
+      renderedUsageModKey = ''
       h.close()
+    }
+    if (activeModuleView && (keepTab !== (activeModuleView.kind === 'models' ? 'providers' : 'usage'))) {
+      closeActiveModuleView()
     }
     if (keepTab !== 'help' && isEmbeddedHelpOpen()) {
       unmountEmbeddedHelp()
@@ -747,12 +778,218 @@ export function createSettingsPage(ctx) {
       count: orgState?.tags?.length ?? 0
     })
 
+    // 5. D-108 (#273, #274). Advanced settings: turn degeneration guards (raise-only, never disableable) + stream watchdog.
+    const GUARD_DEFAULTS = {
+      repeatedCallThreshold: 20,
+      reasoningLoopMinSpan: 4000,
+      runawayArgsWindow: 16384,
+      streamIdleTimeoutSeconds: 60,
+      streamAbsoluteTimeoutMinutes: 60
+    }
+    const curRepeated = Math.max(GUARD_DEFAULTS.repeatedCallThreshold, Number(prefs.repeatedCallThreshold) || GUARD_DEFAULTS.repeatedCallThreshold)
+    const curReasoning = Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, Number(prefs.reasoningLoopMinSpan) || GUARD_DEFAULTS.reasoningLoopMinSpan)
+    const curRunaway = Math.max(GUARD_DEFAULTS.runawayArgsWindow, Number(prefs.runawayArgsWindow) || GUARD_DEFAULTS.runawayArgsWindow)
+    const curIdle = Number(prefs.streamIdleTimeoutSeconds) || GUARD_DEFAULTS.streamIdleTimeoutSeconds
+    const curAbsolute = Number(prefs.streamAbsoluteTimeoutMinutes) || GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
+    const keepaliveSecs = Math.max(10, Math.min(Math.max(10, curIdle - 5), Math.floor(curIdle / 2)))
+
+    function numField({ id, label, value, min, max, step = 1, unit, floorOnly = false, onCommit }) {
+      const wrap = node('div', null, 'spNumField')
+      const input = node('input', null, 'uiInput spNumInput')
+      input.type = 'text'
+      input.id = id
+      input.inputMode = 'numeric'
+      input.pattern = '[0-9]*'
+      input.autocomplete = 'off'
+      input.value = String(value)
+      input.setAttribute('role', 'spinbutton')
+      input.setAttribute('aria-label', label)
+      input.setAttribute('aria-valuemin', String(min))
+      input.setAttribute('aria-valuemax', String(max))
+      input.setAttribute('aria-valuenow', String(value))
+      let arrowDirty = false
+      const commit = () => {
+        arrowDirty = false
+        const text = input.value.trim()
+        const raw = /^\d+$/.test(text) ? Number(text) : NaN
+        if (!Number.isInteger(raw)) {
+          input.value = String(value)
+          input.setAttribute('aria-valuenow', String(value))
+          advancedNotice = `${label}须填写整数。`
+          advancedNoticeBad = true
+          if (isOpen && activeTab === 'general') renderActiveTab()
+          return
+        }
+        if (raw < min || raw > max) {
+          input.value = String(value)
+          input.setAttribute('aria-valuenow', String(value))
+          advancedNotice = floorOnly
+            ? `${label}不可低于默认值 ${min}（最大 ${max}），且不可关闭。`
+            : `${label}须在 ${min} 至 ${max} ${unit}之间。`
+          advancedNoticeBad = true
+          if (isOpen && activeTab === 'general') renderActiveTab()
+          return
+        }
+        if (raw === value) return
+        advancedNotice = ''
+        advancedNoticeBad = false
+        onCommit(raw)
+      }
+      input.addEventListener('change', commit)
+      input.addEventListener('blur', () => { if (arrowDirty) commit() })
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) {
+          e.preventDefault()
+          input.blur()
+        } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.isComposing) {
+          e.preventDefault()
+          const cur = /^\d+$/.test(input.value.trim()) ? Number(input.value.trim()) : value
+          const next = Math.max(min, Math.min(max, cur + (e.key === 'ArrowUp' ? step : -step)))
+          input.value = String(next)
+          input.setAttribute('aria-valuenow', String(next))
+          arrowDirty = next !== value
+        }
+      })
+      wrap.append(input, node('span', unit, 'spNumUnit'))
+      return wrap
+    }
+
+    const atGuardDefaults =
+      curRepeated === GUARD_DEFAULTS.repeatedCallThreshold &&
+      curReasoning === GUARD_DEFAULTS.reasoningLoopMinSpan &&
+      curRunaway === GUARD_DEFAULTS.runawayArgsWindow &&
+      curIdle === GUARD_DEFAULTS.streamIdleTimeoutSeconds &&
+      curAbsolute === GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
+
+    const resetAdvBtn = actionBtn('恢复默认', () => {
+      advancedNotice = ''
+      advancedNoticeBad = false
+      savePref({ ...GUARD_DEFAULTS }, '已恢复高级设置的默认阈值。')
+    }, 'secondary', null, 'resetAdvancedGuards')
+    resetAdvBtn.disabled = atGuardDefaults
+
+    const advFold = node('details', null, 'spAdvancedFold')
+    advFold.id = 'advancedSettingsFold'
+    // A host refresh can replace the fold before its asynchronous toggle event.
+    advancedOpen = contentEl.querySelector('#advancedSettingsFold')?.open ?? advancedOpen
+    advFold.open = advancedOpen
+    advFold.addEventListener('toggle', () => {
+      if (advFold.isConnected) advancedOpen = advFold.open
+    })
+
+    const advSummary = node('summary', null, 'spAdvancedSummary')
+    const advSumText = node('div', null, 'spRowText')
+    advSumText.append(
+      node('span', '高级设置', 'spRowTitle'),
+      node('span', '回合退化守卫与流式静默看门狗', 'spRowHint')
+    )
+    advSummary.append(advSumText)
+
+    const advBody = node('div', null, 'spAdvancedBody')
+    advBody.append(
+      node('div', '回合退化守卫（不可关闭，仅允许调高；完全访问下同样生效）', 'spAdvSubhead'),
+      row({
+        id: 'guard-repeated-call',
+        title: '同调用同结果次数阈值',
+        hint: `默认 ${GUARD_DEFAULTS.repeatedCallThreshold} 次（20–200 次）。连续以相同参数调用同一工具并得到相同结果时停下。`,
+        control: numField({
+          id: 'guardRepeatedCallInput',
+          label: '同调用同结果次数阈值',
+          value: curRepeated,
+          min: GUARD_DEFAULTS.repeatedCallThreshold,
+          max: 200,
+          step: 1,
+          unit: '次',
+          floorOnly: true,
+          onCommit: v => savePref({ repeatedCallThreshold: Math.max(GUARD_DEFAULTS.repeatedCallThreshold, v) }, '已保存同调用同结果阈值。')
+        })
+      }),
+      row({
+        id: 'guard-reasoning-span',
+        title: '推理逐字复读最小跨度',
+        hint: `默认 ${GUARD_DEFAULTS.reasoningLoopMinSpan} 字符（4000–32000 字符）。仅认尾部逐字重复且至少 4 遍，换说法不误伤。`,
+        control: numField({
+          id: 'guardReasoningSpanInput',
+          label: '推理逐字复读最小跨度',
+          value: curReasoning,
+          min: GUARD_DEFAULTS.reasoningLoopMinSpan,
+          max: 32000,
+          step: 500,
+          unit: '字符',
+          floorOnly: true,
+          onCommit: v => savePref({ reasoningLoopMinSpan: Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, v) }, '已保存推理复读跨度阈值。')
+        })
+      }),
+      row({
+        id: 'guard-runaway-args',
+        title: '工具参数失控尾部窗口',
+        hint: `默认 ${GUARD_DEFAULTS.runawayArgsWindow} 字符（16384–131072 字符）。尾部完全由长度 ≤256 字符单元重复构成时取消流。`,
+        control: numField({
+          id: 'guardRunawayArgsInput',
+          label: '工具参数失控尾部窗口',
+          value: curRunaway,
+          min: GUARD_DEFAULTS.runawayArgsWindow,
+          max: 131072,
+          step: 1024,
+          unit: '字符',
+          floorOnly: true,
+          onCommit: v => savePref({ runawayArgsWindow: Math.max(GUARD_DEFAULTS.runawayArgsWindow, v) }, '已保存参数失控窗口阈值。')
+        })
+      }),
+      node('div', '流式静默看门狗', 'spAdvSubhead'),
+      row({
+        id: 'stream-idle-timeout',
+        title: '基础分片静默阈值',
+        hint: `默认 60 秒（安全范围 15–600 秒）。开启推理自动 4 倍（当前 ${curIdle * 4} 秒）；见过保活后全静默按 ${keepaliveSecs} 秒判死连接。`,
+        control: numField({
+          id: 'streamIdleTimeoutInput',
+          label: '基础分片静默阈值',
+          value: curIdle,
+          min: 15,
+          max: 600,
+          step: 5,
+          unit: '秒',
+          onCommit: v => savePref({ streamIdleTimeoutSeconds: v }, '已保存流式基础静默阈值。')
+        })
+      }),
+      row({
+        id: 'stream-absolute-timeout',
+        title: '单次流式后备上限',
+        hint: '默认 60 分钟（安全范围 15–240 分钟）。持续收到数据分片的长回答在上限内不会被掐断。',
+        control: numField({
+          id: 'streamAbsoluteTimeoutInput',
+          label: '单次流式后备上限',
+          value: curAbsolute,
+          min: 15,
+          max: 240,
+          step: 5,
+          unit: '分钟',
+          onCommit: v => savePref({ streamAbsoluteTimeoutMinutes: v }, '已保存单次流式后备上限。')
+        })
+      })
+    )
+    if (advancedNotice) {
+      const note = node('p', advancedNotice, 'spStatusNote' + (advancedNoticeBad ? ' bad' : ''))
+      note.id = 'advancedSettingsNotice'
+      note.setAttribute('role', advancedNoticeBad ? 'alert' : 'status')
+      advBody.append(note)
+    }
+    const advFoot = node('div', null, 'spAdvFoot')
+    advFoot.append(
+      node('span', '修改将在下一轮请求生效。', 'spRowHint'),
+      resetAdvBtn
+    )
+    advBody.append(advFoot)
+    advFold.append(advSummary, advBody)
+    const advSection = section('', card(advFold))
+
     contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入、会话列表、会话标签与用户级指令偏好。所有改动立即保存到本机配置。'),
+      pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
       inputSection,
       railSection,
       tagsSection,
-      instrSection
+      instrSection,
+      advSection
     )
   }
 
@@ -1129,7 +1366,113 @@ export function createSettingsPage(ctx) {
     )
   }
 
+  function moduleKeyOf(mod) {
+    if (!mod) return ''
+    return [mod.status, mod.own ? 'own' : 'ext', mod.provider?.key || '', mod.idle?.key || '', mod.consentSerial ?? '', mod.moduleEpoch ?? 0].join(':')
+  }
+
+  function makeFallbackBanner(kind, mod) {
+    const label = kind === 'models' ? '模型配置' : '用量与额度'
+    const banner = node('div', null, 'spModuleBanner')
+    const copy = node('div', null, 'spModuleBannerCopy')
+    const extra = kind === 'models' ? ' 请回到会话重新选择模型。' : ''
+    copy.append(
+      node('strong', '已自动回到工作台自带的「' + label + '」'),
+      node('p', '接替应用「' + mod.idle.name + '」已停用或需修复。原有设置与密钥仍保存在工作台。' + extra)
+    )
+    banner.append(copy, actionBtn('管理接线', () => selectTab('apps'), 'secondary'))
+    return banner
+  }
+
+  function renderModuleReplacement(kind, mod) {
+    const tabId = kind === 'models' ? 'providers' : 'usage'
+    const label = kind === 'models' ? '模型配置' : '用量与额度'
+    const pageTitle = kind === 'models' ? '模型提供方' : '用量与额度'
+    const modKey = moduleKeyOf(mod)
+    if (activeModuleView?.kind === kind && activeModuleView.modKey === modKey) return
+    unmountHeavyTabs(null)
+    if (kind === 'models') renderedProvidersModKey = modKey
+    else renderedUsageModKey = modKey
+
+    const banner = node('div', null, 'spModuleBanner')
+    const copy = node('div', null, 'spModuleBannerCopy')
+    const providerName = mod.provider?.name || '接替应用'
+    copy.append(
+      node('strong', '「' + label + '」当前由「' + providerName + '」接替'),
+      node('p', '原有设置与密钥仅保存在工作台。停用或卸载接替应用后，自动换回自带界面。')
+    )
+    const actions = node('div', null, 'spModuleBannerActions')
+    if (mod.status === 'stopped' && mod.provider?.key) {
+      actions.append(actionBtn('打开接替应用', () => {
+        close()
+        ctx.openAppByKey?.(mod.provider.key)
+      }, 'secondary'))
+    }
+    actions.append(actionBtn('管理接线', () => selectTab('apps'), 'secondary'))
+    banner.append(copy, actions)
+
+    const slot = node('div', null, 'spModuleSlot')
+    slot.dataset.moduleSlot = kind
+    slot.dataset.moduleStatus = mod.status
+
+    if (mod.status !== 'replaced' || !mod.provider?.key || !ctx.openModuleView) {
+      const box = node('div', null, 'spEmptyState')
+      const iconBox = node('div', null, 'spEmptyIcon')
+      iconBox.append(svgUse(kind === 'models' ? 'models' : 'usage'))
+      box.append(
+        iconBox,
+        node('h3', mod.status === 'reconfirm' ? '接线正在等待重新确认' : '接替应用「' + providerName + '」当前未打开'),
+        node('p', mod.status === 'reconfirm'
+          ? '请在「应用管理」中核对并重新确认接线，或换回工作台自带模块。'
+          : '打开「' + providerName + '」页面即可显示其界面，也可随时在「应用管理」换回工作台自带。')
+      )
+      slot.replaceChildren(box)
+      contentEl.replaceChildren(pageHeader(pageTitle), banner, slot)
+      return
+    }
+
+    const loading = node('p', '正在加载接替应用视图…', 'spInfoValue muted')
+    slot.replaceChildren(loading)
+    contentEl.replaceChildren(pageHeader(pageTitle), banner, slot)
+
+    const turn = ++moduleViewEpoch
+    ctx.openModuleView({
+      kind,
+      providerKey: mod.provider.key,
+      hostAppKey: mod.hostAppKey,
+      consentSerial: mod.consentSerial
+    }).then(opened => {
+      if (turn !== moduleViewEpoch || !isOpen || activeTab !== tabId) {
+        if (opened?.viewId) ctx.closeModuleView?.(opened.viewId)
+        return
+      }
+      activeModuleView = { viewId: opened.viewId, kind, modKey }
+      const frame = document.createElement('iframe')
+      frame.className = 'spModuleFrame'
+      frame.title = providerName + ' · ' + label
+      // D-71 point 8, R-93. Strictly opaque sandbox without allow-same-origin, Host API, or secrets.
+      frame.setAttribute('sandbox', 'allow-scripts')
+      frame.setAttribute('referrerpolicy', 'no-referrer')
+      frame.dataset.moduleViewId = opened.viewId
+      frame.dataset.moduleProvider = mod.provider.packageId || mod.provider.key
+      frame.srcdoc = opened.html
+      slot.replaceChildren(frame)
+    }).catch(error => {
+      if (turn !== moduleViewEpoch || !isOpen || activeTab !== tabId) return
+      const errBox = node('div', null, 'spEmptyState')
+      errBox.append(
+        node('h3', '暂时无法打开接替视图'),
+        node('p', error?.code === 'UNAVAILABLE'
+          ? '该应用当前打开的活动视图已达上限（每应用配额 8 个），请先关闭多余视图。'
+          : '接替应用视图未就绪，可在「应用管理」查看状态或换回工作台自带。')
+      )
+      slot.replaceChildren(errBox)
+    })
+  }
+
   function renderProviders({ focusProvider = null } = {}) {
+    const mod = ctx.getWorkbenchModule?.('models')
+    if (mod && !mod.own) return renderModuleReplacement('models', mod)
     const bridge = ctx.getModelsBridge()
     if (!bridge) {
       unmountHeavyTabs(null)
@@ -1152,20 +1495,28 @@ export function createSettingsPage(ctx) {
       )
       contentEl.replaceChildren(
         pageHeader('模型提供方', '管理模型来源、密钥连接与智能路由策略。'),
+        ...(mod?.status === 'fallback' && mod.idle ? [makeFallbackBanner('models', mod)] : []),
         box
       )
       return
     }
     const key = bridge.leaseKey
-    if (providersHandle && providersLeaseKey === key) {
+    const modKey = moduleKeyOf(mod)
+    if (providersHandle && providersLeaseKey === key && renderedProvidersModKey === modKey) {
       if (focusProvider) providersHandle.focusRoute(focusProvider)
       return
     }
     unmountHeavyTabs(null)
     contentEl.replaceChildren()
     providersLeaseKey = key
+    renderedProvidersModKey = modKey
+    if (mod?.status === 'fallback' && mod.idle) {
+      contentEl.append(makeFallbackBanner('models', mod))
+    }
+    const host = node('div', null, 'spModuleBuiltinHost')
+    contentEl.append(host)
     providersHandle = mountCentre({
-      container: contentEl,
+      container: host,
       call: bridge.call,
       explain: bridge.explain,
       focus: focusProvider,
@@ -1260,6 +1611,8 @@ export function createSettingsPage(ctx) {
   }
 
   function renderUsage() {
+    const mod = ctx.getWorkbenchModule?.('usage')
+    if (mod && !mod.own) return renderModuleReplacement('usage', mod)
     const bridge = ctx.getUsageBridge()
     if (!bridge) {
       unmountHeavyTabs(null)
@@ -1282,18 +1635,26 @@ export function createSettingsPage(ctx) {
       )
       contentEl.replaceChildren(
         pageHeader('用量与额度', '查看 13 家平台的配额窗口、重置倒计时与余额告警。'),
+        ...(mod?.status === 'fallback' && mod.idle ? [makeFallbackBanner('usage', mod)] : []),
         box
       )
       return
     }
     const key = bridge.leaseKey
-    if (usageHandle && usageLeaseKey === key) return
+    const modKey = moduleKeyOf(mod)
+    if (usageHandle && usageLeaseKey === key && renderedUsageModKey === modKey) return
     unmountHeavyTabs(null)
     contentEl.replaceChildren()
     usageLeaseKey = key
+    renderedUsageModKey = modKey
+    if (mod?.status === 'fallback' && mod.idle) {
+      contentEl.append(makeFallbackBanner('usage', mod))
+    }
+    const host = node('div', null, 'spModuleBuiltinHost')
+    contentEl.append(host)
     ctx.activateUsagePolling?.()
     usageHandle = openUsage({
-      container: contentEl,
+      container: host,
       call: bridge.call,
       openModels: () => selectTab('providers'),
       onSummary: snap => {
@@ -1447,8 +1808,11 @@ export function createSettingsPage(ctx) {
       })
     }, 'secondary', 'refresh')
 
+    const lockNote = node('p', '终端暂不开放接替，始终使用工作台自带的终端。', 'spModuleLockNote')
+
     contentEl.replaceChildren(
       pageHeader('终端', '配置项目右侧栏终端的默认 Shell、显示字号与行内自动补全。', [refreshBtn]),
+      lockNote,
       section('终端环境', envCard),
       assistSection
     )
@@ -2926,6 +3290,15 @@ export function createSettingsPage(ctx) {
     const snap = ctx.getSnapshot()
     const unavailable = ctx.isUnavailable()
     const r = snap?.runtime
+    if (!commandInfo && !commandPending && !unavailable && ctx.getCommandEnvironment) {
+      commandPending = true
+      ctx.getCommandEnvironment().then(info => { commandInfo = info })
+        .catch(() => { commandInfo = { problem: '命令环境暂时不可用，请刷新运行状态。' } })
+        .finally(() => {
+          commandPending = false
+          if (isOpen && activeTab === 'about') renderAbout()
+        })
+    }
 
     if (healthPhase === 'idle') {
       healthPhase = 'loading'
@@ -2942,9 +3315,8 @@ export function createSettingsPage(ctx) {
     const headBlock = node('div', null, 'spAboutHead')
     headBlock.dataset.settingId = 'about-host'
     const mark = svgUse('longe')
-    mark.setAttribute('viewBox', '0 0 24 24')
+    mark.setAttribute('viewBox', '0 0 36 36')
     mark.setAttribute('class', 'drawing spAboutMark')
-    mark.setAttribute('shape-rendering', 'crispEdges')
     const meta = node('div', null, 'spAboutMeta')
     const revShort = healthInfo?.revision && healthInfo.revision !== 'unversioned'
       ? healthInfo.revision.slice(0, 10) : '本地构建'
@@ -2974,6 +3346,7 @@ export function createSettingsPage(ctx) {
     const refreshBtn = actionBtn(runtimeReloading ? '刷新中…' : '刷新运行状态', () => {
       if (runtimeReloading) return
       runtimeReloading = true
+      commandInfo = null
       healthPhase = 'idle'
       refreshStorageOverview(true)
       renderAbout()
@@ -3062,6 +3435,25 @@ export function createSettingsPage(ctx) {
       section('关于 Longe', aboutCard),
       section('软件更新', updateCard),
       section('运行概览', card(...runtimeRows)),
+      section('命令执行环境', card(
+        row({ id: 'command-shell', title: '命令解释器', hint: commandInfo?.problem,
+          control: node('span', commandInfo?.shell || (commandInfo ? '不可用' : unavailable ? '未连接' : '正在读取…'), 'spInfoValue') }),
+        ...[['inherited','宿主搜索路径'],['added','Longe 补充的路径']].map(([key,title]) => {
+          const names = commandInfo?.[key]
+          const paths = node('details', null, 'spCommandPaths')
+          const summary = node('summary', title)
+          summary.append(node('span', names ? names.length + ' 个目录' : '—', 'spInfoValue'))
+          paths.append(summary)
+          for (const path of names || []) paths.append(node('code', path))
+          paths.open = expandedPaths.has(key)
+          paths.ontoggle = () => {
+            if (!paths.isConnected) return
+            if (paths.open) expandedPaths.add(key)
+            else expandedPaths.delete(key)
+          }
+          return paths
+        })
+      )),
       storageSection(),
       storageCleanupSection(),
       mounted || rearviewSection()
@@ -3320,7 +3712,8 @@ export function createSettingsPage(ctx) {
       }
       if (activeTab === 'providers') {
         const bridge = ctx.getModelsBridge()
-        if (!bridge || bridge.leaseKey !== providersLeaseKey) renderProviders()
+        const modKey = moduleKeyOf(ctx.getWorkbenchModule?.('models'))
+        if (!bridge || bridge.leaseKey !== providersLeaseKey || modKey !== renderedProvidersModKey) renderProviders()
         return
       }
       if (activeTab === 'web') {
@@ -3329,13 +3722,16 @@ export function createSettingsPage(ctx) {
       }
       if (activeTab === 'usage') {
         const bridge = ctx.getUsageBridge()
-        if (!bridge || bridge.leaseKey !== usageLeaseKey) renderUsage()
+        const modKey = moduleKeyOf(ctx.getWorkbenchModule?.('usage'))
+        if (!bridge || bridge.leaseKey !== usageLeaseKey || modKey !== renderedUsageModKey) renderUsage()
         return
       }
       if (activeTab === 'help') {
         syncHelpPractice(helpPracticeBridge())
         return
       }
+      // D-108. A background refresh must not replace an uncommitted numeric edit.
+      if (activeTab === 'general' && document.activeElement?.matches('#advancedSettingsFold input')) return
       if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts'].includes(activeTab)) {
         renderActiveTab()
       } else if (reason === 'layout' && activeTab === 'appearance') {

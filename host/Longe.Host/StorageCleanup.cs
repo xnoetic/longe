@@ -146,11 +146,14 @@ internal sealed class StorageCleaner : IAsyncDisposable
     internal const int DefaultAutoRetentionDays=30; // D-86: 30 days auto cleanup
     // D-106, R-58. Session organization metadata sits in Layer 4 alongside .events logs and is never deletable.
     internal const string ProtectedOrganizationCatalogFile="organization-v1.json";
+    // Collaboration CR-28 (#234). TaskBoard single-writer state sits in Layer 4 and is never deletable.
+    internal const string ProtectedTaskBoardFile="taskboard-v1.json";
 
     internal static bool IsLayer4ProtectedStoreFile(string path)
     {
         var name=Path.GetFileName(path);
         return string.Equals(name,ProtectedOrganizationCatalogFile,StringComparison.Ordinal) ||
+            string.Equals(name,ProtectedTaskBoardFile,StringComparison.Ordinal) ||
             string.Equals(name,"writer.lock",StringComparison.Ordinal) ||
             name.EndsWith(".events",StringComparison.Ordinal) ||
             name.EndsWith(".head",StringComparison.Ordinal) ||

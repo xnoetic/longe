@@ -4,6 +4,7 @@
 // Opening a book or manuscript NEVER starts any model task and NEVER sends any network request.
 const CHUNK_BUDGET = 36 * 1024
 const Prov = globalThis.ShiyeProvenance
+const Sanitizer = globalThis.LongeFragmentSanitizer
 
 const el = id => document.getElementById(id)
 const statusEl = el('status')
@@ -17,9 +18,16 @@ const tabManuscripts = el('tabManuscripts')
 const booksTabCount = el('booksTabCount')
 const manuscriptsTabCount = el('manuscriptsTabCount')
 const middlePaneTitle = el('middlePaneTitle')
+const middlePaneSpacer = el('middlePaneSpacer')
+const bookSubTabs = el('bookSubTabs')
+const subTabNotes = el('subTabNotes')
+const subTabHighlights = el('subTabHighlights')
+const notesTabCount = el('notesTabCount')
+const highlightsTabCount = el('highlightsTabCount')
 const bookListEl = el('bookList')
 const manuscriptListEl = el('manuscriptList')
 const noteListEl = el('noteList')
+const highlightListEl = el('highlightList')
 const volumeListEl = el('volumeList')
 const newBookBtn = el('newBookBtn')
 const newBookForm = el('newBookForm')
@@ -52,6 +60,18 @@ const noteChars = el('noteChars')
 const noteUpdated = el('noteUpdated')
 const noteTitle = el('noteTitle')
 const noteBody = el('noteBody')
+const highlightEditor = el('highlightEditor')
+const hlIdTag = el('hlIdTag')
+const hlColorTag = el('hlColorTag')
+const hlLocationTag = el('hlLocationTag')
+const hlVersionTag = el('hlVersionTag')
+const hlUpdated = el('hlUpdated')
+const hlDeletedBanner = el('hlDeletedBanner')
+const hlPointerTag = el('hlPointerTag')
+const hlQuote = el('hlQuote')
+const hlThought = el('hlThought')
+const highlightUserNote = el('highlightUserNote')
+const saveHighlightNoteBtn = el('saveHighlightNoteBtn')
 
 const manuscriptBar = el('manuscriptBar')
 const manuscriptMetaRow = el('manuscriptMetaRow')
@@ -62,7 +82,33 @@ const msSummaryInput = el('msSummaryInput')
 const msCoverPicker = el('msCoverPicker')
 const msIdTag = el('msIdTag')
 const msPublishedTag = el('msPublishedTag')
+const typesetBtn = el('typesetBtn')
+const typesetToggleBtn = el('typesetToggleBtn')
+const publishBtn = el('publishBtn')
 const deleteManuscriptBtn = el('deleteManuscriptBtn')
+const typesetBar = el('typesetBar')
+const typesetStatusText = el('typesetStatusText')
+const typesetLoginBtn = el('typesetLoginBtn')
+const typesetRevokeBtn = el('typesetRevokeBtn')
+const publishReceiptPanel = el('publishReceiptPanel')
+const publishStateBadge = el('publishStateBadge')
+const publishNotCurrentBadge = el('publishNotCurrentBadge')
+const publishReconcileBtn = el('publishReconcileBtn')
+const publishCompleteBtn = el('publishCompleteBtn')
+const publishRefreshBtn = el('publishRefreshBtn')
+const publishGroupsBtn = el('publishGroupsBtn')
+const publishWithdrawBtn = el('publishWithdrawBtn')
+const publishReceiptMeta = el('publishReceiptMeta')
+const publishReceiptReason = el('publishReceiptReason')
+const typesetPanel = el('typesetPanel')
+const typesetSummaryTitle = el('typesetSummaryTitle')
+const typesetStaleBadge = el('typesetStaleBadge')
+const typesetFormatBadge = el('typesetFormatBadge')
+const typesetCloseBtn = el('typesetCloseBtn')
+const typesetIssuesList = el('typesetIssuesList')
+const typesetPreviewWrap = el('typesetPreviewWrap')
+const typesetPreviewTabs = el('typesetPreviewTabs')
+const typesetPreviewBody = el('typesetPreviewBody')
 const emptyManuscript = el('emptyManuscript')
 const emptyManuscriptMessage = el('emptyManuscriptMessage')
 const volumeEditor = el('volumeEditor')
@@ -75,14 +121,17 @@ const paragraphListEl = el('paragraphList')
 const addParagraphBtn = el('addParagraphBtn')
 
 let viewMode = 'books' // 'books' | 'manuscripts'
+let bookSubTab = 'notes' // 'notes' | 'highlights'
 let revision = 0
 let books = []
 let notes = []
+let highlights = []
 let selectedBookId = null
 let selectedNoteId = null
-let activeNote = null // { id, title, body, updatedAt, digest, isNew }
+let activeNote = null // { id, kind, title, body, updatedAt, digest, isNew, ... }
 let bookNameDirty = false
 let noteDirty = false
+let highlightNoteDirty = false
 
 let manuscripts = []
 let volumes = []
@@ -92,6 +141,12 @@ let activeManuscript = null // { id, title, author, summary, coverColor, sourceB
 let activeVolume = null // { id, title, updatedAt, digest, paragraphs: [...] }
 let manuscriptDirty = false
 let volumeDirty = false
+let activeTypesetStatus = null
+let activeTypesetResult = null
+let activePreviewVolumeId = null
+let typesetPanelOpen = false
+let typesetBusy = false
+let publishBusy = false
 let draftSeq = 0
 let armedDelete = null
 
@@ -109,6 +164,8 @@ const refusals = {
   bad_index: '分卷排序位置无效。',
   bad_source_key: '来源书目键格式应为 <提供方应用身份>/<容器编号>。',
   duplicate_source_key: '另一本笔记本已关联该来源书目键，请先解除原关联。',
+  not_highlight: '该条目不是划线记录。',
+  too_large: '单条内容超出上限，请精简后再保存。',
   paragraph_too_large: '单段文字超过 44 KiB，请拆段后再保存。',
   bad_chunk: '分段保存校验失败，请重试。',
   incomplete: '正文未传完整，已取消保存。',
@@ -118,6 +175,15 @@ const hostErrors = {
   PROVIDER_STOPPED: '拾页后台程序暂不可用，请到应用管理检查或重试。',
   STORAGE_PAUSED: '本机存储已暂停写入，未保存。请先清理空间并重新检查。',
   PROVIDER_FAILED: '后台程序未完成答复，请重试。',
+  ACCOUNT_SIGNIN_REQUIRED: '未登录灯下账户，可继续写作，暂不能试排。',
+  ACCOUNT_CONSENT_REQUIRED: '尚未确认允许拾页使用该灯下账户。',
+  TYPESET_CONSENT_REQUIRED: '这份书稿尚未同意发到灯下试排。',
+  TYPESET_FILE_INVALID: '试排文件安全校验未通过，未发出任何网络请求。',
+  TYPESET_DIGEST_MISMATCH: '试排文件摘要核对失败，未发出任何网络请求。',
+  NETWORK_RATE_LIMITED: '试排频率已达上限，请稍后再试。',
+  TYPESET_TOO_MANY_VOLUMES: '分卷太多，一次试排发不完，请先把较短的分卷并起来。',
+  TYPESET_EMPTY: '这份书稿还没有分卷，没有可试排的内容。',
+  TYPESET_UPSTREAM_FAILED: '灯下试排服务暂未返回有效结果，请稍后重试。',
   OFFLINE: '与宿主的连接已断开。'
 }
 const explain = err => err?.refused ? (refusals[err.message] || err.detail || '操作未完成。') : (hostErrors[err?.message] || '操作失败，请重试。')
@@ -168,9 +234,11 @@ function shortId(id) {
   return id && id.length > 8 ? id.slice(-6) : (id || '')
 }
 
+const HL_COLOR_LABELS = { amber: '琥珀', jade: '竹青', crimson: '朱砂', slate: '黛青' }
+
 const currentBook = () => books.find(b => b.id === selectedBookId) || null
 const currentManuscript = () => manuscripts.find(m => m.id === selectedManuscriptId) || null
-const hasDirty = () => bookNameDirty || noteDirty || manuscriptDirty || volumeDirty
+const hasDirty = () => bookNameDirty || noteDirty || highlightNoteDirty || manuscriptDirty || volumeDirty
 
 function updateMigrationChrome() {
   openMigrateBtn.hidden = !legacyAvailable
@@ -193,10 +261,21 @@ function renderModeChrome() {
   bookListEl.hidden = !isBooks
   manuscriptListEl.hidden = isBooks
 
-  middlePaneTitle.textContent = isBooks ? '笔记' : '分卷'
+  bookSubTabs.hidden = !isBooks
+  middlePaneTitle.hidden = isBooks
+  middlePaneSpacer.hidden = isBooks
+  middlePaneTitle.textContent = '分卷'
+  subTabNotes.classList.toggle('active', bookSubTab === 'notes')
+  subTabNotes.setAttribute('aria-selected', bookSubTab === 'notes' ? 'true' : 'false')
+  subTabHighlights.classList.toggle('active', bookSubTab === 'highlights')
+  subTabHighlights.setAttribute('aria-selected', bookSubTab === 'highlights' ? 'true' : 'false')
+  notesTabCount.textContent = String(notes.length + (activeNote?.isNew ? 1 : 0))
+  highlightsTabCount.textContent = String(highlights.length)
+
   newNoteBtn.hidden = !isBooks
   newVolumeBtn.hidden = isBooks
-  noteListEl.hidden = !isBooks
+  noteListEl.hidden = !(isBooks && bookSubTab === 'notes')
+  highlightListEl.hidden = !(isBooks && bookSubTab === 'highlights')
   volumeListEl.hidden = isBooks
 
   bookEditorPane.hidden = !isBooks
@@ -234,7 +313,8 @@ function renderBooks() {
     const sub = document.createElement('span')
     sub.className = 'rowSub'
     const sourceBadge = b.sourceKey ? ' · 已关联来源' : (b.isUncategorized ? ' · 未归类' : '')
-    sub.textContent = (nameCounts.get(b.name) > 1 ? '同名 #' : '#') + shortId(b.id) + sourceBadge
+    const hlBadge = (b.highlightCount || 0) > 0 ? ` · ${b.highlightCount} 条划线` : ''
+    sub.textContent = (nameCounts.get(b.name) > 1 ? '同名 #' : '#') + shortId(b.id) + hlBadge + sourceBadge
     btn.append(sub)
     btn.onclick = () => goToBook(b.id)
     bookListEl.append(btn)
@@ -285,6 +365,85 @@ function renderNotes() {
   }
 }
 
+function formatHighlightLoc(h) {
+  const parts = []
+  if (h.volumeId) parts.push(h.volumeId)
+  if (typeof h.spanStart === 'number' && typeof h.spanEnd === 'number') parts.push(`${h.spanStart}–${h.spanEnd}`)
+  return parts.join(' · ')
+}
+
+function renderHighlights() {
+  const book = currentBook()
+  highlightListEl.textContent = ''
+  if (!book) {
+    const empty = document.createElement('div')
+    empty.className = 'emptyPane'
+    empty.textContent = '先选一本笔记本。'
+    highlightListEl.append(empty)
+    return
+  }
+  if (!highlights.length) {
+    const empty = document.createElement('div')
+    empty.className = 'emptyPane'
+    empty.textContent = '这本下还没有自动收来的划线。在应用管理接通灯下与拾页后，划线会自动出现在这里。'
+    highlightListEl.append(empty)
+    return
+  }
+  for (const h of highlights) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.role = 'option'
+    btn.className = 'rowItem hlRow' + (h.id === selectedNoteId ? ' selected' : '')
+    btn.setAttribute('aria-selected', h.id === selectedNoteId ? 'true' : 'false')
+    btn.dataset.noteId = h.id
+    btn.dataset.highlightId = h.id
+    if (h.color) btn.dataset.color = h.color
+
+    const top = document.createElement('div')
+    top.className = 'rowTop'
+    const title = document.createElement('span')
+    title.className = 'rowTitle'
+    title.textContent = h.quotePreview || h.title || '划线摘录'
+    top.append(title)
+    btn.append(top)
+
+    const loc = formatHighlightLoc(h)
+    const sub = document.createElement('span')
+    sub.className = 'rowSub'
+    const colorText = h.color ? (HL_COLOR_LABELS[h.color] || h.color) : ''
+    sub.textContent = [loc || '#' + shortId(h.id), colorText].filter(Boolean).join(' · ')
+    btn.append(sub)
+
+    if (h.thoughtPreview) {
+      const th = document.createElement('span')
+      th.className = 'hlPreviewThought'
+      th.textContent = '想法：' + h.thoughtPreview
+      btn.append(th)
+    }
+
+    if (h.sourceDeleted || h.hasUserNote) {
+      const tags = document.createElement('div')
+      tags.className = 'hlRowTags'
+      if (h.sourceDeleted) {
+        const delBadge = document.createElement('span')
+        delBadge.className = 'hlBadge deleted'
+        delBadge.textContent = '原划线已删'
+        tags.append(delBadge)
+      }
+      if (h.hasUserNote) {
+        const noteBadge = document.createElement('span')
+        noteBadge.className = 'hlBadge userNote'
+        noteBadge.textContent = '有我的话'
+        tags.append(noteBadge)
+      }
+      btn.append(tags)
+    }
+
+    btn.onclick = () => goToNote(h.id)
+    highlightListEl.append(btn)
+  }
+}
+
 function renderEditor() {
   const book = currentBook()
   bookBar.hidden = !book
@@ -307,11 +466,73 @@ function renderEditor() {
   }
   if (!book || !activeNote) {
     editorBody.hidden = true
+    highlightEditor.hidden = true
     emptyEditor.hidden = false
-    emptyMessage.textContent = book ? '点击「新建」在这本笔记本中写入笔记。' : '新建或选择一本笔记本开始写作。'
+    emptyMessage.textContent = !book
+      ? '新建或选择一本笔记本开始写作。'
+      : bookSubTab === 'highlights'
+        ? (highlights.length ? '在左侧划线栏选择一条划线查看详情并写下自己的话。' : '这本笔记本还没有划线记录。')
+        : '点击「新建」在这本笔记本中写入笔记。'
     return
   }
   emptyEditor.hidden = true
+  if (activeNote.kind === 'highlight') {
+    editorBody.hidden = true
+    highlightEditor.hidden = false
+    hlIdTag.textContent = activeNote.id
+    if (activeNote.color) {
+      hlColorTag.hidden = false
+      hlColorTag.dataset.color = activeNote.color
+      hlColorTag.textContent = HL_COLOR_LABELS[activeNote.color] || activeNote.color
+      hlQuote.dataset.color = activeNote.color
+    } else {
+      hlColorTag.hidden = true
+      hlColorTag.textContent = ''
+      hlQuote.removeAttribute('data-color')
+    }
+    const loc = formatHighlightLoc(activeNote)
+    if (loc) {
+      hlLocationTag.hidden = false
+      hlLocationTag.textContent = loc
+    } else {
+      hlLocationTag.hidden = true
+      hlLocationTag.textContent = ''
+    }
+    if (activeNote.contentVersion) {
+      hlVersionTag.hidden = false
+      hlVersionTag.textContent = '版本 ' + activeNote.contentVersion
+    } else {
+      hlVersionTag.hidden = true
+      hlVersionTag.textContent = ''
+    }
+    hlUpdated.textContent = activeNote.updatedAt
+      ? new Date(activeNote.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      : ''
+    hlDeletedBanner.hidden = !activeNote.sourceDeleted
+    const primaryPtr = activeNote.sourcePointers?.[0] || ''
+    if (primaryPtr) {
+      hlPointerTag.hidden = false
+      hlPointerTag.textContent = primaryPtr
+    } else {
+      hlPointerTag.hidden = true
+      hlPointerTag.textContent = ''
+    }
+    hlQuote.textContent = activeNote.quote || '（无原文摘录）'
+    if (activeNote.thought) {
+      hlThought.textContent = activeNote.thought
+      hlThought.classList.remove('empty')
+    } else {
+      hlThought.textContent = '（未附灯下想法）'
+      hlThought.classList.add('empty')
+    }
+    // Never leave another highlight's words in the box: saving would attach them here.
+    if (!highlightNoteDirty && highlightUserNote.value !== (activeNote.userNote || '')) {
+      highlightUserNote.value = activeNote.userNote || ''
+    }
+    saveHighlightNoteBtn.disabled = busy || !highlightNoteDirty
+    return
+  }
+  highlightEditor.hidden = true
   editorBody.hidden = false
   noteIdTag.textContent = activeNote.isNew ? '保存后分配编号' : activeNote.id
   noteChars.textContent = `${activeNote.body.length.toLocaleString('zh-CN')} 字`
@@ -604,6 +825,7 @@ function drawParagraphList() {
       setStatus('有修改未保存', 'dirty')
       saveBtn.disabled = busy
       syncCardProvenance()
+      renderTypesetStaleOnly()
     }
 
     splitBtn.onclick = () => splitParagraphAt(idx, ta.selectionStart)
@@ -660,6 +882,7 @@ function splitParagraphAt(index, cursor) {
   setStatus('已拆段，有修改未保存', 'dirty')
   saveBtn.disabled = busy
   renderParagraphList(null)
+  renderTypesetStaleOnly()
   const rightTa = paragraphListEl.querySelector(`.paraCard[data-index="${index + 1}"] .paraInput`)
   if (rightTa) rightTa.focus()
 }
@@ -687,6 +910,7 @@ function mergeParagraphWithNext(index) {
   setStatus('已合并段落，有修改未保存', 'dirty')
   saveBtn.disabled = busy
   renderParagraphList(null)
+  renderTypesetStaleOnly()
   const ta = paragraphListEl.querySelector(`.paraCard[data-index="${index}"] .paraInput`)
   if (ta) ta.focus()
 }
@@ -710,6 +934,7 @@ function insertParagraphAfter(index) {
   setStatus('有修改未保存', 'dirty')
   saveBtn.disabled = busy
   renderParagraphList(null)
+  renderTypesetStaleOnly()
   const ta = paragraphListEl.querySelector(`.paraCard[data-index="${at}"] .paraInput`)
   if (ta) ta.focus()
 }
@@ -721,6 +946,257 @@ function deleteParagraphAt(index) {
   setStatus('有修改未保存', 'dirty')
   saveBtn.disabled = busy
   renderParagraphList(null)
+  renderTypesetStaleOnly()
+}
+
+function isCurrentTypesetStale() {
+  return !!(activeTypesetResult?.hasResult && (activeTypesetResult.stale || manuscriptDirty || volumeDirty))
+}
+
+function isCurrentTypesetPassed() {
+  const res = activeTypesetResult
+  return !!(res && res.hasResult && res.ok && (res.issueCount || 0) === 0 && !isCurrentTypesetStale())
+}
+
+function renderTypesetStaleOnly() {
+  if (activeTypesetResult?.hasResult) {
+    typesetStaleBadge.hidden = !isCurrentTypesetStale()
+  }
+  renderPublishControls()
+}
+
+const PUBLISH_STATE_LABELS = {
+  live: '已上架',
+  review: '审核中',
+  ready: '已提交、未上架',
+  uploading: '未提交完',
+  returned: '已退回',
+  retired: '已有更新的一版',
+  removed: '已被撤下',
+  withdrawn: '已撤回',
+  unknown: '结果不明'
+}
+
+function renderPublishControls() {
+  const ms = activeManuscript
+  if (!ms) {
+    publishBtn.disabled = true
+    publishReceiptPanel.hidden = true
+    return
+  }
+  const st = activeTypesetStatus
+  const pr = ms.publishReceipt || null
+  const loggedInAndConsented = !!(st && st.accountSignedIn && st.accountSlotConsented)
+  const isUnknown = pr?.state === 'unknown'
+
+  // Shiye R-23 / Issue #340:
+  // - If not logged in (or slot unconsented) and has volumes: clicking Publish guides directly to trusted login!
+  // - Once logged in: disabled whenever preflight has issues, is stale/unsaved, never ran, or outcome is unknown.
+  if (busy || typesetBusy || publishBusy || !volumes.length) {
+    publishBtn.disabled = true
+    publishBtn.title = !volumes.length ? '请先添加分卷' : ''
+  } else if (!loggedInAndConsented) {
+    publishBtn.disabled = false
+    publishBtn.title = '点击先登录并连接灯下账户'
+  } else if (isUnknown) {
+    publishBtn.disabled = true
+    publishBtn.title = '上次发布结果不明，请先点击「查询远端状态」'
+  } else if (!isCurrentTypesetPassed()) {
+    publishBtn.disabled = true
+    publishBtn.title = '请先通过当前稿的试排预检（无格式问题且未改动）后再发布'
+  } else {
+    publishBtn.disabled = false
+    publishBtn.title = '经宿主受信确认发布到灯下'
+  }
+  publishBtn.textContent = publishBusy ? '发布中…' : '发布到灯下'
+
+  // Local publish receipt panel (Shiye R-24, zero network calls on render)
+  publishReceiptPanel.hidden = !pr
+  if (!pr) return
+
+  const stateKey = pr.state || 'unknown'
+  publishStateBadge.dataset.state = stateKey
+  publishStateBadge.textContent = PUBLISH_STATE_LABELS[stateKey] || stateKey
+  const notCurrent = !!(pr.notCurrent || manuscriptDirty || volumeDirty)
+  publishNotCurrentBadge.hidden = !notCurrent
+
+  publishReconcileBtn.hidden = stateKey !== 'unknown'
+  publishReconcileBtn.disabled = busy || typesetBusy || publishBusy
+  publishCompleteBtn.hidden = stateKey !== 'ready' || notCurrent
+  publishCompleteBtn.disabled = busy || typesetBusy || publishBusy
+  publishRefreshBtn.hidden = stateKey === 'unknown'
+  publishRefreshBtn.disabled = busy || typesetBusy || publishBusy
+  const canManageRemote = stateKey === 'live' || stateKey === 'review'
+  publishGroupsBtn.hidden = stateKey !== 'live'
+  publishGroupsBtn.disabled = busy || typesetBusy || publishBusy
+  publishWithdrawBtn.hidden = !canManageRemote
+  publishWithdrawBtn.disabled = busy || typesetBusy || publishBusy
+
+  publishReceiptMeta.textContent = ''
+  const addMeta = (label, value, mono = false) => {
+    const item = document.createElement('span')
+    item.append(document.createTextNode(label + ' '))
+    if (mono) {
+      const c = document.createElement('code')
+      c.textContent = value
+      item.append(c)
+    } else {
+      item.append(document.createTextNode(value))
+    }
+    publishReceiptMeta.append(item)
+  }
+  if (pr.workId) addMeta('编号', pr.workId, true)
+  if (pr.version != null) addMeta('版本', `第 ${pr.version} 版`)
+  const grpNames = Array.isArray(pr.groups) && pr.groups.length
+    ? pr.groups.map(g => g.name || `#${g.id}`).join('、')
+    : '无'
+  addMeta('分组', grpNames)
+  if (pr.url) {
+    const fullUrl = pr.destinationOrigin ? `${pr.destinationOrigin}${pr.url}` : pr.url
+    addMeta('地址', fullUrl, true)
+  }
+  if (pr.publishedAt || pr.updatedAt) {
+    addMeta('记录时间', (pr.publishedAt || pr.updatedAt).replace('T', ' ').slice(0, 19))
+  }
+
+  publishReceiptReason.hidden = !pr.reason
+  publishReceiptReason.textContent = pr.reason || ''
+}
+
+function renderTypeset() {
+  const ms = activeManuscript
+  if (!ms) {
+    typesetBar.hidden = true
+    typesetPanel.hidden = true
+    typesetToggleBtn.hidden = true
+    return
+  }
+  const st = activeTypesetStatus
+  typesetBar.hidden = false
+  typesetBtn.disabled = busy || typesetBusy || !volumes.length
+  typesetBtn.textContent = typesetBusy ? '试排中…' : '试排'
+
+  if (!st || !st.accountSignedIn) {
+    typesetStatusText.textContent = '未登录灯下账户，可继续写作，暂不能试排。'
+    typesetLoginBtn.hidden = false
+    typesetLoginBtn.textContent = '登录并连接灯下账户…'
+    typesetLoginBtn.disabled = busy || typesetBusy
+    typesetRevokeBtn.hidden = true
+  } else if (!st.accountSlotConsented) {
+    typesetStatusText.textContent = st.blockingMessage || '已登录同源账户，请先确认允许拾页连接灯下试排。'
+    typesetLoginBtn.hidden = false
+    typesetLoginBtn.textContent = '确认连接灯下账户…'
+    typesetLoginBtn.disabled = busy || typesetBusy
+    typesetRevokeBtn.hidden = true
+  } else if (!st.manuscriptConsented) {
+    const who = st.accountDisplayName || st.accountSubject || st.issuer
+    typesetStatusText.textContent = `已连接灯下账户（${who}）；点击「试排」将先请你在宿主对话框确认一次试排同意。`
+    typesetLoginBtn.hidden = true
+    typesetRevokeBtn.hidden = true
+  } else {
+    const who = st.accountDisplayName || st.accountSubject || st.issuer
+    typesetStatusText.textContent = `已同意把这份书稿发到灯下试排（${who} · 仅试排不发布）`
+    typesetLoginBtn.hidden = true
+    typesetRevokeBtn.hidden = false
+    typesetRevokeBtn.disabled = busy || typesetBusy
+  }
+
+  const res = activeTypesetResult
+  const hasRes = !!(res && res.hasResult)
+  typesetToggleBtn.hidden = !hasRes
+  if (hasRes) {
+    const cnt = res.issueCount ?? (res.issues?.length || 0)
+    typesetToggleBtn.textContent = typesetPanelOpen
+      ? '收起试排结果'
+      : (isCurrentTypesetStale() ? '试排结果（不是这一稿的）' : (cnt > 0 ? `试排结果（${cnt} 处问题）` : '试排通过 · 预览'))
+  }
+  typesetPanel.hidden = !(hasRes && typesetPanelOpen)
+  renderPublishControls()
+  if (!hasRes || !typesetPanelOpen) return
+
+  const stale = isCurrentTypesetStale()
+  typesetStaleBadge.hidden = !stale
+  typesetFormatBadge.hidden = !res.formatVersion
+  typesetFormatBadge.textContent = res.formatVersion ? `格式版本 ${res.formatVersion}` : ''
+  const issues = Array.isArray(res.issues) ? res.issues : []
+  const issueCount = res.issueCount ?? issues.length
+  typesetSummaryTitle.textContent = issues.length === 0
+    ? '试排通过，未发现格式问题'
+    : `试排发现 ${issueCount} 处格式问题`
+
+  typesetIssuesList.textContent = ''
+  if (issues.length === 0) {
+    const okRow = document.createElement('div')
+    okRow.className = 'typesetIssueMeta'
+    okRow.textContent = '全稿符合当前灯下书稿格式要求。'
+    typesetIssuesList.append(okRow)
+  } else {
+    for (const iss of issues) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'typesetIssueRow'
+      btn.setAttribute('role', 'listitem')
+      const head = document.createElement('div')
+      const title = document.createElement('strong')
+      title.textContent = `${iss.volumeTitle || iss.volume || '分卷'} · 第 ${iss.line || 1} 行 · ${iss.code || ''}`
+      head.append(title)
+      const msg = document.createElement('div')
+      msg.textContent = iss.message || ''
+      const fix = document.createElement('div')
+      fix.className = 'typesetIssueFix'
+      fix.textContent = iss.fix ? `改法：${iss.fix}` : ''
+      btn.append(head, msg)
+      if (iss.fix) btn.append(fix)
+      if (iss.volumeId) {
+        btn.onclick = () => { void goToVolume(iss.volumeId) }
+      }
+      typesetIssuesList.append(btn)
+    }
+    if (issueCount > issues.length) {
+      const more = document.createElement('div')
+      more.className = 'typesetIssueMeta'
+      more.textContent = `先列出前 ${issues.length} 处，还有 ${issueCount - issues.length} 处。改好后再试排，会接着列出。`
+      typesetIssuesList.append(more)
+    }
+  }
+
+  const previews = Array.isArray(res.previews) ? res.previews : []
+  typesetPreviewWrap.hidden = previews.length === 0
+  if (previews.length > 0) {
+    typesetPreviewTabs.textContent = ''
+    const chosenId = res.previewVolumeId || activePreviewVolumeId || previews[0].volumeId
+    for (const p of previews) {
+      const tab = document.createElement('button')
+      tab.type = 'button'
+      tab.role = 'tab'
+      tab.className = 'typesetPreviewTab' + (p.volumeId === chosenId ? ' active' : '')
+      tab.setAttribute('aria-selected', p.volumeId === chosenId ? 'true' : 'false')
+      tab.textContent = p.volumeTitle || p.title || p.volumeId
+      tab.onclick = () => {
+        activePreviewVolumeId = p.volumeId
+        void fetchTypesetResult(ms.id, p.volumeId).then(renderTypeset)
+      }
+      typesetPreviewTabs.append(tab)
+    }
+    // Shiye R-22: ALWAYS render remote preview HTML strictly via shared DOM whitelist sanitizer!
+    typesetPreviewBody.textContent = ''
+    const shown = previews.find(p => p.volumeId === chosenId)
+    if (shown && shown.pages > 1) {
+      const pageNote = document.createElement('p')
+      pageNote.className = 'typesetIssueMeta'
+      pageNote.textContent = `本卷共 ${shown.pages} 页，这里只预览第 ${shown.page} 页；问题清单检查的是整卷。`
+      typesetPreviewBody.append(pageNote)
+    }
+    const rawHtml = typeof res.previewHtml === 'string' ? res.previewHtml : ''
+    if (Sanitizer && typeof Sanitizer.sanitizeFragment === 'function') {
+      const clean = Sanitizer.sanitizeFragment(rawHtml, document, DOMParser)
+      // Remote heading ids must not shadow this page's own controls.
+      for (const node of clean.querySelectorAll('[id]')) node.removeAttribute('id')
+      typesetPreviewBody.append(clean)
+    } else {
+      typesetPreviewBody.append(document.createTextNode(rawHtml))
+    }
+  }
 }
 
 function renderManuscriptEditor() {
@@ -739,6 +1215,7 @@ function renderManuscriptEditor() {
     deleteManuscriptBtn.disabled = busy
     renderCoverPicker(ms.coverColor)
   }
+  renderTypeset()
   if (!ms || !activeVolume) {
     volumeEditor.hidden = true
     emptyManuscript.hidden = false
@@ -762,6 +1239,7 @@ function render() {
   renderModeChrome()
   renderBooks()
   renderNotes()
+  renderHighlights()
   renderEditor()
   renderManuscripts()
   renderVolumes()
@@ -819,8 +1297,10 @@ async function fetchBookNotes(bookId) {
       list.push(...(part.notes || []))
     }
     if (part.revision === rev || round === 4) {
+      if (bookId !== selectedBookId) return
       revision = part.revision
-      notes = list
+      notes = list.filter(n => n.kind !== 'highlight')
+      highlights = list.filter(n => n.kind === 'highlight')
       return
     }
   }
@@ -839,7 +1319,41 @@ async function fetchNoteBody(bookId, noteId) {
     }
     if (part.note.digest !== meta.digest) continue
     revision = part.revision
-    return { id: meta.id, title: meta.title || '', body, updatedAt: meta.updatedAt || '', digest: meta.digest, isNew: false }
+    const fields = { quote: meta.quote || '', thought: meta.thought || '', userNote: meta.userNote || '' }
+    // A long highlight does not fit one answer. Its fields then arrive piece by piece.
+    if (meta.partsSeparate) {
+      for (const name of Object.keys(fields)) {
+        let from = 0
+        while (from != null && part.note.digest === meta.digest) {
+          part = await ask('note', { bookId, noteId, from, part: name })
+          fields[name] += part.text || ''
+          from = part.next
+        }
+      }
+      if (part.note.digest !== meta.digest) continue
+      revision = part.revision
+    }
+    return {
+      id: meta.id,
+      kind: meta.kind || 'note',
+      title: meta.title || '',
+      body,
+      updatedAt: meta.updatedAt || '',
+      digest: meta.digest,
+      sourcePointers: meta.sourcePointers || [],
+      sessionPointer: meta.sessionPointer || null,
+      sourceDeleted: !!meta.sourceDeleted,
+      color: meta.color || null,
+      contentVersion: meta.contentVersion || null,
+      volumeId: meta.volumeId || null,
+      spanStart: typeof meta.spanStart === 'number' ? meta.spanStart : null,
+      spanEnd: typeof meta.spanEnd === 'number' ? meta.spanEnd : null,
+      quote: fields.quote,
+      thought: fields.thought,
+      userNote: fields.userNote,
+      userNoteUpdatedAt: meta.userNoteUpdatedAt || null,
+      isNew: false
+    }
   }
   throw Object.assign(new Error('stale'), { refused: true })
 }
@@ -864,8 +1378,11 @@ async function fetchManuscriptDetail(manuscriptId) {
         summary: ms.summary || '',
         coverColor: ms.coverColor || 'qingliu',
         sourceBookId: ms.sourceBookId || null,
+        digest: ms.digest || '',
         hasLastPublished: !!ms.hasLastPublished,
-        lastPublishedVersion: ms.lastPublishedVersion || null
+        lastPublishedVersion: ms.lastPublishedVersion || null,
+        lastTypeset: ms.lastTypeset || null,
+        publishReceipt: ms.publishReceipt || null
       }
       volumes = list
       return
@@ -953,13 +1470,40 @@ async function goToVolume(volumeId) {
   if (volumeId !== selectedVolumeId && await settled()) await selectVolume(volumeId)
 }
 
-async function refreshOutside(bookId = selectedBookId, noteId = selectedNoteId) {
-  if (!busy && !hasDirty()) return reloadAll(bookId, noteId)
+async function switchBookSubTab(nextTab) {
+  if (nextTab === bookSubTab) return
+  if (!await settled()) return
+  bookSubTab = nextTab
+  const list = bookSubTab === 'highlights' ? highlights : notes
+  if (!list.some(item => item.id === selectedNoteId)) {
+    selectedNoteId = null
+    activeNote = null
+    if (list.length) {
+      await selectNote(list[0].id)
+      return
+    }
+  }
+  render()
+}
+
+async function refreshOutside(bookId = selectedBookId, noteId = selectedNoteId, passive = false) {
+  // A highlight that arrives by itself refreshes quietly: it never changes what is open or takes the caret.
+  const quiet = passive && books.some(b => b.id === selectedBookId)
+  if (!busy && !hasDirty() && !quiet) return reloadAll(bookId, noteId)
   const open = selectedBookId
   try {
     await fetchBooks()
     await fetchManuscripts()
-    if (open && open === selectedBookId && books.some(b => b.id === open)) await fetchBookNotes(open)
+    if (open && open === selectedBookId && books.some(b => b.id === open)) {
+      await fetchBookNotes(open)
+      if (activeNote?.kind === 'highlight') {
+        const shown = activeNote.userNote
+        const refreshed = await fetchNoteBody(open, activeNote.id).catch(() => null)
+        if (refreshed && activeNote?.id === refreshed.id && (highlightNoteDirty || activeNote.userNote === shown))
+          // The captured side follows the source; words not saved yet stay as typed.
+          activeNote = highlightNoteDirty ? { ...refreshed, userNote: activeNote.userNote } : refreshed
+      }
+    }
     render()
   } catch { /* Keep current view; saving explains itself. */ }
 }
@@ -992,9 +1536,9 @@ async function openPointer(reference) {
   }
   viewMode = 'books'
   await reloadAll(reference.id, reference.itemId)
-  const known = selectedBookId === reference.id && (!reference.itemId || notes.some(n => n.id === reference.itemId))
+  const known = selectedBookId === reference.id && (!reference.itemId || notes.some(n => n.id === reference.itemId) || highlights.some(h => h.id === reference.itemId))
   if (!known) return setStatus('找不到这条笔记，它可能已被删除', 'error')
-  if (!reference.span || activeNote?.id !== reference.itemId) return
+  if (!reference.span || activeNote?.id !== reference.itemId || activeNote?.kind === 'highlight') return
   const text = noteBody.value
   noteBody.focus()
   noteBody.setSelectionRange(units(text, reference.span.start), units(text, reference.span.end))
@@ -1007,14 +1551,33 @@ async function selectBook(bookId, preferNoteId = null) {
   activeNote = null
   bookNameDirty = false
   noteDirty = false
+  highlightNoteDirty = false
   rebindSourceForm.hidden = true
   notes = []
+  highlights = []
   render()
   if (!bookId) return
   try {
     await fetchBookNotes(bookId)
-    if (seq !== loadSeq || window.Longe.signal.aborted) return
-    const targetNote = (preferNoteId && notes.some(n => n.id === preferNoteId)) ? preferNoteId : (notes[0]?.id || null)
+    if (window.Longe.signal.aborted) return
+    if (seq !== loadSeq) {
+      if (bookId === selectedBookId) render()
+      return
+    }
+    let targetNote = null
+    if (preferNoteId && highlights.some(h => h.id === preferNoteId)) {
+      bookSubTab = 'highlights'
+      targetNote = preferNoteId
+    } else if (preferNoteId && notes.some(n => n.id === preferNoteId)) {
+      bookSubTab = 'notes'
+      targetNote = preferNoteId
+    } else if (bookSubTab === 'highlights') {
+      if (highlights.length) targetNote = highlights[0].id
+      else if (notes.length) { bookSubTab = 'notes'; targetNote = notes[0].id }
+    } else {
+      if (notes.length) targetNote = notes[0].id
+      else if (highlights.length) { bookSubTab = 'highlights'; targetNote = highlights[0].id }
+    }
     if (targetNote) await selectNote(targetNote, seq)
     else render()
   } catch (err) {
@@ -1032,6 +1595,7 @@ async function selectNote(noteId, parentSeq = null) {
   const seq = parentSeq ?? ++loadSeq
   selectedNoteId = noteId
   noteDirty = false
+  highlightNoteDirty = false
   setStatus('正在读取笔记…')
   render()
   try {
@@ -1039,6 +1603,8 @@ async function selectNote(noteId, parentSeq = null) {
     if (seq !== loadSeq || window.Longe.signal.aborted) return
     if (hasDirty() && activeNote) { selectedNoteId = activeNote.id; render(); return }
     activeNote = loaded
+    if (loaded.kind === 'highlight') bookSubTab = 'highlights'
+    else bookSubTab = 'notes'
     setStatus('已保存', 'ok')
     render()
   } catch (err) {
@@ -1049,12 +1615,75 @@ async function selectNote(noteId, parentSeq = null) {
   }
 }
 
+async function fetchTypesetStatus(manuscriptId) {
+  if (!manuscriptId || typeof window.Longe.typesetStatus !== 'function') {
+    activeTypesetStatus = null
+    return
+  }
+  try {
+    const status = await window.Longe.typesetStatus(manuscriptId)
+    if (manuscriptId === selectedManuscriptId) activeTypesetStatus = status
+  } catch {
+    if (manuscriptId === selectedManuscriptId) activeTypesetStatus = null
+  }
+}
+
+let typesetReadSeq = 0
+// A slower answer for another manuscript, or for an earlier tab, must never replace what is on screen.
+async function fetchTypesetResult(manuscriptId, volumeId = null) {
+  const seq = ++typesetReadSeq
+  if (!manuscriptId) {
+    activeTypesetResult = null
+    return
+  }
+  let html = ''
+  let from = 0
+  let first = null
+  while (from != null) {
+    const payload = { manuscriptId, from }
+    if (volumeId) payload.volumeId = volumeId
+    const part = await ask('typesetResult', payload)
+    if (seq !== typesetReadSeq || manuscriptId !== selectedManuscriptId) return
+    // A new check finished between two pieces: start over rather than join halves of two results.
+    if (first && part.checkedAt !== first.checkedAt) return fetchTypesetResult(manuscriptId, volumeId)
+    if (!first) first = part
+    if (!part.hasResult) {
+      activeTypesetResult = { hasResult: false, stale: false, currentDigest: part.currentDigest }
+      return
+    }
+    html += part.previewHtml || ''
+    from = part.next
+  }
+  activeTypesetResult = {
+    hasResult: true,
+    ok: !!first.ok,
+    stale: !!first.stale,
+    manuscriptDigest: first.manuscriptDigest || '',
+    currentDigest: first.currentDigest || '',
+    formatVersion: first.formatVersion || '',
+    checkedAt: first.checkedAt || '',
+    destinationId: first.destinationId || '',
+    destinationOrigin: first.destinationOrigin || '',
+    accountDisplayName: first.accountDisplayName || null,
+    issues: first.issues || [],
+    issueCount: first.issueCount ?? (first.issues?.length || 0),
+    previews: first.previews || [],
+    previewVolumeId: first.previewVolumeId || volumeId || first.previews?.[0]?.volumeId || null,
+    previewHtml: html
+  }
+  activePreviewVolumeId = activeTypesetResult.previewVolumeId
+}
+
 async function selectManuscript(manuscriptId, preferVolumeId = null) {
   const seq = ++loadSeq
   selectedManuscriptId = manuscriptId
   selectedVolumeId = null
   activeManuscript = null
   activeVolume = null
+  activeTypesetStatus = null
+  activeTypesetResult = null
+  activePreviewVolumeId = null
+  typesetPanelOpen = false
   manuscriptDirty = false
   volumeDirty = false
   volumes = []
@@ -1066,6 +1695,13 @@ async function selectManuscript(manuscriptId, preferVolumeId = null) {
     const targetVol = (preferVolumeId && volumes.some(v => v.id === preferVolumeId))
       ? preferVolumeId
       : (volumes[0]?.id || null)
+    // Pure local reads only (Host ledger + local worker): ZERO outbound network requests on open (R-22).
+    await Promise.all([
+      fetchTypesetStatus(manuscriptId),
+      fetchTypesetResult(manuscriptId, targetVol)
+    ])
+    if (seq !== loadSeq || window.Longe.signal.aborted) return
+    if (activeTypesetResult?.hasResult) typesetPanelOpen = true
     if (targetVol) await selectVolume(targetVol, seq)
     else { setStatus('已保存', 'ok'); render() }
   } catch (err) {
@@ -1094,11 +1730,18 @@ async function selectVolume(volumeId, parentSeq = null) {
 
 async function reloadAll(keepBookId = null, keepNoteId = null, keepMsId = null, keepVolId = null) {
   const seq = ++loadSeq
+  const wasDirty = hasDirty()
   setStatus('正在加载…')
   try {
     await fetchBooks()
     await fetchManuscripts()
     if (seq !== loadSeq || window.Longe.signal.aborted) return
+    // R-2: what was typed while this was loading is kept; the next refresh takes in the rest.
+    if (!wasDirty && hasDirty()) {
+      setStatus('有修改未保存', 'dirty')
+      render()
+      return
+    }
     if (viewMode === 'manuscripts') {
       const nextMs = (keepMsId && manuscripts.some(m => m.id === keepMsId))
         ? keepMsId
@@ -1123,8 +1766,10 @@ async function reloadAll(keepBookId = null, keepNoteId = null, keepMsId = null, 
     selectedBookId = nextBook
     bookNameDirty = false
     noteDirty = false
+    highlightNoteDirty = false
     activeNote = null
     notes = []
+    highlights = []
     if (nextBook) {
       await selectBook(nextBook, keepNoteId || selectedNoteId)
     } else {
@@ -1267,14 +1912,33 @@ async function saveAll() {
       if (bk) bk.name = renamed.book.name
       bookNameDirty = bookNameInput.value !== typed
     }
-    if (noteDirty && activeNote && selectedBookId) {
+    if (noteDirty && activeNote && activeNote.kind !== 'highlight' && selectedBookId) {
       const { title: typedTitle, body } = activeNote
       const saved = await sendNote(activeNote, typedTitle.slice(0, 120) || '无标题', body)
       const typedOn = activeNote.title !== typedTitle || activeNote.body !== body
-      activeNote = { id: saved.id, title: typedOn ? activeNote.title : saved.title, body: activeNote.body,
+      activeNote = { id: saved.id, kind: 'note', title: typedOn ? activeNote.title : saved.title, body: activeNote.body,
         updatedAt: saved.updatedAt, digest: saved.digest, isNew: false }
       selectedNoteId = saved.id
       noteDirty = typedOn
+      await fetchBooks()
+      await fetchBookNotes(selectedBookId)
+    }
+    if (highlightNoteDirty && activeNote && activeNote.kind === 'highlight' && selectedBookId) {
+      const typedUserNote = activeNote.userNote ?? ''
+      const res = await change('saveHighlightNote', {
+        bookId: selectedBookId,
+        noteId: activeNote.id,
+        userNote: typedUserNote
+      })
+      revision = res.revision
+      const typedOn = activeNote.userNote !== typedUserNote
+      if (!typedOn) {
+        activeNote.userNote = typedUserNote.trim() ? typedUserNote.trimEnd() : ''
+        activeNote.userNoteUpdatedAt = res.note.userNoteUpdatedAt || null
+        activeNote.updatedAt = res.note.updatedAt || activeNote.updatedAt
+        activeNote.digest = res.note.digest || activeNote.digest
+      }
+      highlightNoteDirty = typedOn
       await fetchBooks()
       await fetchBookNotes(selectedBookId)
     }
@@ -1294,6 +1958,9 @@ async function saveAll() {
         if (activeManuscript[field] === typed[field]) activeManuscript[field] = updated.manuscript[field]
         else manuscriptDirty = true
       }
+      activeManuscript.digest = updated.manuscript.digest || activeManuscript.digest
+      activeManuscript.publishReceipt = updated.manuscript.publishReceipt || null
+      activeManuscript.lastTypeset = updated.manuscript.lastTypeset || activeManuscript.lastTypeset
       await fetchManuscripts()
     }
     if (volumeDirty && activeVolume && selectedManuscriptId) {
@@ -1309,7 +1976,13 @@ async function saveAll() {
       const caret = volumeCaret()
       activeVolume = withLaterTyping(saved, activeVolume, sent)
       volumeDirty = activeVolume !== saved
+      // The boxes on screen belong to the old paragraphs until this runs. Nothing may wait in between,
+      // or words typed meanwhile go to paragraphs that are no longer kept.
       renderParagraphList(caret)
+    }
+    // The text is already saved. Failing to look up an old check result does not undo that.
+    if (selectedManuscriptId && activeTypesetResult?.hasResult) {
+      await fetchTypesetResult(selectedManuscriptId, activePreviewVolumeId || selectedVolumeId).catch(() => {})
     }
     if (hasDirty()) setStatus('有修改未保存', 'dirty')
     else setStatus('已保存', 'ok')
@@ -1338,6 +2011,8 @@ async function saveAll() {
 
 tabBooks.onclick = () => switchMode('books')
 tabManuscripts.onclick = () => switchMode('manuscripts')
+subTabNotes.onclick = () => switchBookSubTab('notes')
+subTabHighlights.onclick = () => switchBookSubTab('highlights')
 
 newBookBtn.onclick = () => {
   newBookForm.hidden = !newBookForm.hidden
@@ -1542,6 +2217,7 @@ msTitleInput.oninput = () => {
   manuscriptDirty = true
   setStatus('有修改未保存', 'dirty')
   saveBtn.disabled = busy
+  renderTypesetStaleOnly()
 }
 
 msAuthorInput.oninput = () => {
@@ -1550,6 +2226,7 @@ msAuthorInput.oninput = () => {
   manuscriptDirty = true
   setStatus('有修改未保存', 'dirty')
   saveBtn.disabled = busy
+  renderTypesetStaleOnly()
 }
 
 msSummaryInput.oninput = () => {
@@ -1558,6 +2235,7 @@ msSummaryInput.oninput = () => {
   manuscriptDirty = true
   setStatus('有修改未保存', 'dirty')
   saveBtn.disabled = busy
+  renderTypesetStaleOnly()
 }
 
 volumeTitleInput.oninput = () => {
@@ -1567,12 +2245,220 @@ volumeTitleInput.oninput = () => {
   setStatus('有修改未保存', 'dirty')
   renderVolumes()
   saveBtn.disabled = busy
+  renderTypesetStaleOnly()
+}
+
+typesetBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy) return
+  if (!await settled()) return
+  const id = activeManuscript?.id
+  if (!id) return
+  typesetBusy = true
+  setStatus('正在发往灯下试排…')
+  renderTypeset()
+  try {
+    const outcome = await window.Longe.typesetManuscript(id)
+    if (id !== selectedManuscriptId) {
+      setStatus(outcome?.ok ? '刚才那份书稿试排已完成，打开它可查看结果' : '刚才那份书稿没有完成试排')
+      return
+    }
+    if (outcome?.status) activeTypesetStatus = outcome.status
+    if (!outcome?.ok) {
+      setStatus(outcome?.cancelled ? '已取消试排' : (activeTypesetStatus?.blockingMessage || '未完成试排'), outcome?.cancelled ? '' : 'error')
+      return
+    }
+    await fetchTypesetResult(id, selectedVolumeId)
+    if (id !== selectedManuscriptId) return
+    typesetPanelOpen = true
+    const cnt = activeTypesetResult?.issueCount || 0
+    setStatus(cnt === 0 ? '试排通过，未发现格式问题' : `试排完成，发现 ${cnt} 处格式问题`, cnt === 0 ? 'ok' : 'dirty')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+  } finally {
+    typesetBusy = false
+    renderTypeset()
+  }
+}
+
+typesetToggleBtn.onclick = () => {
+  typesetPanelOpen = !typesetPanelOpen
+  renderTypeset()
+}
+
+typesetCloseBtn.onclick = () => {
+  typesetPanelOpen = false
+  renderTypeset()
+}
+
+typesetLoginBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy) return
+  const id = activeManuscript.id
+  typesetBusy = true
+  renderTypeset()
+  try {
+    const res = await window.Longe.openTypesetSetup(id, 'login')
+    if (id !== selectedManuscriptId) return
+    if (res?.status) activeTypesetStatus = res.status
+    else await fetchTypesetStatus(id)
+    if (res?.ok) setStatus('已连接灯下账户，可以点击「试排」', 'ok')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+  } finally {
+    typesetBusy = false
+    renderTypeset()
+  }
+}
+
+typesetRevokeBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy) return
+  const id = activeManuscript.id
+  typesetBusy = true
+  renderTypeset()
+  try {
+    const res = await window.Longe.revokeTypesetConsent(id)
+    if (id !== selectedManuscriptId) return
+    if (res?.status) activeTypesetStatus = res.status
+    else await fetchTypesetStatus(id)
+    setStatus('已收回这份书稿的试排同意', 'ok')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+  } finally {
+    typesetBusy = false
+    renderTypeset()
+  }
+}
+
+async function refreshManuscriptAfterPublish(id) {
+  if (!id || id !== selectedManuscriptId) return
+  try {
+    const data = await ask('manuscript', { manuscriptId: id, from: 0 })
+    if (id !== selectedManuscriptId) return
+    if (data?.manuscript) activeManuscript = data.manuscript
+    await fetchTypesetStatus(id)
+  } catch { /* ignore */ }
+  renderManuscriptEditor()
+}
+
+// The confirmation window may close while the request is still on its way, or after a refusal.
+function explainUnfinished(outcome) {
+  if (outcome?.background) setStatus('窗口已关闭，但请求已经发出，仍在后台进行。稍后请刷新状态查看结果', 'dirty')
+  else if (outcome?.failed) setStatus(outcome.detail, 'error')
+  else return false
+  return true
+}
+
+publishBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy || publishBusy) return
+  if (!await settled()) return
+  const id = activeManuscript?.id
+  if (!id) return
+  publishBusy = true
+  renderPublishControls()
+  try {
+    const outcome = await window.Longe.publishManuscript(id, 'submit_and_publish')
+    await refreshManuscriptAfterPublish(id)
+    if (outcome?.ok && outcome.result) {
+      setStatus(outcome.result.message || '发布已完成', 'ok')
+    } else if (outcome?.ok && outcome.reconciled) {
+      setStatus(outcome.reconciled.message || '已核对远端状态', 'ok')
+    } else if (outcome?.loggedInNow) {
+      setStatus(outcome.detail || '已登录灯下账户；请先试排通过后再发布', 'dirty')
+    } else if (!explainUnfinished(outcome) && outcome?.cancelled) {
+      setStatus('已取消发布')
+    }
+  } catch (err) {
+    setStatus(explain(err), 'error')
+    await refreshManuscriptAfterPublish(id)
+  } finally {
+    publishBusy = false
+    renderPublishControls()
+  }
+}
+
+publishCompleteBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy || publishBusy) return
+  if (!await settled()) return
+  const id = activeManuscript?.id
+  if (!id) return
+  publishBusy = true
+  renderPublishControls()
+  try {
+    const outcome = await window.Longe.publishManuscript(id, 'publish_only')
+    await refreshManuscriptAfterPublish(id)
+    if (outcome?.ok && outcome.result) setStatus(outcome.result.message || '补办上架已完成', 'ok')
+    else if (!explainUnfinished(outcome) && outcome?.cancelled) setStatus('已取消补办上架')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+    await refreshManuscriptAfterPublish(id)
+  } finally {
+    publishBusy = false
+    renderPublishControls()
+  }
+}
+
+async function runReconcileClick() {
+  if (!activeManuscript || busy || typesetBusy || publishBusy) return
+  const id = activeManuscript.id
+  publishBusy = true
+  setStatus('正在向灯下只读查询远端状态…')
+  renderPublishControls()
+  try {
+    const res = await window.Longe.reconcilePublish(id)
+    await refreshManuscriptAfterPublish(id)
+    setStatus(res?.reconciled?.message || '已刷新远端状态', 'ok')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+  } finally {
+    publishBusy = false
+    renderPublishControls()
+  }
+}
+
+publishReconcileBtn.onclick = runReconcileClick
+publishRefreshBtn.onclick = runReconcileClick
+
+publishGroupsBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy || publishBusy) return
+  const id = activeManuscript.id
+  publishBusy = true
+  renderPublishControls()
+  try {
+    const res = await window.Longe.changePublishGroups(id)
+    await refreshManuscriptAfterPublish(id)
+    if (res?.ok) setStatus(res.result?.message || '已更新发布分组', 'ok')
+    else if (!explainUnfinished(res) && res?.cancelled) setStatus('已取消修改分组')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+  } finally {
+    publishBusy = false
+    renderPublishControls()
+  }
+}
+
+publishWithdrawBtn.onclick = async () => {
+  if (!activeManuscript || busy || typesetBusy || publishBusy) return
+  const id = activeManuscript.id
+  publishBusy = true
+  renderPublishControls()
+  try {
+    const res = await window.Longe.withdrawPublish(id)
+    await refreshManuscriptAfterPublish(id)
+    if (res?.ok) setStatus(res.result?.message || '已撤回发布', 'ok')
+    else if (!explainUnfinished(res) && res?.cancelled) setStatus('已取消撤回')
+  } catch (err) {
+    setStatus(explain(err), 'error')
+  } finally {
+    publishBusy = false
+    renderPublishControls()
+  }
 }
 
 newNoteBtn.onclick = async () => {
   if (!currentBook() || !await settled()) return
+  bookSubTab = 'notes'
   const draftId = 'draft_' + Date.now()
-  activeNote = { id: draftId, title: '新笔记', body: '', updatedAt: '', isNew: true }
+  loadSeq++ // A load still on its way must not replace this draft.
+  activeNote = { id: draftId, kind: 'note', title: '新笔记', body: '', updatedAt: '', isNew: true }
   selectedNoteId = draftId
   noteDirty = true
   setStatus('有修改未保存', 'dirty')
@@ -1637,6 +2523,17 @@ noteBody.oninput = () => {
   setStatus('有修改未保存', 'dirty')
   saveBtn.disabled = busy
 }
+
+highlightUserNote.oninput = () => {
+  if (!activeNote || activeNote.kind !== 'highlight') return
+  activeNote.userNote = highlightUserNote.value
+  highlightNoteDirty = true
+  setStatus('个人补充有修改未保存', 'dirty')
+  saveBtn.disabled = busy
+  saveHighlightNoteBtn.disabled = busy
+}
+
+saveHighlightNoteBtn.onclick = saveAll
 
 rebindSourceBtn.onclick = () => {
   const book = currentBook()
@@ -1705,6 +2602,20 @@ dismissMigrateBtn.onclick = async () => {
   } catch { /* Non-fatal; keep hidden in current session */ }
 }
 
+// Signing in or out elsewhere (application management, another app) changes what this manuscript may do.
+window.addEventListener('longe:account', () => {
+  if (selectedManuscriptId) void fetchTypesetStatus(selectedManuscriptId).then(renderTypeset)
+})
+
+// An Agent may have checked this manuscript meanwhile. Coming back re-reads the stored result, locally.
+window.addEventListener('focus', () => {
+  if (!selectedManuscriptId || !activeManuscript || typesetBusy || busy) return
+  void Promise.all([
+    fetchTypesetStatus(selectedManuscriptId),
+    fetchTypesetResult(selectedManuscriptId, activePreviewVolumeId || selectedVolumeId)
+  ]).then(renderTypeset, () => {})
+})
+
 window.addEventListener('longe:workspace', ({ detail }) => {
   if (detail?.preferences?.theme) document.documentElement.dataset.theme = detail.preferences.theme
   if (detail?.legacyMigration) {
@@ -1719,7 +2630,20 @@ window.addEventListener('longe:workspace', ({ detail }) => {
   if (detail?.noteCaptured) {
     const ptr = typeof detail.noteCaptured.pointer === 'string' ? detail.noteCaptured.pointer : ''
     const match = ptr.match(/^longe:\/\/note\/([^/]+)\/([^/]+)$/)
-    refreshOutside(match ? match[1] : selectedBookId, match ? match[2] : selectedNoteId)
+    refreshOutside(match ? match[1] : selectedBookId, match ? match[2] : selectedNoteId, !!detail.noteCaptured.passive)
+  }
+  if (detail?.typesetChanged && detail.typesetChanged.manuscriptId === selectedManuscriptId) {
+    if (selectedManuscriptId) {
+      void Promise.all([
+        fetchTypesetStatus(selectedManuscriptId),
+        fetchTypesetResult(selectedManuscriptId, activePreviewVolumeId || selectedVolumeId)
+      ]).then(() => {
+        renderTypeset()
+      })
+    }
+  }
+  if (detail?.publishChanged && detail.publishChanged.manuscriptId === selectedManuscriptId) {
+    void refreshManuscriptAfterPublish(selectedManuscriptId)
   }
   if (detail?.reference?.kind === 'note') openPointer(detail.reference)
 })

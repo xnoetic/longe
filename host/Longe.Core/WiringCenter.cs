@@ -43,6 +43,13 @@ public sealed record ResourceProviderInfo(string AppKey, string AppIdentity, str
     long AppGeneration, string ProviderDigest, string InterfaceId, string StatusCode, bool Usable, bool ProviderUp,
     bool HasWorker = false, bool IsBundled = false, bool SupportsSearch = false, bool SupportsRange = false);
 
+/// <summary>M5 #135, R-90..R-93, D-71. Current ownership snapshot for one of the three workbench modules.</summary>
+public sealed record WorkbenchModuleStatus(string Interface, string Kind, string Label, bool Replaceable, bool Own,
+    WiringParty? Provider, WiringParty? Idle, string Status, string Code, long? ConsentSerial, long ModuleEpoch,
+    long? ProviderGeneration = null, string? HostAppKey = null, long? HostGeneration = null);
+
+public sealed record WorkbenchModulesView(bool Available, long ModuleEpoch, WorkbenchModuleStatus[] Modules);
+
 /// <summary>R-31, R-36. One open page of one generation. Ends with the page, its window or its generation.</summary>
 public sealed class WiringPage
 {
@@ -83,7 +90,13 @@ public sealed partial class ApplicationCenter
     private readonly List<WiringPage> pages = [];
     private readonly Dictionary<long,Flight> flights = [];
     private readonly Dictionary<(string User,string Interface),WiringReason> ended = [];
+    private readonly Dictionary<string,(string? ProviderKey,bool Own)> lastModuleOwners = new(StringComparer.Ordinal);
     private long flightSequence;
+    private long moduleEpoch;
+    private bool moduleOwnersSeeded;
+
+    /// <summary>M5 #135, R-92. Notified whenever the effective answering provider of a replaceable workbench module changes.</summary>
+    public Action<string,string?,bool,string>? OnWorkbenchModuleChanged { get; set; }
 
     private string WiringPath => Path.Combine(home,WiringLedger.File);
 
@@ -120,6 +133,135 @@ public sealed partial class ApplicationCenter
         catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }
         wiring = value;
         SweepFlights();
+    }
+
+    private string? HomeIdentity()
+    {
+        if (extensions?.Included.FirstOrDefault(p => p.Home) is { } bundled)
+        {
+            var match = slots.Values.FirstOrDefault(s =>
+                s.Label.Identity.EndsWith("@" + VerifiedPackage.Hash(bundled.PublicKey),StringComparison.Ordinal) &&
+                s.Label.Identity.StartsWith("ai.longe.workbench@",StringComparison.Ordinal));
+            if (match != null) return match.Label.Identity;
+        }
+        return slots.Values.FirstOrDefault(s => s.Label.Identity.StartsWith("ai.longe.workbench@",StringComparison.Ordinal))?.Label.Identity;
+    }
+
+    // M5 #135, R-90..R-93. Computes effective owner changes for workbench modules and notifies AgentDesk outside crossApp lock.
+    private void ObserveWorkbenchModules(string reason, bool notify = true)
+    {
+        List<(string Interface,string? ProviderKey,bool Own)> changed = [];
+        lock (crossApp)
+        {
+            var homeId = HomeIdentity();
+            if (homeId == null || wiring == null) return;
+            var world = WiringWorld();
+            foreach (var iface in WorkbenchModuleRules.AllInterfaces)
+            {
+                if (!WorkbenchModuleRules.IsReplaceable(iface)) continue;
+                var answering = Wiring.Answering(world,wiring,homeId,iface);
+                var own = answering == null || answering == homeId;
+                var key = own ? null : Key(answering!);
+                var current = (key,own);
+                if (!moduleOwnersSeeded)
+                {
+                    lastModuleOwners[iface] = current;
+                }
+                else if (!lastModuleOwners.TryGetValue(iface,out var prev) || prev != current)
+                {
+                    lastModuleOwners[iface] = current;
+                    moduleEpoch++;
+                    changed.Add((iface,key,own));
+                }
+            }
+            moduleOwnersSeeded = true;
+            views.RevokeModuleViews(ModuleViewStillAlive,reason);
+        }
+        if (!notify || changed.Count == 0) return;
+        foreach (var item in changed)
+            OnWorkbenchModuleChanged?.Invoke(item.Interface,item.ProviderKey,item.Own,reason);
+    }
+
+    // M5 #135, R-93. Triple liveness predicate for embedded workbench module views.
+    private bool ModuleViewStillAlive(ViewSummary view)
+    {
+        if (view.ObjectKind != "module" || view.ConsentSerial is not { } serial ||
+            string.IsNullOrEmpty(view.HostAppKey) || view.HostGeneration is not { } hostGen)
+            return false;
+        lock (crossApp)
+        {
+            if (wiring == null) return false;
+            var consent = wiring.Consents.FirstOrDefault(c => c.Serial == serial);
+            if (consent == null) return false;
+            if (Key(consent.Provider) != view.AppKey || Key(consent.User) != view.HostAppKey) return false;
+            var expectedIface = view.ObjectId == "models" ? WorkbenchModuleRules.ModelsInterface :
+                view.ObjectId == "usage" ? WorkbenchModuleRules.UsageInterface : null;
+            if (expectedIface == null || consent.Interface != expectedIface) return false;
+            var user = Side(consent.User,provider:false);
+            var provider = Side(consent.Provider,provider:true);
+            var providerActive = provider.State == "active" && !provider.Pending;
+            var hostActive = user.State == "active" && !user.Pending;
+            var usable = Wiring.Live(user,provider,consent) && !Wiring.Widened(user,provider,consent) &&
+                providerActive && hostActive;
+            return WorkbenchModuleRules.IsModuleViewAlive(
+                providerActive,provider.Generation == view.Generation,
+                hostActive,user.Generation == hostGen,usable);
+        }
+    }
+
+    /// <summary>M5 #135, R-90..R-93, D-71. Read-only status of the three workbench modules for trusted UI and lg why.</summary>
+    public WorkbenchModulesView WorkbenchModules()
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        lock (crossApp)
+        {
+            var homeId = HomeIdentity();
+            if (homeId == null || !slots.ContainsKey(Key(homeId)) || wiring == null)
+                return new WorkbenchModulesView(false,moduleEpoch,[]);
+            var homeNode = Side(homeId,provider:false);
+            var homeKey = Key(homeId);
+            var list = new List<WorkbenchModuleStatus>(3);
+            foreach (var iface in WorkbenchModuleRules.AllInterfaces)
+            {
+                var replaceable = WorkbenchModuleRules.IsReplaceable(iface);
+                var kind = WorkbenchModuleRules.KindOf(iface);
+                var label = WorkbenchModuleRules.LabelOf(iface);
+                if (!replaceable)
+                {
+                    list.Add(new WorkbenchModuleStatus(iface,kind,label,false,true,
+                        Party(homeId,homeNode.Revision),null,"builtin","OK",null,moduleEpoch,
+                        homeNode.Generation,homeKey,homeNode.Generation));
+                    continue;
+                }
+                var consent = wiring.Consents.FirstOrDefault(c => c.User == homeId && c.Interface == iface &&
+                    Wiring.Live(homeNode,Side(c.Provider,provider:true),c));
+                if (consent == null)
+                {
+                    list.Add(new WorkbenchModuleStatus(iface,kind,label,true,true,
+                        Party(homeId,homeNode.Revision),null,"builtin","OK",null,moduleEpoch,
+                        homeNode.Generation,homeKey,homeNode.Generation));
+                    continue;
+                }
+                var provider = Side(consent.Provider,provider:true);
+                if (Wiring.OwnMeanwhile(homeNode,provider,iface))
+                {
+                    list.Add(new WorkbenchModuleStatus(iface,kind,label,true,true,
+                        Party(homeId,homeNode.Revision),Party(consent.Provider,provider.Revision),
+                        "fallback","OK",consent.Serial,moduleEpoch,
+                        homeNode.Generation,homeKey,homeNode.Generation));
+                    continue;
+                }
+                var status = Wiring.Status(homeNode,provider,consent);
+                var code = Refusal(status,provider);
+                var labelStatus = status == WiringStatus.Reconfirm ? "reconfirm" :
+                    status == WiringStatus.Void ? "builtin" :
+                    provider.Up ? "replaced" : "stopped";
+                list.Add(new WorkbenchModuleStatus(iface,kind,label,true,false,
+                    Party(consent.Provider,provider.Revision),null,labelStatus,code,consent.Serial,moduleEpoch,
+                    provider.Generation,homeKey,homeNode.Generation));
+            }
+            return new WorkbenchModulesView(true,moduleEpoch,list.ToArray());
+        }
     }
 
     // R-35. Each bundled default once. Never blocks starting or installing: the next start tries again.
@@ -232,6 +374,8 @@ public sealed partial class ApplicationCenter
     public WiringView ConfirmWiring(WiringChange input)
     {
         RequireWiring(input);
+        if (WorkbenchModuleRules.IsTerminalInterface(input.Interface))
+            throw new HostError("TERMINAL_TAKEOVER_FORBIDDEN",409,new WiringReason[] { new("provider","terminal_locked",[input.Interface]) });
         lock (crossApp)
         {
             var ledger = wiring ?? throw new HostError("READ_ONLY");
@@ -245,6 +389,7 @@ public sealed partial class ApplicationCenter
             storage?.Require(StorageWork.Change);
             StoreWiring(Wiring.Confirm([user,provider],ledger,new(user.Id,provider.Id,input.Interface))!);
         }
+        ObserveWorkbenchModules("replaced");
         return WiringState();
     }
 
@@ -264,6 +409,7 @@ public sealed partial class ApplicationCenter
             SweepFlights();
             StoreWiring(revoked);
         }
+        ObserveWorkbenchModules("revoked");
         return WiringState();
     }
 

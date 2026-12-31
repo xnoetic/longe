@@ -1,8 +1,22 @@
 # 第一次运行 Longe
 
-[从启动到卸载的截图](m1-experience.md) · [进度看板](board.md) · [本机包契约](local-package.md) · [调试命令](../tools/lg/README.md) · [验证记录](m1-verification.md)
+[从启动到卸载的截图](m1-experience.md) · [进度看板](board.md) · [本机包契约](local-package.md) · [常驻服务与 longe CLI](../tools/longe/README.md) · [调试命令](../tools/lg/README.md) · [验证记录](m1-verification.md)
 
 本文对应当前分支的多应用开发版。当前验证范围见[验收证据](m1-verification.md)。M1 使用本机回环服务和浏览器。安装器、系统菜单与远程安装另行验收。
+
+## 安装为常驻服务（推荐日常使用）
+
+在仓库根目录执行一次安装，即可将 Longe Host 注册为系统用户级常驻服务（macOS 为 `launchd`，Linux 为 `systemd --user`），并安装全局 `longe` 命令到 `~/.local/bin/longe`（固定监听 `http://127.0.0.1:17310`）：
+
+```sh
+bash tools/longe/install.sh
+```
+
+安装后：
+
+- 运行 `longe`（或 `longe --apps`）直接签发一次性票据打开浏览器界面，**不重启正在运行的服务**；服务未运行时会自动拉起。
+- 运行 `longe update` 自动从主干拉取最新代码、独立构建并原子切换版本、重启常驻服务后打开最新 Web UI。
+- 重装和更新均保留 `~/.local/share/longe-host/development` 中的所有会话、模型配置与应用数据；如检测到档案或应用不兼容，`longe update` 会先提示并支持完整备份、二次确认后清理或回滚到更新前版本。详参阅 [longe CLI 说明](../tools/longe/README.md)。
 
 ## 启动和退出
 
@@ -123,7 +137,7 @@ M4 起清单只认契约版本范围 `contract`，本机开发密钥签的包只
 
 ## 本机验收
 
-在当前会话的 Linux（x86_64、arm64）或 macOS（arm64） 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium，以及 zsh（终端与自动补全的用例要用真实的 zsh）。复用批次另要两样：C 编译器 `cc`，`legacy-reuse` 一步构建 Longe.Subprocess.Local 时用它编译进程组辅助程序；Lean 4.34.1，`reuse-lean` 一步经 `build/reuse-model.sh` 只在这个旧仓版本上检查迁入的旧模型，用 elan 时要事先装好 `leanprover/lean4:v4.34.1` 工具链，验证不会代装。这两样都不能省：缺 `cc` 时整套验证在开头的环境检查就报错退出，缺 Lean 4.34.1 时在 `reuse-lean` 一步失败。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。macOS 上优先使用已指定的浏览器，默认查找「应用程序」里的 Chrome 或 Chromium。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
+在当前会话的 Linux（x86_64、arm64）或 macOS（arm64） 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium，以及 zsh（终端与自动补全的用例要用真实的 zsh）。构建宿主和复用批次均需要 C 编译器 `cc`。宿主用它构建工作台的命令监督器和写入范围检查，`legacy-reuse` 用它构建复用区的进程组辅助程序。复用批次还要 Lean 4.34.1，`reuse-lean` 一步经 `build/reuse-model.sh` 只在这个旧仓版本上检查迁入的旧模型，用 elan 时要事先装好 `leanprover/lean4:v4.34.1` 工具链，验证不会代装。这两样都不能省：缺 `cc` 时整套验证在开头的环境检查就报错退出，缺 Lean 4.34.1 时在 `reuse-lean` 一步失败。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。macOS 上优先使用已指定的浏览器，默认查找「应用程序」里的 Chrome 或 Chromium。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
 
 从干净检出的仓库根目录运行以下命令。只使用隔离的测试档案和合成数据。
 

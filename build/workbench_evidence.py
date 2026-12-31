@@ -5,6 +5,7 @@ from base64 import b64decode
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,6 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def digest(path):
     return sha256(path.read_bytes()).hexdigest()
+
+
+def command_supervisor(folder):
+    """R-22. The sealed candidate also depends on the executable that owns each command group."""
+    helper = folder / "longe-command"
+    if helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK):
+        raise ValueError("Missing or non-executable command supervisor")
+    return digest(helper)
 
 
 def candidate():
@@ -36,6 +45,7 @@ def candidate():
         "catalogueSha256": digest(packages),
         "publisherKeySha256": sha256(b64decode(descriptor["publicKey"], validate=True)).hexdigest(),
         "sources": {key: lock[key] for key in ("legacy", "dsh")},
+        "commandSupervisorSha256": command_supervisor(folder),
         "components": {dll: digest(folder / dll) for dll in
                        ("Longe.Host.dll", "Longe.Core.dll", "Longe.Agent.dll", "Longe.Terminal.dll", "Cordis.dll", "Longe.LocalStorage.dll")},
     }
@@ -47,6 +57,24 @@ def tools():
 
     return {"python": sys.version.split()[0], "lean": (ROOT / "formal/lean-toolchain").read_text().strip(),
             **{tool: version(tool) for tool in ("node", "npm", "dotnet")}}
+
+
+WORKBENCH_TEST_FILES = (
+    ("workbench-skills-liupei.test.mjs", 6),
+    ("workbench-lifecycle.test.mjs", 5),
+    ("workbench-flow.test.mjs", 6),
+    ("workbench-rail.test.mjs", 6),
+    ("workbench-composer.test.mjs", 8),
+    ("workbench-tools.test.mjs", 8),
+    ("workbench-replay.test.mjs", 6),
+    ("workbench-settings.test.mjs", 9),
+    ("workbench-contracts.test.mjs", 9),
+)
+
+
+def is_workbench_case(case):
+    file = case.get("file", "")
+    return any(file == name or file.endswith("/" + name) for name, _ in WORKBENCH_TEST_FILES)
 
 
 # Only the workbench browser suite shares scenario names across milestones.
@@ -122,7 +150,7 @@ def reports(output, include_upstream):
         return [item.attrib["testName"] for item in ET.parse(output(file)).findall(".//{*}UnitTestResult")]
 
     browser = [x.attrib["name"] for x in ET.parse(output("browser.xml")).iter("testcase")
-               if x.get("file", "").endswith("workbench.test.mjs")]
+               if is_workbench_case(x)]
     m2, _ = browser_scopes(browser)
     return {"testsByScenario": labels(names("host.trx"), names("workbench.trx"), m2),
             "reportSha256": {name: digest(output(name)) for name in files}}

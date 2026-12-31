@@ -252,4 +252,53 @@ public sealed partial class CenterScenarios
         File.WriteAllText(Path.Combine(home,"shell-preferences-v1.json"),"""{"showTutorial":false,"revision":4}""");
         Assert.Equal(("lacquer","longe",4L),(settings.Read().DeskStyle,settings.Read().Steward,settings.Read().Revision));
     }
+
+    // D-108 (#273, #274). Degeneration guard thresholds can only be raised (>= defaults, never disabled);
+    // stream watchdog timeouts stay safely bounded and old profiles default cleanly.
+    [Fact]
+    public void D108_AdvancedGuardAndWatchdogPreferencesAreBoundedAndNonDisableable()
+    {
+        var settings = new ShellSettings(home);
+        var initial = settings.Read();
+        Assert.Equal((20,4000,16384,60,60),
+            (initial.RepeatedCallThreshold,initial.ReasoningLoopMinSpan,initial.RunawayArgsWindow,
+             initial.StreamIdleTimeoutSeconds,initial.StreamAbsoluteTimeoutMinutes));
+
+        // Lowering degeneration thresholds below defaults or disabling via 0/-1 is rejected.
+        foreach (var bad in new ShellPreferencesPatch[]
+        {
+            new(0,RepeatedCallThreshold:0),
+            new(0,RepeatedCallThreshold:19),
+            new(0,RepeatedCallThreshold:201),
+            new(0,ReasoningLoopMinSpan:0),
+            new(0,ReasoningLoopMinSpan:3999),
+            new(0,RunawayArgsWindow:0),
+            new(0,RunawayArgsWindow:16383),
+            new(0,StreamIdleTimeoutSeconds:14),
+            new(0,StreamIdleTimeoutSeconds:601),
+            new(0,StreamAbsoluteTimeoutMinutes:14),
+            new(0,StreamAbsoluteTimeoutMinutes:241)
+        })
+            Assert.Equal("BAD_INPUT",Refused(() => settings.Apply(bad)).Code);
+
+        // Raising within valid bounds persists cleanly across restarts.
+        var raised = settings.Apply(new(0,
+            RepeatedCallThreshold:35,
+            ReasoningLoopMinSpan:8000,
+            RunawayArgsWindow:32768,
+            StreamIdleTimeoutSeconds:90,
+            StreamAbsoluteTimeoutMinutes:120));
+        var reloaded = new ShellSettings(home).Read();
+        Assert.Equal((35,8000,32768,90,120),
+            (reloaded.RepeatedCallThreshold,reloaded.ReasoningLoopMinSpan,reloaded.RunawayArgsWindow,
+             reloaded.StreamIdleTimeoutSeconds,reloaded.StreamAbsoluteTimeoutMinutes));
+        Assert.Equal(raised.ToGuardSettings(),reloaded.ToGuardSettings());
+
+        // Legacy profile without the five new fields reads with safe defaults.
+        File.WriteAllText(Path.Combine(home,"shell-preferences-v1.json"),"""{"showTutorial":false,"revision":7}""");
+        var legacy = new ShellSettings(home).Read();
+        Assert.Equal((20,4000,16384,60,60),
+            (legacy.RepeatedCallThreshold,legacy.ReasoningLoopMinSpan,legacy.RunawayArgsWindow,
+             legacy.StreamIdleTimeoutSeconds,legacy.StreamAbsoluteTimeoutMinutes));
+    }
 }

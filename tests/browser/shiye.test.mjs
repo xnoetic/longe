@@ -290,9 +290,15 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
   await shFrame.locator('#status').getByText('已保存').waitFor()
   const twins = shFrame.locator('#noteList .rowItem').filter({ hasText: '两处同改' })
   assert.equal(await twins.count(), 2)
+  // R-2: both notes have the same title, length and save status. Wait for the
+  // editor's loaded ID, not the list selection that changes before the read.
+  const twinIds = await twins.evaluateAll(rows => rows.map(row => row.dataset.noteId))
+  assert.equal(new Set(twinIds).size, 2)
   const kept = new Set()
-  for (let i = 0; i < 2; i++) {
-    await press(page, twins.nth(i))
+  for (const noteId of twinIds) {
+    assert.ok(noteId)
+    await press(page, shFrame.locator(`#noteList [data-note-id="${noteId}"]`))
+    await shFrame.locator('#noteIdTag').getByText(noteId, { exact: true }).waitFor()
     await shFrame.locator('#noteChars').getByText('6 字', { exact: true }).waitFor()
     await shFrame.locator('#status').getByText('已保存').waitFor()
     kept.add(await bodyOf(shFrame))
