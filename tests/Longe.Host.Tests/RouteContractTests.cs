@@ -294,6 +294,12 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/accounts", StringComparison.Ordinal) => "Remote Accounts (R-82..R-86)",
         var p when p.StartsWith("/api/network", StringComparison.Ordinal) => "App Network (R-77..R-81)",
         var p when p.StartsWith("/api/publish", StringComparison.Ordinal) => "External Publish (R-95..R-97)",
+        var p when p.StartsWith("/api/inbox", StringComparison.Ordinal) => "Waiting Inbox (R-98)",
+        var p when p.StartsWith("/api/taskboard", StringComparison.Ordinal) ||
+            p.StartsWith("/api/notifications", StringComparison.Ordinal) => "Host TaskBoard & Notifications (R-99)",
+        var p when p.StartsWith("/api/events", StringComparison.Ordinal) ||
+            p.StartsWith("/api/proposals", StringComparison.Ordinal) => "Event Catalog & Proposals (R-100..R-101)",
+        var p when p.StartsWith("/api/taiwei", StringComparison.Ordinal) => "Taiwei Governance (R-102)",
         var p when p == "/api/command-environment" || p.StartsWith("/api/shelf", StringComparison.Ordinal) ||
             p.StartsWith("/api/source", StringComparison.Ordinal) => "Desk (D-101)",
         var p when p.StartsWith("/api/", StringComparison.Ordinal) => "Host & Apps",
@@ -384,6 +390,7 @@ public sealed class RouteContractTests : IDisposable
             {
                 "host->shell handoff" => "端口、实例、版本和一次性票据",
                 "host->shell picker.open" => "等待选择期间仍可换票，取消返回空目录",
+                "host->shell notify.send" => "向原生外壳发送系统通知（默认无标题无批准按钮，点击直达清单）",
                 "host->shell startup.error" => "档案版本过新时拒绝启动并保留原内容",
                 "host->shell protocol.error" => "超长帧拒绝后下一条请求仍可用",
                 "shell->host ticket.issue" => "签发不同于已消费票据的新票据",

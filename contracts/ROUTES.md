@@ -6,12 +6,12 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 201 |
-| 已配 `// route:` 契约注解 | 201 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 231 |
+| 已配 `// route:` 契约注解 | 231 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
-| `#238` 匿名管道控制动词、握手与事件 | 10 |
+| `#238` 匿名管道控制动词、握手与事件 | 11 |
 
 ## 实时路由清册（`EndpointDataSource`）
 
@@ -62,9 +62,17 @@
 | `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/pack` | Developer Mode (R-22..R-24) | `covered` |
+| `GET` | `/api/events/apps` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/events/consent` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/events/flush` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/events/revoke` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/events/unmute-rule` | Event Catalog & Proposals (R-100..R-101) | `covered` |
 | `GET` | `/api/export/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/files/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/history/{key}` | Host & Apps | `covered` |
+| `GET` | `/api/inbox` | Waiting Inbox (R-98) | `covered` |
+| `POST` | `/api/inbox/ack-expired` | Waiting Inbox (R-98) | `covered` |
+| `POST` | `/api/inbox/check` | Waiting Inbox (R-98) | `covered` |
 | `POST` | `/api/m3/transfer/approve` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/cancel` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/meaning` | Lesson Transfer (R-63) | `covered` |
@@ -79,6 +87,9 @@
 | `GET` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
 | `POST` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
 | `POST` | `/api/network/request` | App Network (R-77..R-81) | `covered` |
+| `GET` | `/api/notifications/poll` | Host TaskBoard & Notifications (R-99) | `covered` |
+| `GET` | `/api/notifications/settings` | Host TaskBoard & Notifications (R-99) | `covered` |
+| `POST` | `/api/notifications/settings` | Host TaskBoard & Notifications (R-99) | `covered` |
 | `GET` | `/api/open/{key}` | Host & Apps | `covered` |
 | `POST` | `/api/picker` | Host & Apps | `covered` |
 | `GET` | `/api/preferences` | Preferences & Rail | `covered` |
@@ -86,6 +97,10 @@
 | `POST` | `/api/preferences/instructions-folder` | Preferences & Rail | `covered` |
 | `POST` | `/api/preview` | Host & Apps | `covered` |
 | `GET` | `/api/previous` | Host & Apps | `covered` |
+| `GET` | `/api/proposals` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/proposals/alerts/{alertId}/dismiss` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/proposals/{proposalId}/approve` | Event Catalog & Proposals (R-100..R-101) | `covered` |
+| `POST` | `/api/proposals/{proposalId}/reject` | Event Catalog & Proposals (R-100..R-101) | `covered` |
 | `POST` | `/api/publish/cancel` | External Publish (R-95..R-97) | `covered` |
 | `POST` | `/api/publish/execute` | External Publish (R-95..R-97) | `covered` |
 | `POST` | `/api/publish/groups/execute` | External Publish (R-95..R-97) | `covered` |
@@ -132,6 +147,15 @@
 | `POST` | `/api/storage/scan` | Storage (R-26..R-28) | `covered` |
 | `POST` | `/api/storage/sessions/delete` | Storage (R-26..R-28) | `covered` |
 | `GET` | `/api/storage/worktrees/preview` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/taiwei/git-watch` | Taiwei Governance (R-102) | `covered` |
+| `POST` | `/api/taiwei/git-watch/scan` | Taiwei Governance (R-102) | `covered` |
+| `GET` | `/api/taiwei/governance` | Taiwei Governance (R-102) | `covered` |
+| `POST` | `/api/taiwei/office` | Taiwei Governance (R-102) | `covered` |
+| `POST` | `/api/taiwei/thinking-window` | Taiwei Governance (R-102) | `covered` |
+| `POST` | `/api/taiwei/thinking-window/check` | Taiwei Governance (R-102) | `covered` |
+| `GET` | `/api/taskboard` | Host TaskBoard & Notifications (R-99) | `covered` |
+| `POST` | `/api/taskboard/auth` | Host TaskBoard & Notifications (R-99) | `covered` |
+| `POST` | `/api/taskboard/op` | Host TaskBoard & Notifications (R-99) | `covered` |
 | `POST` | `/api/team/connect` | Team (D-104) | `covered` |
 | `POST` | `/api/team/decision` | Team (D-104) | `covered` |
 | `POST` | `/api/team/disconnect` | Team (D-104) | `covered` |
@@ -174,6 +198,7 @@
 | `GET` | `/deskband.js` | Static Asset | `covered` |
 | `GET` | `/detached.js` | Static Asset | `covered` |
 | `GET` | `/errors.json` | Static Asset | `covered` |
+| `GET` | `/events.js` | Static Asset | `covered` |
 | `GET` | `/files.css` | Static Asset | `covered` |
 | `GET` | `/files.js` | Static Asset | `covered` |
 | `GET` | `/fragment-sanitizer.js` | Static Asset | `covered` |
@@ -183,6 +208,8 @@
 | `GET` | `/help.css` | Static Asset | `covered` |
 | `GET` | `/help.js` | Static Asset | `covered` |
 | `GET` | `/highlight.js` | Static Asset | `covered` |
+| `GET` | `/inbox.css` | Static Asset | `covered` |
+| `GET` | `/inbox.js` | Static Asset | `covered` |
 | `GET` | `/landscape.js` | Static Asset | `covered` |
 | `GET` | `/lesson-core.js` | Static Asset | `covered` |
 | `GET` | `/m3-panels.css` | Static Asset | `covered` |
@@ -191,6 +218,7 @@
 | `GET` | `/models.css` | Static Asset | `covered` |
 | `GET` | `/models.js` | Static Asset | `covered` |
 | `GET` | `/navigation.js` | Static Asset | `covered` |
+| `GET` | `/notifications.js` | Static Asset | `covered` |
 | `GET` | `/projects.js` | Static Asset | `covered` |
 | `GET` | `/references.js` | Static Asset | `covered` |
 | `GET` | `/relay-e2e.js` | Static Asset | `covered` |
@@ -203,6 +231,8 @@
 | `GET` | `/shell.css` | Static Asset | `covered` |
 | `GET` | `/shell.js` | Static Asset | `covered` |
 | `GET` | `/storage.js` | Static Asset | `covered` |
+| `GET` | `/taskboard.css` | Static Asset | `covered` |
+| `GET` | `/taskboard.js` | Static Asset | `covered` |
 | `GET` | `/team` | Static Asset | `covered` |
 | `GET` | `/team-ledger.js` | Static Asset | `covered` |
 | `GET` | `/team-thread-state-ledger.js` | Static Asset | `covered` |
@@ -252,3 +282,4 @@
 | `shell->host` | `view.close` | 区分错误标识和已不存在的视图 |
 | `shell->host` | `host.shutdown` | 请求宿主退出 |
 | `shell->host` | `EOF` | 父管道关闭后宿主退出 |
+| `host->shell` | `notify.send` | 向原生外壳发送系统通知（默认无标题无批准按钮，点击直达清单） |

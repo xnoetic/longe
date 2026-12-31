@@ -12,6 +12,7 @@ import { explainRequests, networkSeed } from './network.mjs'
 import { accountsSeed } from './accounts.mjs'
 import { dengxiaSeed, unifiedSeed } from './dengxia.mjs'
 import { explainCalls, explainWorkers } from './wiring.mjs'
+import { explainEvents, readEventCatalogLedger, taiweiSeed } from './events.mjs'
 import { parseLifecycleArgs, readLifecycle } from './lifecycle.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
@@ -99,13 +100,15 @@ async function run() {
   if (accounts && values.length !== 2) usage()
   const dengxia = cmd === 'data' && values[0] === 'seed' && values[1] === 'dengxia'
   if (dengxia && values.length !== 2) usage()
+  const taiwei = cmd === 'data' && values[0] === 'seed' && values[1] === 'taiwei'
+  if (taiwei && values.length !== 2) usage()
   const worktreePreview = cmd === 'worktree' && values[0] === 'preview'
   if (cmd === 'worktree' && (!worktreePreview || values.length !== 1)) usage()
   const needsArg = ['api','code','why','data'].includes(cmd)
-  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? (values[0] === 'request' ? ![1,2,3].includes(values.length) : ![1,2].includes(values.length)) : cmd === 'worktree' ? false : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || m5 || skills || desk || shiye || network || accounts || dengxia ? 2 : Number(needsArg))) usage()
+  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? (values[0] === 'request' ? ![1,2,3].includes(values.length) : ![1,2].includes(values.length)) : cmd === 'worktree' ? false : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || m5 || skills || desk || shiye || network || accounts || dengxia || taiwei ? 2 : Number(needsArg))) usage()
   const [arg] = values
-  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','why request','worktree preview','login','rearview show|last|stats|filter|diff|freeze'],
-    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed m5','data seed skills','data seed desk','data seed shiye','data seed network','data seed accounts','data seed dengxia','pack DIRECTORY FILE','rearview freeze --out FILE','verify'], flag: '--write' })
+  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','why request','why event','worktree preview','login','rearview show|last|stats|filter|diff|freeze'],
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed m5','data seed skills','data seed desk','data seed shiye','data seed network','data seed accounts','data seed dengxia','data seed taiwei','pack DIRECTORY FILE','rearview freeze --out FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
@@ -127,6 +130,7 @@ async function run() {
   if (network) return reply('OK',networkSeed())
   if (accounts) return reply('OK',accountsSeed())
   if (dengxia) return reply('OK',dengxiaSeed())
+  if (taiwei) return reply('OK',taiweiSeed())
   if (cmd === 'verify') {
     if (!['linux','darwin'].includes(process.platform)) throw new Failure('UNAVAILABLE', 3, { step: 'platform' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })
@@ -168,6 +172,7 @@ async function run() {
   // R-55 (#230). Read-only dry-run preview of Longe-managed worktrees and their 5-gate eligibility.
   if (worktreePreview) return reply('OK', await session.api('/api/storage/worktrees/preview'))
   if (cmd === 'why' && arg === 'worker') return reply('OK',explainWorkers(await session.api('/api/state'),values[1]))
+  if (cmd === 'why' && arg === 'event') return reply('OK',explainEvents(await session.api('/api/state'),readEventCatalogLedger(),values[1]))
   if (cmd === 'why' && arg === 'request') {
     const [diag, state] = await Promise.all([session.api('/api/network/diagnostics'), session.api('/api/state')])
     return reply('OK', explainRequests(diag, state, values[1], values[2]))

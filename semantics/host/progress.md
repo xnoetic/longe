@@ -27,10 +27,10 @@
 | F-21 | 已实现 | #135　M5 可替换的工作台模块（D-71）：模型配置与用量与额度可按接线替换（界面与配置），终端硬拒绝接替（R-23 / 待裁定 31）；密钥代理（D-71 第五点）、终端开放接替与跨应用模型调用接口（D-71 第四点，待 M8 写作）不在本批范围。 |
 | F-22 | 验收通过 | M15、#339 第 2 部分：书稿按文件代发试排（不放宽工作进程 R-39/R-41 禁联网）、私有目录普通文件/防越界/防软硬链接/SHA-256 摘要校验与发完即删门禁，以及绑定 `(书稿, 目的地, 账户)` 且不等于发布同意的每份书稿一次试排同意；已通过 `ManuscriptTypeset.lean`（25 条定理零 `sorry`、公理审计与 328 条 C# 向量全量回放）、`ShiyeTypesetTests`（含目录外/软链接/硬链接/摘要不符零请求发出与发完即删校验）与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收）。 |
 | F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
-| F-24 | 语义定稿 | M16、#379（D-122）：「等你拍板」纯派生只读清单、案头入口、多窗同步与桌面退出清单统一（实现中）。 |
-| F-25 | 语义定稿 | M16、#380（D-122）：任务看板迁入 Longe 宿主分区、归属三态与完成凭据、催一次问一次及全局系统通知预算（实现中）。 |
-| F-26 | 语义定稿 | M16、#381（D-122）：应用事件目录（八种无正文事件）、到点再叫、呈报四项核验与两轮防转圈（实现中）。 |
-| F-27 | 语义定稿 | M16、#376（D-122）：外部 Git 半小时盯盘、动脑时段预算门禁、三官独立身份与太微随附不自动装本体（实现中）。 |
+| F-24 | 验收通过 | M16、#379（D-122）：「等你拍板」纯派生只读清单、案头入口、多窗同步与桌面退出清单统一；已通过 `WaitingInbox.lean`（12 定理/30 向量回放）、`WaitingInboxTests`、Swift `QuitCoordinator` 单测与 `waiting-inbox.test.mjs` 真实 Chromium 验收（macOS arm64；Linux/Windows 实机未验证）。 |
+| F-25 | 已实现 | M16、#380（D-122）：任务看板迁入宿主分区、归属三态与完成凭据、催一次问一次及全局系统通知预算；已通过 `TaskBoard.lean`（119 向量）与 `ReminderPolicy.lean`（11 定理/32 向量）回放、`TaskBoardMigrationAndReminderTests`、`NotificationCenterTests`、SwiftPM 管道测试与 `taskboard.test.mjs` 真实 Chromium 验收（macOS arm64；交互桌面真实通知中心横幅与 Linux/Windows 实机未验证）。 |
+| F-26 | 验收通过 | M16、#381（D-122）：应用事件目录（八种无正文事件）、工作进程叫醒、呈报七项核验与两轮防转圈；已通过 `EventCatalog.lean`（14 定理/31 向量）与 `Admission.lean` 回放、`EventCatalogTests`（含真实拾页工作进程对象变化上报）、`./lg why event` 与 `taiwei-e2e.test.mjs` 真实 Chromium 验收（macOS arm64；Linux/Windows 实机未验证）。 |
+| F-27 | 已实现 | M16、#376（D-122）：外部 Git 半小时无路径盯盘、只读动脑时段预算门禁、三官独立身份与太微随附不自动装本体；已通过 `TaiweiGovernance.lean`（15 定理/34 向量）回放、签名随附应用 `ai.longe.taiwei`、`TaiweiEndToEndTests`、`./lg data seed taiwei` 与 `taiwei-e2e.test.mjs` 真实 Chromium 全链路验收（macOS arm64；真实在线模型动脑调用与 Linux/Windows 实机未验证）。 |
 
 ## 场景
 
@@ -128,18 +128,18 @@
 | S-90 | 完成 | #339 第 2 部分（A-156 至 A-158）：Host 按文件代发（私有目录普通文件/越界/软硬链接/摘要不符一律拒收且零请求发出、发完即删临时文件）、每份书稿一次试排同意绑定 `(书稿, 目的地, 账户)` 且与外发模型授权/发布同意严格隔离、拾页关窗后台照常代发，已在 macOS arm64 通过 Lean 25 条定理/328 向量回放、`ShiyeTypesetTests` 与 `manuscript-typeset.test.mjs` 验收；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收。 |
 | S-91 | 完成 | #340　A-159、A-163：清单 `requiresConfirmation` / `confirmNotice` 准入与升级防削弱（含安装预检展示）、普通 `request` 访问四类「要确认」路径一律硬拒绝（`NETWORK_CONFIRMATION_REQUIRED` 且零请求发出），已通过 `Admission.lean` / `AppNetwork.lean` 向量回放、`ShiyePublishTests` 与 `manuscript-publish.test.mjs` 验收（macOS arm64）。 |
 | S-92 | 完成 | #340　A-160 至 A-162：通用对外发布受信确认（实时拉取分组不缓存不推断直上、展示模型占比与原样发布须知、须勾选放行）、确认开着改字作废零出网、一次性消费与幂等防重、提交后/上架后断网跨重启保留 `unknownOutcome` 零自动重发并先查远端再决定，已通过 `ExternalPublish.lean` 16 定理/65 向量回放、`ShiyePublishTests`、`manuscript-publish.test.mjs` 与亮/暗双主题目检（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai`（归 `#341` / `dengxia#96`）未验证。 审查时照真实灯下的接口行为重写了对账，并在 Linux x64 上跑过宿主、应用进程与真实 Chromium 测试；Windows 未验证。 |
-| S-93 | 进行中 | #379　A-164、A-166、A-167。 |
-| S-94 | 进行中 | #379　A-165。 |
-| S-95 | 进行中 | #379　A-166。 |
-| S-96 | 进行中 | #380　A-168、A-169、A-170。 |
-| S-97 | 进行中 | #380　A-171。 |
-| S-98 | 进行中 | #380　A-172。 |
-| S-99 | 进行中 | #380　A-173。 |
-| S-100 | 进行中 | #381　A-174、A-175、A-179。 |
-| S-101 | 进行中 | #381　A-176。 |
-| S-102 | 进行中 | #381　A-177、A-178。 |
-| S-103 | 进行中 | #381　A-178、A-179。 |
-| S-104 | 进行中 | #376　A-180。 |
-| S-105 | 进行中 | #376　A-181。 |
-| S-106 | 进行中 | #376　A-182。 |
-| S-107 | 进行中 | #376　A-183、A-184、A-185。 |
+| S-93 | 完成 | #379　A-164、A-166、A-167。案头朱砂角标与只读清单汇总、去重合并排序、零批准按钮与沙箱/工作台拒绝已在 macOS arm64 通过单测、向量回放与真实 Chromium 验收。 |
+| S-94 | 完成 | #379　A-165。12 小时超时/重启作废 7 天留痕、无痕会话纯内存零落盘与双窗消重/「已经办过了」轻提示已在 macOS arm64 通过单测与真实 Chromium 验收。 |
+| S-95 | 完成 | #379　A-166。单源坏文件隔离不改原档与 macOS `QuitCoordinator` 退出统一清单已通过单测与 Swift Testing 验收；真实注销/关机交互与 Linux/Windows 未验证。 |
+| S-96 | 完成 | #380　A-168、A-169、A-170。宿主分区看板、旧档原子迁移留原档与降级合并提示、工作台停用/卸载照常可看可改、归属三态隔离、完成凭据与 `task_card` 指针已通过单测、回放与真实 Chromium 验收。 |
+| S-97 | 完成 | #380　A-171。四种期限写法纯规则「催一次、问一次」、时钟回拨不重催、关机错过合并与单卡「每天问」已通过 Lean 回放与单测验收（0 次模型请求）。 |
+| S-98 | 完成 | #380　A-172。默认关闭无标题无批准按钮、每日 3 次上限、夜间 22:00–09:00 暂存、催问优先与用户发送 10 分钟去重已通过 Lean 回放与 `NotificationCenterTests` 验收。 |
+| S-99 | 完成 | #380　A-173。桌面控制管道 `notify.send` 与 Swift `UNUserNotificationCenter` 接线及网页多页签去重已通过协议/Swift 单测与前端验收；交互 GUI 真实系统横幅弹出与 Linux/Windows 未验证。 |
+| S-100 | 完成 | #381　A-174、A-175、A-179。清单 `events` 准入、八种封闭无正文事件、逐项同意/排除项目/升级重确认/现态快照与撤回停发，及拾页 `manuscript` 指针与对象变化上报已通过 Lean 回放与 `EventCatalogTests` 验收。 |
+| S-101 | 完成 | #381　A-176。批投递节拍、7 天/1000 件上限、崩溃重启同号认重与 5 分钟至 30 天持久化「到点再叫」已通过 Lean 回放与单测验收。 |
+| S-102 | 完成 | #381　A-177、A-178。呈报七项硬校验、越权指针不泄存在性、双窗原子 CAS 落入五选一受信落点、两次不准降静默与自办撤回已通过单测与真实 Chromium 验收。 |
+| S-103 | 完成 | #381　A-178、A-179。两轮防转圈硬拒与清单告警、零模型开销、应用管理统计与 `./lg why event` 只读诊断已通过单测与 `tests/lg.test.mjs` 验收。 |
+| S-104 | 完成 | #376　A-180。勾选项目外部 Git 30 分钟扫描（工作树 + 本地新提交，排除远端拉下的他人提交，零路径零正文存储）已通过真实本地 Git 仓单测与回放验收。 |
+| S-105 | 完成 | #376　A-181。动脑时段默认关闭、非时段/超预算硬拒 `THINKING_WINDOW_CLOSED` 与平时零模型开销已通过 Lean 回放、单测与真实 Chromium 验收；真实外部在线模型调用未验证。 |
+| S-106 | 完成 | #376　A-182。三官独立身份受信分权、办验分离禁自验、高危七类禁预批与污点轮仅呈报已通过 Lean 回放与单测验收。 |
+| S-107 | 完成 | #376　A-183、A-184、A-185。随附不自动装 `ai.longe.taiwei` 签名包、开发 4 条 + 写作 3 条数据化职掌私有存储、纯规则每日简报、天官与 Longe Agent 并存及停用卸载零残留已通过 `TaiweiEndToEndTests` 与 `taiwei-e2e.test.mjs` 真实 Chromium 验收。 |

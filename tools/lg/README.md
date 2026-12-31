@@ -17,7 +17,8 @@
 | 一款应用调用另一款为什么被拒 | `./lg why call` 或 `./lg why call dev.longe.wired.tasks`。只读，不能确认或撤回接线。 |
 | 一款应用的后台程序为什么不答复 | `./lg why worker` 或 `./lg why worker <应用 ID>`。只读，不会拉起它，也不能重试。 |
 | 一次应用联网代发请求为何被拒 | `./lg why request`、`./lg why request <应用 ID>` 或 `./lg why request <应用 ID> <目的地编号>`。只读，返回脱敏诊断与清单声明的目的地，不重发请求。 |
-| 解释包错误 | `./lg code BAD_PACKAGE` 或 `./lg code NETWORK_REDIRECT_REFUSED` 等联网错误码 |
+| 一款订阅事件的应用为何未被叫醒 | `./lg why event` 或 `./lg why event <应用 ID>`。只读，说明停用、撤回、待重确认、冷却期、队列为空及近七天叫醒/呈报/退回统计，绝不拉起工作进程或打印标题正文。 |
+| 解释包错误 | `./lg code BAD_PACKAGE`、`./lg code EVENTS_RECONFIRM` 或 `./lg code PREAPPROVAL_FORBIDDEN` 等错误码 |
 | 预览或一键幂等生成基础与 M15 联调合成数据，不安装 | `./lg data seed` 或 `./lg data seed --write`。开发者模式默认打开，关掉后答复 `DENIED`。一条命令在当前开发档案下造出基础测试包（`notebook.longe`、`tasks.longe`）、假灯下服务说明（三部纯合成书：两部同名《山林考略》、一部仅分组开放《分组秘录》）、最小灯下阅读应用（`ai.dengxia.reader`），并在拾页私有目录写入两本带不同来源书目键的笔记本与一份两卷合成书稿；再次运行严格幂等、不重复建项也不覆盖已有修改。 |
 | 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
 | 重建一份 M3 合成样本 | 先预览 `./lg data seed m3 meeting-grid`，确认后加 `--write`。样本名取自 [M3 样本](../../tests/m3/samples.json)：`meeting-grid`、`same-name-workspaces`、`v7-to-v8`、`approval-orders`、`skill-versions`、`broken-tutorial`。每次在全新临时目录写出完整清单 `sample.json` 和初始文件，返回独立预期，不安装、不启动、不发模型请求。 |
@@ -30,6 +31,7 @@
 | 生成应用联网与本机假服务样例 | 先预览 `./lg data seed network`，确认后加 `--write`，开发者模式要开着。在全新临时目录签出带 `network` 目的地的 `network-reader-1.0.0.longe`、扩大范围触发重确认的 `network-reader-1.1.0.longe`，并写出带回环目的地的 `mock-loopback-app/` 文件夹与可本地运行的零依赖假服务脚本 `mock-server.mjs`。不安装、不启动、不发外网请求。 |
 | 生成远端账户槽位与假 IdP 样例 | 先预览 `./lg data seed accounts`，确认后加 `--write`，开发者模式要开着。在全新临时目录签出共用 `(issuer, clientId)` 的阅读与跨服写作示例包、变更 `clientId` 触发重确认的升级包及省略 `issuer` 的单站示例包，并写出零依赖本地假身份提供方与双业务服务脚本 `mock-idp-suite.mjs`。不安装、不启动、不发外网请求。 |
 | 生成灯下最小阅读应用与假服务样例 | 先预览 `./lg data seed dengxia`，确认后加 `--write`，开发者模式要开着。在当前开发档案的 `samples/dengxia/` 下**幂等**写出最小灯下阅读包 `dengxia-reader-1.0.0.longe`（包 ID `ai.dengxia.reader`，不进随附目录，含联网目的地、账户槽位、开放与使用接口）、冒名对照包 `dengxia-imposter-1.0.0.longe`（`dev.fake.dengxia`）及对接 `http://127.0.0.1:17420` 本机假服务的目录 `dengxia-reader-mock/`；重复执行不产生重复副本，并给出本机假服务命令 `node tests/applications/dengxia-mock/server.mjs 17420`。不安装、不启动、不发外网请求。 |
+| 生成太微与任务看板合成样例 | 先预览 `./lg data seed taiwei`，确认后加 `--write`。在全新临时目录生成含 `user`/`agent`/`external` 三态归属与期限示例的合成卡片样例和本地测试 Git 仓库（带一处未提交修改，供演示外部 Git 半小时无路径盯盘）。不修改档案，不安装、不启动、不发模型请求。 |
 | 生成技能库样例 | 先预览 `./lg data seed skills`，确认后加 `--write`。在全新临时目录写出能导入的「写周报」、改过以后的同一份、另一份同名的和「评审清单」，再加十一份各有一处毛病、应当拒收的文件夹。把 `samples` 里的路径粘贴进技能库的「发现」，页面应出现同一项的 `says`。试更新时先导入 `update.of`，再把它的内容换成 `update.with` 的，然后点「检查更新」。不读写 `~/.claude/skills` 这类用户目录，不安装、不启动、不发模型请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。开发者模式打开时才签名，与应用管理的打包用同一把本机开发密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |

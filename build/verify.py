@@ -165,6 +165,16 @@ def unit():
         raise ValueError("Missing M15 #339 Part 1 Shiye manuscript container & provenance cases")
     if sum(name.startswith("Longe.Host.Tests.NoteCaptureTests.A5") for name in names) < 2:
         raise ValueError("Missing M15 #337 highlights auto-capture & separate lane cases")
+    if sum(name.startswith("Longe.Host.Tests.WaitingInboxTests.") for name in names) < 3:
+        raise ValueError("Missing M16 #379 WaitingInbox cases")
+    if sum(name.startswith("Longe.Host.Tests.TaskBoardMigrationAndReminderTests.") for name in names) < 4:
+        raise ValueError("Missing M16 #380 Host TaskBoard migration & reminder cases")
+    if sum(name.startswith("Longe.Host.Tests.NotificationCenterTests.") for name in names) < 2:
+        raise ValueError("Missing M16 #380 NotificationCenter cases")
+    if sum(name.startswith("Longe.Host.Tests.EventCatalogTests.") for name in names) < 5:
+        raise ValueError("Missing M16 #381 EventCatalog & proposal cases")
+    if sum(name.startswith("Longe.Host.Tests.TaiweiEndToEndTests.") for name in names) < 3:
+        raise ValueError("Missing M16 #376 Taiwei governance & E2E cases")
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
             "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs), "bundled": len(bundled)}
@@ -434,16 +444,30 @@ def formal():
     memory_policy_runs = [r.attrib["testName"] for r in cases if "MemoryPolicyFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(memory_policy_cases) != 1111 or len(memory_policy_runs) != len(memory_policy_cases) or len(set(memory_policy_runs)) != len(memory_policy_cases):
         raise ValueError("Incomplete or duplicate memory-policy replay")
-    # Collaboration CR-24..CR-28 (#234). TaskBoard four-column single-writer formal replay.
+    # Collaboration CR-24..CR-29 (#234, #380). TaskBoard four-column single-writer & three-state ownership formal replay.
     taskboard = (ROOT / "formal/vectors/taskboard-vectors.json").read_bytes()
     taskboard_cases = json.loads(taskboard)["vectors"]
     taskboard_runs = [r.attrib["testName"] for r in cases if "TaskBoardFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(taskboard_cases) != 99 or len(taskboard_runs) != len(taskboard_cases) or len(set(taskboard_runs)) != len(taskboard_cases):
+    if len(taskboard_cases) != 119 or len(taskboard_runs) != len(taskboard_cases) or len(set(taskboard_runs)) != len(taskboard_cases):
         raise ValueError("Incomplete or duplicate taskboard replay")
+    # M16 #376/#379/#380/#381 (D-122, R-98..R-102). WaitingInbox, ReminderPolicy, EventCatalog & TaiweiGovernance formal replay.
+    m16_vectors = {}
+    for file, cls, expected in (("waiting-inbox-vectors.json", "WaitingInboxFormalVectorTests", 30),
+                                ("reminder-policy-vectors.json", "ReminderPolicyFormalVectorTests", 32),
+                                ("event-catalog-vectors.json", "EventCatalogFormalVectorTests", 31),
+                                ("taiwei-governance-vectors.json", "TaiweiGovernanceFormalVectorTests", 34)):
+        raw = (ROOT / "formal/vectors" / file).read_bytes()
+        rows = json.loads(raw)["vectors"]
+        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
+            raise ValueError(f"Incomplete or duplicate replay of {file}")
+        m16_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
+    m16_total = sum(x["vectors"] for x in m16_vectors.values())
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(command_cases) + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + len(ms_typeset_cases) + len(meter_cases) + len(taskboard_cases) + 3),
+                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(command_cases) + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + len(ms_typeset_cases) + len(meter_cases) + len(taskboard_cases) + m16_total + 3),
             "collaboration":collab_vectors,
+            "m16":m16_vectors,
             "taskboardVectors":len(taskboard_cases), "taskboardSha256":sha256(taskboard).hexdigest(),
             "manuscriptProvenanceVectors":len(ms_prov_cases), "manuscriptProvenanceSha256":sha256(ms_prov).hexdigest(),
             "manuscriptTypesetVectors":len(ms_typeset_cases), "manuscriptTypesetSha256":sha256(ms_typeset).hexdigest(),
@@ -726,13 +750,27 @@ def browser():
     run(["python3","-B","build/check-results.py","session-groups.xml"])
     if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 2:
         raise ValueError("Missing D-106 session groups browser checks")
-    # Collaboration CR-24..CR-29 (#234). TaskBoard four-column E2E browser check.
+    # Collaboration CR-24..CR-29 (#234, #380). Host-owned TaskBoard four-column E2E browser check.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "taskboard.xml"),"tests/browser/taskboard.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","taskboard.xml"])
     if len(list(ET.parse(output("taskboard.xml")).iter("testcase"))) < 1:
-        raise ValueError("Missing #234 TaskBoard browser check")
+        raise ValueError("Missing #234/#380 TaskBoard browser check")
+    # M16 #379 (Host R-98, S-93..S-95). Read-only Waiting Inbox UI & desk badge E2E browser check.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "waiting-inbox.xml"),"tests/browser/waiting-inbox.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","waiting-inbox.xml"])
+    if len(list(ET.parse(output("waiting-inbox.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M16 #379 WaitingInbox browser check")
+    # M16 #376/#381 (Host R-100..R-102, S-100..S-107). Bundled opt-in Taiwei install, governance, thinking window & proposals E2E.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "taiwei-e2e.xml"),"tests/browser/taiwei-e2e.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","taiwei-e2e.xml"])
+    if len(list(ET.parse(output("taiwei-e2e.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing M16 #376/#381 Taiwei E2E browser check")
     # M9 07/09 (#232, #233). Lead coordinator & Legion standing squads E2E checks on the prebuilt Host.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "lead-legion.xml"),"tests/browser/lead-legion.test.mjs"],
