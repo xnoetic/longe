@@ -285,13 +285,16 @@ public sealed partial class ApplicationCenter
                 else
                     callee!.Deliver(new WiringRequest(flight.Id, Admission.NoteCaptureInterface, "capture", input.Clone(), dispatched.CallerIdentity));
             }
-            var result = await flight.Done.Task.WaitAsync(WiringLimit, token).ConfigureAwait(false);
+            JsonElement result;
+            try { result = await flight.Done.Task.WaitAsync(WiringLimit, token).ConfigureAwait(false); }
+            catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+            {
+                // Its answer is no longer wanted. Left in place it would count against the limit for good.
+                lock (crossApp) flights.Remove(flight.Id);
+                throw error is TimeoutException ? new HostError("PROVIDER_FAILED", 504) : new HostError("REVOKED", 403);
+            }
             receipt = RearviewSlotEvent.ObserveOk;
             return result;
-        }
-        catch (TimeoutException)
-        {
-            throw new HostError("PROVIDER_FAILED", 504);
         }
         catch (HostError err)
         {

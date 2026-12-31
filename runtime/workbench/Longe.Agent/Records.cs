@@ -28,6 +28,8 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     public Func<string?>? Steward { get; init; }
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers.
     public IExternalResourceBridge? ExternalResources { get; init; }
+    // D-121. Host-trusted bridge for bundled Calendar reminders & journal search.
+    public ICalendarBridge? Calendar { get; init; }
     public ILibrarySource? LibrarySource { get; init; }
     // #228, #334, Host R-56..R-59, R-87. Optional structured reference resolver, live extension registry provider, and model sensitivity cap.
     public ReferenceRegistry? ReferenceRegistry { get; init; }
@@ -184,7 +186,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     LeadJournalEvent? LeadEvent=null,
     LegionJournalEvent? LegionEvent=null,
     // M15-11 (#339 Part 2), Workbench R-65. Manuscript typeset evidence (format version, digest, issue count, in-place action hint; never body prose).
-    TypesetEvidenceRecord? Typeset=null);
+    TypesetEvidenceRecord? Typeset=null,
+    // D-121. Lightweight confirmation card metadata for Agent-proposed calendar reminders.
+    CalendarReminderNoticeRecord? CalendarReminder=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,

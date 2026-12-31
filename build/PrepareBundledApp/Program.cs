@@ -14,19 +14,20 @@ using Longe.PluginArtifacts;
 // the two signed files of each, plus the program of the one that brings one.
 //   dotnet run --project build/PrepareBundledApp
 //     compares what is signed with the sources. Ordinary builds do this and never sign.
-//   dotnet run --project build/PrepareBundledApp -- workbench|skills|shiye --write [--rotate-development-fixture]
+//   dotnet run --project build/PrepareBundledApp -- workbench|skills|shiye|calendar --write [--rotate-development-fixture]
 //     signs one of them. Development fixtures only: the private part of the key exists only in this process, so
 //     signing again changes the publisher, and that has to be asked for.
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
+if (which is null or "calendar") await CalendarAsync();
 
 async Task WorkbenchAsync()
 {
@@ -77,6 +78,16 @@ async Task ShiyeAsync()
     await WorkerBundledAsync("shiye","apps/shiye",["shiye.css","provenance.js","shiye.js"],
         file,archive,"apps/retired-shiye-identities.json",project,wanted,
         [("/* @fragment-sanitizer.js */","web/fragment-sanitizer.js",WrapFragmentSanitizer)]);
+}
+
+// D-121, R-37, R-44, R-45. Bundled Calendar app with its background worker & private directory.
+async Task CalendarAsync()
+{
+    const string file = "apps/calendar-catalog.json", archive = "apps/calendar-program.zip";
+    const string project = "runtime/app-worker/Longe.Calendar.Worker/Longe.Calendar.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Calendar.Worker.dll"];
+    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","calendar.js"],
+        file,archive,"apps/retired-calendar-identities.json",project,wanted);
 }
 
 static string WrapFragmentSanitizer(string esmSource)

@@ -84,6 +84,7 @@ const noteLabels={accepted:'你',steerAccepted:'补充消息',answer:'Longe Agen
   projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见',
   projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见',
   memorySaved:'个人记忆',memoryProposed:'建议记住',memoryNotice:'记忆提示',
+  calendarReminderProposed:'日历提醒提议',
   resourceWriteGrant:'外部写入授权',resourceWriteRevoked:'已撤回外部写入授权',resourceWriteProposed:'外部写入差异卡'}
 const stepLabels={accepted:'任务与来源',steerAccepted:'插话已排队',steerDelivered:'插话已送达',steerNotDelivered:'插话未送达',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
@@ -97,6 +98,7 @@ const stepLabels={accepted:'任务与来源',steerAccepted:'插话已排队',ste
   coldReviewIntent:'独立冷复核请求',coldReviewRead:'冷复核外发读取',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断',coldReviewTriage:'冷复核消项',
   normsCheckupIntent:'规范冷体检请求',normsCheckupResult:'规范冷体检结果',normsCheckupFailed:'规范冷体检中断',
   memorySaved:'个人记忆直存',memoryProposed:'提交建议记住',memoryNotice:'记忆水位提示',
+  calendarReminderProposed:'提议日历提醒',
   pinned_memory_snapshot:'置顶记忆快照',memory_recall_snapshot:'动态召回快照',
   resourceWriteGrant:'授予外部写入提议权',resourceWriteRevoked:'撤回外部写入授权',resourceWriteProposed:'提交外部写入差异卡',
   resourceWriteAccepted:'用户接受外部写入',resourceWriteApplied:'外部写入已落盘',resourceWriteRejected:'用户拒绝外部写入',

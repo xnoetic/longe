@@ -227,6 +227,7 @@ function renderEvent(entry,replay=false){
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(e.kind==='toolResult'&&e.typeset)return renderTypesetEvent(entry)
   if(e.kind==='memorySaved'||e.kind==='memoryProposed'||e.kind==='memoryNotice')return renderMemoryInlineEvent(entry)
+  if(e.kind==='calendarReminderProposed'&&e.calendarReminder)return renderCalendarReminderInlineEvent(entry,replay)
   if(e.kind==='resourceWriteProposed'&&e.resourceWriteCard){
     if($('event-'+entry.seq))return
     const live=(state?.resourceWrite?.cards||[]).find(c=>c.cardId===e.resourceWriteCard.cardId)

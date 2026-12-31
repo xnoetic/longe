@@ -128,8 +128,9 @@ public static class Admission
     public const string WorkbenchTerminalInterface = "longe.workbench.terminal@1";
     public const string NoteCaptureInterface = "longe.note.capture@1";
     public const string ResourceWriteInterface = "longe.resource.write@1";
+    public const string CalendarReminderInterface = "longe.calendar.reminder@1";
     public static readonly IReadOnlyCollection<string> Interfaces = [ResourceReadInterface, NoteCaptureInterface, ResourceWriteInterface,
-         WorkbenchModelsInterface, WorkbenchUsageInterface, WorkbenchTerminalInterface];
+         CalendarReminderInterface, WorkbenchModelsInterface, WorkbenchUsageInterface, WorkbenchTerminalInterface];
 
     public static readonly IReadOnlyList<Declaration> Order =
         [Declaration.Patches, Declaration.Replaces, Declaration.Assembly, Declaration.Sensors,

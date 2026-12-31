@@ -203,6 +203,9 @@ internal sealed record TrialStampPayload(string Key, Command Change, Draft Copy)
 [JsonSerializable(typeof(DengxiaUploadVolumeRequest))]
 [JsonSerializable(typeof(DengxiaPublishVersionRequest))]
 [JsonSerializable(typeof(DengxiaChangeGroupsRequest))]
+[JsonSerializable(typeof(CalendarWiringStatus))]
+[JsonSerializable(typeof(CalendarSummaryReminderView))]
+[JsonSerializable(typeof(CalendarSummaryView))]
 internal sealed partial class CoreJsonContext : JsonSerializerContext
 {
     private static CoreJsonContext? strictInstance;
