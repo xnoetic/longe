@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 201 |
-| 已配 `// route:` 契约注解 | 201 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 202 |
+| 已配 `// route:` 契约注解 | 202 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -62,6 +62,7 @@
 | `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/pack` | Developer Mode (R-22..R-24) | `covered` |
+| `POST` | `/api/draft` | Host & Apps | `covered` |
 | `GET` | `/api/export/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/files/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/history/{key}` | Host & Apps | `covered` |

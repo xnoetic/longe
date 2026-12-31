@@ -725,6 +725,7 @@ button.danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--dang
   gap: 10px;
 }
 .searchBar[hidden] { display: none; }
+.panel[hidden] { display: none; }
 .searchResults {
   display: grid;
   gap: 6px;

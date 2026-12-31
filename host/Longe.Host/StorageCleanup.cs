@@ -1102,6 +1102,42 @@ internal sealed class StorageCleaner : IAsyncDisposable
             var p=Path.Combine(home,sub);
             if (Directory.Exists(p)) total+=DirectorySize(p);
         }
+        total+=MeasureAppScratchpads();
+        return total;
+    }
+
+    // D-127, R-103. Include per-application temporary UI scratchpads (applications/*/scratchpad.json and
+    // bundled-*/scratchpad.json) in Layer 4 overview bytes, skipping symlinks.
+    private long MeasureAppScratchpads()
+    {
+        long total=0;
+        var appsDir=Path.Combine(home,"applications");
+        if (Directory.Exists(appsDir))
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(appsDir))
+                {
+                    if (LocalPathProbe.InspectKind(dir)!=LocalPathEntryKind.Directory) continue;
+                    var f=Path.Combine(dir,DevelopmentProfile.Scratchpad);
+                    if (LocalPathProbe.InspectKind(f)==LocalPathEntryKind.RegularFile) total+=FileSize(f);
+                }
+            }
+            catch { }
+        }
+        if (Directory.Exists(home))
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(home,"bundled-*"))
+                {
+                    if (LocalPathProbe.InspectKind(dir)!=LocalPathEntryKind.Directory) continue;
+                    var f=Path.Combine(dir,DevelopmentProfile.Scratchpad);
+                    if (LocalPathProbe.InspectKind(f)==LocalPathEntryKind.RegularFile) total+=FileSize(f);
+                }
+            }
+            catch { }
+        }
         return total;
     }
 

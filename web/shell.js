@@ -2492,6 +2492,41 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
           removeEventListener('message',receive)
           const port = event.ports[0]
           port.onmessage = ({data}) => {
+            if (data.flushDraft != null) {
+              const reqId = data.flushDraft
+              ;(async () => {
+                try {
+                  if (draftFlushHandler) {
+                    port.postMessage({ flushAck: reqId })
+                    const res = await draftFlushHandler()
+                    port.postMessage({
+                      flushReply: reqId,
+                      saved: res?.saved !== false,
+                      hasUnsaved: !!res?.hasUnsaved,
+                      reason: res?.reason || null
+                    })
+                    return
+                  }
+                  if (checking || isWorkbench) {
+                    port.postMessage({ flushReply: reqId, saved: true, hasUnsaved: false, reason: null })
+                    return
+                  }
+                  port.postMessage({ flushAck: reqId })
+                  const res = await flushGenericNow()
+                  port.postMessage({ flushReply: reqId, ...res })
+                } catch (err) {
+                  port.postMessage({
+                    flushReply: reqId,
+                    saved: false,
+                    hasUnsaved: true,
+                    reason: err?.message || 'UNAVAILABLE'
+                  })
+                }
+              })()
+              return
+            }
+            if (data.applyGenericDraft === true) { applyPendingGenericDraft(); return }
+            if (data.discardGenericDraft === true) { discardPendingGenericDraft(); return }
             if (data.stopped === true) return stop()
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
@@ -2536,6 +2571,207 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ leaving:true }) })
       })
       const checking = ${checking}
+      const isWorkbench = ${!!workbench}
+      // D-127, R-103. Structured draft API + generic DOM fallback for non-adapted pages.
+      let draftFlushHandler = null
+      let hasDataRead = false, knownRevision = null
+      const initialValues = new Map(), dirtyFields = new Map()
+      let inputEpoch = 0, savedEpoch = 0, genericTimer = 0, genericInFlight = null
+      let restoring = false, pendingConflictDraft = null, genericRestored = false, readyCalled = false, lastWriteError = null
+      function isDraftableControl(el) {
+        if (!el || el.nodeType !== 1 || el.disabled || el.readOnly) return false
+        if (el.hasAttribute('data-longe-no-draft') || el.closest?.('[data-longe-no-draft]')) return false
+        const tag = el.tagName
+        if (tag === 'TEXTAREA') return true
+        if (tag === 'INPUT') {
+          const type = (el.getAttribute('type') || 'text').toLowerCase()
+          if (['password','hidden','file','button','submit','reset','image','checkbox','radio'].includes(type)) return false
+          const ac = (el.getAttribute('autocomplete') || '').toLowerCase()
+          if (ac.includes('password') || ac.includes('one-time-code')) return false
+          return true
+        }
+        return !!el.isContentEditable
+      }
+      function controlKey(el) {
+        if (el.id) return '#' + el.id
+        const tag = el.tagName.toLowerCase()
+        if (el.name) return tag + '[name=' + el.name + ']'
+        const aria = el.getAttribute('aria-label')
+        if (aria) return tag + '[aria=' + aria + ']'
+        const list = [...document.querySelectorAll(tag)]
+        return tag + ':' + list.indexOf(el)
+      }
+      function findControl(key) {
+        for (const el of document.querySelectorAll('textarea, input, [contenteditable]'))
+          if (isDraftableControl(el) && controlKey(el) === key) return el
+        return null
+      }
+      const readControl = el => el.isContentEditable ? (el.textContent ?? '') : (el.value ?? '')
+      function writeControl(el, val) {
+        restoring = true
+        try {
+          if (el.isContentEditable) el.textContent = val
+          else el.value = val
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+          el.dispatchEvent(new Event('change', { bubbles: true }))
+        } finally { restoring = false }
+      }
+      function snapshotInitialControls() {
+        for (const el of document.querySelectorAll('textarea, input, [contenteditable]'))
+          if (isDraftableControl(el)) initialValues.set(controlKey(el), readControl(el))
+      }
+      function notifyDraftState(unsaved) {
+        available.then(port => {
+          try { port.postMessage({ draftState: { unsaved: !!unsaved } }) } catch {}
+        })
+      }
+      async function writeGenericDraft() {
+        if (checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted) return
+        if (dirtyFields.size === 0) {
+          const ep = inputEpoch
+          try {
+            await call('draft.clear')
+            if (inputEpoch === ep) { savedEpoch = ep; lastWriteError = null }
+          } catch {}
+          return
+        }
+        const targetEpoch = inputEpoch
+        const payload = JSON.stringify({
+          kind: 'longe.dom.v1',
+          baseRevision: hasDataRead ? knownRevision : null,
+          fields: Object.fromEntries(dirtyFields)
+        })
+        try {
+          await call('draft.write', payload)
+          if (inputEpoch === targetEpoch) { savedEpoch = targetEpoch; lastWriteError = null }
+        } catch (err) {
+          lastWriteError = err?.message || 'UNAVAILABLE'
+        }
+      }
+      function scheduleGenericWrite() {
+        if (checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted) return
+        clearTimeout(genericTimer)
+        genericTimer = setTimeout(() => {
+          genericInFlight = writeGenericDraft().finally(() => { genericInFlight = null })
+        }, 400)
+      }
+      async function flushGenericNow() {
+        clearTimeout(genericTimer)
+        if (genericInFlight) { try { await genericInFlight } catch {} }
+        if (dirtyFields.size === 0) {
+          if (savedEpoch !== inputEpoch && !lifetime.signal.aborted) {
+            try { await call('draft.clear'); savedEpoch = inputEpoch; lastWriteError = null } catch {}
+          }
+          return { saved: true, hasUnsaved: false, reason: null }
+        }
+        if (savedEpoch === inputEpoch && !lastWriteError) {
+          return { saved: true, hasUnsaved: true, reason: null }
+        }
+        if (lifetime.signal.aborted) {
+          return { saved: false, hasUnsaved: true, reason: 'DENIED' }
+        }
+        const targetEpoch = inputEpoch
+        const payload = JSON.stringify({
+          kind: 'longe.dom.v1',
+          baseRevision: hasDataRead ? knownRevision : null,
+          fields: Object.fromEntries(dirtyFields)
+        })
+        try {
+          await call('draft.write', payload)
+          if (inputEpoch === targetEpoch) savedEpoch = targetEpoch
+          lastWriteError = null
+          return { saved: true, hasUnsaved: true, reason: null }
+        } catch (err) {
+          lastWriteError = err?.message || 'UNAVAILABLE'
+          return { saved: false, hasUnsaved: true, reason: lastWriteError }
+        }
+      }
+      function applyPendingGenericDraft() {
+        const draft = pendingConflictDraft
+        pendingConflictDraft = null
+        if (!draft?.fields || checking || isWorkbench || draftFlushHandler) return
+        for (const [k, val] of Object.entries(draft.fields)) {
+          if (typeof val !== 'string') continue
+          const el = findControl(k)
+          if (el) { writeControl(el, val); dirtyFields.set(k, val) }
+        }
+        inputEpoch++
+        notifyDraftState(dirtyFields.size > 0)
+        scheduleGenericWrite()
+      }
+      function discardPendingGenericDraft() {
+        pendingConflictDraft = null
+        dirtyFields.clear()
+        savedEpoch = inputEpoch
+        lastWriteError = null
+        notifyDraftState(false)
+        if (!lifetime.signal.aborted) call('draft.clear').catch(() => {})
+      }
+      async function initGenericDraft() {
+        if (genericRestored || checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted) return
+        snapshotInitialControls()
+        const epochBeforeRead = inputEpoch
+        let res
+        try { res = await call('draft.read') } catch { return }
+        if (genericRestored || checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted || inputEpoch !== epochBeforeRead) return
+        if (!res?.exists || typeof res.payload !== 'string') { genericRestored = true; return }
+        let parsed
+        try { parsed = JSON.parse(res.payload) } catch { genericRestored = true; return }
+        if (!parsed || parsed.kind !== 'longe.dom.v1' || !parsed.fields || typeof parsed.fields !== 'object') { genericRestored = true; return }
+        const entries = Object.entries(parsed.fields).filter(([, v]) => typeof v === 'string')
+        if (!entries.length) { genericRestored = true; return }
+        const conflicted = hasDataRead && Number.isSafeInteger(parsed.baseRevision) &&
+          Number.isSafeInteger(knownRevision) && parsed.baseRevision !== knownRevision
+        if (conflicted) {
+          genericRestored = true
+          pendingConflictDraft = parsed
+          available.then(port => {
+            if (!lifetime.signal.aborted)
+              port.postMessage({ draftConflict: { fields: parsed.fields, baseRevision: parsed.baseRevision, currentRevision: knownRevision } })
+          })
+          return
+        }
+        let applied = false, missing = false
+        for (const [k, val] of entries) {
+          const el = findControl(k)
+          if (!el) { missing = true; continue }
+          const base = initialValues.has(k) ? initialValues.get(k) : ''
+          if (val !== base) {
+            writeControl(el, val)
+            dirtyFields.set(k, val)
+            applied = true
+          }
+        }
+        if (applied || !missing) genericRestored = true
+        if (applied) {
+          savedEpoch = inputEpoch
+          lastWriteError = null
+          notifyDraftState(true)
+        }
+      }
+      function onGenericInput(e) {
+        if (checking || isWorkbench || draftFlushHandler || restoring) return
+        const el = e.target
+        if (!isDraftableControl(el)) return
+        const key = controlKey(el)
+        const val = readControl(el)
+        const base = initialValues.has(key) ? initialValues.get(key) : ''
+        const prevVal = dirtyFields.has(key) ? dirtyFields.get(key) : base
+        if (val === prevVal) return
+        if (val === base) dirtyFields.delete(key)
+        else dirtyFields.set(key, val)
+        inputEpoch++
+        lastWriteError = null
+        notifyDraftState(dirtyFields.size > 0)
+        if (!lifetime.signal.aborted) scheduleGenericWrite()
+      }
+      document.addEventListener('input', onGenericInput, true)
+      document.addEventListener('change', onGenericInput, true)
+      // Only use the load fallback for static HTML apps or apps that never call Longe.ready().
+      addEventListener('load', () => {
+        if (document.scripts.length === 1) void initGenericDraft()
+        else setTimeout(() => { if (!readyCalled && !genericRestored) void initGenericDraft() }, 600)
+      }, { once: true })
       let announced = false
       const announce = ready => {
         if (!checking || announced) return
@@ -2606,14 +2842,49 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         focus:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ focus:true }) }) },
         panelSummary:summary=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelSummary:summary }) }) },
         ready:()=>{
+          readyCalled = true
           announce(true)
           if (!readyToReceive) {
             readyToReceive = true
             while (queued.length && !lifetime.signal.aborted)
               window.dispatchEvent(new CustomEvent('longe:workspace',{detail:queued.shift()}))
           }
+          void initGenericDraft()
         },
-        read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision),
+        read:()=>call('data.read').then(data => {
+          if (data && Number.isSafeInteger(data.revision)) { hasDataRead = true; knownRevision = data.revision }
+          return data
+        }),
+        save:(text,revision)=>{
+          const epochAtStart = inputEpoch
+          return call('data.write',text,revision).then(data => {
+            if (data && Number.isSafeInteger(data.revision)) { hasDataRead = true; knownRevision = data.revision }
+            if (!checking && !isWorkbench && !draftFlushHandler) {
+              setTimeout(() => {
+                if (lifetime.signal.aborted) return
+                snapshotInitialControls()
+                if (inputEpoch === epochAtStart) {
+                  dirtyFields.clear()
+                  savedEpoch = inputEpoch
+                  lastWriteError = null
+                  clearTimeout(genericTimer)
+                  notifyDraftState(false)
+                  call('draft.clear').catch(() => {})
+                } else {
+                  scheduleGenericWrite()
+                }
+              }, 0)
+            }
+            return data
+          })
+        },
+        // D-127, R-103. Host-isolated per-application temporary UI scratchpad.
+        draft: Object.freeze({
+          read: () => call('draft.read'),
+          write: value => call('draft.write', typeof value === 'string' ? value : JSON.stringify(value)),
+          clear: () => call('draft.clear'),
+          onFlush: fn => { draftFlushHandler = typeof fn === 'function' ? fn : null }
+        }),
         // R-36. provide({ [interface]: { [operation]: async input => output } }) answers calls from now on.
         // call() reaches whoever the user wired; a refusal carries a code, never who that is.
         provide:table=>{
@@ -2667,9 +2938,11 @@ function runTrial(copy) {
         if (typeof data?.ready === 'boolean') return stop(data.ready)
         if (!Number.isSafeInteger(data?.id)) return
         const reply = result => port.postMessage({ id:data.id,...result })
-        // R-34, R-38, R-79. Nothing is wired and no outbound network request is allowed during trial.
+        // R-34, R-38, R-79, R-103. Nothing is wired and no outbound network or scratchpad request is allowed during trial.
         if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
-        if (data.operation === 'network' || data.operation === 'accountStatus') return reply({error:'DENIED'})
+        if (data.operation === 'network' || data.operation === 'accountStatus' ||
+            data.operation === 'draft.read' || data.operation === 'draft.write' || data.operation === 'draft.clear')
+          return reply({error:'DENIED'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2892,7 +3165,95 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
 }
 // A page can be visible, beside another one, or parked in the same window. Closing the
 // page is the only navigation action that destroys it. Deactivation stops its authority.
+let flushSeq = 0
+// D-127. Ephemeral in-memory Web Locks presence guard (zero browser storage, immune to background-tab throttling).
+function holdDraftPresence(key) {
+  if (!navigator.locks?.request) return { ready: Promise.resolve(), release() {} }
+  let releaseLock = null
+  let released = false
+  let markReady
+  const ready = new Promise(r => { markReady = r })
+  navigator.locks.request('longe:draft-open:' + key, { mode: 'shared' }, () => {
+    markReady()
+    if (released) return
+    return new Promise(r => { releaseLock = r })
+  }).catch(() => { markReady() })
+  return {
+    ready,
+    release() {
+      released = true
+      if (releaseLock) { releaseLock(); releaseLock = null }
+    }
+  }
+}
+async function isAppOpenElsewhere(key, ownReady) {
+  if (!navigator.locks?.query) return false
+  try {
+    if (ownReady) await ownReady
+    const state = await navigator.locks.query()
+    const lockName = 'longe:draft-open:' + key
+    return (state.held || []).filter(item => item.name === lockName).length > 1
+  } catch {
+    return false
+  }
+}
+function settleFlushWaiters(page, result) {
+  if (!page.flushWaiters) return
+  for (const waiter of page.flushWaiters.values()) waiter.finish(result)
+  page.flushWaiters.clear()
+}
+function askPageFlush(page, timeoutMs = 300, activeTimeoutMs = timeoutMs) {
+  if (!page.port) return Promise.resolve({ saved: true, hasUnsaved: false, reason: null })
+  return new Promise(resolve => {
+    const reqId = ++flushSeq
+    if (!page.flushWaiters) page.flushWaiters = new Map()
+    let settled = false
+    const onTimeout = () => {
+      // Unresponsive page with no known unsaved edits closes cleanly; if edits were known unsaved, warn.
+      finish(page.lastKnownUnsaved
+        ? { saved: false, hasUnsaved: true, reason: 'TIMEOUT' }
+        : { saved: true, hasUnsaved: false, reason: null })
+    }
+    let timer = setTimeout(onTimeout, timeoutMs)
+    const finish = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      page.flushWaiters?.delete(reqId)
+      resolve(result)
+    }
+    const ack = () => {
+      if (settled || activeTimeoutMs <= timeoutMs) return
+      clearTimeout(timer)
+      timer = setTimeout(onTimeout, activeTimeoutMs)
+    }
+    page.flushWaiters.set(reqId, { finish, ack })
+    try {
+      page.port.postMessage({ flushDraft: reqId })
+    } catch {
+      finish(page.lastKnownUnsaved
+        ? { saved: false, hasUnsaved: true, reason: 'OFFLINE' }
+        : { saved: true, hasUnsaved: false, reason: null })
+    }
+  })
+}
+// D-127. Expose bounded flush hook for native macOS shell before Cmd+Q shutdown.
+window.__longeFlushDrafts = async () => {
+  const live = [...pages].filter(p => p.port && !p.expired)
+  if (!live.length) return true
+  await Promise.all(live.map(p => askPageFlush(p, 300, 300).catch(() => {})))
+  return true
+}
+window.addEventListener('pagehide', () => {
+  for (const page of pages) {
+    if (page.port && !page.expired) {
+      try { page.port.postMessage({ flushDraft: 0 }) } catch {}
+    }
+  }
+})
 function releasePage(page) {
+  settleFlushWaiters(page, { saved: true, hasUnsaved: false, reason: null })
+  page.draftPresence?.release()
   page.networkAbort?.abort()
   dismissAuthority(page)
   page.wiring?.leave()
@@ -2910,6 +3271,7 @@ function expirePages() {
     if (connection.ended) page.banner.hidden = true
     if (page.expired || (!connection.ended && runningVersion(page))) continue
     page.expired = true
+    page.draftPresence?.release()
     page.networkAbort?.abort()
     dismissAuthority(page)
     page.wiring?.leave()
@@ -2918,32 +3280,83 @@ function expirePages() {
     if (page===active) notice()
   }
 }
-function requestClose(page) {
-  if (isBusy() || !pages.has(page)) return
+function closePageNow(page) {
+  if (!pages.has(page)) return
+  const wasActive = active===page
+  // Continue with the next tab, or the previous one at the end of the list.
+  // Closing a main document should never take a visible companion out of its slot.
+  const candidates = [...pages].filter(p=>p!==companion || !workspace.side)
+  const index = candidates.indexOf(page)
+  const neighbor = candidates[index+1] || candidates[index-1]
+  if (page===companion) {
+    sideRequest++
+    companion = null
+    choosing = false
+    workspace.showSide(false)
+  }
+  releasePage(page)
+  if (!wasActive) draw()
+  else if (neighbor) activate(neighbor)
+  else navigate('library')
+  el('title').focus({preventScroll:true})
+}
+// D-127, R-103. Flush temporary draft before closing and close directly with no modal.
+// Only prompt when unpersisted input genuinely failed to save (storage paused, disconnected, expired or oversized).
+async function requestClose(page) {
+  if (isBusy() || !pages.has(page) || page.closing) return
   el('pagesMenu').hidePopover()
-  modal('关闭「'+page.name+'」的页面？',[
-    node('p','未保存的内容会丢失。关闭页面不会停用应用。')
-  ],[button('取消',close,'secondary'),button('关闭页面',() => {
+  let flushResult = { saved: true, hasUnsaved: false, reason: null }
+  if (page.port) {
+    page.closing = true
+    try { flushResult = await askPageFlush(page, 300, 1500) }
+    finally { page.closing = false }
+  }
+  if (!pages.has(page)) return
+  if (!flushResult.hasUnsaved || flushResult.saved) {
+    closePageNow(page)
+    return
+  }
+  const detail =
+    flushResult.reason === 'STORAGE_PAUSED' ? '本机存储已暂停写入，刚输入的内容未能存盘。' :
+    flushResult.reason === 'DRAFT_TOO_LARGE' ? '未保存内容超出暂存上限，未能存盘。' :
+    (page.expired || connection.ended || flushResult.reason === 'OFFLINE' || flushResult.reason === 'DENIED')
+      ? '页面已停止或与宿主断连，刚输入的内容未能存盘。'
+      : '刚输入的内容未能存盘。'
+  modal('无法保存「'+page.name+'」的未提交内容',[
+    node('p',detail + '请先留在页面里复制，或直接关闭并放弃这段未保存内容。关闭页面不会停用应用。')
+  ],[button('留下',close,'secondary'),button('仍要关闭',() => {
     if (isBusy()) return
     close()
-    const wasActive = active===page
-    // Continue with the next tab, or the previous one at the end of the list.
-    // Closing a main document should never take a visible companion out of its slot.
-    const candidates = [...pages].filter(p=>p!==companion || !workspace.side)
-    const index = candidates.indexOf(page)
-    const neighbor = candidates[index+1] || candidates[index-1]
-    if (page===companion) {
-      sideRequest++
-      companion = null
-      choosing = false
-      workspace.showSide(false)
-    }
-    releasePage(page)
-    if (!wasActive) draw()
-    else if (neighbor) activate(neighbor)
-    else navigate('library')
-    el('title').focus({preventScroll:true})
+    closePageNow(page)
   },'primary')])
+}
+function showDraftConflict(page, conflict) {
+  if (!page.conflictBanner) return
+  const text = Object.values(conflict?.fields || {}).filter(v => typeof v === 'string' && v).join('\n\n')
+  const copyBtn = button('复制草稿', async () => {
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      copyBtn.textContent = '已复制草稿'
+    } catch { notice('复制失败，请恢复到编辑区后手动复制。', true) }
+  }, 'secondary')
+  const applyBtn = button('恢复到编辑区', () => {
+    page.conflictBanner.hidden = true
+    page.conflictBanner.replaceChildren()
+    page.port?.postMessage({ applyGenericDraft: true })
+  }, 'primary')
+  const discardBtn = button('放弃草稿', () => {
+    page.conflictBanner.hidden = true
+    page.conflictBanner.replaceChildren()
+    page.port?.postMessage({ discardGenericDraft: true })
+  }, 'secondary')
+  const actions = node('div', null, 'draftConflictActions')
+  actions.append(applyBtn, copyBtn, discardBtn)
+  page.conflictBanner.replaceChildren(
+    node('p', '检测到此前未保存的草稿，但正式内容已在别处更新。未覆盖当前正式内容。'),
+    actions
+  )
+  page.conflictBanner.hidden = false
 }
 function namedIcon(id,label,fn) {
   const b = button(null,fn,'icon')
@@ -3195,9 +3608,13 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   const banner = node('p','应用已停止或版本已改变。请复制未保存的内容，再重新打开。','pageWarning')
   banner.setAttribute('role','status')
   banner.hidden = true
+  const conflictBanner = node('div',null,'draftConflict')
+  conflictBanner.setAttribute('role','status')
+  conflictBanner.hidden = true
   pane.hidden = true
   const nonce = nextId()
-  const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,
+  const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,conflictBanner,
+    draftPresence:holdDraftPresence(app.key),
     networkAbort:new AbortController(),
     lease:{ key:app.key,generation:payload.generation,token:payload.token } }
   pages.add(target)
@@ -3218,6 +3635,24 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     target.port.onmessage = async ({data}) => {
       if (!pages.has(target)) return
       if (data?.pointer === true) { hideRailTooltip(); return }
+      if (data?.flushAck != null) {
+        const waiter = target.flushWaiters?.get(data.flushAck)
+        if (waiter) waiter.ack()
+        return
+      }
+      if (data?.flushReply != null) {
+        const waiter = target.flushWaiters?.get(data.flushReply)
+        if (waiter) waiter.finish({ saved: data.saved !== false, hasUnsaved: !!data.hasUnsaved, reason: data.reason || null })
+        return
+      }
+      if (data?.draftState && typeof data.draftState === 'object') {
+        target.lastKnownUnsaved = !!data.draftState.unsaved
+        return
+      }
+      if (data?.draftConflict && typeof data.draftConflict === 'object') {
+        showDraftConflict(target, data.draftConflict)
+        return
+      }
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         delete target.pendingDraft
@@ -3481,6 +3916,26 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
+      if (operation==='draft.read' || operation==='draft.write' || operation==='draft.clear') {
+        if (target.expired || connection.ended) return reply({ error:'DENIED' })
+        const opName = operation.slice(6)
+        if (opName === 'write' && typeof data.text !== 'string') return reply({ error:'BAD_INPUT' })
+        try {
+          if (opName === 'read' && await isAppOpenElsewhere(target.key, target.draftPresence?.ready)) {
+            reply({ value: { exists: false, payload: null, updatedAt: null } })
+            return
+          }
+          const value = await api('draft',{
+            key:target.key, generation:target.generation, token:payload.token,
+            operation:opName, payload:opName === 'write' ? data.text : null
+          })
+          reply({ value })
+        } catch (error) {
+          if (error.code === 'DENIED' && !runningVersion(target)) expirePages()
+          reply({ error:error.code || 'UNAVAILABLE' })
+        }
+        return
+      }
       if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
       const edit = operation === 'data.write' ?
         { text:data.text, revision:data.revision, generation:target.generation } : null
@@ -3528,7 +3983,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   })
   const selfIdentity = app.id && app.installation?.fingerprint ? app.id + '@' + app.installation.fingerprint : ''
   frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity)
-  pane.append(banner,frame)
+  pane.append(banner,conflictBanner,frame)
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
 }

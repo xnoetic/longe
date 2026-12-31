@@ -101,7 +101,7 @@ async function startSession(request={}){
   actions()
   try{
     await flush()
-    if(dirty&&!spacePaused()||conflict||pending){if(pending)unsure();return}
+    if(dirty&&!spacePaused()&&!state?.memory?.incognito||conflict||pending){if(pending)unsure();return}
     const rows=await list()
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')

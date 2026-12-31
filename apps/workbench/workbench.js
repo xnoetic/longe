@@ -619,9 +619,11 @@ function sync(initial){
   return refreshing
 }
 async function fresh(initial){await refreshing;await sync(initial)}
-async function flush(){
+async function flush(forSend=false){
   clearTimeout(saveTimer)
   if(saving)await saving
+  // D-127: incognito sessions never persist unsent drafts to disk unless explicitly sending.
+  if(!forSend&&state?.memory?.incognito)return
   if(!dirty||conflict||pending||aborted||spacePaused())return
   const initialSession=session,turn=fileTurn
   await ensureSession()
@@ -884,7 +886,7 @@ async function send(){
   let steerReqId=null
   try{
     if(steeringMode){
-      await flush()
+      await flush(true)
       await fresh()
       if(dirty||conflict||version!==state.draftVersion||input.value!==state.draft){
         if(!conflict)alertBox('草稿已变化，请核对后再发。')
@@ -924,7 +926,7 @@ async function send(){
       await present('model')
       return
     }
-    await flush()
+    await flush(true)
     await fresh()
     if(dirty||conflict||state.busy||version!==state.draftVersion||input.value!==state.draft){
       if(!conflict)alertBox('草稿已变化，请核对后再发。')
@@ -1058,7 +1060,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
   actions()
   try{
     await flush()
-    if(dirty&&!spacePaused()||conflict||pending){
+    if(dirty&&!spacePaused()&&!state?.memory?.incognito||conflict||pending){
       if(pending)unsure()
       return
     }
@@ -1080,7 +1082,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     clearTimeout(timer)
     // Reading other conversations stays possible. The unsaved text waits under its own conversation.
     if(dirty){
-      if(input.value||session)unsaved.set(session||'',{text:input.value,version})
+      if(!state?.memory?.incognito&&(input.value||session))unsaved.set(session||'',{text:input.value,version})
       dirty=false
     }
     if(state?.memory?.incognito&&session!==target){
@@ -1256,5 +1258,36 @@ syncSendHint()
 initControls()
 bindTaskBoard()
 if(!Longe.checking)Longe.provide({'ai.longe.workbench.ask@1':{offer:offerMaterial}})
+// D-127, R-103. Flush any pending composer draft before page close (bounded by shell).
+Longe.draft?.onFlush(async()=>{
+  if(state?.memory?.incognito)return {saved:true,hasUnsaved:false,reason:null}
+  if(dirty&&!conflict&&!pending){
+    if(aborted||spacePaused())
+      return {saved:false,hasUnsaved:!!(input.value||draftFiles().length),reason:spacePaused()?'STORAGE_PAUSED':'OFFLINE'}
+    clearTimeout(saveTimer)
+    if(saving){try{await saving}catch{}}
+    if(dirty&&!conflict&&!pending&&!aborted&&!spacePaused()){
+      if(!session&&!creating&&input.value){
+        // Fast close path for blank composer: create + write draft without waiting for snapshot/list UI sync.
+        try{
+          const target=id(),before=edits,copy=input.value
+          await call('create',{session:target,agent:preferredAgent})
+          session=target
+          const data=await call('draft',{session:target,version:0,text:copy})
+          version=data.draftVersion
+          if(edits===before)dirty=false
+        }catch(e){
+          if(e?.message==='STORAGE_PAUSED')spaceRefused()
+        }
+      }else{
+        try{await flush()}catch{}
+      }
+    }
+    if(dirty)
+      return {saved:false,hasUnsaved:!!(input.value||draftFiles().length),reason:spacePaused()?'STORAGE_PAUSED':'UNAVAILABLE'}
+  }
+  if(unsaved.size>0)return {saved:false,hasUnsaved:true,reason:'STORAGE_PAUSED'}
+  return {saved:true,hasUnsaved:false,reason:null}
+})
 Longe.ready()
 if(!Longe.checking)guard(boot)()

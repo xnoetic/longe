@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Cordis;
+using Longe.LocalStorage;
 
 namespace Longe.Core;
 
@@ -665,6 +666,106 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             if (input.Operation == "data.read") return slot.Service.Export();
             if (input.Edit == null || input.Edit.Generation != input.Generation) throw new HostError("STALE");
             return slot.Service.Save(input.Edit);
+        }
+        finally { slot.Gate.Release(); }
+    }
+
+    // D-127, R-103. Per-application temporary UI draft scratchpad stored in the local private profile.
+    // Authorized by the exact same R-7 active lease as CallAsync (no extra manifest capability required),
+    // never stored in browser storage, never mixed into formal Export/ExportFilesAsync, and strictly gated
+    // by R-27 StorageHealth on write while keeping explicit clear available to reclaim space.
+    private const int GeneralScratchpadMaxBytes = 256 * 1024;
+    private const int BundledWorkerScratchpadMaxBytes = 2 * 1024 * 1024;
+
+    public async Task<AppScratchpadResult> ScratchpadAsync(AppScratchpadRequest input)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        if (input == null || !IsKey(input.Key) || input.Operation is not ("read" or "write" or "clear"))
+            throw new HostError("BAD_INPUT",400);
+        var slot = Resolve(input.Key);
+        await slot.Gate.WaitAsync();
+        try
+        {
+            var state = slot.Service.State();
+            var lease = CurrentLease(input.Key,slot,state);
+            var authorized = Lifecycle.CanCall(
+                lease != null && input.Token is { Length:64 } &&
+                    CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(lease.Token),Encoding.ASCII.GetBytes(input.Token)),
+                lease?.Info.Key == input.Key,
+                lease?.Info.Generation == input.Generation && state.Generation == input.Generation,
+                state is { State:"active",Pending:null } && slot.Handle is { IsActive:true },
+                true);
+            if (!authorized) throw new HostError("DENIED",403);
+
+            var fallback = Path.Combine(directory,input.Key);
+            var folder = extensions?.Place(home,slot.Label.Identity,fallback) ?? fallback;
+            var isBundledFixed = !string.Equals(folder,fallback,StringComparison.Ordinal);
+            var ownerTag = isBundledFixed ? "bundled:" + slot.Label.Identity.Split('@')[0] : slot.Label.Identity;
+            var maxBytes = isBundledFixed && lease?.Worker != null
+                ? BundledWorkerScratchpadMaxBytes : GeneralScratchpadMaxBytes;
+            var scratchPath = Path.Combine(folder,DevelopmentProfile.Scratchpad);
+
+            if (input.Operation == "read")
+            {
+                // R-6. Pure read never creates directories or writes anything.
+                if (LocalPathProbe.InspectKind(folder) != LocalPathEntryKind.Directory || !PrivateDirectory(folder))
+                    return new AppScratchpadResult(false,null,null);
+                var kind = LocalPathProbe.InspectKind(scratchPath);
+                if (kind == null) return new AppScratchpadResult(false,null,null);
+                if (kind != LocalPathEntryKind.RegularFile)
+                    return new AppScratchpadResult(false,null,null,Corrupted:true);
+                try
+                {
+                    // Escaped JSON strings (e.g. CJK \uXXXX) can expand on disk beyond the raw UTF-8 payload cap.
+                    var stored = DevelopmentProfile.Load<AppScratchpadStored>(
+                        folder,DevelopmentProfile.Scratchpad,checked(maxBytes * 3 + 64 * 1024));
+                    if (!string.Equals(stored.Identity,ownerTag,StringComparison.Ordinal) ||
+                        stored.Payload == null || Encoding.UTF8.GetByteCount(stored.Payload) > maxBytes)
+                        return new AppScratchpadResult(false,null,null,Corrupted:true);
+                    return new AppScratchpadResult(true,stored.Payload,stored.UpdatedAt);
+                }
+                catch (Exception error) when (BadFile(error))
+                {
+                    return new AppScratchpadResult(false,null,null,Corrupted:true);
+                }
+            }
+
+            if (input.Operation == "clear")
+            {
+                // Reclaiming space stays allowed even under STORAGE_PAUSED.
+                if (LocalPathProbe.InspectKind(folder) != LocalPathEntryKind.Directory || !PrivateDirectory(folder))
+                    return new AppScratchpadResult(false,null,null);
+                var kind = LocalPathProbe.InspectKind(scratchPath);
+                if (kind == null) return new AppScratchpadResult(false,null,null);
+                if (kind != LocalPathEntryKind.RegularFile) throw new HostError("READ_ONLY");
+                try { File.Delete(scratchPath); }
+                catch (FileNotFoundException) { }
+                catch (Exception error) when (BadFile(error)) { throw new HostError("READ_ONLY"); }
+                return new AppScratchpadResult(false,null,null);
+            }
+
+            // write
+            storage?.Require(StorageWork.Change);
+            if (input.Payload == null) throw new HostError("BAD_INPUT",400);
+            if (Encoding.UTF8.GetByteCount(input.Payload) > maxBytes)
+                throw new HostError("DRAFT_TOO_LARGE",413);
+            try
+            {
+                if (isBundledFixed) DevelopmentProfile.EnsureFolder(folder);
+                if (!PrivateDirectory(folder)) throw new HostError("READ_ONLY");
+                var kind = LocalPathProbe.InspectKind(scratchPath);
+                if (kind != null && kind != LocalPathEntryKind.RegularFile) throw new HostError("READ_ONLY");
+                var now = DateTimeOffset.UtcNow;
+                DevelopmentProfile.Store(folder,DevelopmentProfile.Scratchpad,
+                    new AppScratchpadStored(ownerTag,input.Payload,now));
+                return new AppScratchpadResult(true,input.Payload,now);
+            }
+            catch (HostError) { throw; }
+            catch (Exception error) when (BadFile(error))
+            {
+                storage?.Report(error,"applications");
+                throw new HostError("UNAVAILABLE",503);
+            }
         }
         finally { slot.Gate.Release(); }
     }

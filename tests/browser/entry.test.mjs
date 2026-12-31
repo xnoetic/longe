@@ -642,7 +642,12 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await last.locator('#tabs').getByText(/已卸载/).click()
   await selectFile(last,notes,'重新安装「随记」',row(last,'随记').getByRole('button',{name:'重装'}))
   await approve(last,'重新安装')
-  assert.equal(await (await openNote(last)).inputValue(),'第一章')
+  const reinstalledEditor = await openNote(last)
+  // D-127, R-103: formal saved data remains '第一章' (and post-stop edits were refused);
+  // pre-disable temporary draft '尚未保存' is restored uncommitted after reinstall.
+  assert.equal(await reinstalledEditor.evaluate(async () => (await window.Longe.read()).text),'第一章')
+  await frame(last).getByText('有修改未保存',{exact:true}).waitFor()
+  assert.equal(await reinstalledEditor.inputValue(),'尚未保存')
   const result = stateFor(run)
   assert.equal(result.generation,10)
   assert.equal(result.receiptCount,18)
@@ -1094,7 +1099,11 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   await selectFile(rescue,tasks,'无法添加应用',rescue.getByRole('button',{name:'选择安装包'}))
   await selectFile(rescue,notes,'恢复「随记」',rescue.locator('#modal').getByRole('button',{name:'重新选择'}))
   await approve(rescue,'恢复')
-  assert.equal(await (await openNote(rescue)).inputValue(),'第一章')
+  const restoredEditor = await openNote(rescue)
+  // D-127: formal saved content stays '第一章'; unsaved draft '继续使用旧版' left by retained is restored uncommitted.
+  assert.equal(await restoredEditor.evaluate(async () => (await window.Longe.read()).text),'第一章')
+  await rescue.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').getByText('有修改未保存',{exact:true}).waitFor()
+  assert.equal(await restoredEditor.inputValue(),'继续使用旧版')
   const restored = stateFor(run)
   assert.equal(restored.generation,2)
   assert.equal(restored.latest.action,'restore')
@@ -1253,6 +1262,8 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   await input.fill('尚未保存的输入')
   await status.filter({hasText:'有修改未保存'}).waitFor()
   await view.locator('#count').filter({hasText:'7 字'}).waitFor()
+  // D-127: allow the 400ms temporary-draft auto-save to settle deterministically before disabling.
+  await app.waitForTimeout(550)
   await input.evaluate(() => {
     window.stops = 0
     window.Longe.signal.addEventListener('abort',() => window.stops++)
@@ -1307,9 +1318,13 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   const rejection = await deadline(delivered.promise,'The late save did not return')
   assert.deepEqual(rejection,[403,'DENIED'])
   const fresh = await windowFor('字数统计')
-  await frame(fresh).getByText('运行中',{exact:true}).waitFor()
   const next = frame(fresh).getByLabel('正文')
-  assert.equal(await next.inputValue(),'初稿')
+  await next.waitFor()
+  // D-127, R-103: formal saved data stays '初稿' (delayed gen-1 write was rejected);
+  // pre-disable temporary draft '尚未保存的输入' is restored uncommitted after re-enable.
+  await frame(fresh).locator('#status').filter({hasText:'有修改未保存'}).waitFor()
+  assert.equal(await next.evaluate(async () => (await window.Longe.read()).text),'初稿')
+  assert.equal(await next.inputValue(),'尚未保存的输入')
   assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
   await saveWhileEditing(fresh,'第二稿','第三稿')
   await frame(fresh).locator('#count').filter({hasText:'3 字'}).waitFor()
@@ -1757,8 +1772,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await panelEdges('right','left')
   assert.ok(!await at('#opened').isVisible() && await at('#showPages').isVisible())
   await click('#showPages')
-  await at('#pageList').getByRole('button',{name:'关闭随记的页面'}).click()
-  await dialogAction(page,'取消')
+  await at('#pageList').getByRole('button',{name:'关闭随记的页面'}).waitFor()
+  await page.keyboard.press('Escape')
   await pair()
   await click('#arrange')
   await at('#settingsPage').waitFor()
@@ -1782,7 +1797,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await page.keyboard.press('Escape')
   await at('#settingsPage').waitFor({state:'hidden'})
   await at('#opened').getByRole('button',{name:'关闭资料摘录的页面'}).click()
-  await dialogAction(page,'关闭页面')
+  await page.waitForFunction(() => document.querySelectorAll('#surface iframe').length === 2)
+  assert.ok(!await page.locator('#modal').isVisible())
   assert.equal(await at('#surface iframe').count(),2)
   assert.equal(opens,3)
   const managementChanges = actions
@@ -1894,7 +1910,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   for (const name of ['待办','资料摘录','访谈纪要','项目周报','选题草稿']) {
     await fromBand(page,name)
     await at(main+' iframe[title="'+name+'"]').waitFor()
-    await frame(page).getByText('已打开',{exact:true}).waitFor()
+    await frame(page).getByText(/^(已打开|有修改未保存)$/).waitFor()
   }
   await frame(page).getByLabel('正文').fill('只在当前窗口保留的输入')
   await at('#showPages').waitFor()
@@ -1914,8 +1930,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await frame(page).getByLabel('正文').inputValue(),'只在当前窗口保留的输入')
   await click('#showPages')
   await at('#pageList').getByRole('button',{name:'关闭选题草稿的页面'}).click()
-  await dialogAction(page,'关闭页面')
   await at(main+' iframe[title="项目周报"]').waitFor()
+  assert.ok(!await page.locator('#modal').isVisible())
   assert.equal(await at('#surface iframe').count(),4)
   assert.equal(opens,8)
   assert.equal(outside,0)
@@ -2215,6 +2231,8 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   const editor = await openNote(page)
   const draft = '只在这个窗口输入，尚未保存'
   await editor.fill(draft)
+  // D-127: allow the editor's own 400ms temporary-draft auto-save to settle before verifying Help stays silent.
+  await page.waitForTimeout(550)
   const before = stateFor(run)
   requests.length = 0
   await openHelp()

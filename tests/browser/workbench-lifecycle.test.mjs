@@ -389,8 +389,8 @@ test('S-17 / thirty real close and reopen cycles with a long retained draft',
       times.push(Math.round(performance.now()-start))
     }
     await button(page.locator('#opened'),'关闭'+appName+'的页面').click()
-    await button(page.locator('#modal'),'关闭页面').click()
     await page.locator('#library').waitFor()
+    assert.ok(!await page.locator('#modal').isVisible(),'Routine close must not show confirmation modal (D-127)')
     assert.equal(await page.locator('#surface iframe').count(),0)
     counts.push(await profile())
   }

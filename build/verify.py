@@ -808,6 +808,13 @@ def browser():
     run(["python3","-B","build/check-results.py","workbench-modules.xml"])
     if len(list(ET.parse(output("workbench-modules.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing M5 replaceable workbench modules browser check")
+    # D-127, R-103, S-108, A-187..A-191. App temporary drafts, modal-free close, conflict banner and failure-only prompt.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "app-drafts.xml"),"tests/browser/app-drafts.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","app-drafts.xml"])
+    if len(list(ET.parse(output("app-drafts.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing D-127 app-drafts browser check")
 
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",

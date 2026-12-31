@@ -933,6 +933,7 @@ async function runReader(t, ask) {
 
   async function closeDengxiaPagesInMainTab() {
     while (await page.locator('#surface .appPane[aria-label="灯下"]').count() > 0) {
+      const before = await page.locator('#surface .appPane[aria-label="灯下"]').count()
       const closeTabBtn = page.locator('#opened button[aria-label="关闭灯下的页面"]').first()
       if (await closeTabBtn.isVisible().catch(() => false)) {
         await closeTabBtn.click()
@@ -940,9 +941,7 @@ async function runReader(t, ask) {
         await page.locator('#showPages').click()
         await page.locator('#pagesMenu').getByRole('button', { name: '关闭灯下的页面' }).first().click()
       }
-      await modal.waitFor()
-      await modal.getByRole('button', { name: '关闭页面', exact: true }).click()
-      await modal.waitFor({ state: 'hidden' })
+      await page.waitForFunction(n => document.querySelectorAll('#surface .appPane[aria-label="灯下"]').length < n, before)
     }
   }
 

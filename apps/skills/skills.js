@@ -461,6 +461,7 @@ function turnTo(name,id) {
   drawRows()
   reopen(!!id)
   if (name === 'discover' && library && !found) rescan()
+  markFilterScratch()
 }
 /** What was open on this side, or the first of the library where there is room for both. */
 function reopen(picked) {
@@ -560,6 +561,57 @@ async function rescan() {
   box.setAttribute('aria-busy','false')
   if (!Longe.signal.aborted) drawRows()
 }
+// D-127, R-103. Keep non-empty filter/path text in the Host scratchpad so closing never pops a modal.
+let filterEpoch = 0, filterSavedEpoch = 0, filterTimer = 0, filterInFlight = null, filterLastError = null
+function markFilterScratch() {
+  if (Longe.checking) return
+  filterEpoch++
+  filterLastError = null
+  if (Longe.signal.aborted) return
+  clearTimeout(filterTimer)
+  filterTimer = setTimeout(() => {
+    filterInFlight = persistFilterScratch().finally(() => { filterInFlight = null })
+  }, 400)
+}
+async function persistFilterScratch() {
+  if (Longe.checking || Longe.signal.aborted || !Longe.draft) return
+  const ep = filterEpoch, val = $('filter').value
+  if (!val) {
+    try { await Longe.draft.clear(); if (filterEpoch === ep) { filterSavedEpoch = ep; filterLastError = null } }
+    catch {}
+    return
+  }
+  try {
+    await Longe.draft.write({ kind: 'skills.v1', tab, filter: val })
+    if (filterEpoch === ep) { filterSavedEpoch = ep; filterLastError = null }
+  } catch (err) {
+    filterLastError = err?.message || 'UNAVAILABLE'
+  }
+}
+async function flushFilterScratch() {
+  clearTimeout(filterTimer)
+  if (filterInFlight) { try { await filterInFlight } catch {} }
+  const val = $('filter').value
+  if (!val) {
+    if (filterSavedEpoch !== filterEpoch && !Longe.signal.aborted) {
+      try { await Longe.draft?.clear(); filterSavedEpoch = filterEpoch; filterLastError = null } catch {}
+    }
+    return { saved: true, hasUnsaved: false, reason: null }
+  }
+  if (filterSavedEpoch === filterEpoch && !filterLastError) return { saved: true, hasUnsaved: true, reason: null }
+  if (Longe.signal.aborted) return { saved: false, hasUnsaved: true, reason: 'DENIED' }
+  const ep = filterEpoch
+  try {
+    await Longe.draft?.write({ kind: 'skills.v1', tab, filter: val })
+    if (filterEpoch === ep) filterSavedEpoch = ep
+    filterLastError = null
+    return { saved: true, hasUnsaved: true, reason: null }
+  } catch (err) {
+    filterLastError = err?.message || 'UNAVAILABLE'
+    return { saved: false, hasUnsaved: true, reason: filterLastError }
+  }
+}
+
 async function start() {
   quiet()
   failed = null
@@ -568,6 +620,23 @@ async function start() {
   try { await load() } catch (error) { failed = why(error) }
   if (Longe.signal.aborted) return
   if (library && !library.skills.length) tab = 'discover'
+  let restoredFilter = ''
+  if (!Longe.checking && Longe.draft) {
+    try {
+      const saved = await Longe.draft.read()
+      if (!Longe.signal.aborted && saved?.exists && typeof saved.payload === 'string') {
+        const parsed = JSON.parse(saved.payload)
+        if (parsed?.kind === 'skills.v1' && typeof parsed.filter === 'string' && parsed.filter) {
+          if (parsed.tab === 'library' || parsed.tab === 'discover') tab = parsed.tab
+          restoredFilter = parsed.filter
+        }
+      }
+    } catch { /* ignore invalid scratchpad */ }
+  }
+  if (restoredFilter && !$('filter').value) {
+    $('filter').value = restoredFilter
+    filterSavedEpoch = filterEpoch
+  }
   drawTop()
   drawRows()
   reopen()
@@ -584,7 +653,7 @@ document.querySelector('[role=tablist]').onkeydown = event => {
   turnTo(tab === 'library' ? 'discover' : 'library')
   $(tab === 'library' ? 'tabLibrary' : 'tabDiscover').focus()
 }
-$('filter').oninput = drawRows
+$('filter').oninput = () => { drawRows(); markFilterScratch() }
 $('filter').onkeydown = event => {
   if (library && event.key === 'Enter' && !event.isComposing && tab === 'discover' && isPath(typed())) openTyped()
   if (event.key === 'ArrowDown') { event.preventDefault(); $('rows').querySelector('.pick')?.focus() }
@@ -602,6 +671,7 @@ window.addEventListener('longe:workspace',({ detail }) => {
 })
 // This window of it is over. What is written here can still be copied.
 Longe.signal.addEventListener('abort',() => { for (const item of document.querySelectorAll('button,input')) item.disabled = true })
+Longe.draft?.onFlush(flushFilterScratch)
 Longe.ready()
 // A copy on trial has no worker to ask (host R-38).
 if (!Longe.checking) start()

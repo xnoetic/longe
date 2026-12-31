@@ -133,6 +133,8 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   await app.getByText('已打开',{exact:true}).waitFor()
   const editor = app.locator('textarea'), draft = '未保存的独立草稿'
   await editor.fill(draft)
+  // D-127: allow the editor's own 400ms temporary-draft auto-save to settle before requiring zero requests while reading help.
+  await page.waitForTimeout(550)
   // Leaving the app frame refreshes Host state. As on desktop, focus the visible
   // launch button first, then require zero requests from opening help until return.
   await page.locator('#toggleNav').press('Enter')

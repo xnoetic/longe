@@ -178,6 +178,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                     sender.reply(toApplicationShouldTerminate: true)
                     return
                 }
+                await self.flushDraftsBeforeShutdown()
                 _ = try? await self.pipeClient.requestStopAllTasks(reason: "SYSTEM_POWEROFF")
                 await self.pipeClient.requestShutdown(reason: "system_power_off")
                 _ = self.quitCoordinator.completePowerOff()
@@ -195,6 +196,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             let parsed = QuitCoordinator.parseTasksStatus(statusPayload)
             let phase = self.quitCoordinator.beginQuit(reason: .userCmdQ, tasks: parsed.tasks, pendingOps: parsed.pendingOps)
             if case .readyToTerminate = phase {
+                await self.flushDraftsBeforeShutdown()
                 await self.pipeClient.requestShutdown(reason: "quit")
                 self.pipeClient.stop()
                 sender.reply(toApplicationShouldTerminate: true)
@@ -222,6 +224,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 let cur = try? await self.pipeClient.requestTasksStatus()
                 let next = QuitCoordinator.parseTasksStatus(cur)
                 if case .readyToTerminate = self.quitCoordinator.pollProgress(remainingTasks: next.tasks.count, remainingOps: 0) {
+                    await self.flushDraftsBeforeShutdown()
                     await self.pipeClient.requestShutdown(reason: "quit")
                     self.pipeClient.stop()
                     sender.reply(toApplicationShouldTerminate: true)
@@ -252,6 +255,31 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // D-77: Closing the last window leaves Longe in Dock with Host and tasks running.
         return false
+    }
+
+    // D-127, R-103. Bounded flush of open page temporary drafts before Host shutdown on Cmd+Q / power-off.
+    private func flushDraftsBeforeShutdown() async {
+        guard let webView else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var settled = false
+            let finish: @MainActor () -> Void = {
+                guard !settled else { return }
+                settled = true
+                continuation.resume()
+            }
+            let flushTask = Task { @MainActor in
+                _ = try? await webView.callAsyncJavaScript(
+                    "if (typeof window.__longeFlushDrafts === 'function') { await window.__longeFlushDrafts(); }",
+                    contentWorld: .page
+                )
+                finish()
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                flushTask.cancel()
+                finish()
+            }
+        }
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {

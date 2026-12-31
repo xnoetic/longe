@@ -98,7 +98,9 @@ function lockEditor() {
 }
 
 function updateSaveBtn() {
-  $('saveDayBtn').disabled = busy || locked() || !isDirty() || window.Longe.signal.aborted
+  const dirty = !locked() && isDirty()
+  $('saveDayBtn').disabled = busy || !dirty || window.Longe.signal.aborted
+  $('discardDraftBtn').hidden = !dirty
   $('journalChars').textContent = `${$('journalBody').value.length} 字`
 }
 
@@ -248,6 +250,7 @@ function renderMoodAndTags() {
       draftMood = draftMood === key ? '' : key
       renderMoodAndTags()
       updateSaveBtn()
+      markCalScratchDirty()
     }
     mg.append(b)
   }
@@ -270,6 +273,7 @@ function renderMoodAndTags() {
       draftTags = draftTags.filter(x => x !== t)
       renderMoodAndTags()
       updateSaveBtn()
+      markCalScratchDirty()
     }
     chip.append(rm)
     tl.append(chip)
@@ -704,6 +708,7 @@ async function saveDay({ leaving = false } = {}) {
     $('discardDraftBtn').hidden = true
     setStatus('已保存', 'ok')
     window.Longe.calendarChanged()
+    void persistCalScratch()
   } catch (err) {
     setStatus(explainError(err), 'error')
     $('discardDraftBtn').hidden = false
@@ -720,6 +725,7 @@ async function discardDraft() {
   if (busy) return
   try {
     await loadDay(selectedDate, { discard: true })
+    await clearCalScratchJournal()
     setStatus('已放弃草稿，载入最新内容', 'ok')
   } catch (err) { setStatus(explainError(err), 'error') }
 }
@@ -899,6 +905,7 @@ function generateLocalDraftFromFootprint() {
   const draft = lines.join('\n').trim()
   area.value = area.value.trim() ? area.value.trimEnd() + '\n\n' + draft : draft
   updateSaveBtn()
+  markCalScratchDirty()
   setStatus('已本地生成草稿（尚未保存，可自行修改）', 'ok')
 }
 
@@ -992,8 +999,16 @@ $('nextYearBtn').onclick = () => void browseMonth(Math.min(2050, viewYear + 1), 
 $('hmPrevYearBtn').onclick = () => void browseMonth(Math.max(2000, viewYear - 1), viewMonth)
 $('hmNextYearBtn').onclick = () => void browseMonth(Math.min(2050, viewYear + 1), viewMonth)
 
-$('dayTitleInput').oninput = updateSaveBtn
-$('journalBody').oninput = updateSaveBtn
+$('dayTitleInput').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
+$('journalBody').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
+$('momentInput').oninput = markCalScratchDirty
+$('quickRemTitle').oninput = markCalScratchDirty
+$('quickRemTime').onchange = markCalScratchDirty
+$('quickRemRecur').onchange = markCalScratchDirty
+$('fullRemTitle').oninput = markCalScratchDirty
+$('fullRemDate').onchange = markCalScratchDirty
+$('fullRemTime').onchange = markCalScratchDirty
+$('fullRemRecur').onchange = markCalScratchDirty
 $('saveDayBtn').onclick = () => void saveDay()
 $('pushMemoryBtn').onclick = () => void pushSnippetToMemory()
 $('distillAgentBtn').onclick = () => void distillRecentWithAgent()
@@ -1012,13 +1027,14 @@ $('tagInput').onkeydown = e => {
       draftTags.push(raw)
       renderMoodAndTags()
       updateSaveBtn()
+      markCalScratchDirty()
     }
     $('tagInput').value = ''
   }
 }
 
 const submitMoment = () => {
-  void addMoment($('momentInput').value)
+  void addMoment($('momentInput').value).then(() => { void persistCalScratch() })
 }
 $('momentAddBtn').onclick = submitMoment
 $('momentInput').onkeydown = e => {
@@ -1041,6 +1057,7 @@ const submitQuickRem = () => {
     $('quickRemTitle').value = ''
     $('quickRemTime').value = ''
     $('quickRemRecur').value = 'none'
+    void persistCalScratch()
   })
 }
 $('quickRemAddBtn').onclick = submitQuickRem
@@ -1065,6 +1082,7 @@ const submitFullRem = () => {
     $('fullRemTitle').value = ''
     $('fullRemTime').value = ''
     $('fullRemRecur').value = 'none'
+    void persistCalScratch()
   })
 }
 $('fullRemAddBtn').onclick = submitFullRem
@@ -1111,10 +1129,203 @@ window.Longe.signal.addEventListener('abort', () => {
   setStatus('应用已停止或版本已变化', 'error')
 })
 
+// D-127, R-103. Temporary unsaved draft scratchpad for Calendar (journal + moment + reminder forms).
+let calEpoch = 0, calSavedEpoch = 0, calTimer = 0, calInFlight = null, calLastError = null, calRestoring = false
+const journalContentKey = c => JSON.stringify([c.title, c.mood, c.tags, c.body])
+
+function buildCalScratch() {
+  const journalDirty = !locked() && (
+    $('dayTitleInput').value !== savedSnapshot.title ||
+    $('journalBody').value !== savedSnapshot.body ||
+    draftMood !== savedSnapshot.mood ||
+    JSON.stringify(draftTags) !== JSON.stringify(savedSnapshot.tags)
+  )
+  const momentText = $('momentInput').value
+  const quickTitle = $('quickRemTitle').value
+  const fullTitle = $('fullRemTitle').value
+  if (!journalDirty && !momentText.trim() && !quickTitle.trim() && !fullTitle.trim()) return null
+  return {
+    kind: 'calendar.v1',
+    date: loadedDate || selectedDate,
+    baseKey: journalDirty ? journalContentKey(savedSnapshot) : null,
+    journal: journalDirty ? {
+      title: $('dayTitleInput').value,
+      body: $('journalBody').value,
+      mood: draftMood,
+      tags: [...draftTags]
+    } : null,
+    moment: momentText.trim() ? momentText : '',
+    quickRem: quickTitle.trim() ? {
+      title: quickTitle,
+      time: $('quickRemTime').value,
+      recurrence: $('quickRemRecur').value
+    } : null,
+    fullRem: fullTitle.trim() ? {
+      title: fullTitle,
+      date: $('fullRemDate').value,
+      time: $('fullRemTime').value,
+      recurrence: $('fullRemRecur').value
+    } : null
+  }
+}
+
+function markCalScratchDirty() {
+  if (calRestoring || window.Longe.checking) return
+  calEpoch++
+  calLastError = null
+  if (window.Longe.signal.aborted) return
+  clearTimeout(calTimer)
+  calTimer = setTimeout(() => {
+    calInFlight = persistCalScratch().finally(() => { calInFlight = null })
+  }, 400)
+}
+
+async function persistCalScratch() {
+  if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
+  const ep = calEpoch
+  const data = buildCalScratch()
+  if (!data) {
+    try { await window.Longe.draft.clear(); if (calEpoch === ep) { calSavedEpoch = ep; calLastError = null } }
+    catch {}
+    return
+  }
+  try {
+    await window.Longe.draft.write(data)
+    if (calEpoch === ep) { calSavedEpoch = ep; calLastError = null }
+  } catch (err) {
+    calLastError = err?.message || 'UNAVAILABLE'
+  }
+}
+
+async function clearCalScratchJournal() {
+  const banner = $('draftConflictBanner')
+  if (banner) { banner.hidden = true; banner.replaceChildren() }
+  calEpoch++
+  await persistCalScratch()
+}
+
+async function flushCalScratchNow() {
+  clearTimeout(calTimer)
+  if (calInFlight) { try { await calInFlight } catch {} }
+  const data = buildCalScratch()
+  if (!data) {
+    if (calSavedEpoch !== calEpoch && !window.Longe.signal.aborted) {
+      try { await window.Longe.draft?.clear(); calSavedEpoch = calEpoch; calLastError = null } catch {}
+    }
+    return { saved: true, hasUnsaved: false, reason: null }
+  }
+  if (calSavedEpoch === calEpoch && !calLastError) return { saved: true, hasUnsaved: true, reason: null }
+  if (window.Longe.signal.aborted) return { saved: false, hasUnsaved: true, reason: 'DENIED' }
+  const ep = calEpoch
+  try {
+    await window.Longe.draft?.write(data)
+    if (calEpoch === ep) calSavedEpoch = ep
+    calLastError = null
+    return { saved: true, hasUnsaved: true, reason: null }
+  } catch (err) {
+    calLastError = err?.message || 'UNAVAILABLE'
+    return { saved: false, hasUnsaved: true, reason: calLastError }
+  }
+}
+
+function applyCalJournalDraft(j) {
+  calRestoring = true
+  try {
+    $('dayTitleInput').value = j.title || ''
+    $('journalBody').value = j.body || ''
+    draftMood = j.mood || ''
+    draftTags = Array.isArray(j.tags) ? [...j.tags] : []
+    renderMoodAndTags()
+    updateSaveBtn()
+    $('discardDraftBtn').hidden = false
+    setStatus('已恢复未保存草稿', 'dirty')
+  } finally {
+    calRestoring = false
+  }
+}
+
+function showCalConflictBanner(d) {
+  const banner = $('draftConflictBanner')
+  if (!banner) return
+  const head = node('div', null, 'panelHead')
+  const msg = node('p', '检测到该日此前未保存的草稿，但正式日志已在别处更新。未覆盖当前正式内容。')
+  msg.style.margin = '0'
+  const acts = node('div', null, 'dayActions')
+  const applyBtn = node('button', '恢复到编辑区', 'primary')
+  applyBtn.type = 'button'
+  applyBtn.onclick = () => {
+    banner.hidden = true
+    banner.replaceChildren()
+    applyCalJournalDraft(d.journal)
+    overwriteKey = contentKey(savedSnapshot)
+    markCalScratchDirty()
+  }
+  const copyBtn = node('button', '复制草稿')
+  copyBtn.type = 'button'
+  copyBtn.onclick = async () => {
+    const text = [d.journal.title, d.journal.body].filter(Boolean).join('\n\n')
+    try { await navigator.clipboard.writeText(text); copyBtn.textContent = '已复制草稿' }
+    catch { setStatus('复制失败，请恢复到编辑区后手动复制', 'error') }
+  }
+  const dropBtn = node('button', '放弃草稿')
+  dropBtn.type = 'button'
+  dropBtn.onclick = () => { void clearCalScratchJournal(); setStatus('已放弃草稿') }
+  acts.append(applyBtn, copyBtn, dropBtn)
+  head.append(msg, acts)
+  banner.replaceChildren(head)
+  banner.hidden = false
+}
+
+async function restoreCalScratch() {
+  if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
+  let saved
+  try { saved = await window.Longe.draft.read() } catch { return }
+  if (!saved?.exists || typeof saved.payload !== 'string' || window.Longe.signal.aborted) return
+  let d
+  try { d = JSON.parse(saved.payload) } catch { return }
+  if (!d || d.kind !== 'calendar.v1') return
+  if (d.date && Almanac.parseDateStr(d.date) && d.date !== selectedDate && (d.journal || d.moment || d.quickRem)) {
+    selectedDate = d.date
+    const y = +d.date.slice(0, 4), m = +d.date.slice(5, 7)
+    if (y !== viewYear || m !== viewMonth) await loadState(y, m)
+    else renderMonthGrid()
+    await loadDay(d.date, { discard: true })
+    if (window.Longe.signal.aborted) return
+  }
+  calRestoring = true
+  try {
+    if (typeof d.moment === 'string' && d.moment && !$('momentInput').value) $('momentInput').value = d.moment
+    if (d.quickRem && typeof d.quickRem.title === 'string' && !$('quickRemTitle').value) {
+      $('quickRemTitle').value = d.quickRem.title
+      if (typeof d.quickRem.time === 'string') $('quickRemTime').value = d.quickRem.time
+      if (typeof d.quickRem.recurrence === 'string') $('quickRemRecur').value = d.quickRem.recurrence
+    }
+    if (d.fullRem && typeof d.fullRem.title === 'string' && !$('fullRemTitle').value) {
+      $('fullRemTitle').value = d.fullRem.title
+      if (typeof d.fullRem.date === 'string') $('fullRemDate').value = d.fullRem.date
+      if (typeof d.fullRem.time === 'string') $('fullRemTime').value = d.fullRem.time
+      if (typeof d.fullRem.recurrence === 'string') $('fullRemRecur').value = d.fullRem.recurrence
+    }
+  } finally {
+    calRestoring = false
+  }
+  if (d.journal && !isDirty()) {
+    const currentKey = journalContentKey(savedSnapshot)
+    if (d.baseKey && d.baseKey !== currentKey) {
+      showCalConflictBanner(d)
+      return
+    }
+    applyCalJournalDraft(d.journal)
+    calSavedEpoch = calEpoch
+  }
+}
+
+lockEditor()
 renderBanner()
 renderMonthGrid()
 renderMoodAndTags()
+window.Longe.draft?.onFlush(flushCalScratchNow)
 window.Longe.ready()
 if (!window.Longe.checking) {
-  void refreshAll().catch(err => setStatus(explainError(err), 'error'))
+  void refreshAll().then(() => restoreCalScratch()).catch(err => setStatus(explainError(err), 'error'))
 }

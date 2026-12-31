@@ -408,3 +408,9 @@ R-90 至 R-93 在 [`WorkbenchModules.lean`](../../formal/Formal/WorkbenchModules
 | `PUBLISH_UPSTREAM_FAILED` | R-97，远端发布、改分组或撤回接口返回错误 | 远端错误说明 |
 
 R-95 至 R-97 在 [`Admission.lean`](../../formal/Formal/Admission.lean)、[`AppNetwork.lean`](../../formal/Formal/AppNetwork.lean) 与 [`ExternalPublish.lean`](../../formal/Formal/ExternalPublish.lean) 中先证（零 `sorry`、仅标准公理），确定性向量在 `Formal.Replay.Tests` 上 100% 回放一致。
+
+## 应用临时草稿暂存与无弹窗关闭（D-127）
+
+| 编号 | 判定与拒绝 | 待证明的性质 | 形式化 |
+| --- | --- | --- | --- |
+| R-103 临时草稿与无弹窗关闭 | 宿主为每个应用提供按应用身份隔离的本机临时草稿接口 `POST /api/draft`（`read` / `write` / `clear`），校验与 R-7 相同的活动租约 `(key, generation, token)` 及 `X-Longe-Client: ui`，无需清单额外声明能力。草稿写入应用本机私有目录下的 `scratchpad.json`（随附应用走 R-45 固定目录，普通应用走各自 `applications/<key>/`），零字节进浏览器存储；写入须通过 R-27 存储门禁（`STORAGE_PAUSED` 拒写）、普通应用上限 256 KiB、随附工作进程应用上限 2 MiB（超限拒 `DRAFT_TOO_LARGE`），原子换名并核验归属标记；读取严格只读（R-6）；清除释放空间，在暂停期仍可显式放弃。草稿独立于正式保存数据，不推进正式版本号，不混入 `Export`/`ExportFilesAsync`（R-43）导出结果，并计入 D-86 存储占用总览。停用、升级、卸载撤权（R-3）绝不被草稿阻塞，卸载时保留草稿以便同身份重装恢复，跨发布者不可见（S-8）。日常关闭页面前宿主向页面发限时 300 ms 补刷握手并直接销毁页面，不弹窗；仅当确认存在未能落盘的未保存输入（暂停保护、断连、已停止或超限/写盘失败）时，才弹一次防丢确认。未适配 `Longe.draft` 的页面由宿主桥自动暂存非密码文本控件，正式 `save()` 成功后自动清除；正式版已在别处变更时不静默覆盖，由宿主横幅提示恢复、复制或放弃。工作台无痕会话与所有密码框绝不写草稿。 | 跨应用凭据、已失效代次与软链接目标均被拒绝；暂停期零写入；正式导出零草稿混入；关闭页面真正释放 iframe 不泄漏。 | 否，按宿主集成测试与真实 Chromium 浏览器验收 |

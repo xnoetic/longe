@@ -18,6 +18,7 @@
     <div class="topActions">
       <button id="openMigrateBtn" type="button" class="quiet" hidden>搬运旧笔记…</button>
       <span id="status" class="status" role="status" aria-live="polite">正在加载…</span>
+      <button id="discardBtn" type="button" class="quiet" hidden>放弃修改</button>
       <button id="saveBtn" type="button" class="primary" disabled>保存</button>
     </div>
   </header>
@@ -29,6 +30,7 @@
       <button id="dismissMigrateBtn" type="button">以后再说</button>
     </div>
   </div>
+  <div id="draftConflictBanner" class="migrateBanner" role="status" hidden></div>
 
   <main class="panes">
     <section class="pane books" aria-label="容器列表">

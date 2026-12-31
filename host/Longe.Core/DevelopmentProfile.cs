@@ -15,6 +15,7 @@ public static class DevelopmentProfile
     public const string Endpoint = "endpoint.json";
     public const string Registry = "registry.json";
     public const string Draft = "content.json";
+    public const string Scratchpad = "scratchpad.json";
     public const string PreviousDraft = "workbench.json";
     const UnixFileMode FileMode600 = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     const UnixFileMode DirMode700 = FileMode600 | UnixFileMode.UserExecute;

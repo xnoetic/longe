@@ -179,7 +179,6 @@ test('S-28, S-29, S-39 / two applications call each other through the owner, in 
   await press(caller,again)
   await away.locator('.found span').filter({ hasText:'周二 买牛奶' }).waitFor()
   await page.locator('#opened').getByRole('button',{ name:'关闭接线随记的页面' }).click()
-  await page.locator('#modal').getByRole('button',{ name:'关闭页面' }).click()
   await settled('PROVIDER_STOPPED')
   await press(caller,again)
   await told('提供笔记的应用没在运行，请打开它的页面。')
@@ -482,9 +481,9 @@ async function wired(t) {
     // Pages of an earlier generation stay to be read. Close them, or the strip folds the live ones away.
     const stopped = page.locator('#opened').getByRole('button',{ name:/^关闭.* · 已停止的页面$/ })
     while (await stopped.count()) {
+      const before = await stopped.count()
       await stopped.first().click()
-      await act(page,'关闭页面')
-      await modal(page).waitFor({ state:'hidden' })
+      await page.waitForFunction(n => document.querySelectorAll('#opened button[aria-label^="关闭"][aria-label$=" · 已停止的页面"]').length < n, before)
     }
     await visit(page,'接线随记')
     await hold(page)
