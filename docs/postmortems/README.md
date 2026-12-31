@@ -23,6 +23,10 @@
 
 - [382-calendar-draft-loss.md](382-calendar-draft-loss.md) — 记闪念或版本过期后的刷新覆盖了未保存的日志草稿（PR #382）
 
+### 案头
+
+- [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）
+
 ### Host / Terminal
 
 - [001-terminal-dispose-lock-deadlock.md](001-terminal-dispose-lock-deadlock.md) — `TerminalHub` 与核心宿主组件在持锁状态下同步进入异步释放并等待 `ContinueWith` 自旋死锁（PR #193）

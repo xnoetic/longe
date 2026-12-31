@@ -14,4 +14,4 @@
   - 机械比较前后版本的契约范围（`supportedContracts`）与试验接口集合（`experimentalInterfaces`）。一旦检测到契约收紧/变化或试验接口删除/变更，自动写入 `<sparkle:minimumAutoupdateVersion>` 阻止退出时静默装包（D-103 §9 #2）。写的是构建号，因为 Sparkle 拿它和 `CFBundleVersion` 比。后面的兼容版本沿用这个标记，跳过破坏性版本的用户仍会看到确认。
   - `SURequireSignedFeed` 要求签名写在清单里，只有 Sparkle 的 `sign_update` 会写，每次改动清单后都要重签。脚本自己不签清单，输出 `feedNeedsSigning`。
   - 支持 `withdraw --build <build>` 撤下坏版本条目用于回退演练。
-  - 更新源域名按 D-103 §9 #5 预留新子域名（`longe-updates.xnoetic.com`），绝不动旧 Worker 的 `updates.xnoetic.com`。
+  - 更新源域名按 D-103 §9 #5 预留新子域名（`longe-updates.xnoetic.com`）。旧 Worker 和它占用的 `updates.xnoetic.com` 已按 D-126 删除。

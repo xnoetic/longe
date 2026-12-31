@@ -228,20 +228,20 @@ public sealed partial class CenterScenarios
     {
         var settings = new ShellSettings(home);
         var first = settings.Read();
-        Assert.Equal(("lacquer",true,true,"longe"),(first.DeskStyle,first.DeskOpen,first.DeskHints,first.Steward));
-        foreach (var patch in new ShellPreferencesPatch[] { new(0,DeskStyle:"wood"), new(0,DeskStyle:""), new(0,Steward:"liupei"), new(0,Steward:"someone") })
+        Assert.Equal(("shore",true,true,"longe"),(first.DeskStyle,first.DeskOpen,first.DeskHints,first.Steward));
+        foreach (var patch in new ShellPreferencesPatch[] { new(0,DeskStyle:"lacquer"), new(0,DeskStyle:""), new(0,Steward:"liupei"), new(0,Steward:"someone") })
             Assert.Equal("BAD_INPUT",Refused(() => settings.Apply(patch)).Code);
         // R-53. Changing who keeps the desk requires explicit confirmation.
         Assert.Equal("DENIED",Refused(() => settings.Apply(new(0,Steward:"codex"))).Code);
         Assert.Equal(first,settings.Read());
-        var saved = settings.Apply(new(0,DeskStyle:"scroll",DeskOpen:false,DeskHints:false,Steward:"codex",StewardConfirmed:true));
-        Assert.Equal(("scroll",false,false,"codex"),(saved.DeskStyle,saved.DeskOpen,saved.DeskHints,saved.Steward));
+        var saved = settings.Apply(new(0,DeskStyle:"glaze",DeskOpen:false,DeskHints:false,Steward:"codex",StewardConfirmed:true));
+        Assert.Equal(("glaze",false,false,"codex"),(saved.DeskStyle,saved.DeskOpen,saved.DeskHints,saved.Steward));
         Assert.Equal(saved,new ShellSettings(home).Read());
         // Bulk Save cannot silently change Steward either.
         var bulk = settings.Save(saved with { DeskOpen = true, Steward = "claude" });
         Assert.Equal("codex",bulk.Steward);
         saved = bulk;
-        Assert.Equal("STALE",Refused(() => settings.Apply(new(0,DeskStyle:"lacquer"))).Code);
+        Assert.Equal("STALE",Refused(() => settings.Apply(new(0,DeskStyle:"shore"))).Code);
         // R-50. Turned down once, remembered across restarts, sixty at most, and never as words.
         var revision = saved.Revision;
         foreach (var bad in new[] { "写周报","","ABCDEF01234567","0123456789abcde" })
@@ -250,7 +250,16 @@ public sealed partial class CenterScenarios
         Assert.Equal(revision,settings.Apply(new(revision,DeskPass:61.ToString("x14"))).Revision);
         Assert.Equal(Enumerable.Range(2,60).Select(i => i.ToString("x14")),new ShellSettings(home).Read().DeskPassed!);
         File.WriteAllText(Path.Combine(home,"shell-preferences-v1.json"),"""{"showTutorial":false,"revision":4}""");
-        Assert.Equal(("lacquer","longe",4L),(settings.Read().DeskStyle,settings.Read().Steward,settings.Read().Revision));
+        Assert.Equal(("shore","longe",4L),(settings.Read().DeskStyle,settings.Read().Steward,settings.Read().Revision));
+        // D-123. A profile that kept one of the five earlier styles still opens, with the default and everything else as it was.
+        foreach (var old in new[] { "lacquer","water","scroll","stone","bamboo" })
+        {
+            File.WriteAllText(Path.Combine(home,"shell-preferences-v1.json"),$$"""{"showTutorial":false,"revision":4,"deskStyle":"{{old}}","deskOpen":false}""");
+            Assert.Equal(("shore",false,4L),(settings.Read().DeskStyle,settings.Read().DeskOpen,settings.Read().Revision));
+        }
+        Assert.Equal("glaze",settings.Apply(new(4,DeskStyle:"glaze")).DeskStyle);
+        File.WriteAllText(Path.Combine(home,"shell-preferences-v1.json"),"""{"showTutorial":false,"revision":4,"deskStyle":"neon"}""");
+        Assert.Equal("READ_ONLY",Refused(() => settings.Read()).Code);
     }
 
     // D-108 (#273, #274). Degeneration guard thresholds can only be raised (>= defaults, never disabled);

@@ -45,7 +45,7 @@ const SEARCH_CATALOG = [
   { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
   { id: 'show-solar-term-name', tab: 'appearance', title: '显示节气名称', section: '二十四节气画景', keywords: '左上角 二十四节气 节气名称 转盘 solar term' },
   { id: 'solar-dial', tab: 'appearance', title: '打开节气转盘', section: '二十四节气画景', keywords: '节气 转盘 预览 演示' },
-  { id: 'desk-style', tab: 'appearance', title: '案头的样式', section: '案头', keywords: '案头 样式 漆案 水面 笺纸 青石 竹简 desk' },
+  { id: 'desk-style', tab: 'appearance', title: '案头的样式', section: '案头', keywords: '案头 样式 临水 釉色 desk' },
   { id: 'desk-hints', tab: 'appearance', title: '常做的事，提醒我留下来', section: '案头', keywords: '案头 提醒 常做 重复 留下 应用' },
   { id: 'chat-width', tab: 'appearance', title: '对话内容宽度', section: '工作区布局', keywords: '宽屏 标准 栏宽 居中 阅读 宽度 chat width' },
   { id: 'nav-position', tab: 'appearance', title: '项目与会话栏位置', section: '工作区布局', keywords: '侧栏 左侧 右侧 停靠 导航' },
@@ -1343,7 +1343,7 @@ export function createSettingsPage(ctx) {
     const deskSection = section('案头', card(row({
       id: 'desk-style',
       title: '案头的样式',
-      hint: '只换样子，上面的应用和 Agent 不动。深浅色跟着上面的主题走。',
+      hint: '两种随时换，上面的应用和 Agent 不动。深浅色跟着上面的主题走。',
       control: ctx.deskStylePicker(),
       wrap: true
     }), row({

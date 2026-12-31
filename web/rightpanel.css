@@ -34,11 +34,12 @@
   display: none;
 }
 
-/* Main stage layout split when the project right sidebar is expanded. */
-#layout.hasProjectPanel:not(.focus) :is(.appPane[data-slot=main], #horizon) {
+/* Main stage layout split when the project right sidebar is expanded.
+   #horizon stays full-width underneath so the desk below has no vertical seam (D-123). */
+#layout.hasProjectPanel:not(.focus) .appPane[data-slot=main] {
   margin-right: var(--right-panel, 420px);
 }
-#layout.hasProjectPanel.rpOverlay:not(.focus) :is(.appPane[data-slot=main], #horizon) {
+#layout.hasProjectPanel.rpOverlay:not(.focus) .appPane[data-slot=main] {
   margin-right: 0;
 }
 
