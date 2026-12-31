@@ -1,7 +1,7 @@
-// A-34/35, D-67, R-63. Layout owns geometry only. It never opens an app, reads an application frame
+// A-34/35, D-67, D-124, R-63. Layout owns geometry only. It never opens an app, reads an application frame
 // or touches browser localStorage; preferences persist in the Host profile via onPersist.
 const byId = id => document.getElementById(id)
-const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:360,
+const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:null,
   sideHeight:330,rail:true,tabs:true})
 const clamp = (n,min,max) => Math.max(min,Math.min(max,n))
 
@@ -16,10 +16,10 @@ function normalizePreferences(raw) {
     const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
     if (typeof val === 'boolean') clean[id] = val
   }
-  for (const id of ['navWidth','sideWidth','sideHeight']) {
+  for (const [id, max, nullable] of [['navWidth',1024,true],['sideWidth',2400,true],['sideHeight',1024,false]]) {
     const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
-    if (val === null && id === 'navWidth') clean[id] = null
-    else if (Number.isInteger(val) && val >= 144 && val <= 1024) clean[id] = val
+    if (val === null && nullable) clean[id] = null
+    else if (Number.isInteger(val) && val >= 144 && val <= max) clean[id] = val
   }
   return clean
 }
@@ -29,7 +29,7 @@ function toPatch(pref) {
     layoutNav: pref.nav,
     layoutSide: pref.side,
     ...(pref.navWidth === null ? { clearLayoutNavWidth: true } : { layoutNavWidth: pref.navWidth }),
-    layoutSideWidth: pref.sideWidth,
+    ...(pref.sideWidth === null ? { clearLayoutSideWidth: true } : { layoutSideWidth: pref.sideWidth }),
     layoutSideHeight: pref.sideHeight,
     layoutRail: pref.rail,
     layoutTabs: pref.tabs
@@ -46,10 +46,10 @@ export function createLayout(onSide,onPages,onPersist) {
   const root = byId('layout'), rail = byId('rail')
   const navButton = byId('toggleNav'), sideButton = byId('toggleSide')
   const hideRail = byId('hideRail'), hideSide = byId('hideSide')
-  const brand = hideRail.parentElement, sideHead = byId('sideHead')
+  const brand = hideRail.parentElement
   const title = byId('title')
   let pref = {...defaults}, side = false, focus = false, drawer = false, overlay = false
-  let drag = null, stack = false, hasWorkbench = false, suppressNotify = 0
+  let drag = null, stack = false, hasWorkbench = false, suppressNotify = 0, lastMainWidth = 0
   const sizes = {}
   const listeners = new Set()
   function notify() {
@@ -108,7 +108,7 @@ export function createLayout(onSide,onPages,onPersist) {
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
   function measure(id,visible,size,min,max,dock,vertical = false) {
     const grip = byId(id+'Grip')
-    const name = id === 'nav' ? '项目与会话' : '辅助栏'
+    const name = id === 'nav' ? '项目与会话' : '并排栏'
     const field = id+(vertical ? 'Height':'Width')
     sizes[id] = {field,min,max,size,vertical,sign:vertical || dock==='right' ? -1:1}
     if (!visible && drag?.grip === grip) finish()
@@ -164,8 +164,14 @@ export function createLayout(onSide,onPages,onPersist) {
     // Constrain both against the actual opposite pane, including after a viewport shrink.
     const capNav = Math.min(376,width-minMain-(sideShown?minSide:0))
     const nw = railShown ? clamp(pref.navWidth ?? (hasWorkbench ? 280:224),minNav,capNav) : 0
-    const maxSide = Math.max(minSide,Math.min(760,width-minMain-nw))
-    const sw = sideShown ? clamp(pref.sideWidth,minSide,maxSide) : 0
+    // D-124. Default to a ~1:1 split and lift the 760px cap so large displays can split freely.
+    // Keep at least 600px for the main workbench pane when space allows so D-37/D-123 landscape & desk mist stay seamless.
+    const maxSide = Math.max(minSide,width-minMain-nw)
+    const stage = width-nw
+    const half = Math.round(stage/2)
+    const autoSide = hasWorkbench && stage >= 600+minSide ? Math.min(half,stage-600) : half
+    const sw = sideShown ? clamp(pref.sideWidth ?? autoSide,minSide,maxSide) : 0
+    lastMainWidth = stack ? width : Math.max(0,width-nw-sw)
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
     const minHeight = Math.min(200,Math.floor(height*.4))
     const maxHeight = Math.max(minHeight,Math.min(720,Math.floor(height*.64),height-272))
@@ -181,11 +187,9 @@ export function createLayout(onSide,onPages,onPersist) {
     root.style.setProperty('--side-height',Math.max(0,sh-48)+'px')
     root.style.setProperty('--side-head',sh?'48px':'0px')
     atEdge(brand,hideRail,pref.nav==='right')
-    atEdge(sideHead,hideSide,!stack && pref.side==='right')
     atEdge(bar,navButton,pref.nav==='left')
-    if (!stack && pref.side==='left') {
-      if (title.previousElementSibling!==sideButton) title.before(sideButton)
-    } else if (byId('arrange').previousElementSibling!==sideButton) byId('arrange').before(sideButton)
+    // D-124. Keep #toggleSide anchored in the top-right utility group next to #arrange, never before #barBrand.
+    if (byId('arrange').previousElementSibling!==sideButton) byId('arrange').before(sideButton)
     root.dataset.nav = pref.nav
     root.dataset.side = pref.side
     root.classList.toggle('stack',stack)
@@ -200,13 +204,13 @@ export function createLayout(onSide,onPages,onPersist) {
     else rail.removeAttribute('aria-modal')
     navButton.hidden = nav && !drawer
     byId('shade').hidden = !drawer
-    for (const id of ['page','sideHead','sideChoices','sideGrip','deskband']) byId(id).inert = drawer
+    for (const id of ['page','sideHead','sideGrip','deskband']) byId(id).inert = drawer
     describe(navButton,'展开项目与会话',pref.nav)
     describe(hideRail,'收起项目与会话',pref.nav)
     navButton.setAttribute('aria-expanded',String(nav))
-    describe(sideButton,'展开辅助栏',stack?'below':'pair')
-    describe(hideSide,'收起辅助栏',stack?'below':pref.side)
-    sideButton.setAttribute('aria-expanded',String(shown))
+    describe(sideButton,shown ? '退出并排' : '并排打开',stack ? 'below' : 'pair')
+    describe(hideSide,'退出并排')
+    sideButton.setAttribute('aria-pressed',String(shown))
     measure('nav',railShown,nw||minNav,minNav,maxNav,pref.nav)
     if (stack) measure('side',shown,sh||minHeight,minHeight,maxHeight,pref.side,true)
     else measure('side',shown,sw||minSide,minSide,maxSide,pref.side)
@@ -289,7 +293,7 @@ export function createLayout(onSide,onPages,onPersist) {
     arrange()
     navButton.focus({preventScroll:true})
   }
-  sideButton.onclick = () => onSide(true)
+  sideButton.onclick = () => onSide(!side)
   hideSide.onclick = () => { onSide(false);sideButton.focus({preventScroll:true}) }
   byId('leaveFocus').onclick = () => setFocus(false)
   for (const [menu,button] of popovers) {
@@ -336,6 +340,10 @@ export function createLayout(onSide,onPages,onPersist) {
       arrange()
     },
     get side() { return side },
+    get stack() { return stack },
+    get mainWidth() { return lastMainWidth },
+    // D-124 (2A). Main stage fits both Workbench chat and Project Right Panel without overlay when >= 640px.
+    canCoexistRightPanel() { return stack || lastMainWidth >= 640 },
     get tabs() { return pref.tabs },
     get focus() { return focus },
     getState,

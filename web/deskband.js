@@ -186,12 +186,12 @@ export function createDeskband(ctx) {
       for (const el of count.children) if (el.dataset.short) el.textContent = el.dataset.short
     }
   }
-  // 已经在主区或辅助栏里的，在案头上标出来。
+  // 已经在主区或并排栏里的，在案头上标出来。
   function shown(b,holder,app) {
     const at = ctx.showing(app)
     if (at === 'main') b.setAttribute('aria-current','page')
     if (at !== 'side') return
-    b.title = app.name+'，在辅助栏'
+    b.title = app.name+'，在并排栏'
     holder.append(icon('beside'))
   }
   function appButton(app,at) {
@@ -202,6 +202,17 @@ export function createDeskband(ctx) {
     else b.title = '打开'+app.name
     shown(b,b,app)
     b.setAttribute('aria-label',b.title)
+    // D-124. Collapsed desk strip also supports right-click side-by-side opening.
+    b.oncontextmenu = e => {
+      e.preventDefault()
+      menu(b,[
+        ['打开',() => ctx.openApp(app)],
+        ['并排打开',() => ctx.openApp(app,true),{ disabled:!app.running || !!ctx.showing(app) }],
+        ['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }],
+        null,
+        ['管理…',() => ctx.detail(app)]
+      ])
+    }
     return b
   }
 
@@ -335,6 +346,7 @@ export function createDeskband(ctx) {
       b.setAttribute('aria-label',b.title)
       const more = button(null,() => menu(more,[
         ['开一段新会话',() => ctx.openAgent(id),{ disabled:!on }],
+        ...(id === 'longe' ? [['并排打开',() => ctx.openApp(app,true),{ disabled:!on || !!ctx.showing(app) }]] : []),
         first ? ['换一位来管案头',() => chooseSteward()] : ['请它来管案头',() => handOver(id),{ disabled:!on }],
         ...(id === 'longe' ? [] : [['看它的名片',() => ctx.openApp(app),{ disabled:!on }],['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }]]),
         ['装一个 Agent',() => addAgent().catch(report)],

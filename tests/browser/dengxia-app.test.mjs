@@ -260,7 +260,7 @@ test('M15 #334 / S-82 S-83 S-84 / A-142..A-148: Dengxia minimal reader, precheck
   mock.setMode('normal')
 
   // 7. A-143: Pointer click navigation opens `ai.dengxia.reader` at exact volume & span, NEVER opening imposter `dev.fake.dengxia`.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#list .row', { hasText: '指针跳转测试页' }).getByRole('button', { name: '打开' }).click()
   const callerPane = page.locator('#surface .appPane[aria-label="指针跳转测试页"]')
   await callerPane.waitFor()
@@ -294,7 +294,7 @@ test('M15 #334 / S-82 S-83 S-84 / A-142..A-148: Dengxia minimal reader, precheck
 
   // 9. A-143: After uninstalling `ai.dengxia.reader`, imposter `dev.fake.dengxia` STILL cannot take over `dengxia` pointer;
   // clicking the pointer clearly tells user `灯下 (ai.dengxia.reader)` is not installed.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.getByRole('button', { name: '管理灯下', exact: true }).click()
   await modal.waitFor()
   await modal.getByRole('button', { name: '卸载' }).click()

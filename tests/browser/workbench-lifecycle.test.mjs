@@ -47,7 +47,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await checkGeometry(page,1440,900)
   await shot(page,'home-1440')
   // The top entry goes straight to 应用管理. Applications open from the band, which steps aside there.
-  await page.locator('#openApps').press('Enter')
+  await page.locator('#barBrand').press('Enter')
   await page.locator('#library').waitFor()
   assert.equal(await page.locator('#deskband').isVisible(),false)
   // S-46. The second application is installed without a prompt even if management opens immediately.

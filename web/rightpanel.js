@@ -40,7 +40,7 @@ const KIND_META = {
 export function createRightPanel({
   panel, triggers, openBtn, termBtn, layout,
   callService, openFile, linkProject, addProject, quoteFile, panelAction,
-  node, button, icon, namedIcon, context, settling, onLayoutChange, onPersistWidth
+  node, button, icon, namedIcon, context, settling, onWillOpen, onLayoutChange, onPersistWidth
 }) {
   // Build panel chrome: resize grip + Cindy flush TabBar + Body panes
   const grip = node('div', null, 'rpGrip')
@@ -126,7 +126,12 @@ export function createRightPanel({
   }
 
   function clampWidth(next) {
-    const stageWidth = Math.max(320, layout.clientWidth - (layout.classList.contains('stack') ? 0 : (parseFloat(getComputedStyle(layout).getPropertyValue('--nav-width')) || 0)))
+    // D-124 (2A). Subtract both --nav-width and --side-width so the main stage is never crushed.
+    const stack = layout.classList.contains('stack')
+    const cs = getComputedStyle(layout)
+    const navW = stack ? 0 : (parseFloat(cs.getPropertyValue('--nav-width')) || 0)
+    const sideW = stack ? 0 : (parseFloat(cs.getPropertyValue('--side-width')) || 0)
+    const stageWidth = Math.max(320, layout.clientWidth - navW - sideW)
     const overlay = stageWidth < 640
     layout.classList.toggle('rpOverlay', overlay)
     grip.hidden = overlay || isMaxPanel()
@@ -177,6 +182,7 @@ export function createRightPanel({
 
   function setOpen(next, focusTarget = null) {
     if (next && (!homeActive || !available)) return
+    if (next && !isOpenPanel()) onWillOpen?.()
     panelMode = next ? (isMaxPanel() ? 'maximized' : 'open') : 'closed'
     keepOpen(isOpenPanel())
     closeAddMenu()
@@ -1134,7 +1140,8 @@ export function createRightPanel({
     const nextSig = [
       layout.classList.contains('focus'),
       layout.classList.contains('stack'),
-      layout.style.getPropertyValue('--nav-width')
+      layout.style.getPropertyValue('--nav-width'),
+      layout.style.getPropertyValue('--side-width')
     ].join('|')
     if (nextSig === lastObservedLayout) return
     lastObservedLayout = nextSig
@@ -1144,6 +1151,7 @@ export function createRightPanel({
   return {
     terminalContainer: terminalPane,
     attachTerminals(api) { terminals = api },
+    collapseForSide() { if (isOpenPanel()) setOpen(false) },
     setWidth(next) {
       if (drag) return
       const clean = Number.isInteger(next) && next >= 240 && next <= 820 ? next : 0

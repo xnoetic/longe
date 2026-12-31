@@ -1,11 +1,11 @@
 /* R-46, D-101, D-123. The desk is the last row of the main area. The session rail keeps its full height.
    案头没有自己的底子：节气山水一直画到窗底，案头只是摆在上面。青色只写在做的件数，朱砂只写等你拍板的件数。 */
 #layout { --lift:0px;grid-template-rows:var(--bar) auto minmax(0,1fr) var(--side-head) var(--side-height) auto }
-/* 旁边开着辅助栏或项目面板时，画也从它们底下铺过去，案头上不会接出一道竖缝。 */
+/* 旁边开着并排栏或项目面板时，画也从它们底下铺过去，案头上不会接出一道竖缝。 */
 #layout #horizon { grid-row:3/-1;grid-column:main-start/side-end;margin-inline:0 }
 #layout[data-side=left] #horizon { grid-column:side-start/main-end }
 #layout.hasProjectPanel:not(.focus) #horizon { margin-inline:0 }
-#layout:not(.stack) :is(#sideHead,#sideChoices,.appPane[data-slot=side]) { position:relative;z-index:1 }
+#layout:not(.stack) :is(#sideHead,.appPane[data-slot=side]) { position:relative;z-index:1 }
 #layout #horizon canvas {
   transform:translateY(calc(-1*var(--lift)));transition:transform .24s var(--ease-standard);
   mask-image:linear-gradient(90deg,transparent,#000 12%),linear-gradient(#000 74%,transparent);mask-composite:intersect

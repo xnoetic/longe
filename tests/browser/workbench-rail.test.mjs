@@ -232,7 +232,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await paper(),'1')
   const frame=await page.locator('#surface iframe').elementHandle()
   const geometry=()=>page.evaluate(()=>[
-    ...['rail','workbar','barBrand','arrange','openApps'].map(id=>document.getElementById(id)),
+    ...['rail','workbar','barBrand','arrange'].map(id=>document.getElementById(id)),
     ...document.querySelectorAll('#opened .place')
   ].map(el=>{
     const rect=el.getBoundingClientRect()
@@ -244,16 +244,23 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.deepEqual(await geometry(),before)
   assert.equal(await frame.isVisible(),false)
   assert.equal(await rail.evaluate(r=>r.offsetWidth),280)
-  // With the two panes on the same side the separator belongs in the
-  // gap. On opposite sides, the outer edges line up with the toolbar.
+  // D-124. Opening side-by-side from management opens the available app directly (or via menu if >1).
   await page.locator('#toggleSide').click()
-  const sideEdges=()=>page.evaluate(()=>{
-    const rect=id=>document.getElementById(id).getBoundingClientRect()
-    const bar=rect('workbar'),head=rect('sideHead'),choices=rect('sideChoices')
-    const rail=rect('rail'),grip=rect('navGrip')
-    return {aligned:head.left===choices.left && head.width===choices.width,
-      right:bar.right-head.right,gap:head.left-rail.right,grip:grip.x+grip.width/2-rail.right}
-  })
+  if (await page.locator('.uiMenu:popover-open').isVisible().catch(()=>false)) {
+    await page.locator('.uiMenu:popover-open').getByRole('menuitem',{name:'Agent 工作台',exact:true}).click()
+  }
+  await page.locator('#sideHead').waitFor()
+  const sideEdges=async()=>{
+    await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming?.().iterations===1).map(a=>a.finished)))
+    return page.evaluate(()=>{
+      const rect=id=>document.getElementById(id).getBoundingClientRect()
+      const pane=document.querySelector('.appPane[data-slot="side"]:not([hidden])').getBoundingClientRect()
+      const bar=rect('workbar'),head=rect('sideHead')
+      const rail=rect('rail'),grip=rect('navGrip')
+      return {aligned:head.left===pane.left && head.width===pane.width,
+        right:bar.right-head.right,gap:head.left-rail.right,grip:grip.x+grip.width/2-rail.right}
+    })
+  }
   const moveSide=async dock=>{
     await page.locator('#arrange').click()
     await page.locator('#sidePosition [data-dock='+dock+']').click()
@@ -332,6 +339,47 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await rail.waitFor()
   await page.keyboard.press('Escape')
   await rail.waitFor({state:'hidden'})
+  // D-124. Narrow bar keeps top-left #barBrand reachable with no duplicate #openApps.
+  assert.equal(await page.locator('#openApps').count(),0)
+  assert.equal(await page.locator('#barBrand').isVisible(),true)
+  // D-124 (2A). Coexistence & auto-collapse between Project Right Panel and Side-by-Side pane.
+  await page.setViewportSize({width:1440,height:900})
+  await page.locator('#toggleSide').waitFor({timeout:30000})
+  const openAnySide=async()=>{
+    await page.locator('#toggleSide').click()
+    if (await page.locator('.uiMenu:popover-open').isVisible().catch(()=>false)) {
+      await page.locator('.uiMenu:popover-open').getByRole('menuitem').first().click()
+    }
+    await page.locator('#sideHead').waitFor()
+  }
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#projectPanel').waitFor()
+  await openAnySide()
+  // At 1440px (280 nav + 560 side -> 600 main < 640, preserving D-37 landscape >= 600px), opening side auto-collapses project panel.
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  assert.equal(Number(await page.locator('#sideGrip').getAttribute('aria-valuenow')),560)
+  // Re-opening project panel at 1440px auto-exits side-by-side while keeping the side app tab mounted.
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#projectPanel').waitFor()
+  assert.equal(await page.locator('#sideHead').isVisible(),false)
+  assert.ok(await page.locator('#opened .place').count()>=2)
+  // At 1920px (280 nav + 820 side -> 820 main >= 640), both coexist cleanly with zero overlap.
+  await page.setViewportSize({width:1920,height:900})
+  await openAnySide()
+  assert.equal(await page.locator('#projectPanel').isVisible(),true)
+  assert.equal(await page.locator('#sideHead').isVisible(),true)
+  const boxes=await page.evaluate(()=>{
+    const r=el=>el.getBoundingClientRect()
+    return {
+      main:r(document.querySelector('.appPane[data-slot="main"]:not([hidden])')),
+      panel:r(document.getElementById('projectPanel')),
+      side:r(document.querySelector('.appPane[data-slot="side"]:not([hidden])'))
+    }
+  })
+  assert.ok(boxes.main.width>=320 && boxes.panel.width>=296,JSON.stringify(boxes))
+  assert.ok(boxes.main.right<=boxes.panel.left+1 && boxes.panel.right<=boxes.side.left+1,JSON.stringify(boxes))
+  await page.locator('#hideSide').click()
+  await page.locator('#collapseProjectPanel').click()
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -482,7 +530,7 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   await finish()
   assert.equal(await focused(),'甲的交接安排')
   // Opening a conversation from the rail with the keyboard while viewing management stays in the rail.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await two.tab('甲的交接安排')
   await page.keyboard.press('Enter')
@@ -527,7 +575,7 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   await finish()
   assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
   // Narrow window + management -> opening from the keyboard drawer also lands on #toggleNav.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await page.locator('#toggleNav').press('Enter')
   await two.tab('乙要分步整理')

@@ -83,7 +83,7 @@ export async function startDetachedWindow({
   root.classList.add('detachedWindow')
   el('gate').hidden = true
   root.hidden = false
-  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'sideChoices', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus', 'projectPanelTriggers', 'projectPanel'])
+  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus', 'projectPanelTriggers', 'projectPanel'])
     if (el(id)) el(id).hidden = true
   el('detachedBar').hidden = false
 
