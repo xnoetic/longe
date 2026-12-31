@@ -1255,12 +1255,31 @@ async function navigateInboxItem(item) {
   }
 }
 
+let tianguanVisible = false
+async function refreshTaiweiPresence() {
+  if (connection.ended || connection.unavailable || !token) return
+  try {
+    const gov = await api('taiwei/governance')
+    const next = !!gov?.tianguanVisible
+    if (next !== tianguanVisible) {
+      tianguanVisible = next
+      deskband?.update?.()
+    }
+  } catch { /* ignore when unavailable */ }
+}
+
 const deskband = createDeskband({
   root:el('layout'), api, node, button, icon, modal, close, report, glyph,
   menu:(trigger,rows) => commandMenu(trigger,rows,'end'),
   snapshot:() => snapshot, ended:() => connection.ended, homePage,
   inboxCount:() => waitingInbox?.count?.() || 0,
   openInbox:() => waitingInbox?.open?.().catch(report),
+  tianguanVisible:() => tianguanVisible,
+  openTianguan:() => {
+    const tw = snapshot?.applications?.find(a => a.id === 'ai.longe.taiwei' && activeEntry(a))
+    if (tw) openApp(tw).catch(report)
+    else settingsPage?.open?.('taiwei', { trigger: el('openSettings') })
+  },
   settingsOpen:() => !!(settingsPage?.openState || settingsPage?.isOpen?.()),
   save:savePreferences, told:text => notice(text),
   // 磁贴画好以后应用可能已经升级，打开前按现在的记录来。
@@ -1294,6 +1313,7 @@ waitingInbox = createWaitingInbox({
     if (!isDetachedWindow) {
       deskband.update()
       notifications?.updateTabTitle?.(snap?.totalCount || 0)
+      refreshTaiweiPresence().catch(() => {})
     }
   },
   onNavigate:navigateInboxItem
@@ -1529,6 +1549,8 @@ if (!isDetachedWindow) {
 
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
+  api,
+  onTaiweiChanged:()=>refreshTaiweiPresence().catch(()=>{}),
   getCommandEnvironment:()=>api('command-environment'),
   getNotificationSettings:()=>api('notifications/settings'),
   saveNotificationSettings:patch=>api('notifications/settings',patch),
@@ -2449,6 +2471,8 @@ function showReview(review,bundle,source,note) {
       ['试验接口',review.experimental?.length ? experimentalNote(review.experimental) : null]])]
   // R-37, R-38. What it adds to the machine besides a page.
   if (app.worker) facts.push(node('p','带一个后台程序，用到时以你的身份运行，闲下来自动停。'))
+  // R-100, D-122 (#381). Declared host events are off by default until consented per kind after installation.
+  if (app.events?.length) facts.push(node('p','声明可订阅 '+app.events.length+' 种宿主结构化事件（默认全部关闭，安装后在应用详情按种类同意）。'))
   // R-77, R-78. Declared outbound network destinations and upgrade widening reconfirmation.
   if (review.networkWidened) facts.push(networkWideningNote(review.networkWidened))
   if (app.network?.length) facts.push(node('h3','联网目的地'),networkList(app.network))

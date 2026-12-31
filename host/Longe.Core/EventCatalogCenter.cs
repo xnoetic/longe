@@ -726,7 +726,9 @@ public sealed class EventCatalogCenter
         var proposals = ledger.Proposals.ToList();
         if (reply.WithdrawProposalKeys is { Length: > 0 })
         {
-            var keys = reply.WithdrawProposalKeys.ToHashSet(StringComparer.Ordinal);
+            var keys = reply.WithdrawProposalKeys
+                .Select(k => k.StartsWith("*|", StringComparison.Ordinal) ? appKey + k[1..] : k)
+                .ToHashSet(StringComparer.Ordinal);
             for (var i = 0; i < proposals.Count; i++)
             {
                 if (proposals[i].AppKey == appKey && proposals[i].Status == "open" &&

@@ -29,7 +29,8 @@ internal static class HostRoutes
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
         HostTaskBoard? hostTaskBoard = null,
         NotificationCenter? notifications = null,
-        EventCatalogCenter? eventCatalog = null)
+        EventCatalogCenter? eventCatalog = null,
+        TaiweiGovernanceCenter? taiweiGovernance = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
         UsageRoutes.Map(app, center);
@@ -45,10 +46,12 @@ internal static class HostRoutes
         var notif = notifications ?? new NotificationCenter(cleaner.Home, TimeProvider.System, storage: health);
         var board = hostTaskBoard ?? new HostTaskBoard(cleaner.Home, health, borrowDesk, notif, enableReminderTimer: false);
         var events = eventCatalog ?? new EventCatalogCenter(cleaner.Home, TimeProvider.System, storage: health, notifications: notif);
+        var taiwei = taiweiGovernance ?? new TaiweiGovernanceCenter(cleaner.Home, TimeProvider.System, storage: health);
         WaitingInboxRoutes.Map(app, center, borrowDesk, events, board.CollectForWaitingInbox);
         TaskBoardRoutes.Map(app, board, notif,
             () => WaitingInboxRoutes.BuildSnapshot(center, borrowDesk, events, board.CollectForWaitingInbox));
         EventCatalogRoutes.Map(app, center, events, board);
+        TaiweiRoutes.Map(app, center, taiwei, events);
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);

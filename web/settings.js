@@ -24,6 +24,7 @@ const TABS = [
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
   { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
   { id: 'accounts', label: '账户', icon: 'account', group: 2 },
+  { id: 'taiwei', label: '太微治理', icon: 'apps', group: 2 },
   { id: 'help', label: '帮助与教程', icon: 'help', group: 2, wide: true, fill: true, flush: true },
   { id: 'about', label: '运行状态与关于', icon: 'info', group: 2 }
 ]
@@ -65,6 +66,9 @@ const SEARCH_CATALOG = [
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
   { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
+  { id: 'taiwei-offices', tab: 'taiwei', title: '太微三官授权与预批边界', section: '太微治理', keywords: '太微 天官 冬官 秋官 授权 预批 冷审 核对 taiwei office' },
+  { id: 'taiwei-thinking', tab: 'taiwei', title: '动脑时段与每日额度上限', section: '太微治理', keywords: '太微 动脑 时段 模型 预算 限额 省钱 thinking window' },
+  { id: 'taiwei-git-watch', tab: 'taiwei', title: '外部 Git 盯盘项目', section: '太微治理', keywords: '太微 外部 git 盯盘 仓库 工作树 提交 30分钟' },
   { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
   { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
   { id: 'developer-loopback', tab: 'apps', title: '本机假服务回环来源', section: '应用管理', keywords: '联网 回环 loopback localhost 127.0.0.1 假服务 开发者模式 network' },
@@ -3519,6 +3523,174 @@ export function createSettingsPage(ctx) {
     updateRearview(mounted)
   }
 
+  function renderTaiwei() {
+    const page = node('div', null, 'spSection')
+    const head = node('div', null, 'spSectionHead')
+    head.append(
+      node('h1', '太微治理'),
+      node('p', '只在 Longe 受信设置页掌控三官授权、预批边界、动脑时段与外部 Git 盯盘。太微平时不花钱，未安装或停用时对 Longe 无任何影响。', 'spLead')
+    )
+    const body = node('div', null)
+    body.append(node('p', '正在读取太微治理状态…', 'spDesc'))
+    page.append(head, body)
+    contentEl.replaceChildren(page)
+
+    async function load() {
+      const gov = await ctx.api('taiwei/governance')
+      if (!gov) return
+      const ledger = gov.ledger || {}
+      const blocks = []
+
+      const statusCard = node('div', null, 'spCard')
+      statusCard.append(node('h2', '太微运行状态'))
+      statusCard.append(node('p', gov.taiweiRunning
+        ? `太微已启用运行中；天官冢宰入口：${gov.tianguanVisible ? '已在案头与默认工作台并列显示' : '未授权（已隐藏）'}。`
+        : gov.taiweiInstalled
+          ? '太微已安装但当前处于停用状态：已停止所有叫醒，未批呈报已撤回，案头隐藏天官。'
+          : '太微尚未安装（随附包默认不自动安装）。可在「应用管理」随时手动装上。', 'spDesc'))
+      blocks.push(statusCard)
+
+      // 1. Three offices authority & preapproval boundary
+      const officeCard = node('div', null, 'spCard')
+      officeCard.dataset.settingId = 'taiwei-offices'
+      officeCard.append(
+        node('h2', '三官授权与预批边界'),
+        node('p', '仅允许预批「冷审」与「计划内宿主核对」；外发消息、付款、合并代码、删除资源、对外发布、安装应用与改授权等 7 类高风险动作永久锁定不可预批。冬官做的改动不可由冬官自验。', 'spDesc')
+      )
+      for (const office of ledger.offices || []) {
+        const row = node('div', null, 'spRow')
+        const info = node('div', null, 'spRowMeta')
+        info.append(node('strong', office.displayName), node('p', office.scopeSummary, 'spDesc'))
+
+        const ctrl = node('div', null, 'spRowCtrl')
+        const grantCb = node('input'); grantCb.type = 'checkbox'; grantCb.checked = !!office.granted
+        const preCold = node('input'); preCold.type = 'checkbox'; preCold.checked = (office.preapprovedActions || []).includes('cold_review')
+        const preVerify = node('input'); preVerify.type = 'checkbox'; preVerify.checked = (office.preapprovedActions || []).includes('host_verify_planned')
+        const wrapCb = (label, el) => { const l = node('label', null); l.style.marginRight = '10px'; l.append(el, ' ' + label); return l }
+        const saveBtn = node('button', '保存官署权限', 'spBtn')
+        saveBtn.type = 'button'
+        saveBtn.onclick = async () => {
+          saveBtn.disabled = true
+          try {
+            const pre = []
+            if (grantCb.checked && preCold.checked) pre.push('cold_review')
+            if (grantCb.checked && preVerify.checked) pre.push('host_verify_planned')
+            await ctx.api('taiwei/office', { officeId: office.officeId, granted: grantCb.checked, preapprovedActions: pre })
+            ctx.onTaiweiChanged?.()
+            await load()
+          } finally { saveBtn.disabled = false }
+        }
+        ctrl.append(wrapCb('已授权', grantCb), wrapCb('预批冷审', preCold), wrapCb('预批计划内宿主核对', preVerify), saveBtn)
+        row.append(info, ctrl)
+        officeCard.append(row)
+      }
+      blocks.push(officeCard)
+
+      // 2. Daily thinking window
+      const tw = ledger.thinkingWindow || {}
+      const thinkCard = node('div', null, 'spCard')
+      thinkCard.dataset.settingId = 'taiwei-thinking'
+      thinkCard.append(
+        node('h2', '动脑时段（默认关闭）'),
+        node('p', `平时没按发送不花钱。开启后仅在批好的 1–2 个本地时段内、用指定单模型以只读身份运行，用完日上限即停。今日已用：${tw.requestsUsedToday || 0}/${tw.dailyRequestCap || 4} 次 · ${tw.tokensUsedToday || 0}/${tw.dailyTokenCap || 50000} tokens。`, 'spDesc')
+      )
+      const enCb = node('input'); enCb.type = 'checkbox'; enCb.checked = !!tw.enabled
+      const slotsIn = node('input'); slotsIn.type = 'text'; slotsIn.value = (tw.windowSlots || []).join(', '); slotsIn.placeholder = '例如 09:00-09:30, 18:00-18:30'
+      const modelIn = node('input'); modelIn.type = 'text'; modelIn.value = tw.modelId || ''; modelIn.placeholder = '批准的单一模型 ID'
+      const reqCapIn = node('input'); reqCapIn.type = 'number'; reqCapIn.min = '1'; reqCapIn.max = '50'; reqCapIn.value = String(tw.dailyRequestCap || 4)
+      const tokCapIn = node('input'); tokCapIn.type = 'number'; tokCapIn.min = '1000'; tokCapIn.max = '2000000'; tokCapIn.value = String(tw.dailyTokenCap || 50000)
+      const saveThink = node('button', '保存动脑时段', 'spBtn')
+      saveThink.type = 'button'
+      saveThink.onclick = async () => {
+        saveThink.disabled = true
+        try {
+          const slots = slotsIn.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
+          await ctx.api('taiwei/thinking-window', {
+            enabled: enCb.checked,
+            windowSlots: slots,
+            modelId: modelIn.value.trim() || null,
+            dailyRequestCap: Number(reqCapIn.value) || 4,
+            dailyTokenCap: Number(tokCapIn.value) || 50000
+          })
+          await load()
+        } finally { saveThink.disabled = false }
+      }
+      const thinkForm = node('div', null, 'spRowCtrl')
+      thinkForm.style.flexWrap = 'wrap'
+      thinkForm.style.gap = '8px'
+      const f = (t, i) => { const l = node('label', null); l.append(t + ' ', i); return l }
+      thinkForm.append(f('启用动脑时段', enCb), f('时段', slotsIn), f('模型', modelIn), f('日次数', reqCapIn), f('日 Token', tokCapIn), saveThink)
+      thinkCard.append(thinkForm)
+      blocks.push(thinkCard)
+
+      // 3. External Git watcher
+      const gitCard = node('div', null, 'spCard')
+      gitCard.dataset.settingId = 'taiwei-git-watch'
+      gitCard.append(
+        node('h2', '外部 Git 盯盘（每半小时只数件数）'),
+        node('p', '只对你勾选的项目查工作树改动与本地新提交件数（排除远端拉下的他人提交），绝不存文件路径和文件内容。', 'spDesc')
+      )
+      for (const proj of ledger.watchedGitProjects || []) {
+        const prow = node('div', null, 'spRow')
+        const pmeta = node('div', null, 'spRowMeta')
+        pmeta.append(
+          node('strong', `${proj.displayName} (${proj.projectKey})`),
+          node('p', `状态：${proj.enabled ? '已勾选盯盘' : '已暂停'} · 最近计数：工作树 ${proj.lastChangedFileCount} / 本地提交 ${proj.lastLocalCommitCount}`, 'spDesc')
+        )
+        const toggleBtn = node('button', proj.enabled ? '暂停盯盘' : '恢复盯盘', 'spBtn')
+        toggleBtn.type = 'button'
+        toggleBtn.onclick = async () => {
+          await ctx.api('taiwei/git-watch', {
+            projectKey: proj.projectKey,
+            displayName: proj.displayName,
+            directoryPath: proj.directoryPath,
+            enabled: !proj.enabled
+          })
+          await load()
+        }
+        prow.append(pmeta, toggleBtn)
+        gitCard.append(prow)
+      }
+      const keyIn = node('input'); keyIn.type = 'text'; keyIn.placeholder = '项目标识（如 repo-a）'
+      const nameIn = node('input'); nameIn.type = 'text'; nameIn.placeholder = '显示名称'
+      const dirIn = node('input'); dirIn.type = 'text'; dirIn.placeholder = '本机 Git 仓库绝对路径'
+      const addGitBtn = node('button', '勾选项目', 'spBtn')
+      addGitBtn.type = 'button'
+      addGitBtn.onclick = async () => {
+        if (!keyIn.value.trim() || !dirIn.value.trim()) return
+        await ctx.api('taiwei/git-watch', {
+          projectKey: keyIn.value.trim(),
+          displayName: nameIn.value.trim() || keyIn.value.trim(),
+          directoryPath: dirIn.value.trim(),
+          enabled: true
+        })
+        keyIn.value = ''; nameIn.value = ''; dirIn.value = ''
+        await load()
+      }
+      const scanNowBtn = node('button', '立即扫一眼', 'spBtn')
+      scanNowBtn.type = 'button'
+      scanNowBtn.onclick = async () => {
+        scanNowBtn.disabled = true
+        try {
+          await ctx.api('taiwei/git-watch/scan', {})
+          await load()
+        } finally { scanNowBtn.disabled = false }
+      }
+      const gitForm = node('div', null, 'spRowCtrl')
+      gitForm.style.flexWrap = 'wrap'
+      gitForm.style.gap = '8px'
+      gitForm.append(keyIn, nameIn, dirIn, addGitBtn, scanNowBtn)
+      gitCard.append(gitForm)
+      blocks.push(gitCard)
+
+      body.replaceChildren(...blocks)
+    }
+
+    load().catch(err => {
+      body.replaceChildren(node('p', '读取太微治理状态失败：' + (err?.message || ''), 'spDesc'))
+    })
+  }
+
   function renderActiveTab(opts = {}) {
     if (!isOpen) return
     const keepScroll = !opts.resetScroll
@@ -3546,6 +3718,7 @@ export function createSettingsPage(ctx) {
       case 'shortcuts': renderShortcuts(); break
       case 'apps': renderApps(); break
       case 'accounts': renderAccounts(); break
+      case 'taiwei': renderTaiwei(); break
       case 'help': renderHelp(opts); break
       case 'about': renderAbout(); break
     }

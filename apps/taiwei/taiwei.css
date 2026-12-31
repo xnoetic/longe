@@ -1,0 +1,281 @@
+:root {
+  font-size: 16px;
+  --font-sans: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
+  --font-mono: ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-tight: 1.35;
+  --leading-ui: 1.55;
+  --canvas: oklch(0.980 0.004 85);
+  --surface: oklch(1 0 0);
+  --sunken: oklch(0.962 0.005 85);
+  --text: oklch(0.21 0.010 85);
+  --muted: oklch(0.46 0.010 85);
+  --line: oklch(0.896 0.008 85);
+  --accent: oklch(0.47 0.16 26);
+  --accent-subtle: oklch(0.955 0.02 26);
+  --primary-bg: oklch(0.22 0.010 85);
+  --primary-fg: oklch(1 0 0);
+  --r: 8px;
+  --radius: 12px;
+}
+:root[data-theme="dark"] {
+  --canvas: oklch(0.165 0.011 240);
+  --surface: oklch(0.215 0.013 240);
+  --sunken: oklch(0.245 0.014 240);
+  --text: oklch(0.935 0.007 240);
+  --muted: oklch(0.77 0.012 240);
+  --line: oklch(0.30 0.014 240);
+  --accent: oklch(0.75 0.125 26);
+  --accent-subtle: oklch(0.26 0.035 26);
+  --primary-bg: oklch(0.92 0.008 240);
+  --primary-fg: oklch(0.17 0.012 240);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-ui);
+}
+.twApp {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.twHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.twBrand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.twBrand h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+.twSub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.twTabs {
+  display: inline-flex;
+  gap: 6px;
+}
+.twTabs button, .twActions button, .twToolbar button, .twDutyFoot button {
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  padding: 6px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.twTabs button[aria-selected="true"], .twDutyFoot button.primary {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  border-color: var(--primary-bg);
+}
+.twActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.twStatus {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.twMain {
+  flex: 1;
+  padding: 20px;
+  max-width: 1040px;
+  width: 100%;
+  margin: 0 auto;
+}
+.twPanel[hidden] { display: none; }
+.twMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.twMetric {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+.twMetric b {
+  display: block;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+.twMetric span {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.twCard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.twCard h2 {
+  margin: 0 0 8px 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+.twLead {
+  margin: 0;
+  font-size: var(--text-base);
+}
+.twPendingBox {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.twBadge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.twNotice {
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: var(--text-sm);
+}
+.twOfficeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+.twOfficeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.twOfficeHead h2 { margin: 0; }
+.twToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.twHint {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.twDutiesList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.twDutyCard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.twDutyTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.twDutyTop label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: var(--weight-semibold);
+}
+.twDutyFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.twDutyFields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.twDutyFields input, .twDutyFields textarea {
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  padding: 6px 8px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--text);
+}
+.twDutyFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+.twList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.twList li {
+  padding: 8px 10px;
+  background: var(--sunken);
+  border-radius: var(--r);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.twMono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}

@@ -393,6 +393,19 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(ProposalsSnapshotView))]
 [JsonSerializable(typeof(ProposalApproveResponse))]
 [JsonSerializable(typeof(EventFlushResponse))]
+[JsonSerializable(typeof(OfficeAuthorityRecord))]
+[JsonSerializable(typeof(ThinkingWindowConfig))]
+[JsonSerializable(typeof(ExternalGitProjectWatch))]
+[JsonSerializable(typeof(TaiweiGovernanceLedger))]
+[JsonSerializable(typeof(OfficeAuthorityPatch))]
+[JsonSerializable(typeof(ThinkingWindowPatch))]
+[JsonSerializable(typeof(ExternalGitWatchInput))]
+[JsonSerializable(typeof(ExternalGitScanOutcome))]
+[JsonSerializable(typeof(ExternalGitScanOutcome[]))]
+[JsonSerializable(typeof(TaiweiGovernanceView))]
+[JsonSerializable(typeof(ThinkingWindowCheckInput))]
+[JsonSerializable(typeof(ThinkingWindowCheckResult))]
+[JsonSerializable(typeof(ExternalGitScanResponse))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>太微</title>
+<style>
+/* @taiwei.css */
+</style>
+</head>
+<body>
+<div class="twApp">
+  <header class="twHead">
+    <div class="twBrand">
+      <h1>太微</h1>
+      <span class="twSub">研发与写作的治理巡检 · 平时零模型消耗</span>
+    </div>
+    <nav class="twTabs" role="tablist" aria-label="太微视图">
+      <button type="button" id="tabBriefing" role="tab" aria-selected="true">每日简报</button>
+      <button type="button" id="tabOffices" role="tab" aria-selected="false">三官概览</button>
+      <button type="button" id="tabDuties" role="tab" aria-selected="false">职责表</button>
+      <button type="button" id="tabLedger" role="tab" aria-selected="false">内部账本</button>
+    </nav>
+    <div class="twActions">
+      <span id="twStatus" class="twStatus" role="status" aria-live="polite"></span>
+      <button type="button" id="twRefreshBtn">刷新</button>
+    </div>
+  </header>
+
+  <main class="twMain">
+    <section id="viewBriefing" class="twPanel" aria-label="每日简报">
+      <div class="twMetrics" id="twMetrics"></div>
+      <div class="twCard">
+        <h2>今日巡看摘要（纯规则 · 0 模型消耗）</h2>
+        <p id="twBriefingSummary" class="twLead">加载中…</p>
+        <div id="twPendingBox" class="twPendingBox"></div>
+      </div>
+      <div class="twCard">
+        <h2>近 24 小时关键动态</h2>
+        <ul id="twBriefingList" class="twList"></ul>
+      </div>
+    </section>
+
+    <section id="viewOffices" class="twPanel" aria-label="三官概览" hidden>
+      <div class="twNotice">
+        三官的授权、预批边界、动脑时段与外部 Git 盯盘均由 <strong>Longe 受信设置页 → 太微治理</strong> 统一掌控；太微页面自身不设授权或批准按钮，且所有呈报一律进入「等你拍板」由你本人拍板。
+      </div>
+      <div class="twOfficeGrid">
+        <article class="twCard">
+          <div class="twOfficeHead"><h2>天官冢宰</h2><span class="twBadge">统筹与排期</span></div>
+          <p>负责全局日程、写作与研发的进度提醒、会话中断衔接，以及纯规则每日简报。与 Longe 默认工作台并列共存，授权后可在案头呼出。</p>
+        </article>
+        <article class="twCard">
+          <div class="twOfficeHead"><h2>冬官司空</h2><span class="twBadge">工程与交付</span></div>
+          <p>负责跟踪研发实施与已外发书稿的后续更新；负责「做事」，但绝不可自查自验。</p>
+        </article>
+        <article class="twCard">
+          <div class="twOfficeHead"><h2>秋官司寇</h2><span class="twBadge">独立审查与核对</span></div>
+          <p>负责独立核对、冷审与排版校验提醒，与冬官职责分离（冬官干的活由秋官验），将发现整理后呈报进看板。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="viewDuties" class="twPanel" aria-label="职责表" hidden>
+      <div class="twToolbar">
+        <p class="twHint">共 7 条初始职责（研发 4 条 · 写作 3 条），全部保存在太微私有目录，应用升级不会覆盖你的修改。</p>
+        <button type="button" id="twResetDutiesBtn">恢复默认职责</button>
+      </div>
+      <div id="twDutiesList" class="twDutiesList"></div>
+    </section>
+
+    <section id="viewLedger" class="twPanel" aria-label="内部账本" hidden>
+      <div class="twCard">
+        <h2>太微内部流水（仅留私有目录，不回发 Longe 事件）</h2>
+        <ul id="twLedgerList" class="twList"></ul>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+/* @taiwei.js */
+</script>
+</body>
+</html>

@@ -133,6 +133,13 @@ try
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             return Results.Json(new ProposalsSnapshotView([], []), HostJsonContext.Strict.ProposalsSnapshotView);
         });
+        empty.MapGet("/api/taiwei/governance", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new TaiweiGovernanceView(
+                new TaiweiGovernanceLedger(1, 0, [], new ThinkingWindowConfig(false, [], null, 4, 50_000, null, 0, 0), []),
+                false, false, null, false, []), HostJsonContext.Strict.TaiweiGovernanceView);
+        });
         empty.MapGet("/api/storage", () => Results.Json(new StorageHealthSnapshot(StorageStatus.Unknown,
             null, null, null, "none", null, false, true, 0, 0, "READ_ONLY"), HostJsonContext.Strict.StorageHealthSnapshot));
         await LocalServer.RunWithPipeAsync(empty, access, shellPipe!, (frame, _) =>
@@ -205,6 +212,7 @@ try
     };
     var notifications = new NotificationCenter(home, TimeProvider.System, storage: health);
     var eventCatalog = new EventCatalogCenter(home, TimeProvider.System, storage: health, notifications: notifications);
+    var taiweiGovernance = new TaiweiGovernanceCenter(home, TimeProvider.System, storage: health);
     HostTaskBoard? hostTaskBoardRef = null;
     using var hostTaskBoard = new HostTaskBoard(home, health, services.BorrowWorkbenchDesk, notifications,
         onBoardEvent: (_, cardId, originProp, originRound) =>
@@ -276,6 +284,15 @@ try
     };
     using var eventFlushTimer = new Timer(_ => { _ = eventCatalog.FlushDueAsync(ignoreTimingWindows: false); },
         null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));
+    using var externalGitWatchTimer = new Timer(_ =>
+    {
+        try
+        {
+            if (TaiweiRoutes.InspectTaiwei(center).Running)
+                taiweiGovernance.ScanExternalGitProjects(eventCatalog, forceScan: false);
+        }
+        catch { /* Non-fatal background scan. */ }
+    }, null, TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30));
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
     EventCatalogRoutes.SyncAllDeclaredApps(center, eventCatalog);
@@ -296,7 +313,8 @@ try
     var rail = new RailSettings(home);
     HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview,
         remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk,
-        hostTaskBoard: hostTaskBoard, notifications: notifications, eventCatalog: eventCatalog);
+        hostTaskBoard: hostTaskBoard, notifications: notifications, eventCatalog: eventCatalog,
+        taiweiGovernance: taiweiGovernance);
 
     if (shellPipe is not null)
     {

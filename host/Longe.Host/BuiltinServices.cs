@@ -28,7 +28,11 @@ internal sealed class BuiltinServices : IApplicationServices
     // the identities of its earlier development signatures, and the interfaces the workbench uses of it without
     // the owner having to agree to each (R-35).
     internal sealed record Supply(Func<Stream?> Catalog,Func<Stream?>? Program=null,Func<Stream?>? Earlier=null,
-        params string[] Wired);
+        params string[] Wired)
+    {
+        // R-44 exception · D-122 (#376): bundled applications may ship on-demand without auto-installing.
+        internal bool AutoInstall { get; init; } = true;
+    }
     // Source: digest of the sources the program was built from. build/PrepareBundledApp compares it.
     internal sealed record Parcel(byte[] PublicKey,SignedBundle Bundle,string? Source=null);
     private static readonly Supply[] Supplies=
@@ -40,7 +44,10 @@ internal sealed class BuiltinServices : IApplicationServices
         new(()=>Resource("Longe.ShiyeCatalog"),()=>Resource("Longe.ShiyeProgram"),()=>Resource("Longe.RetiredShiyeIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.NoteCaptureInterface,Longe.Core.Admission.ResourceWriteInterface),
         // D-121. Bundled Calendar with worker & private directory, default wired to workbench for
         // longe.resource.read@1, longe.resource.write@1 and longe.calendar.reminder@1 (R-35, R-44).
-        new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface)
+        new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
+        // D-122 (#376), R-44 exception. Bundled Taiwei governance app with worker & private directory;
+        // ships bundled for on-demand installation, NEVER auto-installed, zero default wirings.
+        new(()=>Resource("Longe.TaiweiCatalog"),()=>Resource("Longe.TaiweiProgram"),()=>Resource("Longe.RetiredTaiweiIdentities")) { AutoInstall = false }
     ];
 
     private readonly string homeDir;
@@ -233,7 +240,7 @@ internal sealed class BuiltinServices : IApplicationServices
                     {PublicKey.Length:>0,Bundle:not null} signed) continue;
                 var owner=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey).Owner;
                 if (!current.Add(owner)) continue;
-                included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program)));
+                included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program),AutoInstall:supply.AutoInstall));
                 if (workbench!=null) wirings.AddRange(supply.Wired.Select(name=>new WiringLink(workbench,owner,name)));
             }
             catch (Exception error) when (Unreadable(error)) { }

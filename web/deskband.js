@@ -274,13 +274,25 @@ export function createDeskband(ctx) {
       item.append(b,more)
       card.append(item)
     }
+    // Host R-102 · D-122 · #376. Tianguan (天官冢宰) coexists beside default Workbench ONLY when Taiwei is active AND Tianguan is granted.
+    if (ctx.tianguanVisible?.()) {
+      const twItem = node('li', null, 'crewRow')
+      twItem.dataset.office = 'tianguan'
+      const twBtn = button(null, () => ctx.openTianguan?.(), 'crewOpen')
+      twBtn.append(icon('apps'), node('span', '天官冢宰', 'truncate'))
+      twBtn.title = '打开太微 · 天官冢宰（与默认工作台并列共存）'
+      twBtn.setAttribute('aria-label', twBtn.title)
+      twItem.append(twBtn)
+      card.append(twItem)
+    }
     return card
   }
   function draw(force = false) {
     if (!ready || band.hidden) return
     const apps = present().filter(a => !agentOf(a)), id = seated(), foundHabit = habit()
     const inboxCount = Number(ctx.inboxCount?.() || 0)
-    const now = JSON.stringify([open,style,id,hints,inboxCount,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
+    const tianguanOn = !!ctx.tianguanVisible?.()
+    const now = JSON.stringify([open,style,id,hints,inboxCount,tianguanOn,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
       sessions().slice(0,12).map(s => [s.session,s.title,s.busy,s.pending,s.agent,s.blank])])
     if (!force && now === signature) { if (open) apps.forEach(look);return }
     signature = now
