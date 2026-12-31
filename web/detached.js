@@ -109,6 +109,7 @@ export async function startDetachedWindow({
   let presenceId = null
   let activeReviewKind = null
   let leaveDialog = null
+  let lastProjectLabel = ''
   const networkAbort = new AbortController()
   const ownerToken = {}
   const isLive = () => phase === 'attaching' || phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
@@ -143,6 +144,7 @@ export async function startDetachedWindow({
   }
 
   function updateIdentity(v, projectName = null, sessionTitle = null) {
+    if (projectName) lastProjectLabel = projectName
     el('detachedTitle').textContent = v.objectKind === 'tutorial' ? '帮助与教程' : v.appName
     const kind = el('detachedKind')
     kind.textContent = kindLabels[v.objectKind] || v.objectKind
@@ -321,6 +323,7 @@ export async function startDetachedWindow({
           summary,
           onLeave: () => { leaveDialog = null; closeAndExit('window_closed', false) },
           onStay: () => { leaveDialog = null },
+          resolveWorkspaceLabel: ws => (ws && view?.workspace && ws === view.workspace ? (lastProjectLabel || '当前工作区') : ''),
           canStop: item => item.id === view?.objectId,
           onStopTask: async item => {
             if (!view || item.id !== view.objectId) throw failure('STALE')
@@ -488,9 +491,15 @@ export async function startDetachedWindow({
         ].filter(Boolean)) {
           facts.append(node('span', part, 'inspectorFact'))
         }
+        const sourceParts = []
+        for (const raw of [view.appName, s.label, s.destination]) {
+          for (const seg of String(raw || '').split(' · ').map(x => x.trim()).filter(Boolean)) {
+            if (sourceParts.at(-1) !== seg) sourceParts.push(seg)
+          }
+        }
         const trustedGrid = node('dl', null, 'inspectorGrid')
         for (const [k, v] of [
-          ['来源', [view.appName, s.label, s.destination].filter(Boolean).join(' · ') || view.appName],
+          ['来源', sourceParts.join(' · ') || view.appName],
           ['工作区', projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目')],
           ['目标', targetLabel],
           ['计划', planLabel],

@@ -4881,7 +4881,9 @@ async function requestCloseMainWindow() {
   if (mainLeaveDialog?.open) return
   try {
     const page = homePage()
-    const workspace = page?.sessions?.find(row => row.session === page.selected)?.workspace || ''
+    const selectedRow = page?.sessions?.find(row => row.session === page.selected)
+    const workspace = selectedRow?.workspace || ''
+    const workspaceName = selectedRow?.alias || selectedRow?.project || ''
     const query = new URLSearchParams({ windowId: mainPresenceId || '', workspace })
     const summary = await api('windows/leave-summary?' + query)
     const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
@@ -4894,6 +4896,7 @@ async function requestCloseMainWindow() {
           saveMainLayoutSnapshot().finally(() => { sendMainPresenceCloseKeepalive(); window.close() })
         },
         onStay: () => { mainLeaveDialog = null },
+        resolveWorkspaceLabel: ws => (ws && workspace && ws === workspace ? (workspaceName || '当前工作区') : ''),
         canStop: item => !!homePage()?.lease && item.workspace != null,
         onStopTask: async item => {
           const page = homePage()

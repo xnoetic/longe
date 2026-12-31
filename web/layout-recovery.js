@@ -196,7 +196,7 @@ export function buildLayoutEntry({ appIdentity, slotId, objectKind, objectId = '
 }
 
 // Pure D-77 helper for rendering the leave-summary sheet in both shell.js and detached.js.
-export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, canStop = () => true, title = '关闭最后一扇窗口' }) {
+export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, canStop = () => true, resolveWorkspaceLabel = null, title = '关闭最后一扇窗口' }) {
   const dlg = node('dialog', null, 'leaveSheet')
   dlg.setAttribute('aria-labelledby', 'leaveHeading')
   const head = node('div', null, 'ownerBar')
@@ -224,9 +224,12 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
       const status = item.kind === 'session' ? '运行中'
         : item.kind === 'approval' ? '等待决定'
         : item.kind === 'operation' ? '结果待核对' : '办理中'
+      const workspaceLabel = item.workspace
+        ? ((typeof resolveWorkspaceLabel === 'function' ? resolveWorkspaceLabel(item.workspace) : '') || '当前工作区')
+        : ''
       text.append(
         node('strong', item.label || item.id),
-        node('span', [status, item.workspace ? '工作区 ' + item.workspace.slice(0, 6) : ''].filter(Boolean).join(' · '), 'leaveItemMeta')
+        node('span', [status, workspaceLabel].filter(Boolean).join(' · '), 'leaveItemMeta')
       )
       li.append(text)
       if ((item.kind === 'session' || item.kind === 'approval') && canStop(item) && typeof onStopTask === 'function') {

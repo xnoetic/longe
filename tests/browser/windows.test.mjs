@@ -792,6 +792,7 @@ test('S-31 / #50 detached review window shows trusted context, resolves two-wind
     assert.ok(gridText.includes(label), 'Trusted inspector missing label: ' + label)
   }
   assert.match(gridText, /ProjectP/)
+  assert.doesNotMatch(gridText, /回环 · 回环/)
   await shot(reviewPop, 'detached-review-trusted')
 
   // Dark theme & narrow viewport visual check.
@@ -991,6 +992,8 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
   assert.doesNotMatch(leaveText, /waiting|action/)
   assert.match(leaveText, /已终止/)
   assert.match(leaveText, /直接离开（任务继续）/)
+  assert.match(leaveText, /AlphaWork/)
+  assert.doesNotMatch(leaveText, /工作区 [a-f0-9]{6}/)
   assert.equal(leaveText.includes('BetaSecret'), false, 'Leave dialog must not leak another workspace name')
   assert.equal(leaveText.includes('BETA_SECRET_TOKEN'), false, 'Leave dialog must not leak another workspace body')
   await shot(alphaPop, 'leave-d77')
