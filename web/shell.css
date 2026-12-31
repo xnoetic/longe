@@ -797,7 +797,7 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPage,#modal,#runtimeDialog,#railTooltip,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
+html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPage,#modal,#runtimeDialog,#inboxDialog,#hostTaskBoardDialog,#railTooltip,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;

@@ -189,12 +189,34 @@ test('Host TaskBoard (#234, #380): three-state owner, zero-session user move, Ag
   )
   assert.ok(!fenceInner.includes('</board-sibling-titles>'))
 
-  // Capture screenshots across desktop & narrow viewports.
+  // Capture screenshots across desktop, tablet & narrow viewports in both light and dark themes.
+  const setTheme = async dark => {
+    if (await boardDlg(page).isVisible()) {
+      await boardDlg(page).locator('button[aria-label="关闭任务看板"]').click()
+      await boardDlg(page).waitFor({ state: 'hidden' })
+    }
+    await page.locator('#arrange').click()
+    await page.locator('#settingsPage:not([hidden])').waitFor()
+    await page.locator(dark ? '#themeDark' : '#themeLight').click()
+    await page.keyboard.press('Escape')
+    await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+    await page.waitForFunction(isDark => document.getElementById('layout')?.classList.contains('dark') === isDark, dark)
+    await page.locator('#openHostTaskBoard').click()
+    await boardDlg(page).waitFor()
+  }
   await page.setViewportSize({ width: 1440, height: 900 })
   await shot(page, '1440-light')
   await page.setViewportSize({ width: 1024, height: 768 })
   await shot(page, '1024-light')
+  await setTheme(true)
+  await shot(page, '1024-dark')
+  await page.setViewportSize({ width: 702, height: 587 })
+  await page.waitForTimeout(150)
+  await shot(page, '702-dark')
+  await setTheme(false)
+  await shot(page, '702-light')
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(150)
   await shot(page, '390-light')
   await page.setViewportSize({ width: 1024, height: 768 })
 

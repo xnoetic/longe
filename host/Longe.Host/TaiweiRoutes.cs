@@ -11,7 +11,7 @@ internal sealed record TaiweiGovernanceView(
     string[] ForbiddenPreapprovals);
 
 internal sealed record ThinkingWindowCheckInput(bool ReadOnlyIdentity = true, long EstimatedTokens = 1000);
-internal sealed record ThinkingWindowCheckResult(bool Allowed, string ReasonCode, ThinkingWindowConfig Config);
+internal sealed record ThinkingWindowCheckResult(bool Allowed, string ReasonCode, ThinkingWindowConfig Config, string? Code = null);
 internal sealed record ExternalGitScanResponse(ExternalGitScanOutcome[] Outcomes);
 
 /// <summary>Host R-102 · D-122 · #376. Trusted owner-only HTTP routes for Taiwei's three-office governance,
@@ -94,7 +94,7 @@ internal static class TaiweiRoutes
             var allowed = governance.TryConsumeThinkingCall(running, ro, est, out var reasonCode);
             var cfg = governance.ReadState().ThinkingWindow;
             if (!allowed)
-                return Results.Json(new ThinkingWindowCheckResult(false, reasonCode, cfg),
+                return Results.Json(new ThinkingWindowCheckResult(false, reasonCode, cfg, Code: reasonCode),
                     HostJsonContext.Strict.ThinkingWindowCheckResult, statusCode: 403);
             return Results.Json(new ThinkingWindowCheckResult(true, reasonCode, cfg),
                 HostJsonContext.Strict.ThinkingWindowCheckResult);
