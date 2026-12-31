@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 206 |
-| 已配 `// route:` 契约注解 | 206 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 210 |
+| 已配 `// route:` 契约注解 | 210 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -51,6 +51,10 @@
 | `POST` | `/api/accounts/status` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/actions` | Host & Apps | `covered` |
 | `POST` | `/api/authority` | Host & Apps | `covered` |
+| `GET` | `/api/calendar/footprint` | Host & Apps | `covered` |
+| `POST` | `/api/calendar/memory` | Host & Apps | `covered` |
+| `POST` | `/api/calendar/reminder/resolve` | Host & Apps | `covered` |
+| `GET` | `/api/calendar/summary` | Host & Apps | `covered` |
 | `POST` | `/api/call` | Host & Apps | `covered` |
 | `GET` | `/api/catalogue` | Host & Apps | `covered` |
 | `GET` | `/api/command-environment` | Desk (D-101) | `covered` |

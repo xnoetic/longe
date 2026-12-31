@@ -151,6 +151,7 @@ try
     services.RunningApps=center.RunningPackages;
     services.LibrarySource=(key,generation)=>new HostLibrarySource(center,key,generation);
     services.ResourceBridge=(userKey,userGeneration)=>new HostResourceBridge(center,userKey,userGeneration);
+    services.CalendarBridge=(userKey,userGeneration)=>new HostCalendarBridge(center,userKey,userGeneration);
     // M15 #334 (R-56, R-87). Official Dengxia publisher fingerprint is not published yet; in developer mode
     // bind dengxia pointers to the active local developer fingerprint, otherwise fail closed with "".
     services.ReferenceRegistryProvider=()=>

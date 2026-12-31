@@ -44,7 +44,7 @@ public sealed partial class AgentDesk
     // R-5. Every tool that can bring project, app or past-session text into this session counts as a read.
     // Use the shared resource predicate so new read tools cannot fall back to session-wide approval.
     internal static bool ReadsProject(string? tool) => tool != null &&
-        (tool is Contracts.Read or ResourceWritePolicy.ToolName or Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions ||
+        (tool is Contracts.Read or ResourceWritePolicy.ToolName or Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions or CalendarTools.SearchJournal ||
             ResourceGrantPolicy.IsReadTool(tool) || ProjectTools.Known(tool));
 
     private WebDecision WebPolicy(Job job, bool single = false)

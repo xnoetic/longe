@@ -1,0 +1,56 @@
+{
+  "packageId": "ai.longe.calendar",
+  "name": "日历",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [],
+  "provides": [
+    {
+      "interface": "longe.resource.read@1",
+      "operations": [
+        { "name": "listContainers", "effect": "read", "input": [], "output": ["containers"] },
+        { "name": "listItems", "effect": "read", "input": ["containerId"], "output": ["container", "items", "sensitivity"] },
+        { "name": "readContainer", "effect": "read", "input": ["containerId"], "output": ["container", "items", "digest", "sensitivity"] },
+        { "name": "readItem", "effect": "read", "input": ["containerId", "itemId", "start", "end"], "output": ["container", "item", "digest", "range", "totalLength", "nextStart", "sensitivity"] },
+        { "name": "search", "effect": "read", "input": ["containerId", "query", "cursor"], "output": ["container", "hits", "nextCursor", "sensitivity"] }
+      ]
+    },
+    {
+      "interface": "longe.resource.write@1",
+      "operations": [
+        { "name": "propose", "effect": "read", "input": ["containerId", "itemId", "mode", "expectedDigest", "title", "proposedDigest", "proposedBytes"], "output": ["ok", "code", "container", "item", "currentDigest", "detail"] },
+        { "name": "apply", "effect": "write", "input": ["containerId", "itemId", "mode", "expectedDigest", "proposedDigest", "receiptId", "title", "body"], "output": ["ok", "code", "container", "item", "previousDigest", "newDigest", "contentDigest", "detail"] }
+      ]
+    },
+    {
+      "interface": "longe.calendar.reminder@1",
+      "operations": [
+        { "name": "proposeReminder", "effect": "write", "input": ["title", "date", "time", "notes", "recurrence", "lunarMonth", "lunarDay", "lunarLeap", "sessionPointer", "dedupeKey", "sourceLabel", "autoAccept"], "output": ["status", "reminder", "refused", "detail"] },
+        { "name": "resolveReminder", "effect": "write", "input": ["id", "action"], "output": ["status", "reminder", "refused", "detail"] },
+        { "name": "listUpcoming", "effect": "read", "input": ["fromDate", "days"], "output": ["date", "dueTodayCount", "pendingCount", "hasTodayJournal", "todayMomentCount", "dueToday", "upcoming", "pending"] },
+        { "name": "searchJournal", "effect": "read", "input": ["query", "fromDate", "toDate", "limit", "maxSensitivity"], "output": ["hits", "skippedSecret"] },
+        { "name": "recordMemoryLink", "effect": "write", "input": ["date", "memoryId", "excerpt", "category", "momentId"], "output": ["status", "revision", "refused", "detail"] }
+      ]
+    }
+  ],
+  "worker": {
+    "entry": "Longe.Calendar.Worker.dll",
+    "operations": [
+      { "name": "state", "effect": "read", "input": ["year", "month"], "output": ["revision", "year", "month", "monthDays", "yearHeatmap", "reminders", "pendingReminders", "stats", "refused", "detail"] },
+      { "name": "day", "effect": "read", "input": ["date", "from", "momentsFrom"], "output": ["revision", "day", "body", "next", "totalLength", "nextMoment", "sameDayHistory", "reminders", "partial", "refused", "detail"] },
+      { "name": "saveDay", "effect": "write", "input": ["date", "title", "mood", "tags", "sensitivity", "body", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "day", "refused", "detail"] },
+      { "name": "addMoment", "effect": "write", "input": ["date", "time", "text", "revision"], "output": ["revision", "moment", "day", "refused", "detail"] },
+      { "name": "updateMoment", "effect": "write", "input": ["date", "momentId", "text", "deleted", "revision"], "output": ["revision", "day", "refused", "detail"] },
+      { "name": "recordMemoryLink", "effect": "write", "input": ["date", "memoryId", "excerpt", "category", "momentId", "revision"], "output": ["revision", "day", "refused", "detail"] },
+      { "name": "saveReminder", "effect": "write", "input": ["id", "title", "date", "time", "notes", "recurrence", "lunarMonth", "lunarDay", "lunarLeap", "status", "revision"], "output": ["revision", "reminder", "refused", "detail"] },
+      { "name": "completeOccurrence", "effect": "write", "input": ["id", "date", "done", "revision"], "output": ["revision", "reminder", "refused", "detail"] },
+      { "name": "resolveInboxReminder", "effect": "write", "input": ["id", "action", "title", "date", "time", "notes", "recurrence", "revision"], "output": ["revision", "status", "reminder", "refused", "detail"] },
+      { "name": "deleteReminder", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] },
+      { "name": "search", "effect": "read", "input": ["query", "fromDate", "toDate"], "output": ["hits", "reminders", "refused", "detail"] },
+      { "name": "rangeDays", "effect": "read", "input": ["fromDate", "toDate", "includeSecret"], "output": ["fromDate", "toDate", "days", "skippedSecret", "omittedDays", "refused", "detail"] },
+      { "name": "exportIcs", "effect": "read", "input": ["from"], "output": ["text", "next", "totalLength", "refused", "detail"] }
+    ]
+  }
+}

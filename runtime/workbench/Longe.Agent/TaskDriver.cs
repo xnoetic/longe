@@ -100,7 +100,9 @@ public sealed partial class AgentDesk
         ProjectPlanRecord? activePlan=null,
         bool memoryToolsEnabled=false,
         RenderedReferencesBlock? referencesBlock=null,
-        Longe.Agent.Core.AgentGuardSettings? guardSettings=null)
+        Longe.Agent.Core.AgentGuardSettings? guardSettings=null,
+        bool calendarReminderToolEnabled=false,
+        bool calendarJournalToolEnabled=false)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -156,6 +158,9 @@ public sealed partial class AgentDesk
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
+        internal readonly bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
+        internal readonly bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
+        internal int TurnCalendarReminderProposals;
         // D-108, R-9 (#273): spans the entire task including post-#64 checkpoint continuation and Full access mode.
         internal readonly Longe.Agent.Core.RepeatedCallGuard RepeatedCalls=
             new((guardSettings ?? Longe.Agent.Core.AgentGuardSettings.Default).Normalize().RepeatedCallThreshold);
@@ -220,7 +225,7 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb);
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled);
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
         }
@@ -240,7 +245,7 @@ public sealed partial class AgentDesk
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources);
 
         // R-40. Only the tools of the move the program allows this round.
@@ -599,7 +604,8 @@ public sealed partial class AgentDesk
                 }
                 if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceWritePolicy.ToolName or ManuscriptTypesetTool.ToolName ||
                     ResourceGrantPolicy.IsReadTool(c.Name) ||
-                    Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name)))
+                    Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name) ||
+                    CalendarTools.Known(c.Name)))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -1691,8 +1697,9 @@ public sealed partial class AgentDesk
         var externalWriteCalls=all.Where(c=>c.Call.Name==ResourceWritePolicy.ToolName).ToArray();
         var typesetCalls=all.Where(c=>c.Call.Name==ManuscriptTypesetTool.ToolName).ToArray();
         var memCalls=all.Where(c=>Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).ToArray();
+        var calCalls=all.Where(c=>CalendarTools.Known(c.Call.Name)).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name) && !CalendarTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         Longe.Agent.Core.RepeatedCallHit? repeatedHit=null;
         lock (sync)
@@ -1747,6 +1754,12 @@ public sealed partial class AgentDesk
             {
                 log.Append(job.Session,new Note("tool",mc.Call.Name,job.Id,Step:mc.Key,Code:mc.Call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(mc.Key);
+            }
+            foreach (var cc in calCalls)
+            {
+                var label = cc.Call.Name == CalendarTools.ProposeReminder ? "提议日历提醒" : "检索日历日志";
+                log.Append(job.Session,new Note("tool",label,job.Id,Step:cc.Key,Code:cc.Call.Name,Generation:binding.Generation));
+                job.PendingTools.Add(cc.Key);
             }
         }
         // D-108. Only an actual dispatch starts a sequential tool. DriveAsync closes
@@ -1849,6 +1862,18 @@ public sealed partial class AgentDesk
                 Check(job);
                 job.Messages.Add(new("tool",memResult,Correlation:mc.Call.Id));
                 repeatedHit??=job.RepeatedCalls.Observe(mc.Key,mc.Call.Name,mc.Call.Arguments,true,null,memResult);
+            }
+        }
+        foreach (var cc in calCalls)
+        {
+            StartSequential(cc.Key);
+            var calResult=await ExecuteCalendarToolAsync(job,cc.Call,cc.Key).ConfigureAwait(false);
+            lock (sync)
+            {
+                job.PendingTools.Remove(cc.Key);
+                Check(job);
+                job.Messages.Add(new("tool",calResult,Correlation:cc.Call.Id));
+                repeatedHit??=job.RepeatedCalls.Observe(cc.Key,cc.Call.Name,cc.Call.Arguments,true,null,calResult);
             }
         }
         if (repeatedHit!=null) throw RepeatedCallError(repeatedHit);

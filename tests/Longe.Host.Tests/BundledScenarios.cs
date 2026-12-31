@@ -65,9 +65,9 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A91_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary()
     {
-        const string library = "ai.longe.skills", shiye = "ai.longe.shiye";
+        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar";
         var services = new BuiltinServices(home);
-        Assert.Equal([("ai.longe.workbench",true,false),(library,false,true),(shiye,false,true)],services.Included.Select(b =>
+        Assert.Equal([("ai.longe.workbench",true,false),(library,false,true),(shiye,false,true),(calendar,false,true)],services.Included.Select(b =>
             (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null)));
         await using var runtime = new HostRuntime();
         await runtime.StartAsync();
@@ -75,15 +75,19 @@ public sealed partial class CenterScenarios
         await center.StartAsync();
         await center.ApplyAsync(Choose(center,services.Included[0].Bundle));
         var prepared = center.State().Bundled.Where(b => b.Prepare).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(2,prepared.Count);
+        Assert.Equal(3,prepared.Count);
         await center.ApplyAsync(Choose(center,services.Included[1].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[2].Bundle));
+        await center.ApplyAsync(Choose(center,services.Included[3].Bundle));
         var key = center.State().Applications.Single(a => a.Id == library).Key;
         var shiyeKey = center.State().Applications.Single(a => a.Id == shiye).Key;
+        var calendarKey = center.State().Applications.Single(a => a.Id == calendar).Key;
         Assert.Contains(key,prepared);
         Assert.Contains(shiyeKey,prepared);
+        Assert.Contains(calendarKey,prepared);
         Assert.Equal((true,false),(App(center,key).Running,App(center,key).Files));
         Assert.Equal((true,false),(App(center,shiyeKey).Running,App(center,shiyeKey).Files));
+        Assert.Equal((true,false),(App(center,calendarKey).Running,App(center,calendarKey).Files));
 
         var page = await Visit(center,key,ready:false);
         async Task<JsonElement> Call(string operation, object input) =>

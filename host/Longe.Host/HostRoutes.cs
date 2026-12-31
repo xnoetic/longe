@@ -180,6 +180,7 @@ internal static class HostRoutes
         MapShiyeCapture(app, center, borrowDesk);
         MapShiyeTypeset(app, center);
         MapExternalPublish(app, center);
+        MapCalendar(app, center, borrowDesk);
 
         // S-10 / R-15. Host-tracked system views. Registering metadata leaves the view pending until
         // the detached window redeems its one-time ticket and attaches; closing revokes unused tickets.
@@ -459,6 +460,103 @@ internal static class HostRoutes
             if (input == null) throw new HostError("BAD_INPUT", 400);
             return Results.Json(await center.ExecuteWithdrawPublishAsync(input, token).ConfigureAwait(false),
                 HostJsonContext.Strict.PublishActionResult);
+        });
+    }
+
+    // D-121, Calendar R-4, R-5, R-6. Trusted owner-only Host routes for bundled Calendar:
+    // zero-spawn due/inbox summary, non-incognito day footprint, journal-to-memory save, and reminder confirmation.
+    internal static void MapCalendar(
+        WebApplication app,
+        ApplicationCenter center,
+        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk)
+    {
+        static void Trusted(HttpRequest request)
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+        }
+
+        app.MapGet("/api/calendar/summary", (string? date, HttpRequest request) =>
+        {
+            Trusted(request);
+            return Results.Json(center.ReadCalendarSummaryNoSpawn(date), HostJsonContext.Strict.CalendarSummaryView);
+        });
+
+        app.MapGet("/api/calendar/footprint", (string? date, HttpRequest request) =>
+        {
+            Trusted(request);
+            var targetDate = string.IsNullOrWhiteSpace(date)
+                ? DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                : date.Trim();
+            if (borrowDesk == null)
+                return Results.Json(new CalendarFootprintView(targetDate, [], []), HostJsonContext.Strict.CalendarFootprintView);
+            var (desk, lease) = borrowDesk();
+            if (desk == null)
+                return Results.Json(new CalendarFootprintView(targetDate, [], []), HostJsonContext.Strict.CalendarFootprintView);
+            using (lease)
+            {
+                return Results.Json(desk.CollectCalendarFootprint(targetDate), HostJsonContext.Strict.CalendarFootprintView);
+            }
+        });
+
+        app.MapPost("/api/calendar/memory", async (CalendarMemoryCreateInput input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            if (input == null || string.IsNullOrWhiteSpace(input.Date) || string.IsNullOrWhiteSpace(input.Content))
+                throw new HostError("BAD_INPUT", 400);
+            if (borrowDesk == null) throw new HostError("NO_APP", 409);
+            // Calendar R-4 §4. A local-only day stays local after it is remembered, whatever the page or the form says.
+            if (center.IsCalendarDayLocalOnly(input.Date.Trim()))
+                input = input with { SensitivityLevel = "Secret" };
+            CalendarMemoryCreateResult result;
+            var (desk, lease) = borrowDesk();
+            if (desk == null) throw new HostError("NO_APP", 409);
+            using (lease)
+            {
+                try { result = desk.CreateMemoryFromCalendar(input); }
+                catch (DeskError err) { throw new HostError(err.Code, err.Code == "BAD_INPUT" ? 400 : 409); }
+            }
+            if (result.Ok && !string.IsNullOrEmpty(result.MemoryId))
+            {
+                var status = center.CalendarStatus();
+                if (status.State == "ready" && status.WorkbenchKey != null)
+                {
+                    try
+                    {
+                        var excerpt = input.Content.Trim();
+                        if (excerpt.Length > 180) excerpt = excerpt[..180] + "…";
+                        var linkWire = new CalendarRecordMemoryLinkWire(
+                            input.Date.Trim(), result.MemoryId, excerpt, result.Category ?? "context",
+                            string.IsNullOrWhiteSpace(input.MomentId) ? null : input.MomentId.Trim());
+                        var payload = JsonSerializer.SerializeToElement(linkWire, HostJsonContext.Compact.CalendarRecordMemoryLinkWire);
+                        await center.CallCalendarWiringAsync(
+                            status.WorkbenchKey, status.WorkbenchGeneration, "recordMemoryLink",
+                            payload, callerTrustedProxy: true, incognito: false, token).ConfigureAwait(false);
+                    }
+                    catch (HostError) { /* Best-effort stamp; memory is already safely saved. */ }
+                }
+            }
+            return Results.Json(result, HostJsonContext.Strict.CalendarMemoryCreateResult);
+        });
+
+        app.MapPost("/api/calendar/reminder/resolve", async (CalendarReminderResolveInput input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            if (input == null || string.IsNullOrWhiteSpace(input.Id) || input.Action is not ("accept" or "dismiss"))
+                throw new HostError("BAD_INPUT", 400);
+            var status = center.CalendarStatus();
+            if (status.State != "ready" || status.WorkbenchKey == null)
+                throw new HostError(status.State == "provider_stopped" ? "PROVIDER_STOPPED" : "UNAVAILABLE", 409);
+            var wire = new CalendarResolveReminderWire(input.Id.Trim(), input.Action);
+            var payload = JsonSerializer.SerializeToElement(wire, HostJsonContext.Compact.CalendarResolveReminderWire);
+            var reply = await center.CallCalendarWiringAsync(
+                status.WorkbenchKey, status.WorkbenchGeneration, "resolveReminder",
+                payload, callerTrustedProxy: true, incognito: false, token).ConfigureAwait(false);
+            var st = reply.TryGetProperty("status", out var sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() ?? "" : "";
+            var ok = st is "accepted" or "dismissed";
+            var rem = reply.TryGetProperty("reminder", out var rEl) ? HostCalendarBridge.ParseReminder(rEl) : null;
+            var errCode = !ok && reply.TryGetProperty("refused", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString() : null;
+            var detail = !ok && reply.TryGetProperty("detail", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
+            return Results.Json(new CalendarResolveResult(ok, st, rem, errCode, detail), HostJsonContext.Strict.CalendarResolveResult);
         });
     }
 }

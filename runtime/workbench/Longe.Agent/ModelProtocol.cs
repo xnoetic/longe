@@ -97,7 +97,8 @@ internal static class Contracts
     // TurnToolGate returns a fresh copy and TurnSkillGate enforces zero model-callable load_skill tools (R-13/D-70/D-78/D-88).
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
         ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false,
-        bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false)
+        bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
+        bool calendarReminderTool=false,bool calendarJournalTool=false)
     {
         string[] raw=[
             ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
@@ -115,6 +116,8 @@ internal static class Contracts
                 Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory,
                 Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions
             } : Array.Empty<string>(),
+            ..executor=="longe" && dialogue && calendarReminderTool ? new[]{CalendarTools.ProposeReminder} : Array.Empty<string>(),
+            ..executor=="longe" && dialogue && calendarJournalTool ? new[]{CalendarTools.SearchJournal} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && webTools && method==null ? new[]{WebTools.Search,WebTools.Fetch} : Array.Empty<string>(),
@@ -132,7 +135,8 @@ internal static class Contracts
 
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
         bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe",
-        ProjectPlanRecord? activePlan=null,ExternalToolCapability[]? externalResources=null,bool webTools=false)
+        ProjectPlanRecord? activePlan=null,ExternalToolCapability[]? externalResources=null,bool webTools=false,
+        bool calendarReminderTool=false,bool calendarJournalTool=false)
     {
         var mode=stage switch
         {
@@ -154,6 +158,11 @@ internal static class Contracts
             policy=policy.Replace("缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。",
                 "先自行查证现状；遇到真正影响外观、行为或取舍的意图歧义时，不要输出残缺猜想，直接调用 ask_user 发起选择题访谈（给出 2–4 个具体候选、每项附反例并标出推荐项）。");
         if (webTools && activeDialogue && method==null && executor=="longe") policy+="\n"+WebTools.Guide;
+        if (activeDialogue && executor=="longe" && (calendarReminderTool || calendarJournalTool))
+        {
+            var calGuide=CalendarTools.BuildGuide(calendarReminderTool,calendarJournalTool);
+            if (!string.IsNullOrEmpty(calGuide)) policy+="\n"+calGuide;
+        }
         return policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
             "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
             (executor=="liupei" && graphRefs.Length>0 ? "\n编排表索引 "+Wire.Text(graphRefs) : "")+
@@ -435,6 +444,10 @@ internal static class Contracts
             {
                 if (!Longe.Agent.Memory.DesktopMemoryTools.TryValidate(call,out var err)) errors[call.Id]="错误："+err;
             }
+            else if (CalendarTools.Known(call.Name))
+            {
+                if (!CalendarTools.TryValidate(call,out var err)) errors[call.Id]="错误："+err;
+            }
             else if (WebTools.Known(call.Name))
             {
                 if (!WebTools.TryParse(call,out _)) errors[call.Id]="请输入有效的公开搜索词或网页地址。";
@@ -540,6 +553,10 @@ internal static class Contracts
             else if (Longe.Agent.Memory.DesktopMemoryTools.Known(call.Name))
             {
                 if (!Longe.Agent.Memory.DesktopMemoryTools.TryValidate(call,out _)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
+            }
+            else if (CalendarTools.Known(call.Name))
+            {
+                if (!CalendarTools.TryValidate(call,out _)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
             }
             else if (WebTools.Known(call.Name))
             {

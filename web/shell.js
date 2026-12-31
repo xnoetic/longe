@@ -635,7 +635,10 @@ if (!isDetachedWindow) {
   })
 }
 function renderNavigation() {
-  if (snapshot && !isDetachedWindow) deskband.update()
+  if (snapshot && !isDetachedWindow) {
+    deskband.update()
+    scheduleCalendarAlertRefresh()
+  }
   const page=homePage()
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
@@ -2496,7 +2499,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.reference) return deliver(data)
+            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.calendarUpdated || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -2591,6 +2594,14 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // M15 #333. User-triggered one-click capture of one Workbench Q&A answer into Shiye Notes via trusted Host flow.
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
+        // D-121. Host-trusted Calendar <-> Memory, Footprint, Session & Reminder confirmation bridges.
+        calendarFootprint:date=>call('calendarFootprint',{date}),
+        calendarSaveToMemory:payload=>call('calendarSaveToMemory',payload),
+        calendarDistillWithAgent:payload=>call('calendarDistillWithAgent',payload),
+        calendarOpenSession:sessionId=>call('calendarOpenSession',{sessionId}),
+        calendarExportIcs:(text,name)=>call('calendarExportIcs',{text,name}),
+        calendarResolveReminder:(id,action)=>call('calendarResolveReminder',{id,action}),
+        calendarChanged:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ calendarChanged:true }) }) },
         // M15 #334 (S-82, R-87). Open a registered longe:// pointer via the Host kind registry (never spoofed apps).
         openReference:uri=>call('openReference',uri),
         // S-27. Asks the Host window to check again or to show the details. It can change nothing else.
@@ -3239,6 +3250,12 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         openShiyeMigrationModal(target).catch(report)
         return
       }
+      if (data?.calendarChanged === true && !target.expired &&
+          (target === homePage() || (app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)))) {
+        refreshCalendarAlert().catch(() => {})
+        if (target === homePage()) notifyBundledCalendar({ calendarUpdated: true })
+        return
+      }
       if (data?.panel && isAllowedSandboxPanelSlot(data.panel) && target === homePage() && target === active && !target.expired) {
         rightPanel.openKind(data.panel)
         return
@@ -3320,6 +3337,63 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           return reply({error:'BAD_INPUT'})
         try { reply({value:await handleNoteCapture(session,answerSeq)}) }
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+        return
+      }
+      if (operation==='calendarFootprint' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
+        const isBundledCalendar = app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
+        if (operation === 'calendarFootprint') {
+          const date = typeof data.text?.date === 'string' ? data.text.date.trim() : ''
+          if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/footprint?date=' + encodeURIComponent(date))}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        if (operation === 'calendarExportIcs') {
+          const text = typeof data.text?.text === 'string' ? data.text.text : ''
+          if (!text || text.length > 2 * 1024 * 1024 || !text.startsWith('BEGIN:VCALENDAR')) return reply({error:'BAD_INPUT'})
+          const rawName = typeof data.text?.name === 'string' ? data.text.name.replace(/[^a-zA-Z0-9._-]/g, '') : ''
+          const fileName = rawName.endsWith('.ics') && rawName.length <= 64 ? rawName : 'longe-calendar.ics'
+          save(new Blob([text], { type: 'text/calendar;charset=utf-8' }), fileName)
+          return reply({value:{ ok:true }})
+        }
+        if (operation === 'calendarOpenSession') {
+          const sid = typeof data.text?.sessionId === 'string' ? data.text.sessionId.trim() : ''
+          if (!/^[a-f0-9]{32}$/.test(sid)) return reply({error:'BAD_INPUT'})
+          const wb = homePage()
+          if (wb && !wb.expired) {
+            activate(wb)
+            wb.port?.postMessage({ selection:{ action:'open', session:sid } })
+            return reply({value:{ ok:true }})
+          }
+          return reply({error:'UNAVAILABLE'})
+        }
+        if (operation === 'calendarSaveToMemory') {
+          try { reply({value:await handleCalendarSaveToMemory(data.text || {}, target)}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+          return
+        }
+        if (operation === 'calendarDistillWithAgent') {
+          try { reply({value:await handleCalendarDistillWithAgent(data.text || {})}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+          return
+        }
+      }
+      if (operation==='calendarResolveReminder') {
+        if (target !== homePage() || target.expired) return reply({error:'DENIED'})
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        const remId = typeof data.text?.id === 'string' ? data.text.id.trim() : ''
+        const act = data.text?.action
+        if (!remId || !['accept','dismiss'].includes(act)) return reply({error:'BAD_INPUT'})
+        try {
+          const res = await api('calendar/reminder/resolve', { id:remId, action:act })
+          refreshCalendarAlert().catch(() => {})
+          notifyBundledCalendar({ reminderResolved:{ id:remId, action:act, status:res.status } })
+          reply({value:res})
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})})
+        }
         return
       }
       if (operation==='typesetStatus' || operation==='typesetManuscript' || operation==='revokeTypesetConsent' || operation==='typesetSetup') {
@@ -3685,6 +3759,212 @@ async function handleNoteCapture(session, answerSeq) {
     }
   }
   return result
+}
+
+// D-121, Calendar R-4, R-5, S-5, S-6, S-8, S-9.
+// Trusted Host helpers for Calendar <-> Memory, Agent distillation draft, and zero-spawn top-bar alert badge.
+function bundledCalendarApp() {
+  return snapshot?.applications?.find(a => a.id === 'ai.longe.calendar' && snapshot?.bundled?.some(b => b.key === a.key)) || null
+}
+function notifyBundledCalendar(payload) {
+  const cal = bundledCalendarApp()
+  if (!cal) return
+  for (const p of pages) {
+    if (!p.expired && p.port && p.key === cal.key) {
+      try { p.port.postMessage({ calendarUpdated: payload }) } catch {}
+    }
+  }
+}
+let calAlertTimer = 0, calAlertLast = 0
+function scheduleCalendarAlertRefresh() {
+  if (isDetachedWindow || !snapshot) return
+  const now = Date.now()
+  if (now - calAlertLast < 1500) {
+    if (!calAlertTimer) calAlertTimer = setTimeout(() => { calAlertTimer = 0; scheduleCalendarAlertRefresh() }, 1600)
+    return
+  }
+  calAlertLast = now
+  refreshCalendarAlert().catch(() => {})
+}
+async function refreshCalendarAlert() {
+  const btn = el('calendarAlert'), label = el('calendarAlertText')
+  if (!btn || !label || isDetachedWindow || !snapshot) return
+  const cal = bundledCalendarApp()
+  if (!cal || !cal.running) { btn.hidden = true; return }
+  try {
+    const now = new Date()
+    const y = now.getFullYear(), m = String(now.getMonth() + 1).padStart(2, '0'), d = String(now.getDate()).padStart(2, '0')
+    const sum = await api('calendar/summary?date=' + `${y}-${m}-${d}`)
+    const due = Number(sum?.dueTodayCount || 0)
+    const pending = Number(sum?.pendingCount || 0)
+    const total = due + pending
+    if (!sum?.available || total <= 0) {
+      btn.hidden = true
+      return
+    }
+    const parts = []
+    if (due > 0) parts.push(`今日提醒 ${due}`)
+    if (pending > 0) parts.push(`待收 ${pending}`)
+    label.textContent = parts.join(' · ')
+    btn.title = `打开日历（${parts.join('，')}）`
+    btn.setAttribute('aria-label', btn.title)
+    btn.hidden = false
+  } catch {
+    btn.hidden = true
+  }
+}
+if (el('calendarAlert')) {
+  el('calendarAlert').onclick = () => {
+    const cal = bundledCalendarApp()
+    if (!cal || !cal.running) return
+    // 新打开的页面本来就停在今天，已经开着的要请它翻回今天。
+    openApp(cal).then(() => notifyBundledCalendar({ openToday:true })).catch(report)
+  }
+}
+
+async function handleCalendarSaveToMemory(input) {
+  const date = typeof input?.date === 'string' ? input.date.trim() : ''
+  const rawContent = typeof input?.content === 'string' ? input.content.trim() : ''
+  const localOnly = input?.localOnly === true
+  const momentId = typeof input?.momentId === 'string' ? input.momentId.trim() : null
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(date) || !rawContent) throw failure('BAD_INPUT')
+  const dlg = el('modal')
+  if (dlg.open) throw failure('BUSY')
+
+  const choice = await new Promise(resolve => {
+    let settled = false
+    const finish = val => {
+      if (settled) return
+      settled = true
+      close()
+      resolve(val)
+    }
+    dlg.addEventListener('close', () => {
+      if (!settled) { settled = true; resolve(null) }
+    }, { once: true })
+
+    const form = node('div', null, 'calForm')
+    const textArea = node('textarea')
+    textArea.rows = 4
+    textArea.maxLength = 4000
+    const clipped = rawContent.length > 4000
+    textArea.value = clipped ? rawContent.slice(0, 4000).replace(/[\uD800-\uDBFF]$/, '') : rawContent
+    const textLabel = node('label', `拟存入全局个人记忆的正文（按 ${date} 锚定相对日期）`)
+    textLabel.append(textArea)
+
+    const grid = node('div', null, 'calGrid2')
+    const catSelect = node('select')
+    for (const [val, txt] of [['context','背景（个人与近况）'],['preference','偏好（习惯与风格）'],['lesson','经验（复盘与避坑）'],['status','状态（阶段性进度）']]) {
+      const opt = node('option', txt)
+      opt.value = val
+      catSelect.append(opt)
+    }
+    const catLabel = node('label', '记忆分类')
+    catLabel.append(catSelect)
+
+    const sensSelect = node('select')
+    // 「仅本机」的日志记住以后仍然只留在本机，宿主落库时会再核对一次。
+    for (const [val, txt] of localOnly ? [['Secret','仅本机（这篇日志已加锁）']] : [['Public','公开（已配模型均可召回）'],['Internal','内部（仅本机/高信任模型）'],['Confidential','机密（仅高信任/本机模型）']]) {
+      const opt = node('option', txt)
+      opt.value = val
+      sensSelect.append(opt)
+    }
+    const sensLabel = node('label', '敏感密级')
+    sensLabel.append(sensSelect)
+    grid.append(catLabel, sensLabel)
+
+    const pinWrap = node('label', null, 'calCheck')
+    const pinInput = node('input')
+    pinInput.type = 'checkbox'
+    pinWrap.append(pinInput, node('span', '置顶为核心记忆（常驻每轮顶部，总限 2 KiB）'))
+
+    form.append(textLabel, grid, pinWrap)
+    modal('将日志存入 Longe 记忆', [
+      node('p', `确认后将作为你主动保存的长期记忆写入桌面统一记忆库，原日志保留在日历并标上「已入记忆」印记。`),
+      ...(clipped ? [node('p', '原文较长，这里只带入了前 4000 字，请改写成要点后再存。')] : []),
+      form
+    ], [
+      button('取消', () => finish(null), 'secondary'),
+      button('存入记忆', () => finish({
+        content: textArea.value.trim(),
+        category: catSelect.value,
+        sensitivityLevel: sensSelect.value,
+        pinned: !!pinInput.checked
+      }), 'primary')
+    ])
+  })
+
+  if (!choice || !choice.content) return { cancelled: true }
+  const res = await api('calendar/memory', {
+    date,
+    content: choice.content,
+    category: choice.category,
+    sensitivityLevel: choice.sensitivityLevel,
+    pinned: choice.pinned,
+    momentId
+  })
+  if (res?.ok) {
+    notice('已存入 Longe 记忆' + (res.anchoredSummary ? `（${res.anchoredSummary}）` : ''))
+  }
+  return res
+}
+
+async function handleCalendarDistillWithAgent(input) {
+  const fromDate = typeof input?.fromDate === 'string' ? input.fromDate.trim() : ''
+  const toDate = typeof input?.toDate === 'string' ? input.toDate.trim() : ''
+  const days = Array.isArray(input?.days) ? input.days : []
+  const skippedSecret = Number(input?.skippedSecret || 0)
+  // 只放完整的篇目。放不下时先舍较早的，并在确认前说明少了几篇。
+  const blocks = []
+  let room = 21000
+  for (const d of [...days].reverse()) {
+    const block = `### ${d.date}${d.title ? ' · ' + d.title : ''}\n${d.text || ''}${d.truncated ? '\n（本篇较长，后文未带入）' : ''}`
+    if (blocks.length && block.length + 2 > room) break
+    room -= block.length + 2
+    blocks.unshift(block)
+  }
+  const omitted = Number(input?.omittedDays || 0) + days.length - blocks.length
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(fromDate) || !/^20\d{2}-\d{2}-\d{2}$/.test(toDate)) throw failure('BAD_INPUT')
+  if (days.length === 0) return { empty: true }
+  const dlg = el('modal')
+  if (dlg.open) throw failure('BUSY')
+
+  const confirmed = await new Promise(resolve => {
+    let settled = false
+    const finish = ok => {
+      if (settled) return
+      settled = true
+      close()
+      resolve(ok)
+    }
+    dlg.addEventListener('close', () => {
+      if (!settled) { settled = true; resolve(false) }
+    }, { once: true })
+
+    const info = [
+      node('p', `将把 ${fromDate} 至 ${toDate} 共 ${blocks.length} 篇日志整理为工作台草稿，由你核对后再发送给 Agent 提炼。`),
+      node('p', 'Agent 提炼出的长期记忆只会进入「建议记住」待确认队列，不会直接写入正式记忆；本操作不会自动发送或消耗模型额度。')
+    ]
+    if (omitted > 0) info.push(node('p', `篇幅有限，另有 ${omitted} 篇较早的日志未带入，可缩小日期范围后再试。`))
+    if (skippedSecret > 0) {
+      info.push(node('p', `已自动跳过 ${skippedSecret} 篇标记为「仅本机」的高敏日志。`))
+    }
+    modal('请 Agent 从日志提炼记忆', info, [
+      button('取消', () => finish(false), 'secondary'),
+      button('带入工作台草稿', () => finish(true), 'primary')
+    ])
+  })
+
+  if (!confirmed) return { cancelled: true }
+  const draftText = [
+    `请帮我审阅以下 ${fromDate} 至 ${toDate} 的日历日志，提炼出值得长期保留的个人偏好（preference）、个人/项目背景（context）、经验避坑（lesson）或重要阶段状态（status）。`,
+    `请逐条使用 propose_memory 提交到「建议记住」待确认队列（不要使用 save_memory），流水账和一次性琐事无需入库；如发现明确的待办截止事项，可用 propose_calendar_reminder 提议提醒。`,
+    '',
+    blocks.join('\n\n')
+  ].join('\n')
+
+  await openAgent(null, draftText)
+  return { ok: true, count: blocks.length }
 }
 
 // M15 #332, Shiye R-9. Host-trusted cross-identity migration UI. Only the Host window inspects legacy

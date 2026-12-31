@@ -71,6 +71,23 @@ internal sealed record NoteCaptureExecuteInput(
     bool ConfirmUnsharedSources = false,
     bool ConfirmIncognito = false);
 internal sealed record NoteCaptureExecuteResponse(string Status, string Pointer, string ShiyeKey);
+internal sealed record CalendarReminderResolveInput(string Id, string Action);
+internal sealed record CalendarProposeReminderWire(
+    string Title,
+    string Date,
+    string Time,
+    string Notes,
+    string Recurrence,
+    int? LunarMonth,
+    int? LunarDay,
+    bool? LunarLeap,
+    string? SessionPointer,
+    string DedupeKey,
+    string SourceLabel,
+    bool AutoAccept);
+internal sealed record CalendarResolveReminderWire(string Id, string Action);
+internal sealed record CalendarSearchJournalWire(string Query, string? FromDate, string? ToDate, int Limit, string MaxSensitivity);
+internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId, string Excerpt, string Category, string? MomentId);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -120,6 +137,21 @@ internal sealed record NoteCaptureExecuteResponse(string Status, string Pointer,
 [JsonSerializable(typeof(ResourceListInput))]
 [JsonSerializable(typeof(ResourceContainerInput))]
 [JsonSerializable(typeof(ResourceItemInput))]
+[JsonSerializable(typeof(CalendarSummaryReminderView))]
+[JsonSerializable(typeof(CalendarSummaryView))]
+[JsonSerializable(typeof(CalendarWiringStatus))]
+[JsonSerializable(typeof(CalendarReminderResolveInput))]
+[JsonSerializable(typeof(CalendarProposeReminderWire))]
+[JsonSerializable(typeof(CalendarResolveReminderWire))]
+[JsonSerializable(typeof(CalendarSearchJournalWire))]
+[JsonSerializable(typeof(CalendarRecordMemoryLinkWire))]
+[JsonSerializable(typeof(Longe.Agent.CalendarMemoryCreateInput))]
+[JsonSerializable(typeof(Longe.Agent.CalendarMemoryCreateResult))]
+[JsonSerializable(typeof(Longe.Agent.CalendarFootprintSession))]
+[JsonSerializable(typeof(Longe.Agent.CalendarFootprintMemory))]
+[JsonSerializable(typeof(Longe.Agent.CalendarFootprintView))]
+[JsonSerializable(typeof(Longe.Agent.CalendarReminderItemView))]
+[JsonSerializable(typeof(Longe.Agent.CalendarResolveResult))]
 [JsonSerializable(typeof(ResourceItemRangeInput))]
 [JsonSerializable(typeof(ResourceSearchInput))]
 [JsonSerializable(typeof(ResourceWriteProposeInput))]

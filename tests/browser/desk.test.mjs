@@ -139,12 +139,12 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A quick trial must not race the assertion that the workbench opens first.
   let page, release
   const waiting = new Promise(resolve => { release = resolve })
-  const skills = 'ai.longe.skills', shiye = 'ai.longe.shiye'
+  const skills = 'ai.longe.skills', shiye = 'ai.longe.shiye', calendar = 'ai.longe.calendar'
   await own.context.route('**/api/trial', async route => {
     const request = route.request()
     if (request.method() === 'POST' && new URL(request.url()).hostname === '127.0.0.1') {
       const manifest = request.postDataJSON()?.package?.manifest
-      if (manifest && [skills,shiye].includes(JSON.parse(manifest).packageId)) await waiting
+      if (manifest && [skills,shiye,calendar].includes(JSON.parse(manifest).packageId)) await waiting
     }
     return route.fallback()
   })
@@ -156,10 +156,12 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   } finally { release() }
   await tile(page,'技能库').waitFor()
   await tile(page,'拾页笔记').waitFor()
-  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记'].includes(name))
+  await tile(page,'日历').waitFor()
+  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历'].includes(name))
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),bundledNames)
   assert.equal(installed(skills).state,'active')
   assert.equal(installed(shiye).state,'active')
+  assert.equal(installed(calendar).state,'active')
   // A-98. The same window from the desk and from 应用管理.
   await adding(page)
   const offered = () => modal(page).locator('.shelfRow b').allInnerTexts()
@@ -186,8 +188,8 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-95. One tile each. Every Agent shares one card, narrower than a tile.
   await tile(page,'待办').waitFor()
   // R-46. In the same order as 应用管理.
-  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','随记','待办'].includes(name))
-  assert.equal(listed.length,4)
+  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','随记','待办'].includes(name))
+  assert.equal(listed.length,5)
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),listed)
   assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent','Codex','Claude Code'])
   const width = async item => (await item.boundingBox()).width
@@ -267,8 +269,12 @@ const readable = page => band(page).evaluate(desk => {
     range.selectNodeContents(el)
     let r = range.getBoundingClientRect()
     // A list that scrolls sideways may be cut at its own edge, never over something else.
-    const clip = el.closest('.deskTiles,.deskNames,.deskCrew,.deskPeek,.truncate')?.getBoundingClientRect()
-    if (clip) r = new DOMRect(Math.max(r.x,clip.x),Math.max(r.y,clip.y),Math.min(r.right,clip.right)-Math.max(r.x,clip.x),Math.min(r.bottom,clip.bottom)-Math.max(r.y,clip.y))
+    for (let up = el.closest('.deskTiles,.deskNames,.deskCrew,.deskPeek,.truncate'); up; up = up.parentElement?.closest('.deskTiles,.deskNames,.deskCrew,.deskPeek,.truncate')) {
+      const clip = up.getBoundingClientRect()
+      const left = Math.max(r.left,clip.left), top = Math.max(r.top,clip.top)
+      const right = Math.min(r.right,clip.right), bottom = Math.min(r.bottom,clip.bottom)
+      r = new DOMRect(left,top,Math.max(0,right-left),Math.max(0,bottom-top))
+    }
     if (r.width < 2 || r.height < 4 || r.bottom > box.bottom+1 && desk.dataset.open === 'false') continue
     const label = el.textContent.trim().slice(0,12)
     if (r.left < box.left-1 || r.right > box.right+1 || r.bottom > box.bottom+1) bad.push('outside '+label)

@@ -98,6 +98,17 @@
       "providers": "many"
     },
     {
+      "interface": "longe.calendar.reminder@1",
+      "scope": [
+        "proposeReminder",
+        "resolveReminder",
+        "listUpcoming",
+        "searchJournal",
+        "recordMemoryLink"
+      ],
+      "providers": "one"
+    },
+    {
       "interface": "longe.workbench.models@1",
       "scope": [
         "describeConfig",

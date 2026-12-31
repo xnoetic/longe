@@ -122,6 +122,101 @@ function setMemStatus(text,isErr=false){
   }
 }
 
+const calRecurrenceLabels={none:'单次',daily:'每天',weekly:'每周',monthly:'每月',yearly:'每年',lunar_yearly:'农历每年'}
+const calRemStoreKey='longe:calRemResolved'
+const calReminderResolved=(()=>{
+  const m=new Map()
+  try{
+    const raw=JSON.parse(sessionStorage.getItem(calRemStoreKey)||'{}')
+    if(raw&&typeof raw==='object')for(const [k,v] of Object.entries(raw))if(v==='accepted'||v==='dismissed')m.set(k,v)
+  }catch{}
+  return m
+})()
+function saveCalRemResolved(id,status){
+  calReminderResolved.set(id,status)
+  try{sessionStorage.setItem(calRemStoreKey,JSON.stringify(Object.fromEntries(calReminderResolved)))}catch{}
+}
+
+function renderCalendarReminderInlineEvent(entry,replay=false){
+  const e=entry.item,rem=e.calendarReminder
+  if(!rem||$('event-'+entry.seq))return
+  if(!replay&&typeof Longe.calendarChanged==='function')Longe.calendarChanged()
+  const block=node('article',null,'memInline memProposed')
+  block.id='event-'+entry.seq
+  block.dataset.kind=e.kind
+  if(e.task)block.dataset.task=e.task
+  block.dataset.reminderId=rem.reminderId||''
+  block.tabIndex=-1
+
+  const paint=()=>{
+    block.replaceChildren()
+    const resolved=calReminderResolved.get(rem.reminderId)
+    if(resolved==='accepted'){
+      block.className='memInline memSaved'
+      block.textContent=`已放进日历：${rem.date}${rem.time?' '+rem.time:''} · ${rem.title}`
+      return
+    }
+    if(resolved==='dismissed'){
+      block.className='memInline memQuiet'
+      block.textContent=`已忽略日历提醒提议：${rem.title}`
+      return
+    }
+    block.className='memInline memProposed'
+    const head=node('div',null,'memInlineHead')
+    head.append(symbol('sparkle'),node('span','日历提醒提议 · 待你确认','memInlineTitle'))
+    head.append(node('span',rem.date+(rem.time?' '+rem.time:''),'memTag'))
+    if(rem.recurrence&&rem.recurrence!=='none')head.append(node('span',calRecurrenceLabels[rem.recurrence]||rem.recurrence,'memTag'))
+    block.append(head)
+    block.append(node('p',rem.title,'memInlineBody'))
+    if(rem.notes)block.append(node('p','备注：'+rem.notes,'memInlineReason'))
+    const acts=node('div',null,'memInlineActions')
+    const acceptBtn=button('放进日历',async()=>{
+      if(spacePaused())throw Error('STORAGE_PAUSED')
+      acceptBtn.disabled=ignoreBtn.disabled=true
+      try{
+        const res=await Longe.calendarResolveReminder(rem.reminderId,'accept')
+        if(res?.status==='not_found'){
+          saveCalRemResolved(rem.reminderId,'dismissed')
+          paint()
+          toast('该条提议已在日历中处理')
+          return
+        }
+        if(!res?.ok)throw Error(res?.errorCode||'UNAVAILABLE')
+        saveCalRemResolved(rem.reminderId,'accepted')
+        paint()
+        toast('已将提醒放进日历')
+      }catch(err){
+        acceptBtn.disabled=ignoreBtn.disabled=false
+        toast(msg(err),true)
+      }
+    },'primary')
+    const ignoreBtn=button('忽略',async()=>{
+      acceptBtn.disabled=ignoreBtn.disabled=true
+      try{
+        const res=await Longe.calendarResolveReminder(rem.reminderId,'dismiss')
+        if(res?.status==='accepted'){
+          saveCalRemResolved(rem.reminderId,'accepted')
+          paint()
+          toast('该提醒已在日历中收下，保持有效')
+          return
+        }
+        if(!res?.ok&&res?.status!=='not_found')throw Error(res?.errorCode||'UNAVAILABLE')
+        saveCalRemResolved(rem.reminderId,'dismissed')
+        paint()
+        toast('已忽略该日历提醒提议')
+      }catch(err){
+        acceptBtn.disabled=ignoreBtn.disabled=false
+        toast(msg(err),true)
+      }
+    },'outline')
+    acceptBtn.disabled=spacePaused()
+    acts.append(acceptBtn,ignoreBtn)
+    block.append(acts)
+  }
+  paint()
+  $('record').append(block)
+}
+
 function renderMemoryInlineEvent(entry){
   const e=entry.item,notice=e.memoryNotice
   const block=node('article',null,'memInline')
@@ -501,6 +596,7 @@ function renderActiveMemoryRows(){
     )
     if(m.pinned)meta.append(node('span','已置顶','memTag memTagPinned'))
     if(m.autoSaved)meta.append(node('span','直存原话','memTag'))
+    if(/^\[日历 20\d{2}-\d{2}-\d{2}\]/.test(m.content||''))meta.append(node('span','来自日历','memTag'))
     top.append(meta,node('small',formatMemDate(m.updatedAtUtc),'secondary'))
     row.append(top)
 
