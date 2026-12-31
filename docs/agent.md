@@ -29,7 +29,7 @@ Longe Agent 随桌面版交付并默认选中，不要求先装任何外部 CLI�
 
 ### 第一课只改一条规则
 
-沿用 [xnoetic-platform 首页](https://docs.xnoetic.com/xnoetic-platform/#/) 的会议室练习。上一场 10:00 结束，固定新会议时长，没有其他冲突。让用户先预测 10:00 能否开始，再选择是否需要会间留空。
+沿用 [xnoetic-platform 首页](https://x-platform.xnoetic.com/) 的会议室练习。上一场 10:00 结束，固定新会议时长，没有其他冲突。让用户先预测 10:00 能否开始，再选择是否需要会间留空。
 
 | 上场结束后的最小间隔 | 09:59 | 10:00 | 10:09 | 10:10 |
 | --- | --- | --- | --- | --- |
@@ -50,9 +50,9 @@ Longe Agent 随桌面版交付并默认选中，不要求先装任何外部 CLI�
 
 仓库里的三项技能可按需单独试用。[调用示例、新旧对照与双窗验收设计](m3-skills.md)说明如何从一次真实任务开始。在工作台的新会话里点输入框下方的推荐，或输入 `/` 选一项技能，只在这一次发送时生效。受理时任务记下技能名、版本、摘要和技能目录修订号。目录更新后，旧请求会被拒绝，草稿原样保留。离线练习只给出手工起草的步骤，不冒充推理结果，未经批准也不写文件。教程窗口、第一课和多窗口仍待完成，待裁定事项见[工作台待裁定](https://github.com/xnoetic/longe/blob/main/semantics/workbench/open-questions.md)。旧代码复用、教程许可清单和合成样例见 [M3 参考清单](https://github.com/xnoetic/longe/blob/main/docs/m3-reference.md)。
 
-这三项是 **Longe 拟交付的用户动作**。XP 的[方法总览](https://docs.xnoetic.com/xnoetic-platform/#/method/overview)中列出的阶段名不能直接当作现成的可安装技能。首版围绕同一份[语义包](https://docs.xnoetic.com/xnoetic-platform/#/method/semantic-package)组织它们。人裁定意义，Agent 给出假设、反例和改动建议。技能没有代替用户批准的权限。
+这三项是 **Longe 拟交付的用户动作**。XP 的[方法总览](https://x-platform.xnoetic.com/method/overview)中列出的阶段名不能直接当作现成的可安装技能。首版围绕同一份[语义包](https://x-platform.xnoetic.com/method/semantic-package)组织它们。人裁定意义，Agent 给出假设、反例和改动建议。技能没有代替用户批准的权限。
 
-进阶路径覆盖[方法阶段](https://docs.xnoetic.com/xnoetic-platform/#/process/method-stages)里的访谈、解构、规则、按需的能力合同与界面、组装、验证。修改现有项目时按[一次改动怎么走](https://docs.xnoetic.com/xnoetic-platform/#/process/change-flow)引导更新语义，按标记建模和回放，补实现与单测，按变化更新流程图、演示数据和服务清单，最后运行项目验证并记录进度。未执行验证的项目显示“未验证”。
+进阶路径覆盖[方法阶段](https://x-platform.xnoetic.com/process/method-stages)里的访谈、解构、规则、按需的能力合同与界面、组装、验证。修改现有项目时按[一次改动怎么走](https://x-platform.xnoetic.com/process/change-flow)引导更新语义，按标记建模和回放，补实现与单测，按变化更新流程图、演示数据和服务清单，最后运行项目验证并记录进度。未执行验证的项目显示“未验证”。
 
 ## 升级单元
 

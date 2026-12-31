@@ -134,7 +134,7 @@
   "xp": {
     "repository": "xnoetic/xnoetic-platform",
     "commit": "ffe1fca4172f0940d347b7b47f0cb6856b7ffd04",
-    "site": "https://docs.xnoetic.com/xnoetic-platform/",
+    "site": "https://x-platform.xnoetic.com/",
     "license": null,
     "redistribution": "unclear",
     "packable": [],
