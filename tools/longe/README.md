@@ -13,9 +13,9 @@ bash tools/longe/install.sh
 安装完成后：
 
 - 命令入口安装在 `~/.local/bin/longe`（可用 `--bin-dir` 覆盖）。
-- 独立的源码镜像与构建版本存放在 `~/.local/share/longe-cli/`，不占用也不改动你的开发仓库目录。
+- 安装就在当前仓库目录里构建，会留下 `bin/`、`obj/` 等已被 git 忽略的构建目录，不改动源码和分支。构建好的版本放在 `~/.local/share/longe-cli/`。`longe update` 用的是这里面另存的一份源码，不碰你的仓库目录。
 - 用户档案继续存放在 `~/.local/share/longe-host/development`（可用 `LONGE_DEV_HOME` 覆盖）。**重装或更新不会删除或覆盖已有会话、模型配置、钥匙串绑定、随附工作进程数据或已装应用。**
-- 在 macOS 上写入 `~/Library/LaunchAgents/ai.longe.host.plist`（登录自动启动、异常退出自动拉起）；在 Linux 上写入 `~/.config/systemd/user/longe-host.service`。
+- 在 macOS 上写入 `~/Library/LaunchAgents/ai.longe.host.plist`，在 Linux 上写入 `~/.config/systemd/user/longe-host.service`，登录时自动启动，异常退出后自动拉起。Linux 上没有可用的 `systemd --user` 时，Longe 只作为普通后台进程运行，没有这两项。
 
 ## 常用命令
 
@@ -27,7 +27,7 @@ bash tools/longe/install.sh
 | 查看常驻服务、固定端口、运行版本与兼容状态 | `longe status`（加 `--json` 输出 JSON） |
 | 手动启停或重启常驻服务 | `longe start`、`longe stop`、`longe restart` |
 | 手动完整备份当前档案 / 查看备份列表 | `longe backup`、`longe backups` |
-| 查看常驻服务最近日志 | `longe logs`（可用 `-n 200` 指定行数） |
+| 查看常驻服务最近日志 | `longe logs`（可用 `-n 200` 指定行数）。Linux 上由 systemd 托管时，日志在 journald 里，改用 `journalctl --user -u longe-host -n 200` |
 | 卸载常驻服务与 CLI（保留所有用户档案数据） | `longe uninstall` |
 
 ## 打开 Web UI 不重启服务
@@ -43,8 +43,8 @@ bash tools/longe/install.sh
 
 1. 在独立的 `~/.local/share/longe-cli/source` 中拉取 `origin/main` 最新提交（不会影响你在开发仓库中正在切换的分支或未提交修改）。
 2. 如最新主干更新了 `tools/longe/`，自动切换到新版更新脚本继续执行。
-3. 在旧服务继续运行期间，将新版本的 `Longe.Host`、`Longe.Migrate` 与 CLI 构建到独立的版本目录；若拉取或编译失败，运行中的服务保持不受影响。
-4. 若当前运行实例已是最新提交且档案健康，直接打开 Web UI，不重复重启。
+3. 若当前运行实例已是最新提交且档案健康，直接打开 Web UI，后面几步都不做。
+4. 在旧服务继续运行期间，将新版本的 `Longe.Host`、`Longe.Migrate` 与 CLI 构建到独立的版本目录；若拉取或编译失败，运行中的服务保持不受影响。
 5. 优雅停止旧服务、原子切换 `current` 版本链接（保留 `previous` 用于回滚）、刷新系统常驻配置并拉起新服务。
 6. 核对 `/health/ready` 的提交号与新版本一致，随后检查档案兼容性，通过后自动打开 Web UI。
 
@@ -57,6 +57,6 @@ bash tools/longe/install.sh
   1. **备份老数据并初始化全新档案（推荐）**：优雅停止服务后，将旧档案完整归档到 `~/.local/share/longe-host/backups/`，再初始化全新档案并启动新版。
   2. **清理老数据并初始化全新档案**：二次输入 `yes` 确认后删除不兼容旧档案，初始化全新档案并启动新版。
   3. **保留老数据并回滚到更新前版本**：切回 `previous` 版本并恢复运行，老数据原封不动。
-  4. **暂不处理，保留新版与老数据**：保持原状，便于你在 Web UI 中手动导出内容或修复应用。
+  4. **暂不处理，保留新版与老数据**：什么都不改。新版已经在运行时，可以在 Web UI 中手动导出内容或修复应用。启动前就查出不兼容，或者新版启动失败时，服务会停着，再次运行 `longe update` 可以重新选择。
 
-非交互环境可通过 `--on-incompatible=backup|clean|rollback|keep` 显式指定策略；未指定时默认绝不修改老数据，并以退出码 `10` 返回处理指引。
+非交互环境可通过 `--on-incompatible=backup|clean|rollback|keep` 显式指定策略。指定 `clean` 会直接删除老数据，不再要求输入 `yes`。未指定时绝不修改老数据，并以退出码 `10` 返回处理指引；和第 4 项一样，这时服务可能停着。

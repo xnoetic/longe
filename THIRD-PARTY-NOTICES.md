@@ -4,7 +4,7 @@
 
 本文件集中收录本仓库借鉴、复看或移植时所涉及第三方开源项目的许可原文与署名约定。
 
-> **关于 Longe 仓库自身许可**：本仓库目前尚未设立根 `LICENSE` 文件。Longe 自身采用何种许可、何时补充根 `LICENSE` 属于所有者的决定，本文件只登记第三方声明，不代为裁定本仓库许可。
+> **关于 Longe 仓库自身许可**：按 [D-125](semantics/decisions.md)，Longe 自身采用 MIT License，原文见根目录 [LICENSE](LICENSE)。本文件只登记第三方声明，从别处搬来的代码和字体仍按各自的许可。
 
 ## 1. yetone/alma（MIT）
 

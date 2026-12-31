@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%20%7C%20Linux-c73d27?labelColor=2b1a14" alt="平台：macOS、Linux">
   <img src="https://img.shields.io/badge/.NET-10-c73d27?labelColor=2b1a14" alt=".NET 10">
   <img src="https://img.shields.io/badge/Node.js-24%2B-c73d27?labelColor=2b1a14" alt="Node.js 24 或更新">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-c73d27?labelColor=2b1a14" alt="许可证：MIT"></a>
   <a href="https://github.com/xnoetic/longe/commits/main"><img src="https://img.shields.io/github/last-commit/xnoetic/longe/main?label=%E6%9C%80%E8%BF%91%E6%8F%90%E4%BA%A4&color=c73d27&labelColor=2b1a14" alt="最近提交"></a>
 </p>
 
@@ -257,9 +258,9 @@ bash build/verify.sh                        # 完整验证，提交前跑
 
 ## 许可证
 
-Longe 还没有选定许可证，所以根目录没有 `LICENSE`。想复制、改作或再分发，请等它定下来。
+Longe 按 [MIT 许可证](LICENSE)开源，可以自由使用、修改和再分发，保留版权和许可声明就行。
 
-用到的第三方代码和部分目录各有自己的许可，文件放在各自的目录里。[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 列出了其中一部分。
+从别处搬来的代码和字体仍按各自的许可，原文放在各自的目录里。比如从 Cindy 移植的部分是 Apache-2.0，字体是 OFL。[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 列出了其中一部分。
 
 ## 致谢
 
