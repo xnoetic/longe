@@ -16,4 +16,4 @@ macOS 上运行 S-45、S-46、S-49，退出全屏程序并测试最大化面板�
 
 ## 防再犯
 
-- `tests/browser/workbench.test.mjs` 的 S-45 S-46 S-49 在 VISUAL 和 EDITOR 都为 vi 时也应通过。保持终端内 Esc、面板按钮上 Esc、实际输入尺寸查询及其行数与屏幕一致的检查。
+- `tests/browser/workbench-tools.test.mjs` 的 S-45 S-46 S-49 在 VISUAL 和 EDITOR 都为 vi 时也应通过。保持终端内 Esc、面板按钮上 Esc、实际输入尺寸查询及其行数与屏幕一致的检查。

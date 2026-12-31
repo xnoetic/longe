@@ -44,6 +44,26 @@ class HostIsolationTests(unittest.TestCase):
         self.assertFalse(result["pass"])
         self.assertEqual(result["references"][0]["to"], "runtime/reuse/src/Old/Old.csproj")
 
+    def test_command_helper_cannot_include_or_link_the_quarantined_copy(self):
+        root = self.tree()
+        project(root / "host/App/App.csproj")
+        native = root / "runtime/workbench/Longe.Agent/native"
+        native.mkdir(parents=True)
+        launcher, header = native / "longe-command.c", native / "command-sandbox.h"
+        launcher.write_text('#include <sys/stat.h>\n#include "command-sandbox.h"\n')
+        self.assertFalse(MOD.check(root)["pass"])
+        header.write_text("// approved local backend\n")
+        self.assertTrue(MOD.check(root)["pass"])
+        header.write_text('#include "../../../reuse/src/Old/Shared.cs"\n')
+        result = MOD.check(root)
+        self.assertFalse(result["pass"])
+        self.assertEqual(result["references"][0]["kind"], "native include")
+        header.write_text("#include INDIRECT_BACKEND\n")
+        self.assertFalse(MOD.check(root)["pass"])
+        header.unlink()
+        header.symlink_to(root / "runtime/reuse/src/Old/Shared.cs")
+        self.assertFalse(MOD.check(root)["pass"])
+
     def test_transitive_reference_with_backslashes_fails(self):
         root = self.tree()
         project(root / "host/App/App.csproj", "..\\..\\runtime\\lib\\Lib\\Lib.csproj")

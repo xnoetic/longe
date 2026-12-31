@@ -29,6 +29,15 @@ public sealed class HttpCoreModelClient(Uri endpoint, IRoutedModelClient routed)
         routed.CompleteRoutedAsync(request, new ModelCallRoute(endpoint, request.ModelAlias) { AllowRetry = allowRetry }, onTextDelta, ct);
 }
 
+/// <summary>
+/// R-8-safe refusal probe output for Worker: carries strictly a boolean verdict and closed-vocabulary
+/// field kinds, never upstream error prose or endpoint URLs (#282, #227, Worker R-8).
+/// </summary>
+public readonly record struct RefusedFieldProbeResult(bool Matched, IReadOnlyList<RefusedFieldKind> Fields)
+{
+    public static readonly RefusedFieldProbeResult None = new(false, []);
+}
+
 public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
 {
     private readonly HttpClient httpClient = new(WorkerEndpointPolicy.CreateHandler()) { Timeout = TimeSpan.FromSeconds(60) };
@@ -105,23 +114,8 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
                 throw new ModelSourceTransientException($"MODEL_HTTP_{status}", $"模型服务暂不可用（HTTP {status}）。", status);
             if (status is 400 or 422 && includeCacheControl && pass == 0)
             {
-                // #235 / #227 / Worker R-8: Inspect <= 4 KiB strictly for boolean match; NEVER echo body or URL.
-                await using var errStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                // Check for overflow with one sentinel byte. A truncated error is not proof of incompatibility.
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(5));
-                var buf = new byte[CacheControlFallback.MaxErrorBodyBytes + 1];
-                int read;
-                try
-                {
-                    read = await errStream.ReadAtLeastAsync(buf, buf.Length, throwOnEndOfStream: false, deadline.Token).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested && ex is OperationCanceledException or IOException or HttpRequestException)
-                {
-                    throw new AgentCoreException($"MODEL_HTTP_{status}", $"模型服务拒绝了请求（HTTP {status}）。");
-                }
-                if (read <= CacheControlFallback.MaxErrorBodyBytes &&
-                    CacheControlFallback.IsCacheControlRejection(status, CoreDigest.Utf8.GetString(buf, 0, read)))
+                var refusal = await InspectRefusalAsync(resp, ct).ConfigureAwait(false);
+                if (refusal.Fields.Contains(RefusedFieldKind.CacheControl))
                 {
                     cacheControlRejections.MarkRejected(scopeKey, route.ModelName);
                     includeCacheControl = false;
@@ -210,6 +204,36 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
         }
 
         throw new AgentCoreException("MODEL_HTTP_400", "模型服务拒绝了请求（HTTP 400）。");
+    }
+
+    /// <summary>
+    /// Reads at most <see cref="RefusedFieldFallback.MaxErrorBodyBytes"/> (4 KiB) from an HTTP 400/422
+    /// response and classifies any refused optional fields via <see cref="RefusedFieldFallback"/>.
+    /// Returns strictly a boolean verdict and closed-vocabulary field kinds; raw upstream text and
+    /// gateway URLs never leave this method (Worker R-8, #282, #227).
+    /// </summary>
+    internal static async Task<RefusedFieldProbeResult> InspectRefusalAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        if (status is not (400 or 422))
+            return RefusedFieldProbeResult.None;
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            // Reject truncated errors. The extra byte is only an overflow sentinel (#227).
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            var buf = new byte[RefusedFieldFallback.MaxErrorBodyBytes + 1];
+            var read = await stream.ReadAtLeastAsync(buf, buf.Length, throwOnEndOfStream: false, deadline.Token).ConfigureAwait(false);
+            if (read <= 0 || read == buf.Length)
+                return RefusedFieldProbeResult.None;
+            var fields = RefusedFieldFallback.DetectUnsupportedFields(status, buf.AsSpan(0, read));
+            return fields.Count > 0 ? new RefusedFieldProbeResult(true, fields) : RefusedFieldProbeResult.None;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+            return RefusedFieldProbeResult.None;
+        }
     }
 
     private static void ParseToolCalls(JsonElement arr, List<CoreToolCall> target)

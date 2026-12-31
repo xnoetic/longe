@@ -16,11 +16,23 @@ public sealed class AppNetworkFormalVectorTests
     private static string[] Strings(JsonElement arr) =>
         arr.EnumerateArray().Select(e => e.GetString()!).ToArray();
 
+    private static ConfirmRule[]? ParseConfirmRules(JsonElement el) =>
+        el.TryGetProperty("requiresConfirmation", out var rc)
+            ? rc.EnumerateArray().Select(r => new ConfirmRule(
+                r.GetProperty("path").GetString()!,
+                Strings(r.GetProperty("methods")))).ToArray()
+            : null;
+
+    private static string[]? ParseConfirmNotice(JsonElement el) =>
+        el.TryGetProperty("confirmNotice", out var cn) ? Strings(cn) : null;
+
     private static NetworkDestination ParseDest(JsonElement el) =>
         new(el.GetProperty("id").GetString()!,
             el.GetProperty("origin").GetString()!,
             Strings(el.GetProperty("paths")),
-            Strings(el.GetProperty("methods")));
+            Strings(el.GetProperty("methods")),
+            ParseConfirmRules(el),
+            ParseConfirmNotice(el));
 
     private static Signer ParseSigner(string name) => name switch
     {

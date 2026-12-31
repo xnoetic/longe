@@ -46,6 +46,8 @@ import Formal.AppWorker
 import Formal.AppWorkerVectors
 import Formal.LocalAgent
 import Formal.LocalAgentVectors
+import Formal.Command
+import Formal.CommandVectors
 import Formal.MemoryPolicy
 import Formal.MemoryPolicyVectors
 import Formal.WorkOwnership
@@ -66,6 +68,12 @@ import Formal.SessionOrganization
 import Formal.SessionOrganizationVectors
 import Formal.TeamHost
 import Formal.TeamHostVectors
+import Formal.LeadLegion
+import Formal.LeadLegionVectors
+import Formal.TurnSteering
+import Formal.TurnSteeringVectors
+import Formal.TaskBoard
+import Formal.TaskBoardVectors
 import Formal.LibrarySkill
 import Formal.LibrarySkillVectors
 import Formal.RemoteAccess
@@ -80,4 +88,10 @@ import Formal.AppAccounts
 import Formal.AppAccountsVectors
 import Formal.ManuscriptProvenance
 import Formal.ManuscriptProvenanceVectors
+import Formal.WorkbenchModules
+import Formal.WorkbenchModulesVectors
 import Formal.MaterialCard
+import Formal.ManuscriptTypeset
+import Formal.ManuscriptTypesetVectors
+import Formal.ExternalPublish
+import Formal.ExternalPublishVectors

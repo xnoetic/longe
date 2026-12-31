@@ -24,6 +24,9 @@
 | F-18 | 验收通过 | M15、#330　D-116、D-117、#329 实测维持 1 MiB 上限。`Admission.lean`（+8 条定理，692 向量）与 `AppNetwork.lean`（27 条定理，87 向量）经 Lean 4 公理审计与 13,313 条 C# 回放对拍全通；`AppNetworkTests`（11 项含真实 HTTPS/TLS、假 CONNECT 代理隧道、直连 IP 固定、重定向拒收、1 MiB 上限、限流、升级变宽重确认与在途取消）、`tests/browser/app-network.test.mjs` 与 `tests/lg.test.mjs` 已在 macOS arm64 通过（Linux 未在本机验证）。 |
 | F-19 | 已实现 | M15、#331　D-118、D-119、#329 实测采用 Kestrel `Listen(IPAddress.Loopback, 0)` / `[::1]:0` 临时回环回调与 `xnoetic/id` 精确三码（`invalid_target`/`invalid_scope`/`invalid_grant`）。`Admission.lean`（+8 条账户定理，718 向量）与 `AppAccounts.lean`（24 条定理，51 向量）经 Lean 4 公理审计与 13,391 条 C# 回放对拍全通；`AppAccountTests`（11 项含假 IdP/双业务服务、10 KB 分块存不放宽 4,096 B 上限、并发单飞换票、回显拦截与全量生命周期清理）、`tests/browser/app-accounts.test.mjs` 与 `tests/lg.test.mjs` 已在 macOS arm64 通过。与真实 `id.xnoetic.com` / 灯下开放接口的在线联调及 Linux/Windows 实机未验证。 |
 | F-20 | 已实现 | M15、#334　扩展指针种类登记表分派（去 `note` 特判）、`dengxia` 指针（末冒号切分、Unicode 码点左闭右开、包 ID `ai.dengxia.reader` + 发布者指纹归属绑定）、`References.lean`（+14 条定理，374 向量，C# 与 JS 双端回放一致、过公理审计）、#329 第 1 项片段白名单清洗模块（`web/fragment-sanitizer.js`）、安装预检全量展示（发布者指纹/目的地/账户槽位/开放与使用接口）、本机假灯下服务（`tests/applications/dengxia-mock/`）、最小阅读应用（`tests/applications/dengxia-reader/`，不进随附目录）与幂等 `./lg data seed dengxia` 均已在 macOS arm64 通过单测、回放与真实浏览器验收；灯下正式签名应用包与真实 `dengxia.ai` / `id.xnoetic.com` 联调（A-148）及 Linux/Windows 实机未验证。 |
+| F-21 | 已实现 | #135　M5 可替换的工作台模块（D-71）：模型配置与用量与额度可按接线替换（界面与配置），终端硬拒绝接替（R-23 / 待裁定 31）；密钥代理（D-71 第五点）、终端开放接替与跨应用模型调用接口（D-71 第四点，待 M8 写作）不在本批范围。 |
+| F-22 | 验收通过 | M15、#339 第 2 部分：书稿按文件代发试排（不放宽工作进程 R-39/R-41 禁联网）、私有目录普通文件/防越界/防软硬链接/SHA-256 摘要校验与发完即删门禁，以及绑定 `(书稿, 目的地, 账户)` 且不等于发布同意的每份书稿一次试排同意；已通过 `ManuscriptTypeset.lean`（25 条定理零 `sorry`、公理审计与 328 条 C# 向量全量回放）、`ShiyeTypesetTests`（含目录外/软链接/硬链接/摘要不符零请求发出与发完即删校验）与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收）。 |
+| F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
 
 ## 场景
 
@@ -55,7 +58,7 @@
 | S-24 | 完成 | A-54。恢复办法写在本机使用说明。 |
 | S-25 | 完成 | A-57。 |
 | S-26 | 进行中 | A-59、A-63　阈值逐字节核对，设置、工作台与应用管理同一状态，390 像素和暗色无横向溢出。读屏只核对了语义标记，未用真实读屏软件验证。 |
-| S-27 | 进行中 | A-60 至 A-63　会话追加、文件发布、安装记录和检查途中写满均以注入错误核对，暂停跨重启保留。真实写满的磁盘与 Linux 未验证。 |
+| S-27 | 进行中 | A-60 至 A-63　会话追加、文件发布、安装记录和检查途中写满均以注入错误核对，暂停跨重启保留。已核对旧写满异常重复上报和试写期间耗尽后回升。真实写满的磁盘与 Linux 未验证。 |
 | S-28 | 完成 | #133、#134　确认、调用和拒绝（A-64），清单写法的拒收（A-78）。用户在应用管理里确认，应用页够不到确认的入口。A-64 补验确认和撤回后旧查询晚到时的列表与按钮。 |
 | S-29 | 完成 | #133、#134　A-65。停用、需修复和页面没打开都只拒绝调用，管理页提供「打开」或「查看」入口，恢复后不用重新确认；依赖先拦。 |
 | S-30 | 完成 | #133、#134　沿用和撤回（A-66）。升级结果里写明继续沿用的接线，可以当场撤回。 |
@@ -111,5 +114,13 @@
 | S-80 | 完成 | #331　A-136。401 换票精确分流：`invalid_target` 与 `invalid_scope` 保持已登录并返 `ACCOUNT_CONSENT_REQUIRED`，纯网络错误保持已登录返 `NETWORK_UNREACHABLE`，`invalid_grant` 回未登录并清本机主凭据与缓存且通知应用页。 |
 | S-81 | 完成 | #331　A-137、A-139。受信「账户」页按 `(issuer, clientId)` 分组与条件展示 `clientId`、逐应用收回授权/换钥不影响兄弟应用、整组退出先清本机再请远端吊销（断网仍清本机并提示）、卸载重装不恢复同意及最后一款卸载删主凭据已通过单测与真实浏览器验证；真实 `id.xnoetic.com` 与灯下开放接口联调（A-141）未验证。 |
 | S-82 | 完成 | #334　A-142、A-143。扩展指针种类登记表分派与 `dengxia` 种类（`References.lean` +14 定理 / 374 向量，C# `ReferenceProtocol`/`ReferenceAccess`/`NoteReferences` 与 JS `web/references.js` 双端回放全通），冒名包 ID 与错指纹均坍缩为 `(MISSING)`，点击定位至 `ai.dengxia.reader` 对应卷与段范围，卸载后清晰提示缺「灯下」（`ai.dengxia.reader`）。 |
-| S-83 | 完成 | #334　A-144、A-145、A-146。`web/fragment-sanitizer.js` 按 #329 白名单重建 DOM（恶意片段零脚本执行、零桥调用、零样式篡改）；本机假灯下服务（3 部合成书：2 同名、1 仅分组可见，含动态隐书/回显/超时/恶意模式与差异 README）、最小阅读应用（两卷阅读、搜索、仅存坐标/颜色/想法/版本、满 24,000 字符拒写不丢旧划线、交给 Agent 占位、断网提示不白屏）与幂等 `./lg data seed dengxia` 已在 macOS arm64 真实 Chromium 验收通过；正式包与真实服务联调（A-148）未验证。 |
+| S-83 | 完成 | #334、#341　A-144、A-145、A-146。`web/fragment-sanitizer.js` 按 #329 白名单重建 DOM（恶意片段零脚本执行、零桥调用、零样式篡改）；本机假灯下服务（3 部合成书：2 同名、1 仅分组可见，含动态隐书/回显/超时/恶意模式与差异 README）、最小阅读应用（两卷阅读、搜索、仅存坐标/颜色/想法/版本、满 24,000 字符拒写不丢旧划线、交给 Agent 占位、断网提示不白屏）与统一幂等 `./lg data seed`（含 `dengxia` 子命令）已在 macOS arm64 真实 Chromium 验收通过，并对本地构建的真实 `Dengxia.Web` + 真实 `xnoetic/dengxia/apps/longe` 包（`b4d255a5`）完成不登录阅读、搜索、清洗与断网联调；线上真实 `dengxia.ai` / `id.xnoetic.com` 真账户联调（A-148）与 Linux/Windows 实机未验证。 |
 | S-84 | 完成 | #334　A-147。安装预检同屏直出发布者名称与公钥指纹、声明联网目的地、账户槽位、开放接口（`provides`）与使用接口（`consumes`），已在 macOS arm64 真实浏览器验收通过；灯下仓库正式签名包预检（A-148）未验证。 |
+| S-85 | 完成 | #135　A-149、A-150。安装带接替声明的应用切换工作台模型配置或用量与额度，后装确认接替先前提供方，过期清单拒收（`TAKEOVER_CHANGED`）。仅覆盖界面与配置，不含密钥代理与跨应用模型调用接口。 |
+| S-86 | 完成 | #135　A-151。未标接替应用不改变工作台三块；管理页可手动换回自带或换为另一款已装提供方。 |
+| S-87 | 完成 | #135　A-152、A-155。接替应用停用或修复保留同意并暂回自带（恢复后自动接回），卸载作废同意并回到自带；自带设置与密钥零暴露（D-17）；嵌入模块视图三重存活与单应用配额 8、全局 64。 |
+| S-88 | 完成 | #135　A-153。切换提供方或回到自带后在途调用立即取消（`MODULE_CHANGED`），会话已选模型要求重选（`MODEL_RESELECT_REQUIRED`），跨重启保留。 |
+| S-89 | 完成 | #135　A-154。接替终端请求在打包、准入与手动确认前硬拒绝（`TERMINAL_TAKEOVER_FORBIDDEN`，D-71 ③ / R-23），待所有者修订 R-23（待裁定 31）。 |
+| S-90 | 完成 | #339 第 2 部分（A-156 至 A-158）：Host 按文件代发（私有目录普通文件/越界/软硬链接/摘要不符一律拒收且零请求发出、发完即删临时文件）、每份书稿一次试排同意绑定 `(书稿, 目的地, 账户)` 且与外发模型授权/发布同意严格隔离、拾页关窗后台照常代发，已在 macOS arm64 通过 Lean 25 条定理/328 向量回放、`ShiyeTypesetTests` 与 `manuscript-typeset.test.mjs` 验收；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收。 |
+| S-91 | 完成 | #340　A-159、A-163：清单 `requiresConfirmation` / `confirmNotice` 准入与升级防削弱（含安装预检展示）、普通 `request` 访问四类「要确认」路径一律硬拒绝（`NETWORK_CONFIRMATION_REQUIRED` 且零请求发出），已通过 `Admission.lean` / `AppNetwork.lean` 向量回放、`ShiyePublishTests` 与 `manuscript-publish.test.mjs` 验收（macOS arm64）。 |
+| S-92 | 完成 | #340　A-160 至 A-162：通用对外发布受信确认（实时拉取分组不缓存不推断直上、展示模型占比与原样发布须知、须勾选放行）、确认开着改字作废零出网、一次性消费与幂等防重、提交后/上架后断网跨重启保留 `unknownOutcome` 零自动重发并先查远端再决定，已通过 `ExternalPublish.lean` 16 定理/65 向量回放、`ShiyePublishTests`、`manuscript-publish.test.mjs` 与亮/暗双主题目检（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai`（归 `#341` / `dengxia#96`）未验证。 审查时照真实灯下的接口行为重写了对账，并在 Linux x64 上跑过宿主、应用进程与真实 Chromium 测试；Windows 未验证。 |

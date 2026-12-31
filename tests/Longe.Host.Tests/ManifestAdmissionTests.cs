@@ -55,6 +55,21 @@ public sealed partial class CenterScenarios
 
     private void Mode(bool on) => DevelopmentProfile.Store(home,DeveloperModeRecord.File,new DeveloperModeRecord(on,[]));
 
+    // R-11, D-69. A page may unpack to 1 MiB, but the archive that carries it stays within 512 KiB.
+    [Fact]
+    public void R11_PageAndArchiveHaveSeparateLimits()
+    {
+        var key = author.ExportSubjectPublicKeyInfo();
+        var manifest = Manifest("big");
+        var room = VerifiedPackage.MaxPayload - Encoding.UTF8.GetByteCount(manifest);
+        Assert.Equal(room,VerifiedPackage.Inspect(Raw(manifest,"big.html",html:new string('a',room)),key).Html.Length);
+        Assert.Equal("BAD_PACKAGE",Refused(() => VerifiedPackage.Inspect(Raw(manifest,"big.html",html:new string('a',room + 1)),key)).Code);
+        var noise = Convert.ToHexString(RandomNumberGenerator.GetBytes((VerifiedPackage.MaxPayload - 1024) / 2));
+        var dense = Raw(manifest,"big.html",html:noise + "é");
+        Assert.InRange(Convert.FromBase64String(dense.Archive!).Length,VerifiedPackage.MaxArchive,VerifiedPackage.MaxPayload);
+        Assert.Throws<HostError>(() => VerifiedPackage.Inspect(dense,key));
+    }
+
     [Fact]
     public async Task A40_UnsupportedDeclarationsAreListedInOrderWhateverTheModeOrOtherFaults()
     {

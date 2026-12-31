@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workbench_evidence import ADDITIONAL_CASES, browser_scopes, labels
+from workbench_evidence import ADDITIONAL_CASES, WORKBENCH_TEST_FILES, browser_scopes, is_workbench_case, labels
 
 
 class ScopeTests(unittest.TestCase):
@@ -75,3 +75,19 @@ class ScopeTests(unittest.TestCase):
             labels(self.host, self.agent + ["Desk.T17_Supplement"], [self.entry[0].replace("S-17", "")])
         with self.assertRaises(ValueError):
             labels(self.host, self.agent, [self.entry[0].replace("S-10", "")])
+
+    def test_split_workbench_suite_manifest(self):
+        # #146: keep every split workbench file registered, non-empty and unique.
+        root = Path(__file__).resolve().parents[2] / "tests" / "browser"
+        names = [name for name, _ in WORKBENCH_TEST_FILES]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertCountEqual(names, [path.name for path in root.glob("workbench-*.test.mjs")])
+        self.assertGreaterEqual(sum(count for _, count in WORKBENCH_TEST_FILES), 58)
+        self.assertFalse((root / "workbench.test.mjs").exists())
+        for name, expected in WORKBENCH_TEST_FILES:
+            path = root / name
+            self.assertTrue(path.is_file(), name)
+            found = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("test("))
+            self.assertEqual(found, expected, name)
+            self.assertTrue(is_workbench_case({"file": f"tests/browser/{name}"}))
+            self.assertFalse(is_workbench_case({"file": f"tests/browser/extra-{name}"}))

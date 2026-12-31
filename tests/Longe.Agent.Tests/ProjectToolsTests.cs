@@ -31,9 +31,9 @@ public sealed class ProjectToolsTests
     {
         internal readonly TestSession T;
         internal readonly string Folder;
-        internal Project(IModel model,bool bind=true,IEnumerable<SkillProfile>? catalog=null)
+        internal Project(IModel model,bool bind=true,IEnumerable<SkillProfile>? catalog=null,IStorageGate? storage=null)
         {
-            T=new([new PracticeModel(),model],catalog:catalog);
+            T=new([new PracticeModel(),model],catalog:catalog,storage:storage);
             Folder=Path.Combine(T.Root,"work");
             Directory.CreateDirectory(Path.Combine(Folder,"src"));
             File.WriteAllText(At("src/app.txt"),"一\n二\n三\n");
@@ -135,7 +135,11 @@ public sealed class ProjectToolsTests
         var model=new Scripted(Use(Run(hang,1)),Say("超时了"),Use(Run("rm child; "+hang)),Say("不会到这里"));
         await using var p=new Project(model);
         p.Mode("full");
-        await p.Do();
+        p.T.Send("改一下");
+        var timed=await p.T.Wait("action");
+        Assert.True(timed.GetProperty("continueInBackground").GetBoolean());
+        p.T.Decide(timed,false);
+        await p.T.Wait();
         Assert.StartsWith("超过 1 秒，已结束",p.Results.Single());
         await Gone(await Pid(p.At("child")));
         File.Delete(p.At("child"));
@@ -145,6 +149,364 @@ public sealed class ProjectToolsTests
         Assert.Equal("stopped",(await p.T.Wait()).GetProperty("phase").GetString());
         await Gone(child);
         Assert.Equal("TOOL_OUTCOME_UNKNOWN",p.T.Notes("toolInterrupted").Single().GetProperty("code").GetString());
+    }
+
+    // S-41, #306. Also replayed with PATH=/usr/bin:/bin and an injected, harmless BASH_ENV.
+    // Use the shell's builtin locator only; never run a machine's installed Homebrew commands.
+    [Fact]
+    public async Task S41_DesktopLookupUsesTheAgentPathAndDropsHostOnlyVariables()
+    {
+        var model=new Scripted(Use(Run("printf '%s\\n' \"$PATH\"; command -v brew || true; " +
+            "test -z \"$BASH_ENV$LONGE_TEST_MARKER$GH_PAT$TEST_HOOK_RAN\" && echo CLEAN")),Say("完成"));
+        await using var p=new Project(model);
+        p.Mode("full");
+        await p.Do();
+        var text=model.Last(1);
+        Assert.StartsWith("退出码 0",text);
+        Assert.Contains(LocalAgents.SearchPath,text);
+        Assert.Contains("/opt/homebrew/bin",text);
+        if (LocalAgents.Find("brew") is { } brew) Assert.Contains(brew,text);
+        Assert.Contains("CLEAN",text);
+    }
+
+    // R-22, #306. A trusted card binds the canonical folder, not a mutable link or same path.
+    [Fact]
+    public async Task S41_ResolvedDirectoryIsBoundAndEachNewCommandStartsFresh()
+    {
+        const string sub="含 空格";
+        var model=new Scripted(Use((ProjectTools.Run,new {command="pwd; touch ran",workdir=sub})),
+            Use((ProjectTools.Run,new {command="pwd; touch ok",workdir=sub})), Use(Run("pwd; touch back")),
+            Use((ProjectTools.Run,new {command="touch bad",workdir="outside"})),Say("完"));
+        await using var p=new Project(model);
+        var folder=p.At(sub);
+        Directory.CreateDirectory(folder);
+        Directory.CreateSymbolicLink(p.At("outside"),p.T.Root);
+        p.T.Send("检查");
+        var first=await p.T.Wait("action");
+        Assert.Equal("/bin/bash",first.GetProperty("shell").GetString());
+        Assert.Equal(ProjectTools.Real(folder),first.GetProperty("workdir").GetString());
+        Assert.DoesNotContain("environment",first.GetRawText(),StringComparison.OrdinalIgnoreCase);
+        Directory.Move(folder,p.At("before"));
+        Directory.CreateDirectory(folder);
+        p.T.Decide(first,true);
+        var second=await p.T.Wait("action");
+        Assert.Contains("变化",model.Last(1));
+        Assert.False(File.Exists(Path.Combine(folder,"ran")));
+        p.T.Decide(second,true);
+        var third=await p.T.Wait("action");
+        Assert.Equal(ProjectTools.Real(p.Folder),third.GetProperty("workdir").GetString());
+        p.T.Decide(third,true);
+        await p.T.Wait();
+        Assert.Contains("项目目录之外",model.Last(4));
+        Assert.True(File.Exists(Path.Combine(folder,"ok")));
+        Assert.True(File.Exists(p.At("back")));
+        Assert.False(File.Exists(Path.Combine(p.T.Root,"bad")));
+        Assert.Equal(CommandRuntime.Environment.Managed["PATH"],LocalAgents.SearchPath);
+    }
+
+    // S-9. The foreground process can already be gone when the host receives its exit status.
+    [Fact]
+    public async Task S9_OrphanFromNormalShellExitIsReapedBeforeReceipt()
+    {
+        var model=new Scripted(Use(Run("sleep 1000 & echo $! > child; exit 7")),Say("完"));
+        await using var p=new Project(model);
+        p.Mode("full");
+        await p.Do();
+        Assert.StartsWith("退出码 7",Assert.Single(p.Results));
+        await Gone(await Pid(p.At("child")));
+    }
+
+    // #307. The output string can justify a request but can never itself authorize writing.
+    [Theory]
+    [InlineData("ask",true)]
+    [InlineData("acceptEdits",false)]
+    public async Task S41_SandboxExceptionBindsOneInvocationOnly(string mode,bool approve)
+    {
+        var outside=Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory,"outside-"+Wire.Id()));
+        var file=Path.Combine(outside.FullName,"marker");
+        try
+        {
+            string command="echo one >> '"+file.Replace("'","'\\''")+"'";
+            var reason="需要在项目外留下这一次的构建结果";
+            var model=new Scripted(Use(Run(command)),
+                Use((ProjectTools.Run,new {command="echo changed",timeoutSeconds=20,escalationReason=reason})),
+                Use((ProjectTools.Run,new {command,timeoutSeconds=20,escalationReason=reason})),
+                Use((ProjectTools.Run,new {command,timeoutSeconds=20,escalationReason=reason})),
+                Use(Run(command)),Say("完成"));
+            await using var p=new Project(model);
+            p.Mode(mode);
+            p.T.Send("检查");
+            var first=await p.T.Wait("action");
+            Assert.Contains("仅项目",first.GetProperty("writeScope").GetString());
+            p.T.Decide(first,true);
+            var once=await p.T.Wait("action");
+            Assert.False(File.Exists(file));
+            Assert.Contains("写入可能被范围挡住",model.Last(1));
+            Assert.Contains("同一条命令",model.Last(2));
+            Assert.Equal(reason,once.GetProperty("escalationReason").GetString());
+            Assert.Contains("仅这一次",once.GetProperty("writeScope").GetString());
+            p.T.Decide(once,approve);
+            var last=await p.T.Wait("action");
+            Assert.Contains("同一条命令",model.Last(4));
+            Assert.Equal("STALE",Code(()=>p.T.Decide(once,true)));
+            Assert.Contains("仅项目",last.GetProperty("writeScope").GetString());
+            p.T.Decide(last,true);
+            var snapshot=await p.T.Wait();
+            Assert.Equal(mode,snapshot.GetProperty("access").GetString());
+            Assert.Contains("写入可能被范围挡住",model.Last(5));
+            Assert.Equal(approve,File.Exists(file));
+            if (approve) Assert.Equal("one\n",File.ReadAllText(file));
+            Assert.Equal(approve ? 1 : 0,p.T.Notes("commandScope").Count(n=>n.GetProperty("code").GetString()=="Once"));
+        }
+        finally { outside.Delete(true); }
+    }
+
+    private static string StartedId(Turn turn)
+    {
+        var text=turn.Messages.Last(m=>m.Role=="tool").Content;
+        var start=text.IndexOf("resourceId=",StringComparison.Ordinal);
+        Assert.True(start>=0,text);
+        var id=text.Substring(start+11,32);
+        Assert.True(Wire.ValidId(id));
+        return id;
+    }
+
+    // S-9, R-3, R-22. A terminal tool receipt and a live background resource are different facts.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task S9_TrustedBackgroundControlAndTurnEndReapTheSameResource(bool promote)
+    {
+        const string command="echo HELLO; echo $$ > running; exec sleep 1000";
+        string? id=null;
+        var model=new Scripted(Use((ProjectTools.Run,new { command, runInBackground=!promote,timeoutSeconds=1 })),
+            turn=>{id=StartedId(turn);return Use(Run("echo next"))(turn);}, Say("完成"));
+        await using var p=new Project(model);
+        p.T.Send("启动");
+        var initial=await p.T.Wait("action");
+        Assert.Equal(!promote,initial.GetProperty("background").GetBoolean());
+        p.T.Decide(initial,true);
+        if (promote)
+        {
+            var choice=await p.T.Wait("action");
+            Assert.True(choice.GetProperty("continueInBackground").GetBoolean());
+            Assert.Equal("STALE",Code(()=>p.T.Decide(initial,true)));
+            p.T.Decide(choice,true);
+        }
+        var next=await p.T.Wait("action");
+        var task=p.T.Current;
+        var pid=await Pid(p.At("running"));
+        var request=new {session=p.T.Id,task,resourceId=id};
+        Assert.Equal("DENIED",Code(()=>p.T.Call("stopBackground",request)));
+        Assert.Equal("STALE",Code(()=>p.T.Call("stopBackground",new {session=p.T.Id,task,resourceId=Wire.Id()},true)));
+        var listed=p.T.Call("background",request,true).GetProperty("commands").EnumerateArray().Single();
+        Assert.Equal(command,listed.GetProperty("command").GetString());
+        Assert.True(listed.GetProperty("running").GetBoolean());
+        var read=p.T.Call("reattach",new {session=p.T.Id,resourceId=id,generation=1,cursor=0});
+        Assert.Contains("HELLO",read.GetProperty("delta").GetString());
+        Assert.Equal("STALE",Code(()=>p.T.Call("reattach",new {session=p.T.Id,resourceId=id,generation=2,cursor=0})));
+        if (promote) p.T.Call("stopBackground",request,true);
+        p.T.Decide(next,false);
+        await p.T.Wait();
+        await Gone(pid);
+        Assert.Equal("STOPPED",Assert.Single(p.T.Notes("commandEnd")).GetProperty("code").GetString());
+        Assert.Single(p.T.Notes("commandBackground"));
+        Assert.Equal("STALE",Code(()=>p.T.Call("background",request,true)));
+        var snapshot=p.T.Call("reattach",new {session=p.T.Id,resourceId=id,generation=1,cursor=0});
+        Assert.Equal("STOPPED",snapshot.GetProperty("completionEvidence").GetString());
+        Assert.DoesNotContain("delta",snapshot.GetRawText());
+    }
+
+    // R-22, S-9, S-41. The owner and job_output must see the same qualified hint as the receipt.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task S9_BackgroundFailureDistinguishesPossibleWriteDenial(bool outsideWrite)
+    {
+        var outside = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "outside-" + Wire.Id()));
+        try
+        {
+            var marker = Path.Combine(outside.FullName, "marker");
+            var command = outsideWrite ? "echo one > '" + marker.Replace("'", "'\\''") + "'" : "exit 1";
+            string? id = null;
+            var model = new Scripted(Use((ProjectTools.Run, new { command, runInBackground = true })),
+                turn => { id = StartedId(turn); return Use(Run("echo next"))(turn); },
+                turn => Use((ProjectTools.JobOutput, new { resourceId = id }))(turn), Say("结束"));
+            await using var p = new Project(model);
+            p.T.Send("后台");
+            p.T.Decide(await p.T.Wait("action"), true);
+            var next = await p.T.Wait("action");
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!p.T.Notes("commandEnd").Any()) await Task.Delay(50, deadline.Token);
+            var list = p.T.Call("background", new { session = p.T.Id, task = p.T.Current }, true);
+            var entry = Assert.Single(list.GetProperty("commands").EnumerateArray());
+            var expected = outsideWrite ? "失败 · 写入可能被范围挡住" : "失败";
+            Assert.Equal(expected, entry.GetProperty("status").GetString());
+            Assert.False(File.Exists(marker));
+            p.T.Decide(next, false);
+            await p.T.Wait();
+            Assert.Contains(expected + " · cursor=", model.Last(3));
+        }
+        finally { outside.Delete(true); }
+    }
+
+    [Fact]
+    public async Task S9_ModelCanReadOnlyItsTurnAndStopOneJobWithoutReplayingOutput()
+    {
+        string? id=null;
+        var model=new Scripted(Use((ProjectTools.Run,new {command="printf '开头'; echo $$ > running; exec sleep 1000",runInBackground=true})),
+            turn=>{id=StartedId(turn);return Use(Run("echo next"))(turn);},
+            turn=>Use((ProjectTools.JobOutput,new {resourceId=id}))(turn),
+            turn=>Use((ProjectTools.JobOutput,new {resourceId=id,cursor=2}))(turn),
+            turn=>Use((ProjectTools.JobKill,new {resourceId=id}))(turn),Say("结束"),
+            turn=>Use((ProjectTools.JobOutput,new {resourceId=id}))(turn),Say("旧编号不可用"));
+        await using var p=new Project(model);
+        p.T.Send("后台");
+        p.T.Decide(await p.T.Wait("action"),true);
+        var next=await p.T.Wait("action");
+        var pid=await Pid(p.At("running"));
+        p.T.Decide(next,false);
+        await p.T.Wait();
+        Assert.Contains("开头",model.Last(3));
+        Assert.Contains("cursor=2",model.Last(3));
+        Assert.DoesNotContain("开头",model.Last(4));
+        Assert.Contains("已停止",model.Last(5));
+        await Gone(pid);
+        await p.Do("再读");
+        Assert.Contains("当前回合没有",model.Last(7));
+    }
+
+    [Fact]
+    public async Task S9_BackgroundLimitRejectsBeforeStartingAndStopReapsAll()
+    {
+        Func<Turn,Completion> Start(int n)=>Use((ProjectTools.Run,new {command=$"echo $$ > pid{n}; exec sleep 1000",runInBackground=true}));
+        var model=new Scripted(Start(1),Start(2),Start(3),Start(4),Start(5),Use(Run("echo keep")),Say("结束"));
+        await using var p=new Project(model);
+        p.T.Send("测试限额");
+        for (var i=0;i<4;i++) p.T.Decide(await p.T.Wait("action"),true);
+        Assert.Equal("echo keep",(await p.T.Wait("action")).GetProperty("command").GetString());
+        Assert.Contains("最多启动四条",model.Last(5));
+        Assert.False(File.Exists(p.At("pid5")));
+        var pids=await Task.WhenAll(Enumerable.Range(1,4).Select(n=>Pid(p.At($"pid{n}"))));
+        p.T.Call("stop",new {session=p.T.Id,task=p.T.Current});
+        await p.T.Wait();
+        await Task.WhenAll(pids.Select(Gone));
+        Assert.Equal(4,p.T.Notes("commandEnd").Count());
+    }
+
+    [Fact]
+    public async Task S9_PlanDecisionCannotCloseTurnBeforeItsBackgroundProcessesExit()
+    {
+        var model=new Scripted(Use((ProjectTools.Run,new {command="echo $$ > child; exec sleep 1000",runInBackground=true})),
+            Use(Run("echo wait")), Use((ProjectPlan.Tool,new {goal="检查",criteria=new[]{"有记录"},outOfScope=Array.Empty<string>(),
+                plannedFiles=new[]{"src/app.txt"},verifyCommands=Array.Empty<string>()})),Say("完成"));
+        await using var p=new Project(model);
+        p.T.Send("做计划");
+        p.T.Decide(await p.T.Wait("action"),true);
+        await p.T.Wait("action");
+        var pid=await Pid(p.At("child"));
+        p.Mode("plan");
+        var plan=await p.T.Wait("projectPlan");
+        Assert.Equal("STOPPED",Assert.Single(p.T.Notes("commandEnd")).GetProperty("code").GetString());
+        await Gone(pid);
+        p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=plan.GetProperty("decision").GetString(),
+            approve=false,expectedKind="projectPlan",planDigest=plan.GetProperty("digest").GetString(),
+            expectedSeq=plan.GetProperty("expectedSeq").GetInt64(),permissionRevision=plan.GetProperty("permissionRevision").GetString(),
+            generation=plan.GetProperty("generation").GetInt64()},true);
+        Assert.Equal("declined",(await p.T.Wait()).GetProperty("phase").GetString());
+    }
+
+    private sealed class PausableSpace : IStorageGate
+    {
+        public volatile bool Paused;
+        public bool AllowsRequest=>!Paused;
+        public bool AllowsChange=>!Paused;
+        public bool AllowsAutomatic=>!Paused;
+        public bool Report(Exception error,string domain)=>false;
+    }
+
+    [Fact]
+    public async Task S9_PausedStorageCannotLaunchAndRevocationReapsAnActiveJob()
+    {
+        var gate=new PausableSpace();
+        var model=new Scripted(Use((ProjectTools.Run,new {command="echo $$ > child; exec sleep 1000",runInBackground=true})),
+            Use(Run("touch next")),Say("结束"));
+        await using var p=new Project(model,storage:gate);
+        p.T.Send("启动");
+        var review=await p.T.Wait("action");
+        gate.Paused=true;
+        Assert.Equal("STORAGE_PAUSED",Code(()=>p.T.Decide(review,true)));
+        Assert.False(File.Exists(p.At("child")));
+        gate.Paused=false;
+        p.T.Decide(review,true);
+        await p.T.Wait("action");
+        var pid=await Pid(p.At("child"));
+        p.T.Call("revoke",new {session=p.T.Id},true);
+        await p.T.Wait();
+        await Gone(pid);
+        Assert.False(File.Exists(p.At("next")));
+    }
+
+    [Fact]
+    public async Task S9_OverlongJobOutputPreservesBoundedCursorAndReportsMissingBytesWhenPaused()
+    {
+        var gate=new PausableSpace();
+        string? id=null;
+        var model=new Scripted(Use((ProjectTools.Run,new {command="while [ ! -f release ]; do sleep 0.05; done; head -c 4194327 /dev/zero | tr '\\000' A",runInBackground=true})),
+            turn=>{id=StartedId(turn);return Use(Run("touch next"))(turn);},
+            turn=>Use((ProjectTools.JobOutput,new {resourceId=id,cursor=4194304}))(turn),Say("结束"));
+        await using var p=new Project(model,storage:gate);
+        p.T.Send("启动");
+        p.T.Decide(await p.T.Wait("action"),true);
+        var review=await p.T.Wait("action");
+        gate.Paused=true;
+        File.WriteAllText(p.At("release"),"ready");
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!p.T.Notes("commandEnd").Any()) await Task.Delay(50,deadline.Token);
+        var receipt=p.T.Notes("commandEnd").Single().GetProperty("text").GetString();
+        Assert.Contains("23 字节未保留",receipt);
+        Assert.Contains("存储已暂停",receipt);
+        var read=p.T.Call("reattach",new {session=p.T.Id,resourceId=id,generation=1,cursor=4194304});
+        Assert.Equal(23,read.GetProperty("droppedBytes").GetInt64());
+        Assert.Equal("",read.GetProperty("delta").GetString());
+        gate.Paused=false;
+        p.T.Decide(review,false);
+        await p.T.Wait();
+        Assert.Contains("23 字节未保留",model.Last(3));
+    }
+
+    [Fact]
+    public void S9_RecoverUnknownBackgroundReceiptOnceAndNeverStartItAgain()
+    {
+        var folder=Directory.CreateTempSubdirectory("longe-recover-command-");
+        try
+        {
+            var sid=Wire.Id();
+            var task=Wire.Id();
+            var id=Wire.Id();
+            using (var journal=new Journal(folder.FullName,"signed@owner",TimeProvider.System))
+            {
+                var s=journal.Create(sid,tutorial:true);
+                journal.Append(s,new Note("accepted","试运行",task,JobState.Accepted,Wire.Id(),"fp",Model:"practice",Generation:1));
+                journal.Append(s,new Note("running",Task:task,Phase:JobState.Running,Generation:1));
+                journal.Append(s,new Note("commandBackground","sleep 10",task,Step:id,Code:"Workspace",Generation:1));
+                Assert.Equal(ResourceState.Running,s.Resources[id].State);
+            }
+            using (var next=new Journal(folder.FullName,"signed@owner",TimeProvider.System))
+            {
+                var s=next.Read(sid);
+                next.Recover(s);
+                Assert.Equal(JobState.Interrupted,s.Phase);
+                Assert.Equal(ResourceState.Unknown,s.Resources[id].State);
+                Assert.Equal("UNKNOWN",s.Resources[id].CompletionEvidence);
+                var last=s.Seq;
+                next.Recover(s);
+                Assert.Equal(last,s.Seq);
+                Assert.Single(s.Events,e=>e.Item.Kind=="commandBackground");
+                Assert.Contains("未重新启动",s.Events.Single(e=>e.Item.Kind=="commandEnd").Item.Text);
+            }
+        }
+        finally { folder.Delete(true); }
     }
 
     [Fact]
@@ -230,7 +592,7 @@ public sealed class ProjectToolsTests
         Assert.DoesNotContain(Assert.Single(model.Seen).Tools,ProjectTools.Known);
         p.Bind();
         await p.Do();
-        Assert.Equal(mode=="plan" ? ProjectTools.Readers : [..ProjectTools.Readers,..ProjectTools.Writers],
+        Assert.Equal(mode=="plan" ? ProjectTools.Readers : [..ProjectTools.Readers,..ProjectTools.Writers,ProjectTools.JobOutput,ProjectTools.JobKill],
             model.Seen[1].Tools.Where(ProjectTools.Known));
     }
 
@@ -268,7 +630,7 @@ public sealed class ProjectToolsTests
         await p.T.Wait();
         await p.Do();
         var (chosen,plain)=(model.Seen[0],model.Seen[1]);
-        Assert.Equal(mode=="plan" ? ProjectTools.Readers : [..ProjectTools.Readers,..ProjectTools.Writers],
+        Assert.Equal(mode=="plan" ? ProjectTools.Readers : [..ProjectTools.Readers,..ProjectTools.Writers,ProjectTools.JobOutput,ProjectTools.JobKill],
             chosen.Tools.Where(ProjectTools.Known));
         Assert.Equal(plain.Tools,chosen.Tools);
         // Apart from the method itself, both messages carry the same instruction word for word.

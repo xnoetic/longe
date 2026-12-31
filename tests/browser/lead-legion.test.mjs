@@ -1,0 +1,205 @@
+// M9 07/09 (#232, #233). Real-Host + real-Chromium E2E acceptance for Lead Coordinator & Legion Standing Squads.
+// - Opens #openCollab in real workbench (1024x768 light/dark, 390x844 dark, zero horizontal overflow)
+// - Verifies Lead stripped physical tool catalog & trusted pre-grant ceiling dialog
+// - Verifies stop is unavailable while no child is in flight
+// - Verifies Legion explicit rev vs #68 blindTester boundary note, read-only project scan preview,
+//   owner confirm dialog, and Journal-backed settlement table
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { chromium } from 'playwright-core'
+import { root } from '../../tools/lg/client.mjs'
+
+const report = join(root, 'artifacts/verification')
+const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && existsSync(p))
+
+const app = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+const ownerDialog = page => page.locator('dialog.ownerSheet[open]')
+const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+async function shot(page, name) {
+  const dialog = app(page).locator('#collabDialog[open]')
+  await dialog.evaluate(async element => {
+    const animations = element.getAnimations().filter(animation => animation.effect.getComputedTiming().endTime < Infinity)
+    await Promise.all(animations.map(animation => animation.finished))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  await page.screenshot({ animations: 'disabled', path: join(report, 'lead-legion-' + name + '.png') })
+}
+
+async function startHost(t, size = { width: 1024, height: 768 }) {
+  assert.ok(chrome, 'A local Chrome installation is required')
+  mkdirSync(report, { recursive: true })
+  const dir = mkdtempSync(join(tmpdir(), 'longe-ll-'))
+  const home = join(dir, 'home')
+  const ticket = join(dir, 'ticket')
+  const proj = join(dir, 'sample-repo')
+  mkdirSync(join(proj, 'build'), { recursive: true })
+  writeFileSync(join(proj, 'README.md'), '# Sample Repo\n')
+  writeFileSync(join(proj, 'build', 'verify.sh'), '#!/bin/sh\necho ok\nexit 0\n')
+  chmodSync(join(proj, 'build', 'verify.sh'), 0o755)
+  const opener = join(dir, process.platform === 'darwin' ? 'open' : 'xdg-open')
+  writeFileSync(opener, '#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
+  chmodSync(opener, 0o700)
+  const env = { ...process.env, LONGE_DEV_HOME: home, LONGE_DEV_PREBUILT: '1', LONGE_TEST_FILE: ticket, PATH: dir + ':' + process.env.PATH }
+  function run(...args) {
+    const proc = spawnSync(args[0], args.slice(1), { cwd: root, env, encoding: 'utf8', timeout: 55000 })
+    assert.equal(proc.status, 0, 'Local launcher failed: ' + proc.stdout.slice(0, 300) + proc.stderr.slice(0, 300))
+    return JSON.parse(proc.stdout).result
+  }
+  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--disable-background-networking'] })
+  const context = await browser.newContext({ locale: 'zh-CN', viewport: size })
+  context.setDefaultTimeout(20000)
+  const outside = [], errors = []
+  let origin = '', running = false
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin) return route.continue()
+    outside.push(url.protocol)
+    return route.abort()
+  })
+  context.on('page', p => p.on('pageerror', e => errors.push(e.name + ': ' + e.message.slice(0, 140))))
+  const down = () => { if (running) run('bash', 'build/local.sh', 'down'); running = false }
+  async function launch() {
+    origin = run('./desktop/Longe.command').origin
+    running = true
+    const url = readFileSync(ticket, 'utf8')
+    unlinkSync(ticket)
+    const page = await context.newPage()
+    await page.goto(url)
+    await page.locator('#layout:not([hidden])').waitFor()
+    await app(page).locator('#input').waitFor()
+    await page.locator('#newSession').waitFor()
+    return page
+  }
+  t.after(async () => {
+    try {
+      if (!t.passed) for (const p of context.pages().slice(0, 2)) await shot(p, 'failure').catch(() => {})
+      await browser.close()
+    } finally { down(); rmSync(dir, { recursive: true, force: true }) }
+  })
+  return { launch, proj, errors, outside }
+}
+
+async function bindProject(page, folderPath) {
+  const desk = app(page)
+  await desk.locator('#chooseProject:enabled').click()
+  await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '添加项目…' }).click()
+  const dlg = ownerDialog(page)
+  await dlg.waitFor()
+  await dlg.locator('input').first().fill(folderPath)
+  await button(dlg, '添加项目').click()
+  await dlg.waitFor({ state: 'hidden' })
+}
+
+async function setTheme(page, dark) {
+  await page.locator('#arrange').click()
+  await page.locator('#settingsPage').waitFor()
+  await page.locator(dark ? '#themeDark' : '#themeLight').click()
+  await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+  await app(page).locator('html[data-theme="' + (dark ? 'dark' : 'light') + '"]').waitFor()
+}
+
+test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/confirm & role boundary', async t => {
+  const env = await startHost(t, { width: 1024, height: 768 })
+  const page = await env.launch()
+  const desk = app(page)
+
+  // Bind a real local project folder so Legion scanner can inspect it read-only.
+  await bindProject(page, env.proj)
+
+  // Open Collaboration dialog (#openCollab).
+  await desk.locator('#openCollab:visible').click()
+  const dlg = desk.locator('#collabDialog[open]')
+  await dlg.waitFor()
+
+  // Verify Lead stripped physical tool catalog (5 allowed, 4 stripped).
+  await dlg.getByText('decompose', { exact: true }).waitFor()
+  const leadText = await dlg.innerText()
+  for (const okTool of ['decompose', 'dispatch', 'read_child_status', 'follow_up', 'summarize']) {
+    assert.ok(leadText.includes(okTool), `Missing Lead tool: ${okTool}`)
+  }
+  assert.ok(leadText.includes('已剥离：write_file / edit_file / run_command / git_push'))
+  assert.ok(leadText.includes('需要你介入'))
+  assert.ok(leadText.includes('已完成（有回执）'))
+  assert.ok(leadText.includes('级联中止'))
+  await shot(page, 'lead-light-1024')
+
+  // Open trusted pre-grant ceiling dialog and save AcceptEdits ceiling for "longe".
+  await desk.locator('#collabLeadConfigBtn').click()
+  const owner = ownerDialog(page)
+  await owner.waitFor()
+  await owner.getByRole('radio', { name: '允许编辑' }).click()
+  await owner.getByRole('checkbox').click()
+  await button(owner, '保存预授上限').click()
+  await owner.waitFor({ state: 'hidden' })
+  await dlg.getByText('宿主预授上限：允许编辑').waitFor()
+
+  // Verify dark mode at 1024x768 via real Settings theme toggle.
+  await desk.locator('#closeCollabDialog').click()
+  await dlg.waitFor({ state: 'hidden' })
+  await setTheme(page, true)
+  await desk.locator('#openCollab:visible').click()
+  await dlg.waitFor()
+  await dlg.getByText('宿主预授上限：允许编辑').waitFor()
+  await shot(page, 'lead-dark-1024')
+  // With nothing in flight there is nothing to stop, and stopping must not lock the session.
+  assert.equal(await desk.locator('#collabLeadStopBtn').isDisabled(), true)
+  await dlg.getByText('派发尚未接通。这里会保存权限和预算，还不会启动子线程。').waitFor()
+  await dlg.getByRole('tab', { name: 'Lead 协调者' }).press('ArrowRight')
+  await dlg.getByRole('tab', { name: 'Legion 常备小队', selected: true }).waitFor()
+  await desk.locator('#closeCollabDialog').click()
+  await dlg.waitFor({ state: 'hidden' })
+  await setTheme(page, false)
+  await desk.locator('#openCollab:visible').click()
+  await dlg.waitFor()
+
+  // Switch to Legion tab and verify explicit rev vs #68 blindTester boundary note.
+  await desk.locator('#collabTab-legion').click()
+  await dlg.getByText('不等同于 #68「不见 diff、只从用户入口实测」的独立盲测体验者').waitFor()
+  await shot(page, 'legion-light-1024')
+
+  // Open trusted Legion scan preview -> confirm dialog -> confirm squad.
+  await desk.locator('#collabLegionConfigBtn').click()
+  await owner.waitFor()
+  await owner.getByRole('heading', { name: 'Legion 常备小队扫描预览与确认' }).waitFor()
+  const scanText = await owner.innerText()
+  assert.ok(scanText.includes('build'), 'Scanner should detect project directory')
+  await owner.locator('textarea, input[type="text"]').nth(5).waitFor()
+  await owner.getByRole('checkbox').click()
+  await button(owner, '确认并启用小队').click()
+  await owner.waitFor({ state: 'hidden' })
+  await dlg.locator('.clbRoleVal').filter({ hasText: 'longe' }).first().waitFor()
+
+  // CA-46. The project has no registered worktree, so execution is unavailable.
+  await desk.locator('#collabLegionVerifyBtn').click()
+  await owner.getByText('当前项目没有可用的托管工作树。请先准备隔离工作树。').waitFor()
+  assert.equal(await owner.getByRole('button', { name: '执行宿主客观验收' }).count(), 0)
+  await button(owner, '取消').click()
+  await owner.waitFor({ state: 'hidden' })
+
+  // Narrow mobile viewport (390x844 dark): verify zero horizontal overflow inside dialog.
+  await desk.locator('#closeCollabDialog').click()
+  await dlg.waitFor({ state: 'hidden' })
+  await setTheme(page, true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await desk.locator('#openCollab:visible').click()
+  await dlg.waitFor()
+  await desk.locator('#collabTab-legion').click()
+  await dlg.locator('.clbRoleVal').filter({ hasText: 'longe' }).first().waitFor()
+  const overflow = await desk.locator('#collabDialogBody').evaluate(el => el.scrollWidth - el.clientWidth)
+  assert.ok(overflow <= 2, `Horizontal overflow at 390px: ${overflow}px`)
+  await shot(page, 'legion-dark-390')
+
+  // Close collab dialog cleanly.
+  await desk.locator('#closeCollabDialog').click()
+  await dlg.waitFor({ state: 'hidden' })
+
+  assert.deepEqual(env.errors, [])
+  assert.deepEqual(env.outside, [])
+})

@@ -472,13 +472,16 @@ function renderConnection() {
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null,
   layoutNav:'left',layoutSide:'right',layoutNavWidth:null,layoutSideWidth:360,layoutSideHeight:330,layoutRail:true,layoutTabs:true,rightPanelWidth:0,
-  deskStyle:'lacquer',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe'}
+  deskStyle:'lacquer',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe',
+  repeatedCallThreshold:20,reasoningLoopMinSpan:4000,runawayArgsWindow:16384,streamIdleTimeoutSeconds:60,streamAbsoluteTimeoutMinutes:60}
 // R-63. Paint immediately, but only a Host acknowledgement can replace this fallback.
 let confirmedPreferences = preferences
 // The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
-// Neither do the marks of reminders the owner turned down (R-50) or host window geometry (R-63).
+// Neither do the marks of reminders the owner turned down (R-50), host window geometry (R-63),
+// nor host runtime guard thresholds (D-108).
 const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,deskPassed:_marks,
   layoutNav:_ln,layoutSide:_ls,layoutNavWidth:_lnw,layoutSideWidth:_lsw,layoutSideHeight:_lsh,layoutRail:_lr,layoutTabs:_lt,rightPanelWidth:_rpw,
+  repeatedCallThreshold:_g1,reasoningLoopMinSpan:_g2,runawayArgsWindow:_g3,streamIdleTimeoutSeconds:_g4,streamAbsoluteTimeoutMinutes:_g5,
   ...rest}=preferences;return rest}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
@@ -889,7 +892,12 @@ function applyPreferences(value) {
     layoutSideHeight:Number.isInteger(value.layoutSideHeight)?value.layoutSideHeight:330,
     layoutRail:value.layoutRail!==false,
     layoutTabs:value.layoutTabs!==false,
-    rightPanelWidth:Number.isInteger(value.rightPanelWidth)?value.rightPanelWidth:0
+    rightPanelWidth:Number.isInteger(value.rightPanelWidth)?value.rightPanelWidth:0,
+    repeatedCallThreshold:Number.isInteger(value.repeatedCallThreshold)?Math.max(20,value.repeatedCallThreshold):20,
+    reasoningLoopMinSpan:Number.isInteger(value.reasoningLoopMinSpan)?Math.max(4000,value.reasoningLoopMinSpan):4000,
+    runawayArgsWindow:Number.isInteger(value.runawayArgsWindow)?Math.max(16384,value.runawayArgsWindow):16384,
+    streamIdleTimeoutSeconds:Number.isInteger(value.streamIdleTimeoutSeconds)?value.streamIdleTimeoutSeconds:60,
+    streamAbsoluteTimeoutMinutes:Number.isInteger(value.streamAbsoluteTimeoutMinutes)?value.streamAbsoluteTimeoutMinutes:60
   }
   workspace.applyPreferences(preferences)
   rightPanel.setWidth(preferences.rightPanelWidth)
@@ -1256,6 +1264,27 @@ function savePreferences(patch) {
 
 // R-31, R-36. Application pages here that open or want interfaces share one connection.
 const wiring = createWiring({ session: () => token, ended: () => connection.ended || !token, changed: () => { if (!isDetachedWindow) wirings.soon() } })
+// M5 #135, R-90..R-93. Cached read-only ownership snapshot of the three workbench modules.
+let workbenchModules = { available: false, moduleEpoch: 0, modules: [] }
+async function refreshWorkbenchModules() {
+  if (isDetachedWindow || connection.ended) return workbenchModules
+  if (!homeApp()) {
+    if (workbenchModules.available || workbenchModules.modules.length) {
+      workbenchModules = { available: false, moduleEpoch: 0, modules: [] }
+      settingsPage?.sync({ reason: 'state' })
+    }
+    return workbenchModules
+  }
+  try {
+    const next = await api('workbench/modules')
+    if (homeApp() && next?.moduleEpoch >= workbenchModules.moduleEpoch && Array.isArray(next.modules)) workbenchModules = next
+  } catch (error) {
+    if (error.code === 'UNAUTHORIZED') throw error
+  }
+  settingsPage?.sync({ reason: 'state' })
+  return workbenchModules
+}
+
 // S-28 to S-38. The owner's side: what is wired, why it does not work now, and every decision about it.
 const wirings = createWirings({ api, node, button, icon, rows, modal, close, notice, report, message, permissions,
   publisherOf: fingerprint => publisherOf(fingerprint),
@@ -1264,9 +1293,10 @@ const wirings = createWirings({ api, node, button, icon, rows, modal, close, not
   isBusy, isPaused: () => storage.paused, isUnavailable: () => connection.unavailable,
   isEnded: () => connection.ended,
   isFree: () => !connection.ended && !el('modal').open && !isBusy(),
-  announce: () => changes.postMessage('changed'),
+  announce: () => { changes.postMessage('changed'); notifyWiringChanged() },
   onChange() {
     if (current === 'library' && !connection.ended && snapshot) renderWirings()
+    refreshWorkbenchModules().catch(() => {})
     settingsPage?.sync({reason:'state'})
   },
   async exclusive(work) {
@@ -1294,7 +1324,7 @@ function renderWirings() {
 }
 // R-38 to R-43. An application's background program: how it stands, one more try, and its files.
 const appWorkers = createAppWorkers({ api, node, button, icon, notice, report, message, save, refresh,
-  announce: () => changes.postMessage('changed'), isEnded: () => connection.ended, isUnavailable: () => connection.unavailable,
+  announce: () => { changes.postMessage('changed'); notifyWiringChanged() }, isEnded: () => connection.ended, isUnavailable: () => connection.unavailable,
   opened: key => detailView?.key === key && el('modal').open, redraw: () => refreshDetail() })
 // S-26, S-27. Settings, the library and the workbench all show this one snapshot.
 const storage = createStorage({
@@ -1337,6 +1367,7 @@ if (!isDetachedWindow) {
 
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
+  getCommandEnvironment:()=>api('command-environment'),
   isEnded:()=>connection.ended,
   isUnavailable:()=>connection.unavailable,
   getSnapshot:()=>snapshot,
@@ -1402,6 +1433,26 @@ const settingsPage=createSettingsPage({
     const lease=usageLease()
     if (!lease) return null
     return { leaseKey:`${lease.key}:${lease.generation}`, call:callUsage }
+  },
+  getWorkbenchModule:kind=>workbenchModules.modules?.find(m=>m.kind===kind) || null,
+  openAppByKey:key=>{
+    const app=snapshot?.applications?.find(a=>a.key===key)
+    if (app) return openApp(app).catch(report)
+  },
+  openModuleView:async ({kind,providerKey,hostAppKey,consentSerial})=>{
+    const openedView=await api('views',{appKey:providerKey,objectKind:'module',objectId:kind,hostAppKey,consentSerial})
+    const viewId=openedView.view.viewId
+    try {
+      await api('views/'+encodeURIComponent(viewId)+'/attach',{})
+      const page=await api('open/'+encodeURIComponent(providerKey))
+      return { viewId, html:moduleDocument(page.html), version:page.version }
+    } catch (error) {
+      await api('views/'+encodeURIComponent(viewId)+'/close',{reason:'window_closed'}).catch(()=>{})
+      throw error
+    }
+  },
+  closeModuleView:viewId=>{
+    if (viewId && !connection.ended) api('views/'+encodeURIComponent(viewId)+'/close',{reason:'window_closed'}).catch(()=>{})
   },
   activateUsagePolling:()=>{
     usageActivated=true
@@ -1508,7 +1559,10 @@ const settingsPage=createSettingsPage({
   },
   refreshState:()=>refresh().catch(report),
   onOpenChange:(open,tab)=>{
-    if (open) hideRailTooltip()
+    if (open) {
+      hideRailTooltip()
+      if (tab !== 'help') refreshWorkbenchModules().catch(()=>{})
+    }
     el('openSettings').setAttribute('aria-expanded',String(open && tab!=='appearance' && tab!=='usage'))
     el('arrange').setAttribute('aria-expanded',String(open && tab==='appearance'))
     el('openUsage').setAttribute('aria-expanded',String(open && tab==='usage'))
@@ -1991,17 +2045,28 @@ function networkList(destinations) {
     meta.append('路径前缀 ',node('span',(dest.paths || []).join('、'),'mono'),
       ' · 方法 ',node('span',(dest.methods || []).join('、'),'mono'))
     body.append(head,meta)
+    if (Array.isArray(dest.requiresConfirmation) && dest.requiresConfirmation.length) {
+      head.append(node('span','含要确认路径','tag'))
+      const confMeta = node('div',null,'relationMeta')
+      confMeta.append('需受信确认 ',node('span',dest.requiresConfirmation.map(r => `${(r.methods || []).join('/')} ${r.path}`).join('；'),'mono'))
+      body.append(confMeta)
+    }
+    if (Array.isArray(dest.confirmNotice) && dest.confirmNotice.length) {
+      const noticeMeta = node('div',null,'relationMeta')
+      noticeMeta.append('发布须知：',dest.confirmNotice.join(' '))
+      body.append(noticeMeta)
+    }
     line.append(body)
     list.append(line)
   }
   return list
 }
-// R-78. Prominent upgrade/replace network widening diff requiring explicit user reconfirmation.
+// R-78, R-95. Prominent upgrade/replace network widening diff requiring explicit user reconfirmation.
 function networkWideningNote(widening) {
   const box = node('div',null,'flagNote')
   const copy = node('div')
   copy.append(node('strong','联网范围变宽，需要重新确认'),
-    node('p','新版本扩大了联网目的地、路径前缀或请求方法。取消不会改变正在运行的旧版本。'))
+    node('p','新版本扩大了联网目的地、路径前缀或请求方法，或放宽了需确认路径规则。取消不会改变正在运行的旧版本。'))
   const items = node('ul',null,'points')
   for (const d of widening.addedDestinations || []) {
     items.append(node('li','新增目的地 '+d.origin+'（'+d.id+'；路径 '+(d.paths || []).join('、')+'；方法 '+(d.methods || []).join('、')+'）'))
@@ -2011,6 +2076,9 @@ function networkWideningNote(widening) {
   }
   for (const m of widening.addedMethods || []) {
     items.append(node('li','新增请求方法 '+m.origin+'（'+m.destinationId+'）：'+(m.addedMethods || []).join('、')))
+  }
+  for (const w of widening.weakenedConfirmations || []) {
+    items.append(node('li','移除了需确认路径保护 '+w.origin+'（'+w.destinationId+'）：'+(w.removedOrWeakened || []).map(r => `${(r.methods || []).join('/')} ${r.path}`).join('；')))
   }
   if (items.childNodes.length) copy.append(items)
   box.append(icon('alert'),copy)
@@ -2301,12 +2369,17 @@ async function scoped(target,payload,data) {
   }
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
-    if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview'].includes(op)) throw failure('DENIED')
+    if (op==='usage') {
+      if (!valid || target!==homePage() || target.pane.hidden || document.querySelector('dialog[open]')) throw failure('DENIED')
+      settingsPage.open('usage', { trigger: el('openUsage') })
+      return true
+    }
+    if ((!valid && op!=='taskBoardAuth') || target.pane.hidden || document.querySelector('dialog[open]') ||
+        !['agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       openModelsCentre:({focus,register})=>settingsPage.openModelsAuthority({focus,register}),
-      snapshot:(after=0)=>request('service','snapshot',{session,after}),
+      snapshot:op==='taskBoardAuth' ? ()=>request('service','taskBoard',{action:'snapshot'}) : (after=0)=>request('service','snapshot',{session,after}),
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
       onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
     if (live() && !['export','material','file'].includes(op)) changes.postMessage('sessions')
@@ -2316,10 +2389,10 @@ async function scoped(target,payload,data) {
     }
     return result
   }
-  if (data.operation!=='service' || (!valid && !['list','search','skills','organization','memoryList','memorySave','memoryDelete','memoryMaintain'].includes(op))) throw failure('DENIED')
+  if (data.operation!=='service' || (!valid && !['list','search','skills','organization','memoryList','memorySave','memoryDelete','memoryMaintain','taskBoard'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','organization','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','materialCard','resourceState','resourceWriteState','noteReferences','skills','files','find','coldReviewStop','attributeDeviation','triageColdReview','memoryList','memorySave','memoryDelete','memoryMaintain'].includes(op))
+  if (!['list','search','organize','organization','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','steer','void','stop','answer','output','compress','reconcile','reattach','materialCard','resourceState','resourceWriteState','noteReferences','skills','files','find','coldReviewStop','attributeDeviation','triageColdReview','memoryList','memorySave','memoryDelete','memoryMaintain','taskBoard','leadState','legionState'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -2353,7 +2426,8 @@ async function scoped(target,payload,data) {
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
         renderNavigation()
-      } else if (['create','draft','attach','detach','erase','submit','fork','organize','organization','answer'].includes(op)) {
+      } else if (['create','draft','attach','detach','erase','submit','steer','fork','organize','organization','answer','taskBoard'].includes(op)) {
+        if (op==='taskBoard' && input?.action==='snapshot') return result
         changes.postMessage('sessions')
       } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
@@ -2382,8 +2456,15 @@ async function scoped(target,payload,data) {
   }
 }
 
-function applicationDocument(html,nonce,checking,startNew=false,workbench=false) {
-  const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+const applicationPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">`
+// D-71 point 8, R-93. A module view gets the same policy as any application page and no bridge to the Host.
+function moduleDocument(html) {
+  return '<!doctype html><meta charset="utf-8">' + applicationPolicy +
+    `<script>document.documentElement.dataset.theme='${dark ? 'dark' : 'light'}'</script>` + html.replace(/<!doctype html>/i,'')
+}
+
+function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='') {
+  const bridge = `${applicationPolicy}
     <script>(() => {
       document.documentElement.dataset.theme = '${dark ? 'dark' : 'light'}'
       const pending = new Map()
@@ -2413,6 +2494,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
+            if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
             if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
@@ -2482,6 +2564,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
       document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
+        identity:${JSON.stringify(checking ? '' : (identity || ''))},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
         chatWidth:'${preferences.chatWidth==='wide'?'wide':'standard'}',
         service:(operation,input={})=>call('service',operation,input),
@@ -2495,6 +2578,16 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         openProvider:key=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ openProvider:key }) }) },
         // M15 #332. Asks the trusted Host window to open the explicit cross-identity Shiye migration dialog.
         openShiyeMigration:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ openShiyeMigration:true }) }) },
+        // M15 #339 Part 2. Host-trusted manuscript typeset status, consent, revoke & file-based relay.
+        typesetStatus:manuscriptId=>call('typesetStatus',{manuscriptId}),
+        typesetManuscript:manuscriptId=>call('typesetManuscript',{manuscriptId}),
+        revokeTypesetConsent:manuscriptId=>call('revokeTypesetConsent',{manuscriptId}),
+        openTypesetSetup:(manuscriptId,mode='all')=>call('typesetSetup',{manuscriptId,mode}),
+        // M15 #340. Host-trusted external publish confirmation, unknown-outcome reconcile, group change & withdraw (never exposed to Agent).
+        publishManuscript:(manuscriptId,action='submit_and_publish')=>call('publishManuscript',{manuscriptId,action}),
+        reconcilePublish:manuscriptId=>call('reconcilePublish',{manuscriptId}),
+        changePublishGroups:manuscriptId=>call('changePublishGroups',{manuscriptId}),
+        withdrawPublish:manuscriptId=>call('withdrawPublish',{manuscriptId}),
         // M15 #333. User-triggered one-click capture of one Workbench Q&A answer into Shiye Notes via trusted Host flow.
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
@@ -3155,8 +3248,11 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       // would land in the conversation. Enter there sends the draft.
       if (data?.focus === true) {
         if (target === homePage() && target === active && !target.expired && !settingsPage?.openState && !document.querySelector('dialog[open],:popover-open') &&
-            !document.activeElement?.closest('input,textarea,[contenteditable],#projectPanel') && !railKeys.held)
+            !document.activeElement?.closest('input,textarea,[contenteditable],#projectPanel') && !railKeys.held) {
+          // Move focus to the frame synchronously so a late focus message cannot steal focus back from the rail (#147).
+          target.pane.querySelector('iframe')?.focus({preventScroll:true})
           target.port.postMessage({selection:{action:'focus'}})
+        }
         return
       }
       if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {
@@ -3167,7 +3263,15 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (target.expired) return
-      const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
+      const reply = result => {
+        if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result })
+        if (data?.operation === 'wiring' && data?.text?.interface === 'longe.note.capture@1' &&
+            result?.value && (result.value.status === 'created' || result.value.status === 'updated')) {
+          const shiyeApp = snapshot?.applications?.find(a => a.id === 'ai.longe.shiye' && snapshot?.bundled?.some(b => b.key === a.key))
+          const shiyePage = shiyeApp ? [...pages].find(p => p.key === shiyeApp.key && !p.expired) : null
+          shiyePage?.port?.postMessage({ noteCaptured: { pointer: result.value.pointer, passive: true } })
+        }
+      }
       if (data?.operation==='wiring' && data.text?.interface==='ai.longe.workbench.ask@1' &&
           data.text.operation==='offer' && !data.revision && app.id==='ai.dengxia.reader' &&
           (target===active || target===companion) && userActed()) {
@@ -3216,6 +3320,56 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           return reply({error:'BAD_INPUT'})
         try { reply({value:await handleNoteCapture(session,answerSeq)}) }
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+        return
+      }
+      if (operation==='typesetStatus' || operation==='typesetManuscript' || operation==='revokeTypesetConsent' || operation==='typesetSetup') {
+        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isWorkbench = target === homePage()
+        if (target.expired || (!isBundledShiye && !isWorkbench)) return reply({error:'DENIED'})
+        const manuscriptId = data.text?.manuscriptId
+        if (typeof manuscriptId !== 'string' || !/^ms_[A-Za-z0-9_-]{1,76}$/.test(manuscriptId))
+          return reply({error:'BAD_INPUT'})
+        if (operation === 'typesetStatus') {
+          try { reply({value:await api('shiye/typeset/status', { manuscriptId })}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', detail:message(e.code || 'UNAVAILABLE')}) }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        try {
+          if (operation === 'typesetSetup') {
+            reply({value:await handleTypesetSetup(manuscriptId, data.text?.mode || 'all')})
+          } else if (operation === 'revokeTypesetConsent') {
+            reply({value:await handleRevokeTypesetConsent(manuscriptId)})
+          } else {
+            if (!isBundledShiye) return reply({error:'DENIED'})
+            reply({value:await handleTypesetManuscript(manuscriptId)})
+          }
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE', detail:message(e.code || 'UNAVAILABLE')})
+        }
+        return
+      }
+      if (operation==='publishManuscript' || operation==='reconcilePublish' || operation==='changePublishGroups' || operation==='withdrawPublish') {
+        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
+        const manuscriptId = data.text?.manuscriptId
+        if (typeof manuscriptId !== 'string' || !/^ms_[A-Za-z0-9_-]{1,76}$/.test(manuscriptId))
+          return reply({error:'BAD_INPUT'})
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        try {
+          if (operation === 'publishManuscript') {
+            const action = data.text?.action === 'publish_only' ? 'publish_only' : 'submit_and_publish'
+            reply({value:await handlePublishManuscript(manuscriptId, action)})
+          } else if (operation === 'reconcilePublish') {
+            reply({value:await handleReconcilePublish(manuscriptId)})
+          } else if (operation === 'changePublishGroups') {
+            reply({value:await handleChangePublishGroups(manuscriptId)})
+          } else {
+            reply({value:await handleWithdrawPublish(manuscriptId)})
+          }
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')})
+        }
         return
       }
       if (operation==='openReference') {
@@ -3301,7 +3455,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     target.port?.close()
     target.port = null
   })
-  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key)
+  const selfIdentity = app.id && app.installation?.fingerprint ? app.id + '@' + app.installation.fingerprint : ''
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity)
   pane.append(banner,frame)
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
@@ -3403,6 +3558,11 @@ el('pagesMenu').addEventListener('toggle',() => {
 })
 // State changes require a fresh read, even if an earlier probe is in flight.
 function refresh() { return connection.refresh(true) }
+function notifyWiringChanged() {
+  for (const page of pages) {
+    if (!page.expired && page.port && page.wiring) page.port.postMessage({ wiringChanged: true })
+  }
+}
 function acceptState(data) {
   snapshot = data
   const live = outstanding()
@@ -3411,6 +3571,10 @@ function acceptState(data) {
   }
   expirePages()
   wirings.outdated()
+  notifyWiringChanged()
+  // R-93. Another window can revoke a module while Settings covers the workbench.
+  if (settingsPage?.openState && ['providers', 'usage'].includes(settingsPage.activeTab))
+    refreshWorkbenchModules().catch(() => {})
   // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh.
   if (settingsPage?.openState && settingsPage.activeTab === 'accounts') readAccounts().catch(() => {})
   draw()
@@ -3627,6 +3791,548 @@ async function openShiyeMigrationModal(callerPage = null) {
   }
   content.push(outcomeBox)
   modal('搬运旧拾页笔记', content, [button('关闭', close, 'secondary')])
+}
+
+function notifyPagesTypesetChanged(manuscriptId) {
+  for (const p of pages) {
+    if (!p.expired) p.port?.postMessage({ typesetChanged: { manuscriptId } })
+  }
+}
+
+// M15-11 (#339 Part 2), Shiye R-21, Workbench R-65. Trusted Host dialogs for Dengxia account login
+// and per-manuscript typeset consent (strictly independent of model egress, never authorizes publish).
+function promptAccountConnectModal(status) {
+  return new Promise(resolve => {
+    let settled = false
+    let pollTimer = null
+    let activeLoginId = null
+    const finish = result => {
+      if (settled) return
+      settled = true
+      el('modal').removeEventListener('close', dismissed)
+      if (pollTimer) clearInterval(pollTimer)
+      close()
+      resolve(result)
+    }
+    // Escape and the close button end the request too. A close event left over from the dialog before
+    // this one arrives while this one is open.
+    const dismissed = () => {
+      if (el('modal').open) return
+      if (activeLoginId) void cancelAccountLogin(activeLoginId).catch(() => {})
+      finish({ ok: false, cancelled: true, status })
+    }
+    const statusLine = node('p', status.blockingMessage || '请先登录并连接灯下账户，才能进行书稿试排。', 'note')
+    const detail = rows([
+      ['身份提供方', status.issuer || 'https://id.xnoetic.com'],
+      ['试排目的地', status.destinationOrigin || 'https://dengxia.ai'],
+      ['申请范围', 'dengxia:works（仅用于书稿试排，不替你发布）']
+    ])
+    const startBtn = button(status.accountSignedIn ? '确认连接灯下账户' : '登录并连接灯下账户', async () => {
+      startBtn.disabled = true
+      statusLine.textContent = status.accountSignedIn ? '正在确认账户连接…' : '已打开系统浏览器登录，请在浏览器完成登录…'
+      try {
+        const started = await connectAccount(status.shiyeKey, status.accountSlotId)
+        if (started.phase === 'completed') {
+          const next = await api('shiye/typeset/status', { manuscriptId: status.manuscriptId })
+          finish({ ok: true, status: next })
+          return
+        }
+        activeLoginId = started.loginId
+        pollTimer = setInterval(async () => {
+          if (!activeLoginId || settled) return
+          try {
+            const poll = await pollAccountLogin(activeLoginId)
+            if (poll.phase === 'completed') {
+              await readAccounts()
+              notifyPagesAccountChanged()
+              const next = await api('shiye/typeset/status', { manuscriptId: status.manuscriptId })
+              finish({ ok: true, status: next })
+            } else if (poll.phase === 'failed' || poll.phase === 'cancelled' || poll.phase === 'timeout') {
+              clearInterval(pollTimer); pollTimer = null
+              activeLoginId = null
+              statusLine.textContent = poll.phase === 'cancelled' ? '已取消登录。' : '登录未完成，请重试。'
+              startBtn.disabled = false
+            }
+          } catch { /* wait next tick */ }
+        }, 250)
+      } catch (err) {
+        statusLine.textContent = message(err.code) || '无法启动登录，请重试。'
+        startBtn.disabled = false
+      }
+    }, 'primary')
+    const cancelBtn = button('取消', async () => {
+      if (activeLoginId) {
+        try { await cancelAccountLogin(activeLoginId) } catch {}
+      }
+      finish({ ok: false, cancelled: true, status })
+    }, 'secondary')
+    modal('连接灯下账户', [detail, statusLine], [cancelBtn, startBtn])
+    el('modal').addEventListener('close', dismissed)
+  })
+}
+
+function promptManuscriptTypesetConsentModal(status) {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      el('modal').removeEventListener('close', dismissed)
+      close()
+      resolve(result)
+    }
+    const dismissed = () => { if (!el('modal').open) finish({ ok: false, cancelled: true, status }) }
+    const detail = rows([
+      ['书稿编号', status.manuscriptId],
+      ['试排目的地', `${status.destinationOrigin || 'https://dengxia.ai'}（格式说明与试排检查）`],
+      ['登录账户', status.accountDisplayName || status.accountSubject || status.issuer || '灯下账户']
+    ])
+    const warn = node('p', '确认后，本机拾页只把这份书稿经 Longe 宿主发往灯下试排；绝不替你发布，也与发往模型的外发授权互相独立。换账户、换目的地或收回同意后会重新询问。', 'note')
+    const okBtn = button('同意试排', async () => {
+      okBtn.disabled = true
+      try {
+        const next = await api('shiye/typeset/consent', { manuscriptId: status.manuscriptId })
+        notifyPagesTypesetChanged(status.manuscriptId)
+        finish({ ok: true, status: next })
+      } catch (err) {
+        warn.textContent = message(err.code) || '保存试排同意失败。'
+        okBtn.disabled = false
+      }
+    }, 'primary')
+    const cancelBtn = button('取消', () => finish({ ok: false, cancelled: true, status }), 'secondary')
+    modal('把这份书稿发到灯下试排', [detail, warn], [cancelBtn, okBtn])
+    el('modal').addEventListener('close', dismissed)
+  })
+}
+
+async function handleTypesetSetup(manuscriptId, mode = 'all') {
+  let status = await api('shiye/typeset/status', { manuscriptId })
+  if (status.shiyeState !== 'active') return { ok: false, status }
+  if ((!status.accountSignedIn || !status.accountSlotConsented) && mode !== 'consent') {
+    const loginRes = await promptAccountConnectModal(status)
+    if (!loginRes.ok) return { ok: false, cancelled: true, status: loginRes.status || status }
+    status = loginRes.status
+  }
+  if (mode === 'login') return { ok: status.accountSignedIn && status.accountSlotConsented, status }
+  if (status.accountSignedIn && status.accountSlotConsented && !status.manuscriptConsented) {
+    const consentRes = await promptManuscriptTypesetConsentModal(status)
+    if (!consentRes.ok) return { ok: false, cancelled: true, status: consentRes.status || status }
+    status = consentRes.status
+  }
+  return { ok: !!status.ready, status }
+}
+
+async function handleTypesetManuscript(manuscriptId) {
+  let status = await api('shiye/typeset/status', { manuscriptId })
+  if (!status.ready) {
+    const setup = await handleTypesetSetup(manuscriptId, 'all')
+    if (!setup.ok) return { ok: false, cancelled: !!setup.cancelled, status: setup.status }
+    status = setup.status
+  }
+  const result = await api('shiye/typeset', { manuscriptId })
+  const nextStatus = await api('shiye/typeset/status', { manuscriptId })
+  notifyPagesTypesetChanged(manuscriptId)
+  return { ok: true, result, status: nextStatus }
+}
+
+async function handleRevokeTypesetConsent(manuscriptId) {
+  const nextStatus = await api('shiye/typeset/revoke', { manuscriptId })
+  notifyPagesTypesetChanged(manuscriptId)
+  return { ok: true, status: nextStatus }
+}
+
+// M15-12 / M15-13 (#340), Host R-95..R-97, Shiye R-23..R-24. Generic Host-trusted external publish confirmation,
+// live remote group picker, verbatim manifest notice acknowledgement, edit-while-open reconfirm,
+// unknown-outcome read-only reconciliation, group change, and withdraw dialogs.
+function notifyPagesPublishChanged(manuscriptId) {
+  for (const p of pages) {
+    if (!p.expired) p.port?.postMessage({ publishChanged: { manuscriptId } })
+  }
+}
+
+function promptUnknownPublishModal(preflight) {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      el('modal').removeEventListener('close', dismissed)
+      close()
+      resolve(result)
+    }
+    const dismissed = () => { if (!el('modal').open) finish({ ok: false, cancelled: true }) }
+    const stageText = preflight.unknownStage === 'publish' ? '上架请求' : '提交书稿'
+    const box = node('div', null, 'flagNote')
+    const copy = node('div')
+    copy.append(
+      node('strong', `上次${stageText}没有得到明确答复，结果不明`),
+      node('p', 'Longe 已阻止自动重发，避免产生重复版本。请先查询远端真实状态，再决定继续上架或重新确认。')
+    )
+    box.append(icon('alert'), copy)
+    const statusLine = node('p', '', 'note')
+    const queryBtn = button('查询远端状态', async () => {
+      queryBtn.disabled = true
+      statusLine.textContent = '正在向远端只读查询当前状态…'
+      try {
+        const reconciled = await api('publish/reconcile', { manuscriptId: preflight.manuscriptId })
+        notifyPagesPublishChanged(preflight.manuscriptId)
+        finish({ ok: true, reconciled })
+      } catch (err) {
+        statusLine.textContent = (typeof err.info === 'string' && err.info) || message(err.code) || '查询远端状态失败，请确认网络恢复后再试。'
+        queryBtn.disabled = false
+      }
+    }, 'primary')
+    const cancelBtn = button('关闭', () => finish({ ok: false, cancelled: true }), 'secondary')
+    modal('查询远端发布状态', [box, statusLine], [cancelBtn, queryBtn])
+    el('modal').addEventListener('close', dismissed)
+  })
+}
+
+function promptExternalPublishConfirmModal(preflight) {
+  return new Promise(resolve => {
+    let settled = false
+    let consumedOrSent = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      el('modal').removeEventListener('close', dismissed)
+      if (!consumedOrSent && preflight.ticketId) {
+        void api('publish/cancel', { ticketId: preflight.ticketId }).catch(() => {})
+      }
+      close()
+      resolve(result)
+    }
+    // Closing the window does not take back a request already sent, and a refusal already shown is not a cancellation.
+    let inFlight = false
+    let failure = ''
+    const dismissal = () => inFlight ? { ok: false, background: true }
+      : failure ? { ok: false, failed: true, detail: failure } : { ok: false, cancelled: true }
+    const dismissed = () => { if (!el('modal').open) finish(dismissal()) }
+
+    const modelTotal = preflight.totalParagraphs || 0
+    const modelInvolved = (preflight.modelParagraphs || 0) + (preflight.modelEditedParagraphs || 0)
+    const ratioPct = Math.round((preflight.modelRatio || 0) * 100)
+    const modelSummary = modelTotal === 0
+      ? '无段落'
+      : `共 ${modelTotal} 段：模型写 ${preflight.modelParagraphs || 0} 段、模型写经人修改 ${preflight.modelEditedParagraphs || 0} 段（模型参与 ${modelInvolved} 段，占比 ${ratioPct}%）`
+
+    const summaryRows = [
+      ['书名', preflight.title || '未命名书稿'],
+      ['署名', preflight.byline || '未填'],
+      ['卷数与字数', `${preflight.volumeCount} 卷 · ${preflight.totalChars} 字`],
+      ['目标站点', `${preflight.destinationOrigin}（${preflight.destinationId}）`],
+      ['登录账户', preflight.accountDisplayName || preflight.accountSubject || preflight.issuer],
+      ['模型写作占比', modelSummary],
+      ['书稿摘要', (preflight.manuscriptDigest || '').slice(0, 16) + '…']
+    ]
+    if (preflight.existingWorkId) {
+      summaryRows.push(['已有远端编号', `${preflight.existingWorkId}（当前第 ${preflight.existingVersion || 1} 版）`])
+    }
+    const detail = rows(summaryRows)
+
+    // Live groups checkboxes (fetched fresh from remote, never cached or inferred directLive)
+    const groupSection = node('fieldset', null, 'publishSection')
+    groupSection.append(node('legend', '发布到以下分组（实时从远端读取，是否需要审核以远端回执为准）'))
+    const groupList = node('div', null, 'publishCheckList')
+    const defaultIds = new Set(
+      (preflight.existingGroupIds && preflight.existingGroupIds.length)
+        ? preflight.existingGroupIds
+        : (preflight.groups && preflight.groups.length ? [preflight.groups[0].id] : [])
+    )
+    const groupBoxes = []
+    for (const g of preflight.groups || []) {
+      const lbl = node('label', null, 'publishCheckRow')
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.value = String(g.id)
+      cb.checked = defaultIds.has(g.id)
+      cb.dataset.groupId = String(g.id)
+      lbl.append(cb, node('span', g.name))
+      groupBoxes.push(cb)
+      groupList.append(lbl)
+    }
+    groupSection.append(groupList)
+
+    // Verbatim manifest confirmNotice
+    const notices = Array.isArray(preflight.notice) ? preflight.notice : []
+    let noticeCb = null
+    const content = [detail, groupSection]
+    if (notices.length > 0) {
+      const noticeBox = node('div', null, 'publishNoticeBox')
+      noticeBox.append(node('strong', '发布须知'))
+      const ul = node('ul', null, 'points')
+      for (const line of notices) ul.append(node('li', line))
+      noticeBox.append(ul)
+      const ackLbl = node('label', null, 'publishCheckRow publishNoticeAck')
+      noticeCb = document.createElement('input')
+      noticeCb.type = 'checkbox'
+      noticeCb.id = 'publishNoticeCheck'
+      ackLbl.append(noticeCb, node('span', '我已阅读并确认以上发布须知'))
+      noticeBox.append(ackLbl)
+      content.push(noticeBox)
+    }
+
+    const feedbackBox = node('div', null, 'publishFeedback')
+    feedbackBox.hidden = true
+    content.push(feedbackBox)
+
+    const isPublishOnly = preflight.action === 'publish_only'
+    const submitBtn = button(isPublishOnly ? '确认补办上架' : '确认发布', async () => {
+      const chosen = groupBoxes.filter(c => c.checked).map(c => Number(c.value))
+      if (!chosen.length) return
+      submitBtn.disabled = true
+      cancelBtn.disabled = true
+      feedbackBox.hidden = false
+      feedbackBox.className = 'publishFeedback'
+      feedbackBox.textContent = isPublishOnly ? '正在向远端发送上架请求…' : '正在将书稿提交并请求上架…'
+      try {
+        consumedOrSent = true
+        inFlight = true
+        const res = await api('publish/execute', {
+          ticketId: preflight.ticketId,
+          groups: chosen,
+          noticeChecked: noticeCb ? noticeCb.checked : true
+        })
+        notifyPagesPublishChanged(preflight.manuscriptId)
+        finish({ ok: true, result: res })
+      } catch (err) {
+        inFlight = false
+        notifyPagesPublishChanged(preflight.manuscriptId)
+        cancelBtn.disabled = false
+        feedbackBox.hidden = false
+        feedbackBox.className = 'publishFeedback error'
+        if (err.code === 'PUBLISH_DRAFT_CHANGED') {
+          feedbackBox.textContent = '确认界面打开期间书稿已被改动，本次确认已作废且未发出任何请求。请点击「重新核对最新稿」重新确认。'
+          submitBtn.hidden = true
+          recheckBtn.hidden = false
+          recheckBtn.disabled = false
+        } else if (err.code === 'PUBLISH_OUTCOME_UNKNOWN') {
+          failure = '提交或上架后没有得到明确答复，结果不明，已阻止自动重发。请先查询远端状态再决定下一步。'
+          feedbackBox.textContent = failure
+          submitBtn.hidden = true
+          reconcileBtn.hidden = false
+          reconcileBtn.disabled = false
+        } else {
+          feedbackBox.textContent = (typeof err.info === 'string' && err.info) || message(err.code) || '发布未完成，请重试。'
+          if (err.code === 'PUBLISH_NOTICE_REQUIRED') {
+            consumedOrSent = false
+            syncSubmitEnabled()
+          } else {
+            failure = feedbackBox.textContent
+          }
+        }
+      }
+    }, 'primary')
+    submitBtn.id = 'publishConfirmSubmitBtn'
+
+    const recheckBtn = button('重新核对最新稿', () => finish({ ok: false, reconfirm: true }), 'primary')
+    recheckBtn.hidden = true
+
+    const reconcileBtn = button('查询远端状态', async () => {
+      reconcileBtn.disabled = true
+      feedbackBox.className = 'publishFeedback'
+      feedbackBox.textContent = '正在向远端只读查询当前状态…'
+      try {
+        const reconciled = await api('publish/reconcile', { manuscriptId: preflight.manuscriptId })
+        notifyPagesPublishChanged(preflight.manuscriptId)
+        finish({ ok: true, reconciled })
+      } catch (err) {
+        feedbackBox.className = 'publishFeedback error'
+        feedbackBox.textContent = (typeof err.info === 'string' && err.info) || message(err.code) || '查询远端状态失败，请稍后再试。'
+        reconcileBtn.disabled = false
+      }
+    }, 'primary')
+    reconcileBtn.hidden = true
+
+    const cancelBtn = button('取消', () => finish(dismissal()), 'secondary')
+
+    const syncSubmitEnabled = () => {
+      const anyGroup = groupBoxes.some(c => c.checked)
+      const noticeOk = !noticeCb || noticeCb.checked
+      submitBtn.disabled = !(anyGroup && noticeOk)
+    }
+    for (const cb of groupBoxes) cb.addEventListener('change', syncSubmitEnabled)
+    if (noticeCb) noticeCb.addEventListener('change', syncSubmitEnabled)
+    syncSubmitEnabled()
+
+    modal(isPublishOnly ? '补办上架确认' : '对外发布确认', content, [cancelBtn, recheckBtn, reconcileBtn, submitBtn])
+    el('modal').addEventListener('close', dismissed)
+  })
+}
+
+async function handlePublishManuscript(manuscriptId, action = 'submit_and_publish') {
+  while (true) {
+    const preflight = await api('publish/preflight', { manuscriptId, action })
+    if (preflight.needsLogin || preflight.needsAccountConsent) {
+      const tsStatus = await api('shiye/typeset/status', { manuscriptId })
+      const loginRes = await promptAccountConnectModal(tsStatus)
+      notifyPagesTypesetChanged(manuscriptId)
+      if (!loginRes.ok) return { ok: false, cancelled: true, status: loginRes.status || tsStatus }
+      // Logged in now: check if typeset already passed so we can continue smoothly, else inform user to typeset first.
+      try {
+        const nextPre = await api('publish/preflight', { manuscriptId, action })
+        if (!nextPre.ready) {
+          if (nextPre.unknownOutcome) return await promptUnknownPublishModal(nextPre)
+          return { ok: false, loggedInNow: true, status: loginRes.status }
+        }
+        const outcome = await promptExternalPublishConfirmModal(nextPre)
+        if (outcome.reconfirm) continue
+        return outcome
+      } catch (err) {
+        return { ok: false, loggedInNow: true, code: err.code, detail: (typeof err.info === 'string' && err.info) || message(err.code), status: loginRes.status }
+      }
+    }
+    if (preflight.unknownOutcome) {
+      return await promptUnknownPublishModal(preflight)
+    }
+    const outcome = await promptExternalPublishConfirmModal(preflight)
+    if (outcome.reconfirm) continue
+    return outcome
+  }
+}
+
+async function handleReconcilePublish(manuscriptId) {
+  const reconciled = await api('publish/reconcile', { manuscriptId })
+  notifyPagesPublishChanged(manuscriptId)
+  return { ok: true, reconciled }
+}
+
+async function handleChangePublishGroups(manuscriptId) {
+  const prep = await api('publish/groups/prepare', { manuscriptId })
+  return new Promise(resolve => {
+    let settled = false
+    let sent = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      el('modal').removeEventListener('close', dismissed)
+      if (!sent && prep.ticketId) {
+        void api('publish/cancel', { ticketId: prep.ticketId }).catch(() => {})
+      }
+      close()
+      resolve(result)
+    }
+    // Closing the window does not take back a request already sent, and a refusal already shown is not a cancellation.
+    let inFlight = false
+    let failure = ''
+    const dismissal = () => inFlight ? { ok: false, background: true }
+      : failure ? { ok: false, failed: true, detail: failure } : { ok: false, cancelled: true }
+    const dismissed = () => { if (!el('modal').open) finish(dismissal()) }
+
+    const detail = rows([
+      ['书名', prep.title || '未命名书稿'],
+      ['远端编号', prep.workId],
+      ['访问地址', prep.url],
+      ['目标站点', prep.destinationOrigin]
+    ])
+    const groupSection = node('fieldset', null, 'publishSection')
+    groupSection.append(node('legend', '选择调整后的分组（实时从远端读取）'))
+    const groupList = node('div', null, 'publishCheckList')
+    const currentSet = new Set(prep.currentGroupIds || [])
+    const boxes = []
+    for (const g of prep.groups || []) {
+      const lbl = node('label', null, 'publishCheckRow')
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.value = String(g.id)
+      cb.checked = currentSet.has(g.id)
+      lbl.append(cb, node('span', g.name))
+      boxes.push(cb)
+      groupList.append(lbl)
+    }
+    groupSection.append(groupList)
+    const statusLine = node('p', '', 'note')
+    statusLine.hidden = true
+    const okBtn = button('确认修改分组', async () => {
+      const chosen = boxes.filter(c => c.checked).map(c => Number(c.value))
+      if (!chosen.length) return
+      okBtn.disabled = true
+      statusLine.hidden = true
+      try {
+        sent = true
+        inFlight = true
+        const result = await api('publish/groups/execute', { ticketId: prep.ticketId, groups: chosen })
+        notifyPagesPublishChanged(manuscriptId)
+        finish({ ok: true, result })
+      } catch (err) {
+        // This confirmation is spent either way; the owner starts over from the manuscript.
+        inFlight = false
+        notifyPagesPublishChanged(manuscriptId)
+        failure = (typeof err.info === 'string' && err.info) || message(err.code) || '修改分组失败。'
+        statusLine.hidden = false
+        statusLine.textContent = failure
+        cancelBtn.textContent = '关闭'
+      }
+    }, 'primary')
+    const cancelBtn = button('取消', () => finish(dismissal()), 'secondary')
+    const sync = () => { okBtn.disabled = !boxes.some(c => c.checked) }
+    for (const cb of boxes) cb.addEventListener('change', sync)
+    sync()
+    modal('修改发布分组', [detail, groupSection, statusLine], [cancelBtn, okBtn])
+    el('modal').addEventListener('close', dismissed)
+  })
+}
+
+async function handleWithdrawPublish(manuscriptId) {
+  const prep = await api('publish/withdraw/prepare', { manuscriptId })
+  return new Promise(resolve => {
+    let settled = false
+    let sent = false
+    const finish = result => {
+      if (settled) return
+      settled = true
+      el('modal').removeEventListener('close', dismissed)
+      if (!sent && prep.ticketId) {
+        void api('publish/cancel', { ticketId: prep.ticketId }).catch(() => {})
+      }
+      close()
+      resolve(result)
+    }
+    // Closing the window does not take back a request already sent, and a refusal already shown is not a cancellation.
+    let inFlight = false
+    let failure = ''
+    const dismissal = () => inFlight ? { ok: false, background: true }
+      : failure ? { ok: false, failed: true, detail: failure } : { ok: false, cancelled: true }
+    const dismissed = () => { if (!el('modal').open) finish(dismissal()) }
+
+    const detail = rows([
+      ['书名', prep.title || '未命名书稿'],
+      ['远端编号', `${prep.workId}（第 ${prep.version} 版）`],
+      ['访问地址', prep.url],
+      ['目标站点', prep.destinationOrigin]
+    ])
+    const warnBox = node('div', null, 'flagNote')
+    const warnCopy = node('div')
+    warnCopy.append(
+      node('strong', prep.isRecall ? '撤回审核申请' : '撤回已发布书稿'),
+      node('p', prep.warning || '已经被读到的收不回。')
+    )
+    warnBox.append(icon('alert'), warnCopy)
+    const statusLine = node('p', '', 'note')
+    statusLine.hidden = true
+    const okBtn = button(prep.isRecall ? '确认撤回审核' : '确认撤回下架', async () => {
+      okBtn.disabled = true
+      statusLine.hidden = true
+      try {
+        sent = true
+        inFlight = true
+        const result = await api('publish/withdraw/execute', { ticketId: prep.ticketId, confirmed: true })
+        notifyPagesPublishChanged(manuscriptId)
+        finish({ ok: true, result })
+      } catch (err) {
+        // This confirmation is spent either way; the owner starts over from the manuscript.
+        inFlight = false
+        notifyPagesPublishChanged(manuscriptId)
+        failure = (typeof err.info === 'string' && err.info) || message(err.code) || '撤回失败。'
+        statusLine.hidden = false
+        statusLine.textContent = failure
+        cancelBtn.textContent = '关闭'
+      }
+    }, 'danger')
+    const cancelBtn = button('取消', () => finish(dismissal()), 'secondary')
+    modal(prep.isRecall ? '撤回审核申请' : '撤回已发布书稿', [detail, warnBox, statusLine], [cancelBtn, okBtn])
+    el('modal').addEventListener('close', dismissed)
+  })
 }
 
 // The decision to install a bundled copy, from its preview. Null when that is no longer a first install.

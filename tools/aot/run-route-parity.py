@@ -53,6 +53,10 @@ POST_SAMPLES = {
           "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void"),
     400: ("developer", "developer/pack", "preview", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
+          "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
+          "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
+          "publish/groups/prepare", "publish/groups/execute",
+          "publish/withdraw/prepare", "publish/withdraw/execute",
           "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
     401: ("session",),
     403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",
@@ -243,6 +247,22 @@ def normalize_local(route: str, data, home: Path, started: float, end: float):
         require(isinstance(data, dict) and data.get("home") in (str(home), str(home.resolve())),
                 "terminal must use its own synthetic home")
         return {**data, "home": "<SYNTHETIC-HOME>"}
+    if route == "/api/command-environment":
+        # R-22. Each host has its own HOME. Verify every value before normalizing only the
+        # three synthetic home paths, leaving all other paths, ordering and fields comparable.
+        require(isinstance(data, dict) and set(data) == {"shell", "inherited", "added", "problem"}
+                and data["shell"] == "/bin/bash" and data["problem"] is None, "command environment shape")
+        inherited, added = data["inherited"], data["added"]
+        require(isinstance(inherited, list) and isinstance(added, list) and
+                all(isinstance(path, str) and path.startswith("/") for path in inherited + added) and
+                len(set(inherited + added)) == len(inherited) + len(added), "command search directories")
+        names = (".local/bin", ".bun/bin", ".cargo/bin")
+        for root in (home, home.resolve()):
+            replacements = {str(root / name): "<SYNTHETIC-HOME>/" + name for name in names}
+            expected = ["/opt/homebrew/bin", "/usr/local/bin", *replacements, "/usr/bin", "/bin"]
+            if added == [path for path in expected if path not in inherited] and replacements.keys() <= set(added):
+                return {**data, "added": [replacements.get(path, path) for path in added]}
+        raise RuntimeError("command directories must belong to the synthetic host")
     if route != "/api/rearview/freeze":
         return data
     require(isinstance(data, dict) and set(data) == {"text", "lines", "bytes"}, "public freeze fields")

@@ -1,3 +1,4 @@
+using Longe.Agent.Core;
 using Longe.Core;
 using Longe.LocalStorage;
 
@@ -37,7 +38,21 @@ internal sealed record ShellPreferences(
     int RightPanelWidth=0,
     // D-103 §9 #10 / R-72: Default-ON desktop update switches synced to the native shell.
     bool AutoCheckUpdates=true,
-    bool AutoDownloadUpdates=true);
+    bool AutoDownloadUpdates=true,
+    // D-108 (#273, #274). Advanced settings: degeneration guards (raise-only, non-disableable) and stream watchdog.
+    int RepeatedCallThreshold=AgentGuardSettings.DefaultRepeatedCallThreshold,
+    int ReasoningLoopMinSpan=AgentGuardSettings.DefaultReasoningLoopMinSpan,
+    int RunawayArgsWindow=AgentGuardSettings.DefaultRunawayArgsWindow,
+    int StreamIdleTimeoutSeconds=AgentGuardSettings.DefaultStreamIdleTimeoutSeconds,
+    int StreamAbsoluteTimeoutMinutes=AgentGuardSettings.DefaultStreamAbsoluteTimeoutMinutes)
+{
+    internal AgentGuardSettings ToGuardSettings()=>new AgentGuardSettings(
+        RepeatedCallThreshold,
+        ReasoningLoopMinSpan,
+        RunawayArgsWindow,
+        StreamIdleTimeoutSeconds,
+        StreamAbsoluteTimeoutMinutes).Normalize();
+}
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -69,7 +84,12 @@ internal sealed record ShellPreferencesPatch(
     bool? LayoutTabs=null,
     int? RightPanelWidth=null,
     bool? AutoCheckUpdates=null,
-    bool? AutoDownloadUpdates=null);
+    bool? AutoDownloadUpdates=null,
+    int? RepeatedCallThreshold=null,
+    int? ReasoningLoopMinSpan=null,
+    int? RunawayArgsWindow=null,
+    int? StreamIdleTimeoutSeconds=null,
+    int? StreamAbsoluteTimeoutMinutes=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -158,7 +178,12 @@ internal sealed class ShellSettings(string home)
                 patch.LayoutTabs ?? current.LayoutTabs,
                 patch.RightPanelWidth ?? current.RightPanelWidth,
                 patch.AutoCheckUpdates ?? current.AutoCheckUpdates,
-                patch.AutoDownloadUpdates ?? current.AutoDownloadUpdates);
+                patch.AutoDownloadUpdates ?? current.AutoDownloadUpdates,
+                patch.RepeatedCallThreshold ?? current.RepeatedCallThreshold,
+                patch.ReasoningLoopMinSpan ?? current.ReasoningLoopMinSpan,
+                patch.RunawayArgsWindow ?? current.RunawayArgsWindow,
+                patch.StreamIdleTimeoutSeconds ?? current.StreamIdleTimeoutSeconds,
+                patch.StreamAbsoluteTimeoutMinutes ?? current.StreamAbsoluteTimeoutMinutes);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
@@ -212,7 +237,10 @@ internal sealed class ShellSettings(string home)
         a.LayoutSideWidth==b.LayoutSideWidth && a.LayoutSideHeight==b.LayoutSideHeight &&
         a.LayoutRail==b.LayoutRail && a.LayoutTabs==b.LayoutTabs && a.RightPanelWidth==b.RightPanelWidth &&
         a.AutoCheckUpdates==b.AutoCheckUpdates && a.AutoDownloadUpdates==b.AutoDownloadUpdates &&
-        a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
+        a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes &&
+        a.RepeatedCallThreshold==b.RepeatedCallThreshold && a.ReasoningLoopMinSpan==b.ReasoningLoopMinSpan &&
+        a.RunawayArgsWindow==b.RunawayArgsWindow && a.StreamIdleTimeoutSeconds==b.StreamIdleTimeoutSeconds &&
+        a.StreamAbsoluteTimeoutMinutes==b.StreamAbsoluteTimeoutMinutes;
 
     private static bool Valid(ShellPreferences value) =>
         value.ThemeMode is null or "light" or "dark" or "system" &&
@@ -228,6 +256,8 @@ internal sealed class ShellSettings(string home)
         value.LayoutSideWidth is >=144 and <=1024 &&
         value.LayoutSideHeight is >=144 and <=1024 &&
         value.RightPanelWidth is 0 or (>=240 and <=820) &&
+        AgentGuardSettings.IsValid(value.RepeatedCallThreshold,value.ReasoningLoopMinSpan,
+            value.RunawayArgsWindow,value.StreamIdleTimeoutSeconds,value.StreamAbsoluteTimeoutMinutes) &&
         (value.DeskPassed==null || value.DeskPassed.Length<=MaxPassed &&
             value.DeskPassed.All(p=>p is {Length:14} && p.All(char.IsAsciiHexDigitLower))) &&
         (value.UserInstructionsDir==null || (value.UserInstructionsDir.Length<=1024 &&

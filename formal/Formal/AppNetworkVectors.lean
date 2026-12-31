@@ -55,25 +55,38 @@ def outcomeText : StepOutcome → String
 def objJson (fields : List (String × String)) : String :=
   "{" ++ String.intercalate "," (fields.map fun (k, v) => strJson k ++ ":" ++ v) ++ "}"
 
+def confirmRuleJson (r : ConfirmRule) : String :=
+  objJson [("path", strJson r.path), ("methods", listJson strJson r.methods)]
+
 def destJson (d : NetworkDest) : String :=
   objJson [("id", strJson d.id), ("origin", strJson d.origin),
-           ("paths", listJson strJson d.paths), ("methods", listJson strJson d.methods)]
+           ("paths", listJson strJson d.paths), ("methods", listJson strJson d.methods),
+           ("requiresConfirmation", listJson confirmRuleJson d.requiresConfirmation),
+           ("confirmNotice", listJson strJson d.confirmNotice)]
 
 def defaultLimits : NetLimits := {}
 
 def dengxiaDest : NetworkDest :=
-  ⟨"dengxia", "https://dengxia.ai", ["/open/v1/", "/health"], ["GET", "POST"]⟩
+  { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/", "/health"], methods := ["GET", "POST"] }
+
+def guardedPublishDest : NetworkDest :=
+  { id := "publish-dx", origin := "https://dengxia.ai", paths := ["/open/v1/works"], methods := ["GET", "POST", "PUT"],
+    requiresConfirmation :=
+      [⟨"/open/v1/works", ["POST", "PUT"]⟩,
+       ⟨"/open/v1/works/*/versions/*/publish", ["POST"]⟩,
+       ⟨"/open/v1/works/*/groups", ["PUT"]⟩,
+       ⟨"/open/v1/works/*/withdraw", ["POST"]⟩] }
 
 def loopbackDest : NetworkDest :=
-  ⟨"mock", "http://127.0.0.1:17399", ["/open/v1/"], ["GET", "POST"]⟩
+  { id := "mock", origin := "http://127.0.0.1:17399", paths := ["/open/v1/"], methods := ["GET", "POST"] }
 
 def loopbackTlsDest : NetworkDest :=
-  ⟨"mock-tls", "https://localhost:18443", ["/open/v1/"], ["GET"]⟩
+  { id := "mock-tls", origin := "https://localhost:18443", paths := ["/open/v1/"], methods := ["GET"] }
 
 def baseReq : RequestCheck :=
   { appState := .active, appGen := 3, callerGen := 3, isWorker := false, isTrial := false,
     devMode := true, signer := .localKey, allowedLoopback := ["http://127.0.0.1:17399"],
-    manifest := [dengxiaDest, loopbackDest], recentCount := 0,
+    manifest := [dengxiaDest, loopbackDest, guardedPublishDest], recentCount := 0,
     destId := "dengxia", rawPath := "/open/v1/books", method := "GET", bodyBytes := 0 }
 
 def admitCases : List (String × RequestCheck) :=
@@ -118,7 +131,12 @@ def admitCases : List (String × RequestCheck) :=
     ("method-lowercase-refused", { baseReq with method := "get" }),
     ("body-over-1mib", { baseReq with method := "POST", bodyBytes := 1048577 }),
     ("rate-at-59-ok", { baseReq with recentCount := 59 }),
-    ("rate-at-60-limited", { baseReq with recentCount := 60 }) ]
+    ("rate-at-60-limited", { baseReq with recentCount := 60 }),
+    ("confirm-get-groups-ok", { baseReq with destId := "publish-dx", rawPath := "/open/v1/works/groups", method := "GET" }),
+    ("confirm-submit-refused", { baseReq with destId := "publish-dx", rawPath := "/open/v1/works", method := "POST" }),
+    ("confirm-publish-refused", { baseReq with destId := "publish-dx", rawPath := "/open/v1/works/w12345678901/versions/1/publish", method := "POST" }),
+    ("confirm-groups-refused", { baseReq with destId := "publish-dx", rawPath := "/open/v1/works/w12345678901/groups", method := "PUT" }),
+    ("confirm-withdraw-refused", { baseReq with destId := "publish-dx", rawPath := "/open/v1/works/w12345678901/withdraw", method := "POST" }) ]
 
 def admitVectors : List String :=
   admitCases.map fun (name, r) =>

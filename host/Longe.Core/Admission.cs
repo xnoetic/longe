@@ -120,12 +120,16 @@ public static class Admission
     /// <summary>M4-25 is open: no experimental interface is registered yet.</summary>
     public static readonly IReadOnlyCollection<string> Registered = [];
 
-    /// <summary>R-29, D-64 third point, D-105, M15 #333, #336 (M15-4 optional search + ranged readItem on @1), #338.
+    /// <summary>R-29, D-64 third point, D-105, D-71, M15 #333, #336 (M15-4 optional search + ranged readItem on @1), #338.
     /// Formal interfaces named by Longe itself.</summary>
     public const string ResourceReadInterface = "longe.resource.read@1";
+    public const string WorkbenchModelsInterface = "longe.workbench.models@1";
+    public const string WorkbenchUsageInterface = "longe.workbench.usage@1";
+    public const string WorkbenchTerminalInterface = "longe.workbench.terminal@1";
     public const string NoteCaptureInterface = "longe.note.capture@1";
     public const string ResourceWriteInterface = "longe.resource.write@1";
-    public static readonly IReadOnlyCollection<string> Interfaces = [ResourceReadInterface, NoteCaptureInterface, ResourceWriteInterface];
+    public static readonly IReadOnlyCollection<string> Interfaces = [ResourceReadInterface, NoteCaptureInterface, ResourceWriteInterface,
+         WorkbenchModelsInterface, WorkbenchUsageInterface, WorkbenchTerminalInterface];
 
     public static readonly IReadOnlyList<Declaration> Order =
         [Declaration.Patches, Declaration.Replaces, Declaration.Assembly, Declaration.Sensors,
@@ -201,6 +205,9 @@ public static class Admission
             .Where(o => AppNetworkPolicy.IsLoopbackOrigin(o) && !LoopbackOriginAllowed(host, p.Signer, o))
             .Distinct(StringComparer.Ordinal).ToArray();
 
+    /// <summary>R-91, D-71 third point. Terminal replacement is closed until workbench R-23 is revised.</summary>
+    public static bool TerminalTakeoverAllowed(PackageFacts p) => !p.Supersedes.Contains(WorkbenchTerminalInterface);
+
     private static bool Distinct(IReadOnlyList<string> names) =>
         names.Distinct(StringComparer.Ordinal).Count() == names.Count;
 
@@ -239,6 +246,7 @@ public static class Admission
         if (middle.Accepted == null) return middle;
         if (!ExperimentalAllowed(host, p.Experimental)) return AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
         if (!WorkerAllowed(p)) return AdmissionVerdict.Reject("WORKER_NOT_ALLOWED");
+        if (!TerminalTakeoverAllowed(p)) return AdmissionVerdict.Reject("TERMINAL_TAKEOVER_FORBIDDEN", [WorkbenchTerminalInterface]);
         return LoopbackAllowed(host, p) ? middle :
             AdmissionVerdict.Reject("NETWORK_LOOPBACK_NOT_ALLOWED", DisallowedLoopbackOrigins(host, p));
     }

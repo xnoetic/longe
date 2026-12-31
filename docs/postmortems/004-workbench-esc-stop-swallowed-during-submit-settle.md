@@ -21,5 +21,5 @@
 
 ## 防再犯
 
-- 回归测试：`tests/browser/workbench.test.mjs` 中的 `S-36 / two presses of Escape stop a task from the moment the stop button can be used`。
+- 回归测试：`tests/browser/workbench-composer.test.mjs` 中的 `S-36 / two presses of Escape stop a task from the moment the stop button can be used`。
 - 该用例显式拦截并卡住 `submit` 之后的 `list` 读取，稳定停在发送收尾窗口内验证两次 `Esc` 均可生效，撤回修复必然失败。

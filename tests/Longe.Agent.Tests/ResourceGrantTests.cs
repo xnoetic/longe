@@ -257,6 +257,37 @@ public sealed class ResourceGrantTests : IDisposable
     }
 
     [Fact]
+    public async Task D108_SequentialReadsStopBeforeDispatchingTheTwentyFirst()
+    {
+        var bridge = new MockBridge { SupportsSearch = true, Sensitivity = "public" };
+        var model = new OneShotToolModel(_ => new Completion("", Enumerable.Range(1, 21)
+            .Select(i => new ToolCall($"read-{i}", "search_resource", """{"resourceId":"bk_alpha","query":"书单"}"""))
+            .ToArray(), new(1, 1)));
+        await using var desk = new AgentDesk(Binding(bridge), [model], workspaceTools: false);
+        var sid = NewSession(desk);
+        desk.Invoke("resourceGrant", Elem(new
+        {
+            session = sid, providerKey = bridge.AppKey, choice = await Choice(desk,sid), resourceId = "bk_alpha", resourceLabel = "山谷书店", executor = "longe"
+        }), true);
+        desk.Invoke("draft", Elem(new { session = sid, version = 0L, text = "连续读取" }), false);
+        var snap = Call(desk, "snapshot", new { session = sid, after = 0 });
+        desk.Invoke("submit", Elem(new
+        {
+            session = sid, request = Wire.Id(), expected = snap.GetProperty("seq").GetInt64(),
+            draftVersion = snap.GetProperty("draftVersion").GetInt64(),
+            revision = snap.GetProperty("revision").GetString(),
+            model = "practice", text = "连续读取"
+        }), false);
+        await WaitIdleAsync(desk, sid);
+
+        var history = Call(desk, "snapshot", new { session = sid, after = 0 }).GetProperty("history").GetRawText();
+        Assert.Equal(20, bridge.SearchCalls);
+        Assert.Contains("LOOP_REPEATED_CALL", history);
+        Assert.Contains("TOOL_NOT_STARTED", history);
+        Assert.DoesNotContain("TOOL_OUTCOME_UNKNOWN", history);
+    }
+
+    [Fact]
     public async Task CrossBook_Write_And_OtherExecutor_AreDeniedWithoutLeaking()
     {
         var bridge = new MockBridge();

@@ -37,6 +37,8 @@ public sealed partial class AgentDesk
         e.Item.Kind == "accepted" &&
             (e.Item.Sources?.Length > 0 || e.Item.Attachments?.Length > 0 || e.Item.ReferencedUris?.Length > 0 ||
                 e.Item.Segments?.Length > 0) ||
+        // D-109. A file sent with a steering message reaches the model like one sent with the first message.
+        e.Item.Kind == "steerDelivered" && e.Item.Attachments?.Length > 0 ||
         e.Item.Kind == "tool" && ReadsProject(e.Item.Code) || e.Item.Kind == "hostVerifyResult");
 
     // R-5. Every tool that can bring project, app or past-session text into this session counts as a read.
@@ -152,6 +154,13 @@ public sealed partial class AgentDesk
         var config = permission.Configuration;
         var key = turn.Step + "/0/" + call.Id;
         var token = job.Cancel.Token;
+        // D-108. Record the result before stopping, including denied or failed calls.
+        void FinishWeb(ToolOutcome outcome)
+        {
+            if (Finish(job, call, key, outcome, null) is { } hit)
+                throw RepeatedCallError(hit);
+        }
+
         Decision? wait = null;
         lock (sync)
         {
@@ -163,7 +172,7 @@ public sealed partial class AgentDesk
             var scope = WebPolicy(job);
             if (scope == WebDecision.Deny)
             {
-                Finish(job, call, key, new("联网已停用或授权已撤回。", "没有联网权限，未发送", Failed: true), null);
+                FinishWeb(new("联网已停用或授权已撤回。", "没有联网权限，未发送", Failed: true));
                 return false;
             }
             if (scope != WebDecision.Allow)
@@ -187,7 +196,7 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job);
-                    Finish(job, call, key, new("未获联网许可，请勿重试。", "未获联网许可，未发送", Failed: true), null);
+                    FinishWeb(new("未获联网许可，请勿重试。", "未获联网许可，未发送", Failed: true));
                 }
                 return true;
             }
@@ -234,7 +243,7 @@ public sealed partial class AgentDesk
                 CheckWebConfiguration();
                 result = WebError("WEB_CREDENTIAL", "无法使用搜索服务密钥。请在设置中重新保存。");
                 Check(job);
-                Finish(job, call, key, result, null);
+                FinishWeb(result);
             }
             return wait != null;
         }
@@ -243,7 +252,7 @@ public sealed partial class AgentDesk
             Check(job);
             if (WebPolicy(job, once) != WebDecision.Allow) result = WebError("WEB_REVOKED", "联网权限已失效。");
             job.TurnHadExternalOrToolOutput = true;
-            Finish(job, call, key, result, null);
+            FinishWeb(result);
         }
         return wait != null;
     }

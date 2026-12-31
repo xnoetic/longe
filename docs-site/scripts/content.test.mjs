@@ -28,7 +28,8 @@ before(async () => {
     root: SITE_ROOT,
     appType: 'custom',
     logLevel: 'silent',
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, watch: null, hmr: false },
+    optimizeDeps: { noDiscovery: true },
   })
   content = await server.ssrLoadModule('/src/lib/content.ts')
 })

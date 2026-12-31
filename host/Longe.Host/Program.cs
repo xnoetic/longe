@@ -136,11 +136,17 @@ try
         try { return settings.Read().Steward; }
         catch (Exception ex) when (ex is HostError or IOException or JsonException or UnauthorizedAccessException) { return null; }
     };
+    services.GuardSettings=()=>
+    {
+        try { return settings.Read().ToGuardSettings(); }
+        catch (Exception ex) when (ex is HostError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { return Longe.Agent.Core.AgentGuardSettings.Default; }
+    };
     await using var center = new ApplicationCenter(home,runtime,services,health,rearview)
     {
         AccountSecretEntryFactory = PlatformAccountSecret.CreateFactory(productionMode),
         AccountLoopbackListener = new KestrelOAuthLoopbackListener(),
-        AccountBrowserLauncher = new SystemBrowserLauncher(productionMode)
+        AccountBrowserLauncher = new SystemBrowserLauncher(productionMode),
+        DevOriginMap = ApplicationCenter.ParseDevOriginMap(productionMode)
     };
     services.RunningApps=center.RunningPackages;
     services.LibrarySource=(key,generation)=>new HostLibrarySource(center,key,generation);
@@ -162,6 +168,11 @@ try
     {
         var (desk,deskLease)=services.BorrowWorkbenchDesk();
         using (deskLease) desk?.ResourceGenerationChanged(appIdentity,generation);
+    };
+    center.OnWorkbenchModuleChanged=(interfaceName,providerKey,isOwn,reason)=>
+    {
+        var (desk,deskLease)=services.BorrowWorkbenchDesk();
+        using (deskLease) desk?.WorkbenchModuleChanged(interfaceName,providerKey,isOwn,reason);
     };
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();

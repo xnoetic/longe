@@ -26,4 +26,4 @@
 ## 防再犯
 
 - 回归测试：`tests/Longe.Host.Tests/StorageCleanupTests.cs` 中的 `DamagedSessionAndLiveSessionPracticeAreNeverTreatedAsSpare`（同时覆盖损坏会话日志保护、在用练习副本保留、扫描号重复提交报 `STALE` 以及清理后偏好修订号不变）。
-- 浏览器联调覆盖：`tests/browser/workbench.test.mjs`。
+- 浏览器联调覆盖：`tests/browser/workbench-settings.test.mjs`。

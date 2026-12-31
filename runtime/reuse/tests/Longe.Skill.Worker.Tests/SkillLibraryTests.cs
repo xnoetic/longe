@@ -146,9 +146,14 @@ public sealed class SkillLibraryTests : IAsyncLifetime
 
     private async Task<JsonElement> Kept(string name) => Assert.Single((await Kept()).Skills,s => Said(s,"name") == name);
 
-    // What the workbench would list.
+    // What the workbench would list (excluding bundled library skills for existing user-import assertions).
     private async Task<string[]> Offered() =>
-        (await Wired("list",new { from=0 })).GetProperty("skills").EnumerateArray().Select(s => Said(s,"name") + " " + Said(s,"version")).ToArray();
+        (await Wired("list",new { from=0 })).GetProperty("skills").EnumerateArray()
+            .Where(s => !string.Equals(Said(s,"name"),"灯下排版",StringComparison.Ordinal))
+            .Select(s => Said(s,"name") + " " + Said(s,"version")).ToArray();
+
+    private async Task<JsonElement[]> OfferedAll() =>
+        (await Wired("list",new { from=0 })).GetProperty("skills").EnumerateArray().ToArray();
 
     private async Task<string?> Change(string operation, string id, string? digest = null, long? revision = null)
     {
@@ -546,6 +551,50 @@ public sealed class SkillLibraryTests : IAsyncLifetime
             offered.AddRange(page.GetProperty("skills").EnumerateArray().Select(s => Said(s,"name")));
             from = page.TryGetProperty("next",out var next) ? next.GetInt32() : null;
         }
-        Assert.Equal(92,offered.Distinct().Count());
+        Assert.Equal(93,offered.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task A23_A24_S6_Bundled_dengxia_typeset_skill_is_offered_by_default_toggleable_and_reserved()
+    {
+        // Fresh library offers bundled 灯下排版 without writing any files into its private directory.
+        Assert.False(Directory.Exists(Private));
+        var state = await Own("state",new { from=0 });
+        var bundled = Assert.Single(state.GetProperty("bundled").EnumerateArray());
+        var id = Said(bundled,"id")!;
+        var digest = Said(bundled,"digest")!;
+        Assert.Equal(64,id.Length);
+        Assert.True(id.All(char.IsAsciiHexDigitLower));
+        Assert.Equal("灯下排版",Said(bundled,"name"));
+        Assert.True(bundled.GetProperty("enabled").GetBoolean());
+
+        var offered = Assert.Single(await OfferedAll());
+        Assert.Equal((id,"灯下排版",digest),(Said(offered,"id"),Said(offered,"name"),Said(offered,"digest")));
+
+        var rev0 = state.GetProperty("revision").GetInt64();
+        var body = await Read("read",from => new { id,digest,revision=rev0,from },Wired);
+        Assert.Contains("typeset_manuscript",body);
+        Assert.Contains("propose_resource_write",body);
+        Assert.Contains("longe://dengxia/",body);
+        Assert.Contains("绝不等于发布同意",body);
+
+        // User-imported folders cannot collide with bundled skill names.
+        foreach (var reserved in new[] { "灯下排版","dengxia-typeset","DENGXIA-TYPESET" })
+        {
+            var clash = Put("clash-" + reserved,reserved);
+            Assert.Equal("bundled",Said(await Own("look",new { path=clash }),"taken"));
+            Assert.Equal("bundled",await Import(clash));
+            Directory.Delete(clash,recursive:true);
+        }
+
+        // Disabling removes it from Workbench list and invalidates prior revision; re-enabling restores it.
+        Assert.Null(await Change("disable",id,revision:rev0));
+        Assert.Empty(await OfferedAll());
+        Assert.False((await Wired("read",new { id,digest,revision=rev0,from=0 })).GetProperty("current").GetBoolean());
+
+        var rev1 = (await Own("state",new { from=0 })).GetProperty("revision").GetInt64();
+        Assert.Equal(rev0 + 1,rev1);
+        Assert.Null(await Change("enable",id,revision:rev1));
+        Assert.Single(await OfferedAll());
     }
 }

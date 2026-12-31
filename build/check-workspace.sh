@@ -9,7 +9,11 @@ node --test --test-reporter=junit --test-reporter-destination="$report/lg.xml" t
   head -c 4000 "$report/lg.xml" >&2
   exit 1
 }
-python3 build/check-results.py lg.xml
+node --test --test-reporter=junit --test-reporter-destination="$report/longe-cli.xml" tests/longe-cli.test.mjs || {
+  head -c 4000 "$report/longe-cli.xml" >&2
+  exit 1
+}
+python3 build/check-results.py lg.xml longe-cli.xml
 python3 build/check-docs.py
 python3 -B build/check-postmortems.py
 python3 -B build/review-alma.py --check
@@ -34,5 +38,5 @@ node --test --test-reporter=junit --test-reporter-destination="$report/docs-brow
   head -c 4100 "$report/docs-browser.xml" >&2
   exit 1
 }
-python3 build/check-results.py lg.xml docs.json docs-tests.xml docs-browser.xml board.json
+python3 build/check-results.py lg.xml longe-cli.xml docs.json docs-tests.xml docs-browser.xml board.json
 echo 'XP workspace checks passed'

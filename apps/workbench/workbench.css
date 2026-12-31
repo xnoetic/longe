@@ -155,12 +155,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #intro{text-align:center;margin:0 auto 22px}
 .identity{justify-content:center;gap:9px}
 .identity h2{font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0}
-.pendant{position:relative;display:inline-grid;place-items:start center;width:34px;height:34px;overflow:visible;
-  transform-origin:calc(50% + 7px) -26px;animation:pendant-settle 2.4s ease-in-out 120ms both}
-.pendant .logo{display:block;width:48px;height:48px;max-width:none;image-rendering:pixelated;translate:0 9px;stroke:none}
-.pendant::before{content:"";position:absolute;bottom:calc(100% - 24px);left:calc(50% + 7px);width:3px;height:50px;translate:-50% 0;
-  background:repeating-linear-gradient(135deg,#e2c690 0 1px,#9f7950 1px 2px)}
-@keyframes pendant-settle{0%,100%{rotate:0deg}10%{rotate:3.5deg}28%{rotate:-2.5deg}46%{rotate:1.6deg}64%{rotate:-.9deg}82%{rotate:.35deg}}
+.pendant{position:relative;display:inline-grid;place-items:center;width:30px;height:30px;flex:none}
+.pendant .logo{display:block;width:30px;height:30px;max-width:none;stroke:none}
 .preview{background:var(--tint);color:var(--accent);font-size:var(--text-xs);border-radius:12px;padding:1px 7px;font-weight:var(--weight-medium)}
 #explanation{margin:29px 0 2px}
 #scope{gap:5px;margin-bottom:8px}
@@ -257,11 +253,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #stop{color:var(--accent);border-color:var(--line)}
 #foot{min-height:24px;justify-content:center;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;gap:10px;flex-wrap:wrap;padding:4px 0}
 #foot span:empty{display:none}
+#backgroundJobs{min-height:24px;padding:0 8px;color:var(--accent);font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+#backgroundJobs:hover{background:var(--soft)}
 #draft{color:var(--muted)}
 #latest{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);border:1px solid var(--line);box-shadow:var(--shadow);background:var(--sheet);z-index:1}
 #banner,#wait{padding:8px 10px 8px 14px;margin:0 auto 8px;justify-content:space-between;flex-wrap:wrap;font-size:var(--text-sm);background:var(--soft);border:1px solid var(--hair);border-radius:10px;max-height:120px;overflow:auto}
 #wait{background:color-mix(in srgb,var(--accent) 6%,var(--sheet));border-color:color-mix(in srgb,var(--accent) 26%,var(--line))}
 #wait #reason{font-weight:var(--weight-medium);color:var(--ink)}
+#announcedContinue{padding:7px 10px 7px 14px;margin:0 auto 8px;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:var(--text-sm);line-height:var(--leading-ui);background:color-mix(in srgb,var(--warning) 8%,var(--sheet));border:1px solid color-mix(in srgb,var(--warning) 26%,var(--line));border-radius:10px}
+#announcedContinueText{flex:1 1 160px;min-width:0;color:var(--ink);font-weight:var(--weight-medium);overflow-wrap:anywhere}
+#continueBtn{flex:none;margin-left:auto}
 #banner{color:var(--warning)}
 #storageNotice{align-items:flex-start;flex-wrap:wrap;gap:6px 10px;padding:8px 10px 8px 12px;margin:0 auto 6px;font-size:var(--text-sm);color:var(--warning);background:color-mix(in srgb,var(--warning) 10%,var(--sheet));border:1px solid color-mix(in srgb,var(--warning) 26%,transparent);border-radius:9px}
 #storageNotice[data-status=severe]{background:color-mix(in srgb,var(--warning) 13%,var(--sheet));border-color:color-mix(in srgb,var(--warning) 34%,transparent)}
@@ -470,6 +471,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .tcDetail{padding-left:6px}
 .tcNote{color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-ui);margin-top:4px;overflow-wrap:anywhere}
 .tcAlert{padding:5px 8px;margin-bottom:6px;border-radius:5px;background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--warning);font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-ui);overflow-wrap:anywhere}
+.tcAnnouncedLine{padding:6px 10px;border-top:1px solid var(--hair);color:var(--warning);font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-ui);overflow-wrap:anywhere}
 .tcAnomalyRow{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 0}
 .tcAnomalyText{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;min-width:0;flex:1;overflow-wrap:anywhere}
 /* D-85, #159. Independent zero-history cold review collapsible result card. */
@@ -698,6 +700,13 @@ dialog textarea{min-height:130px}
   #groupBar{padding:0 calc(10px + var(--host-space,0px)) 0 10px;gap:6px}
   .gbGroupName{max-width:96px}
 }
+/* D-109, #278. In-turn steering bubble status badge (queued / delivered / returned to draft). */
+#record .steerMessage{margin-top:12px}
+.steerStatusRow{display:flex;align-items:center;justify-content:flex-end;margin-top:6px}
+.steerStatus{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-tight);font-variant-numeric:tabular-nums;background:var(--sheet);border:1px solid var(--hair);color:var(--muted)}
+.steerStatus[data-steer-state=queued]{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 28%,var(--hair))}
+.steerStatus[data-steer-state=delivered]{color:var(--positive);border-color:color-mix(in srgb,var(--positive) 28%,var(--hair))}
+.steerStatus[data-steer-state=returned]{color:var(--muted);border-color:var(--line)}
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 
 /* S-97. Keep the question and send controls accessible even with five long excerpts. */

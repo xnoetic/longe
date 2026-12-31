@@ -21,6 +21,22 @@ public sealed class RouteAndStreamRecoveryTests : IDisposable
     }
     private static Turn T()=>new("s","j","1/1/x",Stage.Answer,"q",[new("system","s"),new("user","u")],[],null,[]);
 
+    // D-108. Private output spends tokens even when the user saw no text.
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("{\"reasoning_content\":\"thinking\"}", false)]
+    [InlineData("{\"tool_calls\":[{\"index\":0,\"id\":\"c1\"}]}", false)]
+    public async Task QuotaMovesOnlyBeforeGeneration(string delta, bool movable)
+    {
+        await using var hub=Hub("one","two");
+        var task=hub.Start((GroupModel)hub.Find("group:g1")!,null,10);
+        var prefix=delta.Length==0 ? "" : "data: {\"choices\":[{\"index\":0,\"delta\":"+delta+"}]}\n\n";
+        await using var body=new MemoryStream(Wire.Utf8.GetBytes(prefix+"data: {\"error\":{\"code\":\"insufficient_quota\"}}\n\n"));
+        var error=await Assert.ThrowsAsync<ModelError>(()=>ChatCompletionsWire.ReadAsync(body,_=>{},default));
+        Assert.Equal("QUOTA",error.Code);
+        Assert.Equal(movable,task.Advance(error,T()));
+    }
+
     [Fact] public async Task R12_AGroupTriesAgainAfterASourceComesBack()
     {
         await using var hub=Hub("one","two");

@@ -10,6 +10,7 @@ import { explainCalls, explainWorkers } from '../tools/lg/wiring.mjs'
 import { explainRequests } from '../tools/lg/network.mjs'
 import { standIns } from '../tools/lg/desk.mjs'
 import { shiyeManuscriptSeedData, shiyeSeedData, shiyeSourceKeySeedData } from '../tools/lg/shiye.mjs'
+import { buildShiyeDemoFixtures, seedShiyeDemo } from '../tools/lg/dengxia.mjs'
 import { parseLifecycleArgs, parseLifecycleLine, readLifecycle } from '../tools/lg/lifecycle.mjs'
 
 const record = { port: 19231, instance: '9'.repeat(32) }
@@ -352,15 +353,21 @@ test('data seed shiye previews without writing and seed data isolates two same-n
     const uncat = skData.books.find(b => b.isUncategorized === true)
     assert.equal(uncat?.name, '未归类')
     assert.equal(uncat?.sourceKey, null)
-    // M15 #339 Part 1: synthetic manuscript container with 3 volumes, 3 provenance states & lastPublished placeholder.
+    // M15 #339 Part 1 & Part 2: synthetic manuscript containers (3-volume provenance sample + 3-volume 3-issue typeset sample).
     const msData = shiyeManuscriptSeedData()
-    assert.equal(msData.manuscripts.length, 1)
+    assert.equal(msData.manuscripts.length, 2)
     const ms = msData.manuscripts[0]
     assert.ok(ms.id.startsWith('ms_'))
     assert.equal(ms.volumes.length, 3)
     assert.equal(ms.lastPublished, null)
     const provs = new Set(ms.volumes.flatMap(v => v.paragraphs.map(p => p.provenance)))
     assert.deepEqual([...provs].sort(), ['human', 'model', 'model_edited'])
+    const msTypeset = msData.manuscripts[1]
+    assert.equal(msTypeset.id, 'ms_typeset_demo_02')
+    assert.equal(msTypeset.volumes.length, 3)
+    assert.ok(msTypeset.volumes[0].paragraphs.some(p => p.text.includes('**')))
+    assert.ok(msTypeset.volumes[1].paragraphs.some(p => p.text.startsWith('#### ')))
+    assert.ok(msTypeset.volumes[2].paragraphs.some(p => p.text.includes('（') && !p.text.includes('）')))
   } finally {
     rmSync(dir,{ recursive:true,force:true })
   }
@@ -672,13 +679,69 @@ test('M15 #331 / lg code for ACCOUNT_* and data seed accounts', t => {
   assert.equal(cli(dir, ['data', 'seed', 'accounts', 'extra', '--write'], 2).code, 'USAGE')
 })
 
-// M15 #334 (S-82..S-84, A-145, A-147). `lg data seed dengxia` preview, usage, and idempotent write validation.
-test('M15 #334 / lg data seed dengxia previews by default and requires an initialized profile to write', t => {
+// M15 #334 & #341 (S-82..S-84, A-145, A-147). Unified `./lg data seed` and `seedShiyeDemo` idempotency.
+test('M15 #334/#341 / lg data seed dengxia previews by default and requires an initialized profile to write', t => {
   const dir = mkdtempSync(join(tmpdir(), 'longe-dx-lg-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
 
   assert.equal(cli(dir, ['data', 'seed', 'dengxia'], 0).status, 'preview')
   assert.equal(cli(dir, ['data', 'seed', 'dengxia', 'extra', '--write'], 2).code, 'USAGE')
   assert.equal(cli(dir, ['data', 'seed', 'dengxia', '--write'], 3).code, 'OFFLINE')
+  assert.equal(cli(dir, ['data', 'seed', '--write'], 3).code, 'OFFLINE')
   assert.deepEqual(readdirSync(dir), [])
+})
+
+test('M15 #341 / seedShiyeDemo creates 2 sourceKey notebooks + 1 manuscript once and is strictly idempotent on re-run', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-m15-seed-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const profile = join(dir, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  const pub = 'a'.repeat(64)
+
+  // First run on clean profile creates 2 distinct-sourceKey same-name notebooks + 1 manuscript + readable export.
+  const first = seedShiyeDemo(profile, pub)
+  assert.equal(first.idempotent, true)
+  assert.equal(first.createdBooks, 2)
+  assert.equal(first.createdManuscripts, 1)
+  assert.equal(first.books.length, 2)
+  assert.equal(first.books[0].name, '山林考略')
+  assert.equal(first.books[1].name, '山林考略')
+  assert.notEqual(first.books[0].sourceKey, first.books[1].sourceKey)
+  assert.equal(first.books[0].sourceKey, `ai.dengxia.reader@${pub}/shanlin-jia`)
+  assert.equal(first.books[1].sourceKey, `ai.dengxia.reader@${pub}/shanlin-yi`)
+  assert.equal(first.manuscript.id, 'ms_seed_dengxia_01')
+
+  const indexPath = join(first.privateDir, 'index.json')
+  const index1 = JSON.parse(readFileSync(indexPath, 'utf8'))
+  assert.equal(index1.schema, 2)
+  assert.equal(index1.revision, 1)
+  assert.equal(index1.books.length, 2)
+  assert.equal(index1.manuscripts.length, 1)
+  assert.ok(readFileSync(join(first.privateDir, 'notes.txt'), 'utf8').includes('山林研习稿'))
+
+  // Modify a note to verify second run NEVER overwrites user edits or duplicates entries.
+  const book1Path = join(first.privateDir, 'books', 'bk_seed_dengxia_jia.json')
+  const book1 = JSON.parse(readFileSync(book1Path, 'utf8'))
+  book1.notes[0].body += '\n用户补充行'
+  writeFileSync(book1Path, JSON.stringify(book1, null, 2) + '\n', { mode: 0o600 })
+
+  const second = seedShiyeDemo(profile, pub)
+  assert.equal(second.createdBooks, 0)
+  assert.equal(second.createdManuscripts, 0)
+  const index2 = JSON.parse(readFileSync(indexPath, 'utf8'))
+  assert.deepEqual(index2, index1, 're-running seedShiyeDemo must not duplicate items or bump revision')
+  assert.ok(readFileSync(book1Path, 'utf8').includes('用户补充行'), 're-run must preserve user edits')
+
+  // Fixtures contain purely synthetic content with valid three-state provenance.
+  const fixtures = buildShiyeDemoFixtures(pub)
+  const provs = new Set(fixtures.manuscript.volumes.flatMap(v => v.paragraphs.map(p => p.provenance)))
+  assert.deepEqual([...provs].sort(), ['human', 'model', 'model_edited'])
+
+  // Symlink in private dir is rejected cleanly.
+  if (process.platform !== 'win32') {
+    const evilProfile = join(dir, 'evil')
+    mkdirSync(evilProfile, { mode: 0o700 })
+    symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.shiye-v1'))
+    assert.throws(() => seedShiyeDemo(evilProfile, pub), { code: 'INVALID_TARGET' })
+  }
 })

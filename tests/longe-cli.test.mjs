@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import {
+  DEFAULT_PORT,
+  LongeError,
+  parsePort,
+  PROFILE_MARKER,
+  PROFILE_MARKER_CONTENT,
+  resolveToolPaths,
+} from '../tools/longe/config.mjs'
+import {
+  backupProfile,
+  cleanProfile,
+  inspectLiveCompatibility,
+  inspectProfilePreStart,
+  listBackups,
+} from '../tools/longe/compat.mjs'
+import {
+  renderCliWrapper,
+  renderLaunchdPlist,
+  renderServiceScript,
+  renderSystemdUnit,
+} from '../tools/longe/service.mjs'
+import { pruneOldReleases, rollbackRelease, switchRelease } from '../tools/longe/builder.mjs'
+import { parseCliArgs, resolveIncompatibility } from '../tools/longe/cli.mjs'
+
+function makeValidProfile(dir) {
+  const profile = join(dir, 'development')
+  mkdirSync(join(profile, 'applications'), { recursive: true, mode: 0o700 })
+  chmodSync(profile, 0o700)
+  chmodSync(join(profile, 'applications'), 0o700)
+  writeFileSync(join(profile, PROFILE_MARKER), PROFILE_MARKER_CONTENT, { mode: 0o600 })
+  writeFileSync(join(profile, 'owner.key'), randomBytes(32).toString('hex'), { mode: 0o600 })
+  mkdirSync(join(profile, 'workbench-sessions-v1'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(profile, 'workbench-sessions-v1', 'keep.txt'), 'asset-data', { mode: 0o600 })
+  return profile
+}
+
+test('D-120. CLI argument parser handles default open, update flags, and rejects malformed usage', () => {
+  assert.deepEqual(parseCliArgs([]), { command: 'open', opts: {}, rest: [] })
+  assert.deepEqual(parseCliArgs(['--apps']), { command: 'open', opts: { apps: true }, rest: [] })
+  assert.deepEqual(
+    parseCliArgs(['update', '--force', '--no-open', '--on-incompatible=backup', '--branch', 'main']),
+    {
+      command: 'update',
+      opts: { force: true, 'no-open': true, 'on-incompatible': 'backup', branch: 'main' },
+      rest: [],
+    },
+  )
+  assert.throws(() => parseCliArgs(['--unknown-flag']), { code: 'USAGE' })
+  assert.throws(() => parseCliArgs(['update', '--port']), { code: 'USAGE' })
+  assert.throws(() => parseCliArgs(['update', '--force=true']), { code: 'USAGE' })
+  assert.equal(parsePort(DEFAULT_PORT), 17310)
+  assert.equal(parsePort('0', { allowZero: true }), 0)
+  assert.throws(() => parsePort('80'), { code: 'INVALID_PORT' })
+  assert.throws(() => parsePort('abc'), { code: 'INVALID_PORT' })
+})
+
+test('D-120. launchd plist and systemd unit configure resident service on fixed port without leaking secrets', () => {
+  const envVars = {
+    HOME: '/Users/demo',
+    PATH: '/opt/homebrew/bin:/usr/bin:/bin',
+    LONGE_INSTALL_DIR: '/Users/demo/.local/share/longe-cli',
+    LONGE_DEV_HOME: '/Users/demo/.local/share/longe-host/development',
+    LONGE_DEV_PORT: '17310',
+    LONGE_NODE: '/opt/homebrew/bin/node',
+    DOTNET_ENVIRONMENT: 'Development',
+    ASPNETCORE_ENVIRONMENT: 'Development',
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+  }
+  const plist = renderLaunchdPlist({
+    label: 'ai.longe.host',
+    serviceScript: '/Users/demo/.local/share/longe-cli/bin/longe-service',
+    workingDirectory: '/Users/demo/.local/share/longe-cli',
+    outLog: '/Users/demo/.local/share/longe-cli/logs/service.out.log',
+    errLog: '/Users/demo/.local/share/longe-cli/logs/service.err.log',
+    envVars,
+  })
+  assert.match(plist, /<string>ai\.longe\.host<\/string>/)
+  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/)
+  assert.match(plist, /<key>SuccessfulExit<\/key>\s*<false\/>/)
+  assert.match(plist, /<key>LONGE_DEV_PORT<\/key>\s*<string>17310<\/string>/)
+  assert.match(plist, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/)
+  assert.equal(plist.includes('owner.key'), false)
+
+  const unit = renderSystemdUnit({
+    serviceScript: '/home/demo/.local/share/longe-cli/bin/longe-service',
+    workingDirectory: '/home/demo/.local/share/longe-cli',
+    envVars,
+  })
+  assert.match(unit, /Restart=on-failure/)
+  assert.match(unit, /WantedBy=default\.target/)
+  assert.match(unit, /LONGE_DEV_PORT=17310/)
+
+  const script = renderServiceScript({
+    installDir: "/tmp/longe's dir",
+    profileHome: '/tmp/profile',
+    port: 17310,
+    dotnetPath: '/usr/local/bin/dotnet',
+    nodePath: '/usr/local/bin/node',
+    pathEnv: '/usr/local/bin:/usr/bin:/bin',
+  })
+  assert.match(script, /exec "\$LONGE_DOTNET" "\$CURRENT_DIR\/host\/Longe\.Host\.dll"/)
+  assert.match(script, /'\/tmp\/longe'\\''s dir'/)
+
+  const wrapper = renderCliWrapper({
+    installDir: '/tmp/longe-cli',
+    nodePath: '/usr/local/bin/node',
+  })
+  assert.match(wrapper, /exec "\$NODE_BIN" "\$CLI_ENTRY" "\$@"/)
+
+  // Ephemeral session temp paths are filtered out of durable LaunchAgent/systemd PATH.
+  const resolvedTools = resolveToolPaths({
+    PATH: '/var/folders/mt/abc/T/cindy-pkill-guard/bin:/Users/demo/.gemini/antigravity-cli/plugin_cli_shims/foo:/tmp/shim:/usr/bin:/bin',
+  })
+  assert.equal(resolvedTools.path.includes('/var/folders/'), false)
+  assert.equal(resolvedTools.path.includes('/tmp/shim'), false)
+  assert.equal(resolvedTools.path.includes('plugin_cli_shims'), false)
+  assert.equal(resolvedTools.path.includes('/usr/bin'), true)
+})
+
+test('D-120. Pre-start profile inspection catches marker, format, key, permission, and JSON incompatibilities', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-compat-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  // Missing profile is fresh and compatible.
+  assert.deepEqual(inspectProfilePreStart(join(dir, 'absent')), { exists: false, compatible: true, issues: [] })
+
+  // Valid v1 profile passes.
+  const valid = makeValidProfile(dir)
+  assert.equal(inspectProfilePreStart(valid).compatible, true)
+
+  // Format version bump is detected.
+  const bumped = inspectProfilePreStart(valid, { targetFormatVersion: 2 })
+  assert.equal(bumped.compatible, false)
+  assert.ok(bumped.issues.some(i => i.code === 'PROFILE_FORMAT_VERSION_MISMATCH'))
+
+  // Wrong marker content is detected.
+  writeFileSync(join(valid, PROFILE_MARKER), 'longe-dev-v99\n', { mode: 0o600 })
+  const badMarker = inspectProfilePreStart(valid)
+  assert.equal(badMarker.compatible, false)
+  assert.ok(badMarker.issues.some(i => i.code === 'PROFILE_MARKER_MISMATCH'))
+  writeFileSync(join(valid, PROFILE_MARKER), PROFILE_MARKER_CONTENT, { mode: 0o600 })
+
+  // Production marker in dev profile is detected.
+  writeFileSync(join(valid, '.longe-profile.json'), '{"formatVersion":1,"kind":"production"}\n', { mode: 0o600 })
+  const prodConflict = inspectProfilePreStart(valid)
+  assert.equal(prodConflict.compatible, false)
+  assert.ok(prodConflict.issues.some(i => i.code === 'PRODUCTION_MARKER_CONFLICT'))
+  rmSync(join(valid, '.longe-profile.json'))
+
+  // Corrupted shell preferences JSON is detected.
+  writeFileSync(join(valid, 'shell-preferences-v1.json'), '{not-valid-json', { mode: 0o600 })
+  const badJson = inspectProfilePreStart(valid)
+  assert.equal(badJson.compatible, false)
+  assert.ok(badJson.issues.some(i => i.code === 'CORE_CONFIG_CORRUPT'))
+  rmSync(join(valid, 'shell-preferences-v1.json'))
+
+  // Corrupted owner.key is detected.
+  writeFileSync(join(valid, 'owner.key'), 'short-bad-key', { mode: 0o600 })
+  const badKey = inspectProfilePreStart(valid)
+  assert.equal(badKey.compatible, false)
+  assert.ok(badKey.issues.some(i => i.code === 'OWNER_KEY_CORRUPT'))
+
+  // Symlinked profile is rejected.
+  const link = join(dir, 'linked-profile')
+  symlinkSync(valid, link)
+  const linked = inspectProfilePreStart(link)
+  assert.equal(linked.compatible, false)
+  assert.ok(linked.issues.some(i => i.code === 'PROFILE_NOT_DIRECTORY'))
+})
+
+test('D-120. Live compatibility inspector detects READ_ONLY, PARTIAL, repair apps, and broken settings', async () => {
+  const healthySession = {
+    api: async path => {
+      if (path === '/api/state') {
+        return {
+          view: 'management',
+          diagnostic: null,
+          applications: [{ key: 'k1', id: 'ai.longe.workbench', name: 'Agent 工作台', problem: null, installation: { state: 'active', diagnostic: null } }],
+        }
+      }
+      return {}
+    },
+  }
+  const ok = await inspectLiveCompatibility(healthySession)
+  assert.equal(ok.compatible, true)
+  assert.deepEqual(ok.issues, [])
+
+  const brokenSession = {
+    api: async path => {
+      if (path === '/api/state') {
+        return {
+          view: 'management',
+          diagnostic: 'PARTIAL',
+          applications: [
+            {
+              key: 'k2',
+              id: 'dev.longe.notes',
+              name: '随记',
+              problem: 'NOT_READY',
+              installation: { state: 'repair', diagnostic: 'OUTDATED_MANIFEST' },
+            },
+          ],
+        }
+      }
+      if (path === '/api/preferences') throw new LongeError('READ_ONLY', 'read only')
+      return {}
+    },
+  }
+  const res = await inspectLiveCompatibility(brokenSession, {
+    oldState: {
+      view: 'management',
+      diagnostic: null,
+      applications: [{ key: 'k2', id: 'dev.longe.notes', name: '随记', problem: null, installation: { state: 'active', diagnostic: null } }],
+    },
+  })
+  assert.equal(res.compatible, false)
+  const codes = new Set(res.issues.map(i => i.code))
+  assert.ok(codes.has('PROFILE_PARTIAL'))
+  assert.ok(codes.has('APP_NEEDS_REPAIR'))
+  assert.ok(codes.has('APP_MOUNT_PROBLEM'))
+  assert.ok(codes.has('SETTINGS_INCOMPATIBLE'))
+  assert.ok(res.issues.every(i => i.newlyIntroduced === true))
+})
+
+test('D-120. Backup and clean preserve data accurately, list backups, and refuse unsafe paths', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-backup-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const profile = makeValidProfile(dir)
+  const backupsDir = join(dir, 'backups')
+
+  // Copy mode preserves original and creates readable backup.
+  const copied = await backupProfile(profile, { backupBase: backupsDir, oldRevision: '1234567890abcdef', mode: 'copy' })
+  assert.equal(copied.backedUp, true)
+  assert.equal(existsSync(profile), true)
+  assert.equal(readFileSync(join(copied.backupPath, 'workbench-sessions-v1', 'keep.txt'), 'utf8'), 'asset-data')
+  assert.equal(listBackups(profile, backupsDir).length, 1)
+
+  // Move mode archives original out of the way cleanly.
+  const moved = await backupProfile(profile, { backupBase: backupsDir, oldRevision: 'abcdef1234567890', mode: 'move' })
+  assert.equal(moved.backedUp, true)
+  assert.equal(existsSync(profile), false)
+  assert.equal(readFileSync(join(moved.backupPath, 'workbench-sessions-v1', 'keep.txt'), 'utf8'), 'asset-data')
+  assert.equal(listBackups(profile, backupsDir).length, 2)
+
+  // Clean removes profile directory safely.
+  const fresh = makeValidProfile(dir)
+  const cleaned = await cleanProfile(fresh)
+  assert.equal(cleaned.cleaned, true)
+  assert.equal(existsSync(fresh), false)
+
+  // Unsafe paths are always rejected.
+  await assert.rejects(backupProfile('/'), { code: 'INVALID_TARGET' })
+  await assert.rejects(cleanProfile('/'), { code: 'INVALID_TARGET' })
+})
+
+test('D-120. Atomic release switch, rollback, and pruning always keep current and previous releases', t => {
+  const installDir = mkdtempSync(join(tmpdir(), 'longe-releases-'))
+  t.after(() => rmSync(installDir, { recursive: true, force: true }))
+  const relBase = join(installDir, 'releases')
+  const r1 = join(relBase, '20260101-r1')
+  const r2 = join(relBase, '20260102-r2')
+  const r3 = join(relBase, '20260103-r3')
+  const r3Rebuild = join(relBase, '20260104-r3-rebuild')
+  for (const [dir, rev] of [[r1, 'rev-1'], [r2, 'rev-2'], [r3, 'rev-3'], [r3Rebuild, 'rev-3']]) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'release.json'), JSON.stringify({ revision: rev }))
+  }
+
+  switchRelease(installDir, r1)
+  assert.equal(realpathSync(join(installDir, 'current')), realpathSync(r1))
+  switchRelease(installDir, r2)
+  assert.equal(realpathSync(join(installDir, 'current')), realpathSync(r2))
+  assert.equal(realpathSync(join(installDir, 'previous')), realpathSync(r1))
+  switchRelease(installDir, r3)
+  assert.equal(realpathSync(join(installDir, 'current')), realpathSync(r3))
+  assert.equal(realpathSync(join(installDir, 'previous')), realpathSync(r2))
+
+  // Force-rebuilding the same revision must NOT overwrite `previous` (still r2).
+  switchRelease(installDir, r3Rebuild)
+  assert.equal(realpathSync(join(installDir, 'current')), realpathSync(r3Rebuild))
+  assert.equal(realpathSync(join(installDir, 'previous')), realpathSync(r2))
+
+  // Prune removes r1 and r3 while retaining current (r3Rebuild) and previous (r2).
+  const removed = pruneOldReleases(installDir, 0)
+  assert.equal(removed.length, 2)
+  assert.equal(existsSync(r1), false)
+  assert.equal(existsSync(r3), false)
+  assert.equal(existsSync(r2), true)
+  assert.equal(existsSync(r3Rebuild), true)
+
+  // Rollback restores r2.
+  rollbackRelease(installDir)
+  assert.equal(realpathSync(join(installDir, 'current')), realpathSync(r2))
+  assert.equal(realpathSync(join(installDir, 'previous')), realpathSync(r3Rebuild))
+})
+
+test('D-120. Interactive incompatibility resolver enforces explicit choice and double confirmation for clean', async () => {
+  const issues = [{ code: 'PROFILE_PARTIAL', summary: '部分旧应用无法加载', newlyIntroduced: true }]
+  const logs = []
+  const write = s => logs.push(s)
+
+  // Non-interactive without flag never mutates data.
+  const nonInteractive = await resolveIncompatibility({
+    issues,
+    profileHome: '/tmp/demo-profile',
+    hasPrevious: true,
+    policy: 'prompt',
+    isTTY: false,
+    write,
+  })
+  assert.equal(nonInteractive.action, 'unresolved')
+
+  // Interactive default [Enter] selects backup (1).
+  const pickDefault = await resolveIncompatibility({
+    issues,
+    profileHome: '/tmp/demo-profile',
+    hasPrevious: true,
+    policy: 'prompt',
+    isTTY: true,
+    ask: async () => '',
+    write,
+  })
+  assert.equal(pickDefault.action, 'backup')
+
+  // Interactive clean (2) requires typing "yes"; declining returns to menu.
+  const answers = ['2', 'no', '3']
+  const declineThenRollback = await resolveIncompatibility({
+    issues,
+    profileHome: '/tmp/demo-profile',
+    hasPrevious: true,
+    policy: 'prompt',
+    isTTY: true,
+    ask: async () => answers.shift(),
+    write,
+  })
+  assert.equal(declineThenRollback.action, 'rollback')
+
+  const confirmCleanAnswers = ['2', 'yes']
+  const confirmClean = await resolveIncompatibility({
+    issues,
+    profileHome: '/tmp/demo-profile',
+    hasPrevious: true,
+    policy: 'prompt',
+    isTTY: true,
+    ask: async () => confirmCleanAnswers.shift(),
+    write,
+  })
+  assert.equal(confirmClean.action, 'clean')
+
+  const explicitKeep = await resolveIncompatibility({
+    issues,
+    profileHome: '/tmp/demo-profile',
+    hasPrevious: false,
+    policy: 'keep',
+    isTTY: false,
+    write,
+  })
+  assert.equal(explicitKeep.action, 'keep')
+})

@@ -424,8 +424,17 @@ async function runReader(t, ask) {
     await beside.frame.locator('#markStart').fill('0')
     await beside.frame.locator('#markEnd').fill('12')
     await beside.frame.locator('#sendToAgentBtn').click()
+    // The offer reaches a Workbench that is still loading its conversation. It waits instead of answering BUSY.
+    let slowed=0
+    await beside.tab.route(url=>url.pathname.startsWith('/api/'),async route=>{
+      let call
+      try{call=route.request().postDataJSON()}catch{}
+      if(call?.operation==='snapshot'&&!slowed++)await new Promise(go=>setTimeout(go,1500))
+      await route.fallback()
+    })
     await beside.tab.locator('#modal[open]').getByRole('button',{name:'打开工作台并交材料'}).click()
-    await beside.frame.locator('#offerResult',{hasText:'工作台已收下'}).waitFor({timeout:5000})
+    await beside.frame.locator('#offerResult',{hasText:'工作台已收下'}).waitFor({timeout:10000})
+    assert.ok(slowed>0)
     await appFrame(beside.tab).locator('.materialCard').waitFor()
     await beside.tab.close()
     readerSession=await openReaderTab()
@@ -493,7 +502,8 @@ async function runReader(t, ask) {
     await sheet.locator(`input[name="resourceContainer"][value="${bookId}"]`).check()
     await btn(sheet, '授权只读一次').click()
     await sheet.waitFor({ state: 'hidden' })
-    await desk.locator('#resourceChip').waitFor({ state: 'visible' })
+    // The chip may still show the grant that was just revoked.
+    await desk.locator('#resourceChip[data-status="approved"]').waitFor()
   }
 
   async function sendTurn(text) {

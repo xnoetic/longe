@@ -16,6 +16,15 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
     private static int Minute(Match match)=>int.Parse(match.Groups[1].Value)*60+int.Parse(match.Groups[2].Value);
     private static string Clock(int value)=>$"{(value/60)%24:00}:{value%60:00}";
 
+    // S-2 / D-109. Use the last explicit meeting correction from this task's user text.
+    // Tool output and quoted files cannot supply a correction.
+    internal static string CorrectMeetingTime(string question,IEnumerable<string> steers)
+    {
+        var correction=steers.SelectMany(text=>End.Matches(text).Cast<Match>()).LastOrDefault();
+        if (correction==null) return question;
+        return End.IsMatch(question) ? End.Replace(question,correction.Value,1) : question+"\n"+correction.Value;
+    }
+
     public async Task<Completion> BeginAsync(Turn t,Action<string> onText,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();

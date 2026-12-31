@@ -240,27 +240,82 @@ def pathCovers (pref target : String) : Bool :=
 
 def allowedMethods : List String := ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
 
-/-- R-77：清单 `network` 里的一项目的地声明。 -/
+/-- R-95：目的地中标为「要确认」的一条 `(path, methods)` 规则。 -/
+structure ConfirmRule where
+  path : String
+  methods : List String
+  deriving DecidableEq, Repr
+
+def validConfirmSegment (seg : String) : Bool :=
+  seg == "*" || (!seg.isEmpty && seg != "." && seg != ".." && !seg.contains '*')
+
+/-- R-95：要确认的路径模式，允许单段通配 `*`，其余遵循与 `validPath` 相同的安全字符约束。 -/
+def validConfirmPath (s : String) : Bool :=
+  !s.isEmpty && decide (s.length ≤ 256) && s.front == '/' &&
+  !hasDoubleSlash s.toList && safePathChars s.toList &&
+  let body := s.drop 1
+  let trimmed := if body.endsWith "/" then body.dropRight 1 else body
+  trimmed.isEmpty || (trimmed.splitOn "/").all validConfirmSegment
+
+def confirmSegs (s : String) : List String :=
+  let body := s.drop 1
+  let trimmed := if body.endsWith "/" then body.dropRight 1 else body
+  if trimmed.isEmpty then [] else trimmed.splitOn "/"
+
+def segsMatchPrefix : List String → List String → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | p :: ps, t :: ts => (p == "*" || p == t) && segsMatchPrefix ps ts
+
+/-- R-95：按段边界核对路径模式匹配，模式中 `*` 匹配任意单个非空路径段。 -/
+def confirmPathMatches (pattern target : String) : Bool :=
+  segsMatchPrefix (confirmSegs pattern) (confirmSegs target)
+
+def validConfirmRule (destPaths destMethods : List String) (r : ConfirmRule) : Bool :=
+  validConfirmPath r.path &&
+  !r.methods.isEmpty && decide r.methods.Nodup && r.methods.all (destMethods.contains ·) &&
+  destPaths.any (fun dp => confirmPathMatches dp r.path)
+
+def validConfirmNotice (ns : List String) : Bool :=
+  decide (ns.length ≤ 8) && ns.all (fun s => !s.isEmpty && decide (s.length ≤ 200) &&
+    !s.any (fun c => c.toNat < 0x20 || c.toNat == 0x7f))
+
+def confirmRuleCoveredBy (oldR newR : ConfirmRule) : Bool :=
+  oldR.methods.all (newR.methods.contains ·) && confirmPathMatches newR.path oldR.path
+
+/-- R-77、R-95：清单 `network` 里的一项目的地声明，含可选 `requiresConfirmation` 与 `confirmNotice`。 -/
 structure NetworkDest where
   id : String
   origin : String
   paths : List String
   methods : List String
+  requiresConfirmation : List ConfirmRule := []
+  confirmNotice : List String := []
   deriving DecidableEq, Repr
+
+/-- R-95：判断目标路径与方法是否命中该目的地的「要确认」规则。 -/
+def destRequiresConfirmation (d : NetworkDest) (path method : String) : Bool :=
+  d.requiresConfirmation.any fun r =>
+    r.methods.contains method && confirmPathMatches r.path path
 
 def validDest (d : NetworkDest) : Bool :=
   validDestId d.id && validOrigin d.origin &&
   !d.paths.isEmpty && decide (d.paths.length ≤ 32) && decide d.paths.Nodup && d.paths.all (validPath 256) &&
-  !d.methods.isEmpty && decide d.methods.Nodup && d.methods.all (allowedMethods.contains ·)
+  !d.methods.isEmpty && decide d.methods.Nodup && d.methods.all (allowedMethods.contains ·) &&
+  decide (d.requiresConfirmation.length ≤ 16) &&
+  decide (d.requiresConfirmation.map (·.path)).Nodup &&
+  d.requiresConfirmation.all (validConfirmRule d.paths d.methods) &&
+  validConfirmNotice d.confirmNotice
 
 def networkFormed (ns : List NetworkDest) : Bool :=
   decide (ns.length ≤ 32) && decide (ns.map (·.id)).Nodup && ns.all validDest
 
-/-- R-78：候选目的地完全被现版同一目的地覆盖（同一编号与来源、每个路径前缀被覆盖、每个方法已在白名单内）。 -/
+/-- R-78、R-95：候选目的地完全被现版同一目的地覆盖（同一编号与来源、路径/方法未放宽，且现版任一要确认规则未被删去或收窄）。 -/
 def destCoveredBy (oldD newD : NetworkDest) : Bool :=
   oldD.id == newD.id && oldD.origin == newD.origin &&
   newD.paths.all (fun np => oldD.paths.any (fun op => pathCovers op np)) &&
-  newD.methods.all (oldD.methods.contains ·)
+  newD.methods.all (oldD.methods.contains ·) &&
+  oldD.requiresConfirmation.all (fun or => newD.requiresConfirmation.any (fun nr => confirmRuleCoveredBy or nr))
 
 /-- R-78：升级后是否扩大了联网范围（新增目的地、换来源、放宽路径前缀或新增方法）。 -/
 def networkWidened (current candidate : List NetworkDest) : Bool :=
@@ -837,8 +892,8 @@ theorem added_dest_is_widened (curNet candNet : List NetworkDest) (d : NetworkDe
     obtain ⟨oldD, hold, hmatch⟩ := List.any_eq_true.mp hcov
     simp only [destCoveredBy, Bool.and_eq_true, beq_iff_eq] at hmatch
     cases hnone oldD hold with
-    | inl hid => exact hid hmatch.1.1.1
-    | inr horig => exact horig hmatch.1.1.2
+    | inl hid => exact hid hmatch.1.1.1.1
+    | inr horig => exact horig hmatch.1.1.1.2
 
 -- R-78. 候选对某目的地放宽了方法（加入现版不存在的方法），必判定为变宽。
 theorem added_method_is_widened (curNet candNet : List NetworkDest) (d : NetworkDest) (m : String)
@@ -853,9 +908,9 @@ theorem added_method_is_widened (curNet candNet : List NetworkDest) (d : Network
     obtain ⟨oldD, hold, hmatch⟩ := List.any_eq_true.mp hcov
     simp only [destCoveredBy, Bool.and_eq_true, beq_iff_eq] at hmatch
     have hmem : m ∈ oldD.methods := by
-      have hm' := (List.all_eq_true.mp hmatch.2) m hm
+      have hm' := (List.all_eq_true.mp hmatch.1.2) m hm
       simpa [List.contains_eq_mem] using hm'
-    exact hnone oldD hold hmatch.1.1.1 hmatch.1.1.2 hmem
+    exact hnone oldD hold hmatch.1.1.1.1 hmatch.1.1.1.2 hmem
 
 -- R-78. 候选对某目的地放宽了路径前缀（现版同目的地无任一前缀覆盖它），必判定为变宽。
 theorem widened_path_is_widened (curNet candNet : List NetworkDest) (d : NetworkDest) (np : String)
@@ -869,10 +924,39 @@ theorem widened_path_is_widened (curNet candNet : List NetworkDest) (d : Network
     have hcov := (List.all_eq_true.mp hall) d hd
     obtain ⟨oldD, hold, hmatch⟩ := List.any_eq_true.mp hcov
     simp only [destCoveredBy, Bool.and_eq_true, beq_iff_eq] at hmatch
-    have hp := (List.all_eq_true.mp hmatch.1.2) np hnp
+    have hp := (List.all_eq_true.mp hmatch.1.1.2) np hnp
     obtain ⟨op, hop, hpc⟩ := List.any_eq_true.mp hp
-    have hf := hnone oldD hold hmatch.1.1.1 hmatch.1.1.2 op hop
+    have hf := hnone oldD hold hmatch.1.1.1.1 hmatch.1.1.1.2 op hop
     simp [hf] at hpc
+
+-- R-95. 准入的包中，每项目的地的 `requiresConfirmation` 规则均合法且落在声明路径与方法子集内。
+theorem accepted_confirm_rules_valid (h : HostFacts) (p : Facts) (c : Contract) (d : NetworkDest) (r : ConfirmRule)
+    (e : inspect h p = .accept c) (hd : d ∈ p.network) (hr : r ∈ d.requiresConfirmation) :
+    validConfirmRule d.paths d.methods r = true ∧ validConfirmNotice d.confirmNotice = true := by
+  have hnet := accepted_network_formed h p c e
+  simp only [networkFormed, Bool.and_eq_true, List.all_eq_true] at hnet
+  have hdok := hnet.2 d hd
+  simp only [validDest, Bool.and_eq_true, List.all_eq_true] at hdok
+  exact ⟨hdok.1.2 r hr, hdok.2⟩
+
+-- R-95. 升级删去或收窄现版任一 `requiresConfirmation` 规则，必判定为联网范围变宽并要求重确认。
+theorem weakened_confirm_rule_is_widened (curNet candNet : List NetworkDest) (d : NetworkDest)
+    (hd : d ∈ candNet)
+    (hweak : ∀ oldD ∈ curNet, oldD.id = d.id → oldD.origin = d.origin →
+      ∃ or ∈ oldD.requiresConfirmation, ∀ nr ∈ d.requiresConfirmation, confirmRuleCoveredBy or nr = false) :
+    networkWidened curNet candNet = true := by
+  unfold networkWidened
+  cases hall : candNet.all (fun newD => curNet.any (fun oldD => destCoveredBy oldD newD))
+  · rfl
+  · exfalso
+    have hcov := (List.all_eq_true.mp hall) d hd
+    obtain ⟨oldD, hold, hmatch⟩ := List.any_eq_true.mp hcov
+    simp only [destCoveredBy, Bool.and_eq_true, beq_iff_eq] at hmatch
+    obtain ⟨or, hor, huncov⟩ := hweak oldD hold hmatch.1.1.1.1 hmatch.1.1.1.2
+    have hok := (List.all_eq_true.mp hmatch.2) or hor
+    obtain ⟨nr, hnr, hcr⟩ := List.any_eq_true.mp hok
+    have hf := huncov nr hnr
+    simp [hf] at hcr
 
 -- R-82. 准入的包，清单 `accounts` 字段写法必然规范。
 theorem accepted_accounts_formed (h : HostFacts) (p : Facts) (c : Contract) (e : inspect h p = .accept c) :

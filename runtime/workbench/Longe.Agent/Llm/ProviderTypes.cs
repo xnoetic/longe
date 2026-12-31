@@ -36,7 +36,13 @@ internal sealed record LlmCompat
 {
     public bool? SupportsDeveloperRole { get; init; }
     public bool? SupportsReasoningEffort { get; init; }
+
+    // DeepSeek can still try effort when the thinking switch alone was refused.
+    // Keep that protocol default distinct from an explicit user requirement.
+    internal bool EffortWithoutThinking(ProviderKind kind)=>SupportsReasoningEffort ?? (kind==ProviderKind.DeepSeek);
     public bool? SupportsUsageInStreaming { get; init; }
+    public bool? SupportsToolChoiceAuto { get; init; }
+    public bool? SupportsCacheControl { get; init; }
     public bool? RequiresReasoningContentOnAssistantMessages { get; init; }
     public string? MaxTokensField { get; init; }
     public string? ThinkingFormat { get; init; }
@@ -50,6 +56,8 @@ internal sealed record LlmCompat
         SupportsDeveloperRole=top.SupportsDeveloperRole ?? SupportsDeveloperRole,
         SupportsReasoningEffort=top.SupportsReasoningEffort ?? SupportsReasoningEffort,
         SupportsUsageInStreaming=top.SupportsUsageInStreaming ?? SupportsUsageInStreaming,
+        SupportsToolChoiceAuto=top.SupportsToolChoiceAuto ?? SupportsToolChoiceAuto,
+        SupportsCacheControl=top.SupportsCacheControl ?? SupportsCacheControl,
         RequiresReasoningContentOnAssistantMessages=top.RequiresReasoningContentOnAssistantMessages ??
             RequiresReasoningContentOnAssistantMessages,
         MaxTokensField=top.MaxTokensField ?? MaxTokensField,
@@ -68,6 +76,7 @@ internal sealed record LlmCompat
             throw ProviderSettings.Invalid(where+" compat."+name+" must be a string") : null;
         foreach (var p in node.EnumerateObject())
             if (p.Name is not ("supportsDeveloperRole" or "supportsReasoningEffort" or "supportsUsageInStreaming" or
+                "supportsToolChoiceAuto" or "supportsCacheControl" or
                 "requiresReasoningContentOnAssistantMessages" or "maxTokensField" or "thinkingFormat") &&
                 !Ignored.Contains(p.Name))
                 throw ProviderSettings.Invalid(where+" compat has unknown key "+p.Name);
@@ -78,6 +87,8 @@ internal sealed record LlmCompat
         {
             SupportsDeveloperRole=Flag("supportsDeveloperRole"),SupportsReasoningEffort=Flag("supportsReasoningEffort"),
             SupportsUsageInStreaming=Flag("supportsUsageInStreaming"),
+            SupportsToolChoiceAuto=Flag("supportsToolChoiceAuto"),
+            SupportsCacheControl=Flag("supportsCacheControl"),
             RequiresReasoningContentOnAssistantMessages=Flag("requiresReasoningContentOnAssistantMessages"),
             MaxTokensField=field,ThinkingFormat=Text("thinkingFormat")
         };
@@ -87,9 +98,26 @@ internal sealed record LlmCompat
     {
         supportsDeveloperRole=SupportsDeveloperRole,supportsReasoningEffort=SupportsReasoningEffort,
         supportsUsageInStreaming=SupportsUsageInStreaming,
+        supportsToolChoiceAuto=SupportsToolChoiceAuto,
+        supportsCacheControl=SupportsCacheControl,
         requiresReasoningContentOnAssistantMessages=RequiresReasoningContentOnAssistantMessages,
         maxTokensField=MaxTokensField,thinkingFormat=ThinkingFormat
     };
+
+    internal System.Text.Json.Nodes.JsonObject ToJsonObject()
+    {
+        var obj=new System.Text.Json.Nodes.JsonObject();
+        if (SupportsDeveloperRole!=null) obj["supportsDeveloperRole"]=SupportsDeveloperRole.Value;
+        if (SupportsReasoningEffort!=null) obj["supportsReasoningEffort"]=SupportsReasoningEffort.Value;
+        if (SupportsUsageInStreaming!=null) obj["supportsUsageInStreaming"]=SupportsUsageInStreaming.Value;
+        if (SupportsToolChoiceAuto!=null) obj["supportsToolChoiceAuto"]=SupportsToolChoiceAuto.Value;
+        if (SupportsCacheControl!=null) obj["supportsCacheControl"]=SupportsCacheControl.Value;
+        if (RequiresReasoningContentOnAssistantMessages!=null)
+            obj["requiresReasoningContentOnAssistantMessages"]=RequiresReasoningContentOnAssistantMessages.Value;
+        if (MaxTokensField!=null) obj["maxTokensField"]=MaxTokensField;
+        if (ThinkingFormat!=null) obj["thinkingFormat"]=ThinkingFormat;
+        return obj;
+    }
 }
 
 /// <summary>One route's provider settings. Credentials are never part of a profile (R-8).</summary>
@@ -144,6 +172,16 @@ internal sealed record ProviderProfile
     public LlmCompat ResolveCompat(string model)
     {
         var resolved=KindDefaults().Overlay(Compat);
+        return ModelCompat.TryGetValue(model,out var modelCompat) ? resolved.Overlay(modelCompat) : resolved;
+    }
+
+    /// <summary>
+    /// Explicitly declared compat from user settings and/or shipped template (excludes implicit KindDefaults).
+    /// Used by RefusedFieldFallback (#282) so explicit compat choices are never automatically overridden.
+    /// </summary>
+    public LlmCompat ExplicitCompat(string model)
+    {
+        var resolved=Compat ?? new LlmCompat();
         return ModelCompat.TryGetValue(model,out var modelCompat) ? resolved.Overlay(modelCompat) : resolved;
     }
 
@@ -251,14 +289,52 @@ internal static class ModelCatalog
     };
 
     /// <summary>The route's own list, else its template's, else its kind's built-in list.</summary>
-    public static IReadOnlyList<ModelDescriptor> CatalogFor(ProviderProfile profile)
+    public static IReadOnlyList<ModelDescriptor> ConfiguredCatalog(ProviderProfile profile)
     {
         var template=profile.Template==null ? null : ProviderTemplates.Find(profile.Template);
-        var catalog=profile.Models ?? (template is {Models.Count:>0} ? template.Models : null) ??
+        return profile.Models ?? (template is {Models.Count:>0} ? template.Models : null) ??
             CatalogFor(profile.Kind) ?? [];
-        return catalog.Select(model=>{
+    }
+
+    private static bool SwitchOnly(ProviderKind kind,LlmCompat compat)=>
+        kind==ProviderKind.DeepSeek && compat.SupportsReasoningEffort==false &&
+        compat.ThinkingFormat is null or "deepseek";
+
+    // An existing positive effort means enabled, even if its numeric nearest neighbour is off.
+    public static string? EffectiveEffort(ProviderProfile profile,ModelDescriptor model,string wanted)
+    {
+        if (SwitchOnly(profile.Kind,profile.ResolveCompat(model.Id)))
+        {
+            var disabled=wanted is "off" or "none";
+            return model.ReasoningEfforts.FirstOrDefault(level=>(level is "off" or "none")==disabled)
+                ?? model.ReasoningEfforts.FirstOrDefault();
+        }
+        return ModelGroup.Nearest(wanted,model.ReasoningEfforts);
+    }
+
+    // Capability overrides affect routing and presentation only. Persist the original descriptors.
+    public static IReadOnlyList<ModelDescriptor> CatalogFor(ProviderProfile profile)
+    {
+        return ConfiguredCatalog(profile).Select(model=>{
             var compat=profile.ResolveCompat(model.Id);
-            return compat.SupportsReasoningEffort==false && string.IsNullOrEmpty(compat.ThinkingFormat)
+            // With only a binary switch left, expose at most one configured level for each state.
+            if (SwitchOnly(profile.Kind,compat))
+            {
+                var levels=model.ReasoningEfforts;
+                var off=levels.FirstOrDefault(level=>level is "off" or "none");
+                var on=model.DefaultReasoningEffort is not (null or "off" or "none")
+                    ? model.DefaultReasoningEffort : levels.FirstOrDefault(level=>level is not ("off" or "none"));
+                var choices=levels.Where(level=>level==off || level==on).ToArray();
+                return model with
+                {
+                    ReasoningEfforts=choices,
+                    DefaultReasoningEffort=choices.Length==1 ? choices[0] : model.DefaultReasoningEffort
+                };
+            }
+            var effortDisabled=profile.Api==Protocols.Chat && compat.SupportsReasoningEffort==false &&
+                compat.ThinkingFormat is null or "" or "none" or "openai";
+            var thinkingDisabled=compat.ThinkingFormat=="none" && !compat.EffortWithoutThinking(profile.Kind);
+            return effortDisabled || thinkingDisabled
                 ? model with { ReasoningEfforts=[],DefaultReasoningEffort=null } : model;
         }).ToArray();
     }

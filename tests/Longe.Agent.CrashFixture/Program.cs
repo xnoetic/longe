@@ -13,6 +13,22 @@ public static class Probe
         var root=Path.Combine(Path.GetTempPath(),"longe-crash-"+args[0]);
         if (!Directory.Exists(root) || Directory.EnumerateFileSystemEntries(root).Any()) return 3;
         root=ProjectFile.RootPath(root);
+        // S-9, R-22. A fixed command in the synthetic profile. Killing only this
+        // host must end its shell and background child without any managed cleanup.
+        if (args[1]=="command-group")
+        {
+            var info=new System.Diagnostics.ProcessStartInfo("/bin/bash")
+            {
+                WorkingDirectory=root,
+                ArgumentList={"-c","/bin/sleep 40 & echo $$ $!; wait"}
+            };
+            info.Environment.Clear();
+            await using var command=new CommandProcess(info,Longe.LocalStorage.LocalPathProbe.Inspect(root).Identity);
+            command.Start();
+            Console.WriteLine(await command.StandardOutput.ReadLineAsync());
+            Console.Out.Flush();
+            return await command.WaitForExitAsync();
+        }
         void Pause(string at)
         {
             if (at!=args[1]) return;
@@ -35,9 +51,23 @@ public static class Probe
                 Pause(phase);
             }
         };
-        var log=new Journal(store,app.Identity,marker){Fault=Pause};
+        // D-109. Hold the first request until both synthetic inputs are queued.
+        var steering=args[1].StartsWith("steer-",StringComparison.Ordinal);
+        var probe=new ProbeAdapter(seed);
+        var model=steering ? new SteerProbe(probe) : null;
+        int dispatches=0;
+        var log=new Journal(store,app.Identity,marker){Fault=phase=>
+        {
+            if (phase=="committed:dispatch" && ++dispatches==2) Pause("steer-before-start");
+            if (model?.Received.Task.IsCompletedSuccessfully==true)
+            {
+                if (phase=="writing:steerDelivered") Pause("steer-started");
+                if (phase=="committed:steerDelivered") Pause("steer-partial");
+            }
+            Pause(phase);
+        }};
         var sid=args[0];
-        await using var desk=new AgentDesk(app,[new ProbeAdapter(seed)],journal:log,effects:effects);
+        await using var desk=new AgentDesk(app,[(IModel?)model ?? probe],journal:log,effects:effects);
         JsonElement Call(string op,object value,bool trusted=false)=>
             (JsonElement)desk.Invoke(op,JsonSerializer.SerializeToElement(value,Wire.Json),trusted);
         File.WriteAllText(Path.Combine(root,"rule.md"),"合成材料");
@@ -53,6 +83,27 @@ public static class Probe
         var accepted=Call("submit",new Submission(sid,Wire.Id(),version,version,grant.GetProperty("revision").GetString()!,
             "practice","fixture",true));
         var task=accepted.GetProperty("task").GetString()!;
+        if (model!=null)
+        {
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            void Queue(string message)
+            {
+                var state=Call("snapshot",new PageInput(sid));
+                Call("draft",new DraftInput(sid,state.GetProperty("draftVersion").GetInt64(),message));
+                state=Call("snapshot",new PageInput(sid));
+                Call("steer",new SteerInput(sid,task,Wire.Id(),state.GetProperty("draftVersion").GetInt64(),
+                    state.GetProperty("revision").GetString()!,message));
+            }
+            Queue("补充甲");
+            Queue("补充乙");
+            model.Release.SetResult();
+            if (args[1]=="steer-later")
+            {
+                await model.Received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Queue("补充丙");
+                Pause("steer-later");
+            }
+        }
         for (int i=0;i<2000;i++)
         {
             var state=Call("snapshot",new PageInput(sid));
@@ -116,6 +167,26 @@ public static class Probe
             var id=turn.Sources[reads++].Id;
             return Task.FromResult(new Completion("",[new ToolCall("c"+reads,Contracts.Read,
                 Wire.Text(new Contracts.ReadArgs(id)))],new(100,20)));
+        }
+    }
+
+    private sealed class SteerProbe(ProbeAdapter inner) : IModel
+    {
+        public ModelProfile Profile=>inner.Profile;
+        internal readonly TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Received=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<Completion> BeginAsync(Turn turn,Action<string> display,CancellationToken token)
+        {
+            if (Started.TrySetResult()) await Release.Task.WaitAsync(token);
+            else
+            {
+                var line=turn.Messages[^1].Content;
+                if (!line.Contains("补充甲") || !line.Contains("补充乙")) throw new InvalidDataException();
+                Received.SetResult();
+                await Task.Delay(Timeout.Infinite,token);
+            }
+            return await inner.BeginAsync(turn,display,token);
         }
     }
 

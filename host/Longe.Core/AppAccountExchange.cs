@@ -410,9 +410,12 @@ internal sealed class TokenExchangeClient
         string? refreshToken = null;
         try
         {
-            if (secretStore.TryResolve(triple, out var found)) refreshToken = found;
-            // Clear local secrets FIRST so local sign-out succeeds even if remote is offline.
-            secretStore.Clear(triple);
+            if (secretStore.IsAvailable())
+            {
+                if (secretStore.TryResolve(triple, out var found)) refreshToken = found;
+                // Clear local secrets FIRST so local sign-out succeeds even if remote is offline.
+                secretStore.Clear(triple);
+            }
             ClearTripleCache(triple);
         }
         finally

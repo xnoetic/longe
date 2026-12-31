@@ -1,0 +1,33 @@
+{
+  "packageId": "dev.longe.m5.models.a",
+  "name": "测试模型面板甲",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "panel.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [
+    "data.read"
+  ],
+  "provides": [
+    {
+      "interface": "longe.workbench.models@1",
+      "operations": [
+        {
+          "name": "describeConfig",
+          "effect": "read",
+          "input": [],
+          "output": ["title", "summary", "providers"]
+        },
+        {
+          "name": "openPanel",
+          "effect": "read",
+          "input": ["section"],
+          "output": ["heading", "notice"]
+        }
+      ]
+    }
+  ],
+  "supersedes": [
+    "longe.workbench.models@1"
+  ]
+}

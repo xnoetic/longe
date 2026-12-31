@@ -220,7 +220,22 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   await press(page, shFrame.locator('#saveBtn'))
   await shFrame.locator('#status').getByText('已保存').waitFor()
 
+  // R-2: a refresh still on its way neither drops the new draft nor puts its words into the note opened before.
+  let refreshReached, releaseRefresh
+  const reached = new Promise(done => { refreshReached = done })
+  socketGate = (message, pass) => {
+    if (releaseRefresh || !message.toString().includes('manuscripts')) return pass()
+    releaseRefresh = pass
+    refreshReached()
+  }
+  await shFrame.locator('body').evaluate(() =>
+    window.dispatchEvent(new CustomEvent('longe:workspace', { detail: { legacyMigration: { migrated: true } } })))
+  await Promise.race([reached, page.waitForTimeout(20000).then(() => assert.fail('the refresh was never sent'))])
   await press(page, shFrame.locator('#newNoteBtn'))
+  socketGate = null
+  releaseRefresh()
+  await page.waitForTimeout(800)
+  assert.equal(await shFrame.locator('#noteTitle').inputValue(), '新笔记')
   await shFrame.locator('#noteTitle').fill('第二卷·茶录')
   await shFrame.locator('#noteBody').fill('第二卷人写正文：松风煎茶。')
   await press(page, shFrame.locator('#saveBtn'))

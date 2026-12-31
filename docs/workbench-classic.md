@@ -75,7 +75,7 @@
 
 ## 复核方式
 
-在仓库根目录运行 `./lg verify --write`。查看 [浏览器用例](../tests/browser/workbench.test.mjs) 和 [运行时用例](../tests/Longe.Agent.Tests/ClassicTests.cs)。
+在仓库根目录运行 `./lg verify --write`。查看 [左栏与焦点用例](../tests/browser/workbench-rail.test.mjs)、[回放与分叉用例](../tests/browser/workbench-replay.test.mjs) 和 [运行时用例](../tests/Longe.Agent.Tests/ClassicTests.cs)。
 
 - D-27 从桌面脚本启动，覆盖两个窗口同时首启、换端口重启（用例用自定义档案和临时端口）、教程开关、停用与卸载。
 - D-28 在已签名工作台走完项目整理和两轮本机练习，核对工具、用量、一次写入回执、分支边界及重启。另一个浏览器用例只替换列表和会话快照，检验乱序回包、表格和原样显示的 HTML 文本的显示。

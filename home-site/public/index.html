@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Longe：用出花来</title>
+<meta name="description" content="装在你电脑上的 Agent 工作台。干成一件事，多一层漆。">
+<meta name="theme-color" content="#140d0b">
+<link rel="canonical" href="https://longe.io/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://longe.io/">
+<meta property="og:site_name" content="Longe">
+<meta property="og:title" content="用出花来">
+<meta property="og:description" content="装在你电脑上的 Agent 工作台。干成一件事，多一层漆。">
+<meta property="og:image" content="https://longe.io/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/fonts/zhuque.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/early.js"></script>
+<link rel="stylesheet" href="/site.css">
+<link rel="modulepreload" href="/lacquer.js">
+<link rel="modulepreload" href="/stage.js">
+<link rel="modulepreload" href="/title.js">
+<link rel="modulepreload" href="/page.js">
+<link rel="modulepreload" href="/rope.js">
+<script type="module" src="/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#coats">跳过首屏动画</a>
+
+<header class="hero" id="top">
+  <div class="pin" id="pin">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <nav class="bar" aria-label="站点">
+      <a class="brand" href="#top"><img src="/favicon.svg" width="28" height="28" alt=""><b>Longe</b><span>装在你电脑上的 Agent 工作台</span></a>
+      <a href="https://github.com/xnoetic/longe">源码</a>
+    </nav>
+    <h1 class="sr">用出花来</h1>
+    <p class="sr">一张犀皮漆台面，干成一件事多一层漆。</p>
+    <div class="says" id="says" aria-hidden="true"></div>
+    <p class="tend"><span id="mine" role="status">点一下，开一朵</span><button type="button" id="wipe" hidden>抹掉</button></p>
+    <div class="told-you" id="told">
+      <h2>这是一张工作台</h2>
+      <p>刚打开是素的。干成一件事，台面上多一层漆。</p>
+      <div class="ages">
+        <button type="button" id="fresh">刚打开</button>
+        <input id="age" type="range" min="0" max="1000" value="0" step="1" aria-label="从刚打开拖到用了一年">
+        <button type="button" id="worn">用了一年</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="coats" id="coats">
+  <div class="wrap">
+    <div class="lead">
+      <h2>一层，是一件事留下的</h2>
+      <p>聊天翻过去，这四样留在台面上。</p>
+    </div>
+    <div class="cut">
+      <canvas id="block" role="img" aria-label="从台面上切下来的一块，侧面看得见一层压着一层"></canvas>
+      <div class="read">
+        <p class="day" id="day"></p>
+        <p class="what" id="what"></p>
+        <p class="why" id="why"></p>
+        <label class="grind"><span>往下磨</span><input type="range" id="grind" min="0" max="1000" value="0" step="1" aria-label="往下磨，看更早留下的"></label>
+      </div>
+    </div>
+    <ul class="kinds">
+      <li data-kind="notes"><h3><button type="button">笔记</button></h3><p>回答和出处收进来，会话删了还在。</p></li>
+      <li data-kind="memory"><h3><button type="button">记忆</button></h3><p>说过一遍就记着，改主意随时删。</p></li>
+      <li data-kind="skills"><h3><button type="button">技能</button></h3><p>顺手的步骤存下来，输 / 就用，改坏能退回。</p></li>
+      <li data-kind="apps"><h3><button type="button">应用</button></h3><p>同样的事做到第三回，点头就做成应用，源码是你的。</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="tack" id="tack">
+  <div class="wrap">
+    <div class="grid">
+      <div class="tale">
+        <h2>Harness <span>本来是马具</span></h2>
+        <p>管 Agent 的软件常叫 harness。古书里记着，马鞍下的漆垫被马镫磨出了花，犀皮漆就是照着学的。</p>
+        <blockquote><p><span>五色相叠，</span><span>马镫磨擦有凹处，</span><span>粲然成文。</span></p><cite>《辍耕录》卷十一，引《因话录》</cite></blockquote>
+      </div>
+      <div class="pad" id="pad">
+        <canvas role="img" aria-label="一块上了漆的马鞯，马镫荡过的地方磨出一圈圈颜色"></canvas>
+        <svg id="stirrup" viewBox="-100 0 200 330" aria-hidden="true">
+          <defs>
+            <linearGradient id="iron" x1="0" x2="1"><stop offset="0" stop-color="#7f8785"/><stop offset=".22" stop-color="#eef1ec"/><stop offset=".4" stop-color="#9aa29f"/><stop offset=".72" stop-color="#4c5250"/><stop offset="1" stop-color="#a9b0ac"/></linearGradient>
+            <radialGradient id="brass" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff2c9"/><stop offset=".4" stop-color="#d9a94f"/><stop offset="1" stop-color="#7a5218"/></radialGradient>
+            <linearGradient id="hide" x1="0" x2="1"><stop offset="0" stop-color="#3a1d10"/><stop offset=".35" stop-color="#7a4426"/><stop offset="1" stop-color="#2c150b"/></linearGradient>
+          </defs>
+          <path d="M-11 0H11V196H-11Z" fill="url(#hide)"/>
+          <path d="M-7.500 0V196M7.500 0V196" stroke="#d9a769" stroke-opacity=".55" stroke-width="1" stroke-dasharray="4 3.500"/>
+          <path fill-rule="evenodd" fill="url(#iron)" d="M-15 184H15Q19 184 19 188V197C46 206 63 236 65 283Q69 285 69 290V297Q69 303 63 303H-63Q-69 303 -69 297V290Q-69 285 -65 283C-63 236 -46 206 -19 197V188Q-19 184 -15 184ZM-9 208C-34 215 -50 242 -52 284H52C50 242 34 215 9 208Z"/>
+          <path d="M-13 189.500H13" stroke="#2f3433" stroke-width="5" stroke-linecap="round"/>
+          <path d="M-60 293H60" stroke="#fff" stroke-opacity=".5" stroke-width="1.500"/>
+        </svg>
+        <svg class="tab" viewBox="-60 0 120 84" aria-hidden="true">
+          <path d="M-46 4Q-46 0 -42 0H42Q46 0 46 4L38 62Q36 74 24 76Q0 82 -24 76Q-36 74 -38 62Z" fill="url(#hide)"/>
+          <path d="M-40 6H40L32.500 60Q31 68 22 70Q0 75 -22 70Q-31 68 -32.500 60Z" fill="none" stroke="#d9a769" stroke-opacity=".6" stroke-width="1.300" stroke-dasharray="4.500 3.500"/>
+          <g fill="url(#brass)" stroke="#5a3a10" stroke-width=".8"><circle cx="-18" cy="24" r="6.500"/><circle cx="18" cy="24" r="6.500"/><circle cx="0" cy="54" r="6.500"/></g>
+        </svg>
+        <p class="miles">骑了 <b id="miles">160</b> 里<span>拖着马镫再磨</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="yours" id="yours">
+  <div class="wrap">
+    <div class="lead">
+      <h2>没有两张一样</h2>
+      <p>换模型、换 Agent，底下那些层不动。</p>
+    </div>
+    <ul class="plates" id="plates">
+      <li><canvas aria-hidden="true"></canvas><p>写书的，笔记多</p></li>
+      <li><canvas aria-hidden="true"></canvas><p>接活的，记得多</p></li>
+      <li><canvas aria-hidden="true"></canvas><p>教课的，技能多</p></li>
+      <li><canvas aria-hidden="true"></canvas><p>爱折腾的，应用多</p></li>
+    </ul>
+    <div class="own">
+      <canvas id="plate" role="img" aria-label="照你写的字磨出来的一张"></canvas>
+      <div>
+        <h3>写上名字，看看你的</h3>
+        <p class="sign"><input id="sign" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="一到四个字" aria-label="名字，一到四个字"></p>
+        <p class="acts"><button type="button" class="primary" id="again">再磨一张</button><button type="button" class="plain" id="save">存成图片</button></p>
+        <p class="small">只在浏览器里画，不传出去。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="rope" id="name">
+  <div class="wrap">
+    <canvas id="rope" role="img" aria-label="一根红绳写成的 longe，绳上打着结"></canvas>
+    <div class="cols">
+      <h2>名字是一根绳</h2>
+      <p>longe 是驯马的长绳，一头在人手里；打个结，记一件事。</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="state">还在打磨，眼下从源码装，只验过苹果芯片的 Mac。</p>
+    <p class="go"><a class="primary" href="https://github.com/xnoetic/longe">去 GitHub 看源码</a></p>
+    <p class="brand"><img src="/favicon.svg" width="28" height="28" alt=""><b>Longe</b><span>用出花来</span><a href="https://xnoetic.com">XNoetic 奕拾智能</a></p>
+  </div>
+</footer>
+</body>
+</html>

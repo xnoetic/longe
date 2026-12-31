@@ -31,4 +31,16 @@
     <InternalsVisibleTo Include="Longe.WiringFixture" />
     <InternalsVisibleTo Include="Longe.PerfHarness" />
   </ItemGroup>
+  <!-- S-9, R-22. A host-built helper must never be copied into a different target RID. -->
+  <PropertyGroup Condition="($([MSBuild]::IsOSPlatform('OSX')) Or $([MSBuild]::IsOSPlatform('Linux'))) And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == '$(NETCoreSdkRuntimeIdentifier)')">
+    <CommandHelper>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/$(NETCoreSdkRuntimeIdentifier)/longe-command</CommandHelper>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CommandHelper)' != ''">
+    <None Include="$(CommandHelper)" Link="longe-command" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildCommandHelper" BeforeTargets="CoreCompile" Condition="'$(CommandHelper)' != ''"
+          Inputs="$(MSBuildProjectDirectory)/native/longe-command.c;$(MSBuildProjectDirectory)/native/command-sandbox.h" Outputs="$(CommandHelper)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(CommandHelper)'))" />
+    <Exec Command="cc -std=c11 -O2 -Wall -Wextra -Werror &quot;$(MSBuildProjectDirectory)/native/longe-command.c&quot; -o &quot;$(CommandHelper)&quot;" />
+  </Target>
 </Project>

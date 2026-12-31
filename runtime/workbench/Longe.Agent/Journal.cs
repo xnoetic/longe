@@ -549,19 +549,60 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    // D-109. The driver submits the entire queue under one lock. A delivery
+    // after dispatch proves the batch started, but dispatch alone does not.
+    private void RecoverSteerBatch(Conversation session)
+    {
+        if (session.Phase!=JobState.Running || session.Steers.Count==0) return;
+        var dispatch=session.Events.FindLast(e=>e.Item.Task==session.Task && e.Item.Kind=="dispatch");
+        if (dispatch==null || !session.Events.Exists(e=>e.Seq>dispatch.Seq &&
+            e.Item.Task==session.Task && e.Item.Step==dispatch.Item.Step && e.Item.Kind=="steerDelivered")) return;
+        var remaining=session.Steers.Values.Where(st=>st.TaskId==session.Task &&
+            st.Status=="queued" && st.AcceptedSeq<dispatch.Seq).OrderBy(st=>st.AcceptedSeq);
+        foreach (var st in remaining)
+            Append(session,new Note("steerDelivered",st.Text,session.Task,Request:st.RequestId,
+                Step:dispatch.Item.Step,Attachments:st.Attachments.Length==0 ? null : st.Attachments,
+                References:[st.AcceptedSeq],Generation:dispatch.Item.Generation));
+    }
+
     internal void Recover(Conversation session)
     {
         if (!session.Busy || session.ReadOnly) return;
+        RecoverSteerBatch(session);
         var steps=session.Events.Where(e=>e.Item.Task==session.Task && !string.IsNullOrEmpty(e.Item.Step))
             .GroupBy(e=>e.Item.Step).Select(g=>(Step:g.Key,Items:g.Select(e=>e.Item.Kind).ToHashSet())).ToArray();
         foreach (var (step,kinds) in steps)
         {
+            if (kinds.Contains("commandBackground") && !kinds.Contains("commandEnd"))
+                Append(session,new Note("commandEnd","上次运行中断，后台命令结果未知，请核对。未重新启动。",session.Task,Step:step,Code:"UNKNOWN"));
             if (kinds.Contains("tool") && !kinds.Overlaps(["toolResult","toolInterrupted"]))
                 Append(session,new Note("toolInterrupted",Task:session.Task,Step:step,
                     Code:kinds.Contains("toolStarted") ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED"));
             if (kinds.Contains("modelIntent") && !kinds.Overlaps(["settled","attemptFailed","modelInterrupted"]))
                 Append(session,new Note("modelInterrupted",Task:session.Task,Step:step,
                     Code:kinds.Contains("dispatch") ? "MODEL_OUTCOME_UNKNOWN" : "MODEL_NOT_STARTED"));
+        }
+        // R-3, D-109 (#278). Settle any queued steering inputs before recording turn interruption,
+        // and restore them as draft if no newer draft has been saved (R-16).
+        var pendingSteers=session.Steers.Values
+            .Where(st=>st.TaskId==session.Task && st.Status is "queued" or "notDelivered")
+            .OrderBy(st=>st.AcceptedSeq)
+            .ToArray();
+        // D-109. A crash can split the disposition batch or precede its draft write.
+        foreach (var st in pendingSteers.Where(st=>st.Status=="queued"))
+        {
+            Append(session,new Note("steerNotDelivered",st.Text,session.Task,Request:st.RequestId,
+                Code:"RESTART",Attachments:st.Attachments.Length==0 ? null : st.Attachments,
+                References:[st.AcceptedSeq]));
+        }
+        if (pendingSteers.Length>0 && session.Draft.Length==0 && session.DraftFiles.Length==0 &&
+            (storage==null || storage.AllowsChange))
+        {
+            var mergedText=string.Join("\n\n",pendingSteers.Select(st=>st.Text).Where(t=>t.Length>0));
+            var mergedFiles=pendingSteers.SelectMany(st=>st.Attachments)
+                .GroupBy(f=>f.Id,StringComparer.Ordinal).Select(g=>g.First()).ToArray();
+            if (mergedText.Length>0 || mergedFiles.Length>0)
+                Append(session,new Note("draft",mergedText,Attachments:mergedFiles.Length==0 ? null : mergedFiles));
         }
         var next=Decisions.Advance(session.Phase!.Value,JobSignal.Interrupt) ?? throw Broken();
         Append(session,new Note("interrupt","上次执行已中断。请先核对原操作。",session.Task,next,
@@ -592,7 +633,8 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
                         e.Item.Todos,e.Item.Questions,e.Item.Attachments,
                         e.Item.Generation,e.Item.Capability,e.Item.Provenance,
                         e.Item.Artifacts,e.Item.Checkpoint,e.Item.Executor,e.Item.MethodOptions,e.Item.Liupei,
-                        e.Item.ReferencedUris,e.Item.ReferenceWatermark)).ToArray());
+                        e.Item.ReferencedUris,e.Item.ReferenceWatermark,
+                        e.Item.AnnouncedAction)).ToArray());
                 var data=Wire.Text(projection);
                 parts.AppendLine(Wire.Text(new ExportEntry(Wire.Hash(Wire.Utf8.GetBytes(data)),projection)));
             }

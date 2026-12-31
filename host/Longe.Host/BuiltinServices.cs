@@ -50,6 +50,8 @@ internal sealed class BuiltinServices : IApplicationServices
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers. Only bundled workbench gets it.
     internal Func<string,long,ILibrarySource>? LibrarySource { get; set; }
     internal Func<string,long,IExternalResourceBridge>? ResourceBridge { get; set; }
+    // D-108 (#273, #274). Live guard & stream watchdog thresholds from Host settings.
+    internal Func<Longe.Agent.Core.AgentGuardSettings>? GuardSettings { get; set; }
     // M15 #334 (R-56, R-87). Live pointer kind registry bound to registered publisher fingerprints.
     internal Func<ReferenceRegistry>? ReferenceRegistryProvider { get; set; }
     private readonly string effects;
@@ -479,7 +481,8 @@ internal sealed class BuiltinServices : IApplicationServices
              RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
              Steward=currentWorkbench ? ()=>Steward?.Invoke() : null,
              LibrarySource=currentWorkbench ? LibrarySource?.Invoke(binding.Owner.Key,binding.Generation) : null,
-             ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null},
+             ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null,
+             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         var bound=new BoundDesk(desk);
         lock (storeGate)

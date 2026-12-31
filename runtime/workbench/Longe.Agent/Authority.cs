@@ -308,8 +308,15 @@ public sealed partial class AgentDesk
         // D-66: hidden models may be named explicitly; disabled ones only remain on their existing session.
         if (input.Model!=s.Model && providers!=null && model is not LocalAgent && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
+        // Reauthorization resubmits the session's stored effort, which compat may now hide.
+        var restoreEffort=false;
         if (model is RouteModel checkedRoute && input.SetReasoningEffort && input.ReasoningEffort!=null &&
-            !checkedRoute.SupportsEffort(input.ReasoningEffort)) throw new DeskError("UNSUPPORTED");
+            !checkedRoute.SupportsEffort(input.ReasoningEffort))
+        {
+            restoreEffort=input.Model==s.Model && !view.Grant.External && input.ReasoningEffort==s.Effort &&
+                checkedRoute.ConfiguredEffort(input.ReasoningEffort);
+            if (!restoreEffort) throw new DeskError("UNSUPPORTED");
+        }
         if (model is GroupModel && input.ReasoningEffort!=null && !ModelGroup.Efforts.Contains(input.ReasoningEffort))
             throw new DeskError("UNSUPPORTED");
         if (model is not (RouteModel or GroupModel) && input.SetReasoningEffort && input.ReasoningEffort!=null)
@@ -352,11 +359,12 @@ public sealed partial class AgentDesk
         // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
         if (model is RouteModel or GroupModel)
         {
-            if (input.SetReasoningEffort) providers?.Remember(input.Model,input.ReasoningEffort);
+            if (input.SetReasoningEffort) providers?.Remember(input.Model,input.ReasoningEffort,restoreEffort);
             else providers?.Remember(input.Model);
         }
         CancelConsolidation(s.Id);
         view.ApplyRoute(grant,s.Seq,references);
+        modelReselectPending.Remove(s.Id);
         if (model is GroupModel && input.Model!=previousModel) freshGroups.Add(s.Id);
         else if (input.Model!=previousModel) freshGroups.Remove(s.Id);
         return new RouteResultView(s.Seq,grant.Revision,snapshot.ToStamp());
@@ -423,6 +431,10 @@ public sealed partial class AgentDesk
             return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
                 Sources:[],Tool:act.Tool,Target:act.Path,Create:act.Create,Before:act.Before,After:act.After,
                 Command:act.Command,Seconds:act.Seconds,
+                Workdir:act.Execution?.Directory.Path,Shell:act.Execution?.Shell,Background:act.Execution?.Background,
+                EscalationReason:act.EscalationReason,ContinueInBackground:act.ContinueInBackground,
+                WriteScope:act.Execution==null ? null : CommandRuntime.Label(act.RunningScope ??
+                    (act.EscalationReason!=null ? Core.CommandScope.Once : Core.CommandScope.Workspace)),
                 Change:act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
                 Folder:job.Project!.Root,Access:job.Session.Mode,Provenance:wait.Provenance,
                 Workspace:job.Session.Workspace,Project:job.Session.Project,UsageHint:usageHint);
@@ -575,7 +587,7 @@ public sealed partial class AgentDesk
                     throw new DeskError("STALE");
             }
         }
-        else if (input.Mode!=null && (wait.Action==null || !input.Approve || input.Revise!=null ||
+        else if (input.Mode!=null && (wait.Action==null || wait.Action.ContinueInBackground || wait.Action.EscalationReason!=null || !input.Approve || input.Revise!=null ||
             !projectTools || !Enum.IsDefined(input.Mode.Value) ||
             !ProjectTools.AllowsWithoutAsking(input.Mode.Value,wait.Action.Tool) ||
             job.Project==null || !job.Project.AllowsAction(input.Mode.Value,wait.Action)))
@@ -641,7 +653,8 @@ public sealed partial class AgentDesk
             RequireMemoryEgress(s,execModel);
             execFingerprint=Wire.Digest(new PlanExecFingerprintPayload(s.Id,execReqId,wait.Id,wait.ProjectPlanDigest,nextMode,s.Model));
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
-                project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord) { Web=execWeb, Clock=execClock };
+                project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord,
+                guardSettings:binding.GuardSettings?.Invoke()) { Web=execWeb, Clock=execClock };
             execSummary=Prepare(execJob,view,ignoreBusy:true);
             execModel.Preflight(execJob.NextTurn());
         }
@@ -867,6 +880,7 @@ public sealed partial class AgentDesk
     {
         var s=job.Session;
         if (!s.Busy || s.Phase==JobState.Stopping || job.Cancel.IsCancellationRequested) return;
+        job.StopReason=reason;
         try
         {
             var expired=s.Document is {State:OperationState.Review} pending ?

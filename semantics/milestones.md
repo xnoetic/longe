@@ -6,7 +6,7 @@
 | M2 | Longe Agent 与 Agent 工作台 | | 进行中 |
 | M3 | 语义设计和多窗口 | | 进行中 |
 | M4 | 应用清单与应用间调用 | | 进行中 |
-| M5 | 可替换的工作台模块 | | 计划中 |
+| M5 | 可替换的工作台模块 | | 进行中 |
 | M6 | 开放安装与单本笔记 | | 进行中 |
 | M7 | 用户本机 Agent | | 进行中 |
 | M8 | 旧模式独立应用 | | 进行中 |
@@ -20,7 +20,7 @@
 
 依赖和退出条件见[构建顺序](../docs/build-order.md)、[应用架构 v2](../docs/app-architecture.md) 第 7 节、[桌面客户端规划](../docs/desktop-app-plan.md)、[Longe Worker 设计](../docs/longe-worker.md)、[统一记忆系统设计](../docs/memory-system.md)、[M14 任务索引](https://github.com/xnoetic/longe/issues/305)、[灯下联动规划](../docs/dengxia-linkage.md)与 [M15 任务索引](https://github.com/xnoetic/longe/issues/328)。GitHub 里程碑编号现已与本表 `M1` 至 `M15` 一一对应。
 
-M15 的十六项取舍已由 [D-116](decisions.md) 裁定，远端账户槽位的身份解耦、两级受众隔离凭据与 `(本机档案, issuer, clientId)` 主凭据键已由 [D-118](decisions.md)、[D-119](decisions.md) 裁定，#329、#330 与 #331（F-18、F-19）已完成本地实现与离线验证，真实灯下与统一身份提供方在线联调待后续波次衔接。各票的次序和 agent 代定的默认值见[灯下联动规划](../docs/dengxia-linkage.md)第 6.1、7 节，语义包随各票修改。
+M15 的十六项取舍已由 [D-116](decisions.md) 裁定，远端账户槽位的身份解耦、两级受众隔离凭据与 `(本机档案, issuer, clientId)` 主凭据键已由 [D-118](decisions.md)、[D-119](decisions.md) 裁定。截至 #341，#329 至 #341 全部十三批（应用联网、远端账户槽位、拾页工作进程与书稿容器、收进笔记、灯下阅读应用接入、交材料、搜索与分段读、划线自动收、差异确认写入、按文件代发试排与随附「灯下排版」技能、通用对外发布受信确认、统一幂等 `./lg data seed`、四条流转页文档及甲乙丙丁全链路端到端验收）均已在 `darwin-arm64` 通过单测、Lean 4 形式化回放与真实 Chromium 验收，并对本地构建的真实 `Dengxia.Web` + 真实 `xnoetic/dengxia/apps/longe` 包完成了不登录阅读/搜索/清洗/断网联调；因线上真实 `https://dengxia.ai` 与 `https://id.xnoetic.com` 真账户/真分组端到端联调尚未执行（待所有者使用测试账户实测），M15 里程碑状态仍保持「进行中」。各票次序、第 6.1 节落地取值与第 9 节逐条验收结论见[灯下联动规划](../docs/dengxia-linkage.md)。
 
 M4 至 M9 是 [D-73](decisions.md) 改过的编号。D-67 及以前的裁定、已经合并的 PR 和已有的讨论写的是旧号，按下表对照。
 

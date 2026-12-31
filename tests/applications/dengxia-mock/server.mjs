@@ -4,6 +4,7 @@
 // plus local-only control endpoints under /__mock/* (visibility, volume-text, mode, state, reset).
 // Usage: node tests/applications/dengxia-mock/server.mjs [port]
 
+import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import { fileURLToPath } from 'node:url'
 import {
@@ -14,6 +15,12 @@ import {
   createSyntheticCorpus,
   sliceCodePoints
 } from './corpus.mjs'
+import {
+  MAX_REQUEST_BYTES,
+  checkWorkVolume,
+  createWorksStore,
+  getFormatSpec
+} from './works.mjs'
 
 function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload)
@@ -98,19 +105,54 @@ function bumpContentVersion(prev, bookId, volId) {
 export function startMockDengxiaServer(options = {}) {
   const port = options.port ?? 0
   const validToken = options.validToken ?? 'mock-dengxia-token'
+  const readOnlyToken = options.readOnlyToken ?? 'mock-dengxia-read-only'
+  const enableMockOidc = Boolean(options.enableMockOidc)
+  const oidcSubject = options.oidcSubject ?? 'u-dengxia-1'
+  const oidcName = options.oidcName ?? '灯下试排样例用户'
+  let boundOrigin = ''
   let books = createSyntheticCorpus()
   const hiddenBooks = new Set(options.hiddenBooks || [])
   const heldWaiters = []
+  const checkWindow = []
+  const oidcCodes = new Map()
+  const oidcChains = new Map()
+  const oidcAccessTokens = new Map()
+  const worksStore = createWorksStore({ groups: options.workGroups })
   const state = {
     mode: options.mode ?? 'normal', // 'normal' | 'malicious' | 'timeout' | 'unavailable'
     timeoutMs: options.timeoutMs ?? 36000,
+    checkRateLimit: options.checkRateLimit ?? 60,
     requestCount: 0,
+    checkRequestCount: 0,
     requests: []
   }
 
-  function isAuthenticated(req) {
+  const sha256B64Url = v => createHash('sha256').update(v, 'ascii').digest('base64url')
+  const randTok = prefix => `${prefix}_${randomBytes(12).toString('hex')}`
+
+  function resolveAuth(req) {
     const auth = req.headers.authorization || ''
-    return auth === `Bearer ${validToken}`
+    if (!auth.startsWith('Bearer ')) return null
+    const raw = auth.slice(7).trim()
+    if (!raw) return null
+    if (raw === validToken) {
+      return { token: raw, scopes: ['dengxia:read', 'dengxia:marks', 'dengxia:works'], sub: 'mock-reader-1', name: '研习读者（本机样例）' }
+    }
+    if (raw === readOnlyToken) {
+      return { token: raw, scopes: ['dengxia:read'], sub: 'mock-readonly-1', name: '只读读者（本机样例）' }
+    }
+    if (enableMockOidc && oidcAccessTokens.has(raw)) {
+      const info = oidcAccessTokens.get(raw)
+      return { token: raw, scopes: info.scopes, sub: info.sub, name: info.name, aud: info.aud, clientId: info.clientId }
+    }
+    if (typeof options.validateToken === 'function') {
+      return options.validateToken(raw) || null
+    }
+    return null
+  }
+
+  function isAuthenticated(req) {
+    return resolveAuth(req) !== null
   }
 
   function isBookVisible(book, authed) {
@@ -184,6 +226,14 @@ export function startMockDengxiaServer(options = {}) {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
     const pathname = url.pathname
     const authed = isAuthenticated(req)
+    if (typeof options.onRequest === 'function' && !pathname.startsWith('/__mock/')) {
+      options.onRequest({
+        method: req.method,
+        pathname,
+        authorization: req.headers.authorization || null,
+        cookie: req.headers.cookie || null
+      })
+    }
 
     // Mock control plane (never under /open/v1/, unreachable from sandboxed apps).
     if (pathname.startsWith('/__mock/')) {
@@ -191,20 +241,60 @@ export function startMockDengxiaServer(options = {}) {
         return sendJson(res, 200, {
           mode: state.mode,
           timeoutMs: state.timeoutMs,
+          checkRateLimit: state.checkRateLimit,
           hiddenBooks: [...hiddenBooks],
           requestCount: state.requestCount,
+          checkRequestCount: state.checkRequestCount,
           recentRequests: state.requests.slice(-20)
         })
+      }
+      if (pathname === '/__mock/check-limit' && req.method === 'POST') {
+        try {
+          const body = JSON.parse(await readBody(req) || '{}')
+          if (!Number.isInteger(body.limit) || body.limit < 1 || body.limit > 10000) {
+            return sendJson(res, 400, { error: 'invalid_limit' })
+          }
+          state.checkRateLimit = body.limit
+          if (body.resetWindow) checkWindow.length = 0
+          return sendJson(res, 200, { ok: true, checkRateLimit: state.checkRateLimit })
+        } catch {
+          return sendJson(res, 400, { error: 'bad_json' })
+        }
       }
       if (pathname === '/__mock/reset' && req.method === 'POST') {
         releaseAllHolds()
         books = createSyntheticCorpus()
         hiddenBooks.clear()
+        checkWindow.length = 0
+        worksStore.reset()
         state.mode = 'normal'
         state.timeoutMs = options.timeoutMs ?? 36000
+        state.checkRateLimit = options.checkRateLimit ?? 60
         state.requestCount = 0
+        state.checkRequestCount = 0
         state.requests.length = 0
         return sendJson(res, 200, { ok: true })
+      }
+      if (pathname === '/__mock/works-state' && req.method === 'GET') {
+        return sendJson(res, 200, worksStore.getState())
+      }
+      if (pathname === '/__mock/works-fault' && req.method === 'POST') {
+        try {
+          const body = JSON.parse(await readBody(req) || '{}')
+          worksStore.setFaults(body)
+          return sendJson(res, 200, { ok: true, faults: worksStore.getState().faults })
+        } catch {
+          return sendJson(res, 400, { error: 'bad_json' })
+        }
+      }
+      if (pathname === '/__mock/works-config' && req.method === 'POST') {
+        try {
+          const body = JSON.parse(await readBody(req) || '{}')
+          worksStore.configure(body)
+          return sendJson(res, 200, { ok: true, groups: worksStore.getState().groups })
+        } catch {
+          return sendJson(res, 400, { error: 'bad_json' })
+        }
       }
       if (pathname === '/__mock/visibility' && req.method === 'POST') {
         try {
@@ -252,6 +342,115 @@ export function startMockDengxiaServer(options = {}) {
         }
       }
       return sendJson(res, 404, { error: 'unknown_mock_route' })
+    }
+
+    // Optional local OIDC/OAuth2 + PKCE mock IdP for real Chromium account login E2E (#339).
+    if (enableMockOidc) {
+      const issuerOrigin = options.oidcIssuer || boundOrigin
+      if (pathname === '/.well-known/openid-configuration' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          issuer: issuerOrigin,
+          authorization_endpoint: `${issuerOrigin}/authorize`,
+          token_endpoint: `${issuerOrigin}/token`,
+          revocation_endpoint: `${issuerOrigin}/revoke`,
+          userinfo_endpoint: `${issuerOrigin}/userinfo`
+        })
+      }
+      if (pathname === '/authorize' && req.method === 'GET') {
+        const clientId = url.searchParams.get('client_id') || ''
+        const redirectUri = url.searchParams.get('redirect_uri') || ''
+        const oauthState = url.searchParams.get('state') || ''
+        const challenge = url.searchParams.get('code_challenge') || ''
+        const method = url.searchParams.get('code_challenge_method') || ''
+        const scopes = (url.searchParams.get('scope') || '').split(/\s+/).filter(Boolean)
+        const resources = url.searchParams.getAll('resource').filter(Boolean)
+        if (method !== 'S256' || !challenge || !clientId || !redirectUri) {
+          return sendJson(res, 400, { error: 'invalid_request' })
+        }
+        const code = randTok('dxcode')
+        oidcCodes.set(code, { clientId, redirectUri, challenge, scopes, resources, used: false })
+        const sep = redirectUri.includes('?') ? '&' : '?'
+        res.writeHead(302, { Location: `${redirectUri}${sep}code=${encodeURIComponent(code)}&state=${encodeURIComponent(oauthState)}` })
+        return res.end()
+      }
+      if (pathname === '/token' && req.method === 'POST') {
+        const form = new URLSearchParams(await readBody(req))
+        const grantType = form.get('grant_type') || ''
+        const clientId = form.get('client_id') || ''
+        if (grantType === 'authorization_code') {
+          const code = form.get('code') || ''
+          const redirectUri = form.get('redirect_uri') || ''
+          const verifier = form.get('code_verifier') || ''
+          const resource = form.get('resource') || ''
+          const stored = oidcCodes.get(code)
+          if (!stored || stored.used || stored.clientId !== clientId || stored.redirectUri !== redirectUri ||
+              sha256B64Url(verifier) !== stored.challenge) {
+            return sendJson(res, 400, { error: 'invalid_grant' })
+          }
+          stored.used = true
+          const rt = randTok('dxrt')
+          const aud = resource || stored.resources[0] || issuerOrigin
+          const at = randTok('dxat')
+          const chain = {
+            clientId,
+            approvedResources: new Set(stored.resources),
+            approvedScopes: new Set(stored.scopes),
+            currentRt: rt,
+            usedRts: new Set(),
+            revoked: false
+          }
+          oidcChains.set(rt, chain)
+          oidcAccessTokens.set(at, { clientId, aud, scopes: stored.scopes, sub: oidcSubject, name: oidcName })
+          return sendJson(res, 200, {
+            access_token: at,
+            token_type: 'Bearer',
+            expires_in: 300,
+            refresh_token: rt,
+            scope: stored.scopes.join(' ')
+          })
+        }
+        if (grantType === 'refresh_token') {
+          const rt = form.get('refresh_token') || ''
+          const resource = form.get('resource') || ''
+          const reqScopes = (form.get('scope') || '').split(/\s+/).filter(Boolean)
+          const chain = oidcChains.get(rt)
+          if (!chain || chain.revoked || chain.usedRts.has(rt) || chain.currentRt !== rt || chain.clientId !== clientId) {
+            if (chain) chain.revoked = true
+            return sendJson(res, 400, { error: 'invalid_grant' })
+          }
+          if (resource && !chain.approvedResources.has(resource)) {
+            return sendJson(res, 400, { error: 'invalid_target' })
+          }
+          if (reqScopes.some(s => !chain.approvedScopes.has(s))) {
+            return sendJson(res, 400, { error: 'invalid_scope' })
+          }
+          chain.usedRts.add(rt)
+          const nextRt = randTok('dxrt')
+          chain.currentRt = nextRt
+          oidcChains.set(nextRt, chain)
+          const at = randTok('dxat')
+          oidcAccessTokens.set(at, { clientId, aud: resource, scopes: reqScopes, sub: oidcSubject, name: oidcName })
+          return sendJson(res, 200, {
+            access_token: at,
+            token_type: 'Bearer',
+            expires_in: 300,
+            refresh_token: nextRt,
+            scope: reqScopes.join(' ')
+          })
+        }
+        return sendJson(res, 400, { error: 'unsupported_grant_type' })
+      }
+      if (pathname === '/revoke' && req.method === 'POST') {
+        const form = new URLSearchParams(await readBody(req))
+        const chain = oidcChains.get(form.get('token') || '')
+        if (chain && chain.clientId === form.get('client_id')) chain.revoked = true
+        return sendJson(res, 200, { revoked: true })
+      }
+      if (pathname === '/userinfo' && req.method === 'GET') {
+        const authInfo = resolveAuth(req)
+        if (!authInfo) return sendJson(res, 401, { error: 'unauthorized' })
+        return sendJson(res, 200, { sub: authInfo.sub, name: authInfo.name })
+      }
     }
 
     // Record /open/v1/* traffic
@@ -310,6 +509,228 @@ export function startMockDengxiaServer(options = {}) {
 
     if (pathname === '/open/v1/style' && req.method === 'GET') {
       return sendJson(res, 200, { version: 'mock-style-1', css: SYNTHETIC_STYLE_CSS })
+    }
+
+    // M15 #339. Manuscript format specification (matches Dengxia OpenWorks.cs GET /open/v1/format — unauthenticated).
+    if (pathname === '/open/v1/format' && req.method === 'GET') {
+      return sendJson(res, 200, getFormatSpec())
+    }
+
+    // M15 #339. Manuscript volume typeset check (matches Dengxia OpenWorks.cs POST /open/v1/works/check).
+    if (pathname === '/open/v1/works/check' && req.method === 'POST') {
+      state.checkRequestCount++
+      const authInfo = resolveAuth(req)
+      if (!authInfo) {
+        return sendJson(res, 401, { error: 'unauthorized', message: '需要提供访问令牌' }, { 'WWW-Authenticate': 'Bearer' })
+      }
+      if (!Array.isArray(authInfo.scopes) || !authInfo.scopes.includes('dengxia:works')) {
+        return sendJson(res, 403, { error: 'insufficient_scope', message: '当前令牌未授予 dengxia:works 范围' })
+      }
+      const now = Date.now()
+      while (checkWindow.length > 0 && now - checkWindow[0] >= 60_000) checkWindow.shift()
+      if (checkWindow.length >= state.checkRateLimit) {
+        return sendJson(res, 429, { error: 'rate_limited', message: '试排频率超过上限，请稍后再试' }, { 'Retry-After': '60' })
+      }
+      checkWindow.push(now)
+
+      let rawBody = ''
+      try {
+        rawBody = await readBody(req, MAX_REQUEST_BYTES)
+      } catch {
+        return sendJson(res, 413, { error: 'payload_too_large', message: '请求体超过上限' })
+      }
+      if (rawBody.includes('\0') || rawBody.includes('\\u0000')) {
+        return sendJson(res, 400, { error: 'invalid_request', message: '请求内容包含非法空字符' })
+      }
+      let body
+      try {
+        body = JSON.parse(rawBody || 'null')
+      } catch {
+        return sendJson(res, 400, { error: 'invalid_request', message: 'JSON 格式不对' })
+      }
+      if (!body || typeof body !== 'object') {
+        return sendJson(res, 400, { error: 'invalid_request', message: '请求体不能为空' })
+      }
+      if (body.script !== undefined && body.script !== null && !['hans', 'hant', 'zh-Hans', 'zh-Hant'].includes(body.script)) {
+        return sendJson(res, 400, { error: 'invalid_script', message: 'script 只接受 hans 或 hant' })
+      }
+      const checked = checkWorkVolume({
+        volume: body.volume,
+        title: body.title,
+        markdown: body.markdown,
+        script: body.script === 'hant' || body.script === 'zh-Hant' ? 'zh-Hant' : 'zh-Hans',
+        page: body.page
+      })
+      if (checked.preview && state.mode === 'malicious') {
+        checked.preview = {
+          ...checked.preview,
+          html: checked.preview.html + '\n' + MALICIOUS_FRAGMENT_PAYLOAD
+        }
+      }
+      return sendJson(res, 200, checked)
+    }
+
+    // M15 #340. Full OpenWorks.cs protocol endpoints under /open/v1/works* and /open/v1/w*.
+    const requireWorksAuth = () => {
+      const authInfo = resolveAuth(req)
+      if (!authInfo) {
+        sendJson(res, 401, { error: 'unauthorized', message: '需要提供访问令牌' }, { 'WWW-Authenticate': 'Bearer' })
+        return null
+      }
+      if (!Array.isArray(authInfo.scopes) || !authInfo.scopes.includes('dengxia:works')) {
+        sendJson(res, 403, { error: 'insufficient_scope', message: '当前令牌未授予 dengxia:works 范围' })
+        return null
+      }
+      return authInfo
+    }
+
+    const readJsonBody = async () => {
+      let rawBody = ''
+      try {
+        rawBody = await readBody(req, MAX_REQUEST_BYTES)
+      } catch {
+        sendJson(res, 413, { error: 'payload_too_large', message: '请求体超过上限' })
+        return undefined
+      }
+      if (!rawBody) return {}
+      try {
+        return JSON.parse(rawBody)
+      } catch {
+        sendJson(res, 400, { error: 'invalid_request', message: 'JSON 格式不对' })
+        return undefined
+      }
+    }
+
+    if (pathname === '/open/v1/works/groups' && req.method === 'GET') {
+      const authInfo = requireWorksAuth()
+      if (!authInfo) return
+      return sendJson(res, 200, worksStore.listGroups())
+    }
+
+    if (pathname === '/open/v1/works' && req.method === 'GET') {
+      const authInfo = requireWorksAuth()
+      if (!authInfo) return
+      return sendJson(res, 200, worksStore.listWorks(authInfo.sub))
+    }
+
+    if (pathname === '/open/v1/works' && req.method === 'POST') {
+      const authInfo = requireWorksAuth()
+      if (!authInfo) return
+      const body = await readJsonBody()
+      if (body === undefined) return
+      if (worksStore.consumeFault('dropBeforeCreate')) {
+        req.socket.destroy()
+        return
+      }
+      const out = worksStore.createWork(authInfo.sub, body)
+      if (worksStore.consumeFault('dropAfterCreate')) {
+        req.socket.destroy()
+        return
+      }
+      return sendJson(res, out.status, out.body)
+    }
+
+    const workSegs = pathname.split('/').filter(Boolean)
+    if (workSegs[0] === 'open' && workSegs[1] === 'v1' && workSegs[2] === 'works' && workSegs.length >= 4) {
+      const workId = workSegs[3]
+      if (workSegs.length === 4 && req.method === 'GET') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const detail = worksStore.getWork(authInfo.sub, workId)
+        return detail ? sendJson(res, 200, detail) : sendJson(res, 404, { error: 'not_found' })
+      }
+      if (workSegs.length === 5 && workSegs[4] === 'versions' && req.method === 'POST') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const body = await readJsonBody()
+        if (body === undefined) return
+        if (worksStore.consumeFault('dropBeforeCreate')) {
+          req.socket.destroy()
+          return
+        }
+        const out = worksStore.createVersion(authInfo.sub, workId, body)
+        if (worksStore.consumeFault('dropAfterCreate')) {
+          req.socket.destroy()
+          return
+        }
+        return sendJson(res, out.status, out.body)
+      }
+      if (workSegs.length === 5 && workSegs[4] === 'groups' && req.method === 'PUT') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const body = await readJsonBody()
+        if (body === undefined) return
+        const out = worksStore.changeGroups(authInfo.sub, workId, body)
+        return sendJson(res, out.status, out.body)
+      }
+      if (workSegs.length === 5 && workSegs[4] === 'withdraw' && req.method === 'POST') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const out = worksStore.withdrawWork(authInfo.sub, workId)
+        return sendJson(res, out.status, out.body)
+      }
+      if (workSegs.length === 8 && workSegs[4] === 'versions' && workSegs[6] === 'volumes' && req.method === 'PUT') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const verNum = Number(workSegs[5])
+        if (!Number.isInteger(verNum) || verNum < 1) return sendJson(res, 400, { error: 'invalid_version' })
+        const body = await readJsonBody()
+        if (body === undefined) return
+        const out = worksStore.uploadVolume(authInfo.sub, workId, verNum, workSegs[7], body)
+        return sendJson(res, out.status, out.body)
+      }
+      if (workSegs.length === 7 && workSegs[4] === 'versions' && workSegs[6] === 'finish' && req.method === 'POST') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const verNum = Number(workSegs[5])
+        if (!Number.isInteger(verNum) || verNum < 1) return sendJson(res, 400, { error: 'invalid_version' })
+        const out = worksStore.finishVersion(authInfo.sub, workId, verNum)
+        if (worksStore.consumeFault('dropAfterFinish')) {
+          req.socket.destroy()
+          return
+        }
+        return sendJson(res, out.status, out.body)
+      }
+      if (workSegs.length === 7 && workSegs[4] === 'versions' && workSegs[6] === 'publish' && req.method === 'POST') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const verNum = Number(workSegs[5])
+        if (!Number.isInteger(verNum) || verNum < 1) return sendJson(res, 400, { error: 'invalid_version' })
+        const body = await readJsonBody()
+        if (body === undefined) return
+        const failStatus = worksStore.consumeFault('failPublishHttp')
+        if (Number.isInteger(failStatus) && failStatus >= 400) {
+          return sendJson(res, failStatus, { error: 'publish_failed', message: '模拟上架失败' })
+        }
+        if (worksStore.consumeFault('dropBeforePublish')) {
+          req.socket.destroy()
+          return
+        }
+        const out = worksStore.publishVersion(authInfo.sub, workId, verNum, body)
+        if (worksStore.consumeFault('dropAfterPublish')) {
+          req.socket.destroy()
+          return
+        }
+        return sendJson(res, out.status, out.body)
+      }
+      if (workSegs.length === 7 && workSegs[4] === 'versions' && workSegs[6] === 'recall' && req.method === 'POST') {
+        const authInfo = requireWorksAuth()
+        if (!authInfo) return
+        const verNum = Number(workSegs[5])
+        if (!Number.isInteger(verNum) || verNum < 1) return sendJson(res, 400, { error: 'invalid_version' })
+        const out = worksStore.recallVersion(authInfo.sub, workId, verNum)
+        return sendJson(res, out.status, out.body)
+      }
+    }
+
+    if (pathname === '/open/v1/w' && req.method === 'GET') {
+      const memberGroups = authed ? worksStore.getState().groups.map(g => g.id) : []
+      return sendJson(res, 200, worksStore.listReadableWorks(memberGroups))
+    }
+    if (workSegs[0] === 'open' && workSegs[1] === 'v1' && workSegs[2] === 'w' && workSegs.length === 4 && req.method === 'GET') {
+      const memberGroups = authed ? worksStore.getState().groups.map(g => g.id) : []
+      const found = worksStore.getReadableWork(workSegs[3], memberGroups)
+      return found ? sendJson(res, 200, found) : sendJson(res, 404, { error: 'not_found' })
     }
 
     if (pathname === '/open/v1/me' && req.method === 'GET') {
@@ -473,13 +894,22 @@ export function startMockDengxiaServer(options = {}) {
       const addr = server.address()
       const boundPort = typeof addr === 'object' && addr ? addr.port : port
       const origin = `http://127.0.0.1:${boundPort}`
+      boundOrigin = origin
       resolve({
         port: boundPort,
         origin,
         validToken,
+        readOnlyToken,
         setBookVisibility(bookId, visible) {
           if (visible) hiddenBooks.delete(bookId)
           else hiddenBooks.add(bookId)
+        },
+        setCheckRateLimit(limit, resetWindow = false) {
+          state.checkRateLimit = limit
+          if (resetWindow) checkWindow.length = 0
+        },
+        resetCheckRateWindow() {
+          checkWindow.length = 0
         },
         updateVolumeText,
         getVolume(bookId, volumeId) {
@@ -506,21 +936,36 @@ export function startMockDengxiaServer(options = {}) {
           state.mode = mode
           if (Number.isInteger(timeoutMs) && timeoutMs >= 50) state.timeoutMs = timeoutMs
         },
+        setWorksFaults(patch) {
+          worksStore.setFaults(patch)
+        },
+        configureWorks(patch) {
+          worksStore.configure(patch)
+        },
+        getWorksState() {
+          return worksStore.getState()
+        },
         reset() {
           releaseAllHolds()
           books = createSyntheticCorpus()
           hiddenBooks.clear()
+          checkWindow.length = 0
+          worksStore.reset()
           state.mode = 'normal'
           state.timeoutMs = options.timeoutMs ?? 36000
+          state.checkRateLimit = options.checkRateLimit ?? 60
           state.requestCount = 0
+          state.checkRequestCount = 0
           state.requests.length = 0
         },
         getState() {
           return {
             mode: state.mode,
             timeoutMs: state.timeoutMs,
+            checkRateLimit: state.checkRateLimit,
             hiddenBooks: [...hiddenBooks],
             requestCount: state.requestCount,
+            checkRequestCount: state.checkRequestCount,
             requests: [...state.requests]
           }
         },

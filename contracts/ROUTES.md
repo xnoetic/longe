@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 192 |
-| 已配 `// route:` 契约注解 | 192 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 206 |
+| 已配 `// route:` 契约注解 | 206 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -53,6 +53,7 @@
 | `POST` | `/api/authority` | Host & Apps | `covered` |
 | `POST` | `/api/call` | Host & Apps | `covered` |
 | `GET` | `/api/catalogue` | Host & Apps | `covered` |
+| `GET` | `/api/command-environment` | Desk (D-101) | `covered` |
 | `GET` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |
@@ -86,6 +87,14 @@
 | `POST` | `/api/preferences/instructions-folder` | Preferences & Rail | `covered` |
 | `POST` | `/api/preview` | Host & Apps | `covered` |
 | `GET` | `/api/previous` | Host & Apps | `covered` |
+| `POST` | `/api/publish/cancel` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/execute` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/groups/execute` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/groups/prepare` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/preflight` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/reconcile` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/withdraw/execute` | External Publish (R-95..R-97) | `covered` |
+| `POST` | `/api/publish/withdraw/prepare` | External Publish (R-95..R-97) | `covered` |
 | `GET` | `/api/rail` | Preferences & Rail | `covered` |
 | `POST` | `/api/rail` | Preferences & Rail | `covered` |
 | `GET` | `/api/rail/groups` | Preferences & Rail | `covered` |
@@ -109,6 +118,10 @@
 | `POST` | `/api/shiye/capture/prepare` | Host & Apps | `covered` |
 | `POST` | `/api/shiye/migrate` | Host & Apps | `covered` |
 | `GET` | `/api/shiye/migration` | Host & Apps | `covered` |
+| `POST` | `/api/shiye/typeset` | Host & Apps | `covered` |
+| `POST` | `/api/shiye/typeset/consent` | Host & Apps | `covered` |
+| `POST` | `/api/shiye/typeset/revoke` | Host & Apps | `covered` |
+| `POST` | `/api/shiye/typeset/status` | Host & Apps | `covered` |
 | `GET` | `/api/source/{key}` | Desk (D-101) | `covered` |
 | `POST` | `/api/source/{key}` | Desk (D-101) | `covered` |
 | `GET` | `/api/state` | Host & Apps | `covered` |
@@ -143,6 +156,7 @@
 | `POST` | `/api/windows/close` | Window Presence (S-32) | `covered` |
 | `GET` | `/api/windows/leave-summary` | Window Presence (S-32) | `covered` |
 | `POST` | `/api/windows/register` | Window Presence (S-32) | `covered` |
+| `GET` | `/api/workbench/modules` | Workbench Modules (R-90..R-93) | `covered` |
 | `POST` | `/api/worker/retry` | Host & Apps | `covered` |
 | `GET` | `/apps` | Static Asset | `covered` |
 | `GET` | `/appworker.js` | Static Asset | `covered` |

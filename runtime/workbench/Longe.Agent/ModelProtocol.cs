@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
@@ -38,19 +39,31 @@ internal sealed record Turn(string Session,string Task,string Step,Stage Stage,s
 }
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,
+    string? FinishReason=null,
+    [property:System.Text.Json.Serialization.JsonIgnore] long? LocalStallMs=null,
     string? ProviderRequestId=null,string? ProviderTraceId=null);
 internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null,
-    bool refused=false,string? providerRequestId=null,string? providerTraceId=null) : Exception(code)
+    bool refused=false,LeakedToolCallMatch? leakedToolCall=null,string? leakSummary=null,
+    string? detail=null,DateTimeOffset? resetAt=null,int? idleSeconds=null,bool localStall=false,
+    long? localStallMs=null,string? providerRequestId=null,string? providerTraceId=null) : Exception(code)
 {
     internal string Code { get; }=code;
     internal bool Settled=>settled;
     internal bool Refused=>refused;
     internal TimeSpan? RetryAfter=>after;
     internal Usage? Usage=>usage;
+    internal LeakedToolCallMatch? LeakedToolCall=>leakedToolCall;
+    internal string? LeakSummary=>leakSummary;
+    internal string? Detail=>detail;
+    internal DateTimeOffset? ResetAt=>resetAt;
+    internal int? IdleSeconds=>idleSeconds;
+    internal bool LocalStall=>localStall;
+    internal long? LocalStallMs=>localStallMs;
     internal string? ProviderRequestId { get; }=providerRequestId;
     internal string? ProviderTraceId { get; }=providerTraceId;
-    internal ModelError WithProviderIds(string? requestId,string? traceId)=>
-        new(Code,Settled,RetryAfter,Usage,Refused,ProviderRequestId ?? requestId,ProviderTraceId ?? traceId);
+    internal ModelError WithProviderIds(string? requestId,string? traceId,bool? settled=null)=>
+        new(Code,settled ?? Settled,RetryAfter,Usage,Refused,LeakedToolCall,LeakSummary,Detail,ResetAt,IdleSeconds,LocalStall,LocalStallMs,
+            ProviderRequestId ?? requestId,ProviderTraceId ?? traceId);
 }
 
 internal interface IModel
@@ -92,6 +105,7 @@ internal static class Contracts
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.SearchToolName) ? new[]{ResourceGrantPolicy.SearchToolName} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.ReadItemToolName) ? new[]{ResourceGrantPolicy.ReadItemToolName} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceWritePolicy.ToolName) ? new[]{ResourceWritePolicy.ToolName} : Array.Empty<string>(),
+            ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ManuscriptTypesetTool.ToolName) ? new[]{ManuscriptTypesetTool.ToolName} : Array.Empty<string>(),
             ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
             ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
             ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
@@ -183,6 +197,15 @@ internal static class Contracts
                     r.ToolId,r.AppName,r.AppIdentity,r.AppGeneration,r.ResourceId,r.ResourceLabel,r.Action)).ToArray()))
                 .Append("。请使用 ").Append(ResourceWritePolicy.ToolName)
                 .Append(" 提交修改（须带读到时的 expectedDigest）或新增提议（单条不超过 64 KiB、单轮最多 10 张待决差异卡、禁止删除）。该工具只生成宿主受信差异卡、绝不直接落盘，用户点击接受前严禁声称「已经改好了」或「已写入」。");
+        }
+        var typesets=externalResources.Where(r=>r.ToolId==ManuscriptTypesetTool.ToolName).ToArray();
+        if (typesets.Length>0)
+        {
+            sb.Append("\n当前书稿已开放试排工具 ").Append(ManuscriptTypesetTool.ToolName)
+                .Append("（仅限对已授权写入的书稿 ").Append(typesets[0].ResourceId)
+                .Append(" 发起灯下试排，单轮最多 20 次；绝不能替用户发布）。提交修改差异卡后，可调用 ")
+                .Append(ManuscriptTypesetTool.ToolName)
+                .Append(" 并设 waitForPendingWrites=true 等待用户接受差异卡后自动复试。若试排返回缺登录或缺少书稿试排同意，如实告诉用户点击原处按钮补齐，切勿编造已试排或已发布。");
         }
         return sb.ToString();
     }
@@ -339,7 +362,9 @@ internal static class Contracts
             {
                 errors[call.Id]=call.Name==ResourceWritePolicy.ToolName
                     ? "已拒绝（DENIED:NO_WRITE_GRANT）：当前会话没有该容器的外部资源写入授权（只读授权不能换取写入授权），不能调用 propose_resource_write。"
-                    : $"错误：工具 {PlainName(call.Name)} 当前不可用。当前可用工具：{string.Join("、",turn.Tools)}。";
+                    : call.Name==ManuscriptTypesetTool.ToolName
+                        ? "已拒绝（DENIED:TYPESET_WRITE_GRANT_REQUIRED）：当前会话没有该书稿的写入授权，不能调用 typeset_manuscript。"
+                        : $"错误：工具 {PlainName(call.Name)} 当前不可用。当前可用工具：{string.Join("、",turn.Tools)}。";
                 continue;
             }
             if (call.Arguments is not {Length:>0 and <=256*1024})
@@ -400,6 +425,11 @@ internal static class Contracts
             {
                 if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者无权调用外部资源写入提议工具。";
                 else if (!ResourceWriteTools.TryParse(call,out _,out var err)) errors[call.Id]="错误："+err;
+            }
+            else if (call.Name==ManuscriptTypesetTool.ToolName)
+            {
+                if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者无权调用书稿试排工具。";
+                else if (!ManuscriptTypesetTool.TryParse(call,out _,out var err)) errors[call.Id]="错误："+err;
             }
             else if (Longe.Agent.Memory.DesktopMemoryTools.Known(call.Name))
             {
@@ -502,6 +532,11 @@ internal static class Contracts
                 if (turn.Executor!="longe" || !ResourceWriteTools.TryParse(call,out _,out _))
                     throw new ModelError(turn.Executor!="longe" ? "DENIED" : "INVALID_TOOL_ARGUMENTS",true);
             }
+            else if (call.Name==ManuscriptTypesetTool.ToolName)
+            {
+                if (turn.Executor!="longe" || !ManuscriptTypesetTool.TryParse(call,out _,out _))
+                    throw new ModelError(turn.Executor!="longe" ? "DENIED" : "INVALID_TOOL_ARGUMENTS",true);
+            }
             else if (Longe.Agent.Memory.DesktopMemoryTools.Known(call.Name))
             {
                 if (!Longe.Agent.Memory.DesktopMemoryTools.TryValidate(call,out _)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
@@ -515,12 +550,15 @@ internal static class Contracts
         }
     }
 
-    // A02/A11. Unknown use or unknown effects never reach the retry classifier.
+    // A02/A11, D-108 (#273, #274, #275). Unknown use or unknown effects never reach the retry classifier.
+    // LOOP_REPEATED_CALL, LOOP_REASONING, LOOP_TOOL_INPUT, UNREACHABLE, and QUOTA are intentionally excluded.
+    // STREAM_IDLE retries only when settled == true (!emitted), per R-9.
+    // #276 Step 1: LEAKED_TOOL_CALL intentionally returns null (never auto-retried under R-9).
     internal static TimeSpan? Backoff(ModelError error,int attempt,bool enabled,double jitter)
     {
         if (!enabled || !error.Settled || attempt is <1 or >5 ||
             error.Code is not ("EMPTY_RESPONSE" or "INVALID_TOOL_ARGUMENTS" or "RATE_LIMIT" or
-                "SERVER" or "TIMEOUT" or "TRANSPORT")) return null;
+                "SERVER" or "TIMEOUT" or "STREAM_IDLE" or "TRANSPORT")) return null;
         if (error.RetryAfter is { } after && after>=TimeSpan.Zero)
             return after.TotalSeconds>10 ? null : after;
         return TimeSpan.FromMilliseconds(Math.Min(10000,500*(1<<(attempt-1))*(.9+.2*Math.Clamp(jitter,0,1))));

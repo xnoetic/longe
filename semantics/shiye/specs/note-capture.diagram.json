@@ -1,0 +1,64 @@
+{
+  "kind": "flow",
+  "alt": "收进笔记主线：工作台回答人工点击收进笔记，或灯下应用经显式接线自动推送划线，两者均由宿主注入签验的调用方身份交给拾页工作进程，按来源书目键分本归类并隔离个人补充。",
+  "direction": "down",
+  "nodes": [
+    {
+      "id": "wb-qa",
+      "title": "工作台回答点「收进笔记」",
+      "lines": ["仅人工点击，Agent 无此工具", "无痕会话明示留副本且零会话指针"],
+      "tone": "blue",
+      "width": 270
+    },
+    {
+      "id": "dx-hl",
+      "title": "灯下划线自动推送",
+      "lines": ["非随附显式接线确认后启用", "拾页停用时入 200 条本地待送队列"],
+      "tone": "blue",
+      "width": 270
+    },
+    {
+      "id": "host-wire",
+      "title": "Longe 宿主受信接线",
+      "lines": ["自动填入签验的调用方身份 `callerIdentity`", "缺应用或撤线时在原处确认补装补接", "单条上限 64 KiB，绝不截断"],
+      "tone": "navy",
+      "width": 320
+    },
+    {
+      "id": "shiye-worker",
+      "title": "拾页工作进程 `longe.note.capture@1`",
+      "lines": ["关窗后台照常应答，私有目录原子落盘", "按 `(callerIdentity, dedupeKey)` 幂等去重"],
+      "tone": "teal",
+      "width": 320
+    },
+    {
+      "id": "book-keyed",
+      "title": "按来源书目键分本归类",
+      "lines": ["键为「应用身份/容器编号」", "同名异键分落两本，改名保键"],
+      "tone": "green",
+      "width": 230
+    },
+    {
+      "id": "book-uncat",
+      "title": "无书目落「未归类」",
+      "lines": ["普通问答无来源键时归入此处", "保留当时副本，删会话不丢笔记"],
+      "tone": "slate",
+      "width": 220
+    },
+    {
+      "id": "hl-lane",
+      "title": "独立「划线」栏与个人补充",
+      "lines": ["按卷与码点排序，与问答分开", "删划线保原条与个人补充并标「原划线已删」"],
+      "tone": "green",
+      "width": 250
+    }
+  ],
+  "edges": [
+    { "from": "wb-qa", "to": "host-wire", "label": "宿主提取权威出处", "tone": "blue" },
+    { "from": "dx-hl", "to": "host-wire", "label": "仅限自身身份前缀", "tone": "blue" },
+    { "from": "host-wire", "to": "shiye-worker", "label": "核验接线与代次", "tone": "navy" },
+    { "from": "shiye-worker", "to": "book-keyed", "label": "带来源书目键", "tone": "green" },
+    { "from": "shiye-worker", "to": "book-uncat", "label": "无来源键", "tone": "slate", "style": "dashed" },
+    { "from": "shiye-worker", "to": "hl-lane", "label": "划线条目", "tone": "green" }
+  ]
+}

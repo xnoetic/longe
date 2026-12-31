@@ -234,6 +234,21 @@ public sealed class WebTests
     }
 
     [Fact]
+    public async Task D108_RepeatedWebSearchStopsAfterRecordingTwentiethResult()
+    {
+        await using var s = new Scene();
+        var model = new Scripted(Enumerable.Repeat(Search(), 21).ToArray());
+        await s.Init(model, bind: true);
+        s.Update("save");
+        s.T.Send("重复搜索");
+        s.T.Decide(await s.T.Wait("action"), true);
+        await s.T.Wait();
+        Assert.Equal("LOOP_REPEATED_CALL", Assert.Single(s.T.Notes("failed")).GetProperty("code").GetString());
+        Assert.Equal(20, s.Sent.Count);
+        Assert.Equal(20, s.T.Notes("toolResult").Count());
+    }
+
+    [Fact]
     public async Task SessionGrantThenSingleApprovalAfterProjectReadAndNoInjectedCommand()
     {
         await using var s = new Scene();
@@ -500,6 +515,19 @@ public sealed class WebTests
         Assert.False(AgentDesk.HasProjectInput(s));
         s.Events.Add(new(2, DateTimeOffset.UnixEpoch, new("accepted",
             Segments: [new("dengxia", "synthetic-pointer", "synthetic-binding", "synthetic-digest", SensitivityLevel.Public)])));
+        Assert.True(AgentDesk.HasProjectInput(s));
+    }
+
+    // D-109, R-5. A file sent in a steering message reaches the model like one in the first message.
+    [Fact]
+    public void DeliveredSteerFileEndsSessionWideApproval()
+    {
+        var s = new Conversation(Wire.Id());
+        s.Events.Add(new(1, DateTimeOffset.UnixEpoch, new("accepted")));
+        s.Events.Add(new(2, DateTimeOffset.UnixEpoch, new("steerDelivered", "只有文字")));
+        Assert.False(AgentDesk.HasProjectInput(s));
+        s.Events.Add(new(3, DateTimeOffset.UnixEpoch, new("steerDelivered",
+            Attachments: [new(Wire.Id(), "名单.txt", "text/plain", 6, "synthetic-digest")])));
         Assert.True(AgentDesk.HasProjectInput(s));
     }
 

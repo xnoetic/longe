@@ -1,0 +1,11 @@
+{
+  "name": "longe-home",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "check": "node scripts/check.mjs",
+    "deploy": "bash scripts/deploy.sh",
+    "deploy:dry-run": "bash scripts/deploy.sh --dry-run"
+  }
+}

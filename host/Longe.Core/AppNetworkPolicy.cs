@@ -1,11 +1,22 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Longe.Core;
 
-/// <summary>R-77. One network destination declared in an application manifest.</summary>
-public sealed record NetworkDestination(string Id, string Origin, string[] Paths, string[] Methods);
+/// <summary>R-95. One manifest rule marking a destination path pattern and HTTP methods as requiring
+/// trusted user confirmation (refused on ordinary <c>window.Longe.request</c>).</summary>
+public sealed record ConfirmRule(string Path, string[] Methods);
+
+/// <summary>R-77, R-95. One network destination declared in an application manifest.</summary>
+public sealed record NetworkDestination(
+    string Id,
+    string Origin,
+    string[] Paths,
+    string[] Methods,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConfirmRule[]? RequiresConfirmation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ConfirmNotice = null);
 
 /// <summary>R-78. Path prefixes widened on an existing destination during upgrade or replace.</summary>
 public sealed record WidenedPathItem(string DestinationId, string Origin, string[] AddedPaths);
@@ -13,12 +24,16 @@ public sealed record WidenedPathItem(string DestinationId, string Origin, string
 /// <summary>R-78. Methods added on an existing destination during upgrade or replace.</summary>
 public sealed record WidenedMethodItem(string DestinationId, string Origin, string[] AddedMethods);
 
-/// <summary>R-78. Itemized network widening diff shown in preview and confirmed by digest on commit.</summary>
+/// <summary>R-95. Confirmation rules removed or weakened on an existing destination during upgrade or replace.</summary>
+public sealed record WeakenedConfirmItem(string DestinationId, string Origin, ConfirmRule[] RemovedOrWeakened);
+
+/// <summary>R-78, R-95. Itemized network widening diff shown in preview and confirmed by digest on commit.</summary>
 public sealed record NetworkWidening(
     string Digest,
     NetworkDestination[] AddedDestinations,
     WidenedPathItem[] WidenedPaths,
-    WidenedMethodItem[] AddedMethods);
+    WidenedMethodItem[] AddedMethods,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WeakenedConfirmItem[]? WeakenedConfirmations = null);
 
 /// <summary>R-79, R-85. Page request forwarded by the shell over the host proxy endpoint.
 /// Unknown properties such as <c>url</c> or <c>headers</c> are rejected by strict JSON deserialization.</summary>
@@ -152,6 +167,9 @@ public static class AppNetworkPolicy
     public const int MaxQueryParams = 64;
     public const int MaxDestinations = 32;
     public const int MaxPathsPerDestination = 32;
+    public const int MaxConfirmRulesPerDestination = 16;
+    public const int MaxConfirmNoticeItems = 8;
+    public const int MaxConfirmNoticeLength = 200;
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
     public static readonly NetworkLimits DefaultLimits =
         new(DefaultMaxRequestBytes, DefaultMaxResponseBytes, DefaultMaxRequestsPerMinute);
@@ -278,7 +296,81 @@ public static class AppNetworkPolicy
             target.StartsWith(pref + "/", StringComparison.Ordinal);
     }
 
-    /// <summary>R-77 (validDest).</summary>
+    private static bool IsValidConfirmSegment(string seg) =>
+        seg == "*" || (seg.Length > 0 && seg != "." && seg != ".." && !seg.Contains('*'));
+
+    /// <summary>R-95 (validConfirmPath). Canonical path pattern allowing whole-segment <c>*</c> wildcards.</summary>
+    public static bool IsValidConfirmPath(string? s)
+    {
+        if (string.IsNullOrEmpty(s) || s.Length > MaxManifestPathLength || s[0] != '/') return false;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '/') return false;
+            if (c == '%')
+            {
+                if (i + 2 >= s.Length) return false;
+                var a = s[i + 1];
+                var b = s[i + 2];
+                if (!IsAsciiHex(a) || !IsAsciiHex(b) || IsForbiddenEscape(a, b)) return false;
+                i += 2;
+                continue;
+            }
+            if (c is '\\' or '?' or '#' || c < 0x21 || c > 0x7e) return false;
+        }
+        var body = s[1..];
+        var trimmed = body.EndsWith('/') ? body[..^1] : body;
+        return trimmed.Length == 0 || trimmed.Split('/').All(IsValidConfirmSegment);
+    }
+
+    private static string[] ConfirmSegments(string s)
+    {
+        var body = s.Length > 0 && s[0] == '/' ? s[1..] : s;
+        var trimmed = body.EndsWith('/') ? body[..^1] : body;
+        return trimmed.Length == 0 ? [] : trimmed.Split('/');
+    }
+
+    /// <summary>R-95 (confirmPathMatches). Segment-boundary prefix match where <c>*</c> matches any single segment.</summary>
+    public static bool ConfirmPathMatches(string pattern, string target)
+    {
+        var ps = ConfirmSegments(pattern);
+        var ts = ConfirmSegments(target);
+        if (ps.Length > ts.Length) return false;
+        for (var i = 0; i < ps.Length; i++)
+        {
+            if (ps[i] != "*" && !string.Equals(ps[i], ts[i], StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>R-95 (validConfirmRule).</summary>
+    public static bool IsValidConfirmRule(string[] destPaths, string[] destMethods, ConfirmRule? r) =>
+        r != null &&
+        IsValidConfirmPath(r.Path) &&
+        r.Methods is { Length: > 0 } &&
+        r.Methods.Distinct(StringComparer.Ordinal).Count() == r.Methods.Length &&
+        r.Methods.All(m => destMethods.Contains(m, StringComparer.Ordinal)) &&
+        destPaths.Any(dp => ConfirmPathMatches(dp, r.Path));
+
+    /// <summary>R-95 (validConfirmNotice).</summary>
+    public static bool IsValidConfirmNotice(string[]? notices) =>
+        notices == null ||
+        (notices.Length <= MaxConfirmNoticeItems &&
+         notices.All(s => !string.IsNullOrEmpty(s) && s.Length <= MaxConfirmNoticeLength &&
+                          !s.Any(c => c < 0x20 || c == 0x7f)));
+
+    /// <summary>R-95 (confirmRuleCoveredBy).</summary>
+    public static bool ConfirmRuleCoveredBy(ConfirmRule oldR, ConfirmRule newR) =>
+        oldR.Methods.All(m => newR.Methods.Contains(m, StringComparer.Ordinal)) &&
+        ConfirmPathMatches(newR.Path, oldR.Path);
+
+    /// <summary>R-95 (destRequiresConfirmation). True if <paramref name="path"/> + <paramref name="method"/>
+    /// matches any confirmation-required rule on <paramref name="d"/>.</summary>
+    public static bool DestRequiresConfirmation(NetworkDestination d, string path, string method) =>
+        d.RequiresConfirmation is { Length: > 0 } rules &&
+        rules.Any(r => r.Methods.Contains(method, StringComparer.Ordinal) && ConfirmPathMatches(r.Path, path));
+
+    /// <summary>R-77, R-95 (validDest).</summary>
     public static bool IsValidDestination(NetworkDestination? d)
     {
         if (d == null || !IsValidDestId(d.Id) || !IsValidOrigin(d.Origin)) return false;
@@ -287,7 +379,12 @@ public static class AppNetworkPolicy
         if (!d.Paths.All(p => IsValidPath(MaxManifestPathLength, p))) return false;
         if (d.Methods is null || d.Methods.Length == 0) return false;
         if (d.Methods.Distinct(StringComparer.Ordinal).Count() != d.Methods.Length) return false;
-        return d.Methods.All(AllowedMethodSet.Contains);
+        if (!d.Methods.All(AllowedMethodSet.Contains)) return false;
+        var rules = d.RequiresConfirmation ?? [];
+        if (rules.Length > MaxConfirmRulesPerDestination) return false;
+        if (rules.Select(r => r?.Path).Distinct(StringComparer.Ordinal).Count() != rules.Length) return false;
+        if (!rules.All(r => IsValidConfirmRule(d.Paths, d.Methods, r))) return false;
+        return IsValidConfirmNotice(d.ConfirmNotice);
     }
 
     /// <summary>R-77 (networkFormed).</summary>
@@ -299,15 +396,17 @@ public static class AppNetworkPolicy
         return ns.All(IsValidDestination);
     }
 
-    /// <summary>R-78 (destCoveredBy).</summary>
+    /// <summary>R-78, R-95 (destCoveredBy).</summary>
     public static bool DestCoveredBy(NetworkDestination oldD, NetworkDestination newD) =>
         string.Equals(oldD.Id, newD.Id, StringComparison.Ordinal) &&
         string.Equals(oldD.Origin, newD.Origin, StringComparison.Ordinal) &&
         newD.Paths.All(np => oldD.Paths.Any(op => PathCovers(op, np))) &&
-        newD.Methods.All(m => oldD.Methods.Contains(m, StringComparer.Ordinal));
+        newD.Methods.All(m => oldD.Methods.Contains(m, StringComparer.Ordinal)) &&
+        (oldD.RequiresConfirmation ?? []).All(or =>
+            (newD.RequiresConfirmation ?? []).Any(nr => ConfirmRuleCoveredBy(or, nr)));
 
-    /// <summary>R-78 (networkWidened). True if upgrade/replace adds a destination, changes an origin,
-    /// widens a path prefix, or adds a method.</summary>
+    /// <summary>R-78, R-95 (networkWidened). True if upgrade/replace adds a destination, changes an origin,
+    /// widens a path prefix, adds a method, or removes/weakens a confirmation rule.</summary>
     public static bool IsWidened(IReadOnlyList<NetworkDestination>? current, IReadOnlyList<NetworkDestination>? candidate)
     {
         if (candidate is null || candidate.Count == 0) return false;
@@ -315,7 +414,7 @@ public static class AppNetworkPolicy
         return !candidate.All(newD => existing.Any(oldD => DestCoveredBy(oldD, newD)));
     }
 
-    /// <summary>R-78. Computes itemized network widening diff and canonical confirmation digest,
+    /// <summary>R-78, R-95. Computes itemized network widening diff and canonical confirmation digest,
     /// or null when the candidate does not widen network access.</summary>
     public static NetworkWidening? ComputeWidening(
         IReadOnlyList<NetworkDestination>? current,
@@ -326,6 +425,7 @@ public static class AppNetworkPolicy
         var addedDests = new List<NetworkDestination>();
         var widenedPaths = new List<WidenedPathItem>();
         var addedMethods = new List<WidenedMethodItem>();
+        var weakenedConfirms = new List<WeakenedConfirmItem>();
 
         foreach (var next in candidate!)
         {
@@ -341,6 +441,11 @@ public static class AppNetworkPolicy
             if (newPaths.Length > 0) widenedPaths.Add(new WidenedPathItem(next.Id, next.Origin, newPaths));
             var newMethods = next.Methods.Where(m => !matched.Methods.Contains(m, StringComparer.Ordinal)).ToArray();
             if (newMethods.Length > 0) addedMethods.Add(new WidenedMethodItem(next.Id, next.Origin, newMethods));
+            var nextRules = next.RequiresConfirmation ?? [];
+            var lostRules = (matched.RequiresConfirmation ?? [])
+                .Where(or => !nextRules.Any(nr => ConfirmRuleCoveredBy(or, nr)))
+                .ToArray();
+            if (lostRules.Length > 0) weakenedConfirms.Add(new WeakenedConfirmItem(next.Id, next.Origin, lostRules));
         }
 
         // Canonical digest over the exact candidate network declaration and widening items.
@@ -349,7 +454,10 @@ public static class AppNetworkPolicy
         {
             sb.Append(d.Id).Append('|').Append(d.Origin).Append('|')
               .Append(string.Join(',', d.Paths.OrderBy(x => x, StringComparer.Ordinal))).Append('|')
-              .Append(string.Join(',', d.Methods.OrderBy(x => x, StringComparer.Ordinal))).Append('\n');
+              .Append(string.Join(',', d.Methods.OrderBy(x => x, StringComparer.Ordinal))).Append('|')
+              .Append(string.Join(';', (d.RequiresConfirmation ?? []).OrderBy(x => x.Path, StringComparer.Ordinal)
+                  .Select(r => r.Path + ":" + string.Join(',', r.Methods.OrderBy(m => m, StringComparer.Ordinal)))))
+              .Append('\n');
         }
         sb.Append("--\n");
         foreach (var a in addedDests.OrderBy(x => x.Id, StringComparer.Ordinal))
@@ -358,9 +466,18 @@ public static class AppNetworkPolicy
             sb.Append('p').Append(p.DestinationId).Append(':').Append(string.Join(',', p.AddedPaths)).Append('\n');
         foreach (var m in addedMethods.OrderBy(x => x.DestinationId, StringComparer.Ordinal))
             sb.Append('m').Append(m.DestinationId).Append(':').Append(string.Join(',', m.AddedMethods)).Append('\n');
+        foreach (var w in weakenedConfirms.OrderBy(x => x.DestinationId, StringComparer.Ordinal))
+            sb.Append('c').Append(w.DestinationId).Append(':')
+              .Append(string.Join(';', w.RemovedOrWeakened.Select(r => r.Path + ":" + string.Join(',', r.Methods))))
+              .Append('\n');
 
         var digest = VerifiedPackage.Hash(Encoding.UTF8.GetBytes(sb.ToString()));
-        return new NetworkWidening(digest, addedDests.ToArray(), widenedPaths.ToArray(), addedMethods.ToArray());
+        return new NetworkWidening(
+            digest,
+            addedDests.ToArray(),
+            widenedPaths.ToArray(),
+            addedMethods.ToArray(),
+            weakenedConfirms.Count > 0 ? weakenedConfirms.ToArray() : null);
     }
 
     /// <summary>R-79. Encodes separate structured query parameters safely without allowing path/host injection.</summary>
@@ -435,6 +552,10 @@ public static class AppNetworkPolicy
 
         if (!dest.Methods.Contains(req.Method, StringComparer.Ordinal))
             return NetworkAdmitVerdict.Reject("NETWORK_METHOD_REFUSED");
+
+        // R-95: ordinary window.Longe.request can NEVER hit a path/method marked requiresConfirmation.
+        if (DestRequiresConfirmation(dest, req.RawPath, req.Method))
+            return NetworkAdmitVerdict.Reject("NETWORK_CONFIRMATION_REQUIRED");
 
         if (req.BodyBytes > limits.MaxRequestBytes)
             return NetworkAdmitVerdict.Reject("NETWORK_REQUEST_TOO_LARGE");

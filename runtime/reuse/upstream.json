@@ -135,7 +135,7 @@
       ],
       "tests": {
         "Longe.Skill.Library.Local.Tests": 68,
-        "Longe.Skill.Worker.Tests": 11
+        "Longe.Skill.Worker.Tests": 12
       },
       "skips": []
     },
@@ -2555,8 +2555,8 @@
       "reason": "新增：#122 与技能库 R-1 的反例。库目录、导出记录目录拒绝空白和相对路径，本机发现在主目录不是绝对路径时不留相对的根；换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录"
     },
     "src/Longe.Skill.Worker/Longe.Skill.Worker.csproj": {
-      "sha256": "f919901e685222deea5b3a02a62eb526d29b70964a6f355bacebcff2bed28b1e",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：技能库的后台程序，只引用技能库引擎和 sdk/AppWorker，不带旧插件外壳和 Cordis"
+      "sha256": "d4e4d50aaf4d27f68c1ef4ba4fd9b92514f86531f482b869cb7f2b8b8d570b5c",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：技能库的后台程序，只引用技能库引擎和 sdk/AppWorker，不带旧插件外壳和 Cordis；#339 嵌入随附「灯下排版」技能 SKILL.md 资源"
     },
     "src/Longe.Skill.Worker/Program.cs": {
       "sha256": "b1a7d116a1ebf69be2b0d72e1fbe5b363bd3c9b2b2bc3634170eaf0b62691315",
@@ -2567,8 +2567,8 @@
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：按答复的大小上限把正文切成段，摘要短写、说明截短、位置写成 ~ 开头"
     },
     "src/Longe.Skill.Worker/SkillShelf.cs": {
-      "sha256": "e99dadf64a957d286650253d175213c531a3a6c6996e2651a5475ea02fadb85d",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：一座库的读写和拒收原因的代码"
+      "sha256": "e68a4dd0012623fed6c27db940e1757818edd8fb7ac23f42b88565f84daa3b12",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：一座库的读写和拒收原因的代码；#339 支持只读随附库内技能列表、启停与重名拦截（Skills R-8）"
     },
     "tests/Longe.Skill.Library.Local.Tests/LibraryApplicationTests.cs": {
       "sha256": "d675db0aceaf415884567ac2ca62be0f2a15526e453e5b7add76fb514cbd2e0f",
@@ -2579,8 +2579,8 @@
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：只引用 host/Longe.Core，后台程序只编译、不引用，好核对 Longe 的进程里实际加载了什么"
     },
     "tests/Longe.Skill.Worker.Tests/SkillLibraryTests.cs": {
-      "sha256": "817a81d41f9054ee5f8b7b84b7faf06268e971e0822ea5743e15fcf3c1e33f60",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：真实的宿主核心、签名包和进程，走一遍技能库的验收样例"
+      "sha256": "45126d537380254e91cafd4b116fe870355335e3326d0f2f32cd0e993aa8e53c",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：真实的宿主核心、签名包和进程，走一遍技能库的验收样例；#339 补充随附「灯下排版」技能验收用例 A-23/A-24"
     },
     "extensions/longe-plugin-agent-acp/AcpReplayBudget.cs": {
       "sha256": "046039aa627c148ff5aaf0cfe3419fdc6b48cca3db4e5ded70bcd6f0d9082f19",
@@ -2597,6 +2597,14 @@
     "tests/Longe.ExternalAgentProviders.Tests/AcpGuardsTests.cs": {
       "sha256": "cd37a2315228e48e32d9c336a43d62285be32780544cd58055afe9e0ef515fe0",
       "reason": "M7 01 (#231, R-59): unit and live POSIX tests for AcpTurnProcessHarvester, AcpCompactGuard, and dual-budget authorized replay"
+    },
+    "src/Longe.Skill.Worker/BundledLibrarySkills.cs": {
+      "sha256": "461e27e3d7c83249a86055600c1af06a55200323add6940fb99289c6470b11f0",
+      "reason": "M15-11 (#339 Part 2, Skills R-8 / S-6): 加载嵌入程序集的随附库内技能（如「灯下排版」）并持久化启停状态"
+    },
+    "src/Longe.Skill.Worker/bundled/dengxia-typeset/SKILL.md": {
+      "sha256": "0d9686e96715ea171cee3ef2be3138ed0c1591fb656d1ff4adb423465f48d242",
+      "reason": "M15-11 (#339 Part 2, Skills R-8 / S-6): 随附「灯下排版」技能说明，教 Agent 动态读取 /open/v1/format 规则并用差异卡改稿与标出处（含 9c2eec10 对齐 passed: true 字段）"
     }
   },
   "lean": {

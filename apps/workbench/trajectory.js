@@ -297,6 +297,20 @@ function inspectRow(row){
       else summary.push(node('p','仅保留材料来源和版本。原文需要重新选择。','secondary'))
     }
     if(row.name==='update_todos')summary.unshift(todoLines(row.params.items))
+    if(row.typeset){
+      const ts=row.typeset
+      summary.unshift(
+        pair('书稿编号',ts.manuscriptId),
+        ...(ts.formatVersion?[pair('灯下格式版本',ts.formatVersion)]:[]),
+        ...(ts.manuscriptDigest?[pair('书稿摘要',ts.manuscriptDigest)]:[]),
+        pair('试排结论',ts.blockingCode?(ts.blockingMessage||ts.blockingCode):ts.stale?'试排期间书稿又改过，结果不是这一稿的':(ts.ok?'通过（0 处问题）':`发现 ${ts.issueCount||0} 处问题`))
+      )
+      if((ts.blockingAction==='login'||ts.blockingAction==='consent')&&typeof window.Longe?.openTypesetSetup==='function'){
+        summary.unshift(button(
+          ts.blockingAction==='login'?'登录并连接灯下账户…':'同意把这份书稿发到灯下试排…',
+          ()=>{ void window.Longe.openTypesetSetup(ts.manuscriptId,ts.blockingAction) },'primary'))
+      }
+    }
     if(row.document)summary.push(pair('操作号',row.document.id),pair('字节格式',row.document.format))
   }else if(row.kind==='system'){
     summary.push(node('pre',row.instruction))
@@ -309,6 +323,7 @@ function inspectRow(row){
         ? options.effectiveMaxTokens.toLocaleString()+'（按余量调低，配置上限 '+options.reserve.toLocaleString()+'）'
         : options.effectiveMaxTokens.toLocaleString()))
     if(row.code&&!['LOCAL_BYTES','PROVIDER'].includes(row.code))summary.push(pair('原因',causes[row.code]||row.code))
+    if(row.detail)summary.push(pair('说明',row.detail))
     if(row.retry)summary.push(pair(row.retryCode==='OVERFLOW_COMPACT_RETRY'?'溢出恢复':'重试',row.retry))
     summary.push(markdown(row.body||row.text||'无内容'))
     if(row.files)summary.push(fileList(row.files,true),...row.files.map(f=>pair(f.name,f.type+' · '+f.size.toLocaleString()+' 字节 · '+f.digest)))
@@ -347,6 +362,7 @@ function inspectRow(row){
         const first=row.timing?.firstTextMs
         list.push(pair('首段文本延迟',elapsed(first)))
         if(first!=null&&row.ms>=first)list.push(pair('生成',elapsed(row.ms-first)))
+        if(row.timing?.localStallMs>0)list.push(pair('本机阻塞',elapsed(row.timing.localStallMs)))
         if(!row.local&&row.usage?.output&&first!=null&&row.ms>first)
           list.push(pair('吞吐量',Math.round(1000*row.usage.output/(row.ms-first))+' tok/s'))
       }

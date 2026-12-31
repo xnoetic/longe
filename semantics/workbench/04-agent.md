@@ -26,8 +26,9 @@
 - `update_todos(items)` 整体替换这次任务的待办清单，不碰文件（R-27）。
 - `ask_user(questions)` 向用户发起结构化选择题访谈并等待（可与 `update_todos` 同步顺序执行，不得与其他工具混调）；每个候选支持选后说明 `detail`、反例 `counterexample`（选该项可能造成的不良后果）及推荐标记与理由。回答作为工具结果交回，不构成任何批准（R-27、D-87）。
 - `find_files(pattern)`、`search_text(pattern, path?, include?)`、`read_file(path, offset?, limit?)` 在项目里查找和读取（R-22）。
-- `write_file(path, content)`、`edit_file(path, old, new, all?)`、`run_command(command, timeoutSeconds?)` 按访问模式提供或逐次询问（R-22），两个执行者相同。六辔 Agent 发出收不回的动作时，先过 R-48。
+- `write_file(path, content)`、`edit_file(path, old, new, all?)`、`run_command(command, timeoutSeconds?, workdir?, runInBackground?, escalationReason?)` 按访问模式提供或逐次询问（R-22），两个执行者相同。六辔 Agent 发出收不回的动作时，先过 R-48。
 - 附件没有对应的工具。图片和文本随用户消息送达，模型不能按标识索取（R-25）。
+- `job_output(resourceId, cursor?)` 读取本轮后台命令的新输出，`job_kill(resourceId)` 停止该命令。资源号不足以授权。计划模式、冷复核与六辔只读探针均不提供。带 `escalationReason` 的命令是单次放宽申请，只接受本轮相同的受限失败命令。
 - 其他工具默认不可用。移除编辑能力不影响查看、继续对话或已授权的读取。`set_yardstick`、`settle_finding` 和 `hold_job` 都不写文件、不跑命令，也不算批准。
 
 第三版（D-98）做好之前，六辔 Agent 没有上面三个新工具，也没有写入和命令，用的仍是第二版的 `stage_liupei_snapshot`，字段见[提交 74145c0 的本页](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/04-agent.md)。

@@ -16,4 +16,4 @@
 
 ## 防再犯
 
-- `tests/browser/workbench.test.mjs` 的 S-38 / D-87 interview 在明暗两种主题下检查 1024×768、702×587、390×844 三种尺寸，要求首项完整可读，操作按钮在窗口内。
+- `tests/browser/workbench-contracts.test.mjs` 的 S-38 / D-87 interview 在明暗两种主题下检查 1024×768、702×587、390×844 三种尺寸，要求首项完整可读，操作按钮在窗口内。

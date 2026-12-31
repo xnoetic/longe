@@ -13,7 +13,7 @@ Host R-26..R-28 · D-82. Storage health, the write-full latch, admission and rec
 
 方向前提
 
-* 协调器在一把锁内依次处理事件。探测和试写在锁外进行，`recheck` 带上开始时看到的写满次数。
+* 协调器在一把锁内依次处理事件。探测和试写在锁外进行，`recheck` 带上开始时看到的写满与耗尽次数。同一写满异常沿调用链传播只产生一次 `full`。
 * `full` 是任一受控写入报告 `ENOSPC` 或超出配额。系统调用怎样映射成这个事件由集成测试核对。
 * `restart kept` 是 Host 重启：`kept` 表示档案里的暂停标记还在。标记用改名发布，文件系统的改名语义不在模型里。
 * 模型不含操作自身的结算，那部分见 `Workbench.step` 和 `Host`。这里只证明暂停时不接纳新工作、始终允许结算。
@@ -77,7 +77,8 @@ def clears (s : State) (since : Nat) (r : Reading) (c : Check) : Bool :=
   usable r && c == .ok && since == s.faults
 
 def step (s : State) : Event → State
-  | .probe r => { s with seen := r, latched := s.latched || r == .exhausted }
+  | .probe r => { seen := r, latched := s.latched || r == .exhausted
+                  faults := if r == .exhausted then s.faults + 1 else s.faults }
   | .full => { s with latched := true, faults := s.faults + 1 }
   | .recheck since r c =>
     { seen := if c == .failed then .unread else r
@@ -176,6 +177,10 @@ theorem overtaken_recheck_keeps_latch (s : State) (since : Nat) (r : Reading) (c
     (h : s.latched = true) (late : since ≠ s.faults) :
     (step s (.recheck since r c)).latched = true := by
   simp [step, clears, h, late]
+
+theorem exhausted_then_room_keeps_pause (s : State) :
+    (run s [.probe .exhausted, .probe .normal, .recheck s.faults .normal .ok]).latched = true := by
+  simp [run, step, clears, usable, beq_iff_eq]
 
 theorem recheck_needs_space_and_write (s : State) (since : Nat) (r : Reading) (c : Check)
     (h : s.latched = true) (cleared : (step s (.recheck since r c)).latched = false) :

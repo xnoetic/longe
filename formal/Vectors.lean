@@ -22,6 +22,7 @@ import Formal.WorkerLifecycleVectors
 import Formal.WiringVectors
 import Formal.AppWorkerVectors
 import Formal.LocalAgentVectors
+import Formal.CommandVectors
 import Formal.MemoryPolicyVectors
 import Formal.WorkOwnershipVectors
 import Formal.CharterGateVectors
@@ -32,6 +33,9 @@ import Formal.ResourceWriteVectors
 import Formal.ReferencesVectors
 import Formal.SessionOrganizationVectors
 import Formal.TeamHostVectors
+import Formal.LeadLegionVectors
+import Formal.TurnSteeringVectors
+import Formal.TaskBoardVectors
 import Formal.LibrarySkillVectors
 import Formal.RemoteAccessVectors
 import Formal.ContextBudgetVectors
@@ -39,6 +43,9 @@ import Formal.SessionDeletionVectors
 import Formal.AppNetworkVectors
 import Formal.AppAccountsVectors
 import Formal.ManuscriptProvenanceVectors
+import Formal.WorkbenchModulesVectors
+import Formal.ManuscriptTypesetVectors
+import Formal.ExternalPublishVectors
 
 /-!
 向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
@@ -52,13 +59,15 @@ def manifest : List Formal.VectorFile :=
     Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.DeveloperMode.vectorFile,
     Formal.TurnCheck.vectorFile, Formal.ColdReview.vectorFile, Formal.MemoryDelivery.vectorFile,
     Formal.WorkerIsolation.vectorFile, Formal.WorkerConfig.vectorFile, Formal.WorkerTaint.vectorFile, Formal.WorkerLifecycle.vectorFile,
-    Formal.Wiring.vectorFile, Formal.AppWorker.vectorFile, Formal.LocalAgent.vectorFile,
+    Formal.Wiring.vectorFile, Formal.AppWorker.vectorFile, Formal.LocalAgent.vectorFile, Formal.Command.vectorFile,
     Formal.MemoryPolicy.vectorFile, Formal.WorkOwnership.vectorFile, Formal.CharterGate.vectorFile,
     Formal.Rearview.vectorFile, Formal.WebPermission.vectorFile, Formal.ResourceGrant.vectorFile, Formal.ResourceWrite.vectorFile, Formal.References.vectorFile,
-    Formal.SessionOrganization.vectorFile, Formal.TeamHost.vectorFile, Formal.LibrarySkill.vectorFile,
+    Formal.SessionOrganization.vectorFile, Formal.TeamHost.vectorFile, Formal.LeadLegion.vectorFile, Formal.TurnSteering.vectorFile, Formal.LibrarySkill.vectorFile,
     Formal.RemoteAccess.vectorFile, Formal.ContextBudget.vectorFile, Formal.SessionDeletion.vectorFile,
     Formal.AppNetwork.vectorFile, Formal.AppAccounts.vectorFile,
-    Formal.ManuscriptProvenance.vectorFile, Formal.Workbench.MaterialCard.vectorFile ]
+    Formal.ManuscriptProvenance.vectorFile, Formal.Workbench.MaterialCard.vectorFile, Formal.TaskBoard.vectorFile,
+    Formal.WorkbenchModules.vectorFile, Formal.ManuscriptTypeset.vectorFile,
+    Formal.ExternalPublish.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

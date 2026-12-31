@@ -7,7 +7,8 @@ skipped. Every path written in a visited file counts, not only references: linke
 (Compile, Content, None, EmbeddedResource, Analyzer, AdditionalFiles, ...), a Reference's HintPath, and any
 other attribute or element value. A path resolves against the folder of the file that writes it, with
 either slash, and counts when it lands under runtime/reuse/ (compared case-insensitively). A wildcard
-pattern counts when it can match a path there.
+pattern counts when it can match a path there. #307 and #308 also check the workbench command
+supervisor's native sources, including local header includes and links outside the reviewed directory.
 
 $(MSBuildThisFileDirectory) and $(MSBuildProjectDirectory) are expanded. Any other $(...), @(...) or %(...)
 may stand for any path, so only the folders written before it are checked and the rest is not guessed. A
@@ -140,6 +141,38 @@ def locate(file: Path, raw: str, reuse: Path, root: Path) -> dict:
             "follow": None if hidden or pattern else fixed}
 
 
+def check_native_commands(root: Path, offending: list, unresolved: list) -> list[str]:
+    """The workbench builds its own audited subset. A C include is a dependency too."""
+    native = root / "runtime/workbench/Longe.Agent/native"
+    if not native.parent.is_dir():
+        return []  # Standalone checker fixtures may contain only the Host.
+    required = {native / "longe-command.c", native / "command-sandbox.h"}
+    files = sorted(required | {p for p in native.rglob("*") if p.suffix in (".c", ".h")})
+    for file in files:
+        row = {"from": rel(file, root), "kind": "command helper", "reference": rel(file, root)}
+        if not inside(file.resolve(), native):
+            offending.append({**row, "to": rel(file.resolve(), root)})
+            continue
+        if not file.is_file():
+            unresolved.append(row)
+            continue
+        text = file.read_text().replace("\\\n", "")
+        for include in re.findall(r'^\s*#\s*(?:include|import)\s*(.+)$', text, re.M):
+            if re.fullmatch(r'<[\w./-]+>', include) and '..' not in include and not include.startswith('</'):
+                continue  # System header.
+            item = {**row, "kind": "native include", "reference": include}
+            quoted = re.fullmatch(r'"([^"]+)"', include)
+            if not quoted:
+                unresolved.append(item)
+                continue
+            target = (file.parent / quoted[1]).resolve()
+            if not inside(target, native):
+                offending.append({**item, "to": rel(target, root)})
+            elif target not in files:
+                unresolved.append(item)
+    return [rel(file, root) for file in files]
+
+
 def check(root: Path = ROOT) -> dict:
     root = root.resolve()
     reuse = root / "runtime" / "reuse"
@@ -172,10 +205,11 @@ def check(root: Path = ROOT) -> dict:
                     unresolved.append(row)
                 elif followed and found["follow"] is not None and found["follow"].is_file():
                     queue.append(found["follow"])
+    native_files = check_native_commands(root, offending, unresolved)
     host = root / "host"
     host_projects = sorted(rel(p, root) for p in start if p.suffix == ".csproj" and inside(p, host))
     return {"projects": [rel(p, root) for p in start], "hostProjects": host_projects,
-            "filesVisited": len(seen), "references": offending, "unresolved": unresolved,
+            "filesVisited": len(seen), "commandSources": native_files, "references": offending, "unresolved": unresolved,
             "pass": bool(host_projects) and not offending and not unresolved}
 
 

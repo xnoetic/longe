@@ -721,7 +721,9 @@ async function workspaceAction(selection){
     return call('search',{query:selection.query,tag:selection.tag})
   }
   if(selection.action==='focus'){
-    if(!document.querySelector('dialog[open],:popover-open'))input.focus({preventScroll:true})
+    // R-23, D-96, #147. The Host calls iframe.focus() before posting action:'focus', but MessageChannel
+    // can arrive before the frame's focus event. Focus #input only if that transfer actually lands here.
+    focusComposerIfOwned()
     return
   }
   if(selection.action==='compose')return state?.tutorial?resumeWork():takeFocus()

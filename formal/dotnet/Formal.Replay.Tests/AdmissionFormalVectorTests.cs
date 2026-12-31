@@ -33,11 +33,25 @@ public sealed class AdmissionFormalVectorTests
         _ => throw new InvalidDataException(name)
     };
 
+    private static ConfirmRule[]? ParseConfirmRules(JsonElement el) =>
+        el.TryGetProperty("requiresConfirmation", out var rc)
+            ? rc.EnumerateArray().Select(r => new ConfirmRule(
+                r.GetProperty("path").GetString()!,
+                r.GetProperty("methods").EnumerateArray().Select(m => m.GetString()!).ToArray())).ToArray()
+            : null;
+
+    private static string[]? ParseConfirmNotice(JsonElement el) =>
+        el.TryGetProperty("confirmNotice", out var cn)
+            ? cn.EnumerateArray().Select(s => s.GetString()!).ToArray()
+            : null;
+
     private static NetworkDestination ParseDest(JsonElement el) =>
         new(el.GetProperty("id").GetString()!,
             el.GetProperty("origin").GetString()!,
             el.GetProperty("paths").EnumerateArray().Select(e => e.GetString()!).ToArray(),
-            el.GetProperty("methods").EnumerateArray().Select(e => e.GetString()!).ToArray());
+            el.GetProperty("methods").EnumerateArray().Select(e => e.GetString()!).ToArray(),
+            ParseConfirmRules(el),
+            ParseConfirmNotice(el));
 
     private static NetworkDestination[] Dests(FormalVector v, string key) =>
         v.Get(key).EnumerateArray().Select(ParseDest).ToArray();
