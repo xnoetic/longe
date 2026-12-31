@@ -20,7 +20,7 @@
 
 ## 第一款外部测试应用，拾页笔记
 
-用[现有原型](https://docs.xnoetic.com/longe-cordis-demo/)的合成数据作跨窗口测试。在 Host 和笔记应用两侧都检查当前用户的访问权。通过一个窗口拿到的页面引用不等于数据授权。
+用[现有原型](https://github.com/xnoetic/longe-cordis-demo/tree/f9df10c1d86ea7a2a78280dccd103b7147411a17)的合成数据作跨窗口测试。在 Host 和笔记应用两侧都检查当前用户的访问权。通过一个窗口拿到的页面引用不等于数据授权。
 
 | 操作 | 必须出现的结果 |
 | --- | --- |
@@ -36,17 +36,17 @@
 
 ## 旧模式怎样变为应用
 
-[旧插件市场](https://docs.xnoetic.com/longe-legacy/plugin-market.html)记录了签名制品检查、版本固定和启停能力。[旧客户端](https://docs.xnoetic.com/longe-legacy/web-client-platform.html)采用四个固定位置，已载入的客户端代码在安装、升级或卸载后可能需要刷新。[语义设计教练](https://docs.xnoetic.com/longe-legacy/semantic-design.html)原为默认关闭的组合包。以上是迁移参考。新仓库没有继承该实现，也不承诺任意代码热替换。
+[旧插件市场](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/plugin-market.md)记录了签名制品检查、版本固定和启停能力。[旧客户端](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/web-client-platform.md)采用四个固定位置，已载入的客户端代码在安装、升级或卸载后可能需要刷新。[语义设计教练](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/semantic-design.md)原为默认关闭的组合包。以上是迁移参考。新仓库没有继承该实现，也不承诺任意代码热替换。
 
 | 迁移顺序 | 独立数据与窗口 | 第一条验收反例 |
 | --- | --- | --- |
-| 1 · [写作](https://docs.xnoetic.com/longe-legacy/novel.html) | 作品、设定、章节版本与校对差异。先把写作和小说工作室合在一个应用，验证同一份书稿。 | Agent 草稿不覆盖已接受稿件，打开作品不会启动生产任务。 |
-| 2 · [会议](https://docs.xnoetic.com/longe-legacy/meeting.html) | 只读材料、议程、逐项决议与独立纪要。 | Agent 不能代投票，改变意见要记录最终决定，重名纪要不覆盖原件。 |
-| 3 · [远征](https://docs.xnoetic.com/longe-legacy/expedition.html) | 营地、事件时间线、任务投影。通过授权只读订阅指定任务。 | 离线一晚没有事件就没有新增产出。重复事件只计一次。 |
-| 4 · [命理](https://docs.xnoetic.com/longe-legacy/metaphysics.html) | 本地档案、历法、时区、精度、规则版本与解释。可选地从远征打开。 | 未知时辰保持未知，不补成零点。未授权时出生资料不得传给模型。 |
+| 1 · [写作](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/novel.md) | 作品、设定、章节版本与校对差异。先把写作和小说工作室合在一个应用，验证同一份书稿。 | Agent 草稿不覆盖已接受稿件，打开作品不会启动生产任务。 |
+| 2 · [会议](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/meeting.md) | 只读材料、议程、逐项决议与独立纪要。 | Agent 不能代投票，改变意见要记录最终决定，重名纪要不覆盖原件。 |
+| 3 · [远征](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/expedition.md) | 营地、事件时间线、任务投影。通过授权只读订阅指定任务。 | 离线一晚没有事件就没有新增产出。重复事件只计一次。 |
+| 4 · [命理](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/metaphysics.md) | 本地档案、历法、时区、精度、规则版本与解释。可选地从远征打开。 | 未知时辰保持未知，不补成零点。未授权时出生资料不得传给模型。 |
 
 每个应用都有自己的包、图标、独立入口、权限表、数据版本、导出和迁移测试。只读导入旧数据的副本，先预览差异，用户确认后写入新目录。移除旧模式对主程序的直接注册依赖。新增一个应用不应要求修改 Host 中的模式枚举或重发工作台。
 
-后续用[成圣](https://docs.xnoetic.com/longe-legacy/chengsheng.html)验证全屏游戏、独立存档与恢复，用 Xenda 验证组织登录、租户隔离及服务端授权。Longe 的本地同意不能扩大企业用户的角色权限。画布、项目看板、媒体生成等按是否具备独立任务和数据边界逐一评估。首发不预装这些应用。
+后续用[成圣](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/chengsheng.md)验证全屏游戏、独立存档与恢复，用 Xenda 验证组织登录、租户隔离及服务端授权。Longe 的本地同意不能扩大企业用户的角色权限。画布、项目看板、媒体生成等按是否具备独立任务和数据边界逐一评估。首发不预装这些应用。
 
 > **应用之间怎样互相调用、接收事件与呈报**　一款应用开放接口、另一款经用户同意后使用，没有主页的扩展、钩子和门禁，工作台的模型配置、用量与额度、终端可以被提供同一接口的应用接替，都记在[应用架构 v2](app-architecture.md)，依据是 [D-68 至 D-73](../semantics/decisions.md)。带后台工作进程的随附应用另可在清单声明 `events` 订阅无正文事件并在被宿主叫醒时交回呈报或预约「到点再叫」（[D-122](../semantics/decisions.md)，宿主 R-100 至 R-102，#381、#376）；太微（`ai.longe.taiwei`）作为随附但不自动安装的督办应用（R-44 例外），在用户启用并逐种确认事件后才生效。
