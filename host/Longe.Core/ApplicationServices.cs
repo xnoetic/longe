@@ -25,7 +25,7 @@ public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBu
 public sealed record LaunchPlan(string? Key, string Action);
 // T-55, R-44. One application that came with this Longe. Offer: what its owner can do with that copy now
 // (install, reinstall, restore, upgrade), null when nothing. Prepare: Longe installs it by itself this once.
-public sealed record BundledView(string Key, string Name, string Version, string? Offer, bool Prepare);
+public sealed record BundledView(string Key, string Name, string Version, string? Offer, bool Prepare, bool OptIn = false);
 public sealed record RetainedHistory(string Key, string Name);
 
 public interface IApplicationServices
@@ -246,9 +246,12 @@ public sealed partial class ApplicationCenter
         return (home,(extensions?.Included ?? []).Select(item=>(item.Home,item.AutoInstall,Package:Admitted(item))).Where(x=>x.Package!=null).Select(x=>
         {
             var key=Key(x.Package!.Owner);
+            var offer=Offer(key,x.Package,apps.SingleOrDefault(a=>a.Key==key)?.Installation);
+            var optIn=!x.AutoInstall && offer=="install";
             return new BundledView(key,x.Package.Application!.Name,x.Package.Version,
-                Offer(key,x.Package,apps.SingleOrDefault(a=>a.Key==key)?.Installation),
-                x.AutoInstall && !x.Home && !paused && Lifecycle.Beside(home.Action,Settled(key,x.Package.Owner),!unavailable));
+                offer,
+                x.AutoInstall && !x.Home && !paused && Lifecycle.Beside(home.Action,Settled(key,x.Package.Owner),!unavailable),
+                optIn);
         }).ToArray());
     }
 

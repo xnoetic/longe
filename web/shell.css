@@ -685,8 +685,8 @@ footer:empty { display:none }
 svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;fill:initial }
 #barBrand { display:none;position:relative;flex:none;font-weight:var(--weight-semibold);letter-spacing:0;font-size:var(--text-base);padding-inline:8px 14px }
 #barBrand::after { content:"";width:1px;height:16px;background:var(--line);position:absolute;right:0 }
-#workbar :is(#toggleNav,#toggleSide,#arrange,#openApps) svg,#rail #hideRail svg,#sideHead svg { width:16px;height:16px }
-.utility #arrange span,.railHeading { display:none }
+#workbar :is(#toggleNav,#toggleSide,#arrange,#openHostTaskBoard,#openApps) svg,#rail #hideRail svg,#sideHead svg { width:16px;height:16px }
+.utility :is(#arrange,#openHostTaskBoard) span,.railHeading { display:none }
 #opened { gap:4px;align-self:stretch }
 #opened .place { position:relative;align-self:stretch;border-radius:0;isolation:isolate }
 #opened .place::before { content:"";position:absolute;inset:7px 0;border-radius:var(--r);z-index:-1;pointer-events:none;transition:background-color .12s var(--ease-standard),box-shadow .12s var(--ease-standard) }
@@ -716,8 +716,11 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
 #workbar #openApps { min-height:44px;height:44px;padding:0 10px;gap:6px;font-size:var(--text-sm);font-weight:var(--weight-medium) }
 /* S-19. At the narrowest bar the mark keeps its words; only the spacing around it gives way. */
 @container toolbar (max-width:355px) {
+  #workbar { padding:0 6px }
   #workbar .utility { gap:0 }
   #workbar .modeBadge { margin-right:0;padding-inline:6px }
+  #workbar button.icon { width:36px }
+  #workbar #openApps { min-width:36px;padding-inline:6px }
 }
 #workbar .place .icon { color:var(--muted) }
 #rail .brand { min-height:var(--head);gap:6px;padding:0;flex:none }
@@ -770,6 +773,7 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
 @media(max-width:480px) {
   #workbar #openApps span { display:none }
   #openApps { padding-inline:8px }
+  #workbar :is(#arrange,#openHostTaskBoard) { width:36px }
 }
 @media(max-height:520px) { #layout:not(.focus) { --bar:44px;--head:44px } }
 #layout.focus { --bar:44px }

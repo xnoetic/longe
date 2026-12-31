@@ -1258,6 +1258,14 @@ async function navigateInboxItem(item) {
 let tianguanVisible = false
 async function refreshTaiweiPresence() {
   if (connection.ended || connection.unavailable || !token) return
+  const twRunning = !!snapshot?.applications?.some(a => a.id === 'ai.longe.taiwei' && activeEntry(a))
+  if (!twRunning) {
+    if (tianguanVisible) {
+      tianguanVisible = false
+      deskband?.update?.()
+    }
+    return
+  }
   try {
     const gov = await api('taiwei/governance')
     const next = !!gov?.tianguanVisible
@@ -1309,6 +1317,8 @@ const deskband = createDeskband({
 waitingInbox = createWaitingInbox({
   api, node, button, icon, report,
   isUnavailable:() => connection.ended || connection.unavailable || !token,
+  isPaused:() => !!settingsPage?.openState,
+  shouldPollBackground:() => !!homePage() && !el('deskband').hidden,
   onCountChanged:snap => {
     if (!isDetachedWindow) {
       deskband.update()
@@ -1321,6 +1331,8 @@ waitingInbox = createWaitingInbox({
 const notifications = createNotifications({
   api,
   isUnavailable:() => connection.ended || connection.unavailable || !token || isDetachedWindow,
+  isPaused:() => !!settingsPage?.openState,
+  isEnabled:() => !!cachedNotificationSettings?.enabled,
   onOpenInbox:() => waitingInbox?.open?.().catch(report),
   getBaseTitle:() => 'Longe'
 })
@@ -1547,13 +1559,34 @@ if (!isDetachedWindow) {
   })
 }
 
+let cachedNotificationSettings = null
+async function readNotificationSettings() {
+  try {
+    cachedNotificationSettings = await api('notifications/settings')
+    settingsPage?.sync?.({ reason: 'notifications' })
+  } catch { /* best-effort read; Settings falls back cleanly */ }
+}
+
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
   api,
   onTaiweiChanged:()=>refreshTaiweiPresence().catch(()=>{}),
+  isTaiweiInstalled:()=>!!snapshot?.applications?.some(a => a.id === 'ai.longe.taiwei' && a.installation?.state !== 'fresh' && a.installation?.state !== 'removed'),
+  optInBundledOffers:()=>optInBundledOffers(),
+  installBundledKey:key=>previewBundledByKey(key).catch(report),
   getCommandEnvironment:()=>api('command-environment'),
-  getNotificationSettings:()=>api('notifications/settings'),
-  saveNotificationSettings:patch=>api('notifications/settings',patch),
+  getCachedNotificationSettings:()=>cachedNotificationSettings,
+  getNotificationSettings:async ()=>{
+    const v = await api('notifications/settings')
+    cachedNotificationSettings = v
+    return v
+  },
+  saveNotificationSettings:async patch=>{
+    const v = await api('notifications/settings',patch)
+    cachedNotificationSettings = v
+    if (v?.enabled) notifications.poll().catch(() => {})
+    return v
+  },
   requestBrowserNotifyPermission:()=>notifications.requestBrowserPermission(),
   isEnded:()=>connection.ended,
   isUnavailable:()=>connection.unavailable,
@@ -1753,6 +1786,7 @@ const settingsPage=createSettingsPage({
     el('openSettings').setAttribute('aria-expanded',String(open && tab!=='appearance' && tab!=='usage'))
     el('arrange').setAttribute('aria-expanded',String(open && tab==='appearance'))
     el('openUsage').setAttribute('aria-expanded',String(open && tab==='usage'))
+    deskband.update()
   }
 })
 remoteSettingsRef = settingsPage
@@ -1780,7 +1814,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
+    for (const id of ['desk','openApps','openHostTaskBoard','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderStorage()
@@ -2200,7 +2234,10 @@ function relations(items,{ code,subject } = {}) {
   return list
 }
 // T-55, R-44. What came with this Longe and its owner can still do something with. The Host decides which and what.
-const bundledOffers = () => (snapshot?.bundled || []).filter(item => item.offer)
+// R-44 exception (#376 / S-107): opt-in bundled companions (e.g. Taiwei) stay separate from auto-install bundled offers
+// so default 应用管理 keeps zero visual change until the user installs them on demand.
+const bundledOffers = () => (snapshot?.bundled || []).filter(item => item.offer && !item.optIn)
+const optInBundledOffers = () => (snapshot?.bundled || []).filter(item => item.offer && item.optIn)
 const bundledNotes = {
   install:() => '还没有安装。',
   reinstall:app => '已卸载'+(exportable(app) || app.hasSessions ? '，已保存的内容仍在本机。' : '。'),
@@ -3833,7 +3870,16 @@ function notifyWiringChanged() {
     if (!page.expired && page.port && page.wiring) page.port.postMessage({ wiringChanged: true })
   }
 }
+let lastInboxStateStamp = null
+function inboxStateStamp(data) {
+  return (data?.applications || [])
+    .map(a => `${a.key}:${a.installation?.state || ''}:${a.installation?.pending?.requestId || ''}`)
+    .join('|')
+}
 function acceptState(data) {
+  const nextInboxStamp = inboxStateStamp(data)
+  const inboxStateChanged = lastInboxStateStamp === null || nextInboxStamp !== lastInboxStateStamp
+  lastInboxStateStamp = nextInboxStamp
   snapshot = data
   const live = outstanding()
   for (const [key, op] of [...pendingOps]) {
@@ -3845,9 +3891,10 @@ function acceptState(data) {
   // R-93. Another window can revoke a module while Settings covers the workbench.
   if (settingsPage?.openState && ['providers', 'usage'].includes(settingsPage.activeTab))
     refreshWorkbenchModules().catch(() => {})
-  // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh.
+  // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh;
+  // deskband is hidden under full-screen Settings and unchanged polls do not re-query /api/inbox.
   if (settingsPage?.openState && settingsPage.activeTab === 'accounts') readAccounts().catch(() => {})
-  if (!isDetachedWindow) waitingInbox?.refresh?.(true).catch(() => {})
+  if (!isDetachedWindow && !settingsPage?.openState && inboxStateChanged) waitingInbox?.refresh?.(true).catch(() => {})
   draw()
 }
 // M15 #333, Shiye R-11..R-13, Workbench R-61.
@@ -4950,7 +4997,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   windowPhase = home ? 'launching' : 'booting'
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper(),readAccounts(),remote.refresh()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper(),readAccounts(),remote.refresh(),readNotificationSettings()])
     if (connection.ended) return
     // R-61. This isolated Host has never held a profile lease. A damaged
     // existing profile has view=diagnostics and retains the recovery UI.
@@ -5017,6 +5064,27 @@ el('runtimeDialog').onclose = () => {
 backdropClose(el('runtimeDialog'), () => closeRuntimeDialog(true))
 el('reconnect').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => addApplication()
+async function previewBundledByKey(key) {
+  if (isBusy() || storage.paused || connection.ended) return
+  mutationPhase = 'previewing'
+  renderDeveloper()
+  let row = null
+  try {
+    await refresh()
+    row = (await api('catalogue')).find(item => item.key === key)
+    if (!row) throw failure('UNAVAILABLE')
+  } catch (e) {
+    if (mutationPhase === 'previewing') mutationPhase = 'idle'
+    renderDeveloper()
+    throw e
+  }
+  if (mutationPhase === 'previewing') mutationPhase = 'idle'
+  renderDeveloper()
+  if (connection.ended) return
+  expectedKey = null
+  await preview(new File([JSON.stringify(row.bundle)], row.name + ' · 随附签名包'),
+    snapshot.applications.find(app => app.key === row.key)?.installation ?? { fingerprint: row.keyFingerprint })
+}
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (isBusy() || storage.paused || connection.ended) return
   mutationPhase = 'previewing'

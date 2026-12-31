@@ -42,6 +42,7 @@ export function createNotifications(ctx) {
 
   async function poll() {
     if (ctx.isUnavailable?.()) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
     const isLeader = electLeader()
     try {
       const data = await api('notifications/poll' + (isLeader ? '?consume=1' : ''))
@@ -88,7 +89,10 @@ export function createNotifications(ctx) {
     return mapped
   }
 
-  timer = setInterval(() => { poll() }, 10000)
+  timer = setInterval(() => {
+    if (ctx.isPaused?.() || !ctx.isEnabled?.()) return
+    poll()
+  }, 10000)
 
   return {
     poll,

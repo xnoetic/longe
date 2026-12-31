@@ -179,7 +179,7 @@
             proposalDraft: draftArea.value
           })
           setStatus(`已保存「${d.name}」。`)
-          await loadAll()
+          await loadAll(true)
         } catch (e) {
           setStatus(e.message)
         } finally {
@@ -192,7 +192,7 @@
     }
   }
 
-  async function loadAll() {
+  async function loadAll(preserveStatus = false) {
     const [st, br, duties, ledger] = await Promise.all([
       callWorker('state', {}),
       callWorker('briefing', {}),
@@ -202,7 +202,7 @@
     renderBriefing(st, br)
     renderDuties(duties)
     renderLedgerRows($('twLedgerList'), ledger.entries || [], '暂无内部账本记录。')
-    setStatus('已同步')
+    if (!preserveStatus) setStatus('已同步')
   }
 
   window.Longe?.ready?.()

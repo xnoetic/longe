@@ -91,18 +91,22 @@ public sealed partial class ApplicationCenter
                 return;
             }
             flights.Remove(flight.Id);
-            if (end == WorkerEnd.Answered && output is { } value && Shaped(value,flight.Operation.Output))
+            if (end == WorkerEnd.Answered && output is { } value)
             {
-                if (flight.Worker != null && OnWorkerObjectChanged != null)
+                var parsed = flight.Worker != null ? ExtractChangedObjects(value) : null;
+                var sanitized = parsed != null || (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("changedObjects", out _))
+                    ? StripJsonProperty(value, "changedObjects")
+                    : value;
+                if (Shaped(sanitized,flight.Operation.Output))
                 {
-                    var parsed = ExtractChangedObjects(value);
-                    if (parsed is { Length: > 0 })
+                    if (parsed is { Length: > 0 } && OnWorkerObjectChanged != null)
                     {
                         var appKey = slots.FirstOrDefault(p => ReferenceEquals(p.Value.Worker, flight.Worker)).Key;
                         if (!string.IsNullOrEmpty(appKey)) reportedChanges = (appKey, parsed);
                     }
+                    resolved = sanitized;
                 }
-                resolved = value;
+                else flight.Done.TrySetException(new HostError("PROVIDER_FAILED",502));
             }
             else flight.Done.TrySetException(end == WorkerEnd.Refused ? new HostError("PROVIDER_STOPPED") : new HostError("PROVIDER_FAILED",502));
         }
@@ -132,6 +136,26 @@ public sealed partial class ApplicationCenter
                 list.Add(new ObjectChangeReport(ptr, kind));
         }
         return list.Count > 0 ? [.. list] : null;
+    }
+
+    // Host R-100 / R-29. Removes Host-internal event metadata (`changedObjects`) before checking output schema
+    // or returning to any application page / cross-app caller. NativeAOT-safe via Utf8JsonWriter.
+    private static JsonElement StripJsonProperty(JsonElement obj, string propertyName)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return obj;
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, propertyName, StringComparison.Ordinal)) continue;
+                prop.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        using var doc = JsonDocument.Parse(ms.GetBuffer().AsMemory(0, (int)ms.Length));
+        return doc.RootElement.Clone();
     }
 
     /// <summary>Host R-100 / R-39 exception · D-122 · #381. Wakes a consented bundled application's worker

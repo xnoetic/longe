@@ -66,23 +66,20 @@ test('Taiwei (#376): bundled AutoInstall=false, on-demand install, editable duti
   assert.equal(taiweiBundled.prepare, false)
   assert.equal(taiweiBundled.offer, 'install')
 
-  // Zero Tianguan on deskband before install/grant.
+  // Zero Tianguan on deskband and zero Taiwei tab in Settings before install (S-107).
   assert.equal(await page.locator('#deskband .crewRow[data-office="tianguan"]').count(), 0)
-
-  // Open Settings -> Taiwei Governance tab (shows not-installed status and 3 offices).
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage:not([hidden])').waitFor()
-  await page.locator('#settingsPage button', { hasText: '太微治理' }).click()
-  await page.locator('#settingsPage h1', { hasText: '太微治理' }).waitFor()
-  await page.locator('#settingsPage', { hasText: '太微尚未安装' }).waitFor()
+  assert.equal(await page.locator('#settingsTab-taiwei').count(), 0, 'Taiwei Governance tab must stay hidden before Taiwei is installed (S-107)')
 
-  // Switch to 应用管理 tab in Settings and install Taiwei on demand via the 随附应用 button (#settingsBundledApp).
+  // Switch to 应用管理 tab in Settings and install Taiwei on demand via 可选随附应用 (#settingsOptInBundled).
   await page.locator('#settingsPage button', { hasText: '应用管理' }).click()
-  await page.locator('#settingsBundledApp').click()
+  await page.locator('#settingsOptInBundled button[data-opt-in-bundled="太微"]').click()
   const bundledDlg = page.locator('#modal[open]')
   await bundledDlg.waitFor()
   await bundledDlg.getByRole('button', { name: '确认安装', exact: true }).click()
   await bundledDlg.waitFor({ state: 'hidden', timeout: 25000 })
+  await page.locator('#settingsTab-taiwei').waitFor({ timeout: 10000 })
 
   // Verify Taiwei is now active, expand deskband if collapsed, and open Taiwei cleanly.
   await page.locator('#settingsBack').click()

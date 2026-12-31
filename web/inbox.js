@@ -135,6 +135,7 @@ export function createWaitingInbox(ctx) {
 
   async function refresh(silent = false) {
     if (ctx.isUnavailable?.()) return latest
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return latest
     if (inFlight) return inFlight
     inFlight = (async () => {
       try {
@@ -170,8 +171,21 @@ export function createWaitingInbox(ctx) {
   if (syncChannel) {
     syncChannel.onmessage = () => { refresh(true).catch(() => {}) }
   }
-  window.addEventListener('focus', () => { refresh(true).catch(() => {}) })
-  timer = setInterval(() => { refresh(true).catch(() => {}) }, 15000)
+  let lastBackgroundPollAt = Date.now()
+  window.addEventListener('focus', () => {
+    if (dialog.open) refresh(true).catch(() => {})
+  })
+  timer = setInterval(() => {
+    if (dialog.open) {
+      refresh(true).catch(() => {})
+      return
+    }
+    if (ctx.isPaused?.() || !ctx.shouldPollBackground?.()) return
+    const now = Date.now()
+    if (now - lastBackgroundPollAt < 60000) return
+    lastBackgroundPollAt = now
+    refresh(true).catch(() => {})
+  }, 15000)
 
   return {
     open,

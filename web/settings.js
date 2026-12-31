@@ -24,7 +24,7 @@ const TABS = [
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
   { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
   { id: 'accounts', label: '账户', icon: 'account', group: 2 },
-  { id: 'taiwei', label: '太微治理', icon: 'apps', group: 2 },
+  { id: 'taiwei', label: '太微治理', icon: 'sparkle', group: 2, optIn: true },
   { id: 'help', label: '帮助与教程', icon: 'help', group: 2, wide: true, fill: true, flush: true },
   { id: 'about', label: '运行状态与关于', icon: 'info', group: 2 }
 ]
@@ -526,13 +526,27 @@ export function createSettingsPage(ctx) {
       selectTab(tab.id, tab.id === 'help' ? { focusHelp: true } : {})
     }
     navButtons.set(tab.id, btn)
-    nav.append(btn)
+    if (!tab.optIn || ctx.isTaiweiInstalled?.()) nav.append(btn)
+  }
+
+  function syncOptInTabs() {
+    const btn = navButtons.get('taiwei')
+    if (!btn) return
+    const show = !!ctx.isTaiweiInstalled?.()
+    if (show && !btn.isConnected) {
+      const helpBtn = navButtons.get('help')
+      if (helpBtn && helpBtn.parentNode === nav) nav.insertBefore(btn, helpBtn)
+      else nav.append(btn)
+    } else if (!show && btn.isConnected) {
+      btn.remove()
+      if (activeTab === 'taiwei') selectTab('apps')
+    }
   }
 
   nav.addEventListener('keydown', e => {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
     if (!keys.includes(e.key)) return
-    const items = [...navButtons.values()]
+    const items = [...nav.querySelectorAll('.spNavItem[role=tab]')]
     const idx = items.indexOf(document.activeElement)
     if (idx < 0) return
     e.preventDefault()
@@ -990,32 +1004,37 @@ export function createSettingsPage(ctx) {
 
     // Host R-99 (#380): Global system notification settings (opt-in default, no titles by default, 3/day cap, 22:00-09:00 quiet).
     const notifCard = card()
-    const notifStatus = node('p', '正在读取通知设置…', 'spRowHint')
-    notifCard.append(notifStatus)
-    if (ctx.getNotificationSettings) {
+    const renderNotifState = ns => {
+      const enabledCtrl = switcher(!!ns.enabled, async next => {
+        const saved = await ctx.saveNotificationSettings?.({ enabled: next })
+        if (next) await ctx.requestBrowserNotifyPermission?.()
+        if (saved && isOpen && activeTab === 'general') renderActiveTab()
+      }, '开启系统通知')
+      const titlesCtrl = switcher(!!ns.showTitles, async next => {
+        const saved = await ctx.saveNotificationSettings?.({ showTitles: next })
+        if (saved && isOpen && activeTab === 'general') renderActiveTab()
+      }, '通知正文显示标题')
+      const permHint = ns.systemPermissionState === 'denied'
+        ? '系统已拒绝通知权限，请在系统设置中重新开启；未开启前所有事项仍完整留在「等你拍板」清单。'
+        : '默认关闭。开启后，催问、自动开工等待审批与呈报共用每天最多 3 次系统通知，22:00–09:00 暂存到次日 09:00；点击通知只进 Longe，不含批准按钮。'
+      notifCard.replaceChildren(
+        row({ id: 'system-notifications', title: '开启系统通知', hint: permHint, control: enabledCtrl }),
+        row({ id: 'notification-titles', title: '通知中显示任务或会话标题', hint: '默认关闭，只显示「有 N 件事等你拍板」或「有一件事明天到期」，保护锁屏隐私。', control: titlesCtrl })
+      )
+    }
+    const cachedNs = ctx.getCachedNotificationSettings?.()
+    if (cachedNs) {
+      renderNotifState(cachedNs)
+    } else if (ctx.getNotificationSettings && navigator.onLine && !ctx.isUnavailable()) {
+      const notifStatus = node('p', '正在读取通知设置…', 'spRowHint')
+      notifCard.append(notifStatus)
       ctx.getNotificationSettings().then(ns => {
-        if (!ns) return
-        const enabledCtrl = switcher(!!ns.enabled, async next => {
-          const saved = await ctx.saveNotificationSettings?.({ enabled: next })
-          if (next) await ctx.requestBrowserNotifyPermission?.()
-          if (saved && isOpen && activeTab === 'general') renderActiveTab()
-        }, '开启系统通知')
-        const titlesCtrl = switcher(!!ns.showTitles, async next => {
-          const saved = await ctx.saveNotificationSettings?.({ showTitles: next })
-          if (saved && isOpen && activeTab === 'general') renderActiveTab()
-        }, '通知正文显示标题')
-        const permHint = ns.systemPermissionState === 'denied'
-          ? '系统已拒绝通知权限，请在系统设置中重新开启；未开启前所有事项仍完整留在「等你拍板」清单。'
-          : '默认关闭。开启后，催问、自动开工等待审批与呈报共用每天最多 3 次系统通知，22:00–09:00 暂存到次日 09:00；点击通知只进 Longe，不含批准按钮。'
-        notifCard.replaceChildren(
-          row({ id: 'system-notifications', title: '开启系统通知', hint: permHint, control: enabledCtrl }),
-          row({ id: 'notification-titles', title: '通知中显示任务或会话标题', hint: '默认关闭，只显示「有 N 件事等你拍板」或「有一件事明天到期」，保护锁屏隐私。', control: titlesCtrl })
-        )
+        if (ns) renderNotifState(ns)
       }).catch(() => {
         notifStatus.textContent = '当前无法读取通知设置。'
       })
     } else {
-      notifStatus.textContent = '当前模式不支持系统通知设置。'
+      notifCard.append(node('p', '当前离线或未连接到宿主，稍后可调整系统通知设置。', 'spRowHint'))
     }
     const notifSection = section('系统通知', notifCard)
 
@@ -1951,6 +1970,23 @@ export function createSettingsPage(ctx) {
       if (s?.admissionPaused) packBtn.disabled = true
       strip.append(node('span', '开发者模式', 'modeBadge'), packBtn)
       blocks.push(strip)
+    }
+    // R-44 exception (#376 / S-107). Optional bundled companions (e.g. Taiwei) never auto-install;
+    // owner installs them explicitly here without cluttering default 应用管理.
+    const optIns = ctx.optInBundledOffers?.() || []
+    if (optIns.length && snap?.view !== 'diagnostics') {
+      const optCard = card(...optIns.map(item => {
+        const installBtn = actionBtn('安装' + item.name, () => ctx.installBundledKey?.(item.key), 'secondary')
+        installBtn.dataset.optInBundled = item.name
+        if (s?.admissionPaused || unavailable) installBtn.disabled = true
+        return row({
+          title: item.name + ' ' + item.version,
+          hint: '随 Longe 附带但不自动安装，按需手动启用；未安装前零运行、零界面改动。',
+          control: installBtn
+        })
+      }))
+      optCard.id = 'settingsOptInBundled'
+      blocks.push(section('可选随附应用', optCard))
     }
 
     if (!apps.length) {
@@ -3742,6 +3778,7 @@ export function createSettingsPage(ctx) {
 
   function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null, helpTopic = null, helpGap = null, focusHelp = false, focusSetting = null, autoScanStorage = false } = {}) {
     if (ctx.isEnded()) return
+    syncOptInTabs()
     for (const menu of document.querySelectorAll(':popover-open')) {
       try { menu.hidePopover() } catch {}
     }
@@ -3907,6 +3944,7 @@ export function createSettingsPage(ctx) {
       usageHandle?.reload?.()
     },
     sync({ reason = '', resumed = false } = {}) {
+      syncOptInTabs()
       updateNavBadges()
       syncDeveloperBadge()
       if (!isOpen) return
@@ -3936,8 +3974,9 @@ export function createSettingsPage(ctx) {
         syncHelpPractice(helpPracticeBridge())
         return
       }
-      // D-108. A background refresh must not replace an uncommitted numeric edit.
-      if (activeTab === 'general' && document.activeElement?.matches('#advancedSettingsFold input')) return
+      // D-108. A background refresh must not replace an uncommitted numeric edit or collapse an open advanced fold.
+      if (activeTab === 'general' && (document.activeElement?.matches('#advancedSettingsFold input') ||
+          (reason !== 'preferences' && contentEl.querySelector('#advancedSettingsFold[open]')))) return
       if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts'].includes(activeTab)) {
         renderActiveTab()
       } else if (reason === 'layout' && activeTab === 'appearance') {
@@ -3946,7 +3985,9 @@ export function createSettingsPage(ctx) {
         renderActiveTab()
       } else if (reason === 'sessions' && activeTab === 'general') {
         if (!contentEl.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') renderActiveTab()
-      } else if (reason === 'state' && ['apps', 'accounts', 'about'].includes(activeTab)) {
+      } else if (reason === 'state' && ['apps', 'accounts', 'taiwei', 'about'].includes(activeTab)) {
+        renderActiveTab()
+      } else if (reason === 'notifications' && activeTab === 'general') {
         renderActiveTab()
       } else if (reason === 'accounts' && activeTab === 'accounts') {
         renderActiveTab()
