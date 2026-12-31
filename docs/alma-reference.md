@@ -95,7 +95,7 @@
 | --- | --- | --- | --- |
 | Skill-first 与模型侧 `load_skill` 技能加载工具 | `#227` / `electron/turn-skill-gate.ts` | 工作台 R-13，D-70、D-78、D-88 | Longe 明确禁止模型自行按名触发或加载技能；桌面技能由用户在 `/` 逐条手选，服务端 Worker 由配置冻结注入。`#227` 只保留「未选/停用技能不进提示词、受限模式不暴露技能路径」的裁切门。 |
 | 参数切断后自动续写（AutoContinue 与 `cutOffStreak`） | `#273` / `electron/cutOffStreak.ts` | 工作台 R-9 | 截断属于立即停止条件，不进自动重试类；模型输出退化或参数失控时须停在可交接状态由用户决定，不背着用户自动发起续写付费请求。 |
-| 额度恢复后自动代发「继续」（`scheduledSend`） | `#275` / `electron/scheduledSend.ts` | 工作台 R-9、R-10 | 禁止定时自动代发消息与冷恢复后自动付费续跑；遇到额度用尽第一次即停并如实披露，由用户自行决定何时继续。 |
+| 额度恢复后自动代发「继续」（`scheduledSend`） | `#275` / `electron/scheduledSend.ts` | 工作台 R-9、R-10，D-122 | 禁止定时自动代发消息与冷恢复后自动付费续跑；遇到额度用尽第一次即停并如实披露，由用户自行决定何时继续。按 [D-122](../semantics/decisions.md)（`#376`）仅设一项严格受控例外：用户于受信界面显式批准时段、单一模型与严格预算的「动脑时段」（宿主 R-102），仅在时段内以只读身份执行、额度用完即停且绝不自动续跑。 |
 | 用 GitHub Actions 调模型 API 自动生成复盘 | `#279` / `postmortem/033-postmortem-workflow.md` | D-20 | Longe 不用 GitHub Actions（不建 `.github/workflows/`），也不自动外发仓内内容；事故复盘一律在 PR 中由人或 agent 手写并由人审。 |
 | 定时任务（5 倍）与生图（3 倍）静默看门狗分档 | `#274` / `electron/stream-idle-timeout.ts` | 工作台 R-9、R-11 | Longe 桌面工作台没有对应客户端定时任务和内置生图执行面，只按「是否开启推理」区分普通（1 倍）与推理（4 倍）两档，不引入无执行面支撑的分档。 |
 | 经 Bash 跑 `alma ref resolve` 解析双链指针 | `#228` / `electron/references/context.ts` | 工作台 R-5、R-22，宿主 R-29 至 R-36 | Longe 拒绝借 shell 命令跨边界读取引用，改为经 Host 统一授权的结构化只读解析通道，实时复核接线、应用代次与敏感水位。 |

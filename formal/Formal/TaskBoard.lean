@@ -560,4 +560,133 @@ theorem done_only_by_human
       · simp [h1] at hdone; exact False.elim (hnot hdone)
       · cases hc : s.column <;> cases target <;> cases hs : s.hasActiveSession <;> simp [h1, hc, hs] at hdone hnot ⊢
 
+-- ===== #380 扩展：三态归属（user / agent / external）、项目匹配、并发名额与兄弟标题过滤 =====
+
+inductive CardOwner where
+  | user
+  | agent
+  | external
+  deriving DecidableEq, Repr
+
+structure OwnedCardState where
+  owner : CardOwner
+  card : CardState
+  deriving DecidableEq
+
+structure OwnedDispatchEnv where
+  env : DispatchEnv
+  projectMatches : Bool
+  deriving DecidableEq
+
+/-- CR-25 / CR-27 / R-99. 非 Agent 卡的纯列移动转换：绝不触发派发或会话。 -/
+def stepNonAgentCard (card : CardState) (op : CardOp) (env : DispatchEnv) : StepResult :=
+  match op with
+  | .agentMove _ => ⟨.rejectedRoleDenied, card, false⟩
+  | .startDispatch => ⟨.rejectedRoleDenied, card, false⟩
+  | .humanMove target =>
+      if env.expectedRev != card.revision then
+        ⟨.rejectedStale, card, false⟩
+      else if card.column == target then
+        ⟨.rejectedInvalidTransition, card, false⟩
+      else
+        ⟨.applied, { card with
+          column := target
+          revision := card.revision + 1
+          dispatching := false
+          hasActiveSession := false
+          pendingReviewSeq := none
+          needsYou := false
+          anomaly := false }, false⟩
+  | _ => ⟨.rejectedInvalidTransition, card, false⟩
+
+/-- CR-25 / CR-27 / R-99. 三态归属单步转换：非 Agent 卡永不派发，拖入 doing 仅换列且零会话；Agent 卡须项目匹配。 -/
+def stepOwnedCard (s : OwnedCardState) (op : CardOp) (oenv : OwnedDispatchEnv) : StepResult :=
+  if s.owner == .agent then
+    match op with
+    | .startDispatch =>
+        if !oenv.projectMatches then ⟨.rejectedPreauth, s.card, false⟩
+        else stepCard s.card op oenv.env
+    | _ => stepCard s.card op oenv.env
+  else
+    stepNonAgentCard s.card op oenv.env
+
+/-- 对任意操作序列运行归属感知状态机。 -/
+def runOwned (s : OwnedCardState) : List (CardOp × OwnedDispatchEnv) → OwnedCardState
+  | [] => s
+  | (op, env) :: rest =>
+      let r := stepOwnedCard s op env
+      runOwned { s with card := r.card } rest
+
+/-- CR-27 / R-99. 并发配额只统计 Agent 卡片；user 与 external 卡片停在 doing 不占名额。 -/
+def countAgentDoingQuota (cards : List (CardOwner × Column)) : Nat :=
+  (cards.filter fun p => p.1 == .agent && p.2 == .doing).length
+
+/-- CR-29 / R-99. `[Board context]` 兄弟标题只包含未完成的 Agent 卡片。 -/
+def includeSiblingTitle (owner : CardOwner) (col : Column) : Bool :=
+  owner == .agent && col != .done
+
+theorem non_agent_step_never_dispatches
+    (s : OwnedCardState) (op : CardOp) (oenv : OwnedDispatchEnv)
+    (hnon : s.owner ≠ .agent)
+    (hclean : s.card.dispatching = false ∧ s.card.hasActiveSession = false) :
+    let r := stepOwnedCard s op oenv
+    r.card.dispatching = false ∧ r.card.hasActiveSession = false ∧ r.triggersAutoFill = false := by
+  rcases hclean with ⟨hd, ha⟩
+  have hne : (s.owner == .agent) = false := by
+    cases ho : s.owner <;> simp [ho] at hnon ⊢
+  unfold stepOwnedCard
+  simp only [hne, Bool.false_eq_true, ↓reduceIte]
+  cases op with
+  | humanMove target =>
+      unfold stepNonAgentCard
+      by_cases h1 : (oenv.env.expectedRev != s.card.revision) = true
+      · simp [h1, hd, ha]
+      · by_cases h2 : (s.card.column == target) = true <;> simp [h1, h2, hd, ha]
+  | agentMove _ => simp [stepNonAgentCard, hd, ha]
+  | startDispatch => simp [stepNonAgentCard, hd, ha]
+  | confirmStarted => simp [stepNonAgentCard, hd, ha]
+  | abortStartFailed => simp [stepNonAgentCard, hd, ha]
+  | turnEnded _ => simp [stepNonAgentCard, hd, ha]
+  | debounceTick => simp [stepNonAgentCard, hd, ha]
+  | setBlocked => simp [stepNonAgentCard, hd, ha]
+  | clearBlocked => simp [stepNonAgentCard, hd, ha]
+  | humanFollowUp => simp [stepNonAgentCard, hd, ha]
+
+theorem non_agent_trace_never_dispatches
+    (trace : List (CardOp × OwnedDispatchEnv)) (s : OwnedCardState)
+    (hnon : s.owner ≠ .agent)
+    (hclean : s.card.dispatching = false ∧ s.card.hasActiveSession = false) :
+    let fin := runOwned s trace
+    fin.card.dispatching = false ∧ fin.card.hasActiveSession = false := by
+  induction trace generalizing s with
+  | nil => exact hclean
+  | cons head tail ih =>
+      rcases head with ⟨op, oenv⟩
+      have hstep := non_agent_step_never_dispatches s op oenv hnon hclean
+      exact ih { s with card := (stepOwnedCard s op oenv).card } hnon ⟨hstep.1, hstep.2.1⟩
+
+theorem non_agent_never_consumes_quota
+    (owner : CardOwner) (col : Column) (rest : List (CardOwner × Column))
+    (hnon : owner ≠ .agent) :
+    countAgentDoingQuota ((owner, col) :: rest) = countAgentDoingQuota rest := by
+  cases owner with
+  | agent => exact False.elim (hnon rfl)
+  | user => simp [countAgentDoingQuota]
+  | external => simp [countAgentDoingQuota]
+
+theorem project_mismatch_rejects_agent_dispatch
+    (s : OwnedCardState) (oenv : OwnedDispatchEnv)
+    (hagent : s.owner = .agent) (hmis : oenv.projectMatches = false) :
+    stepOwnedCard s .startDispatch oenv = ⟨.rejectedPreauth, s.card, false⟩ := by
+  unfold stepOwnedCard
+  simp [hagent, hmis]
+
+theorem sibling_titles_agent_only (owner : CardOwner) (col : Column)
+    (hnon : owner ≠ .agent) :
+    includeSiblingTitle owner col = false := by
+  cases owner with
+  | agent => exact False.elim (hnon rfl)
+  | user => rfl
+  | external => rfl
+
 end Formal.TaskBoard

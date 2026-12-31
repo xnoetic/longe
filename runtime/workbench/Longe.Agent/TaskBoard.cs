@@ -18,6 +18,12 @@ internal sealed class TaskBoardColumnJson() : JsonStringEnumConverter<TaskBoardC
 [JsonConverter(typeof(TaskBoardColumnJson))]
 internal enum TaskBoardColumn { Todo, Doing, Review, Done }
 
+// Collaboration CR-25 / Host R-99 · D-122 · #380. Three-state card ownership.
+internal sealed class TaskBoardCardOwnerJson() : JsonStringEnumConverter<TaskBoardCardOwner>(JsonNamingPolicy.CamelCase, false);
+
+[JsonConverter(typeof(TaskBoardCardOwnerJson))]
+internal enum TaskBoardCardOwner { User, Agent, External }
+
 internal enum TaskBoardTurnEnd { Completed, Failed, Stopped, Interrupted, Declined, StepLimit, BudgetLimit }
 
 internal enum TaskBoardOpKind
@@ -329,6 +335,54 @@ internal static class TaskBoardDecisions
                 return new(TaskBoardStepOutcome.RejectedInvalidTransition, s, false);
         }
     }
+
+    // Collaboration CR-25 / CR-27 / Host R-99 · #380. Non-agent card pure column movement: never dispatches or opens a session.
+    internal static TaskBoardStepResult StepNonAgentCard(TaskBoardCardModel card, TaskBoardOp op, TaskBoardDispatchEnv env) =>
+        op.Kind switch
+        {
+            TaskBoardOpKind.AgentMove => new(TaskBoardStepOutcome.RejectedRoleDenied, card, false),
+            TaskBoardOpKind.StartDispatch => new(TaskBoardStepOutcome.RejectedRoleDenied, card, false),
+            TaskBoardOpKind.HumanMove => env.ExpectedRev != card.Revision
+                ? new(TaskBoardStepOutcome.RejectedStale, card, false)
+                : card.Column == op.Target
+                    ? new(TaskBoardStepOutcome.RejectedInvalidTransition, card, false)
+                    : new(TaskBoardStepOutcome.Applied, card with
+                    {
+                        Column = op.Target,
+                        Revision = card.Revision + 1,
+                        Dispatching = false,
+                        HasActiveSession = false,
+                        PendingReviewSeq = null,
+                        NeedsYou = false,
+                        Anomaly = false,
+                    }, false),
+            _ => new(TaskBoardStepOutcome.RejectedInvalidTransition, card, false),
+        };
+
+    // Collaboration CR-25 / CR-27 / Host R-99 · #380. Owner-aware single step mirroring Formal.TaskBoard.stepOwnedCard.
+    internal static TaskBoardStepResult StepOwnedCard(
+        TaskBoardCardOwner owner,
+        TaskBoardCardModel card,
+        TaskBoardOp op,
+        TaskBoardDispatchEnv env,
+        bool projectMatches)
+    {
+        if (owner == TaskBoardCardOwner.Agent)
+        {
+            if (op.Kind == TaskBoardOpKind.StartDispatch && !projectMatches)
+                return new(TaskBoardStepOutcome.RejectedPreauth, card, false);
+            return StepCard(card, op, env);
+        }
+        return StepNonAgentCard(card, op, env);
+    }
+
+    // Collaboration CR-27 / Host R-99 · #380. Parallel quota counts only Agent cards in doing.
+    internal static int CountAgentDoingQuota(IEnumerable<(TaskBoardCardOwner Owner, TaskBoardColumn Column)> cards) =>
+        cards.Count(c => c.Owner == TaskBoardCardOwner.Agent && c.Column == TaskBoardColumn.Doing);
+
+    // Collaboration CR-29 / Host R-99 · #380. [Board context] sibling titles include unfinished Agent cards only.
+    internal static bool IncludeSiblingTitle(TaskBoardCardOwner owner, TaskBoardColumn column) =>
+        owner == TaskBoardCardOwner.Agent && column != TaskBoardColumn.Done;
 }
 
 // CR-29. [Board context] untrusted reference-data fence and surrogate-safe rune clipping.

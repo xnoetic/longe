@@ -57,13 +57,13 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | 编号 | 规则 | 场景与反例 | 验证方式 |
 | --- | --- | --- | --- |
 | CA-30 | CR-24 | 四列 `todo`/`doing`/`review`/`done` 由单一写入者推进；双窗并发操作同一卡片仅一者生效（另一者获 `STALE`）；Agent 请求直接迁 `done` 或 `todo` 确定性被拒 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
-| CA-31 | CR-25 | 同一卡片重复或并发启动仅建一个会话（零重复派发）；缺少预授权模型目的地或试图静默赋予 `full` 权限被拒；启动失败原子退回 `todo` 并保留错误回执 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-31 | CR-25 | 同一卡片重复或并发启动仅建一个会话（零重复派发）；缺少预授权模型目的地、项目不符或试图静默赋予 `full` 权限被拒；启动失败原子退回 `todo` 并保留错误回执；非 `agent` 卡片永不派发且拖入 `doing` 零会话零外发 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
 | CA-32 | CR-26 | 仅正常 `completed` 在 4 秒防抖到期且 CAS（`HeadSeq == completedSeq && !TurnRunning`）命中后迁入 `review` 并带 `lastReply` 摘要；第 3.5 秒追问开启第 2 轮时 CAS 失配放弃迁移，卡片留在 `doing` | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
 | CA-33 | CR-26 | `failed` / `stopped` / `interrupted` / `declined` / 步数或预算触顶绝不自动迁入 `review`，留在 `doing` 标异常；待审批/提问置 `needsYou: true` 并直达审批卡 | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
-| CA-34 | CR-27 | 卡片进 `review` 释放 `parallel` 名额；人在 `review` 追问或拖回 `doing` 触发返工优先放行，但不额外触发其他 `todo` 卡自动补位；自动补位绝不超出 `effectiveParallel` | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
-| CA-35 | CR-28 | 同 Git 项目 `parallel = 2` 写任务看板自动分配两棵独立托管 Worktree（`ManagedWorktreeStore` 可查且目录/分支隔离）；非 Git 目录或建树失败自动退化串行（`effectiveParallel = 1`） | `TaskBoardTests`（真实临时 Git 仓库与非 Git 目录） |
-| CA-36 | CR-29 | `[Board context]` 注入含提示注入载荷、伪造闭合标记与超长文本的兄弟卡片标题被清洗、限长并限制在显式非授权参考数据围栏内；客户端默认折叠该元数据区块 | `TaskBoardTests` + `tests/browser/taskboard.test.mjs` |
-| CA-37 | CR-24..CR-29 | 宿主 `ServiceProtocol` / `DesktopOperationPolicy` / `StorageCleanup` 第 4 层保护、白名单审计与真实 Chromium 宽/窄屏浅/深色双窗同步检查通过 | `ServiceChannelTests` + `TaskBoardHostTests` + `tests/browser/taskboard.test.mjs` |
+| CA-34 | CR-27 | 卡片进 `review` 释放 `parallel` 名额；人在 `review` 追问或拖回 `doing` 触发返工优先放行，但不额外触发其他 `todo` 卡自动补位；非 `agent` 卡不占 `parallel` 名额且自动补位仅选 `agent` 卡、绝不超出 `effectiveParallel` | Lean 定理 + `TaskBoardFormalVectorTests` + `TaskBoardTests` |
+| CA-35 | CR-28 | 同 Git 项目 `parallel = 2` 写任务看板自动分配两棵独立托管 Worktree（`ManagedWorktreeStore` 可查且目录/分支隔离）；非 Git 目录或建树失败自动退化串行（`effectiveParallel = 1`）；数据落宿主分区并一次性安全迁移旧工作台文件 | `TaskBoardTests` + `TaskBoardMigrationAndReminderTests` |
+| CA-36 | CR-29 | `[Board context]` 仅带同板未完成 `agent` 卡片标题（`user`/`external` 标题零外泄），含提示注入载荷、伪造闭合标记与超长文本被清洗、限长并限制在显式非授权参考数据围栏内；客户端默认折叠该元数据区块 | `TaskBoardTests` + `tests/browser/taskboard.test.mjs` |
+| CA-37 | CR-24..CR-29 | 宿主分区与旧工作台 `taskboard-v1.json` 均受 `StorageCleanup` 第 4 层保护，工作台页改动请求被拒（仅可读件数），白名单审计与真实 Chromium 宽/窄屏浅/深色双窗同步检查通过 | `ServiceChannelTests` + `TaskBoardHostTests` + `tests/browser/taskboard.test.mjs` |
 
 ## M9 07 Lead 协调者验收项（#232）
 

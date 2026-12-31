@@ -115,6 +115,64 @@ public sealed class TaskBoardFormalVectorTests
                 Assert.Equal(v.GetBoolean("expected"), actual);
                 break;
             }
+            case "stepOwnedCard":
+            {
+                var owner = v.GetString("owner") switch
+                {
+                    "user" => TaskBoardCardOwner.User,
+                    "agent" => TaskBoardCardOwner.Agent,
+                    "external" => TaskBoardCardOwner.External,
+                    var x => throw new InvalidOperationException(x),
+                };
+                var pendingEl = v.Get("pendingReviewSeq");
+                long? pendingSeq = pendingEl.ValueKind == System.Text.Json.JsonValueKind.Null ? null : pendingEl.GetInt64();
+                var card = new TaskBoardCardModel(
+                    Column: ParseColumn(v.GetString("column")),
+                    Revision: v.GetInt64("revision"),
+                    Dispatching: v.GetBoolean("dispatching"),
+                    HasActiveSession: v.GetBoolean("hasActiveSession"),
+                    PendingReviewSeq: pendingSeq,
+                    NeedsYou: v.GetBoolean("needsYou"),
+                    Anomaly: v.GetBoolean("anomaly"),
+                    ErrorReceipt: v.GetBoolean("errorReceipt"));
+                var env = new TaskBoardDispatchEnv(
+                    Preauthorized: v.GetBoolean("preauthorized"),
+                    SilentFullAccess: v.GetBoolean("silentFullAccess"),
+                    AutoFill: v.GetBoolean("autoFill"),
+                    DoingCount: (int)v.GetInt64("doingCount"),
+                    EffectiveParallel: (int)v.GetInt64("effectiveParallel"),
+                    ExpectedRev: v.GetInt64("expectedRev"),
+                    SessionHeadSeq: v.GetInt64("sessionHeadSeq"),
+                    TurnRunning: v.GetBoolean("turnRunning"));
+                var r = TaskBoardDecisions.StepOwnedCard(owner, card, ParseOp(v.GetString("cardOp")), env, v.GetBoolean("projectMatches"));
+                var pending = r.Card.PendingReviewSeq == null ? "none" : r.Card.PendingReviewSeq.Value.ToString();
+                var actual = string.Join("/",
+                    Snake(r.Outcome.ToString()),
+                    r.Card.Column.ToString().ToLowerInvariant(),
+                    r.Card.Revision,
+                    r.Card.Dispatching ? "true" : "false",
+                    r.Card.HasActiveSession ? "true" : "false",
+                    pending,
+                    r.Card.NeedsYou ? "true" : "false",
+                    r.Card.Anomaly ? "true" : "false",
+                    r.Card.ErrorReceipt ? "true" : "false",
+                    r.TriggersAutoFill ? "true" : "false");
+                Assert.Equal(v.GetString("expected"), actual);
+                break;
+            }
+            case "includeSiblingTitle":
+            {
+                var owner = v.GetString("owner") switch
+                {
+                    "user" => TaskBoardCardOwner.User,
+                    "agent" => TaskBoardCardOwner.Agent,
+                    "external" => TaskBoardCardOwner.External,
+                    var x => throw new InvalidOperationException(x),
+                };
+                var actual = TaskBoardDecisions.IncludeSiblingTitle(owner, ParseColumn(v.GetString("column")));
+                Assert.Equal(v.GetBoolean("expected"), actual);
+                break;
+            }
             default:
                 throw new InvalidOperationException(op);
         }

@@ -46,6 +46,10 @@ import Formal.ManuscriptProvenanceVectors
 import Formal.WorkbenchModulesVectors
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublishVectors
+import Formal.WaitingInboxVectors
+import Formal.ReminderPolicyVectors
+import Formal.EventCatalogVectors
+import Formal.TaiweiGovernanceVectors
 
 /-!
 向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
@@ -67,7 +71,9 @@ def manifest : List Formal.VectorFile :=
     Formal.AppNetwork.vectorFile, Formal.AppAccounts.vectorFile,
     Formal.ManuscriptProvenance.vectorFile, Formal.Workbench.MaterialCard.vectorFile, Formal.TaskBoard.vectorFile,
     Formal.WorkbenchModules.vectorFile, Formal.ManuscriptTypeset.vectorFile,
-    Formal.ExternalPublish.vectorFile ]
+    Formal.ExternalPublish.vectorFile,
+    Formal.WaitingInbox.vectorFile, Formal.ReminderPolicy.vectorFile,
+    Formal.EventCatalog.vectorFile, Formal.TaiweiGovernance.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

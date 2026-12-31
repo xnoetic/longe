@@ -1067,3 +1067,68 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+
+-- M16 (#379) 「等你拍板」纯派生只读清单 (Host R-98)
+#print axioms Formal.WaitingInbox.view_or_click_preserves_sources
+#print axioms Formal.WaitingInbox.inbox_never_offers_approve_action
+#print axioms Formal.WaitingInbox.sandbox_cannot_read_inbox
+#print axioms Formal.WaitingInbox.trusted_can_read_inbox
+#print axioms Formal.WaitingInbox.incognito_never_persisted
+#print axioms Formal.WaitingInbox.board_matching_session_deduplicated
+#print axioms Formal.WaitingInbox.review_cards_collapsed_single_summary
+#print axioms Formal.WaitingInbox.review_cards_zero_omitted
+#print axioms Formal.WaitingInbox.expiring_ordered_before_non_expiring
+#print axioms Formal.WaitingInbox.expiring_ordered_before_unanswered_ask
+#print axioms Formal.WaitingInbox.normal_ordered_before_unanswered_ask
+#print axioms Formal.WaitingInbox.earlier_expiry_ordered_first
+#print axioms Formal.WaitingInbox.broken_source_recorded_without_hiding_items
+
+-- M16 (#380) 任务看板三态归属、催一次问一次与通知预算 (Host R-99, Collab CR-25..CR-29)
+#print axioms Formal.TaskBoard.non_agent_step_never_dispatches
+#print axioms Formal.TaskBoard.non_agent_trace_never_dispatches
+#print axioms Formal.TaskBoard.non_agent_never_consumes_quota
+#print axioms Formal.TaskBoard.project_mismatch_rejects_agent_dispatch
+#print axioms Formal.TaskBoard.sibling_titles_agent_only
+#print axioms Formal.ReminderPolicy.expired_at_create_has_no_remind
+#print axioms Formal.ReminderPolicy.step_reminder_never_calls_model_or_autodispatches
+#print axioms Formal.ReminderPolicy.review_done_voided_never_emit
+#print axioms Formal.ReminderPolicy.reminded_once_never_reminds_again_same_deadline
+#print axioms Formal.ReminderPolicy.asked_once_without_daily_never_asks_again_same_deadline
+#print axioms Formal.ReminderPolicy.disabled_notifications_always_inbox_only
+#print axioms Formal.ReminderPolicy.budget_exhausted_blocks_budgeted_notifications
+#print axioms Formal.ReminderPolicy.quiet_hours_defers_budgeted_notifications
+#print axioms Formal.ReminderPolicy.user_send_bypasses_quiet_hours_and_budget
+#print axioms Formal.ReminderPolicy.default_hides_titles
+#print axioms Formal.ReminderPolicy.urgent_beats_proposal_on_last_slot
+
+-- M16 (#381) 事件目录、呈报四项核验与两轮防转圈 (Host R-100, R-101)
+#print axioms Formal.EventCatalog.revoked_delivers_nothing
+#print axioms Formal.EventCatalog.inactive_app_delivers_nothing
+#print axioms Formal.EventCatalog.incognito_never_emitted
+#print axioms Formal.EventCatalog.reconfirm_blocks_delivery
+#print axioms Formal.EventCatalog.unconsented_kind_blocked
+#print axioms Formal.EventCatalog.excluded_project_never_emitted
+#print axioms Formal.EventCatalog.duplicate_event_id_idempotent
+#print axioms Formal.EventCatalog.third_round_loop_rejected_with_alert
+#print axioms Formal.EventCatalog.missing_title_rejected
+#print axioms Formal.EventCatalog.missing_evidence_rejected
+#print axioms Formal.EventCatalog.unseen_pointer_rejected_without_oracle
+#print axioms Formal.EventCatalog.missing_consequence_rejected
+#print axioms Formal.EventCatalog.two_rejections_mute_rule
+#print axioms Formal.EventCatalog.event_and_proposal_never_authorize_model_or_approval
+
+-- M16 (#376) 太微三官治理边界、动脑时段预算与停用归零 (Host R-102)
+#print axioms Formal.TaiweiGovernance.office_cannot_verify_own_work
+#print axioms Formal.TaiweiGovernance.qiuguan_verifies_dongguan
+#print axioms Formal.TaiweiGovernance.only_user_can_close_out
+#print axioms Formal.TaiweiGovernance.high_risk_never_preapproved
+#print axioms Formal.TaiweiGovernance.tainted_round_never_executes_directly
+#print axioms Formal.TaiweiGovernance.high_risk_never_executes_directly
+#print axioms Formal.TaiweiGovernance.outside_thinking_window_zero_model_calls
+#print axioms Formal.TaiweiGovernance.unconfigured_thinking_window_zero_model_calls
+#print axioms Formal.TaiweiGovernance.thinking_budget_exhausted_stops
+#print axioms Formal.TaiweiGovernance.thinking_window_must_be_readonly
+#print axioms Formal.TaiweiGovernance.unselected_project_never_scanned
+#print axioms Formal.TaiweiGovernance.external_git_never_stores_paths_or_content
+#print axioms Formal.TaiweiGovernance.taiwei_bundled_never_auto_installs
+#print axioms Formal.TaiweiGovernance.disabled_taiwei_wakes_zero_and_voids_proposals
