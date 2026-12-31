@@ -21,7 +21,7 @@ internal sealed record ShellPreferences(
     bool AutoCleanupWorktrees=false,
     int WorktreeQuietMinutes=60,
     // R-46, R-50, workbench R-53: how the desk looks, whether it is open, the reminder, and who keeps it.
-    string DeskStyle="lacquer",
+    string DeskStyle="shore",
     bool DeskOpen=true,
     bool DeskHints=true,
     string Steward="longe",
@@ -108,6 +108,8 @@ internal sealed class ShellSettings(string home)
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(false,0);
             var value=DevelopmentProfile.Load(home,Name,8192,HostJsonContext.Strict.ShellPreferences);
+            // D-123. The five earlier desk styles are gone. A profile that kept one opens with the default.
+            if (value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo") value=value with {DeskStyle="shore"};
             if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
@@ -248,7 +250,7 @@ internal sealed class ShellSettings(string home)
         value.SendShortcut is "enter" or "mod-enter" &&
         value.TerminalFontSize is >=12 and <=16 &&
         value.WorktreeQuietMinutes is >=Longe.Agent.WorktreeAutoCleanup.MinQuietMinutes and <=Longe.Agent.WorktreeAutoCleanup.MaxQuietMinutes &&
-        value.DeskStyle is "lacquer" or "water" or "scroll" or "stone" or "bamboo" &&
+        value.DeskStyle is "shore" or "glaze" &&
         value.Steward is "longe" or "codex" or "claude" or "pi" &&
         value.LayoutNav is "left" or "right" &&
         value.LayoutSide is "left" or "right" &&

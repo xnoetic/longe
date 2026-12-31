@@ -24,7 +24,7 @@
 | 文档编辑 | 随附签名描述和编译时服务摘要 | 单独安装、启用、停用或移除。批准一份确切的文档才允许条件发布。 |
 | OpenCode Go | macOS 钥匙串或 Linux Secret Service（系统 secret-tool 与用户会话总线）、账号已用额度与核准的模型 | 仅由用户主动检查和授权。没有本机安全存储时只提供离线练习。Linux 原生工具与真实服务待实机验证。 |
 | 桌面外壳（`Longe.app`，macOS） | `desktop/macos/`（Swift/AppKit + WKWebView）、双匿名管道、正式档案（`~/Library/Application Support/Longe/`） | 原生薄外壳，Bundle ID `ai.longe.desktop`，最低声明 `macOS 14.0`（低版本如实标未验证），零 JIT entitlements，托管程序集放 `Resources/runtime/`，`Helpers/longe-host` 保留最小 `allow-jit` 并兼容 D-99 工作进程启动。 |
-| 桌面更新源（Sparkle 2） | 新子域名公开 R2 桶（不动旧 Worker 的 `updates.xnoetic.com`）、Sparkle ≥ 2.9.6（`SUVerifyUpdateBeforeExtraction`、`SURequireSignedFeed`、`SUEnableSystemProfiling=false`） | 由 `deploy/macos/generate_appcast.py` 机械检查契约版本/试验接口变化并写入 `sparkle:minimumAutoupdateVersion`。公开上传、公网部署与正式证书签名须按 D-21 另行授权；演练仅在 `127.0.0.1` 完成。 |
+| 桌面更新源（Sparkle 2） | 新子域名 `longe-updates.xnoetic.com` 上的公开 R2 桶、Sparkle ≥ 2.9.6（`SUVerifyUpdateBeforeExtraction`、`SURequireSignedFeed`、`SUEnableSystemProfiling=false`） | 由 `deploy/macos/generate_appcast.py` 机械检查契约版本/试验接口变化并写入 `sparkle:minimumAutoupdateVersion`。公开上传、公网部署与正式证书签名须按 D-21 另行授权；演练仅在 `127.0.0.1` 完成。 |
 
 ## 对 XP 第 ⑨ 项的显式偏离记录（D-103 §9 #8）
 

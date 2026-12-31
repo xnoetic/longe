@@ -60,11 +60,9 @@ ALLOWED_FONT_FAMILIES = {
     "var(--font-brush)",
 }
 
-# D-101. The owner settled these three on the prototype. File, selector, family and size must all match.
+# D-101. The owner settled this one on the prototype. File, selector, family and size must all match.
 SMALL_DISPLAY = {
     ("web/deskband.css", "#termTop"): ("var(--font-brush)", "var(--text-lg)"),
-    ("web/deskband.css", "[data-style=scroll] .deskOpen b"): ("var(--font-serif)", "var(--text-md)"),
-    ("web/deskband.css", "[data-style=bamboo] .deskOpen b"): ("var(--font-serif)", "var(--text-md)"),
 }
 
 ALLOWED_FONT_SIZES = {

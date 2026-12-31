@@ -65,10 +65,10 @@ class TypographyRuleTests(unittest.TestCase):
         violations, *_ = MOD.check_css_text("bad.css", css)
         self.assertEqual(len(violations), 4)
 
-    def test_small_display_is_only_the_three_named_on_the_desk(self):
+    def test_small_display_is_only_the_solar_term(self):
         css = "#termTop { font-family: var(--font-brush); font-size: var(--text-lg); }"
         self.assertEqual(MOD.check_css_text("web/deskband.css", css)[0], [])
-        self.assertEqual(len(MOD.SMALL_DISPLAY), 3)
+        self.assertEqual(len(MOD.SMALL_DISPLAY), 1)
         for path, changed in (
                 ("web/shell.css", css),
                 ("web/deskband.css", css.replace("#termTop", "#other")),
