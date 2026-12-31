@@ -204,8 +204,11 @@ public sealed partial class AgentDesk
                     StatusNote: lastSubstantive.Item.Code == "EXPIRED" ? "已超过等待期限" : "宿主重启时中断"));
             }
 
-            // 4. TaskBoard fallback collection (used before Host takes over the board in #380; Host may override via boardSource).
-            var boardSnap = CollectOwnTaskBoardWaiting();
+            // 4. TaskBoard fallback collection (used before Host takes over the board in #380; Host overrides via hostBoardSource).
+            // Never acquire ExternalTaskBoard.sync while holding AgentDesk.sync (prevents AB-BA deadlock).
+            var boardSnap = ExternalTaskBoard != null
+                ? new WaitingBoardSnapshot(true, null, [], 0, 0, null, [])
+                : CollectOwnTaskBoardWaiting();
             return new WaitingWorkbenchSnapshot(
                 Items: items.ToArray(),
                 ActiveWaitingSessionIds: activeWaitSessions.ToArray(),

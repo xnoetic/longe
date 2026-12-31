@@ -26,7 +26,10 @@ internal static class HostRoutes
         RemoteAccessStore remoteStore,
         RemoteTunnelService remoteTunnel,
         Team.TeamWorkspace teams,
-        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null)
+        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
+        HostTaskBoard? hostTaskBoard = null,
+        NotificationCenter? notifications = null,
+        EventCatalogCenter? eventCatalog = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
         UsageRoutes.Map(app, center);
@@ -39,7 +42,11 @@ internal static class HostRoutes
         DeskRoutes.Map(app, center);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
-        WaitingInboxRoutes.Map(app, center, borrowDesk);
+        var notif = notifications ?? new NotificationCenter(cleaner.Home, TimeProvider.System, storage: health);
+        var board = hostTaskBoard ?? new HostTaskBoard(cleaner.Home, health, borrowDesk, notif, enableReminderTimer: false);
+        WaitingInboxRoutes.Map(app, center, borrowDesk, eventCatalog, board.CollectForWaitingInbox);
+        TaskBoardRoutes.Map(app, board, notif,
+            () => WaitingInboxRoutes.BuildSnapshot(center, borrowDesk, eventCatalog, board.CollectForWaitingInbox));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);

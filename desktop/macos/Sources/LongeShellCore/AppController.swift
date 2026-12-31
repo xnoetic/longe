@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import Foundation
+import UserNotifications
 
 /// Main macOS native thin shell controller (S-63..S-66, R-65..R-68).
 /// Zero JIT entitlements on the shell executable; supervises longe-host via two anonymous pipes.
@@ -426,6 +427,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         pipeClient.onPickerRequest = { [weak self] prompt in
             await self?.showFolderPicker(prompt: prompt) ?? ""
         }
+        pipeClient.onNotifyRequest = { [weak self] id, title, body, clickTarget in
+            await self?.deliverSystemNotification(id: id, title: title, body: body, clickTarget: clickTarget) ?? "unsupported"
+        }
         pipeClient.onHostExited = { [weak self] status in
             Task { @MainActor [weak self] in
                 self?.handleHostExited(status: status)
@@ -760,6 +764,33 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     public func webViewDidClose(_ webView: WKWebView) {
         detachedWindows.handleWebViewDidClose(webView)
+    }
+
+    // Host R-62 / R-99 (#380): System notification delivery via UNUserNotificationCenter.
+    // Never requests permission on cold boot; only requests when user enabled notifications and Host sends notify.send.
+    // Never re-prompts once OS denied; zero approve actions on notifications.
+    private func deliverSystemNotification(id: String, title: String, body: String, clickTarget: String) async -> String {
+        guard Bundle.main.bundleIdentifier != nil else { return "unsupported" }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .denied:
+            return "denied"
+        case .notDetermined:
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            if !granted { return "denied" }
+        case .authorized, .provisional, .ephemeral:
+            break
+        @unknown default:
+            return "unsupported"
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title.isEmpty ? "Longe" : title
+        content.body = body
+        content.userInfo = ["clickTarget": clickTarget]
+        let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        try? await center.add(req)
+        return "granted"
     }
 
     // MARK: - WKDownloadDelegate (blob: export -> NSSavePanel)

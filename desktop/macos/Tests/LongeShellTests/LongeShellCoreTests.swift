@@ -241,4 +241,20 @@ struct LongeShellCoreTests {
         #expect(summary.contains("接线待重确认"))
         #expect(!summary.contains("旧会话"))
     }
+
+    @Test("R-62, R-99 (#380) ControlPipeClient exposes notify.send callback handler")
+    func controlPipeClientNotifyHook() async {
+        let client = ControlPipeClient()
+        actor Box { var seen: (String, String, String, String)? = nil; func set(_ v: (String, String, String, String)) { seen = v } }
+        let box = Box()
+        client.onNotifyRequest = { id, title, body, target in
+            await box.set((id, title, body, target))
+            return "granted"
+        }
+        let perm = await client.onNotifyRequest?("n1", "Longe", "有 2 件事等你拍板", "inbox")
+        #expect(perm == "granted")
+        let recorded = await box.seen
+        #expect(recorded?.0 == "n1")
+        #expect(recorded?.2 == "有 2 件事等你拍板")
+    }
 }

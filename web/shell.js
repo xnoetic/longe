@@ -17,6 +17,8 @@ import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
 import { createWaitingInbox } from './inbox.js'
+import { createHostTaskBoard } from './taskboard.js'
+import { createNotifications } from './notifications.js'
 import { agentMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
@@ -1287,9 +1289,42 @@ const deskband = createDeskband({
 waitingInbox = createWaitingInbox({
   api, node, button, icon, report,
   isUnavailable:() => connection.ended || connection.unavailable || !token,
-  onCountChanged:() => { if (!isDetachedWindow) deskband.update() },
+  onCountChanged:snap => {
+    if (!isDetachedWindow) {
+      deskband.update()
+      notifications?.updateTabTitle?.(snap?.totalCount || 0)
+    }
+  },
   onNavigate:navigateInboxItem
 })
+const notifications = createNotifications({
+  api,
+  isUnavailable:() => connection.ended || connection.unavailable || !token || isDetachedWindow,
+  onOpenInbox:() => waitingInbox?.open?.().catch(report),
+  getBaseTitle:() => 'Longe'
+})
+const hostTaskBoard = createHostTaskBoard({
+  api, node, button, icon, modal, close, report,
+  onOpenSession:sid => {
+    const app = homeApp()
+    const go = () => {
+      const page = homePage()
+      if (!page) return
+      activate(page)
+      page.port?.postMessage({ selection:{ action:'open', session:sid } })
+    }
+    if (!homePage() && app) openApp(app).then(go).catch(report)
+    else go()
+  },
+  onChanged:() => {
+    waitingInbox?.refresh?.(true).catch(() => {})
+    waitingInbox?.announce?.()
+    changes.postMessage('sessions')
+  },
+  onRequestNotifyPerm:() => notifications.requestBrowserPermission()
+})
+window.__longeOpenTaskBoard = cardId => hostTaskBoard.open(cardId)
+if (el('openHostTaskBoard')) el('openHostTaskBoard').onclick = () => hostTaskBoard.open().catch(report)
 // 应用管理和案头用同一个「添加应用」。
 function addApplication() {
   if (isBusy() || connection.ended) return
@@ -1440,6 +1475,9 @@ if (!isDetachedWindow) {
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
   getCommandEnvironment:()=>api('command-environment'),
+  getNotificationSettings:()=>api('notifications/settings'),
+  saveNotificationSettings:patch=>api('notifications/settings',patch),
+  requestBrowserNotifyPermission:()=>notifications.requestBrowserPermission(),
   isEnded:()=>connection.ended,
   isUnavailable:()=>connection.unavailable,
   getSnapshot:()=>snapshot,
@@ -2444,6 +2482,11 @@ async function scoped(target,payload,data) {
     if (op==='usage') {
       if (!valid || target!==homePage() || target.pane.hidden || document.querySelector('dialog[open]')) throw failure('DENIED')
       settingsPage.open('usage', { trigger: el('openUsage') })
+      return true
+    }
+    if (op==='taskBoard') {
+      if (target!==homePage() || target.pane.hidden || document.querySelector('dialog[open]')) throw failure('DENIED')
+      await hostTaskBoard.open()
       return true
     }
     if ((!valid && op!=='taskBoardAuth') || target.pane.hidden || document.querySelector('dialog[open]') ||

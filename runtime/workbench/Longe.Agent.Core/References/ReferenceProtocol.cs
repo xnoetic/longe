@@ -106,6 +106,7 @@ public sealed class ReferenceRegistry
         ["minute", "id", "chain", "mark"];
 
     public const string DengxiaPackageId = "ai.dengxia.reader";
+    public const string ShiyePackageId = "ai.longe.shiye";
 
     public static readonly IReadOnlyList<ReferenceKindSpec> BuiltInKinds =
     [
@@ -146,12 +147,31 @@ public sealed class ReferenceRegistry
 
     public static readonly ReferenceKindSpec DengxiaKind = CreateDengxiaKind("");
 
+    /// <summary>Host R-87, R-99 · D-122 · #380. Registered extension kind for Host-owned task card pointers
+    /// <c>longe://task_card/&lt;cardId&gt;</c>.</summary>
+    public static readonly ReferenceKindSpec TaskCardKind = new(
+        "task_card", "任务卡", "longe://task_card/", ReferenceScope.Global,
+        "任务看板卡片指针；longe://task_card/<cardId> 由 Longe 宿主维护，供呈报、完成凭据与对话双链引用。",
+        BuiltIn: false, PublicOnly: false, AllowItemPath: false, RequireItemPath: false, AllowSpanSuffix: false,
+        Owner: null, UsesResourceGrant: false);
+
+    /// <summary>Host R-87, R-100 · D-122 · #381. Registered extension kind for Shiye manuscript pointers
+    /// <c>longe://manuscript/&lt;manuscriptId&gt;</c> owned by <c>ai.longe.shiye</c>.</summary>
+    public static ReferenceKindSpec CreateManuscriptKind(string shiyePublisherFingerprint = "") => new(
+        "manuscript", "书稿", "longe://manuscript/", ReferenceScope.Session,
+        "拾页书稿指针；longe://manuscript/<manuscriptId>，仅包 ID 为 ai.longe.shiye 且发布者指纹匹配的应用可解析。",
+        BuiltIn: false, PublicOnly: false, AllowItemPath: false, RequireItemPath: false, AllowSpanSuffix: false,
+        Owner: string.IsNullOrEmpty(shiyePublisherFingerprint) ? null : new ReferenceKindOwner(ShiyePackageId, shiyePublisherFingerprint, "拾页笔记"),
+        UsesResourceGrant: true);
+
+    public static readonly ReferenceKindSpec ManuscriptKind = CreateManuscriptKind("");
+
     public static ReferenceRegistry Default { get; } = new(BuiltInKinds);
     public static ReferenceRegistry WithNoteExtension { get; } = Default.WithExtensions([NoteKind]);
     public static ReferenceRegistry Standard { get; } = WithStandardExtensions("");
 
-    public static ReferenceRegistry WithStandardExtensions(string dengxiaPublisherFingerprint = "") =>
-        Default.WithExtensions([NoteKind, CreateDengxiaKind(dengxiaPublisherFingerprint)]);
+    public static ReferenceRegistry WithStandardExtensions(string dengxiaPublisherFingerprint = "", string shiyePublisherFingerprint = "") =>
+        Default.WithExtensions([NoteKind, CreateDengxiaKind(dengxiaPublisherFingerprint), TaskCardKind, CreateManuscriptKind(shiyePublisherFingerprint)]);
 
     private readonly Dictionary<string, ReferenceKindSpec> specs;
 
@@ -202,7 +222,7 @@ public static class ReferenceParser
         for (var i = 1; i < kind.Length; i++)
         {
             var c = kind[i];
-            if (!(c is >= 'a' and <= 'z' || c is >= '0' and <= '9' || c == '-'))
+            if (!(c is >= 'a' and <= 'z' || c is >= '0' and <= '9' || c is '-' or '_'))
                 return false;
         }
         return true;

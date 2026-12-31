@@ -32,6 +32,7 @@ const TAB_MAP = Object.fromEntries(TABS.map(t => [t.id, t]))
 
 const SEARCH_CATALOG = [
   { id: 'send-shortcut', tab: 'general', title: '发送消息快捷键', section: '消息与输入', keywords: 'enter send 换行 发送 快捷键 回车 ⌘' },
+  { id: 'system-notifications', tab: 'general', title: '系统通知与标题显示', section: '系统通知', keywords: '通知 提醒 催问 静音 标题 notification' },
   { id: 'rail-grouping', tab: 'general', title: '会话分组方式', section: '会话列表', keywords: '项目 项目树 单列表 分组 侧栏' },
   { id: 'rail-sorting', tab: 'general', title: '会话排序方式', section: '会话列表', keywords: '排序 最近更新 创建时间 手动 拖动' },
   { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
@@ -983,9 +984,41 @@ export function createSettingsPage(ctx) {
     advFold.append(advSummary, advBody)
     const advSection = section('', card(advFold))
 
+    // Host R-99 (#380): Global system notification settings (opt-in default, no titles by default, 3/day cap, 22:00-09:00 quiet).
+    const notifCard = card()
+    const notifStatus = node('p', '正在读取通知设置…', 'spRowHint')
+    notifCard.append(notifStatus)
+    if (ctx.getNotificationSettings) {
+      ctx.getNotificationSettings().then(ns => {
+        if (!ns) return
+        const enabledCtrl = switcher(!!ns.enabled, async next => {
+          const saved = await ctx.saveNotificationSettings?.({ enabled: next })
+          if (next) await ctx.requestBrowserNotifyPermission?.()
+          if (saved && isOpen && activeTab === 'general') renderActiveTab()
+        }, '开启系统通知')
+        const titlesCtrl = switcher(!!ns.showTitles, async next => {
+          const saved = await ctx.saveNotificationSettings?.({ showTitles: next })
+          if (saved && isOpen && activeTab === 'general') renderActiveTab()
+        }, '通知正文显示标题')
+        const permHint = ns.systemPermissionState === 'denied'
+          ? '系统已拒绝通知权限，请在系统设置中重新开启；未开启前所有事项仍完整留在「等你拍板」清单。'
+          : '默认关闭。开启后，催问、自动开工等待审批与呈报共用每天最多 3 次系统通知，22:00–09:00 暂存到次日 09:00；点击通知只进 Longe，不含批准按钮。'
+        notifCard.replaceChildren(
+          row({ id: 'system-notifications', title: '开启系统通知', hint: permHint, control: enabledCtrl }),
+          row({ id: 'notification-titles', title: '通知中显示任务或会话标题', hint: '默认关闭，只显示「有 N 件事等你拍板」或「有一件事明天到期」，保护锁屏隐私。', control: titlesCtrl })
+        )
+      }).catch(() => {
+        notifStatus.textContent = '当前无法读取通知设置。'
+      })
+    } else {
+      notifStatus.textContent = '当前模式不支持系统通知设置。'
+    }
+    const notifSection = section('系统通知', notifCard)
+
     contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
+      pageHeader('通用', '调整消息输入、系统通知、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
       inputSection,
+      notifSection,
       railSection,
       tagsSection,
       instrSection,

@@ -15,6 +15,7 @@ export const PROVIDER_STOPPED_CODE = 'PROVIDER_STOPPED'
 
 export const REARVIEW_PUBLIC_FIELDS = Object.freeze(['minute', 'id', 'chain', 'mark'])
 export const DENGXIA_PACKAGE_ID = 'ai.dengxia.reader'
+export const SHIYE_PACKAGE_ID = 'ai.longe.shiye'
 
 export const BUILTIN_KINDS = Object.freeze([
   Object.freeze({
@@ -123,7 +124,7 @@ export function isValidKindSyntax(kind) {
   if (first < 97 || first > 122) return false
   for (let i = 1; i < kind.length; i++) {
     const c = kind.charCodeAt(i)
-    if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45)) return false
+    if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95)) return false
   }
   return true
 }
@@ -293,11 +294,40 @@ export function createDengxiaKind(publisherFingerprint = '') {
 }
 
 export const DENGXIA_KIND = createDengxiaKind('')
+
+export const TASK_CARD_KIND = Object.freeze({
+  kind: 'task_card',
+  label: '任务卡',
+  scope: 'global',
+  modelHint: '任务看板卡片指针；longe://task_card/<cardId> 由 Longe 宿主维护，供呈报、完成凭据与对话双链引用。',
+  allowItemPath: false,
+  requireItemPath: false,
+  allowSpanSuffix: false,
+  owner: null,
+  usesResourceGrant: false
+})
+
+export function createManuscriptKind(publisherFingerprint = '') {
+  const fp = String(publisherFingerprint ?? '')
+  return Object.freeze({
+    kind: 'manuscript',
+    label: '书稿',
+    scope: 'session',
+    modelHint: '拾页书稿指针；longe://manuscript/<manuscriptId>，仅包 ID 为 ai.longe.shiye 且发布者指纹匹配的应用可解析。',
+    allowItemPath: false,
+    requireItemPath: false,
+    allowSpanSuffix: false,
+    owner: fp ? Object.freeze({ packageId: SHIYE_PACKAGE_ID, publisherFingerprint: fp, displayName: '拾页笔记' }) : null,
+    usesResourceGrant: true
+  })
+}
+
+export const MANUSCRIPT_KIND = createManuscriptKind('')
 export const DEFAULT_REGISTRY = createReferenceRegistry()
 export const NOTE_REGISTRY = createReferenceRegistry([NOTE_KIND])
 
-export function createStandardRegistry({ dengxiaPublisherFingerprint = '' } = {}) {
-  return createReferenceRegistry([NOTE_KIND, createDengxiaKind(dengxiaPublisherFingerprint)])
+export function createStandardRegistry({ dengxiaPublisherFingerprint = '', shiyePublisherFingerprint = '' } = {}) {
+  return createReferenceRegistry([NOTE_KIND, createDengxiaKind(dengxiaPublisherFingerprint), TASK_CARD_KIND, createManuscriptKind(shiyePublisherFingerprint)])
 }
 
 export const STANDARD_REGISTRY = createStandardRegistry()

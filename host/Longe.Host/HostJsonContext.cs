@@ -15,6 +15,7 @@ internal sealed record WhoAmIPayload(string Subject, string Environment, string 
 internal sealed record TicketPayload(string Ticket);
 internal sealed record FreezePayload(string Text, int Lines, int Bytes);
 internal sealed record PickerPayload(string Prompt);
+internal sealed record NotifySendPayload(string Id, string Title, string Body, string ClickTarget);
 internal sealed record PipeHandoff(int Port, string Instance, string Version, string Ticket);
 internal sealed record StartupErrorPayload(string Error, bool ReadOnly, string Message);
 internal sealed record StopPayload(int Requested, int Remaining);
@@ -171,6 +172,7 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(AppWorkerRoutes.WorkerRetry))]
 [JsonSerializable(typeof(WorkerView))]
 [JsonSerializable(typeof(PickerPayload))]
+[JsonSerializable(typeof(NotifySendPayload))]
 [JsonSerializable(typeof(PipeHandoff))]
 [JsonSerializable(typeof(StartupErrorPayload))]
 [JsonSerializable(typeof(StopPayload))]
@@ -361,6 +363,20 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(WaitingInboxAckInput))]
 [JsonSerializable(typeof(WaitingInboxCheckInput))]
 [JsonSerializable(typeof(WaitingInboxCheckResult))]
+// M16 #380 Host TaskBoard & Notifications
+[JsonSerializable(typeof(Longe.Agent.TaskBoardInput))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardAuthInput))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardAuthView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardModelChoiceView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardCardView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardCompletionEvidence))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardLegacyMergeOffer))]
+[JsonSerializable(typeof(NotificationSettingsRecord))]
+[JsonSerializable(typeof(NotificationSettingsPatch))]
+[JsonSerializable(typeof(DispatchedNotification))]
+[JsonSerializable(typeof(DispatchedNotification[]))]
+[JsonSerializable(typeof(NotificationPollView))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

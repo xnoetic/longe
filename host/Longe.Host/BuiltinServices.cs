@@ -59,6 +59,9 @@ internal sealed class BuiltinServices : IApplicationServices
     internal Func<Longe.Agent.Core.AgentGuardSettings>? GuardSettings { get; set; }
     // M15 #334 (R-56, R-87). Live pointer kind registry bound to registered publisher fingerprints.
     internal Func<ReferenceRegistry>? ReferenceRegistryProvider { get; set; }
+    // M16 #380 (Host R-99). Host-owned TaskBoard engine & task_card pointer resolver.
+    internal TaskBoardEngine? ExternalTaskBoard { get; set; }
+    internal Func<string, TaskBoardCardRecord?>? TaskCardResolver { get; set; }
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -455,6 +458,21 @@ internal sealed class BuiltinServices : IApplicationServices
     // limit are supplied by AgentDesk from the live session, never by the requesting page.
     private (ReferenceAccessContext Context,ReferenceTargetObject Target)? ReadPublicReference(ParsedReference parsed)
     {
+        if (parsed.Kind=="task_card" && TaskCardResolver?.Invoke(parsed.Id) is { } card)
+        {
+            var fields=new Dictionary<string,string>
+            {
+                ["id"]=card.Id,
+                ["title"]=card.Title,
+                ["column"]=card.Column.ToString().ToLowerInvariant(),
+                ["owner"]=card.Owner.ToString().ToLowerInvariant()
+            };
+            if (!string.IsNullOrEmpty(card.DueDate)) fields["dueDate"]=card.DueDate;
+            if (!string.IsNullOrEmpty(card.DoneCriteria)) fields["doneCriteria"]=card.DoneCriteria;
+            return (new("","",false,SensitivityLevel.Secret,SensitivityLevel.Public,true,
+                        WiringAuthState.Active,ProviderRunState.Running,false),
+                    new(true,"task_card","","",false,SensitivityLevel.Public,Fields:fields));
+        }
         if (parsed.Kind!="rearview" || rearview?.ResolvePublicReference(parsed.Id) is not { } row) return null;
         return (new("","",false,SensitivityLevel.Secret,SensitivityLevel.Public,true,
                     WiringAuthState.Active,ProviderRunState.Running,false),
@@ -480,7 +498,7 @@ internal sealed class BuiltinServices : IApplicationServices
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
             {Storage=storage==null ? null : new Gate(storage),
              ReferenceRegistryProvider=currentWorkbench ? ReferenceRegistryProvider : null,
-             ReferenceResolver=currentWorkbench && rearview!=null ? ReadPublicReference : null,
+             ReferenceResolver=currentWorkbench && (rearview!=null || TaskCardResolver!=null) ? ReadPublicReference : null,
              Rearview=rearview==null ? null : new RearviewSinkAdapter(rearview),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null,
              RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
@@ -490,6 +508,7 @@ internal sealed class BuiltinServices : IApplicationServices
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
              GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
+        if (currentWorkbench && ExternalTaskBoard!=null) desk.ExternalTaskBoard=ExternalTaskBoard;
         var bound=new BoundDesk(desk);
         lock (storeGate)
         {

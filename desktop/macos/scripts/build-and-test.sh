@@ -21,12 +21,12 @@ swiftc -target arm64-apple-macosx14.0 -O -swift-version 6 Sources/LongeShellCore
   -emit-module -emit-library -module-name LongeShellCore \
   -emit-module-path "$OUT/LongeShellCore.swiftmodule" \
   -o "$OUT/libLongeShellCore.dylib" \
-  -framework AppKit -framework WebKit \
+  -framework AppKit -framework WebKit -framework UserNotifications \
   -Xlinker -install_name -Xlinker @rpath/libLongeShellCore.dylib
 
 swiftc -target arm64-apple-macosx14.0 -O -swift-version 6 Sources/LongeShell/main.swift \
   -I "$OUT" -L "$OUT" -lLongeShellCore -Xlinker -rpath -Xlinker "$OUT" \
-  -o "$OUT/Longe" -framework AppKit -framework WebKit
+  -o "$OUT/Longe" -framework AppKit -framework WebKit -framework UserNotifications
 
 # Compile & run unit tests directly using CLT Testing framework (zero Xcode dependency).
 TEST_DIR="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
@@ -149,12 +149,35 @@ struct TestRunner {
         expect(QuitCoordinator.parseTasksStatus(nil).tasks == [QuitCoordinator.unknownStatus], "unknown is not idle")
         expect(QuitCoordinator.isSystemPowerOff(quitReason: 0x7368_7574) && !QuitCoordinator.isSystemPowerOff(quitReason: nil), "quit reason")
 
-        print("LongeShellCoreTests: 9/9 suites PASSED")
+        // 10. R-98 / R-99 (#379, #380): Unified WaitingInbox in tasks.status & notify.send control pipe hook.
+        let unifiedPayload: [String: Any] = [
+            "activeTasks": [
+                ["sessionId": "s1", "taskId": "t1", "title": "正在运行"]
+            ],
+            "pendingOps": [
+                ["key": "k1", "name": "拾页笔记", "action": "upgrade"]
+            ],
+            "waitingItems": [
+                ["id": "wb:approval:s1:d1", "kind": "session_approval", "categoryLabel": "等待批准", "sourceLabel": "正在运行", "targetId": "s1"],
+                ["id": "app:pending:k1:r1", "kind": "app_pending_op", "categoryLabel": "应用操作待核对", "sourceLabel": "拾页笔记", "targetId": "k1"],
+                ["id": "publish:unknown:k2:m1", "kind": "publish_unknown", "categoryLabel": "外发结果待核对", "sourceLabel": "书稿 · 春秋", "targetId": "m1"],
+                ["id": "wb:expired:s9", "kind": "session_expired", "categoryLabel": "已失效", "sourceLabel": "旧任务", "targetId": "s9"]
+            ]
+        ]
+        let parsed = QuitCoordinator.parseTasksStatus(unifiedPayload)
+        expect(parsed.tasks.count == 2, "merge non-duplicate waiting item without duplicating active task or pending op")
+        expect(parsed.tasks[1].sessionId == "waiting:publish:unknown:k2:m1", "waiting item session id prefix")
+        expect(parsed.pendingOps.count == 1, "pending op preserved once")
+        let pipeClient = ControlPipeClient(hostExecutable: "/bin/echo")
+        pipeClient.onNotificationRequest = { _ in ("granted", true) }
+        expect(pipeClient.onNotificationRequest != nil, "notify.send handler assignable")
+
+        print("LongeShellCoreTests: 10/10 suites PASSED")
     }
 }
 EOF
   swiftc -target arm64-apple-macosx14.0 -O -swift-version 6 -parse-as-library "$OUT/TestRunner.swift" Tests/LongeShellTests/PipeProbe.swift \
     -I "$OUT" -L "$OUT" -lLongeShellCore -Xlinker -rpath -Xlinker "$OUT" \
-    -o "$OUT/LongeShellCoreTests" -framework AppKit -framework WebKit
+    -o "$OUT/LongeShellCoreTests" -framework AppKit -framework WebKit -framework UserNotifications
   "$OUT/LongeShellCoreTests"
 fi

@@ -149,7 +149,7 @@ public sealed class TaskBoardTests : IDisposable
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
         var s = board.ConfigureAuth(LocalAuth(0, parallel: 2));
-        s = board.CreateCard(s.BoardRevision, "修复超时");
+        s = board.CreateCard(s.BoardRevision, "修复超时", owner: TaskBoardCardOwner.Agent);
         var card = Assert.Single(s.Cards);
 
         // Two windows both read boardRevision and card.revision.
@@ -182,7 +182,7 @@ public sealed class TaskBoardTests : IDisposable
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
         var s = board.ConfigureAuth(LocalAuth(0));
-        s = board.CreateCard(s.BoardRevision, "卡片A");
+        s = board.CreateCard(s.BoardRevision, "卡片A", owner: TaskBoardCardOwner.Agent);
         var card = Assert.Single(s.Cards);
         s = board.StartCard(s.BoardRevision, card.Id, card.Revision);
         var doing = Assert.Single(s.Cards);
@@ -200,7 +200,7 @@ public sealed class TaskBoardTests : IDisposable
     {
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
-        var s = board.CreateCard(0, "未预授权卡片");
+        var s = board.CreateCard(0, "未预授权卡片", owner: TaskBoardCardOwner.Agent);
         var err = Assert.Throws<DeskError>(() => board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision));
         Assert.Equal("PREAUTH_REQUIRED", err.Code);
 
@@ -230,7 +230,7 @@ public sealed class TaskBoardTests : IDisposable
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
         var s = board.ConfigureAuth(LocalAuth(0));
-        s = board.CreateCard(s.BoardRevision, "正常完成测试");
+        s = board.CreateCard(s.BoardRevision, "正常完成测试", owner: TaskBoardCardOwner.Agent);
         s = board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
         var card = Assert.Single(s.Cards);
         var sid = card.SessionId!;
@@ -274,7 +274,7 @@ public sealed class TaskBoardTests : IDisposable
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
         var s = board.ConfigureAuth(LocalAuth(0));
-        s = board.CreateCard(s.BoardRevision, "异常结束卡片");
+        s = board.CreateCard(s.BoardRevision, "异常结束卡片", owner: TaskBoardCardOwner.Agent);
         s = board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
         var sid = s.Cards[0].SessionId!;
 
@@ -294,7 +294,7 @@ public sealed class TaskBoardTests : IDisposable
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
         var s = board.ConfigureAuth(LocalAuth(0));
-        s = board.CreateCard(s.BoardRevision, "需审批卡片");
+        s = board.CreateCard(s.BoardRevision, "需审批卡片", owner: TaskBoardCardOwner.Agent);
         s = board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
         var sid = s.Cards[0].SessionId!;
 
@@ -360,7 +360,7 @@ public sealed class TaskBoardTests : IDisposable
             if (fail) throw new DeskError(StorageRules.Code);
         }, OpenStorage.Instance, adapter, clock: clock);
         var s = board.ConfigureAuth(LocalAuth(0));
-        s = board.CreateCard(s.BoardRevision, "存储暂停");
+        s = board.CreateCard(s.BoardRevision, "存储暂停", owner: TaskBoardCardOwner.Agent);
         s = board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
         var id = s.Cards[0].SessionId!;
         adapter.Sessions[id] = (11, false, null);
@@ -381,7 +381,7 @@ public sealed class TaskBoardTests : IDisposable
         using (var board = CreateEngine(adapter))
         {
             var s = board.ConfigureAuth(LocalAuth(0));
-            s = board.CreateCard(s.BoardRevision, "重启后转审");
+            s = board.CreateCard(s.BoardRevision, "重启后转审", owner: TaskBoardCardOwner.Agent);
             s = board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
             var session = s.Cards[0].SessionId!;
             adapter.Sessions[session] = (10, false, "完成");
@@ -402,8 +402,8 @@ public sealed class TaskBoardTests : IDisposable
         using (var board = CreateEngine(adapter))
         {
             var s = board.ConfigureAuth(LocalAuth(0, parallel: 2));
-            s = board.CreateCard(s.BoardRevision, "执行中断");
-            s = board.CreateCard(s.BoardRevision, "派发中断");
+            s = board.CreateCard(s.BoardRevision, "执行中断", owner: TaskBoardCardOwner.Agent);
+            s = board.CreateCard(s.BoardRevision, "派发中断", owner: TaskBoardCardOwner.Agent);
             s = board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
             running = s.Cards[0].SessionId!;
             // The application exits after the dispatch mark is durable and before a session is linked.
@@ -434,10 +434,12 @@ public sealed class TaskBoardTests : IDisposable
         var model = new HeldModel();
         await using var t = new TestSession([model]);
         var board = t.Call("taskBoardAuth", new { expectedBoardRevision = 0, modelId = "practice", accessMode = "plan" }, true);
-        board = t.Call("taskBoard", new { action = "createCard", expectedBoardRevision = Rev(board), title = "执行中断" });
-        board = t.Call("taskBoard", new { action = "startCard", expectedBoardRevision = Rev(board),
-            cardId = Card(board).GetProperty("id").GetString(), expectedCardRevision = Card(board).GetProperty("revision").GetInt64() });
-        var session = Card(board).GetProperty("sessionId").GetString()!;
+        // Host R-99 (#380): untrusted workbench page can no longer mutate the board via service channel.
+        Assert.Equal("DENIED", Assert.Throws<DeskError>(() =>
+            t.Call("taskBoard", new { action = "createCard", expectedBoardRevision = Rev(board), title = "禁止写入" })).Code);
+        var created = t.Desk.ActiveTaskBoard.CreateCard(Rev(board), "执行中断", owner: TaskBoardCardOwner.Agent);
+        var started = t.Desk.ActiveTaskBoard.StartCard(created.BoardRevision, created.Cards[0].Id, created.Cards[0].Revision);
+        var session = started.Cards[0].SessionId!;
         await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         // An orderly exit records its own stop. Put back the files of a process that died mid-run.
@@ -505,8 +507,8 @@ public sealed class TaskBoardTests : IDisposable
         var adapter = new FakeAdapter();
         using var board = CreateEngine(adapter);
         var s = board.ConfigureAuth(LocalAuth(0, parallel: 1));
-        s = board.CreateCard(s.BoardRevision, "卡片1");
-        s = board.CreateCard(s.BoardRevision, "卡片2");
+        s = board.CreateCard(s.BoardRevision, "卡片1", owner: TaskBoardCardOwner.Agent);
+        s = board.CreateCard(s.BoardRevision, "卡片2", owner: TaskBoardCardOwner.Agent);
         var c1 = s.Cards[0];
         s = board.StartCard(s.BoardRevision, c1.Id, c1.Revision);
         var sid1 = s.Cards[0].SessionId!;
@@ -523,7 +525,7 @@ public sealed class TaskBoardTests : IDisposable
 
         // Add Card 3 in todo. Human sends follow-up on Card 1 (in review) -> prioritized rework even though doingCount == 1 == parallel!
         // MUST NOT trigger auto-fill for Card 3!
-        afterFill = board.CreateCard(afterFill.BoardRevision, "卡片3");
+        afterFill = board.CreateCard(afterFill.BoardRevision, "卡片3", owner: TaskBoardCardOwner.Agent);
         Assert.True(board.OnHumanFollowUp(sid1));
 
         var afterRework = board.Snapshot();
@@ -562,8 +564,8 @@ public sealed class TaskBoardTests : IDisposable
         var s = gitBoard.ConfigureAuth(LocalAuth(0, parallel: 2, mode: AccessMode.AcceptEdits, projectRoot: repo));
         Assert.Equal(2, s.EffectiveParallel);
 
-        s = gitBoard.CreateCard(s.BoardRevision, "写任务 1");
-        s = gitBoard.CreateCard(s.BoardRevision, "写任务 2");
+        s = gitBoard.CreateCard(s.BoardRevision, "写任务 1", owner: TaskBoardCardOwner.Agent);
+        s = gitBoard.CreateCard(s.BoardRevision, "写任务 2", owner: TaskBoardCardOwner.Agent);
         s = gitBoard.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision);
         s = gitBoard.StartCard(s.BoardRevision, s.Cards[1].Id, s.Cards[1].Revision);
 
@@ -587,8 +589,8 @@ public sealed class TaskBoardTests : IDisposable
         var ns = serialBoard.ConfigureAuth(LocalAuth(0, parallel: 2, mode: AccessMode.AcceptEdits, projectRoot: nonGit));
         Assert.Equal(1, ns.EffectiveParallel);
         Assert.NotNull(ns.SerialDegradeReason);
-        ns = serialBoard.CreateCard(ns.BoardRevision, "串行任务 1");
-        ns = serialBoard.CreateCard(ns.BoardRevision, "串行任务 2");
+        ns = serialBoard.CreateCard(ns.BoardRevision, "串行任务 1", owner: TaskBoardCardOwner.Agent);
+        ns = serialBoard.CreateCard(ns.BoardRevision, "串行任务 2", owner: TaskBoardCardOwner.Agent);
         ns = serialBoard.StartCard(ns.BoardRevision, ns.Cards[0].Id, ns.Cards[0].Revision);
         var full = Assert.Throws<DeskError>(() =>
             serialBoard.StartCard(ns.BoardRevision, ns.Cards[1].Id, ns.Cards[1].Revision));
@@ -638,6 +640,54 @@ public sealed class TaskBoardTests : IDisposable
         Assert.True(snap.Broken);
         Assert.Throws<DeskError>(() => board.CreateCard(0, "不可写入"));
         Assert.Equal(corrupt, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void R99_ThreeStateOwnership_NonAgentZeroSessionZeroQuota_SiblingAgentOnly_AndProjectMismatch()
+    {
+        var projA = Path.Combine(dir, "projA");
+        var projB = Path.Combine(dir, "projB");
+        Directory.CreateDirectory(projA);
+        Directory.CreateDirectory(projB);
+
+        var adapter = new FakeAdapter();
+        using var board = CreateEngine(adapter);
+        var s = board.ConfigureAuth(LocalAuth(0, parallel: 1, projectRoot: projA));
+
+        // 1. Default owner is User; External card holds external owner name.
+        s = board.CreateCard(s.BoardRevision, "私密个人任务");
+        s = board.CreateCard(s.BoardRevision, "等甲方确认", owner: TaskBoardCardOwner.External, externalOwnerName: "王经理");
+        s = board.CreateCard(s.BoardRevision, "Agent开发卡", owner: TaskBoardCardOwner.Agent, projectPath: projA);
+        s = board.CreateCard(s.BoardRevision, "跨项目Agent卡", owner: TaskBoardCardOwner.Agent, projectPath: projB);
+
+        Assert.Equal(TaskBoardCardOwner.User, s.Cards[0].Owner);
+        Assert.Equal(TaskBoardCardOwner.External, s.Cards[1].Owner);
+        Assert.Equal("王经理", s.Cards[1].ExternalOwnerName);
+
+        // 2. Moving User and External cards to Doing opens ZERO sessions and consumes ZERO Agent quota!
+        s = board.MoveCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision, TaskBoardColumn.Doing);
+        s = board.MoveCard(s.BoardRevision, s.Cards[1].Id, s.Cards[1].Revision, TaskBoardColumn.Doing);
+        Assert.Equal(TaskBoardColumn.Doing, s.Cards[0].Column);
+        Assert.Equal(TaskBoardColumn.Doing, s.Cards[1].Column);
+        Assert.Equal(0, adapter.StartedCount);
+        Assert.Equal(0, s.DoingCount);
+
+        // StartCard on non-Agent card is strictly denied.
+        Assert.Throws<DeskError>(() => board.StartCard(s.BoardRevision, s.Cards[0].Id, s.Cards[0].Revision));
+
+        // 3. Project mismatch refuses manual dispatch with PROJECT_MISMATCH.
+        var mm = Assert.Throws<DeskError>(() => board.StartCard(s.BoardRevision, s.Cards[3].Id, s.Cards[3].Revision));
+        Assert.Equal("PROJECT_MISMATCH", mm.Code);
+
+        // 4. Starting matching Agent card succeeds even with 2 non-Agent cards in Doing (effectiveParallel=1),
+        //    and its [Board context] sibling titles contain ONLY unfinished Agent cards (NEVER user/external titles!).
+        s = board.StartCard(s.BoardRevision, s.Cards[2].Id, s.Cards[2].Revision);
+        Assert.Equal(1, adapter.StartedCount);
+        Assert.Equal(1, s.DoingCount);
+        var prompt = Assert.Single(adapter.Prompts);
+        Assert.Contains("跨项目Agent卡", prompt);
+        Assert.DoesNotContain("私密个人任务", prompt);
+        Assert.DoesNotContain("等甲方确认", prompt);
     }
 
     private static void RunGit(string cwd, params string[] args)

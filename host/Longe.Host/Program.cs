@@ -111,6 +111,18 @@ try
             return Results.Json(new WaitingInboxSnapshot(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 0, [], [], false),
                 HostJsonContext.Strict.WaitingInboxSnapshot);
         });
+        empty.MapGet("/api/notifications/settings", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new NotificationSettingsRecord(1, false, false, false, "unknown", null, 0, 0),
+                HostJsonContext.Strict.NotificationSettingsRecord);
+        });
+        empty.MapGet("/api/notifications/poll", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new NotificationPollView(new NotificationSettingsRecord(1, false, false, false, "unknown", null, 0, 0), 0, []),
+                HostJsonContext.Strict.NotificationPollView);
+        });
         empty.MapGet("/api/storage", () => Results.Json(new StorageHealthSnapshot(StorageStatus.Unknown,
             null, null, null, "none", null, false, true, 0, 0, "READ_ONLY"), HostJsonContext.Strict.StorageHealthSnapshot));
         await LocalServer.RunWithPipeAsync(empty, access, shellPipe!, (frame, _) =>
@@ -181,6 +193,10 @@ try
         var (desk,deskLease)=services.BorrowWorkbenchDesk();
         using (deskLease) desk?.WorkbenchModuleChanged(interfaceName,providerKey,isOwn,reason);
     };
+    var notifications = new NotificationCenter(home, TimeProvider.System, storage: health);
+    using var hostTaskBoard = new HostTaskBoard(home, health, services.BorrowWorkbenchDesk, notifications);
+    services.ExternalTaskBoard = hostTaskBoard.Engine;
+    services.TaskCardResolver = hostTaskBoard.FindCard;
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
     rearview.Mark(bootTrail, RearviewWaypoint.HostBoot,
@@ -199,7 +215,8 @@ try
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);
     HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview,
-        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk);
+        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk,
+        hostTaskBoard: hostTaskBoard, notifications: notifications);
 
     if (shellPipe is not null)
     {
@@ -213,12 +230,22 @@ try
                 ? folderEl.GetString() ?? ""
                 : "";
         });
+        notifications.BindShellSender(async (notif, token) =>
+        {
+            var result = await activePipe.RequestAsync("notify.send",
+                new NotifySendPayload(notif.Id, notif.Title, notif.Body, notif.ClickTarget), token);
+            return result.ValueKind == JsonValueKind.Object &&
+                result.TryGetProperty("permission", out var permEl) &&
+                permEl.ValueKind == JsonValueKind.String
+                ? permEl.GetString()
+                : null;
+        });
     }
 
     if (shellPipe is not null)
     {
         await LocalServer.RunWithPipeAsync(app, access, shellPipe, (frame, _) =>
-            HandleControlRequestAsync(frame, access, center, services, terminals, lifecycle),
+            HandleControlRequestAsync(frame, access, center, services, terminals, lifecycle, hostTaskBoard),
             lifecycleSignals, () => serverStarted = true);
     }
     else
@@ -259,7 +286,8 @@ static Task<object?> HandleControlRequestAsync(
     ApplicationCenter? center,
     BuiltinServices? services,
     TerminalHub? terminals,
-    HostLifecycleLog? lifecycle = null)
+    HostLifecycleLog? lifecycle = null,
+    HostTaskBoard? hostTaskBoard = null)
 {
     switch (frame.Method)
     {
@@ -282,7 +310,8 @@ static Task<object?> HandleControlRequestAsync(
             var activeTerms = terminals.ActiveTerminals()
                 .Select(t => new ActiveTerminalPayload(t.Id, t.Shell, t.Folder, t.Workspace))
                 .ToArray();
-            var inbox = WaitingInboxRoutes.BuildSnapshot(center, services.BorrowWorkbenchDesk);
+            var inbox = WaitingInboxRoutes.BuildSnapshot(center, services.BorrowWorkbenchDesk,
+                hostBoardSource: hostTaskBoard != null ? hostTaskBoard.CollectForWaitingInbox : null);
             var waitingPipe = inbox.Items
                 .Select(i => new WaitingPipeItemPayload(i.Id, i.Kind, i.CategoryLabel, i.SourceLabel, i.TargetId, i.ExpiresAtMs))
                 .ToArray();
