@@ -51,7 +51,7 @@ python3 -B build/review-m3.py --legacy ../longe-legacy --xp ../xnoetic-platform
 
 ## XP 公开教程的许可
 
-XP 站点 `docs.xnoetic.com/xnoetic-platform/` 可以公开阅读。仓库是私有的，没有许可文件，页面也没有写再分发范围。按 #39，授权不清的资源单列，核清前不随包分发。已作为[待裁定第 8 项](../semantics/workbench/open-questions.md#m3-待裁定事项)交给所有者。
+XP 站点 `x-platform.xnoetic.com` 可以公开阅读。仓库是私有的，没有许可文件，页面也没有写再分发范围。按 #39，授权不清的资源单列，核清前不随包分发。已作为[待裁定第 8 项](../semantics/workbench/open-questions.md#m3-待裁定事项)交给所有者。
 
 | 清单 | 内容 | 现在 |
 | --- | --- | --- |

@@ -106,7 +106,7 @@ def build(legacy: Path, xp: Path) -> dict:
         "legacy": {"repository": "xnoetic/longe-legacy", "commit": LEGACY_COMMIT, "license": "MIT",
                    "files": blobs(legacy, LEGACY_COMMIT, LEGACY_FILES)},
         "xp": {"repository": "xnoetic/xnoetic-platform", "commit": XP_COMMIT,
-               "site": "https://docs.xnoetic.com/xnoetic-platform/",
+               "site": "https://x-platform.xnoetic.com/",
                "license": None, "redistribution": "unclear",
                "packable": [],
                "published": blobs(xp, XP_COMMIT, XP_PUBLISHED),

@@ -140,4 +140,4 @@ Lauren Tan（[@poteto 提交的 PR #73](https://github.com/cursor/plugins/pull/7
 
 Kent Beck 的 [Canon TDD](https://newsletter.kentbeck.com/p/canon-tdd)（2023-12-11）先列情境，每次挑一条变成可运行检查，保持先前行为，再按需整理。[Cucumber 项目的 Gherkin 参考](https://cucumber.io/docs/gherkin/reference/)将初始条件、动作和可观察结果分开，执行还需有对应步骤。
 
-**在 Longe**，先挑足以区分正确与错误做法的一条，再补相邻拒绝和回归。把关闭窗口写成取消、把刷新写成重试，应该各有样例会失败。按[项目约定](https://github.com/xnoetic/longe/blob/main/AGENTS.md)和 [XP 语义包](https://docs.xnoetic.com/xnoetic-platform/#/method/semantic-package)（项目基线 `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04`）保留编号、待裁定与形式化边界。人决定哪种行为有意义，Agent 负责把这个选择变成可以重复检验的输入和证据。
+**在 Longe**，先挑足以区分正确与错误做法的一条，再补相邻拒绝和回归。把关闭窗口写成取消、把刷新写成重试，应该各有样例会失败。按[项目约定](https://github.com/xnoetic/longe/blob/main/AGENTS.md)和 [XP 语义包](https://x-platform.xnoetic.com/method/semantic-package)（项目基线 `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04`）保留编号、待裁定与形式化边界。人决定哪种行为有意义，Agent 负责把这个选择变成可以重复检验的输入和证据。
