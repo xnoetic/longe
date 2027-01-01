@@ -1102,6 +1102,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     closeTransientOverlays()
     sideVersion=''
     ledger.applySnapshot([],{reason:'reset'})
+    clearGeneratedUi()
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()

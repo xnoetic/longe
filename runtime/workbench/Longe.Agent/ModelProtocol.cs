@@ -98,7 +98,7 @@ internal static class Contracts
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
         ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false,
         bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,bool generatedUi=false)
     {
         string[] raw=[
             ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
@@ -111,6 +111,8 @@ internal static class Contracts
             ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
             ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
             ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
+            ..generatedUi && executor=="longe" && dialogue && stage==Stage.Answer && method==null && project?.Mode!=AccessMode.Plan
+                ? new[]{GeneratedUiTools.Guide,GeneratedUiTools.Draw} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && memoryTools ? new[]{
                 Longe.Agent.Memory.DesktopMemoryTools.SaveMemory,
                 Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory,
@@ -136,7 +138,7 @@ internal static class Contracts
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
         bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe",
         ProjectPlanRecord? activePlan=null,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,bool generatedUi=false)
     {
         var mode=stage switch
         {
@@ -157,6 +159,8 @@ internal static class Contracts
         if (activeDialogue)
             policy=policy.Replace("缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。",
                 "先自行查证现状；遇到真正影响外观、行为或取舍的意图歧义时，不要输出残缺猜想，直接调用 ask_user 发起选择题访谈（给出 2–4 个具体候选、每项附反例并标出推荐项）。");
+        if (generatedUi && executor=="longe" && activeDialogue && stage==Stage.Answer && method==null && project?.Mode!=AccessMode.Plan)
+            policy+="\n"+GeneratedUiTools.Instruction;
         if (webTools && activeDialogue && method==null && executor=="longe") policy+="\n"+WebTools.Guide;
         if (activeDialogue && executor=="longe" && (calendarReminderTool || calendarJournalTool))
         {

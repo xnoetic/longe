@@ -13,6 +13,7 @@
     <EmbeddedResource Include="../../../.agents/skills/longe-verify-result/SKILL.md" LogicalName="skills/longe-verify-result/SKILL.md" />
     <!-- D-30. Provider templates copied from longe-legacy 7d9f6a6. -->
     <EmbeddedResource Include="GeneratedUi/catalog.json" LogicalName="ui/catalog.json" />
+    <EmbeddedResource Include="GeneratedUi/samples.json" LogicalName="ui/samples.json" />
     <EmbeddedResource Include="GeneratedUi/guide.md" LogicalName="ui/guide.md" />
     <EmbeddedResource Include="Llm/provider-templates.json" LogicalName="llm/provider-templates.json" />
   </ItemGroup>
