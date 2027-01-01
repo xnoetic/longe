@@ -13,7 +13,8 @@ public static class AgUiProtocolConstants
     public const string SupportedProtocolVersion = "1.0";
     public const string ProtocolVersionHeader = "X-AG-UI-Protocol-Version";
     public const string TurnRequestIdPrefix = "agui:";
-    public const string ResumeRequestIdPrefix = "agui-iv:";
+    // R-15: one session-wide run id namespace, including cancellation and resume.
+    public const string ResumeRequestIdPrefix = TurnRequestIdPrefix;
     public const string ToolSummaryActivityType = "longe.tool.summary.v1";
     public const string BaiciCardActivityType = "longe.baici.v1";
     public const string SubagentProgressActivityType = "longe.subagent.progress.v1";
@@ -119,7 +120,8 @@ public static class AgUiCanonicalFingerprint
         string runId,
         string userText,
         string modelAlias,
-        IReadOnlyList<string>? selectedSkillIds) =>
+        IReadOnlyList<string>? selectedSkillIds,
+        long? expectedSeq = null) =>
         CoreDigest.ObjectSha256(new
         {
             kind = "agui_turn_v1",
@@ -130,7 +132,8 @@ public static class AgUiCanonicalFingerprint
             runId = runId.Trim(),
             userText,
             modelAlias,
-            selectedSkillIds = selectedSkillIds ?? []
+            selectedSkillIds = selectedSkillIds ?? [],
+            expectedSeq
         });
 
     public static string ComputeResumeFingerprint(
@@ -143,7 +146,8 @@ public static class AgUiCanonicalFingerprint
         string status,
         IReadOnlyList<string> selectedOptions,
         string freeText,
-        string modelAlias) =>
+        string modelAlias,
+        long? expectedSeq = null) =>
         CoreDigest.ObjectSha256(new
         {
             kind = "agui_resume_v1",
@@ -156,7 +160,8 @@ public static class AgUiCanonicalFingerprint
             status = status.Trim().ToLowerInvariant(),
             selectedOptions,
             freeText,
-            modelAlias
+            modelAlias,
+            expectedSeq
         });
 }
 
