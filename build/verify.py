@@ -307,7 +307,7 @@ def formal():
     # Host F-12 (D-99), M15 #330 (R-77..R-81), M15 #331 (R-82..R-86, D-118, D-119), and M15 #340 (R-95..R-97).
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 727),
                                 ("app-network-vectors.json", "AppNetworkFormalVectorTests", 92),
-                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 51),
+                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 57),
                                 ("external-publish-vectors.json", "ExternalPublishFormalVectorTests", 65),
                                 ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
