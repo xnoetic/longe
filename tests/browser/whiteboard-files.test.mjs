@@ -42,6 +42,19 @@ test('a Word document shows its headings, lists, table and picture', async () =>
   assert.ok(seen.text.includes('报名地址') && !seen.html.includes('example.invalid') && !seen.html.includes('href'))
 })
 
+test('R-7: a nested list returns to the same outer list', async () => {
+  const point = (name, level) => line(name, `<w:pPr><w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr></w:pPr>`)
+  const data = zip(word(point('准备', 0) + point('借场地', 1) + point('开始', 0)))
+  const seen = await look('步骤.docx', data)
+  assert.ok(seen.html.includes('<ul><li>准备<ul><li>借场地</li></ul></li><li>开始</li></ul>'), seen.html)
+})
+
+test('R-7: workbook values retain long numbers, small percentages and midnight', async () => {
+  const sheet = '<row r="1"><c r="A1"><v>1234567890123</v></c><c r="B1" s="2"><v>0.0000123</v></c><c r="C1" s="4"><v>0</v></c></row>'
+  await look('数值.xlsx', workbook([['一月', sheet]]))
+  assert.deepEqual(await page.locator('#here td').allTextContents(), ['1234567890123', '0.00123%', '00:00'])
+})
+
 test('a workbook shows dates, times, percentages and its visible sheets', async () => {
   const first = `<row r="1">${words('A1', '日子')}${words('B1', '到场')}</row><row r="2"><c r="A2" s="1"><v>46388</v></c><c r="B2" s="2"><v>0.25</v></c></row>
     <row r="3"><c r="A3" s="3"><v>46387.9999999</v></c><c r="B3" s="4"><v>0.7083333</v></c></row>`
@@ -64,6 +77,10 @@ test('slides come in the order of the presentation, with their notes', async () 
 })
 
 test('text files: separators, quotes and old encodings', async () => {
+  await look('型号.csv', '屏幕 15";2\r\n"带""引号";3')
+  assert.deepEqual(await page.locator('#here td').allTextContents(), ['屏幕 15"', '2', '带"引号', '3'])
+  await look('引号.csv', '名称,"甲;乙;丙"\n北京,上海')
+  assert.deepEqual(await page.locator('#here td').allTextContents(), ['名称', '甲;乙;丙', '北京', '上海'])
   const commas = await look('数据.csv', '名称,说明\n"甲,乙","第一行\n第二行"\n')
   assert.ok(commas.text.includes('甲,乙') && commas.text.includes('第一行\n第二行'))
   assert.equal((await look('分号.csv', 'a;b;c\n1;2;3\n')).html.match(/<td/g).length, 6)

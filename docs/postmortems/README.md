@@ -28,6 +28,7 @@
 ### 思维白板
 
 - [378-whiteboard-lost-boards.md](378-whiteboard-lost-boards.md) — 长白板读不回来，示例随后盖掉了它（PR #378）
+- [391-whiteboard-table-editing.md](391-whiteboard-table-editing.md) — 编辑中删列后，白板已经存成两列，画面还留着三列（PR #391）
 
 ### 案头
 
