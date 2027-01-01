@@ -336,6 +336,28 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
     assert.fail('Turn did not settle for: ' + text)
   }
 
+  // D-130, R-67. Exercise the actual Host / worker boundary before any manual grant.
+  const app = 'ai.longe.shiye'
+  const scope = { app, containerId: msId }
+  mockModel.plan.nextTools = [
+    { name: 'list_app_containers', args: { app } },
+    { name: 'read_app_container', args: scope },
+    { name: 'search_app_container', args: { ...scope, query: '春山' } },
+    { name: 'read_app_item', args: { ...scope, itemId: vol1Id, start: 0, end: 12 } }
+  ]
+  let bundled = []
+  mockModel.plan.reply = messages => {
+    bundled = messages.map(m => JSON.parse(m.content))
+    return '春山出现在第一卷。'
+  }
+  await sendMessage('我在拾页写的山居新编里哪一卷提到了春山？')
+  assert.equal(bundled.length, 4)
+  assert.ok(bundled[0].containers.some(c => c.id === msId))
+  assert.ok(bundled[1].items.some(i => i.id === vol1Id))
+  assert.ok(bundled[2].hits.some(h => h.itemId === vol1Id))
+  assert.equal(bundled[3].itemId, vol1Id)
+  assert.match(bundled[3].body, /春山/)
+
   // Grant read-only on manuscript to fetch volume digest via Agent.
   await press(page, desk.locator('#add'))
   await press(page, desk.getByText('授权外部资料…', { exact: true }))
