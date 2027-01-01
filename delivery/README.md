@@ -26,7 +26,8 @@
 | OpenCode Go | macOS 钥匙串或 Linux Secret Service（系统 secret-tool 与用户会话总线）、账号已用额度与核准的模型 | 仅由用户主动检查和授权。没有本机安全存储时只提供离线练习。Linux 原生工具与真实服务待实机验证。 |
 | 桌面外壳（`Longe.app`，macOS） | `desktop/macos/`（Swift/AppKit + WKWebView）、双匿名管道、正式档案（`~/Library/Application Support/Longe/`） | 原生薄外壳，Bundle ID `ai.longe.desktop`，最低声明 `macOS 14.0`（低版本如实标未验证），零 JIT entitlements，托管程序集放 `Resources/runtime/`，`Helpers/longe-host` 保留最小 `allow-jit` 并兼容 D-99 工作进程启动。 |
 | 桌面更新源（Sparkle 2） | 新子域名 `longe-updates.xnoetic.com` 上的公开 R2 桶、Sparkle ≥ 2.9.6（`SUVerifyUpdateBeforeExtraction`、`SURequireSignedFeed`、`SUEnableSystemProfiling=false`） | 由 `deploy/macos/generate_appcast.py` 机械检查契约版本/试验接口变化并写入 `sparkle:minimumAutoupdateVersion`。公开上传、公网部署与正式证书签名须按 D-21 另行授权；演练仅在 `127.0.0.1` 完成。 |
-| Worker AG-UI 1.0 入口（可选） | `Longe.Worker`、`LongeWorker:AgUi:Enabled=true`、专用只读会话（`agUiReadOnly=true`）与原有数据面鉴权 | 默认关闭（未开启时返回 `503 AGUI_DISABLED`）。开启后在 `POST /v1/ag-ui` 复用既有租户/账号/客户端隔离、幂等回执与只读企业工具范围（首批仅限企业只读工具与 `ask_user`，不包含写操作、确认卡批准、个人 MCP、个人记忆或例行任务）。 |
+| Worker AG-UI 1.0 入口（可选） | `Longe.Worker`、`LongeWorker:AgUi:Enabled=true`、可选 `AllowBaiciActivity`、专用只读会话（`agUiReadOnly=true`）与原有数据面鉴权 | 默认关闭（未开启时返回 `503 AGUI_DISABLED`）。开启后在 `POST /v1/ag-ui`、`GET /v1/ag-ui/runs/{threadId}/{runId}` 与 `POST /v1/ag-ui/runs/{threadId}/{runId}/stop` 复用既有租户/账号/客户端隔离、幂等回执与只读企业工具范围（首批仅限企业只读工具与 `ask_user`，不包含写操作、确认卡批准、个人 MCP、个人记忆或例行任务）。关闭后原有嵌入页与回执仍可用，重启不重放旧动作。详见 [AG-UI 接入手册](../docs/ag-ui-handbook.md)。 |
+| 工作台外部 AG-UI 消费与多 Agent 进度投影 | `Longe.Agent`（`ExternalAgUiConsumer`、`LeadAgUiProgressProjection`）、Port 6 受信操作白名单与 `Longe.Agent.Core.AgUi` | 仅受信表面可登记/撤回外部 AG-UI 1.0 端点并逐次确认选中文本外发（零本机副作用、零自动重试）；受信 Longe 来源白瓷卡片（`longe.baici.v1`）过锁定 27 组件校验挂载，其余退回纯文字；多 Agent 进度按 `(threadId, runId, subagentRunId)` 归属并屏蔽迟到事件。本机调试可用 `./lg data seed agui` 与 `./lg why agui`。 |
 
 ## 对 XP 第 ⑨ 项的显式偏离记录（D-103 §9 #8）
 

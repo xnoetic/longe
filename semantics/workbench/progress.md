@@ -24,7 +24,7 @@
 | F-17 | 验收通过 | M15、#339 第 2 部分：工作台 `typeset_manuscript` 工具（复用 Host 按文件代发链）、双重授权门禁（书稿写入授权 + 每份书稿试排同意）、一轮 20 次上限与频率限制尊重、轨迹逐次可见且可随时停止、待决差异卡接受后自动唤醒复试、缺登录/缺同意原处受信按钮与依据仅记格式版本号不写正文；已通过 Lean 328 向量回放、`ManuscriptTypesetAgentTests` 与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 与真实在线模型未验证）。 |
 | F-18 | 验收通过 | M15、#340、#341：书稿发布红线（M15-13），Agent 绝无对外发布工具也无一次性发布许可，即便完全访问档位叠加读写授权与试排同意、已通过试排的书稿同样发不出去，回执仅存拾页不写会话轨迹；已通过 `ExternalPublish.lean` 形式化证明、`ManuscriptTypesetAgentTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`，macOS arm64；真实在线模型、线上 `dengxia.ai` 与 Linux/Windows 实机未验证）。 |
 | F-19 | 提出 | 用公开的白瓷组件在 Longe Agent 的回答里显示一次性界面。 |
-| F-20 | 提出 | M17（#398）：已定义工作台消费外部 AG-UI（S-103）、AG-UI 白瓷完整卡片与文字回退（S-104）、多 Agent 进度归属（S-105）规则与待裁定项 36、37，待 #399、#404 至 #407 实现与验收。 |
+| F-20 | 已实现 | M17（#398、#399、#404–#407）：工作台受限消费外部 AG-UI（`ExternalAgUiConsumer` + Port 6 受信门禁）、白瓷 `longe.baici.v1` 锁定 27 组件校验/回退/6 字段零回传与多 Agent `(threadId, runId, subagentRunId)` 迟到事件隔离及真实 `LeadCoordinatorService` 投影已在本机 macOS arm64 通过单测与真实 Chromium 验收。待裁定项 #36（外发范围）与 #37（第三方白瓷来源）尚未定稿，真实第三方线上服务未实测，阶段暂记「已实现」。 |
 
 ## 场景
 
@@ -121,6 +121,6 @@
 | S-100 | 进行中 | 接入对话绘制、本地交互和回看。 |
 | S-101 | 进行中 | 限制为一次修正，失败保留文字。 |
 | S-102 | 进行中 | 按钮只填草稿，发送由用户决定。 |
-| S-103 | 未开始 | #398 已定义外部 AG-UI 受限交接与零本机副作用判据（R-69），待 #399、#404 实现与验收。 |
-| S-104 | 未开始 | #398 已定义白瓷 `longe.baici.v1` 卡片校验、纯文字回退与表单零回传判据（R-70），待 #405 实现与验收。 |
-| S-105 | 未开始 | #398 已定义多 Agent `(threadId, runId, subagentRunId)` 归属与迟到事件隔离判据（R-71），待 #406 实现与验收。 |
+| S-103 | 完成 | #404：Lean 外部交接与零副作用证明、`ExternalAgUiConsumerTests`（含 Port 6 受信边界）及 `workbench-external-ag-ui.test.mjs` 真实 Chromium 验收通过；外发范围待裁定 #36 暂按逐次确认选中文本收紧，真实第三方线上服务未实测。 |
+| S-104 | 完成 | #405：`AgUiBaiciContractTests`、`AgUiBaiciDeliveryTests`、`ExternalAgUiConsumerTests` 及 `ag-ui-baici.test.mjs` 真实 Chromium 6 字段零回传与负对照通过；第三方白瓷来源待裁定 #37 暂限受信 Longe 源，桌面内建 `draw_ui` 未变动。 |
+| S-105 | 完成 | #406：`AgUiSubagentProgressTests` 四组并发/迟到/脱敏/无归属回退矩阵与 `LeadAgUiProgressTests` 真实 `LeadCoordinatorService` 投影及原子级联停机回执对拍通过；Worker 分布式多 Agent 路径尚不存在、以合成事件对拍。 |
