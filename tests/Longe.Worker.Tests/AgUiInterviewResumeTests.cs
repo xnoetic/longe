@@ -246,7 +246,7 @@ public sealed class AgUiInterviewResumeTests
         }))
         {
             Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
-            Assert.Contains("AGUI_MULTI_INTERRUPT_FORBIDDEN", await r.Content.ReadAsStringAsync());
+            Assert.Contains("MULTI_INTERRUPT_UNSUPPORTED", await r.Content.ReadAsStringAsync());
         }
 
         // 2. Mixed new user message in messages rejected

@@ -38,6 +38,7 @@ public sealed record AgUiMessage(
             {
                 if (part.ValueKind == JsonValueKind.Object &&
                     part.TryGetProperty("type", out var t) &&
+                    t.ValueKind == JsonValueKind.String &&
                     string.Equals(t.GetString(), "text", StringComparison.OrdinalIgnoreCase) &&
                     part.TryGetProperty("text", out var txt) &&
                     txt.ValueKind == JsonValueKind.String)
@@ -62,7 +63,8 @@ public sealed record AgUiMessage(
         {
             if (part.ValueKind != JsonValueKind.Object ||
                 !part.TryGetProperty("type", out var t) ||
-                !string.Equals(t.GetString(), "text", StringComparison.OrdinalIgnoreCase))
+                t.ValueKind != JsonValueKind.String || !string.Equals(t.GetString(), "text", StringComparison.OrdinalIgnoreCase) ||
+                !part.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
             {
                 return true;
             }
@@ -87,7 +89,8 @@ public sealed record AgUiRunAgentInput(
     JsonElement? Context = null,
     JsonElement? ForwardedProps = null,
     JsonElement? Resume = null,
-    string? ParentRunId = null)
+    string? ParentRunId = null,
+    string? ProtocolVersion = null)
 {
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; init; }
@@ -232,14 +235,8 @@ public static class AgUiHistoryPrefixVerifier
         }
 
         var prefixCount = visible.Count - 1;
-        // Client may send EITHER:
-        // (a) only the single new user turn (delta-style thin client, prefixCount == 0 when authoritativeHistory is non-empty?
-        //     Wait: per R-15 §2, if client sends history prefix, it MUST match authoritativeHistory; even if client sends
-        //     only the new turn OR full history, let's distinguish:
-        //     - If prefixCount == 0 and authoritativeHistory.Count > 0: only allowed when client explicitly omits prior turns?
-        //     NO! R-15 §2 specifically says: "若 `messages` 携带历史前缀，与服务端该会话已落盘的可见历史不一致（例如伪造、篡改或跨会话拼接）时，必须拒绝受理，不信任客户端改写的历史".
-        //     So prefixCount == 0 is allowed (thin client sending only the new user message), OR prefixCount == authoritativeHistory.Count with exact role+text match;
-        //     any non-empty prefix that differs in length, role, or content is rejected as AGUI_HISTORY_MISMATCH!
+        // R-15: a thin client can send only the new message. A supplied prefix
+        // must describe the complete visible history in order, with unchanged text.
         if (prefixCount > 0)
         {
             if (prefixCount != authoritativeHistory.Count)

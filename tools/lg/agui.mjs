@@ -106,7 +106,7 @@ export function explainAgUi(topic = null) {
     ],
     requirements: [
       '必须显式将 LongeWorker:AgUi:Enabled 设为 true，否则统一返回 503 AGUI_DISABLED。',
-      '请求头须声明 X-AG-UI-Protocol-Version: 1.0，且目标会话须由 POST /v1/sessions 创建并标记 agUiReadOnly: true。',
+      '请求体须在顶层声明 protocolVersion 为 "1.0"，且目标会话须由 POST /v1/sessions 创建并标记 agUiReadOnly: true。',
       '首批仅允许企业只读工具与 ask_user，禁止业务写操作、确认卡批准、个人 MCP、个人记忆、例行任务、前端工具与共享 state。',
       '关闭入口后原嵌入工作台与 GET /v1/sessions/{id} 仍可查回旧回执；重新启用绝不自动重放旧动作。'
     ],

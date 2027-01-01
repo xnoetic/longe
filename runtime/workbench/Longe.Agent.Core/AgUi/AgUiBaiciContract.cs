@@ -31,8 +31,6 @@ public static class AgUiBaiciContract
     public const string CanonicalCatalogId = "https://longe.io/ui/baici/1.0";
     public const string UpstreamCatalogId = "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json";
     public const int MaxPayloadBytes = 32 * 1024;
-    public const string InlineBlockOpen = "<!--longe-baici-v1:";
-    public const string InlineBlockClose = "-->";
 
     /// <summary>Exact 27-component allowlist from xnoetic/longe-ui@992aaaf (aligned with PR #394).</summary>
     public static readonly IReadOnlySet<string> AllowedComponents = new[]
@@ -54,29 +52,6 @@ public static class AgUiBaiciContract
     {
         "url", "href", "fetch", "api", "endpoint", "tool", "toolCall", "command", "approval", "decisionId", "script", "onClick"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Extracts an optional inline Baici card envelope from a completed Worker assistant answer,
-    /// always preserving the readable plain-text portion verbatim.
-    /// </summary>
-    public static (string PlainText, string? CardJson) SplitInlineCard(string rawAnswer)
-    {
-        if (string.IsNullOrEmpty(rawAnswer))
-            return (string.Empty, null);
-
-        var start = rawAnswer.IndexOf(InlineBlockOpen, StringComparison.Ordinal);
-        if (start < 0)
-            return (rawAnswer, null);
-
-        var jsonStart = start + InlineBlockOpen.Length;
-        var end = rawAnswer.IndexOf(InlineBlockClose, jsonStart, StringComparison.Ordinal);
-        if (end < 0)
-            return (rawAnswer, null);
-
-        var cardJson = rawAnswer[jsonStart..end].Trim();
-        var plain = (rawAnswer[..start] + rawAnswer[(end + InlineBlockClose.Length)..]).Trim();
-        return (plain, cardJson);
-    }
 
     /// <summary>
     /// Validates a complete Baici card snapshot for AG-UI 1.0 delivery or Workbench rendering (R-18, R-70).
@@ -133,8 +108,8 @@ public static class AgUiBaiciContract
                 return new(false, "BAICI_UNSUPPORTED_VERSION", "白瓷卡片版本必须为 1.0。");
             }
 
-            if (root.TryGetProperty("catalogCommit", out var commitEl) && commitEl.ValueKind == JsonValueKind.String &&
-                !string.Equals(commitEl.GetString(), PinnedCatalogCommit, StringComparison.Ordinal))
+            if (root.TryGetProperty("catalogCommit", out var commitEl) &&
+                (commitEl.ValueKind != JsonValueKind.String || commitEl.GetString() != PinnedCatalogCommit))
             {
                 return new(false, "BAICI_UNPINNED_COMMIT", "白瓷卡片声明的 catalogCommit 与锁定基线不一致。");
             }
@@ -179,6 +154,10 @@ public static class AgUiBaiciContract
                 }
             }
 
+            // R-18: use the same complete shape, reference, binding and expression checks
+            // as the desktop renderer. The catalog is embedded and never resolved via HTTP.
+            if (!GeneratedUiValidator.TryValidate(root, out _, out var issue))
+                return new(false, "BAICI_INVALID_SURFACE", issue);
             return new(true, null, null, surfaceId, catalogId, count);
         }
     }

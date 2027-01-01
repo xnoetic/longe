@@ -1895,8 +1895,16 @@ public sealed class WorkerSessionService(
             int inputTokens,
             int outputTokens,
             long textRevision,
-            IReadOnlyList<ScreeningMatch>? phishingWarnings = null)
+            IReadOnlyList<ScreeningMatch>? phishingWarnings = null,
+            string? baici = null)
         {
+            // R-18. Only the receipt may contain a validated, separately supplied surface.
+            // No card text is appended to model history or the editable conversation.
+            string? validatedSurface = null;
+            if (session.AgUiReadOnly && agUiOptions.AllowBaiciActivity && !string.IsNullOrWhiteSpace(text) &&
+                !string.IsNullOrEmpty(baici) && AgUiBaiciContract.ValidateCard(true, true, baici).Valid &&
+                CredentialPhishingScreener.ScreenInbound(baici).Severity == ScreeningSeverity.Allow)
+                validatedSurface = baici;
             object? warningPayload = phishingWarnings is { Count: > 0 }
                 ? new
                 {
@@ -1934,6 +1942,7 @@ public sealed class WorkerSessionService(
                     requestId,
                     status = "completed",
                     assistantText = text,
+                    baici = validatedSurface,
                     finalSeq = committed[1].Seq,
                     assistantSeq = committed[0].Seq,
                     profileRevision = textRevision,
@@ -2337,7 +2346,7 @@ public sealed class WorkerSessionService(
                             toolName: null,
                             taskId: taskId).ConfigureAwait(false);
                     }
-                    await CompleteAsync(response.Text, response.Usage.InputTokens, response.Usage.OutputTokens, effectiveTextRev, turnAssistantWarnings).ConfigureAwait(false);
+                    await CompleteAsync(response.Text, response.Usage.InputTokens, response.Usage.OutputTokens, effectiveTextRev, turnAssistantWarnings, response.Baici).ConfigureAwait(false);
                     return;
                 }
 

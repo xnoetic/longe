@@ -62,6 +62,8 @@
 
 ### Workbench / Agent
 
+- [414-agui-handoff.md](414-agui-handoff.md) — 工作台外部交接没有接通真实宿主
+
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）
@@ -87,6 +89,11 @@
 - [294-continue-draft-attachments.md](294-continue-draft-attachments.md) — 点击「继续」会带上未发送的草稿附件（PR #294）
 
 ### Worker
+
+- [410-agui-admission.md](410-agui-admission.md) — 无效版本受理和断线后文本缺失
+- [412-agui-receipts.md](412-agui-receipts.md) — 访谈问题过早消费、续答重试与停止归属
+- [413-agui-interop.md](413-agui-interop.md) — 客户端没有真正走完续答与恢复
+- [415-agui-baici.md](415-agui-baici.md) — 从回答正文误提取卡片与可见历史不一致
 
 - [371-worker-a11-script-race.md](371-worker-a11-script-race.md) — A-11 的外部回合抢先取走无效标签工具调用（#294、#295）
 

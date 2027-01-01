@@ -109,6 +109,16 @@ Accept: text/event-stream
 - `longe.baici.v1` 只用于展示。获准的 Longe 来源、约定目录与版本、完整回答、通过本地校验的卡片缺一不可。渲染失败就显示文字。表单值留在本地，点击仅准备可改的空草稿，发送由用户决定。
 - `longe.subagent.progress.v1` 的进度按 `(threadId, runId, subagentRunId)` 归属。缺少子调用号时只显示普通进度。已有完成回执的子任务在父任务停止后仍显示完成。此项另有合成事件与本地协调器测试，未核实分布式生产运行。
 
+### 白瓷接入示例
+
+启用 Worker 的 `AgUi:AllowBaiciActivity`。业务页要先核实连接的是获准的 Longe 来源，在 `forwardedProps.longe.clientCapabilities.baici` 填入固定目录版本 `992aaaf6b4542a2bcf3d6b24891e268548a151b3`。没有匹配的目录时照常读取文字。
+
+模型适配器在完整 JSON 响应中把单条 A2UI 消息放在独立的 `baici` 字段，普通回答仍放在 `text` 或 `chunks`。NDJSON 只接受最后一帧上的完整描述。不要把卡片埋进文本、工具结果或 HTML 注释。服务校验通过后，活动的 `content` 带 `catalogId`、`catalogCommit`、`surface` 和 `fallbackText`。目录地址只是标识，客户端不下载远程组件。
+
+业务页面可随应用打包 Worker 的 [白瓷渲染器](../runtime/worker/Longe.Worker/wwwroot/baici.generated.js) 和[挂载模块](../runtime/worker/Longe.Worker/wwwroot/ag-ui-baici.js)，按先后顺序加载。只在来源和完成态都已核对后挂载，换会话或撤权时销毁。宿主自己核对当前会话、草稿及附件，绝不能用远端自报的字段判定信任。见[浏览器样例](../tests/browser/ag-ui-baici.test.mjs)。
+
+桌面工作台的「交给外部 Agent」只允许本机回环服务，逐次确认选中文字。外部回答按文字展示。网络接收已停止与远端确认停止分别显示，不能凭断线认定远端已停。
+
 ## 6. 本机关闭和重开演练
 
 1. 保存一个已完成运行的会话号、运行号、任务号、`finalSeq` 和合成答复。保持原 SQLite 库及账户配置不变。
