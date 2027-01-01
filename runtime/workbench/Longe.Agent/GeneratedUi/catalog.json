@@ -1,0 +1,1456 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
+  "protocolVersion": "1.0",
+  "catalogId": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
+  "title": "白瓷 · Longe UI",
+  "components": {
+    "Column": {
+      "type": "object",
+      "description": "从上到下排几块内容",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Column"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "gap": {
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "Row": {
+      "type": "object",
+      "description": "横着排几块，放不下自动换行；几个数字、几个按钮、几个输入并排时用",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Row"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "gap": {
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ]
+        },
+        "align": {
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "between"
+          ]
+        },
+        "grow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "Grid": {
+      "type": "object",
+      "description": "一组同样大小的格子，例如几个方案、几个人",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Grid"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList"
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "children"
+      ],
+      "additionalProperties": false
+    },
+    "Card": {
+      "type": "object",
+      "description": "一块内容加个小标题；并排时中间会刻一道缝",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Card"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "title": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "child": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "child"
+      ],
+      "additionalProperties": false
+    },
+    "Tabs": {
+      "type": "object",
+      "description": "同一处切换几页内容，例如按天、按类别",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Tabs"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "tabs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "child": {
+                "$ref": "common_types.json#/$defs/ComponentId"
+              }
+            },
+            "required": [
+              "title",
+              "child"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "tabs"
+      ],
+      "additionalProperties": false
+    },
+    "Divider": {
+      "type": "object",
+      "description": "分隔线",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Divider"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        }
+      },
+      "required": [
+        "id",
+        "component"
+      ],
+      "additionalProperties": false
+    },
+    "Text": {
+      "type": "object",
+      "description": "一段文字或标题",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Text"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "text": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "enum": [
+            "title",
+            "heading",
+            "body",
+            "caption"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Tag": {
+      "type": "object",
+      "description": "一两个词的状态或分类",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Tag"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "text": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Notice": {
+      "type": "object",
+      "description": "要人注意的一句话：提醒、结论、警告",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Notice"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "text": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Fields": {
+      "type": "object",
+      "description": "一个对象的几项资料：名称对内容",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Fields"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "$ref": "common_types.json#/$defs/DynamicString"
+              },
+              "value": {
+                "$ref": "common_types.json#/$defs/DynamicValue"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "Stat": {
+      "type": "object",
+      "description": "一个要突出的数字；整张界面最要紧的那一个加 main:true，会画成一排转鼓，改了数会滚过去",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Stat"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "note": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "$ref": "#/$defs/Tone"
+        },
+        "main": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Progress": {
+      "type": "object",
+      "description": "占了多少、完成了多少：总数 24 以内摆成一格一格的块，空位和超出都看得见；数大或百分比画成一道釉",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Progress"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "max": {
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Share": {
+      "type": "object",
+      "description": "一个总数由哪几份拼成：钱、时间花在哪；最多五份，再多的并成其他",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Share"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "rows": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "labelField": {
+          "type": "string"
+        },
+        "valueField": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "rows",
+        "labelField",
+        "valueField"
+      ],
+      "additionalProperties": false
+    },
+    "Table": {
+      "type": "object",
+      "description": "几行几列要对着看的资料；可筛选、排序。要比大小的数字列用 kind:bar，会在数字下面刻一道量槽",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Table"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "rows": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "text",
+                  "number",
+                  "bar",
+                  "tag"
+                ]
+              },
+              "best": {
+                "enum": [
+                  "max",
+                  "min"
+                ]
+              }
+            },
+            "required": [
+              "field",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "where": {
+          "$ref": "#/$defs/Where"
+        },
+        "sort": {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string"
+            },
+            "desc": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "additionalProperties": false
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "emptyText": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "rows",
+        "columns"
+      ],
+      "additionalProperties": false
+    },
+    "BarChart": {
+      "type": "object",
+      "description": "比较几项的大小；写了 capField 就是「花了多少、上限多少」，超出会冒出槽口",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "BarChart"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "rows": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "labelField": {
+          "type": "string"
+        },
+        "valueField": {
+          "type": "string"
+        },
+        "capField": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "mark": {
+          "enum": [
+            "max",
+            "min"
+          ]
+        },
+        "line": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "rows",
+        "labelField",
+        "valueField"
+      ],
+      "additionalProperties": false
+    },
+    "LineChart": {
+      "type": "object",
+      "description": "看随时间的变化；可以移到任意一点读数",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "LineChart"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "rows": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "labelField": {
+          "type": "string"
+        },
+        "valueField": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "line": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "rows",
+        "labelField",
+        "valueField"
+      ],
+      "additionalProperties": false
+    },
+    "Steps": {
+      "type": "object",
+      "description": "有先后的几步：行程、流程、进展。写了钟点，珠子之间的远近就是隔了多久",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Steps"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "items": {
+          "oneOf": [
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "done",
+                      "now",
+                      "todo"
+                    ]
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "Timeline": {
+      "type": "object",
+      "description": "谁在哪段时间做什么：一周安排、几个人的空档、几天的活动；块的位置和长短就是时段，撞上的会标出来，也会写明撞了多久",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Timeline"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "rows": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "labelField": {
+          "type": "string"
+        },
+        "startField": {
+          "type": "string"
+        },
+        "endField": {
+          "type": "string"
+        },
+        "laneField": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "rows",
+        "labelField",
+        "startField",
+        "endField"
+      ],
+      "additionalProperties": false
+    },
+    "TextField": {
+      "type": "object",
+      "description": "让人填文字",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "TextField"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "multiline": {
+          "type": "boolean"
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "@checks": {
+          "type": "array",
+          "items": {
+            "$ref": "common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "NumberField": {
+      "type": "object",
+      "description": "让人填一个数，两头有加减",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "NumberField"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "@checks": {
+          "type": "array",
+          "items": {
+            "$ref": "common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "DateField": {
+      "type": "object",
+      "description": "选一个日期",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "DateField"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "@checks": {
+          "type": "array",
+          "items": {
+            "$ref": "common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Select": {
+      "type": "object",
+      "description": "从一串选项里选一个，选项多时用；点开是往下拉的抽屉",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Select"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "options": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {},
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "labelField": {
+                  "type": "string"
+                },
+                "valueField": {
+                  "type": "string"
+                },
+                "textField": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "labelField",
+                "valueField"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "@checks": {
+          "type": "array",
+          "items": {
+            "$ref": "common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "Choice": {
+      "type": "object",
+      "description": "几个摆在明面上的选项里选一个或几个；每项可带一句说明",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Choice"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "options": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {},
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "labelField": {
+                  "type": "string"
+                },
+                "valueField": {
+                  "type": "string"
+                },
+                "textField": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "labelField",
+                "valueField"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "multiple": {
+          "type": "boolean"
+        },
+        "@checks": {
+          "type": "array",
+          "items": {
+            "$ref": "common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "Switch": {
+      "type": "object",
+      "description": "开或关、要或不要",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Switch"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "Slider": {
+      "type": "object",
+      "description": "拖着试：改一个数，看别的数跟着变",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Slider"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "value",
+        "min",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "Checklist": {
+      "type": "object",
+      "description": "一件件勾掉的清单",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Checklist"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "items": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
+        "textField": {
+          "type": "string"
+        },
+        "doneField": {
+          "type": "string"
+        },
+        "groupField": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "items",
+        "textField",
+        "doneField"
+      ],
+      "additionalProperties": false
+    },
+    "Button": {
+      "type": "object",
+      "description": "点一下把显示的话交给宿主，这次点击不等于授权。一张界面最多一个 primary",
+      "properties": {
+        "id": {
+          "$ref": "common_types.json#/$defs/ComponentId"
+        },
+        "component": {
+          "const": "Button"
+        },
+        "@catalogId": {
+          "const": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "variant": {
+          "enum": [
+            "primary",
+            "default"
+          ]
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "type": "object",
+              "required": [
+                "event"
+              ],
+              "properties": {
+                "event": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "userMessage"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "userMessage": {
+                      "$ref": "common_types.json#/$defs/DynamicString"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "@checks": {
+          "type": "array",
+          "items": {
+            "$ref": "common_types.json#/$defs/CheckRule"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "component",
+        "label",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "functions": {
+    "calc": {
+      "type": "object",
+      "returnType": "any",
+      "allowedCallers": "rendererOnly",
+      "properties": {
+        "@call": {
+          "const": "calc"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "expr": {
+              "type": "string"
+            },
+            "vars": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "common_types.json#/$defs/DynamicValue"
+              }
+            }
+          },
+          "required": [
+            "expr"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    },
+    "formatString": {
+      "type": "object",
+      "returnType": "string",
+      "allowedCallers": "rendererOnly",
+      "properties": {
+        "@call": {
+          "const": "formatString"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "vars": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "common_types.json#/$defs/DynamicValue"
+              }
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    },
+    "required": {
+      "type": "object",
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly",
+      "properties": {
+        "@call": {
+          "const": "required"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    },
+    "length": {
+      "type": "object",
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly",
+      "properties": {
+        "@call": {
+          "const": "length"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue"
+            },
+            "min": {
+              "type": "integer"
+            },
+            "max": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
+      ]
+    }
+  },
+  "$defs": {
+    "Tone": {
+      "enum": [
+        "neutral",
+        "good",
+        "warn",
+        "bad"
+      ]
+    },
+    "Where": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "eq",
+              "ne",
+              "lt",
+              "lte",
+              "gt",
+              "gte",
+              "contains"
+            ]
+          },
+          "value": {
+            "$ref": "common_types.json#/$defs/DynamicValue"
+          }
+        },
+        "required": [
+          "field",
+          "op",
+          "value"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "anyComponent": {
+      "oneOf": [
+        {
+          "$ref": "#/components/Column"
+        },
+        {
+          "$ref": "#/components/Row"
+        },
+        {
+          "$ref": "#/components/Grid"
+        },
+        {
+          "$ref": "#/components/Card"
+        },
+        {
+          "$ref": "#/components/Tabs"
+        },
+        {
+          "$ref": "#/components/Divider"
+        },
+        {
+          "$ref": "#/components/Text"
+        },
+        {
+          "$ref": "#/components/Tag"
+        },
+        {
+          "$ref": "#/components/Notice"
+        },
+        {
+          "$ref": "#/components/Fields"
+        },
+        {
+          "$ref": "#/components/Stat"
+        },
+        {
+          "$ref": "#/components/Progress"
+        },
+        {
+          "$ref": "#/components/Share"
+        },
+        {
+          "$ref": "#/components/Table"
+        },
+        {
+          "$ref": "#/components/BarChart"
+        },
+        {
+          "$ref": "#/components/LineChart"
+        },
+        {
+          "$ref": "#/components/Steps"
+        },
+        {
+          "$ref": "#/components/Timeline"
+        },
+        {
+          "$ref": "#/components/TextField"
+        },
+        {
+          "$ref": "#/components/NumberField"
+        },
+        {
+          "$ref": "#/components/DateField"
+        },
+        {
+          "$ref": "#/components/Select"
+        },
+        {
+          "$ref": "#/components/Choice"
+        },
+        {
+          "$ref": "#/components/Switch"
+        },
+        {
+          "$ref": "#/components/Slider"
+        },
+        {
+          "$ref": "#/components/Checklist"
+        },
+        {
+          "$ref": "#/components/Button"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "component"
+      }
+    },
+    "anyFunction": {
+      "oneOf": [
+        {
+          "$ref": "#/functions/calc"
+        },
+        {
+          "$ref": "#/functions/formatString"
+        },
+        {
+          "$ref": "#/functions/required"
+        },
+        {
+          "$ref": "#/functions/length"
+        }
+      ]
+    }
+  }
+}

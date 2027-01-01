@@ -55,3 +55,7 @@ SOFTWARE.
 
 - `xnoetic/longe-legacy`（MIT）：[runtime/workbench/Longe.Agent/Legacy/LICENSE](runtime/workbench/Longe.Agent/Legacy/LICENSE)
 - `deepseek-ai/deepseek-harness`（MIT，仅限测试目录）：[tests/workbench/dsh/LICENSE](tests/workbench/dsh/LICENSE)
+
+## 白瓷 · Longe UI（MIT）
+
+工作台按 [xnoetic/longe-ui 的固定版本](https://github.com/xnoetic/longe-ui/tree/992aaaf6b4542a2bcf3d6b24891e268548a151b3) 收录目录、绘制说明、十份合成样例和本地绘制器。版权为 2027 Longe UI Contributors，见 [MIT 许可原文](runtime/workbench/Longe.Agent/GeneratedUi/LICENSE)。工作台内嵌绘制器保留同一声明，并将样式作用域调整到界面自己的 Shadow DOM。未复制上游的 A2UI 协议文件。
