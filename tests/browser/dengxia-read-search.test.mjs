@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { choose as chooseModel, models as modelsDialog } from './workbench-harness.mjs'
 import { LONG_VOLUME_HIT_COUNT, LONG_VOLUME_NEEDLE, sha256Hex } from '../applications/dengxia-mock/corpus.mjs'
 import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
 
@@ -37,7 +38,6 @@ const randToken = p => p + '_' + randomBytes(12).toString('hex')
 
 const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const ownerDialog = page => page.locator('dialog.ownerSheet[open]')
-const modelsDialog = page => page.locator('dialog.modelPicker[open]')
 const centre = page => page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const uiSheet = page => page.locator('dialog.uiDialog[open]').last()
 const btn = (scope, name) => scope.getByRole('button', { name, exact: true })
@@ -485,9 +485,7 @@ async function runReader(t, ask) {
   else await btn(view, '关闭模型提供方').click()
   await view.waitFor({ state: 'hidden' })
   await press(page, desk.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '灯下回环模型' }).waitFor()
-  await page.waitForTimeout(200)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '灯下回环模型' }).click()
+  await chooseModel(page, '灯下回环模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   async function grantDengxiaBook(bookId, expectedVisibleIds = null) {
@@ -603,10 +601,7 @@ async function runReader(t, ask) {
     await desk.locator('#incognitoBadge').waitFor()
     await desk.locator('#model:enabled').waitFor()
     await press(page,desk.locator('#model'))
-    const localRow=modelsDialog(page).locator('.mpRow').filter({hasText:'灯下回环模型'})
-    await localRow.waitFor()
-    await page.waitForTimeout(250)
-    await localRow.click()
+    await chooseModel(page, '灯下回环模型')
     await modelsDialog(page).waitFor({state:'hidden'})
     readerSession = {frame:side}
     const privateGuide = '仅供本次阅读 PRIVATE_GUIDE_335'
