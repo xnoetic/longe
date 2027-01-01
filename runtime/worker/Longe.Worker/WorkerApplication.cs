@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
+using Longe.Worker.AgUi;
 using Longe.Worker.Auth;
 using Longe.Worker.Byok;
 using Longe.Worker.ColdReview;
@@ -36,6 +37,7 @@ public sealed class WorkerOptions
     public EmploymentStatusOptions EmploymentStatus { get; } = new();
     public RoutineSchedulerOptions Routines { get; } = new();
     public WorkerMemoryVectorOptions MemoryVector { get; } = new();
+    public WorkerAgUiOptions AgUi { get; } = new();
 }
 
 public sealed record SetCrossClientSessionReadRequest(bool Enabled);
@@ -93,6 +95,7 @@ public static class WorkerApplication
         services.AddSingleton(options.KeyEncryption);
         services.AddSingleton(options.Models);
         services.AddSingleton(options.MemoryVector);
+        services.AddSingleton(options.AgUi);
 
         services.TryAddSingleton<IOperationAuthorizer>(DefaultOperationWhitelistAuthorizer.Instance);
         services.TryAddSingleton<IPromptAssemblerPort>(_ => new LayeredPromptAssembler());
@@ -170,6 +173,7 @@ public static class WorkerApplication
             sp.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default,
             sp.GetRequiredService<WorkerActiveCallRegistry>()));
         services.TryAddSingleton<WorkerSessionService>();
+        services.TryAddSingleton<WorkerAgUiService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
         services.TryAddSingleton(options.Routines);
@@ -220,6 +224,16 @@ public static class WorkerApplication
 
     private static void MapDataPlaneEndpoints(IEndpointRouteBuilder app)
     {
+        // M17 (#400, R-15..R-17): Optional AG-UI 1.0 read-only protocol entry (default disabled -> 503 AGUI_DISABLED).
+        app.MapPost("/v1/ag-ui", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerAgUiService agUi,
+            CancellationToken ct) =>
+        {
+            await agUi.HandleRunAsync(ctx, auth, ct).ConfigureAwait(false);
+        });
+
         // Sessions
         app.MapPost("/v1/sessions", async (
             HttpContext ctx,

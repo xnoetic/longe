@@ -89,7 +89,8 @@ public sealed class SqliteWorkerStore : RelationalWorkerStore
                 parent_session_id TEXT NULL,
                 forked_through_seq INTEGER NULL,
                 created_at_utc TEXT NOT NULL,
-                updated_at_utc TEXT NOT NULL
+                updated_at_utc TEXT NOT NULL,
+                agui_read_only INTEGER NOT NULL DEFAULT 0
             );
 
             -- #236: include the stable tiebreaker, including on upgrades from the shorter index.
@@ -466,6 +467,7 @@ public sealed class SqliteWorkerStore : RelationalWorkerStore
         await UpgradeEnterpriseMcpToolsAsync(conn, ct).ConfigureAwait(false);
         await UpgradeMemoryV2TablesAsync(conn, ct).ConfigureAwait(false);
         await UpgradeAgentProfilesAsync(conn, ct).ConfigureAwait(false);
+        await UpgradeAgUiSessionsAsync(conn, ct).ConfigureAwait(false);
     }
 
     private protected override async Task<DbConnection> OpenConnectionAsync(CancellationToken ct)

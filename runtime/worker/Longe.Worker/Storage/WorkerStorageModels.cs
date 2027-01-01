@@ -67,7 +67,8 @@ public sealed record WorkerSessionRecord(
     string? ParentSessionId,
     long? ForkedThroughSeq,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    bool AgUiReadOnly = false);
 
 public sealed record WorkerSessionEntryRecord(
     string SessionId,

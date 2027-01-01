@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Longe.Agent.Core;
+using Longe.Agent.Core.AgUi;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Core.Security;
@@ -30,7 +31,8 @@ public sealed record CreateSessionRequest(
     string? Title = null,
     string? ProfileId = null,
     bool Incognito = false,
-    SensitivityLevel InitialWatermark = SensitivityLevel.Public);
+    SensitivityLevel InitialWatermark = SensitivityLevel.Public,
+    bool AgUiReadOnly = false);
 
 public sealed record SaveDraftRequest(
     string Text,
@@ -128,7 +130,8 @@ public sealed record SessionSummaryView(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
     PhishingDefenseMode PhishingDefenseMode = PhishingDefenseMode.Off,
-    bool ExternalZeroPermission = false);
+    bool ExternalZeroPermission = false,
+    bool AgUiReadOnly = false);
 
 public sealed record SessionDetailView(
     SessionSummaryView Session,
@@ -311,7 +314,8 @@ public sealed class WorkerSessionService(
             ParentSessionId: null,
             ForkedThroughSeq: null,
             CreatedAtUtc: now,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            AgUiReadOnly: request.AgUiReadOnly);
 
         await store.CreateSessionAsync(session, ct).ConfigureAwait(false);
         return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(session, readOnlyCrossClient: false, profile), StatusCodes.Status201Created);
@@ -720,15 +724,27 @@ public sealed class WorkerSessionService(
 
     /// <summary>
     /// Submits a confirmation card decision delegating to <see cref="WorkerConfirmationCardService"/>
-    /// (R-1, R-2, R-7, R-8, R-9, A-3, A-11, A-12, A-13a).
+    /// (R-1, R-2, R-7, R-8, R-9, R-15, A-3, A-11, A-12, A-13a).
+    /// Unconditionally denied on dedicated AG-UI read-only sessions (R-15 §4, R-17 §3).
     /// </summary>
-    public Task<ServiceOutcome<ConfirmationDecisionOutcomeView>> SubmitDecisionAsync(
+    public async Task<ServiceOutcome<ConfirmationDecisionOutcomeView>> SubmitDecisionAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
         string decisionId,
         SubmitDecisionRequest request,
-        CancellationToken ct = default) =>
-        confirmationCards.SubmitDecisionAsync(principal, sessionId, decisionId, request, ct);
+        CancellationToken ct = default)
+    {
+        var session = await store.GetSessionByIdAsync(sessionId, ct).ConfigureAwait(false);
+        if (session is not null && session.AgUiReadOnly)
+        {
+            return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+                StatusCodes.Status403Forbidden,
+                "AGUI_READ_ONLY_SESSION",
+                "AG-UI 专用只读会话禁止任何业务写确认卡批准（R-15、R-17）。");
+        }
+
+        return await confirmationCards.SubmitDecisionAsync(principal, sessionId, decisionId, request, ct).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// F-5, S-14, A-18: Records structured `ask_user` choice interview answer and optionally continues the turn.
@@ -811,6 +827,153 @@ public sealed class WorkerSessionService(
     }
 
     /// <summary>
+    /// M17 (#400, R-15): Submits or idempotently replays an AG-UI 1.0 turn on a dedicated read-only session.
+    /// Enforces owner isolation, dedicated session flag, authoritative history prefix verification,
+    /// and canonical fingerprint idempotency inside the per-session lock.
+    /// </summary>
+    internal async Task<ServiceOutcome<SubmitTurnResponse>> SubmitAgUiTurnAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        string runId,
+        IReadOnlyList<AgUiMessage>? clientMessages,
+        long? expectedSeq,
+        string? modelAlias,
+        IReadOnlyList<string>? selectedSkillIds,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+
+        var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionWrite, ct).ConfigureAwait(false);
+        if (!gate.Succeeded)
+            return ServiceOutcome<SubmitTurnResponse>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
+
+        if (!gate.Session!.AgUiReadOnly)
+        {
+            return ServiceOutcome<SubmitTurnResponse>.Fail(
+                StatusCodes.Status403Forbidden,
+                "AGUI_DEDICATED_SESSION_REQUIRED",
+                "AG-UI 1.0 入口仅允许操作专用的 AG-UI 只读会话（R-15）。");
+        }
+
+        // Extract the trailing user text first for canonical fingerprint computation (prefix verified inside lock).
+        var preEntries = await store.GetEntriesAsync(sessionId, afterSeq: 0, ct).ConfigureAwait(false);
+        var visibleHistory = ExtractVisibleHistory(preEntries);
+        var requestId = AgUiCanonicalFingerprint.ToTurnRequestId(runId);
+        var existingEarly = await store.LookupRequestReceiptAsync(sessionId, requestId, ct).ConfigureAwait(false);
+
+        // Extract user text without rejecting an already-committed prefix on idempotent replay!
+        string candidateUserText;
+        if (existingEarly is not null)
+        {
+            if (!TryExtractLastUserTextOnly(clientMessages, out candidateUserText, out var roleErrCode, out var roleErrMsg))
+                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, roleErrCode!, roleErrMsg!);
+        }
+        else
+        {
+            if (!AgUiHistoryPrefixVerifier.TryExtractNewTurnAndVerifyPrefix(
+                    clientMessages, visibleHistory, out candidateUserText, out var histErrCode, out var histErrMsg))
+            {
+                var status = string.Equals(histErrCode, "AGUI_HISTORY_MISMATCH", StringComparison.Ordinal)
+                    ? StatusCodes.Status409Conflict
+                    : StatusCodes.Status400BadRequest;
+                return ServiceOutcome<SubmitTurnResponse>.Fail(status, histErrCode!, histErrMsg!);
+            }
+        }
+
+        var aliasId = string.IsNullOrWhiteSpace(modelAlias) ? WorkerModelRegistry.DefaultInternalAlias : modelAlias.Trim();
+        var explicitFingerprint = AgUiCanonicalFingerprint.ComputeTurnFingerprint(
+            principal.Principal.TenantId,
+            principal.Principal.ClientAppId,
+            principal.Principal.AccountId,
+            sessionId,
+            runId,
+            candidateUserText,
+            aliasId,
+            selectedSkillIds);
+
+        return await SubmitTurnAsync(
+            principal,
+            sessionId,
+            new SubmitTurnRequest(
+                RequestId: requestId,
+                UserText: candidateUserText,
+                ExpectedSeq: expectedSeq,
+                ModelAlias: aliasId,
+                SelectedSkillIds: selectedSkillIds),
+            new TurnOpening([], new WorkerEntryDraft("user", WorkerEntryKinds.TurnAccepted, candidateUserText, string.Empty), []),
+            ct,
+            explicitFingerprint: explicitFingerprint,
+            agUiHistoryMessagesToVerify: clientMessages).ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<AgUiVisibleHistoryTurn> ExtractVisibleHistory(IReadOnlyList<WorkerSessionEntryRecord> entries)
+    {
+        var list = new List<AgUiVisibleHistoryTurn>();
+        foreach (var e in entries)
+        {
+            if (e.Kind == WorkerEntryKinds.TurnAccepted && e.Role == "user")
+                list.Add(new AgUiVisibleHistoryTurn("user", e.Content));
+            else if (e.Kind == "assistant_message" && e.Role == "assistant")
+                list.Add(new AgUiVisibleHistoryTurn("assistant", e.Content));
+        }
+        return list;
+    }
+
+    private static bool TryExtractLastUserTextOnly(
+        IReadOnlyList<AgUiMessage>? clientMessages,
+        out string userText,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        userText = string.Empty;
+        errorCode = null;
+        errorMessage = null;
+        if (clientMessages is null || clientMessages.Count == 0)
+        {
+            errorCode = "EMPTY_USER_TEXT";
+            errorMessage = "AG-UI 请求必须包含非空用户消息。";
+            return false;
+        }
+
+        AgUiMessage? lastVisible = null;
+        foreach (var m in clientMessages)
+        {
+            var role = (m.Role ?? string.Empty).Trim().ToLowerInvariant();
+            if (role == "activity") continue;
+            if (role is not ("user" or "assistant"))
+            {
+                errorCode = "AGUI_UNSUPPORTED_MESSAGE_ROLE";
+                errorMessage = $"AG-UI 入口不接受由客户端注入的 `{m.Role}` 角色消息（R-15）。";
+                return false;
+            }
+            if (m.HasNonTextContentParts())
+            {
+                errorCode = "AGUI_UNSUPPORTED_CONTENT_PART";
+                errorMessage = "第一批 AG-UI 入口仅支持纯文本消息内容（R-15）。";
+                return false;
+            }
+            lastVisible = m;
+        }
+
+        if (lastVisible is null || !string.Equals((lastVisible.Role ?? string.Empty).Trim(), "user", StringComparison.OrdinalIgnoreCase))
+        {
+            errorCode = "AGUI_LAST_MESSAGE_NOT_USER";
+            errorMessage = "AG-UI 新回合请求的最后一条可见消息必须为用户消息（R-15）。";
+            return false;
+        }
+
+        userText = lastVisible.ExtractPlainText();
+        if (string.IsNullOrWhiteSpace(userText))
+        {
+            errorCode = "EMPTY_USER_TEXT";
+            errorMessage = "消息内容不能为空。";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Accepts and launches a decoupled background turn (S-1..S-11, R-1..R-9, A-1..A-13a).
     /// </summary>
     public Task<ServiceOutcome<SubmitTurnResponse>> SubmitTurnAsync(
@@ -836,7 +999,9 @@ public sealed class WorkerSessionService(
         string sessionId,
         SubmitTurnRequest request,
         TurnOpening opening,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? explicitFingerprint = null,
+        IReadOnlyList<AgUiMessage>? agUiHistoryMessagesToVerify = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -880,7 +1045,7 @@ public sealed class WorkerSessionService(
                 return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "UNKNOWN_MODEL_ALIAS", $"未知逻辑模型别名：{modelAliasId}。");
         }
 
-        var fingerprint = CoreDigest.ObjectSha256(new
+        var fingerprint = explicitFingerprint ?? CoreDigest.ObjectSha256(new
         {
             principal.Principal.TenantId,
             principal.Principal.ClientAppId,
@@ -892,7 +1057,7 @@ public sealed class WorkerSessionService(
             selectedSkillIds = request.SelectedSkillIds ?? []
         });
         // Added only for 六辔 Agent, so receipts written before R-13 still match a repeated request.
-        if (executor != WorkerLiupei.Longe)
+        if (explicitFingerprint is null && executor != WorkerLiupei.Longe)
             fingerprint = CoreDigest.ObjectSha256(new { fingerprint, executor });
 
         var sessionLock = await sessionLocks.AcquireAsync(sessionId, ct).ConfigureAwait(false);
@@ -946,6 +1111,19 @@ public sealed class WorkerSessionService(
                     StatusCodes.Status409Conflict,
                     "STALE_SEQ",
                     $"期望序号 {request.ExpectedSeq.Value} 与当前会话序号 {currentSeq} 不一致（R-2）。");
+            }
+
+            if (agUiHistoryMessagesToVerify is not null)
+            {
+                var lockedHistory = ExtractVisibleHistory(existingEntries);
+                if (!AgUiHistoryPrefixVerifier.TryExtractNewTurnAndVerifyPrefix(
+                        agUiHistoryMessagesToVerify, lockedHistory, out _, out var lockedHistErrCode, out var lockedHistErrMsg))
+                {
+                    return ServiceOutcome<SubmitTurnResponse>.Fail(
+                        StatusCodes.Status409Conflict,
+                        lockedHistErrCode ?? "AGUI_HISTORY_MISMATCH",
+                        lockedHistErrMsg ?? "客户端历史前缀与服务端权威历史不一致（R-15）。");
+                }
             }
 
             // F-3 / R-4 / R-5 / A-7: Load effective Agent Profile & freeze its text revision for this turn!
@@ -1054,7 +1232,7 @@ public sealed class WorkerSessionService(
             // strictly for (T, C, A), enforcing live eviction gate and Turn-1 input/attachment vector egress gate.
             var memoryProjection = await memoryService.ProjectTurnAsync(
                 principal: principal,
-                sessionIncognito: session.Incognito,
+                sessionIncognito: session.Incognito || session.AgUiReadOnly,
                 currentTurnQuery: request.UserText,
                 targetModelMaxLevel: resolvedModel.EffectiveMaxSensitivity,
                 effectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
@@ -1702,13 +1880,13 @@ public sealed class WorkerSessionService(
                 IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools = liupeiHasTable
                     ? []
                     : await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
-                // S-13, R-12: read-only tools of the employee's own MCP servers; a switch opened after acceptance waits (R-4 §2).
-                var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
+                // S-13, R-12, R-15 §4: Dedicated AG-UI read-only sessions NEVER offer personal MCP tools!
+                var personalTools = !session.AgUiReadOnly && liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
                 var allowedTools = liupeiHasTable
                     ? []
-                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito, liveAccount?.AutoSaveMemory ?? false);
+                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools, session.Incognito, liveAccount?.AutoSaveMemory ?? false, session.AgUiReadOnly);
                 // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
                 // #235 / #227: TurnToolGate returns a fresh copy and strips forbidden skill-loader tools (TurnSkillGate).
                 IReadOnlyList<ToolDescriptor> rawOfferedTools = liupeiText is null
@@ -2131,9 +2309,17 @@ public sealed class WorkerSessionService(
                             continue;
                         }
 
-                        // R-2 §3–§4, S-10, A-11: Every enterprise write tool ALWAYS pauses on a Confirmation Card!
+                        // R-15 §4: Dedicated AG-UI read-only sessions NEVER create confirmation cards or execute write tools!
                         if (enterpriseTool.IsWrite)
                         {
+                            if (session.AgUiReadOnly)
+                            {
+                                var roMsg = $"错误：AG-UI 专用只读会话禁止调用企业写工具 {enterpriseTool.ToolName}（R-15）。";
+                                await RecordToolEntryAsync(sessionId, taskId, step, call, false, "AGUI_WRITE_FORBIDDEN", roMsg, watermark, []).ConfigureAwait(false);
+                                stepOutputs.Add((call.CallId, roMsg));
+                                continue;
+                            }
+
                             var cardOutcome = await confirmationCards.CreatePendingCardAsync(
                                 session,
                                 principal.Principal.AuthGeneration,
@@ -2217,6 +2403,13 @@ public sealed class WorkerSessionService(
 
                     // Fallback to in-process IToolGatewayPort (PR 3 delegate/test providers).
                     var descriptor = toolGateway.FindTool(call.ToolName);
+                    if (session.AgUiReadOnly && descriptor is { IsWriteOrSideEffect: true })
+                    {
+                        var roMsg = $"错误：AG-UI 专用只读会话禁止调用写工具 {call.ToolName}（R-15）。";
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "AGUI_WRITE_FORBIDDEN", roMsg, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, roMsg));
+                        continue;
+                    }
                     string? singleUseDelegatedToken = null;
 
                     if (descriptor is not null && !descriptor.IsExternalPersonalMcp)
@@ -2376,10 +2569,11 @@ public sealed class WorkerSessionService(
         WorkerAgentProfileRecord? liveProfile,
         IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools,
         bool incognito,
-        bool autoSaveMemoryEnabled)
+        bool autoSaveMemoryEnabled,
+        bool agUiReadOnly = false)
     {
         bool MemoryAllowed(string name) =>
-            !MemoryToolNames.Contains(name) || (!incognito && accepted.AutoSaveMemory && autoSaveMemoryEnabled);
+            !MemoryToolNames.Contains(name) || (!agUiReadOnly && !incognito && accepted.AutoSaveMemory && autoSaveMemoryEnabled);
 
         bool Allowed(string name, bool isEnterpriseTool) =>
             MemoryAllowed(name) &&
@@ -2390,6 +2584,14 @@ public sealed class WorkerSessionService(
         var byName = new Dictionary<string, ToolDescriptor>(StringComparer.Ordinal);
         foreach (var d in toolGateway.ListTools(watermark))
         {
+            if (agUiReadOnly && !AgUiProtocolDecisions.IsToolAllowed(
+                    dedicatedAgUiReadOnly: true,
+                    channel: AgUiEntryChannel.AgUiInitial,
+                    tool: d.IsWriteOrSideEffect ? AgUiToolKind.EnterpriseWrite : AgUiToolKind.EnterpriseReadOnly,
+                    toolAuthorizedByProfileAndGateway: Allowed(d.Name, isEnterpriseTool: false)))
+            {
+                continue;
+            }
             if (Allowed(d.Name, isEnterpriseTool: false))
                 byName[d.Name] = d;
         }
@@ -2398,6 +2600,14 @@ public sealed class WorkerSessionService(
         {
             if (!mcp.Enabled || !Allowed(mcp.ToolName, isEnterpriseTool: true))
                 continue;
+            if (agUiReadOnly && !AgUiProtocolDecisions.IsToolAllowed(
+                    dedicatedAgUiReadOnly: true,
+                    channel: AgUiEntryChannel.AgUiInitial,
+                    tool: mcp.IsWrite ? AgUiToolKind.EnterpriseWrite : AgUiToolKind.EnterpriseReadOnly,
+                    toolAuthorizedByProfileAndGateway: true))
+            {
+                continue;
+            }
             byName[mcp.ToolName] = EnterpriseMcpGateway.ToToolDescriptor(mcp);
         }
 
@@ -3344,7 +3554,8 @@ public sealed class WorkerSessionService(
             CreatedAtUtc: s.CreatedAtUtc,
             UpdatedAtUtc: s.UpdatedAtUtc,
             PhishingDefenseMode: profile?.EffectivePhishingDefenseMode ?? PhishingDefenseMode.Off,
-            ExternalZeroPermission: profile?.ExternalZeroPermission ?? false);
+            ExternalZeroPermission: profile?.ExternalZeroPermission ?? false,
+            AgUiReadOnly: s.AgUiReadOnly);
 
     private static AttachmentMetaView ToAttachmentMeta(WorkerAttachmentRecord a) =>
         new(

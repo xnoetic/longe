@@ -398,11 +398,11 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                 INSERT INTO sessions (
                     session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                     watermark_level, incognito, revision, archived, draft_text, draft_version,
-                    draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc)
+                    draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only)
                 VALUES (
                     @sid, @tid, @cid, @aid, @pid, @title,
                     @wm, @incog, @rev, @arch, @draft, @dver,
-                    @datts, @parent, @fseq, @created, @updated)
+                    @datts, @parent, @fseq, @created, @updated, @aguiRo)
                 """;
             cmd.Bind("@sid", session.SessionId);
             cmd.Bind("@tid", session.TenantId);
@@ -421,6 +421,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             cmd.Bind("@fseq", (object?)session.ForkedThroughSeq ?? DBNull.Value);
             cmd.Bind("@created", session.CreatedAtUtc);
             cmd.Bind("@updated", session.UpdatedAtUtc);
+            cmd.Bind("@aguiRo", session.AgUiReadOnly);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return session;
@@ -452,7 +453,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             cmd.CommandText = """
                 SELECT session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                        watermark_level, incognito, revision, archived, draft_text, draft_version,
-                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc
+                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only
                 FROM sessions
                 WHERE tenant_id = @tid AND account_id = @aid
                 ORDER BY updated_at_utc DESC, session_id ASC
@@ -463,7 +464,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             cmd.CommandText = """
                 SELECT session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                        watermark_level, incognito, revision, archived, draft_text, draft_version,
-                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc
+                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only
                 FROM sessions
                 WHERE tenant_id = @tid AND account_id = @aid AND origin_client_app_id = @cid
                 ORDER BY updated_at_utc DESC, session_id ASC
@@ -503,7 +504,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = $"""
             SELECT s.session_id, s.tenant_id, s.origin_client_app_id, s.account_id, s.profile_id, s.title,
                    s.watermark_level, s.incognito, s.revision, s.archived, s.draft_text, s.draft_version,
-                   s.draft_attachments_json, s.parent_session_id, s.forked_through_seq, s.created_at_utc, s.updated_at_utc
+                   s.draft_attachments_json, s.parent_session_id, s.forked_through_seq, s.created_at_utc, s.updated_at_utc, s.agui_read_only
             FROM sessions s
             WHERE s.tenant_id = @tid AND s.account_id = @aid {clientClause}
               AND (
@@ -702,7 +703,8 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                 ParentSessionId: sourceSessionId,
                 ForkedThroughSeq: effectiveThroughSeq,
                 CreatedAtUtc: now,
-                UpdatedAtUtc: now);
+                UpdatedAtUtc: now,
+                AgUiReadOnly: source.AgUiReadOnly);
 
             await using (var insertSession = conn.CreateCommand())
             {
@@ -711,11 +713,11 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                     INSERT INTO sessions (
                         session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                         watermark_level, incognito, revision, archived, draft_text, draft_version,
-                        draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc)
+                        draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only)
                     VALUES (
                         @sid, @tid, @cid, @aid, @pid, @title,
                         @wm, @incog, @rev, @arch, @draft, @dver,
-                        @datts, @parent, @fseq, @created, @updated)
+                        @datts, @parent, @fseq, @created, @updated, @aguiRo)
                     """;
                 insertSession.Bind("@sid", forked.SessionId);
                 insertSession.Bind("@tid", forked.TenantId);
@@ -728,6 +730,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                 insertSession.Bind("@rev", forked.Revision);
                 insertSession.Bind("@arch", false);
                 insertSession.Bind("@draft", string.Empty);
+                insertSession.Bind("@aguiRo", forked.AgUiReadOnly);
                 insertSession.Bind("@dver", 0);
                 insertSession.Bind("@datts", "[]");
                 insertSession.Bind("@parent", sourceSessionId);
@@ -1777,7 +1780,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = """
             SELECT session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                    watermark_level, incognito, revision, archived, draft_text, draft_version,
-                   draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc
+                   draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only
             FROM sessions WHERE session_id = @sid
             """;
         if (tx is not null && conn is not SqliteConnection)
@@ -1851,7 +1854,20 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             ParentSessionId: reader.IsDBNull(13) ? null : reader.GetString(13),
             ForkedThroughSeq: reader.IsDBNull(14) ? null : reader.GetInt64(14),
             CreatedAtUtc: ReadUtc(reader, 15),
-            UpdatedAtUtc: ReadUtc(reader, 16));
+            UpdatedAtUtc: ReadUtc(reader, 16),
+            AgUiReadOnly: reader.FieldCount > 17 && reader.GetBoolean(17));
+    }
+
+    private protected static async Task UpgradeAgUiSessionsAsync(DbConnection conn, CancellationToken ct)
+    {
+        await using var probe = conn.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'agui_read_only'";
+        if ((long)(await probe.ExecuteScalarAsync(ct).ConfigureAwait(false))! == 0)
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE sessions ADD COLUMN agui_read_only INTEGER NOT NULL DEFAULT 0";
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
     }
 
     private static WorkerSessionEntryRecord ReadEntry(DbDataReader reader) =>

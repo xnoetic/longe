@@ -49,8 +49,12 @@ public static class PostgresWorkerStoreSchema
             parent_session_id TEXT NULL,
             forked_through_seq BIGINT NULL,
             created_at_utc TIMESTAMPTZ NOT NULL,
-            updated_at_utc TIMESTAMPTZ NOT NULL
+            updated_at_utc TIMESTAMPTZ NOT NULL,
+            agui_read_only BOOLEAN NOT NULL DEFAULT FALSE
         );
+
+        -- M17 (#400) idempotent forward migration for dedicated AG-UI read-only sessions (R-15):
+        ALTER TABLE sessions ADD COLUMN IF NOT EXISTS agui_read_only BOOLEAN NOT NULL DEFAULT FALSE;
 
         CREATE INDEX IF NOT EXISTS ix_sessions_tenant_account
             ON sessions (tenant_id, account_id, updated_at_utc DESC);
