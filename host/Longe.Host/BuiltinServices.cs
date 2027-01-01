@@ -45,6 +45,8 @@ internal sealed class BuiltinServices : IApplicationServices
         // D-121. Bundled Calendar with worker & private directory, default wired to workbench for
         // longe.resource.read@1, longe.resource.write@1 and longe.calendar.reminder@1 (R-35, R-44).
         new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
+        // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
+        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
         // D-122 (#376), R-44 exception. Bundled Taiwei governance app with worker & private directory;
         // ships bundled for on-demand installation, NEVER auto-installed, zero default wirings.
         new(()=>Resource("Longe.TaiweiCatalog"),()=>Resource("Longe.TaiweiProgram"),()=>Resource("Longe.RetiredTaiweiIdentities")) { AutoInstall = false }

@@ -65,9 +65,9 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A91_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary()
     {
-        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", taiwei = "ai.longe.taiwei";
+        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", whiteboard = "ai.longe.whiteboard", taiwei = "ai.longe.taiwei";
         var services = new BuiltinServices(home);
-        Assert.Equal([("ai.longe.workbench",true,false,true),(library,false,true,true),(shiye,false,true,true),(calendar,false,true,true),(taiwei,false,true,false)],services.Included.Select(b =>
+        Assert.Equal([("ai.longe.workbench",true,false,true),(library,false,true,true),(shiye,false,true,true),(calendar,false,true,true),(whiteboard,false,true,true),(taiwei,false,true,false)],services.Included.Select(b =>
             (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null,b.AutoInstall)));
         await using var runtime = new HostRuntime();
         await runtime.StartAsync();
@@ -75,24 +75,28 @@ public sealed partial class CenterScenarios
         await center.StartAsync();
         await center.ApplyAsync(Choose(center,services.Included[0].Bundle));
         var prepared = center.State().Bundled.Where(b => b.Prepare).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
-        // R-44 exception (#376): Taiwei ships bundled with AutoInstall=false, so only skills/shiye/calendar auto-prepare.
-        Assert.Equal(3,prepared.Count);
-        var taiweiKey = AppKey(VerifiedPackage.Inspect(services.Included[4].Bundle,services.Included[4].PublicKey).Owner);
+        // R-44 exception (#376): Taiwei ships bundled with AutoInstall=false, so only skills/shiye/calendar/whiteboard auto-prepare.
+        Assert.Equal(4,prepared.Count);
+        var taiweiKey = AppKey(VerifiedPackage.Inspect(services.Included[5].Bundle,services.Included[5].PublicKey).Owner);
         Assert.DoesNotContain(taiweiKey,prepared);
         Assert.Equal("install",Shelved(center,taiweiKey).Offer);
         Assert.False(Shelved(center,taiweiKey).Prepare);
         await center.ApplyAsync(Choose(center,services.Included[1].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[2].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[3].Bundle));
+        await center.ApplyAsync(Choose(center,services.Included[4].Bundle));
         var key = center.State().Applications.Single(a => a.Id == library).Key;
         var shiyeKey = center.State().Applications.Single(a => a.Id == shiye).Key;
         var calendarKey = center.State().Applications.Single(a => a.Id == calendar).Key;
+        var boardKey = center.State().Applications.Single(a => a.Id == whiteboard).Key;
         Assert.Contains(key,prepared);
         Assert.Contains(shiyeKey,prepared);
         Assert.Contains(calendarKey,prepared);
+        Assert.Contains(boardKey,prepared);
         Assert.Equal((true,false),(App(center,key).Running,App(center,key).Files));
         Assert.Equal((true,false),(App(center,shiyeKey).Running,App(center,shiyeKey).Files));
         Assert.Equal((true,false),(App(center,calendarKey).Running,App(center,calendarKey).Files));
+        Assert.Equal((true,false),(App(center,boardKey).Running,App(center,boardKey).Files));
 
         var page = await Visit(center,key,ready:false);
         async Task<JsonElement> Call(string operation, object input) =>

@@ -33,6 +33,7 @@
 | 生成灯下最小阅读应用与假服务样例 | 先预览 `./lg data seed dengxia`，确认后加 `--write`，开发者模式要开着。在当前开发档案的 `samples/dengxia/` 下**幂等**写出最小灯下阅读包 `dengxia-reader-1.0.0.longe`（包 ID `ai.dengxia.reader`，不进随附目录，含联网目的地、账户槽位、开放与使用接口）、冒名对照包 `dengxia-imposter-1.0.0.longe`（`dev.fake.dengxia`）及对接 `http://127.0.0.1:17420` 本机假服务的目录 `dengxia-reader-mock/`；重复执行不产生重复副本，并给出本机假服务命令 `node tests/applications/dengxia-mock/server.mjs 17420`。不安装、不启动、不发外网请求。 |
 | 生成太微与任务看板合成样例 | 先预览 `./lg data seed taiwei`，确认后加 `--write`。在全新临时目录生成含 `user`/`agent`/`external` 三态归属与期限示例的合成卡片样例和本地测试 Git 仓库（带一处未提交修改，供演示外部 Git 半小时无路径盯盘）。不修改档案，不安装、不启动、不发模型请求。 |
 | 生成技能库样例 | 先预览 `./lg data seed skills`，确认后加 `--write`。在全新临时目录写出能导入的「写周报」、改过以后的同一份、另一份同名的和「评审清单」，再加十一份各有一处毛病、应当拒收的文件夹。把 `samples` 里的路径粘贴进技能库的「发现」，页面应出现同一项的 `says`。试更新时先导入 `update.of`，再把它的内容换成 `update.with` 的，然后点「检查更新」。不读写 `~/.claude/skills` 这类用户目录，不安装、不启动、不发模型请求。 |
+| 生成思维白板样例 | 先预览 `./lg data seed whiteboard`，确认后加 `--write`。在全新临时目录写出 Word、Excel、PowerPoint、CSV 和网页各一份，三份应当拒收的，再加一份别处来的白板。把 `samples` 里的文件拖进思维白板：带 `shows` 的点「打开看看」能看到那句话，带 `refused` 的不收并写明原因，带 `opens` 的开出一块叫这个名字的新白板。不安装、不启动、不联网。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。开发者模式打开时才签名，与应用管理的打包用同一把本机开发密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |

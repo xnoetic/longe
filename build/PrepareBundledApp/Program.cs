@@ -20,14 +20,15 @@ using Longe.PluginArtifacts;
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "taiwei","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "taiwei","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|taiwei --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "taiwei","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "taiwei","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard|taiwei --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
 if (which is null or "calendar") await CalendarAsync();
+if (which is null or "whiteboard") await WhiteboardAsync();
 if (which is null or "taiwei") await TaiweiAsync();
 
 async Task WorkbenchAsync()
@@ -89,6 +90,17 @@ async Task CalendarAsync()
     string[] wanted = ["Longe.AppWorker.dll","Longe.Calendar.Worker.dll"];
     await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","calendar.js"],
         file,archive,"apps/retired-calendar-identities.json",project,wanted);
+}
+
+// D-128. The whiteboard: one page made of small modules that share one function scope, and its background program.
+async Task WhiteboardAsync()
+{
+    const string file = "apps/whiteboard-catalog.json", archive = "apps/whiteboard-program.zip";
+    const string project = "runtime/app-worker/Longe.Whiteboard.Worker/Longe.Whiteboard.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Whiteboard.Worker.dll"];
+    await WorkerBundledAsync("whiteboard","apps/whiteboard",["whiteboard.css","dom.js","markdown.js","board.js","office.js","store.js",
+        "cards.js","canvas.js","panels.js","whiteboard.js"],
+        file,archive,"apps/retired-whiteboard-identities.json",project,wanted);
 }
 
 // D-122 (#376), R-37, R-44 exception (bundled, AutoInstall=false), R-100..R-102. Bundled Taiwei governance app.

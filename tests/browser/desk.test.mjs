@@ -144,12 +144,12 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A quick trial must not race the assertion that the workbench opens first.
   let page, release
   const waiting = new Promise(resolve => { release = resolve })
-  const skills = 'ai.longe.skills', shiye = 'ai.longe.shiye', calendar = 'ai.longe.calendar'
+  const skills = 'ai.longe.skills', shiye = 'ai.longe.shiye', calendar = 'ai.longe.calendar', whiteboard = 'ai.longe.whiteboard'
   await own.context.route('**/api/trial', async route => {
     const request = route.request()
     if (request.method() === 'POST' && new URL(request.url()).hostname === '127.0.0.1') {
       const manifest = request.postDataJSON()?.package?.manifest
-      if (manifest && [skills,shiye,calendar].includes(JSON.parse(manifest).packageId)) await waiting
+      if (manifest && [skills,shiye,calendar,whiteboard].includes(JSON.parse(manifest).packageId)) await waiting
     }
     return route.fallback()
   })
@@ -162,11 +162,13 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   await tile(page,'技能库').waitFor()
   await tile(page,'拾页笔记').waitFor()
   await tile(page,'日历').waitFor()
-  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历'].includes(name))
+  await tile(page,'思维白板').waitFor()
+  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','思维白板'].includes(name))
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),bundledNames)
   assert.equal(installed(skills).state,'active')
   assert.equal(installed(shiye).state,'active')
   assert.equal(installed(calendar).state,'active')
+  assert.equal(installed(whiteboard).state,'active')
   // A-98. The same window from the desk and from 应用管理.
   await adding(page)
   const offered = () => modal(page).locator('.shelfRow b').allInnerTexts()
@@ -193,8 +195,8 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-95. One tile each. Every Agent shares one card, narrower than a tile.
   await tile(page,'待办').waitFor()
   // R-46. In the same order as 应用管理.
-  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','随记','待办'].includes(name))
-  assert.equal(listed.length,5)
+  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','思维白板','随记','待办'].includes(name))
+  assert.equal(listed.length,6)
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),listed)
   assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent','Codex','Claude Code'])
   const width = async item => (await item.boundingBox()).width

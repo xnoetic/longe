@@ -23,6 +23,9 @@
     <EmbeddedResource Include="../../apps/calendar-catalog.json" LogicalName="Longe.CalendarCatalog" />
     <EmbeddedResource Include="../../apps/calendar-program.zip" LogicalName="Longe.CalendarProgram" />
     <EmbeddedResource Include="../../apps/retired-calendar-identities.json" LogicalName="Longe.RetiredCalendarIdentities" />
+    <EmbeddedResource Include="../../apps/whiteboard-catalog.json" LogicalName="Longe.WhiteboardCatalog" />
+    <EmbeddedResource Include="../../apps/whiteboard-program.zip" LogicalName="Longe.WhiteboardProgram" />
+    <EmbeddedResource Include="../../apps/retired-whiteboard-identities.json" LogicalName="Longe.RetiredWhiteboardIdentities" />
     <EmbeddedResource Include="../../apps/taiwei-catalog.json" LogicalName="Longe.TaiweiCatalog" />
     <EmbeddedResource Include="../../apps/taiwei-program.zip" LogicalName="Longe.TaiweiProgram" />
     <EmbeddedResource Include="../../apps/retired-taiwei-identities.json" LogicalName="Longe.RetiredTaiweiIdentities" />
