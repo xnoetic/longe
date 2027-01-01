@@ -138,15 +138,26 @@ test('S-73 / a local address survives refresh, rejection and late queries', { ti
   assert.equal(await input.inputValue(), 'http://127.0.0.1:')
   assert.deepEqual(await input.evaluate(el => [el.matches(':focus'), el.selectionStart, el.selectionEnd]), [true, 7, 16])
 
-  // Hold the real Host response until after the next redraw, including the rejected edit.
+  // A-122. Delay only the page's receipt of the next real response. The harness remains
+  // the sole router for both windows, including when reads and writes overlap.
   async function holdResponse(trigger) {
-    const held = Promise.withResolvers()
-    await page.route('**/api/network/loopback', async route => {
-      const response = await route.fetch()
-      held.resolve(() => route.fulfill({ response }))
-    }, { times: 1 })
-    await trigger()
-    return held.promise
+    const release = await page.evaluateHandle(() => {
+      const original = window.fetch
+      const held = Promise.withResolvers()
+      window.fetch = async (...args) => {
+        if (args[0] !== '/api/network/loopback') return original(...args)
+        window.fetch = original
+        const response = await original(...args)
+        await held.promise
+        return response
+      }
+      return held.resolve
+    })
+    await Promise.all([page.waitForResponse('**/api/network/loopback'), trigger()])
+    return async () => {
+      await release.evaluate(resume => resume())
+      await release.dispose()
+    }
   }
   const reject = await holdResponse(() => input.press('Enter'))
   await refocus()

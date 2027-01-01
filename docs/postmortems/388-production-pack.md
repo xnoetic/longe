@@ -26,4 +26,4 @@
 - `tests/browser/production-pack.mjs` 通过应用管理完成取消预检、确认安装、保存、重启打开和取消同版本替换。`tests/browser/production_entry.py` 在正式入口检查中运行这组用例。
 - `tests/browser/production-pack.mjs` 和 `tests/browser/dengxia-app.test.mjs` 对照正式版和调试版点击灯下指针的结果。
 - `tests/Longe.Host.Tests/DeskScenarios.cs` 和 `tests/browser/desk.test.mjs` 核对 A-99 旧窗口修改被拒、原输入可复制。
-- `tests/Longe.Host.Tests/AppNetworkTests.cs` 在 A-126 固定撤回地址与登记请求的两种先后顺序。`tests/browser/app-network.test.mjs` 在两窗间延迟读写响应，核对输入、错误和最终名单。
+- `tests/Longe.Host.Tests/AppNetworkTests.cs` 在 A-126 固定撤回地址与登记请求的两种先后顺序。`tests/browser/app-network.test.mjs` 只延迟一个窗口接收真实的读写回复，另一窗口仍可提交。核对输入、错误和最终名单，避免两层浏览器拦截器重复处理请求。
