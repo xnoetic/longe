@@ -2,7 +2,7 @@
 // Organizes general, appearance & layout, model providers, usage & quota, terminal,
 // shortcuts, application management, built-in help, and runtime/about into one searchable hub
 // without ever unmounting active application iframes or running terminals.
-import { closePopup, node, picker, searchBox, switcher } from './controls.js'
+import { closePopup, confirmSheet, node, picker, searchBox, switcher } from './controls.js'
 import { handleEmbeddedEscape, isEmbeddedHelpOpen, mountEmbeddedHelp, syncHelpPractice, unmountEmbeddedHelp } from './help.js'
 import { mountCentre } from './models.js'
 import { openUsage } from './usage.js'
@@ -195,7 +195,8 @@ function actionBtn(label, onclick, cls = 'secondary', glyph = null, id = null) {
   b.type = 'button'
   if (id) b.id = id
   if (glyph) b.append(svgUse(glyph))
-  b.append(node('span', label))
+  if (cls === 'icon') b.title = label
+  else b.append(node('span', label))
   b.onclick = onclick
   return b
 }
@@ -221,7 +222,10 @@ function tagNameBox(label, commitBtn) {
   input.maxLength = 24
   input.setAttribute('aria-label', label)
   input.onkeydown = e => {
-    if (e.key === 'Enter' && !forInputMethod(e) && input.value.trim() && !commitBtn.disabled) commitBtn.click()
+    if (e.key !== 'Enter' || forInputMethod(e)) return
+    // The default Enter action would also activate the newly focused confirmation button.
+    e.preventDefault()
+    if (!e.repeat && input.value.trim() && !commitBtn.disabled) commitBtn.click()
   }
   return input
 }
@@ -275,9 +279,6 @@ export function createSettingsPage(ctx) {
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
-  let advancedOpen = false
-  let advancedNotice = ''
-  let advancedNoticeBad = false
   let orgTagMessage = ''
   let orgTagMessageBad = false
   let orgTagBusy = false
@@ -497,10 +498,7 @@ export function createSettingsPage(ctx) {
       const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
       if (!target) return
       const fold = target.closest('details')
-      if (fold) {
-        fold.open = true
-        if (fold.classList.contains('spAdvancedFold')) advancedOpen = true
-      }
+      if (fold) fold.open = true
       target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       target.classList.add('spHighlight')
       clearTimeout(highlightTimer)
@@ -796,9 +794,22 @@ export function createSettingsPage(ctx) {
     ))
 
     // 4. D-106 / #261. Global custom session tags management (create, rename, reorder, delete).
-    paintSessionTags(ctx.getOrganizationState?.(), ctx.getOrganizationBridge?.())
+    paintSessionTags()
 
-    // 5. D-108 (#273, #274). Advanced settings: turn degeneration guards (raise-only, never disableable) + stream watchdog.
+    arrange(contentEl, [
+      pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
+      inputSection,
+      railSection,
+      tagsSection,
+      instrSection,
+      updateAdvanced(prefs)
+    ])
+  }
+
+  // D-108. Keep the fields mounted: replacing the next input while the previous save finishes
+  // would blur it, commit a partial number and interrupt keyboard navigation.
+  const updateAdvanced = createAdvancedSettings()
+  function createAdvancedSettings() {
     const GUARD_DEFAULTS = {
       repeatedCallThreshold: 20,
       reasoningLoopMinSpan: 4000,
@@ -806,14 +817,17 @@ export function createSettingsPage(ctx) {
       streamIdleTimeoutSeconds: 60,
       streamAbsoluteTimeoutMinutes: 60
     }
-    const curRepeated = Math.max(GUARD_DEFAULTS.repeatedCallThreshold, Number(prefs.repeatedCallThreshold) || GUARD_DEFAULTS.repeatedCallThreshold)
-    const curReasoning = Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, Number(prefs.reasoningLoopMinSpan) || GUARD_DEFAULTS.reasoningLoopMinSpan)
-    const curRunaway = Math.max(GUARD_DEFAULTS.runawayArgsWindow, Number(prefs.runawayArgsWindow) || GUARD_DEFAULTS.runawayArgsWindow)
-    const curIdle = Number(prefs.streamIdleTimeoutSeconds) || GUARD_DEFAULTS.streamIdleTimeoutSeconds
-    const curAbsolute = Number(prefs.streamAbsoluteTimeoutMinutes) || GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
-    const keepaliveSecs = Math.max(10, Math.min(Math.max(10, curIdle - 5), Math.floor(curIdle / 2)))
+    const fields = new Map()
+    const note = node('p', null, 'spStatusNote bad')
+    note.id = 'advancedSettingsNotice'
+    note.setAttribute('role', 'alert')
+    function showError(message) {
+      note.textContent = message
+      note.hidden = !message
+    }
+    showError('')
 
-    function numField({ id, label, value, min, max, step = 1, unit, floorOnly = false, onCommit }) {
+    function numField({ id, label, key, min, max, step = 1, unit, floorOnly = false, saved }) {
       const wrap = node('div', null, 'spNumField')
       const input = node('input', null, 'uiInput spNumInput')
       input.type = 'text'
@@ -821,42 +835,37 @@ export function createSettingsPage(ctx) {
       input.inputMode = 'numeric'
       input.pattern = '[0-9]*'
       input.autocomplete = 'off'
-      input.value = String(value)
       input.setAttribute('role', 'spinbutton')
       input.setAttribute('aria-label', label)
       input.setAttribute('aria-valuemin', String(min))
       input.setAttribute('aria-valuemax', String(max))
-      input.setAttribute('aria-valuenow', String(value))
-      let arrowDirty = false
-      const commit = () => {
-        arrowDirty = false
+      let value, dirty = false
+      function display(number) {
+        input.value = String(number)
+        input.setAttribute('aria-valuenow', String(number))
+      }
+      fields.set(key, next => {
+        value = floorOnly ? Math.max(min, next) : next
+        if (!dirty) display(value)
+        return value
+      })
+      input.addEventListener('input', () => { dirty = true })
+      input.addEventListener('blur', () => {
+        if (!dirty) return
+        dirty = false
         const text = input.value.trim()
         const raw = /^\d+$/.test(text) ? Number(text) : NaN
-        if (!Number.isInteger(raw)) {
-          input.value = String(value)
-          input.setAttribute('aria-valuenow', String(value))
-          advancedNotice = `${label}须填写整数。`
-          advancedNoticeBad = true
-          if (isOpen && activeTab === 'general') renderActiveTab()
-          return
-        }
-        if (raw < min || raw > max) {
-          input.value = String(value)
-          input.setAttribute('aria-valuenow', String(value))
-          advancedNotice = floorOnly
+        if (!Number.isInteger(raw) || raw < min || raw > max) {
+          display(value)
+          showError(!Number.isInteger(raw) ? `${label}须填写整数。` : floorOnly
             ? `${label}不可低于默认值 ${min}（最大 ${max}），且不可关闭。`
-            : `${label}须在 ${min} 至 ${max} ${unit}之间。`
-          advancedNoticeBad = true
-          if (isOpen && activeTab === 'general') renderActiveTab()
+            : `${label}须在 ${min} 至 ${max} ${unit}之间。`)
           return
         }
-        if (raw === value) return
-        advancedNotice = ''
-        advancedNoticeBad = false
-        onCommit(raw)
-      }
-      input.addEventListener('change', commit)
-      input.addEventListener('blur', () => { if (arrowDirty) commit() })
+        showError('')
+        display(raw)
+        if (raw !== value) savePref({ [key]: raw }, saved)
+      })
       input.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.isComposing) {
           e.preventDefault()
@@ -865,37 +874,21 @@ export function createSettingsPage(ctx) {
           e.preventDefault()
           const cur = /^\d+$/.test(input.value.trim()) ? Number(input.value.trim()) : value
           const next = Math.max(min, Math.min(max, cur + (e.key === 'ArrowUp' ? step : -step)))
-          input.value = String(next)
-          input.setAttribute('aria-valuenow', String(next))
-          arrowDirty = next !== value
+          display(next)
+          dirty = true
         }
       })
       wrap.append(input, node('span', unit, 'spNumUnit'))
       return wrap
     }
 
-    const atGuardDefaults =
-      curRepeated === GUARD_DEFAULTS.repeatedCallThreshold &&
-      curReasoning === GUARD_DEFAULTS.reasoningLoopMinSpan &&
-      curRunaway === GUARD_DEFAULTS.runawayArgsWindow &&
-      curIdle === GUARD_DEFAULTS.streamIdleTimeoutSeconds &&
-      curAbsolute === GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
-
     const resetAdvBtn = actionBtn('恢复默认', () => {
-      advancedNotice = ''
-      advancedNoticeBad = false
+      showError('')
       savePref({ ...GUARD_DEFAULTS }, '已恢复高级设置的默认阈值。')
     }, 'secondary', null, 'resetAdvancedGuards')
-    resetAdvBtn.disabled = atGuardDefaults
 
     const advFold = node('details', null, 'spAdvancedFold')
     advFold.id = 'advancedSettingsFold'
-    // A host refresh can replace the fold before its asynchronous toggle event.
-    advancedOpen = contentEl.querySelector('#advancedSettingsFold')?.open ?? advancedOpen
-    advFold.open = advancedOpen
-    advFold.addEventListener('toggle', () => {
-      if (advFold.isConnected) advancedOpen = advFold.open
-    })
 
     const advSummary = node('summary', null, 'spAdvancedSummary')
     const advSumText = node('div', null, 'spRowText')
@@ -915,13 +908,13 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'guardRepeatedCallInput',
           label: '同调用同结果次数阈值',
-          value: curRepeated,
+          key: 'repeatedCallThreshold',
           min: GUARD_DEFAULTS.repeatedCallThreshold,
           max: 200,
           step: 1,
           unit: '次',
           floorOnly: true,
-          onCommit: v => savePref({ repeatedCallThreshold: Math.max(GUARD_DEFAULTS.repeatedCallThreshold, v) }, '已保存同调用同结果阈值。')
+          saved: '已保存同调用同结果阈值。'
         })
       }),
       row({
@@ -931,13 +924,13 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'guardReasoningSpanInput',
           label: '推理逐字复读最小跨度',
-          value: curReasoning,
+          key: 'reasoningLoopMinSpan',
           min: GUARD_DEFAULTS.reasoningLoopMinSpan,
           max: 32000,
           step: 500,
           unit: '字符',
           floorOnly: true,
-          onCommit: v => savePref({ reasoningLoopMinSpan: Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, v) }, '已保存推理复读跨度阈值。')
+          saved: '已保存推理复读跨度阈值。'
         })
       }),
       row({
@@ -947,29 +940,29 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'guardRunawayArgsInput',
           label: '工具参数失控尾部窗口',
-          value: curRunaway,
+          key: 'runawayArgsWindow',
           min: GUARD_DEFAULTS.runawayArgsWindow,
           max: 131072,
           step: 1024,
           unit: '字符',
           floorOnly: true,
-          onCommit: v => savePref({ runawayArgsWindow: Math.max(GUARD_DEFAULTS.runawayArgsWindow, v) }, '已保存参数失控窗口阈值。')
+          saved: '已保存参数失控窗口阈值。'
         })
       }),
       node('div', '流式静默看门狗', 'spAdvSubhead'),
       row({
         id: 'stream-idle-timeout',
         title: '基础分片静默阈值',
-        hint: `默认 60 秒（安全范围 15–600 秒）。开启推理自动 4 倍（当前 ${curIdle * 4} 秒）；见过保活后全静默按 ${keepaliveSecs} 秒判死连接。`,
+        hint: '默认 60 秒。',
         control: numField({
           id: 'streamIdleTimeoutInput',
           label: '基础分片静默阈值',
-          value: curIdle,
+          key: 'streamIdleTimeoutSeconds',
           min: 15,
           max: 600,
           step: 5,
           unit: '秒',
-          onCommit: v => savePref({ streamIdleTimeoutSeconds: v }, '已保存流式基础静默阈值。')
+          saved: '已保存流式基础静默阈值。'
         })
       }),
       row({
@@ -979,21 +972,17 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'streamAbsoluteTimeoutInput',
           label: '单次流式后备上限',
-          value: curAbsolute,
+          key: 'streamAbsoluteTimeoutMinutes',
           min: 15,
           max: 240,
           step: 5,
           unit: '分钟',
-          onCommit: v => savePref({ streamAbsoluteTimeoutMinutes: v }, '已保存单次流式后备上限。')
+          saved: '已保存单次流式后备上限。'
         })
       })
     )
-    if (advancedNotice) {
-      const note = node('p', advancedNotice, 'spStatusNote' + (advancedNoticeBad ? ' bad' : ''))
-      note.id = 'advancedSettingsNotice'
-      note.setAttribute('role', advancedNoticeBad ? 'alert' : 'status')
-      advBody.append(note)
-    }
+    const idleHint = advBody.querySelector('[data-setting-id="stream-idle-timeout"] .spRowHint')
+    advBody.append(note)
     const advFoot = node('div', null, 'spAdvFoot')
     advFoot.append(
       node('span', '修改将在下一轮请求生效。', 'spRowHint'),
@@ -1003,14 +992,18 @@ export function createSettingsPage(ctx) {
     advFold.append(advSummary, advBody)
     const advSection = section('', card(advFold))
 
-    arrange(contentEl, [
-      pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
-      inputSection,
-      railSection,
-      tagsSection,
-      instrSection,
-      advSection
-    ])
+    return prefs => {
+      const values = {}
+      for (const [key, sync] of fields) {
+        const value = Number(prefs[key]) || GUARD_DEFAULTS[key]
+        values[key] = sync(value)
+      }
+      resetAdvBtn.disabled = Object.keys(values).every(key => values[key] === GUARD_DEFAULTS[key])
+      const idle = values.streamIdleTimeoutSeconds
+      const keepalive = Math.max(10, Math.min(idle - 5, Math.floor(idle / 2)))
+      idleHint.textContent = `默认 60 秒（安全范围 15–600 秒）。开启推理自动 4 倍（当前 ${idle * 4} 秒）；见过保活后全静默按 ${keepalive} 秒判死连接。`
+      return advSection
+    }
   }
 
   // D-106. The shell redraws this page whenever anything refreshes. The tag section and its two name
@@ -1025,14 +1018,14 @@ export function createSettingsPage(ctx) {
   const newTagBtn = actionBtn('新建标签', null, 'secondary', 'plus', 'addSessionTagBtn')
   const newTagInput = tagNameBox('新建会话标签名称', newTagBtn)
   newTagInput.id = 'newSessionTagInput'
-  newTagInput.placeholder = '输入新标签名（1–24 字，如 设计 / 实现 / Review）'
+  newTagInput.placeholder = '输入新标签名（1–24 字）'
   const newTagRow = node('div', null, 'spTagAddRow')
   newTagRow.append(newTagInput, newTagBtn)
-  let renaming = null // { id, name, item, input, saveBtn } of the one tag being renamed
+  let renaming = null
 
   function startRenaming(tag) {
     const saveBtn = actionBtn('保存', null, 'primary')
-    const cancelBtn = actionBtn('取消', () => { renaming = null; renderActiveTab() }, 'secondary')
+    const cancelBtn = actionBtn('取消', () => { renaming = null; paintSessionTags() }, 'secondary')
     const input = tagNameBox('重命名标签', saveBtn)
     input.value = tag.name
     input.addEventListener('keydown', e => {
@@ -1042,12 +1035,22 @@ export function createSettingsPage(ctx) {
     box.append(input, saveBtn, cancelBtn)
     const item = node('div', null, 'spRow spTagRow')
     item.dataset.tagId = tag.id
-    item.append(box)
-    renaming = { id: tag.id, name: tag.name, item, input, saveBtn }
-    requestAnimationFrame(() => { input.focus(); input.select() })
+    const notice = node('p', null, 'spRowHint')
+    notice.id = 'tagRenameNotice'
+    notice.setAttribute('role', 'status')
+    notice.hidden = true
+    input.setAttribute('aria-describedby', notice.id)
+    item.append(box, notice)
+    renaming = { id: tag.id, name: tag.name, item, input, saveBtn, cancelBtn, notice }
+    confirmingDeleteTagId = ''
+    paintSessionTags()
+    input.focus()
+    input.select()
   }
 
-  function paintSessionTags(orgState, orgBridge) {
+  function paintSessionTags() {
+    const orgState = ctx.getOrganizationState?.()
+    const orgBridge = ctx.getOrganizationBridge?.()
     tagsSection.querySelector('.spCountBadge').textContent = String(orgState?.tags?.length ?? 0)
     if (!orgBridge || !orgState) {
       return arrange(tagsCard, [row({
@@ -1066,20 +1069,26 @@ export function createSettingsPage(ctx) {
     const sessions = orgState.sessions || []
     const usageCount = tagId => sessions.filter(s => !s.tutorial && Array.isArray(s.tagIds) && s.tagIds.includes(tagId)).length
 
-    const runOrgMutation = async (payload, okMsg) => {
+    if (renaming && !tags.some(t => t.id === renaming.id)) renaming = null
+    const runOrgMutation = async (payload, okMsg, input = null) => {
       if (orgTagBusy) return
       orgTagBusy = true
       orgTagMessage = ''
       orgTagMessageBad = false
-      renderActiveTab()
+      // Lock only the submitted draft. A disabled input drops focus, and a late refocus steals it.
+      if (input) {
+        input.focus({ preventScroll: true })
+        input.readOnly = true
+      }
+      paintSessionTags()
       try {
         // Confirm the version the user saw. An intervening window must cause a fresh review.
         await orgBridge.call({ expectedOrgRevision: orgState.orgRevision ?? 0, ...payload })
         orgTagMessage = okMsg
         orgTagMessageBad = false
         // Only a name that was used leaves its box.
-        if (payload.action === 'createTag' && newTagInput.value.trim() === payload.name) newTagInput.value = ''
-        if (payload.action === 'renameTag') renaming = null
+        if (input === newTagInput) input.value = ''
+        if (input === renaming?.input) renaming = null
         confirmingDeleteTagId = ''
         ctx.onOrganizationChanged?.()
       } catch (e) {
@@ -1091,27 +1100,28 @@ export function createSettingsPage(ctx) {
             : code === 'STORAGE_PAUSED'
               ? '本机存储空间不足，已暂停写入。'
               : code === 'STALE'
-                ? '标签列表已被其他窗口更新，已重新核对，请再试一次。'
+                ? '其他窗口更新了标签列表，请核对后再试。'
                 : '未能保存标签变更，请核对输入后再试。'
         orgTagMessageBad = true
         ctx.onOrganizationChanged?.()
       } finally {
+        if (input) input.readOnly = false
         orgTagBusy = false
-        if (isOpen && activeTab === 'general') renderActiveTab()
+        if (isOpen && activeTab === 'general') paintSessionTags()
       }
     }
 
     const full = tags.length >= 64
-    newTagInput.disabled = full
-    // Locked, not disabled, while a change is saved: a disabled box would lose the focus.
-    newTagInput.readOnly = orgTagBusy
+    // Reaching the limit in another window must not interrupt a composition in progress.
+    newTagInput.disabled = full && !newTagInput.value && document.activeElement !== newTagInput
     newTagBtn.disabled = orgTagBusy || full
     newTagBtn.onclick = () => {
       const clean = newTagInput.value.trim()
       if (!clean) return
-      runOrgMutation({ action: 'createTag', name: clean }, `已新建标签「${clean}」。`)
+      runOrgMutation({ action: 'createTag', name: clean }, `已新建标签「${clean}」。`, newTagInput)
     }
     const items = [newTagRow]
+    if (full) items.push(node('p', '已有 64 枚标签，删除一枚后可继续新建。', 'spStatusNote'))
 
     if (!tags.length) {
       const suggest = node('div', null, 'spTagSuggest')
@@ -1128,13 +1138,25 @@ export function createSettingsPage(ctx) {
       for (let i = 0; i < tags.length; i++) {
         const t = tags[i]
         if (renaming?.id === t.id) {
-          // Renamed in another window meanwhile: start over from its name now, never overwrite it unseen.
-          if (renaming.name !== t.name) renaming.input.value = renaming.name = t.name
-          const { input, item, saveBtn } = renaming
-          saveBtn.onclick = () => {
+          const { input, item, saveBtn, cancelBtn, notice } = renaming
+          if (renaming.name !== t.name) {
+            renaming.name = t.name
+            notice.textContent = `另一扇窗口已改为「${t.name}」。你的输入已保留。`
+            notice.hidden = false
+          }
+          saveBtn.disabled = orgTagBusy
+          cancelBtn.disabled = input.readOnly
+          saveBtn.onclick = async () => {
             const clean = input.value.trim()
             if (!clean) return
-            runOrgMutation({ action: 'renameTag', tagId: t.id, name: clean }, `已将标签重命名为「${clean}」。`)
+            if (!notice.hidden) {
+              input.focus({ preventScroll: true })
+              const confirmed = await confirmSheet('标签名已更改', `要把「${t.name}」改为「${clean}」吗？`, '确认保存', false)
+              // This click confirms only the name shown in the dialog. The Host also checks the
+              // revision captured by this handler, including changes this window hasn't seen yet.
+              if (!confirmed || !isOpen || !input.isConnected || renaming?.input !== input || renaming.name !== t.name) return
+            }
+            runOrgMutation({ action: 'renameTag', tagId: t.id, name: clean }, `已将标签重命名为「${clean}」。`, input)
           }
           items.push(item)
         } else {
@@ -1160,12 +1182,8 @@ export function createSettingsPage(ctx) {
           downBtn.setAttribute('aria-label', `下移标签「${t.name}」`)
           downBtn.disabled = orgTagBusy || i === tags.length - 1
 
-          const renameBtn = actionBtn('重命名', () => {
-            startRenaming(t)
-            confirmingDeleteTagId = ''
-            renderActiveTab()
-          }, 'secondary')
-          renameBtn.disabled = orgTagBusy
+          const renameBtn = actionBtn('重命名', () => startRenaming(t), 'secondary')
+          renameBtn.disabled = orgTagBusy || !!renaming
 
           controls.append(upBtn, downBtn, renameBtn)
           if (confirmingDeleteTagId === t.id) {
@@ -1173,13 +1191,12 @@ export function createSettingsPage(ctx) {
               runOrgMutation({ action: 'deleteTag', tagId: t.id }, `已删除标签「${t.name}」。`)
             }, 'danger')
             confirmBtn.disabled = orgTagBusy
-            const cancelDel = actionBtn('取消', () => { confirmingDeleteTagId = ''; renderActiveTab() }, 'secondary')
+            const cancelDel = actionBtn('取消', () => { confirmingDeleteTagId = ''; paintSessionTags() }, 'secondary')
             controls.append(confirmBtn, cancelDel)
           } else {
             const delBtn = actionBtn('删除', () => {
               confirmingDeleteTagId = t.id
-              renaming = null
-              renderActiveTab()
+              paintSessionTags()
             }, 'secondary')
             delBtn.disabled = orgTagBusy
             controls.append(delBtn)
@@ -3512,22 +3529,8 @@ export function createSettingsPage(ctx) {
     if (mounted) updateRearview(mounted)
   }
 
-  // One redraw at a time. Taking out a number box that is being edited commits it, and the commit asks
-  // for a redraw in the middle of this one.
-  let drawing = false, nextDraw = null
   function renderActiveTab(opts = {}) {
     if (!isOpen) return
-    if (drawing) { nextDraw = opts; return }
-    drawing = true
-    try { drawActiveTab(opts) } finally { drawing = false }
-    if (nextDraw) {
-      const next = nextDraw
-      nextDraw = null
-      renderActiveTab(next)
-    }
-  }
-
-  function drawActiveTab(opts) {
     const keepScroll = !opts.resetScroll
     const prevTop = keepScroll ? mainEl.scrollTop : 0
     const activeEl = document.activeElement
@@ -3770,13 +3773,15 @@ export function createSettingsPage(ctx) {
         syncHelpPractice(helpPracticeBridge())
         return
       }
-      // D-108. A background refresh must not replace an uncommitted numeric edit.
-      if (activeTab === 'general' && document.activeElement?.matches('#advancedSettingsFold input')) return
+      if (activeTab === 'general' && reason === 'sessions') {
+        paintSessionTags()
+        return
+      }
       if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts'].includes(activeTab)) {
         renderActiveTab()
       } else if (reason === 'layout' && activeTab === 'appearance') {
         renderActiveTab()
-      } else if ((reason === 'rail' || reason === 'sessions') && activeTab === 'general') {
+      } else if (reason === 'rail' && activeTab === 'general') {
         renderActiveTab()
       } else if (reason === 'state' && ['apps', 'accounts', 'about'].includes(activeTab)) {
         renderActiveTab()

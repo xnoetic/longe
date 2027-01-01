@@ -1246,15 +1246,20 @@ test('D-108 / Advanced settings guard bounds, keyboard adjustment and reset',
   await sp.locator('#resetAdvancedGuards:disabled').waitFor()
   assert.equal(await idle.inputValue(),'60')
   await sp.getByText('已恢复高级设置的默认阈值。').waitFor()
-  // One number is still being saved while the next is typed. The redraw after the save takes that box out
-  // of the page, which commits it and asks for another redraw: one after the other, without a page error.
+  // D-108. Saving the first number must not commit, reject or reset a half-typed second number.
   let land
   const landed=new Promise(done=>{land=done})
   await page.route('**/api/preferences**',async route=>{await landed;await route.continue()})
   await repeated.fill('25')
-  await repeated.press('Enter')
+  await repeated.press('Tab')
+  assert.ok(await sp.locator('#guardReasoningSpanInput').evaluate(el=>el===document.activeElement))
   await idle.fill('3')
   land()
+  await sp.getByText('已保存同调用同结果阈值。').waitFor()
+  assert.equal(await idle.inputValue(),'3')
+  assert.ok(await idle.evaluate(el=>el===document.activeElement))
+  assert.equal(await sp.locator('#advancedSettingsNotice[role=alert]').isVisible(),false)
+  await idle.press('Enter')
   await sp.locator('#advancedSettingsNotice[role=alert]').filter({hasText:'基础分片静默阈值'}).waitFor()
   await page.unroute('**/api/preferences**')
   assert.equal(await repeated.inputValue(),'25')

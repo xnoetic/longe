@@ -639,11 +639,12 @@ test('S-93 / D-106 a half-typed tag name outlives what another window changes', 
   assert.equal(await box.inputValue(), '设计初评稿')
   assert.equal(await page.locator('#settingsPage').isVisible(), true)
 
-  // A refused name stays to be corrected. A used one leaves the box.
+  // A refused name stays to be corrected, including when submitted with the mouse.
   await box.fill('实现')
-  await box.press('Enter')
+  await page.locator('#addSessionTagBtn').click()
   await page.locator('#settingsPage').getByText('已存在同名标签').waitFor()
   assert.equal(await box.inputValue(), '实现')
+  assert.ok(await box.evaluate(el => el === document.activeElement))
   await box.fill('设计')
   await box.press('Enter')
   await listed('设计').waitFor()
@@ -653,6 +654,11 @@ test('S-93 / D-106 a half-typed tag name outlives what another window changes', 
   await button(listed('Review'), '重命名').click()
   const rename = page.getByLabel('重命名标签')
   await rename.and(page.locator(':focus')).waitFor()
+  await rename.fill('实现')
+  await button(page.locator('.spTagEditBar'), '保存').click()
+  await page.locator('#settingsPage').getByText('已存在同名标签').waitFor()
+  assert.equal(await rename.inputValue(), '实现')
+  assert.ok(await rename.evaluate(el => el === document.activeElement))
   await rename.fill('复')
   await compose('he')
   await page.keyboard.press('Escape')
@@ -663,11 +669,13 @@ test('S-93 / D-106 a half-typed tag name outlives what another window changes', 
   assert.equal(await box.inputValue(), '验证')
   assert.equal(await rename.inputValue(), '复核')
 
-  // That tag gets another name elsewhere: its box starts over from the name it has now.
-  await button(other.locator('#settingsPage .spTagRow').filter({ hasText: 'Review' }), '重命名').click()
-  await other.getByLabel('重命名标签').fill('评审')
-  await other.getByLabel('重命名标签').press('Enter')
-  await page.waitForFunction(() => document.querySelector('[aria-label="重命名标签"]').value === '评审')
+  // Reordering and even opening deletion controls for a different tag must leave both drafts alone.
+  await button(listed('实现'), '删除').click()
+  await button(listed('实现'), '取消').click()
+  assert.equal(await rename.inputValue(), '复核')
+  await button(listed('实现'), '下移标签「实现」').click()
+  await page.locator('.spTagRow').first().getByLabel('重命名标签').waitFor()
+  assert.equal(await rename.inputValue(), '复核')
 
   // Another category and back, settings closed and opened again.
   await page.locator('#settingsTab-appearance').click()
@@ -678,6 +686,92 @@ test('S-93 / D-106 a half-typed tag name outlives what another window changes', 
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
   await page.locator('#openSettings').click()
   assert.equal(await box.inputValue(), '验证')
+  assert.equal(await rename.inputValue(), '复核')
+
+  // The editor is local to this window and never writes a draft to storage.
+  await page.reload()
+  await app(page).locator('#input').waitFor()
+  await page.locator('#openSettings').click()
+  await listed('Review').waitFor()
+  assert.equal(await box.inputValue(), '')
+  assert.equal(await rename.count(), 0)
+
+  assert.deepEqual(host.errors, [])
+  assert.deepEqual(host.outside, [])
+})
+
+test('S-93 / D-106 rename needs confirmation for the latest name, never a stale one', { timeout: 120000 }, async t => {
+  const host = await startHost(t)
+  const page = await host.launch()
+  const other = await secondWindow(host, page)
+  const card = p => p.locator('[data-setting-id="session-tags"]')
+  const listed = (p, name) => card(p).locator('.spTagRow').filter({ hasText: name })
+  const edit = p => card(p).getByLabel('重命名标签')
+  for (const p of [page, other]) {
+    await p.locator('#openSettings').click()
+    await p.locator('#newSessionTagInput:enabled').waitFor()
+  }
+  await page.locator('#newSessionTagInput').fill('Review')
+  await page.locator('#newSessionTagInput').press('Enter')
+  await button(listed(page, 'Review'), '重命名').click()
+  const draft = edit(page)
+  await draft.and(page.locator(':focus')).waitFor()
+  await draft.fill('复核')
+  await draft.press('ArrowLeft')
+  const renameElsewhere = async (from, to) => {
+    await button(listed(other, from), '重命名').click()
+    await edit(other).and(other.locator(':focus')).waitFor()
+    await edit(other).fill(to)
+    await edit(other).press('Enter')
+    await listed(other, to).waitFor()
+    await card(page).locator('[role="status"]').filter({ hasText: '已改为「' + to + '」' }).waitFor()
+  }
+  await renameElsewhere('Review', '评审')
+  assert.equal(await draft.inputValue(), '复核')
+  assert.deepEqual(await draft.evaluate(el => [el === document.activeElement, el.selectionStart]), [true, 1])
+  // Holding Enter to submit the draft must not also accept the newly opened confirmation.
+  await page.keyboard.down('Enter')
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await sheet(page).getByText(/评审.*复核/).waitFor()
+  await button(sheet(page), '取消').click()
+  assert.equal(await draft.inputValue(), '复核')
+  await listed(other, '评审').waitFor()
+
+  // An intervening rename while the confirmation is open invalidates this confirmation.
+  await button(card(page), '保存').click()
+  await sheet(page).getByText(/评审.*复核/).waitFor()
+  await renameElsewhere('评审', '审核')
+  await button(sheet(page), '确认保存').click()
+  await draft.and(page.locator(':read-write')).waitFor()
+  assert.equal(await draft.inputValue(), '复核')
+  await listed(other, '审核').waitFor()
+  await draft.press('Enter')
+  await sheet(page).getByText(/审核.*复核/).waitFor()
+
+  // The real write is held at the network boundary, without replacing the Host implementation.
+  const release = Promise.withResolvers()
+  const isRename = request => request.url().includes('/api/service') && request.postDataJSON()?.input?.action === 'renameTag'
+  let writes = 0
+  await page.route('**/api/service**', async route => {
+    if (isRename(route.request())) {
+      writes++
+      await release.promise
+    }
+    await route.continue()
+  })
+  try {
+    await Promise.all([page.waitForRequest(isRename), button(sheet(page), '确认保存').click()])
+    assert.equal(await draft.isEditable(), false)
+    assert.equal(await button(card(page), '保存').isEnabled(), false)
+    await page.keyboard.type('X')
+    await page.keyboard.press('Enter')
+    assert.equal(await draft.inputValue(), '复核')
+  } finally { release.resolve() }
+  await listed(page, '复核').waitFor()
+  await listed(other, '复核').waitFor()
+  assert.equal(writes, 1)
+  assert.equal(await draft.count(), 0)
 
   assert.deepEqual(host.errors, [])
   assert.deepEqual(host.outside, [])
