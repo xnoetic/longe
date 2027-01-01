@@ -676,6 +676,38 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // by R-27 StorageHealth on write while keeping explicit clear available to reclaim space.
     private const int GeneralScratchpadMaxBytes = 256 * 1024;
     private const int BundledWorkerScratchpadMaxBytes = 2 * 1024 * 1024;
+    // A-191. A single ASCII character such as '<' can occupy six bytes in JSON. Leave room for
+    // the containing object and check the actual UTF-8 payload size after decoding it.
+    private static int ScratchpadEnvelopeLimit(int maxBytes) => checked(maxBytes * 6 + 64 * 1024);
+    internal static int ScratchpadRequestMaxBytes => ScratchpadEnvelopeLimit(BundledWorkerScratchpadMaxBytes);
+    private static readonly AppScratchpadResult EmptyScratchpad = new(false,null,null);
+    private static readonly AppScratchpadResult DamagedScratchpad = new(false,null,null,Corrupted:true);
+
+    // R-6, R-103. Never initialize a missing folder when reading, or mistake damage for an empty slot.
+    private static AppScratchpadResult ReadScratchpad(string folder,string ownerTag,int maxBytes)
+    {
+        try
+        {
+            var dir = LocalPathProbe.InspectKind(folder);
+            if (dir == null) return EmptyScratchpad;
+            if (dir != LocalPathEntryKind.Directory || !PrivateDirectory(folder)) return DamagedScratchpad;
+            var kind = LocalPathProbe.InspectKind(Path.Combine(folder,DevelopmentProfile.Scratchpad));
+            if (kind == null) return EmptyScratchpad;
+            if (kind != LocalPathEntryKind.RegularFile) return DamagedScratchpad;
+
+            var bytes = DevelopmentProfile.Read(folder,DevelopmentProfile.Scratchpad,ScratchpadEnvelopeLimit(maxBytes));
+            var stored = JsonSerializer.Deserialize(bytes,CoreJsonContext.Strict.AppScratchpadStored);
+            if (stored == null || !string.Equals(stored.Identity,ownerTag,StringComparison.Ordinal) ||
+                stored.Payload == null || Encoding.UTF8.GetByteCount(stored.Payload) > maxBytes ||
+                stored.UpdatedAt == default || stored.Revision != null && !Guid.TryParseExact(stored.Revision,"N",out _))
+                return DamagedScratchpad;
+            // Older scratchpads have no revision. The original bytes give readers a stable version
+            // without rewriting anything until the next explicit mutation.
+            var revision = stored.Revision ?? VerifiedPackage.Hash(bytes);
+            return new AppScratchpadResult(true,stored.Payload,stored.UpdatedAt,Revision:revision);
+        }
+        catch (Exception error) when (BadFile(error)) { return DamagedScratchpad; }
+    }
 
     public async Task<AppScratchpadResult> ScratchpadAsync(AppScratchpadRequest input)
     {
@@ -703,62 +735,40 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             var ownerTag = isBundledFixed ? "bundled:" + slot.Label.Identity.Split('@')[0] : slot.Label.Identity;
             var maxBytes = isBundledFixed && lease?.Worker != null
                 ? BundledWorkerScratchpadMaxBytes : GeneralScratchpadMaxBytes;
-            var scratchPath = Path.Combine(folder,DevelopmentProfile.Scratchpad);
-
-            if (input.Operation == "read")
+            if (input.Operation == "write")
             {
-                // R-6. Pure read never creates directories or writes anything.
-                if (LocalPathProbe.InspectKind(folder) != LocalPathEntryKind.Directory || !PrivateDirectory(folder))
-                    return new AppScratchpadResult(false,null,null);
-                var kind = LocalPathProbe.InspectKind(scratchPath);
-                if (kind == null) return new AppScratchpadResult(false,null,null);
-                if (kind != LocalPathEntryKind.RegularFile)
-                    return new AppScratchpadResult(false,null,null,Corrupted:true);
-                try
-                {
-                    // Escaped JSON strings (e.g. CJK \uXXXX) can expand on disk beyond the raw UTF-8 payload cap.
-                    var stored = DevelopmentProfile.Load<AppScratchpadStored>(
-                        folder,DevelopmentProfile.Scratchpad,checked(maxBytes * 3 + 64 * 1024));
-                    if (!string.Equals(stored.Identity,ownerTag,StringComparison.Ordinal) ||
-                        stored.Payload == null || Encoding.UTF8.GetByteCount(stored.Payload) > maxBytes)
-                        return new AppScratchpadResult(false,null,null,Corrupted:true);
-                    return new AppScratchpadResult(true,stored.Payload,stored.UpdatedAt);
-                }
-                catch (Exception error) when (BadFile(error))
-                {
-                    return new AppScratchpadResult(false,null,null,Corrupted:true);
-                }
+                storage?.Require(StorageWork.Change);
+                if (input.Payload == null) throw new HostError("BAD_INPUT",400);
+                if (Encoding.UTF8.GetByteCount(input.Payload) > maxBytes)
+                    throw new HostError("DRAFT_TOO_LARGE",413);
             }
+
+            // A-189. Read, compare and replace under the same gate. A stale page cannot erase a
+            // different window's draft, including when it automatically clears after a formal save.
+            var current = ReadScratchpad(folder,ownerTag,maxBytes);
+            if (input.Operation == "read") return current;
+            if (current.Corrupted) throw new HostError("READ_ONLY");
+            if (input.Operation == "clear" && !current.Exists) return current;
+            if (!string.Equals(input.ExpectedRevision,current.Revision,StringComparison.Ordinal))
+                throw new HostError("DRAFT_CHANGED",409);
 
             if (input.Operation == "clear")
             {
                 // Reclaiming space stays allowed even under STORAGE_PAUSED.
-                if (LocalPathProbe.InspectKind(folder) != LocalPathEntryKind.Directory || !PrivateDirectory(folder))
-                    return new AppScratchpadResult(false,null,null);
-                var kind = LocalPathProbe.InspectKind(scratchPath);
-                if (kind == null) return new AppScratchpadResult(false,null,null);
-                if (kind != LocalPathEntryKind.RegularFile) throw new HostError("READ_ONLY");
-                try { File.Delete(scratchPath); }
-                catch (FileNotFoundException) { }
+                try { File.Delete(Path.Combine(folder,DevelopmentProfile.Scratchpad)); }
                 catch (Exception error) when (BadFile(error)) { throw new HostError("READ_ONLY"); }
-                return new AppScratchpadResult(false,null,null);
+                return EmptyScratchpad;
             }
 
-            // write
-            storage?.Require(StorageWork.Change);
-            if (input.Payload == null) throw new HostError("BAD_INPUT",400);
-            if (Encoding.UTF8.GetByteCount(input.Payload) > maxBytes)
-                throw new HostError("DRAFT_TOO_LARGE",413);
             try
             {
                 if (isBundledFixed) DevelopmentProfile.EnsureFolder(folder);
                 if (!PrivateDirectory(folder)) throw new HostError("READ_ONLY");
-                var kind = LocalPathProbe.InspectKind(scratchPath);
-                if (kind != null && kind != LocalPathEntryKind.RegularFile) throw new HostError("READ_ONLY");
                 var now = DateTimeOffset.UtcNow;
+                var revision = Guid.NewGuid().ToString("N");
                 DevelopmentProfile.Store(folder,DevelopmentProfile.Scratchpad,
-                    new AppScratchpadStored(ownerTag,input.Payload,now));
-                return new AppScratchpadResult(true,input.Payload,now);
+                    new AppScratchpadStored(ownerTag,input.Payload!,now,revision));
+                return new AppScratchpadResult(true,input.Payload,now,Revision:revision);
             }
             catch (HostError) { throw; }
             catch (Exception error) when (BadFile(error))

@@ -39,6 +39,8 @@
 
 ### Host / Browser
 
+- [392-draft-recovery.md](392-draft-recovery.md) — 另一窗口保存时清掉了未接手的草稿，部分满额草稿写入后无法读回（PR #392）
+
 - [034-note-save-pointer.md](034-note-save-pointer.md) — 多页面验收在随记收到首次点击前就开始等待保存回执（A-34 至 A-36）
 
 ### Host / Lifecycle

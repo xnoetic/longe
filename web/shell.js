@@ -2594,20 +2594,21 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
       const isWorkbench = ${!!workbench}
       // D-127, R-103. Structured draft API + generic DOM fallback for non-adapted pages.
       let draftFlushHandler = null
-      let hasDataRead = false, knownRevision = null
-      const initialValues = new Map(), dirtyFields = new Map()
+      let knownRevision = null, initialValues = new Map()
+      const dirtyFields = new Map()
       let inputEpoch = 0, savedEpoch = 0, genericTimer = 0, genericInFlight = null
-      let restoring = false, pendingConflictDraft = null, genericRestored = false, readyCalled = false, lastWriteError = null
+      let restoring = false, pendingConflictDraft = null, readyCalled = false
+      let genericRead = null, formalSave = null, genericHasDraft = false
       function isDraftableControl(el) {
         if (!el || el.nodeType !== 1 || el.disabled || el.readOnly) return false
         if (el.hasAttribute('data-longe-no-draft') || el.closest?.('[data-longe-no-draft]')) return false
+        const ac = (el.getAttribute('autocomplete') || '').toLowerCase()
+        if (ac.includes('password') || ac.includes('one-time-code')) return false
         const tag = el.tagName
         if (tag === 'TEXTAREA') return true
         if (tag === 'INPUT') {
           const type = (el.getAttribute('type') || 'text').toLowerCase()
           if (['password','hidden','file','button','submit','reset','image','checkbox','radio'].includes(type)) return false
-          const ac = (el.getAttribute('autocomplete') || '').toLowerCase()
-          if (ac.includes('password') || ac.includes('one-time-code')) return false
           return true
         }
         return !!el.isContentEditable
@@ -2636,138 +2637,111 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
           el.dispatchEvent(new Event('change', { bubbles: true }))
         } finally { restoring = false }
       }
-      function snapshotInitialControls() {
+      function controlSnapshot() {
+        const values = new Map()
         for (const el of document.querySelectorAll('textarea, input, [contenteditable]'))
-          if (isDraftableControl(el)) initialValues.set(controlKey(el), readControl(el))
+          if (isDraftableControl(el)) values.set(controlKey(el), readControl(el))
+        return values
+      }
+      function postDraft(data) {
+        available.then(port => {
+          try { port.postMessage(data) } catch {}
+        })
       }
       function notifyDraftState(unsaved) {
-        available.then(port => {
-          try { port.postMessage({ draftState: { unsaved: !!unsaved } }) } catch {}
-        })
-      }
-      async function writeGenericDraft() {
-        if (checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted) return
-        if (dirtyFields.size === 0) {
-          const ep = inputEpoch
-          try {
-            await call('draft.clear')
-            if (inputEpoch === ep) { savedEpoch = ep; lastWriteError = null }
-          } catch {}
-          return
-        }
-        const targetEpoch = inputEpoch
-        const payload = JSON.stringify({
-          kind: 'longe.dom.v1',
-          baseRevision: hasDataRead ? knownRevision : null,
-          fields: Object.fromEntries(dirtyFields)
-        })
-        try {
-          await call('draft.write', payload)
-          if (inputEpoch === targetEpoch) { savedEpoch = targetEpoch; lastWriteError = null }
-        } catch (err) {
-          lastWriteError = err?.message || 'UNAVAILABLE'
-        }
+        postDraft({ draftState: { unsaved: !!unsaved } })
       }
       function scheduleGenericWrite() {
-        if (checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted) return
         clearTimeout(genericTimer)
-        genericTimer = setTimeout(() => {
-          genericInFlight = writeGenericDraft().finally(() => { genericInFlight = null })
-        }, 400)
+        genericTimer = setTimeout(flushGenericNow, 400)
       }
+      // A-188..190. The only clean receipt is for the last edit. A new input may
+      // arrive while a read, a debounced write or a formal save is still pending.
       async function flushGenericNow() {
         clearTimeout(genericTimer)
-        if (genericInFlight) { try { await genericInFlight } catch {} }
-        if (dirtyFields.size === 0) {
-          if (savedEpoch !== inputEpoch && !lifetime.signal.aborted) {
-            try { await call('draft.clear'); savedEpoch = inputEpoch; lastWriteError = null } catch {}
-          }
-          return { saved: true, hasUnsaved: false, reason: null }
-        }
-        if (savedEpoch === inputEpoch && !lastWriteError) {
-          return { saved: true, hasUnsaved: true, reason: null }
-        }
-        if (lifetime.signal.aborted) {
-          return { saved: false, hasUnsaved: true, reason: 'DENIED' }
-        }
-        const targetEpoch = inputEpoch
-        const payload = JSON.stringify({
-          kind: 'longe.dom.v1',
-          baseRevision: hasDataRead ? knownRevision : null,
-          fields: Object.fromEntries(dirtyFields)
-        })
         try {
-          await call('draft.write', payload)
-          if (inputEpoch === targetEpoch) savedEpoch = targetEpoch
-          lastWriteError = null
-          return { saved: true, hasUnsaved: true, reason: null }
+          if (genericRead) await genericRead
+          if (formalSave) await formalSave.catch(() => {})
+          while (savedEpoch !== inputEpoch) {
+            if (pendingConflictDraft) throw new Error('DRAFT_CHANGED')
+            if (lifetime.signal.aborted) throw new Error('DENIED')
+            if (!genericInFlight) genericInFlight = writeGenericDraft().finally(() => { genericInFlight = null })
+            await genericInFlight
+          }
+          notifyDraftState(false)
+          return { saved:true, hasUnsaved:false }
         } catch (err) {
-          lastWriteError = err?.message || 'UNAVAILABLE'
-          return { saved: false, hasUnsaved: true, reason: lastWriteError }
+          return { saved:false, hasUnsaved:dirtyFields.size > 0, reason:err.message }
+        }
+      }
+      async function writeGenericDraft() {
+        const epoch = inputEpoch
+        if (dirtyFields.size) {
+          const payload = JSON.stringify({ kind:'longe.dom.v1', baseRevision:knownRevision, fields:Object.fromEntries(dirtyFields) })
+          await call('draft.write', payload)
+          genericHasDraft = true
+        } else if (genericHasDraft) {
+          await call('draft.clear')
+          genericHasDraft = false
+        }
+        savedEpoch = epoch
+      }
+      function restoreFields(fields) {
+        for (const [key, value] of Object.entries(fields)) {
+          const el = findControl(key)
+          if (!el || typeof value !== 'string' || value === initialValues.get(key)) continue
+          writeControl(el, value)
+          dirtyFields.set(key, value)
         }
       }
       function applyPendingGenericDraft() {
-        const draft = pendingConflictDraft
+        if (!pendingConflictDraft || lifetime.signal.aborted) return
+        restoreFields(pendingConflictDraft.fields)
         pendingConflictDraft = null
-        if (!draft?.fields || checking || isWorkbench || draftFlushHandler) return
-        for (const [k, val] of Object.entries(draft.fields)) {
-          if (typeof val !== 'string') continue
-          const el = findControl(k)
-          if (el) { writeControl(el, val); dirtyFields.set(k, val) }
-        }
+        postDraft({ draftResolved:true })
         inputEpoch++
-        notifyDraftState(dirtyFields.size > 0)
+        notifyDraftState(true)
         scheduleGenericWrite()
       }
-      function discardPendingGenericDraft() {
+      async function discardPendingGenericDraft() {
+        const epoch = inputEpoch
+        try { await call('draft.clear') }
+        catch { postDraft({ draftError:'草稿未能放弃。请保留当前内容，重新打开后再试。' }); return }
+        genericHasDraft = false
+        if (!pendingConflictDraft && epoch === inputEpoch) {
+          for (const key of dirtyFields.keys()) {
+            const el = findControl(key)
+            if (el) writeControl(el, initialValues.get(key) ?? '')
+          }
+          dirtyFields.clear()
+          savedEpoch = inputEpoch
+        }
         pendingConflictDraft = null
-        dirtyFields.clear()
-        savedEpoch = inputEpoch
-        lastWriteError = null
-        notifyDraftState(false)
-        if (!lifetime.signal.aborted) call('draft.clear').catch(() => {})
+        postDraft({ draftResolved:true })
+        notifyDraftState(savedEpoch !== inputEpoch)
+        if (savedEpoch !== inputEpoch) scheduleGenericWrite()
       }
-      async function initGenericDraft() {
-        if (genericRestored || checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted) return
-        snapshotInitialControls()
-        const epochBeforeRead = inputEpoch
-        let res
-        try { res = await call('draft.read') } catch { return }
-        if (genericRestored || checking || isWorkbench || draftFlushHandler || lifetime.signal.aborted || inputEpoch !== epochBeforeRead) return
-        if (!res?.exists || typeof res.payload !== 'string') { genericRestored = true; return }
+      function initGenericDraft() {
+        if (!genericRead && !checking && !isWorkbench && !draftFlushHandler && !lifetime.signal.aborted)
+          genericRead = readGenericDraft()
+      }
+      async function readGenericDraft() {
+        if (!inputEpoch) initialValues = controlSnapshot()
         let parsed
-        try { parsed = JSON.parse(res.payload) } catch { genericRestored = true; return }
-        if (!parsed || parsed.kind !== 'longe.dom.v1' || !parsed.fields || typeof parsed.fields !== 'object') { genericRestored = true; return }
-        const entries = Object.entries(parsed.fields).filter(([, v]) => typeof v === 'string')
-        if (!entries.length) { genericRestored = true; return }
-        const conflicted = hasDataRead && Number.isSafeInteger(parsed.baseRevision) &&
-          Number.isSafeInteger(knownRevision) && parsed.baseRevision !== knownRevision
-        if (conflicted) {
-          genericRestored = true
+        try {
+          const res = await call('draft.read')
+          if (!res?.exists || typeof res.payload !== 'string') return
+          parsed = JSON.parse(res.payload)
+        } catch { return }
+        if (draftFlushHandler || lifetime.signal.aborted || parsed?.kind !== 'longe.dom.v1' || !parsed.fields || typeof parsed.fields !== 'object') return
+        genericHasDraft = true
+        if (inputEpoch || (Number.isSafeInteger(parsed.baseRevision) && parsed.baseRevision !== knownRevision)) {
           pendingConflictDraft = parsed
-          available.then(port => {
-            if (!lifetime.signal.aborted)
-              port.postMessage({ draftConflict: { fields: parsed.fields, baseRevision: parsed.baseRevision, currentRevision: knownRevision } })
-          })
+          postDraft({ draftConflict: { fields:parsed.fields, edited:inputEpoch > 0 } })
           return
         }
-        let applied = false, missing = false
-        for (const [k, val] of entries) {
-          const el = findControl(k)
-          if (!el) { missing = true; continue }
-          const base = initialValues.has(k) ? initialValues.get(k) : ''
-          if (val !== base) {
-            writeControl(el, val)
-            dirtyFields.set(k, val)
-            applied = true
-          }
-        }
-        if (applied || !missing) genericRestored = true
-        if (applied) {
-          savedEpoch = inputEpoch
-          lastWriteError = null
-          notifyDraftState(true)
-        }
+        restoreFields(parsed.fields)
+        if (dirtyFields.size) postDraft({ draftConflict:{ restored:true } })
       }
       function onGenericInput(e) {
         if (checking || isWorkbench || draftFlushHandler || restoring) return
@@ -2775,13 +2749,11 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         if (!isDraftableControl(el)) return
         const key = controlKey(el)
         const val = readControl(el)
-        const base = initialValues.has(key) ? initialValues.get(key) : ''
-        const prevVal = dirtyFields.has(key) ? dirtyFields.get(key) : base
-        if (val === prevVal) return
+        const base = initialValues.get(key) ?? ''
+        if (val === (dirtyFields.get(key) ?? base)) return
         if (val === base) dirtyFields.delete(key)
         else dirtyFields.set(key, val)
         inputEpoch++
-        lastWriteError = null
         notifyDraftState(dirtyFields.size > 0)
         if (!lifetime.signal.aborted) scheduleGenericWrite()
       }
@@ -2790,7 +2762,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
       // Only use the load fallback for static HTML apps or apps that never call Longe.ready().
       addEventListener('load', () => {
         if (document.scripts.length === 1) void initGenericDraft()
-        else setTimeout(() => { if (!readyCalled && !genericRestored) void initGenericDraft() }, 600)
+        else setTimeout(() => { if (!readyCalled && !genericRead) void initGenericDraft() }, 600)
       }, { once: true })
       let announced = false
       const announce = ready => {
@@ -2872,37 +2844,42 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
           void initGenericDraft()
         },
         read:()=>call('data.read').then(data => {
-          if (data && Number.isSafeInteger(data.revision)) { hasDataRead = true; knownRevision = data.revision }
+          if (Number.isSafeInteger(data?.revision)) knownRevision = data.revision
           return data
         }),
         save:(text,revision)=>{
-          const epochAtStart = inputEpoch
-          return call('data.write',text,revision).then(data => {
-            if (data && Number.isSafeInteger(data.revision)) { hasDataRead = true; knownRevision = data.revision }
-            if (!checking && !isWorkbench && !draftFlushHandler) {
-              setTimeout(() => {
-                if (lifetime.signal.aborted) return
-                snapshotInitialControls()
-                if (inputEpoch === epochAtStart) {
-                  dirtyFields.clear()
-                  savedEpoch = inputEpoch
-                  lastWriteError = null
-                  clearTimeout(genericTimer)
-                  notifyDraftState(false)
-                  call('draft.clear').catch(() => {})
-                } else {
-                  scheduleGenericWrite()
-                }
-              }, 0)
+          if (checking || isWorkbench || draftFlushHandler) return call('data.write',text,revision)
+          const submitted = controlSnapshot(), epoch = inputEpoch
+          const save = call('data.write',text,revision).then(data => {
+            if (Number.isSafeInteger(data?.revision)) knownRevision = data.revision
+            initialValues = submitted
+            if (epoch === inputEpoch) dirtyFields.clear()
+            else {
+              for (const [key, before] of submitted) {
+                const el = findControl(key)
+                if (!el) continue
+                const value = readControl(el)
+                if (value === before) dirtyFields.delete(key)
+                else dirtyFields.set(key, value)
+              }
             }
+            if (!pendingConflictDraft) postDraft({ draftResolved:true })
+            // Also invalidate an older temporary write which is still in transit.
+            inputEpoch++
+            if (!dirtyFields.size && pendingConflictDraft) savedEpoch = inputEpoch
+            notifyDraftState(dirtyFields.size > 0)
+            void flushGenericNow()
             return data
           })
+          formalSave = save
+          return save.finally(() => { if (formalSave === save) formalSave = null })
         },
         // D-127, R-103. Host-isolated per-application temporary UI scratchpad.
         draft: Object.freeze({
           read: () => call('draft.read'),
           write: value => call('draft.write', typeof value === 'string' ? value : JSON.stringify(value)),
           clear: () => call('draft.clear'),
+          setDirty: notifyDraftState,
           onFlush: fn => { draftFlushHandler = typeof fn === 'function' ? fn : null }
         }),
         // R-36. provide({ [interface]: { [operation]: async input => output } }) answers calls from now on.
@@ -3217,13 +3194,49 @@ async function isAppOpenElsewhere(key, ownReady) {
     return false
   }
 }
+// R-103. Keep the revision on the Host side. A page may only replace a draft it
+// read or wrote itself. Queue each page's calls so the next write sees its receipt.
+function draftOperation(page, data) {
+  const operation = data.operation.slice(6)
+  const work = (page.draftQueue || Promise.resolve()).then(async () => {
+    if (page.expired || connection.ended || !page.port) throw failure('DENIED')
+    if (operation === 'read' && await isAppOpenElsewhere(page.key, page.draftPresence.ready))
+      return { exists:false, payload:null, updatedAt:null }
+    if (operation === 'write' && typeof data.text !== 'string') throw failure('BAD_INPUT')
+    const value = await api('draft', {
+      ...page.lease, operation, payload:operation === 'write' ? data.text : null,
+      expectedRevision:page.draftRevision ?? null
+    })
+    page.draftRevision = value.revision ?? null
+    return value
+  })
+  page.draftQueue = work.catch(() => {})
+  return work
+}
+function draftMessage(page, data) {
+  if (data?.flushAck != null) page.flushWaiters?.get(data.flushAck)?.ack()
+  else if (data?.flushReply != null) {
+    page.flushWaiters?.get(data.flushReply)?.finish({
+      saved:data.saved !== false, hasUnsaved:!!data.hasUnsaved, reason:data.reason || null
+    })
+  } else if (data?.draftState) page.lastKnownUnsaved = !!data.draftState.unsaved
+  else if (data?.draftConflict) showDraftConflict(page, data.draftConflict)
+  else if (data?.draftResolved) {
+    page.conflictBanner.hidden = true
+    page.conflictBanner.replaceChildren()
+  } else if (data?.draftError) {
+    const status = page.conflictBanner.querySelector('p')
+    if (status) status.textContent = data.draftError
+  } else return false
+  return true
+}
 function settleFlushWaiters(page, result) {
   if (!page.flushWaiters) return
   for (const waiter of page.flushWaiters.values()) waiter.finish(result)
   page.flushWaiters.clear()
 }
-function askPageFlush(page, timeoutMs = 300, activeTimeoutMs = timeoutMs) {
-  if (!page.port) return Promise.resolve({ saved: true, hasUnsaved: false, reason: null })
+function askPageFlush(page, timeoutMs = 300, activeTimeoutMs = 1500) {
+  if (!page.port) return Promise.resolve({ saved: !page.lastKnownUnsaved, hasUnsaved: !!page.lastKnownUnsaved, reason: 'OFFLINE' })
   return new Promise(resolve => {
     const reqId = ++flushSeq
     if (!page.flushWaiters) page.flushWaiters = new Map()
@@ -3259,10 +3272,8 @@ function askPageFlush(page, timeoutMs = 300, activeTimeoutMs = timeoutMs) {
 }
 // D-127. Expose bounded flush hook for native macOS shell before Cmd+Q shutdown.
 window.__longeFlushDrafts = async () => {
-  const live = [...pages].filter(p => p.port && !p.expired)
-  if (!live.length) return true
-  await Promise.all(live.map(p => askPageFlush(p, 300, 300).catch(() => {})))
-  return true
+  const results = await Promise.all([...pages].map(page => askPageFlush(page)))
+  return results.every(result => !result.hasUnsaved || result.saved)
 }
 window.addEventListener('pagehide', () => {
   for (const page of pages) {
@@ -3336,19 +3347,25 @@ async function requestClose(page) {
     closePageNow(page)
     return
   }
+  confirmDraftLoss(page, flushResult, () => closePageNow(page))
+}
+function confirmDraftLoss(page, flushResult, onClose) {
   const detail =
-    flushResult.reason === 'STORAGE_PAUSED' ? '本机存储已暂停写入，刚输入的内容未能存盘。' :
-    flushResult.reason === 'DRAFT_TOO_LARGE' ? '未保存内容超出暂存上限，未能存盘。' :
-    (page.expired || connection.ended || flushResult.reason === 'OFFLINE' || flushResult.reason === 'DENIED')
-      ? '页面已停止或与宿主断连，刚输入的内容未能存盘。'
-      : '刚输入的内容未能存盘。'
-  modal('无法保存「'+page.name+'」的未提交内容',[
-    node('p',detail + '请先留在页面里复制，或直接关闭并放弃这段未保存内容。关闭页面不会停用应用。')
-  ],[button('留下',close,'secondary'),button('仍要关闭',() => {
+    flushResult.reason === 'DRAFT_CHANGED' ? '草稿已在另一扇窗口更新。' :
+    flushResult.reason === 'STORAGE_PAUSED' ? '本机已暂停写入。' :
+    flushResult.reason === 'DRAFT_TOO_LARGE' ? '内容超出了草稿容量。' :
+    page.expired ? '应用已停止。' : connection.ended || flushResult.reason === 'OFFLINE' ? '连接已断开。' : ''
+  const stay = button('留下',close,'primary')
+  const uncertain = flushResult.reason === 'TIMEOUT'
+  modal('「'+page.name+'」' + (uncertain ? '的草稿还未确认存好' : '有内容未能暂存'),[
+    node('p',uncertain ? '现在关闭可能丢失刚输入的内容。可以留下来，稍后再试。'
+      : detail + '现在关闭会丢失刚输入的内容。可以留下来，先复制一份。')
+  ],[button('仍要关闭',() => {
     if (isBusy()) return
     close()
-    closePageNow(page)
-  },'primary')])
+    onClose()
+  },'secondary'),stay])
+  stay.focus()
 }
 function showDraftConflict(page, conflict) {
   if (!page.conflictBanner) return
@@ -3360,22 +3377,16 @@ function showDraftConflict(page, conflict) {
       copyBtn.textContent = '已复制草稿'
     } catch { notice('复制失败，请恢复到编辑区后手动复制。', true) }
   }, 'secondary')
-  const applyBtn = button('恢复到编辑区', () => {
-    page.conflictBanner.hidden = true
-    page.conflictBanner.replaceChildren()
-    page.port?.postMessage({ applyGenericDraft: true })
-  }, 'primary')
-  const discardBtn = button('放弃草稿', () => {
-    page.conflictBanner.hidden = true
-    page.conflictBanner.replaceChildren()
-    page.port?.postMessage({ discardGenericDraft: true })
-  }, 'secondary')
   const actions = node('div', null, 'draftConflictActions')
-  actions.append(applyBtn, copyBtn, discardBtn)
-  page.conflictBanner.replaceChildren(
-    node('p', '检测到此前未保存的草稿，但正式内容已在别处更新。未覆盖当前正式内容。'),
-    actions
-  )
+  if (!conflict.restored) actions.append(button('恢复到编辑区', () => {
+    page.port?.postMessage({ applyGenericDraft:true })
+  }, 'primary'), copyBtn)
+  actions.append(button('放弃草稿', () => {
+    page.port?.postMessage({ discardGenericDraft:true })
+  }, 'secondary'))
+  const detail = conflict.restored ? '已恢复未保存的草稿。' : conflict.edited
+    ? '此处已有新输入。恢复草稿会替换当前输入。' : '正式内容已在别处更新。可以恢复或复制之前的草稿。'
+  page.conflictBanner.replaceChildren(node('p', detail), actions)
   page.conflictBanner.hidden = false
 }
 function namedIcon(id,label,fn) {
@@ -3660,24 +3671,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           dismissPopoversOnFramePress()
         return
       }
-      if (data?.flushAck != null) {
-        const waiter = target.flushWaiters?.get(data.flushAck)
-        if (waiter) waiter.ack()
-        return
-      }
-      if (data?.flushReply != null) {
-        const waiter = target.flushWaiters?.get(data.flushReply)
-        if (waiter) waiter.finish({ saved: data.saved !== false, hasUnsaved: !!data.hasUnsaved, reason: data.reason || null })
-        return
-      }
-      if (data?.draftState && typeof data.draftState === 'object') {
-        target.lastKnownUnsaved = !!data.draftState.unsaved
-        return
-      }
-      if (data?.draftConflict && typeof data.draftConflict === 'object') {
-        showDraftConflict(target, data.draftConflict)
-        return
-      }
+      if (draftMessage(target, data)) return
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         delete target.pendingDraft
@@ -3943,18 +3937,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       }
       if (operation==='draft.read' || operation==='draft.write' || operation==='draft.clear') {
         if (target.expired || connection.ended) return reply({ error:'DENIED' })
-        const opName = operation.slice(6)
-        if (opName === 'write' && typeof data.text !== 'string') return reply({ error:'BAD_INPUT' })
         try {
-          if (opName === 'read' && await isAppOpenElsewhere(target.key, target.draftPresence?.ready)) {
-            reply({ value: { exists: false, payload: null, updatedAt: null } })
-            return
-          }
-          const value = await api('draft',{
-            key:target.key, generation:target.generation, token:payload.token,
-            operation:opName, payload:opName === 'write' ? data.text : null
-          })
-          reply({ value })
+          reply({ value:await draftOperation(target, data) })
         } catch (error) {
           if (error.code === 'DENIED' && !runningVersion(target)) expirePages()
           reply({ error:error.code || 'UNAVAILABLE' })
@@ -5174,6 +5158,7 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
+      drafts: { holdDraftPresence, askPageFlush, draftMessage, draftOperation, confirmDraftLoss },
       present, dismissAuthority, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       onUnauthorized: fn => { onUnauthorized = fn },

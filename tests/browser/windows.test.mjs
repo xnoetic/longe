@@ -529,8 +529,16 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await tasksFrame.getByRole('button', { name: '添加' }).click()
   await tasksFrame.getByRole('status').filter({ hasText: '已保存' }).waitFor()
 
+  // D-127 / A-190. Only new text after revocation needs a warning, including on native shutdown.
+  assert.equal(await notesPop.evaluate(() => window.__longeFlushDrafts()), true)
+  await popFrame.locator('textarea').fill('停用以后新输入的字')
+  assert.equal(await notesPop.evaluate(() => window.__longeFlushDrafts()), false)
+  await notesPop.locator('#closeView').click()
+  await button(notesPop.locator('#modal'), '留下').click()
+  assert.equal(await popFrame.locator('textarea').inputValue(), '停用以后新输入的字')
   const popClosed = notesPop.waitForEvent('close')
   await notesPop.locator('#closeView').click()
+  await button(notesPop.locator('#modal'), '仍要关闭').click()
   await popClosed
 
   // Re-enable -> detach gen 2 -> uninstall -> reinstall (gen 3): gen 2 view revokes and cannot attach.

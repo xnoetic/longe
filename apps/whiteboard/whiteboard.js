@@ -626,30 +626,18 @@ if (Longe.checking) {
   // registering onFlush also keeps generic DOM scraping off dynamic canvas editors.
   Longe.draft?.onFlush(async () => {
     finishEditing()
-    if (app.closed) {
-      return { saved: false, hasUnsaved: !!(saver.dirty || saver.problem), reason: 'OFFLINE' }
-    }
-    if (saver.dirty || saver.running) {
-      const ok = await settled()
-      if (!ok) {
-        const code = saver.problem?.code
-        return {
-          saved: false,
-          hasUnsaved: true,
-          reason: code === 'STORAGE_PAUSED' ? 'STORAGE_PAUSED' : (code === 'too_large' ? 'DRAFT_TOO_LARGE' : 'UNAVAILABLE')
-        }
-      }
-    }
-    if (saver.problem) {
-      const code = saver.problem.code
+    if (!app.closed) await settled()
+    const result = await flushDecisions()
+    if (saver.dirty || saver.running || saver.problem) {
+      const code = saver.problem?.code
       return {
         saved: false,
         hasUnsaved: true,
-        reason: code === 'STORAGE_PAUSED' ? 'STORAGE_PAUSED' : (code === 'too_large' ? 'DRAFT_TOO_LARGE' : 'UNAVAILABLE')
+        reason: app.closed ? 'OFFLINE' : code === 'STORAGE_PAUSED' ? 'STORAGE_PAUSED' : (code === 'too_large' ? 'DRAFT_TOO_LARGE' : 'UNAVAILABLE')
       }
     }
-    return { saved: true, hasUnsaved: false, reason: null }
+    return result
   })
   Longe.ready()
-  start()
+  void readDecisions().then(start)
 }

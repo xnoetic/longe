@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -157,7 +158,9 @@ public sealed class ScratchpadHostTests : IDisposable
         Assert.Equal(draftPayload, afterReinstall.Payload);
 
         // Explicit clear deletes the file cleanly.
-        var cleared = await center.ScratchpadAsync(new AppScratchpadRequest(keyA3, openA3.Generation, openA3.Token, "clear"));
+        Assert.Equal(written.Revision, afterReinstall.Revision);
+        var cleared = await center.ScratchpadAsync(new AppScratchpadRequest(keyA3, openA3.Generation, openA3.Token, "clear",
+            ExpectedRevision: afterReinstall.Revision));
         Assert.False(cleared.Exists);
         Assert.False(File.Exists(scratchPathA));
     }
@@ -192,8 +195,151 @@ public sealed class ScratchpadHostTests : IDisposable
         Assert.Equal(initial, kept.Payload);
 
         // Explicit clear remains allowed to free space.
-        var cleared = await center.ScratchpadAsync(new AppScratchpadRequest(key, open.Generation, open.Token, "clear"));
+        var cleared = await center.ScratchpadAsync(new AppScratchpadRequest(key, open.Generation, open.Token, "clear",
+            ExpectedRevision: kept.Revision));
         Assert.False(cleared.Exists);
+        Assert.True(health.Snapshot.AdmissionPaused);
+    }
+
+    // A-191. One UTF-8 byte can occupy six bytes on disk when JSON-escaped.
+    [Fact]
+    public async Task R103_GeneralLimitRoundTripsEscapesAndPreservesThePriorDraftOnOverflow()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        var key = await InstallAsync(center, MakeApp("limit"));
+        var open = await center.OpenAsync(key);
+        var payload = new string('<', 256 * 1024 - 3) + "文";
+        var request = new AppScratchpadRequest(key, open.Generation, open.Token, "write", payload);
+        var written = await center.ScratchpadAsync(request);
+        Assert.True(written.Exists);
+        var read = request with { Operation = "read", Payload = null };
+        Assert.Equal(payload, (await center.ScratchpadAsync(read)).Payload);
+        var overflow = await Assert.ThrowsAsync<HostError>(() => center.ScratchpadAsync(request with
+            { Payload = payload + "x", ExpectedRevision = written.Revision }));
+        Assert.Equal(("DRAFT_TOO_LARGE", 413), (overflow.Code, overflow.HttpStatus));
+        Assert.Equal(written, await center.ScratchpadAsync(read));
+    }
+
+    // A-189. A second window that opened the same empty slot never owned the first window's draft.
+    [Fact]
+    public async Task R103_AnotherWindowCannotOverwriteOrClearAnUnseenDraft()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        var key = await InstallAsync(center, MakeApp("windows"));
+        var first = await center.OpenAsync(key);
+        var second = await center.OpenAsync(key);
+        var read = new AppScratchpadRequest(key, second.Generation, second.Token, "read");
+        Assert.False((await center.ScratchpadAsync(read)).Exists);
+        var written = await center.ScratchpadAsync(new(key, first.Generation, first.Token, "write", "甲的草稿"));
+        Assert.False(string.IsNullOrEmpty(written.Revision));
+        foreach (var attempt in new[] { read with { Operation = "write", Payload = "乙的草稿" }, read with { Operation = "clear" } })
+        {
+            var conflict = await Assert.ThrowsAsync<HostError>(() => center.ScratchpadAsync(attempt));
+            Assert.Equal(("DRAFT_CHANGED", 409), (conflict.Code, conflict.HttpStatus));
+            Assert.Equal(written, await center.ScratchpadAsync(read));
+        }
+    }
+
+    // A-189. Delayed replies and delete/recreate of the same text must not confer ownership.
+    [Fact]
+    public async Task R103_LateWriteAndClearLoseToNewerRevisionEvenWithIdenticalText()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        var key = await InstallAsync(center, MakeApp("revision"));
+        var open = await center.OpenAsync(key);
+        var write = new AppScratchpadRequest(key, open.Generation, open.Token, "write", "初稿");
+        var initial = await center.ScratchpadAsync(write);
+        var change = write with { Payload = "另一次修改", ExpectedRevision = initial.Revision };
+        var updated = await center.ScratchpadAsync(change);
+        Assert.NotEqual(initial.Revision, updated.Revision);
+        var staleWrite = await Assert.ThrowsAsync<HostError>(() => center.ScratchpadAsync(change));
+        Assert.Equal("DRAFT_CHANGED", staleWrite.Code);
+
+        var clear = new AppScratchpadRequest(key, open.Generation, open.Token, "clear", ExpectedRevision: updated.Revision);
+        Assert.False((await center.ScratchpadAsync(clear)).Exists);
+        Assert.False((await center.ScratchpadAsync(clear)).Exists);
+        var resurrect = await Assert.ThrowsAsync<HostError>(() => center.ScratchpadAsync(change));
+        Assert.Equal("DRAFT_CHANGED", resurrect.Code);
+        var recreated = await center.ScratchpadAsync(write with { Payload = updated.Payload });
+        Assert.NotEqual(updated.Revision, recreated.Revision);
+        var staleClear = await Assert.ThrowsAsync<HostError>(() => center.ScratchpadAsync(clear));
+        Assert.Equal("DRAFT_CHANGED", staleClear.Code);
+        Assert.Equal(recreated, await center.ScratchpadAsync(new(key, open.Generation, open.Token, "read")));
+    }
+
+    // R-6, A-189. Reading a pre-revision scratchpad does not migrate it until the next write.
+    [Fact]
+    public async Task R103_LegacyDraftGetsAStableRevisionWithoutRewritingTheFile()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        var key = await InstallAsync(center, MakeApp("legacy"));
+        var open = await center.OpenAsync(key);
+        var folder = Path.Combine(home, "applications", key);
+        var identity = DevelopmentProfile.Load<AppLabel>(folder, "identity.json", 2048).Identity;
+        var path = Path.Combine(folder, DevelopmentProfile.Scratchpad);
+        var legacy = JsonSerializer.SerializeToUtf8Bytes(new { identity, payload = "旧版", updatedAt = "2026-12-31T10:00:00Z" });
+        File.WriteAllBytes(path, legacy);
+        var read = new AppScratchpadRequest(key, open.Generation, open.Token, "read");
+        var previous = await center.ScratchpadAsync(read);
+        Assert.Equal("旧版", previous.Payload);
+        Assert.False(string.IsNullOrEmpty(previous.Revision));
+        Assert.Equal(previous, await center.ScratchpadAsync(read));
+        Assert.Equal(legacy, File.ReadAllBytes(path));
+
+        var updated = await center.ScratchpadAsync(read with
+            { Operation = "write", Payload = "续写", ExpectedRevision = previous.Revision });
+        Assert.NotEqual(previous.Revision, updated.Revision);
+        Assert.Equal(updated, await center.ScratchpadAsync(read));
+        Assert.Equal(updated.Revision, DevelopmentProfile.Load<AppScratchpadStored>(folder, DevelopmentProfile.Scratchpad, 4096).Revision);
+    }
+
+    // R-103. Bad data is not an empty slot and remains available for recovery.
+    [Theory]
+    [InlineData("truncated")]
+    [InlineData("wrong-owner")]
+    [InlineData("invalid-revision")]
+    public async Task R103_CorruptionAndOwnerMismatchPreserveOriginalBytes(string fault)
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        var key = await InstallAsync(center, MakeApp("damaged"));
+        var open = await center.OpenAsync(key);
+        var folder = Path.Combine(home, "applications", key);
+        var path = Path.Combine(folder, DevelopmentProfile.Scratchpad);
+        var write = new AppScratchpadRequest(key, open.Generation, open.Token, "write", "原件");
+        var current = await center.ScratchpadAsync(write);
+        var stored = DevelopmentProfile.Load<AppScratchpadStored>(folder, DevelopmentProfile.Scratchpad, 4096);
+        if (fault == "truncated") File.WriteAllText(path, "{");
+        else DevelopmentProfile.Store(folder, DevelopmentProfile.Scratchpad, fault == "wrong-owner"
+            ? stored with { Identity = "another" } : stored with { Revision = "" });
+        var original = File.ReadAllBytes(path);
+        var read = await center.ScratchpadAsync(new(key, open.Generation, open.Token, "read"));
+        Assert.True(read.Corrupted);
+        Assert.False(read.Exists);
+        Assert.Null(read.Payload);
+        Assert.Null(read.Revision);
+        foreach (var op in new[] { "write", "clear" })
+        {
+            var request = new AppScratchpadRequest(key, open.Generation, open.Token, op,
+                op == "write" ? "新内容" : null, current.Revision);
+            var rejected = await Assert.ThrowsAsync<HostError>(() => center.ScratchpadAsync(request));
+            Assert.Equal("READ_ONLY", rejected.Code);
+            Assert.Equal(original, File.ReadAllBytes(path));
+        }
     }
 
     [Fact]
@@ -247,15 +393,8 @@ public sealed class ScratchpadHostTests : IDisposable
         Assert.Equal("do-not-touch", File.ReadAllText(outsideFile));
     }
 
-    [Fact]
-    public async Task R103_BundledAppScratchpad_UsesFixedDirAllowsLargeDraftAndExcludedFromExportFiles()
+    private static async Task<OpenedApplication> OpenShiyeAsync(ApplicationCenter center, BuiltinServices services)
     {
-        var services = new BuiltinServices(home);
-        await using var runtime = new HostRuntime();
-        await runtime.StartAsync();
-        await using var center = new ApplicationCenter(home, runtime, services) { WorkerLimits = Quick, RestLimit = TimeSpan.FromSeconds(3) };
-        await center.StartAsync();
-
         var byKey = services.Included.ToDictionary(
             b => VerifiedPackage.Hash(Encoding.UTF8.GetBytes(VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Owner)),
             b => b.Bundle, StringComparer.Ordinal);
@@ -264,8 +403,19 @@ public sealed class ScratchpadHostTests : IDisposable
         foreach (var item in center.State().Bundled.Where(b => b.Prepare))
             await InstallAsync(center, byKey[item.Key]);
 
-        var shiyeKey = center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key;
-        var openShiye = await center.OpenAsync(shiyeKey);
+        return await center.OpenAsync(center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key);
+    }
+
+    [Fact]
+    public async Task R103_BundledAppScratchpad_UsesFixedDirAllowsLargeDraftAndExcludedFromExportFiles()
+    {
+        var services = new BuiltinServices(home);
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime, services) { WorkerLimits = Quick, RestLimit = TimeSpan.FromSeconds(3) };
+        await center.StartAsync();
+        var openShiye = await OpenShiyeAsync(center, services);
+        var shiyeKey = openShiye.Key;
 
         // Bundled worker app allows > 256 KiB (up to 2 MiB) and writes to fixed R-45 bundled-ai.longe.shiye-v1/scratchpad.json.
         var largeDraft = new string('书', 120 * 1024); // ~360 KiB UTF-8 (> 256 KiB general cap)
@@ -292,6 +442,47 @@ public sealed class ScratchpadHostTests : IDisposable
         using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read);
         Assert.DoesNotContain(zip.Entries, e => e.FullName.Contains(DevelopmentProfile.Scratchpad, StringComparison.OrdinalIgnoreCase));
         Assert.Contains(zip.Entries, e => e.FullName == "files/probe.txt");
+    }
+
+    // A-191. Exercise the actual route and its request envelope with a fully escaped 2 MiB draft.
+    [Fact]
+    public async Task R103_BundledHttpLimitIsMeasuredAfterUnescapingAndPreservesThePreviousDraft()
+    {
+        var services = new BuiltinServices(home);
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime, services) { WorkerLimits = Quick };
+        await center.StartAsync();
+        var open = await OpenShiyeAsync(center, services);
+        var access = new LocalAccess(home, TimeProvider.System);
+        await using var app = LocalServer.Create(access, 0);
+        HostRoutes.MapScratchpad(app, center);
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+            .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Single();
+        using var http = new HttpClient { BaseAddress = new Uri(address) };
+        http.DefaultRequestHeaders.Add("Origin", address);
+        http.DefaultRequestHeaders.Add("X-Longe-Client", "ui");
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", access.Exchange(access.Issue()!)!);
+
+        Task<HttpResponseMessage> Post(AppScratchpadRequest request) =>
+            http.PostAsJsonAsync("/api/draft", request, HostJsonContext.Strict.AppScratchpadRequest);
+
+        var text = new string('&', 2 * 1024 * 1024);
+        var write = new AppScratchpadRequest(open.Key, open.Generation, open.Token, "write", text);
+        using var accepted = await Post(write);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        var saved = await accepted.Content.ReadFromJsonAsync(HostJsonContext.Strict.AppScratchpadResult);
+        Assert.NotNull(saved);
+        Assert.False(string.IsNullOrEmpty(saved.Revision));
+        using var overflow = await Post(write with { Payload = text + "x", ExpectedRevision = saved.Revision });
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, overflow.StatusCode);
+        Assert.Contains("DRAFT_TOO_LARGE", await overflow.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var read = await Post(new(open.Key, open.Generation, open.Token, "read"));
+        var recovered = await read.Content.ReadFromJsonAsync(HostJsonContext.Strict.AppScratchpadResult);
+        Assert.NotNull(recovered);
+        Assert.Equal(saved.Revision, recovered.Revision);
+        Assert.Equal(text, recovered.Payload);
     }
 
     [Fact]

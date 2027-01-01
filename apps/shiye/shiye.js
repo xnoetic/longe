@@ -193,7 +193,7 @@ const explain = err => err?.refused ? (refusals[err.message] || err.detail || '�
 function setStatus(text, tone = '') {
   statusEl.textContent = text
   statusEl.className = 'status' + (tone ? ' ' + tone : '')
-  if (tone === 'dirty') markScratchDirty()
+  if (tone === 'dirty' && hasDirty()) markScratchDirty()
 }
 
 async function ask(operation, input = {}) {
@@ -2666,7 +2666,7 @@ window.Longe.signal.addEventListener('abort', () => {
 })
 
 async function syncExternalChanges() {
-  if (busy || hasDirty() || window.Longe.checking || window.Longe.signal.aborted) return
+  if (scratchStarting || busy || hasDirty() || window.Longe.checking || window.Longe.signal.aborted) return
   try {
     const part = await ask('state', { from: 0 })
     if (part.revision !== revision && !busy && !hasDirty() && !window.Longe.signal.aborted) {
@@ -2683,8 +2683,10 @@ if (typeof IntersectionObserver === 'function') {
 }
 
 // D-127, R-103. Temporary unsaved draft scratchpad for Shiye Notes & Manuscripts.
-let scratchEpoch = 0, scratchSavedEpoch = 0, scratchTimer = 0, scratchInFlight = null, scratchLastError = null
+let scratchEpoch = 0, scratchSavedEpoch = 0, scratchTimer = 0, scratchInFlight = null
+const scratchConflicts = []
 let scratchRestoring = false
+let scratchStarting = true
 
 function buildScratchPayload() {
   if (!hasDirty()) return null
@@ -2694,6 +2696,7 @@ function buildScratchPayload() {
     bookSubTab,
     bookId: selectedBookId,
     bookName: bookNameDirty ? bookNameInput.value : null,
+    baseBookName: bookNameDirty ? currentBook()?.name : null,
     note: (noteDirty && activeNote && activeNote.kind !== 'highlight') ? {
       id: activeNote.id,
       isNew: !!activeNote.isNew,
@@ -2718,6 +2721,8 @@ function buildScratchPayload() {
     volume: (volumeDirty && activeVolume) ? {
       id: activeVolume.id,
       baseDigest: activeVolume.digest || null,
+      changedElsewhere: !!activeVolume.changedElsewhere,
+      sourceVolumeId: activeVolume.sourceVolumeId,
       title: activeVolume.title,
       paragraphs: activeVolume.paragraphs.map(p => ({
         id: p.id,
@@ -2733,66 +2738,41 @@ function buildScratchPayload() {
 }
 
 function markScratchDirty() {
-  if (scratchRestoring || window.Longe.checking) return
+  if (scratchRestoring || window.Longe.checking || !window.Longe.draft) return
   scratchEpoch++
-  scratchLastError = null
+  window.Longe.draft.setDirty?.(hasDirty())
   if (discardBtn) discardBtn.hidden = busy || !hasDirty()
-  if (window.Longe.signal.aborted) return
   clearTimeout(scratchTimer)
-  scratchTimer = setTimeout(() => {
-    scratchInFlight = persistScratch().finally(() => { scratchInFlight = null })
-  }, 400)
+  if (!window.Longe.signal.aborted) scratchTimer = setTimeout(flushScratchNow, 400)
+}
+
+// A-188. Saving or discarding the editor must not erase an unresolved earlier draft.
+function clearScratch() {
+  markScratchDirty()
+  return flushScratchNow()
+}
+
+function flushScratchNow() {
+  clearTimeout(scratchTimer)
+  return scratchInFlight ||= persistScratch().finally(() => { scratchInFlight = null })
 }
 
 async function persistScratch() {
-  if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
-  const ep = scratchEpoch
-  const data = buildScratchPayload()
-  if (!data) {
-    try { await window.Longe.draft.clear(); if (scratchEpoch === ep) { scratchSavedEpoch = ep; scratchLastError = null } }
-    catch {}
-    return
-  }
-  try {
-    await window.Longe.draft.write(data)
-    if (scratchEpoch === ep) { scratchSavedEpoch = ep; scratchLastError = null }
-  } catch (err) {
-    scratchLastError = err?.message || 'UNAVAILABLE'
-  }
-}
-
-async function clearScratch() {
-  clearTimeout(scratchTimer)
-  scratchEpoch++
-  scratchLastError = null
-  if (draftConflictBanner) { draftConflictBanner.hidden = true; draftConflictBanner.replaceChildren() }
-  if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
-  const ep = scratchEpoch
-  try { await window.Longe.draft.clear(); if (scratchEpoch === ep) scratchSavedEpoch = ep } catch {}
-}
-
-async function flushScratchNow() {
-  clearTimeout(scratchTimer)
-  if (scratchInFlight) { try { await scratchInFlight } catch {} }
-  const data = buildScratchPayload()
-  if (!data) {
-    if (scratchSavedEpoch !== scratchEpoch && !window.Longe.signal.aborted) {
-      try { await window.Longe.draft?.clear(); scratchSavedEpoch = scratchEpoch; scratchLastError = null } catch {}
+  if (scratchStarting && scratchEpoch) await scratchReady
+  while (scratchSavedEpoch !== scratchEpoch) {
+    const ep = scratchEpoch, data = buildScratchPayload()
+    try {
+      if (window.Longe.signal.aborted) throw new Error('DENIED')
+      if (scratchConflicts.length) await window.Longe.draft.write({ kind: 'shiye.v1', ...data, conflicts: scratchConflicts })
+      else if (data) await window.Longe.draft.write(data)
+      else await window.Longe.draft.clear()
+      scratchSavedEpoch = ep
+    } catch (err) {
+      if (ep === scratchEpoch) return { saved: false, hasUnsaved: !!data, reason: err?.message || 'UNAVAILABLE' }
     }
-    return { saved: true, hasUnsaved: false, reason: null }
   }
-  if (scratchSavedEpoch === scratchEpoch && !scratchLastError) return { saved: true, hasUnsaved: true, reason: null }
-  if (window.Longe.signal.aborted) return { saved: false, hasUnsaved: true, reason: 'DENIED' }
-  const ep = scratchEpoch
-  try {
-    await window.Longe.draft?.write(data)
-    if (scratchEpoch === ep) scratchSavedEpoch = ep
-    scratchLastError = null
-    return { saved: true, hasUnsaved: true, reason: null }
-  } catch (err) {
-    scratchLastError = err?.message || 'UNAVAILABLE'
-    return { saved: false, hasUnsaved: true, reason: scratchLastError }
-  }
+  window.Longe.draft?.setDirty?.(false)
+  return { saved: true, hasUnsaved: hasDirty() }
 }
 
 function scratchCopyText(d) {
@@ -2818,6 +2798,8 @@ function applyShiyeScratch(d) {
       }
       if (d.volume && activeVolume && activeVolume.id === d.volume.id && Array.isArray(d.volume.paragraphs)) {
         activeVolume.title = d.volume.title ?? activeVolume.title
+        activeVolume.changedElsewhere = !!d.volume.changedElsewhere
+        activeVolume.sourceVolumeId = d.volume.sourceVolumeId
         activeVolume.paragraphs = d.volume.paragraphs.map(p => ({
           id: p.id || ('p_draft_' + Date.now() + '_' + (++draftSeq)),
           isNew: !!p.isNew,
@@ -2825,7 +2807,9 @@ function applyShiyeScratch(d) {
           originOp: p.originOp || 'edit',
           sourceIds: Array.isArray(p.sourceIds) ? p.sourceIds : [],
           userEdited: !!p.userEdited,
-          provenance: p.provenance || { source: 'user', ratio: 0 }
+          provenance: p.provenance || Prov.HUMAN,
+          baseProvenance: p.provenance || Prov.HUMAN,
+          originalText: p.text
         }))
         volumeDirty = true
       }
@@ -2836,16 +2820,20 @@ function applyShiyeScratch(d) {
       }
       if (d.note && selectedBookId === d.bookId) {
         if (d.note.isNew) {
-          activeNote = { id: d.note.id || ('draft_' + Date.now()), kind: 'note', title: d.note.title || '新笔记', body: d.note.body || '', updatedAt: '', isNew: true }
+          bookSubTab = 'notes'
+          activeNote = { id: d.note.id || ('draft_' + Date.now()), kind: 'note', title: d.note.title ?? '新笔记', body: d.note.body || '', updatedAt: '', isNew: true }
           selectedNoteId = activeNote.id
+          noteDirty = true
         } else if (activeNote && activeNote.kind !== 'highlight' && activeNote.id === d.note.id) {
           activeNote.title = d.note.title ?? activeNote.title
           activeNote.body = d.note.body ?? activeNote.body
+          noteDirty = true
         }
-        noteDirty = true
       }
       if (d.highlight && activeNote && activeNote.kind === 'highlight' && activeNote.id === d.highlight.id) {
         activeNote.userNote = d.highlight.userNote ?? ''
+        // renderEditor deliberately leaves dirty textareas untouched, so fill this one now.
+        highlightUserNote.value = activeNote.userNote
         highlightNoteDirty = true
       }
     }
@@ -2858,20 +2846,50 @@ function applyShiyeScratch(d) {
   }
 }
 
-function showShiyeScratchConflict(d) {
-  if (!draftConflictBanner) return
+// A-189. selectBook/selectManuscript normally fall back to the first item. That fallback
+// must never become a destination for another item's unsaved words.
+async function openScratchTarget(d) {
+  if (d.viewMode === 'manuscripts') {
+    if (!manuscripts.some(m => m.id === d.manuscriptId)) return false
+    viewMode = 'manuscripts'
+    await selectManuscript(d.manuscriptId, d.volume?.id || null)
+    return viewMode === d.viewMode && activeManuscript?.id === d.manuscriptId &&
+      (!d.volume || activeVolume?.id === d.volume.id)
+  }
+  if (!books.some(b => b.id === d.bookId)) return false
+  viewMode = 'books'
+  bookSubTab = d.bookSubTab === 'highlights' ? 'highlights' : 'notes'
+  const id = d.note && !d.note.isNew ? d.note.id : d.highlight?.id
+  await selectBook(d.bookId, id)
+  return viewMode === 'books' && selectedBookId === d.bookId && (!id || activeNote?.id === id)
+}
+
+function showShiyeScratchConflict() {
+  const d = scratchConflicts[0]
+  draftConflictBanner.replaceChildren()
+  draftConflictBanner.hidden = !d
+  if (!d) return
   const msg = document.createElement('p')
   msg.className = 'migrateCopy'
-  msg.textContent = '检测到此前未保存的修改，但正式内容已在别处更新。未覆盖当前正式内容。'
+  msg.textContent = '原来的内容已变更。草稿还在，你可以恢复或复制。'
   const acts = document.createElement('div')
   acts.className = 'migrateActions'
   const restoreBtn = document.createElement('button')
   restoreBtn.type = 'button'
   restoreBtn.className = 'primary'
   restoreBtn.textContent = '恢复到编辑区'
-  restoreBtn.onclick = () => {
-    draftConflictBanner.hidden = true
-    draftConflictBanner.replaceChildren()
+  restoreBtn.onclick = async () => {
+    if (busy || hasDirty()) return setStatus('请先保存或放弃正在编辑的内容。', 'error')
+    const found = await openScratchTarget(d)
+    if (busy || hasDirty() || window.Longe.signal.aborted || scratchConflicts[0] !== d) return
+    if (!found) return setStatus('找不到原来的条目，请复制草稿。', 'error')
+    scratchConflicts.shift()
+    showShiyeScratchConflict()
+    // As with a concurrent edit during save, keep both versions of a note or volume.
+    if (d.note && !d.note.isNew && d.note.baseDigest !== activeNote.digest) {
+      d.note = { ...d.note, id: 'draft_' + Date.now(), isNew: true }
+    }
+    if (d.volume && d.volume.baseDigest !== activeVolume.digest) d.volume.changedElsewhere = true
     applyShiyeScratch(d)
     markScratchDirty()
   }
@@ -2879,49 +2897,59 @@ function showShiyeScratchConflict(d) {
   copyBtn.type = 'button'
   copyBtn.textContent = '复制草稿'
   copyBtn.onclick = async () => {
-    try { await navigator.clipboard.writeText(scratchCopyText(d)); copyBtn.textContent = '已复制草稿' }
-    catch { setStatus('复制失败，请恢复到编辑区后手动复制', 'error') }
+    const text = scratchCopyText(d)
+    try { await navigator.clipboard.writeText(text); copyBtn.textContent = '已复制草稿' }
+    catch {
+      const field = draftConflictBanner.querySelector('textarea') || document.createElement('textarea')
+      field.readOnly = true
+      field.setAttribute('aria-label', '草稿内容')
+      field.value = text
+      draftConflictBanner.append(field)
+      field.select()
+      setStatus('已选中草稿，请手动复制。')
+    }
   }
   const dropBtn = document.createElement('button')
   dropBtn.type = 'button'
   dropBtn.textContent = '放弃修改'
-  dropBtn.onclick = () => { void clearScratch(); setStatus('已放弃未保存修改') }
+  dropBtn.onclick = async () => {
+    if (scratchConflicts[0] !== d) return
+    scratchConflicts.shift()
+    if (!(await clearScratch()).saved) {
+      scratchConflicts.unshift(d)
+      return setStatus('草稿还没清除，请稍后再试。', 'error')
+    }
+    showShiyeScratchConflict()
+    setStatus('已放弃未保存修改')
+  }
   acts.append(restoreBtn, copyBtn, dropBtn)
   draftConflictBanner.replaceChildren(msg, acts)
-  draftConflictBanner.hidden = false
 }
 
 async function restoreScratch() {
   if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
+  const seq = loadSeq
   let saved
   try { saved = await window.Longe.draft.read() } catch { return }
-  if (!saved?.exists || typeof saved.payload !== 'string' || window.Longe.signal.aborted || hasDirty()) return
+  if (!saved?.exists || typeof saved.payload !== 'string' || window.Longe.signal.aborted) return
   let d
   try { d = JSON.parse(saved.payload) } catch { return }
-  if (!d || d.kind !== 'shiye.v1') return
-  if (d.viewMode === 'manuscripts' && d.manuscriptId && manuscripts.some(m => m.id === d.manuscriptId)) {
-    viewMode = 'manuscripts'
-    await selectManuscript(d.manuscriptId, d.volume?.id || null)
+  if (d?.kind !== 'shiye.v1') return
+  if (Array.isArray(d.conflicts)) scratchConflicts.push(...d.conflicts)
+  delete d.conflicts
+  if (d.viewMode) {
+    const opened = !scratchEpoch && seq === loadSeq && !hasDirty() && !busy && await openScratchTarget(d)
     if (window.Longe.signal.aborted) return
-    const msConflict = d.manuscript?.baseDigest && activeManuscript?.digest && d.manuscript.baseDigest !== activeManuscript.digest
-    const volConflict = d.volume?.baseDigest && activeVolume?.digest && d.volume.baseDigest !== activeVolume.digest
-    if (msConflict || volConflict) { showShiyeScratchConflict(d); return }
-    applyShiyeScratch(d)
-    scratchSavedEpoch = scratchEpoch
-    return
+    const changed = !opened || hasDirty() || busy ||
+      (d.baseBookName != null && d.baseBookName !== currentBook()?.name) ||
+      (d.note && !d.note.isNew && d.note.baseDigest !== activeNote?.digest) ||
+      (d.highlight && d.highlight.baseDigest !== activeNote?.digest) ||
+      (d.manuscript && d.manuscript.baseDigest !== activeManuscript?.digest) ||
+      (d.volume && d.volume.baseDigest !== activeVolume?.digest)
+    if (changed) scratchConflicts.push(d)
+    else applyShiyeScratch(d)
   }
-  if (d.bookId && books.some(b => b.id === d.bookId)) {
-    viewMode = 'books'
-    bookSubTab = d.bookSubTab === 'highlights' ? 'highlights' : 'notes'
-    const preferNote = d.note && !d.note.isNew ? d.note.id : (d.highlight?.id || null)
-    await selectBook(d.bookId, preferNote)
-    if (window.Longe.signal.aborted) return
-    const noteConflict = d.note && !d.note.isNew && d.note.baseDigest && activeNote?.digest && d.note.baseDigest !== activeNote.digest
-    const hlConflict = d.highlight?.baseDigest && activeNote?.digest && d.highlight.baseDigest !== activeNote.digest
-    if (noteConflict || hlConflict) { showShiyeScratchConflict(d); return }
-    applyShiyeScratch(d)
-    scratchSavedEpoch = scratchEpoch
-  }
+  showShiyeScratchConflict()
 }
 
 if (discardBtn) {
@@ -2931,14 +2959,21 @@ if (discardBtn) {
     const keepNote = activeNote?.isNew ? null : selectedNoteId
     const keepMs = selectedManuscriptId
     const keepVol = selectedVolumeId
+    const before = [bookNameDirty, noteDirty, highlightNoteDirty, manuscriptDirty, volumeDirty]
     bookNameDirty = noteDirty = highlightNoteDirty = manuscriptDirty = volumeDirty = false
-    await clearScratch()
+    const cleared = await clearScratch()
+    if (hasDirty()) return
+    if (!cleared.saved) {
+      ;[bookNameDirty, noteDirty, highlightNoteDirty, manuscriptDirty, volumeDirty] = before
+      return setStatus('草稿还没清除，请稍后再试。', 'error')
+    }
     await reloadAll(keepBook, keepNote, keepMs, keepVol)
-    setStatus('已放弃未保存修改')
+    if (!hasDirty()) setStatus('已放弃未保存修改')
   }
 }
 
 window.Longe.draft?.onFlush(flushScratchNow)
 window.Longe.ready()
 // R-38: a copy on trial has no worker to ask; worker trial runs separately on the Host.
-if (!window.Longe.checking) void reloadAll().then(() => restoreScratch())
+const scratchReady = window.Longe.checking ? Promise.resolve() : reloadAll().then(restoreScratch)
+  .finally(() => { scratchStarting = false })

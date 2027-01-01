@@ -314,21 +314,90 @@ function numberField(item, name, label, least, most, unit = '') {
 const openCards = () => inReadingOrder(app.board.cards.filter(card => ['open', 'discussing'].includes(card.status)))
 const decidedCards = () => app.board.cards.filter(card => card.decision).sort((a, b) => b.decision.at.localeCompare(a.decision.at))
 let deciding = ''
-// 写到一半的结论。旁边动了别的内容，这一栏会重画，写了的字不能没有。
-const drafts = new Map()
+// D-127 / A-188、白板 R-9。复制白板会沿用卡片编号，未确认的结论只属于原来的板和卡片。
+const drafts = new Map(), submitted = new Set()
+const decisionKey = (board, card) => JSON.stringify([board, card])
+let draftEpoch = 0, savedEpoch = 0, draftTimer = 0, draftWrite = null, draftReadFailed = false
+
+async function readDecisions() {
+  if (!Longe.draft) return
+  try {
+    const saved = await Longe.draft.read()
+    if (!saved.exists) return
+    const d = JSON.parse(saved.payload)
+    if (d.kind !== 'whiteboard.v1' || !Array.isArray(d.entries) ||
+        d.entries.some(row => !row || ![row.board, row.card, row.text, row.by].every(x => typeof x === 'string'))) throw new Error('unreadable')
+    for (const row of d.entries) drafts.set(decisionKey(row.board, row.card), row)
+  } catch {
+    // 读不出来时仍可在屏幕上编辑，但不能用空的或不全的记录盖掉原稿。
+    draftReadFailed = true
+    say('上次的结论草稿读不出来。新写的结论请先复制一份。')
+  }
+}
+
+function markDecisions() {
+  if (!Longe.draft) return
+  draftEpoch++
+  showSaved()
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(flushDecisions, 400)
+}
+
+function flushDecisions() {
+  clearTimeout(draftTimer)
+  return draftWrite ||= saveDecisions().finally(() => { draftWrite = null })
+}
+
+async function saveDecisions() {
+  while (draftEpoch !== savedEpoch) {
+    const epoch = draftEpoch
+    try {
+      if (draftReadFailed) throw new Error('UNAVAILABLE')
+      if (drafts.size) await Longe.draft.write({ kind: 'whiteboard.v1', entries: [...drafts.values()] })
+      else await Longe.draft.clear()
+      savedEpoch = epoch
+    } catch (error) {
+      if (epoch === draftEpoch) return { saved: false, hasUnsaved: !!drafts.size, reason: error.message }
+    }
+  }
+  showSaved()
+  return { saved: true, hasUnsaved: !!drafts.size }
+}
+
+// 点了「定下来」后，等这块白板真正存好，才撤下这份草稿。期间新打的字仍要保留。
+function retireDecisions(board) {
+  let changed = false
+  for (const key of submitted) if (drafts.get(key)?.board === board) {
+    drafts.delete(key)
+    submitted.delete(key)
+    changed = true
+  }
+  if (changed) { markDecisions(); void flushDecisions() }
+}
 
 function decisionForm(card) {
-  const told = card.decision, draft = drafts.get(card.id) || { text: told?.text || '', by: told?.by || '' }, keep = () => drafts.set(card.id, draft)
+  const board = app.id, key = decisionKey(board, card.id), told = card.decision
+  const draft = !submitted.has(key) && drafts.get(key) || { board, card: card.id, text: told?.text || '', by: told?.by || '' }
+  const keep = () => {
+    submitted.delete(key)
+    if (draft.text === (told?.text || '') && draft.by === (told?.by || '')) drafts.delete(key)
+    else drafts.set(key, draft)
+    markDecisions()
+  }
+  const submit = work => {
+    if (drafts.has(key)) submitted.add(key)
+    change(work)
+    if (!saver.dirty && !saver.running) retireDecisions(board)
+  }
   const button = h('button', { type: 'button', class: 'primary', 'data-key': 'settle', disabled: !draft.text.trim(), on: { click: () => {
-    change(() => { card.decision = { text: draft.text.trim(), by: asLine(draft.by), at: today() }; card.status = 'confirmed' })
-    drafts.delete(card.id)
+    submit(() => { card.decision = { text: draft.text.trim(), by: asLine(draft.by), at: today() }; card.status = 'confirmed' })
     deciding = ''
     paintPanels(true)
     say(`「${nameOf(card)}」定下来了。`, { label: '撤销', run: undo })
   } } }, told ? '改成这样' : '定下来')
   return h('section', { class: 'decision' }, labeled('结论', h('textarea', { class: 'field', rows: '1', 'aria-label': '怎么定的', placeholder: '怎么定的', 'data-key': `${card.id}decide`, value: draft.text, on: { input: event => { draft.text = event.target.value; keep(); button.disabled = !draft.text.trim(); grow(event.target) } } })),
     labeled('谁定的', h('input', { type: 'text', class: 'field', 'data-key': 'by', 'aria-label': '谁定的，可以不写', placeholder: '可以不写', value: draft.by, on: { input: event => { draft.by = event.target.value; keep() } } })),
-    h('div', { class: 'actions' }, button, told && h('button', { type: 'button', class: 'quiet', 'data-key': 'drop', on: { click: () => { drafts.delete(card.id); change(() => delete card.decision); paintPanels(true) } } }, '去掉结论')))
+    h('div', { class: 'actions' }, button, told && h('button', { type: 'button', class: 'quiet', 'data-key': 'drop', on: { click: () => { submit(() => delete card.decision); paintPanels(true) } } }, '去掉结论')))
 }
 
 function decidePanel(body) {

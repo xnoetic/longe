@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | A-1 | S-1，R-12、R-13 | 从案头第一次打开是空的「白板 1」。双击写一张卡片，Tab、Enter 接出导图，刷新 Longe 后文字和位置都在。连着从键盘放几张，谁也不压着谁。「看看示例」另开一块，原来那块不变。 | `tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
 | A-2 | S-2，R-7、R-13 | 从 Excel 复制的单元格粘成表格，截图粘成图片，`.docx` 拖进来能打开看到字。拖动分区，框里的跟着走。全程不向 Longe 以外发请求。 | `tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs`、`tests/browser/whiteboard-files.test.mjs` |
-| A-3 | S-3，R-9 | 标「待确认」的卡片出现在「待定」里，写了结论变成「已确认」并留下日期。写到一半时动了别的内容，写了的字还在。「复制纪要」能成。放映按分区走，方向键翻，Esc 退出。放映和看文件的时候，粘贴和拖放都不往白板上放东西。 | `tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
+| A-3 | S-3，R-9 | 标「待确认」的卡片出现在「待定」里，写了结论变成「已确认」并留下日期。写到一半时动了别的内容、换板或关闭再打开，字仍在原板原卡上，确认前不进纪要。「复制纪要」能成。放映按分区走，方向键翻，Esc 退出。放映和看文件的时候，粘贴和拖放都不往白板上放东西。 | `tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
 | A-4 | S-4，R-1、R-6 | 三十万字的白板存好以后，换一个后台进程读回来逐字节相同；界面里写三张各五万字的便签，刷新后一字不少。后台程序还没答复时不写「已保存」，也不换到别的白板。换白板的当口写下的字和放下的文件，不进另一块。调用失败时写出原因，内容还在屏幕上，再试一次能存上。 | `WhiteboardTests`、`tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
 | A-5 | S-5，R-3 | 用旧修订存不进去，磁盘上不变；同样的内容再传一次不算冲突。界面里选「另存」后两份都在。这边没有没存的改动时换成新的，撤销不会把旧的带回来，在「详情」里接着写的字存进新的那份。连了一半的线不带到别的白板。 | `WhiteboardTests`、`tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
 | A-6 | S-6，R-2、R-4、R-5 | 删掉的白板放回来，名字、内容和修订不变，彻底删除后磁盘上没有它。改动前一天的样子留成副本，恢复得到新白板，最多七份。文件只剩半份时写明读不出来，别的白板照常打开；目录坏了按现有白板重建；更新的 Longe 写的目录和单独一块白板，都不读也不改。界面上读不出来的那块不画成空白板，也写不进去。有一项认不出时，头一次存之前先把原样另留一块，留不成就不存。 | `WhiteboardTests`、`tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |

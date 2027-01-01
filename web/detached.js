@@ -77,7 +77,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, drafts, present, dismissAuthority, changes, storage, captureNote, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -98,37 +98,12 @@ export async function startDetachedWindow({
   let pollTimer = null
   let autoReviewOpened = false
   let returning = false
-  let flushWaiter = null
-  let draftPresence = null
-  function holdDraftPresence(key) {
-    if (!navigator.locks?.request) return { ready: Promise.resolve(), release() {} }
-    let releaseLock = null
-    let released = false
-    let markReady
-    const ready = new Promise(r => { markReady = r })
-    navigator.locks.request('longe:draft-open:' + key, { mode: 'shared' }, () => {
-      markReady()
-      if (released) return
-      return new Promise(r => { releaseLock = r })
-    }).catch(() => { markReady() })
-    return {
-      ready,
-      release() {
-        released = true
-        if (releaseLock) { releaseLock(); releaseLock = null }
-      }
-    }
-  }
-  async function isAppOpenElsewhere(key, ownReady) {
-    if (!navigator.locks?.query) return false
-    try {
-      if (ownReady) await ownReady
-      const state = await navigator.locks.query()
-      const lockName = 'longe:draft-open:' + key
-      return (state.held || []).filter(item => item.name === lockName).length > 1
-    } catch {
-      return false
-    }
+  // R-103. Share the tab's revision guard, dirty tracking and close decision.
+  const draftPage = { get port() { return port } }
+  let flushing = false
+  window.__longeFlushDrafts = async () => {
+    const result = await drafts.askPageFlush(draftPage)
+    return result.saved || !result.hasUnsaved
   }
   let verifying = null
   let verifyAgain = false
@@ -190,7 +165,7 @@ export async function startDetachedWindow({
     document.title = parts.join(' · ') + ' · Longe Host'
   }
 
-  function cleanup() {
+  function cleanup(keepDraftStatus = false) {
     networkAbort.abort()
     clearInterval(pollTimer)
     pollTimer = null
@@ -203,7 +178,7 @@ export async function startDetachedWindow({
     }
     wired?.leave()
     wired = null
-    if (port) {
+    if (port && !keepDraftStatus) {
       try { port.close() } catch { /* already closed */ }
       port = null
     }
@@ -214,16 +189,19 @@ export async function startDetachedWindow({
     storage.dispose?.()
     window.removeEventListener('focus', onFocus)
     changes.onmessage = null
-    if (draftPresence) { draftPresence.release(); draftPresence = null }
+    draftPage.draftPresence?.release()
   }
 
   function revoke(reasonText) {
     if (isTerminal()) return
     phase = 'revoked'
+    draftPage.expired = true
     if (port) {
       try { port.postMessage({ stopped: true }) } catch { /* already closed */ }
     }
-    cleanup()
+    // R-3 revokes every application operation immediately. Keep only the
+    // draft status channel so a last edit in the stopped page can be copied.
+    cleanup(true)
     el('reattachView').disabled = true
     showBanner(reasonText)
     for (const btn of el('detachedInspector').querySelectorAll('button')) btn.disabled = true
@@ -251,19 +229,19 @@ export async function startDetachedWindow({
 
   async function closeAndExit(reason, reattach) {
     if (phase === 'closing' || phase === 'closed') return
-    // D-127, R-103. Flush any pending draft before tearing down the detached iframe (bounded 300ms / 1500ms if actively saving).
-    if (port && isLive()) {
-      await new Promise(resolve => {
-        let done = false
-        const finish = () => { if (!done) { done = true; clearTimeout(t); flushWaiter = null; resolve() } }
-        let t = setTimeout(finish, 300)
-        flushWaiter = {
-          finish,
-          ack() { if (!done) { clearTimeout(t); t = setTimeout(finish, 1500) } }
-        }
-        try { port.postMessage({ flushDraft: 1 }) } catch { finish() }
-      })
+    if (flushing) return
+    flushing = true
+    const result = await drafts.askPageFlush(draftPage)
+    flushing = false
+    if (!result.saved && result.hasUnsaved) {
+      drafts.confirmDraftLoss(draftPage, result, () => finishClose(reason, reattach))
+      return
     }
+    await finishClose(reason, reattach)
+  }
+
+  async function finishClose(reason, reattach) {
+    if (phase === 'closing' || phase === 'closed') return
     if (reattach && view && isLive()) {
       const target = {
         appKey: view.appKey,
@@ -300,6 +278,9 @@ export async function startDetachedWindow({
   el('closeView').onclick = () => closeAndExit('window_closed', false)
   window.addEventListener('pagehide', () => {
     const shouldClose = isLive()
+    if (shouldClose && port) {
+      try { port.postMessage({ flushDraft: 0 }) } catch { /* best effort during unload */ }
+    }
     if (!isTerminal()) phase = 'closed'
     cleanup()
     if (shouldClose) sendCloseKeepalive('window_closed')
@@ -601,39 +582,11 @@ export async function startDetachedWindow({
   conflictBanner.setAttribute('role', 'status')
   conflictBanner.hidden = true
   const nonce = crypto.randomUUID().replaceAll('-', '')
-  draftPresence = holdDraftPresence(view.appKey)
-
-  function showDetachedConflict(conflict) {
-    const text = Object.values(conflict?.fields || {}).filter(v => typeof v === 'string' && v).join('\n\n')
-    const mkBtn = (label, fn, cls) => {
-      const b = node('button', label, cls)
-      b.type = 'button'
-      b.onclick = fn
-      return b
-    }
-    const copyBtn = mkBtn('复制草稿', async () => {
-      if (!text) return
-      try { await navigator.clipboard.writeText(text); copyBtn.textContent = '已复制草稿' }
-      catch { showBanner('复制失败，请恢复到编辑区后手动复制。') }
-    }, 'secondary')
-    const applyBtn = mkBtn('恢复到编辑区', () => {
-      conflictBanner.hidden = true
-      conflictBanner.replaceChildren()
-      port?.postMessage({ applyGenericDraft: true })
-    }, 'primary')
-    const discardBtn = mkBtn('放弃草稿', () => {
-      conflictBanner.hidden = true
-      conflictBanner.replaceChildren()
-      port?.postMessage({ discardGenericDraft: true })
-    }, 'secondary')
-    const actions = node('div', null, 'draftConflictActions')
-    actions.append(applyBtn, copyBtn, discardBtn)
-    conflictBanner.replaceChildren(
-      node('p', '检测到此前未保存的草稿，但正式内容已在别处更新。未覆盖当前正式内容。'),
-      actions
-    )
-    conflictBanner.hidden = false
-  }
+  Object.assign(draftPage, {
+    key: view.appKey, name: view.appName, conflictBanner,
+    lease: { key: view.appKey, generation: view.generation, token: payload.token },
+    draftPresence: drafts.holdDraftPresence(view.appKey)
+  })
 
   bindHandler = event => {
     if (phase !== 'active' || port || event.source !== frame.contentWindow ||
@@ -643,11 +596,12 @@ export async function startDetachedWindow({
     const channel = new MessageChannel()
     port = channel.port1
     port.onmessage = async ({ data }) => {
+      if (phase === 'revoked' && (data?.draftState || data?.flushReply != null || data?.flushAck != null)) {
+        drafts.draftMessage(draftPage, data)
+        return
+      }
       if (phase !== 'active') return
-      if (data?.flushAck != null) { flushWaiter?.ack(); return }
-      if (data?.flushReply != null) { flushWaiter?.finish(); return }
-      if (data?.draftState) return
-      if (data?.draftConflict && typeof data.draftConflict === 'object') { showDetachedConflict(data.draftConflict); return }
+      if (drafts.draftMessage(draftPage, data)) return
       if (data?.blank === true) return
       if (data?.desk === 'agents' && view.objectKind === 'session') { changes.postMessage({ type: 'desk', name: 'agents' }); return }
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
@@ -798,18 +752,8 @@ export async function startDetachedWindow({
       }
       if (operation === 'draft.read' || operation === 'draft.write' || operation === 'draft.clear') {
         if (phase !== 'active') return reply({ error: 'DENIED' })
-        const opName = operation.slice(6)
-        if (opName === 'write' && typeof data.text !== 'string') return reply({ error: 'BAD_INPUT' })
         try {
-          if (opName === 'read' && await isAppOpenElsewhere(view.appKey, draftPresence?.ready)) {
-            if (phase === 'active') reply({ value: { exists: false, payload: null, updatedAt: null } })
-            return
-          }
-          const val = await api('draft', {
-            key: view.appKey, generation: view.generation, token: payload.token,
-            operation: opName, payload: opName === 'write' ? data.text : null
-          })
-          if (phase === 'active') reply({ value: val })
+          reply({ value: await drafts.draftOperation(draftPage, data) })
         } catch (error) {
           if (phase !== 'active') return
           if (error.code === 'DENIED') verifyLiveGeneration()

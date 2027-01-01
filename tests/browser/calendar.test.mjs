@@ -240,6 +240,46 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   assert.equal(await stored('2027-02-10'), '离开前写的')
   assert.equal(await frame.locator('#dayRemList .remRow:not(.done)').filter({ hasText: '每天喝水' }).count(), 1)
 
+  // D-127 / A-188. A late submission cannot erase the next reminder being typed.
+  const reminder = frame.locator('#quickRemTitle')
+  await reminder.fill('先记下的提醒')
+  await reminder.evaluate(field => {
+    document.getElementById('quickRemAddBtn').click()
+    field.value = '下一条还在写'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await frame.locator('#dayRemList .remRow').filter({ hasText: '先记下的提醒' }).waitFor()
+
+  // D-127 / A-189. Moving to another date must not apply an old draft to that date or lose it.
+  const reopenCalendar = async () => {
+    await page.locator('#opened').getByRole('button', { name: '关闭日历的页面' }).click()
+    await page.locator('#surface .appPane[aria-label="日历"]').waitFor({ state: 'detached' })
+    await calTile.click()
+    await frame.locator('#draftConflictBanner:not([hidden])').waitFor()
+  }
+  await body.fill('二十日的草稿')
+  await frame.locator('#saveDayBtn:enabled').waitFor()
+  await other('saveDay', { date: '2027-02-20', body: '二十日的新版', commit: true })
+  assert.equal(await reminder.inputValue(), '下一条还在写')
+  await reopenCalendar()
+  const conflict = frame.locator('#draftConflictBanner')
+  assert.equal(await body.inputValue(), '二十日的新版')
+  assert.equal(await reminder.inputValue(), '下一条还在写')
+  await frame.locator('#momentInput').fill('先留一条闪念')
+  await reopenCalendar()
+  assert.equal(await frame.locator('#momentInput').inputValue(), '先留一条闪念')
+  await cell('2027-02-21').click()
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  await conflict.getByRole('button', { name: '恢复到编辑区' }).click()
+  await status.filter({ hasText: '已恢复未保存草稿' }).waitFor()
+  assert.equal(await body.inputValue(), '二十日的草稿')
+  assert.equal(await frame.locator('.dayCell[aria-current="date"]').getAttribute('data-date'), '2027-02-20')
+  assert.equal(await stored('2027-02-21'), '')
+  assert.equal(await stored('2027-02-20'), '二十日的新版')
+  await frame.locator('#discardDraftBtn').click()
+  await status.filter({ hasText: '已放弃草稿' }).waitFor()
+  assert.equal(await body.inputValue(), '二十日的新版')
+
   // Switch to 岁时足迹 (Year Heatmap + 24 Solar Terms) and verify 24 term cards
   await frame.locator('#tabYear').click()
   assert.equal(await frame.locator('#termsGallery .termCard').count(), 24)

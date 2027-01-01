@@ -213,14 +213,14 @@ internal static class HostRoutes
     }
 
     // D-127, R-103. Host-isolated per-application temporary UI draft scratchpad.
-    // Envelope limit is 6 MiB so a 2 MiB UTF-8 JSON-escaped payload reaches ApplicationCenter's exact cap.
+    // Allow JSON escaping and metadata. ApplicationCenter enforces the exact UTF-8 payload limit.
     internal static void MapScratchpad(WebApplication app, ApplicationCenter center)
     {
         app.MapPost("/api/draft", async (HttpContext context, CancellationToken token) =>
         {
             if (context.Request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-                limit.MaxRequestBodySize = 6 * 1024 * 1024;
+                limit.MaxRequestBodySize = ApplicationCenter.ScratchpadRequestMaxBytes;
             AppScratchpadRequest? input;
             try
             {

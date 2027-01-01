@@ -61,7 +61,7 @@ def tools():
 
 WORKBENCH_TEST_FILES = (
     ("workbench-skills-liupei.test.mjs", 6),
-    ("workbench-lifecycle.test.mjs", 5),
+    ("workbench-lifecycle.test.mjs", 6),
     ("workbench-flow.test.mjs", 6),
     ("workbench-rail.test.mjs", 6),
     ("workbench-composer.test.mjs", 8),

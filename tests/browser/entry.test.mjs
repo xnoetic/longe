@@ -1259,11 +1259,12 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   await view.getByRole('button',{name:'保存'}).click()
   await status.filter({hasText:'已保存'}).waitFor()
   const first = stateFor(run,'dev.longe.observer').generation
+  const storedEdit = app.waitForResponse(r => r.url().endsWith('/api/draft') && r.request().postDataJSON().payload?.includes('尚未保存的输入'))
   await input.fill('尚未保存的输入')
   await status.filter({hasText:'有修改未保存'}).waitFor()
   await view.locator('#count').filter({hasText:'7 字'}).waitFor()
-  // D-127: allow the 400ms temporary-draft auto-save to settle deterministically before disabling.
-  await app.waitForTimeout(550)
+  // D-127. Only a confirmed draft is expected to survive deactivation.
+  assert.ok((await storedEdit).ok())
   await input.evaluate(() => {
     window.stops = 0
     window.Longe.signal.addEventListener('abort',() => window.stops++)
@@ -2230,9 +2231,10 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await install(page,notes,'随记',true)
   const editor = await openNote(page)
   const draft = '只在这个窗口输入，尚未保存'
+  // D-127. Wait for the actual write before measuring help's independent requests.
+  const draftWritten = page.waitForResponse(r => r.url().endsWith('/api/draft') && r.request().postDataJSON().payload?.includes(draft))
   await editor.fill(draft)
-  // D-127: allow the editor's own 400ms temporary-draft auto-save to settle before verifying Help stays silent.
-  await page.waitForTimeout(550)
+  assert.ok((await draftWritten).ok())
   const before = stateFor(run)
   requests.length = 0
   await openHelp()

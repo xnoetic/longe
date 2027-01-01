@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -77,14 +77,14 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   })
 
   const launchHost = () => {
-    const info = run('./desktop/Longe.command')
+    run('./desktop/Longe.command')
     running = true
     const entryUrl = readFileSync(ticket, 'utf8').trim()
     unlinkSync(ticket)
-    return { origin: info.origin, entryUrl }
+    return { entryUrl }
   }
 
-  let { origin, entryUrl } = launchHost()
+  let { entryUrl } = launchHost()
   browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--disable-background-networking'] })
   context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1400, height: 900 } })
   context.setDefaultTimeout(20000)
@@ -123,11 +123,14 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
 
   await deskTile(page, '技能库').locator('.deskOpen').click()
   await skillsFrame.locator('#filter').waitFor()
-  await page.waitForTimeout(300)
+  await skillsFrame.getByRole('button', { name: '清空筛选' }).waitFor()
   assert.equal(await skillsFrame.locator('#filter').inputValue(), '草稿保留筛选词')
-  await skillsFrame.locator('#filter').fill('')
+  const clearedFilter = page.waitForResponse(r => r.url().endsWith('/api/draft') && r.request().postDataJSON().operation === 'clear')
+  await skillsFrame.getByRole('button', { name: '清空筛选' }).click()
   await closeTab(page, '技能库')
   await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能库"]').length === 0)
+
+  assert.ok((await clearedFilter).ok(), 'Clearing a restored filter must remove the saved draft')
 
   // ---- A-188a: Shiye Notes unsaved draft survives close & discard, and does NOT pollute formal content ----
   await deskTile(page, '拾页笔记').locator('.deskOpen').click()
@@ -205,66 +208,98 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await notesFrame.locator('#save').click()
   await notesFrame.getByText('已保存', { exact: true }).waitFor()
 
-  // Edit without saving and close immediately (no modal)
-  await notesFrame.getByLabel('正文').fill('随记未保存通用草稿')
-  await closeTab(page, '随记')
+  // A-188..191. Delay one write until the user has continued typing. Closing
+  // must persist the last edit, and must not include private controls.
+  await notesFrame.getByLabel('正文').evaluate(el => {
+    for (const [name, attrs] of [['password',{type:'password'}], ['otp',{autocomplete:'one-time-code'}], ['private',{'data-longe-no-draft':''}]]) {
+      const field = document.createElement('input')
+      field.id = name
+      for (const [key, value] of Object.entries(attrs)) field.setAttribute(key, value)
+      el.after(field)
+      field.value = '不该暂存的内容-' + name
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+  })
+  const held = Promise.withResolvers(), resume = Promise.withResolvers(), writes = []
+  const holdWrite = async route => {
+    const body = route.request().postDataJSON()
+    if (body.operation === 'write') {
+      writes.push(body.payload)
+      if (writes.length === 1) { held.resolve(); await resume.promise }
+    }
+    await route.continue()
+  }
+  await page.route('**/api/draft', holdWrite)
+  try {
+    await notesFrame.getByLabel('正文').fill('随记未保存')
+    await held.promise
+    await notesFrame.getByLabel('正文').fill('随记未保存通用草稿')
+    await closeTab(page, '随记')
+  } finally { resume.resolve() }
   await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="随记"]').length === 0)
   assert.ok(!await page.locator('#modal').isVisible(), 'Closing shelf Notes must NOT show a modal')
+  await page.unroute('**/api/draft', holdWrite)
+  assert.ok(writes.length >= 2)
+  assert.ok(writes.at(-1).includes('随记未保存通用草稿'))
+  assert.ok(writes.every(payload => !payload.includes('不该暂存的内容')))
 
-  // Helper to call Host API directly with the test profile's owner key (verifying formal export & simulating another window's save).
-  const lgApi = async (path, body) => {
-    const ownerKey = readFileSync(join(dir, 'profile', 'owner.key'), 'utf8').trim()
-    const resp = await fetch(origin + path, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: {
-        Authorization: 'Bearer ' + ownerKey,
-        'X-Longe-Client': 'lg',
-        Origin: origin,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) })
-    })
-    assert.equal(resp.status, 200, `Host API ${path} failed (${resp.status}): ` + await resp.clone().text())
-    return resp.json()
-  }
+  // A-188. Use the same export action and file a user receives.
+  await page.locator('#openApps').click()
+  const notesRow = page.locator('#list .row').filter({ hasText: '随记' })
+  await notesRow.getByRole('button', { name: '管理随记' }).click()
+  const download = page.waitForEvent('download')
+  await page.locator('#modal').getByRole('button', { name: '导出数据', exact: true }).click()
+  assert.equal(readFileSync(await (await download).path(), 'utf8'), '随记正式版本一')
+  await page.keyboard.press('Escape')
 
-  // Verify formal export is STILL '随记正式版本一'
-  const notesApp = (await lgApi('/api/state')).applications.find(a => a.name === '随记')
-  assert.ok(notesApp)
-  const exportedBefore = await lgApi('/api/export/' + notesApp.key)
-  assert.equal(exportedBefore.text, '随记正式版本一')
-
-  // Reopen Notes -> generic DOM draft restored cleanly
-  await deskTile(page, '随记').locator('.deskOpen').click()
+  // Reopen Notes from the visible library after exporting.
+  await notesRow.getByRole('button', { name:'打开', exact:true }).click()
   await notesFrame.getByText('有修改未保存', { exact: true }).waitFor()
   assert.equal(await notesFrame.getByLabel('正文').inputValue(), '随记未保存通用草稿')
-  await closeTab(page, '随记')
-  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="随记"]').length === 0)
 
-  // A-189: Update formal content elsewhere (revision 1 -> 2), then reopen Notes -> conflict banner, NO silent overwrite!
-  const openedDirect = await lgApi('/api/open/' + notesApp.key)
-  await lgApi('/api/call', {
-    key: notesApp.key,
-    generation: openedDirect.generation,
-    token: openedDirect.token,
-    operation: 'data.write',
-    edit: { text: '别处更新的正式版本二', revision: 1, generation: openedDirect.generation }
-  })
+  // A-189. Another real window saves a new formal version while the first is still open.
+  // Its clear/write requests must never destroy a scratchpad that only the first window saw.
+  const other = await context.newPage()
+  other.on('pageerror', e => errors.push('second window: ' + e.message))
+  await other.goto(launchHost().entryUrl)
+  await deskTile(other, '随记').locator('.deskOpen').click()
+  const otherNotes = mainFrame(other)
+  await otherNotes.getByText('已打开', { exact: true }).waitFor()
+  assert.equal(await otherNotes.getByLabel('正文').inputValue(), '随记正式版本一')
+  await closeTab(page, '随记')
+  await page.locator('.appPane[aria-label="随记"]').waitFor({ state: 'detached' })
+  await otherNotes.getByLabel('正文').fill('别处更新的正式版本二')
+  await otherNotes.locator('#save').click()
+  await otherNotes.getByText('已保存', { exact: true }).waitFor()
+  await closeTab(other, '随记')
+  await other.locator('.appPane[aria-label="随记"]').waitFor({ state: 'detached' })
+  await other.close()
 
   await deskTile(page, '随记').locator('.deskOpen').click()
   await notesFrame.getByText('已打开', { exact: true }).waitFor()
   const conflictBanner = mainPane(page).locator('.draftConflict')
   await conflictBanner.waitFor({ state: 'visible', timeout: 10000 })
   assert.equal(await notesFrame.getByLabel('正文').inputValue(), '别处更新的正式版本二', 'Conflict must NEVER silently overwrite newer formal content')
+  await page.screenshot({ path:join(report, 'draft-conflict.png') })
+  await conflictBanner.getByRole('button', { name: '恢复到编辑区' }).click()
+  await notesFrame.getByText('有修改未保存', { exact:true }).waitFor()
+  assert.equal(await notesFrame.getByLabel('正文').inputValue(), '随记未保存通用草稿')
+  await closeTab(page, '随记')
+  await page.locator('.appPane[aria-label="随记"]').waitFor({ state:'detached' })
+  await deskTile(page, '随记').locator('.deskOpen').click()
+  await notesFrame.getByText('有修改未保存', { exact:true }).waitFor()
   await conflictBanner.getByRole('button', { name: '放弃草稿' }).click()
   await conflictBanner.waitFor({ state: 'hidden' })
+  assert.equal(await notesFrame.getByLabel('正文').inputValue(), '别处更新的正式版本二')
+  await notesFrame.getByText('已打开', { exact:true }).waitFor()
 
   // A-190: Disable Notes while open -> typing new text into expired page triggers failure-only close modal (留下 / 仍要关闭)
+  const storedBeforeStop = page.waitForResponse(r => r.url().endsWith('/api/draft') &&
+    r.request().postDataJSON().payload?.includes('停用前已暂存草稿'))
   await notesFrame.getByLabel('正文').fill('停用前已暂存草稿')
-  await page.waitForTimeout(550) // allow 400ms debounce auto-save to land before disable
+  assert.ok((await storedBeforeStop).ok())
   // Disable via management without closing the open Notes page
   await page.locator('#openApps').click()
-  const notesRow = page.locator('#list .row').filter({ hasText: '随记' })
   await notesRow.getByRole('button', { name: '管理随记' }).click()
   await page.locator('#modal').getByRole('button', { name: '停用' }).click()
   await page.locator('#modal').getByRole('button', { name: '确认停用' }).click()
@@ -277,7 +312,9 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await closeTab(page, '随记')
   // Failure-only modal MUST appear
   await page.locator('#modal').waitFor({ state: 'visible' })
-  await page.locator('#modal').getByText('无法保存「随记」的未提交内容').waitFor()
+  await page.locator('#modal').getByText('「随记」有内容未能暂存').waitFor()
+  assert.equal(await page.locator('#modal :focus').textContent(), '留下')
+  await page.screenshot({ path:join(report, 'draft-failed.png') })
   await page.locator('#modal').getByRole('button', { name: '留下' }).click()
   await page.locator('#modal').waitFor({ state: 'hidden' })
   assert.equal(await notesFrame.getByLabel('正文').inputValue(), '停用后新打的无法落盘文字')
@@ -321,7 +358,7 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await page.close()
   run('bash', 'build/local.sh', 'down')
   running = false
-  ;({ origin, entryUrl } = launchHost())
+  ;({ entryUrl } = launchHost())
   page = await context.newPage()
   page.on('pageerror', e => errors.push('pageerror: ' + e.message))
   await page.goto(entryUrl)
@@ -347,22 +384,15 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await closeTab(page, 'Agent 工作台')
   await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="Agent 工作台"]').length === 0)
   assert.ok(!await page.locator('#modal').isVisible(), 'Closing incognito Workbench must NOT show a modal')
-  const scanContains = (rootDir, needle) => {
-    const stack = [rootDir]
-    while (stack.length) {
-      const cur = stack.pop()
-      for (const entry of readdirSync(cur)) {
-        const p = join(cur, entry)
-        const st = statSync(p)
-        if (st.isDirectory()) stack.push(p)
-        else if (st.isFile() && st.size < 4 * 1024 * 1024) {
-          if (readFileSync(p, 'utf8').includes(needle)) return p
-        }
-      }
-    }
-    return null
-  }
-  assert.equal(scanContains(join(dir, 'profile'), incognitoSecret), null, 'Incognito unsent draft must NEVER be persisted to disk')
+  // A-191. Journal entries carry base64-encoded JSON, including escaped Unicode.
+  // A normal draft is the positive control for the same decoder and profile.
+  const profile = join(dir, 'profile')
+  const events = readdirSync(profile, { recursive:true }).filter(file => file.endsWith('.events'))
+    .flatMap(file => readFileSync(join(profile, file), 'utf8').trim().split('\n').filter(Boolean))
+    .map(line => JSON.parse(Buffer.from(JSON.parse(line).payload, 'base64').toString('utf8')))
+  const journal = JSON.stringify(events)
+  assert.ok(journal.includes('工作台极速关闭不丢字'), 'The normal draft must be visible in the journal')
+  assert.ok(!journal.includes(incognitoSecret), 'An unsent incognito draft reached the journal')
   const browserStorageDump2 = await page.evaluate(() =>
     JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }))
   assert.ok(!browserStorageDump2.includes(incognitoSecret), 'Browser storage leaked incognito draft text')

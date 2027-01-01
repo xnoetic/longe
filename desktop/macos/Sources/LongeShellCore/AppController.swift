@@ -163,10 +163,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard hostRunning else { return .terminateNow }
-        if case .readyToTerminate = quitCoordinator.phase {
-            return .terminateNow
-        }
+        guard !detachedWindows.quitting else { return .terminateLater }
+        guard hostRunning || webView != nil || detachedWindows.openCount > 0 else { return .terminateNow }
+        detachedWindows.quitting = true
         let quitReason = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: AEKeyword(0x7768_793F))?.enumCodeValue // 'why?' = kAEQuitReason
         // Another app can cancel the logout. The notice then expires and a later Cmd+Q asks again.
@@ -178,7 +177,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                     sender.reply(toApplicationShouldTerminate: true)
                     return
                 }
-                await self.flushDraftsBeforeShutdown()
+                _ = await DraftFlush.windows(self.draftWindows, powerOff: true)
                 _ = try? await self.pipeClient.requestStopAllTasks(reason: "SYSTEM_POWEROFF")
                 await self.pipeClient.requestShutdown(reason: "system_power_off")
                 _ = self.quitCoordinator.completePowerOff()
@@ -192,14 +191,15 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 sender.reply(toApplicationShouldTerminate: true)
                 return
             }
+            guard self.hostRunning else {
+                await self.finishUserQuit(sender)
+                return
+            }
             let statusPayload = try? await self.pipeClient.requestTasksStatus()
             let parsed = QuitCoordinator.parseTasksStatus(statusPayload)
             let phase = self.quitCoordinator.beginQuit(reason: .userCmdQ, tasks: parsed.tasks, pendingOps: parsed.pendingOps)
             if case .readyToTerminate = phase {
-                await self.flushDraftsBeforeShutdown()
-                await self.pipeClient.requestShutdown(reason: "quit")
-                self.pipeClient.stop()
-                sender.reply(toApplicationShouldTerminate: true)
+                await self.finishUserQuit(sender)
                 return
             }
             let alert = NSAlert()
@@ -210,8 +210,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             alert.addButton(withTitle: "取消退出")
             let resp = alert.runModal()
             if resp != .alertFirstButtonReturn {
-                _ = self.quitCoordinator.cancel()
-                sender.reply(toApplicationShouldTerminate: false)
+                self.cancelQuit(sender)
                 return
             }
             _ = self.quitCoordinator.confirmStop()
@@ -224,10 +223,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 let cur = try? await self.pipeClient.requestTasksStatus()
                 let next = QuitCoordinator.parseTasksStatus(cur)
                 if case .readyToTerminate = self.quitCoordinator.pollProgress(remainingTasks: next.tasks.count, remainingOps: 0) {
-                    await self.flushDraftsBeforeShutdown()
-                    await self.pipeClient.requestShutdown(reason: "quit")
-                    self.pipeClient.stop()
-                    sender.reply(toApplicationShouldTerminate: true)
+                    await self.finishUserQuit(sender)
                     return
                 }
             }
@@ -237,6 +233,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             escape.alertStyle = .warning
             escape.messageText = "部分任务尚未终止"
             escape.informativeText = "已等待停止超时。强制退出后，下次启动会按记录标记为中断待核对。"
+            if !(await DraftFlush.windows(self.draftWindows)) {
+                escape.informativeText += "刚输入的内容未能存盘，强制退出将丢失这些内容。"
+            }
             escape.addButton(withTitle: "强制退出")
             escape.addButton(withTitle: "取消退出")
             if escape.runModal() == .alertFirstButtonReturn {
@@ -245,8 +244,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
                 self.pipeClient.stop()
                 sender.reply(toApplicationShouldTerminate: true)
             } else {
-                _ = self.quitCoordinator.cancel()
-                sender.reply(toApplicationShouldTerminate: false)
+                self.cancelQuit(sender)
             }
         }
         return .terminateLater
@@ -257,29 +255,28 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         return false
     }
 
-    // D-127, R-103. Bounded flush of open page temporary drafts before Host shutdown on Cmd+Q / power-off.
-    private func flushDraftsBeforeShutdown() async {
-        guard let webView else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            var settled = false
-            let finish: @MainActor () -> Void = {
-                guard !settled else { return }
-                settled = true
-                continuation.resume()
-            }
-            let flushTask = Task { @MainActor in
-                _ = try? await webView.callAsyncJavaScript(
-                    "if (typeof window.__longeFlushDrafts === 'function') { await window.__longeFlushDrafts(); }",
-                    contentWorld: .page
-                )
-                finish()
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                flushTask.cancel()
-                finish()
-            }
+    // D-127 / A-190. One decision covers all open windows, including a hidden main window.
+    private var draftWindows: [WKWebView] {
+        [webView].compactMap { $0 } + detachedWindows.openWebViews
+    }
+
+    private func cancelQuit(_ sender: NSApplication) {
+        _ = quitCoordinator.cancel()
+        detachedWindows.quitting = false
+        sender.reply(toApplicationShouldTerminate: false)
+    }
+
+    private func finishUserQuit(_ sender: NSApplication) async {
+        let saved = await DraftFlush.windows(draftWindows)
+        guard saved || DraftFlush.confirmDiscard(quitting: true) else {
+            cancelQuit(sender)
+            return
         }
+        if hostRunning {
+            await pipeClient.requestShutdown(reason: "quit")
+            pipeClient.stop()
+        }
+        sender.reply(toApplicationShouldTerminate: true)
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {

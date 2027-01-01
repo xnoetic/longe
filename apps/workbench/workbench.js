@@ -252,7 +252,7 @@ async function applySpace(next){
     if(!target||target===session)continue
     try{
       await call('draft',{session:target,version:kept.version,text:kept.text})
-      if(unsaved.get(target)===kept)unsaved.delete(target)
+      if(unsaved.get(target)===kept){unsaved.delete(target);reportDraftState()}
     }
     catch{/* Another window changed that draft. The text comes back when its conversation opens. */}
   }
@@ -289,7 +289,19 @@ function restoreUnsaved(){
 // R-12. The stop button and Escape answer to this one test. A send that is still finishing does not
 // matter here: the task has been accepted and can be stopped.
 const stoppable=()=>!!state?.busy&&state.phase!=='stopping'&&!aborted&&!opening
+// R-103. A page may have unsaved inputs in more than one conversation after storage paused.
+// A later incognito session must neither expose its own text nor hide those earlier edits.
+let reportedUnsaved=false
+function reportDraftState(){
+  const unsavedInput=unsaved.size>0||(dirty&&!state?.memory?.incognito&&!!input.value)
+  if(unsavedInput!==reportedUnsaved){
+    reportedUnsaved=unsavedInput
+    Longe.draft?.setDirty?.(unsavedInput)
+  }
+  return unsavedInput
+}
 function actions(){
+  reportDraftState()
   if(!unsettled()&&!presenting)for(const go of settling.splice(0))go()
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
@@ -321,7 +333,7 @@ function actions(){
   if($('continueBtn'))$('continueBtn').disabled=locked||spacePaused()||!!pending||conflict||!!adding.length||imageRefused()||state.orphan||state.readOnly||!!state.busy
   renderAnnouncedContinue()
   const queued=steering?(state.steerQueuedCount||0):0
-  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':
+  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':state.memory?.incognito?'':dirty?'草稿待保存':
     queued>0&&!input.value&&!draftFiles().length?'已排队 '+queued+'/'+(state.steerQueueLimit||4)+' 条插话':
     input.value||draftFiles().length?'草稿已保存':''
 }
@@ -518,14 +530,16 @@ async function list() {
   if(!aborted&&sessions.some(r=>r.busy&&r.session!==session))watching=setTimeout(()=>list().catch(()=>{}),2000)
   return sessions
 }
-async function ensureSession() {
+async function ensureSession(closing=false) {
   if(creating)return creating
   if(session)return
   creating=(async()=>{
     const target=id()
     await call('create',{session:target,agent:preferredAgent})
     session=target
-    await fresh()
+    // A-192. Share the creation slot on rapid close, without waiting for a UI round-trip.
+    if(closing)schedule()
+    else await fresh()
   })().finally(()=>{creating=null})
   await creating
 }
@@ -619,15 +633,15 @@ function sync(initial){
   return refreshing
 }
 async function fresh(initial){await refreshing;await sync(initial)}
-async function flush(forSend=false){
+async function flush(forSend=false,closing=false){
   clearTimeout(saveTimer)
   if(saving)await saving
   // D-127: incognito sessions never persist unsent drafts to disk unless explicitly sending.
   if(!forSend&&state?.memory?.incognito)return
   if(!dirty||conflict||pending||aborted||spacePaused())return
   const initialSession=session,turn=fileTurn
-  await ensureSession()
-  if(aborted||turn!==fileTurn||(initialSession&&session!==initialSession))return
+  await ensureSession(closing)
+  if(aborted||turn!==fileTurn||(initialSession&&session!==initialSession)||!dirty||conflict||pending||spacePaused())return
   if(saving)return saving
   const saveTarget=session,before=edits,copy=input.value
   saving=call('draft',{session:saveTarget,version,text:copy}).then(data=>{
@@ -1260,33 +1274,16 @@ bindTaskBoard()
 if(!Longe.checking)Longe.provide({'ai.longe.workbench.ask@1':{offer:offerMaterial}})
 // D-127, R-103. Flush any pending composer draft before page close (bounded by shell).
 Longe.draft?.onFlush(async()=>{
-  if(state?.memory?.incognito)return {saved:true,hasUnsaved:false,reason:null}
-  if(dirty&&!conflict&&!pending){
-    if(aborted||spacePaused())
-      return {saved:false,hasUnsaved:!!(input.value||draftFiles().length),reason:spacePaused()?'STORAGE_PAUSED':'OFFLINE'}
-    clearTimeout(saveTimer)
-    if(saving){try{await saving}catch{}}
-    if(dirty&&!conflict&&!pending&&!aborted&&!spacePaused()){
-      if(!session&&!creating&&input.value){
-        // Fast close path for blank composer: create + write draft without waiting for snapshot/list UI sync.
-        try{
-          const target=id(),before=edits,copy=input.value
-          await call('create',{session:target,agent:preferredAgent})
-          session=target
-          const data=await call('draft',{session:target,version:0,text:copy})
-          version=data.draftVersion
-          if(edits===before)dirty=false
-        }catch(e){
-          if(e?.message==='STORAGE_PAUSED')spaceRefused()
-        }
-      }else{
-        try{await flush()}catch{}
-      }
-    }
-    if(dirty)
-      return {saved:false,hasUnsaved:!!(input.value||draftFiles().length),reason:spacePaused()?'STORAGE_PAUSED':'UNAVAILABLE'}
+  if(dirty&&!state?.memory?.incognito&&!conflict&&!pending&&!aborted&&!spacePaused()){
+    try{
+      const before=edits
+      await flush(false,true)
+      // One more write if the user typed again while the previous revision was in flight.
+      if(dirty&&before!==edits)await flush(false,true)
+    }catch(e){if(e?.message==='STORAGE_PAUSED')spaceRefused()}
   }
-  if(unsaved.size>0)return {saved:false,hasUnsaved:true,reason:'STORAGE_PAUSED'}
+  // A-190. A pending send or a conflict prevents autosaving, not editing the next message.
+  if(reportDraftState())return {saved:false,hasUnsaved:true,reason:spacePaused()?'STORAGE_PAUSED':aborted?'OFFLINE':'UNAVAILABLE'}
   return {saved:true,hasUnsaved:false,reason:null}
 })
 Longe.ready()

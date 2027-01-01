@@ -223,7 +223,7 @@ function libraryRows() {
   return out
 }
 
-const noMatch = () => nothing('没有找到','没有哪一份的名称或说明里带' + quoted(typed()) + '。',button('清空筛选',() => { $('filter').value = ''; drawRows(); $('filter').focus() },'side'))
+const noMatch = () => nothing('没有找到','没有哪一份的名称或说明里带' + quoted(typed()) + '。',button('清空筛选',() => { $('filter').value = ''; markFilterScratch(); drawRows(); $('filter').focus() },'side'))
 function fold(which,words,open) {
   const item = button(words,() => { unfolded[which] = !open; drawRows() },'fold','fold:' + which)
   item.setAttribute('aria-expanded',String(open))
@@ -562,57 +562,36 @@ async function rescan() {
   if (!Longe.signal.aborted) drawRows()
 }
 // D-127, R-103. Keep non-empty filter/path text in the Host scratchpad so closing never pops a modal.
-let filterEpoch = 0, filterSavedEpoch = 0, filterTimer = 0, filterInFlight = null, filterLastError = null
+let filterEpoch = 0, filterSavedEpoch = 0, filterTimer = 0, filterInFlight = null
 function markFilterScratch() {
-  if (Longe.checking) return
+  if (Longe.checking || !Longe.draft) return
   filterEpoch++
-  filterLastError = null
-  if (Longe.signal.aborted) return
+  Longe.draft.setDirty?.(!!$('filter').value)
   clearTimeout(filterTimer)
-  filterTimer = setTimeout(() => {
-    filterInFlight = persistFilterScratch().finally(() => { filterInFlight = null })
-  }, 400)
+  if (!Longe.signal.aborted) filterTimer = setTimeout(flushFilterScratch, 400)
+}
+function flushFilterScratch() {
+  clearTimeout(filterTimer)
+  return filterInFlight ||= persistFilterScratch().finally(() => { filterInFlight = null })
 }
 async function persistFilterScratch() {
-  if (Longe.checking || Longe.signal.aborted || !Longe.draft) return
-  const ep = filterEpoch, val = $('filter').value
-  if (!val) {
-    try { await Longe.draft.clear(); if (filterEpoch === ep) { filterSavedEpoch = ep; filterLastError = null } }
-    catch {}
-    return
-  }
-  try {
-    await Longe.draft.write({ kind: 'skills.v1', tab, filter: val })
-    if (filterEpoch === ep) { filterSavedEpoch = ep; filterLastError = null }
-  } catch (err) {
-    filterLastError = err?.message || 'UNAVAILABLE'
-  }
-}
-async function flushFilterScratch() {
-  clearTimeout(filterTimer)
-  if (filterInFlight) { try { await filterInFlight } catch {} }
-  const val = $('filter').value
-  if (!val) {
-    if (filterSavedEpoch !== filterEpoch && !Longe.signal.aborted) {
-      try { await Longe.draft?.clear(); filterSavedEpoch = filterEpoch; filterLastError = null } catch {}
+  while (filterSavedEpoch !== filterEpoch) {
+    const ep = filterEpoch, filter = $('filter').value
+    try {
+      if (Longe.signal.aborted) throw new Error('DENIED')
+      if (filter) await Longe.draft.write({ kind: 'skills.v1', tab, filter })
+      else await Longe.draft.clear()
+      filterSavedEpoch = ep
+    } catch (err) {
+      if (ep === filterEpoch) return { saved: false, hasUnsaved: !!filter, reason: err?.message || 'UNAVAILABLE' }
     }
-    return { saved: true, hasUnsaved: false, reason: null }
   }
-  if (filterSavedEpoch === filterEpoch && !filterLastError) return { saved: true, hasUnsaved: true, reason: null }
-  if (Longe.signal.aborted) return { saved: false, hasUnsaved: true, reason: 'DENIED' }
-  const ep = filterEpoch
-  try {
-    await Longe.draft?.write({ kind: 'skills.v1', tab, filter: val })
-    if (filterEpoch === ep) filterSavedEpoch = ep
-    filterLastError = null
-    return { saved: true, hasUnsaved: true, reason: null }
-  } catch (err) {
-    filterLastError = err?.message || 'UNAVAILABLE'
-    return { saved: false, hasUnsaved: true, reason: filterLastError }
-  }
+  Longe.draft?.setDirty?.(false)
+  return { saved: true, hasUnsaved: !!$('filter').value }
 }
 
 async function start() {
+  const beforeLoad = filterEpoch
   quiet()
   failed = null
   drawTop()
@@ -621,10 +600,10 @@ async function start() {
   if (Longe.signal.aborted) return
   if (library && !library.skills.length) tab = 'discover'
   let restoredFilter = ''
-  if (!Longe.checking && Longe.draft) {
+  if (!Longe.checking && Longe.draft && beforeLoad === 0) {
     try {
       const saved = await Longe.draft.read()
-      if (!Longe.signal.aborted && saved?.exists && typeof saved.payload === 'string') {
+      if (!Longe.signal.aborted && filterEpoch === beforeLoad && saved?.exists && typeof saved.payload === 'string') {
         const parsed = JSON.parse(saved.payload)
         if (parsed?.kind === 'skills.v1' && typeof parsed.filter === 'string' && parsed.filter) {
           if (parsed.tab === 'library' || parsed.tab === 'discover') tab = parsed.tab
