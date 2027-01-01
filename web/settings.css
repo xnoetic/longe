@@ -1002,6 +1002,9 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spLoopbackBox button { flex:none }
 
 /* M15 R-83..R-86, D-119. Trusted remote account slots management page. */
+.spAccountChoices { max-height: min(44vh, 360px); overflow:auto; }
+.spAccountChoices .spAccountAppInfo { overflow-wrap:anywhere; }
+.spAccountChoices .spAccountAppInfo small { user-select:text; }
 .spAccountGroup { margin-bottom:16px;padding:16px 20px;display:flex;flex-direction:column;gap:12px }
 .spAccountHead { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap }
 .spAccountTitle { display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0 }

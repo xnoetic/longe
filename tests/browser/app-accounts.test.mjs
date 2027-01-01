@@ -35,6 +35,7 @@ async function startMockIdpSuite() {
   const tokenToChain = new Map()
   const accessTokens = new Map()
   const authorizeCalls = []
+  let currentUser = { sub: 'u-100', name: '示例用户' }
   const capturedA = []
   const capturedB = []
 
@@ -101,6 +102,7 @@ async function startMockIdpSuite() {
         const aud = resource || stored.resources[0] || idpOrigin
         const at = randToken('at_' + clientId)
         const chain = {
+          user: currentUser,
           clientId,
           approvedResources: new Set(stored.resources),
           approvedScopes: new Set(stored.scopes),
@@ -109,7 +111,7 @@ async function startMockIdpSuite() {
           revoked: false
         }
         tokenToChain.set(rt, chain)
-        accessTokens.set(at, { clientId, aud, scopes: stored.scopes, sub: 'u-100', name: '示例用户' })
+        accessTokens.set(at, { clientId, aud, scopes: stored.scopes, ...chain.user })
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({
           access_token: at, token_type: 'Bearer', expires_in: 300,
@@ -143,7 +145,7 @@ async function startMockIdpSuite() {
         chain.currentRt = nextRt
         tokenToChain.set(nextRt, chain)
         const at = randToken('at_' + clientId)
-        accessTokens.set(at, { clientId, aud: resource, scopes: reqScopes, sub: 'u-100', name: '示例用户' })
+        accessTokens.set(at, { clientId, aud: resource, scopes: reqScopes, ...chain.user })
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({
           access_token: at, token_type: 'Bearer', expires_in: 300,
@@ -208,6 +210,7 @@ async function startMockIdpSuite() {
 
   return {
     idpOrigin, svcAOrigin, svcBOrigin, authorizeCalls, capturedA, capturedB,
+    chooseUser: (sub, name) => { currentUser = { sub, name } },
     close: () => Promise.all([
       new Promise(r => idpServer.close(r)),
       new Promise(r => svcAServer.close(r)),
@@ -444,6 +447,29 @@ test('M15 #331 / browser E2E: trusted 账户 page, Kestrel loopback login, share
   await groupA.locator('[data-account-app="test.acc.app2"] .spPill.ok', { hasText: '已授权' }).waitFor()
   assert.equal(readFileSync(browserLog, 'utf8').trim().split('\n').filter(Boolean).length, seenBrowserUrls,
     'Same-audience borrow must not launch browser')
+
+  // S-81. Add a second login for the same client. Its grants must not include App 2.
+  assert.equal(new URL(authUrl1).searchParams.get('prompt'), 'select_account')
+  suite.chooseUser('u-200', '另一账户')
+  await groupA.locator('[data-account-switch]').click()
+  await modal.locator('[data-account-add="test.acc.app1:main"]').click()
+  await modal.locator('#confirmAccountConsent').click()
+  const addition = await waitForNewBrowserUrl(browserLog, seenBrowserUrls)
+  seenBrowserUrls = addition.count
+  assert.equal(new URL(addition.url).searchParams.get('prompt'), 'select_account')
+  assert.equal((await fetch(addition.url, { redirect: 'follow' })).status, 200)
+  await groupA.locator('.spAccountMeta', { hasText: '另一账户' }).waitFor()
+  await groupA.locator('[data-account-app="test.acc.app2"] button[data-account-connect]').waitFor()
+  await groupA.locator('[data-account-switch]').click()
+  await modal.locator('[data-account-use]').click()
+  await groupA.locator('.spAccountMeta', { hasText: '示例用户' }).waitFor()
+  await groupA.locator('[data-account-app="test.acc.app2"] .spPill.ok').waitFor()
+  await groupA.locator('[data-account-switch]').click()
+  await modal.locator('[data-account-forget]').click()
+  await modal.locator('#confirmAccountSignOut').click()
+  await modal.waitFor({ state: 'hidden' })
+  assert.equal(readFileSync(browserLog, 'utf8').trim().split('\n').filter(Boolean).length, seenBrowserUrls)
+  suite.chooseUser('u-100', '示例用户')
 
   // 5. Connect App 3 (same issuer, client-a, Service B): shows 「将使用已登录的账户」 + opens browser incremental consent!
   await groupA.locator('button[data-account-connect="test.acc.app3:main"]').click()

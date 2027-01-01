@@ -926,6 +926,8 @@ import Formal
 #print axioms Formal.AppNetwork.stale_inflight_never_delivers
 
 -- M15-3 (#331) Remote Account Slots, Audience Isolation & Trusted Login (R-83..R-86, D-118, D-119)
+#print axioms Formal.AppAccounts.failed_selection_keeps_current
+#print axioms Formal.AppAccounts.unknown_account_cannot_replace_current
 #print axioms Formal.AppAccounts.tokens_never_sent_to_untrusted
 #print axioms Formal.AppAccounts.echo_guard_rejects_leaked_token
 #print axioms Formal.AppAccounts.unconsented_cannot_distinguish_login
