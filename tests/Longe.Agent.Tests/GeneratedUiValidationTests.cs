@@ -57,6 +57,23 @@ public sealed class GeneratedUiValidationTests
     }
 
     [Fact]
+    public void S100_EveryOfferedSampleResolvesToAValidatedSurface()
+    {
+        var schema=GeneratedUiTools.Schema(GeneratedUiTools.Guide);
+        var names=schema["function"]!["parameters"]!["properties"]!["example"]!["enum"]!.AsArray();
+        Assert.NotEmpty(names);
+        foreach (var name in names)
+        {
+            var request=new ToolCall("guide",GeneratedUiTools.Guide,"{\"example\":"+name!.ToJsonString()+"}");
+            Assert.True(GeneratedUiTools.TryRead(request,out _,out var json,out var error),error);
+            Assert.NotNull(json);
+            using var message=JsonDocument.Parse(json);
+            Assert.Equal(name.GetValue<string>(),message.RootElement.GetProperty("createSurface").GetProperty("surfaceId").GetString());
+            Accept(json);
+        }
+    }
+
+    [Fact]
     public void S100_OnlyNamedLocalSamplesCanBeRequested()
     {
         var request=new ToolCall("guide",GeneratedUiTools.Guide,"{\"example\":\"missing\"}");

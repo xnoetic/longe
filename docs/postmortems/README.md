@@ -60,6 +60,8 @@
 
 ### Host / NativeAOT
 
+- [421-surface-json.md](421-surface-json.md) — 画法工具的样例名称使用泛型追加，原生构建无法通过（PR #421）
+
 - [315-m3-transfer-json.md](315-m3-transfer-json.md) — 第一课迁移路由在 NativeAOT 严格发布时触发 IL2026 和 IL3050（PR #367）
 
 ### Workbench / Agent
