@@ -10,7 +10,7 @@ import { createRightPanel } from './rightpanel.js'
 import { summarizeUsage } from './usage.js'
 import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
-import { backdropClose, commandMenu } from './controls.js'
+import { backdropClose, closePopup, commandMenu } from './controls.js'
 import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
@@ -1219,6 +1219,26 @@ const deskband = createDeskband({
     showReview(preview,bundle,source)
   }
 })
+// S-52 / A-97. Sandboxed app iframes do not bubble pointer events to the Host document, so native
+// popover="auto" light-dismiss cannot observe clicks inside the active or side pane on its own.
+function dismissPopoversOnFramePress() {
+  if (settingsPage?.openState || document.querySelector('dialog[open]')) return
+  closePopup(false)
+  rightPanel.closeMenus?.()
+  if (!isDetachedWindow) deskband.dismissPanel(false)
+  for (const menu of document.querySelectorAll(':popover-open')) {
+    try { menu.hidePopover() } catch {}
+  }
+}
+if (!isDetachedWindow) {
+  const dismissIfFocusedFrame = () => {
+    if (document.activeElement?.tagName === 'IFRAME') dismissPopoversOnFramePress()
+  }
+  window.addEventListener('blur', () => {
+    dismissIfFocusedFrame()
+    queueMicrotask(dismissIfFocusedFrame)
+  })
+}
 // 应用管理和案头用同一个「添加应用」。
 function addApplication() {
   if (isBusy() || connection.ended) return
@@ -2561,15 +2581,15 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         },{ once:true })
       }
       let lastPointer = 0
-      const notifyPointer = (force = false) => {
+      const notifyPointer = (force = false, press = false) => {
         const now = Date.now()
         if (!force && now - lastPointer < 120) return
         lastPointer = now
-        available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ pointer:true }) })
+        available.then(port => { if (!lifetime.signal.aborted) port.postMessage(press ? { pointer:true, press:true } : { pointer:true }) })
       }
       document.addEventListener('pointerenter',()=>notifyPointer(true),true)
       document.addEventListener('pointermove',()=>notifyPointer(false),{passive:true})
-      document.addEventListener('pointerdown',()=>notifyPointer(true),{passive:true})
+      window.addEventListener('pointerdown',e=>{ if (e.isTrusted) notifyPointer(true,true) },{capture:true,passive:true})
       document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
@@ -3226,7 +3246,12 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     target.port = channel.port1
     target.port.onmessage = async ({data}) => {
       if (!pages.has(target)) return
-      if (data?.pointer === true) { hideRailTooltip(); return }
+      if (data?.pointer === true) {
+        hideRailTooltip()
+        if (data.press === true && !target.expired && (target === active || target === companion))
+          dismissPopoversOnFramePress()
+        return
+      }
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         delete target.pendingDraft
