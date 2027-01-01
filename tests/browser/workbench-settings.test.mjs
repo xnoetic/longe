@@ -1245,6 +1245,7 @@ test('D-108 / Advanced settings guard bounds, keyboard adjustment and reset',
   await sp.locator('#resetAdvancedGuards').click()
   await sp.locator('#resetAdvancedGuards:disabled').waitFor()
   assert.equal(await idle.inputValue(),'60')
+  await sp.getByText('已恢复高级设置的默认阈值。').waitFor()
   // One number is still being saved while the next is typed. The redraw after the save takes that box out
   // of the page, which commits it and asks for another redraw: one after the other, without a page error.
   let land
