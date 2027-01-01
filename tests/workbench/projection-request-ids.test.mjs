@@ -214,3 +214,33 @@ test('inspectRow displays providerRequestId and providerTraceId with one-click c
   assert.equal(summaryText1.includes('提供方请求号'), false)
   assert.equal(summaryText1.includes('提供方追踪号'), false)
 })
+
+test('buildTrace projects skillProposed and skillReviewed events and workbench defines labels for both', () => {
+  const { ctx } = loadWorkbenchTrajectory()
+  const workbenchSrc = readFileSync(join(root, 'apps/workbench/workbench.js'), 'utf8')
+  assert.match(workbenchSrc, /skillProposed:'[^']+',skillReviewed:'[^']+'/)
+
+  const t0 = '2026-12-21T10:00:00Z'
+  const events = [
+    { seq: 1, time: t0, item: { kind: 'accepted', task: 't1', text: '审查本机技能' } },
+    { seq: 2, time: t0, item: { kind: 'skillReviewed', task: 't1', text: '本机技能审查报告', skillReview: {
+      total: 3, examined: 3, readCount: 2, partial: false, summary: '发现重复说明。',
+      findings: [{ id: 'a'.repeat(64), digest: 'b'.repeat(64), name: 'weekly', tools: ['Codex'], estimatedTokens: 400, repeatedTokens: 80, read: true, action: 'improve', reason: '重复', suggestion: '合并' }]
+    } } },
+    { seq: 3, time: t0, item: { kind: 'skillProposed', task: 't1', text: '待确认的技能草稿', skillProposal: {
+      markdown: '---\nname: weekly-clean\ndescription: 整理周报\n---\n# 周报\n'
+    } } }
+  ]
+
+  const model = ctx.buildTrace(events, {})
+  const reviewed = model.bySeq.get(2)
+  const proposed = model.bySeq.get(3)
+  assert.ok(reviewed, 'skillReviewed should appear in trajectory rows')
+  assert.equal(reviewed.kind, 'context')
+  assert.match(reviewed.text, /已看 3\/3 份/)
+  assert.match(reviewed.text, /1 条建议/)
+  assert.match(reviewed.text, /发现重复说明/)
+  assert.ok(proposed, 'skillProposed should appear in trajectory rows')
+  assert.equal(proposed.kind, 'decision')
+  assert.match(proposed.text, /weekly-clean/)
+})

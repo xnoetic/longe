@@ -601,12 +601,7 @@ public sealed partial class SkillLibraryTests : IAsyncLifetime
     [Fact]
     public async Task A30_Only_an_explicit_confirmation_keeps_the_previewed_skill()
     {
-        const string markdown = "---
-name: weekly-log
-description: Collect a weekly log
----
-# Weekly log
-";
+        const string markdown = "---\nname: weekly-log\ndescription: Collect a weekly log\n---\n# Weekly log\n";
         var summary = await Own("summary",new {});
         var revision = summary.GetProperty("revision").GetInt64();
         var preview = await Own("previewDraft",new { markdown });

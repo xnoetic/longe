@@ -26,10 +26,18 @@ async function requestSkillReview(entry=null,index=null){
       return
     }
     const intent=entry?{report:entry.seq,finding:index}:{}
-    input.value=entry?'请根据报告改进第 '+(index+1)+' 项，给我一份可以另存的技能草稿。':
+    const owner=session
+    const prompt=entry?'请根据报告改进第 '+(index+1)+' 项，给我一份可以另存的技能草稿。':
       '审查本机技能，筛出质量低或浪费 token 的部分，给出删除和改进建议。'
+    input.value=prompt
     queueSave()
-    await send({skillReview:intent,expectedText:input.value,owner:session})
+    const promptEdits=edits
+    const submitted=await send({skillReview:intent,expectedText:prompt,owner})
+    if(!submitted&&!pending&&!aborted&&!conflict&&session===owner&&input.value===prompt&&edits===promptEdits){
+      input.value=''
+      queueSave()
+      try{await flush()}catch{}
+    }
   }finally{startingSkillReview=false;actions()}
 }
 function reviewStartButton(){

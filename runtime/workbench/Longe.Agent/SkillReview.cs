@@ -38,6 +38,13 @@ internal static partial class LocalSkillTools
 {
     internal const string Review="review_local_skills",Publish="publish_skill_review";
     internal static bool RequiresOwnStep(string name)=>name is Review or Publish;
+    internal static string[] FilterTools(string[] available,SkillReviewIntent? review)
+    {
+        // Keep ordinary conversations free of the report schema. A review can't run commands or change files.
+        if (review==null) return available.Where(t=>t is not (Review or Publish)).ToArray();
+        var finish=review.Report==null ? Publish : Propose;
+        return available.Where(t=>t is Review or Read || t==finish).ToArray();
+    }
     internal sealed record SkillReviewArgs(int From=0,string? TargetId=null,string? TargetDigest=null);
     internal sealed record FindingArgs(int Ref,string Action,string Reason,string Suggestion);
     internal sealed record PublishSkillReviewArgs(string Summary,FindingArgs[] Findings);

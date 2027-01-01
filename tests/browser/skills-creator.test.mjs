@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { press } from './apps-harness.mjs'
-import { app, row, button, entry, loopbackModel, management, openApp, say, shot } from './workbench-harness.mjs'
+import { app, row, button, choose, entry, loopbackModel, management, models, openApp, say, shot } from './workbench-harness.mjs'
 
 // Skills S-8, A-29 / A-30. Real signed applications, real Host, synthetic HOME and a local model.
 async function setup(t,seed) {
@@ -95,7 +95,7 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
   const original = '---\nname: meeting-notes\ndescription: 汇总会议。\n---\n# 整理会议\n'+
     '只列原文中有依据的结论。\n'.repeat(3)
   let source
-  const {page,desk} = await setup(t,home => {
+  const {page,desk,errors,outside} = await setup(t,home => {
     const directory = join(home,'.claude','skills','meeting-notes')
     mkdirSync(directory,{recursive:true})
     source = join(directory,'SKILL.md')
@@ -107,6 +107,10 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
     summary:'同一条要求写了三次。',findings:[{ref:1,action:'improve',reason:'核对原文的要求重复。',suggestion:'只保留一次。'}]
   }]]
   await model.connect(page)
+  await press(page,desk.locator('#model'))
+  await choose(page,'回环模型')
+  await models(page).waitFor({state:'hidden'})
+  await desk.locator('#label').filter({hasText:'回环模型'}).waitFor()
   await press(page,button(desk,'审查本机技能'))
   const report = desk.locator('[data-kind="skillReviewed"]')
   await report.getByText('meeting-notes',{exact:true}).waitFor()
@@ -116,4 +120,19 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
   await press(page,button(report,'去技能库查看'))
   await app(page).locator('#sheet h2').filter({hasText:'meeting-notes'}).waitFor()
   assert.equal(readFileSync(source,'utf8'),original)
+
+  // Refused review clears the auto-filled prompt so retrying is never self-locked as a leftover draft.
+  await management(page)
+  await page.getByRole('button',{name:/^撤回，Agent 工作台用技能库/}).click()
+  await page.locator('#note').filter({hasText:'已撤回'}).waitFor()
+  await button(row(page),'打开').click()
+  await page.locator('#newSession').click()
+  await press(page,button(desk,'审查本机技能'))
+  await desk.locator('#banner').filter({hasText:'请使用支持工具调用的 Longe Agent 模型'}).waitFor()
+  assert.equal(await desk.locator('#input').inputValue(),'')
+  await press(page,button(desk,'审查本机技能'))
+  await desk.locator('#banner').filter({hasText:'请使用支持工具调用的 Longe Agent 模型'}).waitFor()
+  assert.equal(await desk.locator('#input').inputValue(),'')
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
 })

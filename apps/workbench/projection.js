@@ -216,6 +216,16 @@ function buildTrace(events,s){
         ?`${stepLabels[k]||k} · ${card.appName}/${card.containerName}/${card.afterTitle} (${card.itemId}) · 提议者 ${card.proposer} · 决定 ${card.decision}`
         :(e.text||stepLabels[k]||k)
       add(entry,k==='resourceWriteUnknown'?'error':'decision',summary,turn,{code:e.code,params:card?{cardId:card.cardId,containerId:card.containerId,itemId:card.itemId,proposer:card.proposer,beforeDigest:card.beforeDigest,proposedDigest:card.proposedDigest,newDigest:card.newDigest,decision:card.decision}:undefined})
+    }else if(k==='skillProposed'){
+      const draft=e.skillProposal
+      const text=draft?.markdown?'待确认的技能草稿 · '+draft.markdown.slice(0,120):(e.text||noteLabels[k]||stepLabels[k]||k)
+      add(entry,'decision',text,turn,{code:e.code})
+    }else if(k==='skillReviewed'){
+      const report=e.skillReview
+      const text=report
+        ?`本机技能审查报告 · 已看 ${report.examined}/${report.total} 份 · 已读完 ${report.readCount} 份 · ${(report.findings||[]).length} 条建议`+(report.summary?' · '+report.summary:'')
+        :(e.text||noteLabels[k]||stepLabels[k]||k)
+      add(entry,'context',text,turn,{code:e.code})
     }else if(['approvedPlan','revisePlan','projectPlanReview','projectPlanAccepted','reviseProjectPlan','projectPlanAmendReview','projectPlanAmended','reviseProjectPlanAmend','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',

@@ -263,4 +263,22 @@ public sealed class LocalSkillToolsTests
         Assert.False(LocalSkillTools.TryValidate(Use("propose_skill",new {markdown=exact+"多"}),out _));
         Assert.False(LocalSkillTools.TryValidate(Use("propose_skill",new {markdown=Draft,path="new"}),out _));
     }
+
+    [Fact]
+    public void R13_FilterToolsRestrictsReviewAndOrdinaryTurns()
+    {
+        string[] all=[Contracts.Read,"read_file","run_command",LocalSkillTools.List,LocalSkillTools.Read,
+            LocalSkillTools.Propose,LocalSkillTools.Review,LocalSkillTools.Publish];
+        var ordinary=LocalSkillTools.FilterTools(all,null);
+        Assert.DoesNotContain(LocalSkillTools.Review,ordinary);
+        Assert.DoesNotContain(LocalSkillTools.Publish,ordinary);
+        Assert.Contains(LocalSkillTools.List,ordinary);
+        Assert.Contains(LocalSkillTools.Propose,ordinary);
+
+        var review=LocalSkillTools.FilterTools(all,new SkillReviewIntent());
+        Assert.Equal([LocalSkillTools.Read,LocalSkillTools.Review,LocalSkillTools.Publish],review);
+
+        var improve=LocalSkillTools.FilterTools(all,new SkillReviewIntent(Report:5,Finding:0));
+        Assert.Equal([LocalSkillTools.Read,LocalSkillTools.Propose,LocalSkillTools.Review],improve);
+    }
 }

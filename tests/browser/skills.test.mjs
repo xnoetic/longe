@@ -485,18 +485,7 @@ test('S-1, 05-ui / characters nobody would see are named, and the declaration, h
 
 // R-9 / R-12. Start from a real local directory, publish to another Agent and move only the new copy.
 test('S-7, A-25, A-27 / read and manage an Agent copy without changing the source', { timeout:240000 }, async t => {
-  const original = skill('weekly-plan','每周整理计划。','# 计划
-
-- **日期**
-- 任务
-
-> 仅供参考
-
-|项目|进度|
-|---|---|
-|书稿|初稿|
-
-![外部图片](https://example.invalid/tracker)')
+  const original = skill('weekly-plan','每周整理计划。','# 计划\n\n- **日期**\n- 任务\n\n> 仅供参考\n\n|项目|进度|\n|---|---|\n|书稿|初稿|\n\n![外部图片](https://example.invalid/tracker)')
   const { page,home,own } = await start(t,put => put('.claude/skills/weekly-plan/SKILL.md',original))
   const ui = lib(page)
   await pick(page,'weekly-plan')

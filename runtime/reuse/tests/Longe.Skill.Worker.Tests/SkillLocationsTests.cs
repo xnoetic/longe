@@ -199,4 +199,17 @@ public sealed partial class SkillLibraryTests
         Assert.Equal(before,Everything(bin));
         Assert.False(Directory.Exists(path));
     }
+
+    [Fact]
+    public async Task A25_Skill_with_git_metadata_and_empty_subdirectory_can_be_deleted_and_restored()
+    {
+        var path = Put(".claude/skills/git-cloned");
+        Directory.CreateDirectory(Path.Combine(path,".git","refs"));
+        File.WriteAllText(Path.Combine(path,".git","HEAD"),"ref: refs/heads/main\n");
+        Directory.CreateDirectory(Path.Combine(path,"notes"));
+        var (id,digest) = await DeleteAt(path);
+        Assert.Equal("~/.claude/skills/git-cloned",Said(await Own("reinstall",new { id,digest }),"place"));
+        Assert.Equal("ref: refs/heads/main\n",File.ReadAllText(Path.Combine(path,".git","HEAD")));
+        Assert.True(Directory.Exists(Path.Combine(path,"notes")));
+    }
 }

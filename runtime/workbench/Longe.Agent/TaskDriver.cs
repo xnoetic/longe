@@ -242,10 +242,7 @@ public sealed partial class AgentDesk
         private string[] AvailableTools()
         {
             var available=Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null);
-            // Keep ordinary conversations free of the report schema. A review can't run commands or change files.
-            if (ReviewIntent==null) return available.Where(t=>t is not (LocalSkillTools.Review or LocalSkillTools.Publish)).ToArray();
-            var finish=ImprovementTarget==null ? LocalSkillTools.Publish : LocalSkillTools.Propose;
-            return available.Where(t=>t is LocalSkillTools.Review or LocalSkillTools.Read || t==finish).ToArray();
+            return LocalSkillTools.FilterTools(available,ReviewIntent);
         }
         private Turn BuildTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
@@ -1068,7 +1065,7 @@ public sealed partial class AgentDesk
     private RuntimeCapabilitySnapshot RefreshSnapshot(Job job)=>
         ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
-            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null);
+            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent);
 
     private bool ApplyHandover(Job job)
     {
