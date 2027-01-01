@@ -158,6 +158,44 @@ public sealed class ResourceGrantFormalVectorTests
                     v.GetBoolean("egressAllowed"),
                     v.GetBoolean("hostPointerOnly")));
                 break;
+            case "exposeBundledRead":
+                Assert.Equal(v.GetBoolean("expected"), ResourceGrantPolicy.ExposeBundledRead(
+                    v.GetBoolean("isBundled"),
+                    v.GetBoolean("wiringConfirmed"),
+                    v.GetBoolean("modeIsDefault"),
+                    v.GetBoolean("isLongeExecutor"),
+                    v.GetBoolean("notIncognito"),
+                    v.GetBoolean("dialogueSupportsTools")));
+                break;
+            case "visibleBundledContainer":
+                Assert.Equal(v.GetBoolean("expected"), ResourceGrantPolicy.VisibleBundledContainer(
+                    v.GetBoolean("containerBlocked"),
+                    v.GetBoolean("isSecret"),
+                    v.GetBoolean("modelAllowsSecret")));
+                break;
+            case "authorizeBundledOp":
+                Assert.Equal(v.GetString("expected"), FormatProbeOutcome(ResourceGrantPolicy.AuthorizeBundledOp(
+                    ParseReadOp(v.GetString("readOp")),
+                    v.GetBoolean("isBundled"),
+                    v.GetBoolean("wiringConfirmed"),
+                    v.GetBoolean("modeIsDefault"),
+                    v.GetBoolean("containerBlocked"),
+                    v.GetBoolean("isLongeExecutor"),
+                    v.GetBoolean("notIncognito"),
+                    v.GetBoolean("capSupported"),
+                    v.GetBoolean("providerUp"))));
+                break;
+            case "deliverBundledEgress":
+                Assert.Equal(v.GetBoolean("expected"), ResourceGrantPolicy.DeliverBundledEgress(
+                    v.GetBoolean("wiringConfirmed"),
+                    v.GetBoolean("modeStillDefault"),
+                    v.GetBoolean("containerBlocked"),
+                    v.GetBoolean("sameSession"),
+                    v.GetBoolean("sameAppIdentity"),
+                    v.GetBoolean("sameAppGeneration"),
+                    v.GetBoolean("egressAllowed"),
+                    v.GetBoolean("hostPointerOnly")));
+                break;
             default:
                 throw new InvalidOperationException(op);
         }
@@ -168,8 +206,9 @@ public sealed class ResourceGrantFormalVectorTests
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal([
-            "authorizeOp", "authorizeRead", "bindingsMatch", "checkRange",
-            "deliverEgress", "deliverResult", "exposeContainer", "exposeTool", "mergeChunk"
+            "authorizeBundledOp", "authorizeOp", "authorizeRead", "bindingsMatch", "checkRange",
+            "deliverBundledEgress", "deliverEgress", "deliverResult",
+            "exposeBundledRead", "exposeContainer", "exposeTool", "mergeChunk", "visibleBundledContainer"
         ], counts.Keys.Order());
         Assert.Equal(256, counts["bindingsMatch"]);
         Assert.Equal(6 * 2 * 2 * 2 * 2, counts["authorizeRead"]);
@@ -180,6 +219,10 @@ public sealed class ResourceGrantFormalVectorTests
         Assert.Equal(4 * 128, counts["authorizeOp"]);
         Assert.Equal(16, counts["exposeTool"]);
         Assert.Equal(256, counts["deliverEgress"]);
-        Assert.Equal(1240, counts.Values.Sum());
+        Assert.Equal(64, counts["exposeBundledRead"]);
+        Assert.Equal(8, counts["visibleBundledContainer"]);
+        Assert.Equal(4 * 256, counts["authorizeBundledOp"]);
+        Assert.Equal(256, counts["deliverBundledEgress"]);
+        Assert.Equal(2592, counts.Values.Sum());
     }
 }

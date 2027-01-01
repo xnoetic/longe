@@ -441,6 +441,16 @@ svg.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColo
   padding: 2px 7px;
   white-space: nowrap;
 }
+.localLockBtn {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.localLockBtn[aria-pressed="true"] {
+  background: color-mix(in oklch, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in oklch, var(--accent) 36%, var(--line));
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
 .msMetaBar {
   display: flex;
   align-items: center;

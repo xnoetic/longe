@@ -207,6 +207,8 @@ internal static class LocalServer
             ("/models.css", "models.css", "text/css; charset=utf-8"),
             ("/usage.js", "usage.js", "text/javascript; charset=utf-8"),
             ("/usage.css", "usage.css", "text/css; charset=utf-8"),
+            ("/agent-access.js", "agent-access.js", "text/javascript; charset=utf-8"),
+            ("/agent-access.css", "agent-access.css", "text/css; charset=utf-8"),
             ("/files.js", "files.js", "text/javascript; charset=utf-8"),
             ("/files.css", "files.css", "text/css; charset=utf-8"),
             ("/highlight.js", "highlight.js", "text/javascript; charset=utf-8"),

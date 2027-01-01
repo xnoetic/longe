@@ -16,6 +16,10 @@ M15 #336 M15-4 optional search + Unicode code point ranged readItem).
 | `ResourceGrantPolicy.ExposeTool` | `exposeTool` | R-5 / #336 按提供方声明动态暴露工具与老版本兼容 |
 | `ResourceGrantPolicy.DeliverEgress` | `deliverEgress` | R-3 / R-4 / R-8 / #336 撤权迟到丢弃、密级外发与宿主自拼出处指针 |
 | `ResourceGrantPolicy.ClampSearchLimit` | `clampSearchLimit` | R-6 / #336 搜索单次命中上限 20 条 |
+| `ResourceGrantPolicy.ExposeBundledRead` | `exposeBundledRead` | D-130 / R-67 随附应用默认只读工具暴露与第三方/无痕/模式隔离 |
+| `ResourceGrantPolicy.VisibleBundledContainer` | `visibleBundledContainer` | D-130 / R-67 随附容器列表屏蔽与「仅本机」云端过滤 |
+| `ResourceGrantPolicy.AuthorizeBundledOp` | `authorizeBundledOp` | D-130 / R-67 随附默认只读调用鉴权、写拒绝与第三方隔离 |
+| `ResourceGrantPolicy.DeliverBundledEgress` | `deliverBundledEgress` | D-130 / R-67 随附默认读取在途复核、单容器屏蔽与密级出域门禁 |
 
 方向前提
 
@@ -377,5 +381,166 @@ theorem deliverEgress_iff
 
 theorem search_limit_bounded (n : Nat) : clampSearchLimit n ≤ 20 :=
   Nat.min_le_right n maxSearchHits
+
+-- ---- D-130 / Workbench R-67 / Host R-98: bundled-app default read access ----
+
+/-- D-130 / R-67. Generic bundled-app read tools are offered ONLY for bundled providers with
+confirmed wiring, owner policy in `default` mode, `longe` executor, non-incognito dialogue,
+and tool-capable model. Third-party apps stay strictly on R-54 single-container grants. -/
+def exposeBundledRead
+    (isBundled wiringConfirmed modeIsDefault isLongeExecutor notIncognito dialogueSupportsTools : Bool) : Bool :=
+  isBundled && wiringConfirmed && modeIsDefault && isLongeExecutor && notIncognito && dialogueSupportsTools
+
+/-- D-130 / R-67. Container listing hides owner-blocked containers and hides `secret` (local-only)
+containers whenever the target model cannot receive `Secret` egress. -/
+def visibleBundledContainer
+    (containerBlocked isSecret modelAllowsSecret : Bool) : Bool :=
+  !containerBlocked && (!isSecret || modelAllowsSecret)
+
+/-- D-130 / R-67. Pre-call authorization for bundled-app default read/search/ranged-read tools:
+write attempts are always denied; non-bundled apps, unconfirmed wiring, non-default mode,
+blocked containers, non-`longe` executors, and incognito sessions always collapse to `missing`. -/
+def authorizeBundledOp
+    (op : ReadOp) (isBundled wiringConfirmed modeIsDefault containerBlocked
+     isLongeExecutor notIncognito capSupported providerUp : Bool) : ProbeOutcome :=
+  match op with
+  | .writeAttempt => .denyWrite
+  | _ =>
+    if !(isBundled && wiringConfirmed && modeIsDefault && !containerBlocked &&
+         isLongeExecutor && notIncognito) then .missing
+    else if !capSupported then .denyCapability
+    else if !providerUp then .providerStopped
+    else .allow
+
+/-- D-130 / R-67. Post-await delivery gate for bundled-app default reads: drops late results if
+wiring ended, owner switched app out of `default` mode, owner blocked the container, session/
+identity/generation drifted, sensitivity exceeds target model egress ceiling, or pointer is
+not assembled by Longe. -/
+def deliverBundledEgress
+    (wiringConfirmed modeStillDefault containerBlocked sameSession
+     sameAppIdentity sameAppGeneration egressAllowed hostPointerOnly : Bool) : Bool :=
+  wiringConfirmed && modeStillDefault && !containerBlocked && sameSession &&
+    sameAppIdentity && sameAppGeneration && egressAllowed && hostPointerOnly
+
+theorem third_party_never_exposed_bundled
+    (wc md ex ni dt : Bool) :
+    exposeBundledRead false wc md ex ni dt = false := by
+  simp [exposeBundledRead]
+
+theorem incognito_never_exposed_bundled
+    (ib wc md ex dt : Bool) :
+    exposeBundledRead ib wc md ex false dt = false := by
+  simp [exposeBundledRead]
+
+theorem non_default_mode_never_exposed_bundled
+    (ib wc ex ni dt : Bool) :
+    exposeBundledRead ib wc false ex ni dt = false := by
+  simp [exposeBundledRead]
+
+theorem exposeBundledRead_iff
+    (ib wc md ex ni dt : Bool) :
+    exposeBundledRead ib wc md ex ni dt = true ↔
+      ib = true ∧ wc = true ∧ md = true ∧ ex = true ∧ ni = true ∧ dt = true := by
+  cases ib <;> cases wc <;> cases md <;> cases ex <;> cases ni <;> cases dt <;>
+    simp [exposeBundledRead]
+
+theorem blocked_container_never_visible
+    (s ma : Bool) :
+    visibleBundledContainer true s ma = false := by
+  simp [visibleBundledContainer]
+
+theorem secret_container_hidden_from_cloud
+    (cb : Bool) :
+    visibleBundledContainer cb true false = false := by
+  cases cb <;> simp [visibleBundledContainer]
+
+theorem visibleBundledContainer_iff
+    (cb s ma : Bool) :
+    visibleBundledContainer cb s ma = true ↔
+      cb = false ∧ (s = false ∨ ma = true) := by
+  cases cb <;> cases s <;> cases ma <;> simp [visibleBundledContainer]
+
+theorem authorizeBundledOp_write_always_denied
+    (ib wc md cb ex ni cs pu : Bool) :
+    authorizeBundledOp .writeAttempt ib wc md cb ex ni cs pu = .denyWrite := by
+  simp [authorizeBundledOp]
+
+theorem authorizeBundledOp_third_party_always_missing
+    (op : ReadOp) (hop : op ≠ .writeAttempt)
+    (wc md cb ex ni cs pu : Bool) :
+    authorizeBundledOp op false wc md cb ex ni cs pu = .missing := by
+  cases op with
+  | writeAttempt => exact absurd rfl hop
+  | readContainer => simp [authorizeBundledOp]
+  | readItem => simp [authorizeBundledOp]
+  | search => simp [authorizeBundledOp]
+
+theorem authorizeBundledOp_incognito_always_missing
+    (op : ReadOp) (hop : op ≠ .writeAttempt)
+    (ib wc md cb ex cs pu : Bool) :
+    authorizeBundledOp op ib wc md cb ex false cs pu = .missing := by
+  cases op with
+  | writeAttempt => exact absurd rfl hop
+  | readContainer => simp [authorizeBundledOp]
+  | readItem => simp [authorizeBundledOp]
+  | search => simp [authorizeBundledOp]
+
+theorem authorizeBundledOp_blocked_container_always_missing
+    (op : ReadOp) (hop : op ≠ .writeAttempt)
+    (ib wc md ex ni cs pu : Bool) :
+    authorizeBundledOp op ib wc md true ex ni cs pu = .missing := by
+  cases op with
+  | writeAttempt => exact absurd rfl hop
+  | readContainer => simp [authorizeBundledOp]
+  | readItem => simp [authorizeBundledOp]
+  | search => simp [authorizeBundledOp]
+
+theorem authorizeBundledOp_non_default_always_missing
+    (op : ReadOp) (hop : op ≠ .writeAttempt)
+    (ib wc cb ex ni cs pu : Bool) :
+    authorizeBundledOp op ib wc false cb ex ni cs pu = .missing := by
+  cases op with
+  | writeAttempt => exact absurd rfl hop
+  | readContainer => simp [authorizeBundledOp]
+  | readItem => simp [authorizeBundledOp]
+  | search => simp [authorizeBundledOp]
+
+theorem authorizeBundledOp_allow_iff
+    (op : ReadOp) (ib wc md cb ex ni cs pu : Bool) :
+    authorizeBundledOp op ib wc md cb ex ni cs pu = .allow ↔
+      op ≠ .writeAttempt ∧ ib = true ∧ wc = true ∧ md = true ∧ cb = false ∧
+      ex = true ∧ ni = true ∧ cs = true ∧ pu = true := by
+  cases op <;> cases ib <;> cases wc <;> cases md <;> cases cb <;>
+    cases ex <;> cases ni <;> cases cs <;> cases pu <;>
+    simp [authorizeBundledOp]
+
+theorem deliverBundledEgress_blocked_drops
+    (wc md ss ai ag eg hp : Bool) :
+    deliverBundledEgress wc md true ss ai ag eg hp = false := by
+  simp [deliverBundledEgress]
+
+theorem deliverBundledEgress_mode_changed_drops
+    (wc cb ss ai ag eg hp : Bool) :
+    deliverBundledEgress wc false cb ss ai ag eg hp = false := by
+  simp [deliverBundledEgress]
+
+theorem deliverBundledEgress_over_sensitivity_blocks
+    (wc md cb ss ai ag hp : Bool) :
+    deliverBundledEgress wc md cb ss ai ag false hp = false := by
+  simp [deliverBundledEgress]
+
+theorem deliverBundledEgress_rejects_provider_pointer
+    (wc md cb ss ai ag eg : Bool) :
+    deliverBundledEgress wc md cb ss ai ag eg false = false := by
+  simp [deliverBundledEgress]
+
+theorem deliverBundledEgress_iff
+    (wc md cb ss ai ag eg hp : Bool) :
+    deliverBundledEgress wc md cb ss ai ag eg hp = true ↔
+      wc = true ∧ md = true ∧ cb = false ∧ ss = true ∧ ai = true ∧
+      ag = true ∧ eg = true ∧ hp = true := by
+  cases wc <;> cases md <;> cases cb <;> cases ss <;> cases ai <;>
+    cases ag <;> cases eg <;> cases hp <;>
+    simp [deliverBundledEgress]
 
 end Formal.ResourceGrant

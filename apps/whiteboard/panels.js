@@ -3,7 +3,10 @@
 // ---- 顶栏和工具条 ----
 
 function buildTop() {
-  byId('top').prepend(h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')))
+  byId('top').prepend(
+    h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')),
+    h('button', { type: 'button', id: 'boardSensitivity', class: 'quiet localLockBtn', 'aria-pressed': 'false', on: { click: toggleBoardSensitivity } }, icon('unlock'), h('span', { class: 'word' }, '仅本机'))
+  )
   const command = id => COMMANDS.find(one => one.id === id)
   const button = (id, picture) => iconButton(picture, command(id).name, () => command(id).run(), { id: `do-${id}`, 'data-tip': `${command(id).name}　${keyName(keysOf(command(id)))}` })
   byId('tools').append(button('undo', 'undo'), button('redo', 'redo'), h('span', { class: 'split' }),
@@ -29,6 +32,28 @@ function showName() {
   const name = byId('boardName')
   name.firstChild.textContent = app.name || (app.closed ? '思维白板' : '没有名字')
   name.setAttribute('aria-label', `白板：${app.name}。换一块、新建和管理`)
+  const lock = byId('boardSensitivity')
+  if (lock) {
+    const secret = app.sensitivity === 'secret'
+    lock.hidden = !app.id || !!app.closed
+    lock.setAttribute('aria-pressed', String(secret))
+    lock.replaceChildren(icon(secret ? 'lock' : 'unlock'), h('span', { class: 'word' }, secret ? '仅本机' : '云端可读'))
+    lock.dataset.tip = secret
+      ? '已设为仅本机：普通云端模型读不到这块白板；点击切回云端可读'
+      : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
+    lock.setAttribute('aria-label', secret ? '仅本机：已开启，点击切回云端可读' : '仅本机：未开启，点击开启仅本机锁')
+  }
+}
+
+async function toggleBoardSensitivity() {
+  if (!app.id || app.closed) return
+  const next = app.sensitivity === 'secret' ? 'public' : 'secret'
+  const answer = await attempt(() => ask('setSensitivity', { boardId: app.id, sensitivity: next }))
+  if (!answer?.board) return
+  putRow(answer.board)
+  app.sensitivity = answer.board.sensitivity === 'secret' ? 'secret' : 'public'
+  showName()
+  say(app.sensitivity === 'secret' ? '已设为仅本机，普通云端模型读不到这块白板。' : '已恢复常规密级，云端模型可以只读这块白板。')
 }
 
 function openMore(at) {
@@ -419,7 +444,7 @@ function openBoards(at) {
   const main = () => {
     const list = h('div', { class: 'boardList' }), rows = [...app.boards].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const fill = wanted => fillWith(list, ...rows.filter(row => row.name.toLowerCase().includes(wanted)).map(row => h('button', { type: 'button', class: 'line', 'aria-current': row.id === app.id ? 'true' : null, on: { click: async () => { closePop(false); if (row.id !== app.id || app.closed) await openBoard(row.id); stage.focus() } } },
-      icon(row.id === app.id ? 'check' : 'board'), h('span', null, row.name || '读不出名字的白板'), h('small', null, whenText(row.updatedAt)))))
+      icon(row.id === app.id ? 'check' : 'board'), h('span', null, row.name || '读不出名字的白板'), row.sensitivity === 'secret' && h('small', { class: 'localTag' }, '仅本机'), h('small', null, whenText(row.updatedAt)))))
     fill('')
     return [rows.length > 8 && h('input', { type: 'text', class: 'field', placeholder: '找一块白板', 'aria-label': '找一块白板', on: { input: event => fill(event.target.value.trim().toLowerCase()) } }), list, h('hr'),
       item('plus', '新建空白白板', () => newBoard(nextName())), item('gantt', '从项目计划开始', () => newBoard(freeName('项目计划'), planBoard())), item('show', '看看示例', () => newBoard(freeName('示例'), exampleBoard())), h('hr'),

@@ -498,7 +498,7 @@ public sealed class ShiyeResourceTests : IDisposable
         Assert.NotNull(page1.Container);
         Assert.Equal(20, page1.Hits.Length);
         Assert.False(string.IsNullOrEmpty(page1.NextCursor));
-        Assert.Equal("secret", page1.Sensitivity);
+        Assert.Equal("public", page1.Sensitivity);
         var page2 = await bridge.SearchAsync(shiyeKey, provInfo.AppGeneration, bookId, needle, page1.NextCursor, () => true, default);
         Assert.Equal(5, page2.Hits.Length);
         Assert.Null(page2.NextCursor);

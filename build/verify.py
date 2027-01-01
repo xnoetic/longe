@@ -656,6 +656,15 @@ def browser():
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
         output(image + ".png")
+    # D-130 / Host R-98 / Workbench R-67. Agent 权限 flow-ribbon UI & Whiteboard local-only lock.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "agent-access.xml"),"tests/browser/agent-access.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","agent-access.xml"])
+    if len(list(ET.parse(output("agent-access.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing D-130 Agent 权限 browser check")
+    for image in ("agent-access-light", "agent-access-dark"):
+        output(image + ".png")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",

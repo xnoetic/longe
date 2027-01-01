@@ -206,6 +206,18 @@ internal sealed record TrialStampPayload(string Key, Command Change, Draft Copy)
 [JsonSerializable(typeof(CalendarWiringStatus))]
 [JsonSerializable(typeof(CalendarSummaryReminderView))]
 [JsonSerializable(typeof(CalendarSummaryView))]
+[JsonSerializable(typeof(AgentAccessContainerView))]
+[JsonSerializable(typeof(AgentAccessEntryView))]
+[JsonSerializable(typeof(AgentAccessAgentView))]
+[JsonSerializable(typeof(AgentAccessSnapshotView))]
+[JsonSerializable(typeof(AgentAccessModeInput))]
+[JsonSerializable(typeof(AgentContainerAccessInput))]
+[JsonSerializable(typeof(AgentTurnOffUnusedInput))]
+[JsonSerializable(typeof(AgentTouchRecord))]
+[JsonSerializable(typeof(AgentAccessDocument))]
+[JsonSerializable(typeof(WhiteboardSensitivityWire))]
+[JsonSerializable(typeof(ShiyeBookSensitivityWire))]
+[JsonSerializable(typeof(ShiyeManuscriptSensitivityWire))]
 internal sealed partial class CoreJsonContext : JsonSerializerContext
 {
     private static CoreJsonContext? strictInstance;

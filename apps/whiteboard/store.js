@@ -6,7 +6,7 @@ const encoder = new TextEncoder(), decoder = new TextDecoder()
 
 const app = {
   boards: [], deleted: [], prefs: {},
-  id: '', name: '', revision: 0, board: emptyBoard(),
+  id: '', name: '', revision: 0, sensitivity: 'public', board: emptyBoard(),
   // 文件里有几项认不出，没有画出来。
   dropped: 0,
   // 读不出来、版本太新或还没打开时是一句话，这时什么也不能改。
@@ -17,7 +17,7 @@ const REASONS = {
   missing: '这块白板已经不在了。', conflict: '这块白板在别处改过。', unreadable: '这块白板的文件读不出来，可能已经损坏。',
   newer: '这些白板是更新的 Longe 存的。升级 Longe 以后再打开，内容都在。', too_large: '这块白板超过 8 MB 了。把一部分内容挪到另一块白板。',
   too_many: '一块白板最多两千项。把一部分内容挪到另一块白板。', bad_board: '这块白板里有认不出的内容。', bad_name: '名字要有一到六十个字，不能有看不见的字符。',
-  full: '已经有一百块白板了。先删掉几块不用的。', bad_asset: '这份文件的类型收不了。', storage: '磁盘上写不进去，可能是空间满了或没有权限。', bad_prefs: '设置没存上。'
+  full: '已经有一百块白板了。先删掉几块不用的。', bad_asset: '这份文件的类型收不了。', storage: '磁盘上写不进去，可能是空间满了或没有权限。', bad_prefs: '设置没存上。', bad_sensitivity: '仅本机状态没改上。'
 }
 
 class Refusal extends Error {
@@ -194,7 +194,7 @@ async function openBoard(id, { quiet = false } = {}) {
   } while (saver.dirty || saver.running)
   keepView()
   const row = problem ? app.boards.find(one => one.id === id) : read.row
-  Object.assign(app, { id, name: row?.name || '', revision: problem ? 0 : row.revision, board: problem ? emptyBoard() : read.board, dropped: problem ? 0 : read.dropped, closed: problem ? inWords(problem) : '' })
+  Object.assign(app, { id, name: row?.name || '', revision: problem ? 0 : row.revision, sensitivity: row?.sensitivity === 'secret' ? 'secret' : 'public', board: problem ? emptyBoard() : read.board, dropped: problem ? 0 : read.dropped, closed: problem ? inWords(problem) : '' })
   Object.assign(saver, { dirty: false, problem: null, retry: 0, since: 0 })
   if (problem) {
     showBoard({})
@@ -246,7 +246,7 @@ async function refresh() {
     say(`「${app.name}」在别处删掉了，可以从「最近删除」里放回来。`)
     app.boards.length ? await openBoard(app.boards[0].id) : await start()
   } else if (row.revision !== app.revision || app.closed) await openBoard(app.id, { quiet: true })
-  else if (row.name !== app.name) { app.name = row.name; showName() }
+  else if (row.name !== app.name || (row.sensitivity || 'public') !== app.sensitivity) { app.name = row.name; app.sensitivity = row.sensitivity === 'secret' ? 'secret' : 'public'; showName() }
 }
 
 // ---- 图片和文件 ----

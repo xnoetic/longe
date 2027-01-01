@@ -76,6 +76,7 @@
           <span id="bookIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
           <span id="bookSourceTag" class="sourceTag" hidden title="来源书目键，用于自动归类；改名不影响归类"></span>
           <button id="rebindSourceBtn" type="button" class="quiet" title="发布者换钥后手动关联新来源书目键">把这本关联到新来源</button>
+          <button id="bookSensitivityBtn" type="button" class="quiet localLockBtn" aria-pressed="false" title="默认允许云端模型只读；点此切为仅本机">云端可读</button>
           <button id="copyBookToManuscriptBtn" type="button" class="quiet" title="从这本笔记本生成独立书稿副本（改书稿不影响原笔记本）。收进的模型回答和模型写入的笔记会标为模型写；早先由模型写入、没有记录的旧笔记会按人写记">整理成书稿</button>
           <span class="spacer"></span>
           <button id="deleteNoteBtn" type="button" class="danger" disabled>删除笔记</button>
@@ -147,6 +148,7 @@
           </span>
           <span id="msIdTag" class="idTag" title="书稿不透明稳定编号"></span>
           <span id="msPublishedTag" class="pubTag" title="只留当前稿与一份上次发布稿占位，不留每次差异历史">尚无已发布稿</span>
+          <button id="msSensitivityBtn" type="button" class="quiet localLockBtn" aria-pressed="false" title="默认允许云端模型只读；点此切为仅本机">云端可读</button>
           <span class="spacer"></span>
           <button id="typesetBtn" type="button" class="primary">试排</button>
           <button id="typesetToggleBtn" type="button" class="quiet" hidden>试排结果</button>

@@ -51,6 +51,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
         if (name==ResourceGrantPolicy.ReadItemToolName) return ResourceGrantTools.ReadItemSchema();
         if (name==ResourceWritePolicy.ToolName) return ResourceWriteTools.Schema();
         if (name==ManuscriptTypesetTool.ToolName) return ManuscriptTypesetTool.Schema();
+        if (BundledAppTools.Schema(name) is { } bundledTool) return bundledTool;
         if (Longe.Agent.Memory.DesktopMemoryTools.Schema(name) is { } memTool) return memTool;
         if (CalendarTools.Schema(name) is { } calTool) return calTool;
         if (WebTools.Known(name)) return WebTools.Schema(name);

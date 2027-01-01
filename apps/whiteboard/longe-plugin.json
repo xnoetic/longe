@@ -27,6 +27,7 @@
       { "name": "createBoard", "effect": "write", "input": ["name", "onlyIfNone", "upload", "offset", "total", "chunk"], "output": ["board", "upload", "next", "refused"] },
       { "name": "copyBoard", "effect": "write", "input": ["boardId", "day", "name"], "output": ["board", "refused"] },
       { "name": "renameBoard", "effect": "write", "input": ["boardId", "name"], "output": ["board", "refused"] },
+      { "name": "setSensitivity", "effect": "write", "input": ["boardId", "sensitivity"], "output": ["board", "refused"] },
       { "name": "deleteBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
       { "name": "restoreBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
       { "name": "forgetBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },

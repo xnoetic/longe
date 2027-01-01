@@ -28,6 +28,7 @@ internal sealed class HostCalendarBridge(ApplicationCenter center, string userKe
             if (status == "refused")
                 return new(false, "refused", null, Str(reply, "refused", "REFUSED"), Str(reply, "detail", "日历未接受该提议。"));
             var rem = reply.TryGetProperty("reminder", out var remEl) ? ParseReminder(remEl) : null;
+            if (rem != null) center.RecordAgentTouch("ai.longe.calendar", Longe.Core.Admission.CalendarReminderInterface);
             return new(rem != null, status, rem, rem == null ? "PROVIDER_FAILED" : null, rem == null ? "日历返回数据不完整。" : null);
         }
         catch (HostError err)
@@ -94,6 +95,7 @@ internal sealed class HostCalendarBridge(ApplicationCenter center, string userKe
                 }
             }
             var skipped = reply.TryGetProperty("skippedSecret", out var skEl) && skEl.TryGetInt32(out var sk) ? sk : 0;
+            center.RecordAgentTouch("ai.longe.calendar", Longe.Core.Admission.ResourceReadInterface);
             return new(true, [.. hits], skipped);
         }
         catch (HostError err)

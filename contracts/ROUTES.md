@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 201 |
-| 已配 `// route:` 契约注解 | 201 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 207 |
+| 已配 `// route:` 契约注解 | 207 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -50,6 +50,10 @@
 | `POST` | `/api/accounts/sign-out` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/status` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/actions` | Host & Apps | `covered` |
+| `GET` | `/api/agent-access` | Host & Apps | `covered` |
+| `POST` | `/api/agent-access/container` | Host & Apps | `covered` |
+| `POST` | `/api/agent-access/mode` | Host & Apps | `covered` |
+| `POST` | `/api/agent-access/turn-off-unused` | Host & Apps | `covered` |
 | `POST` | `/api/authority` | Host & Apps | `covered` |
 | `GET` | `/api/calendar/footprint` | Host & Apps | `covered` |
 | `POST` | `/api/calendar/memory` | Host & Apps | `covered` |
@@ -154,6 +158,8 @@
 | `POST` | `/api/void` | Host & Apps | `covered` |
 | `GET` | `/api/workbench/modules` | Workbench Modules (R-90..R-93) | `covered` |
 | `POST` | `/api/worker/retry` | Host & Apps | `covered` |
+| `GET` | `/agent-access.css` | Static Asset | `covered` |
+| `GET` | `/agent-access.js` | Static Asset | `covered` |
 | `GET` | `/apps` | Static Asset | `covered` |
 | `GET` | `/appworker.js` | Static Asset | `covered` |
 | `GET` | `/authority.css` | Static Asset | `covered` |

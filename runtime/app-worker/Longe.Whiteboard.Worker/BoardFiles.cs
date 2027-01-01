@@ -33,6 +33,7 @@ internal sealed class BoardEntry
     public string UpdatedAt { get; set; } = "";
     public int Revision { get; set; }
     public int Items { get; set; }
+    public string Sensitivity { get; set; } = "public";
     public string? DeletedAt { get; set; }
 }
 
@@ -93,6 +94,12 @@ internal sealed partial class BoardFiles
 
     internal static bool ValidId(string? id) => id != null && IdPattern().IsMatch(id);
 
+    /// <summary>D-130 / Whiteboard R-10: default public; missing or empty reads as public, unknown non-empty fails closed to secret.</summary>
+    internal static string NormalizeSensitivity(string? value) =>
+        string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), "public", StringComparison.OrdinalIgnoreCase)
+            ? "public"
+            : "secret";
+
     // ---- Index ----
 
     private void Load()
@@ -109,6 +116,7 @@ internal sealed partial class BoardFiles
                     return;
                 }
                 read.Boards.RemoveAll(entry => !ValidId(entry?.Id));
+                foreach (var entry in read.Boards) entry.Sensitivity = NormalizeSensitivity(entry.Sensitivity);
                 index = read;
             }
             catch (JsonException)
@@ -126,7 +134,7 @@ internal sealed partial class BoardFiles
             if (Header(file) is { } header)
             {
                 if (known == null) index.Boards.Add(header);
-                else (known.Name, known.Revision, known.Items, known.UpdatedAt) = (header.Name, header.Revision, header.Items, header.UpdatedAt);
+                else (known.Name, known.Revision, known.Items, known.UpdatedAt, known.Sensitivity) = (header.Name, header.Revision, header.Items, header.UpdatedAt, header.Sensitivity);
             }
             else if (known == null) index.Boards.Add(new BoardEntry { Id = id });
         }
@@ -161,6 +169,7 @@ internal sealed partial class BoardFiles
             json.WriteString("updatedAt", entry.UpdatedAt);
             json.WriteNumber("revision", entry.Revision);
             json.WriteNumber("items", entry.Items);
+            json.WriteString("sensitivity", NormalizeSensitivity(entry.Sensitivity));
             json.WritePropertyName("board");
             json.WriteRawValue(content, skipInputValidation: true);
             json.WriteEndObject();
@@ -185,7 +194,10 @@ internal sealed partial class BoardFiles
                 CreatedAt = root.GetProperty("createdAt").GetString() ?? "",
                 UpdatedAt = root.GetProperty("updatedAt").GetString() ?? "",
                 Revision = root.GetProperty("revision").GetInt32(),
-                Items = root.GetProperty("items").GetInt32()
+                Items = root.GetProperty("items").GetInt32(),
+                Sensitivity = root.TryGetProperty("sensitivity", out var sens) && sens.ValueKind == JsonValueKind.String
+                    ? NormalizeSensitivity(sens.GetString())
+                    : "public"
             }, JsonMarshal.GetRawUtf8Value(content).ToArray());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
@@ -227,6 +239,7 @@ internal sealed partial class BoardFiles
                     case "updatedAt": entry.UpdatedAt = json.GetString() ?? ""; break;
                     case "revision": entry.Revision = json.GetInt32(); break;
                     case "items": entry.Items = json.GetInt32(); break;
+                    case "sensitivity": entry.Sensitivity = NormalizeSensitivity(json.GetString()); break;
                 }
             }
             return null;

@@ -24,13 +24,15 @@ public sealed record ExternalResourceProvider(
     bool HasWorker = false,
     bool IsBundled = false,
     bool SupportsSearch = false,
-    bool SupportsRange = false);
+    bool SupportsRange = false,
+    bool DefaultReadEnabled = false);
 
 public sealed record ExternalResourceContainer(
     string Id,
     string Name,
     int ItemCount,
-    string UpdatedAt);
+    string UpdatedAt,
+    string? Sensitivity = null);
 
 public sealed record ExternalResourceRange(
     int Start,
@@ -116,6 +118,9 @@ public interface IExternalResourceBridge
     Task<ExternalManuscriptTypesetResult> TypesetManuscriptAsync(
         string manuscriptId, bool agentHasWriteGrant, int agentTurnCount, Func<bool>? stillAllowed, CancellationToken token) =>
         throw new DeskError("WIRING_MISSING");
+    bool IsBundledDefaultReadEnabled(string appIdentity) => true;
+    bool IsContainerBlocked(string appIdentity, string containerId) => false;
+    void RecordAppTouch(string appIdentity, string interfaceId, string? containerId = null) { }
 }
 
 internal enum ResourceReadVerdict
@@ -245,6 +250,35 @@ internal static class ResourceGrantPolicy
 
     internal static int ClampSearchLimit(int requested) =>
         Math.Clamp(requested, 0, MaxSearchHits);
+
+    // ---- D-130 / Workbench R-67 / Host R-98 (Formal.ResourceGrant 1:1 mappings) ----
+
+    internal static bool ExposeBundledRead(
+        bool isBundled, bool wiringConfirmed, bool modeIsDefault,
+        bool isLongeExecutor, bool notIncognito, bool dialogueSupportsTools) =>
+        isBundled && wiringConfirmed && modeIsDefault && isLongeExecutor && notIncognito && dialogueSupportsTools;
+
+    internal static bool VisibleBundledContainer(
+        bool containerBlocked, bool isSecret, bool modelAllowsSecret) =>
+        !containerBlocked && (!isSecret || modelAllowsSecret);
+
+    internal static ResourceProbeOutcome AuthorizeBundledOp(
+        ResourceReadOp op, bool isBundled, bool wiringConfirmed, bool modeIsDefault, bool containerBlocked,
+        bool isLongeExecutor, bool notIncognito, bool capSupported, bool providerUp)
+    {
+        if (op == ResourceReadOp.WriteAttempt) return ResourceProbeOutcome.DenyWrite;
+        if (!(isBundled && wiringConfirmed && modeIsDefault && !containerBlocked && isLongeExecutor && notIncognito))
+            return ResourceProbeOutcome.Missing;
+        if (!capSupported) return ResourceProbeOutcome.DenyCapability;
+        if (!providerUp) return ResourceProbeOutcome.ProviderStopped;
+        return ResourceProbeOutcome.Allow;
+    }
+
+    internal static bool DeliverBundledEgress(
+        bool wiringConfirmed, bool modeStillDefault, bool containerBlocked, bool sameSession,
+        bool sameAppIdentity, bool sameAppGeneration, bool egressAllowed, bool hostPointerOnly) =>
+        wiringConfirmed && modeStillDefault && !containerBlocked && sameSession &&
+        sameAppIdentity && sameAppGeneration && egressAllowed && hostPointerOnly;
 
     /// <summary>M15-7 / #336. Public -> Public, Confidential (受限) -> Confidential,
     /// missing or unrecognized -> Secret (fail-closed).</summary>
@@ -386,7 +420,7 @@ public static class ResourceGrantTools
         ["function"] = new JsonObject
         {
             ["name"] = ResourceGrantPolicy.ToolName,
-            ["description"] = "只读读取当前会话已授权的那一个外部资源容器（例如单本笔记本）。不能跨容器读取，不能写入，也不能转交给其他执行者。",
+            ["description"] = "只读读取当前会话已授权的那一个外部资源容器（例如单本笔记本、单块白板或单个资料容器）。不能跨容器读取，不能写入，也不能转交给其他执行者。",
             ["parameters"] = new JsonObject
             {
                 ["type"] = "object",
@@ -672,4 +706,373 @@ public static class ResourceGrantTools
         ResourceReadVerdict.DenyState => "已拒绝：该一次性授权回执已消费、已撤回或已过期，请重新申请授权。",
         _ => "已拒绝：无权访问该资源。"
     };
+}
+
+// D-130 / Workbench R-67 / Host R-98.
+// Default read-only discovery & read tools for bundled Longe apps wired on longe.resource.read@1.
+// Third-party apps never use these tools and remain strictly on single-container manual ResourceGrant (R-54).
+internal sealed record ListAppContainersArgs(string App);
+internal sealed record ReadAppContainerArgs(string App, string ContainerId);
+internal sealed record SearchAppContainerArgs(string App, string ContainerId, string Query, string? Cursor = null);
+internal sealed record ReadAppItemArgs(string App, string ContainerId, string ItemId, int? Start = null, int? End = null, string? ExpectedDigest = null);
+
+internal sealed record BundledAppContainerRow(string Id, string Name, int ItemCount, string UpdatedAt, string Sensitivity);
+internal sealed record BundledAppListSuccess(bool Ok, string App, string PackageId, BundledAppContainerRow[] Containers, int SkippedLocalOnly, int SkippedBlocked);
+internal sealed record BundledAppReadSource(string Provider, string AppIdentity, string PackageId, long AppGeneration, string InterfaceId, string ContainerId, string ContainerName, string Digest);
+internal sealed record BundledAppReadSuccess(bool Ok, BundledAppReadSource Source, ResourceReadRow[] Items, string Sensitivity, int? OmittedItems = null);
+internal sealed record BundledAppSearchSuccess(bool Ok, BundledAppReadSource Source, string Query, ResourceSearchHitRow[] Hits, string? NextCursor, string Sensitivity);
+internal sealed record BundledAppReadItemSuccess(bool Ok, BundledAppReadSource Source, string ItemId, string Title, string Body,
+    ExternalResourceRange Range, int TotalLength, int? NextStart, string Digest, string ContentDigest, string? Pointer, string Sensitivity);
+
+internal static class BundledAppTools
+{
+    internal const string ListContainersTool = "list_app_containers";
+    internal const string ReadContainerTool = "read_app_container";
+    internal const string SearchContainerTool = "search_app_container";
+    internal const string ReadItemTool = "read_app_item";
+
+    internal static bool Known(string? name) =>
+        name is ListContainersTool or ReadContainerTool or SearchContainerTool or ReadItemTool;
+
+    internal static JsonObject? Schema(string name) => name switch
+    {
+        ListContainersTool => new JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new JsonObject
+            {
+                ["name"] = ListContainersTool,
+                ["description"] = "列出指定随附 Longe 应用（如思维白板 ai.longe.whiteboard、拾页笔记 ai.longe.shiye、日历 ai.longe.calendar）中当前可读的容器清单（白板、笔记本、书稿或日程）。标为「仅本机」的容器在云端模型下会自动跳过且不返回标题与编号。",
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["required"] = new JsonArray("app"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["app"] = new JsonObject { ["type"] = "string", ["description"] = "随附应用的包标识（如 ai.longe.whiteboard、ai.longe.shiye、ai.longe.calendar）或展示名（如 思维白板）" }
+                    }
+                }
+            }
+        },
+        ReadContainerTool => new JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new JsonObject
+            {
+                ["name"] = ReadContainerTool,
+                ["description"] = "只读读取指定随附 Longe 应用中单个容器的完整内容（如一块思维白板的所有节点/连线/分组，或一本笔记的条目）。先用 list_app_containers 获取 containerId；只读，绝不修改原内容。",
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["required"] = new JsonArray("app", "containerId"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["app"] = new JsonObject { ["type"] = "string", ["description"] = "随附应用的包标识或展示名" },
+                        ["containerId"] = new JsonObject { ["type"] = "string", ["description"] = "容器稳定编号（来自 list_app_containers）" }
+                    }
+                }
+            }
+        },
+        SearchContainerTool => new JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new JsonObject
+            {
+                ["name"] = SearchContainerTool,
+                ["description"] = "在指定随附 Longe 应用的单个容器内按关键词搜索（每次最多返回 20 条命中及由 Longe 生成的出处指针，可用 cursor 续取）。",
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["required"] = new JsonArray("app", "containerId", "query"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["app"] = new JsonObject { ["type"] = "string", ["description"] = "随附应用的包标识或展示名" },
+                        ["containerId"] = new JsonObject { ["type"] = "string", ["description"] = "容器稳定编号（来自 list_app_containers）" },
+                        ["query"] = new JsonObject { ["type"] = "string", ["description"] = "搜索关键词（1 至 256 个字符）" },
+                        ["cursor"] = new JsonObject { ["type"] = "string", ["description"] = "可选，上一次搜索返回的 nextCursor" }
+                    }
+                }
+            }
+        },
+        ReadItemTool => new JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new JsonObject
+            {
+                ["name"] = ReadItemTool,
+                ["description"] = "按 Unicode 码点范围 [start, end) 分段只读读取指定随附应用容器内的单条长内容（如一卷书稿、一篇长笔记或大段白板文本）。续读请传上一段返回的 expectedDigest；若返回 DIGEST_CHANGED 须放弃旧段从 start=0 重读。",
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["additionalProperties"] = false,
+                    ["required"] = new JsonArray("app", "containerId", "itemId"),
+                    ["properties"] = new JsonObject
+                    {
+                        ["app"] = new JsonObject { ["type"] = "string", ["description"] = "随附应用的包标识或展示名" },
+                        ["containerId"] = new JsonObject { ["type"] = "string", ["description"] = "容器稳定编号" },
+                        ["itemId"] = new JsonObject { ["type"] = "string", ["description"] = "条目稳定编号" },
+                        ["start"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["description"] = "可选，起始 Unicode 码点位置（含），默认 0" },
+                        ["end"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["description"] = "可选，结束 Unicode 码点位置（不含）" },
+                        ["expectedDigest"] = new JsonObject { ["type"] = "string", ["description"] = "可选，上一段返回的整条内容摘要" }
+                    }
+                }
+            }
+        },
+        _ => null
+    };
+
+    private static bool HasControlChars(string text)
+    {
+        foreach (var c in text)
+            if (c < 0x20 || c == 0x7F) return true;
+        return false;
+    }
+
+    private static int CountCodePoints(string text)
+    {
+        var count = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            count++;
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) i++;
+        }
+        return count;
+    }
+
+    private static bool ValidAppName(string? app) =>
+        app is { Length: > 0 and <= 120 } && !HasControlChars(app);
+
+    internal static bool TryParseList(ToolCall call, out ListAppContainersArgs? args, out string? error)
+    {
+        args = null;
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(call.Arguments, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "参数须为 JSON 对象。"; return false; }
+            string? app = null;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == "app")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "app 须为字符串。"; return false; }
+                    app = prop.Value.GetString()?.Trim();
+                }
+                else { error = $"不支持的参数字段：{prop.Name}。"; return false; }
+            }
+            if (!ValidAppName(app)) { error = "缺少或无效的 app（请传入随附应用包标识或名称）。"; return false; }
+            args = new ListAppContainersArgs(app!);
+            return true;
+        }
+        catch (JsonException e) { error = e.Message; return false; }
+    }
+
+    internal static bool TryParseRead(ToolCall call, out ReadAppContainerArgs? args, out string? error)
+    {
+        args = null;
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(call.Arguments, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "参数须为 JSON 对象。"; return false; }
+            string? app = null;
+            string? containerId = null;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == "app")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "app 须为字符串。"; return false; }
+                    app = prop.Value.GetString()?.Trim();
+                }
+                else if (prop.Name == "containerId")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "containerId 须为字符串。"; return false; }
+                    containerId = prop.Value.GetString()?.Trim();
+                }
+                else { error = $"不支持的参数字段：{prop.Name}。"; return false; }
+            }
+            if (!ValidAppName(app)) { error = "缺少或无效的 app。"; return false; }
+            if (!ResourceGrantTools.ValidResourceId(containerId)) { error = "缺少或无效的 containerId。"; return false; }
+            args = new ReadAppContainerArgs(app!, containerId!);
+            return true;
+        }
+        catch (JsonException e) { error = e.Message; return false; }
+    }
+
+    internal static bool TryParseSearch(ToolCall call, out SearchAppContainerArgs? args, out string? error)
+    {
+        args = null;
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(call.Arguments, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "参数须为 JSON 对象。"; return false; }
+            string? app = null;
+            string? containerId = null;
+            string? query = null;
+            string? cursor = null;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == "app")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "app 须为字符串。"; return false; }
+                    app = prop.Value.GetString()?.Trim();
+                }
+                else if (prop.Name == "containerId")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "containerId 须为字符串。"; return false; }
+                    containerId = prop.Value.GetString()?.Trim();
+                }
+                else if (prop.Name == "query")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "query 须为字符串。"; return false; }
+                    query = prop.Value.GetString();
+                }
+                else if (prop.Name == "cursor")
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Null) continue;
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "cursor 须为字符串。"; return false; }
+                    cursor = prop.Value.GetString();
+                }
+                else { error = $"不支持的参数字段：{prop.Name}。"; return false; }
+            }
+            if (!ValidAppName(app)) { error = "缺少或无效的 app。"; return false; }
+            if (!ResourceGrantTools.ValidResourceId(containerId)) { error = "缺少或无效的 containerId。"; return false; }
+            var trimmedQuery = query?.Trim() ?? "";
+            if (trimmedQuery.Length == 0 || CountCodePoints(trimmedQuery) > ResourceGrantTools.MaxQueryCodePoints || HasControlChars(trimmedQuery))
+            {
+                error = "query 须为 1 至 256 字符且不含控制字符。";
+                return false;
+            }
+            if (cursor != null)
+            {
+                cursor = cursor.Trim();
+                if (cursor.Length == 0) cursor = null;
+                else if (cursor.Length > ResourceGrantTools.MaxCursorLength || HasControlChars(cursor))
+                {
+                    error = "cursor 格式无效。";
+                    return false;
+                }
+            }
+            args = new SearchAppContainerArgs(app!, containerId!, trimmedQuery, cursor);
+            return true;
+        }
+        catch (JsonException e) { error = e.Message; return false; }
+    }
+
+    internal static bool TryParseReadItem(ToolCall call, out ReadAppItemArgs? args, out string? error)
+    {
+        args = null;
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(call.Arguments, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) { error = "参数须为 JSON 对象。"; return false; }
+            string? app = null;
+            string? containerId = null;
+            string? itemId = null;
+            int? start = null;
+            int? end = null;
+            string? expectedDigest = null;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name == "app")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "app 须为字符串。"; return false; }
+                    app = prop.Value.GetString()?.Trim();
+                }
+                else if (prop.Name == "containerId")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "containerId 须为字符串。"; return false; }
+                    containerId = prop.Value.GetString()?.Trim();
+                }
+                else if (prop.Name == "itemId")
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "itemId 须为字符串。"; return false; }
+                    itemId = prop.Value.GetString()?.Trim();
+                }
+                else if (prop.Name == "start")
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Null) continue;
+                    if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetInt32(out var s))
+                    { error = "start 须为非负整数。"; return false; }
+                    start = s;
+                }
+                else if (prop.Name == "end")
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Null) continue;
+                    if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetInt32(out var e))
+                    { error = "end 须为非负整数。"; return false; }
+                    end = e;
+                }
+                else if (prop.Name == "expectedDigest")
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Null) continue;
+                    if (prop.Value.ValueKind != JsonValueKind.String) { error = "expectedDigest 须为字符串。"; return false; }
+                    expectedDigest = prop.Value.GetString()?.Trim();
+                    if (string.IsNullOrEmpty(expectedDigest)) expectedDigest = null;
+                }
+                else { error = $"不支持的参数字段：{prop.Name}。"; return false; }
+            }
+            if (!ValidAppName(app)) { error = "缺少或无效的 app。"; return false; }
+            if (!ResourceGrantTools.ValidResourceId(containerId)) { error = "缺少或无效的 containerId。"; return false; }
+            if (!ResourceGrantTools.ValidResourceId(itemId)) { error = "缺少或无效的 itemId。"; return false; }
+            var startVal = start ?? 0;
+            var rv = ResourceGrantPolicy.CheckRange(
+                startNonNeg: startVal >= 0 && (end == null || end.Value >= 0),
+                endGeStart: end == null || end.Value >= startVal,
+                startWithinTotal: true,
+                boundarySafe: true);
+            if (rv != ResourceRangeVerdict.Valid)
+            {
+                error = rv == ResourceRangeVerdict.InvalidNegative
+                    ? "start 与 end 必须为非负整数。"
+                    : "end 必须大于或等于 start。";
+                return false;
+            }
+            args = new ReadAppItemArgs(app!, containerId!, itemId!, start, end, expectedDigest);
+            return true;
+        }
+        catch (JsonException e) { error = e.Message; return false; }
+    }
+
+    internal static bool TryValidate(ToolCall call, out string? error) => call.Name switch
+    {
+        ListContainersTool => TryParseList(call, out _, out error),
+        ReadContainerTool => TryParseRead(call, out _, out error),
+        SearchContainerTool => TryParseSearch(call, out _, out error),
+        ReadItemTool => TryParseReadItem(call, out _, out error),
+        _ => (error = $"不支持的工具 {call.Name}。") == null
+    };
+
+    internal static string BuildGuide(ExternalResourceProvider[] bundledApps)
+    {
+        if (bundledApps.Length == 0) return "";
+        var sb = new System.Text.StringBuilder();
+        sb.Append("【随附应用默认只读权限（D-130）】你已自动具备以下随附 Longe 应用的只读发现与读取工具：");
+        foreach (var p in bundledApps)
+        {
+            var pkg = p.AppIdentity.Split('@')[0];
+            sb.Append("\n- ").Append(p.AppName).Append("（app=\"").Append(pkg).Append("\"）");
+            if (p.SupportsSearch || p.SupportsRange)
+            {
+                sb.Append("，支持");
+                if (p.SupportsSearch) sb.Append("容器内搜索（").Append(SearchContainerTool).Append("）");
+                if (p.SupportsSearch && p.SupportsRange) sb.Append("与");
+                if (p.SupportsRange) sb.Append("条目分段读取（").Append(ReadItemTool).Append("）");
+            }
+        }
+        sb.Append("\n使用规则：\n")
+          .Append("1. 当用户询问上述应用中的内容（例如思维白板里的想法/节点/连线、拾页笔记里的笔记或书稿、日历里的提醒与日志）时，先调用 ")
+          .Append(ListContainersTool).Append(" 列出可用容器，再调用 ").Append(ReadContainerTool)
+          .Append("（或 ").Append(SearchContainerTool).Append(" / ").Append(ReadItemTool)
+          .Append("）读取实际内容；切勿在未调用工具前说「看不到」或「没有权限」。\n")
+          .Append("2. 这些工具均为只读，绝不修改应用数据，也不可声称已修改。\n")
+          .Append("3. 标为「仅本机」的容器在云端模型下会自动跳过（返回 skippedLocalOnly 计数，不返回标题与编号），被用户关闭的容器会跳过（skippedBlocked）；不得猜测被跳过的内容，可提示用户在该应用内或「设置 → Agent 权限」中调整。\n")
+          .Append("4. 回答时注明应用名、容器名、条目名与出处指针（如有），严禁编造未读到的内容。");
+        return sb.ToString();
+    }
 }

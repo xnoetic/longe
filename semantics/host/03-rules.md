@@ -408,3 +408,11 @@ R-90 至 R-93 在 [`WorkbenchModules.lean`](../../formal/Formal/WorkbenchModules
 | `PUBLISH_UPSTREAM_FAILED` | R-97，远端发布、改分组或撤回接口返回错误 | 远端错误说明 |
 
 R-95 至 R-97 在 [`Admission.lean`](../../formal/Formal/Admission.lean)、[`AppNetwork.lean`](../../formal/Formal/AppNetwork.lean) 与 [`ExternalPublish.lean`](../../formal/Formal/ExternalPublish.lean) 中先证（零 `sorry`、仅标准公理），确定性向量在 `Formal.Replay.Tests` 上 100% 回放一致。
+
+## Agent 权限策略、使用记录与设置面板（D-130）
+
+依据 [D-130](../decisions.md) 与工作台 R-67。
+
+| 编号 | 判定与拒绝 | 待证明的性质 | 形式化 |
+| --- | --- | --- | --- |
+| R-98 Agent 权限策略、本地使用记录与受信调整界面 | 宿主在独立原子文件 `agent-access-v1.json`（所有者私有权限，零改动旧档案结构以守 D-16 / D-103）保存本机用户的 Agent 权限覆盖与近期使用记录：一、每款已装应用的只读模式中，随附应用默认为 `default`（默认给 Agent 通用只读工具），用户可随时在受信界面切换为 `manual`（仅限每轮单次手工授权）或 `off`（关闭访问并撤回接线）；第三方应用绝不允许设为 `default`，仅支持 `manual` 或 `off`；二、按 `(包 ID, 容器编号)` 记录被用户禁止 Agent 读取的单个容器，与具体应用内的「仅本机（`secret`）」锁互补；三、仅在常规非无痕对话实际调用随附读取工具或受控能力时，记录不含正文、标题摘录或模型输出的轻量本地足迹 `(包 ID, 接口, 容器编号, 时间)`（最多 2000 条、90 天滚动，无痕会话零写入）；四、全屏设置「Agent 权限」页（`/api/agent-access*`，仅 `X-Longe-Client: ui` 可访问，沙箱页与 Agent 均无权读写）以三栏结构（左侧权限清单与一键收紧、中间四列曲线流向图、右侧 7/30/90 天真实统计与实时应用/容器级控制）展示并即时调整权限，`STORAGE_PAUSED` 下写操作照常受拦。 | 第三方应用永不可进入 `default` 模式；无痕会话永不写入使用记录；非受信请求访问 `/api/agent-access*` 恒返回 `403 DENIED`；应用切离 `default` 或容器加入禁用列表后立即生效且在途迟到结果不交付。 | 是（核心判定并入 `Formal.ResourceGrant`），持久化与接口守卫由宿主单测与浏览器回归覆盖 |

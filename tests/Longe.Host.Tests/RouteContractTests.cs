@@ -37,6 +37,8 @@ namespace Longe.Host.Tests;
 // route: GET /models.css
 // route: GET /usage.js
 // route: GET /usage.css
+// route: GET /agent-access.js
+// route: GET /agent-access.css
 // route: GET /files.js
 // route: GET /files.css
 // route: GET /highlight.js
@@ -216,6 +218,10 @@ namespace Longe.Host.Tests;
 // route: POST /api/publish/groups/execute
 // route: POST /api/publish/withdraw/prepare
 // route: POST /api/publish/withdraw/execute
+// route: GET /api/agent-access
+// route: POST /api/agent-access/mode
+// route: POST /api/agent-access/container
+// route: POST /api/agent-access/turn-off-unused
 public sealed class RouteContractTests : IDisposable
 {
     private readonly string home;

@@ -552,6 +552,8 @@ public sealed partial class AgentDesk
                         i.Truncated ? true : null)).ToArray(),
                     FormatSensitivityTag(sens),
                     data.Container.ItemCount > data.Items.Length ? data.Container.ItemCount - data.Items.Length : null));
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, candidate.Meta.ResourceId);
                 return (payload, [stamp], false, sens);
             }
         }
@@ -756,6 +758,8 @@ public sealed partial class AgentDesk
                     [.. rows],
                     string.IsNullOrEmpty(data.NextCursor) ? null : data.NextCursor,
                     FormatSensitivityTag(sens)));
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, candidate.Meta.ResourceId);
                 return (payload, [stamp], false, sens);
             }
         }
@@ -897,6 +901,8 @@ public sealed partial class AgentDesk
                     data.Item.ContentDigest ?? "",
                     pointer,
                     FormatSensitivityTag(sens)));
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, candidate.Meta.ResourceId);
                 return (payload, [stamp], false, sens);
             }
         }
@@ -930,5 +936,457 @@ public sealed partial class AgentDesk
             }
             linked?.Dispose();
         }
+    }
+
+    // ---- D-130 / Workbench R-67 / Host R-98: Bundled Longe Apps Default Read-Only Tools ----
+
+    private ExternalResourceProvider[] BundledReadProvidersFor(Conversation s, IModel model, string executor)
+    {
+        var bridge = binding.ExternalResources;
+        if (bridge == null || s.Archived || s.ReadOnly) return [];
+        var isLonge = executor == "longe";
+        var notIncognito = !s.Incognito && !s.Tutorial;
+        var dialogueTools = model.Profile.Dialogue && model.Profile.SupportsTools &&
+            model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
+        return WiredResourceProviders()
+            .Where(p => ResourceGrantPolicy.ExposeBundledRead(
+                p.IsBundled, p.Usable,
+                p.DefaultReadEnabled && bridge.IsBundledDefaultReadEnabled(p.AppIdentity),
+                isLonge, notIncognito, dialogueTools))
+            .ToArray();
+    }
+
+    private bool TryResolveBundledReadProvider(
+        Job job,
+        string appQuery,
+        string? containerId,
+        ResourceReadOp op,
+        out ExternalResourceProvider? provider,
+        out IExternalResourceBridge? bridge,
+        out string? refusalJson)
+    {
+        provider = null;
+        bridge = null;
+        refusalJson = null;
+
+        lock (sync)
+        {
+            bridge = binding.ExternalResources;
+            if (bridge == null || job.BundledReadApps.Length == 0)
+            {
+                refusalJson = Wire.Text(new ResourceReadFailure(false, "(MISSING)", "当前没有开启默认只读权限的随附应用。"));
+                return false;
+            }
+            var q = appQuery.Trim();
+            var frozen = job.BundledReadApps.FirstOrDefault(p =>
+                string.Equals(p.AppIdentity.Split('@')[0], q, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p.AppIdentity, q, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p.AppName, q, StringComparison.OrdinalIgnoreCase));
+            if (frozen == null)
+            {
+                refusalJson = Wire.Text(new ResourceReadFailure(false, "(MISSING)",
+                    "未找到已开启默认只读权限的随附应用；第三方应用请由用户在界面通过「授权外部资料」单独授权。"));
+                return false;
+            }
+
+            var live = LiveProviderFor(frozen.AppIdentity, frozen.AppKey);
+            var sameBinding = live != null && live.AppIdentity == frozen.AppIdentity &&
+                live.AppGeneration == frozen.AppGeneration && live.ProviderDigest == frozen.ProviderDigest;
+            var wiringConfirmed = sameBinding && live!.StatusCode != "WIRING_RECONFIRM" && live.StatusCode != "WIRING_MISSING";
+            var modeIsDefault = live != null && live.DefaultReadEnabled && bridge.IsBundledDefaultReadEnabled(live.AppIdentity);
+            var containerBlocked = containerId != null && live != null && bridge.IsContainerBlocked(live.AppIdentity, containerId);
+            var isLonge = job.Executor == "longe";
+            var notIncognito = !job.Session.Incognito && !job.Session.Tutorial;
+            var capSupported = op switch
+            {
+                ResourceReadOp.Search => live?.SupportsSearch == true,
+                ResourceReadOp.ReadItem => live?.SupportsRange == true,
+                _ => true
+            };
+            var providerUp = live != null && live.Usable;
+
+            var outcome = ResourceGrantPolicy.AuthorizeBundledOp(
+                op, live?.IsBundled == true, wiringConfirmed, modeIsDefault, containerBlocked,
+                isLonge, notIncognito, capSupported, providerUp);
+            if (outcome != ResourceProbeOutcome.Allow)
+            {
+                refusalJson = outcome switch
+                {
+                    ResourceProbeOutcome.ProviderStopped => Wire.Text(new ResourceReadFailure(
+                        false, "PROVIDER_STOPPED",
+                        live?.HasWorker == true
+                            ? "提供该资料的应用后台程序暂不可用，请到应用管理检查或重试。"
+                            : "提供该资料的应用页面尚未打开，请打开应用后再试。")),
+                    ResourceProbeOutcome.DenyCapability => Wire.Text(new ResourceReadFailure(
+                        false, "INTERFACE_NOT_DECLARED", "当前应用版本不支持该只读操作。")),
+                    ResourceProbeOutcome.DenyWrite => Wire.Text(new ResourceReadFailure(
+                        false, "DENIED:WRITE_NOT_ALLOWED", ResourceGrantTools.DescribeChinese(ResourceReadVerdict.DenyWrite))),
+                    _ => Wire.Text(new ResourceReadFailure(false, "(MISSING)",
+                        "找不到该容器或用户已关闭该应用/容器的默认只读权限。"))
+                };
+                return false;
+            }
+            provider = live;
+            return true;
+        }
+    }
+
+    private async Task<(string Output, SourceStamp[] Sources, bool Failed, SensitivityLevel? Watermark)> ExecuteBundledAppToolAsync(
+        Job job, ToolCall call, CancellationToken token)
+    {
+        return call.Name switch
+        {
+            BundledAppTools.ListContainersTool => await ExecuteBundledListAsync(job, call, token).ConfigureAwait(false),
+            BundledAppTools.ReadContainerTool => await ExecuteBundledReadContainerAsync(job, call, token).ConfigureAwait(false),
+            BundledAppTools.SearchContainerTool => await ExecuteBundledSearchAsync(job, call, token).ConfigureAwait(false),
+            BundledAppTools.ReadItemTool => await ExecuteBundledReadItemAsync(job, call, token).ConfigureAwait(false),
+            _ => (Wire.Text(new ResourceReadFailure(false, "DENIED", "不支持的随附应用工具。")), [], true, null)
+        };
+    }
+
+    private async Task<(string Output, SourceStamp[] Sources, bool Failed, SensitivityLevel? Watermark)> ExecuteBundledListAsync(
+        Job job, ToolCall call, CancellationToken token)
+    {
+        if (!BundledAppTools.TryParseList(call, out var parsed, out var parseErr))
+            return (Wire.Text(new ResourceReadFailure(false, "BAD_INPUT", parseErr)), [], true, null);
+        var args = parsed!;
+
+        if (!TryResolveBundledReadProvider(job, args.App, null, ResourceReadOp.ReadContainer,
+            out var provider, out var bridge, out var refusal))
+            return (refusal!, [], true, null);
+
+        bool StillAllowed()
+        {
+            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
+                return false;
+            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
+            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
+                p.ProviderDigest == provider.ProviderDigest &&
+                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity);
+        }
+
+        try
+        {
+            var raw = await bridge!.ListContainersAsync(provider!.AppKey, provider.AppGeneration, StillAllowed, token)
+                .ConfigureAwait(false);
+            lock (sync)
+            {
+                if (!StillAllowed())
+                    throw new DeskError("WIRING_ENDED");
+                Check(job, files: false);
+                var modelMax = ReferenceLimit(job.Model);
+                var modelAllowsSecret = SensitivityPolicy.AllowsEgress(SensitivityLevel.Secret, modelMax);
+                var visible = new List<BundledAppContainerRow>(raw.Length);
+                var skippedLocalOnly = 0;
+                var skippedBlocked = 0;
+                SensitivityLevel? highest = null;
+                foreach (var c in raw)
+                {
+                    if (!ResourceGrantTools.ValidResourceId(c.Id)) continue;
+                    var blocked = bridge.IsContainerBlocked(provider.AppIdentity, c.Id);
+                    var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(c.Sensitivity);
+                    var isSecret = sens >= SensitivityLevel.Secret;
+                    var egressOk = ResourceGrantPolicy.VisibleBundledContainer(blocked, isSecret, modelAllowsSecret) &&
+                        SensitivityPolicy.AllowsEgress(sens, modelMax);
+                    if (blocked) { skippedBlocked++; continue; }
+                    if (!egressOk) { skippedLocalOnly++; continue; }
+                    visible.Add(new BundledAppContainerRow(c.Id, c.Name, c.ItemCount, c.UpdatedAt, FormatSensitivityTag(sens)));
+                    highest = highest == null ? sens : SensitivityPolicy.Raise(highest.Value, sens);
+                }
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, null);
+                var pkg = provider.AppIdentity.Split('@')[0];
+                var digest = Wire.Digest(new ResourceIdentityDigest(provider.AppIdentity, "list:" + visible.Count));
+                var stamp = new SourceStamp(digest[..32], $"{provider.AppName} · 容器清单 ({visible.Count})", digest, false, false);
+                var payload = Wire.Text(new BundledAppListSuccess(true, provider.AppName, pkg, [.. visible], skippedLocalOnly, skippedBlocked));
+                return (payload, [stamp], false, highest);
+            }
+        }
+        catch (DeskError err)
+        {
+            return MapBundledDeskError(err, provider);
+        }
+        catch (OperationCanceledException)
+        {
+            return (Wire.Text(new ResourceReadFailure(false, "REVOKED", "读取已取消。")), [], true, null);
+        }
+    }
+
+    private async Task<(string Output, SourceStamp[] Sources, bool Failed, SensitivityLevel? Watermark)> ExecuteBundledReadContainerAsync(
+        Job job, ToolCall call, CancellationToken token)
+    {
+        if (!BundledAppTools.TryParseRead(call, out var parsed, out var parseErr))
+            return (Wire.Text(new ResourceReadFailure(false, "BAD_INPUT", parseErr)), [], true, null);
+        var args = parsed!;
+
+        if (!TryResolveBundledReadProvider(job, args.App, args.ContainerId, ResourceReadOp.ReadContainer,
+            out var provider, out var bridge, out var refusal))
+            return (refusal!, [], true, null);
+
+        bool StillAllowed()
+        {
+            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
+                return false;
+            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
+            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
+                p.ProviderDigest == provider.ProviderDigest &&
+                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity) &&
+                !bridge.IsContainerBlocked(p.AppIdentity, args.ContainerId);
+        }
+
+        try
+        {
+            var data = await bridge!.ReadContainerAsync(provider!.AppKey, provider.AppGeneration, args.ContainerId, StillAllowed, token)
+                .ConfigureAwait(false);
+            lock (sync)
+            {
+                if (!StillAllowed())
+                    throw new DeskError("WIRING_ENDED");
+                Check(job, files: false);
+                if (data.Container == null || data.Container.Id != args.ContainerId)
+                    return (Wire.Text(new ResourceReadFailure(false, "(MISSING)", "未找到该容器。")), [], true, null);
+                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
+                var modelMax = ReferenceLimit(job.Model);
+                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
+                if (!ResourceGrantPolicy.DeliverBundledEgress(
+                    wiringConfirmed: true, modeStillDefault: true, containerBlocked: false,
+                    sameSession: true, sameAppIdentity: true, sameAppGeneration: true,
+                    egressAllowed, hostPointerOnly: true))
+                {
+                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
+                        "该容器已设为「仅本机」，密级超出当前云端模型允许的外发等级，已拒绝交付给模型。")), [], true, null);
+                }
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, args.ContainerId);
+                var pkg = provider.AppIdentity.Split('@')[0];
+                var digest = string.IsNullOrEmpty(data.Digest) ? Wire.Digest(data) : data.Digest;
+                var stamp = new SourceStamp(
+                    Wire.Digest(new ResourceIdentityDigest(provider.AppIdentity, args.ContainerId))[..32],
+                    $"{provider.AppName} · {data.Container.Name} ({data.Container.Id})",
+                    digest, false, false);
+                var payload = Wire.Text(new BundledAppReadSuccess(true,
+                    new BundledAppReadSource(provider.AppName, provider.AppIdentity, pkg, provider.AppGeneration,
+                        provider.InterfaceId, data.Container.Id, data.Container.Name, digest),
+                    data.Items.Select(i => new ResourceReadRow(
+                        i.Id, i.Title, i.Body ?? "", i.Digest,
+                        ResourceGrantTools.BuildCitationPointer(EffectiveReferenceRegistry, provider.AppIdentity, args.ContainerId, i.Id),
+                        i.Truncated ? true : null)).ToArray(),
+                    FormatSensitivityTag(sens),
+                    data.Container.ItemCount > data.Items.Length ? data.Container.ItemCount - data.Items.Length : null));
+                return (payload, [stamp], false, sens);
+            }
+        }
+        catch (DeskError err)
+        {
+            return MapBundledDeskError(err, provider);
+        }
+        catch (OperationCanceledException)
+        {
+            return (Wire.Text(new ResourceReadFailure(false, "REVOKED", "读取已取消。")), [], true, null);
+        }
+    }
+
+    private async Task<(string Output, SourceStamp[] Sources, bool Failed, SensitivityLevel? Watermark)> ExecuteBundledSearchAsync(
+        Job job, ToolCall call, CancellationToken token)
+    {
+        if (!BundledAppTools.TryParseSearch(call, out var parsed, out var parseErr))
+            return (Wire.Text(new ResourceReadFailure(false, "BAD_INPUT", parseErr)), [], true, null);
+        var args = parsed!;
+
+        if (!TryResolveBundledReadProvider(job, args.App, args.ContainerId, ResourceReadOp.Search,
+            out var provider, out var bridge, out var refusal))
+            return (refusal!, [], true, null);
+
+        bool StillAllowed()
+        {
+            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
+                return false;
+            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
+            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
+                p.ProviderDigest == provider.ProviderDigest &&
+                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity) &&
+                !bridge.IsContainerBlocked(p.AppIdentity, args.ContainerId);
+        }
+
+        try
+        {
+            var data = await bridge!.SearchAsync(
+                provider!.AppKey, provider.AppGeneration, args.ContainerId, args.Query, args.Cursor, StillAllowed, token)
+                .ConfigureAwait(false);
+            lock (sync)
+            {
+                if (!StillAllowed())
+                    throw new DeskError("WIRING_ENDED");
+                Check(job, files: false);
+                if (data.Container == null || data.Container.Id != args.ContainerId)
+                    return (Wire.Text(new ResourceReadFailure(false, "(MISSING)", "未找到该容器。")), [], true, null);
+                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
+                var modelMax = ReferenceLimit(job.Model);
+                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
+                if (!ResourceGrantPolicy.DeliverBundledEgress(
+                    wiringConfirmed: true, modeStillDefault: true, containerBlocked: false,
+                    sameSession: true, sameAppIdentity: true, sameAppGeneration: true,
+                    egressAllowed, hostPointerOnly: true))
+                {
+                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
+                        "该容器已设为「仅本机」，搜索结果密级超出当前云端模型允许的外发等级，已拒绝交付。")), [], true, null);
+                }
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, args.ContainerId);
+                var limit = ResourceGrantPolicy.ClampSearchLimit(data.Hits.Length);
+                var rows = new List<ResourceSearchHitRow>(limit);
+                for (var i = 0; i < limit; i++)
+                {
+                    var h = data.Hits[i];
+                    if (!ResourceGrantTools.ValidResourceId(h.ItemId) || h.Start < 0 || h.End < h.Start) continue;
+                    var pointer = ResourceGrantTools.BuildCitationPointer(EffectiveReferenceRegistry,
+                        provider.AppIdentity, args.ContainerId, h.ItemId, h.Start, h.End);
+                    rows.Add(new ResourceSearchHitRow(h.ItemId, h.ItemTitle, h.Start, h.End, h.Snippet, h.Digest, pointer));
+                }
+                var pkg = provider.AppIdentity.Split('@')[0];
+                var searchDigest = Wire.Digest(data);
+                var stamp = new SourceStamp(
+                    Wire.Digest(new ResourceIdentityDigest(provider.AppIdentity, args.ContainerId))[..32],
+                    $"{provider.AppName} · {data.Container.Name} ({data.Container.Id})",
+                    searchDigest, false, false);
+                var payload = Wire.Text(new BundledAppSearchSuccess(true,
+                    new BundledAppReadSource(provider.AppName, provider.AppIdentity, pkg, provider.AppGeneration,
+                        provider.InterfaceId, data.Container.Id, data.Container.Name, searchDigest),
+                    args.Query, [.. rows],
+                    string.IsNullOrEmpty(data.NextCursor) ? null : data.NextCursor,
+                    FormatSensitivityTag(sens)));
+                return (payload, [stamp], false, sens);
+            }
+        }
+        catch (DeskError err)
+        {
+            return MapBundledDeskError(err, provider);
+        }
+        catch (OperationCanceledException)
+        {
+            return (Wire.Text(new ResourceReadFailure(false, "REVOKED", "搜索已取消。")), [], true, null);
+        }
+    }
+
+    private async Task<(string Output, SourceStamp[] Sources, bool Failed, SensitivityLevel? Watermark)> ExecuteBundledReadItemAsync(
+        Job job, ToolCall call, CancellationToken token)
+    {
+        if (!BundledAppTools.TryParseReadItem(call, out var parsed, out var parseErr))
+            return (Wire.Text(new ResourceReadFailure(false, "BAD_INPUT", parseErr)), [], true, null);
+        var args = parsed!;
+
+        if (!TryResolveBundledReadProvider(job, args.App, args.ContainerId, ResourceReadOp.ReadItem,
+            out var provider, out var bridge, out var refusal))
+            return (refusal!, [], true, null);
+
+        bool StillAllowed()
+        {
+            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
+                return false;
+            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
+            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
+                p.ProviderDigest == provider.ProviderDigest &&
+                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity) &&
+                !bridge.IsContainerBlocked(p.AppIdentity, args.ContainerId);
+        }
+
+        try
+        {
+            var data = await bridge!.ReadItemAsync(
+                provider!.AppKey, provider.AppGeneration, args.ContainerId, args.ItemId, args.Start, args.End, StillAllowed, token)
+                .ConfigureAwait(false);
+            lock (sync)
+            {
+                if (!StillAllowed())
+                    throw new DeskError("WIRING_ENDED");
+                Check(job, files: false);
+                if (data.Container == null || data.Container.Id != args.ContainerId ||
+                    data.Item == null || data.Item.Id != args.ItemId)
+                    return (Wire.Text(new ResourceReadFailure(false, "(MISSING)", "未找到该条目。")), [], true, null);
+
+                var wholeDigest = !string.IsNullOrEmpty(data.Digest) ? data.Digest : data.Item.Digest;
+                var actualRange = data.Range ?? new ExternalResourceRange(args.Start ?? 0, args.Start ?? 0);
+                var totalLength = data.TotalLength ?? actualRange.End;
+                var rangeVerdict = ResourceGrantPolicy.CheckRange(
+                    startNonNeg: actualRange.Start >= 0,
+                    endGeStart: actualRange.End >= actualRange.Start,
+                    startWithinTotal: actualRange.Start <= totalLength,
+                    boundarySafe: true);
+                if (rangeVerdict != ResourceRangeVerdict.Valid)
+                    return (Wire.Text(new ResourceReadFailure(false, "PROVIDER_FAILED", "提供方返回的码点范围无效。")), [], true, null);
+
+                var itemKey = (provider.AppIdentity, args.ContainerId, data.Item.Id);
+                var expectedMatches = string.IsNullOrEmpty(args.ExpectedDigest) ||
+                    string.Equals(args.ExpectedDigest, wholeDigest, StringComparison.Ordinal);
+                var priorMatches = actualRange.Start == 0 ||
+                    !job.ItemReadDigests.TryGetValue(itemKey, out var priorDigest) ||
+                    string.Equals(priorDigest, wholeDigest, StringComparison.Ordinal);
+                var mergeVerdict = ResourceGrantPolicy.MergeChunk(
+                    rangeOk: true, contiguous: true, sameWholeDigest: expectedMatches && priorMatches);
+                if (mergeVerdict == ResourceChunkMergeVerdict.ResetOnDigestChange)
+                {
+                    job.ItemReadDigests.Remove(itemKey);
+                    return (Wire.Text(new ResourceDigestChangedFailure(
+                        false, "DIGEST_CHANGED",
+                        "条目内容在分段读取期间已变化，严禁拼接不同版本，请丢弃已读片段并从 start=0 重新读取。",
+                        wholeDigest, totalLength)), [], true, null);
+                }
+
+                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
+                var modelMax = ReferenceLimit(job.Model);
+                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
+                if (!ResourceGrantPolicy.DeliverBundledEgress(
+                    wiringConfirmed: true, modeStillDefault: true, containerBlocked: false,
+                    sameSession: true, sameAppIdentity: true, sameAppGeneration: true,
+                    egressAllowed, hostPointerOnly: true))
+                {
+                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
+                        "该条目所属容器已设为「仅本机」，密级超出当前云端模型允许的外发等级，已拒绝交付。")), [], true, null);
+                }
+
+                if (actualRange.Start == 0 || !job.ItemReadDigests.ContainsKey(itemKey))
+                    job.ItemReadDigests[itemKey] = wholeDigest;
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, args.ContainerId);
+
+                var pkg = provider.AppIdentity.Split('@')[0];
+                var pointer = ResourceGrantTools.BuildCitationPointer(EffectiveReferenceRegistry,
+                    provider.AppIdentity, args.ContainerId, data.Item.Id, actualRange.Start, actualRange.End);
+                var stamp = new SourceStamp(
+                    Wire.Digest(new ResourceIdentityDigest(provider.AppIdentity, args.ContainerId))[..32],
+                    $"{provider.AppName} · {data.Container.Name} / {data.Item.Title} ({actualRange.Start}..{actualRange.End})",
+                    wholeDigest, false, false);
+                var payload = Wire.Text(new BundledAppReadItemSuccess(true,
+                    new BundledAppReadSource(provider.AppName, provider.AppIdentity, pkg, provider.AppGeneration,
+                        provider.InterfaceId, data.Container.Id, data.Container.Name, wholeDigest),
+                    data.Item.Id, data.Item.Title, data.Item.Body ?? "",
+                    actualRange, totalLength, data.NextStart,
+                    wholeDigest, data.Item.ContentDigest ?? "", pointer, FormatSensitivityTag(sens)));
+                return (payload, [stamp], false, sens);
+            }
+        }
+        catch (DeskError err)
+        {
+            return MapBundledDeskError(err, provider);
+        }
+        catch (OperationCanceledException)
+        {
+            return (Wire.Text(new ResourceReadFailure(false, "REVOKED", "读取已取消。")), [], true, null);
+        }
+    }
+
+    private static (string Output, SourceStamp[] Sources, bool Failed, SensitivityLevel? Watermark) MapBundledDeskError(
+        DeskError err, ExternalResourceProvider? provider)
+    {
+        if (err.Code == "PROVIDER_STOPPED")
+            return (Wire.Text(new ResourceReadFailure(false, "PROVIDER_STOPPED",
+                provider?.HasWorker == true ? "提供方后台程序暂不可用，已拒绝读取。" : "提供方页面未打开，已拒绝读取。")), [], true, null);
+        if (err.Code is "WIRING_ENDED" or "REVOKED")
+            return (Wire.Text(new ResourceReadFailure(false, err.Code, "权限或应用版本在读取期间已变化，结果未交付。")), [], true, null);
+        if (err.Code == "BAD_INPUT")
+            return (Wire.Text(new ResourceReadFailure(false, "BAD_INPUT", "请求参数无效或越界。")), [], true, null);
+        if (err.Code == "PROVIDER_FAILED")
+            return (Wire.Text(new ResourceReadFailure(false, "PROVIDER_FAILED", "提供方未能完成这次读取，请稍后重试。")), [], true, null);
+        return (Wire.Text(new ResourceReadFailure(false, "(MISSING)", "找不到该容器或已关闭默认只读权限。")), [], true, null);
     }
 }

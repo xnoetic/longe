@@ -46,6 +46,7 @@ const bookNameInput = el('bookNameInput')
 const bookIdTag = el('bookIdTag')
 const bookSourceTag = el('bookSourceTag')
 const rebindSourceBtn = el('rebindSourceBtn')
+const bookSensitivityBtn = el('bookSensitivityBtn')
 const copyBookToManuscriptBtn = el('copyBookToManuscriptBtn')
 const rebindSourceForm = el('rebindSourceForm')
 const rebindSourceInput = el('rebindSourceInput')
@@ -82,6 +83,7 @@ const msSummaryInput = el('msSummaryInput')
 const msCoverPicker = el('msCoverPicker')
 const msIdTag = el('msIdTag')
 const msPublishedTag = el('msPublishedTag')
+const msSensitivityBtn = el('msSensitivityBtn')
 const typesetBtn = el('typesetBtn')
 const typesetToggleBtn = el('typesetToggleBtn')
 const publishBtn = el('publishBtn')
@@ -459,6 +461,15 @@ function renderEditor() {
       bookSourceTag.textContent = ''
     }
     rebindSourceBtn.disabled = busy
+    if (bookSensitivityBtn) {
+      const secret = book.sensitivity === 'secret'
+      bookSensitivityBtn.disabled = busy
+      bookSensitivityBtn.setAttribute('aria-pressed', String(secret))
+      bookSensitivityBtn.textContent = secret ? '仅本机' : '云端可读'
+      bookSensitivityBtn.title = secret
+        ? '已设为仅本机：普通云端模型读不到这本笔记；点击切回云端可读'
+        : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
+    }
     copyBookToManuscriptBtn.disabled = busy
     deleteNoteBtn.disabled = !activeNote || busy
   } else {
@@ -1212,6 +1223,15 @@ function renderManuscriptEditor() {
     msPublishedTag.textContent = ms.hasLastPublished
       ? `上次发布 ${ms.lastPublishedVersion || '已存占位'}`
       : '尚无已发布稿'
+    if (msSensitivityBtn) {
+      const secret = ms.sensitivity === 'secret'
+      msSensitivityBtn.disabled = busy
+      msSensitivityBtn.setAttribute('aria-pressed', String(secret))
+      msSensitivityBtn.textContent = secret ? '仅本机' : '云端可读'
+      msSensitivityBtn.title = secret
+        ? '已设为仅本机：普通云端模型读不到这份书稿；点击切回云端可读'
+        : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
+    }
     deleteManuscriptBtn.disabled = busy
     renderCoverPicker(ms.coverColor)
   }
@@ -2534,6 +2554,51 @@ highlightUserNote.oninput = () => {
 }
 
 saveHighlightNoteBtn.onclick = saveAll
+
+if (bookSensitivityBtn) {
+  bookSensitivityBtn.onclick = async () => {
+    const book = currentBook()
+    if (!book || busy) return
+    const next = book.sensitivity === 'secret' ? 'public' : 'secret'
+    busy = true
+    render()
+    try {
+      const res = await change('setBookSensitivity', { bookId: book.id, sensitivity: next })
+      revision = res.revision
+      book.sensitivity = res.book?.sensitivity === 'secret' ? 'secret' : 'public'
+      setStatus(book.sensitivity === 'secret' ? '已设为仅本机（云端模型不可读）' : '已切回云端可读')
+    } catch (e) {
+      setStatus(`未能更新密级：${explain(e)}`, 'error')
+    } finally {
+      busy = false
+      render()
+    }
+  }
+}
+
+if (msSensitivityBtn) {
+  msSensitivityBtn.onclick = async () => {
+    const ms = activeManuscript
+    if (!ms || busy) return
+    const next = ms.sensitivity === 'secret' ? 'public' : 'secret'
+    busy = true
+    render()
+    try {
+      const res = await change('setManuscriptSensitivity', { manuscriptId: ms.id, sensitivity: next })
+      revision = res.revision
+      const sens = res.manuscript?.sensitivity === 'secret' ? 'secret' : 'public'
+      ms.sensitivity = sens
+      const meta = manuscripts.find(m => m.id === ms.id)
+      if (meta) meta.sensitivity = sens
+      setStatus(sens === 'secret' ? '已设为仅本机（云端模型不可读）' : '已切回云端可读')
+    } catch (e) {
+      setStatus(`未能更新密级：${explain(e)}`, 'error')
+    } finally {
+      busy = false
+      render()
+    }
+  }
+}
 
 rebindSourceBtn.onclick = () => {
   const book = currentBook()

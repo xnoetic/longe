@@ -64,6 +64,7 @@ internal sealed partial class WhiteboardStore(string home)
         "createBoard" => CreateBoard(input),
         "copyBoard" => CopyBoard(input),
         "renameBoard" => RenameBoard(input),
+        "setSensitivity" => SetSensitivity(input),
         "deleteBoard" => DeleteBoard(input),
         "restoreBoard" => RestoreBoard(input),
         "forgetBoard" => ForgetBoard(input),
@@ -130,7 +131,7 @@ internal sealed partial class WhiteboardStore(string home)
         var items = Check(content);
         var now = DateTimeOffset.Now;
         files.KeepCopy(entry, now);
-        return new { board = Store(new() { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = Stamp(now), Revision = entry.Revision + 1, Items = items }, content) };
+        return new { board = Store(new() { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = Stamp(now), Revision = entry.Revision + 1, Items = items, Sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity) }, content) };
     }
 
     private object CreateBoard(JsonElement input)
@@ -157,8 +158,17 @@ internal sealed partial class WhiteboardStore(string home)
     {
         var entry = Live(Text(input, "boardId"));
         var name = Name(input);
-        var renamed = new BoardEntry { Id = entry.Id, Name = name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items };
+        var renamed = new BoardEntry { Id = entry.Id, Name = name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items, Sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity) };
         return new { board = Store(renamed, Content(entry)) };
+    }
+
+    private object SetSensitivity(JsonElement input)
+    {
+        var entry = Live(Text(input, "boardId"));
+        var raw = Text(input, "sensitivity").Trim().ToLowerInvariant();
+        if (raw is not ("public" or "secret")) throw new Refused("bad_sensitivity");
+        var updated = new BoardEntry { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items, Sensitivity = raw };
+        return new { board = Store(updated, Content(entry)) };
     }
 
     private object DeleteBoard(JsonElement input)
@@ -311,7 +321,7 @@ internal sealed partial class WhiteboardStore(string home)
         files.Index.Boards.FirstOrDefault(entry => entry.Id == Text(input, "boardId") && entry.DeletedAt != null) ?? throw new Refused("missing");
 
     // All rows and the settings are one answer. With the longest names they still fit into it.
-    private static object Row(BoardEntry entry) => new { entry.Id, entry.Name, entry.UpdatedAt, entry.Revision, entry.Items, entry.DeletedAt };
+    private static object Row(BoardEntry entry) => new { entry.Id, entry.Name, entry.UpdatedAt, entry.Revision, entry.Items, sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity), entry.DeletedAt };
 
     private static string Name(JsonElement input)
     {

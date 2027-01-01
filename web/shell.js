@@ -1435,6 +1435,15 @@ const settingsPage=createSettingsPage({
     if (!lease) return null
     return { leaseKey:`${lease.key}:${lease.generation}`, call:callUsage }
   },
+  getAgentAccess:days=>api('agent-access?days='+encodeURIComponent(String(days || 30))),
+  setAgentAccessMode:body=>api('agent-access/mode',body),
+  setAgentContainerAccess:body=>api('agent-access/container',body),
+  turnOffUnusedAgentAccess:body=>api('agent-access/turn-off-unused',body),
+  onAgentAccessChanged:()=>{
+    homePage()?.port?.postMessage({selection:{action:'refresh'}})
+    changes.postMessage('sessions')
+    refresh().catch(report)
+  },
   getWorkbenchModule:kind=>workbenchModules.modules?.find(m=>m.kind===kind) || null,
   openAppByKey:key=>{
     const app=snapshot?.applications?.find(a=>a.key===key)
