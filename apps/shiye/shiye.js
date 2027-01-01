@@ -446,6 +446,16 @@ function renderHighlights() {
   }
 }
 
+function renderLock(button, container, label) {
+  const locked = container.sensitivity === 'secret'
+  button.disabled = busy
+  button.setAttribute('aria-pressed', String(locked))
+  button.textContent = locked ? '仅本机' : '云端可读'
+  button.title = locked
+    ? '普通云端模型读不到' + label + '。点击切回云端可读'
+    : '在 Agent 权限允许时，云端模型可以读取' + label + '。点击设为仅本机'
+}
+
 function renderEditor() {
   const book = currentBook()
   bookBar.hidden = !book
@@ -461,15 +471,7 @@ function renderEditor() {
       bookSourceTag.textContent = ''
     }
     rebindSourceBtn.disabled = busy
-    if (bookSensitivityBtn) {
-      const secret = book.sensitivity === 'secret'
-      bookSensitivityBtn.disabled = busy
-      bookSensitivityBtn.setAttribute('aria-pressed', String(secret))
-      bookSensitivityBtn.textContent = secret ? '仅本机' : '云端可读'
-      bookSensitivityBtn.title = secret
-        ? '已设为仅本机：普通云端模型读不到这本笔记；点击切回云端可读'
-        : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
-    }
+    renderLock(bookSensitivityBtn, book, '这本笔记')
     copyBookToManuscriptBtn.disabled = busy
     deleteNoteBtn.disabled = !activeNote || busy
   } else {
@@ -1223,15 +1225,7 @@ function renderManuscriptEditor() {
     msPublishedTag.textContent = ms.hasLastPublished
       ? `上次发布 ${ms.lastPublishedVersion || '已存占位'}`
       : '尚无已发布稿'
-    if (msSensitivityBtn) {
-      const secret = ms.sensitivity === 'secret'
-      msSensitivityBtn.disabled = busy
-      msSensitivityBtn.setAttribute('aria-pressed', String(secret))
-      msSensitivityBtn.textContent = secret ? '仅本机' : '云端可读'
-      msSensitivityBtn.title = secret
-        ? '已设为仅本机：普通云端模型读不到这份书稿；点击切回云端可读'
-        : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
-    }
+    renderLock(msSensitivityBtn, ms, '这份书稿')
     deleteManuscriptBtn.disabled = busy
     renderCoverPicker(ms.coverColor)
   }
@@ -1319,6 +1313,8 @@ async function fetchBookNotes(bookId) {
     if (part.revision === rev || round === 4) {
       if (bookId !== selectedBookId) return
       revision = part.revision
+      const book = currentBook()
+      if (book && part.book?.id === bookId) book.sensitivity = part.book.sensitivity
       notes = list.filter(n => n.kind !== 'highlight')
       highlights = list.filter(n => n.kind === 'highlight')
       return
@@ -1393,6 +1389,7 @@ async function fetchManuscriptDetail(manuscriptId) {
       revision = part.revision
       activeManuscript = {
         id: ms.id,
+        sensitivity: ms.sensitivity,
         title: ms.title || '',
         author: ms.author || '',
         summary: ms.summary || '',
@@ -2566,7 +2563,8 @@ if (bookSensitivityBtn) {
       const res = await change('setBookSensitivity', { bookId: book.id, sensitivity: next })
       revision = res.revision
       book.sensitivity = res.book?.sensitivity === 'secret' ? 'secret' : 'public'
-      setStatus(book.sensitivity === 'secret' ? '已设为仅本机（云端模型不可读）' : '已切回云端可读')
+      if (hasDirty()) setStatus('有修改未保存', 'dirty')
+      else setStatus(book.sensitivity === 'secret' ? '已设为仅本机，普通云端模型读不到这本笔记。' : '已切回云端可读')
     } catch (e) {
       setStatus(`未能更新密级：${explain(e)}`, 'error')
     } finally {
@@ -2590,7 +2588,8 @@ if (msSensitivityBtn) {
       ms.sensitivity = sens
       const meta = manuscripts.find(m => m.id === ms.id)
       if (meta) meta.sensitivity = sens
-      setStatus(sens === 'secret' ? '已设为仅本机（云端模型不可读）' : '已切回云端可读')
+      if (hasDirty()) setStatus('有修改未保存', 'dirty')
+      else setStatus(sens === 'secret' ? '已设为仅本机，普通云端模型读不到这份书稿。' : '已切回云端可读')
     } catch (e) {
       setStatus(`未能更新密级：${explain(e)}`, 'error')
     } finally {
@@ -2683,6 +2682,7 @@ window.addEventListener('focus', () => {
 
 window.addEventListener('longe:workspace', ({ detail }) => {
   if (detail?.preferences?.theme) document.documentElement.dataset.theme = detail.preferences.theme
+  if (detail?.agentAccessChanged) void refreshActiveLock()
   if (detail?.legacyMigration) {
     if (typeof detail.legacyMigration.available === 'boolean') {
       legacyAvailable = detail.legacyMigration.available
@@ -2718,8 +2718,32 @@ window.Longe.signal.addEventListener('abort', () => {
   setStatus('应用已停止或版本已变化', 'error')
 })
 
+// D-130 / R-2, R-4. A change in Settings must not replace the editor contents or consume
+// the revision used to detect changes to the text in other windows.
+let lockRefresh = 0
+async function refreshActiveLock() {
+  const isBook = viewMode === 'books'
+  const current = isBook ? currentBook() : activeManuscript
+  if (!current || window.Longe.checking || window.Longe.signal.aborted) return
+  const seq = ++lockRefresh
+  try {
+    const part = isBook
+      ? await ask('book', { bookId: current.id, from: 0 })
+      : await ask('manuscript', { manuscriptId: current.id, from: 0 })
+    if (seq !== lockRefresh || part.revision < revision || window.Longe.signal.aborted) return
+    if (isBook && currentBook() === current && part.book?.id === current.id) {
+      current.sensitivity = part.book.sensitivity
+      renderLock(bookSensitivityBtn, current, '这本笔记')
+    } else if (!isBook && activeManuscript === current && part.manuscript?.id === current.id) {
+      current.sensitivity = part.manuscript.sensitivity
+      renderLock(msSensitivityBtn, current, '这份书稿')
+    }
+  } catch { /* A failed background read leaves the last confirmed lock and the draft intact. */ }
+}
+
 async function syncExternalChanges() {
-  if (busy || hasDirty() || window.Longe.checking || window.Longe.signal.aborted) return
+  if (busy || window.Longe.checking || window.Longe.signal.aborted) return
+  if (hasDirty()) return refreshActiveLock()
   try {
     const part = await ask('state', { from: 0 })
     if (part.revision !== revision && !busy && !hasDirty() && !window.Longe.signal.aborted) {

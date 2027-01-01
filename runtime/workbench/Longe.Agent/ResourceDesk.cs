@@ -15,7 +15,8 @@ public sealed partial class AgentDesk
     private sealed class LiveResourceGrant(
         ResourceGrantMeta meta,
         AuthorizationProvenance provenance,
-        GrantLedger ledger)
+        GrantLedger ledger,
+        IExternalResourceBridge bridge)
     {
         internal ResourceGrantMeta Meta { get; private set; } = meta;
         internal AuthorizationProvenance Provenance { get; private set; } = provenance;
@@ -24,7 +25,7 @@ public sealed partial class AgentDesk
         internal bool Matches(ExternalResourceProvider? p) => p != null &&
             p.AppKey == Meta.AppKey && p.AppIdentity == Meta.AppIdentity &&
             p.AppGeneration == Meta.AppGeneration && p.InterfaceId == Meta.InterfaceId &&
-            p.ProviderDigest == Meta.ProviderDigest;
+            p.ProviderDigest == Meta.ProviderDigest && !bridge.IsContainerBlocked(Meta.AppIdentity, Meta.ResourceId);
         internal CancellationTokenSource? InFlight { get; set; }
 
         internal void MarkRevoked(long seq, DateTimeOffset _now)
@@ -158,13 +159,25 @@ public sealed partial class AgentDesk
     // drift, allow delivering the PROVIDER_STOPPED error guidance back to the model when allowStopped == true.
     private void CheckResourceDelivery(Job job, bool allowStopped = false)
     {
+        // R-67. Another call in the same step may have waited after an earlier read finished.
+        // Recheck all app data still in the turn right up to the model boundary, including retries.
+        foreach (var (source, read) in job.AppReads)
+        {
+            var bridge = binding.ExternalResources ?? throw new DeskError("REVOKED");
+            var live = LiveProviderFor(source.AppIdentity, source.AppKey);
+            if (live == null || !DefaultReadAllowed(bridge, live) || live.ProviderDigest != source.ProviderDigest ||
+                live.AppGeneration != source.AppGeneration || bridge.AgentReadRevision(source.AppIdentity) != read.Revision ||
+                read.Containers.Any(id => bridge.IsContainerBlocked(source.AppIdentity, id)))
+                throw new DeskError("REVOKED");
+        }
         if (job.BoundResource is not { } original) return;
         var g = LatestResourceGrant(job.Session);
         if (g == null || g.Revoked || g.Meta.GrantId != original.GrantId ||
             Now >= g.Meta.Until || g.Meta.Executor != job.Executor || job.Session.Archived || job.Session.ReadOnly)
             throw new DeskError("REVOKED");
         var provider = LiveProviderFor(g.Meta.AppIdentity, g.Meta.AppKey);
-        if (!g.Matches(provider)) throw new DeskError("REVOKED");
+        if (!g.Matches(provider) || (job.ResourceReadRevision is { } revision &&
+            binding.ExternalResources?.AgentReadRevision(g.Meta.AppIdentity) != revision)) throw new DeskError("REVOKED");
         if (provider?.Usable != true && !(allowStopped && provider?.StatusCode == "PROVIDER_STOPPED"))
             throw new DeskError("REVOKED");
     }
@@ -270,6 +283,8 @@ public sealed partial class AgentDesk
             var s = log.Read(input.Session);
             var stamp = ChoiceStamp(s, provider);
             if (s.ReadOnly || s.Archived || input.Stamp != stamp) throw new DeskError("STALE");
+            // R-98. The owner's block also applies to one-time grants, including third-party apps.
+            containers = containers.Where(c => !bridge.IsContainerBlocked(provider.AppIdentity, c.Id)).ToArray();
             Dictionary<string, string> names = new(StringComparer.Ordinal);
             foreach (var c in containers)
             {
@@ -302,6 +317,8 @@ public sealed partial class AgentDesk
         var provider = WiredResourceProviders().FirstOrDefault(p => p.AppKey == input.ProviderKey)
             ?? throw new DeskError("WIRING_MISSING");
         if (!provider.Usable) throw new DeskError(provider.StatusCode is { Length: > 0 } c ? c : "PROVIDER_STOPPED");
+        var bridge = binding.ExternalResources ?? throw new DeskError("WIRING_MISSING");
+        if (bridge.IsContainerBlocked(provider.AppIdentity, input.ResourceId)) throw new DeskError("STALE");
         var model = Resolve(s) ?? throw new DeskError("MODEL");
         var editor = ReadEditor();
         var grantView = View(s).Grant;
@@ -336,7 +353,7 @@ public sealed partial class AgentDesk
             $"已授权本会话只读一次：{provider.AppName} / {label}（{input.ResourceId}）",
             Step: revision, Generation: binding.Generation, Provenance: provenance, ResourceGrant: meta));
         if (!ledger.TryApply(GrantAction.Approve, s.Seq, provenance)) throw new DeskError("DENIED");
-        var live = new LiveResourceGrant(meta, ledger.Provenance ?? provenance, ledger);
+        var live = new LiveResourceGrant(meta, ledger.Provenance ?? provenance, ledger, bridge);
         List<LiveResourceGrant> replaced;
         lock (resourceSync)
         {
@@ -506,9 +523,11 @@ public sealed partial class AgentDesk
             }
         }
 
+        var revision = bridge!.AgentReadRevision(candidate!.Meta.AppIdentity);
         bool StillAllowed()
         {
             if (closed || linked.IsCancellationRequested || candidate.Revoked || Now >= candidate.Meta.Until) return false;
+            if (bridge.AgentReadRevision(candidate.Meta.AppIdentity) != revision) return false;
             var p = LiveProviderFor(candidate.Meta.AppIdentity, candidate.Meta.AppKey);
             return ResourceGrantPolicy.DeliverResult(
                 candidate.Revoked, candidate.Matches(p) && p?.Usable == true, candidate.Provenance.SessionId == job.Session.Id,
@@ -552,6 +571,7 @@ public sealed partial class AgentDesk
                         i.Truncated ? true : null)).ToArray(),
                     FormatSensitivityTag(sens),
                     data.Container.ItemCount > data.Items.Length ? data.Container.ItemCount - data.Items.Length : null));
+                job.ResourceReadRevision ??= revision;
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, candidate.Meta.ResourceId);
                 return (payload, [stamp], false, sens);
@@ -699,9 +719,11 @@ public sealed partial class AgentDesk
             return (refusal!, [], true, null);
         }
 
+        var revision = bridge!.AgentReadRevision(candidate!.Meta.AppIdentity);
         bool StillAllowed()
         {
             if (closed || linked!.IsCancellationRequested || candidate!.Revoked || Now >= candidate.Meta.Until) return false;
+            if (bridge.AgentReadRevision(candidate.Meta.AppIdentity) != revision) return false;
             var p = LiveProviderFor(candidate.Meta.AppIdentity, candidate.Meta.AppKey);
             return ResourceGrantPolicy.DeliverResult(
                 candidate.Revoked, candidate.Matches(p) && p?.Usable == true, candidate.Provenance.SessionId == job.Session.Id,
@@ -758,6 +780,7 @@ public sealed partial class AgentDesk
                     [.. rows],
                     string.IsNullOrEmpty(data.NextCursor) ? null : data.NextCursor,
                     FormatSensitivityTag(sens)));
+                job.ResourceReadRevision ??= revision;
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, candidate.Meta.ResourceId);
                 return (payload, [stamp], false, sens);
@@ -811,9 +834,11 @@ public sealed partial class AgentDesk
             return (refusal!, [], true, null);
         }
 
+        var revision = bridge!.AgentReadRevision(candidate!.Meta.AppIdentity);
         bool StillAllowed()
         {
             if (closed || linked!.IsCancellationRequested || candidate!.Revoked || Now >= candidate.Meta.Until) return false;
+            if (bridge.AgentReadRevision(candidate.Meta.AppIdentity) != revision) return false;
             var p = LiveProviderFor(candidate.Meta.AppIdentity, candidate.Meta.AppKey);
             return ResourceGrantPolicy.DeliverResult(
                 candidate.Revoked, candidate.Matches(p) && p?.Usable == true, candidate.Provenance.SessionId == job.Session.Id,
@@ -835,6 +860,17 @@ public sealed partial class AgentDesk
                     data.Item == null || data.Item.Id != args.ItemId)
                 {
                     return (Wire.Text(new ResourceReadFailure(false, "(MISSING)", "(MISSING)")), [], true, null);
+                }
+
+                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
+                var modelMax = ReferenceLimit(job.Model);
+                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
+                if (!ResourceGrantPolicy.DeliverEgress(
+                    candidate.Revoked, true, candidate.Provenance.SessionId == job.Session.Id,
+                    true, true, true, egressAllowed, hostPointerOnly: true))
+                {
+                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
+                        "该条目密级超出当前模型允许的外发等级，已拒绝交付给模型。")), [], true, null);
                 }
 
                 var wholeDigest = !string.IsNullOrEmpty(data.Digest) ? data.Digest : data.Item.Digest;
@@ -866,17 +902,6 @@ public sealed partial class AgentDesk
                         wholeDigest, totalLength)), [], true, null);
                 }
 
-                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
-                var modelMax = ReferenceLimit(job.Model);
-                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
-                if (!ResourceGrantPolicy.DeliverEgress(
-                    candidate.Revoked, true, candidate.Provenance.SessionId == job.Session.Id,
-                    true, true, true, egressAllowed, hostPointerOnly: true))
-                {
-                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
-                        "该条目密级超出当前模型允许的外发等级，已拒绝交付给模型。")), [], true, null);
-                }
-
                 if (actualRange.Start == 0 || !job.ItemReadDigests.ContainsKey(itemKey))
                     job.ItemReadDigests[itemKey] = wholeDigest;
 
@@ -901,6 +926,7 @@ public sealed partial class AgentDesk
                     data.Item.ContentDigest ?? "",
                     pointer,
                     FormatSensitivityTag(sens)));
+                job.ResourceReadRevision ??= revision;
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, candidate.Meta.ResourceId);
                 return (payload, [stamp], false, sens);
@@ -939,6 +965,51 @@ public sealed partial class AgentDesk
     }
 
     // ---- D-130 / Workbench R-67 / Host R-98: Bundled Longe Apps Default Read-Only Tools ----
+
+    private sealed class AppReadBinding(long revision)
+    {
+        internal readonly long Revision = revision;
+        internal readonly HashSet<string> Containers = new(StringComparer.Ordinal);
+    }
+
+    private static void TrackBundledRead(Job job, ExternalResourceProvider provider, long revision,
+        IEnumerable<string> containerIds)
+    {
+        if (!job.AppReads.TryGetValue(provider, out var read))
+            job.AppReads[provider] = read = new(revision);
+        // Never replace the original revision with a newer one while earlier results are still in context.
+        read.Containers.UnionWith(containerIds);
+    }
+
+    private static bool DefaultReadAllowed(IExternalResourceBridge bridge, ExternalResourceProvider provider) =>
+        provider.IsBundled && provider.Usable && provider.DefaultReadEnabled && bridge.IsBundledDefaultReadEnabled(provider.AppIdentity);
+
+    private bool BundledReadCurrent(IExternalResourceBridge bridge, ExternalResourceProvider provider,
+        Job job, CancellationToken token, long revision, string? containerId = null)
+    {
+        if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
+            return false;
+        var live = LiveProviderFor(provider.AppIdentity, provider.AppKey);
+        return live != null && live.AppGeneration == provider.AppGeneration && live.ProviderDigest == provider.ProviderDigest &&
+            DefaultReadAllowed(bridge, live) && bridge.AgentReadRevision(provider.AppIdentity) == revision &&
+            (containerId == null || !bridge.IsContainerBlocked(provider.AppIdentity, containerId));
+    }
+
+    // R-67. Only narrow the admitted provider set. A new grant belongs to the next user turn.
+    private bool NarrowBundledReadProviders(Job job)
+    {
+        var (reminder, journal) = CalendarToolsEnabledFor(job.Session, job.Model, job.Executor);
+        var changed = job.CalendarReminderToolEnabled && !reminder || job.CalendarJournalToolEnabled && !journal;
+        job.CalendarReminderToolEnabled &= reminder;
+        job.CalendarJournalToolEnabled &= journal;
+        if (job.BundledReadApps.Length == 0) return changed;
+        var live = BundledReadProvidersFor(job.Session, job.Model, job.Executor);
+        var current = job.BundledReadApps.Where(p => live.Any(x => x.AppKey == p.AppKey &&
+            x.AppIdentity == p.AppIdentity && x.AppGeneration == p.AppGeneration && x.ProviderDigest == p.ProviderDigest)).ToArray();
+        if (current.Length == job.BundledReadApps.Length) return changed;
+        job.BundledReadApps = current;
+        return true;
+    }
 
     private ExternalResourceProvider[] BundledReadProvidersFor(Conversation s, IModel model, string executor)
     {
@@ -1055,15 +1126,8 @@ public sealed partial class AgentDesk
             out var provider, out var bridge, out var refusal))
             return (refusal!, [], true, null);
 
-        bool StillAllowed()
-        {
-            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
-                return false;
-            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
-            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
-                p.ProviderDigest == provider.ProviderDigest &&
-                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity);
-        }
+        var revision = bridge!.AgentReadRevision(provider!.AppIdentity);
+        bool StillAllowed() => BundledReadCurrent(bridge, provider, job, token, revision);
 
         try
         {
@@ -1093,6 +1157,7 @@ public sealed partial class AgentDesk
                     visible.Add(new BundledAppContainerRow(c.Id, c.Name, c.ItemCount, c.UpdatedAt, FormatSensitivityTag(sens)));
                     highest = highest == null ? sens : SensitivityPolicy.Raise(highest.Value, sens);
                 }
+                TrackBundledRead(job, provider, revision, visible.Select(row => row.Id));
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, null);
                 var pkg = provider.AppIdentity.Split('@')[0];
@@ -1123,16 +1188,8 @@ public sealed partial class AgentDesk
             out var provider, out var bridge, out var refusal))
             return (refusal!, [], true, null);
 
-        bool StillAllowed()
-        {
-            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
-                return false;
-            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
-            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
-                p.ProviderDigest == provider.ProviderDigest &&
-                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity) &&
-                !bridge.IsContainerBlocked(p.AppIdentity, args.ContainerId);
-        }
+        var revision = bridge!.AgentReadRevision(provider!.AppIdentity);
+        bool StillAllowed() => BundledReadCurrent(bridge, provider, job, token, revision, args.ContainerId);
 
         try
         {
@@ -1156,6 +1213,7 @@ public sealed partial class AgentDesk
                     return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
                         "该容器已设为「仅本机」，密级超出当前云端模型允许的外发等级，已拒绝交付给模型。")), [], true, null);
                 }
+                TrackBundledRead(job, provider, revision, [args.ContainerId]);
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, args.ContainerId);
                 var pkg = provider.AppIdentity.Split('@')[0];
@@ -1197,16 +1255,8 @@ public sealed partial class AgentDesk
             out var provider, out var bridge, out var refusal))
             return (refusal!, [], true, null);
 
-        bool StillAllowed()
-        {
-            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
-                return false;
-            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
-            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
-                p.ProviderDigest == provider.ProviderDigest &&
-                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity) &&
-                !bridge.IsContainerBlocked(p.AppIdentity, args.ContainerId);
-        }
+        var revision = bridge!.AgentReadRevision(provider!.AppIdentity);
+        bool StillAllowed() => BundledReadCurrent(bridge, provider, job, token, revision, args.ContainerId);
 
         try
         {
@@ -1231,6 +1281,7 @@ public sealed partial class AgentDesk
                     return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
                         "该容器已设为「仅本机」，搜索结果密级超出当前云端模型允许的外发等级，已拒绝交付。")), [], true, null);
                 }
+                TrackBundledRead(job, provider, revision, [args.ContainerId]);
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, args.ContainerId);
                 var limit = ResourceGrantPolicy.ClampSearchLimit(data.Hits.Length);
@@ -1279,16 +1330,8 @@ public sealed partial class AgentDesk
             out var provider, out var bridge, out var refusal))
             return (refusal!, [], true, null);
 
-        bool StillAllowed()
-        {
-            if (closed || token.IsCancellationRequested || job.Session.Incognito || job.Session.ReadOnly || job.Session.Archived)
-                return false;
-            var p = LiveProviderFor(provider!.AppIdentity, provider.AppKey);
-            return p != null && p.IsBundled && p.Usable && p.AppGeneration == provider.AppGeneration &&
-                p.ProviderDigest == provider.ProviderDigest &&
-                p.DefaultReadEnabled && bridge!.IsBundledDefaultReadEnabled(p.AppIdentity) &&
-                !bridge.IsContainerBlocked(p.AppIdentity, args.ContainerId);
-        }
+        var revision = bridge!.AgentReadRevision(provider!.AppIdentity);
+        bool StillAllowed() => BundledReadCurrent(bridge, provider, job, token, revision, args.ContainerId);
 
         try
         {
@@ -1303,6 +1346,18 @@ public sealed partial class AgentDesk
                 if (data.Container == null || data.Container.Id != args.ContainerId ||
                     data.Item == null || data.Item.Id != args.ItemId)
                     return (Wire.Text(new ResourceReadFailure(false, "(MISSING)", "未找到该条目。")), [], true, null);
+
+                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
+                var modelMax = ReferenceLimit(job.Model);
+                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
+                if (!ResourceGrantPolicy.DeliverBundledEgress(
+                    wiringConfirmed: true, modeStillDefault: true, containerBlocked: false,
+                    sameSession: true, sameAppIdentity: true, sameAppGeneration: true,
+                    egressAllowed, hostPointerOnly: true))
+                {
+                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
+                        "该条目所属容器已设为「仅本机」，密级超出当前云端模型允许的外发等级，已拒绝交付。")), [], true, null);
+                }
 
                 var wholeDigest = !string.IsNullOrEmpty(data.Digest) ? data.Digest : data.Item.Digest;
                 var actualRange = data.Range ?? new ExternalResourceRange(args.Start ?? 0, args.Start ?? 0);
@@ -1332,20 +1387,9 @@ public sealed partial class AgentDesk
                         wholeDigest, totalLength)), [], true, null);
                 }
 
-                var sens = ResourceGrantPolicy.ParseSensitivityFailClosed(data.Sensitivity);
-                var modelMax = ReferenceLimit(job.Model);
-                var egressAllowed = SensitivityPolicy.AllowsEgress(sens, modelMax);
-                if (!ResourceGrantPolicy.DeliverBundledEgress(
-                    wiringConfirmed: true, modeStillDefault: true, containerBlocked: false,
-                    sameSession: true, sameAppIdentity: true, sameAppGeneration: true,
-                    egressAllowed, hostPointerOnly: true))
-                {
-                    return (Wire.Text(new ResourceReadFailure(false, "WATERMARK_EXCEEDED",
-                        "该条目所属容器已设为「仅本机」，密级超出当前云端模型允许的外发等级，已拒绝交付。")), [], true, null);
-                }
-
                 if (actualRange.Start == 0 || !job.ItemReadDigests.ContainsKey(itemKey))
                     job.ItemReadDigests[itemKey] = wholeDigest;
+                TrackBundledRead(job, provider, revision, [args.ContainerId]);
                 if (!job.Session.Incognito)
                     bridge.RecordAppTouch(provider.AppIdentity, ResourceGrantPolicy.InterfaceId, args.ContainerId);
 

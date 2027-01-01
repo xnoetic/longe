@@ -72,6 +72,161 @@ public sealed class AgentAccessTests : IDisposable
         return new HostHarness(runtime, services, center);
     }
 
+    // R-98. Only a genuinely new profile starts with automatic access enabled.
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("""{"schema":2,"readModes":{},"blockedContainers":[],"touches":[]}""")]
+    [InlineData("""{"schema":1,"readModes":{},"blockedContainers":null,"touches":[]}""")]
+    [InlineData("""{"schema":1,"readModes":{},"blockedContainers":[],"touches":[null]}""")]
+    public async Task DamagedPolicyNeverRestoresAutomaticAccessOrOverwritesPreviousDecisions(string contents)
+    {
+        var path = Path.Combine(home, "agent-access-v1.json");
+        File.WriteAllText(path, contents);
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        var center = host.Center;
+        var workbench = center.State().Applications.Single(a => a.Id == "ai.longe.workbench");
+        var provider = Assert.Single(center.ResourceProviders(workbench.Key));
+        center.RecordAgentTouch(provider.AppIdentity, provider.InterfaceId, "board_a");
+        Assert.Equal(contents, File.ReadAllText(path));
+        Assert.False(provider.Usable);
+        Assert.False(provider.DefaultReadEnabled);
+        Assert.True(center.IsContainerBlocked(provider.AppIdentity, "board_a"));
+        var error = await Assert.ThrowsAsync<HostError>(() => center.AgentAccessSnapshotAsync());
+        Assert.Equal("READ_ONLY", error.Code);
+    }
+
+    [Fact]
+    public async Task R98_FailedPolicyWritesDoNotChangePermissionsOrUsageInMemory()
+    {
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        var center = host.Center;
+        var board = Assert.Single((await center.SetAgentAccessModeAsync(
+            new("ai.longe.whiteboard", Admission.ResourceReadInterface, "manual"))).Entries);
+        var path = Path.Combine(home, "agent-access-v1.json");
+        File.Move(path, path + ".backup");
+        Directory.CreateDirectory(path); // Fail the final rename, independently of platform permissions.
+        await Assert.ThrowsAsync<HostError>(() => center.SetAgentAccessModeAsync(
+            new(board.PackageId, board.InterfaceId, "default")));
+        center.RecordAgentTouch(board.AppIdentity, board.InterfaceId, "board_a");
+        Assert.False(center.IsBundledDefaultReadAllowed(board.AppIdentity));
+        var current = Assert.Single((await center.AgentAccessSnapshotAsync()).Entries);
+        Assert.Equal("manual", current.Mode);
+        Assert.Equal(0, current.UsedCount);
+    }
+
+    [Fact]
+    public async Task R98_OffSurvivesRewiringAndUsageRemainsVisibleAfterTurningOff()
+    {
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        var center = host.Center;
+        var apps = center.State().Applications;
+        var workbench = apps.Single(a => a.Id == "ai.longe.workbench");
+        var whiteboard = apps.Single(a => a.Id == "ai.longe.whiteboard");
+        var provider = Assert.Single(center.ResourceProviders(workbench.Key));
+        center.RecordAgentTouch(provider.AppIdentity, provider.InterfaceId, "board_a");
+        var off = await center.SetAgentAccessModeAsync(new(whiteboard.Id, provider.InterfaceId, "off"));
+        center.ConfirmWiring(new(workbench.Key, whiteboard.Key, provider.InterfaceId,
+            workbench.Installation.Revision!.Value, whiteboard.Installation.Revision!.Value));
+        Assert.False(Assert.Single(center.ResourceProviders(workbench.Key)).Usable);
+        Assert.Equal(1, off.UsedCount);
+        Assert.Equal(1, Assert.Single(off.Entries).UsedCount);
+        await center.SetAgentAccessModeAsync(new(whiteboard.Id, provider.InterfaceId, "manual"));
+        var manual = Assert.Single(center.ResourceProviders(workbench.Key));
+        Assert.True(manual.Usable);
+        Assert.False(manual.DefaultReadEnabled);
+    }
+
+    [Fact]
+    public async Task R98_ContainerCleanupNeverRevokesTheApplicationWhenNoContainersRemain()
+    {
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        var result = await host.Center.TurnOffUnusedAgentAccessAsync(new(7, "ai.longe.whiteboard"));
+        var board = Assert.Single(result.Entries);
+        Assert.Empty(board.Containers);
+        Assert.True(board.EffectiveEnabled);
+    }
+
+    // T-2, R-45, R-98. The legacy page app and the bundled worker can coexist (Shiye A-18).
+    [Fact]
+    public async Task SamePackageDifferentPublishersKeepDistinctDecisionsAndUsage()
+    {
+        const string package = "ai.longe.shiye";
+        const string iface = Admission.ResourceReadInterface;
+        await using var host = await StartHostAsync("ai.longe.workbench", package);
+        var center = host.Center;
+        if (!center.DeveloperState().Enabled)
+            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
+        var directory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..", "tests", "applications", "legacy-shiye"));
+        var bundle = (await center.PackAsync(new PackRequest(directory))).Package;
+        var preview = center.Inspect(bundle);
+        var command = new Command(Guid.NewGuid().ToString("N"), preview.Action, preview.Revision, preview.Generation, preview.Digest);
+        var decision = new Decision(preview.Key, command, bundle, preview.Seal);
+        var trial = center.PrepareTrial(decision);
+        Assert.Equal("applied", (await center.ApplyAsync(decision with { Trial = new TrialResult(trial.Stamp, true) })).Phase);
+
+        var initial = await center.AgentAccessSnapshotAsync();
+        var bundled = Assert.Single(initial.Entries, e => e.IsBundled && e.InterfaceId == iface);
+        var legacy = Assert.Single(initial.Entries, e => !e.IsBundled && e.InterfaceId == iface);
+        Assert.NotEqual(bundled.Id, legacy.Id);
+        Assert.Equal("BAD_INPUT", (await Assert.ThrowsAsync<HostError>(() =>
+            center.SetAgentAccessModeAsync(new(package, iface, "off")))).Code);
+        center.RecordAgentTouch(legacy.AppIdentity, iface, "bk_test");
+        var usage = await center.AgentAccessSnapshotAsync();
+        Assert.Equal(1, Assert.Single(usage.Entries, e => e.Id == legacy.Id).UsedCount);
+        Assert.Equal(0, Assert.Single(usage.Entries, e => e.Id == bundled.Id).UsedCount);
+        Assert.Equal("DENIED", (await Assert.ThrowsAsync<HostError>(() =>
+            center.SetAgentAccessModeAsync(new(package, iface, "default", AppKey: legacy.AppKey)))).Code);
+        await center.SetAgentAccessModeAsync(new(package, iface, "manual", AppKey: legacy.AppKey));
+        await center.SetAgentContainerAccessAsync(new(package, "bk_test", "off", AppKey: legacy.AppKey));
+        Assert.Equal("bk_test", Assert.Single(center.BlockedAgentContainers(legacy.AppIdentity)));
+        Assert.Empty(center.BlockedAgentContainers(bundled.AppIdentity));
+        var snapshot = await center.SetAgentAccessModeAsync(new(package, iface, "off", AppKey: legacy.AppKey));
+        Assert.Equal("off", Assert.Single(snapshot.Entries, e => e.Id == legacy.Id).Mode);
+        Assert.True(Assert.Single(snapshot.Entries, e => e.Id == bundled.Id).EffectiveEnabled);
+        Assert.True(center.IsBundledDefaultReadAllowed(bundled.AppIdentity));
+    }
+
+    [Fact]
+    public async Task R98_PartialCleanupScopeNeverFallsBackToTurningEverythingOff()
+    {
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        var center = host.Center;
+        var board = Assert.Single((await center.AgentAccessSnapshotAsync()).Entries);
+        foreach (var scope in new AgentTurnOffUnusedInput[]
+        {
+            new(PackageId: " "), new(AppKey: board.AppKey), new(InterfaceId: board.InterfaceId),
+            new(PackageId: board.PackageId, InterfaceId: Admission.ResourceWriteInterface)
+        })
+            Assert.Equal("BAD_INPUT", (await Assert.ThrowsAsync<HostError>(() => center.TurnOffUnusedAgentAccessAsync(scope))).Code);
+        Assert.True(Assert.Single((await center.AgentAccessSnapshotAsync()).Entries).EffectiveEnabled);
+    }
+
+    [Fact]
+    public async Task R98_ContainerCleanupBlocksOnlyUnusedBoardsAndCanBeReversed()
+    {
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        var center = host.Center;
+        var board = Assert.Single((await center.AgentAccessSnapshotAsync()).Entries);
+        var opened = await center.OpenAsync(board.AppKey);
+        var page = center.AttendWiring(board.AppKey, opened.Generation, opened.Token, _ => { });
+        var created = await center.CallWorkerAsync(page, "createBoard", JsonSerializer.SerializeToElement(new { name = "记录" }));
+        var kept = await center.CallWorkerAsync(page, "createBoard", JsonSerializer.SerializeToElement(new { name = "手记" }));
+        center.LeaveWiring(page);
+        var id = created.GetProperty("board").GetProperty("id").GetString()!;
+        var usedId = kept.GetProperty("board").GetProperty("id").GetString()!;
+        center.RecordAgentTouch(board.AppIdentity, board.InterfaceId, usedId);
+        var result = await center.TurnOffUnusedAgentAccessAsync(new(7, board.PackageId, board.InterfaceId, board.AppKey));
+        var changed = Assert.Single(result.Entries);
+        Assert.True(changed.EffectiveEnabled);
+        Assert.True(Assert.Single(changed.Containers, c => c.Id == id).Blocked);
+        Assert.False(Assert.Single(changed.Containers, c => c.Id == usedId).Blocked);
+        Assert.Equal(id, Assert.Single(center.BlockedAgentContainers(board.AppIdentity)));
+        await center.SetAgentContainerAccessAsync(new(board.PackageId, id, "public", AppKey: board.AppKey));
+        Assert.Empty(center.BlockedAgentContainers(board.AppIdentity));
+    }
+
     [Fact]
     public async Task BundledAppsDefaultReadEnabledAndModeAndContainerAccessSyncWithWorkersAndPersist()
     {

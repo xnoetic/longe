@@ -5,7 +5,7 @@
 function buildTop() {
   byId('top').prepend(
     h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')),
-    h('button', { type: 'button', id: 'boardSensitivity', class: 'quiet localLockBtn', 'aria-pressed': 'false', on: { click: toggleBoardSensitivity } }, icon('unlock'), h('span', { class: 'word' }, '仅本机'))
+    h('button', { type: 'button', id: 'boardSensitivity', class: 'quiet localLockBtn', hidden: true, on: { click: toggleBoardSensitivity } })
   )
   const command = id => COMMANDS.find(one => one.id === id)
   const button = (id, picture) => iconButton(picture, command(id).name, () => command(id).run(), { id: `do-${id}`, 'data-tip': `${command(id).name}　${keyName(keysOf(command(id)))}` })
@@ -46,11 +46,16 @@ function showName() {
 }
 
 async function toggleBoardSensitivity() {
-  if (!app.id || app.closed) return
+  const lock = byId('boardSensitivity'), boardId = app.id
+  if (!boardId || app.closed || lock.disabled) return
+  lock.disabled = true
   const next = app.sensitivity === 'secret' ? 'public' : 'secret'
-  const answer = await attempt(() => ask('setSensitivity', { boardId: app.id, sensitivity: next }))
-  if (!answer?.board) return
+  const answer = await attempt(() => ask('setSensitivity', { boardId, sensitivity: next }))
+  lock.disabled = false
+  if (answer?.board?.id !== boardId) return
+  ++refreshSeq
   putRow(answer.board)
+  if (app.id !== boardId || app.closed) return
   app.sensitivity = answer.board.sensitivity === 'secret' ? 'secret' : 'public'
   showName()
   say(app.sensitivity === 'secret' ? '已设为仅本机，普通云端模型读不到这块白板。' : '已恢复常规密级，云端模型可以只读这块白板。')
@@ -427,10 +432,10 @@ async function attempt(work) {
   try { return await work() } catch (error) { say(inWords(error)); return null }
 }
 
-async function newBoard(name, board) {
+async function newBoard(name, board, source) {
   closePop(false)
   if (!await settled()) return say('这块白板还没存上，先不换。')
-  const row = await attempt(() => createBoard(cutName(name), board || emptyBoard()))
+  const row = await attempt(() => createBoard(cutName(name), board || emptyBoard(), source))
   if (row) await openBoard(row.id)
 }
 
@@ -448,7 +453,7 @@ function openBoards(at) {
     fill('')
     return [rows.length > 8 && h('input', { type: 'text', class: 'field', placeholder: '找一块白板', 'aria-label': '找一块白板', on: { input: event => fill(event.target.value.trim().toLowerCase()) } }), list, h('hr'),
       item('plus', '新建空白白板', () => newBoard(nextName())), item('gantt', '从项目计划开始', () => newBoard(freeName('项目计划'), planBoard())), item('show', '看看示例', () => newBoard(freeName('示例'), exampleBoard())), h('hr'),
-      !app.closed && item('edit', '改名', () => show(rename)), !app.closed && item('copy', '再来一份', () => newBoard(freeName(app.name, ' 副本'), app.board)), app.id && item('clock', '每日副本', () => showCopies()), app.id && app.boards.some(row => row.id === app.id) && item('trash', '删除这块白板', removeBoard),
+      !app.closed && item('edit', '改名', () => show(rename)), !app.closed && item('copy', '再来一份', () => newBoard(freeName(app.name, ' 副本'), app.board, copySource())), app.id && item('clock', '每日副本', () => showCopies()), app.id && app.boards.some(row => row.id === app.id) && item('trash', '删除这块白板', removeBoard),
       app.deleted.length > 0 && [h('hr'), item('restore', `最近删除 ${app.deleted.length}`, () => show(deleted))]]
   }
   const rename = () => {
@@ -525,7 +530,7 @@ function showConflict(code) {
   const done = async id => { letGo(notice); notice.hidden = true; Object.assign(saver, { dirty: false, problem: null }); await (id ? openBoard(id) : start()) }
   fillWith(notice, icon('warn'), h('span', null, gone ? '这块白板在别处删掉了，这里的改动没有地方存。' : '这块白板在别处改过，这里的改动还没存。'),
     h('button', { type: 'button', on: { click: () => done(gone ? null : app.id) } }, gone ? '不要这些改动' : '用那边的'),
-    h('button', { type: 'button', class: 'primary', on: { click: async () => { const row = await attempt(() => createBoard(freeName(app.name.replace(/（这里改的）( \d+)?$/, ''), '（这里改的）'), app.board)); if (row) await done(row.id) } } }, '把我这份另存为新白板'))
+    h('button', { type: 'button', class: 'primary', on: { click: async () => { const row = await attempt(() => createBoard(freeName(app.name.replace(/（这里改的）( \d+)?$/, ''), '（这里改的）'), app.board, copySource())); if (row) await done(row.id) } } }, '把我这份另存为新白板'))
   notice.hidden = false
 }
 

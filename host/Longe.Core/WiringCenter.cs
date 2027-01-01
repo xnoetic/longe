@@ -818,6 +818,10 @@ public sealed partial class ApplicationCenter
                 var hasWorker = slots.TryGetValue(providerKey,out var providerSlot) &&
                     providerSlot.Worker.Current(provider.Generation) != null;
                 var isBundled = Included(c.Provider) != null;
+                // R-98. A user can independently restore a wiring on the application page.
+                // It never undoes an explicit Agent read denial, including manual grants.
+                var mode = interfaceId == Admission.ResourceReadInterface
+                    ? ReadModeFor(isBundled ? PackageOf(c.Provider) : c.Provider, isBundled) : "on";
                 var provided = interfaceId == Admission.ResourceReadInterface && slots.TryGetValue(providerKey, out var capSlot)
                     ? capSlot.Service.Provided(interfaceId)
                     : null;
@@ -836,14 +840,14 @@ public sealed partial class ApplicationCenter
                     Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
                         c.Digest + ":" + c.Serial.ToString(System.Globalization.CultureInfo.InvariantCulture)))),
                     c.Interface,
-                    Refusal(status,provider),
-                    status == WiringStatus.Usable,
+                    mode == "off" ? "WIRING_MISSING" : Refusal(status,provider),
+                    mode != "off" && status == WiringStatus.Usable,
                     provider.Up,
                     hasWorker,
                     isBundled,
                     supportsSearch,
                     supportsRange,
-                    interfaceId == Admission.ResourceReadInterface && isBundled && status == WiringStatus.Usable && IsBundledDefaultReadAllowed(c.Provider)));
+                    mode == "default" && isBundled && status == WiringStatus.Usable));
             }
             list.Sort(CompareResourceProviders);
             return list.ToArray();

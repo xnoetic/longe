@@ -49,7 +49,7 @@
 | A-43 | 未授权容器与不存在/远端不可见容器的读、搜、探测存在性返回完全不可区分的 `(MISSING)`，未授权时不调用提供方、不泄露提供方是否启动。 | `ResourceGrantFormalVectorTests` + `ResourceGrantTests` + `ShiyeResourceTests` |
 | A-44 | 拾页 300,000 字长笔记（含 CJK 扩展区代理对汉字）可按词搜索（单次最多 20 条 + `nextCursor` 续取）并按 Unicode 码点左闭右开分段完整读完，切口不断裂扩展区汉字，拼接全文摘要与整条内容摘要一致。 | `ShiyeWorkerMigrationTests` + `ResourceGrantTests` |
 | A-45 | 分段读取中途条目内容变更导致整条摘要变化时，后续分段立即被拒（`DIGEST_CHANGED`），绝不把两版内容拼在一起。 | `ResourceGrantFormalVectorTests` + `ResourceGrantTests` |
-| A-46 | 搜索与分段读答复带密级（公开 `Public`、受限 `Confidential`、缺省按 `Secret`）并在交付模型前核对外发授权；出处指针由 Longe 按已授权容器与返回范围拼接，忽略提供方自写指针；提供方未启动答复 `PROVIDER_STOPPED`；撤权后迟到结果不交付；停用再启用须重授权。 | `ResourceGrantTests` + `ShiyeResourceTests` |
+| A-46 | 搜索与分段读答复带密级（公开 `Public`、受限 `Confidential`、缺省按 `Secret`）并在交付模型前核对外发授权；出处指针由 Longe 按已授权容器与返回范围拼接，忽略提供方自写指针；提供方未启动答复 `PROVIDER_STOPPED`；撤权后迟到结果不交付；停用再启用须重授权。已锁定的笔记本直接复制成书稿时保留「仅本机」。切换书稿、重开和调整权限后，页面显示与保存的密级一致。 | `ResourceGrantTests` + `ShiyeResourceTests` |
 | A-47 | 灯下最小阅读应用与假服务接入 `longe.resource.read@1`（含搜索、分段读、跳转原段与远端不可见变 `(MISSING)`）。 | 待 `#334` 合并后于 `#336` 第 2 个 PR 实现并验收（当前未验证） |
 | A-48 | 书稿语义包（`T-19..T-22`、`F-10`、`S-23..S-26`、`R-16..R-18`、`A-48..A-54`）定稿，`Formal.ManuscriptProvenance` Lean 模型、公理审计（零 `sorry`）、确定性向量生成与 C#（`Longe.Shiye.Worker`）+ JS（`apps/shiye/provenance.js`）双端全量向量回放一致。 | `formal/gate/formal-gate.sh` + `ManuscriptProvenanceFormalVectorTests` + `tests/shiye-provenance.test.mjs` |
 | A-49 | 书稿与笔记本并列存储（书名、署名、简介、封面配色、有序分卷、每卷正文与 `lastPublished` 占位，不留每次差异历史）；从笔记本生成独立书稿副本后修改书稿，原笔记本逐字不变；R-43 导出包含书稿文件与人可读全文。 | `ShiyeManuscriptTests` + `tests/browser/manuscript.test.mjs` |

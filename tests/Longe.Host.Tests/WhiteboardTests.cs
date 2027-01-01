@@ -303,6 +303,26 @@ public sealed class WhiteboardTests : IDisposable
         }
     }
 
+    // R-4, R-10: a restored copy must respect the lock at both snapshot and restore time.
+    [Theory]
+    [InlineData("secret", "public", "secret")]
+    [InlineData("public", "secret", "secret")]
+    [InlineData("public", "public", "public")]
+    public async Task RestoredCopyKeepsStricterLock(string previous, string current, string expected)
+    {
+        await using var host = await StartHostAsync();
+        var page = await OpenBoardPageAsync(host.Center);
+        var boardId = await CreateBoardAsync(host.Center, page, "副本");
+        const string day = "2026-12-29";
+        AssertNotRefused(await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = previous }));
+        WriteCopyFile(boardId, day);
+        AssertNotRefused(await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = current }));
+        var copied = await AskAsync(host.Center, page, "copyBoard", new { boardId, day, name = "恢复" });
+        AssertNotRefused(copied);
+        Assert.Equal(expected, copied.GetProperty("board").GetProperty("sensitivity").GetString());
+        host.Center.LeaveWiring(page);
+    }
+
     // R-4.
     [Fact]
     public async Task DailyCopyIsTakenBeforeFirstChangeOnNewDayRestoresToNewBoardAndKeepsSeven()

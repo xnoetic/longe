@@ -116,7 +116,7 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   const panel = page.locator('#agentAccessPanel')
   await panel.waitFor({ state: 'visible' })
   await panel.locator('svg.aaSvg').waitFor({ state: 'visible', timeout: 15000 })
-  await panel.getByText('Agent 能碰什么').waitFor()
+  await panel.getByText('Agent 权限').waitFor()
 
   // Select 思维白板 read entry and verify 白板 1 is listed as 本机 (secret) synced from Whiteboard!
   const wbRow = panel.locator('.aaRow[data-entry-id="ai.longe.whiteboard:longe.resource.read@1"]')
@@ -152,7 +152,26 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   await panel.locator('button[data-aa-days="7"]').click()
   await panel.locator('button[data-aa-days="7"][aria-pressed="true"]').waitFor()
   await panel.locator('button[data-aa-days="30"]').click()
-  await panel.locator('button[data-aa-days="30"][aria-pressed="true"]').waitFor()
+  await panel.locator('button[data-aa-days="30"][aria-pressed="true"]:enabled').waitFor()
+
+  // R-98. Updating a control must not send keyboard focus back to the start of Settings.
+  const ninety = panel.locator('button[data-aa-days="90"]')
+  await ninety.focus()
+  await page.keyboard.press('Enter')
+  await panel.locator('button[data-aa-days="90"][aria-pressed="true"]:enabled').waitFor()
+  assert.ok(await ninety.evaluate(el => el === document.activeElement))
+  await panel.locator('button[data-aa-days="30"]').click()
+  await panel.locator('button[data-aa-days="30"][aria-pressed="true"]:enabled').waitFor()
+
+  // R-98. Compact and standard desktop settings must keep the list and controls reachable.
+  for (const [width, height] of [[1024, 768], [702, 587]]) {
+    await page.setViewportSize({ width, height })
+    await panel.locator('button[data-aa-mode="manual"]').scrollIntoViewIfNeeded()
+    assert.deepEqual(await panel.evaluate(root => [...root.querySelectorAll('.aaCard,.aaBody,.aaModeSeg,.aaContainerRow')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)), [])
+    await page.screenshot({ path: join(report, 'agent-access-' + width + '.png') })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
 
   // Click 六辔 Agent node in SVG diagram -> isolated inspector renders.
   await panel.locator('.aaNodeChip[aria-label="Agent：六辔 Agent"]').click()
@@ -171,6 +190,8 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   // Close settings and verify Whiteboard top-bar button synced back to 云端可读!
   await page.locator('#settingsBack').click()
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+  // A-7. An open board reflects the new policy without losing the editor by reloading it.
+  await frame.locator('#boardSensitivity[aria-pressed="false"]').waitFor({ timeout: 10000 })
   await page.reload()
   await page.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
   await wbTile.click()

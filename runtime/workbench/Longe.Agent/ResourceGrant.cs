@@ -120,6 +120,8 @@ public interface IExternalResourceBridge
         throw new DeskError("WIRING_MISSING");
     bool IsBundledDefaultReadEnabled(string appIdentity) => true;
     bool IsContainerBlocked(string appIdentity, string containerId) => false;
+    // R-67. Independent of content edits: advancing this invalidates in-flight policy decisions.
+    long AgentReadRevision(string appIdentity) => 0;
     void RecordAppTouch(string appIdentity, string interfaceId, string? containerId = null) { }
 }
 

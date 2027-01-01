@@ -686,6 +686,8 @@ internal sealed partial class ShiyeStore
                 Summary = NormalizeSummary(rawSummary),
                 CoverColor = coverColor,
                 SourceBookId = book.Id,
+                // D-130 / R-4, R-16. A copy starts with the notebook's lock and is independent afterwards.
+                Sensitivity = NormalizeSensitivity(book.Sensitivity),
                 CreatedAt = ts,
                 UpdatedAt = ts,
                 Volumes = volumes,

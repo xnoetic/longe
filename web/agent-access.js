@@ -72,14 +72,27 @@ function formatRelative(iso) {
   return `${Math.floor(days / 30)} 个月前`
 }
 
+function appLabel(entry) {
+  return entry.isBundled ? entry.appName : entry.appName + ' · ' + (entry.publisher || entry.appKey).slice(0, 8)
+}
+
+function unavailableLabel(entry) {
+  if (entry.appState !== 'active') return '已停用'
+  if (entry.wiringStatus === 'reconfirm') return '待确认'
+  if (entry.wiringStatus === 'stopped') return '暂不可用'
+  return '已关'
+}
+
 function describeSource(entry) {
   if (!entry.effectiveEnabled) {
     if (entry.appState !== 'active') return '应用当前已停用，Agent 无法访问'
-    return '已关闭，Agent 看不到也无法调用这项权限'
+    if (entry.wiringStatus === 'reconfirm') return '接线已变化，请在应用管理中重新确认。'
+    if (entry.wiringStatus === 'stopped') return '暂时无法连接应用，请在应用管理中查看运行状态。'
+    return '已关闭，Agent 无法使用这项权限。'
   }
   if (entry.grantSource === 'bundled_default') {
     if (entry.interfaceId === 'longe.resource.read@1') {
-      return '随附应用默认开放 · 云端模型仅可读「云端可读」项，「仅本机」项仅本机模型可读'
+      return '默认允许读取。云端模型会跳过标为「仅本机」的内容。'
     }
     if (entry.interfaceId === 'longe.calendar.reminder@1') {
       return '随附应用默认开放 · Agent 只能提交待确认提醒，不会直接改日程'
@@ -91,19 +104,19 @@ function describeSource(entry) {
   }
   if (entry.grantSource === 'per_session') {
     return entry.isBundled
-      ? '已切为按会话单次授权 · 每次读取须在会话中点「+ → 授权外部资料」单独放行'
+      ? '需在会话中点「授权外部资料」，选择这次允许读取的内容。'
       : '第三方应用仅支持按会话单次授权，不提供默认读取'
   }
-  return '已通过手动接线开放 · 每次受控操作均遵循宿主边界'
+  return '已在应用管理中接线。'
 }
 
 function headlineFor(entry) {
   const verb = entry.effectiveEnabled ? '可' : '不可'
-  return `${entry.agentName} ${verb}${entry.capabilityLabel} ${entry.appName}`
+  return `${entry.agentName} ${verb}${entry.capabilityLabel} ${appLabel(entry)}`
 }
 
 function unusedMetric(entry) {
-  if (!entry.effectiveEnabled) return { text: '已关', cls: 'is-off' }
+  if (!entry.effectiveEnabled) return { text: unavailableLabel(entry), cls: 'is-off' }
   if (entry.supportsContainers && entry.containerCount > 0) {
     const unusedOpen = entry.containers.filter(c => !c.blocked && c.usedCount === 0).length
     if (entry.usedCount > 0 && unusedOpen === 0) return { text: '✓', cls: 'is-used' }
@@ -184,6 +197,7 @@ export function mountAgentAccess({
   let selectedIsolatedAgent = null
   let hoveredId = null
   let busy = false
+  let refreshing = false
   let notice = ''
   let noticeError = false
   let epoch = 0
@@ -207,9 +221,10 @@ export function mountAgentAccess({
   }
 
   async function load(nextDays = days, { keepNotice = false, silent = false } = {}) {
-    if (silent && busy) return
+    if (silent && (busy || refreshing)) return
+    if (silent) refreshing = true
+    const previous = snapshot
     const myEpoch = ++epoch
-    days = nextDays
     if (!keepNotice) {
       notice = ''
       noticeError = false
@@ -219,8 +234,10 @@ export function mountAgentAccess({
       render()
     }
     try {
-      const data = await getSnapshot(days)
+      const data = await getSnapshot(nextDays)
       if (destroyed || myEpoch !== epoch) return
+      if (silent && JSON.stringify(snapshot) === JSON.stringify(data)) return
+      days = data.days
       snapshot = data
       ensureSelection(data)
     } catch (err) {
@@ -230,9 +247,10 @@ export function mountAgentAccess({
         noticeError = true
       }
     } finally {
+      if (silent) refreshing = false
       if (!destroyed && myEpoch === epoch) {
         if (!silent) busy = false
-        render()
+        if (!silent || snapshot !== previous) render()
       }
     }
   }
@@ -246,6 +264,8 @@ export function mountAgentAccess({
     render()
     try {
       const data = await work()
+      // The panel may have closed while the host was writing. Editors still need the change.
+      onChanged?.()
       if (destroyed || myEpoch !== epoch) return
       snapshot = data
       ensureSelection(data)
@@ -253,7 +273,6 @@ export function mountAgentAccess({
         notice = okNotice
         noticeError = false
       }
-      onChanged?.()
     } catch (err) {
       if (destroyed || myEpoch !== epoch) return
       const code = err?.code || ''
@@ -316,10 +335,10 @@ export function mountAgentAccess({
 
     const appMap = new Map()
     for (const e of entries) {
-      if (!appMap.has(e.packageId)) {
-        appMap.set(e.packageId, { id: e.packageId, label: e.appName, weight: 0 })
+      if (!appMap.has(e.appKey)) {
+        appMap.set(e.appKey, { id: e.appKey, label: appLabel(e), weight: 0 })
       }
-      appMap.get(e.packageId).weight += Math.max(1, e.containerCount > 0 ? Math.min(3, 1 + e.containerCount * 0.25) : 1)
+      appMap.get(e.appKey).weight += Math.max(1, e.containerCount > 0 ? Math.min(3, 1 + e.containerCount * 0.25) : 1)
     }
     const appNodes = layoutColumn([...appMap.values()], yTop, yBot, 10)
 
@@ -366,14 +385,14 @@ export function mountAgentAccess({
 
     const sSlots = allocateSlots(enabledEntries, e => e.grantSource, nodeLookup.source)
     const aSlots = allocateSlots(enabledEntries, e => e.agentId, nodeLookup.agent)
-    const pSlots = allocateSlots(enabledEntries, e => e.packageId, nodeLookup.app)
+    const pSlots = allocateSlots(enabledEntries, e => e.appKey, nodeLookup.app)
     const cSlots = allocateSlots(enabledEntries, e => e.capabilityKind, nodeLookup.cap)
 
     const svg = svgEl('svg', {
       class: 'aaSvg drawing',
       viewBox: `0 0 ${W} ${H}`,
       preserveAspectRatio: 'xMidYMid meet',
-      role: 'img',
+      role: 'group',
       'aria-label': 'Agent 权限流向图'
     })
 
@@ -424,7 +443,7 @@ export function mountAgentAccess({
         const isActiveNode = activeEntry && (
           (colKind === 'source' && activeEntry.grantSource === n.id) ||
           (colKind === 'agent' && activeEntry.agentId === n.id) ||
-          (colKind === 'app' && activeEntry.packageId === n.id) ||
+          (colKind === 'app' && activeEntry.appKey === n.id) ||
           (colKind === 'cap' && activeEntry.capabilityKind === n.id)
         )
         const isIsoActive = colKind === 'agent' && selectedIsolatedAgent && selectedIsolatedAgent.id === n.id
@@ -535,7 +554,7 @@ export function mountAgentAccess({
         // Selected entry is turned off: draw subtle dashed line so user sees the disconnected path
         const n0 = nodeLookup.source[activeEntry.grantSource]
         const n1 = nodeLookup.agent[activeEntry.agentId]
-        const n2 = nodeLookup.app[activeEntry.packageId]
+        const n2 = nodeLookup.app[activeEntry.appKey]
         const n3 = nodeLookup.cap[activeEntry.capabilityKind]
         if (n0 && n1 && n2 && n3) {
           const pairs = [
@@ -558,7 +577,7 @@ export function mountAgentAccess({
         const isActiveNode = activeEntry && (
           (colKind === 'source' && activeEntry.grantSource === n.id) ||
           (colKind === 'agent' && activeEntry.agentId === n.id) ||
-          (colKind === 'app' && activeEntry.packageId === n.id) ||
+          (colKind === 'app' && activeEntry.appKey === n.id) ||
           (colKind === 'cap' && activeEntry.capabilityKind === n.id)
         )
         const isIsoActive = colKind === 'agent' && selectedIsolatedAgent && selectedIsolatedAgent.id === n.id
@@ -575,6 +594,7 @@ export function mountAgentAccess({
           class: 'aaNodeChip' + (isActiveNode || isIsoActive ? ' is-active' : ' is-muted') + (n.isolated ? ' is-isolated' : ''),
           role: 'button',
           tabindex: '0',
+          'data-node': colKind + '-' + n.id,
           'aria-label': `${col.title}：${n.label}`
         })
         g.append(svgEl('rect', {
@@ -636,7 +656,7 @@ export function mountAgentAccess({
     selectedIsolatedAgent = null
     const matches = (snapshot.entries || []).filter(e =>
       (colKind === 'source' && e.grantSource === nodeId) ||
-      (colKind === 'app' && e.packageId === nodeId) ||
+      (colKind === 'app' && e.appKey === nodeId) ||
       (colKind === 'cap' && e.capabilityKind === nodeId)
     )
     if (!matches.length) return
@@ -701,8 +721,8 @@ export function mountAgentAccess({
     const k1 = node('div', null, 'aaKpi')
     const k1Val = entry.supportsContainers
       ? String(entry.effectiveEnabled ? entry.allowedContainerCount : 0)
-      : (entry.effectiveEnabled ? '已开' : '已关')
-    const k1Lab = entry.supportsContainers ? '可访问容器' : '当前状态'
+      : (entry.effectiveEnabled ? '已开' : unavailableLabel(entry))
+    const k1Lab = entry.supportsContainers ? '可访问项' : '当前状态'
     k1.append(node('span', k1Val, 'aaKpiValue'), node('span', k1Lab, 'aaKpiLabel'))
 
     const k2 = node('div', null, 'aaKpi')
@@ -736,11 +756,12 @@ export function mountAgentAccess({
       btn.type = 'button'
       const active = entry.mode === opt.value
       btn.setAttribute('aria-pressed', String(active))
-      btn.disabled = busy || entry.appState !== 'active'
+      btn.disabled = busy || entry.appState !== 'active' ||
+        (opt.value !== 'off' && ['reconfirm', 'stopped'].includes(entry.wiringStatus))
       btn.dataset.aaMode = opt.value
       btn.onclick = () => {
         if (active || busy) return
-        mutate(() => setMode({ packageId: entry.packageId, interfaceId: entry.interfaceId, mode: opt.value, days }))
+        mutate(() => setMode({ appKey: entry.appKey, packageId: entry.packageId, interfaceId: entry.interfaceId, mode: opt.value, days }))
       }
       modeSeg.append(btn)
     }
@@ -768,7 +789,7 @@ export function mountAgentAccess({
       if (!entry.containers.length) {
         const emptyBox = node('div', null, 'aaInfoBox')
         emptyBox.append(
-          node('strong', '暂无可列出的容器'),
+          node('strong', '暂无可显示的内容'),
           node('p', entry.effectiveEnabled
             ? '新建白板、笔记或日志后会自动出现在这里，你可以逐项设置「云端可读」「仅本机」或「关闭」。'
             : '重新开启权限后即可在此查看并逐项控制容器访问。')
@@ -810,7 +831,7 @@ export function mountAgentAccess({
             b.dataset.aaAccess = ch.value
             b.onclick = () => {
               if (isNow || busy) return
-              mutate(() => setContainer({ packageId: entry.packageId, containerId: c.id, access: ch.value, days }))
+              mutate(() => setContainer({ appKey: entry.appKey, packageId: entry.packageId, containerId: c.id, access: ch.value, days }))
             }
             mini.append(b)
           }
@@ -853,26 +874,29 @@ export function mountAgentAccess({
       : 0
 
     let footBtn
-    if (!entry.effectiveEnabled) {
+    if (!entry.effectiveEnabled && (entry.appState !== 'active' || ['stopped', 'reconfirm'].includes(entry.wiringStatus))) {
+      footBtn = node('button', '前往应用管理', 'secondary')
+      footBtn.onclick = openApps
+    } else if (!entry.effectiveEnabled) {
       const restoreMode = entry.supportsModeChoice ? 'default' : (entry.interfaceId === 'longe.resource.read@1' ? 'manual' : 'on')
       footBtn = node('button', '重新开启此权限', 'primary')
       footBtn.disabled = busy || entry.appState !== 'active'
       footBtn.onclick = () => mutate(
-        () => setMode({ packageId: entry.packageId, interfaceId: entry.interfaceId, mode: restoreMode, days }),
+        () => setMode({ appKey: entry.appKey, packageId: entry.packageId, interfaceId: entry.interfaceId, mode: restoreMode, days }),
         `已重新开启「${entry.appName} · ${entry.capabilityLabel}」。`
       )
     } else if (unusedContainers > 0) {
       footBtn = node('button', `关闭本应用未用项（${unusedContainers}）`, 'secondary')
       footBtn.disabled = busy
       footBtn.onclick = () => mutate(
-        () => turnOffUnused({ days, packageId: entry.packageId, interfaceId: entry.interfaceId }),
-        `已关闭「${entry.appName}」近 ${days} 天未使用的 ${unusedContainers} 项容器。`
+        () => turnOffUnused({ days, appKey: entry.appKey, packageId: entry.packageId, interfaceId: entry.interfaceId }),
+        `已按近 ${days} 天的使用记录更新「${entry.appName}」的读取权限。`
       )
     } else {
       footBtn = node('button', '关闭此权限', 'secondary')
       footBtn.disabled = busy
       footBtn.onclick = () => mutate(
-        () => setMode({ packageId: entry.packageId, interfaceId: entry.interfaceId, mode: 'off', days }),
+        () => setMode({ appKey: entry.appKey, packageId: entry.packageId, interfaceId: entry.interfaceId, mode: 'off', days }),
         `已关闭「${entry.appName} · ${entry.capabilityLabel}」。`
       )
     }
@@ -883,17 +907,44 @@ export function mountAgentAccess({
     return col
   }
 
+  // Keep tab position through host refreshes, including a disabled control during a mutation.
+  let pendingFocus = null
+  function focusKey(el) {
+    const d = el.dataset
+    if (d.aaAccess) return 'access-' + el.closest('.aaContainerRow').dataset.containerId + '-' + d.aaAccess
+    return d.entryId || d.aaMode || d.aaDays || d.node || el.id || el.getAttribute('aria-label') || el.textContent
+  }
+
   function render() {
     if (destroyed) return
+    const active = document.activeElement
+    const owned = root.contains(active)
+    const key = owned ? focusKey(active) : (active === document.body ? pendingFocus : null)
+    const scroll = ['.aaCard', '.aaListScroll', '.aaContainerList'].map(selector => [selector, root.querySelector(selector)?.scrollTop])
+    renderCard()
+    root.setAttribute('aria-busy', String(busy))
+    for (const [selector, top] of scroll) {
+      const el = root.querySelector(selector)
+      if (el && top) el.scrollTop = top
+    }
+    pendingFocus = busy ? key : null
+    if (!busy && key) {
+      const target = [...root.querySelectorAll('button, .aaNodeChip')].find(el => focusKey(el) === key)
+      if (target && !target.disabled) target.focus({ preventScroll: true })
+      else root.querySelector('.aaRow.is-selected')?.focus({ preventScroll: true })
+    }
+  }
+
+  function renderCard() {
     const card = node('div', null, 'aaCard')
 
     // Header
     const header = node('header', null, 'aaHeader')
     const left = node('div', null, 'aaHeaderLeft')
     const titleRow = node('div', null, 'aaTitleRow')
-    titleRow.append(node('h2', 'Agent 能碰什么'))
+    titleRow.append(node('h2', 'Agent 权限'))
     if (snapshot) {
-      const pillText = snapshot.unusedCount > 0 ? `${snapshot.unusedCount} 项未用` : '均已使用'
+      const pillText = snapshot.allowedCount === 0 ? '暂无已启用权限' : snapshot.unusedCount > 0 ? `${snapshot.unusedCount} 项未用` : '均已使用'
       const pill = node('span', pillText, 'aaUnusedPill' + (snapshot.unusedCount === 0 ? ' is-clean' : ''))
       titleRow.append(pill)
     }
@@ -908,7 +959,9 @@ export function mountAgentAccess({
       }
       addStat(snapshot.allowedCount, '项允许')
       addStat(snapshot.usedCount, `次使用（近 ${snapshot.days} 天）`)
-      addStat(snapshot.turnedOffCount, '项已关')
+      const unavailable = snapshot.entries.filter(e => !e.effectiveEnabled && unavailableLabel(e) !== '已关').length
+      addStat(snapshot.turnedOffCount - unavailable, '项已关')
+      if (unavailable) addStat(unavailable, '项不可用')
     } else {
       stats.append(node('span', busy ? '正在读取各应用权限与使用记录…' : '暂无权限数据'))
     }
@@ -965,7 +1018,7 @@ export function mountAgentAccess({
       const empty = node('div', null, 'aaEmpty')
       empty.append(
         node('h3', busy ? '正在载入 Agent 权限视图…' : '未能读取权限数据'),
-        node('p', busy ? '正在从宿主汇总随附应用、已接线接口及容器密级。' : '请点击右上角刷新重试。')
+        node('p', busy ? '正在读取应用和使用记录。' : '请点击右上角刷新重试。')
       )
       card.append(empty)
       root.replaceChildren(card)
@@ -996,7 +1049,7 @@ export function mountAgentAccess({
     const listCol = node('section', null, 'aaListCol')
     listCol.setAttribute('aria-label', '应用权限列表')
     const listHead = node('div', null, 'aaColHead')
-    listHead.append(node('span', '值得留意'), node('span', '未用 / 状态'))
+    listHead.append(node('span', '应用权限'), node('span', '未用 / 状态'))
     listCol.append(listHead)
 
     const listScroll = node('div', null, 'aaListScroll')
@@ -1016,7 +1069,7 @@ export function mountAgentAccess({
       label.append(
         node('span', entry.capabilityLabel, 'aaRowCap'),
         node('span', '·', 'aaRowSep'),
-        node('span', entry.appName)
+        node('span', appLabel(entry))
       )
 
       const metric = unusedMetric(entry)

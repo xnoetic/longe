@@ -10,7 +10,7 @@
 | A-4 | S-4，R-6 | 当日同时存在普通会话与无痕会话时，`/api/calendar/footprint` 与日历足迹区仅显示普通会话和当日记忆，无痕会话零泄露；点「生成今日草稿」本地填入编辑区且不自动保存或发模型。 | `CalendarHostTests` + `tests/browser/calendar.test.mjs` |
 | A-5 | S-5，R-4 | 在 2027-01-01 日志中点击「记入记忆」，经宿主受信弹窗确认后写入桌面统一记忆库，相对时间「明天」锚定为 `2027-01-02`，日历对应条目展示「已入记忆」印记；拒绝非随附或未点击伪造请求。 | `CalendarHostTests` + `tests/browser/calendar.test.mjs` |
 | A-6 | S-6，R-4 | 点击「请 Agent 提炼记忆」经受信弹窗确认后仅在工作台预填草稿不自动发送；模型调用 `propose_memory` 落入待确认队列，未经人点确认不参与召回。 | `tests/browser/calendar.test.mjs` |
-| A-7 | S-7，R-4 | 非无痕会话调用 `search_calendar_journal` 命中普通日志并返回 `<calendar_journal authoritative="false">` 围栏；单日开启「仅本机」锁（`secret`）后，外部云模型检索确定性跳过该日且只返回跳过计数、零正文泄露；无痕会话与停用/撤接线后拒收。 | `CalendarHostTests` + `Longe.Agent.Tests` |
+| A-7 | S-7，R-4 | 非无痕会话调用 `search_calendar_journal` 命中普通日志并返回 `<calendar_journal authoritative="false">` 围栏；单日开启「仅本机」锁（`secret`）后，外部云模型检索确定性跳过该日且只返回跳过计数、零正文泄露；无痕会话与停用/撤接线后拒收。按 D-130，切为仅单次授权后不再自动回查。关闭某月后，该月不占搜索名额，也不计作已用。 | `CalendarHostTests` + `Longe.Agent.Tests` |
 | A-8 | S-8，R-3 | 新建单次、每周、农历年重复提醒，切换完成状态与删除正常；导出 `.ics` 含有效 `VCALENDAR`/`VEVENT`；顶栏正确呈现今日到期与待收计数徽标。 | `CalendarHostTests` + `tests/browser/calendar.test.mjs` |
 | A-9 | S-9，R-5 | 非无痕会话中模型调用 `propose_calendar_reminder` 后落入日历「待收提醒」收件箱（`pending`）且工作台展示轻量确认卡；点「放进日历」或在日历点「收下」转为 `active`，点「忽略」物理删除；同 `dedupeKey` 幂等不重复；满 50 条返 `INBOX_FULL`；沙箱伪造 `autoAccept=true` 被拒；无痕会话禁用工具。 | `CalendarHostTests` + `tests/browser/calendar.test.mjs` |
 | A-10 | R-1、R-7 | 随附签名验证 `dotnet run --project build/PrepareBundledApp` 通过，包体 ≤ 512 KiB；存储暂停时写入类操作返 `STORAGE_PAUSED`，读取与忽略待收照常。 | `PrepareBundledApp` + `CalendarHostTests` |

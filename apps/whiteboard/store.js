@@ -95,7 +95,13 @@ function takeState(state) {
 }
 const putRow = row => { app.boards = app.boards.some(one => one.id === row.id) ? app.boards.map(one => one.id === row.id ? row : one) : [...app.boards, row] }
 
-const createBoard = (name, board) => send('createBoard', { name }, encoder.encode(JSON.stringify(withHeights(board)))).then(answer => { putRow(answer.board); return answer.board })
+// R-10. Copying the current board or saving a conflicting draft as a new board keeps its lock.
+const copySource = () => ({ sourceBoardId: app.id, localOnly: app.sensitivity === 'secret' })
+async function createBoard(name, board, source = {}) {
+  const answer = await send('createBoard', { name, ...source }, encoder.encode(JSON.stringify(withHeights(board))))
+  putRow(answer.board)
+  return answer.board
+}
 // 高度跟着存下来，后台程序才知道一项内容的中心落在哪个分区。
 const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: Math.round(heights.get(card.id) || card.h || 0) })) })
 
@@ -236,17 +242,26 @@ async function start() {
   }
 }
 
-// 切回这个窗口时看一眼别处有没有改过。这里有没存的就不动，存的时候自然会发现。
-async function refresh() {
-  if (!app.id || saver.dirty || saver.running) return
-  try { takeState(await ask('state')) } catch { return }
+// R-10. 切回窗口、从设置改锁时，哪怕画布有草稿也要刷新锁。未保存的内容保持原样。
+let refreshSeq = 0
+async function refresh({ locksOnly = false } = {}) {
+  if (!app.id) return
+  const seq = ++refreshSeq
+  let state
+  try { state = await ask('state') } catch { return }
+  if (seq !== refreshSeq) return
+  takeState(state)
   const row = app.boards.find(one => one.id === app.id)
-  if (saver.dirty || saver.running || editing) return
+  if (row && row.sensitivity !== app.sensitivity) {
+    app.sensitivity = row.sensitivity === 'secret' ? 'secret' : 'public'
+    showName()
+  }
+  if (locksOnly || saver.dirty || saver.running || editing) return
   if (!row) {
     say(`「${app.name}」在别处删掉了，可以从「最近删除」里放回来。`)
     app.boards.length ? await openBoard(app.boards[0].id) : await start()
   } else if (row.revision !== app.revision || app.closed) await openBoard(app.id, { quiet: true })
-  else if (row.name !== app.name || (row.sensitivity || 'public') !== app.sensitivity) { app.name = row.name; app.sensitivity = row.sensitivity === 'secret' ? 'secret' : 'public'; showName() }
+  else if (row.name !== app.name) { app.name = row.name; showName() }
 }
 
 // ---- 图片和文件 ----

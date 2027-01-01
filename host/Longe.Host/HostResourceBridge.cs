@@ -24,6 +24,8 @@ internal sealed class HostResourceBridge(ApplicationCenter center, string userKe
 
     public bool IsContainerBlocked(string appIdentity, string containerId) => center.IsContainerBlocked(appIdentity, containerId);
 
+    public long AgentReadRevision(string appIdentity) => center.AgentReadRevision(appIdentity);
+
     public void RecordAppTouch(string appIdentity, string interfaceId, string? containerId = null) =>
         center.RecordAgentTouch(appIdentity, interfaceId, containerId);
 

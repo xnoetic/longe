@@ -61,6 +61,8 @@
 
 ### Workbench / Agent
 
+- [393-agent-access.md](393-agent-access.md) — 关闭读取后，旧授权和日历回查仍可读到内容（PR #393）
+
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）

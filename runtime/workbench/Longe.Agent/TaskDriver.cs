@@ -111,6 +111,7 @@ public sealed partial class AgentDesk
         internal readonly ExternalToolCapability? BoundTypesetResource=snapshot.ExternalTools?.FirstOrDefault(t=>t.ToolId==ManuscriptTypesetTool.ToolName);
         internal readonly ExternalToolCapability[]? BoundResources=snapshot.ExternalTools is { Length:>0 } ext ? ext : null;
         internal bool ResourceConsumed;
+        internal long? ResourceReadRevision;
         internal bool ResourceStoppedNotified;
         internal string? ActiveResourceTurnGrantId;
         internal int TurnTypesetCount;
@@ -150,9 +151,10 @@ public sealed partial class AgentDesk
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
-        internal readonly bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
-        internal readonly bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
-        internal readonly ExternalResourceProvider[] BundledReadApps=bundledReadApps ?? [];
+        internal bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
+        internal bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
+        internal ExternalResourceProvider[] BundledReadApps=bundledReadApps ?? [];
+        internal readonly Dictionary<ExternalResourceProvider, AppReadBinding> AppReads = new();
         internal int TurnCalendarReminderProposals;
         // D-108, R-9 (#273): spans the entire task including post-#64 checkpoint continuation and Full access mode.
         internal readonly Longe.Agent.Core.RepeatedCallGuard RepeatedCalls=
@@ -1052,6 +1054,12 @@ public sealed partial class AgentDesk
         job.Executor=="longe" && job.Case==null && job.Stage!=Stage.Propose &&
         job.Model.Profile.Dialogue && turn is {Tools.Length:>0};
 
+    // #63 / R-67. Admission and model handovers must agree with the actual tool catalogue in BuildTurn.
+    private RuntimeCapabilitySnapshot RefreshSnapshot(Job job) =>
+        ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
+            job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
+            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.BundledReadApps);
+
     private bool ApplyHandover(Job job)
     {
         if ((job.Model as GroupTask)?.TakeNotice() is not { } handover) return false;
@@ -1059,8 +1067,8 @@ public sealed partial class AgentDesk
         for (var i=0;i<job.Messages.Count;i++)
             if (job.Messages[i].PrivateReasoning!=null)
                 job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
-        job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-            job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,job.OfferedResources,job.OffersWeb);
+        NarrowBundledReadProviders(job);
+        job.Snapshot=RefreshSnapshot(job);
         log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
         return true;
     }
@@ -1338,11 +1346,10 @@ public sealed partial class AgentDesk
                         ApplyHandover(job);
                         CheckResourceDelivery(job, allowStopped: job.ResourceStoppedNotified);
                         if (job.Web!=null) CheckWebConfiguration();
-                        if (job.Project!=null || job.BoundResource!=null || job.Web!=null)
+                        if (NarrowBundledReadProviders(job) || job.Project!=null || job.BoundResource!=null || job.Web!=null)
                         {
                             // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
-                            var refreshed=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,job.OfferedResources,job.OffersWeb);
+                            var refreshed=RefreshSnapshot(job);
                             if (refreshed.ToolCatalogDigest!=job.Snapshot.ToolCatalogDigest)
                                 job.Snapshot=refreshed;
                         }
@@ -1356,8 +1363,7 @@ public sealed partial class AgentDesk
                             var offeredBeforeProjection=job.OffersWeb;
                             RefreshMemoryForDispatch(job);
                             if (offeredBeforeProjection!=job.OffersWeb)
-                                job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                    job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,job.OfferedResources,job.OffersWeb);
+                                job.Snapshot=RefreshSnapshot(job);
                         }
                         CheckReferences(job);
                         // R-3, R-10, R-25, R-51, D-109 (#278). Deliver queued steering inputs ONLY at a verified

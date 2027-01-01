@@ -241,13 +241,26 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   await press(page, shFrame.locator('#saveBtn'))
   await shFrame.locator('#status').getByText('已保存').waitFor()
 
-  // Click 「整理成书稿」 -> creates independent manuscript copy!
+  // D-130 / R-4, R-16. Copying a locked notebook must not make its contents public.
+  await press(page, shFrame.locator('#bookSensitivityBtn'))
+  await shFrame.locator('#bookSensitivityBtn[aria-pressed="true"]').waitFor()
   await press(page, shFrame.locator('#copyBookToManuscriptBtn'))
   await shFrame.locator('#msIdTag').waitFor({ state: 'visible' })
   const msId = (await shFrame.locator('#msIdTag').innerText()).trim()
   assert.ok(msId.startsWith('ms_'))
   const vol1Id = (await shFrame.locator('#volumeIdTag').innerText()).trim()
   assert.ok(vol1Id.startsWith('vol_'))
+  const manuscriptLock = shFrame.locator('#msSensitivityBtn')
+  assert.equal(readDiskJson(msId + '.json').sensitivity, 'secret')
+  assert.equal(await manuscriptLock.getAttribute('aria-pressed'), 'true')
+  await press(page, shFrame.locator('#tabBooks'))
+  await shFrame.locator('#bookSensitivityBtn[aria-pressed="true"]').waitFor()
+  await press(page, shFrame.locator('#tabManuscripts'))
+  await shFrame.locator('#volumeIdTag').waitFor()
+  assert.equal(await manuscriptLock.getAttribute('aria-pressed'), 'true')
+  await press(page, manuscriptLock)
+  await shFrame.locator('#msSensitivityBtn[aria-pressed="false"]').waitFor()
+  assert.equal(readDiskJson(bookId + '.json').sensitivity, 'secret', 'unlocking the copy leaves the source locked')
 
   // Verify provenance-by-operation notice & zero-network/zero-model guard notice are visible!
   await shFrame.locator('#provenanceNotice').getByText('来源按操作记').waitFor()

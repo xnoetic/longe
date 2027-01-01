@@ -144,14 +144,26 @@ internal sealed partial class WhiteboardStore(string home)
             if (Receive(input, MaxBoardBytes, out var more) is not { } received) return more!;
             content = received;
         }
-        return new { board = Add(name, content) };
+        // R-3, R-10. A draft saved under a new name may come from a stale window. Use the
+        // stricter lock on the draft and the source as it stands when the last chunk arrives.
+        var sourceId = Text(input, "sourceBoardId");
+        var sensitivity = "public";
+        if (sourceId.Length > 0)
+        {
+            var source = files.Index.Boards.FirstOrDefault(entry => entry.Id == sourceId);
+            if (source == null || SensitivityOf(source) == "secret" || Flag(input, "localOnly")) sensitivity = "secret";
+        }
+        return new { board = Add(name, content, sensitivity) };
     }
 
     private object CopyBoard(JsonElement input)
     {
         var entry = files.Index.Boards.FirstOrDefault(entry => entry.Id == Text(input, "boardId")) ?? throw new Refused("missing");
         var day = Text(input, "day");
-        return new { board = Add(Name(input), day.Length > 0 ? files.ReadCopy(entry.Id, day).Content : Content(entry)) };
+        // R-2, R-4, R-10. An automatic backup or a restored daily copy keeps its original protection.
+        var copy = day.Length > 0 ? files.ReadCopy(entry.Id, day) : null;
+        var sensitivity = copy != null && SensitivityOf(copy.Entry) == "secret" ? "secret" : SensitivityOf(entry);
+        return new { board = Add(Name(input), copy?.Content ?? Content(entry), sensitivity) };
     }
 
     private object RenameBoard(JsonElement input)
@@ -234,12 +246,12 @@ internal sealed partial class WhiteboardStore(string home)
 
     // ---- What the operations share ----
 
-    private object Add(string name, byte[] content)
+    private object Add(string name, byte[] content, string sensitivity)
     {
         Room();
         var items = Check(content);
         var now = Stamp(DateTimeOffset.Now);
-        return Store(new() { Id = "b-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6)), Name = name, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = items }, content);
+        return Store(new() { Id = "b-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6)), Name = name, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = items, Sensitivity = sensitivity }, content);
     }
 
     /// <summary>The board first, then the index, then the copy to read. After a power cut in between the board counts.</summary>

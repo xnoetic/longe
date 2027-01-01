@@ -1460,6 +1460,8 @@ const settingsPage=createSettingsPage({
   setAgentContainerAccess:body=>api('agent-access/container',body),
   turnOffUnusedAgentAccess:body=>api('agent-access/turn-off-unused',body),
   onAgentAccessChanged:()=>{
+    notifyAgentAccessChanged()
+    changes.postMessage('agentAccess')
     homePage()?.port?.postMessage({selection:{action:'refresh'}})
     changes.postMessage('sessions')
     refresh().catch(report)
@@ -2525,7 +2527,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.calendarUpdated || data.reference) return deliver(data)
+            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -3663,6 +3665,17 @@ el('pagesMenu').addEventListener('toggle',() => {
 })
 // State changes require a fresh read, even if an earlier probe is in flight.
 function refresh() { return connection.refresh(true) }
+// R-98. Notify only the bundled editors that display local-only state. No container data crosses windows.
+function notifyAgentAccessChanged() {
+  for (const page of pages) {
+    if (page.expired || !page.port || !snapshot?.bundled?.some(b => b.key === page.key)) continue
+    const id = snapshot.applications.find(a => a.key === page.key)?.id
+    if (id === 'ai.longe.whiteboard' || id === 'ai.longe.shiye') page.port.postMessage({ agentAccessChanged: true })
+  }
+}
+changes.addEventListener('message', event => {
+  if (!connection.ended && event.data === 'agentAccess') notifyAgentAccessChanged()
+})
 function notifyWiringChanged() {
   for (const page of pages) {
     if (!page.expired && page.port && page.wiring) page.port.postMessage({ wiringChanged: true })

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 
 namespace Longe.Core;
@@ -67,34 +66,30 @@ public sealed record AgentAccessModeInput(
     string PackageId,
     string InterfaceId,
     string Mode,
-    int? Days = null);
+    int? Days = null,
+    string? AppKey = null);
 
 public sealed record AgentContainerAccessInput(
     string PackageId,
     string ContainerId,
     string Access,
-    int? Days = null);
+    int? Days = null,
+    string? AppKey = null);
 
 public sealed record AgentTurnOffUnusedInput(
     int? Days = null,
     string? PackageId = null,
-    string? InterfaceId = null);
+    string? InterfaceId = null,
+    string? AppKey = null);
 
-internal sealed class AgentTouchRecord
-{
-    public string PackageId { get; set; } = "";
-    public string InterfaceId { get; set; } = "";
-    public string? ContainerId { get; set; }
-    public string At { get; set; } = "";
-}
+internal sealed record AgentTouchRecord(string PackageId, string InterfaceId, string[] ContainerIds, DateTimeOffset At);
 
-internal sealed class AgentAccessDocument
-{
-    public int Schema { get; set; } = 1;
-    public Dictionary<string, string> ReadModes { get; set; } = new(StringComparer.Ordinal);
-    public List<string> BlockedContainers { get; set; } = [];
-    public List<AgentTouchRecord> Touches { get; set; } = [];
-}
+// R-98. Change only copies. Failed writes must not alter the live policy.
+internal sealed record AgentAccessDocument(
+    int Schema,
+    Dictionary<string, string> ReadModes,
+    HashSet<string> BlockedContainers,
+    List<AgentTouchRecord> Touches);
 
 internal sealed record WhiteboardSensitivityWire(string BoardId, string Sensitivity);
 internal sealed record ShiyeBookSensitivityWire(string BookId, string Sensitivity, long Revision);
@@ -104,10 +99,10 @@ public sealed partial class ApplicationCenter
 {
     private const int MaxAgentAccessTouches = 2000;
     private const int MaxAgentAccessRetentionDays = 90;
-    private const UnixFileMode AgentAccessFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private const string AgentAccessFile = "agent-access-v1.json";
     private readonly object agentAccessGate = new();
     private AgentAccessDocument? agentAccessDoc;
-    private string AgentAccessPath => Path.Combine(home, "agent-access-v1.json");
+    private bool agentAccessLoaded;
 
     private static readonly string[] AgentInterfaces =
     [
@@ -117,57 +112,40 @@ public sealed partial class ApplicationCenter
         LibraryInterface
     ];
 
-    private AgentAccessDocument ReadAgentAccessUnlocked()
+    // Like the wiring ledger, only an absent policy is a fresh start. A malformed,
+    // unreadable or newer file stays intact and denies reads until it can be recovered.
+    private AgentAccessDocument? TryReadAgentAccessUnlocked()
     {
-        if (agentAccessDoc != null) return agentAccessDoc;
+        if (agentAccessLoaded) return agentAccessDoc;
+        agentAccessLoaded = true;
         try
         {
-            if (!File.Exists(AgentAccessPath))
-                return agentAccessDoc = new AgentAccessDocument();
-            var raw = File.ReadAllBytes(AgentAccessPath);
-            var parsed = JsonSerializer.Deserialize(raw, CoreJsonContext.Strict.AgentAccessDocument);
-            if (parsed is { Schema: 1 })
-            {
-                parsed.ReadModes ??= new(StringComparer.Ordinal);
-                parsed.BlockedContainers ??= [];
-                parsed.Touches ??= [];
-                return agentAccessDoc = parsed;
-            }
+            if (!DevelopmentProfile.Stored(home, AgentAccessFile))
+                return agentAccessDoc = new(1, new(StringComparer.Ordinal), new(StringComparer.Ordinal), []);
+            var doc = DevelopmentProfile.Load<AgentAccessDocument>(home, AgentAccessFile, 4 * 1024 * 1024);
+            if (doc is { Schema: 1, ReadModes: not null, BlockedContainers: not null, Touches: not null } &&
+                doc.ReadModes.All(m => !string.IsNullOrWhiteSpace(m.Key) && m.Value is "off" or "default" or "manual") &&
+                doc.BlockedContainers.All(k => k != null && k.IndexOf('/') > 0 && !k.EndsWith('/')) &&
+                doc.Touches.All(t => t != null && t.ContainerIds != null && !string.IsNullOrWhiteSpace(t.PackageId) && !string.IsNullOrWhiteSpace(t.InterfaceId)))
+                return agentAccessDoc = doc;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            // Unreadable optional policy file degrades safely to empty defaults.
-        }
-        return agentAccessDoc = new AgentAccessDocument();
+        catch (Exception error) when (BadFile(error)) { }
+        return null;
     }
+
+    private AgentAccessDocument ReadAgentAccessUnlocked() => TryReadAgentAccessUnlocked() ?? throw new HostError("READ_ONLY");
 
     private void SaveAgentAccessUnlocked(AgentAccessDocument doc)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(doc, CoreJsonContext.Strict.AgentAccessDocument);
-        var path = AgentAccessPath;
-        var part = path + ".part-" + Guid.NewGuid().ToString("N");
+        storage?.Require(StorageWork.Change);
         try
         {
-            var opts = new FileStreamOptions
-            {
-                Mode = FileMode.CreateNew,
-                Access = FileAccess.Write,
-                Share = FileShare.None
-            };
-            if (!OperatingSystem.IsWindows()) opts.UnixCreateMode = AgentAccessFileMode;
-            using (var stream = new FileStream(part, opts))
-            {
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(part, AgentAccessFileMode);
-            File.Move(part, path, overwrite: true);
+            DevelopmentProfile.Store(home, AgentAccessFile, doc);
             agentAccessDoc = doc;
         }
-        catch
+        catch (Exception error) when (BadFile(error))
         {
-            try { if (File.Exists(part)) File.Delete(part); } catch { }
-            throw;
+            throw new HostError(storage?.Report(error, "settings") == true ? "STORAGE_PAUSED" : "READ_ONLY");
         }
     }
 
@@ -177,84 +155,67 @@ public sealed partial class ApplicationCenter
         return at > 0 ? identity[..at] : identity;
     }
 
-    private static string ContainerBlockKey(string packageId, string containerId) =>
-        packageId + "/" + containerId;
+    // R-45. Bundled data survives development-key rotations. An external installation
+    // using the same package name belongs to its own publisher and never shares policy.
+    private string AgentPolicyId(string identity) => Included(identity) != null ? PackageOf(identity) : identity;
+    private static string ContainerBlockKey(string policyId, string containerId) => policyId + "/" + containerId;
 
-    /// <summary>D-130 / Host R-98 / Workbench R-67. Returns whether this bundled application currently
-    /// allows automatic default read tools for Longe Agent. Third-party apps ALWAYS return false.</summary>
-    public bool IsBundledDefaultReadAllowed(string appIdentity)
-    {
-        if (string.IsNullOrWhiteSpace(appIdentity) || Included(appIdentity) == null) return false;
-        var pkg = PackageOf(appIdentity);
-        lock (agentAccessGate)
+    public bool IsBundledDefaultReadAllowed(string appIdentity) =>
+        !string.IsNullOrWhiteSpace(appIdentity) && Included(appIdentity) != null &&
+        ReadModeFor(PackageOf(appIdentity), true) == "default";
+
+    private static string ConfiguredMode(Dictionary<string, string> modes, string policyId, bool bundled) =>
+        modes.GetValueOrDefault(policyId) switch
         {
-            var doc = ReadAgentAccessUnlocked();
-            return !doc.ReadModes.TryGetValue(pkg, out var mode) || mode == "default";
-        }
-    }
+            "off" => "off",
+            "manual" => "manual",
+            _ => bundled ? "default" : "manual"
+        };
 
-    /// <summary>D-130 / Host R-98. Returns the owner's configured read mode for one package, enforcing
-    /// that third-party packages can never hold `"default"`.</summary>
     public string ReadModeFor(string packageId, bool isBundled)
     {
         lock (agentAccessGate)
-        {
-            var doc = ReadAgentAccessUnlocked();
-            if (doc.ReadModes.TryGetValue(packageId, out var mode))
-            {
-                if (mode == "off") return "off";
-                if (mode == "manual") return "manual";
-                if (mode == "default" && isBundled) return "default";
-            }
-            return isBundled ? "default" : "manual";
-        }
+            return TryReadAgentAccessUnlocked() is { } doc
+                ? ConfiguredMode(doc.ReadModes, packageId, isBundled) : "off";
     }
 
-    /// <summary>D-130 / Host R-98 / Workbench R-67. True when the owner explicitly blocked a single container
-    /// from Agent default access.</summary>
     public bool IsContainerBlocked(string appIdentity, string containerId)
     {
-        if (string.IsNullOrWhiteSpace(appIdentity) || string.IsNullOrWhiteSpace(containerId)) return false;
-        var key = ContainerBlockKey(PackageOf(appIdentity), containerId);
+        if (string.IsNullOrWhiteSpace(appIdentity) || string.IsNullOrWhiteSpace(containerId)) return true;
+        var key = ContainerBlockKey(AgentPolicyId(appIdentity), containerId);
         lock (agentAccessGate)
-        {
-            return ReadAgentAccessUnlocked().BlockedContainers.Contains(key, StringComparer.Ordinal);
-        }
+            return TryReadAgentAccessUnlocked()?.BlockedContainers.Contains(key) ?? true;
     }
 
-    /// <summary>D-130 / Host R-98. Records a lightweight non-incognito usage timestamp (no prose/titles)
-    /// for real 7/30/90-day usage counts in the Agent Access control panel.</summary>
-    public void RecordAgentTouch(string appIdentity, string interfaceId, string? containerId = null)
+    public string[] BlockedAgentContainers(string appIdentity)
+    {
+        var prefix = AgentPolicyId(appIdentity) + "/";
+        lock (agentAccessGate)
+            return ReadAgentAccessUnlocked().BlockedContainers.Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
+                .Select(k => k[prefix.Length..]).ToArray();
+    }
+
+    /// <summary>R-98. Non-incognito calls only. No content or titles are retained.</summary>
+    public void RecordAgentTouch(string appIdentity, string interfaceId, string? containerId = null) =>
+        RecordAgentRead(appIdentity, interfaceId, string.IsNullOrWhiteSpace(containerId) ? [] : [containerId]);
+
+    // One invocation can find entries in several calendar months. Count it once for the app
+    // while retaining each touched month for the per-container “unused” check (R-98).
+    public void RecordAgentRead(string appIdentity, string interfaceId, string[] containerIds)
     {
         if (unavailable || string.IsNullOrWhiteSpace(appIdentity) || string.IsNullOrWhiteSpace(interfaceId)) return;
         if (storage?.Admits(StorageWork.Change) == false) return;
-        var pkg = PackageOf(appIdentity);
-        var now = DateTimeOffset.UtcNow;
-        var cutoff = now.AddDays(-MaxAgentAccessRetentionDays);
-        var stamp = now.ToString("O", CultureInfo.InvariantCulture);
+        var policyId = AgentPolicyId(appIdentity);
         lock (agentAccessGate)
         {
-            try
-            {
-                var doc = ReadAgentAccessUnlocked();
-                doc.Touches.Add(new AgentTouchRecord
-                {
-                    PackageId = pkg,
-                    InterfaceId = interfaceId,
-                    ContainerId = string.IsNullOrWhiteSpace(containerId) ? null : containerId.Trim(),
-                    At = stamp
-                });
-                doc.Touches.RemoveAll(t =>
-                    !DateTimeOffset.TryParse(t.At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ||
-                    at < cutoff);
-                if (doc.Touches.Count > MaxAgentAccessTouches)
-                    doc.Touches.RemoveRange(0, doc.Touches.Count - MaxAgentAccessTouches);
-                SaveAgentAccessUnlocked(doc);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Best-effort usage telemetry; never fails an Agent tool call.
-            }
+            var doc = TryReadAgentAccessUnlocked();
+            if (doc == null) return;
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = now.AddDays(-MaxAgentAccessRetentionDays);
+            var touches = doc.Touches.Where(t => t.At >= cutoff).TakeLast(MaxAgentAccessTouches - 1).ToList();
+            touches.Add(new(policyId, interfaceId, containerIds.Distinct(StringComparer.Ordinal).ToArray(), now));
+            try { SaveAgentAccessUnlocked(doc with { Touches = touches }); }
+            catch (HostError) { } // Failed telemetry must never fail a tool call.
         }
     }
 
@@ -298,21 +259,9 @@ public sealed partial class ApplicationCenter
         var since = DateTimeOffset.UtcNow.AddDays(-days);
 
         List<CandidateRow> candidates = [];
-        Dictionary<string, string> readModes;
-        HashSet<string> blockedSet;
-        List<(string Pkg, string Iface, string? ContainerId, DateTimeOffset At)> touches = [];
-
-        lock (agentAccessGate)
-        {
-            var doc = ReadAgentAccessUnlocked();
-            readModes = new(doc.ReadModes, StringComparer.Ordinal);
-            blockedSet = new(doc.BlockedContainers, StringComparer.Ordinal);
-            foreach (var t in doc.Touches)
-            {
-                if (DateTimeOffset.TryParse(t.At, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) && at >= since)
-                    touches.Add((t.PackageId, t.InterfaceId, t.ContainerId, at));
-            }
-        }
+        AgentAccessDocument doc;
+        lock (agentAccessGate) doc = ReadAgentAccessUnlocked();
+        var touches = doc.Touches.Where(t => t.At >= since).ToLookup(t => (t.PackageId, t.InterfaceId));
 
         lock (crossApp)
         {
@@ -405,28 +354,15 @@ public sealed partial class ApplicationCenter
         {
             var (capKind, capLabel) = DescribeCapability(c.InterfaceId);
             var isRead = c.InterfaceId == Admission.ResourceReadInterface;
-            string mode;
-            if (isRead)
-            {
-                if (!c.HasLiveConsent) mode = "off";
-                else if (readModes.TryGetValue(c.PackageId, out var saved))
-                {
-                    mode = saved == "off" ? "off" : saved == "default" && c.IsBundled ? "default" : "manual";
-                }
-                else mode = c.IsBundled ? "default" : "manual";
-            }
-            else
-            {
-                mode = c.HasLiveConsent ? "on" : "off";
-            }
-
-            var effectiveEnabled = c.AppState == "active" && c.HasLiveConsent && mode != "off";
+            var policyId = c.IsBundled ? c.PackageId : c.AppIdentity;
+            var mode = !c.HasLiveConsent ? "off" : isRead ? ConfiguredMode(doc.ReadModes, policyId, c.IsBundled) : "on";
+            var effectiveEnabled = c.WiringUsable && mode != "off";
             var grantSource = !effectiveEnabled ? "off"
                 : isRead && mode == "default" && c.IsBundled ? "bundled_default"
                 : isRead && mode == "manual" ? "per_session"
                 : c.IsBundled ? "bundled_default" : "manual_wiring";
 
-            var rowTouches = touches.Where(t => t.Pkg == c.PackageId && t.Iface == c.InterfaceId).ToArray();
+            var rowTouches = touches[(policyId, c.InterfaceId)].ToArray();
             var rowUsed = rowTouches.Length;
             var rowLastUsed = rowTouches.Length > 0
                 ? rowTouches.Max(t => t.At).ToString("O", CultureInfo.InvariantCulture)
@@ -436,18 +372,18 @@ public sealed partial class ApplicationCenter
             var supportsContainers = isRead && c.HasWorker && c.AppState == "active";
             if (supportsContainers && c.WiringUsable && c.WorkbenchKey != null)
             {
-                containers = await FetchContainersBestEffortAsync(c, blockedSet, rowTouches, token).ConfigureAwait(false);
+                containers = await FetchContainersBestEffortAsync(c, doc.BlockedContainers, rowTouches, token).ConfigureAwait(false);
             }
 
             var localOnlyCount = containers.Count(x => !x.Blocked && x.Sensitivity == "secret");
             var blockedCount = containers.Count(x => x.Blocked);
             var allowedContainers = containers.Count(x => !x.Blocked);
 
+            usedTotal += rowUsed;
             if (effectiveEnabled)
             {
                 allowedTotal++;
-                if (rowUsed > 0) usedTotal += rowUsed;
-                else unusedTotal++;
+                if (rowUsed == 0) unusedTotal++;
             }
             else
             {
@@ -455,7 +391,7 @@ public sealed partial class ApplicationCenter
             }
 
             entries.Add(new AgentAccessEntryView(
-                Id: $"{c.PackageId}:{c.InterfaceId}",
+                Id: $"{policyId}:{c.InterfaceId}",
                 PackageId: c.PackageId,
                 AppKey: c.AppKey,
                 AppIdentity: c.AppIdentity,
@@ -502,46 +438,68 @@ public sealed partial class ApplicationCenter
     private async Task<AgentAccessContainerView[]> FetchContainersBestEffortAsync(
         CandidateRow c,
         HashSet<string> blockedSet,
-        (string Pkg, string Iface, string? ContainerId, DateTimeOffset At)[] rowTouches,
+        AgentTouchRecord[] rowTouches,
         CancellationToken token)
     {
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
             cts.CancelAfter(TimeSpan.FromSeconds(4));
-            var emptyObj = JsonDocument.Parse("{}").RootElement.Clone();
+            using var empty = JsonDocument.Parse("{}");
             var raw = await CallResourceWiringAsync(c.WorkbenchKey!, c.WorkbenchGeneration, c.AppKey,
-                "listContainers", emptyObj, null, cts.Token).ConfigureAwait(false);
+                "listContainers", empty.RootElement, null, cts.Token).ConfigureAwait(false);
             if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("containers", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return [];
 
-            var supportsSens = c.PackageId is "ai.longe.whiteboard" or "ai.longe.shiye";
+            var supportsSens = c.IsBundled && c.PackageId is ("ai.longe.whiteboard" or "ai.longe.shiye");
             var list = new List<AgentAccessContainerView>();
             foreach (var el in arr.EnumerateArray())
             {
                 if (el.ValueKind != JsonValueKind.Object) continue;
                 var id = el.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() ?? "" : "";
-                if (string.IsNullOrEmpty(id)) continue;
+                if (!AgentContainerIdValid(id)) continue;
                 var name = el.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() ?? id : id;
-                var count = el.TryGetProperty("itemCount", out var cEl) && cEl.TryGetInt32(out var ic) ? Math.Max(0, ic) : 0;
+                var count = el.TryGetProperty("itemCount", out var cEl) && cEl.ValueKind == JsonValueKind.Number && cEl.TryGetInt32(out var ic) ? Math.Max(0, ic) : 0;
                 var updated = el.TryGetProperty("updatedAt", out var uEl) && uEl.ValueKind == JsonValueKind.String ? uEl.GetString() ?? "" : "";
-                var sens = el.TryGetProperty("sensitivity", out var sEl) && sEl.ValueKind == JsonValueKind.String
-                    ? (string.Equals(sEl.GetString(), "secret", StringComparison.OrdinalIgnoreCase) ? "secret" : "public")
-                    : "public";
-                var blocked = blockedSet.Contains(ContainerBlockKey(c.PackageId, id));
-                var ct = rowTouches.Where(t => t.ContainerId == id).ToArray();
+                var sens = el.TryGetProperty("sensitivity", out var sEl) && sEl.ValueKind == JsonValueKind.String &&
+                    string.Equals(sEl.GetString(), "public", StringComparison.OrdinalIgnoreCase) ? "public" : "secret";
+                var blocked = blockedSet.Contains(ContainerBlockKey(c.IsBundled ? c.PackageId : c.AppIdentity, id));
+                var ct = rowTouches.Where(t => t.ContainerIds.Contains(id, StringComparer.Ordinal)).ToArray();
                 var last = ct.Length > 0 ? ct.Max(t => t.At).ToString("O", CultureInfo.InvariantCulture) : null;
                 list.Add(new AgentAccessContainerView(id, name, count, updated, sens, blocked, supportsSens, ct.Length, last));
             }
             return [.. list];
         }
-        catch (Exception ex) when (ex is HostError or OperationCanceledException or JsonException)
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is HostError or OperationCanceledException or JsonException)
         {
             return [];
         }
     }
 
+    // T-2. Old clients may omit the key only while the package name is unambiguous.
+    // A stale key never falls back to a different publisher.
+    private Slot AgentTarget(string packageId, string? appKey)
+    {
+        if (appKey != null && !IsKey(appKey)) throw new HostError("BAD_INPUT", 400);
+        var matches = slots.Where(p => (appKey == null || p.Key == appKey) &&
+            PackageOf(p.Value.Label.Identity) == packageId &&
+            p.Value.Service.Describe(out _).State is not ("fresh" or "removed")).Take(2).ToArray();
+        return matches.Length switch
+        {
+            0 => throw new HostError("NO_APP", 404),
+            1 => matches[0].Value,
+            _ => throw new HostError("BAD_INPUT", 400)
+        };
+    }
+
     public async Task<AgentAccessSnapshotView> SetAgentAccessModeAsync(AgentAccessModeInput input, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        ApplyAgentAccessMode(input);
+        return await AgentAccessSnapshotAsync(input.Days, token).ConfigureAwait(false);
+    }
+
+    private void ApplyAgentAccessMode(AgentAccessModeInput input, DateTimeOffset? unusedSince = null)
     {
         if (unavailable) throw new HostError("READ_ONLY");
         if (input == null || string.IsNullOrWhiteSpace(input.PackageId) || string.IsNullOrWhiteSpace(input.InterfaceId) || string.IsNullOrWhiteSpace(input.Mode))
@@ -549,84 +507,60 @@ public sealed partial class ApplicationCenter
         var pkg = input.PackageId.Trim();
         var iface = input.InterfaceId.Trim();
         var mode = input.Mode.Trim().ToLowerInvariant();
-        if (!AgentInterfaces.Contains(iface, StringComparer.Ordinal))
+        var isRead = iface == Admission.ResourceReadInterface;
+        if (!AgentInterfaces.Contains(iface, StringComparer.Ordinal) ||
+            (isRead ? mode is not ("default" or "manual" or "off") : mode is not ("on" or "off")))
             throw new HostError("BAD_INPUT", 400);
 
-        string wbKey;
-        string appKey;
-        long wbRev;
-        long appRev;
-        bool isBundled;
+        WiringChange change;
         bool hasConsent;
-
         lock (crossApp)
         {
             var wbId = BundledWorkbenchIdentity() ?? throw new HostError("NO_APP", 409);
-            wbKey = Key(wbId);
+            var wbKey = Key(wbId);
             if (!slots.TryGetValue(wbKey, out var wbSlot)) throw new HostError("NO_APP", 409);
-            var wbNode = wbSlot.Service.WiringNode(serving: true);
-            wbRev = wbNode.Revision;
-
-            var match = slots.FirstOrDefault(p =>
-            {
-                var d = p.Value.Service.Describe(out _);
-                return d.State is not ("fresh" or "removed") && PackageOf(p.Value.Label.Identity) == pkg;
-            });
-            if (match.Value == null) throw new HostError("NO_APP", 404);
-            appKey = match.Key;
-            var appIdentity = match.Value.Label.Identity;
-            isBundled = Included(appIdentity) != null;
-            var appNode = match.Value.Service.WiringNode();
-            appRev = appNode.Revision;
-            if (match.Value.Service.Provided(iface) == null) throw new HostError("INTERFACE_NOT_DECLARED", 400);
-            hasConsent = wiring?.Consents.Any(c => c.User == wbId && c.Provider == appIdentity && c.Interface == iface) == true;
-        }
-
-        if (iface == Admission.ResourceReadInterface)
-        {
-            if (mode is not ("default" or "manual" or "off")) throw new HostError("BAD_INPUT", 400);
-            if (mode == "default" && !isBundled) throw new HostError("DENIED", 403);
-            if (mode == "off")
-            {
-                if (hasConsent) RevokeWiring(new WiringChange(wbKey, appKey, iface, wbRev, appRev));
-                if (storage?.Admits(StorageWork.Change) != false)
-                {
-                    lock (agentAccessGate)
-                    {
-                        var doc = ReadAgentAccessUnlocked();
-                        doc.ReadModes[pkg] = "off";
-                        SaveAgentAccessUnlocked(doc);
-                    }
-                }
-            }
-            else
+            var wb = wbSlot.Service.WiringNode(serving: true);
+            var slot = AgentTarget(pkg, input.AppKey);
+            var provider = slot.Service.WiringNode();
+            var bundled = Included(provider.Id) != null;
+            if (mode == "default" && !bundled) throw new HostError("DENIED", 403);
+            if (slot.Service.Provided(iface) == null || wb.Use(iface) == null)
+                throw new HostError("INTERFACE_NOT_DECLARED", 400);
+            change = new(wbKey, Key(provider.Id), iface, wb.Revision, provider.Revision);
+            var ledger = wiring ?? throw new HostError("READ_ONLY");
+            var consent = ledger.Consents.FirstOrDefault(c => c.User == wbId && c.Provider == provider.Id && c.Interface == iface);
+            hasConsent = consent != null;
+            if (mode != "off")
             {
                 storage?.Require(StorageWork.Change);
-                if (!hasConsent) ConfirmWiring(new WiringChange(wbKey, appKey, iface, wbRev, appRev));
-                lock (agentAccessGate)
+                if (consent != null && (!Wiring.Live(wb, provider, consent) || Wiring.Widened(wb, provider, consent)))
+                    throw new HostError("WIRING_RECONFIRM");
+            }
+            var policyId = bundled ? pkg : provider.Id;
+            lock (agentAccessGate)
+            {
+                var doc = ReadAgentAccessUnlocked();
+                if (unusedSince is { } since && doc.Touches.Any(t =>
+                    t.PackageId == policyId && t.InterfaceId == iface && t.At >= since)) return;
+                // R-27, R-30: when writes are paused, the wiring can still be revoked.
+                // Store a new mode before reconnecting so manual never opens a default-read window.
+                if (isRead && (mode != "off" || storage?.Admits(StorageWork.Change) != false))
                 {
-                    var doc = ReadAgentAccessUnlocked();
-                    doc.ReadModes[pkg] = mode;
-                    SaveAgentAccessUnlocked(doc);
+                    var modes = new Dictionary<string, string>(doc.ReadModes, StringComparer.Ordinal) { [policyId] = mode };
+                    SaveAgentAccessUnlocked(doc with { ReadModes = modes });
+                    if (ConfiguredMode(doc.ReadModes, policyId, bundled) != mode) InvalidateAgentReads(provider.Id);
                 }
             }
         }
-        else
+        if (mode == "off")
         {
-            if (mode is not ("on" or "off" or "default" or "manual")) throw new HostError("BAD_INPUT", 400);
-            if (mode == "off")
-            {
-                if (hasConsent) RevokeWiring(new WiringChange(wbKey, appKey, iface, wbRev, appRev));
-            }
-            else
-            {
-                storage?.Require(StorageWork.Change);
-                if (!hasConsent) ConfirmWiring(new WiringChange(wbKey, appKey, iface, wbRev, appRev));
-            }
+            if (hasConsent) RevokeWiring(change);
         }
-
-        return await AgentAccessSnapshotAsync(input.Days, token).ConfigureAwait(false);
+        else if (!hasConsent) ConfirmWiring(change);
     }
+
+    private static bool AgentContainerIdValid(string id) => id.Length is > 0 and <= 80 &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     public async Task<AgentAccessSnapshotView> SetAgentContainerAccessAsync(AgentContainerAccessInput input, CancellationToken token = default)
     {
@@ -636,57 +570,51 @@ public sealed partial class ApplicationCenter
         var pkg = input.PackageId.Trim();
         var containerId = input.ContainerId.Trim();
         var access = input.Access.Trim().ToLowerInvariant();
-        if (access is not ("public" or "secret" or "off"))
-            throw new HostError("BAD_INPUT", 400);
-        if (containerId.Length > 80 || !containerId.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+        if (access is not ("public" or "secret" or "off") || !AgentContainerIdValid(containerId))
             throw new HostError("BAD_INPUT", 400);
 
+        token.ThrowIfCancellationRequested();
         storage?.Require(StorageWork.Change);
-        var key = ContainerBlockKey(pkg, containerId);
-
-        if (access == "off")
+        WiringNode provider;
+        lock (crossApp)
         {
+            var slot = AgentTarget(pkg, input.AppKey);
+            provider = slot.Service.WiringNode();
+            if (slot.Service.Provided(Admission.ResourceReadInterface) == null)
+                throw new HostError("INTERFACE_NOT_DECLARED", 400);
+        }
+        var supportsSensitivity = Included(provider.Id) != null && pkg is ("ai.longe.whiteboard" or "ai.longe.shiye");
+        if (access == "secret" && !supportsSensitivity) throw new HostError("BAD_INPUT", 400);
+        var key = ContainerBlockKey(AgentPolicyId(provider.Id), containerId);
+        long revision;
+        lock (agentAccessGate)
+        {
+            ReadAgentAccessUnlocked();
+            InvalidateAgentReads(provider.Id);
+            revision = AgentReadRevision(provider.Id);
+        }
+        try
+        {
+            if (access != "off" && supportsSensitivity)
+                await SetWorkerContainerSensitivityAsync(provider, pkg, containerId, access, token).ConfigureAwait(false);
             lock (agentAccessGate)
             {
+                // A late reply to an earlier unlock cannot undo a newer block from another window.
+                if (access != "off" && revision != AgentReadRevision(provider.Id)) throw new HostError("STALE", 409);
                 var doc = ReadAgentAccessUnlocked();
-                if (!doc.BlockedContainers.Contains(key, StringComparer.Ordinal))
-                {
-                    doc.BlockedContainers.Add(key);
-                    SaveAgentAccessUnlocked(doc);
-                }
+                var blocks = new HashSet<string>(doc.BlockedContainers, StringComparer.Ordinal);
+                if (access == "off" ? blocks.Add(key) : blocks.Remove(key))
+                    SaveAgentAccessUnlocked(doc with { BlockedContainers = blocks });
             }
         }
-        else
-        {
-            if (pkg is "ai.longe.whiteboard" or "ai.longe.shiye")
-                await SetWorkerContainerSensitivityAsync(pkg, containerId, access, token).ConfigureAwait(false);
-            lock (agentAccessGate)
-            {
-                var doc = ReadAgentAccessUnlocked();
-                if (doc.BlockedContainers.RemoveAll(k => string.Equals(k, key, StringComparison.Ordinal)) > 0)
-                    SaveAgentAccessUnlocked(doc);
-            }
-        }
-
+        finally { InvalidateAgentReads(provider.Id); }
         return await AgentAccessSnapshotAsync(input.Days, token).ConfigureAwait(false);
     }
 
-    private async Task SetWorkerContainerSensitivityAsync(string packageId, string containerId, string sensitivity, CancellationToken token)
+    private async Task SetWorkerContainerSensitivityAsync(WiringNode provider, string packageId, string containerId, string sensitivity, CancellationToken token)
     {
-        string appKey;
-        long gen;
-        lock (crossApp)
-        {
-            var match = slots.FirstOrDefault(p =>
-            {
-                var d = p.Value.Service.Describe(out _);
-                return d.State == "active" && PackageOf(p.Value.Label.Identity) == packageId;
-            });
-            if (match.Value == null) throw new HostError("PROVIDER_STOPPED", 409);
-            appKey = match.Key;
-            gen = match.Value.Service.WiringNode().Generation;
-        }
-
+        var appKey = Key(provider.Id);
+        var gen = provider.Generation;
         if (packageId == "ai.longe.whiteboard")
         {
             var payload = JsonSerializer.SerializeToElement(
@@ -757,47 +685,46 @@ public sealed partial class ApplicationCenter
     public async Task<AgentAccessSnapshotView> TurnOffUnusedAgentAccessAsync(AgentTurnOffUnusedInput input, CancellationToken token = default)
     {
         if (unavailable) throw new HostError("READ_ONLY");
-        var days = NormalizeDays(input?.Days);
+        if (input == null || (input.PackageId == null && (input.AppKey != null || input.InterfaceId != null)) ||
+            (input.PackageId != null && (string.IsNullOrWhiteSpace(input.PackageId) ||
+                input.InterfaceId is not (null or Admission.ResourceReadInterface))))
+            throw new HostError("BAD_INPUT", 400);
+        var days = NormalizeDays(input.Days);
+        var since = DateTimeOffset.UtcNow.AddDays(-days);
         var snap = await AgentAccessSnapshotAsync(days, token).ConfigureAwait(false);
-
-        if (!string.IsNullOrWhiteSpace(input?.PackageId))
+        token.ThrowIfCancellationRequested();
+        if (input.PackageId != null)
         {
-            var pkg = input.PackageId.Trim();
-            var iface = string.IsNullOrWhiteSpace(input.InterfaceId) ? Admission.ResourceReadInterface : input.InterfaceId.Trim();
-            var entry = snap.Entries.FirstOrDefault(e => e.PackageId == pkg && e.InterfaceId == iface);
-            if (entry != null)
+            // This button promises to close individual unused containers only. A stopped
+            // provider, empty list or refreshed usage count must never revoke the app.
+            string identity;
+            lock (crossApp) identity = AgentTarget(input.PackageId.Trim(), input.AppKey).Label.Identity;
+            var entry = snap.Entries.FirstOrDefault(e => e.AppIdentity == identity && e.InterfaceId == Admission.ResourceReadInterface)
+                ?? throw new HostError("INTERFACE_NOT_DECLARED", 400);
+            if (!entry.EffectiveEnabled || entry.Containers.Length == 0) return snap;
+            var policyId = AgentPolicyId(identity);
+            lock (agentAccessGate)
             {
-                var unusedContainers = entry.Containers.Where(c => !c.Blocked && c.UsedCount == 0).ToArray();
-                if (unusedContainers.Length > 0)
+                var doc = ReadAgentAccessUnlocked();
+                var used = doc.Touches.Where(t => t.PackageId == policyId && t.InterfaceId == entry.InterfaceId && t.At >= since)
+                    .SelectMany(t => t.ContainerIds).ToHashSet(StringComparer.Ordinal);
+                var blocks = new HashSet<string>(doc.BlockedContainers, StringComparer.Ordinal);
+                foreach (var c in entry.Containers)
+                    if (!c.Blocked && c.UsedCount == 0 && !used.Contains(c.Id)) blocks.Add(ContainerBlockKey(policyId, c.Id));
+                if (blocks.Count != doc.BlockedContainers.Count)
                 {
-                    storage?.Require(StorageWork.Change);
-                    lock (agentAccessGate)
-                    {
-                        var doc = ReadAgentAccessUnlocked();
-                        var changed = false;
-                        foreach (var c in unusedContainers)
-                        {
-                            var k = ContainerBlockKey(pkg, c.Id);
-                            if (!doc.BlockedContainers.Contains(k, StringComparer.Ordinal))
-                            {
-                                doc.BlockedContainers.Add(k);
-                                changed = true;
-                            }
-                        }
-                        if (changed) SaveAgentAccessUnlocked(doc);
-                    }
-                }
-                else if (entry.EffectiveEnabled && entry.UsedCount == 0)
-                {
-                    await SetAgentAccessModeAsync(new AgentAccessModeInput(pkg, iface, "off", days), token).ConfigureAwait(false);
+                    SaveAgentAccessUnlocked(doc with { BlockedContainers = blocks });
+                    InvalidateAgentReads(identity);
                 }
             }
-            return await AgentAccessSnapshotAsync(days, token).ConfigureAwait(false);
         }
-
-        foreach (var entry in snap.Entries.Where(e => e.EffectiveEnabled && e.UsedCount == 0))
+        else
         {
-            await SetAgentAccessModeAsync(new AgentAccessModeInput(entry.PackageId, entry.InterfaceId, "off", days), token).ConfigureAwait(false);
+            foreach (var entry in snap.Entries.Where(e => e.EffectiveEnabled && e.UsedCount == 0))
+            {
+                token.ThrowIfCancellationRequested();
+                ApplyAgentAccessMode(new(entry.PackageId, entry.InterfaceId, "off", days, entry.AppKey), since);
+            }
         }
         return await AgentAccessSnapshotAsync(days, token).ConfigureAwait(false);
     }

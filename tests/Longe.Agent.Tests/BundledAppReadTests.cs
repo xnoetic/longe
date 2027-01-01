@@ -36,6 +36,8 @@ public sealed class BundledAppReadTests : IDisposable
         public bool WhiteboardBundled { get; set; } = true;
         public bool WhiteboardDefaultRead { get; set; } = true;
         public bool WhiteboardUsable { get; set; } = true;
+        public long ReadRevision { get; set; }
+        public long AgentReadRevision(string appIdentity) => ReadRevision;
         public bool IncludeThirdParty { get; set; }
         public HashSet<string> BlockedContainers { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> ContainerSensitivity { get; } = new(StringComparer.Ordinal)
@@ -258,6 +260,155 @@ public sealed class BundledAppReadTests : IDisposable
         }), false);
     }
 
+    // R-54 / R-67 / R-98. Exercise the same owner choice and one-time receipt as the manual access UI.
+    private static readonly ModelProfile Cloud = new("cloud", "云端模型", "https://api.example.com", true,
+        128000, 8192, SupportsTools: true, Dialogue: true);
+
+    private static async Task<JsonElement> Preview(AgentDesk desk, string session)
+    {
+        var info = Call(desk, "resourceProviders", new { session }, true).GetProperty("providers")[0];
+        var input = Elem(new { session, providerKey = info.GetProperty("appKey"), stamp = info.GetProperty("stamp") });
+        return Assert.IsType<JsonElement>(await desk.ResourceContainersHostAsync(input, default));
+    }
+
+    private static JsonElement GrantOpenBoard(AgentDesk desk, string session, JsonElement preview) =>
+        Call(desk, "resourceGrant", new
+        {
+            session, providerKey = preview.GetProperty("provider").GetProperty("appKey"),
+            choice = preview.GetProperty("choice"), resourceId = "wb_open", resourceLabel = "产品路线白板"
+        }, true);
+
+    [Fact]
+    public async Task BlockedContainerIsUnavailableForManualAuthorizationEvenWithAnEarlierPreview()
+    {
+        var bridge = new FakeBundledBridge { WhiteboardDefaultRead = false };
+        await using var desk = CreateDesk(bridge, new ScriptedModel(Cloud, _ => throw new InvalidOperationException()));
+        var sid = CreateAndRouteSession(desk, Cloud);
+        var before = await Preview(desk, sid);
+        bridge.BlockedContainers.Add("wb_open");
+        Assert.Throws<DeskError>(() => GrantOpenBoard(desk, sid, before));
+        var after = await Preview(desk, sid);
+        Assert.Equal("wb_secret", Assert.Single(after.GetProperty("containers").EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task BlockedContainerDisablesAlreadyIssuedManualReceipt()
+    {
+        var bridge = new FakeBundledBridge { WhiteboardDefaultRead = false };
+        var model = new ScriptedModel(Cloud, _ => new Completion("完成。", [], new(10, 5)));
+        await using var desk = CreateDesk(bridge, model);
+        var sid = CreateAndRouteSession(desk, Cloud);
+        Assert.True(GrantOpenBoard(desk, sid, await Preview(desk, sid)).GetProperty("usable").GetBoolean());
+        bridge.BlockedContainers.Add("wb_open");
+        Submit(desk, sid, Cloud.Id, "看看白板");
+        var snap = await WaitTurnDoneAsync(desk, sid);
+        Assert.False(snap.GetProperty("resource").GetProperty("usable").GetBoolean());
+        var sent = Assert.Single(model.Turns);
+        Assert.DoesNotContain(sent.Tools, ResourceGrantPolicy.IsReadTool);
+        Assert.DoesNotContain("wb_open", sent.Messages[0].Content);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LocalOnlyReadRefusesBeforeReturningDigestOrLength(bool manual)
+    {
+        var bridge = new FakeBundledBridge { WhiteboardDefaultRead = !manual };
+        bridge.ContainerSensitivity["wb_open"] = "secret";
+        var call = manual
+            ? new ToolCall("i1", "read_resource_item", """{"resourceId":"wb_open","itemId":"c1","expectedDigest":"old"}""")
+            : new ToolCall("i1", "read_app_item", """{"app":"ai.longe.whiteboard","containerId":"wb_open","itemId":"c1","expectedDigest":"old"}""");
+        var model = new ScriptedModel(Cloud, t => t.Messages.Any(m => m.Role == "tool")
+            ? new Completion("没有可读内容。", [], new(10, 5)) : new Completion("", [call], new(10, 5)));
+        await using var desk = CreateDesk(bridge, model);
+        var sid = CreateAndRouteSession(desk, Cloud);
+        if (manual) GrantOpenBoard(desk, sid, await Preview(desk, sid));
+        Submit(desk, sid, Cloud.Id, "继续读上一段");
+        await WaitTurnDoneAsync(desk, sid);
+        var output = model.Turns[^1].Messages.Single(m => m.Role == "tool").Content;
+        Assert.Contains("WATERMARK_EXCEEDED", output);
+        Assert.DoesNotContain("dg_item_1", output);
+        Assert.DoesNotContain("totalLength", output);
+        Assert.Empty(bridge.Touches);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SensitivityChangeInvalidatesAnInFlightPublicReply(bool manual)
+    {
+        var bridge = new FakeBundledBridge
+        {
+            WhiteboardDefaultRead = !manual,
+            HoldNextRead = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            ReadEntered = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var call = manual
+            ? new ToolCall("r1", "read_resource", """{"resourceId":"wb_open"}""")
+            : new ToolCall("r1", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open"}""");
+        var model = new ScriptedModel(Cloud, t => t.Messages.Any(m => m.Role == "tool")
+            ? new Completion("已终止。", [], new(10, 5)) : new Completion("", [call], new(10, 5)));
+        await using var desk = CreateDesk(bridge, model);
+        var sid = CreateAndRouteSession(desk, Cloud);
+        if (manual) GrantOpenBoard(desk, sid, await Preview(desk, sid));
+        Submit(desk, sid, Cloud.Id, "读白板");
+        await bridge.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        bridge.ContainerSensitivity["wb_open"] = "secret";
+        bridge.ReadRevision++;
+        bridge.HoldNextRead.SetResult(new ExternalResourceReadResult(
+            new("wb_open", "产品路线白板", 1, "", "public"),
+            [new("c1", "里程碑", "", "d1", "LATE_DATA_MUST_NOT_DELIVER")], "d1", "public"));
+        await WaitTurnDoneAsync(desk, sid);
+        var output = model.Turns[^1].Messages.Single(m => m.Role == "tool").Content;
+        Assert.Contains("WIRING_ENDED", output);
+        Assert.DoesNotContain("LATE_DATA_MUST_NOT_DELIVER", output);
+        Assert.Empty(bridge.Touches);
+    }
+
+    [Fact]
+    public async Task ManualReceiptAndBundledReadToolsShareTheLoggedCatalogue()
+    {
+        var bridge = new FakeBundledBridge();
+        var model = new ScriptedModel(Cloud, _ => new Completion("完成。", [], new(10, 5)));
+        await using var desk = CreateDesk(bridge, model);
+        var sid = CreateAndRouteSession(desk, Cloud);
+        GrantOpenBoard(desk, sid, await Preview(desk, sid));
+        Submit(desk, sid, Cloud.Id, "读白板");
+        var snap = await WaitTurnDoneAsync(desk, sid);
+        var sent = Assert.Single(model.Turns);
+        Assert.Contains("read_resource", sent.Tools);
+        Assert.Contains("read_app_container", sent.Tools);
+        var intent = snap.GetProperty("history").EnumerateArray().Select(x => x.GetProperty("item"))
+            .Single(item => item.GetProperty("kind").GetString() == "modelIntent");
+        Assert.Equal(Contracts.ToolCatalogDigest(sent.Tools), intent.GetProperty("capability").GetProperty("toolCatalogDigest").GetString());
+    }
+
+    [Theory]
+    [InlineData("list_app_containers", """{"app":"ai.longe.whiteboard"}""")]
+    [InlineData("search_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open","query":"默认"}""")]
+    [InlineData("read_app_item", """{"app":"ai.longe.whiteboard","containerId":"wb_open","itemId":"c1"}""")]
+    public async Task RevocationWhileAnotherCallIsPendingStopsEarlierResultsBeforeModelDispatch(string tool, string args)
+    {
+        var bridge = new FakeBundledBridge
+        {
+            HoldNextRead = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            ReadEntered = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var model = new ScriptedModel(Cloud, t => t.Messages.Any(m => m.Role == "tool")
+            ? new Completion("完成。", [], new(10, 5))
+            : new Completion("", [new ToolCall("c1", tool, args),
+                new ToolCall("c2", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"other"}""")], new(10, 5)));
+        await using var desk = CreateDesk(bridge, model);
+        var sid = CreateAndRouteSession(desk, Cloud);
+        Submit(desk, sid, Cloud.Id, "读白板");
+        await bridge.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        bridge.BlockedContainers.Add("wb_open");
+        bridge.HoldNextRead.SetResult(new ExternalResourceReadResult(null, [], "", "public"));
+        var snap = await WaitTurnDoneAsync(desk, sid);
+        Assert.Single(model.Turns);
+        Assert.Contains("REVOKED", snap.GetProperty("history").GetRawText());
+    }
+
     [Fact]
     public async Task CloudModelReadsPublicWhiteboardAutomaticallyAndNeverSeesLocalOnlyBoard()
     {
@@ -445,6 +596,9 @@ public sealed class BundledAppReadTests : IDisposable
             var toolOut = m2.Turns[^1].Messages.Single(m => m.Role == "tool").Content;
             Assert.Contains("WIRING_ENDED", toolOut);
             Assert.DoesNotContain("LATE_DATA_MUST_NOT_DELIVER", toolOut);
+            Assert.DoesNotContain("list_app_containers", m2.Turns[^1].Tools);
+            Assert.DoesNotContain("ai.longe.whiteboard", m2.Turns[^1].Messages[0].Content);
+            Assert.DoesNotContain(bridge.Touches, t => t.Container == "wb_open");
         }
     }
 }
