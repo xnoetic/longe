@@ -214,6 +214,185 @@ public sealed class ModelGroupTests
         return t;
     }
 
+    // D-136, S-12. Rebuild the desk and provider hub, retaining only the on-disk profile.
+    private static async Task Reopen(TestSession t,DeskBinding? binding=null)
+    {
+        await t.Desk.DisposeAsync();
+        var app=binding ?? t.App;
+        t.Desk=new AgentDesk(app,[new PracticeModel()],directory:new ProviderHub(app,_=>new FixtureSecret()));
+    }
+
+    [Theory]
+    [InlineData("one/m")]
+    [InlineData("group:g1")]
+    public async Task RestartResumesOnlyTheChosenHistoryWithoutChangingTheDefault(string model)
+    {
+        await using var one=new Endpoint("reply-one");
+        await using var two=new Endpoint("reply-two");
+        await using var t=await Desk(one,two);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Route("two/m",[],true);
+        t.Send("private-to-two");
+        await t.Wait();
+        t.Route(model,[],true);
+        t.Send("first-on-one");
+        await t.Wait();
+        t.Call("route",new {session=t.Id,expected=t.Seq,model,references=Array.Empty<long>(),
+            external=true,setReasoningEffort=true,reasoningEffort="low"},true);
+        t.Save("second-on-one");
+        var original=t.Id;
+        var next=Wire.Id();
+        t.Call("create",new {session=next});
+        t.Id=next;
+        Assert.Equal(model,t.Snapshot().GetProperty("model").GetString());
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Route("two/m",[],true);
+        await Reopen(t);
+        t.Id=next;
+        Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+        t.Id=original;
+        var state=t.Snapshot();
+        Assert.True(state.GetProperty("authorized").GetBoolean());
+        Assert.Equal("low",state.GetProperty("naming").GetProperty("effort").GetString());
+        Assert.Equal("second-on-one",state.GetProperty("draft").GetString());
+        Assert.Single(one.Seen);
+        Assert.Single(two.Seen);
+        t.Send("second-on-one");
+        await t.Wait();
+        await Reopen(t);
+        t.Send("third-on-one");
+        await t.Wait();
+        Assert.Equal(3,one.Seen.Count);
+        var payload=one.Seen.Last();
+        Assert.Contains("first-on-one",payload);
+        Assert.Contains("second-on-one",payload);
+        Assert.Contains("third-on-one",payload);
+        Assert.DoesNotContain("private-to-two",payload);
+        Assert.DoesNotContain("reply-two",payload);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        Assert.Equal("two/m",t.Snapshot().GetProperty("model").GetString());
+    }
+
+    // S-12. Saving the same settings or removing a fallback must not force another choice.
+    [Theory]
+    [InlineData("same")]
+    [InlineData("narrow")]
+    [InlineData("materials")]
+    [InlineData("no-external")]
+    public async Task RestartHonorsExactlyTheExistingSendScope(string action)
+    {
+        await using var one=new Endpoint("one");
+        await using var two=new Endpoint("two");
+        await using var t=await Desk(one,two);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Route(action=="narrow" ? "group:g1" : "one/m",[],true);
+        if (action=="same")
+            t.Call("provider",new {action="save",route="one",profile=new {kind="openai-compatible",baseURL=one.Base+"v1",
+                models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}},true);
+        else if (action=="narrow")
+            t.Call("provider",new {action="group",group=new {id="g1",name="日常",sources=new[]{new {provider="one",model="m"}}}},true);
+        else t.Grant(write:false,external:action=="materials");
+        var expected=action!="no-external";
+        Assert.Equal(expected,t.Snapshot().GetProperty("authorized").GetBoolean());
+        await Reopen(t);
+        var state=t.Snapshot();
+        Assert.Equal(expected,state.GetProperty("authorized").GetBoolean());
+        Assert.Empty(state.GetProperty("sources").EnumerateArray());
+        Assert.Empty(one.Seen);
+        Assert.Empty(two.Seen);
+    }
+
+    [Theory]
+    [InlineData("revoke")]
+    [InlineData("archive")]
+    [InlineData("other-owner")]
+    [InlineData("generation")]
+    [InlineData("package")]
+    [InlineData("key")]
+    [InlineData("suspend")]
+    [InlineData("address")]
+    [InlineData("group")]
+    public async Task RestartDoesNotReviveWithdrawnModelConsent(string change)
+    {
+        await using var one=new Endpoint("one");
+        await using var two=new Endpoint("two");
+        await using var t=await Desk(one,two);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        void Provider(object input)=>t.Call("provider",input,true);
+        void Save(Endpoint endpoint)=>Provider(new {action="save",route="one",profile=new {kind="openai-compatible",
+            baseURL=endpoint.Base+"v1",models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}});
+        void Group(params string[] ids)=>Provider(new {action="group",group=new {id="g1",name="日常",strategy="order",effort="high",
+            sources=ids.Select(provider=>new {provider,model="m"})}});
+        if (change=="group") Group("one");
+        t.Route(change=="group" ? "group:g1" : "one/m",[],true);
+        await Reopen(t);
+        // Provider edits must apply to unopened sessions too, including change-and-undo.
+        switch (change)
+        {
+            case "revoke": t.Call("revoke",new {session=t.Id},true); break;
+            case "archive":
+                foreach (var action in new[]{"archive","restore"}) t.Call("organize",new {session=t.Id,expected=t.Seq,action});
+                break;
+            case "suspend":
+                foreach (var enabled in new[]{false,true}) Provider(new {action="suspend",route="one",enabled});
+                break;
+            case "key":
+                Provider(new {action="key",route="one",secret=Wire.Id()});
+                Provider(new {action="clearKey",route="one"});
+                break;
+            case "address": Save(two); Save(one); break;
+            case "group": Group("one","two"); Group("one"); break;
+        }
+        await Reopen(t,change switch
+        {
+            "other-owner"=>t.App with {Identity="new-owner",Owners=[t.App.Identity]},
+            "generation"=>t.App with {Generation=t.App.Generation+1},
+            "package"=>t.App with {PackageHash="changed"},
+            _=>t.App
+        });
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Send("blocked")).Code);
+        Assert.Equal("blocked",t.Snapshot().GetProperty("draft").GetString());
+        Assert.Empty(one.Seen);
+        Assert.Empty(two.Seen);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOrDamagedConsentRequiresOnlyOneNewChoice(bool damaged)
+    {
+        await using var one=new Endpoint("one");
+        await using var two=new Endpoint("two");
+        await using var t=await Desk(one,two);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Route("one/m",[],true);
+        t.Send("original");
+        await t.Wait();
+        var child=Wire.Id();
+        t.Call("fork",new {session=t.Id,expected=t.Seq,child});
+        await Reopen(t);
+        Assert.False(t.Call("snapshot",new {session=child}).GetProperty("authorized").GetBoolean());
+        Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+        var versions=Path.Combine(t.Store,"connection","chat-selection-versions.json");
+        if (damaged) File.WriteAllText(versions,"{"); else File.Delete(versions);
+        await Reopen(t);
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Send("draft")).Code);
+        t.Route("one/m",[],true);
+        await Reopen(t);
+        Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Assert.Equal("draft",t.Snapshot().GetProperty("draft").GetString());
+        Assert.Single(one.Seen);
+        Assert.Empty(two.Seen);
+    }
+
     [Fact]
     public async Task AGroupMovesToItsNextSourceAndRecordsWhereEachRequestWent()
     {
