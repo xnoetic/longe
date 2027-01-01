@@ -1245,6 +1245,19 @@ test('D-108 / Advanced settings guard bounds, keyboard adjustment and reset',
   await sp.locator('#resetAdvancedGuards').click()
   await sp.locator('#resetAdvancedGuards:disabled').waitFor()
   assert.equal(await idle.inputValue(),'60')
+  // One number is still being saved while the next is typed. The redraw after the save takes that box out
+  // of the page, which commits it and asks for another redraw: one after the other, without a page error.
+  let land
+  const landed=new Promise(done=>{land=done})
+  await page.route('**/api/preferences**',async route=>{await landed;await route.continue()})
+  await repeated.fill('25')
+  await repeated.press('Enter')
+  await idle.fill('3')
+  land()
+  await sp.locator('#advancedSettingsNotice[role=alert]').filter({hasText:'基础分片静默阈值'}).waitFor()
+  await page.unroute('**/api/preferences**')
+  assert.equal(await repeated.inputValue(),'25')
+  assert.deepEqual(errors,[])
   await shot(page,'settings-advanced-light')
   await page.setViewportSize({width:390,height:844})
   await idle.scrollIntoViewIfNeeded()

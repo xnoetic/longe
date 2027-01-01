@@ -200,6 +200,32 @@ function actionBtn(label, onclick, cls = 'secondary', glyph = null, id = null) {
   return b
 }
 
+// Bring `parent` to exactly `children`. Those already in it, in the same order, are never taken out: even
+// a brief absence costs an element its keyboard focus, caret, scroll and an unfinished IME composition.
+function arrange(parent, children) {
+  for (const old of [...parent.childNodes]) if (!children.includes(old)) old.remove()
+  let at = parent.firstChild
+  for (const child of children) {
+    if (child === at) at = at.nextSibling
+    else parent.insertBefore(child, at)
+  }
+}
+
+// Esc that only puts the candidates away, Enter that only commits the letters. WebKit may already have
+// ended the composition when it reports such a key, which then still carries keyCode 229.
+const forInputMethod = e => e.isComposing || e.keyCode === 229
+
+function tagNameBox(label, commitBtn) {
+  const input = node('input', null, 'spTagInput')
+  input.type = 'text'
+  input.maxLength = 24
+  input.setAttribute('aria-label', label)
+  input.onkeydown = e => {
+    if (e.key === 'Enter' && !forInputMethod(e) && input.value.trim() && !commitBtn.disabled) commitBtn.click()
+  }
+  return input
+}
+
 function themeThumbnail(mode) {
   const frame = node('span', null, 'spThemePreview')
   frame.setAttribute('aria-hidden', 'true')
@@ -255,7 +281,6 @@ export function createSettingsPage(ctx) {
   let orgTagMessage = ''
   let orgTagMessageBad = false
   let orgTagBusy = false
-  let editingTagId = ''
   let confirmingDeleteTagId = ''
   let highlightTimer = 0
   let jumpRaf = 0
@@ -453,6 +478,7 @@ export function createSettingsPage(ctx) {
     highlightTimer = 0
     cancelAnimationFrame(jumpRaf)
     jumpRaf = 0
+    contentEl.querySelector('.spHighlight')?.classList.remove('spHighlight')
   }
 
   function jumpToSearchResult(entry) {
@@ -770,13 +796,7 @@ export function createSettingsPage(ctx) {
     ))
 
     // 4. D-106 / #261. Global custom session tags management (create, rename, reorder, delete).
-    const orgState = ctx.getOrganizationState?.()
-    const orgBridge = ctx.getOrganizationBridge?.()
-    const tagsCard = buildSessionTagsCard(orgState, orgBridge)
-    const tagsSection = section('会话标签', tagsCard, {
-      desc: '给同一件事里不同执行者的会话打上阶段或角色标签；拆散会话组后标签保留。',
-      count: orgState?.tags?.length ?? 0
-    })
+    paintSessionTags(ctx.getOrganizationState?.(), ctx.getOrganizationBridge?.())
 
     // 5. D-108 (#273, #274). Advanced settings: turn degeneration guards (raise-only, never disableable) + stream watchdog.
     const GUARD_DEFAULTS = {
@@ -983,32 +1003,63 @@ export function createSettingsPage(ctx) {
     advFold.append(advSummary, advBody)
     const advSection = section('', card(advFold))
 
-    contentEl.replaceChildren(
+    arrange(contentEl, [
       pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
       inputSection,
       railSection,
       tagsSection,
       instrSection,
       advSection
-    )
+    ])
   }
 
-  function buildSessionTagsCard(orgState, orgBridge) {
-    const wrap = card()
-    wrap.dataset.settingId = 'session-tags'
+  // D-106. The shell redraws this page whenever anything refreshes. The tag section and its two name
+  // boxes are made once and stay in the page while the rest is rebuilt around them, so a half-typed
+  // name and the caret in it outlive every refresh.
+  const tagsCard = card()
+  tagsCard.dataset.settingId = 'session-tags'
+  const tagsSection = section('会话标签', tagsCard, {
+    desc: '给同一件事里不同执行者的会话打上阶段或角色标签；拆散会话组后标签保留。',
+    count: 0
+  })
+  const newTagBtn = actionBtn('新建标签', null, 'secondary', 'plus', 'addSessionTagBtn')
+  const newTagInput = tagNameBox('新建会话标签名称', newTagBtn)
+  newTagInput.id = 'newSessionTagInput'
+  newTagInput.placeholder = '输入新标签名（1–24 字，如 设计 / 实现 / Review）'
+  const newTagRow = node('div', null, 'spTagAddRow')
+  newTagRow.append(newTagInput, newTagBtn)
+  let renaming = null // { id, name, item, input, saveBtn } of the one tag being renamed
+
+  function startRenaming(tag) {
+    const saveBtn = actionBtn('保存', null, 'primary')
+    const cancelBtn = actionBtn('取消', () => { renaming = null; renderActiveTab() }, 'secondary')
+    const input = tagNameBox('重命名标签', saveBtn)
+    input.value = tag.name
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !forInputMethod(e)) { e.stopPropagation(); cancelBtn.click() }
+    })
+    const box = node('div', null, 'spTagEditBar')
+    box.append(input, saveBtn, cancelBtn)
+    const item = node('div', null, 'spRow spTagRow')
+    item.dataset.tagId = tag.id
+    item.append(box)
+    renaming = { id: tag.id, name: tag.name, item, input, saveBtn }
+    requestAnimationFrame(() => { input.focus(); input.select() })
+  }
+
+  function paintSessionTags(orgState, orgBridge) {
+    tagsSection.querySelector('.spCountBadge').textContent = String(orgState?.tags?.length ?? 0)
     if (!orgBridge || !orgState) {
-      wrap.append(row({
+      return arrange(tagsCard, [row({
         title: '自定义会话标签',
         hint: '打开 Agent 工作台后，可在这里创建、重命名、调序或删除全局会话标签。'
-      }))
-      return wrap
+      })])
     }
     if (orgState.organizationBroken) {
-      wrap.append(row({
+      return arrange(tagsCard, [row({
         title: '自定义会话标签（只读）',
         hint: '会话组与标签元数据损坏，已切为只读展示，暂不能增删改标签。'
-      }))
-      return wrap
+      })])
     }
 
     const tags = orgState.tags || []
@@ -1026,7 +1077,9 @@ export function createSettingsPage(ctx) {
         await orgBridge.call({ expectedOrgRevision: orgState.orgRevision ?? 0, ...payload })
         orgTagMessage = okMsg
         orgTagMessageBad = false
-        editingTagId = ''
+        // Only a name that was used leaves its box.
+        if (payload.action === 'createTag' && newTagInput.value.trim() === payload.name) newTagInput.value = ''
+        if (payload.action === 'renameTag') renaming = null
         confirmingDeleteTagId = ''
         ctx.onOrganizationChanged?.()
       } catch (e) {
@@ -1048,25 +1101,17 @@ export function createSettingsPage(ctx) {
       }
     }
 
-    const addBar = node('div', null, 'spTagAddRow')
-    const nameInput = node('input', null, 'spTagInput')
-    nameInput.id = 'newSessionTagInput'
-    nameInput.type = 'text'
-    nameInput.maxLength = 24
-    nameInput.placeholder = '输入新标签名（1–24 字，如 设计 / 实现 / Review）'
-    nameInput.setAttribute('aria-label', '新建会话标签名称')
-    nameInput.disabled = orgTagBusy || tags.length >= 64
-    const addBtn = actionBtn('新建标签', () => {
-      const clean = nameInput.value.trim()
+    const full = tags.length >= 64
+    newTagInput.disabled = full
+    // Locked, not disabled, while a change is saved: a disabled box would lose the focus.
+    newTagInput.readOnly = orgTagBusy
+    newTagBtn.disabled = orgTagBusy || full
+    newTagBtn.onclick = () => {
+      const clean = newTagInput.value.trim()
       if (!clean) return
       runOrgMutation({ action: 'createTag', name: clean }, `已新建标签「${clean}」。`)
-    }, 'secondary', 'plus', 'addSessionTagBtn')
-    addBtn.disabled = orgTagBusy || tags.length >= 64
-    nameInput.onkeydown = e => {
-      if (e.key === 'Enter' && !e.isComposing && nameInput.value.trim() && !addBtn.disabled) addBtn.click()
     }
-    addBar.append(nameInput, addBtn)
-    wrap.append(addBar)
+    const items = [newTagRow]
 
     if (!tags.length) {
       const suggest = node('div', null, 'spTagSuggest')
@@ -1078,35 +1123,24 @@ export function createSettingsPage(ctx) {
         chip.disabled = orgTagBusy
         suggest.append(chip)
       }
-      wrap.append(suggest)
+      items.push(suggest)
     } else {
       for (let i = 0; i < tags.length; i++) {
         const t = tags[i]
-        const used = usageCount(t.id)
-        const item = node('div', null, 'spRow spTagRow')
-        item.dataset.tagId = t.id
-
-        if (editingTagId === t.id) {
-          const editInput = node('input', null, 'spTagInput')
-          editInput.type = 'text'
-          editInput.maxLength = 24
-          editInput.value = t.name
-          editInput.setAttribute('aria-label', '重命名标签')
-          const saveBtn = actionBtn('保存', () => {
-            const clean = editInput.value.trim()
+        if (renaming?.id === t.id) {
+          // Renamed in another window meanwhile: start over from its name now, never overwrite it unseen.
+          if (renaming.name !== t.name) renaming.input.value = renaming.name = t.name
+          const { input, item, saveBtn } = renaming
+          saveBtn.onclick = () => {
+            const clean = input.value.trim()
             if (!clean) return
             runOrgMutation({ action: 'renameTag', tagId: t.id, name: clean }, `已将标签重命名为「${clean}」。`)
-          }, 'primary')
-          const cancelBtn = actionBtn('取消', () => { editingTagId = ''; renderActiveTab() }, 'secondary')
-          editInput.onkeydown = e => {
-            if (e.key === 'Enter' && !e.isComposing && editInput.value.trim()) saveBtn.click()
-            else if (e.key === 'Escape') { e.stopPropagation(); cancelBtn.click() }
           }
-          const box = node('div', null, 'spTagEditBar')
-          box.append(editInput, saveBtn, cancelBtn)
-          item.append(box)
-          requestAnimationFrame(() => { editInput.focus(); editInput.select() })
+          items.push(item)
         } else {
+          const used = usageCount(t.id)
+          const item = node('div', null, 'spRow spTagRow')
+          item.dataset.tagId = t.id
           const text = node('div', null, 'spRowText')
           text.append(node('span', t.name, 'spRowTitle'), node('span', used ? `已用于 ${used} 条会话` : '尚未贴在会话上', 'spRowHint'))
           const controls = node('div', null, 'spRowControl spTagActions')
@@ -1127,7 +1161,7 @@ export function createSettingsPage(ctx) {
           downBtn.disabled = orgTagBusy || i === tags.length - 1
 
           const renameBtn = actionBtn('重命名', () => {
-            editingTagId = t.id
+            startRenaming(t)
             confirmingDeleteTagId = ''
             renderActiveTab()
           }, 'secondary')
@@ -1144,24 +1178,24 @@ export function createSettingsPage(ctx) {
           } else {
             const delBtn = actionBtn('删除', () => {
               confirmingDeleteTagId = t.id
-              editingTagId = ''
+              renaming = null
               renderActiveTab()
             }, 'secondary')
             delBtn.disabled = orgTagBusy
             controls.append(delBtn)
           }
           item.append(text, controls)
+          items.push(item)
         }
-        wrap.append(item)
       }
     }
 
     if (orgTagMessage) {
       const note = node('p', orgTagMessage, 'spStatusNote' + (orgTagMessageBad ? ' bad' : ''))
       note.setAttribute('role', 'status')
-      wrap.append(note)
+      items.push(note)
     }
-    return wrap
+    arrange(tagsCard, items)
   }
 
   function renderAppearance() {
@@ -3472,22 +3506,28 @@ export function createSettingsPage(ctx) {
       blocks.push(section('宿主服务', card(...svcRows), { desc: '以下宿主服务随本机进程就绪并隔离提供。' }))
     }
 
-    if (!mounted) {
-      contentEl.replaceChildren(...blocks)
-      return
-    }
     // Health checks, a bundled worker starting and a manual runtime refresh can
-    // all finish while the owner is reviewing a frozen snapshot. Detaching it
-    // even briefly would lose keyboard focus, selection and the text scroll.
-    const index = blocks.indexOf(mounted)
-    for (const child of [...contentEl.children]) if (child !== mounted) child.remove()
-    mounted.before(...blocks.slice(0, index))
-    mounted.after(...blocks.slice(index + 1))
-    updateRearview(mounted)
+    // all finish while the owner is reviewing a frozen snapshot, which stays in place.
+    arrange(contentEl, blocks)
+    if (mounted) updateRearview(mounted)
   }
 
+  // One redraw at a time. Taking out a number box that is being edited commits it, and the commit asks
+  // for a redraw in the middle of this one.
+  let drawing = false, nextDraw = null
   function renderActiveTab(opts = {}) {
     if (!isOpen) return
+    if (drawing) { nextDraw = opts; return }
+    drawing = true
+    try { drawActiveTab(opts) } finally { drawing = false }
+    if (nextDraw) {
+      const next = nextDraw
+      nextDraw = null
+      renderActiveTab(next)
+    }
+  }
+
+  function drawActiveTab(opts) {
     const keepScroll = !opts.resetScroll
     const prevTop = keepScroll ? mainEl.scrollTop : 0
     const activeEl = document.activeElement
@@ -3655,7 +3695,7 @@ export function createSettingsPage(ctx) {
       return
     }
     if (!isOpen) return
-    if (e.key === 'Escape' && !e.defaultPrevented) {
+    if (e.key === 'Escape' && !e.defaultPrevented && !forInputMethod(e)) {
       if (document.querySelector('dialog[open]:not(.embeddedHelp), :popover-open, .uiPopup')) return
       if (searchQuery) {
         e.preventDefault()
@@ -3736,10 +3776,8 @@ export function createSettingsPage(ctx) {
         renderActiveTab()
       } else if (reason === 'layout' && activeTab === 'appearance') {
         renderActiveTab()
-      } else if (reason === 'rail' && activeTab === 'general') {
+      } else if ((reason === 'rail' || reason === 'sessions') && activeTab === 'general') {
         renderActiveTab()
-      } else if (reason === 'sessions' && activeTab === 'general') {
-        if (!contentEl.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') renderActiveTab()
       } else if (reason === 'state' && ['apps', 'accounts', 'about'].includes(activeTab)) {
         renderActiveTab()
       } else if (reason === 'accounts' && activeTab === 'accounts') {
