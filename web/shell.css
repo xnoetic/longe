@@ -401,6 +401,11 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #unanswered { flex:1;min-width:9em;overflow-wrap:anywhere;word-break:keep-all }
 /* D-67. Runtime status modal opened from bottom-left #runtime; clicks on backdrop dismiss it. */
 #runtimeDialog { width:min(560px,calc(100vw - 32px));max-height:min(82dvh,640px);padding:20px 24px 24px;border-radius:14px }
+/* D-67 / D-77. Let the service list scroll without hiding the window controls. */
+#runtimeDialog[open] { display:flex;flex-direction:column }
+#runtimeDialog :is(.dialogTop,.runtimeStale,footer) { flex:none }
+#runtimeDialog footer { margin-top:12px;padding-top:12px }
+#runtimeBody { min-height:0;overflow:auto;overscroll-behavior:contain }
 #runtimeDialog .dialogTop { margin:-4px 0 16px;padding-bottom:12px;gap:12px }
 #runtimeDialog .dialogTop .icon { margin-right:-6px }
 .runtimeDialogActions { display:flex;align-items:center;gap:6px;flex:none }

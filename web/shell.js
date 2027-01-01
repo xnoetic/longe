@@ -1616,7 +1616,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','closeMainWindow','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
+    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderStorage()
@@ -4979,7 +4979,10 @@ async function requestCloseMainWindow() {
 }
 
 if (!isDetachedWindow) {
-  el('closeMainWindow').onclick = requestCloseMainWindow
+  el('closeMainWindow').onclick = () => {
+    closeRuntimeDialog(true)
+    requestCloseMainWindow()
+  }
   window.addEventListener('longe:request-close', requestCloseMainWindow)
   window.addEventListener('pagehide', () => {
     mainHidden = true

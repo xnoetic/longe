@@ -1008,7 +1008,24 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
   const model = await loopbackModel(t)
   await editAwaitingApproval({ page, desk, owner, model, folder: dirAlpha })
   // D-77: the main window exposes a real close entry. Cancelling keeps it registered.
-  await button(page, '关闭窗口').click()
+  await page.locator('#runtime').click()
+  await page.locator('#runtimeDialog[open]').waitFor()
+  const closeMain = button(page.locator('#runtimeDialog'), '关闭窗口')
+  const checkCloseVisible = async () => {
+    const dialog = await page.locator('#runtimeDialog').boundingBox()
+    const control = await closeMain.boundingBox()
+    assert.ok(control && control.x >= dialog.x && control.y >= dialog.y &&
+      control.x + control.width <= dialog.x + dialog.width && control.y + control.height <= dialog.y + dialog.height,
+      'The close entry should be on screen without scrolling the service list')
+  }
+  await checkCloseVisible()
+  await shot(page, 'runtime-close-entry')
+  const initialViewport = page.viewportSize()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await checkCloseVisible()
+  await shot(page, 'runtime-close-narrow')
+  await page.setViewportSize(initialViewport)
+  await closeMain.click()
   const mainLeave = page.locator('dialog.leaveSheet[open]')
   await mainLeave.waitFor()
   await button(mainLeave, '请求停止').waitFor()
