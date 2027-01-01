@@ -17,7 +17,7 @@
 
 当工作台把任务派发给外部本机执行者（Codex、Claude Code、Pi、Kimi Code）或在 M9 中由协调者拆分给多个子角色时，常见失效不是「单个子任务跑不通」，而是**意图逐层衰减**与**局部各自通过、合拢后接缝断裂**。
 
-每次跨执行者或跨角色派发，统一协议须具备以下四项可核对支点（衔接 [#67](https://github.com/xnoetic/longe/issues/67)、[#71](https://github.com/xnoetic/longe/issues/71)、[#72](https://github.com/xnoetic/longe/issues/72)）：
+每次跨执行者或跨角色派发，统一协议须具备以下五项可核对支点（衔接 [#67](https://github.com/xnoetic/longe/issues/67)、[#71](https://github.com/xnoetic/longe/issues/71)、[#72](https://github.com/xnoetic/longe/issues/72)、[#232](https://github.com/xnoetic/longe/issues/232)、[#233](https://github.com/xnoetic/longe/issues/233)）：
 
 | 支点 | 要求 | 要防的反例 |
 | --- | --- | --- |
@@ -25,6 +25,7 @@
 | **2. 接缝不变量与合拢验收方** | 把一个任务拆成多块并发前，先冻结跨模块的契约/不变量，并明确合拢后的整体验证由谁负责；子块各自绿灯不自动推出整体通过。 | 模块 A 与 B 各自单测全绿，但接口字段、错误码或状态迁移口径在接缝处互相冲突。 |
 | **3. 共享规范与权限口径透传** | 项目已确认的 `AGENTS.md` / `CLAUDE.md` 与当前访问模式约束须按同一口径透传给外部执行者；子进程若因自身机制无法对齐，在能力快照里显式标出受限项与原因（[#63](https://github.com/xnoetic/longe/issues/63)、[#125](https://github.com/xnoetic/longe/issues/125)）。 | Longe Agent 遵守项目规则和逐次审批，切到外部执行者后规则静默失效或默认放行命令。 |
 | **4. 明确的可交接停点** | 对 M9 协作轮次（[#72](https://github.com/xnoetic/longe/issues/72)），遇预算触顶、证据矛盾或不可继续的阻塞时，停在可交接的显式状态（写明已核对事实、未决项与阻塞原因），不靠编造结论硬往下推。 | 外部执行者或子角色遇到关键未知时自行脑补默认值并宣称已完成。 |
+| **5. 信息契约边与按依赖局部增量作废** | 有前后依赖的子任务须显式声明前置边与所消费的上游产出版本（[#232](https://github.com/xnoetic/longe/issues/232)、[#233](https://github.com/xnoetic/longe/issues/233)）：上游未完工时确定性拒派下游（防投机并行）；上游返工重改后仅按依赖边传递作废消费旧产物的下游结论（绑定当前候选与输入版本重验），保留无关独立分支的有效回执。 | 把串行依赖硬跑成并发投机碰撞；或上游返工后下游仍挂着针对旧输入的绿勾被合拢，抑或一处小返工推倒整队重跑。 |
 
 ---
 
@@ -60,6 +61,7 @@
 - **直接从权威日志核算**：基于既有 `Journal` 事件统计「有效交付比」，将**经核验并被用户采纳的改动/交付**与**重试尝试、失败调用、反复重拟计划、监督与复核开销**并列呈现，不另造第二套运行日志（[#66](https://github.com/xnoetic/longe/issues/66)）。
 - **只记真实成本，不自颁奖励**：对照单 Agent 与多 Agent / 异构方案时，计入全部失败重跑与人工介入时间；绝不把消息条数、待办打勾数、发现建议条数或模型自评分当作产出价值。
 - **反例淘汰机制**：凡新增的协作环节、看门狗规则或复核步骤，在同样本对照中若不能提高真实通过率或降低返工成本，应当精简或撤回，避免规则与流程持续「结壳」。
+- **双向误判度量（误放行与误拒并列）**：对照账本在统计漏过真缺陷（误放行）的同时，必须单列统计复核或门禁把合规候选误判打回的次数、由此空耗的请求与 token，以及迫使用户手动跳过（如点「直接交」）的次数（[#70](https://github.com/xnoetic/longe/issues/70)、[#418](https://github.com/xnoetic/longe/issues/418)），防止严苛却高误报的门禁逼用户养成习惯性跳过。
 
 ---
 
@@ -75,12 +77,24 @@
 
 ---
 
+## 六、单执行者底座的配套加固（Harness 与 Loop 前置立项）
+
+多层编排会原样放大单执行者底座的摩擦与漏检。在扩大多 Agent 图编排前，单执行者层优先补齐以下四项有界加固：
+
+1. **默认 `Longe Agent` 契约执行闭环（[#419](https://github.com/xnoetic/longe/issues/419)）**：不给普通自由对话偷加暗门禁；仅在会话已绑定用户确认的冻结计划契约（`ActivePlan != null`）、且末次写入后漏跑或跑挂冻结验证命令时，于交卷前自动打回**至多 1 次**确定性结构化工单（遇命令审批被拒、停止或切回计划模式则直接收尾并如实出核对卡）。
+2. **六辔第三版同错二次复发停手（[#418](https://github.com/xnoetic/longe/issues/418)）**：跨轮跟踪未决重错的确定性定位锚点，区分「文件改过」与「重错消掉」；同一条重错在下一轮挑错时原样未消且无 `settle_finding` 新反证的，直接按「走不动了」出交付卡交人，不空烧第三轮同质重试。
+3. **状态外置：宿主权威契约与未结清账钉入检查点与续跑头（[#64](https://github.com/xnoetic/longe/issues/64)）**：单回合分段检查点与 `ActiveWorkSnapshot` / `R-59` 重放头直接由宿主零模型成本投影基底修订、冻结计划未过命令、`TurnCheck` 已改未验文件与未结重错锚点，不靠摘要模型从长聊天流里猜当前状态，且摘要文本不可覆盖权威未过结论。
+4. **项目工具窄接口可恢复错误（[#420](https://github.com/xnoetic/longe/issues/420)）**：`ProjectTools` 在当前访问模式已授权可见范围内，对不存在路径附带至多 3 条有界近似候选相对路径与一步恢复指引，严守零越界存在性探测与 `R-54` 未授权容器不可区分 `(MISSING)` 红线。
+
+---
+
 ## 与现有里程碑及 Issue 的衔接
 
 | 护栏 | 衔接里程碑与 Issue | 开工前仍须负责人裁定的点 |
 | --- | --- | --- |
-| 多层派发四支点与规范透传 | M7（[#125](https://github.com/xnoetic/longe/issues/125)）、M9（[#67](https://github.com/xnoetic/longe/issues/67)、[#71](https://github.com/xnoetic/longe/issues/71)、[#72](https://github.com/xnoetic/longe/issues/72)） | Claude Code 等外部执行者用户级配置是直接屏蔽还是按受限披露（[#125](https://github.com/xnoetic/longe/issues/125) 第三节） |
+| 多层派发五支点、依赖边与局部增量作废 | M7（[#125](https://github.com/xnoetic/longe/issues/125)）、M9（[#67](https://github.com/xnoetic/longe/issues/67)、[#71](https://github.com/xnoetic/longe/issues/71)、[#72](https://github.com/xnoetic/longe/issues/72)、[#232](https://github.com/xnoetic/longe/issues/232)、[#233](https://github.com/xnoetic/longe/issues/233)） | Claude Code 等外部执行者用户级配置是直接屏蔽还是按受限披露（[#125](https://github.com/xnoetic/longe/issues/125) 第三节）；`#232`/`#233` 正式合入主线裁定 |
 | `auto-review` 边界红线 | M9 / 后续权限批次（[legacy-modules.md](legacy-modules.md)） | 是否修订 [执行者接口](../semantics/workbench/04-agent.md)「拒绝自动批准」及开启范围 |
 | 合成故障探针 | M9（[#69](https://github.com/xnoetic/longe/issues/69)、[#72](https://github.com/xnoetic/longe/issues/72)）、`lg verify` | 无新增业务语义，随门禁与看门狗实现直接落地 |
-| 有效交付比度量 | M9（[#66](https://github.com/xnoetic/longe/issues/66)、[#70](https://github.com/xnoetic/longe/issues/70)） | 整轮预算计量单位（[#66](https://github.com/xnoetic/longe/issues/66) 待裁定 3） |
+| 有效交付比与双向误判度量 | M9（[#66](https://github.com/xnoetic/longe/issues/66)、[#70](https://github.com/xnoetic/longe/issues/70)）、六辔对照（[#418](https://github.com/xnoetic/longe/issues/418)） | 整轮预算计量单位（[#66](https://github.com/xnoetic/longe/issues/66) 待裁定 3）；六辔同题对照真实模型样本与额度授权 |
 | 双轨并行、铅垂线与继承清单 | M7、M9（[#68](https://github.com/xnoetic/longe/issues/68)、[#69](https://github.com/xnoetic/longe/issues/69)、[#70](https://github.com/xnoetic/longe/issues/70)） | M9 首个真实小任务的执行与验收角色归属（[#66](https://github.com/xnoetic/longe/issues/66) 待裁定 2） |
+| 单执行者底座四项配套加固 | M2 / 六辔（[#64](https://github.com/xnoetic/longe/issues/64)、[#418](https://github.com/xnoetic/longe/issues/418)、[#419](https://github.com/xnoetic/longe/issues/419)、[#420](https://github.com/xnoetic/longe/issues/420)） | `#419` 单次交卷工单生效范围（仅冻结计划轮 vs 含改后失败未复跑）；`#418` 同错二次复发直接停手细项确认 |
