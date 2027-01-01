@@ -23,7 +23,11 @@ const newId = prefix => `${prefix}-${Array.from(crypto.getRandomValues(new Uint8
 
 // ---- 核对：磁盘上的、粘贴的、别处来的数据都先过这里 ----
 
-const asText = (value, limit = Infinity) => typeof value === 'string' ? value.slice(0, limit) : typeof value === 'number' ? String(value) : ''
+// R-6。一段截短的名字也可能变成待办正文，不能在表情中间截断。
+function asText(value, limit = Infinity) {
+  if (typeof value !== 'string') return typeof value === 'number' ? String(value) : ''
+  return value.length <= limit ? value : [...value.slice(0, limit * 2)].slice(0, limit).join('')
+}
 const asLine = (value, limit = Infinity) => asText(value, limit).replace(/\s+/g, ' ').trim()
 const asNumber = (value, min, max, otherwise) => Number.isFinite(value) ? Math.round(Math.max(min, Math.min(max, value))) : otherwise
 const oneOf = (value, options, otherwise) => options.some(([key]) => key === value) ? value : otherwise
@@ -266,7 +270,8 @@ function alignItems(items, how) {
 const plainLine = text => (text || '').split('\n').map(line => line.replace(/^\s*(#{1,6}|[-*+>]|\d+[.)])\s+(\[[ xX]\]\s+)?/, '').replace(/[*_~`=]{2,}|`/g, '').trim()).find(Boolean) || ''
 function nameOf(item) {
   const name = asLine(item.title, 400) || plainLine(item.body) || item.name || (item.kind ? '' : '没有题目的分区')
-  return name ? name.length > 60 ? `${name.slice(0, 60)}…` : name : `没有题目的${KINDS[item.kind].name}`
+  const short = asText(name, 60)
+  return !name ? `没有题目的${KINDS[item.kind].name}` : short === name ? name : `${short}…`
 }
 
 function textOf(card) {
@@ -279,7 +284,7 @@ function textOf(card) {
     gantt: () => card.items.map(one => `- ${one.title}：${one.start} 至 ${one.end}${aside(PROGRESS_NAME[one.status], one.percent && `完成 ${one.percent}%`, one.owner && `负责人 ${one.owner}`)}`)
   }[card.kind]?.() || []
   const facts = [card.status && `状态：${STATUS_NAME[card.status]}`, card.owner && `负责人：${card.owner}`,
-    card.decision && `结论：${asLine(card.decision.text)}${aside(card.decision.by, card.decision.at)}`, card.name && card.name !== card.title && `文件名：${card.name}`].filter(Boolean)
+    card.decision && `${card.decision.reopened ? '原来的结论' : '结论'}：${asLine(card.decision.text)}${aside(card.decision.by, card.decision.at)}`, card.name && card.name !== card.title && `文件名：${card.name}`].filter(Boolean)
   return [facts.join('；'), card.body?.trim(), lines.join('\n')].filter(Boolean).join('\n\n')
 }
 
