@@ -128,31 +128,35 @@ function officeColRef(ref) {
   return { r: parseInt(m[2], 10) - 1, c: col - 1 };
 }
 function officeColName(idx) { let n = idx + 1, s = ''; while (n > 0) { const rem = (n - 1) % 26; s = String.fromCharCode(65 + rem) + s; n = Math.floor((n - 1) / 26); } return s; }
-function officeExcelDate(serial, is1904) {
+function officeExcelDate(serial, is1904, timeOnly) {
   const n = Number(serial), dt = (() => { if (!Number.isFinite(n) || n < 0 || n > 200000) return null; let base = is1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30); if (!is1904 && n < 60) base += 86400000; return new Date(base + Math.floor(n) * 86400000); })();
   if (!dt) return String(serial);
   // 只写到分。差一点点到整分的（0.7083333 是 17:00）先凑到秒，不到一秒的零头不会把 23:59 写成 24:00。
   const secs = Math.min(86399, Math.round((n - Math.floor(n)) * 86400));
   const y = dt.getUTCFullYear(), m = String(dt.getUTCMonth() + 1).padStart(2, '0'), d = String(dt.getUTCDate()).padStart(2, '0');
-  if (secs > 8) {
+  if (timeOnly || secs > 8) {
     const time = `${String(Math.floor(secs / 3600)).padStart(2, '0')}:${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`;
     // 不到一天的数只是时间，没有日期。
-    return n < 1 ? time : `${y}-${m}-${d} ${time}`;
+    return timeOnly || n < 1 ? time : `${y}-${m}-${d} ${time}`;
   }
   return `${y}-${m}-${d}`;
 }
 function officeRichText(root) { let s = ''; for (const ch of officeElemChildren(root)) { if (ch.localName === 'rPh') continue; s += ch.localName === 't' ? (ch.textContent || '') : officeRichText(ch); } return s; }
 function officeNumberCell(raw, is1904, styles, styleAttr) {
   const style = styleAttr === '' ? NaN : parseInt(styleAttr, 10), num = Number(raw);
-  if (!Number.isNaN(style) && styles.dateXf.has(style)) return { val: officeExcelDate(raw, is1904), numeric: false };
-  if (!Number.isNaN(style) && styles.pctXf.has(style)) return Number.isFinite(num) ? { val: Number((num * 100).toFixed(2)) + '%', numeric: true } : { val: raw, numeric: false };
-  return Number.isFinite(num) ? { val: String(Number(num.toPrecision(12))), numeric: true } : { val: raw, numeric: false };
+  if (styles.dateXf.has(style)) return { val: officeExcelDate(raw, is1904, styles.timeXf.has(style)), numeric: false };
+  // R-7. Keep the source digits, including long identifiers. Small percentages should not round to zero.
+  if (styles.pctXf.has(style) && Number.isFinite(num)) return { val: officePercent.format(num), numeric: true };
+  return { val: raw, numeric: Number.isFinite(num) };
 }
+const officePercent = new Intl.NumberFormat('zh-CN', { style: 'percent', useGrouping: false, maximumSignificantDigits: 15 });
 function officeParseStyles(doc) {
-  const dateXf = new Set(), pctXf = new Set(), customDate = new Set(), customPct = new Set(), xfs = officeFind(doc, 'cellXfs');
+  const dateXf = new Set(), timeXf = new Set(), pctXf = new Set(), customDate = new Set(), customTime = new Set(), customPct = new Set(), xfs = officeFind(doc, 'cellXfs');
   for (const el of officeFindAll(doc, 'numFmt')) {
     const id = parseInt(officeAttr(el, 'numFmtId'), 10), code = (officeAttr(el, 'formatCode') || '').replace(/"[^"]*"/g, '').toLowerCase();
-    if (code.includes('%')) customPct.add(id); else if (/[ymd]/.test(code) && !/\[h\]/.test(code)) customDate.add(id);
+    if (code.includes('%')) customPct.add(id);
+    else if (/h/.test(code) && !/[yd]|\[h\]/.test(code)) customTime.add(id);
+    else if (/[ymd]/.test(code) && !/\[h\]/.test(code)) customDate.add(id);
   }
   if (xfs) {
     let idx = 0;
@@ -160,11 +164,12 @@ function officeParseStyles(doc) {
       if (xf.localName !== 'xf') continue;
       const nid = parseInt(officeAttr(xf, 'numFmtId'), 10);
       if (nid === 9 || nid === 10 || customPct.has(nid)) pctXf.add(idx);
+      else if ((nid >= 18 && nid <= 21) || customTime.has(nid)) { dateXf.add(idx); timeXf.add(idx); }
       else if ((nid >= 14 && nid <= 22) || (nid >= 27 && nid <= 36) || (nid >= 45 && nid <= 47) || (nid >= 50 && nid <= 58) || customDate.has(nid)) dateXf.add(idx);
       idx++;
     }
   }
-  return { dateXf, pctXf };
+  return { dateXf, timeXf, pctXf };
 }
 async function officeWorksheetData(zip, sheet, shared, styles, is1904, stats) {
   const xml = await zip.xml(sheet.path), mergeSpan = new Map(), mergeSkip = new Set(), isNumeric = new Set(), cells = new Map();
@@ -249,7 +254,7 @@ async function officeXlsx(bytes) {
   const is1904 = wbPr ? ['1', 'true'].includes(officeAttr(wbPr, 'date1904')) : false;
   const rels = await officeRels(zip, 'xl/workbook.xml'), shared = [];
   if (zip.has('xl/sharedStrings.xml')) for (const si of officeFindAll(await zip.xml('xl/sharedStrings.xml'), 'si')) shared.push(officeRichText(si));
-  const styles = zip.has('xl/styles.xml') ? officeParseStyles(await zip.xml('xl/styles.xml')) : { dateXf: new Set(), pctXf: new Set() };
+  const styles = zip.has('xl/styles.xml') ? officeParseStyles(await zip.xml('xl/styles.xml')) : { dateXf: new Set(), timeXf: new Set(), pctXf: new Set() };
   const visible = [];
   let hidden = 0;
   officeFindAll(wb, 'sheet').forEach((el, seq) => {
@@ -277,9 +282,19 @@ function officeParseDelimited(text, forced) {
   const s = String(text || '').replace(/^\uFEFF/, '');
   let delim = forced;
   if (!delim) {
-    const nl = s.search(/\r?\n/), first = nl >= 0 ? s.slice(0, nl) : s;
-    const count = ch => { let n = 0, q = false; for (let i = 0; i < first.length; i++) { if (first[i] === '"') q = !q; else if (!q && first[i] === ch) n++; } return n; };
-    const tabs = count('\t'), commas = count(','), semis = count(';');
+    // R-7。一起数第一条记录里的分隔符，字段开头的引号里即使有别的分隔符也不计。
+    let tabs = 0, commas = 0, semis = 0, quoted = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (quoted && ch === '"' && s[i + 1] === '"') i++;
+      else if (ch === '"' && (quoted || !i || /[\t,;]/.test(s[i - 1]))) quoted = !quoted;
+      else if (!quoted) {
+        if (ch === '\n' || ch === '\r') break;
+        if (ch === '\t') tabs++;
+        if (ch === ',') commas++;
+        if (ch === ';') semis++;
+      }
+    }
     delim = tabs > commas && tabs >= semis ? '\t' : semis > commas && semis > 0 ? ';' : ',';
   }
   const rows = [];
@@ -287,7 +302,7 @@ function officeParseDelimited(text, forced) {
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (inQ) { if (ch === '"' && s[i + 1] === '"') { field += '"'; i++; } else if (ch === '"') inQ = false; else field += ch; }
-    else if (ch === '"') inQ = true;
+    else if (ch === '"' && (!i || s[i - 1] === delim || /[\r\n]/.test(s[i - 1]))) inQ = true;
     else if (ch === delim) { row.push(field); field = ''; }
     else if (ch === '\r' || ch === '\n') { if (ch === '\r' && s[i + 1] === '\n') i++; row.push(field); rows.push(row); row = []; field = ''; }
     else field += ch;
@@ -388,7 +403,10 @@ function officeBuildLists(items) {
   const roots = [], stack = [];
   for (const item of items) {
     let top = stack[stack.length - 1];
-    while (top && (top.level > item.num.level || (top.level === item.num.level && top.ordered !== item.num.ordered))) top = stack[--stack.length];
+    while (top && (top.level > item.num.level || (top.level === item.num.level && top.ordered !== item.num.ordered))) {
+      stack.pop();
+      top = stack.at(-1);
+    }
     if (!top || top.level < item.num.level || top.ordered !== item.num.ordered) {
       const parentLi = top ? top.lastLi : null, list = h(item.num.ordered ? 'ol' : 'ul', null);
       if (parentLi) parentLi.appendChild(list); else roots.push(list);

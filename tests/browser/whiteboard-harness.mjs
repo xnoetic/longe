@@ -130,7 +130,7 @@ export async function open(browser, t, back, { width = 1400, height = 860 } = {}
     if (type === 'drop') stage.dispatchEvent(new DragEvent('drop', { ...props, dataTransfer: carried, clientX, clientY }))
     else (document.activeElement?.matches('textarea,input') ? document.activeElement : stage).dispatchEvent(new ClipboardEvent('paste', { ...props, clipboardData: carried }))
   }, [type, data, files, at])
-  return Object.assign(it, {
+  Object.assign(it, {
     page, app, problems, focused,
     key: async (...keys) => { for (const key of keys) await page.keyboard.press(key) },
     type: text => page.keyboard.type(text),
@@ -155,4 +155,8 @@ export async function open(browser, t, back, { width = 1400, height = 860 } = {}
     paste: options => transfer('paste', options),
     drop: options => transfer('drop', options)
   })
+  // S-1. The worker can reply before Chromium has painted the sandboxed frame. Until then a raw
+  // mouse double-click can land on the outer iframe and never reach the stage.
+  await it.rest()
+  return it
 }
