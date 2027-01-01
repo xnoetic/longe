@@ -30,6 +30,7 @@
 
 ### 案头
 
+- [008-desk-style-popover-dismiss.md](008-desk-style-popover-dismiss.md) — 切换案头样式后点击应用页面或调色盘按钮无法关闭样式弹窗
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）
 
 ### Host / Terminal
