@@ -22,6 +22,7 @@ def check_layout():
             PR0.install_bundled_fixture(origin, headers, "ai.longe.skills")
             PR0.install_bundled_fixture(origin, headers, "ai.longe.shiye")
             PR0.install_bundled_fixture(origin, headers, "ai.longe.calendar")
+            PR0.install_bundled_fixture(origin, headers, "ai.longe.whiteboard")
             tickets = [child.request(f"layout-{i}", "ticket.issue")["result"]["ticket"] for i in range(3)]
             result = subprocess.run(["node", "tests/browser/production-layout.mjs"], cwd=ROOT,
                                     input=json.dumps({"port": first["port"], "tickets": tickets}),

@@ -2286,7 +2286,11 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   const mode = page => page.evaluate(async () => (await fetch('/api/developer',{credentials:'omit',cache:'no-store',
     headers:{'X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session')}})).json())
   const keyOf = id => run('./lg','api','state').applications.find(item => item.id === id).key
-  const count = () => run('./lg','api','state').applications.length
+  // Without what came with Longe: once the workbench is open, that goes in quietly and one by one (R-44).
+  const count = () => {
+    const { applications,bundled } = run('./lg','api','state')
+    return applications.filter(item => !bundled.some(({ key }) => key === item.key)).length
+  }
   // A copy of the notebook fixture with the given manifest changes and a distinct heading.
   function fixture(name,change = {}) {
     const src = join(dir,name)

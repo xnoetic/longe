@@ -175,7 +175,8 @@ async function sendAndFinish(page, text, { waitDone = true } = {}) {
   await desk.locator('#send:enabled').click()
   if (waitDone) {
     await desk.locator('#record .answer').filter({ hasText: '已收到：' }).last().waitFor()
-    await desk.locator('#send').waitFor({ state: 'visible' })
+    // Send stays in view while a turn runs, because a running turn can be steered. Stop is what goes away.
+    await desk.locator('#stop').waitFor({ state: 'hidden' })
   }
 }
 
@@ -549,7 +550,7 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
   await desk.locator('#banner').filter({ hasText: '正在执行' }).waitFor()
   model.release()
-  await desk.locator('#send').waitFor({ state: 'visible' })
+  await desk.locator('#stop').waitFor({ state: 'hidden' })
 
   await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()

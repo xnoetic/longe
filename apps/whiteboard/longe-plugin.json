@@ -1,0 +1,40 @@
+{
+  "packageId": "ai.longe.whiteboard",
+  "name": "思维白板",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [],
+  "provides": [
+    {
+      "interface": "longe.resource.read@1",
+      "operations": [
+        { "name": "listContainers", "effect": "read", "input": [], "output": ["containers"] },
+        { "name": "listItems", "effect": "read", "input": ["containerId"], "output": ["container", "items", "sensitivity"] },
+        { "name": "readContainer", "effect": "read", "input": ["containerId"], "output": ["container", "items", "digest", "sensitivity"] },
+        { "name": "readItem", "effect": "read", "input": ["containerId", "itemId", "start", "end"], "output": ["container", "item", "digest", "range", "totalLength", "nextStart", "sensitivity"] },
+        { "name": "search", "effect": "read", "input": ["containerId", "query", "cursor"], "output": ["container", "hits", "nextCursor", "sensitivity"] }
+      ]
+    }
+  ],
+  "worker": {
+    "entry": "Longe.Whiteboard.Worker.dll",
+    "operations": [
+      { "name": "state", "effect": "read", "input": [], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
+      { "name": "readBoard", "effect": "read", "input": ["boardId", "revision", "offset"], "output": ["board", "chunk", "total", "next", "refused"] },
+      { "name": "saveBoard", "effect": "write", "input": ["boardId", "base", "upload", "offset", "total", "chunk"], "output": ["board", "upload", "next", "refused"] },
+      { "name": "createBoard", "effect": "write", "input": ["name", "onlyIfNone", "upload", "offset", "total", "chunk"], "output": ["board", "upload", "next", "refused"] },
+      { "name": "copyBoard", "effect": "write", "input": ["boardId", "day", "name"], "output": ["board", "refused"] },
+      { "name": "renameBoard", "effect": "write", "input": ["boardId", "name"], "output": ["board", "refused"] },
+      { "name": "deleteBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
+      { "name": "restoreBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
+      { "name": "forgetBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
+      { "name": "copies", "effect": "read", "input": ["boardId"], "output": ["copies", "refused"] },
+      { "name": "setActive", "effect": "write", "input": ["boardId"], "output": ["active", "refused"] },
+      { "name": "savePrefs", "effect": "write", "input": ["prefs"], "output": ["prefs", "refused"] },
+      { "name": "saveAsset", "effect": "write", "input": ["extension", "upload", "offset", "total", "chunk"], "output": ["asset", "total", "upload", "next", "refused"] },
+      { "name": "readAsset", "effect": "read", "input": ["asset", "offset"], "output": ["chunk", "total", "next", "refused"] }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 // D-27 & M2 core lifecycle scenarios (split from workbench.test.mjs for #146).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { press } from './apps-harness.mjs'
+import { press, until } from './apps-harness.mjs'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
@@ -426,6 +426,9 @@ test('D-27 / simultaneous first launch, deliberate disable and removal never rev
   assert.equal(installation().receiptCount,1)
   assert.equal(installation().generation,1)
   assert.equal(installation().state,'active')
+  // Host R-44. What else came with Longe goes in quietly, one by one, while the workbench is open. Stopped halfway,
+  // 「随附应用」 lists what is left instead of going straight to the workbench.
+  await until(()=>run('./lg','api','state').bundled.every(item=>!item.offer),'all that came with Longe is in')
   await right.close()
   await management(left)
   async function change(page,action){
