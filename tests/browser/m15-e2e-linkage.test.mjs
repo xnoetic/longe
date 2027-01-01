@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { choose as chooseModel, models as modelsDialog } from './workbench-harness.mjs'
 import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
@@ -35,7 +36,6 @@ const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLA
 
 const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const ownerDialog = page => page.locator('dialog.ownerSheet[open]')
-const modelsDialog = page => page.locator('dialog.modelPicker[open]')
 const centre = page => page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const uiSheet = page => page.locator('dialog.uiDialog[open]').last()
 const modal = page => page.locator('dialog#modal[open]')
@@ -466,10 +466,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   else await btn(view, '关闭模型提供方').click()
   await view.waitFor({ state: 'hidden' })
   await press(page, desk.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  // web/models.js ignores clicks within 250ms of opening the picker to prevent double-click fallthrough.
-  await page.waitForTimeout(300)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   async function sendTurn(text) {
@@ -578,9 +575,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await desk.locator('#menu:popover-open button', { hasText: '新建无痕会话（零记忆）' }).click()
   await desk.locator('#incognitoBadge').waitFor()
   await press(page, desk.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(300)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
   mockModel.setHandler(() => ({ text: '无痕会话的一条可收回答。' }))
   await sendTurn('无痕会话测试提问')
@@ -669,9 +664,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await page.locator('#newSession').click()
   await desk2.locator('#incognitoBadge').waitFor({ state: 'hidden' })
   await press(page, desk2.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(300)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   await grantResource(desk2, readerKey, 'shanlin-jia', false)
@@ -754,9 +747,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await desk3.locator('#input').waitFor()
   await page.locator('#newSession').click()
   await press(page, desk3.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(300)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   await grantResource(desk3, shiyeKey, msId, false)
