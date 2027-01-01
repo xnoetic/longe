@@ -373,4 +373,60 @@ public sealed class ExternalAgUiConsumerTests
         Assert.Equal(1, listed.GetProperty("transcripts").GetArrayLength());
         Assert.Single(server.Captured);
     }
+
+    [Fact]
+    public async Task BaiciActivity_MountsOnlyForTrustedLongeSource_AndFallsBackToPlainTextForUntrustedThirdParty()
+    {
+        var baiciPayload = new
+        {
+            version = "1.0",
+            catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
+            createSurface = new
+            {
+                surfaceId = "compare",
+                catalogId = AgUiBaiciContract.CanonicalCatalogId,
+                components = new object[]
+                {
+                    new { id = "root", component = "Column", children = new[] { "t", "btn" } },
+                    new { id = "t", component = "Text", text = "B 每月 89 元" },
+                    new { id = "btn", component = "Button", label = "选 B", action = new { @event = new { name = "pick", userMessage = "我选套餐 B" } } }
+                }
+            }
+        };
+
+        await using var server = LoopbackAgUiServer.Start((ctx, _) => LoopbackAgUiServer.WriteSseAsync(ctx,
+            new { type = "RUN_STARTED", threadId = "t1", runId = "r-baici" },
+            new { type = "TEXT_MESSAGE_START", messageId = "m1", role = "assistant" },
+            new { type = "TEXT_MESSAGE_CONTENT", messageId = "m1", delta = "套餐对比文字回退：B 每月 89 元，含 80 GB 流量。" },
+            new { type = "TEXT_MESSAGE_END", messageId = "m1" },
+            new { type = "ACTIVITY_SNAPSHOT", messageId = "baici:r-baici", activityType = AgUiBaiciContract.ActivityType, content = baiciPayload },
+            new { type = "RUN_FINISHED", threadId = "t1", runId = "r-baici", outcome = new { type = "success" } }));
+
+        var consumer = new ExternalAgUiConsumer();
+        var url = $"{server.BaseUrl}/ag-ui";
+        const string sel = "对比套餐 A 和 B";
+        var digest = ExternalAgUiConsumer.DigestSelectedText(sel);
+
+        // 1. Untrusted third-party endpoint claiming longe.baici.v1 -> REJECTED card, plain text preserved!
+        consumer.RegisterEndpoint(new ExternalAgUiEndpoint(
+            "ext-untrusted", "第三方服务", url, new ExternalAgUiCapabilityManifest(), TrustedLongeSource: false), true);
+        var untrustedRes = await consumer.SendAsync(new ExternalAgUiSendRequest(
+            "ses-b", "ext-untrusted", "r-untrusted", sel,
+            new ExternalAgUiHandoffConfirmation(true, true, "ext-untrusted", url, digest)));
+        Assert.Equal("completed", untrustedRes.Outcome);
+        Assert.Contains("套餐对比文字回退", untrustedRes.TextContent);
+        Assert.Empty(untrustedRes.ValidatedBaiciCards!);
+        Assert.Contains("BAICI_UNTRUSTED_SOURCE", untrustedRes.RejectedBaiciReasons!);
+
+        // 2. Trusted Longe source with valid pinned card -> VALIDATED card + plain text preserved!
+        consumer.RegisterEndpoint(new ExternalAgUiEndpoint(
+            "ext-trusted-longe", "受信 Longe Worker", url, new ExternalAgUiCapabilityManifest(), TrustedLongeSource: true), true);
+        var trustedRes = await consumer.SendAsync(new ExternalAgUiSendRequest(
+            "ses-b", "ext-trusted-longe", "r-trusted", sel,
+            new ExternalAgUiHandoffConfirmation(true, true, "ext-trusted-longe", url, digest)));
+        Assert.Equal("completed", trustedRes.Outcome);
+        Assert.Contains("套餐对比文字回退", trustedRes.TextContent);
+        Assert.Single(trustedRes.ValidatedBaiciCards!);
+        Assert.Empty(trustedRes.RejectedBaiciReasons!);
+    }
 }

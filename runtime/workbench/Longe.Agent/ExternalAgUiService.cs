@@ -69,7 +69,9 @@ public sealed record ExternalAgUiDisplayRecord(
     bool AutoRetried,
     string? ErrorCode,
     string? ErrorMessage,
-    DateTimeOffset CompletedAtUtc);
+    DateTimeOffset CompletedAtUtc,
+    IReadOnlyList<string>? ValidatedBaiciCards = null,
+    IReadOnlyList<string>? RejectedBaiciReasons = null);
 
 public sealed record ExternalAgUiStopOutcome(
     string SessionId,
@@ -336,6 +338,25 @@ public sealed class ExternalAgUiConsumer(
             else
             {
                 var outcome = result.IsCancelled ? "cancelled" : result.IsInterrupt ? "interrupt" : "completed";
+                var validBaici = new List<string>();
+                var rejectedBaici = new List<string>();
+                foreach (var act in result.Activities)
+                {
+                    if (!string.Equals(act.ActivityType, AgUiBaiciContract.ActivityType, StringComparison.Ordinal))
+                        continue;
+                    // R-70 (#405): Only trusted Longe sources on completed runs with pinned valid Baici cards mount;
+                    // untrusted third-party services, deltas, wrong catalogs, or incomplete runs fall back to plain text!
+                    var v = AgUiBaiciContract.ValidateCard(
+                        sourceTrusted: endpoint.TrustedLongeSource,
+                        isCompletedTurn: result.IsProtocolSuccess,
+                        cardJson: act.ContentJson,
+                        isDelta: act.IsDelta);
+                    if (v.Valid)
+                        validBaici.Add(act.ContentJson);
+                    else
+                        rejectedBaici.Add(v.RejectionCode ?? "BAICI_REJECTED");
+                }
+
                 record = new ExternalAgUiDisplayRecord(
                     SessionId: request.SessionId,
                     RunId: request.RunId,
@@ -355,7 +376,9 @@ public sealed class ExternalAgUiConsumer(
                     AutoRetried: false,
                     ErrorCode: null,
                     ErrorMessage: null,
-                    CompletedAtUtc: clock.GetUtcNow());
+                    CompletedAtUtc: clock.GetUtcNow(),
+                    ValidatedBaiciCards: validBaici,
+                    RejectedBaiciReasons: rejectedBaici);
             }
         }
         catch (OperationCanceledException)

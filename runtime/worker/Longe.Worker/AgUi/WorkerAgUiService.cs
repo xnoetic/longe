@@ -417,6 +417,8 @@ public sealed class WorkerAgUiService(
 
             var textStarted = false;
             var streamedText = new StringBuilder();
+            var pendingDelta = new StringBuilder();
+            var inInlineBaiciBlock = false;
             var emittedToolSummaries = new List<object>();
             var toolSnapshotEmitted = false;
             var seenToolCallIds = new HashSet<string>(StringComparer.Ordinal);
@@ -488,39 +490,64 @@ public sealed class WorkerAgUiService(
                     case "turn.delta":
                     {
                         var delta = ExtractString(evt.DataJson, "delta");
-                        if (!string.IsNullOrEmpty(delta))
+                        if (!string.IsNullOrEmpty(delta) && !inInlineBaiciBlock)
                         {
-                            if (!textStarted)
+                            pendingDelta.Append(delta);
+                            var buf = pendingDelta.ToString();
+                            var markerIdx = buf.IndexOf(AgUiBaiciContract.InlineBlockOpen, StringComparison.Ordinal);
+                            string toEmit;
+                            if (markerIdx >= 0)
                             {
-                                textStarted = true;
+                                toEmit = buf[..markerIdx];
+                                pendingDelta.Clear();
+                                inInlineBaiciBlock = true;
+                            }
+                            else
+                            {
+                                var hold = LongestPrefixOverlap(buf, AgUiBaiciContract.InlineBlockOpen);
+                                toEmit = hold == 0 ? buf : buf[..^hold];
+                                pendingDelta.Clear();
+                                if (hold > 0)
+                                    pendingDelta.Append(buf[^hold..]);
+                            }
+
+                            if (!string.IsNullOrEmpty(toEmit))
+                            {
+                                if (!textStarted)
+                                {
+                                    textStarted = true;
+                                    if (!await WriteAgUiEventAsync(new
+                                    {
+                                        type = "TEXT_MESSAGE_START",
+                                        messageId,
+                                        role = "assistant",
+                                        timestamp = NowMs()
+                                    }, frameId).ConfigureAwait(false))
+                                        return true;
+                                }
+
+                                streamedText.Append(toEmit);
                                 if (!await WriteAgUiEventAsync(new
                                 {
-                                    type = "TEXT_MESSAGE_START",
+                                    type = "TEXT_MESSAGE_CONTENT",
                                     messageId,
-                                    role = "assistant",
+                                    delta = toEmit,
                                     timestamp = NowMs()
                                 }, frameId).ConfigureAwait(false))
                                     return true;
                             }
-
-                            streamedText.Append(delta);
-                            if (!await WriteAgUiEventAsync(new
-                            {
-                                type = "TEXT_MESSAGE_CONTENT",
-                                messageId,
-                                delta,
-                                timestamp = NowMs()
-                            }, frameId).ConfigureAwait(false))
-                                return true;
                         }
                         return false;
                     }
 
                     case "turn.completed":
                     {
-                        var finalText = ExtractString(evt.DataJson, "text") ?? string.Empty;
+                        var rawFinalText = ExtractString(evt.DataJson, "assistantText")
+                            ?? ExtractString(evt.DataJson, "text")
+                            ?? string.Empty;
+                        var (finalText, inlineBaiciJson) = AgUiBaiciContract.SplitInlineCard(rawFinalText);
                         var already = streamedText.ToString();
-                        // R-16 §1: Deduplicate streamed deltas vs final answer; empty answer emits ZERO TEXT_MESSAGE_* frames!
+                        // R-16 §1 & R-18: Deduplicate streamed deltas vs final plain text; empty answer emits ZERO TEXT_MESSAGE_* frames!
                         if (!string.IsNullOrEmpty(finalText))
                         {
                             if (!textStarted)
@@ -566,6 +593,40 @@ public sealed class WorkerAgUiService(
                                 timestamp = NowMs()
                             }, frameId).ConfigureAwait(false))
                                 return true;
+                        }
+
+                        // R-18 (#405): Emit complete validated Baici ACTIVITY_SNAPSHOT ONLY when enabled and card validates cleanly!
+                        if (options.AllowBaiciActivity && inlineBaiciJson is { Length: > 0 } baiciJson && !string.IsNullOrWhiteSpace(baiciJson))
+                        {
+                            var validation = AgUiBaiciContract.ValidateCard(
+                                sourceTrusted: true,
+                                isCompletedTurn: true,
+                                cardJson: baiciJson,
+                                isDelta: false,
+                                declaredCommit: AgUiBaiciContract.PinnedCatalogCommit);
+                            if (validation.Valid)
+                            {
+                                using var cardDoc = JsonDocument.Parse(baiciJson);
+                                if (!await WriteAgUiEventAsync(new
+                                {
+                                    type = "ACTIVITY_SNAPSHOT",
+                                    messageId = $"act_baici_{targetTaskId}",
+                                    activityType = AgUiBaiciContract.ActivityType,
+                                    content = cardDoc.RootElement.Clone(),
+                                    replace = true,
+                                    metadata = new
+                                    {
+                                        longe = new
+                                        {
+                                            trustedSource = options.TrustedBaiciSourceId,
+                                            catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
+                                            catalogId = validation.CatalogId
+                                        }
+                                    },
+                                    timestamp = NowMs()
+                                }, frameId).ConfigureAwait(false))
+                                    return true;
+                            }
                         }
 
                         await WriteAgUiEventAsync(new
@@ -768,7 +829,8 @@ public sealed class WorkerAgUiService(
 
         if (string.Equals(status, "completed", StringComparison.Ordinal))
         {
-            var text = ExtractPersistedAssistantText(entries, taskId, status, resultJson) ?? string.Empty;
+            var rawText = ExtractPersistedAssistantText(entries, taskId, status, resultJson) ?? string.Empty;
+            var (text, inlineBaiciJson) = AgUiBaiciContract.SplitInlineCard(rawText);
             if (!string.IsNullOrEmpty(text))
             {
                 if (!textAlreadyStarted)
@@ -795,6 +857,39 @@ public sealed class WorkerAgUiService(
             {
                 if (!await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false))
                     return;
+            }
+
+            if (options.AllowBaiciActivity && inlineBaiciJson is { Length: > 0 } baiciJson && !string.IsNullOrWhiteSpace(baiciJson))
+            {
+                var validation = AgUiBaiciContract.ValidateCard(
+                    sourceTrusted: true,
+                    isCompletedTurn: true,
+                    cardJson: baiciJson,
+                    isDelta: false,
+                    declaredCommit: AgUiBaiciContract.PinnedCatalogCommit);
+                if (validation.Valid)
+                {
+                    using var cardDoc = JsonDocument.Parse(baiciJson);
+                    if (!await writeEvent(new
+                    {
+                        type = "ACTIVITY_SNAPSHOT",
+                        messageId = $"act_baici_{taskId}",
+                        activityType = AgUiBaiciContract.ActivityType,
+                        content = cardDoc.RootElement.Clone(),
+                        replace = true,
+                        metadata = new
+                        {
+                            longe = new
+                            {
+                                trustedSource = options.TrustedBaiciSourceId,
+                                catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
+                                catalogId = validation.CatalogId
+                            }
+                        },
+                        timestamp = nowMs()
+                    }, null).ConfigureAwait(false))
+                        return;
+                }
             }
 
             await writeEvent(new
@@ -888,7 +983,7 @@ public sealed class WorkerAgUiService(
     {
         if (!string.Equals(status, "completed", StringComparison.Ordinal))
             return null;
-        var fromReceipt = ExtractString(resultJson, "text");
+        var fromReceipt = ExtractString(resultJson, "assistantText") ?? ExtractString(resultJson, "text");
         if (fromReceipt is not null)
             return fromReceipt;
         return entries
@@ -1255,6 +1350,17 @@ public sealed class WorkerAgUiService(
             JsonValueKind.String => !string.IsNullOrEmpty(el.Value.GetString()),
             _ => true
         };
+    }
+
+    private static int LongestPrefixOverlap(string text, string marker)
+    {
+        var max = Math.Min(text.Length, marker.Length - 1);
+        for (var len = max; len > 0; len--)
+        {
+            if (text.AsSpan(text.Length - len, len).SequenceEqual(marker.AsSpan(0, len)))
+                return len;
+        }
+        return 0;
     }
 
     private static async Task WriteJsonErrorAsync(
