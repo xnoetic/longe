@@ -16,6 +16,10 @@
 
 PR #367 在十个处理器中显式传入 HostJsonContext.Strict.TransferSessionView。双轨探针另用临时项目预览并回读同一会话，逐层以 0700 创建项目目录和语义包目录。
 
+## 同类问题
+
+#389 的技能工具用 `JsonArray.Add<string>` 逐个添加必填字段。普通对话测试通过，严格发布时仍会触发 IL2026 和 IL3050。创建工具声明时改用显式的 JSON 节点数组，保留原来的必填字段。
+
 ## 防再犯
 
 - `build/verify.py` 的 nativeaot_parity 严格发布会拦住动态序列化警告。

@@ -33,13 +33,18 @@ internal static partial class LocalSkillTools
     internal static JsonObject Schema(string name)
     {
         var fields=new JsonObject();
-        var required=new JsonArray();
-        if (name is Review or Publish) ReviewSchema(name,fields,required);
+        // R-10 / R-13. Construct JSON nodes directly. JsonArray.Add<T> needs dynamic serialization.
+        var required=name switch
+        {
+            Propose=>new JsonArray("markdown"),
+            Publish=>new JsonArray("summary","findings"),
+            _=>new JsonArray()
+        };
+        if (name is Review or Publish) ReviewSchema(name,fields);
         else if (name==Propose)
         {
             fields["markdown"]=new JsonObject { ["type"]="string",["maxLength"]=DraftBytes,
                 ["description"]="完整 SKILL.md，含用 --- 包围的 YAML 声明（含 name、description）及正文。UTF-8 最多 12 KiB，不包代码围栏。" };
-            required.Add("markdown");
         }
         else
         {

@@ -44,7 +44,7 @@ internal static partial class LocalSkillTools
     internal sealed record PublishSkillReviewArgs(string Summary,FindingArgs[] Findings);
     private const int MaxFindings=20,MaxSummary=600,MaxDetail=300;
 
-    private static void ReviewSchema(string name,JsonObject fields,JsonArray required)
+    private static void ReviewSchema(string name,JsonObject fields)
     {
         if (name==Review)
         {
@@ -68,8 +68,6 @@ internal static partial class LocalSkillTools
                 ["required"]=new JsonArray("ref","action","reason","suggestion")
             }
         };
-        required.Add("summary");
-        required.Add("findings");
     }
 
     private static bool ValidateReview(ToolCall call,out string? error)
