@@ -420,6 +420,8 @@ public sealed class WorkerAgUiService(
             var pendingDelta = new StringBuilder();
             var inInlineBaiciBlock = false;
             var emittedToolSummaries = new List<object>();
+            var subagentTracker = new AgUiSubagentProgressTracker();
+            subagentTracker.RegisterRun(threadId, runId);
             var toolSnapshotEmitted = false;
             var seenToolCallIds = new HashSet<string>(StringComparer.Ordinal);
             long lastSentEventSeq = attachCursor.Seq;
@@ -484,6 +486,48 @@ public sealed class WorkerAgUiService(
                         };
                         if (!await EmitToolSummaryEventAsync(item, toolCallId, frameId).ConfigureAwait(false))
                             return true;
+                        return false;
+                    }
+
+                    case "turn.subagent":
+                    {
+                        // R-19 (#406): Sanitized multi-agent attribution by (threadId, runId, subagentRunId);
+                        // strips unauthorized prose/tool outputs and clamps summary to <= 600 Unicode scalars.
+                        var subId = ExtractString(evt.DataJson, "subagentRunId");
+                        var statusRaw = ExtractString(evt.DataJson, "status");
+                        var parsedStatus = Enum.TryParse<AgUiSubagentStatus>(statusRaw, ignoreCase: true, out var st)
+                            ? st
+                            : AgUiSubagentStatus.Running;
+                        var outcome = subagentTracker.Apply(new AgUiSubagentEvent(
+                            ThreadId: threadId,
+                            RunId: runId,
+                            SubagentRunId: subId,
+                            Status: parsedStatus,
+                            EventSeq: evt.EventSeq,
+                            AgentName: ExtractString(evt.DataJson, "agentName"),
+                            ParentRunId: ExtractString(evt.DataJson, "parentRunId"),
+                            ParentSubagentRunId: ExtractString(evt.DataJson, "parentSubagentRunId"),
+                            CallerAuthorizedForSubthread: ExtractBool(evt.DataJson, "callerAuthorized") ?? true,
+                            ServerSupportsSubagents: true,
+                            PointerUri: ExtractString(evt.DataJson, "pointerUri"),
+                            ApprovedSummary: ExtractString(evt.DataJson, "summary"),
+                            ApprovalId: ExtractString(evt.DataJson, "approvalId"),
+                            ReceiptId: ExtractString(evt.DataJson, "receiptId"),
+                            ReceiptSummary: ExtractString(evt.DataJson, "receiptSummary")));
+                        if (outcome.Accepted && !outcome.DuplicateReplay && !outcome.FallbackPlainText)
+                        {
+                            using var snapDoc = JsonDocument.Parse(subagentTracker.BuildActivitySnapshotJson(threadId, runId));
+                            if (!await WriteAgUiEventAsync(new
+                            {
+                                type = "ACTIVITY_SNAPSHOT",
+                                messageId = $"act_sub_{targetTaskId}",
+                                activityType = AgUiProtocolConstants.SubagentProgressActivityType,
+                                content = snapDoc.RootElement.Clone(),
+                                replace = true,
+                                timestamp = NowMs()
+                            }, frameId).ConfigureAwait(false))
+                                return true;
+                        }
                         return false;
                     }
 
