@@ -1,6 +1,6 @@
 # M17 · AG-UI 接入与工作台互通
 
-[全局规划](global-plan.md) · [Longe Worker](longe-worker.md) · [工作台执行者接口](../semantics/workbench/04-agent.md) · [AG-UI 1.0 规范](https://docs.ag-ui.com/spec/1.0/index)
+[里程碑 M17](https://github.com/xnoetic/longe/milestone/16) · [任务索引 #397](https://github.com/xnoetic/longe/issues/397) · [全局规划](global-plan.md) · [Longe Worker](longe-worker.md) · [工作台执行者接口](../semantics/workbench/04-agent.md) · [AG-UI 1.0 规范](https://docs.ag-ui.com/spec/1.0/index)
 
 **先让业务页面用自己的界面调用 Longe Agent。** 在 Longe Worker 的数据面增加可选的 AG-UI 1.0 接口。原有嵌入式工作台、桌面协议、会话账本和确认卡继续使用。第二步让工作台显示已获准的外部 Agent 的回答，第三步验证白瓷和多 Agent 进度能复用到什么程度。
 
@@ -88,7 +88,7 @@
 - 用[白瓷报名样例](https://github.com/xnoetic/longe-ui/blob/992aaaf6b4542a2bcf3d6b24891e268548a151b3/examples/signup.json)核对「我想报名，参加人数为 2 人」。只发这句话时，不应附带姓名、饮食等结构化字段。验证请求正文、共享状态和持久化记录，不能只看界面。
 - 在本机以官方 TypeScript 客户端及编码器 1.0.9、白瓷 992aaaf 和合成服务做过对照。同样的消息，把表单上下文放入共享状态会额外发回六个字段，留在本地则为零。该实验只验证传输差异，未验证真实 Worker 或企业系统。
 
-**多 Agent。** 按会话、运行和[子 Agent 调用号](https://docs.ag-ui.com/spec/1.0/events/subagents)归属进度。同一位 Agent 同时参与两个会话，一处等用户、一处已完成，不能互相覆盖。只显示经授权的来源、状态、指针与限长摘要。复用 [#232](https://github.com/xnoetic/longe/issues/232) 和 [#233](https://github.com/xnoetic/longe/issues/233) 的真实调度及停止结果。未提供归属时保留普通进度，不推测分工。展示验收不代替协作执行验收。
+**多 Agent。** 按会话、运行和[子 Agent 调用号](https://docs.ag-ui.com/spec/1.0/events/subagents)归属进度。同一位 Agent 同时参与两个会话，一处等用户、一处已完成，不能互相覆盖。只显示经授权的来源、状态、任务引用与限长摘要。复用 [#232](https://github.com/xnoetic/longe/issues/232) 和 [#233](https://github.com/xnoetic/longe/issues/233) 的真实调度及停止结果。未提供归属时保留普通进度，不推测分工。展示验收不代替协作执行验收。
 
 ## 6. 需要负责人决定的取舍
 
@@ -103,20 +103,20 @@
 
 ## 7. 实施顺序和验收
 
-| 顺序 | 交付物 | 前置 | 过关的证据 |
+| 顺序 | 交付物和任务 | 前置 | 过关的证据 |
 | --- | --- | --- | --- |
-| 01 | 场景、能力表、问题清单与合成对照 | 可先做 | 把合同、访谈、拒绝和断线写成可复核的输入输出，标明哪些路径待定 |
-| 02 | 会话归属、重复受理、访谈消费与撤权的模型和向量 | 01 中已定的规则 | 按语义先证独立性质，列出外部假设，交给真实实现回放 |
-| 03 | Worker 入口、会话绑定和只读工具范围 | 01、02 | 同号重放只执行一次，跨端续写与隐藏写工具调用数为零 |
-| 04 | 文本、进度、终态和断线核对 | 03 | 切断连接后找回结果，无重复气泡、虚假成功或错停 |
-| 05 | 访谈中断和一次续答 | 03、04 | 两次并发回答仅消费一次，回答丢失回执后可查，批准数为零 |
-| 06 | 两个独立客户端接同一 Worker | 04、05 | 各用各的会话完成合同样例，均不解析私有流事件。原嵌入页通过回归 |
-| 07 | 工作台消费外部 AG-UI 服务 | 01、02 和外发边界 | 可先并行核对本机合成流。受信交接通过后，拒绝零外发，无本机副作用 |
-| 08 | 白瓷完整卡片和文字回退 | 04、#394 的相应契约和来源裁定 | 普通客户端读文字，获准客户端可操作，未发送的字段零回传 |
-| 09 | 多 Agent 进度归属和停止核对 | 04、07 的展示接口和 M9 可用事件 | 并发、同名、停止后迟到、无归属四组样例均不串线 |
-| 10 | 本机全链路验收、接入说明和停用演练 | 06 至 09 | 明确通过、未验证与延期项，停用后原入口和回执仍可用 |
+| 01 | [场景、能力表、问题清单与合成对照 #398](https://github.com/xnoetic/longe/issues/398) | 可先做 | 把合同、访谈、拒绝和断线写成可复核的输入输出，标明哪些路径待定 |
+| 02 | [会话归属、重复受理、访谈消费与撤权的模型和向量 #399](https://github.com/xnoetic/longe/issues/399) | 01 中已定的规则 | 按语义先证独立性质，列出外部假设，交给真实实现回放 |
+| 03 | [Worker 入口、会话绑定和只读工具范围 #400](https://github.com/xnoetic/longe/issues/400) | 01、02 | 同号重放只执行一次，跨端续写与隐藏写工具调用数为零 |
+| 04 | [文本、进度、终态和断线核对 #401](https://github.com/xnoetic/longe/issues/401) | 03 | 切断连接后找回结果，无重复气泡、虚假成功或错停 |
+| 05 | [访谈中断和一次续答 #402](https://github.com/xnoetic/longe/issues/402) | 03、04 | 两次并发回答仅消费一次，丢失回执后可查，批准数为零 |
+| 06 | [两个独立客户端接同一 Worker #403](https://github.com/xnoetic/longe/issues/403) | 04、05 | 各用各的会话完成合同样例，均不解析私有流事件。原嵌入页通过回归 |
+| 07 | [工作台消费外部 AG-UI 服务 #404](https://github.com/xnoetic/longe/issues/404) | 01、02 和外发边界 | 可先并行核对本机合成流。受信交接通过后，拒绝零外发，无本机副作用 |
+| 08 | [白瓷完整卡片和文字回退 #405](https://github.com/xnoetic/longe/issues/405) | 04、[#394](https://github.com/xnoetic/longe/pull/394) 的相应契约和来源裁定 | 普通客户端读文字，获准客户端可操作，未发送的字段零回传 |
+| 09 | [多 Agent 进度归属和停止核对 #406](https://github.com/xnoetic/longe/issues/406) | 04、07 的展示接口和 M9 可用事件 | 并发、同名、停止后迟到、无归属四组样例均不串线 |
+| 10 | [本机全链路验收、接入说明和停用演练 #407](https://github.com/xnoetic/longe/issues/407) | 06 至 09 | 明确通过、未验证与延期项，停用后原入口和回执仍可用 |
 
-**先在 06 判断是否值得扩展。** 用真实 Worker 和官方客户端验收，模型与业务工具可用可计数的合成替身。另用独立实现读同一协议。只会连合成 AG-UI 服务、只验证 JSON 结构或共用同一套解析器只改界面都不足以证明互通。记录重复执行数、业务写入数、越权返回数、未发送字段数及各端专用适配项。前四项都应为零。
+**先在 [#403](https://github.com/xnoetic/longe/issues/403) 判断是否值得扩展。** 用真实 Worker 和官方客户端验收，模型与业务工具可用可计数的合成替身。另用独立实现读同一协议。只连合成服务、只验 JSON 结构或两个界面共用同一解析器，都不足以证明互通。记录重复执行数、业务写入数、越权返回数、未经用户确认而回传的表单字段数及各端专用适配项。前四项都应为零。
 
 实现时沿用现有[浏览器验收](../tests/browser/worker-embed.test.mjs)和 [Worker 测试](../tests/Longe.Worker.Tests/)。分别覆盖事件顺序与状态转换、真实 HTTP 及持久化、用户操作和旧入口回归。参考[中断误报](postmortems/003-turn-check-interrupted-exit-zero-and-redraw-error.md)、[跨会话用例竞态](postmortems/371-worker-a11-script-race.md)和[会话状态串线](postmortems/384-desk-agent-status.md)的反例。每个场景同时检查用户看到的结果和实际发生的调用。
 
