@@ -253,27 +253,35 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
 
     internal bool Exists(string id)=>!committingDeletions.Contains(id) && LocalPathProbe.InspectKind(FileAt(id))!=null;
 
-    // D-113, R-12 (#303). Phase 1: write durable same-directory <id>.deleting marker and register reservation.
-    internal SessionDeletionReservation ReserveDeletion(string id)
+    // D-113 / R-12. Both the caller and the final check under the writer lease use the
+    // same persisted facts. Only the trusted desk also knows about in-memory jobs.
+    internal static void RequireDeletable(Conversation session,bool storagePaused,
+        bool liveBusy=false,bool livePending=false)
+    {
+        var outcome=SessionDeletionCore.DecideReserve(SessionDeletionLife.Present,
+            new SessionDeletionReserveRequest(
+                TrustedEntry:true,
+                Archived:session.Archived,
+                StoragePaused:storagePaused,
+                Busy:session.Busy || liveBusy,
+                HasUnresolvedOp:session.Document?.State is OperationState.Issuing or OperationState.Unknown ||
+                    session.UnresolvedFor(null).Length>0,
+                HasPendingDecision:livePending || session.Phase==JobState.Waiting ||
+                    session.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared));
+        if (SessionDeletionCore.ErrorCodeFor(outcome) is { } code) throw new DeskError(code);
+    }
+
+    // D-113, R-12 (#303). Phase 1: bind the durable marker to the exact history checked by the caller.
+    internal SessionDeletionReservation ReserveDeletion(string id,string? expectedHead=null)
     {
         Own();
         Wire.RequireId(id);
         if (storage?.AllowsChange==false) throw new DeskError(StorageRules.Code);
         if (IsDeletionReserved(id)) throw new DeskError("DELETING");
-        // D-113 / R-12. The caller checks UI authority and live jobs. Recheck persisted
-        // facts under the writer lease before publishing a marker that recovery will honor.
         var session=Read(id);
-        var outcome=SessionDeletionCore.DecideReserve(SessionDeletionLife.Present,
-            new SessionDeletionReserveRequest(
-                TrustedEntry:true,
-                Archived:session.Archived,
-                StoragePaused:storage?.AllowsChange==false,
-                Busy:session.Busy,
-                HasUnresolvedOp:session.Document?.State is OperationState.Issuing or OperationState.Unknown ||
-                    session.UnresolvedFor(null).Length>0,
-                HasPendingDecision:session.Phase==JobState.Waiting ||
-                    session.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared));
-        if (SessionDeletionCore.ErrorCodeFor(outcome) is { } code) throw new DeskError(code);
+        if (expectedHead!=null && session.Head!=expectedHead) throw new DeskError("STALE");
+        if (session.ReadOnly) throw new DeskError("READ_ONLY");
+        RequireDeletable(session,storage?.AllowsChange==false);
         var marker=DeletingAt(id);
         try
         {

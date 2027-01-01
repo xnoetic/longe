@@ -33,9 +33,10 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
     private sealed class SwitchableStorageGate : IStorageGate
     {
         public bool Paused { get; set; }
+        public Action? BeforeChangeCheck { get; init; }
         public bool AllowsRequest => !Paused;
         public bool AllowsAutomatic => !Paused;
-        public bool AllowsChange => !Paused;
+        public bool AllowsChange { get { BeforeChangeCheck?.Invoke(); return !Paused; } }
         public bool Report(Exception error, string domain) => false;
     }
 
@@ -85,6 +86,69 @@ public sealed class SessionDeletionReservationTests : IAsyncDisposable
             data = Convert.ToBase64String(raw)
         });
         return attId;
+    }
+
+    // D-113 / R-12. A second writer can finish between the offline pre-read and lease acquisition.
+    [Fact]
+    public void OfflineDeletion_RejectsNewerArchivedRevisionBeforePublishingMarker()
+    {
+        var sid = Wire.Id();
+        long confirmed;
+        using (var seed = new Journal(root, Owner, TimeProvider.System))
+        {
+            var session = seed.Create(sid);
+            seed.Append(session, new Note("archive"));
+            confirmed = session.Seq;
+        }
+        var checks = 0;
+        var gate = new SwitchableStorageGate
+        {
+            BeforeChangeCheck = () =>
+            {
+                // The first check precedes the read. At the full eligibility check, finish another edit.
+                if (++checks != 2) return;
+                using var writer = new Journal(root, Owner, TimeProvider.System);
+                writer.Append(writer.Read(sid), new Note("draft", "另一处刚更新的草稿"));
+            }
+        };
+        Assert.Equal("STALE", Assert.Throws<DeskError>(() =>
+            AgentDesk.DeleteArchivedSessionOffline(root, sid, confirmed, [Owner], gate)).Code);
+        using var observed = new Journal(root, Owner, TimeProvider.System);
+        Assert.False(observed.IsDeletionReserved(sid));
+        Assert.Equal("另一处刚更新的草稿", observed.Read(sid).Draft);
+    }
+
+    // D-113 / R-12, T15. The readable prefix alone cannot authorize deleting the torn tail.
+    [Fact]
+    public void Journal_RejectsReadOnlyArchiveWithoutRemovingTail()
+    {
+        var sid = Wire.Id();
+        using (var seed = new Journal(root, Owner, TimeProvider.System))
+            seed.Append(seed.Create(sid), new Note("archive"));
+        var events = Path.Combine(root, sid + ".events");
+        File.AppendAllText(events, "partial");
+        var before = File.ReadAllBytes(events);
+        using var journal = new Journal(root, Owner, TimeProvider.System);
+        Assert.Equal("READ_ONLY", Assert.Throws<DeskError>(() => journal.ReserveDeletion(sid)).Code);
+        Assert.False(journal.IsDeletionReserved(sid));
+        Assert.Equal(before, File.ReadAllBytes(events));
+    }
+
+    // D-113 / R-12. A newer completed turn does not settle an earlier unknown result.
+    [Fact]
+    public void Journal_RejectsUnresolvedOperationFromEarlierTurn()
+    {
+        using var journal = new Journal(root, Owner, TimeProvider.System);
+        var s = journal.Create(Wire.Id());
+        var doc = new DocumentFact("previous", "a.md", "key", "old", "new", "b1", "utf8-lf", OperationState.Unknown);
+        journal.Append(s, new Note("accepted", "edit", Wire.Id(), JobState.Accepted, Wire.Id(), Wire.Id()));
+        journal.Append(s, new Note("interrupt", "interrupted", s.Task, JobState.Interrupted, Document: doc));
+        journal.Append(s, new Note("accepted", "read", Wire.Id(), JobState.Accepted, Wire.Id(), Wire.Id()));
+        journal.Append(s, new Note("answer", "done", s.Task, JobState.Completed));
+        journal.Append(s, new Note("archive"));
+        Assert.Null(s.Document);
+        Assert.Equal("RESULT_UNKNOWN", Assert.Throws<DeskError>(() => journal.ReserveDeletion(s.Id)).Code);
+        Assert.False(journal.IsDeletionReserved(s.Id));
     }
 
     [Fact]
