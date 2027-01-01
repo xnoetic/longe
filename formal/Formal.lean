@@ -95,3 +95,5 @@ import Formal.ManuscriptTypeset
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublish
 import Formal.ExternalPublishVectors
+import Formal.AgUiProtocol
+import Formal.AgUiProtocolVectors
