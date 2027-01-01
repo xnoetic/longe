@@ -130,19 +130,24 @@ public sealed class WorkerAgUiService(
         List<string>? selectedSkillIds = null;
         if (input.ForwardedProps is { ValueKind: JsonValueKind.Object } props)
         {
+            var longeBag = props.TryGetProperty("longe", out var lEl) && lEl.ValueKind == JsonValueKind.Object ? lEl : props;
             if (props.TryGetProperty("layer1BusinessPrompt", out _) ||
-                props.TryGetProperty("whiteLabelVariables", out _))
+                props.TryGetProperty("whiteLabelVariables", out _) ||
+                longeBag.TryGetProperty("layer1BusinessPrompt", out _) ||
+                longeBag.TryGetProperty("whiteLabelVariables", out _))
             {
                 await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "PROFILE_OVERRIDE_FORBIDDEN",
                     "第 1 层提示词与白标变量只能由管理员在配置中发布，提交回合时不可携带（R-5）。", ct).ConfigureAwait(false);
                 return;
             }
 
-            if (props.TryGetProperty("expectedSeq", out var seqEl) && seqEl.ValueKind == JsonValueKind.Number && seqEl.TryGetInt64(out var parsedSeq))
-                expectedSeq = parsedSeq;
-            if (props.TryGetProperty("modelAlias", out var aliasEl) && aliasEl.ValueKind == JsonValueKind.String)
-                modelAlias = aliasEl.GetString();
-            if (props.TryGetProperty("selectedSkillIds", out var skillsEl) && skillsEl.ValueKind == JsonValueKind.Array)
+            if (TryGetInt64Prop(props, "expectedSeq", out var s1) || TryGetInt64Prop(longeBag, "expectedSeq", out s1))
+                expectedSeq = s1;
+            if (TryGetStringProp(props, "modelAlias", out var a1) || TryGetStringProp(longeBag, "modelAlias", out a1))
+                modelAlias = a1;
+            JsonElement skillsEl;
+            if ((props.TryGetProperty("selectedSkillIds", out skillsEl) && skillsEl.ValueKind == JsonValueKind.Array) ||
+                (longeBag.TryGetProperty("selectedSkillIds", out skillsEl) && skillsEl.ValueKind == JsonValueKind.Array))
             {
                 selectedSkillIds = [];
                 foreach (var item in skillsEl.EnumerateArray())
@@ -374,15 +379,22 @@ public sealed class WorkerAgUiService(
 
         try
         {
-            // Emit RUN_STARTED only after authoritative admission/replay verification!
+            // Emit RUN_STARTED only after authoritative admission/replay verification (strict AG-UI 1.0 schema)!
             if (!await WriteAgUiEventAsync(new
             {
                 type = "RUN_STARTED",
                 threadId,
                 runId,
-                taskId = targetTaskId,
-                acceptedSeq = accepted.AcceptedSeq,
-                wasIdempotentReplay = accepted.WasIdempotentReplay,
+                protocolVersion = AgUiProtocolConstants.SupportedProtocolVersion,
+                metadata = new
+                {
+                    longe = new
+                    {
+                        taskId = targetTaskId,
+                        acceptedSeq = accepted.AcceptedSeq,
+                        wasIdempotentReplay = accepted.WasIdempotentReplay
+                    }
+                },
                 timestamp = NowMs()
             }).ConfigureAwait(false))
             {
@@ -561,7 +573,7 @@ public sealed class WorkerAgUiService(
                             type = "RUN_FINISHED",
                             threadId,
                             runId,
-                            outcome = "success",
+                            outcome = new { type = "success" },
                             result = new
                             {
                                 taskId = targetTaskId,
@@ -594,7 +606,7 @@ public sealed class WorkerAgUiService(
                             type = "RUN_FINISHED",
                             threadId,
                             runId,
-                            outcome = "cancelled",
+                            outcome = new { type = "cancelled" },
                             result = new
                             {
                                 taskId = targetTaskId,
@@ -635,10 +647,9 @@ public sealed class WorkerAgUiService(
                         await WriteAgUiEventAsync(new
                         {
                             type = "RUN_ERROR",
-                            threadId,
-                            runId,
                             code,
                             message = msg,
+                            metadata = new { longe = new { threadId, runId, taskId = targetTaskId } },
                             timestamp = NowMs()
                         }, frameId).ConfigureAwait(false);
                         return true;
@@ -791,7 +802,7 @@ public sealed class WorkerAgUiService(
                 type = "RUN_FINISHED",
                 threadId,
                 runId,
-                outcome = "success",
+                outcome = new { type = "success" },
                 result = new { taskId, status = "completed", finalSeq = ExtractInt64(resultJson, "finalSeq") },
                 timestamp = nowMs()
             }, null).ConfigureAwait(false);
@@ -815,7 +826,7 @@ public sealed class WorkerAgUiService(
                 type = "RUN_FINISHED",
                 threadId,
                 runId,
-                outcome = "cancelled",
+                outcome = new { type = "cancelled" },
                 result = new { taskId, status = "stopped", reason = ExtractString(resultJson, "reason") ?? "explicit_stop", finalSeq = ExtractInt64(resultJson, "finalSeq") },
                 timestamp = nowMs()
             }, null).ConfigureAwait(false);
@@ -829,10 +840,9 @@ public sealed class WorkerAgUiService(
         await writeEvent(new
         {
             type = "RUN_ERROR",
-            threadId,
-            runId,
             code = code ?? "TURN_FAILED",
             message = msg ?? "回合未完成。",
+            metadata = new { longe = new { threadId, runId, taskId } },
             timestamp = nowMs()
         }, null).ConfigureAwait(false);
     }
@@ -971,7 +981,7 @@ public sealed class WorkerAgUiService(
                 type = "RUN_FINISHED",
                 threadId,
                 runId,
-                outcome = "cancelled",
+                outcome = new { type = "cancelled" },
                 result = new { status = "interview_cancelled", interruptId = outcome.Value.InterruptId },
                 timestamp = nowMs
             }, CoreDigest.Json));
@@ -1101,7 +1111,9 @@ public sealed class WorkerAgUiService(
         {
             id = interviewId,
             reason = "ask_user",
-            payload = new
+            message = question,
+            expiresAt = expiresAtUtc,
+            metadata = new
             {
                 question,
                 options,
@@ -1116,9 +1128,11 @@ public sealed class WorkerAgUiService(
             type = "RUN_FINISHED",
             threadId,
             runId,
-            outcome = "interrupt",
-            interrupt = interruptObj,
-            interrupts = new[] { interruptObj },
+            outcome = new
+            {
+                type = "interrupt",
+                interrupts = new[] { interruptObj }
+            },
             result = new
             {
                 taskId,
@@ -1206,6 +1220,25 @@ public sealed class WorkerAgUiService(
         }
         catch (JsonException) { }
         return null;
+    }
+
+    private static bool TryGetInt64Prop(JsonElement obj, string name, out long value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out value))
+            return true;
+        value = 0;
+        return false;
+    }
+
+    private static bool TryGetStringProp(JsonElement obj, string name, out string? value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String)
+        {
+            value = el.GetString();
+            return true;
+        }
+        value = null;
+        return false;
     }
 
     private static bool HasNonEmptyArray(JsonElement? el) =>

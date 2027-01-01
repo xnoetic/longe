@@ -69,8 +69,9 @@ public sealed class AgUiInterviewResumeTests
         var frames = await ReadFramesAsync(resp);
         var fin = Assert.Single(frames, f => f.EventType == "RUN_FINISHED");
         using var doc = JsonDocument.Parse(fin.DataJson);
-        Assert.Equal("interrupt", doc.RootElement.GetProperty("outcome").GetString());
-        var iv = doc.RootElement.GetProperty("interrupt");
+        var outcomeObj = doc.RootElement.GetProperty("outcome");
+        Assert.Equal("interrupt", outcomeObj.GetProperty("type").GetString());
+        var iv = outcomeObj.GetProperty("interrupts")[0];
         Assert.Equal("ask_user", iv.GetProperty("reason").GetString());
         return iv.GetProperty("id").GetString()!;
     }
@@ -313,7 +314,7 @@ public sealed class AgUiInterviewResumeTests
             Assert.Equal(HttpStatusCode.OK, cancelResp.StatusCode);
             var frames = await ReadFramesAsync(cancelResp);
             var fin = Assert.Single(frames, f => f.EventType == "RUN_FINISHED");
-            Assert.Equal("cancelled", JsonDocument.Parse(fin.DataJson).RootElement.GetProperty("outcome").GetString());
+            Assert.Equal("cancelled", JsonDocument.Parse(fin.DataJson).RootElement.GetProperty("outcome").GetProperty("type").GetString());
         }
 
         using (var afterCancel = await PostAgUiAsync(host, tokenA, new

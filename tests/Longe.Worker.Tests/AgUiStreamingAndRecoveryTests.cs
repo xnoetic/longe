@@ -116,7 +116,7 @@ public sealed class AgUiStreamingAndRecoveryTests
         Assert.Single(frames, f => f.EventType == "TEXT_MESSAGE_START");
         Assert.Single(frames, f => f.EventType == "TEXT_MESSAGE_END");
         var fin = Assert.Single(frames, f => f.EventType == "RUN_FINISHED");
-        Assert.Equal("success", JsonDocument.Parse(fin.DataJson).RootElement.GetProperty("outcome").GetString());
+        Assert.Equal("success", JsonDocument.Parse(fin.DataJson).RootElement.GetProperty("outcome").GetProperty("type").GetString());
 
         // Empty reply emits ZERO TEXT_MESSAGE_* events
         host.ModelClient.SetHandler((_, _, _) => Task.FromResult(new CoreModelResponse(string.Empty, [], new CoreModelUsage(5, 0))));
@@ -424,7 +424,8 @@ public sealed class AgUiStreamingAndRecoveryTests
         });
         Assert.Equal(HttpStatusCode.OK, respA.StatusCode);
         var framesA = await ReadAllFramesAsync(respA);
-        var taskIdA = JsonDocument.Parse(framesA.First(f => f.EventType == "RUN_STARTED").DataJson).RootElement.GetProperty("taskId").GetString()!;
+        var taskIdA = JsonDocument.Parse(framesA.First(f => f.EventType == "RUN_STARTED").DataJson)
+            .RootElement.GetProperty("metadata").GetProperty("longe").GetProperty("taskId").GetString()!;
 
         // Now start long-running run-B
         host.ModelClient.SetHandler(async (_, onDelta, ct) =>
@@ -475,6 +476,6 @@ public sealed class AgUiStreamingAndRecoveryTests
         using var respB = await runBResponseTask;
         var framesB = await ReadAllFramesAsync(respB);
         var finB = Assert.Single(framesB, f => f.EventType == "RUN_FINISHED");
-        Assert.Equal("cancelled", JsonDocument.Parse(finB.DataJson).RootElement.GetProperty("outcome").GetString());
+        Assert.Equal("cancelled", JsonDocument.Parse(finB.DataJson).RootElement.GetProperty("outcome").GetProperty("type").GetString());
     }
 }
