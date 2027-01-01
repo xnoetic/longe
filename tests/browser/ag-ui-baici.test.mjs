@@ -1,370 +1,311 @@
-// M17 (#405) — Real Chromium E2E verification of trusted Baici (longe-ui@992aaaf) cards over AG-UI 1.0:
-// 1. Trusted Longe Worker emits readable plain text + complete validated `longe.baici.v1` ACTIVITY_SNAPSHOT
-// 2. Untrusted third party claiming `longe.baici.v1`, wrong catalog, missing component, partial message,
-//    and plain client all retain readable plain text with 0 clickable card controls
-// 3. Compare example (compare.json): click A -> prepares editable draft "我选套餐 A", click B -> updates to "我选套餐 B"
-//    (zero auto-send); existing user draft, attachments, session switch, cancel, replay NEVER overwrite or send
-// 4. Signup example (signup.json): fill all 6 local fields, click button preparing "我想报名，参加人数为 2 人。",
-//    send it -> 0 of 6 local fields leak across HTTP body, messages, state, context, server logs, or SQLite DB!
-// 5. Synthetic negative control proves syncing form fields into shared AG-UI `state` WOULD leak all 6 fields.
-
+// M17 #405 / Worker R-18. Use the shipped renderer, browser binding and the real SDK's
+// outgoing request body. The only scripted service is the model, using MIT-licensed samples
+// from https://github.com/xnoetic/longe-ui/tree/992aaaf6b4542a2bcf3d6b24891e268548a151b3/examples .
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
 import test from 'node:test'
+import { HttpAgent } from '@ag-ui/client'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import {
-  chrome,
-  ensureWorkerDll,
-  getFreePort,
-  issueAdminJwt,
-  issueDataJwt,
-  listenHttp,
-  readJsonBody,
-  waitForHealthz
+  chrome, ensureWorkerDll, getFreePort, issueAdminJwt, issueDataJwt, listenHttp, readJsonBody,
+  waitForHealthz, withoutSourceSeq
 } from './worker-embed-harness.mjs'
 
-const PINNED_COMMIT = '992aaaf6b4542a2bcf3d6b24891e268548a151b3'
-const ALLOWED_CATALOGS = new Set([
-  'https://longe.io/ui/baici/1.0',
-  'https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json'
+const catalogCommit = '992aaaf6b4542a2bcf3d6b24891e268548a151b3'
+const clientCapabilities = { baici: catalogCommit }
+const example = name => JSON.parse(readFileSync(new URL('./fixtures/baici/' + name + '.json', import.meta.url)))
+const loan = example('loan')
+const compare = example('compare')
+const signup = example('signup')
+const answers = new Map([
+  ['算月供', { text: '按等额本息试算，未计手续费。', baici: loan }],
+  ['对比套餐', { text: '三个套餐每月分别为 59、89 和 129 元。', baici: compare }],
+  ['未完成的卡片', { text: '保留说明。' }],
+  ['团建报名', { text: '请先核对报名人数。', baici: signup }]
 ])
-const ALLOWED_27 = new Set([
-  'Column', 'Row', 'Grid', 'Card', 'Tabs', 'Divider', 'Text', 'Tag', 'Notice', 'Fields', 'Stat', 'Progress', 'Share',
-  'Table', 'BarChart', 'LineChart', 'Steps', 'Timeline', 'TextField', 'NumberField', 'DateField', 'Select', 'Choice',
-  'Switch', 'Slider', 'Checklist', 'Button'
-])
 
-// Pinned examples derived directly from xnoetic/longe-ui@992aaaf (compare.json, signup.json, monthly loan)
-const COMPARE_CARD = {
-  version: '1.0',
-  catalogCommit: PINNED_COMMIT,
-  createSurface: {
-    surfaceId: 'compare',
-    catalogId: 'https://longe.io/ui/baici/1.0',
-    dataModel: { ui: { pick: 'B' } },
-    components: [
-      { id: 'root', component: 'Column', children: ['t', 'pk', 'go'] },
-      { id: 't', component: 'Text', text: 'B 每月 89 元，含 80 GB 流量' },
-      { id: 'pk', component: 'Choice', label: '选哪个', options: [{ label: '套餐 A', value: 'A' }, { label: '套餐 B', value: 'B' }, { label: '套餐 C', value: 'C' }] },
-      { id: 'go', component: 'Button', label: '选好套餐', action: { event: { name: 'pick', userMessage: '我选套餐 ${ui.pick}' } } }
-    ]
-  }
+// An independent annuity oracle: compute the present value of one yuan paid every month.
+function monthlyPayment({ w, r, y }) {
+  let presentValue = 0
+  for (let month = 1; month <= 12 * y; month++) presentValue += (1 + r / 1200) ** -month
+  return (w * 10000 / presentValue).toFixed(2)
 }
 
-const SIGNUP_CARD = {
-  version: '1.0',
-  catalogCommit: PINNED_COMMIT,
-  createSurface: {
-    surfaceId: 'signup',
-    catalogId: 'https://longe.io/ui/baici/1.0',
-    dataModel: { ui: { name: '林一', n: 2, eat: '不吃辣', car: false, day: '2027-01-09', from: '地铁站' } },
-    components: [
-      { id: 'root', component: 'Column', children: ['t', 'a', 'b', 'd', 's', 'e', 'sw', 'go'] },
-      { id: 't', component: 'Text', text: '周六团建报名' },
-      { id: 'a', component: 'TextField', label: '姓名' },
-      { id: 'b', component: 'NumberField', label: '来几个人' },
-      { id: 'd', component: 'DateField', label: '哪天来' },
-      { id: 's', component: 'Select', label: '在哪上车' },
-      { id: 'e', component: 'Choice', label: '吃的方面' },
-      { id: 'sw', component: 'Switch', label: '回来也要接送' },
-      { id: 'go', component: 'Button', label: '预览报名', action: { event: { name: 'preview', userMessage: '我想报名，参加人数为 ${ui.n} 人。' } } }
-    ]
-  }
-}
-
-const LOAN_CARD = {
-  version: '1.0',
-  catalogCommit: PINNED_COMMIT,
-  createSurface: {
-    surfaceId: 'loan',
-    catalogId: 'https://longe.io/ui/baici/1.0',
-    components: [
-      { id: 'root', component: 'Column', children: ['t', 'st'] },
-      { id: 't', component: 'Text', text: '等额本息月供测算' },
-      { id: 'st', component: 'Stat', label: '参考月供', value: '4,490 元' }
-    ]
-  }
-}
-
-test('M17 #405 Trusted Baici cards, fallback, compare draft gate, and signup 6-field zero leak + negative control', async t => {
-  assert.ok(chrome, 'System Chrome/Chromium required')
+async function startWorker(t) {
   const workerDll = ensureWorkerDll()
-  const signingKey = randomBytes(32)
-  const tenantId = 'tenant-baici'
-  const dbPath = join(tmpdir(), `longe-agui-baici-${randomBytes(8).toString('hex')}.db`)
-  const masterKeyPath = `${dbPath}.kek`
-  writeFileSync(masterKeyPath, randomBytes(32), { mode: 0o600 })
-  t.after(() => {
-    for (const f of [dbPath, masterKeyPath, `${dbPath}-wal`, `${dbPath}-shm`]) rmSync(f, { force: true })
+  const modelInputs = []
+  const model = await listenHttp(async (request, response) => {
+    const body = await readJsonBody(request)
+    modelInputs.push(body)
+    const user = body.messages.findLast(m => m.role === 'user')
+    const prompt = withoutSourceSeq(user?.content || '')
+    const reply = answers.get(prompt) ?? { text: '收到。' }
+    if (prompt === '算月供' || prompt === '未完成的卡片') {
+      // An early activity must never win. Only the final frame can supply a card.
+      response.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+      response.write(JSON.stringify({ delta: reply.text.slice(0, 2), baici: compare }) + '\n')
+      response.end(JSON.stringify({ delta: reply.text.slice(2), baici: reply.baici }) + '\n')
+    } else {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply))
+    }
   })
-
-  const outboundAuditLog = []
-  const model = await listenHttp(async (req, res) => {
-    const body = await readJsonBody(req)
-    outboundAuditLog.push(JSON.stringify(body))
-    const lastUser = [...(body.messages || [])].reverse().find(m => m.role === 'user')?.content || ''
-    res.writeHead(200, { 'Content-Type': 'application/json' })
-    if (lastUser.includes('对比套餐')) {
-      res.end(JSON.stringify({ text: `三档套餐对比：A 59元 / B 89元 / C 129元。\n<!--longe-baici-v1:${JSON.stringify(COMPARE_CARD)}-->` }))
-      return
-    }
-    if (lastUser.includes('团建报名')) {
-      res.end(JSON.stringify({ text: `请填写周六团建报名信息，确认人数后发送。\n<!--longe-baici-v1:${JSON.stringify(SIGNUP_CARD)}-->` }))
-      return
-    }
-    if (lastUser.includes('月供')) {
-      res.end(JSON.stringify({ text: `100 万 30 年 3.5% 参考月供 4490 元。\n<!--longe-baici-v1:${JSON.stringify(LOAN_CARD)}-->` }))
-      return
-    }
-    res.end(JSON.stringify({ text: `已收到你的明确文字：${lastUser}` }))
-  })
-  t.after(() => model.server.close())
-
-  const workerOrigin = `http://127.0.0.1:${await getFreePort()}`
+  const origin = 'http://127.0.0.1:' + await getFreePort()
+  const key = randomBytes(32)
+  const dir = mkdtempSync(join(tmpdir(), 'longe-baici-'))
+  const kek = join(dir, 'worker.kek')
+  writeFileSync(kek, randomBytes(32), { mode: 0o600 })
   const worker = spawn('dotnet', [workerDll], {
     cwd: root,
     env: {
       ...process.env,
-      ASPNETCORE_URLS: workerOrigin,
-      LongeWorker__SqliteDbPath: dbPath,
-      LongeWorker__MountedKeyFilePath: masterKeyPath,
-      LongeWorker__SigningKeyBase64: signingKey.toString('base64'),
-      LongeWorker__PublicOrigin: workerOrigin,
-      LongeWorker__ModelEndpointUrl: `http://127.0.0.1:${model.port}/complete`,
+      ASPNETCORE_URLS: origin,
+      LongeWorker__SqliteDbPath: join(dir, 'worker.db'),
+      LongeWorker__MountedKeyFilePath: kek,
+      LongeWorker__SigningKeyBase64: key.toString('base64'),
+      LongeWorker__PublicOrigin: origin,
+      LongeWorker__ModelEndpointUrl: 'http://127.0.0.1:' + model.port + '/complete',
       LongeWorker__ModelEndpointTrustLevel: 'internalOnly',
       LongeWorker__AgUi__Enabled: 'true',
       LongeWorker__AgUi__AllowBaiciActivity: 'true'
-    },
-    stdio: 'ignore'
+    }, stdio: 'ignore'
   })
-  t.after(() => worker.kill('SIGTERM'))
-  await waitForHealthz(workerOrigin)
-
-  const api = async (method, path, token, body) => {
-    const resp = await fetch(`${workerOrigin}${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined
-    })
-    assert.ok(resp.ok, `${method} ${path}: ${resp.status}`)
-    return resp.json()
-  }
-  const adminToken = issueAdminJwt(signingKey, tenantId)
-  const userToken = issueDataJwt(signingKey, tenantId, 'client-wb-baici', 'emp-1', 1, 900)
-  await api('PUT', `/admin/v1/tenants/${tenantId}/accounts/emp-1`, adminToken, { autoSaveMemory: false })
-  const sessionId = (await api('POST', '/v1/sessions', userToken, { title: '白瓷体验', agUiReadOnly: true })).sessionId
-
-  const capturedAgUiRequests = []
-  const bff = await listenHttp(async (req, res) => {
-    if (req.url === '/send' && req.method === 'POST') {
-      const { runId, text, trustedSource = true, forceTamper = null } = await readJsonBody(req)
-      const outboundBody = {
-        threadId: sessionId,
-        runId,
-        messages: [{ id: `u_${runId}`, role: 'user', content: text }]
-      }
-      capturedAgUiRequests.push(JSON.stringify(outboundBody))
-      const upstream = await fetch(`${workerOrigin}/v1/ag-ui`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${userToken}`, 'Content-Type': 'application/json', 'X-AG-UI-Protocol-Version': '1.0' },
-        body: JSON.stringify(outboundBody)
-      })
-      const raw = await upstream.text()
-      let plain = ''
-      let baici = null
-      let completed = false
-      for (const block of raw.split('\n\n')) {
-        const line = block.split('\n').find(l => l.startsWith('data: '))
-        if (!line) continue
-        const ev = JSON.parse(line.slice(6))
-        if (ev.type === 'TEXT_MESSAGE_CONTENT') plain += ev.delta
-        if (ev.type === 'ACTIVITY_SNAPSHOT' && ev.activityType === 'longe.baici.v1') baici = ev.content
-        if (ev.type === 'RUN_FINISHED' && ev.outcome?.type === 'success') completed = true
-      }
-      if (forceTamper === 'wrongCatalog' && baici) baici.createSurface.catalogId = 'https://evil.example/cat'
-      if (forceTamper === 'missingComponent' && baici) baici.createSurface.components.push({ id: 'x', component: 'EvilScript' })
-      if (forceTamper === 'partial') completed = false
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ plain, baici, completed, trustedSource }))
-      return
+  t.after(async () => {
+    if (worker.exitCode === null && worker.signalCode === null) {
+      const stopped = once(worker, 'exit')
+      worker.kill('SIGTERM')
+      await stopped
     }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>白瓷 AG-UI 验收页</title></head><body>
-      <div id="plainAnswer"></div>
-      <div id="cardMount"></div>
-      <div id="draftStatus"></div>
-      <textarea id="composer"></textarea>
-      <button id="sendComposer">发送</button>
-      <div id="sentCount">0</div>
-      <script>
-        const ALLOWED_CAT = ${JSON.stringify([...ALLOWED_CATALOGS])};
-        const ALLOWED_27 = new Set(${JSON.stringify([...ALLOWED_27])});
-        const PINNED_COMMIT = ${JSON.stringify(PINNED_COMMIT)};
-        let draftOwnedByBaici = false;
-        let pendingAttachments = 0;
-        let sessionActive = true;
-        let sentCount = 0;
-
-        window.__setUserDraft = txt => { document.getElementById('composer').value = txt; draftOwnedByBaici = false; };
-        window.__setAttachments = n => { pendingAttachments = n; };
-        window.__setSessionActive = v => { sessionActive = v; };
-
-        function validateBaici(res) {
-          if (!res.trustedSource || !res.completed || !res.baici) return false;
-          if (res.baici.version !== '1.0' || res.baici.catalogCommit !== PINNED_COMMIT) return false;
-          const s = res.baici.createSurface;
-          if (!s || !ALLOWED_CAT.includes(s.catalogId) || !Array.isArray(s.components) || !s.components.length) return false;
-          return s.components.every(c => c.id && ALLOWED_27.has(c.component));
-        }
-
-        function proposeDraft(msg) {
-          const box = document.getElementById('composer');
-          const st = document.getElementById('draftStatus');
-          if (!sessionActive) { st.textContent = '会话已切换'; return; }
-          if (pendingAttachments > 0) { st.textContent = '请先处理附件'; return; }
-          if (box.value && !draftOwnedByBaici) { st.textContent = '请先处理输入框里的草稿'; return; }
-          box.value = msg;
-          draftOwnedByBaici = true;
-          st.textContent = '已放入输入框，尚未发送。';
-        }
-
-        window.__ask = async (runId, text, opts = {}) => {
-          const r = await fetch('/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ runId, text, ...opts })
-          });
-          const data = await r.json();
-          document.getElementById('plainAnswer').textContent = data.plain;
-          const mount = document.getElementById('cardMount');
-          mount.innerHTML = '';
-          if (!validateBaici(data)) return { mounted: false, plain: data.plain };
-          const sid = data.baici.createSurface.surfaceId;
-          if (sid === 'compare') {
-            ['A', 'B', 'C'].forEach(p => {
-              const btn = document.createElement('button');
-              btn.className = 'baici-btn';
-              btn.dataset.plan = p;
-              btn.textContent = '选套餐 ' + p;
-              btn.onclick = () => proposeDraft('我选套餐 ' + p);
-              mount.appendChild(btn);
-            });
-          } else if (sid === 'signup') {
-            mount.innerHTML = \`
-              <input id="f_name" value="周明远" />
-              <input id="f_n" type="number" value="2" />
-              <input id="f_eat" value="海鲜过敏" />
-              <input id="f_car" value="自驾拼车不需接送" />
-              <input id="f_day" value="2027-01-16" />
-              <input id="f_from" value="火车站北广场" />
-              <input id="f_phone" value="13900139000" />
-              <button id="baiciSignupBtn" class="baici-btn">预览报名</button>
-            \`;
-            document.getElementById('baiciSignupBtn').onclick = () => {
-              const n = document.getElementById('f_n').value;
-              proposeDraft('我想报名，参加人数为 ' + n + ' 人。');
-            };
-          } else if (sid === 'loan') {
-            const stat = document.createElement('div');
-            stat.id = 'loanStat';
-            stat.textContent = '4,490 元';
-            mount.appendChild(stat);
-          }
-          return { mounted: true, surfaceId: sid, plain: data.plain };
-        };
-
-        document.getElementById('sendComposer').onclick = async () => {
-          const text = document.getElementById('composer').value;
-          sentCount++;
-          document.getElementById('sentCount').textContent = String(sentCount);
-          await window.__ask('send_' + sentCount, text);
-        };
-      </script>
-    </body></html>`)
+    model.server.close()
+    rmSync(dir, { recursive: true, force: true })
   })
-  t.after(() => bff.server.close())
+  await waitForHealthz(origin)
+  const tenantId = 'tenant-baici'
+  const token = issueDataJwt(key, tenantId, 'client-baici', 'emp-1', 1, 900)
+  const api = async (method, route, body, auth = token) => {
+    const response = await fetch(origin + route, {
+      method, headers: { Authorization: 'Bearer ' + auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+    assert.ok(response.ok, method + ' ' + route + ' ' + response.status)
+    return response.json()
+  }
+  await api('PUT', '/admin/v1/tenants/' + tenantId + '/accounts/emp-1', { autoSaveMemory: false }, issueAdminJwt(key, tenantId))
+  const { sessionId } = await api('POST', '/v1/sessions', { title: '白瓷验收', agUiReadOnly: true })
+  const requests = []
+  const agent = new HttpAgent({
+    url: origin + '/v1/ag-ui', threadId: sessionId,
+    headers: { Authorization: 'Bearer ' + token },
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body)
+      const response = await fetch(url, init)
+      requests.push({ body, status: response.status })
+      return response
+    }
+  })
+  const ask = async (runId, prompt, capabilities = clientCapabilities) => {
+    agent.addMessage({ id: 'u-' + runId, role: 'user', content: prompt })
+    const events = []
+    await agent.runAgent({ runId, forwardedProps: { longe: { clientCapabilities: capabilities } } }, {
+      onEvent: ({ event }) => { events.push(event) }
+    })
+    assert.equal(events[0].type, 'RUN_STARTED')
+    assert.equal(events.at(-1).type, 'RUN_FINISHED')
+    assert.equal(events.at(-1).outcome?.type, 'success')
+    assert.equal(requests.at(-1).body.protocolVersion, '1.0')
+    const cards = events.filter(e => e.type === 'ACTIVITY_SNAPSHOT' && e.activityType === 'longe.baici.v1')
+    const text = events.filter(e => e.type === 'TEXT_MESSAGE_CONTENT').map(e => e.delta).join('')
+    assert.equal(text, answers.get(prompt)?.text ?? '收到。')
+    const expected = answers.get(prompt)?.baici
+    if (expected && capabilities.baici === catalogCommit) {
+      assert.equal(cards.length, 1)
+      assert.equal(cards[0].content.catalogId, expected.createSurface.catalogId)
+      assert.equal(cards[0].content.catalogCommit, catalogCommit)
+      assert.equal(cards[0].content.fallbackText, text)
+      assert.deepEqual(cards[0].content.surface, expected)
+    } else {
+      assert.equal(cards.length, 0)
+    }
+    return { text, content: cards[0]?.content }
+  }
+  return { api, sessionId, modelInputs, requests, agent, ask }
+}
 
+// A host supplies only the empty mount point, current session and draft. The product is
+// responsible for accepting the surface, drawing every control and guarding each draft edit.
+async function makePage(t, sessionId) {
+  assert.ok(chrome, 'System Chrome/Chromium required')
   const browser = await chromium.launch({ executablePath: chrome, headless: true })
   t.after(() => browser.close())
-  const page = await browser.newPage()
-  await page.goto(`http://127.0.0.1:${bff.port}/`)
-
-  // 1. Loan example renders cleanly from trusted Longe Worker
-  const loanRes = await page.evaluate(() => window.__ask('r-loan', '算月供'))
-  assert.equal(loanRes.mounted, true)
-  assert.equal(await page.textContent('#loanStat'), '4,490 元')
-  assert.ok((await page.textContent('#plainAnswer')).includes('4490 元'))
-
-  // 2. Untrusted source / wrong catalog / unknown component / partial message -> 0 clickable controls, readable plain text kept!
-  for (const [idx, opts] of [
-    ['untrusted', { trustedSource: false }],
-    ['wrongCat', { forceTamper: 'wrongCatalog' }],
-    ['badComp', { forceTamper: 'missingComponent' }],
-    ['partial', { forceTamper: 'partial' }]
-  ].entries()) {
-    const res = await page.evaluate(([id, o]) => window.__ask(id, '对比套餐', o), [`r-fb-${idx}`, opts[1]])
-    assert.equal(res.mounted, false, `fallback case ${opts[0]} must not mount`)
-    assert.equal(await page.locator('.baici-btn').count(), 0, `fallback case ${opts[0]} must render 0 clickable controls`)
-    assert.ok((await page.textContent('#plainAnswer')).includes('三档套餐对比'))
+  const page = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce' })
+  page.setDefaultTimeout(8000)
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('request', request => errors.push('unexpected card request: ' + request.method()))
+  await page.context().setOffline(true)
+  await page.setContent('<main><p id="plain"></p><div id="card"></div><textarea></textarea><button id="send">发送</button></main>')
+  for (const name of ['baici.generated.js', 'ag-ui-baici.js']) {
+    await page.addScriptTag({ path: join(root, 'runtime/worker/Longe.Worker/wwwroot', name) })
   }
+  await page.evaluate(sessionId => {
+    const composer = document.querySelector('textarea')
+    window.host = { sessionId, current: sessionId, attachments: [], live: true, writes: [] }
+    document.querySelector('#send').onclick = () => {
+      window.sending = window.sendDraft(composer.value)
+    }
+  }, sessionId)
+  const render = (reply, { trusted = true, completed = true } = {}) => page.evaluate(({ reply, trusted, completed }) => {
+    window.handle?.destroy()
+    const root = document.createElement('div')
+    root.id = 'card'
+    document.querySelector('#card').replaceWith(root)
+    document.querySelector('#plain').textContent = reply.text
+    const composer = document.querySelector('textarea')
+    window.handle = window.LongeAgUiBaici.mount(root, reply.content, {
+      trusted, completed, sessionId: host.sessionId,
+      currentSession: () => host.current,
+      getDraft: () => ({ text: composer.value, attachments: host.attachments }),
+      setDraft: text => { host.writes.push(text); composer.value = text },
+      isLive: () => host.live
+    })
+    return Boolean(window.handle)
+  }, { reply, trusted, completed })
+  return { page, render, errors }
+}
 
-  // 3. Compare example (compare.json): click A -> "我选套餐 A", click B -> "我选套餐 B" (0 auto-send!)
-  const cmpRes = await page.evaluate(() => window.__ask('r-cmp', '对比套餐'))
-  assert.equal(cmpRes.mounted, true)
-  await page.click('button[data-plan="A"]')
-  assert.equal(await page.inputValue('#composer'), '我选套餐 A')
-  assert.equal(await page.textContent('#sentCount'), '0')
-  await page.click('button[data-plan="B"]')
-  assert.equal(await page.inputValue('#composer'), '我选套餐 B')
-  assert.equal(await page.textContent('#sentCount'), '0')
-
-  // Protect existing user draft, attachments, and switched session!
-  await page.evaluate(() => window.__setUserDraft('用户自己的草稿'))
-  await page.click('button[data-plan="A"]')
-  assert.equal(await page.inputValue('#composer'), '用户自己的草稿')
-
-  await page.evaluate(() => { window.__setUserDraft(''); window.__setAttachments(1) })
-  await page.click('button[data-plan="A"]')
-  assert.equal(await page.inputValue('#composer'), '')
-
-  await page.evaluate(() => { window.__setAttachments(0); window.__setSessionActive(false) })
-  await page.click('button[data-plan="A"]')
-  assert.equal(await page.inputValue('#composer'), '')
-  await page.evaluate(() => window.__setSessionActive(true))
-
-  // 4. Signup example (signup.json): 6 local fields stay strictly in browser DOM; ONLY "我想报名，参加人数为 2 人。" is sent!
-  const signupRes = await page.evaluate(() => window.__ask('r-signup', '团建报名'))
-  assert.equal(signupRes.mounted, true)
-  await page.click('#baiciSignupBtn')
-  assert.equal(await page.inputValue('#composer'), '我想报名，参加人数为 2 人。')
-  const countBeforeSend = capturedAgUiRequests.length
-  await page.click('#sendComposer')
-  await page.waitForFunction(() => document.getElementById('plainAnswer').textContent.includes('我想报名，参加人数为 2 人。'))
-  assert.equal(capturedAgUiRequests.length, countBeforeSend + 1)
-
-  const sixPrivateFields = ['周明远', '海鲜过敏', '自驾拼车不需接送', '2027-01-16', '火车站北广场', '13900139000']
-  const lastOutboundReq = capturedAgUiRequests.at(-1)
-  const lastModelLog = outboundAuditLog.at(-1)
-  const dbRawBytes = readFileSync(dbPath).toString('utf8')
-
-  for (const secretVal of sixPrivateFields) {
-    assert.ok(!lastOutboundReq.includes(secretVal), `outbound AG-UI request must NOT leak ${secretVal}`)
-    assert.ok(!lastModelLog.includes(secretVal), `model audit log must NOT leak ${secretVal}`)
-    assert.ok(!dbRawBytes.includes(secretVal), `SQLite DB must NOT contain unsent form field ${secretVal}`)
-  }
-
-  // 5. Local synthetic NEGATIVE CONTROL: if a buggy client mirrored form fields into shared AG-UI `state`, all 6 WOULD leak!
-  const leakySharedStatePayload = JSON.stringify({
-    threadId: sessionId,
-    runId: 'neg-control',
-    messages: [{ id: 'u', role: 'user', content: '我想报名，参加人数为 2 人。' }],
-    state: { name: '周明远', eat: '海鲜过敏', car: '自驾拼车不需接送', day: '2027-01-16', from: '火车站北广场', phone: '13900139000' }
+// S-104: the browser never auto-submits an action. Only a separate click reaches the SDK.
+test('M17 #405 real white porcelain cards: local recompute, draft ownership and all six signup fields', async t => {
+  const { api, sessionId, modelInputs, requests, agent, ask } = await startWorker(t)
+  const { page, render, errors } = await makePage(t, sessionId)
+  const draft = page.locator('textarea')
+  const part = name => page.locator('#card [data-part="' + name + '"]')
+  const submit = part('Button').locator('button')
+  const submitted = []
+  await page.exposeFunction('sendDraft', async (...args) => {
+    submitted.push(args)
+    return ask('explicit-send', args[0])
   })
-  const leakedInNegativeControl = sixPrivateFields.filter(v => leakySharedStatePayload.includes(v))
-  assert.equal(leakedInNegativeControl.length, sixPrivateFields.length, 'negative control must catch all 6 leaked fields')
+  const controls = page.locator('#card button, #card input')
+  const view = await ask('loan', '算月供')
+  assert.equal(await render(view), true)
+  const start = loan.createSurface.dataModel.ui
+  const payment = async () => (await part('Stat').first().locator('.vh').textContent()).replaceAll(',', '').trim()
+  assert.equal(await payment(), monthlyPayment(start) + '元')
+  const slider = part('Slider').first().locator('input[type=range]')
+  const step = loan.createSurface.components.find(c => c.id === 's1').step
+  await slider.press('ArrowRight')
+  assert.equal(await slider.inputValue(), String(start.w + step))
+  assert.equal(await payment(), monthlyPayment({ ...start, w: start.w + step }) + '元')
+  assert.equal(requests.length, 1)
+  assert.equal(modelInputs.length, 1)
+
+  // A client with no pinned catalogue, or with a different one, receives only readable text.
+  await ask('plain', '对比套餐', {})
+  await ask('different-catalog', '对比套餐', { baici: 'unregistered' })
+  await ask('partial-card', '未完成的卡片')
+  const card = await ask('compare', '对比套餐')
+  for (const [why, flags, change] of [
+    ['untrusted', { trusted: false }],
+    ['unfinished', { completed: false }],
+    ['wrong pin', {}, content => { content.catalogCommit = 'other' }],
+    ['wrong catalog', {}, content => { content.surface.createSurface.catalogId = 'unknown' }],
+    ['unknown component', {}, content => { content.surface.createSurface.components[0].component = 'Unknown' }],
+    ['missing component', {}, content => { content.surface.createSurface.components.pop() }]
+  ]) {
+    const copy = structuredClone(card)
+    change?.(copy.content)
+    assert.equal(await render(copy, flags), false, why)
+    assert.equal(await controls.count(), 0, why)
+    assert.equal(await page.locator('#plain').textContent(), card.text, why)
+  }
+  assert.equal(await render(card), true)
+  const choose = async plan => {
+    await part('Choice').locator('label').filter({ hasText: plan + ' 每月' }).click()
+    assert.equal(await part('Button').locator('small').textContent(), '我选套餐 ' + plan)
+    await submit.click()
+  }
+  await choose('A')
+  assert.equal(await draft.inputValue(), '我选套餐 A')
+  await choose('B')
+  assert.equal(await draft.inputValue(), '我选套餐 B')
+  await draft.fill('我想再比较一下')
+  await choose('C')
+  assert.equal(await draft.inputValue(), '我想再比较一下')
+  await draft.fill('')
+  await page.evaluate(() => { host.attachments = ['attachment'] })
+  await choose('A')
+  await page.evaluate(() => { host.attachments = []; host.current = 'other-session' })
+  await choose('B')
+  await page.evaluate(() => { host.current = host.sessionId; host.live = false })
+  await choose('C')
+  assert.deepEqual(await page.evaluate(() => host.writes), ['我选套餐 A', '我选套餐 B'])
+  assert.equal(await draft.inputValue(), '')
+  assert.equal(await render(card), false, 'replayed source cannot submit')
+  await page.evaluate(() => { host.live = true })
+  assert.equal(submitted.length, 0)
+  assert.equal(requests.length, 5)
+
+  const registration = await ask('signup', '团建报名')
+  assert.equal(await render(registration), true)
+  const name = part('TextField').locator('input')
+  await name.fill('')
+  assert.ok(await submit.isDisabled())
+  const typed = { name: '合成样例-' + randomBytes(8).toString('hex'), n: 5, day: '2027-01-16', from: '火车站', eat: ['海鲜过敏'], car: false }
+  await name.fill(typed.name)
+  await part('NumberField').locator('input').fill(String(typed.n))
+  await part('DateField').locator('button.pull').click()
+  await part('DateField').locator('button[aria-label="1 月 16 日"]').click()
+  await part('Select').locator('button.pull').click()
+  await part('Select').getByText(typed.from, { exact: true }).click()
+  for (const label of ['不吃辣', '海鲜过敏']) await part('Choice').locator('label').filter({ hasText: label }).click()
+  await part('Switch').locator('input').click()
+  const actual = await page.evaluate(() => handle.state.ui)
+  assert.deepEqual(actual, typed)
+  for (const key of Object.keys(actual)) assert.notDeepEqual(actual[key], signup.createSurface.dataModel.ui[key], key)
+  const preview = '我想报名，参加人数为 5 人。'
+  assert.equal(await part('Button').locator('small').textContent(), preview)
+  await submit.click()
+  assert.equal(await draft.inputValue(), preview)
+  assert.equal(submitted.length, 0)
+  assert.equal(requests.length, 6)
+  assert.equal(modelInputs.length, 6)
+  const visibleMessages = structuredClone(agent.messages.filter(m => m.role !== 'activity'))
+  await page.locator('#send').click()
+  await page.evaluate(() => window.sending)
+  assert.deepEqual(submitted, [[preview]])
+  assert.equal(requests.length, 7)
+  assert.equal(modelInputs.length, 7)
+  const sent = requests.at(-1).body
+  assert.deepEqual(sent.messages.slice(0, -1), visibleMessages)
+  assert.deepEqual(sent.messages.at(-1), { role: 'user', id: 'u-explicit-send', content: preview })
+  assert.equal(sent.messages.some(message => message.role === 'activity'), false)
+  assert.deepEqual(sent.state ?? {}, {})
+  assert.deepEqual(sent.tools ?? [], [])
+  assert.deepEqual(sent.context ?? [], [])
+  assert.deepEqual(sent.resume ?? [], [])
+  assert.deepEqual(sent.forwardedProps, { longe: { clientCapabilities } })
+  assert.equal(withoutSourceSeq(modelInputs.at(-1).messages.findLast(m => m.role === 'user').content), preview)
+  const snapshot = await api('GET', '/v1/sessions/' + sessionId)
+  assert.equal(snapshot.entries.filter(e => e.role === 'user').at(-1).content, preview)
+  for (const record of [sent, modelInputs.at(-1), snapshot]) {
+    assert.ok(!JSON.stringify(record).includes(typed.name))
+    assert.ok(!JSON.stringify(record).includes(typed.day))
+  }
+
+  // Negative control: deliberately put the *actual edited* state into this local SDK instance.
+  // Verify the complete outgoing request the SDK produced, and rejection before the model or ledger.
+  agent.setState({ form: actual })
+  agent.addMessage({ id: 'control-user', role: 'user', content: preview })
+  await assert.rejects(agent.runAgent({ runId: 'state-control' }), e =>
+    e.status === 400 && e.payload?.errorCode === 'AGUI_UNTRUSTED_STATE_FORBIDDEN')
+  assert.deepEqual(requests.at(-1).body.state.form, typed)
+  assert.equal(requests.at(-1).status, 400)
+  assert.equal(modelInputs.length, 7)
+  assert.deepEqual((await api('GET', '/v1/sessions/' + sessionId)).entries, snapshot.entries)
+  assert.deepEqual(errors, [])
 })
