@@ -949,11 +949,11 @@ function optimisticPreferences(patch) {
 let developer = { enabled:false, closing:false, relying:[], fingerprint:null }
 let loopbackAllowlist = { developerMode:false, origins:[] }
 let accountsState = { readable:true, vaultAvailable:true, revision:0, groups:[], pendingLogins:[] }
-function notifyPagesAccountChanged() {
+function notifyPagesAccountChanged(broadcast = true) {
   for (const p of pages) {
     if (!p.expired) p.port?.postMessage({ accountChanged: true })
   }
-  changes.postMessage('accounts')
+  if (broadcast) changes.postMessage('accounts')
 }
 async function readAccounts() {
   try {
@@ -965,11 +965,11 @@ async function readAccounts() {
   } catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
   return accountsState
 }
-async function previewAccountConsent(appKey, slotId) {
-  return api('accounts/consent-preview', { appKey, slotId })
+async function previewAccountConsent(appKey, slotId, chooseAccount = false) {
+  return api('accounts/consent-preview', { appKey, slotId, chooseAccount })
 }
-async function connectAccount(appKey, slotId) {
-  const res = await api('accounts/connect', { appKey, slotId })
+async function connectAccount(appKey, slotId, chooseAccount = false, savedAccountId = null) {
+  const res = await api('accounts/connect', { appKey, slotId, chooseAccount, savedAccountId })
   await readAccounts()
   if (res.phase === 'completed') notifyPagesAccountChanged()
   return res
@@ -989,8 +989,8 @@ async function revokeAppAccount(appKey, slotId) {
   settingsPage?.sync({ reason:'accounts' })
   return accountsState
 }
-async function signOutAccount(issuer, clientId) {
-  const res = await api('accounts/sign-out', { issuer, clientId })
+async function signOutAccount(issuer, clientId, accountId = null) {
+  const res = await api('accounts/sign-out', { issuer, clientId, accountId })
   await readAccounts()
   notifyPagesAccountChanged()
   return res
@@ -4921,7 +4921,7 @@ if (!isDetachedWindow) {
     if (event.data==='rail') { readRail();return }
     if (event.data==='railGroups') { readRailGroups();return }
     if (event.data==='remote') { remote.refresh().catch(report);return }
-    if (event.data==='accounts') { readAccounts().catch(report);return }
+    if (event.data==='accounts') { readAccounts().then(() => notifyPagesAccountChanged(false)).catch(report);return }
     if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}});return }
     pollUsageBadges()
     autoRefresh(true)
