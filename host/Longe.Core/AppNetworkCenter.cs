@@ -373,6 +373,7 @@ public sealed partial class ApplicationCenter
                     throw new HostError(code, StatusForNetworkError(code));
                 }
 
+                RequireCurrentConsent(consent);
                 var currentToken = acquired.AccessToken;
                 sent = await client.SendAsync(
                     dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
@@ -397,6 +398,7 @@ public sealed partial class ApplicationCenter
                         throw new HostError(code, StatusForNetworkError(code));
                     }
 
+                    RequireCurrentConsent(consent);
                     var retryToken = refreshed.AccessToken;
                     sent = await client.SendAsync(
                         dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
@@ -413,6 +415,7 @@ public sealed partial class ApplicationCenter
                     NetworkCaps, NetworkTimeout, linkedCts.Token).ConfigureAwait(false);
             }
 
+            if (authConsent != null) RequireCurrentConsent(authConsent);
             // R-81: re-verify app is still active on the EXACT same generation and flight wasn't cancelled before delivering!
             if (IsUnavailable || linkedCts.IsCancellationRequested || !StillLiveForDelivery(input.Key, slot, input.Generation, dest.Origin))
             {
