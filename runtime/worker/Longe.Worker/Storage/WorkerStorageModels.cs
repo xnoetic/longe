@@ -95,6 +95,23 @@ public sealed record WorkerRequestReceiptRecord(
     string? ResultJson,
     DateTimeOffset CreatedAtUtc);
 
+/// <summary>M17 (#402, R-17): Durable single-consumption state for an AG-UI / Worker `ask_user` interview interrupt.</summary>
+public sealed record WorkerAgUiInterruptRecord(
+    string SessionId,
+    string InterruptId,
+    string SourceTaskId,
+    string Question,
+    IReadOnlyList<string> Options,
+    bool MultiSelect,
+    bool AllowFreeText,
+    string Status,
+    string? ResumeRunId,
+    string? ResumeFingerprint,
+    string? InternalRequestId,
+    DateTimeOffset ExpiresAtUtc,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
 public sealed record WorkerAttachmentRecord(
     string AttachmentId,
     string SessionId,

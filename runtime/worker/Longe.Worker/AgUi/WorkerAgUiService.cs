@@ -153,10 +153,9 @@ public sealed class WorkerAgUiService(
             }
         }
 
-        if (input.Resume is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined })
+        if (input.Resume is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } resumeEl)
         {
-            await WriteJsonErrorAsync(ctx, StatusCodes.Status501NotImplemented, "AGUI_RESUME_NOT_ENABLED",
-                "访谈中断续答将于 #402 接入。", ct).ConfigureAwait(false);
+            await HandleResumeAsync(ctx, authResult, threadId, runId, input.Messages, resumeEl, modelAlias, ct).ConfigureAwait(false);
             return;
         }
 
@@ -574,6 +573,16 @@ public sealed class WorkerAgUiService(
                         return true;
                     }
 
+                    case "turn.interviewRequired":
+                    {
+                        if (textStarted)
+                        {
+                            await WriteAgUiEventAsync(new { type = "TEXT_MESSAGE_END", messageId, timestamp = NowMs() }, frameId).ConfigureAwait(false);
+                        }
+                        await EmitInterviewInterruptAsync(threadId, runId, targetTaskId, evt.DataJson, frameId, WriteAgUiEventAsync, NowMs).ConfigureAwait(false);
+                        return true;
+                    }
+
                     case "turn.stopped":
                     {
                         if (textStarted)
@@ -789,6 +798,14 @@ public sealed class WorkerAgUiService(
             return;
         }
 
+        if (string.Equals(status, "waiting_for_interview", StringComparison.Ordinal))
+        {
+            if (textAlreadyStarted)
+                await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false);
+            await EmitInterviewInterruptAsync(threadId, runId, taskId, resultJson, null, writeEvent, nowMs).ConfigureAwait(false);
+            return;
+        }
+
         if (string.Equals(status, "stopped", StringComparison.Ordinal))
         {
             if (textAlreadyStarted)
@@ -891,6 +908,249 @@ public sealed class WorkerAgUiService(
                 ("unknown_after_restart", "OUTCOME_UNKNOWN", rawMsg ?? "服务重启，原回合结果未知，不会自动重试。"),
             _ => ("failed", rawCode ?? "TURN_FAILED", rawMsg ?? "回合执行失败。")
         };
+    }
+
+    private async Task HandleResumeAsync(
+        HttpContext ctx,
+        DataAuthResult authResult,
+        string threadId,
+        string runId,
+        IReadOnlyList<AgUiMessage>? clientMessages,
+        JsonElement resumeEl,
+        string? modelAlias,
+        CancellationToken ct)
+    {
+        if (!TryParseSingleResume(resumeEl, out var interruptId, out var status, out var selectedOptions, out var freeText, out var errCode, out var errMsg))
+        {
+            await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, errCode!, errMsg!, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var preCursor = new WorkerEventCursor(eventBus.Epoch, eventBus.GetCurrentHeadSeq(threadId));
+        var outcome = await sessions.SubmitAgUiInterviewResumeAsync(
+            principal: authResult.Principal!,
+            sessionId: threadId,
+            runId: runId,
+            interruptId: interruptId,
+            statusRaw: status,
+            selectedOptions: selectedOptions,
+            freeText: freeText,
+            clientMessages: clientMessages,
+            modelAlias: modelAlias,
+            ct: ct).ConfigureAwait(false);
+
+        if (!outcome.Succeeded || outcome.Value is null)
+        {
+            await WriteJsonErrorAsync(
+                ctx,
+                outcome.StatusCode,
+                outcome.ErrorCode ?? "AGUI_RESUME_REJECTED",
+                outcome.ErrorMessage ?? "访谈续答未获受理。",
+                ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (outcome.Value.CancelledWithoutRun)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            ctx.Response.ContentType = "text/event-stream; charset=utf-8";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";
+            ctx.Response.Headers[AgUiProtocolConstants.ProtocolVersionHeader] = AgUiProtocolConstants.SupportedProtocolVersion;
+
+            var nowMs = clock.GetUtcNow().ToUnixTimeMilliseconds();
+            var startedFrame = AgUiSseParser.FormatEvent(JsonSerializer.Serialize(new
+            {
+                type = "RUN_STARTED",
+                threadId,
+                runId,
+                timestamp = nowMs
+            }, CoreDigest.Json));
+            var finishedFrame = AgUiSseParser.FormatEvent(JsonSerializer.Serialize(new
+            {
+                type = "RUN_FINISHED",
+                threadId,
+                runId,
+                outcome = "cancelled",
+                result = new { status = "interview_cancelled", interruptId = outcome.Value.InterruptId },
+                timestamp = nowMs
+            }, CoreDigest.Json));
+            await ctx.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(startedFrame + finishedFrame), ct).ConfigureAwait(false);
+            await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        var turn = outcome.Value.Turn!;
+        var streamCursor = turn.WasIdempotentReplay && turn.Status is "running" or "accepted"
+            ? new WorkerEventCursor(eventBus.Epoch, 0)
+            : preCursor;
+        await StreamRunSseAsync(ctx, authResult, threadId, runId, turn, streamCursor, ct).ConfigureAwait(false);
+    }
+
+    private static bool TryParseSingleResume(
+        JsonElement resumeEl,
+        out string interruptId,
+        out string status,
+        out List<string> selectedOptions,
+        out string freeText,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        interruptId = string.Empty;
+        status = "resolved";
+        selectedOptions = [];
+        freeText = string.Empty;
+        errorCode = null;
+        errorMessage = null;
+
+        JsonElement item;
+        if (resumeEl.ValueKind == JsonValueKind.Array)
+        {
+            if (resumeEl.GetArrayLength() != 1)
+            {
+                errorCode = "AGUI_MULTI_INTERRUPT_FORBIDDEN";
+                errorMessage = "第一批 AG-UI 访谈续答仅允许单次单中断（R-17）。";
+                return false;
+            }
+            item = resumeEl[0];
+        }
+        else if (resumeEl.ValueKind == JsonValueKind.Object)
+        {
+            item = resumeEl;
+        }
+        else
+        {
+            errorCode = "AGUI_INVALID_RESUME";
+            errorMessage = "resume 字段格式非法（R-17）。";
+            return false;
+        }
+
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            errorCode = "AGUI_INVALID_RESUME";
+            errorMessage = "resume 项必须为 JSON 对象（R-17）。";
+            return false;
+        }
+
+        if (item.TryGetProperty("interruptId", out var idEl) && idEl.ValueKind == JsonValueKind.String)
+            interruptId = idEl.GetString()?.Trim() ?? string.Empty;
+        else if (item.TryGetProperty("id", out var altIdEl) && altIdEl.ValueKind == JsonValueKind.String)
+            interruptId = altIdEl.GetString()?.Trim() ?? string.Empty;
+
+        if (string.IsNullOrEmpty(interruptId))
+        {
+            errorCode = "AGUI_MISSING_INTERRUPT_ID";
+            errorMessage = "访谈续答缺少 interruptId（R-17）。";
+            return false;
+        }
+
+        var payloadObj = item.TryGetProperty("payload", out var pEl) && pEl.ValueKind == JsonValueKind.Object ? pEl : item;
+
+        if (item.TryGetProperty("status", out var stEl) && stEl.ValueKind == JsonValueKind.String)
+            status = stEl.GetString()!.Trim();
+        else if (payloadObj.TryGetProperty("status", out var pStEl) && pStEl.ValueKind == JsonValueKind.String)
+            status = pStEl.GetString()!.Trim();
+
+        var opts = new List<string>();
+        var ft = string.Empty;
+        void ReadOptions(JsonElement source)
+        {
+            if (source.TryGetProperty("selectedOptions", out var optsEl) && optsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var o in optsEl.EnumerateArray())
+                {
+                    if (o.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(o.GetString()))
+                        opts.Add(o.GetString()!.Trim());
+                }
+            }
+            else if (source.TryGetProperty("selectedOption", out var singleEl) && singleEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(singleEl.GetString()))
+            {
+                opts.Add(singleEl.GetString()!.Trim());
+            }
+
+            if (source.TryGetProperty("freeText", out var ftEl) && ftEl.ValueKind == JsonValueKind.String)
+                ft = ftEl.GetString() ?? string.Empty;
+        }
+
+        ReadOptions(payloadObj);
+        if (opts.Count == 0 && string.IsNullOrEmpty(ft) && payloadObj.GetRawText() != item.GetRawText())
+            ReadOptions(item);
+
+        selectedOptions = opts;
+        freeText = ft;
+        return true;
+    }
+
+    private static Task<bool> EmitInterviewInterruptAsync(
+        string threadId,
+        string runId,
+        string taskId,
+        string? interviewJson,
+        string? frameId,
+        Func<object, string?, Task<bool>> writeEvent,
+        Func<long> nowMs)
+    {
+        var interviewId = ExtractString(interviewJson, "interviewId") ?? string.Empty;
+        var question = ExtractString(interviewJson, "question") ?? string.Empty;
+        var multiSelect = ExtractBool(interviewJson, "multiSelect") ?? false;
+        var allowFreeText = ExtractBool(interviewJson, "allowFreeText") ?? true;
+        var expiresAtUtc = ExtractString(interviewJson, "expiresAtUtc");
+        var options = ExtractStringArray(interviewJson, "options");
+
+        var interruptObj = new
+        {
+            id = interviewId,
+            reason = "ask_user",
+            payload = new
+            {
+                question,
+                options,
+                multiSelect,
+                allowFreeText,
+                expiresAtUtc
+            }
+        };
+
+        return writeEvent(new
+        {
+            type = "RUN_FINISHED",
+            threadId,
+            runId,
+            outcome = "interrupt",
+            interrupt = interruptObj,
+            interrupts = new[] { interruptObj },
+            result = new
+            {
+                taskId,
+                status = "waiting_for_interview",
+                interviewId,
+                finalSeq = ExtractInt64(interviewJson, "finalSeq")
+            },
+            timestamp = nowMs()
+        }, frameId);
+    }
+
+    private static string[] ExtractStringArray(string? json, string prop)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty(prop, out var el) &&
+                el.ValueKind == JsonValueKind.Array)
+            {
+                var list = new List<string>();
+                foreach (var item in el.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                        list.Add(item.GetString()!);
+                }
+                return [.. list];
+            }
+        }
+        catch (JsonException) { }
+        return [];
     }
 
     private static bool MatchesTask(string dataJson, string taskId) =>

@@ -126,6 +126,27 @@ public sealed class SqliteWorkerStore : RelationalWorkerStore
                 PRIMARY KEY (session_id, request_id)
             );
 
+            CREATE TABLE IF NOT EXISTS agui_interrupts (
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                interrupt_id TEXT NOT NULL,
+                source_task_id TEXT NOT NULL,
+                question TEXT NOT NULL,
+                options_json TEXT NOT NULL,
+                multi_select INTEGER NOT NULL DEFAULT 0,
+                allow_free_text INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'pending',
+                resume_run_id TEXT NULL,
+                resume_fingerprint TEXT NULL,
+                internal_request_id TEXT NULL,
+                expires_at_utc TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                PRIMARY KEY (session_id, interrupt_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS ix_agui_interrupts_session_created
+                ON agui_interrupts (session_id, created_at_utc DESC, interrupt_id DESC);
+
             CREATE TABLE IF NOT EXISTS session_active_work (
                 tenant_id TEXT NOT NULL,
                 client_app_id TEXT NOT NULL,

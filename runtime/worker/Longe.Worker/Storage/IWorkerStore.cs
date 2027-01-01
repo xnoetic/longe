@@ -151,6 +151,25 @@ public interface IWorkerStore
     /// <summary>R-2 §1: Every receipt still `running`, across tenants; used only while the process starts.</summary>
     Task<IReadOnlyList<WorkerRequestReceiptRecord>> ListRunningRequestReceiptsAsync(CancellationToken ct = default);
 
+    // M17 (#402, R-17): Atomic single-consumption `ask_user` interview interrupt persistence
+    Task SaveAgUiInterruptAsync(WorkerAgUiInterruptRecord record, CancellationToken ct = default);
+    Task<WorkerAgUiInterruptRecord?> GetAgUiInterruptAsync(string sessionId, string interruptId, CancellationToken ct = default);
+    Task<WorkerAgUiInterruptRecord?> GetLatestAgUiInterruptAsync(string sessionId, CancellationToken ct = default);
+    Task<bool> TryClaimAgUiInterruptAsync(
+        string sessionId,
+        string interruptId,
+        string newStatus,
+        string? resumeRunId,
+        string? resumeFingerprint,
+        string? internalRequestId,
+        DateTimeOffset nowUtc,
+        CancellationToken ct = default);
+    Task<bool> MarkAgUiInterruptExpiredAsync(
+        string sessionId,
+        string interruptId,
+        DateTimeOffset nowUtc,
+        CancellationToken ct = default);
+
     // Attachments (R-1, R-7)
     Task<WorkerAttachmentRecord> PutAttachmentAsync(WorkerAttachmentRecord attachment, CancellationToken ct = default);
     Task<WorkerAttachmentRecord?> GetAttachmentByIdAsync(string attachmentId, CancellationToken ct = default);

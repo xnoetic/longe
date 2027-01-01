@@ -8,6 +8,7 @@ using Longe.Agent.Core.AgUi;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Core.Security;
+using Longe.Worker.AgUi;
 using Longe.Worker.Auth;
 using Longe.Worker.Byok;
 using Longe.Worker.ControlPlane;
@@ -170,6 +171,11 @@ public sealed record SubmitTurnResponse(
     string? ProfileDigest = null,
     long SkillCatalogRevision = 0);
 
+internal sealed record AgUiResumeSubmissionResult(
+    bool CancelledWithoutRun,
+    string InterruptId,
+    SubmitTurnResponse? Turn);
+
 public sealed record ServiceOutcome<T>(
     bool Succeeded,
     int StatusCode,
@@ -209,7 +215,8 @@ public sealed class WorkerSessionService(
     PersonalMcpGateway personalMcpGateway,
     SessionOccupancy occupancy,
     ILogger<WorkerSessionService> logger,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    WorkerAgUiOptions? agUiOptions = null)
 {
     public const string SaveMemoryToolName = "save_memory";
     public const string ProposeMemoryToolName = "propose_memory";
@@ -277,9 +284,11 @@ public sealed class WorkerSessionService(
     private readonly PersonalMcpGateway personalMcpGateway = personalMcpGateway ?? throw new ArgumentNullException(nameof(personalMcpGateway));
     private readonly ILogger<WorkerSessionService> logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private readonly WorkerAgUiOptions agUiOptions = agUiOptions ?? new WorkerAgUiOptions();
 
     // Per-session locks ensure concurrent accounts/sessions NEVER block each other (S-1, A-1).
     private readonly SessionLockTable sessionLocks = new();
+    private readonly SessionLockTable agUiResumeLocks = new();
     private readonly SessionOccupancy occupancy = occupancy ?? throw new ArgumentNullException(nameof(occupancy));
     private readonly ConcurrentDictionary<string, ActiveTurnHandle> activeTurns = new(StringComparer.Ordinal);
 
@@ -785,6 +794,9 @@ public sealed class WorkerSessionService(
             summaryText
         }, CoreDigest.Json);
         var answered = new WorkerEntryDraft("system", "interview_answered", summaryText, answerJson);
+        var nativeReqId = $"iv_{Guid.NewGuid():N}";
+        await store.TryClaimAgUiInterruptAsync(
+            sessionId, interviewId, "consumed", nativeReqId, null, nativeReqId, clock.GetUtcNow(), ct).ConfigureAwait(false);
 
         SubmitTurnResponse? continuedTurn = null;
         long? answeredSeq;
@@ -799,7 +811,7 @@ public sealed class WorkerSessionService(
                 principal,
                 sessionId,
                 new SubmitTurnRequest(
-                    RequestId: $"iv_{Guid.NewGuid():N}",
+                    RequestId: nativeReqId,
                     UserText: summaryText,
                     ModelAlias: request.ModelAlias),
                 new TurnOpening([answered], answer, freeText.Length > 0 ? [typed] : []),
@@ -908,6 +920,257 @@ public sealed class WorkerSessionService(
             ct,
             explicitFingerprint: explicitFingerprint,
             agUiHistoryMessagesToVerify: clientMessages).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// M17 (#402, R-17): Atomic single-consumption interview resume for AG-UI 1.0 `ask_user` interrupts.
+    /// Physically isolated from <see cref="WorkerConfirmationCardService"/> (zero business write approvals).
+    /// Separates model-authored <see cref="WorkerEntryKinds.InterviewAnswer"/> from user-verbatim
+    /// <see cref="WorkerEntryKinds.InterviewFreeText"/> (R-3).
+    /// </summary>
+    internal async Task<ServiceOutcome<AgUiResumeSubmissionResult>> SubmitAgUiInterviewResumeAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        string runId,
+        string interruptId,
+        string statusRaw,
+        IReadOnlyList<string> selectedOptions,
+        string freeText,
+        IReadOnlyList<AgUiMessage>? clientMessages,
+        string? modelAlias,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+
+        var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionWrite, ct).ConfigureAwait(false);
+        if (!gate.Succeeded)
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
+
+        if (!gate.Session!.AgUiReadOnly)
+        {
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                StatusCodes.Status403Forbidden,
+                "AGUI_DEDICATED_SESSION_REQUIRED",
+                "AG-UI 1.0 入口仅允许操作专用的 AG-UI 只读会话（R-15）。");
+        }
+
+        var normalizedStatus = string.IsNullOrWhiteSpace(statusRaw) ? "resolved" : statusRaw.Trim().ToLowerInvariant();
+        if (normalizedStatus is not ("resolved" or "cancelled"))
+        {
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                StatusCodes.Status400BadRequest,
+                "AGUI_INVALID_RESUME_STATUS",
+                $"不支持的访谈续答状态 `{statusRaw}`，仅支持 resolved 或 cancelled（R-17）。");
+        }
+
+        var normalizedSelected = (selectedOptions ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToArray();
+        var normalizedFreeText = (freeText ?? string.Empty).Trim();
+        var aliasId = string.IsNullOrWhiteSpace(modelAlias) ? WorkerModelRegistry.DefaultInternalAlias : modelAlias.Trim();
+        var resumeFp = AgUiCanonicalFingerprint.ComputeResumeFingerprint(
+            principal.Principal.TenantId,
+            principal.Principal.ClientAppId,
+            principal.Principal.AccountId,
+            sessionId,
+            runId,
+            interruptId,
+            normalizedStatus,
+            normalizedSelected,
+            normalizedFreeText,
+            aliasId);
+        var internalRequestId = AgUiCanonicalFingerprint.ToResumeRequestId(runId);
+
+        using var resumeLock = await agUiResumeLocks.AcquireAsync(sessionId, ct).ConfigureAwait(false);
+
+        var now = clock.GetUtcNow();
+        var interrupt = await store.GetAgUiInterruptAsync(sessionId, interruptId, ct).ConfigureAwait(false);
+        if (interrupt is null)
+        {
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                StatusCodes.Status404NotFound,
+                "AGUI_INTERRUPT_NOT_FOUND",
+                "目标访谈中断不存在或不属于当前会话（R-17）。");
+        }
+
+        var latest = await store.GetLatestAgUiInterruptAsync(sessionId, ct).ConfigureAwait(false);
+        var isLatest = latest is not null && string.Equals(latest.InterruptId, interrupt.InterruptId, StringComparison.Ordinal);
+
+        // Check messages prefix BEFORE creating any new run (skip prefix mismatch on exact replay since history already grew!)
+        var isExactConsumedReplay =
+            string.Equals(interrupt.Status, "consumed", StringComparison.Ordinal) &&
+            string.Equals(interrupt.ResumeRunId, runId, StringComparison.Ordinal) &&
+            string.Equals(interrupt.ResumeFingerprint, resumeFp, StringComparison.Ordinal) &&
+            normalizedStatus == "resolved";
+
+        if (!isExactConsumedReplay)
+        {
+            var entries = await store.GetEntriesAsync(sessionId, afterSeq: 0, ct).ConfigureAwait(false);
+            var visible = ExtractVisibleHistory(entries);
+            if (!AgUiHistoryPrefixVerifier.VerifyResumeMessages(clientMessages, visible, out var hasNewUser, out var msgCode, out var msgErr))
+            {
+                var statusCode = hasNewUser || msgCode is "AGUI_UNSUPPORTED_MESSAGE_ROLE" or "AGUI_UNSUPPORTED_CONTENT_PART"
+                    ? StatusCodes.Status400BadRequest
+                    : StatusCodes.Status409Conflict;
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(statusCode, msgCode!, msgErr!);
+            }
+        }
+
+        // Expire stale pending interrupt if past TTL
+        if (string.Equals(interrupt.Status, "pending", StringComparison.Ordinal) && now >= interrupt.ExpiresAtUtc)
+        {
+            await store.MarkAgUiInterruptExpiredAsync(sessionId, interrupt.InterruptId, now, ct).ConfigureAwait(false);
+            interrupt = interrupt with { Status = "expired", UpdatedAtUtc = now };
+        }
+
+        // Validate option membership for resolved attempts
+        var optionValid = false;
+        if (normalizedStatus == "resolved")
+        {
+            var allowedSet = new HashSet<string>(interrupt.Options, StringComparer.Ordinal);
+            var allValidOptions = normalizedSelected.All(allowedSet.Contains);
+            var countOk = interrupt.MultiSelect || normalizedSelected.Length <= 1;
+            var freeTextAllowed = interrupt.AllowFreeText || normalizedFreeText.Length == 0;
+            var nonEmpty = normalizedSelected.Length > 0 || normalizedFreeText.Length > 0;
+            optionValid = allValidOptions && countOk && freeTextAllowed && nonEmpty;
+        }
+
+        // Evaluate Lean-verified decision kernel!
+        var modelState = interrupt.Status switch
+        {
+            "pending" when isLatest => AgUiInterruptState.Pending(1),
+            "pending" => AgUiInterruptState.Pending(2), // Older interrupt id != latest
+            "consumed" => AgUiInterruptState.Consumed(
+                1,
+                string.Equals(interrupt.ResumeRunId, runId, StringComparison.Ordinal) ? 1 : 2,
+                string.Equals(interrupt.ResumeFingerprint, resumeFp, StringComparison.Ordinal) ? 1 : 2),
+            "cancelled" => AgUiInterruptState.Cancelled(1),
+            "expired" => AgUiInterruptState.Expired(1),
+            _ => AgUiInterruptState.None
+        };
+        var kernelOutcome = AgUiProtocolDecisions.EvaluateInterviewResume(
+            modelState,
+            new AgUiResumeInput(
+                EntryEnabled: true,
+                PrincipalMatchesOwner: true,
+                TargetInterruptId: 1,
+                ResumeRunId: 1,
+                Fingerprint: 1,
+                Status: normalizedStatus == "cancelled" ? AgUiResumeStatus.Cancelled : AgUiResumeStatus.Resolved,
+                HasNewUserMessage: false,
+                OptionValid: optionValid,
+                MultiInterrupt: false));
+
+        if (kernelOutcome.Verdict == AgUiResumeVerdict.ReplaySameResume)
+        {
+            var priorReqId = interrupt.InternalRequestId ?? internalRequestId;
+            var priorReceipt = await store.LookupRequestReceiptAsync(sessionId, priorReqId, ct).ConfigureAwait(false);
+            if (priorReceipt is null)
+            {
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                    StatusCodes.Status409Conflict,
+                    "AGUI_INTERRUPT_ALREADY_CONSUMED",
+                    "该访谈中断已消费且原续答回执不可用（R-17）。");
+            }
+            var replayResp = new SubmitTurnResponse(
+                TaskId: priorReceipt.TaskId,
+                RequestId: priorReceipt.RequestId,
+                AcceptedSeq: priorReceipt.AcceptedSeq,
+                Status: priorReceipt.Status,
+                WasIdempotentReplay: true,
+                SkippedHighSensitivityMemoryCount: 0,
+                SessionWatermark: gate.Session.WatermarkLevel,
+                ResultJson: priorReceipt.ResultJson);
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Ok(
+                new AgUiResumeSubmissionResult(CancelledWithoutRun: false, InterruptId: interrupt.InterruptId, Turn: replayResp));
+        }
+
+        if (kernelOutcome.Verdict == AgUiResumeVerdict.MarkCancelledNoRun)
+        {
+            var claimedCancel = await store.TryClaimAgUiInterruptAsync(
+                sessionId, interrupt.InterruptId, "cancelled", runId, resumeFp, null, now, ct).ConfigureAwait(false);
+            if (!claimedCancel)
+            {
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                    StatusCodes.Status409Conflict,
+                    "AGUI_INTERRUPT_ALREADY_CONSUMED",
+                    "该访谈中断已被消费或失效，不能再取消（R-17）。");
+            }
+
+            var cancelJson = JsonSerializer.Serialize(new { interruptId = interrupt.InterruptId, runId, status = "cancelled" }, CoreDigest.Json);
+            await store.AppendEntryAsync(sessionId, expectedRevision: null, "system", "interview_cancelled", "用户取消了本次访谈", cancelJson, ct: ct).ConfigureAwait(false);
+            eventBus.Publish(sessionId, "interview.cancelled", cancelJson);
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Ok(
+                new AgUiResumeSubmissionResult(CancelledWithoutRun: true, InterruptId: interrupt.InterruptId, Turn: null));
+        }
+
+        if (kernelOutcome.Verdict == AgUiResumeVerdict.Deny)
+        {
+            if (string.Equals(interrupt.Status, "expired", StringComparison.Ordinal))
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(StatusCodes.Status409Conflict, "AGUI_INTERRUPT_EXPIRED", "访谈中断已过期，请发起新提问（R-17）。");
+            if (string.Equals(interrupt.Status, "cancelled", StringComparison.Ordinal))
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(StatusCodes.Status409Conflict, "AGUI_INTERRUPT_CANCELLED", "访谈中断已取消，不能续答（R-17）。");
+            if (string.Equals(interrupt.Status, "consumed", StringComparison.Ordinal))
+            {
+                var sameRun = string.Equals(interrupt.ResumeRunId, runId, StringComparison.Ordinal);
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                    StatusCodes.Status409Conflict,
+                    sameRun ? "REQUEST_CONFLICT" : "AGUI_INTERRUPT_ALREADY_CONSUMED",
+                    sameRun ? "同一 runId 携带了不同的续答内容指纹（R-15、R-17）。" : "该访谈中断已消费，不能重复提交（R-17）。");
+            }
+            if (!isLatest)
+                return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(StatusCodes.Status409Conflict, "AGUI_INTERRUPT_STALE", "只能续答当前最新的待答访谈中断（R-17）。");
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(StatusCodes.Status400BadRequest, "AGUI_INVALID_INTERVIEW_OPTION", "访谈选项非法或缺少有效回答（R-17）。");
+        }
+
+        // ConsumeAndContinue: prepare summary text, screen secrets, atomically claim pending -> consumed, and start continuation turn ONCE!
+        var summaryText = normalizedSelected.Length > 0
+            ? (normalizedFreeText.Length > 0 ? $"{string.Join("、", normalizedSelected)}（补充：{normalizedFreeText}）" : string.Join("、", normalizedSelected))
+            : normalizedFreeText;
+
+        if (await RefuseSensitiveWriteAsync(gate.Session, summaryText, ct).ConfigureAwait(false))
+            return RejectSensitiveWrite<AgUiResumeSubmissionResult>();
+
+        var claimed = await store.TryClaimAgUiInterruptAsync(
+            sessionId, interrupt.InterruptId, "consumed", runId, resumeFp, internalRequestId, now, ct).ConfigureAwait(false);
+        if (!claimed)
+        {
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(
+                StatusCodes.Status409Conflict,
+                "AGUI_INTERRUPT_ALREADY_CONSUMED",
+                "该访谈中断已被其他请求抢先消费（R-17）。");
+        }
+
+        var answerJson = JsonSerializer.Serialize(new
+        {
+            interviewId = interrupt.InterruptId,
+            selectedOptions = normalizedSelected,
+            freeText = normalizedFreeText,
+            summaryText
+        }, CoreDigest.Json);
+        var answered = new WorkerEntryDraft("system", "interview_answered", summaryText, answerJson);
+        // R-3 & R-17: Model-written option labels are recorded as InterviewAnswer (non-verbatim),
+        // while user-typed freeText is recorded separately as InterviewFreeText (user verbatim).
+        var chosen = normalizedSelected.Length > 0 ? string.Join("、", normalizedSelected) : "（没有选择选项，只填写了补充）";
+        var answer = new WorkerEntryDraft("interview", WorkerEntryKinds.InterviewAnswer, $"[访谈回答:{interrupt.InterruptId}] {chosen}", string.Empty);
+        var typed = new WorkerEntryDraft("user", WorkerEntryKinds.InterviewFreeText, normalizedFreeText,
+            JsonSerializer.Serialize(new { interviewId = interrupt.InterruptId, text = normalizedFreeText }, CoreDigest.Json));
+
+        var turnOutcome = await SubmitTurnAsync(
+            principal,
+            sessionId,
+            new SubmitTurnRequest(
+                RequestId: internalRequestId,
+                UserText: summaryText,
+                ModelAlias: aliasId),
+            new TurnOpening([answered], answer, normalizedFreeText.Length > 0 ? [typed] : []),
+            ct,
+            explicitFingerprint: resumeFp).ConfigureAwait(false);
+
+        if (!turnOutcome.Succeeded || turnOutcome.Value is null)
+            return ServiceOutcome<AgUiResumeSubmissionResult>.Fail(turnOutcome.StatusCode, turnOutcome.ErrorCode!, turnOutcome.ErrorMessage!);
+
+        eventBus.Publish(sessionId, "interview.answered", WorkerEntryCursor.WithFinalSeq(answerJson, turnOutcome.Value.AcceptedSeq));
+        return ServiceOutcome<AgUiResumeSubmissionResult>.Ok(
+            new AgUiResumeSubmissionResult(CancelledWithoutRun: false, InterruptId: interrupt.InterruptId, Turn: turnOutcome.Value));
     }
 
     private static IReadOnlyList<AgUiVisibleHistoryTurn> ExtractVisibleHistory(IReadOnlyList<WorkerSessionEntryRecord> entries)
@@ -2255,6 +2518,24 @@ public sealed class WorkerSessionService(
                                 question = CredentialPhishingScreener.InboundAssistantWarningBanner + "\n" + question;
                             }
                         }
+                        var nowIv = clock.GetUtcNow();
+                        var expiresAtUtc = nowIv + agUiOptions.InterviewInterruptTtl;
+                        await store.SaveAgUiInterruptAsync(new WorkerAgUiInterruptRecord(
+                            SessionId: sessionId,
+                            InterruptId: interviewId,
+                            SourceTaskId: taskId,
+                            Question: question,
+                            Options: options,
+                            MultiSelect: multiSelect,
+                            AllowFreeText: true,
+                            Status: "pending",
+                            ResumeRunId: null,
+                            ResumeFingerprint: null,
+                            InternalRequestId: null,
+                            ExpiresAtUtc: expiresAtUtc,
+                            CreatedAtUtc: nowIv,
+                            UpdatedAtUtc: nowIv), CancellationToken.None).ConfigureAwait(false);
+
                         var interviewJson = JsonSerializer.Serialize(new
                         {
                             taskId,
@@ -2263,7 +2544,9 @@ public sealed class WorkerSessionService(
                             interviewId,
                             question,
                             options,
-                            multiSelect
+                            multiSelect,
+                            allowFreeText = true,
+                            expiresAtUtc
                         }, CoreDigest.Json);
 
                         await EndTurnAsync(

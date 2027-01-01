@@ -1870,6 +1870,183 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         }
     }
 
+    public async Task SaveAgUiInterruptAsync(WorkerAgUiInterruptRecord record, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO agui_interrupts (
+                    session_id, interrupt_id, source_task_id, question, options_json,
+                    multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
+                    internal_request_id, expires_at_utc, created_at_utc, updated_at_utc)
+                VALUES (
+                    @sid, @iid, @tid, @q, @opts,
+                    @ms, @aft, @status, @rrid, @rfp,
+                    @ireq, @exp, @created, @updated)
+                ON CONFLICT (session_id, interrupt_id) DO NOTHING
+                """;
+            cmd.Bind("@sid", record.SessionId);
+            cmd.Bind("@iid", record.InterruptId);
+            cmd.Bind("@tid", record.SourceTaskId);
+            cmd.Bind("@q", record.Question);
+            cmd.Bind("@opts", JsonSerializer.Serialize(record.Options, CoreDigest.Json));
+            cmd.Bind("@ms", record.MultiSelect);
+            cmd.Bind("@aft", record.AllowFreeText);
+            cmd.Bind("@status", record.Status);
+            cmd.Bind("@rrid", (object?)record.ResumeRunId ?? DBNull.Value);
+            cmd.Bind("@rfp", (object?)record.ResumeFingerprint ?? DBNull.Value);
+            cmd.Bind("@ireq", (object?)record.InternalRequestId ?? DBNull.Value);
+            cmd.Bind("@exp", record.ExpiresAtUtc);
+            cmd.Bind("@created", record.CreatedAtUtc);
+            cmd.Bind("@updated", record.UpdatedAtUtc);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    public async Task<WorkerAgUiInterruptRecord?> GetAgUiInterruptAsync(
+        string sessionId, string interruptId, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT session_id, interrupt_id, source_task_id, question, options_json,
+                   multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
+                   internal_request_id, expires_at_utc, created_at_utc, updated_at_utc
+            FROM agui_interrupts
+            WHERE session_id = @sid AND interrupt_id = @iid
+            """;
+        cmd.Bind("@sid", sessionId);
+        cmd.Bind("@iid", interruptId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadAgUiInterrupt(reader) : null;
+    }
+
+    public async Task<WorkerAgUiInterruptRecord?> GetLatestAgUiInterruptAsync(
+        string sessionId, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT session_id, interrupt_id, source_task_id, question, options_json,
+                   multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
+                   internal_request_id, expires_at_utc, created_at_utc, updated_at_utc
+            FROM agui_interrupts
+            WHERE session_id = @sid
+            ORDER BY created_at_utc DESC, interrupt_id DESC
+            LIMIT 1
+            """;
+        cmd.Bind("@sid", sessionId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadAgUiInterrupt(reader) : null;
+    }
+
+    public async Task<bool> TryClaimAgUiInterruptAsync(
+        string sessionId,
+        string interruptId,
+        string newStatus,
+        string? resumeRunId,
+        string? resumeFingerprint,
+        string? internalRequestId,
+        DateTimeOffset nowUtc,
+        CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE agui_interrupts
+                SET status = @newStatus,
+                    resume_run_id = @rrid,
+                    resume_fingerprint = @rfp,
+                    internal_request_id = @ireq,
+                    updated_at_utc = @now
+                WHERE session_id = @sid
+                  AND interrupt_id = @iid
+                  AND status = 'pending'
+                  AND expires_at_utc > @now
+                """;
+            cmd.Bind("@newStatus", newStatus);
+            cmd.Bind("@rrid", (object?)resumeRunId ?? DBNull.Value);
+            cmd.Bind("@rfp", (object?)resumeFingerprint ?? DBNull.Value);
+            cmd.Bind("@ireq", (object?)internalRequestId ?? DBNull.Value);
+            cmd.Bind("@now", nowUtc);
+            cmd.Bind("@sid", sessionId);
+            cmd.Bind("@iid", interruptId);
+            var changed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return changed == 1;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    public async Task<bool> MarkAgUiInterruptExpiredAsync(
+        string sessionId,
+        string interruptId,
+        DateTimeOffset nowUtc,
+        CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE agui_interrupts
+                SET status = 'expired', updated_at_utc = @now
+                WHERE session_id = @sid AND interrupt_id = @iid AND status = 'pending' AND expires_at_utc <= @now
+                """;
+            cmd.Bind("@now", nowUtc);
+            cmd.Bind("@sid", sessionId);
+            cmd.Bind("@iid", interruptId);
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    private static WorkerAgUiInterruptRecord ReadAgUiInterrupt(DbDataReader reader)
+    {
+        var optsJson = reader.GetString(4);
+        var opts = JsonSerializer.Deserialize<string[]>(optsJson, CoreDigest.Json) ?? [];
+        return new WorkerAgUiInterruptRecord(
+            SessionId: reader.GetString(0),
+            InterruptId: reader.GetString(1),
+            SourceTaskId: reader.GetString(2),
+            Question: reader.GetString(3),
+            Options: opts,
+            MultiSelect: reader.GetBoolean(5),
+            AllowFreeText: reader.GetBoolean(6),
+            Status: reader.GetString(7),
+            ResumeRunId: reader.IsDBNull(8) ? null : reader.GetString(8),
+            ResumeFingerprint: reader.IsDBNull(9) ? null : reader.GetString(9),
+            InternalRequestId: reader.IsDBNull(10) ? null : reader.GetString(10),
+            ExpiresAtUtc: ReadUtc(reader, 11),
+            CreatedAtUtc: ReadUtc(reader, 12),
+            UpdatedAtUtc: ReadUtc(reader, 13));
+    }
+
     private static WorkerSessionEntryRecord ReadEntry(DbDataReader reader) =>
         new(
             SessionId: reader.GetString(0),
