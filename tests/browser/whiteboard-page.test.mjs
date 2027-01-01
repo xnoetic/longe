@@ -408,6 +408,51 @@ test('R-1, S-3: checking or filtering a todo list while editing a row updates on
   assert.deepEqual(it.problems, [])
 })
 
+// A real press blurs the editor before the click. Give the browser a chance to repaint in between.
+async function pressAcrossPaint(it, button, cancel = false) {
+  await button.hover()
+  await it.page.mouse.down()
+  await it.rest()
+  if (cancel) await it.page.mouse.move(10, 200)
+  await it.page.mouse.up()
+  await it.rest()
+}
+
+test('S-2, A-14: a single press adds a column or row even when the editor blurs before release', async t => {
+  const it = await start(t), { app } = it
+  await it.paste({ data: { 'text/plain': '城市\t人口\n北京\t2189' } })
+  await app.dblclick('[data-cell="0:0"]')
+  await it.type('市')
+  const add = key => app.locator('.table [data-key="' + key + '"]')
+  await pressAcrossPaint(it, add('addCol'))
+  assert.equal(await app.locator('th').count(), 3)
+  assert.equal((await it.focused()).label, '第 3 列的名字')
+  await it.type('面积')
+  await pressAcrossPaint(it, add('addRow'))
+  assert.equal((await it.focused()).label, '第 2 行，城市')
+  await it.type('上海')
+  await pressAcrossPaint(it, add('addCol'), true)
+  assert.equal(await app.locator('.cellEdit').count(), 0)
+  const [table] = (await it.stored('甲')).cards
+  assert.deepEqual([table.cols, ...table.rows], [['城市', '人口', '面积'], ['北京市', '2189', ''], ['上海', '', '']])
+  assert.deepEqual(it.problems, [])
+})
+
+test('S-3, A-13, A-14: a single press checks or filters tasks across the editor blur', async t => {
+  const it = await start(t, [['甲', { cards: [card('l', '清单', 0, 0, { kind: 'todo', items: [{ text: '买票' }, { text: '借场地' }] })] }]]), { app } = it
+  const editFirst = () => app.locator('.todo .rowText').first().dblclick()
+  await editFirst()
+  await it.type('!')
+  await pressAcrossPaint(it, app.locator('.todo .tick').nth(1))
+  assert.equal(await app.locator('.todo .count').textContent(), '1 / 2')
+  assert.equal((await it.focused()).label, '借场地')
+  await editFirst()
+  await pressAcrossPaint(it, app.locator('.todo [data-key="filter"]'))
+  assert.deepEqual(await app.locator('.todo .rowText').allTextContents(), ['买票!'])
+  assert.equal((await it.focused()).label, '全部')
+  assert.deepEqual(it.problems, [])
+})
+
 test('S-2, A-17: quotes inside cells preserve the rest of the table, including negative statuses', async t => {
   const it = await start(t)
   await it.paste({ data: { 'text/plain': '型号\t状态\n屏幕 15"\t未完成\n"甲\n乙"\t未通过\n键盘\t已完成' } })
@@ -705,6 +750,30 @@ test('A-13: a locked card cannot be converted or edited from its toolbar', async
   assert.equal(await it.app.locator('#right [data-key="write"]').count(), 0)
   assert.match(await it.app.locator('#right').innerText(), /已锁定/)
   assert.equal((await it.stored('甲')).cards[0].kind, 'card')
+})
+
+test('A-13, A-16: revealing a descendant cannot silently expand a locked parent', async t => {
+  const it = await start(t, [['甲', { cards: [
+    card('p', '项目', 0, 0, { collapsed: true, locked: true }),
+    card('c', '计划', 360, 0, { parentId: 'p', collapsed: true }),
+    card('g', '资料', 720, 0, { parentId: 'c' })
+  ] }]]), { app } = it
+  await app.click('#do-outline')
+  const leaf = app.locator('#left [data-item="g"]')
+  await leaf.click()
+  await it.rest()
+  assert.equal(await app.locator('.item.picked').getAttribute('data-id'), 'p')
+  assert.equal(await app.locator('.item').count(), 1)
+  await it.heard(/已锁定/)
+  assert.deepEqual((await it.stored('甲')).cards.slice(0, 2).map(card => card.collapsed), [true, true])
+  await it.canvas()
+  await it.key(`${MOD}+Shift+k`)
+  await it.rest()
+  await leaf.click()
+  await it.rest()
+  assert.equal(await app.locator('.item.picked').getAttribute('data-id'), 'g')
+  assert.equal(await app.locator('.item').count(), 3)
+  assert.deepEqual(it.problems, [])
 })
 
 test('R-5, A-13: deleting a parent cannot remove a locked descendant or leave a dangling line', async t => {

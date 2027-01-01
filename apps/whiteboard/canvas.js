@@ -59,11 +59,19 @@ const everything = () => boxAround([...app.board.frames, ...app.board.cards.filt
 const fitAll = () => fit(everything(), { min: MIN_SCALE })
 
 function reveal(id) {
-  const item = itemOf(id)
+  let item = itemOf(id)
   if (!item) return
-  change(() => { for (let up = item; (up = cardOf(up.parentId));) delete up.collapsed }, { quiet: true })
+  // A-13、A-16。目录和查找也不能替用户展开锁定的上级。只展开抵达它所需的那一段。
+  const expand = []
+  for (let up = item; (up = cardOf(up.parentId));) {
+    if (!up.collapsed) continue
+    if (up.locked) { item = up; expand.length = 0 }
+    else expand.push(up)
+  }
+  if (item.id !== id) say('上级卡片已锁定，解锁后才能展开。')
+  if (expand.length) change(() => { for (const up of expand) delete up.collapsed }, { quiet: true })
   drawNow()
-  pick([id])
+  pick([item.id])
   const box = boxOf(item), scale = Math.max(view.scale, 0.8)
   look({ x: stage.clientWidth / 2 - (box.x + box.w / 2) * scale, y: Math.max(64 - box.y * scale, stage.clientHeight / 2 - (box.y + box.h / 2) * scale), scale }, true)
 }

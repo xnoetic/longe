@@ -252,8 +252,12 @@ const grow = box => { box.style.height = '0'; box.style.height = `${box.scrollHe
 
 // R-1、A-14。焦点落到卡片壳（tabindex="-1"）或浮层关掉后已离开输入框，不能继续留着编辑态跳过重画。
 const settleEditing = () => {
+  if (!editing) return
   const active = document.activeElement
-  if (editing && !(editing.node.contains(active) && active.matches('textarea,input')) && !popped?.node.contains(active)) finishEditing()
+  if (editing.node.contains(active) && active.matches('textarea,input') || popped?.node.contains(active)) return
+  // A-14。按下同一张卡片的按钮就会失焦。松手前换掉按钮，浏览器就不会派发 click。
+  if (editing.node.querySelector('button:active')) return requestAnimationFrame(settleEditing)
+  finishEditing()
 }
 onPopClose = returned => returned ? settleEditing() : setTimeout(settleEditing)
 
