@@ -377,6 +377,93 @@ test('S-52 / A-97 focus survives folding and resizing the desk style picker',asy
   await page.locator('#deskPlace:focus').waitFor()
 })
 
+test('S-52 / A-97 desk style popover dismisses on outside clicks including app iframes and trigger toggle',async t => {
+  const { launch,errors,outside } = await start(t)
+  const page = await launch()
+  await tile(page,'拾页笔记').waitFor()
+  const panel = page.locator('#deskStyles')
+  const waitClosed = () => page.locator('#deskStyles:popover-open').waitFor({ state:'hidden' })
+  const settledBand = () => page.waitForFunction(() =>
+    !document.getElementById('deskband').getAnimations({ subtree:true }).some(a => a.playState === 'running' && a.effect.getTiming().iterations === 1))
+  const openAndSwitch = async toStyle => {
+    await page.locator('#deskPlace').click()
+    await page.locator('#deskStyles:popover-open').waitFor()
+    await page.locator('#deskStyles [data-desk-style='+toStyle+']').click()
+    await page.locator('#deskband[data-style='+toStyle+']').waitFor()
+    await settledBand()
+  }
+  const gapToPlace = () => page.evaluate(() => {
+    const p = document.getElementById('deskStyles').getBoundingClientRect()
+    const b = document.getElementById('deskPlace').getBoundingClientRect()
+    return { panelBottom:p.bottom, placeTop:b.top, gap:b.top - p.bottom }
+  })
+
+  // 1. Switch shore -> glaze: popover follows desk height, ignores untrusted iframe pointerdown, and closes on real iframe whitespace click.
+  await openAndSwitch('glaze')
+  const afterGlaze = await gapToPlace()
+  assert.ok(afterGlaze.gap >= 4 && afterGlaze.gap <= 24,'Popover should stay anchored above #deskPlace after shrinking to glaze: '+JSON.stringify(afterGlaze))
+  await shot(page,'style-popover-glaze')
+  await app(page).locator('body').evaluate(() => {
+    window.dispatchEvent(new PointerEvent('pointerdown',{ bubbles:true,composed:true }))
+  })
+  await page.waitForTimeout(100)
+  assert.equal(await panel.evaluate(el => el.matches(':popover-open')),true,'Untrusted synthetic pointerdown inside iframe must not dismiss Host popover')
+  const mainFrame = await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').boundingBox()
+  await page.mouse.click(mainFrame.x + 120,mainFrame.y + 120)
+  await waitClosed()
+  assert.equal(await page.locator('#deskPlace').getAttribute('aria-expanded'),'false')
+  assert.notEqual(await page.evaluate(() => document.activeElement?.id),'deskPlace','Clicking app iframe must not steal focus back to #deskPlace')
+
+  // 2. Switch glaze -> shore: popover rises above #deskPlace without overlapping it, and clicking workbench #input closes popover while keeping focus in #input.
+  await openAndSwitch('shore')
+  const afterShore = await gapToPlace()
+  assert.ok(afterShore.gap >= 4 && afterShore.gap <= 24,'Popover must not overlap #deskPlace after expanding to shore: '+JSON.stringify(afterShore))
+  await shot(page,'style-popover-shore')
+  await app(page).locator('#input').click()
+  await waitClosed()
+  await page.keyboard.type('关掉弹窗后直接输入')
+  assert.equal(await app(page).locator('#input').inputValue(),'关掉弹窗后直接输入')
+
+  // 3. Clicking #deskPlace again closes the popover instead of immediately reopening it; a follow-up click opens it again.
+  await openAndSwitch('glaze')
+  await page.locator('#deskPlace').click()
+  await waitClosed()
+  assert.equal(await page.locator('#deskPlace').getAttribute('aria-expanded'),'false')
+  await page.locator('#deskPlace').click()
+  await page.locator('#deskStyles:popover-open').waitFor()
+
+  // 4. Clicking outside in Host whitespace (#rail, #workbar, #deskTop) closes popover without forcing focus back to #deskPlace.
+  const rail = await page.locator('#rail').boundingBox()
+  await page.mouse.click(rail.x + 20,rail.y + 220)
+  await waitClosed()
+  assert.notEqual(await page.evaluate(() => document.activeElement?.id),'deskPlace')
+
+  // 5. Clicking inside a side-pane iframe also dismisses #deskStyles.
+  await more(page,tile(page,'拾页笔记'),'并排打开')
+  const sideFrameLocator = page.locator('.appPane[data-slot="side"]:not([hidden]) iframe')
+  await sideFrameLocator.waitFor()
+  await openAndSwitch('shore')
+  const sideBox = await sideFrameLocator.boundingBox()
+  await page.mouse.click(sideBox.x + 80,sideBox.y + 80)
+  await waitClosed()
+
+  // 6. A manual command menu (.uiPopup) opened from the desk also dismisses when clicking inside the main iframe.
+  await tile(page,'拾页笔记').hover()
+  await tile(page,'拾页笔记').locator('.deskMore').click()
+  await page.locator('.uiPopup:popover-open').waitFor()
+  await page.mouse.click(mainFrame.x + 120,mainFrame.y + 120)
+  await page.locator('.uiPopup:popover-open').waitFor({ state:'detached' })
+
+  // 7. Escape still closes #deskStyles and restores focus to #deskPlace (A-97).
+  await page.locator('#deskPlace').click()
+  await page.locator('#deskStyles:popover-open').waitFor()
+  await page.keyboard.press('Escape')
+  await waitClosed()
+  await page.locator('#deskPlace:focus').waitFor()
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
 test('S-52 / A-97 both desk styles stay readable by day and night at every width',{ timeout:240000 },async t => {
   const { launch,errors,outside } = await start(t)
   const page = await launch()

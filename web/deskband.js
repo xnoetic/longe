@@ -96,7 +96,11 @@ export function createDeskband(ctx) {
   const layoutWatch = new ResizeObserver(() => requestAnimationFrame(() => {
     mist()
     if (across !== band.clientWidth) { across = band.clientWidth;fit() }
+    if (panel.matches(':popover-open')) positionPanel()
   }))
+  band.addEventListener('transitionend',e => {
+    if (e.target === band && e.propertyName === 'height' && panel.matches(':popover-open')) positionPanel()
+  })
   for (const el of [band,document.getElementById('sideHead'),document.getElementById('projectPanel')])
     if (el) layoutWatch.observe(el)
   addEventListener('resize',() => {
@@ -460,22 +464,64 @@ export function createDeskband(ctx) {
     }
     return box
   }
+  let skipNextPlaceClick = false, restorePanelFocus = false, clearSkipTimer = 0
+  function dismissPanel(restore = false) {
+    restorePanelFocus = restore
+    if (panel.matches(':popover-open')) panel.hidePopover()
+  }
+  panel.addEventListener('beforetoggle',e => {
+    const opened = e.newState === 'open'
+    if (opened) restorePanelFocus = true
+    document.getElementById('deskPlace')?.setAttribute('aria-expanded',String(opened))
+  })
   panel.addEventListener('toggle',e => {
     const place = document.getElementById('deskPlace')
     const opened = e.newState === 'open'
     place?.setAttribute('aria-expanded',String(opened))
-    if (!opened && (document.activeElement === document.body || panel.contains(document.activeElement)))
-      place?.focus({ preventScroll:true })
+    if (!opened) {
+      const restore = restorePanelFocus
+      restorePanelFocus = false
+      if (restore && (document.activeElement === document.body || panel.contains(document.activeElement)))
+        place?.focus({ preventScroll:true })
+    }
   })
+  document.addEventListener('pointerdown',e => {
+    if (!panel.matches(':popover-open') || panel.contains(e.target)) return
+    const place = document.getElementById('deskPlace')
+    if (place?.contains(e.target)) {
+      if (!e.isPrimary || e.button !== 0) return
+      // Native auto-popover light-dismiss hides `panel` on pointerup before `click` runs.
+      skipNextPlaceClick = true
+      restorePanelFocus = true
+      clearTimeout(clearSkipTimer)
+      return
+    }
+    restorePanelFocus = false
+  },true)
+  const releasePlaceClick = () => {
+    if (!skipNextPlaceClick) return
+    clearTimeout(clearSkipTimer)
+    clearSkipTimer = setTimeout(() => { skipNextPlaceClick = false },0)
+  }
+  addEventListener('pointerup',releasePlaceClick,true)
+  addEventListener('pointercancel',releasePlaceClick,true)
   function showPanel() {
-    if (panel.matches(':popover-open')) return panel.hidePopover()
+    if (skipNextPlaceClick) {
+      skipNextPlaceClick = false
+      clearTimeout(clearSkipTimer)
+      if (panel.matches(':popover-open')) dismissPanel(true)
+      return
+    }
+    if (panel.matches(':popover-open')) return dismissPanel(true)
     panel.replaceChildren(node('h2','案头的样式'),stylePicker())
     panel.showPopover()
     positionPanel()
     panel.querySelector('[aria-checked=true]')?.focus({ preventScroll:true })
   }
   function positionPanel() {
-    const at = document.getElementById('deskPlace').getBoundingClientRect()
+    const place = document.getElementById('deskPlace')
+    if (!place || band.hidden) return
+    const at = place.getBoundingClientRect()
     panel.style.left = Math.max(8,Math.min(innerWidth-panel.offsetWidth-8,at.right-panel.offsetWidth))+'px'
     panel.style.top = Math.max(8,at.top-panel.offsetHeight-10)+'px'
     panel.querySelector('[aria-checked=true]')?.scrollIntoView({ block:'nearest' })
@@ -621,7 +667,7 @@ export function createDeskband(ctx) {
   })
 
   return {
-    addAgent, addApp, stylePicker,
+    addAgent, addApp, stylePicker, dismissPanel,
     // R-46. Something was just stored, here or in a window of its own. Only this tile reads again.
     saved(key) {
       const app = present().find(a => a.key === key), had = previews.get(key)
@@ -632,7 +678,11 @@ export function createDeskband(ctx) {
     update() {
       const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing()
       mist()
-      if (band.hidden === show) { band.hidden = !show;shape() }
+      if (band.hidden === show) {
+        band.hidden = !show
+        if (!show && panel.matches(':popover-open')) dismissPanel(false)
+        shape()
+      }
       draw()
     },
     apply(preferences) {
