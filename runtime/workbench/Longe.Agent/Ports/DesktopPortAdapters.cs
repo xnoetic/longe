@@ -292,6 +292,7 @@ internal static class DesktopOperationPolicy
             (false, "taskBoard") => AgentOperationKind.SessionSubmitTurn,
             (false, "leadState") => AgentOperationKind.SessionRead,
             (false, "legionState") => AgentOperationKind.SessionRead,
+            (false, "externalAgUiList") => AgentOperationKind.SessionRead,
 
             // Trusted desktop Host shell operations -> DesktopHostOnly whitelist (host controls + owner approvals).
             (true, "resolveReference") => AgentOperationKind.SessionRead,
@@ -306,6 +307,9 @@ internal static class DesktopOperationPolicy
             (true, "leadConfigure") => AgentOperationKind.DecisionApproveOrReject,
             (true, "leadDispatch") => AgentOperationKind.DecisionApproveOrReject,
             (true, "leadStop") => AgentOperationKind.SessionStop,
+            (true, "externalAgUiRegister") => AgentOperationKind.DesktopProviderLocalEdit,
+            (true, "externalAgUiSend") => AgentOperationKind.DecisionApproveOrReject,
+            (true, "externalAgUiStop") => AgentOperationKind.SessionStop,
             (true, "legionScan") => AgentOperationKind.SessionRead,
             (true, "legionConfirm") => AgentOperationKind.DecisionApproveOrReject,
             (true, "legionVerify") => AgentOperationKind.DesktopTerminalAccess,
