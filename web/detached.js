@@ -231,7 +231,7 @@ export async function startDetachedWindow({
     if (phase === 'closing' || phase === 'closed') return
     if (flushing) return
     flushing = true
-    const result = await drafts.askPageFlush(draftPage)
+    const result = await drafts.askPageFlush(draftPage, { closing:true })
     flushing = false
     if (!result.saved && result.hasUnsaved) {
       drafts.confirmDraftLoss(draftPage, result, () => finishClose(reason, reattach))
@@ -674,7 +674,7 @@ export async function startDetachedWindow({
           'submit', 'steer', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'resourceState', 'resourceWriteState', 'skills', 'files', 'find',
           'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain', 'taskBoard'].includes(op)) return reply({ error: 'DENIED' })
         try {
-          const value = await serviceCall('service', op, input)
+          const value = await drafts.trackDraftWrite(draftPage, op, input, serviceCall('service', op, input))
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
             updateIdentity(view, value.tutorial ? '练习项目' : (value.project || null), value.title || '会话')
           }

@@ -341,10 +341,25 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await page.locator('#opened .placeName').filter({ hasText: 'Agent 工作台' }).click()
   const wbFrame = mainFrame(page)
   await wbFrame.locator('#input').waitFor({ timeout: 20000 })
+  // A-192. The Host knows it is still writing. A slow response is not a failed write.
+  // Delay only the real receipt, past the iframe response limit, without delaying input.
+  let initialWrites = 0
+  const slowReceipt = async route => {
+    const request = route.request().postDataJSON()
+    const text = request.operation === 'create' ? request.input?.initialDraft : request.operation === 'draft' ? request.input?.text : null
+    if (text !== '工作台极速关闭不丢字') return route.continue()
+    initialWrites++
+    const response = await route.fetch()
+    await new Promise(resolve => setTimeout(resolve, 1700))
+    await route.fulfill({ response })
+  }
+  await page.route('**/api/service', slowReceipt)
   await wbFrame.locator('#input').fill('工作台极速关闭不丢字')
   // Close IMMEDIATELY without waiting 280ms
   await closeTab(page, 'Agent 工作台')
   await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="Agent 工作台"]').length === 0)
+  await page.unroute('**/api/service', slowReceipt)
+  assert.equal(initialWrites, 1, 'Close and debounce must not write the first draft twice')
   assert.ok(!await page.locator('#modal').isVisible(), 'Closing Workbench must NOT show a modal')
 
   // Verify ZERO draft content exists anywhere in browser localStorage or sessionStorage!

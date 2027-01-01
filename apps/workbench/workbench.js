@@ -534,9 +534,15 @@ async function ensureSession(closing=false) {
   if(creating)return creating
   if(session)return
   creating=(async()=>{
-    const target=id()
-    await call('create',{session:target,agent:preferredAgent})
+    const target=id(),before=edits
+    const initialDraft=closing&&dirty&&!state?.memory?.incognito?input.value:undefined
+    const receipt=await call('create',{session:target,agent:preferredAgent,initialDraft})
     session=target
+    if(initialDraft!==undefined&&Number.isSafeInteger(receipt.draftVersion)){
+      version=receipt.draftVersion
+      if(edits===before)dirty=false
+      reportDraftState()
+    }
     // A-192. Share the creation slot on rapid close, without waiting for a UI round-trip.
     if(closing)schedule()
     else await fresh()

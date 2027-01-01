@@ -2425,7 +2425,7 @@ async function scoped(target,payload,data) {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
   }
   try {
-    const result=await request('service',op,input)
+    const result=await trackDraftWrite(target,op,input,request('service',op,input))
     if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
@@ -3194,6 +3194,14 @@ async function isAppOpenElsewhere(key, ownReady) {
     return false
   }
 }
+// A-190. Track only a bounded Host request, never a promise supplied by the app.
+function trackDraftWrite(page, operation, input, task) {
+  if (operation !== 'draft' && !(operation === 'create' && typeof input?.initialDraft === 'string')) return task
+  page.draftWrite = task
+  const done = () => { if (page.draftWrite === task) page.draftWrite = null }
+  task.then(done, done)
+  return task
+}
 // R-103. Keep the revision on the Host side. A page may only replace a draft it
 // read or wrote itself. Queue each page's calls so the next write sees its receipt.
 function draftOperation(page, data) {
@@ -3203,10 +3211,11 @@ function draftOperation(page, data) {
     if (operation === 'read' && await isAppOpenElsewhere(page.key, page.draftPresence.ready))
       return { exists:false, payload:null, updatedAt:null }
     if (operation === 'write' && typeof data.text !== 'string') throw failure('BAD_INPUT')
-    const value = await api('draft', {
+    const request = api('draft', {
       ...page.lease, operation, payload:operation === 'write' ? data.text : null,
       expectedRevision:page.draftRevision ?? null
     })
+    const value = await (operation === 'read' ? request : trackDraftWrite(page, 'draft', null, request))
     page.draftRevision = value.revision ?? null
     return value
   })
@@ -3235,13 +3244,23 @@ function settleFlushWaiters(page, result) {
   for (const waiter of page.flushWaiters.values()) waiter.finish(result)
   page.flushWaiters.clear()
 }
-function askPageFlush(page, timeoutMs = 300, activeTimeoutMs = 1500) {
+function askPageFlush(page, { closing = false } = {}) {
+  const timeoutMs = 300, activeTimeoutMs = 1500
   if (!page.port) return Promise.resolve({ saved: !page.lastKnownUnsaved, hasUnsaved: !!page.lastKnownUnsaved, reason: 'OFFLINE' })
   return new Promise(resolve => {
     const reqId = ++flushSeq
     if (!page.flushWaiters) page.flushWaiters = new Map()
-    let settled = false
+    let settled = false, acknowledged = false, waitedForWrite = false
     const onTimeout = () => {
+      // A-190, A-192. Once the page answered, a pending Host write is not a
+      // failed handshake. Wait for this one bounded API call and its message.
+      // Native shutdown has a separate deadline and must get our result first.
+      if (closing && acknowledged && !waitedForWrite && page.draftWrite && !page.expired) {
+        waitedForWrite = true
+        const delivered = () => { if (!settled) timer = setTimeout(onTimeout, timeoutMs) }
+        page.draftWrite.then(delivered, delivered)
+        return
+      }
       // Unresponsive page with no known unsaved edits closes cleanly; if edits were known unsaved, warn.
       finish(page.lastKnownUnsaved
         ? { saved: false, hasUnsaved: true, reason: 'TIMEOUT' }
@@ -3256,7 +3275,8 @@ function askPageFlush(page, timeoutMs = 300, activeTimeoutMs = 1500) {
       resolve(result)
     }
     const ack = () => {
-      if (settled || activeTimeoutMs <= timeoutMs) return
+      if (settled || acknowledged) return
+      acknowledged = true
       clearTimeout(timer)
       timer = setTimeout(onTimeout, activeTimeoutMs)
     }
@@ -3339,7 +3359,7 @@ async function requestClose(page) {
   let flushResult = { saved: true, hasUnsaved: false, reason: null }
   if (page.port) {
     page.closing = true
-    try { flushResult = await askPageFlush(page, 300, 1500) }
+    try { flushResult = await askPageFlush(page, { closing:true }) }
     finally { page.closing = false }
   }
   if (!pages.has(page)) return
@@ -5158,7 +5178,7 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
-      drafts: { holdDraftPresence, askPageFlush, draftMessage, draftOperation, confirmDraftLoss },
+      drafts: { holdDraftPresence, askPageFlush, draftMessage, draftOperation, trackDraftWrite, confirmDraftLoss },
       present, dismissAuthority, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       onUnauthorized: fn => { onUnauthorized = fn },
