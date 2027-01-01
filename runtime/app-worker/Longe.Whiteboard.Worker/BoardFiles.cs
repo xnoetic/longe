@@ -65,13 +65,14 @@ internal sealed partial class BoardFiles
     internal BoardFiles(string home)
     {
         this.home = home;
-        boards = Folder("boards");
-        copies = Folder("copies");
-        assets = Folder("assets");
-        texts = Folder("text");
+        boards = Path.Combine(home, "boards");
+        copies = Path.Combine(home, "copies");
+        assets = Path.Combine(home, "assets");
+        texts = Path.Combine(home, "text");
+        Load();
+        if (newer) return;
         foreach (var part in new[] { home, boards, assets, texts }.SelectMany(at => Directory.EnumerateFiles(at, "*.part"))
             .Concat(Directory.EnumerateFiles(copies, "*.part", SearchOption.AllDirectories))) Drop(part);
-        Load();
     }
 
     /// <summary>The index was unreadable and has been made again from the boards that are there.</summary>
@@ -102,12 +103,17 @@ internal sealed partial class BoardFiles
         {
             try
             {
-                var read = JsonSerializer.Deserialize<BoardIndex>(File.ReadAllBytes(path), Disk) ?? throw new JsonException();
-                if (read.Schema > Schema)
+                // R-2. A future index may use a different shape. Check before decoding it or cleaning up its files.
+                using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) throw new JsonException();
+                if (root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.Number &&
+                    schema.TryGetInt32(out var version) && version > Schema)
                 {
                     newer = true;
                     return;
                 }
+                var read = root.Deserialize<BoardIndex>(Disk) ?? throw new JsonException();
                 read.Boards.RemoveAll(entry => !ValidId(entry?.Id));
                 index = read;
             }
@@ -117,6 +123,7 @@ internal sealed partial class BoardFiles
                 Repaired = true;
             }
         }
+        foreach (var folder in new[] { boards, copies, assets, texts }) Directory.CreateDirectory(folder);
         // A board is written before the index, so after a power cut the board may be one step ahead, or new.
         foreach (var file in Directory.EnumerateFiles(boards, "*.json").Order(StringComparer.Ordinal))
         {
@@ -139,9 +146,11 @@ internal sealed partial class BoardFiles
     {
         var next = JsonSerializer.Deserialize<BoardIndex>(JsonSerializer.SerializeToUtf8Bytes(Index, Disk), Disk)!;
         change(next);
-        Write(Path.Combine(home, "index.json"), JsonSerializer.SerializeToUtf8Bytes(next, Disk));
+        WriteIndex(next);
         index = next;
     }
+
+    private void WriteIndex(BoardIndex value) => Write(Path.Combine(home, "index.json"), JsonSerializer.SerializeToUtf8Bytes(value, Disk));
 
     // ---- Boards ----
 
@@ -166,6 +175,13 @@ internal sealed partial class BoardFiles
             json.WriteEndObject();
         }
         Write(Path.Combine(boards, entry.Id + ".json"), buffer.WrittenSpan);
+        // R-1, R-3. The file is committed. A stale index must never let the next writer reuse the old revision.
+        // Only this derived part of the index is recoverable by Load. Index-only updates still go through Change.
+        var place = index.Boards.FindIndex(other => other.Id == entry.Id);
+        if (place < 0) index.Boards.Add(entry);
+        else index.Boards[place] = entry;
+        try { WriteIndex(index); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(error.Message); }
     }
 
     private static StoredBoard ReadFile(string path)
@@ -368,8 +384,6 @@ internal sealed partial class BoardFiles
     }
 
     // ---- Files ----
-
-    private string Folder(string name) => Directory.CreateDirectory(Path.Combine(home, name)).FullName;
 
     // R-1. Whoever reads the file finds the content from before or the one from after, never half of it.
     private static void Write(string path, ReadOnlySpan<byte> content)
