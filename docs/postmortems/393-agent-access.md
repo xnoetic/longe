@@ -18,6 +18,7 @@ PR #393 让各读取入口执行相同的用户选择，按允许的月份检索
 
 ## 防再犯
 
+- `build/verify.py` 和 `formal/dotnet/Formal.Replay.Tests/ResourceGrantFormalVectorTests.cs` 都核对 2,592 条授权回放。原先只更新了后者，导致独立回放通过，整体验收仍按旧数量报错。
 - `tests/Longe.Host.Tests/CalendarHostTests.cs` 用三个有相同关键词的月份，关掉最新一个，验证只取一条时命中上一个月，跨月查询只计一次。
 - `tests/Longe.Agent.Tests/BundledAppReadTests.cs` 分别在授权、工具返回和发给模型之前撤回权限。
 - `tests/Longe.Host.Tests/AgentAccessTests.cs` 覆盖损坏文件、保存失败、重新接线和同包名不同发布者。

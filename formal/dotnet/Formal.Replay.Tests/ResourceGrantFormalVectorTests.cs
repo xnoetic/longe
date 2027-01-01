@@ -5,7 +5,7 @@ using Xunit;
 namespace Formal.Replay.Tests;
 
 /// <summary>M6 #136, D-68, D-71 §7, D-105; M15 #336 (M15-4 optional search + ranged readItem).
-/// Exhaustive replay of Formal.ResourceGrant (1,240 vectors) on ResourceGrantPolicy.</summary>
+/// D-130, R-67. Exhaustive replay of 2,592 grant and bundled-read vectors on ResourceGrantPolicy.</summary>
 public sealed class ResourceGrantFormalVectorTests
 {
     private const string FileName = "resource-grant-vectors.json";

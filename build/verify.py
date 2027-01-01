@@ -340,11 +340,11 @@ def formal():
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
-    # M6 #136, D-105, M15 #336. External read-only resource grant (including search & code-point range) decision core.
+    # R-54 and R-67. The original 1,240 grant cases plus 1,352 bundled-read cases (D-130).
     resource_grant = (ROOT / "formal/vectors/resource-grant-vectors.json").read_bytes()
     resource_grant_cases = json.loads(resource_grant)["vectors"]
     resource_grant_runs = [r.attrib["testName"] for r in cases if "ResourceGrantFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(resource_grant_cases) != 1240 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
+    if len(resource_grant_cases) != 2592 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
         raise ValueError("Incomplete or duplicate resource-grant replay")
     # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
     team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
