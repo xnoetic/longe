@@ -232,7 +232,7 @@ function choice(value, options, onPick, { label, swatches = false } = {}) {
 }
 
 function tick(on, label, onChange, key = 'tick') {
-  return h('button', { type: 'button', role: 'checkbox', class: 'tick', 'data-key': key, 'aria-checked': String(!!on), 'aria-label': label, on: { click: event => { event.stopPropagation(); onChange(!on) } } }, icon('check'))
+  return h('button', { type: 'button', role: 'checkbox', class: 'tick', disabled: !onChange, 'data-key': key, 'aria-checked': String(!!on), 'aria-label': label, on: { click: event => { event.stopPropagation(); onChange(!on) } } }, icon('check'))
 }
 
 // ---- 一句话的提示，读屏器也听得到 ----

@@ -18,3 +18,6 @@
 | A-12 | [随附应用](../../apps/README.md) | 签名包、清单、页面和后台程序与源码一致，压缩后不超过 512 KiB。 | `dotnet run --project build/PrepareBundledApp` |
 | A-13 | [界面](05-ui.md) 第 12 条 | 不用鼠标能选中、多选、连线、接上下级、改宽、改名和打开菜单。按过的按钮在重画以后仍有焦点，那个按钮没了就回到画布，不落到别的按钮上。输入法选字用的回车不当成回车。锁住的内容不动，并写明原因。 | `tests/browser/whiteboard-page.test.mjs` |
 | A-14 | S-2，R-1、R-5，[界面](05-ui.md) 第 16 条 | 正在编辑或刚加完列，右键另一格删列，第一帧就看到新的表头和每行的值。详情里的行列操作也一样。原来的输入框不会改到别的格，撤销、重做和重开后的内容一致。剩一列时不能再删列。 | `tests/browser/whiteboard-page.test.mjs`、`tests/browser/whiteboard.test.mjs` |
+| A-15 | S-4、S-5、S-6，R-1、R-2、R-3、R-5 | 切板时还没松手的拖动和晚到的改名答复不会改到新板，撤销也带不回旧板。另存冲突稿或删除当前白板期间不接收新编辑或重复操作，失败后原稿仍可改。白板恢复后重试成功会收起放弃改动的提示。白板文件已写成、目录写失败时，旧修订不能盖掉它。新版目录即使换了结构也原样保留。 | `WhiteboardTests`、`tests/browser/whiteboard-page.test.mjs` |
+| A-16 | S-1、S-3、S-8，R-5、R-9、R-11 | 剪切导图带上被剪走的全部下级和内部连线，锁住的内容不会被连带删除或改写。放映时点待办不会改进度。旧结论在纪要和 Markdown 中可辨认，分区说明里写了「里面有」也能完整导出。 | `WhiteboardTests`、`tests/browser/whiteboard-page.test.mjs` |
+| A-17 | S-2、S-8，R-6、R-7、R-8 | 粘贴和预览表格时，字段中间的双引号不改变行列，带引号的多行文字也能读回。预览保留长数字、午夜时间和列表层级。「未完成」不会标为完成。导入时同编号卡片不借用当前板的高度，截短的名字保留完整的表情。 | `tests/browser/whiteboard-files.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |

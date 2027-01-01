@@ -69,6 +69,101 @@ test('R-1: a file put down just before switching does not land on the other boar
   assert.deepEqual([(await it.stored('甲')).cards, (await it.stored('乙')).cards], [[], []])
 })
 
+test('R-1, R-5: releasing a drag after switching cannot put the old board in undo', async t => {
+  const it = await start(t, [['乙', { cards: [card('b', '乙的卡片', 0, 0)] }], ['甲', { cards: [card('a', '甲的卡片', 0, 0)] }]])
+  const reading = hold(it, 'readBoard')
+  await it.choose('乙')
+  await reading.reached()
+  const { x, y } = await it.box('.item')
+  await it.page.mouse.move(x + 30, y + 15)
+  await it.page.mouse.down()
+  await it.page.mouse.move(x + 90, y + 60)
+  reading.go()
+  await it.named('乙')
+  await it.page.mouse.up()
+  await it.canvas()
+  await it.key(`${MOD}+z`)
+  assert.deepEqual(titles(await it.stored('乙')), ['乙的卡片'])
+  assert.deepEqual(titles(await it.stored('甲')), ['甲的卡片'])
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-1, R-3: a delayed rename cannot relabel the board opened since', async t => {
+  const it = await start(t, [['乙', {}], ['甲', {}]]), rename = hold(it, 'renameBoard')
+  await it.choose('改名')
+  await it.app.locator('.boards input').fill('新名字')
+  await it.key('Enter')
+  await rename.reached()
+  await it.key('Escape')
+  await it.choose('乙')
+  await it.named('乙')
+  rename.go()
+  await until(() => it.back.row('新名字'), 'renamed the first board')
+  await it.rest()
+  assert.equal(await it.app.locator('#boardName b').innerText(), '乙')
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-3: a conflict can only be resolved once, with the draft kept on failure', async t => {
+  const it = await start(t), copy = it.app.locator('#notice .primary')
+  await it.back.write('甲', board => board.cards.push(card('a', '那边的', 0, 0)))
+  await it.write(450, 300, '这边的')
+  await copy.waitFor()
+  it.before = operation => operation === 'createBoard' ? 'full' : null
+  await copy.click()
+  await it.heard(/已经有一百块白板/)
+  await it.write(800, 600, '又一张')
+  const saving = hold(it, 'createBoard')
+  await copy.click()
+  await saving.reached()
+  await copy.evaluate(button => button.click())
+  await it.write(260, 560, '另存还没结束')
+  assert.equal(await it.app.locator('.item').count(), 2)
+  saving.go()
+  await it.named('甲（这里改的）')
+  assert.deepEqual(titles(await it.stored('甲（这里改的）')), ['这边的', '又一张'])
+  assert.deepEqual(titles(await it.stored('甲')), ['那边的'])
+  assert.equal((await it.back.call('state')).boards.length, 2)
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-3, R-5: a successful retry after restore dismisses the missing-board actions', async t => {
+  const it = await start(t), { id: boardId } = await it.back.row('甲')
+  await it.back.call('deleteBoard', { boardId })
+  await it.write(450, 300, '在这里写的')
+  const notice = it.app.locator('#notice')
+  await notice.waitFor()
+  await it.back.call('restoreBoard', { boardId })
+  await it.app.locator('#saved button').click()
+  assert.deepEqual(titles(await it.stored('甲')), ['在这里写的'])
+  assert.equal(await notice.isVisible(), false)
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-1, R-5: deleting the last board blocks edits until the new blank board is ready', async t => {
+  const it = await start(t), deleting = hold(it, 'deleteBoard')
+  await it.choose('删除这块白板')
+  await deleting.reached()
+  await it.write(450, 300, '删除中')
+  assert.equal(await it.app.locator('.item').count(), 0)
+  deleting.go()
+  await it.named('白板 1')
+  await it.write(400, 400, '新白板')
+  assert.deepEqual(titles(await it.stored('白板 1')), ['新白板'])
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-3: the selection toolbar edits the current revision after a refresh', async t => {
+  const it = await start(t, [['甲', { cards: [card('a', '原来', 0, 0)] }]])
+  await it.app.click('.item')
+  await it.back.write('甲', board => { board.cards[0].title = '别处改过' })
+  await it.app.evaluate(() => dispatchEvent(new Event('focus')))
+  await it.app.locator('.item', { hasText: '别处改过' }).waitFor()
+  await it.app.click('#bar [data-key="status"]')
+  await it.app.locator('.menu button', { hasText: '讨论中' }).click()
+  assert.equal((await it.stored('甲')).cards[0].status, 'discussing')
+})
+
 test('R-3: what was saved elsewhere replaces this, and undo does not bring the old one back', async t => {
   const it = await start(t, [['甲', { cards: [card('a', '原来就有', 0, 0)] }]])
   await it.write(500, 600, '这边写的')
@@ -191,6 +286,67 @@ test('R-6: at each limit it says which one and what helps', async t => {
   await it.write(500, 300, '再多就放不下了')
   await until(async () => /没存上：这块白板超过 8 MB 了。把一部分内容挪到另一块白板。/.test(await it.app.locator('#saved').innerText()), 'the reason')
   assert.equal(await it.app.locator('#boardName b').innerText(), '甲')
+})
+
+// S-2, A-14: sample the first frame, before Playwright can retry a stale assertion or blur the editor.
+async function firstTableFrame(button) {
+  return button.evaluate(node => new Promise(done => {
+    requestAnimationFrame(() => done([...document.querySelectorAll('.item.table tr')].map(row => [...row.cells].map(cell => cell.textContent))))
+    node.click()
+  }))
+}
+
+test('S-2, R-1, R-5: a column disappears on the first frame even while editing another cell', async t => {
+  const it = await start(t), { app } = it
+  await it.paste({ data: { 'text/plain': '城市\t人口\t面积\n北京\t2189\t16410\n上海\t2487\t6340' } })
+  await app.dblclick('[data-cell="0:2"]')
+  await it.type('!')
+  const saving = hold(it, 'saveBoard')
+  await app.click('[data-cell="-1:1"]', { button: 'right' })
+  const frame = await firstTableFrame(app.getByRole('menuitem', { name: '删掉这一列' }))
+  assert.deepEqual(frame, [['城市', '面积'], ['北京', '16410!'], ['上海', '6340']])
+  assert.equal(await app.locator('.cellEdit').count(), 0)
+  await saving.reached()
+  saving.go()
+  await it.key(`${MOD}+z`)
+  await it.rest()
+  assert.deepEqual(await app.locator('tbody tr').first().locator('td').allTextContents(), ['北京', '2189', '16410!'])
+  await it.key(`${MOD}+Shift+z`)
+  const [table] = (await it.stored('甲')).cards
+  assert.deepEqual([table.cols, ...table.rows], frame)
+  assert.deepEqual(it.problems, [])
+})
+
+test('S-2, A-14: details follow the clicked cell and structural edits never keep a stale editor', async t => {
+  const it = await start(t), { app } = it
+  await it.paste({ data: { 'text/plain': '城市\t人口\n北京\t2189' } })
+  await it.canvas()
+  await it.key('e')
+  await app.dblclick('[data-cell="0:0"]')
+  await app.click('[data-cell="0:1"]', { button: 'right' })
+  await it.key('Escape')
+  const move = name => firstTableFrame(app.locator('#right').getByRole('button', { name, exact: true }))
+  assert.deepEqual(await move('这一列往左'), [['人口', '城市'], ['2189', '北京']])
+  assert.deepEqual(await move('删掉这一列'), [['城市'], ['北京']])
+  await app.dblclick('[data-cell="0:0"]')
+  assert.equal(await app.locator('.moves button', { hasText: '删掉这一列' }).count(), 0)
+  assert.deepEqual(await move('删掉这一行'), [['城市']])
+  assert.deepEqual(it.problems, [])
+})
+
+test('S-2, A-17: quotes inside cells preserve the rest of the table, including negative statuses', async t => {
+  const it = await start(t)
+  await it.paste({ data: { 'text/plain': '型号\t状态\n屏幕 15"\t未完成\n"甲\n乙"\t未通过\n键盘\t已完成' } })
+  const [table] = (await it.stored('甲')).cards
+  assert.deepEqual(table.rows, [['屏幕 15"', '未完成'], ['甲\n乙', '未通过'], ['键盘', '已完成']])
+  assert.deepEqual(await it.app.locator('td .state').evaluateAll(nodes => nodes.map(node => node.dataset.state)), ['wait', 'bad', 'ok'])
+})
+
+test('S-8, R-8: a matching id in an imported board does not borrow the current height', async t => {
+  const it = await start(t, [['甲', { cards: [card('x', '当前', 0, 0)] }]])
+  await it.paste({ data: { 'text/plain': JSON.stringify({ name: '带来的', cards: [card('x', '带来的', 0, 0, { h: 190 })] }) } })
+  await it.named('带来的')
+  assert.equal((await it.stored('带来的')).cards[0].h, 190)
 })
 
 test('S-2, R-6: every column of a pasted table stays, also under a short first row', async t => {
@@ -443,6 +599,73 @@ test('UI 12: the focus never lands on another button than the one that was press
   assert.deepEqual(it.problems, [])
 })
 
+test('S-3, UI 9: presentation and locked lists cannot change a task', async t => {
+  const list = (id, x, locked) => card(id, id, x, 0, { kind: 'todo', items: [{ text: id }], locked })
+  const it = await start(t, [['甲', { cards: [list('a', 0, false), list('b', 450, true)] }]])
+  const press = async id => {
+    const b = await it.box(`[data-id="${id}"] .tick`)
+    await it.page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  }
+  await it.canvas()
+  await it.key('p')
+  await it.rest()
+  await press('a')
+  await it.key('Escape')
+  await it.rest()
+  await press('b')
+  const done = async () => (await it.stored('甲')).cards.map(one => !!one.items[0].done)
+  assert.deepEqual(await done(), [false, false])
+  await press('a')
+  assert.deepEqual(await done(), [true, false])
+  assert.deepEqual(it.problems, [])
+})
+
+test('A-13: a locked card cannot be converted or edited from its toolbar', async t => {
+  const it = await start(t, [['甲', { cards: [card('a', '锁住的卡片', 0, 0, { locked: true, status: 'open' })] }]])
+  await it.app.click('.item', { button: 'right' })
+  assert.equal(await it.app.locator('.menu button:enabled', { hasText: '改成便签' }).count(), 0)
+  await it.key('Escape')
+  assert.equal(await it.app.locator('#bar [data-key="status"]').isDisabled(), true)
+  assert.equal(await it.app.locator('#bar [data-key="color"]').isDisabled(), true)
+  await it.app.click('#do-decide')
+  assert.equal(await it.app.locator('#right [data-key="write"]').count(), 0)
+  assert.match(await it.app.locator('#right').innerText(), /已锁定/)
+  assert.equal((await it.stored('甲')).cards[0].kind, 'card')
+})
+
+test('R-5, A-13: deleting a parent cannot remove a locked descendant or leave a dangling line', async t => {
+  const it = await start(t, [['甲', { cards: [card('p', '项目', 0, 0), card('c', '计划', 400, 0, { parentId: 'p', locked: true })] }]])
+  await it.app.click('[data-id="p"]')
+  await it.key('Backspace')
+  assert.deepEqual(titles(await it.stored('甲')), ['项目', '计划'])
+  await it.app.click('[data-id="c"]')
+  await it.key(`${MOD}+Shift+k`, 'l', 'Backspace')
+  await it.app.click('[data-id="p"]')
+  const stored = await it.stored('甲')
+  assert.deepEqual([titles(stored), stored.edges], [['项目'], []])
+  assert.deepEqual(it.problems, [])
+})
+
+test('S-8, R-5: cutting an expanded branch carries its descendants and internal links', async t => {
+  const cards = [card('a', '根', 0, 0), card('b', '枝', 400, 0, { parentId: 'a' }), card('c', '叶', 800, 0, { parentId: 'b' })]
+  const it = await start(t, [['乙', {}], ['甲', { cards, edges: [{ id: 'e', from: 'a', to: 'c' }] }]])
+  await it.app.click('[data-id="a"]')
+  const data = await it.app.evaluate(() => {
+    const clipboardData = new DataTransfer()
+    document.activeElement.dispatchEvent(new ClipboardEvent('cut', { bubbles: true, cancelable: true, clipboardData }))
+    return Object.fromEntries(clipboardData.types.map(type => [type, clipboardData.getData(type)]))
+  })
+  await it.choose('乙')
+  await it.named('乙')
+  await it.paste({ data })
+  const next = await it.stored('乙')
+  assert.deepEqual(titles(await it.stored('甲')), [])
+  assert.deepEqual(titles(next), ['根', '枝', '叶'])
+  const [root, branch, leaf] = next.cards
+  assert.deepEqual([branch.parentId, leaf.parentId, next.edges[0].from, next.edges[0].to], [root.id, branch.id, root.id, leaf.id])
+  assert.deepEqual(it.problems, [])
+})
+
 test('UI 13, R-1: while a file is open or the board is shown, nothing is put on it', async t => {
   const it = await start(t, [['甲', { cards: [card('a', '一张', 0, 0)] }]])
   await it.drop({ files: [{ name: '说明.txt', text: '一行字。\n', times: 700000 }], at: [700, 600] })
@@ -538,6 +761,35 @@ test('S-3: an empty entry of a list cannot be moved, and the others keep their o
     await it.heard(words)
   }
   assert.deepEqual(await texts(), ['二', '一', '三', '一张卡片'])
+})
+
+test('R-6: a card name copied into a task never contains half an emoji', async t => {
+  const expected = '字'.repeat(59) + '😀'
+  const it = await start(t, [['甲', { cards: [card('a', expected, 0, 0)] }]])
+  await it.app.click('.item', { button: 'right' })
+  await it.app.locator('.menu button', { hasText: '加到待办清单' }).click()
+  await it.rest()
+  assert.equal(await it.app.locator('.rowText').innerText(), expected)
+  assert.equal((await it.stored('甲')).cards[1].items[0].text, expected)
+})
+
+test('R-9, R-11: reopened decisions do not look final in minutes or Markdown', async t => {
+  const it = await start(t, [['甲', { cards: [card('a', '地点', 0, 0, { status: 'confirmed', decision: { text: '活动室', at: '2026-12-31' } })] }]])
+  await it.app.click('.item .status')
+  await it.app.locator('.menu button', { hasText: '讨论中' }).click()
+  await it.app.click('#do-decide')
+  await it.app.evaluate(() => addEventListener('copy', event => { window.copied = event.target.value; event.preventDefault() }, { once: true }))
+  await it.app.locator('#right [data-key="copy"]').click()
+  const minutes = await it.app.evaluate(() => window.copied)
+  assert.match(minutes, /重新讨论中[\s\S]*活动室/)
+  assert.doesNotMatch(minutes, /## 已定/)
+  await it.canvas()
+  const markdown = await it.app.evaluate(() => {
+    const clipboardData = new DataTransfer()
+    document.activeElement.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }))
+    return clipboardData.getData('text/plain')
+  })
+  assert.match(markdown, /原来的结论：活动室/)
 })
 
 test('S-3: a conclusion half written stays while something else is done, and it gets the day', async t => {

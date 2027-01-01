@@ -61,6 +61,35 @@ public sealed class WhiteboardTests : IDisposable
         }
     }
 
+    // R-1, R-3: the board file is authoritative even if updating the index failed after the rename.
+    [Fact]
+    public async Task IndexWriteFailureCannotRollBackACommittedRevision()
+    {
+        var host = await StartHostAsync();
+        try
+        {
+            var page = await OpenBoardPageAsync(host.Center);
+            var id = await CreateBoardAsync(host.Center, page, "修订");
+            var first = CardContent("第一版", "已经写进白板文件");
+            var blocked = Directory.CreateDirectory(Path.Combine(PrivateDir, "index.json.part"));
+            var saved = await SaveBoardAsync(host.Center, page, id, 1, first);
+            blocked.Delete();
+            Assert.Equal(2, saved.GetProperty("board").GetProperty("revision").GetInt32());
+            Assert.Equal("conflict", RefusedBy(await SaveBoardAsync(host.Center, page, id, 1, CardContent("旧版", "不能覆盖"))));
+            var retry = await SaveBoardAsync(host.Center, page, id, 1, first);
+            Assert.Equal(2, retry.GetProperty("board").GetProperty("revision").GetInt32());
+            Assert.Equal(first, (await ReadBoardAsync(host.Center, page, id)).Content);
+            host.Center.LeaveWiring(page);
+            host = await RestartHostAsync(host);
+            page = await OpenBoardPageAsync(host.Center);
+            var (read, row) = await ReadBoardAsync(host.Center, page, id);
+            Assert.Equal(first, read);
+            Assert.Equal(2, row.GetProperty("revision").GetInt32());
+            host.Center.LeaveWiring(page);
+        }
+        finally { await host.DisposeAsync(); }
+    }
+
     // R-3.
     [Fact]
     public async Task StaleRevisionConflictsWithoutChangingDiskAndSameContentAgainIsNotAConflict()
@@ -196,6 +225,7 @@ public sealed class WhiteboardTests : IDisposable
             var indexFile = Path.Combine(PrivateDir, "index.json");
             var index = JsonNode.Parse(File.ReadAllText(indexFile))!;
             index["schema"] = 2;
+            index["boards"] = new JsonObject(); // R-2: a future schema need not use the old array shape.
             File.WriteAllText(indexFile, index.ToJsonString(Relaxed));
             var before = File.ReadAllBytes(indexFile);
 
@@ -740,7 +770,8 @@ public sealed class WhiteboardTests : IDisposable
             {
                 frames = new object[]
                 {
-                    new { id = "f1", x = 0, y = 0, w = 1000, h = 1000, title = "背景", note = "说明", color = "" }
+                    new { id = "f1", x = 0, y = 0, w = 1000, h = 1000, title = "背景", note = "说明", color = "" },
+                    new { id = "f2", x = 1200, y = 0, w = 500, h = 500, title = "材料", note = "里面有：\n不能删掉的说明", color = "" }
                 },
                 cards = new object[]
                 {
@@ -756,6 +787,8 @@ public sealed class WhiteboardTests : IDisposable
             var markdown = File.ReadAllText(oldFile);
             Assert.Contains("# 项目计划", markdown);
             Assert.Contains("## 背景", markdown);
+            Assert.Contains("里面有：\n不能删掉的说明", markdown);
+            Assert.DoesNotContain("- 卡片：要点", markdown);
             Assert.Contains("要点", markdown);
             Assert.Contains("第一行", markdown);
 

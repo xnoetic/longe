@@ -26,7 +26,7 @@ function heading(card) {
 }
 
 function statusButton(card) {
-  return card.status && h('button', { type: 'button', class: 'status', 'data-key': 'status', 'data-status': card.status, 'aria-haspopup': 'menu', 'aria-label': `状态：${STATUS_NAME[card.status]}`,
+  return card.status && h('button', { type: 'button', class: 'status', disabled: card.locked, 'data-key': 'status', 'data-status': card.status, 'aria-haspopup': 'menu', 'aria-label': `状态：${STATUS_NAME[card.status]}`,
     on: { click: event => { event.stopPropagation(); pick([card.id]); openStatusMenu(event.currentTarget, [card]) } } }, STATUS_NAME[card.status])
 }
 
@@ -37,7 +37,7 @@ function cardBody(card) {
     !card.title?.trim() && !card.body?.trim() && h('p', { class: 'hint' }, '双击写点什么'),
     told && h('p', { class: `told${told.reopened ? ' reopened' : ''}` }, h('b', null, told.reopened ? '原来的结论' : '结论'), told.text, (told.by || told.at) && h('small', null, [told.by, told.at && shortDay(told.at)].filter(Boolean).join(' · '))),
     (card.status || card.owner) && h('footer', null, statusButton(card), card.owner && h('span', { class: 'owner' }, card.owner)),
-    kids.length > 0 && h('button', { type: 'button', class: 'fold', 'data-key': 'fold', 'aria-expanded': String(!card.collapsed), 'aria-label': card.collapsed ? `展开 ${below(app.board, card.id).length} 张下级` : '收起下级',
+    kids.length > 0 && h('button', { type: 'button', class: 'fold', disabled: card.locked, 'data-key': 'fold', 'aria-expanded': String(!card.collapsed), 'aria-label': card.collapsed ? `展开 ${below(app.board, card.id).length} 张下级` : '收起下级',
       on: { click: event => { event.stopPropagation(); change(() => { card.collapsed ? delete card.collapsed : card.collapsed = true }) } } }, card.collapsed ? below(app.board, card.id).length : icon('minus'))
   ]
 }
@@ -49,7 +49,7 @@ const flowBody = card => h('div', { class: 'shape' }, h('div', { class: 'shapeTe
 
 // ---- 表格 ----
 
-const STATE_WORDS = [[/完成|正常|通过|已确认|上线|是$/, 'ok'], [/风险|逾期|阻塞|失败|否$|异常/, 'bad'], [/进行|推进|处理|评审|讨论/, 'busy'], [/未|待|暂停/, 'wait']]
+const STATE_WORDS = [[/风险|逾期|阻塞|失败|否$|异常|[未不]通过|不正常/, 'bad'], [/未|待|暂停/, 'wait'], [/进行|推进|处理|评审|讨论/, 'busy'], [/完成|正常|通过|已确认|上线|是$/, 'ok']]
 const stateOf = text => STATE_WORDS.find(([words]) => words.test(text.trim()))?.[1] || 'plain'
 
 function tableBody(card) {
@@ -138,9 +138,9 @@ const overdue = item => item.due && !item.done && item.due < today()
 function todoBody(card) {
   const done = card.items.filter(item => item.done).length, shown = card.items.filter(item => !card.open || !item.done)
   return [h('header', null, heading(card) || h('h3', { class: 'title hint' }, '待办清单'), h('span', { class: 'count' }, `${done} / ${card.items.length}`),
-    done > 0 && h('button', { type: 'button', class: 'quiet small', 'data-key': 'filter', on: { click: () => change(() => { card.open ? delete card.open : card.open = true }) } }, card.open ? '全部' : '只看没做的')),
+    done > 0 && h('button', { type: 'button', class: 'quiet small', disabled: card.locked, 'data-key': 'filter', on: { click: () => change(() => { card.open ? delete card.open : card.open = true }) } }, card.open ? '全部' : '只看没做的')),
   h('ul', { class: 'rows' }, shown.slice(0, SHOWN.todo).map(item => h('li', { class: item.done ? 'done' : null, 'data-item': item.id },
-    tick(item.done, item.text || '没写内容的待办', on => edit(card, () => { item.done = on })),
+    tick(item.done, item.text || '没写内容的待办', !card.locked && (on => edit(card, () => { item.done = on }))),
     h('div', { class: 'rowMain' }, h('div', { class: 'rowText' }, inlineNodes(item.text || ''), !item.text && h('span', { class: 'hint' }, '写一件要做的事')), item.note && h('p', { class: 'small' }, item.note),
       (item.priority || item.owner || item.due) && h('p', { class: 'meta' }, item.priority && h('span', { class: 'priority', 'data-priority': item.priority }, item.priority), item.owner && h('span', { class: 'owner' }, item.owner),
         item.due && h('span', { class: `due${overdue(item) ? ' late' : ''}` }, overdue(item) ? `${shortDay(item.due)} 已过期` : shortDay(item.due)))),

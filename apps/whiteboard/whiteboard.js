@@ -8,7 +8,7 @@ const resetHistory = () => { past.length = future.length = 0 }
 
 // 所有改动都从这里过：记下改之前的样子，存盘，重画。merge 相同的连续改动合成一步。
 function change(run, { merge = null, quiet = false, then } = {}) {
-  if (app.closed) return
+  if (app.closed || replacing || showing) return
   const before = snapshot(), result = run()
   record(before, merge, quiet)
   if (then) { drawNow(); then(result) }
@@ -45,11 +45,15 @@ function restore(json) {
     })
   }
   for (const id of picked) if (!itemOf(id) && !edgeOf(id)) picked.delete(id)
+  if (linkFrom && cardOf(linkFrom.id) !== linkFrom) useTool('select')
+  byId('bar').removeAttribute('data-key')
+  lastCell = null
   redraw()
   showPanels()
 }
 
 function travel(from, to, nothing) {
+  if (shut()) return
   finishEditing()
   const step = from.pop()
   if (!step) return say(nothing)
@@ -122,6 +126,7 @@ function placeChild(child, parent) {
 }
 
 function addChild(parent) {
+  if (parent.locked) return say('已锁定。')
   if (!hasRoom()) return
   change(() => {
     delete parent.collapsed
@@ -190,6 +195,7 @@ const joinTo = (card, up) => change(() => { card.parentId = up.id; delete up.col
 
 function connect(from, to) {
   useTool('select')
+  if (cardOf(from.id) !== from || cardOf(to.id) !== to) return
   const same = app.board.edges.find(edge => edge.from === from.id && edge.to === to.id)
   if (same) return pick([same.id])
   if (hasRoom()) change(() => { const edge = newEdge(from, to); app.board.edges.push(edge); return edge }, { then: edge => pick([edge.id]) })
@@ -209,34 +215,46 @@ function editLabel(edge) {
 
 // ---- 删、复制、排整齐 ----
 
+// R-5、A-16。删除和剪切用同一组下级，展开或收起都不漏。锁住的下级不能连带删掉。
+function branchItems(items) {
+  const all = new Set(items)
+  for (const item of all) if (item.kind === 'card') for (const child of childrenOf(app.board, item.id)) all.add(child)
+  return [...all]
+}
+
 function removeItems(ids) {
   const gone = new Set(ids)
-  for (const id of ids) if (cardOf(id)?.kind === 'card') for (const child of below(app.board, id)) gone.add(child.id)
   app.board.cards = app.board.cards.filter(card => !gone.has(card.id))
   app.board.frames = app.board.frames.filter(frame => !gone.has(frame.id))
   app.board.edges = app.board.edges.filter(edge => !gone.has(edge.id) && !gone.has(edge.from) && !gone.has(edge.to))
+  if (linkFrom && gone.has(linkFrom.id)) useTool('select')
+  if (lastCell && gone.has(lastCell.id)) lastCell = null
   return gone.size
 }
 
 function removePicked() {
   finishEditing()
-  const open = [...picked].filter(id => !itemOf(id)?.locked)
-  if (!open.length) return picked.size && say('锁定的内容要先解锁才能删。')
-  let count = 0
-  change(() => { count = removeItems(open) })
+  const items = branchItems(pickedItems().filter(item => !item.locked))
+  const ids = [...items.map(item => item.id), ...[...picked].filter(edgeOf)]
+  if (!ids.length || items.some(item => item.locked)) return picked.size && say('锁定的内容要先解锁才能删。')
+  deleteSelection(ids)
+}
+
+function deleteSelection(ids) {
+  const count = change(() => removeItems(ids))
   pick([])
   if (count > 1) say(`删掉了 ${count} 项。`, { label: '撤销', run: undo })
 }
 
 // 选中的内容连同分区里的、收起来的下级，以及它们之间的连线。
-function collect(items) {
+function collect(items, cut = false) {
   const all = new Set()
   for (const item of items) {
     all.add(item)
     if (item.collapsed) below(app.board, item.id).forEach(child => all.add(child))
     if (!item.kind) app.board.cards.filter(card => frameOf(app.board, card) === item).forEach(card => all.add(card))
   }
-  const ids = new Set([...all].map(item => item.id))
+  const ids = new Set((cut ? branchItems(all) : [...all]).map(item => item.id))
   return structuredClone({ frames: app.board.frames.filter(frame => ids.has(frame.id)), cards: withHeights({ cards: app.board.cards.filter(card => ids.has(card.id)) }).cards, edges: app.board.edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)) })
 }
 
@@ -264,19 +282,23 @@ function duplicatePicked() {
 }
 
 function reorder(front) {
+  const moving = item => !item.locked && picked.has(item.id)
   change(() => {
     for (const list of ['cards', 'frames']) {
-      const mine = app.board[list].filter(item => picked.has(item.id)), rest = app.board[list].filter(item => !picked.has(item.id))
+      const mine = app.board[list].filter(moving), rest = app.board[list].filter(item => !moving(item))
       app.board[list] = front ? [...rest, ...mine] : [...mine, ...rest]
     }
   })
 }
 
-const setAll = (items, name, value) => change(() => { for (const item of items) value === undefined ? delete item[name] : item[name] = value })
+const setAll = (items, name, value) => change(() => {
+  for (const item of items) if (!item.locked || name === 'locked') value === undefined ? delete item[name] : item[name] = value
+})
 
 function setStatus(cards, status) {
   change(() => {
     for (const card of cards) {
+      if (card.locked) continue
       card.status = status
       if (card.decision) status === 'confirmed' ? delete card.decision.reopened : card.decision.reopened = true
     }
@@ -323,19 +345,21 @@ const CLIP_TYPE = 'application/x-longe-whiteboard'
 function takeCopy(event, cut) {
   const items = pickedItems()
   // 在两边的栏里选中了一段字，要的是那段字。点回画布以后，那段字还显得是选中的，就不算了。
-  if (event.target.closest?.('textarea,input,.viewer') || String(getSelection()) && !stage.contains(document.activeElement) || !items.length || app.closed) return
-  const data = collect(items), text = markdownOf(app.board, new Set([...data.cards, ...data.frames].map(item => item.id)))
+  if (event.target.closest?.('textarea,input,.viewer') || String(getSelection()) && !stage.contains(document.activeElement) || !items.length || shut()) return
+  const data = collect(items, cut), all = [...data.cards, ...data.frames]
+  if (cut && all.some(item => item.locked)) return say('锁定的内容要先解锁才能删。')
+  const ids = new Set(all.map(item => item.id)), text = markdownOf(app.board, ids)
   event.preventDefault()
   clip = { data, text, times: cut ? -1 : 0 }
   event.clipboardData.setData('text/plain', text)
   try { event.clipboardData.setData(CLIP_TYPE, JSON.stringify(data)) } catch { /* 有的浏览器不收自定类型，那就只在这个窗口里能贴回原样 */ }
-  if (cut) removePicked()
+  if (cut) deleteSelection(ids)
 }
 addEventListener('copy', event => takeCopy(event, false))
 addEventListener('cut', event => takeCopy(event, true))
 
 // 打不开的白板、放映中和看着文件时，什么也不往白板上放。
-const shut = () => app.closed || showing || !byId('viewer').hidden
+const shut = () => app.closed || replacing || showing || !byId('viewer').hidden
 
 addEventListener('paste', event => {
   if (event.target.closest?.('textarea,input') || shut()) return
@@ -396,7 +420,7 @@ function chooseFiles(point = middle()) {
 
 // 放在哪一块在放下的时候就定了，读和传的这一会儿换了白板，就不往新的那块上放。
 async function addFiles(files, point) {
-  const { id } = app, here = () => app.id === id && !app.closed, boards = []
+  const { id } = app, here = () => app.id === id && !app.closed && !replacing, boards = []
   let spot = { x: point.x, y: point.y }, left = 0
   for (const file of files) {
     const before = boards.length
@@ -449,9 +473,12 @@ function boardFrom(text) {
 }
 
 async function bringIn(raw, name) {
+  if (shut()) return
+  const turn = ++opening
   const { board, dropped } = cleanBoard(raw)
   try {
     const row = await createBoard(freeName(cutName(raw.name) || cutName(name) || '带进来的白板'), board)
+    if (turn !== opening || shut()) return
     if (await openBoard(row.id)) {
       let missing = 0
       for (const asset of new Set(board.cards.map(card => card.asset).filter(Boolean))) await ask('readAsset', { asset }).catch(error => { if (error.code === 'missing') missing++ })
@@ -529,6 +556,7 @@ function keysFrom(event) {
 }
 
 addEventListener('keydown', event => {
+  if (replacing) return
   const typing = event.target.closest?.('textarea,input'), inPanel = event.target.closest?.('[data-panel]')
   if (event.key === ' ' && !typing && !event.target.closest?.('button')) { event.preventDefault(); spaceDown = true; stage.classList.add('grab') }
   if (composing(event) || typing) return
