@@ -59,11 +59,19 @@ const everything = () => boxAround([...app.board.frames, ...app.board.cards.filt
 const fitAll = () => fit(everything(), { min: MIN_SCALE })
 
 function reveal(id) {
-  const item = itemOf(id)
+  let item = itemOf(id)
   if (!item) return
-  change(() => { for (let up = item; (up = cardOf(up.parentId));) delete up.collapsed }, { quiet: true })
+  // A-13、A-16。目录和查找也不能替用户展开锁定的上级。只展开抵达它所需的那一段。
+  const expand = []
+  for (let up = item; (up = cardOf(up.parentId));) {
+    if (!up.collapsed) continue
+    if (up.locked) { item = up; expand.length = 0 }
+    else expand.push(up)
+  }
+  if (item.id !== id) say('上级卡片已锁定，解锁后才能展开。')
+  if (expand.length) change(() => { for (const up of expand) delete up.collapsed }, { quiet: true })
   drawNow()
-  pick([id])
+  pick([item.id])
   const box = boxOf(item), scale = Math.max(view.scale, 0.8)
   look({ x: stage.clientWidth / 2 - (box.x + box.w / 2) * scale, y: Math.max(64 - box.y * scale, stage.clientHeight / 2 - (box.y + box.h / 2) * scale), scale }, true)
 }
@@ -79,6 +87,8 @@ function showBoard({ quiet }) {
   for (const id of picked) if (!itemOf(id) && !edgeOf(id)) picked.delete(id)
   // 换进来的是别处存的样子，再退回这里以前的样子就把那边的改动盖掉了，所以撤销也清空。
   resetHistory()
+  lastCell = null
+  byId('bar').removeAttribute('data-key')
   // 菜单、连线工具和两边的面板都记着原来的对象，接着用就改到已经不在白板上的那一份去了。
   if (!quiet || !popped?.node.matches('.boardsPop')) closePop(!!quiet)
   if (!quiet || tool === 'link') useTool('select')
@@ -226,7 +236,7 @@ function hitCard(x, y, except = new Set()) {
 function withContents(items) {
   const all = new Set()
   const add = item => {
-    if (all.has(item)) return
+    if (item.locked || all.has(item)) return
     all.add(item)
     if (item.kind === 'card') below(app.board, item.id).forEach(add)
     if (!item.kind) {
@@ -235,7 +245,7 @@ function withContents(items) {
     }
   }
   items.forEach(add)
-  return [...all].filter(item => !item.locked)
+  return [...all]
 }
 
 function snap(box, others) {
@@ -477,6 +487,7 @@ stage.addEventListener('contextmenu', event => {
   if (!id) pick([])
   const cell = event.target.closest('[data-cell]')?.dataset.cell.split(':').map(Number)
   lastCell = cell ? { id, row: cell[0], col: cell[1] } : null
+  showDetails()
   openItemMenu({ x: event.clientX, y: event.clientY })
 })
 
