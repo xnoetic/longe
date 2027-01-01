@@ -1894,7 +1894,7 @@ export function createSettingsPage(ctx) {
       }, 'primary', 'plus', 'settingsAddApp'))
     }
 
-    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与左上角「Longe」进入的应用管理实时同步。', headerActions)
+    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用。', headerActions)
 
     paintAppsNotice()
     const blocks = [head, appsNoticeEl]

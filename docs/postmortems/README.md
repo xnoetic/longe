@@ -39,6 +39,7 @@
 
 ### Host / Browser
 
+- [385-split-layout.md](385-split-layout.md) — 缩窄窗口后项目栏遮住主区，超宽屏调到尽头又回跳（PR #385）
 - [034-note-save-pointer.md](034-note-save-pointer.md) — 多页面验收在随记收到首次点击前就开始等待保存回执（A-34 至 A-36）
 
 ### Host / Lifecycle

@@ -40,7 +40,7 @@ const KIND_META = {
 export function createRightPanel({
   panel, triggers, openBtn, termBtn, layout,
   callService, openFile, linkProject, addProject, quoteFile, panelAction,
-  node, button, icon, namedIcon, context, settling, onWillOpen, onLayoutChange, onPersistWidth
+  node, button, icon, namedIcon, context, settling, mainWidth, exitSide, onLayoutChange, onPersistWidth
 }) {
   // Build panel chrome: resize grip + Cindy flush TabBar + Body panes
   const grip = node('div', null, 'rpGrip')
@@ -125,14 +125,12 @@ export function createRightPanel({
     try { next ? sessionStorage.setItem(OPEN_KEY, '1') : sessionStorage.removeItem(OPEN_KEY) } catch { /* Window only. */ }
   }
 
+  // D-124. Geometry comes from the same layout pass as the two page widths.
+  const needsOverlay = () => mainWidth() < 640
+  const sideConflict = () => layout.classList.contains('show-side') && needsOverlay()
   function clampWidth(next) {
-    // D-124 (2A). Subtract both --nav-width and --side-width so the main stage is never crushed.
-    const stack = layout.classList.contains('stack')
-    const cs = getComputedStyle(layout)
-    const navW = stack ? 0 : (parseFloat(cs.getPropertyValue('--nav-width')) || 0)
-    const sideW = stack ? 0 : (parseFloat(cs.getPropertyValue('--side-width')) || 0)
-    const stageWidth = Math.max(320, layout.clientWidth - navW - sideW)
-    const overlay = stageWidth < 640
+    const stageWidth = Math.max(320, mainWidth())
+    const overlay = needsOverlay()
     layout.classList.toggle('rpOverlay', overlay)
     grip.hidden = overlay || isMaxPanel()
     if (overlay) {
@@ -155,6 +153,11 @@ export function createRightPanel({
     if (placing) return width || 420
     placing = true
     try {
+      // A resize, a wider divider or a return from management can also remove the room
+      // for both. Keep the split and park the project tabs, including running terminals.
+      const collapse = isOpenPanel() && homeActive && sideConflict()
+      const restoreFocus = collapse && panel.contains(document.activeElement)
+      if (collapse) changeOpen(false)
       const open = isOpenPanel()
       const max = isMaxPanel()
       const shown = open && homeActive && !layout.classList.contains('focus')
@@ -165,6 +168,7 @@ export function createRightPanel({
       panel.hidden = !shown
       panel.classList.toggle('maximized', max && shown)
       triggers.hidden = !showTriggers
+      if (restoreFocus && showTriggers) openBtn.focus({preventScroll:true})
       openBtn.setAttribute('aria-expanded', String(shown))
       grip.setAttribute('aria-valuemin', '296')
       grip.setAttribute('aria-valuenow', String(w))
@@ -180,12 +184,18 @@ export function createRightPanel({
     }
   }
 
-  function setOpen(next, focusTarget = null) {
-    if (next && (!homeActive || !available)) return
-    if (next && !isOpenPanel()) onWillOpen?.()
+  function changeOpen(next) {
+    if (!next) openEpoch++
     panelMode = next ? (isMaxPanel() ? 'maximized' : 'open') : 'closed'
     keepOpen(isOpenPanel())
     closeAddMenu()
+  }
+
+  function setOpen(next, focusTarget = null) {
+    if (next && (!homeActive || !available)) return
+    // An explicit request to open the project panel takes precedence over the split.
+    if (next && sideConflict()) exitSide()
+    changeOpen(next)
     place()
     render()
     if (isOpenPanel()) {
@@ -326,9 +336,9 @@ export function createRightPanel({
       b.tabs.push({ id: tabId, kind: 'terminal', terminalId: created.id })
     }
     b.activeId = tabId
-    if (key === scopeKey()) {
-      if (!isOpenPanel()) setOpen(true)
-      else render()
+    // A late acknowledgement may register a tab, but must not reopen a collapsed panel.
+    if (key === scopeKey() && isOpenPanel() && homeActive) {
+      render()
       terminals?.select(created.id, true)
     }
   }
@@ -1151,7 +1161,6 @@ export function createRightPanel({
   return {
     terminalContainer: terminalPane,
     attachTerminals(api) { terminals = api },
-    collapseForSide() { if (isOpenPanel()) setOpen(false) },
     setWidth(next) {
       if (drag) return
       const clean = Number.isInteger(next) && next >= 240 && next <= 820 ? next : 0

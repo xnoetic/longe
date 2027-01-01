@@ -856,9 +856,7 @@ const rightPanel=createRightPanel({
     }
     homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
   },
-  onWillOpen() {
-    if (workspace.side && !workspace.canCoexistRightPanel()) exitSide()
-  },
+  mainWidth:() => workspace.mainWidth, exitSide,
   onLayoutChange() { syncWorkbenchChrome() },
   onPersistWidth(next) { saveLayout({rightPanelWidth:next}) }
 })
@@ -3048,15 +3046,13 @@ function tabFor(page, showDetach = false) {
 }
 let pageSignature, documentNumber = 0
 const displaysPage = (page,app) => page?.key===app.key && !page.expired
-function sideCandidates(excludeCompanion = true) {
-  if (!snapshot || connection.ended) return []
-  return snapshot.applications.filter(activeEntry).filter(app =>
-    !displaysPage(active, app) && (!excludeCompanion || !displaysPage(companion, app)))
+function sideCandidates(usable) {
+  return usable.filter(app => !displaysPage(active,app) && !displaysPage(companion,app))
 }
 function focusSide(pulse = false) {
   const head = el('sideHead')
   el('sideTitle').focus({preventScroll:true})
-  if (!pulse || !head) return
+  if (!pulse) return
   head.classList.remove('sidePulse')
   void head.offsetWidth
   head.classList.add('sidePulse')
@@ -3092,8 +3088,7 @@ function renderPages() {
   renderNavigation()
   const usable = connection.ended ? [] : snapshot.applications.filter(activeEntry)
   const side = workspace.side ? companion : null
-  const openChoices = usable.filter(app => !displaysPage(active, app))
-  const swapChoices = usable.filter(app => !displaysPage(active, app) && !displaysPage(side, app))
+  const choices = sideCandidates(usable)
   const hasPages = pages.size>0
   const opened = el('opened')
   const tabs = workspace.tabs && hasPages
@@ -3102,11 +3097,12 @@ function renderPages() {
   el('showPages').title = '已打开的页面，'+pages.size+' 个'
   el('showPages').setAttribute('aria-label',el('showPages').title)
   const toggleBtn = el('toggleSide')
-  toggleBtn.hidden = !side && !openChoices.length
-  if (!side && openChoices.length > 1) toggleBtn.setAttribute('aria-haspopup','menu')
+  toggleBtn.hidden = !side && connection.ended
+  toggleBtn.disabled = !side && !choices.length
+  if (!side && choices.length > 1) toggleBtn.setAttribute('aria-haspopup','menu')
   else toggleBtn.removeAttribute('aria-haspopup')
   el('sideHead').hidden = !side
-  el('pickSide').hidden = !side || !swapChoices.length
+  el('pickSide').hidden = !side || !choices.length
   el('detachSide').hidden = !side || side.expired || connection.ended
   el('promote').hidden = !side
   const promotion = active?'交换位置':'移到主区'
@@ -3135,6 +3131,7 @@ function renderPages() {
   for (const id of ['toggleSide','sideGrip','hideSide'])
     el(id).setAttribute('aria-controls',side ? 'sideHead '+side.pane.id : 'sideHead')
   const title = el('sideTitle')
+  title.title = side ? pageName(side) : ''
   if (side) title.replaceChildren(glyph(side),node('span',pageName(side),'truncate'))
   else title.textContent = '并排栏'
 }
@@ -3143,14 +3140,16 @@ function toggleSide(visible) {
     exitSide()
     return
   }
-  // D-124. Pick directly from a popover menu (or open immediately when only 1 app is available).
-  const choices = sideCandidates(false)
+  pickSide(el('toggleSide'))
+}
+// D-124. A single candidate opens immediately only when starting a split.
+function pickSide(trigger) {
+  if (!snapshot || connection.ended) return
+  const choices = sideCandidates(snapshot.applications.filter(activeEntry))
+  const open = app => openApp(app,true).catch(report)
   if (!choices.length) return
-  if (choices.length === 1) {
-    openApp(choices[0], true).catch(report)
-    return
-  }
-  commandMenu(el('toggleSide'), choices.map(app => [app.name, () => openApp(app, true).catch(report)]), 'end')
+  if (!companion && choices.length===1) return open(choices[0])
+  commandMenu(trigger,choices.map(app => [app.name,() => open(app)]),'end')
 }
 function activate(page,side=false,keepRailFocus=false) {
   if (!pages.has(page)) return
@@ -3161,10 +3160,11 @@ function activate(page,side=false,keepRailFocus=false) {
     sideRequest++
     companion = page
     workspace.showSide(true)
-    if (rightPanel.open && !workspace.canCoexistRightPanel()) rightPanel.collapseForSide()
   } else {
     // D-124 (1A). Clicking an app already open in the side pane focuses & highlights it in place instead of swapping.
     if (workspace.side && companion===page) {
+      // A click on the current document supersedes a pending replacement.
+      sideRequest++
       focusSide(true)
       return
     }
@@ -3668,11 +3668,7 @@ async function handleOpenReference(uri,sourcePage) {
   deliverReference(dest,refPayload)
   return { ok:true, opened:matched.id, reference:refPayload }
 }
-el('pickSide').onclick = () => {
-  const choices = sideCandidates(true)
-  if (!choices.length) return
-  commandMenu(el('pickSide'), choices.map(app => [app.name, () => openApp(app, true).catch(report)]), 'end')
-}
+el('pickSide').onclick = () => pickSide(el('pickSide'))
 el('promote').onclick = () => swapSideWithMain()
 el('detachSide').onclick = () => { if (companion && !companion.expired) detachPage(companion).catch(report) }
 window.addEventListener('longe:detach-help', event => {

@@ -1,6 +1,8 @@
 // A-34/35, D-67, D-124, R-63. Layout owns geometry only. It never opens an app, reads an application frame
 // or touches browser localStorage; preferences persist in the Host profile via onPersist.
 const byId = id => document.getElementById(id)
+// D-124. Keyboard, drag and preference hydration must agree with ShellSettings.
+const sideWidthLimit = 2400
 const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:null,
   sideHeight:330,rail:true,tabs:true})
 const clamp = (n,min,max) => Math.max(min,Math.min(max,n))
@@ -16,7 +18,7 @@ function normalizePreferences(raw) {
     const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
     if (typeof val === 'boolean') clean[id] = val
   }
-  for (const [id, max, nullable] of [['navWidth',1024,true],['sideWidth',2400,true],['sideHeight',1024,false]]) {
+  for (const [id, max, nullable] of [['navWidth',1024,true],['sideWidth',sideWidthLimit,true],['sideHeight',1024,false]]) {
     const val = raw['layout' + id[0].toUpperCase() + id.slice(1)] ?? raw[id]
     if (val === null && nullable) clean[id] = null
     else if (Number.isInteger(val) && val >= 144 && val <= max) clean[id] = val
@@ -144,7 +146,7 @@ export function createLayout(onSide,onPages,onPersist) {
       stack,
       overlay,
       sideVisible: side && !focus,
-      sideAvailable: !sideButton.hidden || side,
+      sideAvailable: (!sideButton.hidden && !sideButton.disabled) || side,
       isDefault: isDefault()
     }
   }
@@ -166,10 +168,10 @@ export function createLayout(onSide,onPages,onPersist) {
     const nw = railShown ? clamp(pref.navWidth ?? (hasWorkbench ? 280:224),minNav,capNav) : 0
     // D-124. Default to a ~1:1 split and lift the 760px cap so large displays can split freely.
     // Keep at least 600px for the main workbench pane when space allows so D-37/D-123 landscape & desk mist stay seamless.
-    const maxSide = Math.max(minSide,width-minMain-nw)
+    const maxSide = clamp(width-minMain-nw,minSide,sideWidthLimit)
     const stage = width-nw
     const half = Math.round(stage/2)
-    const autoSide = hasWorkbench && stage >= 600+minSide ? Math.min(half,stage-600) : half
+    const autoSide = hasWorkbench ? Math.min(half,stage-600) : half
     const sw = sideShown ? clamp(pref.sideWidth ?? autoSide,minSide,maxSide) : 0
     lastMainWidth = stack ? width : Math.max(0,width-nw-sw)
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
@@ -294,7 +296,11 @@ export function createLayout(onSide,onPages,onPersist) {
     navButton.focus({preventScroll:true})
   }
   sideButton.onclick = () => onSide(!side)
-  hideSide.onclick = () => { onSide(false);sideButton.focus({preventScroll:true}) }
+  hideSide.onclick = () => {
+    onSide(false)
+    const target = sideButton.disabled || sideButton.hidden ? title : sideButton
+    target.focus({preventScroll:true})
+  }
   byId('leaveFocus').onclick = () => setFocus(false)
   for (const [menu,button] of popovers) {
     // Popover toggle fires asynchronously. Set the starting point before the first paint.
@@ -342,8 +348,6 @@ export function createLayout(onSide,onPages,onPersist) {
     get side() { return side },
     get stack() { return stack },
     get mainWidth() { return lastMainWidth },
-    // D-124 (2A). Main stage fits both Workbench chat and Project Right Panel without overlay when >= 640px.
-    canCoexistRightPanel() { return stack || lastMainWidth >= 640 },
     get tabs() { return pref.tabs },
     get focus() { return focus },
     getState,

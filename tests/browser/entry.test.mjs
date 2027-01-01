@@ -1569,6 +1569,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     assert.ok(Math.abs(a.y-b.y)<1)
   }
   await developerMode(page)
+  // D-124. With no candidates the button keeps its place but cannot open an empty menu.
+  assert.ok(await at('#toggleSide').isVisible() && await at('#toggleSide').isDisabled())
   const [notes,tasks] = run('./lg','data','seed','--write').files
   await install(page,notes,'随记',true)
   await install(page,tasks,'待办')
@@ -1789,6 +1791,15 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await at('#settingsPage').waitFor({state:'hidden'})
   await panelEdges('right','left')
   assert.ok(!await at('#opened').isVisible() && await at('#showPages').isVisible())
+  await click('#showPages')
+  // D-124. Open a parked page from the list. Its original draft survives both switches.
+  await at('#pageList').getByRole('button',{name:'并排打开资料摘录'}).click()
+  assert.equal(await at('#pagesMenu').isVisible(),false)
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'sideTitle')
+  assert.equal(await beside(page).getByLabel('正文').inputValue(),'另一份摘录')
+  await click('#showPages')
+  await at('#pageList').getByRole('button',{name:'并排打开待办'}).click()
+  await pair()
   await click('#showPages')
   await at('#pageList').getByRole('button',{name:'关闭随记的页面'}).click()
   await dialogAction(page,'取消')

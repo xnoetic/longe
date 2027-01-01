@@ -179,7 +179,7 @@
 [data-style=glaze] .deskOpen b { display:contents }
 [data-style=glaze] .deskOpen .deskGlyph { grid-row:1/3 }
 [data-style=glaze] .deskOpen b .truncate { grid-column:2;align-self:end;margin-bottom:2px;padding-right:26px;line-height:var(--leading-ui) }
-/* 已在辅助栏的标记，放在「更多」下面一行的右端，不占名字的地方。 */
+/* 已在并排栏的标记，放在「更多」下面一行的右端，不占名字的地方。 */
 [data-style=glaze] .deskOpen b>svg { grid-area:2/2;justify-self:end;align-self:center }
 [data-style=glaze] .deskPeek { grid-area:2/2;height:20px;margin-top:2px;line-height:var(--leading-ui);mask-image:none }
 [data-style=glaze] .deskOpen b:has(>svg)+.deskPeek { padding-right:20px }
