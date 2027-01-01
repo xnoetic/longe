@@ -201,6 +201,126 @@ public sealed class AppAccountTests : IDisposable
         Assert.Contains("http://127.0.0.1:17491", Assert.IsType<string[]>(lbErr.Detail));
     }
 
+    private static AccountTriple CurrentKey(ApplicationCenter center, string issuer, string clientId)
+    {
+        var group = center.AccountsState().Groups.Single(g => g.Issuer == issuer && g.ClientId == clientId);
+        var account = Assert.Single(group.SavedAccounts, item => item.Current);
+        return new AccountTriple(center.ProfileId, issuer, clientId, account.Id == "legacy" ? null : account.Id);
+    }
+
+    // S-81, R-83..R-86. Two real callback exchanges, a saved switch, restart, and independent revocation.
+    [Fact]
+    public async Task Switch_UsesSeparateCredentialsAndConsents_AndNeverFallsBackAfterSignOut()
+    {
+        await using var idp = await FakeOAuthProvider.StartAsync();
+        await using var service = await FakeBusinessService.StartAsync(idp);
+        var vault = new InMemoryAccountSecretVault();
+        var browser = new AutoApprovingBrowserLauncher();
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        var secrets = new ChunkedAccountSecretStore(vault.Open);
+        string key;
+        string other;
+        AccountTriple alice;
+        AccountTriple bob;
+        await using (var center = CreateCenter(runtime, vault, browser))
+        {
+            await center.StartAsync();
+            await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(idp.Origin, true));
+            await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(service.Origin, true));
+            async Task<string> Install(string name) => await InstallOrUpgradeAsync(center, MakeApp(name,
+                network: [new("svc-a", service.Origin, ["/open/v1/"], ["GET"])],
+                accounts: [new("main", idp.Origin, "client-a", "svc-a", null, ["profile", "books:read"], ["/open/v1/books/"], ["GET"])]));
+            key = await Install("first");
+            other = await Install("second");
+            idp.Subject = "alice";
+            await CompleteConnectAsync(center, key);
+            await CompleteConnectAsync(center, other);
+            alice = CurrentKey(center, idp.Origin, "client-a");
+            var choose = new AccountTargetRequest(key, "main", ChooseAccount: true);
+            Assert.False(center.AccountConsentPreview(choose).BorrowingExistingLogin);
+            idp.Subject = "bob";
+            var started = await center.StartAccountConnectAsync(choose);
+            Assert.Equal("completed", (await center.WaitAccountLoginAsync(started.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+            Assert.Equal(2, browser.LaunchedUris.Count);
+            Assert.Contains("prompt=select_account", browser.LaunchedUris[1].Query);
+            bob = CurrentKey(center, idp.Origin, "client-a");
+            Assert.NotEqual(alice, bob);
+            Assert.True(secrets.TryResolve(alice, out var a));
+            Assert.True(secrets.TryResolve(bob, out var b));
+            Assert.NotEqual(a, b);
+            var state = Assert.Single(center.AccountsState().Groups);
+            Assert.Equal("bob", state.Subject);
+            Assert.Equal(2, state.SavedAccounts.Length);
+            Assert.False(state.Apps.Single(x => x.AppKey == other).Consented);
+            Assert.True(state.Apps.Single(x => x.AppKey == key).Consented);
+            var text = File.ReadAllText(Path.Combine(home, AccountLedgerRecord.File));
+            Assert.DoesNotContain(a, text);
+            Assert.DoesNotContain(b, text);
+        }
+        await using var again = CreateCenter(runtime, vault, browser);
+        await again.StartAsync();
+        Assert.Equal("bob", Assert.Single(again.AccountsState().Groups).Subject);
+        var resume = new AccountTargetRequest(key, "main", SavedAccountId: alice.CredentialId);
+        idp.SimulateTokenNetworkAbort = true;
+        await Assert.ThrowsAsync<HostError>(() => again.StartAccountConnectAsync(resume));
+        Assert.Equal("bob", Assert.Single(again.AccountsState().Groups).Subject);
+        idp.SimulateTokenNetworkAbort = false;
+        var restored = await again.StartAccountConnectAsync(resume);
+        Assert.False(restored.BrowserOpened);
+        Assert.Equal(2, browser.LaunchedUris.Count);
+        var activated = Assert.Single(again.AccountsState().Groups);
+        Assert.Equal("alice", activated.Subject);
+        Assert.All(activated.Apps, app => Assert.True(app.Consented));
+        var open = await again.OpenAsync(key);
+        var hit = await again.ProxyNetworkRequestAsync(new AppNetworkRequest(key, open.Generation, open.Token, "svc-a",
+            "/open/v1/books/1", Method: "GET", Account: "main"), CancellationToken.None);
+        Assert.Equal(200, hit.Status);
+        Assert.Equal("alice", idp.ValidateAccessToken(Assert.Single(service.Captured).RawBearerToken!)!.Subject);
+        await again.SignOutAccountAsync(new AccountSignOutRequest(idp.Origin, "client-a"));
+        var after = Assert.Single(again.AccountsState().Groups);
+        Assert.False(after.SignedIn);
+        Assert.Equal("bob", Assert.Single(after.SavedAccounts).Subject);
+        Assert.False(secrets.TryResolve(alice, out _));
+        Assert.True(secrets.TryResolve(bob, out _));
+        await again.StartAccountConnectAsync(resume with { SavedAccountId = bob.CredentialId });
+        Assert.Equal("bob", Assert.Single(again.AccountsState().Groups).Subject);
+        Assert.False(Assert.Single(again.AccountsState().Groups).Apps.Single(a => a.AppKey == other).Consented);
+        await UninstallAsync(again, key);
+        await UninstallAsync(again, other);
+        Assert.False(secrets.TryResolve(bob, out _));
+    }
+
+    // S-81. A failed refresh of an inactive account must not replace the selected account.
+    [Fact]
+    public async Task Switch_ExpiredSavedLoginRemovesOnlyItsOwnCredentials()
+    {
+        await using var idp = await FakeOAuthProvider.StartAsync();
+        await using var service = await FakeBusinessService.StartAsync(idp);
+        var vault = new InMemoryAccountSecretVault();
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = CreateCenter(runtime, vault);
+        await center.StartAsync();
+        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(idp.Origin, true));
+        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(service.Origin, true));
+        var key = await InstallOrUpgradeAsync(center, MakeApp("reader",
+            network: [new("svc-a", service.Origin, ["/open/v1/"], ["GET"])],
+            accounts: [new("main", idp.Origin, "client-a", "svc-a", null, ["profile"], ["/open/v1/books/"], ["GET"])]));
+        await CompleteConnectAsync(center, key);
+        var old = CurrentKey(center, idp.Origin, "client-a");
+        idp.Subject = "current";
+        var connect = await center.StartAccountConnectAsync(new(key, "main", ChooseAccount: true));
+        Assert.Equal("completed", (await center.WaitAccountLoginAsync(connect.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+        idp.OverrideNextRefreshError = "invalid_grant";
+        var err = await Assert.ThrowsAsync<HostError>(() => center.StartAccountConnectAsync(new(key, "main", SavedAccountId: old.CredentialId)));
+        Assert.Equal("ACCOUNT_SIGNIN_REQUIRED", err.Code);
+        var group = Assert.Single(center.AccountsState().Groups);
+        Assert.Equal("current", group.Subject);
+        Assert.True(Assert.Single(group.SavedAccounts).Current);
+        Assert.False(new ChunkedAccountSecretStore(vault.Open).TryResolve(old, out _));
+    }
+
     [Fact]
     public async Task A130_SharedIssuerClientId_SameServiceAndCrossServiceAudienceIsolation()
     {
@@ -243,6 +363,7 @@ public sealed class AppAccountTests : IDisposable
         Assert.Single(browser.LaunchedUris);
         Assert.Contains("code_challenge_method=S256", browser.LaunchedUris[0].Query);
         Assert.Contains("client_id=client-a", browser.LaunchedUris[0].Query);
+        Assert.Contains("prompt=select_account", browser.LaunchedUris[0].Query);
 
         // App 2 on same (issuer, client-a) & Service A -> BorrowingExistingLogin=true, NeedsBrowserConsent=false (no browser!).
         var preview2 = center.AccountConsentPreview(new AccountTargetRequest(app2Key, "main"));
@@ -348,7 +469,7 @@ public sealed class AppAccountTests : IDisposable
 
         // Verify Fake IdP strict RFC 9700 rule: using client-b's refresh token with wrong client_id="client-a"
         // returns invalid_grant AND revokes client-b's entire chain!
-        var tripleB = new AccountTriple(center.ProfileId, idp.Origin, "client-b");
+        var tripleB = CurrentKey(center, idp.Origin, "client-b");
         var store = new ChunkedAccountSecretStore(vault.Open);
         Assert.True(store.TryResolve(tripleB, out var rtB));
 
@@ -399,7 +520,7 @@ public sealed class AppAccountTests : IDisposable
         var key = await InstallOrUpgradeAsync(center, v1);
         await CompleteConnectAsync(center, key);
 
-        var tripleOld = new AccountTriple(center.ProfileId, idp.Origin, "client-old");
+        var tripleOld = CurrentKey(center, idp.Origin, "client-old");
         var store = new ChunkedAccountSecretStore(vault.Open);
         Assert.True(store.TryResolve(tripleOld, out _));
 
@@ -661,7 +782,7 @@ public sealed class AppAccountTests : IDisposable
 
         // Master refresh token echoed in response body -> ACCOUNT_TOKEN_ECHO_REFUSED.
         var store = new ChunkedAccountSecretStore(vault.Open);
-        Assert.True(store.TryResolve(new AccountTriple(center.ProfileId, idp.Origin, "client-a"), out var masterRt));
+        Assert.True(store.TryResolve(CurrentKey(center, idp.Origin, "client-a"), out var masterRt));
         svcA.CustomEchoPayload = "leaked:" + masterRt;
         var rtErr = await Assert.ThrowsAsync<HostError>(() => center.ProxyNetworkRequestAsync(
             new AppNetworkRequest(appKey, open.Generation, open.Token, "svc-a", "/open/v1/echo-custom", Method: "GET", Account: "main"),
@@ -786,7 +907,7 @@ public sealed class AppAccountTests : IDisposable
         await CompleteConnectAsync(center, key1);
         await UninstallAsync(center, key1);
         var store = new ChunkedAccountSecretStore(vault.Open);
-        var triple = new AccountTriple(center.ProfileId, idp.Origin, "client-a");
+        var triple = CurrentKey(center, idp.Origin, "client-a");
         Assert.True(store.TryResolve(triple, out _));
         Assert.Equal(200, (await center.ProxyNetworkRequestAsync(
             new AppNetworkRequest(key2, open2.Generation, open2.Token, "svc-a", "/open/v1/books/1", Method: "GET", Account: "main"), CancellationToken.None)).Status);
@@ -1088,6 +1209,7 @@ public sealed class AppAccountTests : IDisposable
 
         internal sealed class RefreshChain
         {
+            public required string Subject { get; init; }
             public required string ChainId { get; init; }
             public required string ClientId { get; init; }
             public required HashSet<string> ApprovedResources { get; init; }
@@ -1110,6 +1232,7 @@ public sealed class AppAccountTests : IDisposable
         public string Origin { get; }
         public int RevokeCount { get; private set; }
         public int ReplayViolations { get; private set; }
+        public string Subject { get; set; } = "user-42";
         public bool OversizedRefreshToken { get; set; }
         public bool CorruptCrossOriginTokenEndpoint { get; set; }
         public bool RedirectDiscovery { get; set; }
@@ -1231,11 +1354,12 @@ public sealed class AppAccountTests : IDisposable
 
                     var rt = self.NewRefreshToken();
                     var aud = string.IsNullOrEmpty(reqResource) ? stored.Resources.FirstOrDefault() ?? self.Origin : reqResource;
-                    var at = self.NewAccessToken(clientId, aud, stored.Scopes);
+                    var at = self.NewAccessToken(clientId, aud, stored.Scopes, self.Subject);
                     lock (self.gate)
                     {
                         var chain = new RefreshChain
                         {
+                            Subject = self.Subject,
                             ChainId = Guid.NewGuid().ToString("N"),
                             ClientId = clientId,
                             ApprovedResources = new HashSet<string>(stored.Resources, StringComparer.Ordinal),
@@ -1296,7 +1420,7 @@ public sealed class AppAccountTests : IDisposable
                         var nextRt = self.NewRefreshToken();
                         chain.CurrentRefreshToken = nextRt;
                         self.tokenToChain[nextRt] = chain;
-                        var at = self.NewAccessToken(clientId, reqResource, reqScopes);
+                        var at = self.NewAccessToken(clientId, reqResource, reqScopes, chain.Subject);
                         return Results.Text(JsonSerializer.Serialize(new
                         {
                             access_token = at,
@@ -1351,13 +1475,13 @@ public sealed class AppAccountTests : IDisposable
             return body;
         }
 
-        private string NewAccessToken(string clientId, string audience, string[] scopes)
+        private string NewAccessToken(string clientId, string audience, string[] scopes, string subject)
         {
             var token = $"at_{clientId}_{Guid.NewGuid():N}+/=";
             allSecrets.Add(token);
             lock (gate)
             {
-                accessTokens[token] = new IssuedAccessToken(token, clientId, audience, scopes, "user-42");
+                accessTokens[token] = new IssuedAccessToken(token, clientId, audience, scopes, subject);
             }
             return token;
         }
