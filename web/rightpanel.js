@@ -1191,6 +1191,7 @@ export function createRightPanel({
     },
     syncTerminalTabs,
     activateCreatedTerminal,
+    closeMenus() { closeAddMenu(false) },
     openKind,
     openTerminal(options = {}) { return openKind(SLOTS.panelTerminal, { forceNew: true, ...options }) },
     getLayoutState() {
