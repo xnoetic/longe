@@ -453,6 +453,37 @@ test('S-3, A-13, A-14: a single press checks or filters tasks across the editor 
   assert.deepEqual(it.problems, [])
 })
 
+test('S-2, R-13, A-14: a new column stays clear of a neighbouring card without moving either card', async t => {
+  const it = await start(t, [['甲', { cards: [
+    card('t', '进度', 0, 0, { kind: 'table', w: 430, cols: ['一', '二', '三', '四', '五'], rows: [] }),
+    card('n', '清单', 446, 0, { locked: true })
+  ] }]])
+  await it.app.click('.table [data-key="addCol"]')
+  await it.type('备注')
+  const table = await it.box('.table'), next = await it.box('[data-id="n"]')
+  assert.ok(table.x + table.width <= next.x, 'the new column must stay visible')
+  const [grid, neighbour] = (await it.stored('甲')).cards
+  assert.deepEqual([grid.x, neighbour.x, grid.cols.at(-1)], [0, 446, '备注'])
+})
+
+test('S-2, A-14: a recent import notice cannot cover the table menu', async t => {
+  const it = await start(t, [['甲', {}]], { width: 1120, height: 640 }), { app } = it
+  const table = card('t', '进度', 0, 0, { kind: 'table', w: 430, cols: ['任务', '负责人', '状态'], rows: [['核对讲义', '小华', '未完成']] })
+  await it.paste({ data: { 'text/plain': JSON.stringify({ name: '读书会准备', cards: [table] }) } })
+  await it.named('读书会准备')
+  await app.click('[data-cell="-1:1"]', { button: 'right' })
+  const covered = await app.locator('.menuPop').evaluate(async pop => {
+    await Promise.all(pop.getAnimations().map(anim => anim.finished))
+    const menu = pop.getBoundingClientRect(), notice = document.querySelector('#say').getBoundingClientRect()
+    const left = Math.max(menu.left, notice.left), right = Math.min(menu.right, notice.right)
+    const top = Math.max(menu.top, notice.top), bottom = Math.min(menu.bottom, notice.bottom)
+    return left < right && top < bottom && !pop.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+  })
+  assert.equal(covered, false)
+  await app.getByRole('menuitem', { name: '删掉这一列' }).click()
+  assert.deepEqual(await app.locator('th').allTextContents(), ['任务', '状态'])
+})
+
 test('S-2, A-17: quotes inside cells preserve the rest of the table, including negative statuses', async t => {
   const it = await start(t)
   await it.paste({ data: { 'text/plain': '型号\t状态\n屏幕 15"\t未完成\n"甲\n乙"\t未通过\n键盘\t已完成' } })

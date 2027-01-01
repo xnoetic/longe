@@ -59,7 +59,7 @@ function tableBody(card) {
     h('tbody', null, card.rows.slice(0, SHOWN.rows).map((row, at) => h('tr', null, row.slice(0, SHOWN.cols).map((text, col) => cell('td', text, at, col))))))),
   partly(SHOWN.rows, card.rows.length, '行'), partly(SHOWN.cols, card.cols.length, '列'),
   !card.locked && h('div', { class: 'addRow' }, h('button', { type: 'button', class: 'quiet', 'data-key': 'addRow', on: { click: () => { if (addRow(card)) editCell(card, card.rows.length - 1, 0) } } }, icon('plus'), '加一行'),
-    h('button', { type: 'button', class: 'quiet', 'data-key': 'addCol', on: { click: () => { if (tooMany(card.cols.length, SHOWN.cols, '一张表格', '列')) return; change(() => { card.cols.push(''); card.rows.forEach(row => row.push('')); card.w = Math.min(MAX_W, card.w + 120) }); editCell(card, -1, card.cols.length - 1) } } }, icon('plus'), '加一列'))]
+    h('button', { type: 'button', class: 'quiet', 'data-key': 'addCol', on: { click: () => appendColumn(card) } }, icon('plus'), '加一列'))]
 }
 
 function tooMany(now, most, what, unit) {
@@ -70,6 +70,21 @@ function addRow(card) {
   if (tooMany(card.rows.length, SHOWN.rows, '一张表格', '行')) return false
   change(() => card.rows.push(card.cols.map(() => '')))
   return true
+}
+
+function appendColumn(card) {
+  if (tooMany(card.cols.length, SHOWN.cols, '一张表格', '列')) return
+  change(() => {
+    card.cols.push('')
+    card.rows.forEach(row => row.push(''))
+    // R-13、A-14。只用表格右边的空地，挨着别的卡片时在原宽度里分列。
+    const extra = { x: card.x + card.w, y: card.y, w: Math.min(120, MAX_W - card.w), h: boxOf(card).h }
+    for (const other of app.board.cards) {
+      if (other !== card && overlaps(extra, boxOf(other), 8)) extra.w = Math.max(0, other.x - extra.x - 8)
+    }
+    card.w += extra.w
+  })
+  editCell(card, -1, card.cols.length - 1)
 }
 
 const readCell = (card, row, col) => row < 0 ? card.cols[col] : card.rows[row][col]
