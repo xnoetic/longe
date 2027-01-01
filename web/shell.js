@@ -42,8 +42,8 @@ const declarations = { patches:'配置补丁', replaces:'替换内置组件', as
 const repairReasons = { OUTDATED_MANIFEST:'清单写法过时', BAD_SIGNATURE:'签名不受信', UNSUPPORTED_PERMISSION:'试验接口已正式发布或取消' }
 // T-28, T-29. How one dependency stands, and why another application stops this one (R-6 code table).
 const situations = { present:'已启用', absent:'未安装', disabled:'已停用', repair:'需修复', pending:'待核对',
-  version:'在用版本不在范围内', developer:'靠开发者模式安装的应用', self:'不能依赖自己' }
-const blockers = { enabled:'启用中', range:'不接受这个版本', developer:'不能依赖靠开发者模式安装的应用' }
+  version:'在用版本不在范围内', self:'不能依赖自己' }
+const blockers = { enabled:'启用中', range:'不接受这个版本' }
 // R-6. Refusals the page explains before any confirmation. Others keep their one sentence.
 const explained = new Set(['UNSUPPORTED_DECLARATION','INCOMPATIBLE','DATA_VERSION_CHANGED','OUTDATED_MANIFEST',
   'DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE','NETWORK_LOOPBACK_NOT_ALLOWED','NETWORK_RECONFIRM','ACCOUNT_RECONFIRM'])
@@ -57,7 +57,7 @@ const exportable = app => app.files || canExport(app.installation)
 const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, errors = {}, filter = 'installed', current = 'library', active
 // Explicit window lifecycle ('booting' | 'launching' | 'ready' | 'ended') and
-// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'switchingDeveloper' | 'wiring').
+// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'wiring').
 let windowPhase = 'booting', mutationPhase = 'idle'
 const isBusy = () => mutationPhase !== 'idle'
 // R-5, S-4/S-7, R-10. Single authoritative state per application key for pending operations:
@@ -102,7 +102,7 @@ async function api(path, body, raw = false, started = null) {
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
     redirect:'error', headers, cache:'no-store',
-    signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
+    signal:started ? null : AbortSignal.timeout(['picker','pack/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
       ['usage','actions','worker/retry'].includes(path) ? 50000 : 15000) }
   if (body !== undefined) {
@@ -943,11 +943,9 @@ function optimisticPreferences(patch) {
     next.deskPassed = [...preferences.deskPassed.slice(-59), patch.deskPass]
   applyPreferences(next)
 }
-// S-19..S-24, R-22..R-24. Developer mode is the owner's switch in this trusted page. No application
-// page, Agent or lg can turn it on or off or pack: the Host takes only this UI client, after the
-// one confirmation below. The mode persists across restarts until the owner closes it here.
-let developer = { enabled:false, closing:false, relying:[], fingerprint:null }
-let loopbackAllowlist = { developerMode:false, origins:[] }
+// R-22, R-24, R-61. The Host checks the current profile. Its first local package creates a key.
+let packing = { available:false, fingerprint:null }
+let loopbackAllowlist = { origins:[] }
 let accountsState = { readable:true, vaultAvailable:true, revision:0, groups:[], pendingLogins:[] }
 function notifyPagesAccountChanged() {
   for (const p of pages) {
@@ -1004,14 +1002,14 @@ async function readLoopback() {
 async function setLoopbackOrigin(origin, allowed) {
   const view = await api('network/loopback', { origin, allowed })
   if (Array.isArray(view?.origins)) loopbackAllowlist = view
-  changes.postMessage('developer')
+  changes.postMessage('loopback')
   settingsPage.sync({ reason:'state' })
   return loopbackAllowlist
 }
-async function readDeveloper() {
+async function readPacking() {
   try {
-    const [dev] = await Promise.all([api('developer'), readLoopback()])
-    applyDeveloper(dev)
+    const view = await api('pack')
+    if (typeof view?.available === 'boolean') packing = view
   } catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
 }
 let remoteSettingsRef = null
@@ -1024,141 +1022,46 @@ const remote = createRemoteController({
   },
   onChange: () => changes.postMessage('remote')
 })
-function applyDeveloper(view) {
-  if (typeof view?.enabled !== 'boolean') return
-  developer = view
-  renderDeveloper()
-  // D-67. Settings embeds 应用管理 too; it shows the same mode from the same state.
-  settingsPage.sync({reason:'state'})
+// Keep a single entry point next to the install actions, in the empty state or the list.
+function renderPacking() {
+  const pack = el('pack')
+  const actions = el('empty').hidden ? el('addActions') : el('empty').querySelector('.bundleActions')
+  if (pack.parentNode !== actions) actions.prepend(pack)
+  pack.hidden = !packing.available || snapshot?.view === 'diagnostics'
+  pack.disabled = isBusy() || storage.paused
+  const settingsPack = el('settingsPack')
+  if (settingsPack) settingsPack.disabled = pack.disabled
 }
-const developerHint = () => developer.enabled ? '关闭时，靠开发者模式安装的应用会一并停用。' :
-  '供应用作者在正式发布前，在自己的机器上测试。'
-// S-19. Words, not a borrowed icon, in the top bar and on the management page while the mode is on.
-function renderDeveloper() {
-  const on = developer.enabled
-  el('developerBadge').hidden = el('devStrip').hidden = !on
-  el('developerSwitch').setAttribute('aria-checked',String(on))
-  el('developerSwitch').disabled = el('pack').disabled = isBusy() || storage.paused
-  el('developerHint').textContent = developerHint()
-}
-// D-64 second point. Cancel, Esc and a click on the backdrop all leave it closed.
-function openDeveloper() {
-  if (isBusy() || connection.ended) return
-  const relaxed = node('ul',null,'points')
-  for (const item of ['信任本机开发密钥签的包','试用试验接口','重装同一版本']) relaxed.append(node('li',item))
-  modal('打开开发者模式？',[node('p','打开后放宽三项：'),relaxed,
-    node('p','另外可以打包。清单准入、能力和隔离都不放宽。'),
-    node('p','重启后仍保持打开，直到在应用管理里关闭。')],
-  [button('取消',close,'secondary'),button('打开开发者模式',() => switchDeveloper(true),'primary')])
-}
-// R-23 (D-64 sixth point). List what the close disables first. An application with an unresolved
-// result blocks the close; it is named, with its own 「核对」.
-async function closeDeveloper() {
-  if (isBusy() || connection.ended) return
-  const held = document.activeElement === el('developerSwitch')
-  mutationPhase = 'switchingDeveloper'
-  renderDeveloper()
-  let view
-  try {
-    view = await api('developer')
-  } finally {
-    if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
-    renderDeveloper()
-    // The switch was disabled for the read, which drops its focus.
-    if (held && document.activeElement === document.body) el('developerSwitch').focus({preventScroll:true})
-  }
-  if (connection.ended) return
-  applyDeveloper(view)
-  if (!view.enabled) return
-  const blocked = view.relying.filter(item => {
-    const app = snapshot.applications.find(entry => entry.key === item.key)
-    return app && waiting(app)
-  })
-  if (blocked.length) return closingBlocked(blocked)
-  const content = [node('p','关闭后不再放宽这三项，也不能打包。')]
-  if (view.relying.length) content.push(node('p','下列靠开发者模式安装的应用会随之停用：'),
-    names(view.relying),node('p','停用后已保存的内容仍可导出。再打开开发者模式，它们也不会自动启用。'))
-  modal('关闭开发者模式？',content,
-    [button('取消',close,'secondary'),button('关闭开发者模式',() => switchDeveloper(false),'primary')])
-}
-function closingBlocked(items) {
-  const list = node('ul',null,'relations')
-  for (const item of items) {
-    const line = node('li',null,'relation')
-    line.append(node('div',item.name,'relationBody'))
-    const app = snapshot.applications.find(entry => entry.key === item.key)
-    if (app) {
-      const check = button(isCheckingOp(app.key) ? '核对中' : '核对',() => { close(); return query(app.key) },'secondary')
-      check.setAttribute('aria-label','核对'+app.name)
-      check.disabled = isCheckingOp(app.key)
-      line.append(check)
-    }
-    list.append(line)
-  }
-  modal('关闭开发者模式？',[node('p','下列应用的操作结果待核对，核对后才能关闭：'),list],
-    [button('取消',close,'secondary')])
-}
-function names(items) {
-  const list = node('ul',null,'points')
-  for (const item of items) list.append(node('li',item.name))
-  return list
-}
-async function switchDeveloper(on) {
-  if (isBusy() || connection.ended) return
-  mutationPhase = 'switchingDeveloper'
-  el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
-  let blocked = null
-  try {
-    applyDeveloper(await api('developer',{ enabled:on,confirmed:true }))
-    el('modal').close()
-    notice(on ? '已打开开发者模式。' : '已关闭开发者模式。')
-    changes.postMessage('developer')
-    if (!on) changes.postMessage('changed')
-  } catch (e) {
-    el('modal').close()
-    if (e.code === 'PENDING' && Array.isArray(e.info)) blocked = e.info
-    else report(e)
-  } finally {
-    if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
-    el('dismiss').disabled = false
-    renderDeveloper()
-    await refresh()
-  }
-  if (blocked && !connection.ended) closingBlocked(blocked)
-}
-// One code path for every switch that shows this mode, here and in Settings → 应用管理.
-const toggleDeveloper = () => Promise.resolve(developer.enabled ? closeDeveloper() : openDeveloper()).catch(report)
-el('developerSwitch').onclick = toggleDeveloper
 // S-23, R-24. The system's own folder dialog, then the Host decides and signs with the local key.
 // A refusal lists every reason and signs nothing; a packed folder goes straight to the review.
 async function packFolder() {
-  if (isBusy() || !developer.enabled || connection.ended) return
+  if (isBusy() || !packing.available || connection.ended) return
+  if (storage.paused) return report(failure('STORAGE_PAUSED'))
   mutationPhase = 'packing'
   notice()
-  renderDeveloper()
+  renderPacking()
   let folder = '', packed = null, refusal = null
   try {
-    folder = (await api('developer/folder',{})).folder || ''
-    if (folder) packed = await api('developer/pack',{ folder })
+    folder = (await api('pack/folder',{})).folder || ''
+    if (folder) packed = await api('pack',{ folder })
   } catch (e) {
     if (e.code === 'UNAUTHORIZED') throw e
     refusal = e
   } finally {
     if (mutationPhase === 'packing') mutationPhase = 'idle'
-    renderDeveloper()
+    renderPacking()
   }
   if (connection.ended) return
-  if (refusal?.code === 'DENIED' && refusal.info?.developerMode === false) return readDeveloper()
   if (!refusal && !packed) return
-  // The first packing creates the local development key; its fingerprint reads 「本机开发者」 from now on.
-  await readDeveloper()
+  // Even when a dependency blocks installation, a successful signing may have created the key.
+  if (!packing.fingerprint && !packed) await readPacking()
   if (connection.ended) return
   if (refusal) {
     // A folder that passed and was signed can still be refused by the install preview that follows.
     // That is the refusal a chosen file would get (R-16..R-21), not a packing one.
     const later = previewOnly.has(refusal.code)
     return modal(later ? '无法添加应用' : '无法打包',explanation(refusal.code,refusal.info,
-      { context:later ? 'preview' : 'pack',subject:{ fingerprint:developer.fingerprint } }),
+      { context:later ? 'preview' : 'pack',subject:{ fingerprint:packing.fingerprint } }),
     [button('取消',close,'secondary'),button('重新选择',() => { close(); return packFolder() },'primary')])
   }
   if (outstanding().has(packed.preview.key)) return report(failure('PENDING'))
@@ -1208,7 +1111,8 @@ const deskband = createDeskband({
     activate(page)
     page.port?.postMessage({ selection:{ action:'open',session } })
   },
-  choose:() => choose(null), pack:() => packFolder().catch(report), packable:() => developer.enabled, openMode:() => openDeveloper(),
+  choose:() => choose(null), pack:() => packFolder().catch(report), packable:() => packing.available && !storage.paused,
+  networkList,
   // 应用管理里已经是完整的一份，案头让开，同一屏不列两遍。
   managing:() => current === 'library',
   showing:app => active?.key === app.key && !active.expired ? 'main' :
@@ -1487,14 +1391,13 @@ const settingsPage=createSettingsPage({
   isWaiting:waiting,
   isActiveEntry:activeEntry,
   offeredAction:offered,
-  // M4. The same marks, refusals, developer mode and packing as the main 应用管理 (R-13..R-24).
+  // M4. The same dependency hints, refusals and packing as the main 应用管理 (R-13..R-24).
   refusedAction:refused,
   explainAppOffer:(app,offer)=>explainOffer(app,offer),
   wiringContent:options=>wirings.content(options),
   appMarks:app=>marks(app),
   canExportApp:app=>exportable(app),
-  developerState:()=>developer,
-  developerHint,
+  packable:()=>packing.available,
   loopbackState:()=>loopbackAllowlist,
   setLoopbackOrigin:(origin,allowed)=>setLoopbackOrigin(origin,allowed),
   accountsState:()=>accountsState,
@@ -1512,7 +1415,6 @@ const settingsPage=createSettingsPage({
   remoteState:()=>remote.getState(),
   remoteSection:args=>remote.renderSection(args),
   isBusy:()=>isBusy(),
-  toggleDeveloper:()=>toggleDeveloper(),
   packFolder:()=>packFolder().catch(report),
   pendingActionButton:app=>canReconfirm(app.key)?reconfirmButton(app):checkButton(app),
   openApp:app=>openApp(app).catch(report),
@@ -1634,8 +1536,8 @@ function draw() {
   el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
   el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
   el('first').disabled = el('add').disabled = lockTriggers
-  renderDeveloper()
   el('empty').hidden = !empty
+  renderPacking()
   el('previous').hidden = !snapshot.previousContent
   el('filters').hidden = !apps.length
   const archives=snapshot.histories || []
@@ -1824,12 +1726,6 @@ function detail(app,note) {
   // T-54, R-40. Its page still opens. Only what the background program does is out of reach.
   const worker = appWorkers.note(app)
   if (worker) facts.push(worker)
-  // T-37. An application installed through developer mode says so here as on its row.
-  if (app.developer) {
-    const line = node('div',null,'tags')
-    line.append(node('span','开发者模式','tag'))
-    facts.push(line)
-  }
   // R-13, R-25. A startup re-check names why the application needs repair.
   const reason = s.state === 'repair' && !app.problem ? repairReasons[s.diagnostic] : null
   facts.push(rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
@@ -1934,10 +1830,9 @@ function explainOffer(app,offer) {
 function repairingDependencies(app) {
   return app.installation.state === 'active' ? (app.dependencies || []).filter(item => item.status === 'repair') : []
 }
-// T-32, T-37. Marks beside the name on a row. Text always, an icon for the hint.
+// T-32. Marks beside the name on a row. Text always, an icon for the hint.
 function marks(app) {
   const out = []
-  if (app.developer) out.push(node('span','开发者模式','tag'))
   const held = appWorkers.flag(app)
   if (held) out.push(held)
   const repairing = repairingDependencies(app)
@@ -1968,9 +1863,9 @@ function group(label,content) {
   box.append(node('summary',label),content)
   return box
 }
-// T-34. The local development key always reads 「本机开发者」; another installed publisher by its name.
+// T-34. Resolve a local publisher by the profile key, never by the contents of a file.
 function publisherOf(fingerprint) {
-  if (fingerprint && fingerprint === developer.fingerprint) return node('span','本机开发者')
+  if (fingerprint && fingerprint === packing.fingerprint) return node('span','本机打包')
   const owner = snapshot?.applications.find(app => app.installation.fingerprint === fingerprint && app.installation.publisher)
   if (owner) return node('span',owner.installation.publisher)
   const short = node('span',String(fingerprint).slice(0,12)+'…','mono')
@@ -2041,7 +1936,7 @@ function networkList(destinations) {
     const body = node('div',null,'relationBody')
     const head = node('div',null,'relationName')
     head.append(node('span',dest.origin,'mono'),node('span',dest.id,'tag'))
-    if (isLoopbackOriginText(dest.origin)) head.append(node('span','开发者回环','tag'))
+    if (isLoopbackOriginText(dest.origin)) head.append(node('span','本机地址','tag'))
     const meta = node('div',null,'relationMeta')
     meta.append('路径前缀 ',node('span',(dest.paths || []).join('、'),'mono'),
       ' · 方法 ',node('span',(dest.methods || []).join('、'),'mono'))
@@ -2097,7 +1992,7 @@ function accountsList(slots, destinations = []) {
     const body = node('div',null,'relationBody')
     const head = node('div',null,'relationName')
     head.append(node('span',issuer,'mono'),node('span',slot.id,'tag'),node('span','clientId: ' + slot.clientId,'tag'))
-    if (isLoopbackOriginText(issuer)) head.append(node('span','开发者回环','tag'))
+    if (isLoopbackOriginText(issuer)) head.append(node('span','本机地址','tag'))
     const meta = node('div',null,'relationMeta')
     meta.append('目的地 ',node('span',slot.destination + (audience ? ' (' + audience + ')' : ''),'mono'),
       ' · 范围 ',node('span',(slot.scopes || []).join('、'),'mono'),
@@ -2193,7 +2088,7 @@ function explanation(code,info,{ context,subject } = {}) {
       for (const origin of info) list.append(node('li',origin,'mono'))
       out.push(list)
     }
-    out.push(node('p','如需给本机假服务放行，请在「设置 → 应用管理 → 开发者模式」中逐个允许该回环来源。'))
+    out.push(node('p','只有本机打包的应用能用本机地址。请在「设置 → 应用管理 → 本机地址」逐个允许。'))
   } else if (code === 'NETWORK_RECONFIRM' && info) {
     out.push(networkWideningNote(info))
   } else if (code === 'ACCOUNT_RECONFIRM' && info) {
@@ -2235,7 +2130,7 @@ async function preview(file,subject = null) {
   if (!file || isBusy() || connection.ended) return
   mutationPhase = 'previewing'
   notice()
-  renderDeveloper()
+  renderPacking()
   // Keep #first/#add/#bundled enabled while previewing so Chromium preserves focus for <dialog> return-focus;
   // re-entry is already blocked by isBusy().
   try {
@@ -2252,14 +2147,14 @@ async function preview(file,subject = null) {
   } catch (e) {
     if (connection.ended) return
     // 05-ui, 添加应用. Each refusal is explained item by item and never offers a confirmation. An untrusted
-    // signature or a package that is not Longe's keeps its single sentence (D-64 second point).
+    // signature or a package that is not Longe's keeps its single sentence (R-11).
     const known = subject ?? snapshot.applications.find(app => app.key === expectedKey)?.installation
     modal('无法添加应用',explanation(e.code,e.info,{ context:'preview',subject:known }),[button('取消',close,'secondary'),
       button('重新选择',() => { close(); choose(expectedKey) },'primary')])
   } finally {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
     el('first').disabled = el('add').disabled = el('firstBundled').disabled = el('bundled').disabled = storage.paused
-    renderDeveloper()
+    renderPacking()
     renderPending()
   }
 }
@@ -2267,11 +2162,18 @@ async function preview(file,subject = null) {
 // without the confirmation below; a dependency that is not present leaves no confirmation at all.
 function showReview(review,bundle,source,note) {
   const app = review.application, text = actionNames[review.action]
+  // R-22. Only the Host identifies the profile's signer, including a first pack made from the shelf.
+  const local = review.signer === 'local'
+  if (local && packing.fingerprint !== review.fingerprint) {
+    packing.fingerprint = review.fingerprint
+    changes.postMessage('packing')
+  }
+  const trust = local ? '这份是在这台电脑上打包的，没有别人核过里面的内容。' : '签名验证通过。请核对这份安装包。'
   const deps = review.dependencies || []
   // D-93, D-95. Never installed yet: its first trial failed. Recorded as a restore, and it takes over like an install.
   const retry = review.action === 'restore' && review.generation === 0
   const facts = [...(note ? [node('p',note,'note')] : []),
-    node('p',(retry ? '「'+app.name+'」上次没有装成，这次等于重新安装。' : '')+'签名验证通过。请核对这份本机安装包。'),
+    node('p',(retry ? '「'+app.name+'」上次没有装成，这次等于重新安装。' : '')+trust),
     rows([['发布者',review.publisher],['发布者指纹',review.fingerprint,true],
       ['版本',review.currentVersion && review.action !== 'replace' ? review.currentVersion+' → '+app.version : app.version],
       ['来源',source],['声明能力',permissions(app.capabilities)],
@@ -2742,7 +2644,7 @@ async function reviewAgain(bundle,name,source) {
     modal('无法添加应用',explanation(e.code,e.info,{ context:'preview' }),[button('取消',close,'secondary')])
   } finally {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
-    renderDeveloper()
+    renderPacking()
     renderPending()
   }
 }
@@ -3536,7 +3438,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
 // strictly verifying package ID + publisher fingerprint ownership; never opens spoofed apps.
 function liveReferenceRegistry() {
   return createStandardRegistry({
-    dengxiaPublisherFingerprint: developer.enabled && developer.fingerprint ? developer.fingerprint : ''
+    dengxiaPublisherFingerprint: packing.fingerprint || ''
   })
 }
 function deliverReference(target,reference) {
@@ -4750,7 +4652,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   windowPhase = home ? 'launching' : 'booting'
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper(),readAccounts(),remote.refresh()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readPacking(),readLoopback(),readAccounts(),remote.refresh()])
     if (connection.ended) return
     // R-61. This isolated Host has never held a profile lease. A damaged
     // existing profile has view=diagnostics and retains the recovery UI.
@@ -4820,7 +4722,7 @@ el('first').onclick = el('add').onclick = () => addApplication()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (isBusy() || storage.paused || connection.ended) return
   mutationPhase = 'previewing'
-  renderDeveloper()
+  renderPacking()
   let available = null
   try {
     if (snapshot?.home?.action==='prepare') {
@@ -4834,12 +4736,12 @@ el('bundled').onclick = el('firstBundled').onclick = async () => {
     if (!available.length) throw failure('UNAVAILABLE')
   } catch(e) {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
-    renderDeveloper()
+    renderPacking()
     report(e)
     return
   }
   if (mutationPhase === 'previewing') mutationPhase = 'idle'
-  renderDeveloper()
+  renderPacking()
   if (connection.ended) return
   expectedKey=null
   const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
@@ -4892,7 +4794,8 @@ if (!isDetachedWindow) {
     if (event.data?.type === 'saved') { deskband.saved(event.data.key);return }
     if (event.data?.type === 'desk' && event.data.name === 'agents') { window.focus();deskband.addAgent().catch(report);return }
     if (event.data==='preferences') { readPreferences();return }
-    if (event.data==='developer') { readDeveloper().catch(report);return }
+    if (event.data==='packing') { readPacking().catch(report);return }
+    if (event.data==='loopback') { readLoopback().then(() => settingsPage.sync({reason:'state'})).catch(report);return }
     if (event.data==='rail') { readRail();return }
     if (event.data==='railGroups') { readRailGroups();return }
     if (event.data==='remote') { remote.refresh().catch(report);return }

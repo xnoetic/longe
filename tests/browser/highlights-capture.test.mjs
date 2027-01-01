@@ -166,13 +166,11 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   if (!st.applications.some(a => a.key === shiyeEntry.key)) await installBundle(shiyeEntry.bundle)
   const shiyeKey = shiyeEntry.key
 
-  // Enable Developer Mode, pack Dengxia reader (initializes local dev signing key if needed), & allow mock loopback origin.
-  await trusted(page, '/api/developer', { enabled: true, confirmed: true })
+  // R-24, R-77. Allow this exact origin before packing the local reader.
   await trusted(page, '/api/network/loopback', { origin: mock.origin, allowed: true })
   const readerPkgPath = packMockReader(dir, mock.origin, env)
-  const devInfo = await trusted(page, '/api/developer')
-  assert.ok(devInfo.enabled && devInfo.fingerprint, `developer mode must be active with fingerprint, got: ${JSON.stringify(devInfo)}`)
-  const devFp = devInfo.fingerprint
+  const { available, fingerprint: localFingerprint } = await trusted(page, '/api/pack')
+  assert.ok(available && localFingerprint, 'The local package must use the current profile’s key')
 
   await page.locator('#file').setInputFiles(readerPkgPath)
   const modal = page.locator('#modal')
@@ -225,8 +223,8 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   const confirmText = await modal.innerText()
   assert.ok(confirmText.includes('灯下里新划的线和写的笔记会自动写进拾页'),
     `Confirmation modal must explicitly state auto-capture copy; got: ${confirmText}`)
-  assert.ok(confirmText.includes('本机开发者'), 'Confirmation modal must list caller publisher')
-  assert.ok(confirmText.includes(devFp), 'Confirmation modal must list caller publisher fingerprint')
+  assert.ok(confirmText.includes('本机打包'), 'Confirmation modal must list caller publisher')
+  assert.ok(confirmText.includes(localFingerprint), 'Confirmation modal must list caller publisher fingerprint')
   assert.ok(confirmText.includes('不会发给模型') && confirmText.includes('不会自动写入记忆') && confirmText.includes('读不到拾页里的任何内容'),
     'Confirmation modal must state automation & read-isolation redlines')
   await page.screenshot({ path: join(report, 'highlights-wiring-confirm-light.png') })

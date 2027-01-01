@@ -234,7 +234,7 @@ test('M15 #333 / Workbench one-click note capture into Shiye, sourceKey grouping
   const entryUrl = readFileSync(env.LONGE_TEST_FILE, 'utf8')
   const homeUrl = entryUrl.includes('?') ? entryUrl + '&home=1' : entryUrl + '?home=1'
   await page.goto(entryUrl)
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)

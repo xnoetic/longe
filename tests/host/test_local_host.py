@@ -114,23 +114,7 @@ class LocalHost(unittest.TestCase):
                                                             headers=headers)["session"]
         return headers
 
-    # R-22, R-47. On in a profile that never chose. Locally signed packages need it on, and only the
-    # management UI switches it back on, after its own confirmation.
-    def developer(self):
-        if not self.request("/api/developer")["enabled"]:
-            mode = self.request("/api/developer", {"enabled": True, "confirmed": True}, auth=False, headers=self.ui())
-            self.assertTrue(mode["enabled"])
-
-    # R-47, D-101. On without a record of any choice. The owner closes it once in the management UI.
-    def closed(self):
-        self.assertTrue(self.request("/api/developer")["enabled"])
-        self.assertFalse((self.home / "developer-mode.json").exists())
-        mode = self.request("/api/developer", {"enabled": False, "confirmed": True}, auth=False, headers=self.ui())
-        self.assertFalse(mode["enabled"])
-        self.assertTrue((self.home / "developer-mode.json").exists())
-
     def samples(self):
-        self.developer()
         result = self.command("./lg", "data", "seed", "--write")["result"]
         self.assertEqual(result["installed"], 0)
         self.assertEqual(len(result["files"]), 2)
@@ -138,7 +122,6 @@ class LocalHost(unittest.TestCase):
         return [read_json(Path(f)) for f in result["files"]]
 
     def next_package(self, version, *, entry=None, scopes=None):
-        self.developer()
         src = self.home.parent / ("app-" + version)
         out = self.home.parent / (version + ".longe")
         shutil.copytree(self.root / "tests/applications/notebook", src)
@@ -490,50 +473,36 @@ class LocalHost(unittest.TestCase):
             self.assertFalse(out.exists())
         self.assertEqual([i["key"] for i in self.state()["applications"]], [key])
 
-    def test_r22_r24_developer_mode_belongs_to_the_management_ui(self):
+    def test_r22_r24_pack_belongs_to_the_management_ui(self):
+        # A-49, A-53. A clean profile requires no switch. The launcher CLI cannot invoke the UI picker or sign route.
         self.start()
-        self.closed()
         src = self.root / "tests/applications/notebook"
-        out = self.home.parent / "closed.longe"
-        # M4-16, R-24. With the mode off, lg packs nothing and creates no key.
-        self.assertEqual(self.command("./lg", "pack", str(src), str(out), "--write", expected=1)["code"], "DENIED")
-        self.assertFalse(out.exists())
+        out = self.home.parent / "signed.longe"
+        self.assertTrue(self.request("/api/pack")["available"])
+        self.assertFalse((self.home / "developer-mode.json").exists())
+        self.assertEqual(self.request("/api/pack/folder", {}, 403)["code"], "DENIED")
+        self.assertEqual(self.request("/api/pack", {"folder": str(src)}, 403)["code"], "DENIED")
         self.assertFalse((self.home / "local-author.pk8").exists())
-        # Only the management UI switches the mode, and only after its confirmation.
-        self.assertEqual(self.request("/api/developer", {"enabled": True, "confirmed": True}, 403)["code"], "DENIED")
         ui = self.ui()
-        self.request("/api/developer", {"enabled": True, "confirmed": False}, 400, auth=False, headers=ui)
-        self.assertFalse(self.request("/api/developer")["enabled"])
-        self.assertEqual(self.request("/api/developer/pack", {"folder": str(src)}, 403)["code"], "DENIED")
-        self.developer()
         # The management page and lg pack sign with the same local key.
-        packed = self.request("/api/developer/pack", {"folder": str(src)}, auth=False, headers=ui)
+        packed = self.request("/api/pack", {"folder": str(src)}, auth=False, headers=ui)
         self.command("./lg", "pack", str(src), str(out), "--write")
         preview = self.request("/api/preview", read_json(out))
         self.assertEqual((packed["preview"]["key"], packed["preview"]["fingerprint"], packed["preview"]["signer"]),
                          (preview["key"], preview["fingerprint"], "local"))
-        self.assertEqual(self.request("/api/developer")["fingerprint"], preview["fingerprint"])
+        self.assertEqual(self.request("/api/pack")["fingerprint"], preview["fingerprint"])
         self.assertEqual(stat.S_IMODE((self.home / "local-author.pk8").stat().st_mode), 0o600)
         key = self.install(read_json(out))
-        self.assertTrue(next(a for a in self.state()["applications"] if a["key"] == key)["developer"])
-        # Closing the mode disables what relied on it; reopening does not bring it back.
-        self.request("/api/developer", {"enabled": False, "confirmed": True}, auth=False, headers=ui)
-        self.assertEqual(next(a for a in self.state()["applications"] if a["key"] == key)["installation"]["state"],
-                         "disabled")
-        self.developer()
-        self.assertEqual(next(a for a in self.state()["applications"] if a["key"] == key)["installation"]["state"],
-                         "disabled")
-        why = self.command("./lg", "why", "enable", self.app(key)["id"])["result"]
-        self.assertEqual((why["allowed"], why["code"]), (True, "OK"))
+        app = next(a for a in self.state()["applications"] if a["key"] == key)
+        self.assertEqual(app["installation"]["publisher"], "本机打包")
+        self.assertNotIn("developer", app)
+        self.assertFalse((self.home / "developer-mode.json").exists())
 
     def test_m4_seed_reproduces_dependency_and_refusal_samples(self):
         self.start()
-        self.closed()
-        self.assertEqual(self.command("./lg", "data", "seed", "m4", "--write", expected=1)["code"], "DENIED")
-        self.developer()
         seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]
         self.addCleanup(shutil.rmtree, seeded["folder"], True)
-        self.assertEqual(seeded["publisher"], self.request("/api/developer")["fingerprint"])
+        self.assertEqual(seeded["publisher"], self.request("/api/pack")["fingerprint"])
         package = {p["name"]: read_json(Path(p["file"])) for p in seeded["packages"]}
         # S-15. Tasks waits for notes; then both install.
         unmet = self.request("/api/preview", package["tasks-needs-notes"], 409)
@@ -559,7 +528,6 @@ class LocalHost(unittest.TestCase):
     # Host R-6, R-31 to R-36, S-28 to S-35. The demo samples, and what lg why call says about each state.
     def test_m4_wired_samples_and_why_a_call_is_refused(self):
         self.start()
-        self.developer()
         why = lambda *names: self.command("./lg", "why", "call", *names)["result"]
         self.assertEqual((why()["allowed"], why()["code"]), (False, "INTERFACE_NOT_DECLARED"))
         seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]

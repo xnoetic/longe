@@ -346,8 +346,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   const wbKey = wbEntry.key
   const shiyeKey = shiyeEntry.key
 
-  // Allow mock loopback origin in Developer Mode (required for LONGE_DEV_ORIGIN_MAP transport rewrite).
-  await trusted(page, '/api/developer', { enabled: true, confirmed: true })
+  // Allow mock loopback origin in Settings (required for LONGE_DEV_ORIGIN_MAP transport rewrite).
   await trusted(page, '/api/network/loopback', { origin: mock.origin, allowed: true })
 
   // Install `ai.dengxia.reader` through real install modal!

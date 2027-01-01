@@ -251,9 +251,6 @@
 .deskNote { margin:0;font-size:var(--text-sm);color:var(--muted);text-wrap:pretty }
 .shelfDone { flex:none;font-size:var(--text-xs);color:var(--muted) }
 .shelfOwn { display:flex;margin-bottom:4px;flex-wrap:wrap;gap:8px }
-.shelfClosed { display:flex;margin-top:12px;align-items:center;gap:12px }
-.shelfClosed>p { flex:1;margin:0 }
-.shelfClosed>button { flex:none }
 #body .deskFacts { display:block;margin:0 }
 .deskFacts>div { padding:10px 0;border-bottom:1px solid var(--line) }
 .deskFacts>div:last-child { border:0 }

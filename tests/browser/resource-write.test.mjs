@@ -144,7 +144,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)

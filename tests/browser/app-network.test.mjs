@@ -18,6 +18,7 @@ const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLA
 function startMockServer() {
   return new Promise(resolve => {
     const requests = []
+    const held = Promise.withResolvers()
     const server = http.createServer((req, res) => {
       const chunks = []
       req.on('data', c => chunks.push(c))
@@ -25,6 +26,11 @@ function startMockServer() {
         const body = Buffer.concat(chunks).toString('utf8')
         requests.push({ method: req.method, url: req.url, headers: { ...req.headers }, body })
         const url = new URL(req.url || '/', 'http://127.0.0.1')
+        if (url.pathname === '/open/v1/hold') {
+          // A-126. Keep this request in flight until the owner revokes this exact origin.
+          held.resolve()
+          return
+        }
         if (url.pathname === '/open/v1/redirect') {
           res.writeHead(302, { Location: '/open/v1/books' })
           res.end()
@@ -57,6 +63,7 @@ function startMockServer() {
         port,
         origin: `http://127.0.0.1:${port}`,
         requests,
+        inFlight: held.promise,
         close: () => new Promise(r => server.close(r))
       })
     })
@@ -71,6 +78,7 @@ const appHtml = version => `<!doctype html>
 <button id="undeclared">UNDECLARED</button>
 <button id="redirect">REDIRECT</button>
 <button id="badUrl">BAD_URL</button>
+<button id="hold">HOLD</button>
 <button id="postV2">POST_V2</button>
 <pre id="out"></pre>
 <script>
@@ -90,6 +98,7 @@ document.getElementById('badPath').onclick = () => run('mock', { path: '/open/v1
 document.getElementById('undeclared').onclick = () => run('other', { path: '/open/v1/books', method: 'GET' })
 document.getElementById('redirect').onclick = () => run('mock', { path: '/open/v1/redirect', method: 'GET' })
 document.getElementById('badUrl').onclick = () => run('mock', { path: '/open/v1/books', url: 'https://evil.example' })
+document.getElementById('hold').onclick = () => run('mock', { path: '/open/v1/hold', method: 'GET' })
 document.getElementById('postV2').onclick = () => run('mock', { path: '/open/v2/items', method: 'POST', body: '{"v":2}' })
 window.Longe.ready()
 addEventListener('pointermove', () => { out.dataset.felt = '1' }, true)
@@ -150,14 +159,14 @@ test('M15 #330 / browser E2E: loopback allowlist, preview, window.Longe.request,
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
   await page.locator('#library').waitFor()
 
-  // 1. Add mock loopback origin via trusted UI (Settings -> 应用管理 -> 开发者模式 -> 本机假服务回环来源).
+  // 1. Add mock loopback origin via trusted UI (Settings -> 应用管理 -> 本机地址).
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage button[data-tab="apps"]').click()
-  const lbInput = page.locator('[data-setting-id="developer-loopback"] input.spLoopbackInput')
+  const lbInput = page.locator('[data-setting-id="app-loopback"] input.spLoopbackInput')
   await lbInput.waitFor()
   await lbInput.fill(mock.origin)
-  await page.locator('[data-setting-id="developer-loopback"] button', { hasText: '允许' }).click()
-  await page.locator('[data-setting-id="developer-loopback"] .relations', { hasText: mock.origin }).waitFor()
+  await page.locator('[data-setting-id="app-loopback"] button', { hasText: '允许' }).click()
+  await page.locator('[data-setting-id="app-loopback"] .relations', { hasText: mock.origin }).waitFor()
   await page.keyboard.press('Escape')
 
   // Pack v1.0.0 (GET /open/v1/) and widened v1.1.0 (GET/POST /open/v1/, /open/v2/).
@@ -192,7 +201,7 @@ test('M15 #330 / browser E2E: loopback allowlist, preview, window.Longe.request,
   assert.ok(previewText.includes(mock.origin))
   assert.ok(previewText.includes('/open/v1/'))
   assert.ok(previewText.includes('GET'))
-  assert.ok(previewText.includes('开发者回环'))
+  assert.ok(previewText.includes('本机地址'))
   await modal.getByRole('button', { name: '确认安装' }).click()
   await modal.waitFor({ state: 'hidden' })
 
@@ -201,6 +210,7 @@ test('M15 #330 / browser E2E: loopback allowlist, preview, window.Longe.request,
   await modal.waitFor()
   const detailText = await modal.innerText()
   assert.ok(detailText.includes('1 个目的地'))
+  assert.ok(detailText.includes('本机地址'))
   assert.ok(detailText.includes(mock.origin))
   assert.ok(detailText.includes('/open/v1/'))
   await page.locator('#dismiss').click()
@@ -289,6 +299,24 @@ test('M15 #330 / browser E2E: loopback allowlist, preview, window.Longe.request,
   assert.equal(postRes.ok, true)
   assert.equal(postRes.res.status, 200)
   assert.equal(JSON.parse(postRes.res.body).method, 'POST')
+
+  // A-126. Revoke the single address from the real settings page while a request is pending.
+  await frame.locator('#hold').click()
+  await Promise.race([mock.inFlight, new Promise((_, reject) => {
+    setTimeout(() => reject(new Error('The pending request did not reach the local service')), 15000).unref()
+  })])
+  await page.locator('#openSettings').click()
+  await page.locator('#settingsPage button[data-tab="apps"]').click()
+  const allowed = page.locator('[data-setting-id="app-loopback"] .relation', { hasText: mock.origin })
+  await allowed.getByRole('button', { name: '移除 '+mock.origin, exact:true }).click()
+  await allowed.waitFor({ state:'detached' })
+  await page.keyboard.press('Escape')
+  await frame.locator('#out[data-done="1"]').waitFor()
+  const cancelled = JSON.parse(await frame.locator('#out').innerText())
+  assert.deepEqual([cancelled.ok, cancelled.code], [false, 'NETWORK_CANCELLED'])
+  const afterRevocation = mock.requests.length
+  assert.equal((await clickAndRead('ok')).ok, false)
+  assert.equal(mock.requests.length, afterRevocation)
 
   // 6. `./lg why request` against the live Host explains recent requests & refusals.
   const why = run('./lg', 'why', 'request', 'test.net.e2e')

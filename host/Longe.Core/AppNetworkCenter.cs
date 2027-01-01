@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Longe.Core;
 
-// R-77..R-81. Application proxied network requests, developer-mode loopback allowlist,
+// R-77..R-81. Application proxied network requests, per-profile loopback allowlist,
 // per-app rate limiting, in-flight lifecycle/generation cancellation, and sanitized diagnostics.
 public sealed partial class ApplicationCenter
 {
@@ -41,37 +41,37 @@ public sealed partial class ApplicationCenter
         Volatile.Write(ref loopbackOrigins, AppNetworkLoopbackStore.Read(home));
     }
 
+    private readonly SemaphoreSlim loopbackGate = new(1,1);
+
     private string[] CurrentLoopbackOrigins() => Volatile.Read(ref loopbackOrigins);
 
-    /// <summary>R-77. Current developer-mode loopback origin allowlist.</summary>
+    /// <summary>R-77. Current per-profile loopback origin allowlist.</summary>
     public LoopbackAllowlistView LoopbackOriginsState()
     {
         if (unavailable) throw new HostError("READ_ONLY");
-        return new LoopbackAllowlistView(Facts().Mode, CurrentLoopbackOrigins());
+        return new LoopbackAllowlistView(CurrentLoopbackOrigins());
     }
 
     /// <summary>R-77. Trusted UI only. Adds or removes one exact loopback origin.
-    /// Adding requires developer mode on; removing cancels any in-flight requests to that origin.</summary>
+    /// Removing an origin cancels any in-flight requests to that origin.</summary>
     public async Task<LoopbackAllowlistView> SetLoopbackOriginAsync(LoopbackAllowlistChange input)
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
         if (input == null || !AppNetworkPolicy.IsLoopbackOrigin(input.Origin))
             throw new HostError("BAD_INPUT", 400);
         storage?.Require(StorageWork.Change);
-        await modeGate.WaitAsync().ConfigureAwait(false);
+        await loopbackGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var devOn = Facts().Mode;
-            if (input.Allowed && !devOn) throw new HostError("DENIED", 403);
             var existing = CurrentLoopbackOrigins().ToHashSet(StringComparer.Ordinal);
             if (input.Allowed) existing.Add(input.Origin);
             else existing.Remove(input.Origin);
             var updated = AppNetworkLoopbackStore.Write(home, existing, storage);
             Volatile.Write(ref loopbackOrigins, updated);
             if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin);
-            return new LoopbackAllowlistView(devOn, updated);
+            return new LoopbackAllowlistView(updated);
         }
-        finally { modeGate.Release(); }
+        finally { loopbackGate.Release(); }
     }
 
     /// <summary>R-6. Recent sanitized network diagnostics for <c>lg why request</c>.</summary>
@@ -287,7 +287,6 @@ public sealed partial class ApplicationCenter
                 input.Generation,
                 IsWorker: false,
                 IsTrial: false,
-                hostFacts.Mode,
                 lease.Signer,
                 hostFacts.LoopbackOrigins,
                 lease.Network,
@@ -456,7 +455,7 @@ public sealed partial class ApplicationCenter
             if (AppNetworkPolicy.IsLoopbackOrigin(origin))
             {
                 var f = Facts();
-                if (!f.Mode || lease.Signer != Signer.Local || !f.LoopbackOrigins.Contains(origin))
+                if (lease.Signer != Signer.Local || !f.LoopbackOrigins.Contains(origin))
                     return false;
             }
             return true;

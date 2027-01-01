@@ -204,7 +204,7 @@ test('M15-12 / M15-13 (#340) / External publish to Dengxia: login, preflight, tr
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
   await trusted(page, '/api/network/loopback', { origin: mock.origin, allowed: true })
 
   async function installBundle(bundle) {

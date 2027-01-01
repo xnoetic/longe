@@ -41,7 +41,7 @@ export async function press(page,target,x = 4) {
   assert.fail('The application frame never received the pointer')
 }
 
-// A throwaway profile with developer mode on and the M4 samples signed, in one owner window. `extra`: more of the
+// A throwaway profile with locally signed M4 samples, in one owner window. `extra`: more of the
 // environment the Host starts in. `samples:false`: as Longe comes, without either.
 export async function begin(t,{ extra = {},samples = true } = {}) {
   assert.ok(chrome,'The local machine needs a system Chrome or Chromium binary')
@@ -76,8 +76,8 @@ export async function begin(t,{ extra = {},samples = true } = {}) {
   own.page = await own.context.newPage()
   await own.page.goto(readFileSync(env.LONGE_TEST_FILE,'utf8'))
   if (!samples) return own
-  // R-47 (D-101). Already on in a profile that never chose, so lg may sign.
-  await own.page.locator('#developerBadge').waitFor()
+  // R-24. The management page and lg share this temporary profile’s signing key.
+  await own.page.locator('#pack:not([hidden])').waitFor({state:'attached'})
   const seeded = run('./lg','data','seed','m4','--write')
   t.after(() => rmSync(seeded.folder,{ recursive:true,force:true }))
   own.publisher = seeded.publisher

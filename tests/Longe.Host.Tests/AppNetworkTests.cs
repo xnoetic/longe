@@ -31,7 +31,6 @@ public sealed class AppNetworkTests : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()
@@ -130,10 +129,12 @@ public sealed class AppNetworkTests : IDisposable
         ]);
         Assert.Equal("BAD_PACKAGE", Assert.Throws<HostError>(() => center.Inspect(dupIdPkg)).Code);
 
-        // Bundled signer with loopback origin is ALWAYS refused, even when developer mode is on and origin allowlisted.
+        // Bundled signer with loopback origin is ALWAYS refused, even when the origin is allowlisted.
         var lbOrigin = "http://127.0.0.1:17399";
-        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, true));
-        var bundledFacts = new HostFacts(true, Admission.Registered, Admission.Registry) { LoopbackOrigins = [lbOrigin] };
+        var listedLb = MakeApp("lblisted", network: [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]);
+        Assert.Equal("NETWORK_LOOPBACK_NOT_ALLOWED", Assert.Throws<HostError>(() => center.Inspect(listedLb)).Code);
+        Assert.Equal([lbOrigin], (await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, true))).Origins);
+        var bundledFacts = new HostFacts(Admission.Registered, Admission.Registry) { LoopbackOrigins = [lbOrigin] };
         var bundledPkg = new PackageFacts(true, Signer.Bundled, [], false, true, ">=1.0.0 <2.0.0", ["data.read"], [])
         {
             Network = [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]
@@ -147,9 +148,11 @@ public sealed class AppNetworkTests : IDisposable
         Assert.Equal(["http://127.0.0.1:17400"], Assert.IsType<string[]>(lbErr.Detail));
 
         // Local-key package with allowlisted loopback origin is admitted.
-        var listedLb = MakeApp("lblisted", network: [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]);
         var preview = center.Inspect(listedLb);
         Assert.Single(preview.Application.Network!);
+        Assert.Empty((await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, false))).Origins);
+        Assert.Equal("NETWORK_LOOPBACK_NOT_ALLOWED", Assert.Throws<HostError>(() => center.Inspect(listedLb)).Code);
+        Assert.Empty(center.State().Applications);
         Assert.Equal(lbOrigin, preview.Application.Network![0].Origin);
     }
 

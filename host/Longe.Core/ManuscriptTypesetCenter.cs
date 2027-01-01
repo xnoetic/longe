@@ -164,8 +164,7 @@ public sealed partial class ApplicationCenter
     private readonly List<(PersistedManuscriptTypesetConsent Consent, CancellationTokenSource Stop)> typesetFlights = [];
 
     /// <summary>Dev/test-only canonical-origin -> loopback-origin transport rewrite map.
-    /// ALWAYS <see langword="null"/> in production mode (<c>--production</c>); active ONLY when developer mode
-    /// is enabled AND the mapped target is an explicit loopback origin in <c>LoopbackOrigins</c>.
+    /// ALWAYS <see langword="null"/> in production mode (<c>--production</c>); active ONLY when the mapped target is an explicit loopback origin in <c>LoopbackOrigins</c>.
     /// All consent bindings, audiences, and ledgers stay keyed to canonical HTTPS origins.</summary>
     internal IReadOnlyDictionary<string, string>? DevOriginMap { get; init; }
 
@@ -198,7 +197,7 @@ public sealed partial class ApplicationCenter
         var map = DevOriginMap;
         if (map == null || !map.TryGetValue(canonicalOrigin, out var target)) return null;
         var hostFacts = Facts();
-        if (!hostFacts.Mode || !AppNetworkPolicy.IsLoopbackOrigin(target)) return null;
+        if (!AppNetworkPolicy.IsLoopbackOrigin(target)) return null;
         return hostFacts.LoopbackOrigins.Contains(target, StringComparer.Ordinal) ? target : null;
     }
 

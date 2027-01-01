@@ -131,10 +131,9 @@ namespace Longe.Host.Tests;
 // route: POST /api/picker
 // route: GET /api/receipt/{key}/{requestId}
 // route: POST /api/preview
-// route: GET /api/developer
-// route: POST /api/developer
-// route: POST /api/developer/folder
-// route: POST /api/developer/pack
+// route: GET /api/pack
+// route: POST /api/pack/folder
+// route: POST /api/pack
 // route: POST /api/trial
 // route: POST /api/actions
 // route: POST /api/void
@@ -289,7 +288,7 @@ public sealed class RouteContractTests : IDisposable
         "/api/references/resolve" => "Explicit References",
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
         "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",
-        var p when p.StartsWith("/api/developer", StringComparison.Ordinal) => "Developer Mode (R-22..R-24)",
+        var p when p.StartsWith("/api/pack", StringComparison.Ordinal) => "Local packaging (R-22..R-24)",
         var p when p.StartsWith("/api/views", StringComparison.Ordinal) => "System Views (S-10)",
         var p when p.StartsWith("/api/accounts", StringComparison.Ordinal) => "Remote Accounts (R-82..R-86)",
         var p when p.StartsWith("/api/network", StringComparison.Ordinal) => "App Network (R-77..R-81)",

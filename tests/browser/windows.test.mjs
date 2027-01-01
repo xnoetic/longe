@@ -440,8 +440,8 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await page.locator('#first').waitFor()
   const mainWin = await windowInfo(page)
 
-  // R-47 (A-49, D-101). A profile that never chose starts with developer mode on, so lg may sign.
-  await page.locator('#developerBadge').waitFor()
+  // S-19, R-24. A writable profile is ready for local packaging.
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
   // Install two signed apps: 随记 (notes) and 待办 (tasks).
   const [notesPkg, tasksPkg] = run('./lg', 'data', 'seed', '--write').files
@@ -481,9 +481,10 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   const notesPopWin = await windowInfo(notesPop)
   assert.notEqual(notesPopWin.windowId, mainWin.windowId)
   assert.equal(await popFrame.locator('textarea').inputValue(), '主窗初稿')
-  // S-19 (D-64 eighth point). The separate window's top bar says, in words, that developer mode is on.
-  await notesPop.locator('#detachedDeveloper').filter({ hasText: '开发者模式' }).waitFor()
-  await shot(notesPop, 'detached-developer')
+  // A-49. The independent window uses its normal title without a profile-mode label.
+  await notesPop.locator('#detachedBar').waitFor()
+  assert.doesNotMatch(await notesPop.locator('#detachedBar').textContent(), /开发者模式/)
+  await shot(notesPop, 'detached-local-pack')
 
   // Save from the detached window, then verify the shell never persisted user text into browser storage.
   const secretDraft = '独立窗口保存的正文'

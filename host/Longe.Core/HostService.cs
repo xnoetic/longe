@@ -108,8 +108,8 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         if (candidate == null || candidate.Owner != source.Identity)
             return Block("BAD_PACKAGE");
         // R-22 (versionGate). Newer is an upgrade. The same version with other content is a reinstall
-        // of the same version, only while developer mode is on. Anything else conflicts.
-        if (action is "upgrade" or "replace" && (installed == null || DeveloperMode.VersionGate(source.Facts().Mode,
+        // of the same version. Anything else conflicts.
+        if (action is "upgrade" or "replace" && (installed == null || LocalPackage.VersionGate(
                 installed.Semantic,candidate.Semantic,candidate.Digest == installed.Digest) != action))
             return Block("VERSION_CONFLICT");
         // R-15. Upgrade, same-version reinstall and restore keep the data version of the content.
@@ -183,16 +183,14 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         lock (gate)
         {
             var r = Snapshot();
-            if (r == null) return new DependencyNode(source.Identity,"unknown",false,default,[],false);
+            if (r == null) return new DependencyNode(source.Identity,"unknown",false,default,[]);
             var installed = Installed(r);
             var deps = (installed?.Requires ?? []).ToList();
-            var dev = installed?.ReliesOnMode ?? false;
             if (r.Pending is { } pending)
             {
                 deps.AddRange(Requirements(pending.Requires).Where(d => !deps.Contains(d)));
-                dev |= pending.Dev;
             }
-            return new DependencyNode(source.Identity,r.State,r.Pending != null,installed?.Semantic ?? default,deps,dev);
+            return new DependencyNode(source.Identity,r.State,r.Pending != null,installed?.Semantic ?? default,deps);
         }
     }
 
@@ -289,14 +287,14 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         }
     }
 
-    // R-48. The verified package on record, enabled or not, with developer mode on or closed. Reading it runs nothing.
+    // R-48. The verified package on record, enabled or not. Reading it runs nothing.
     internal VerifiedPackage OnRecord()
     {
         lock (gate)
         {
             var r = Required();
             if (r.State is not ("active" or "disabled")) throw new HostError("NO_APP");
-            return Recorded(r,source.Look) ?? throw new HostError("READ_ONLY");
+            return Recorded(r,source.Verify) ?? throw new HostError("READ_ONLY");
         }
     }
 

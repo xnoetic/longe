@@ -379,7 +379,14 @@ public sealed partial class CenterScenarios
             var draft = DevelopmentProfile.Load<Draft>(Path.Combine(home,"applications",key),DevelopmentProfile.Draft,1 << 20);
             var pending = new Intent(done with { Phase="draining",Code="PENDING",Revision=before.Revision },"active",
                 Registry.HashCopy(before.Active),VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(draft,DevelopmentProfile.Json)));
-            DevelopmentProfile.Store(Path.Combine(home,"applications",key),DevelopmentProfile.Registry,before with { Pending=pending });
+            var slot = Path.Combine(home,"applications",key);
+            DevelopmentProfile.Store(slot,DevelopmentProfile.Registry,before with { Pending=pending });
+            // R-5, R-22. A pre-D-131 unresolved operation carried an extra "dev" field. Read the
+            // original wire shape here, without depending on its compatibility member in the reader.
+            var file = Path.Combine(slot,DevelopmentProfile.Registry);
+            var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            legacy["pending"]!["dev"] = true;
+            File.WriteAllText(file,legacy.ToJsonString());
         }
         host = await Open();
         center = host.Center;
