@@ -62,9 +62,6 @@ async function managed(page,action){
 async function reinstall(page){
   await page.locator('#bundled').click()
   const modal=page.locator('#modal[open]')
-  await modal.waitFor()
-  const pick=modal.getByRole('button',{name:'重新安装'+appName,exact:true})
-  if(await pick.isVisible().catch(()=>false)) await pick.click()
   await modal.getByText(/安装「Agent 工作台」/).waitFor()
   assert.match(await modal.innerText(),/签名验证通过/)
   assert.match(await modal.innerText(),/按确认范围连接模型/)

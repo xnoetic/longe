@@ -23,6 +23,10 @@
 
 - [382-calendar-draft-loss.md](382-calendar-draft-loss.md) — 记闪念或版本过期后的刷新覆盖了未保存的日志草稿（PR #382）
 
+### 思维白板
+
+- [378-whiteboard-lost-boards.md](378-whiteboard-lost-boards.md) — 长白板读不回来，示例随后盖掉了它（PR #378）
+
 ### 案头
 
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）

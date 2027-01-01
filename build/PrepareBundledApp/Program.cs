@@ -20,14 +20,15 @@ using Longe.PluginArtifacts;
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye" or "calendar","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye" or "calendar","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
 if (which is null or "calendar") await CalendarAsync();
+if (which is null or "whiteboard") await WhiteboardAsync();
 
 async Task WorkbenchAsync()
 {
@@ -88,6 +89,17 @@ async Task CalendarAsync()
     string[] wanted = ["Longe.AppWorker.dll","Longe.Calendar.Worker.dll"];
     await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","controls.js","calendar.js"],
         file,archive,"apps/retired-calendar-identities.json",project,wanted);
+}
+
+// D-128. The whiteboard: one page made of small modules that share one function scope, and its background program.
+async Task WhiteboardAsync()
+{
+    const string file = "apps/whiteboard-catalog.json", archive = "apps/whiteboard-program.zip";
+    const string project = "runtime/app-worker/Longe.Whiteboard.Worker/Longe.Whiteboard.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Whiteboard.Worker.dll"];
+    await WorkerBundledAsync("whiteboard","apps/whiteboard",["whiteboard.css","dom.js","markdown.js","board.js","office.js","store.js",
+        "cards.js","canvas.js","panels.js","whiteboard.js"],
+        file,archive,"apps/retired-whiteboard-identities.json",project,wanted);
 }
 
 static string WrapFragmentSanitizer(string esmSource)

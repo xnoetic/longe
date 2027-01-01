@@ -644,6 +644,18 @@ def browser():
     run(["python3","-B","build/check-results.py","skills.xml"])
     if len(list(ET.parse(output("skills.xml")).iter("testcase"))) < 6:
         raise ValueError("Missing skill library checks in real pages")
+    # semantics/whiteboard F-1 to F-3 (D-128). The signed whiteboard in the product's own Host: long boards, two windows
+    # and a save that fails. Then its page without a Host, so that single calls can be held back, and what it shows of
+    # Office files and web pages. One browser at a time.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "whiteboard.xml"),"tests/browser/whiteboard.test.mjs",
+         "tests/browser/whiteboard-page.test.mjs","tests/browser/whiteboard-files.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","whiteboard.xml"])
+    if len(list(ET.parse(output("whiteboard.xml")).iter("testcase"))) < 33:
+        raise ValueError("Missing whiteboard checks in real pages")
+    for image in ("whiteboard-light", "whiteboard-dark"):
+        output(image + ".png")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",
