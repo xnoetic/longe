@@ -90,6 +90,10 @@ public sealed record ForkSessionRequest(
     long? ThroughSeq = null,
     string? Title = null);
 
+public sealed record StopTurnRequest(
+    string? TaskId = null,
+    string? RunId = null);
+
 public sealed record CompactSessionRequest(
     string? SummaryText = null);
 
@@ -1449,9 +1453,21 @@ public sealed class WorkerSessionService(
         }
     }
 
+    public Task<ServiceOutcome<object>> StopTurnAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        CancellationToken ct = default) =>
+        StopTurnAsync(principal, sessionId, expectedTaskId: null, expectedRunId: null, ct);
+
+    /// <summary>
+    /// R-16 §4 (#401): Task/run-bound stop. When <paramref name="expectedTaskId"/> or <paramref name="expectedRunId"/>
+    /// is provided, a stale stop targeting an older run NEVER stops a newer active turn on the same session.
+    /// </summary>
     public async Task<ServiceOutcome<object>> StopTurnAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
+        string? expectedTaskId,
+        string? expectedRunId,
         CancellationToken ct = default)
     {
         var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionStop, ct).ConfigureAwait(false);
@@ -1460,6 +1476,49 @@ public sealed class WorkerSessionService(
 
         if (!activeTurns.TryGetValue(sessionId, out var handle))
             return ServiceOutcome<object>.Ok(new { sessionId, stopped = false, status = "idle" });
+
+        // R-16 §4: Check exact task/run binding using Lean-verified AgUiProtocolDecisions.StepRun semantics.
+        if (!string.IsNullOrWhiteSpace(expectedTaskId))
+        {
+            var matched = string.Equals(handle.TaskId, expectedTaskId.Trim(), StringComparison.Ordinal);
+            var (_, applied) = AgUiProtocolDecisions.StepRun(
+                AgUiRunPhase.Running(1),
+                AgUiRunEvent.StopRequest(matched ? 1 : 2, authorized: true));
+            if (!applied)
+            {
+                return ServiceOutcome<object>.Ok(new
+                {
+                    sessionId,
+                    stopped = false,
+                    status = "task_mismatch",
+                    requestedTaskId = expectedTaskId.Trim(),
+                    activeTaskId = handle.TaskId
+                });
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedRunId))
+        {
+            var trimmedRun = expectedRunId.Trim();
+            var expectedTurnReqId = AgUiCanonicalFingerprint.ToTurnRequestId(trimmedRun);
+            var expectedResumeReqId = AgUiCanonicalFingerprint.ToResumeRequestId(trimmedRun);
+            var matched = string.Equals(handle.RequestId, expectedTurnReqId, StringComparison.Ordinal) ||
+                          string.Equals(handle.RequestId, expectedResumeReqId, StringComparison.Ordinal);
+            var (_, applied) = AgUiProtocolDecisions.StepRun(
+                AgUiRunPhase.Running(1),
+                AgUiRunEvent.StopRequest(matched ? 1 : 2, authorized: true));
+            if (!applied)
+            {
+                return ServiceOutcome<object>.Ok(new
+                {
+                    sessionId,
+                    stopped = false,
+                    status = "run_mismatch",
+                    requestedRunId = trimmedRun,
+                    activeTaskId = handle.TaskId
+                });
+            }
+        }
 
         handle.StopReason = "explicit_stop";
         await handle.StopCts.CancelAsync().ConfigureAwait(false);

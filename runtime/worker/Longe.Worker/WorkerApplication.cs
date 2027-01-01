@@ -224,7 +224,7 @@ public static class WorkerApplication
 
     private static void MapDataPlaneEndpoints(IEndpointRouteBuilder app)
     {
-        // M17 (#400, R-15..R-17): Optional AG-UI 1.0 read-only protocol entry (default disabled -> 503 AGUI_DISABLED).
+        // M17 (#400, #401, R-15..R-17): Optional AG-UI 1.0 read-only protocol entry (default disabled -> 503 AGUI_DISABLED).
         app.MapPost("/v1/ag-ui", async (
             HttpContext ctx,
             WorkerTokenAuthenticator auth,
@@ -232,6 +232,28 @@ public static class WorkerApplication
             CancellationToken ct) =>
         {
             await agUi.HandleRunAsync(ctx, auth, ct).ConfigureAwait(false);
+        });
+
+        app.MapGet("/v1/ag-ui/runs/{threadId}/{runId}", async (
+            HttpContext ctx,
+            string threadId,
+            string runId,
+            WorkerTokenAuthenticator auth,
+            WorkerAgUiService agUi,
+            CancellationToken ct) =>
+        {
+            await agUi.HandleGetRunReceiptAsync(ctx, threadId, runId, auth, ct).ConfigureAwait(false);
+        });
+
+        app.MapPost("/v1/ag-ui/runs/{threadId}/{runId}/stop", async (
+            HttpContext ctx,
+            string threadId,
+            string runId,
+            WorkerTokenAuthenticator auth,
+            WorkerAgUiService agUi,
+            CancellationToken ct) =>
+        {
+            await agUi.HandleStopRunAsync(ctx, threadId, runId, auth, ct).ConfigureAwait(false);
         });
 
         // Sessions
@@ -329,7 +351,24 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionStop, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            return ToHttpResult(await sessions.StopTurnAsync(a.Principal!, id, ct).ConfigureAwait(false));
+
+            StopTurnRequest? body = null;
+            if (ctx.Request.ContentLength is > 0 || !string.IsNullOrWhiteSpace(ctx.Request.ContentType))
+            {
+                try
+                {
+                    body = await JsonSerializer.DeserializeAsync<StopTurnRequest>(
+                        ctx.Request.Body,
+                        new JsonSerializerOptions(CoreDigest.Json) { PropertyNameCaseInsensitive = true },
+                        ct).ConfigureAwait(false);
+                }
+                catch (JsonException)
+                {
+                    body = null;
+                }
+            }
+
+            return ToHttpResult(await sessions.StopTurnAsync(a.Principal!, id, body?.TaskId, body?.RunId, ct).ConfigureAwait(false));
         });
 
         app.MapPost("/v1/sessions/{id}/fork", async (
