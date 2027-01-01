@@ -150,19 +150,12 @@ export function createLayout(onSide,onPages,onPersist) {
       isDefault: isDefault()
     }
   }
-  function arrange() {
-    if (root.classList.contains('detachedWindow')) return
-    const width = document.documentElement.clientWidth, height = window.innerHeight
-    stack = width < 760
-    const shown = side && !focus
-    // A narrow window borrows the navigation space without erasing the last desktop sizes.
-    overlay = stack || (shown && width < 940)
-    const wasDrawer = drawer
-    const drawerHadFocus = wasDrawer && rail.contains(document.activeElement)
-    if (!overlay || focus) drawer = false
-    const nav = !focus && (overlay ? drawer : pref.rail)
-    const railShown = nav && !overlay, sideShown = shown && !stack
-    const minNav = 184, minSide = 304, minMain = 392
+  const minNav = 184, minSide = 304, minMain = 392
+  // D-124. Use the same geometry to lay out a split and to check one that is still opening.
+  function columns(width,shown) {
+    const stack = width < 760
+    const overlay = stack || (shown && width < 940)
+    const railShown = !focus && !overlay && pref.rail, sideShown = shown && !stack
     // Constrain both against the actual opposite pane, including after a viewport shrink.
     const capNav = Math.min(376,width-minMain-(sideShown?minSide:0))
     const nw = railShown ? clamp(pref.navWidth ?? (hasWorkbench ? 280:224),minNav,capNav) : 0
@@ -173,8 +166,20 @@ export function createLayout(onSide,onPages,onPersist) {
     const half = Math.round(stage/2)
     const autoSide = hasWorkbench ? Math.min(half,stage-600) : half
     const sw = sideShown ? clamp(pref.sideWidth ?? autoSide,minSide,maxSide) : 0
-    lastMainWidth = stack ? width : Math.max(0,width-nw-sw)
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
+    return {stack,overlay,railShown,nw,sw,maxNav,maxSide,mainWidth:Math.max(0,stage-sw)}
+  }
+  function arrange() {
+    if (root.classList.contains('detachedWindow')) return
+    const shown = side && !focus, height = window.innerHeight
+    const layout = columns(document.documentElement.clientWidth,shown)
+    const {nw,sw,maxNav,maxSide,railShown} = layout
+    stack = layout.stack
+    overlay = layout.overlay
+    lastMainWidth = layout.mainWidth
+    const drawerHadFocus = drawer && rail.contains(document.activeElement)
+    if (!overlay || focus) drawer = false
+    const nav = railShown || drawer
     const minHeight = Math.min(200,Math.floor(height*.4))
     const maxHeight = Math.max(minHeight,Math.min(720,Math.floor(height*.64),height-272))
     const sh = stack && shown ? clamp(pref.sideHeight,minHeight,maxHeight) : 0
@@ -347,7 +352,9 @@ export function createLayout(onSide,onPages,onPersist) {
     },
     get side() { return side },
     get stack() { return stack },
-    get mainWidth() { return lastMainWidth },
+    mainWidth({previewSplit = false} = {}) {
+      return previewSplit && !side && !focus ? columns(document.documentElement.clientWidth,true).mainWidth : lastMainWidth
+    },
     get tabs() { return pref.tabs },
     get focus() { return focus },
     getState,

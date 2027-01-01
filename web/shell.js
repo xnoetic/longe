@@ -856,7 +856,7 @@ const rightPanel=createRightPanel({
     }
     homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
   },
-  mainWidth:() => workspace.mainWidth, exitSide,
+  mainWidth:workspace.mainWidth, exitSide,
   onLayoutChange() { syncWorkbenchChrome() },
   onPersistWidth(next) { saveLayout({rightPanelWidth:next}) }
 })
@@ -3060,8 +3060,9 @@ function focusSide(pulse = false) {
   sidePulseTimer = setTimeout(() => head.classList.remove('sidePulse'), 600)
 }
 function exitSide() {
-  if (!workspace.side && !companion) return
+  // A newer user choice also cancels an in-flight first open, before a pane exists.
   sideRequest++
+  if (!workspace.side && !companion) return
   companion = null
   workspace.showSide(false)
   renderPages()

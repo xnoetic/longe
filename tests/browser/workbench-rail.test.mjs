@@ -356,8 +356,31 @@ test('D-124 / resize and switch split panes without covering the composer or los
     await page.getByRole('menuitem',{name:'技能库',exact:true}).click()
     await page.locator('#sideHead').waitFor()
   }
-  await page.locator('#openProjectPanel').click()
-  await page.locator('#projectPanel').waitFor()
+  // D-124. Let a later choice win even while a document is still opening in the Host.
+  const opening = new URL('/api/open/*',page.url()).href
+  async function delayOpen(start,chooseInstead) {
+    const pending = Promise.withResolvers()
+    await page.route(opening,async route=>{
+      await pending.promise
+      await route.continue()
+    },{times:1})
+    const requested = page.waitForRequest(opening)
+    try {
+      await start()
+      await requested
+      await chooseInstead()
+    } finally { pending.resolve() }
+    const response = await (await requested).response()
+    assert.equal(response.status(),200)
+    await response.finished()
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+  }
+  await delayOpen(async()=>{
+    await split.click()
+    await page.getByRole('menuitem',{name:'技能库',exact:true}).click()
+  },()=>page.locator('#openProjectPanel').click())
+  assert.ok(await page.locator('#projectPanel').isVisible(),'opening a document late displaced the project panel')
+  assert.equal(await page.locator('#sideHead').isVisible(),false)
   await openSide()
   // At 1440px (280 nav + 560 side -> 600 main < 640, preserving D-37 landscape >= 600px), opening side auto-collapses project panel.
   assert.equal(await page.locator('#projectPanel').isVisible(),false)
@@ -390,22 +413,10 @@ test('D-124 / resize and switch split panes without covering the composer or los
   const sideWidth = () => page.locator('#sideHead').evaluate(el=>el.offsetWidth)
   const sideFrame = await page.locator('.appPane[data-slot=side] iframe').elementHandle()
   // A late response from 更换 must yield to the user's subsequent tab selection.
-  const pending = Promise.withResolvers()
-  const opening = new URL('/api/open/*',page.url()).href
-  await page.route(opening,async route=>{
-    await pending.promise
-    await route.continue()
-  },{times:1})
-  const requested = page.waitForRequest(opening)
-  try {
+  await delayOpen(async()=>{
     await page.locator('#pickSide').click()
     await page.getByRole('menuitem',{name:'拾页笔记',exact:true}).click()
-    await requested
-    await page.locator('#opened .inSide .placeName').click()
-  } finally { pending.resolve() }
-  const response = await (await requested).response()
-  assert.equal(response.status(),200)
-  await response.finished()
+  },()=>page.locator('#opened .inSide .placeName').click())
   await resize(1560)
   assert.ok(await page.locator('#projectPanel').isVisible())
   await resize(1559)

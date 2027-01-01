@@ -126,7 +126,7 @@ export function createRightPanel({
   }
 
   // D-124. Geometry comes from the same layout pass as the two page widths.
-  const needsOverlay = () => mainWidth() < 640
+  const needsOverlay = options => mainWidth(options) < 640
   const sideConflict = () => layout.classList.contains('show-side') && needsOverlay()
   function clampWidth(next) {
     const stageWidth = Math.max(320, mainWidth())
@@ -194,7 +194,7 @@ export function createRightPanel({
   function setOpen(next, focusTarget = null) {
     if (next && (!homeActive || !available)) return
     // An explicit request to open the project panel takes precedence over the split.
-    if (next && sideConflict()) exitSide()
+    if (next && !isOpenPanel() && needsOverlay({previewSplit:true})) exitSide()
     changeOpen(next)
     place()
     render()
