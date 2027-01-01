@@ -66,8 +66,7 @@ internal static class GeneratedUiTools
         }
         else
         {
-            var names=new JsonArray();
-            foreach (var sample in Samples.Value.EnumerateObject()) names.Add(JsonValue.Create(sample.Name));
+            var names=new JsonArray(Samples.Value.EnumerateObject().Select(sample=>(JsonNode)JsonValue.Create(sample.Name)!).ToArray());
             properties["example"]=new JsonObject { ["type"]="string", ["enum"]=names,
                 ["description"]="可选。同时取一份相近的样例，例如 loan 月供、moving 清单、compare 套餐、schedule 日程。" };
         }
