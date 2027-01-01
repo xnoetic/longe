@@ -134,8 +134,8 @@
         "Longe.Skill.Worker"
       ],
       "tests": {
-        "Longe.Skill.Library.Local.Tests": 68,
-        "Longe.Skill.Worker.Tests": 12
+        "Longe.Skill.Library.Local.Tests": 77,
+        "Longe.Skill.Worker.Tests": 29
       },
       "skips": []
     },
@@ -1748,8 +1748,8 @@
     },
     "src/Longe.Skill.Library.Local/LocalSkillDiscovery.cs": {
       "upstream": "9a0c660541578aa982782441f9c597ab85c610d9021d51ee2652fa2a38f1276c",
-      "reason": "本机发现只留绝对路径的根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突（D-78）。ExplicitRootTests 覆盖；发现时填上文档声明的名称和没列出来的原因种类（技能库 R-1）",
-      "local": "7290547f2e236eff8d4831296fadc9cce3d9fe590801a35fae7a4b82ef9b8dcb"
+      "reason": "本机发现只留绝对路径的根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突（D-78）。ExplicitRootTests 覆盖；发现时填上文档声明的名称和没列出来的原因种类（技能库 R-1）。#389 R-9、R-11、R-13。分辨多处安装及共用目录，记录文档原始字节的摘要，审查时只提供声明和统计。",
+      "local": "09424e2ce6dfcd0d2d3303922ad34cb524965cfa8a312ff7e96adb6f2afc16b4"
     },
     "src/Longe.Skill.Library.Local/LocalSkillExports.cs": {
       "upstream": "d201c8d6be7bb0638a431f6b1b24c9513685ff0e681c93c30c8209ccc3ee8f8c",
@@ -1758,8 +1758,8 @@
     },
     "src/Longe.Skill.Library.Local/LocalSkillLibrary.cs": {
       "upstream": "393154c08f01ea322d7d22cdc03616edee2f9e9e86deb6d3ee3faf48296e8d8e",
-      "reason": "#122：库目录只收宿主显式传入的绝对路径，相对路径会跟着进程的当前工作目录走，一律拒绝；空白旧实现已拒绝。ExplicitRootTests 覆盖；给技能库应用加四处，旧方法的行为不变：收进来时核对用户看过的摘要、可以同时启用；移出和恢复；清掉登记里不再引用的旧内容（没有登记或读不了登记时什么都不删）；来源没变而存着的坏了时重新存一份（技能库 R-1、R-3，D-100）。LibraryApplicationTests 覆盖",
-      "local": "8120d9762475103e42ce364c91cba9ffa5582a67eb6e026aa67d2f4dfe293242"
+      "reason": "#122：库目录只收宿主显式传入的绝对路径，相对路径会跟着进程的当前工作目录走，一律拒绝；空白旧实现已拒绝。ExplicitRootTests 覆盖；给技能库应用加四处，旧方法的行为不变：收进来时核对用户看过的摘要、可以同时启用；移出和恢复；清掉登记里不再引用的旧内容（没有登记或读不了登记时什么都不删）；来源没变而存着的坏了时重新存一份（技能库 R-1、R-3，D-100）。LibraryApplicationTests 覆盖。#389 R-10、R-13。保存用户确认的工作台草稿，提供只读的本机审查清单。",
+      "local": "07ce6e7557e50b86b0966279701a5e017c3bb0c0a3ce5961c0e021b2899e3580"
     },
     "src/Longe.Skill.Library.Local/Longe.Skill.Library.Local.csproj": {
       "upstream": "ae0061f654d6abda158c6fc04d919ebbe39d9fb9810f7e5b461721e3b7a58b84"
@@ -1775,16 +1775,16 @@
     },
     "src/Longe.Skill.Library/ISkillLibrary.cs": {
       "upstream": "a4439dc7c2ef4c2a2fa5c8226b7f759c568bbdfc6c4009790ea1c198a0aead9b",
-      "reason": "只加不改：登记多一个「已移出」标记，旧登记读出来是没有移出（技能库 T-9、R-3）",
-      "local": "ceeee3688b1d7e9d882f8f834d5b08d2e6572438946cac8e70b5a9c57ee43813"
+      "reason": "只加不改：登记多一个「已移出」标记，旧登记读出来是没有移出（技能库 T-9、R-3）。#389 R-10。增加工作台草稿来源，用内容摘要标识没有外部目录的技能。",
+      "local": "4a833833e96475fcc912c558921525556f26597934917b7277f86bbd90bcc4a6"
     },
     "src/Longe.Skill.Library/Longe.Skill.Library.csproj": {
       "upstream": "146bd230f00ed9c6092a5d4ab0ebd40848c44834a41add873f47eb144e5b706f"
     },
     "src/Longe.Skill.Library/SkillDiscovery.cs": {
       "upstream": "6915a7fb3aa30d3e15fb089236611e917b50b821af3ae0f4e3e81ed580436d12",
-      "reason": "只加不改：发现的技能带上文档声明的名称，没列出来的条目带上原因的种类，界面按种类写说明，不解析文字（技能库 R-1）",
-      "local": "b22b60e91e58b01b4101d1ccf555f3152149f2163a90a8e0f55551aa7cad5b5e"
+      "reason": "只加不改：发现的技能带上文档声明的名称，没列出来的条目带上原因的种类，界面按种类写说明，不解析文字（技能库 R-1）。#389 R-9、R-13。补充安装位置、目录身份、文档摘要与审查线索。",
+      "local": "3d7cf67d2d9267180398a5fc95ad1e8366838e82f654862c6a5571752deca3a3"
     },
     "src/Longe.Skill/Longe.Skill.csproj": {
       "upstream": "3842073a7d809d2f7419c8b563fc425c90e08fbf7a2f275690a673089054a09d",
@@ -2370,7 +2370,9 @@
       "upstream": "93dfcaa9374f2c6eb7b69618f3e8d0b73787a8d50db7880e9b56c4c2555daaf6"
     },
     "tests/Longe.Skill.Library.Local.Tests/LocalSkillDiscoveryTests.cs": {
-      "upstream": "6a78d79780b893759e27414df610c72952d0a82555c1da5d1ec8e203f59e3e39"
+      "upstream": "6a78d79780b893759e27414df610c72952d0a82555c1da5d1ec8e203f59e3e39",
+      "reason": "#389 R-11。验证来源不变时，原始声明或换行发生变化会使旧文档摘要失效。",
+      "local": "ea0b62b97f3652c072c0ac1147544a522f4d290d16052ccb4edd6d381b75fffc"
     },
     "tests/Longe.Skill.Library.Local.Tests/LocalSkillExportsTests.cs": {
       "upstream": "deb90b7951afc84b378454280337c45ed18c37b0bb629426f7016b4a837a97a2"
@@ -2555,20 +2557,20 @@
       "reason": "新增：#122 与技能库 R-1 的反例。库目录、导出记录目录拒绝空白和相对路径，本机发现在主目录不是绝对路径时不留相对的根；换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录"
     },
     "src/Longe.Skill.Worker/Longe.Skill.Worker.csproj": {
-      "sha256": "d4e4d50aaf4d27f68c1ef4ba4fd9b92514f86531f482b869cb7f2b8b8d570b5c",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：技能库的后台程序，只引用技能库引擎和 sdk/AppWorker，不带旧插件外壳和 Cordis；#339 嵌入随附「灯下排版」技能 SKILL.md 资源"
+      "sha256": "25e831878bdc6d0499def33b434a92e0396ad394e6debb4f272b339f4a92c9b1",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：技能库的后台程序，只引用技能库引擎和 sdk/AppWorker，不带旧插件外壳和 Cordis；#339 嵌入随附「灯下排版」技能 SKILL.md 资源。#389 R-10。把 skills-creator 随附技能嵌入工作进程。"
     },
     "src/Longe.Skill.Worker/Program.cs": {
       "sha256": "b1a7d116a1ebf69be2b0d72e1fbe5b363bd3c9b2b2bc3634170eaf0b62691315",
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：清单里的操作怎样落到引擎上，以及给工作台的 list、read"
     },
     "src/Longe.Skill.Worker/Reading.cs": {
-      "sha256": "7bf7a26b34d4dca82ad371e4b9b6392518b81898f7fa192faf4146fb8dd99267",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：按答复的大小上限把正文切成段，摘要短写、说明截短、位置写成 ~ 开头"
+      "sha256": "41899adbe2d8722efe66f414448d603fcfa09989f16779fbe987b57fc4d916eb",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：按答复的大小上限把正文切成段，摘要短写、说明截短、位置写成 ~ 开头。#389 R-10、R-13。复用文件夹导入校验来预览草稿，并区分文档和整份技能的摘要。"
     },
     "src/Longe.Skill.Worker/SkillShelf.cs": {
-      "sha256": "e68a4dd0012623fed6c27db940e1757818edd8fb7ac23f42b88565f84daa3b12",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：一座库的读写和拒收原因的代码；#339 支持只读随附库内技能列表、启停与重名拦截（Skills R-8）"
+      "sha256": "8d69360235854f368b51429fe535cae0609d6d242973f9bf7868755e1846389c",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：一座库的读写和拒收原因的代码；#339 支持只读随附库内技能列表、启停与重名拦截（Skills R-8）。#389 R-9 至 R-13。处理按位置增删、草稿确认与只读查阅，返回准确计数及分批清单。"
     },
     "tests/Longe.Skill.Library.Local.Tests/LibraryApplicationTests.cs": {
       "sha256": "d675db0aceaf415884567ac2ca62be0f2a15526e453e5b7add76fb514cbd2e0f",
@@ -2579,8 +2581,8 @@
       "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：只引用 host/Longe.Core，后台程序只编译、不引用，好核对 Longe 的进程里实际加载了什么"
     },
     "tests/Longe.Skill.Worker.Tests/SkillLibraryTests.cs": {
-      "sha256": "45126d537380254e91cafd4b116fe870355335e3326d0f2f32cd0e993aa8e53c",
-      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：真实的宿主核心、签名包和进程，走一遍技能库的验收样例；#339 补充随附「灯下排版」技能验收用例 A-23/A-24"
+      "sha256": "581393ef0ec37f684ed5baf159f2d5903233461b0360fa427e012259669a6169",
+      "reason": "M8 技能库应用（D-78 第二点、D-72、D-99、D-100）：真实的宿主核心、签名包和进程，走一遍技能库的验收样例；#339 补充随附「灯下排版」技能验收用例 A-23/A-24。#389 R-10。核对新增随附技能与草稿确认前后库内状态，保留原有选择和停用检查。"
     },
     "extensions/longe-plugin-agent-acp/AcpReplayBudget.cs": {
       "sha256": "046039aa627c148ff5aaf0cfe3419fdc6b48cca3db4e5ded70bcd6f0d9082f19",
@@ -2599,12 +2601,36 @@
       "reason": "M7 01 (#231, R-59): unit and live POSIX tests for AcpTurnProcessHarvester, AcpCompactGuard, and dual-budget authorized replay"
     },
     "src/Longe.Skill.Worker/BundledLibrarySkills.cs": {
-      "sha256": "461e27e3d7c83249a86055600c1af06a55200323add6940fb99289c6470b11f0",
-      "reason": "M15-11 (#339 Part 2, Skills R-8 / S-6): 加载嵌入程序集的随附库内技能（如「灯下排版」）并持久化启停状态"
+      "sha256": "58f214066e9bb90063e978598d656d0617ec33a13225c0cd368ba7d07b13357d",
+      "reason": "M15-11 (#339 Part 2, Skills R-8 / S-6): 加载嵌入程序集的随附库内技能（如「灯下排版」）并持久化启停状态。#389 R-10。登记 skills-creator 并按随附技能规则管理启用状态。"
     },
     "src/Longe.Skill.Worker/bundled/dengxia-typeset/SKILL.md": {
       "sha256": "0d9686e96715ea171cee3ef2be3138ed0c1591fb656d1ff4adb423465f48d242",
       "reason": "M15-11 (#339 Part 2, Skills R-8 / S-6): 随附「灯下排版」技能说明，教 Agent 动态读取 /open/v1/format 规则并用差异卡改稿与标出处（含 9c2eec10 对齐 passed: true 字段）"
+    },
+    "src/Longe.Skill.Library.Local/SkillReviewAnalysis.cs": {
+      "sha256": "febbac04830af54555bbe09354d5d00320f37c18df3d24d7c7d1292883c6d524",
+      "reason": "#389 R-13。在本机估算文档长度和重复内容，提取声明缺失与占位提示。"
+    },
+    "src/Longe.Skill.Worker/LocalReferences.cs": {
+      "sha256": "b1cbbe01cea63955572e81741b986d20026f399b6b19608a8de4a2309282a558",
+      "reason": "#389 R-10、R-11、R-13。只读查阅指定版本的本机技能，按用户确认的内容另存草稿。"
+    },
+    "src/Longe.Skill.Worker/SkillLocations.cs": {
+      "sha256": "d0af6f6f4abb81ea9c0bd501c52124c9abc50aeae951e1e8b8c32690c4efb05e",
+      "reason": "#389 R-9。按用户选择的安装位置复制、移到已删除和恢复，拒绝覆盖与误删共用目录。"
+    },
+    "src/Longe.Skill.Worker/bundled/skills-creator/SKILL.md": {
+      "sha256": "bb61827aef86a7f0e5504dea3f1c48879468186523e90ba657f5965da5813567",
+      "reason": "#389 R-10。指导工作台生成独立技能草稿，由用户核对后导入。"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/SkillReviewAnalysisTests.cs": {
+      "sha256": "411c693e33356b82e5cbb5094f25800dc761cf4126ac65b61012ae0cd893faf8",
+      "reason": "#389 R-13。校验代码块、短标签、声明、重复指令和全文估算。"
+    },
+    "tests/Longe.Skill.Worker.Tests/SkillLocationsTests.cs": {
+      "sha256": "fe24e2483723b54cd4092ebb5b48260f24d09a09024f952a597b63e2726e09bd",
+      "reason": "#389 R-9。覆盖复制、同源别名、部分扫描、删除后恢复、版本变化与冲突。"
     }
   },
   "lean": {
