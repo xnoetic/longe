@@ -583,14 +583,18 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     return b
   }
   const commit=(title,method,args,cls='primary')=>button(title,async()=>{
+    const request = typeof args==='function' ? args() : args
     try {
-      await call(method,typeof args==='function'?args():args)
+      await call(method,request)
       finish(true)
     } catch (err) {
       // S-31 / R-7 / D-25: once a write reply is lost, forbid accidental re-submission in this sheet.
-      if (err?.code === 'RESULT_UNKNOWN') {
+      const lostApproval = method === 'decide' && request?.approve === true && err?.code === 'OFFLINE' && err.status == null
+      if (err?.code === 'RESULT_UNKNOWN' || lostApproval) {
         for (const b of footer.querySelectorAll('[data-confirm]')) b.disabled = true
-        const hint = node('p', '写入结果未知，请关闭后按原操作号核对；切勿换号或重试写入。', 'ownerWarning')
+        const hint = node('p', lostApproval
+          ? '尚未收到批准回信。请关闭后核对原操作的状态，不要重复批准。'
+          : '写入结果未知，请关闭后按原操作号核对，切勿换号或重试写入。', 'ownerWarning')
         body.prepend(hint)
       }
       throw err

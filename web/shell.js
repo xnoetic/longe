@@ -10,7 +10,7 @@ import { createRightPanel } from './rightpanel.js'
 import { summarizeUsage } from './usage.js'
 import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
-import { SLOTS, isAllowedSandboxPanelSlot, currentDisplays, buildLayoutEntry, resolveFocusTarget, renderLeaveDialog } from './layout-recovery.js'
+import { SLOTS, isAllowedSandboxPanelSlot, currentDisplays, buildLayoutEntry, resolveFocusTarget, renderLeaveDialog, stopListedTask, applyWindowBounds } from './layout-recovery.js'
 import { backdropClose, closePopup, commandMenu } from './controls.js'
 import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 import { createWiring, relayWiring } from './wiring.js'
@@ -1616,7 +1616,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
+    for (const id of ['desk','openApps','closeMainWindow','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderStorage()
@@ -2454,12 +2454,14 @@ async function scoped(target,payload,data) {
         changes.postMessage('sessions')
       } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
+        target.layoutSelection = { session, workspace: result.workspace || '', folder: result.folder }
         if (target.selected!==session) {
           delete target.pendingDraft
           target.selected=session
           renderNavigation()
           syncChrome()
         }
+        finishLayoutRestore(target)
         wakeAdopt?.()
       }
     }
@@ -4772,6 +4774,10 @@ async function start() {
 }
 let mainPresenceId = null
 let mainLeaveDialog = null
+let mainRegistration = null
+let mainHidden = false
+let checkingMainClose = false
+let leavingMain = false
 let pendingLayoutSession = null
 let layoutWritable = false
 let layoutSaveRev = 0
@@ -4796,9 +4802,14 @@ function sendMainPresenceCloseKeepalive() {
 }
 
 function registerMainPresence() {
-  api('windows/register?kind=main', {})
-    .then(res => { mainPresenceId = res?.windowId || null })
+  if (mainPresenceId || mainRegistration) return
+  mainRegistration = api('windows/register?kind=main', {})
+    .then(res => {
+      mainPresenceId = res?.windowId || null
+      if (mainHidden) sendMainPresenceCloseKeepalive()
+    })
     .catch(() => {})
+    .finally(() => { mainRegistration = null })
 }
 
 function hasMainLeaveWork() {
@@ -4808,18 +4819,40 @@ function hasMainLeaveWork() {
   return hasSessionWork || hasHostPending
 }
 
+// S-11. Selecting a session crosses the app message channel. Do not put its tabs in
+// the workspace that happened to be active before the matching snapshot came back.
 function restoreSessionReference(page) {
-  if (!pendingLayoutSession || !page?.sessions || !page.port) return
   const entry = pendingLayoutSession
-  pendingLayoutSession = null
+  if (!entry || entry.opening || !page?.sessions || !page.port) return
   const match = page.sessions.find(row => row.session === entry.objectId &&
     (row.workspace || '') === entry.workspace && !row.broken && !row.archived && !row.tutorial)
   if (!match) {
+    pendingLayoutSession = null
     el('openApps')?.focus({ preventScroll: true })
     notice('上次的会话已不可用，请重新选择会话或前往应用管理。')
     return
   }
-  page.port.postMessage({ selection: { action: 'open', session: match.session } })
+  entry.opening = true
+  if (page.selected === entry.objectId) finishLayoutRestore(page)
+  else page.port.postMessage({ selection: { action: 'open', session: match.session } })
+}
+
+function finishLayoutRestore(page) {
+  const entry = pendingLayoutSession
+  const selected = page.layoutSelection
+  if (!entry?.opening || !selected || selected.session !== entry.objectId || page.selected !== entry.objectId) return
+  pendingLayoutSession = null
+  if (page.expired || selected.workspace !== entry.workspace ||
+      (entry.workspace && !selected.folder) || workbenchContext()?.workspace !== entry.workspace) {
+    el('openApps')?.focus({ preventScroll: true })
+    notice('上次的工作区不可用，请重新选择目录或前往应用管理。', true)
+    return
+  }
+  if (entry.panel) rightPanel.restoreLayout(entry.panel)
+  if (page !== active || document.querySelector('dialog[open]')) return
+  if (entry.focusTarget === SLOTS.focusManagement) el('openApps')?.focus({ preventScroll: true })
+  else if (entry.focusTarget === SLOTS.focusComposer) page.port.postMessage({ selection: { action: 'compose' } })
+  else if (rightPanel.open) el('projectPanel')?.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true })
 }
 
 async function restoreBundledLayout() {
@@ -4845,15 +4878,10 @@ async function restoreBundledLayout() {
         notice('上次保存的应用当前不可用，已回到应用管理，未恢复旧授权。')
         return res
       }
-      if (mainEntry.objectKind === 'session' && mainEntry.outcome !== 'fallbackFocus' && homePage()) {
-        pendingLayoutSession = mainEntry
+      if (mainEntry.bounds && homePage() && !document.fullscreenElement) applyWindowBounds(mainEntry.bounds)
+      if (mainEntry.objectKind === 'session' && (mainEntry.outcome !== 'fallbackFocus' || mainEntry.reason === 'focus_missing') && homePage()) {
+        pendingLayoutSession = { ...mainEntry, opening: false }
         restoreSessionReference(homePage())
-      }
-      if (mainEntry.panel && rightPanel?.restoreLayout) {
-        const page = homePage()
-        rightPanel.restoreLayout(mainEntry.panel, {
-          terminalAllowed: !!page && !page.expired && !connection.ended && !connection.unavailable
-        })
       }
       if (mainEntry.outcome === 'fallbackFocus') {
         const target = resolveFocusTarget(mainEntry.focusTarget, res.availableFocusTargets || [SLOTS.focusManagement])
@@ -4870,12 +4898,15 @@ async function restoreBundledLayout() {
   }
 }
 
-async function saveMainLayoutSnapshot(unloading = false) {
-  if (!layoutWritable || !token || connection.ended || connection.unavailable || !homePage()) return
+function saveMainLayoutSnapshot() {
+  if (!layoutWritable || pendingLayoutSession || !token || connection.ended || connection.unavailable || !homePage()) return
   const page = homePage()
   const row = page.sessions?.find(r => r.session === page.selected)
   if (!row || row.tutorial || row.archived || row.broken) return
   const ws = row.workspace || ''
+  const panel = rightPanel?.getLayoutState?.() || null
+  const focusTarget = document.activeElement === el('openApps') ? SLOTS.focusManagement
+    : el('projectPanel')?.contains(document.activeElement) && panel?.activeSlot ? panel.activeSlot : SLOTS.focusComposer
   const entry = buildLayoutEntry({
     appIdentity: 'ai.longe.workbench',
     slotId: SLOTS.windowMain,
@@ -4883,34 +4914,41 @@ async function saveMainLayoutSnapshot(unloading = false) {
     objectId: page.selected,
     bounds: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight },
     workspace: ws,
-    focusTarget: SLOTS.focusComposer,
-    panel: rightPanel?.getLayoutState?.() || null
+    focusTarget, panel
   })
   if (!entry) return
   try {
-    const body = { revision: layoutSaveRev, entries: [entry] }
-    if (unloading) {
-      await fetch('/api/layout', {
-        method: 'POST', keepalive: true, credentials: 'omit', redirect: 'error',
-        headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      })
-      return
-    }
-    const saved = await api('layout', body)
-    if (Number.isInteger(saved?.revision)) layoutSaveRev = saved.revision
+    fetch('/api/layout', {
+      method: 'POST', keepalive: true, credentials: 'omit', redirect: 'error',
+      headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: layoutSaveRev, entries: [entry] })
+    }).catch(() => {})
   } catch { /* Non-fatal; layout persistence must never block work. */ }
 }
 
+// D-77. Unregister only on pagehide. Browsers may refuse to close a tab the user opened.
+function closeMainWindow() {
+  leavingMain = true
+  window.close()
+  setTimeout(() => {
+    if (mainHidden) return
+    leavingMain = false
+    notice('请用浏览器的关闭按钮关闭此窗口。')
+  }, 400)
+}
+
 async function requestCloseMainWindow() {
-  if (mainLeaveDialog?.open) return
+  if (mainLeaveDialog?.open || checkingMainClose || leavingMain) return
+  checkingMainClose = true
   try {
+    await mainRegistration
     const page = homePage()
     const selectedRow = page?.sessions?.find(row => row.session === page.selected)
     const workspace = selectedRow?.workspace || ''
     const workspaceName = selectedRow?.alias || selectedRow?.project || ''
     const query = new URLSearchParams({ windowId: mainPresenceId || '', workspace })
     const summary = await api('windows/leave-summary?' + query)
+    if (mainHidden) return
     const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
     if (summary?.isLastWindow && hasItems) {
       mainLeaveDialog = renderLeaveDialog({
@@ -4918,7 +4956,7 @@ async function requestCloseMainWindow() {
         summary,
         onLeave: () => {
           mainLeaveDialog = null
-          saveMainLayoutSnapshot().finally(() => { sendMainPresenceCloseKeepalive(); window.close() })
+          closeMainWindow()
         },
         onStay: () => { mainLeaveDialog = null },
         resolveWorkspaceLabel: ws => (ws && workspace && ws === workspace ? (workspaceName || '当前工作区') : ''),
@@ -4926,30 +4964,35 @@ async function requestCloseMainWindow() {
         onStopTask: async item => {
           const page = homePage()
           if (!page?.lease) throw failure('STALE')
-          const snap = await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'snapshot', input: { session: item.id, after: 0 } })
-          if (!snap?.task || !snap.busy) return '任务已结束'
-          if (snap.phase === 'stopping') return '停止中'
-          await api('service', { key: page.key, generation: page.generation, token: page.lease.token, operation: 'stop', input: { session: item.id, task: snap.task } })
+          const result = await stopListedTask(item, input => api('service', {
+            key: page.key, generation: page.generation, token: page.lease.token, operation: 'stop', input
+          }))
           changes.postMessage('sessions')
-          return '已请求停止'
+          return result
         }
       })
       return
     }
   } catch { /* Never block leaving if summary lookup fails (D-77). */ }
-  await saveMainLayoutSnapshot()
-  sendMainPresenceCloseKeepalive()
-  window.close()
+  finally { checkingMainClose = false }
+  closeMainWindow()
 }
 
 if (!isDetachedWindow) {
-  window.addEventListener('longe:request-close', () => { requestCloseMainWindow() })
+  el('closeMainWindow').onclick = requestCloseMainWindow
+  window.addEventListener('longe:request-close', requestCloseMainWindow)
   window.addEventListener('pagehide', () => {
-    if (mainPresenceId) saveMainLayoutSnapshot(true)
+    mainHidden = true
+    saveMainLayoutSnapshot()
     sendMainPresenceCloseKeepalive()
-  }, { once: true })
+  })
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return
+    mainHidden = leavingMain = false
+    registerMainPresence()
+  })
   window.addEventListener('beforeunload', e => {
-    if (hasMainLeaveWork()) e.preventDefault()
+    if (!leavingMain && hasMainLeaveWork()) e.preventDefault()
   })
 }
 

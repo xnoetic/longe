@@ -3,7 +3,7 @@
 // original-operation-only reconciliation (D-25), D-72 layout safety, and D-77 last-window leave.
 import { brief, userActed } from './storage.js'
 import { relayWiring } from './wiring.js'
-import { clampBoundsToDisplays, currentDisplays, applyWindowBounds, renderLeaveDialog } from './layout-recovery.js'
+import { clampBoundsToDisplays, currentDisplays, applyWindowBounds, renderLeaveDialog, stopListedTask } from './layout-recovery.js'
 const el = id => document.getElementById(id)
 const kindLabels = {
   application: '应用',
@@ -77,6 +77,29 @@ function currentHelpState() {
   return { topic, gap }
 }
 
+// S-31. Snapshots contain at most one page and may omit drafts. Follow the Host's
+// cursor, not the number of visible rows. Stop at the first observed head so an
+// active task cannot keep a refresh spinning. Polls then need just the new tail.
+export function inspectorReader(snapshot) {
+  let through = 0
+  const events = []
+  return async () => {
+    let state = await snapshot(through)
+    const head = state.seq
+    while (true) {
+      if (!Number.isSafeInteger(state.through) || state.through < through || (state.through === through && through < head)) {
+        throw Object.assign(new Error('STALE'), { code: 'STALE' })
+      }
+      for (const entry of state.history || []) {
+        if (Object.hasOwn(eventLabels, entry.item?.kind)) events.push(entry)
+      }
+      through = state.through
+      if (through >= head) return { state, events }
+      state = await snapshot(through)
+    }
+  }
+}
+
 export async function startDetachedWindow({
   viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, getDark, syncTheme, setDark, onUnauthorized
 }) {
@@ -105,10 +128,12 @@ export async function startDetachedWindow({
   let inspectorFlight = null
   let inspectorQueued = false
   let lastInspectorSig = ''
+  let visibleHistory = 240
   let unsubStorage = null
   let presenceId = null
-  let activeReviewKind = null
+  let activeReview = null
   let leaveDialog = null
+  let checkingClose = false
   let lastProjectLabel = ''
   const networkAbort = new AbortController()
   const ownerToken = {}
@@ -238,7 +263,7 @@ export async function startDetachedWindow({
   }
 
   function registerPresence() {
-    api('windows/register?kind=detached', {})
+    return api('windows/register?kind=detached', {})
       .then(res => {
         if (isTerminal() && res?.windowId) {
           presenceId = res.windowId
@@ -249,7 +274,7 @@ export async function startDetachedWindow({
       })
       .catch(() => { /* presence check is best-effort */ })
   }
-  registerPresence()
+  const registration = registerPresence()
   window.addEventListener('resize', ensureVisibleBounds)
 
   onUnauthorized?.(() => revoke('宿主连接已结束。请复制未保存的内容后重新打开。'))
@@ -306,16 +331,23 @@ export async function startDetachedWindow({
     window.close()
   }
 
-  async function requestCloseView() {
-    if (phase === 'closing' || phase === 'closed' || leaveDialog?.open) return
+  async function requestCloseView(reattach = false) {
+    if (phase === 'closing' || phase === 'closed' || leaveDialog?.open || checkingClose) return
     if (phase === 'revoked' || phase === 'failed') return closeAndExit('window_closed', false)
     // D-77 / R-17 / S-32: when closing the LAST open window while tasks are running/pending/unresolved,
     // list them and allow leaving directly (tasks continue and remain inspectable on reopen).
     // Closing a non-last window unsubscribes immediately with zero prompt.
+    checkingClose = true
     try {
+      await registration
       const qs = 'windowId=' + encodeURIComponent(presenceId || '') + '&workspace=' + encodeURIComponent(view?.workspace || '')
       const summary = await api('windows/leave-summary?' + qs)
       if (isTerminal()) return
+      if (reattach) {
+        if (summary?.hasMainWindow) return closeAndExit('reattached', true)
+        showBanner('主窗口已关闭。请先重新打开主窗口，或点「关闭视图」离开。')
+        return
+      }
       const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
       if (summary?.isLastWindow && hasItems) {
         leaveDialog = renderLeaveDialog({
@@ -327,18 +359,21 @@ export async function startDetachedWindow({
           canStop: item => item.id === view?.objectId,
           onStopTask: async item => {
             if (!view || item.id !== view.objectId) throw failure('STALE')
-            const snap = await serviceCall('service', 'snapshot', { session: item.id, after: 0 })
-            if (!snap?.task || !snap.busy) return '任务已结束'
-            if (snap.phase === 'stopping') return '停止中'
-            await serviceCall('service', 'stop', { session: item.id, task: snap.task })
+            const result = await stopListedTask(item, input => serviceCall('service', 'stop', input))
             changes.postMessage('sessions')
-            await renderInspector(true)
-            return '已请求停止'
+            if (view.objectKind === 'tools' || view.objectKind === 'review') await renderInspector(true)
+            return result
           }
         })
         return
       }
-    } catch { /* Never block leaving if summary lookup fails (D-77). */ }
+    } catch {
+      // A failed read cannot block closing, but must not lose a view being handed back.
+      if (reattach) {
+        showBanner('未能确认主窗口是否打开，当前视图已保留。')
+        return
+      }
+    } finally { checkingClose = false }
     await closeAndExit('window_closed', false)
   }
 
@@ -346,7 +381,7 @@ export async function startDetachedWindow({
     if (isTerminal()) return
     // Until it is attached, this window does not know which view to hand back. The click waits for that.
     if (phase === 'attaching') returning = true
-    else if (isAttachedLive()) closeAndExit('reattached', true)
+    else if (isAttachedLive()) requestCloseView(true)
   }
   el('closeView').onclick = () => { requestCloseView() }
   window.addEventListener('pagehide', () => {
@@ -392,6 +427,8 @@ export async function startDetachedWindow({
     return api(path, { key: view.appKey, generation: view.generation, token: payload.token, operation, input })
   }
 
+  const readInspector = inspectorReader(after => serviceCall('service', 'snapshot', { session: view.objectId, after }))
+
   function renderInspector(force = false) {
     if (phase !== 'active' || !view || !payload) return Promise.resolve()
     if (inspectorFlight) {
@@ -401,9 +438,9 @@ export async function startDetachedWindow({
     const run = async () => {
       const epoch = ++inspectorEpoch
       const container = el('detachedInspector')
-      let s
+      let s, events
       try {
-        s = await serviceCall('service', 'snapshot', { session: view.objectId, after: 0 })
+        ({ state: s, events } = await readInspector())
       } catch (error) {
         if (phase !== 'active' || epoch !== inspectorEpoch) return
         if (error.code === 'DENIED' || error.code === 'STALE') {
@@ -417,14 +454,13 @@ export async function startDetachedWindow({
       const projectLabel = s.tutorial ? '练习项目' : (s.project || null)
       updateIdentity(view, projectLabel, s.title || '会话')
 
-      const events = (s.history || []).filter(entry => eventLabels[entry.item?.kind])
       const unresolved = Array.isArray(s.unresolved) ? s.unresolved : []
       // S-31: dismiss a stale trusted approval sheet immediately when write capability is revoked or the wait ends.
-      if (activeReviewKind) {
-        if (activeReviewKind === 'document' && s.editor !== 'enabled') {
+      if (activeReview) {
+        if (activeReview.kind === 'document' && s.editor !== 'enabled') {
           dismissAuthority(ownerToken)
           showBanner('文档编辑能力已撤下，旧批准已不可用；读取与对话仍可继续。')
-        } else if (!s.busy || !s.pending) {
+        } else if (!s.busy || activeReview.kind !== s.pending || activeReview.task !== s.task) {
           dismissAuthority(ownerToken)
           showBanner('当前待审操作已不再等待决定，请核对下方最新状态与回执。')
         }
@@ -441,15 +477,15 @@ export async function startDetachedWindow({
         : s.pending === 'projectPlanAmend' ? '待确认计划修订'
         : s.pending === 'plan' ? '待确认计划'
         : s.activePlan ? '已锁定计划 #' + s.activePlan.planSeq
-        : events.some(e => e.item?.kind === 'approvedPlan') ? '已接受计划'
+        : events.some(e => e.item.task === s.task && e.item.kind === 'approvedPlan') ? '已接受计划'
         : '未生成计划'
-      const lastActionReview = s.pending === 'action'
-        ? [...events].reverse().find(e => e.item?.kind === 'actionReview')
+      const currentAction = s.pending === 'action'
+        ? s.action || events.findLast(e => e.item.task === s.task && e.item.kind === 'actionReview')?.item.text
         : null
-      const targetLabel = s.target || s.action?.path || s.document?.target || unresolved[0]?.target || lastActionReview?.item?.text || s.pendingProjectPlan?.draft?.goal || s.activePlan?.goal || '无目标文件'
+      const targetLabel = currentAction || s.pendingProjectPlan?.draft?.goal || s.document?.target ||
+        s.target || unresolved[0]?.target || s.activePlan?.goal || '无目标文件'
       const opLabel = unresolved.length ? '待核对操作号 ' + unresolved.map(u => u.id).join('、')
         : s.document?.id ? s.document.id + '（' + s.document.state + '）'
-        : s.action?.tool ? '工具操作 · ' + s.action.tool
         : s.pending === 'action' ? '待批准工具操作'
         : s.pending ? '等待 ' + s.pending + ' 决定'
         : '无活跃操作'
@@ -473,7 +509,7 @@ export async function startDetachedWindow({
       const reviewable = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend' || s.pending === 'document' || s.pending === 'action'
       const sig = JSON.stringify([
         projectLabel, s.title, s.orphan, s.phase, s.label, s.destination, s.task, s.pending, s.busy, s.seq,
-        s.editor, s.target, s.document?.id, s.document?.state, unresolved.map(u => [u.id, u.state]),
+        s.editor, s.target, s.action, s.document?.id, s.document?.state, unresolved.map(u => [u.id, u.state]),
         events.length, events.at(-1)?.seq, usageTotals.count, usageTotals.input, usageTotals.output
       ])
       if (force || sig !== lastInspectorSig) {
@@ -617,16 +653,26 @@ export async function startDetachedWindow({
 
         const ledger = node('section', null, 'inspectorLedger')
         const ledgerHead = node('div', null, 'inspectorLedgerHead')
+        const visibleEvents = events.slice(-visibleHistory)
         ledgerHead.append(
           node('h3', '任务、工具与审批记录'),
-          node('span', '共 ' + events.length + ' 条', 'inspectorLedgerCount')
+          node('span', (events.length > visibleEvents.length ? '最近 ' + visibleEvents.length + ' 条 · ' : '') + '共 ' + events.length + ' 条', 'inspectorLedgerCount')
         )
         ledger.append(ledgerHead)
         if (!events.length) {
           ledger.append(node('p', '当前会话暂无工具调用或待审操作。', 'inspectorEmpty'))
         } else {
+          if (events.length > visibleEvents.length) {
+            const earlier = node('button', '查看更早记录', 'ghost')
+            earlier.type = 'button'
+            earlier.onclick = () => {
+              visibleHistory += 240
+              renderInspector(true)
+            }
+            ledgerHead.append(earlier)
+          }
           const list = node('ol', null, 'inspectorList')
-          for (const entry of events) {
+          for (const entry of visibleEvents) {
             const item = entry.item
             const li = node('li', null, 'inspectorRow')
             const head = node('div', null, 'inspectorRowHead')
@@ -678,7 +724,7 @@ export async function startDetachedWindow({
 
   async function openTrustedReview(s) {
     if (phase !== 'active' || !s?.pending || !s?.task) return
-    activeReviewKind = s.pending
+    activeReview = { kind: s.pending, task: s.task }
     try {
       const ok = await present({
         owner: ownerToken,
@@ -694,7 +740,7 @@ export async function startDetachedWindow({
         await renderInspector()
       }
     } finally {
-      activeReviewKind = null
+      activeReview = null
     }
   }
 
@@ -751,9 +797,12 @@ export async function startDetachedWindow({
   if (phase !== 'attaching') return // Closed or revoked meanwhile.
   updateIdentity(view)
   ensureVisibleBounds()
-  if (returning) return closeAndExit('reattached', true)
-
   phase = 'loadingPrefs'
+  if (returning) {
+    returning = false
+    await requestCloseView(true)
+    if (phase !== 'loadingPrefs') return
+  }
   let prefs = { revision: 0, showTutorial: false }
   try { prefs = await api('preferences') } catch { /* defaults */ }
   if (phase !== 'loadingPrefs') return
@@ -763,7 +812,6 @@ export async function startDetachedWindow({
   // Step 2: Mount the detached view surface according to its verified objectKind.
   if (view.objectKind === 'tutorial') {
     phase = 'active'
-    if (returning) return closeAndExit('reattached', true)
     el('surface').hidden = true
     el('detachedInspector').hidden = true
     window.dispatchEvent(new CustomEvent('longe:open-help', {
@@ -786,7 +834,6 @@ export async function startDetachedWindow({
   }
 
   phase = 'active'
-  if (returning) return closeAndExit('reattached', true)
 
   if (view.objectKind === 'tools' || view.objectKind === 'review') {
     el('surface').hidden = true

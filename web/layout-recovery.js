@@ -32,7 +32,15 @@ const BARE_PANEL_MAP = Object.freeze({
 })
 
 const LONGE_SLOT_RE = /^longe\.[a-z0-9][a-z0-9_-]{0,47}(\.[a-z0-9][a-z0-9_-]{0,47})*$/
-const APP_SLOT_RE = /^app\.[a-z0-9][a-z0-9._-]{0,63}\.[a-z0-9][a-z0-9_-]{0,47}$/
+// D-72. Use the full installation package ID and one final slot component.
+function isAppSlot(value) {
+  if (typeof value !== 'string' || value.length > 181 || !value.startsWith('app.')) return false
+  const split = value.lastIndexOf('.')
+  const pkg = value.slice(4, split)
+  return pkg.length <= 128 && pkg.includes('.') &&
+    pkg.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) &&
+    /^[a-z0-9][a-z0-9_-]{0,47}$/.test(value.slice(split + 1))
+}
 
 const FORBIDDEN_KEYS = new Set([
   'viewid', 'generation', 'token', 'lease', 'ticket', 'draft', 'body', 'text',
@@ -44,15 +52,14 @@ export const MIN_WINDOW_WIDTH = 320
 export const MIN_WINDOW_HEIGHT = 240
 
 export function isValidSlotId(slotId) {
-  return typeof slotId === 'string' && slotId.length > 0 && slotId.length <= 128 &&
-    (LONGE_SLOT_RE.test(slotId) || APP_SLOT_RE.test(slotId))
+  return (typeof slotId === 'string' && slotId.length <= 128 && LONGE_SLOT_RE.test(slotId)) || isAppSlot(slotId)
 }
 
 export function normalizePanelSlot(raw) {
   if (typeof raw !== 'string') return null
   if (Object.hasOwn(LEGACY_PANEL_MAP, raw)) return LEGACY_PANEL_MAP[raw]
   if (Object.hasOwn(BARE_PANEL_MAP, raw)) return raw
-  return APP_SLOT_RE.test(raw) ? raw : null
+  return isAppSlot(raw) ? raw : null
 }
 
 export function barePanelKind(slotId) {
@@ -62,8 +69,7 @@ export function barePanelKind(slotId) {
 // R-23: sandboxed pages may never request the terminal slot.
 export function isAllowedSandboxPanelSlot(raw) {
   const normalized = normalizePanelSlot(raw)
-  if (!normalized || normalized === SLOTS.panelTerminal) return false
-  return Object.hasOwn(BARE_PANEL_MAP, normalized) || APP_SLOT_RE.test(normalized)
+  return !!normalized && normalized !== SLOTS.panelTerminal
 }
 
 export function hasForbiddenLayoutKey(value) {
@@ -195,7 +201,19 @@ export function buildLayoutEntry({ appIdentity, slotId, objectKind, objectId = '
   return clean
 }
 
-// Pure D-77 helper for rendering the leave-summary sheet in both shell.js and detached.js.
+// D-77. A stale sheet must never redirect a stop request to a newer task in the same session.
+export async function stopListedTask(item, stop) {
+  if (!item.task) return '任务已结束'
+  try {
+    await stop({ session: item.id, task: item.task })
+    return '已请求停止'
+  } catch (error) {
+    if (error.code === 'STALE') return '任务已结束'
+    throw error
+  }
+}
+
+// D-77 leave sheet shared by the main and detached shells.
 export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, canStop = () => true, resolveWorkspaceLabel = null, title = '关闭最后一扇窗口' }) {
   const dlg = node('dialog', null, 'leaveSheet')
   dlg.setAttribute('aria-labelledby', 'leaveHeading')
@@ -215,12 +233,12 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
   head.append(heading, closeBtn)
 
   const body = node('div', null, 'leaveBody')
-  body.append(node('p', '关闭窗口只是离开当前视图：不会请求停止、不会批准、不会重试，也不会新增费用。任务会在后台继续，重开后可查。', 'leaveLead'))
-  body.append(node('p', '区分三件事：离开（仅收起窗口） · 请求停止（进入停止中） · 已终止（执行者已确认结束）。', 'leaveHint'))
+  body.append(node('p', '关闭后，任务会在后台继续，仍可能产生费用。重新打开窗口可查看进展。', 'leaveLead'))
+  body.append(node('p', '离开（仅收起窗口）不会停止任务。请求停止后，请等到显示「已终止」。', 'leaveHint'))
 
   const sections = [
     ['仍在运行的任务', summary?.running || []],
-    ['等待决定或办理中的项', summary?.pending || []],
+    ['待处理', summary?.pending || []],
     ['结果待核对的操作（切勿重发）', summary?.unresolved || []]
   ]
   for (const [label, items] of sections) {
@@ -234,7 +252,8 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
       dot.dataset.kind = item.kind || 'session'
       dot.setAttribute('aria-hidden', 'true')
       const text = node('div', null, 'leaveItemText')
-      const status = item.kind === 'session' ? '运行中'
+      const status = item.phase === 'stopping' ? '停止中'
+        : item.kind === 'session' ? '运行中'
         : item.kind === 'approval' ? '等待决定'
         : item.kind === 'operation' ? '结果待核对' : '办理中'
       const workspaceLabel = item.workspace
@@ -245,13 +264,16 @@ export function renderLeaveDialog({ node, summary, onLeave, onStay, onStopTask, 
         node('span', [status, workspaceLabel].filter(Boolean).join(' · '), 'leaveItemMeta')
       )
       li.append(dot, text)
-      if ((item.kind === 'session' || item.kind === 'approval') && canStop(item) && typeof onStopTask === 'function') {
+      if ((item.kind === 'session' || item.kind === 'approval') && item.task && item.phase !== 'stopping' && canStop(item) && typeof onStopTask === 'function') {
         const stopBtn = node('button', '请求停止', 'remove')
         stopBtn.type = 'button'
         stopBtn.onclick = async () => {
           stopBtn.disabled = true
           try {
-            stopBtn.textContent = await onStopTask(item)
+            const result = await onStopTask(item)
+            stopBtn.textContent = result
+            const next = result === '已请求停止' ? '停止中' : result
+            text.querySelector('.leaveItemMeta').textContent = [next, workspaceLabel].filter(Boolean).join(' · ')
           } catch {
             stopBtn.disabled = false
             stopBtn.textContent = '停止未确认，请重试'

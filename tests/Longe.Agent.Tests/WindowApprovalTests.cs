@@ -51,6 +51,128 @@ public sealed class WindowApprovalTests : IDisposable
         s.Events.Count(e => e.Item.Kind == "issuing")
     );
 
+    // S-32 / D-77. The task shown in the sheet may have finished between rendering and clicking.
+    [Fact]
+    public async Task S32_LeaveSummaryCannotStopASuccessorInTheSameSession()
+    {
+        await using var t = new TestSession();
+        t.Editor("install"); t.Editor("enable"); t.Grant();
+        t.Send(write: true);
+        var first = await t.Wait("plan");
+        var shown = Assert.Single(t.Desk.LeaveTasks());
+        Assert.Equal(t.Current, shown.Task);
+        Assert.Equal("plan", shown.Pending);
+        t.Decide(first, false);
+        await t.Wait();
+        Assert.Empty(t.Desk.LeaveTasks());
+
+        t.Send(write: true);
+        var second = await t.Wait("plan");
+        var current = Assert.Single(t.Desk.LeaveTasks());
+        Assert.NotEqual(shown.Task, current.Task);
+        Assert.Equal("STALE", Assert.Throws<DeskError>(() =>
+            t.Call("stop", new { session = shown.Session, task = shown.Task })).Code);
+        Assert.Equal("plan", t.Snapshot().GetProperty("pending").GetString());
+        Assert.Empty(t.Notes("stopping"));
+        t.Decide(second, false);
+        Assert.Equal("declined", (await t.Wait()).GetProperty("phase").GetString());
+    }
+
+    // S-31 / R-6. Both windows saw the same preview. The first append fails before
+    // any durable decision. The other window can still make the opposite choice.
+    [Theory]
+    [InlineData("before:approved", true)]
+    [InlineData("writing:approved", true)]
+    [InlineData("writing:declined", false)]
+    public async Task S31_UnwrittenDecisionLeavesTheSamePreviewOpen(string cut, bool firstApproves)
+    {
+        var writes = 0;
+        await using var t = new TestSession(
+            logFault: stage => { if (stage == cut) throw new IOException(); },
+            docFault: stage => { if (stage == "published") writes++; });
+        t.Editor("install"); t.Editor("enable"); t.Grant();
+        t.Send(write: true);
+        t.Decide(await t.Wait("plan"), true);
+        var first = await t.Wait("document");
+        var second = await t.Wait("document");
+        var seq = t.Seq;
+        Assert.Equal("STORAGE", Assert.Throws<DeskError>(() => t.Decide(first, firstApproves)).Code);
+        Assert.Equal(seq, t.Seq);
+        Assert.Equal("document", t.Snapshot().GetProperty("pending").GetString());
+        Assert.Equal(0, writes);
+
+        t.Decide(second, !firstApproves);
+        var end = await t.Wait();
+        Assert.Equal(firstApproves ? "declined" : "completed", end.GetProperty("phase").GetString());
+        Assert.Equal(firstApproves ? 0 : 1, writes);
+        Assert.Equal(!firstApproves, File.Exists(t.FilePath));
+        using var reader = new Journal(t.Store, t.App.Identity, TimeProvider.System);
+        Assert.Equal((1, writes), CountEvents(reader.Read(t.Id)));
+    }
+
+    // S-31 / R-6. The frame precedes the in-memory projection and the head cursor.
+    // Losing either update must never reopen the decision or issue a write.
+    [Theory]
+    [InlineData("committed:approved", true)]
+    [InlineData("projected:approved", true)]
+    [InlineData("committed:declined", false)]
+    public async Task S31_DurableDecisionIsNeverOfferedAgain(string cut, bool firstApproves)
+    {
+        await using var t = new TestSession(logFault: stage => { if (stage == cut) throw new IOException(); });
+        t.Editor("install"); t.Editor("enable"); t.Grant();
+        t.Send(write: true);
+        t.Decide(await t.Wait("plan"), true);
+        var first = await t.Wait("document");
+        var second = await t.Wait("document");
+        Assert.Equal("STORAGE", Assert.Throws<DeskError>(() => t.Decide(first, firstApproves)).Code);
+        Assert.False(t.Snapshot().TryGetProperty("pending", out _));
+        Assert.Equal("STALE", Assert.Throws<DeskError>(() => t.Decide(second, !firstApproves)).Code);
+        await t.Wait();
+        using var reader = new Journal(t.Store, t.App.Identity, TimeProvider.System);
+        Assert.Equal((1, 0), CountEvents(reader.Read(t.Id)));
+        Assert.False(File.Exists(t.FilePath));
+    }
+
+    [Fact]
+    public async Task S31_TornTailIsNeverReopenedForApproval()
+    {
+        string? path = null;
+        await using var t = new TestSession(logFault: stage =>
+        {
+            if (stage != "before:approved") return;
+            File.AppendAllText(path!, "partial");
+            throw new IOException();
+        });
+        path = Path.Combine(t.Store, t.Id + ".events");
+        t.Editor("install"); t.Editor("enable"); t.Grant();
+        t.Send(write: true);
+        t.Decide(await t.Wait("plan"), true);
+        var review = await t.Wait("document");
+        var seq = t.Seq;
+        Assert.Equal("STORAGE", Assert.Throws<DeskError>(() => t.Decide(review, true)).Code);
+        var snapshot = t.Snapshot();
+        Assert.Equal(seq, snapshot.GetProperty("seq").GetInt64());
+        Assert.True(snapshot.GetProperty("torn").GetBoolean());
+        Assert.True(snapshot.GetProperty("readOnly").GetBoolean());
+        Assert.False(snapshot.TryGetProperty("pending", out _));
+        Assert.Equal("STALE", Assert.Throws<DeskError>(() => t.Decide(review, false)).Code);
+        Assert.False(File.Exists(t.FilePath));
+    }
+
+    [Fact]
+    public async Task S31_FailedPlanApprovalCanStillBeDeclinedBeforeDrafting()
+    {
+        await using var t = new TestSession(logFault: stage => { if (stage == "writing:approvedPlan") throw new IOException(); });
+        t.Editor("install"); t.Editor("enable"); t.Grant();
+        t.Send(write: true);
+        var plan = await t.Wait("plan");
+        Assert.Equal("STORAGE", Assert.Throws<DeskError>(() => t.Decide(plan, true)).Code);
+        t.Decide(plan, false);
+        Assert.Equal("declined", (await t.Wait()).GetProperty("phase").GetString());
+        Assert.Empty(t.Notes("approvedPlan"));
+        Assert.Empty(t.Notes("review"));
+    }
+
     [Fact]
     public void S31_RejectFirstLeavesZeroWritesAndBlocksLateApprove()
     {

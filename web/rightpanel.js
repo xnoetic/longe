@@ -1224,6 +1224,7 @@ export function createRightPanel({
         const match = b.tabs.find(t => t.slotId === activeSlot || t.id === slotKind(activeSlot))
         if (match) b.activeId = match.id
       }
+      if (!b.tabs.some(t => t.id === b.activeId)) b.activeId = b.tabs[0]?.id || null
       // R-23, S-11. A terminal-only panel has nothing to show after the
       // instance is gone. Keep the explicit new-terminal trigger reachable.
       // On reload sync() may still be awaiting the live terminal list.

@@ -104,22 +104,28 @@ public static partial class LayoutRecovery
     [GeneratedRegex(@"^longe\.[a-z0-9][a-z0-9_-]{0,47}(\.[a-z0-9][a-z0-9_-]{0,47})*$", RegexOptions.CultureInvariant)]
     private static partial Regex LongeSlotPattern();
 
-    [GeneratedRegex(@"^app\.[a-z0-9][a-z0-9._-]{0,63}\.[a-z0-9][a-z0-9_-]{0,47}$", RegexOptions.CultureInvariant)]
-    private static partial Regex AppSlotPattern();
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9_-]{0,47}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AppSlotName();
+
+    // D-72. The slot follows a complete package ID (up to 128 characters), not a prefix of it.
+    public static string? PanelPackage(string? slotId)
+    {
+        if (slotId is not { Length: <= 181 } || !slotId.StartsWith("app.", StringComparison.Ordinal)) return null;
+        var split = slotId.LastIndexOf('.');
+        if (split <= 4 || !AppSlotName().IsMatch(slotId[(split+1)..])) return null;
+        var packageId = slotId[4..split];
+        return VerifiedPackage.PackageId(packageId) ? packageId : null;
+    }
 
     public static bool IsValidSlotId(string? slotId) =>
-        slotId is { Length: > 0 and <= 128 } &&
-        (LongeSlotPattern().IsMatch(slotId) || AppSlotPattern().IsMatch(slotId));
+        (slotId is { Length: > 0 and <= 128 } && LongeSlotPattern().IsMatch(slotId)) || PanelPackage(slotId) != null;
 
     public static bool IsValidPanelSlotId(string? slotId) =>
-        slotId is PanelTerminal or PanelFiles or PanelInfo or PanelResults ||
-        (slotId is { Length: > 0 and <= 128 } && AppSlotPattern().IsMatch(slotId));
+        slotId is PanelTerminal or PanelFiles or PanelInfo or PanelResults || PanelPackage(slotId) != null;
 
     // R-23: sandboxed pages may never ask the Host to open a terminal panel.
     public static bool IsAllowedSandboxPanelSlot(string? slotId) =>
-        NormalizePanelSlot(slotId) is { } normalized &&
-        normalized != PanelTerminal &&
-        (normalized is PanelFiles or PanelInfo or PanelResults || AppSlotPattern().IsMatch(normalized));
+        NormalizePanelSlot(slotId) is { } normalized && normalized != PanelTerminal;
 
     public static string? NormalizePanelSlot(string? raw) => raw switch
     {
@@ -127,7 +133,7 @@ public static partial class LayoutRecovery
         "files" or PanelFiles => PanelFiles,
         "info" or PanelInfo => PanelInfo,
         "results" or PanelResults => PanelResults,
-        _ when raw is { Length: > 0 and <= 128 } && AppSlotPattern().IsMatch(raw) => raw,
+        _ when PanelPackage(raw) != null => raw,
         _ => null
     };
 

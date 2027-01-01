@@ -98,7 +98,7 @@ internal sealed class Access(string workspace,string model,long from)
 // W04, W05, W08. All transitions occur under this scope's lock. The lifecycle gate is only
 // reacquired in generation -> scope order. Long I/O and waiting for a decision never hold it.
 public sealed record LeaveTaskSummary(string Session, string Title, string Workspace, bool Busy,
-    string? Pending, string[] Unresolved);
+    string? Pending, string[] Unresolved, string? Task = null, bool Stopping = false);
 public sealed record ActiveTaskSummary(string SessionId,string TaskId,string Title,string? PendingKind);
 
 public sealed partial class AgentDesk : IAsyncDisposable
@@ -590,10 +590,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 {
                     var s = log.Read(id);
                     var busy = active.TryGetValue(id, out var job);
-                    var unresolved = UnresolvedDocuments(s);
+                    var unresolved = s.UnresolvedFor(null);
                     if (busy || unresolved.Length != 0)
                         rows.Add(new(id, s.ListTitle, s.Workspace, busy, job?.Pending?.Kind,
-                            unresolved.Select(d => d.Id).ToArray()));
+                            unresolved.Select(d => d.Id).ToArray(), job?.Id, s.Phase == JobState.Stopping));
                 }
                 catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
                 {
@@ -604,10 +604,6 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         return rows;
     }
-
-    private static DocumentFact[] UnresolvedDocuments(Conversation s) =>
-        s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
-            .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
 
     private object ListSessions()
     {
@@ -695,7 +691,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var history=s.Events.Skip((int)input.After).Take(240).ToArray();
         var grant=view.Grant;
         var editor=ReadEditor();
-        var unresolved=UnresolvedDocuments(s);
+        var unresolved=s.UnresolvedFor(null);
         var chosen=Resolve(s);
         var model=chosen?.Profile;
         var live=!s.Archived;

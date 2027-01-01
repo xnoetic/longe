@@ -853,8 +853,12 @@ public sealed partial class AgentDesk
         catch (Exception ex)
         {
             if (ex is DeskError { Code: "EXPIRED" }) wait.ExpireGrant();
-            var keepPending=!committed && s.Seq==seqBefore && s.Phase==JobState.Waiting &&
-                ex is IOException or UnauthorizedAccessException or DeskError { Code: "STORAGE_PAUSED" };
+            // S-31. A durable frame can precede both Apply and the cursor update.
+            // Only an unchanged, readable journal may keep this decision open.
+            var keepPending=!committed && !Journal.Landed(ex) && s.Seq==seqBefore &&
+                wait.State==GrantState.Pending &&
+                ex is (IOException or UnauthorizedAccessException or DeskError { Code: "STORAGE_PAUSED" }) &&
+                job.TryReloadWaitingSession(log);
             if (!keepPending)
             {
                 wait.Answer.TrySetException(new DeskError(s.Document?.State==OperationState.Unknown ?

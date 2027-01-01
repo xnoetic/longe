@@ -7,9 +7,9 @@ namespace Longe.Core;
 // and never persisted to layout records.
 public sealed record WindowPresenceCloseRequest(string? WindowId);
 public sealed record WindowLeaveItem(string Kind, string Id, string Label, string Phase,
-    string? Workspace = null, string? Detail = null);
+    string? Workspace = null, string? Detail = null, string? Task = null);
 public sealed record WindowLeaveSummary(int WindowCount, bool IsLastWindow,
-    WindowLeaveItem[] Running, WindowLeaveItem[] Pending, WindowLeaveItem[] Unresolved);
+    WindowLeaveItem[] Running, WindowLeaveItem[] Pending, WindowLeaveItem[] Unresolved, bool HasMainWindow);
 
 public sealed class WindowPresence
 {
@@ -49,12 +49,13 @@ public sealed class WindowPresence
         get { lock (sync) return windows.Count; }
     }
 
-    public bool IsLastWindow(string? windowId)
+    public (int Count, bool Last, bool HasMain) Snapshot(string? windowId)
     {
         lock (sync)
         {
-            if (windows.Count == 0) return true;
-            return windows.Count == 1 && windowId != null && windows.ContainsKey(windowId);
+            return (windows.Count, windows.Count == 0 || windows.Count == 1 &&
+                windowId != null && windows.ContainsKey(windowId), windows.ContainsValue("main"));
         }
     }
+
 }

@@ -106,6 +106,11 @@ public sealed class LayoutAndLeaveTests : IDisposable
         Assert.True(LayoutRecovery.IsValidPanelSlotId(LayoutRecovery.PanelTerminal));
         Assert.True(LayoutRecovery.IsValidPanelSlotId(LayoutRecovery.PanelFiles));
         Assert.True(LayoutRecovery.IsValidPanelSlotId("app.example.notes.preview"));
+        var package = "example." + new string('a', 120);
+        Assert.Equal(package, LayoutRecovery.PanelPackage($"app.{package}.preview"));
+        Assert.Null(LayoutRecovery.PanelPackage($"app.{package}x.preview"));
+        Assert.Null(LayoutRecovery.PanelPackage("app.example..notes.preview"));
+        Assert.Null(LayoutRecovery.PanelPackage("app.example.-notes.preview"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("files"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("terminal"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("unknown.slot"));
@@ -135,11 +140,17 @@ public sealed class LayoutAndLeaveTests : IDisposable
         Assert.Equal(1, settings.SaveBundled(new LayoutSaveRequest(0, [appSlot])).Revision);
     }
 
-    [Fact]
-    public void D72_Rule3_UnknownEntrySkippedWhileRemainingEntriesRestore()
+    [Theory]
+    [InlineData("longe.window.future", "session", "")]
+    [InlineData("longe.window.main", "future_kind", "")]
+    [InlineData("unprefixed", "session", "")]
+    [InlineData("longe.window.main", "session", """, "bounds":{"x":"bad","y":0,"width":600,"height":480}""")]
+    [InlineData("longe.window.main", "session", """, "panel":{"mode":"open","width":false}""")]
+    [InlineData("longe.window.main", "session", """, "panel":{"mode":"\ud800"}""")]
+    public void D72_Rule3_OneBadEntryDoesNotDiscardItsNeighbors(string slot, string kind, string extra)
     {
         var path = Path.Combine(home, WorkspaceLayoutSettings.BundledFile);
-        File.WriteAllText(path, """
+        File.WriteAllText(path, $$"""
         {
           "version": 1,
           "revision": 4,
@@ -153,15 +164,9 @@ public sealed class LayoutAndLeaveTests : IDisposable
             },
             {
               "appIdentity": "ai.longe.workbench",
-              "slotId": "longe.window.future",
-              "objectKind": "future_kind",
-              "objectId": "33333333333333333333333333333333"
-            },
-            {
-              "appIdentity": "ai.longe.workbench",
-              "slotId": "unprefixed",
-              "objectKind": "session",
-              "objectId": "44444444444444444444444444444444"
+              "slotId": "{{slot}}",
+              "objectKind": "{{kind}}",
+              "objectId": "33333333333333333333333333333333"{{extra}}
             },
             {
               "appIdentity": "host:tutorial",
@@ -175,10 +180,52 @@ public sealed class LayoutAndLeaveTests : IDisposable
 
         var doc = new WorkspaceLayoutSettings(home).ReadBundled();
         Assert.False(doc.Corrupted);
-        Assert.Equal(2, doc.SkippedCount);
+        Assert.Equal(1, doc.SkippedCount);
         Assert.Equal(2, doc.Entries.Length);
         Assert.Equal(LayoutRecovery.WindowMain, doc.Entries[0].SlotId);
         Assert.Equal(LayoutRecovery.WindowDetachedTutorial, doc.Entries[1].SlotId);
+    }
+
+    [Fact]
+    public void S11_AutosaveCannotOverwriteDamageThatOccurredAfterOpening()
+    {
+        var settings = new WorkspaceLayoutSettings(home);
+        var opened = settings.SaveBundled(new(0, [
+            new LayoutEntry(WorkspaceLayoutSettings.BundledIdentity, LayoutRecovery.WindowMain, "session", Hex32('a'))
+        ]));
+        var path = Path.Combine(home, WorkspaceLayoutSettings.BundledFile);
+        var damaged = "{truncated"u8.ToArray();
+        File.WriteAllBytes(path, damaged);
+
+        Assert.Equal("READ_ONLY", Assert.Throws<HostError>(() => settings.SaveBundled(new(opened.Revision, []))).Code);
+        Assert.Equal(damaged, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void D72_PanelSlotMatchesTheWholePackageIdWhenOnePackagePrefixesAnother()
+    {
+        const string live = "app.example.notes.preview";
+        const string disabled = "app.example.notes.pro.preview";
+        var app = new AppSummary(Hex64('a'), "example.notes", "笔记", [],
+            new HostState("active", "applications", "1.0.0", 3, 1, "Longe", Hex64('f'), Hex64('d'), new DataSummary(true, true), [], null, 0, null, null),
+            Running: true, Problem: null, AvailableCapabilities: []);
+        var other = app with { Id = "example.notes.pro", Key = Hex64('b'), Running = false,
+            Installation = app.Installation with { State = "disabled" } };
+        var state = new CenterView("management", [app, other],
+            new RuntimeView(true, 1, 1, 0, 0, [], [new RunningApp(app.Key, 3, "notes")]), false, null,
+            new LaunchPlan(null, "management"), [], []);
+        var settings = new WorkspaceLayoutSettings(home);
+        var identity = $"{app.Id}@{app.Installation.Fingerprint}";
+        var doc = settings.SaveApp(identity, new(0, [
+            new LayoutEntry(identity, disabled, "application", app.Key),
+            new LayoutEntry(identity, LayoutRecovery.WindowDetachedApplication, "application", app.Key,
+                Panel: new LayoutPanelState("open", 340, disabled, [disabled, live, LayoutRecovery.PanelInfo]))
+        ]));
+        var restored = settings.ResolveRestore(doc, state, null, new());
+        Assert.Equal(1, restored.SkippedCount);
+        var panel = Assert.Single(restored.Entries).Panel!;
+        Assert.Equal([live, LayoutRecovery.PanelInfo], panel.OpenSlots!);
+        Assert.Equal(live, panel.ActiveSlot);
     }
 
     [Fact]
@@ -277,7 +324,7 @@ public sealed class LayoutAndLeaveTests : IDisposable
             Running: false, Problem: null, AvailableCapabilities: [], HasSessions: false);
         var center = new CenterView("management", [wbState, disabledState],
             new RuntimeView(true, 1, 1, 0, 0, [], [new RunningApp(wbKey, 3, "fiber-wb")]), false, null,
-            new LaunchPlan("open", wbKey), [], []);
+            new LaunchPlan(wbKey, "open"), [], []);
 
         var res = settings.ResolveRestore(doc, center, wbKey, new LayoutRestoreRequest(
             Displays: [new DisplayRect(0, 0, 1280, 800)],
@@ -308,9 +355,9 @@ public sealed class LayoutAndLeaveTests : IDisposable
         var presence = new WindowPresence();
         var w1 = presence.Register("main");
         var w2 = presence.Register("detached");
-        Assert.False(presence.IsLastWindow(w2));
+        Assert.Equal((2, false, true), presence.Snapshot(w2));
         Assert.Equal(1, presence.Close(w1));
-        Assert.True(presence.IsLastWindow(w2));
+        Assert.Equal((1, true, false), presence.Snapshot(w2));
         Assert.Equal(0, presence.Close(w2));
         Assert.Equal(0, new ViewRegistry().Snapshot().Active);
     }

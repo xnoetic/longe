@@ -104,7 +104,26 @@ public sealed partial class AgentDesk
         bool calendarReminderToolEnabled=false,
         bool calendarJournalToolEnabled=false)
     {
-        internal readonly Conversation Session=s;
+        internal Conversation Session { get; private set; }=s;
+
+        // S-31 / R-6. Called under the desk lock. Append marks its failed projection
+        // read-only. Leave it that way and rebind only to the very same verified prefix.
+        internal bool TryReloadWaitingSession(Journal log)
+        {
+            try
+            {
+                var current=log.Read(Session.Id);
+                if (current.ReadOnly || current.Task!=Id || current.Phase!=JobState.Waiting ||
+                    current.Seq!=Session.Seq || current.Head!=Session.Head) return false;
+                Session=current;
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or DeskError)
+            {
+                return false;
+            }
+        }
+
         internal readonly string Id=id;
         internal readonly AccessGrant Grant=grant;
         internal readonly IModel Model=model;

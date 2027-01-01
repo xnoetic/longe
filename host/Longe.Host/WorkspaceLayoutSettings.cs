@@ -144,15 +144,17 @@ internal sealed class WorkspaceLayoutSettings(string home)
         var activeAppIds = state.Applications
             .Where(a => a.Running && a.Installation.State == "active")
             .Select(a => a.Id)
-            .ToArray();
+            .ToHashSet(StringComparer.Ordinal);
         var missingWs = new HashSet<string>(req.MissingWorkspaces ?? [], StringComparer.Ordinal);
         var revokedWs = new HashSet<string>(req.RevokedWorkspaces ?? [], StringComparer.Ordinal);
         var restored = new List<RestoredLayoutEntry>(doc.Entries.Length);
         var fallbackToManagement = doc.Corrupted;
+        var skipped = doc.SkippedCount;
 
+        // D-72: the final component is the slot. A shorter package ID is not its owner.
         bool IsKnownPanelSlot(string slotId) =>
             slotId.StartsWith("longe.panel.", StringComparison.Ordinal) ||
-            activeAppIds.Any(id => slotId.StartsWith($"app.{id}.", StringComparison.Ordinal));
+            (LayoutRecovery.PanelPackage(slotId) is { } owner && activeAppIds.Contains(owner));
 
         foreach (var entry in doc.Entries)
         {
@@ -186,6 +188,13 @@ internal sealed class WorkspaceLayoutSettings(string home)
                 continue;
             }
 
+            // D-72: filter an app's own panel entry the same way as a panel nested in a window.
+            if (entry.SlotId.StartsWith("app.", StringComparison.Ordinal) && !IsKnownPanelSlot(entry.SlotId))
+            {
+                skipped++;
+                continue;
+            }
+
             // Re-register panel slots: skip unknown slot IDs, keep valid prefixed slots (D-72 rules 2 & 3).
             LayoutPanelState? panel = null;
             if (entry.Panel != null)
@@ -197,7 +206,7 @@ internal sealed class WorkspaceLayoutSettings(string home)
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
                 var activeSlot = LayoutRecovery.NormalizePanelSlot(entry.Panel.ActiveSlot);
-                if (activeSlot != null && !openSlots.Contains(activeSlot, StringComparer.Ordinal))
+                if (activeSlot == null || !openSlots.Contains(activeSlot, StringComparer.Ordinal))
                     activeSlot = openSlots.FirstOrDefault();
                 panel = new LayoutPanelState(entry.Panel.Mode, entry.Panel.Width, activeSlot, openSlots);
             }
@@ -229,7 +238,7 @@ internal sealed class WorkspaceLayoutSettings(string home)
         return new LayoutRestoreResult(
             doc.Revision,
             restored.ToArray(),
-            doc.SkippedCount,
+            skipped,
             doc.Corrupted,
             fallbackToManagement,
             availableFocus.Order(StringComparer.Ordinal).ToArray());
@@ -311,10 +320,17 @@ internal sealed class WorkspaceLayoutSettings(string home)
             var skipped = 0;
             foreach (var item in entriesEl.EnumerateArray())
             {
-                if (TryParseEntry(item, expectedIdentity, isBundled, out var entry))
-                    valid.Add(entry!);
-                else
-                    skipped++;
+                try
+                {
+                    if (TryParseEntry(item, expectedIdentity, isBundled, out var entry))
+                    {
+                        valid.Add(entry!);
+                        continue;
+                    }
+                }
+                // JsonDocument decodes strings lazily. Invalid Unicode affects this entry only.
+                catch (InvalidOperationException) { }
+                skipped++;
             }
             return new LayoutDocument(1, rev, valid.ToArray(), skipped, Corrupted: false);
         }
@@ -331,7 +347,9 @@ internal sealed class WorkspaceLayoutSettings(string home)
             throw new HostError("BAD_INPUT", 400);
 
         var current = ReadFile(dir, name, expectedIdentity, isBundled);
-        if (!current.Corrupted && input.Revision != current.Revision)
+        // S-11: a window opened before the damage may still try to autosave as it closes.
+        if (current.Corrupted) throw new HostError("READ_ONLY");
+        if (input.Revision != current.Revision)
             throw new HostError("STALE", 409);
 
         var sanitized = new List<LayoutEntry>(input.Entries.Length);
@@ -345,7 +363,7 @@ internal sealed class WorkspaceLayoutSettings(string home)
         var dedup = sanitized.Select(e => (e.AppIdentity, e.SlotId, e.ObjectKind, e.ObjectId, e.Workspace)).ToHashSet();
         if (dedup.Count != sanitized.Count) throw new HostError("BAD_INPUT", 400);
 
-        var nextRevision = current.Corrupted ? 1 : current.Revision + 1;
+        var nextRevision = current.Revision + 1;
         var payload = new LayoutDocumentWire(1, nextRevision, sanitized.ToArray());
         var serialized = JsonSerializer.SerializeToUtf8Bytes(payload, HostJsonContext.Strict.LayoutDocumentWire);
         if (serialized.Length > MaxBytes) throw new HostError("LIMIT", 413);
@@ -365,6 +383,18 @@ internal sealed class WorkspaceLayoutSettings(string home)
         else if ((info.UnixFileMode & ~mode) != 0) File.SetUnixFileMode(path, mode);
     }
 
+    // S-11: well-formed future names are still unknown to this version of the Host.
+    private static bool KnownSlot(string? slotId) => slotId is LayoutRecovery.WindowMain
+        or LayoutRecovery.WindowDetachedSession or LayoutRecovery.WindowDetachedTools
+        or LayoutRecovery.WindowDetachedReview or LayoutRecovery.WindowDetachedTutorial
+        or LayoutRecovery.WindowDetachedApplication || LayoutRecovery.IsValidPanelSlotId(slotId);
+
+    private static bool TryReadInt(JsonElement obj, string key, out int value)
+    {
+        value = 0;
+        return obj.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.Number && field.TryGetInt32(out value);
+    }
+
     private static bool TryParseEntry(JsonElement item, string expectedIdentity, bool isBundled, out LayoutEntry? entry)
     {
         entry = null;
@@ -380,7 +410,7 @@ internal sealed class WorkspaceLayoutSettings(string home)
             return false;
 
         if (!AllowedIdentity(appId, expectedIdentity, isBundled)) return false;
-        if (!LayoutRecovery.IsValidSlotId(slotId)) return false;
+        if (!KnownSlot(slotId)) return false;
         if (objectKind is not ("application" or "session" or "tools" or "review" or "tutorial")) return false;
 
         var objectId = "";
@@ -405,10 +435,8 @@ internal sealed class WorkspaceLayoutSettings(string home)
             if (boundsEl.ValueKind != JsonValueKind.Object) return false;
             foreach (var p in boundsEl.EnumerateObject())
                 if (!AllowedBoundsKeys.Contains(p.Name)) return false;
-            if (!boundsEl.TryGetProperty("x", out var xEl) || !xEl.TryGetInt32(out var x) ||
-                !boundsEl.TryGetProperty("y", out var yEl) || !yEl.TryGetInt32(out var y) ||
-                !boundsEl.TryGetProperty("width", out var wEl) || !wEl.TryGetInt32(out var w) ||
-                !boundsEl.TryGetProperty("height", out var hEl) || !hEl.TryGetInt32(out var h))
+            if (!TryReadInt(boundsEl, "x", out var x) || !TryReadInt(boundsEl, "y", out var y) ||
+                !TryReadInt(boundsEl, "width", out var w) || !TryReadInt(boundsEl, "height", out var h))
                 return false;
             if (x is < MinCoord or > MaxCoord || y is < MinCoord or > MaxCoord ||
                 w is < 1 or > MaxDimension || h is < 1 or > MaxDimension)
@@ -435,7 +463,7 @@ internal sealed class WorkspaceLayoutSettings(string home)
             int? width = null;
             if (panelEl.TryGetProperty("width", out var pwEl) && pwEl.ValueKind != JsonValueKind.Null)
             {
-                if (!pwEl.TryGetInt32(out var pw) || pw is < 0 or > 4096) return false;
+                if (pwEl.ValueKind != JsonValueKind.Number || !pwEl.TryGetInt32(out var pw) || pw is < 0 or > 4096) return false;
                 width = pw;
             }
             string? activeSlot = null;
@@ -469,7 +497,7 @@ internal sealed class WorkspaceLayoutSettings(string home)
     {
         if (entry == null) throw new HostError("BAD_INPUT", 400);
         if (!AllowedIdentity(entry.AppIdentity, expectedIdentity, isBundled)) throw new HostError("BAD_INPUT", 400);
-        if (!LayoutRecovery.IsValidSlotId(entry.SlotId)) throw new HostError("BAD_INPUT", 400);
+        if (!KnownSlot(entry.SlotId)) throw new HostError("BAD_INPUT", 400);
         if (entry.ObjectKind is not ("application" or "session" or "tools" or "review" or "tutorial"))
             throw new HostError("BAD_INPUT", 400);
         if (!string.IsNullOrEmpty(entry.ObjectId) && !ViewRegistry.ValidObjectId(entry.ObjectKind, entry.ObjectId))

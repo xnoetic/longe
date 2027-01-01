@@ -89,21 +89,20 @@ internal static class WindowRoutes
                     var crossScope = scopeWs != row.Workspace;
                     var label = crossScope ? "另一工作区任务" : row.Title;
                     var workspace = crossScope ? null : row.Workspace;
+                    // S-32. A stop request is only for the task the user saw, never its successor.
+                    var task = crossScope ? null : row.Task;
                     if (row.Pending != null)
-                        pending.Add(new WindowLeaveItem("approval",row.Session,label,"waiting",workspace,row.Pending));
+                        pending.Add(new WindowLeaveItem("approval",row.Session,label,"waiting",workspace,crossScope ? null : row.Pending,task));
                     else if (row.Busy)
-                        running.Add(new WindowLeaveItem("session",row.Session,label,"running",workspace));
+                        running.Add(new WindowLeaveItem("session",row.Session,label,row.Stopping ? "stopping" : "running",workspace,Task:task));
                     foreach (var operation in row.Unresolved)
                         unresolved.Add(new WindowLeaveItem("operation",operation,label,"unknown",workspace));
                 }
             }
 
+            var windows=presence.Snapshot(windowId);
             return Results.Json(new WindowLeaveSummary(
-                presence.Count,
-                presence.IsLastWindow(string.IsNullOrEmpty(windowId) ? null : windowId),
-                running.ToArray(),
-                pending.ToArray(),
-                unresolved.ToArray()), HostJsonContext.Strict.WindowLeaveSummary);
+                windows.Count, windows.Last, running.ToArray(), pending.ToArray(), unresolved.ToArray(), windows.HasMain), HostJsonContext.Strict.WindowLeaveSummary);
         });
     }
 }

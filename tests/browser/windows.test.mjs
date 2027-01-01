@@ -10,6 +10,9 @@ import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { openRightTab } from './workbench-harness.mjs'
+import { inspectorReader } from '../../web/detached.js'
+import { stopListedTask, normalizePanelSlot } from '../../web/layout-recovery.js'
 
 const output = join(root, 'artifacts/verification')
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -22,6 +25,38 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const models = page => page.locator('dialog.modelPicker[open]')
 const centre = page => page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const sheet = page => page.locator('dialog.uiDialog[open]')
+
+test('D-72 / panel slots follow the full installed package identity', () => {
+  const pkg = 'example.' + 'a'.repeat(120)
+  const slot = 'app.' + pkg + '.preview'
+  assert.equal(normalizePanelSlot(slot), slot)
+  for (const invalid of [pkg + 'x', 'example..notes', 'example.-notes', 'example'])
+    assert.equal(normalizePanelSlot('app.' + invalid + '.preview'), null)
+})
+
+// S-31. The first page can consist entirely of omitted drafts.
+test('S-31 / inspector follows through across omitted entries and only reads new events once', async () => {
+  const offsets = []
+  const pages = [
+    { through: 240, seq: 241, history: [] },
+    { through: 241, seq: 241, history: [{ seq: 241, item: { kind: 'actionReview' } }] },
+    { through: 242, seq: 242, history: [{ seq: 242, item: { kind: 'actionApproved' } }] }
+  ]
+  const read = inspectorReader(async after => { offsets.push(after); return pages.shift() })
+  assert.deepEqual((await read()).events.map(e => e.seq), [241])
+  assert.deepEqual((await read()).events.map(e => e.seq), [241, 242])
+  assert.deepEqual(offsets, [0, 240, 241])
+})
+
+test('S-32 / an old leave sheet can only stop the listed task', async () => {
+  const calls = []
+  const result = await stopListedTask({ id: 'session', task: 'shown' }, async input => {
+    calls.push(input)
+    if (input.task !== 'new') throw { code: 'STALE' }
+  })
+  assert.equal(result, '任务已结束')
+  assert.deepEqual(calls, [{ session: 'session', task: 'shown' }])
+})
 
 async function loopbackModel(t) {
   const server = createServer((req, res) => {
@@ -791,6 +826,7 @@ test('S-31 / #50 detached review window shows trusted context, resolves two-wind
     assert.ok(gridText.includes(label), 'Trusted inspector missing label: ' + label)
   }
   assert.match(gridText, /ProjectP/)
+  assert.match(gridText, /notice[.]md/, 'The trusted target must identify the pending edit')
   assert.doesNotMatch(gridText, /回环 · 回环/)
   await shot(reviewPop, 'detached-review-trusted')
 
@@ -845,7 +881,8 @@ test('S-31 / #50 detached review window shows trusted context, resolves two-wind
   await button(popOwner2, '批准写入').click()
   await popOwner2.waitFor({ state: 'hidden' })
   await reviewPop2.locator('#detachedInspector .inspectorList').filter({ hasText: '已批准操作' }).waitFor()
-  await desk.locator('#record').filter({ hasText: '已记下。' }).waitFor()
+  // The first turn already answered “已记下。” Approval is not a write receipt.
+  await reviewPop2.locator('#detachedInspector .inspectorSummary').filter({ hasText: '状态：已完成' }).waitFor()
   assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /十点/)
   await button(owner, '拒绝').click()
   await owner.getByRole('alert').filter({ hasText: /已变化|核对/ }).waitFor()
@@ -858,6 +895,35 @@ test('S-31 / #50 detached review window shows trusted context, resolves two-wind
   await closed2
   await waitViews(env, v => v.active === 0 && v.pending === 0)
   assert.equal(ctx.external(), 0)
+  assert.deepEqual(errors, [])
+})
+
+// S-31 / R-7. Let the real Host decide, then drop only the reply to the owner sheet.
+test('S-31 / lost write approval reply locks the old sheet without sending another decision', { timeout: 90000 }, async t => {
+  const { page, errors } = await setup(t, './desktop/Longe.command')
+  const desk = appFrame(page), owner = page.locator('dialog.ownerSheet[open]')
+  await desk.locator('#input').waitFor()
+  await waitForIframeHover(page, desk)
+  const folder = mkdtempSync(join(tmpdir(), 'longe-approval-reply-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  await editAwaitingApproval({ page, desk, owner, model: await loopbackModel(t), folder })
+  await desk.locator('#confirm').click()
+  await button(owner, '批准写入').waitFor()
+  const statuses = []
+  await page.route('**/api/authority', async route => {
+    if (route.request().postDataJSON()?.operation !== 'decide') return route.fallback()
+    const response = await route.fetch()
+    statuses.push(response.status())
+    await route.abort('failed')
+  })
+  await button(owner, '批准写入').click()
+  await owner.getByText(/尚未收到批准回信/).waitFor()
+  assert.equal(await button(owner, '批准写入').isDisabled(), true)
+  assert.equal(await button(owner, '拒绝').isDisabled(), true)
+  await button(owner, '关闭').click()
+  await desk.locator('#record').filter({ hasText: '已记下。' }).waitFor()
+  assert.deepEqual(statuses, [200])
+  assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /十点/)
   assert.deepEqual(errors, [])
 })
 
@@ -941,6 +1007,15 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
   writeFileSync(join(dirBeta, 'secret.md'), '# 秘密\n\nBETA_SECRET_TOKEN\n')
   const model = await loopbackModel(t)
   await editAwaitingApproval({ page, desk, owner, model, folder: dirAlpha })
+  // D-77: the main window exposes a real close entry. Cancelling keeps it registered.
+  await button(page, '关闭窗口').click()
+  const mainLeave = page.locator('dialog.leaveSheet[open]')
+  await mainLeave.waitFor()
+  await button(mainLeave, '请求停止').waitFor()
+  assert.match(await mainLeave.innerText(), /AlphaWork/)
+  await shot(page, 'main-leave')
+  await page.keyboard.press('Escape')
+  await mainLeave.waitFor({ state: 'hidden' })
   await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
   await owner.waitFor()
   await owner.getByLabel('项目文件夹', { exact: true }).fill(dirBeta)
@@ -961,7 +1036,7 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
   assert.equal(maskedSummary.windowCount, 1)
   assert.ok(maskedSummary.pending.length >= 1)
   assert.equal(maskedSummary.pending.every(x => !JSON.stringify(x).includes('AlphaWork') && !JSON.stringify(x).includes('BETA_SECRET_TOKEN')), true)
-  assert.equal(maskedSummary.pending.some(x => x.label === '另一工作区任务' && x.workspace == null), true)
+  assert.equal(maskedSummary.pending.some(x => x.label === '另一工作区任务' && x.workspace == null && x.task == null && x.detail == null), true)
 
   const alphaRow = page.locator('#projects').getByRole('group', { name: 'AlphaWork' }).locator('.sessionRow').first()
   await alphaRow.hover()
@@ -982,6 +1057,9 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
     return s.windowCount === 1 && s.pending.length >= 1
   })
 
+  await alphaPop.locator('#reattachView').click()
+  await alphaPop.locator('#detachedBanner').filter({ hasText: '主窗口已关闭' }).waitFor()
+  assert.equal(alphaPop.isClosed(), false)
   await alphaPop.locator('#closeView').click()
   const leaveDlg = alphaPop.locator('dialog.leaveSheet[open]')
   await leaveDlg.waitFor()
@@ -1044,6 +1122,9 @@ test('S-11 / normal window close persists only a live session reference and reop
   const draft = '未发送的布局恢复样例'
   await desk.locator('#input').fill(draft)
   await desk.locator('#draft').filter({ hasText: /已保存/ }).waitFor()
+  await openRightTab(page, 'results')
+  await openRightTab(page, 'info')
+  await desk.locator('#input').focus()
   const path = join(env.LONGE_DEV_HOME, 'workbench-layout-v1.json')
   await page.close()
   for (let retry = 0; retry < 100 && !existsSync(path); retry++)
@@ -1054,6 +1135,8 @@ test('S-11 / normal window close persists only a live session reference and reop
   assert.match(entry.objectId, /^[a-f0-9]{32}$/)
   assert.ok(entry.workspace && entry.bounds.width > 0)
   assert.equal(entry.focusTarget, 'longe.focus.composer')
+  assert.deepEqual(entry.panel.openSlots, ['longe.panel.results', 'longe.panel.info'])
+  assert.equal(entry.panel.activeSlot, 'longe.panel.info')
   execFileSync('./lg', ['login', '--open', '--write'], { cwd: root, env, encoding: 'utf8' })
   const reopened = await context.newPage()
   track(reopened)
@@ -1068,6 +1151,11 @@ test('S-11 / normal window close persists only a live session reference and reop
   for (let retry = 0; retry < 100 && await input.inputValue() !== draft; retry++)
     await reopened.waitForTimeout(50)
   assert.equal(await input.inputValue(), draft)
+  const restored = reopened.locator('#panelTabs .rpTab')
+  await restored.locator('[role=tab][aria-selected=true]').waitFor()
+  assert.deepEqual(await restored.evaluateAll(tabs => tabs.map(tab => tab.dataset.kind)), ['results', 'info'])
+  assert.equal(await reopened.locator('#panelTabs .rpTab:has([role=tab][aria-selected=true])').getAttribute('data-kind'), 'info')
+  await shot(reopened, 'reopened-panels')
   assert.equal(operations.includes('submit'), false)
   assert.deepEqual(errors, [])
 })

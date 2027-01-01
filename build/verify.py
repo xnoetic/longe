@@ -611,8 +611,12 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "windows.xml"),"tests/browser/windows.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
-    if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 4:
+    window_cases = [case.get("name", "") for case in ET.parse(output("windows.xml")).iter("testcase")]
+    if sum(name.startswith("S-10 /") for name in window_cases) < 4:
         raise ValueError("Missing S-10 detached window checks")
+    for prefix in ("S-31 / #50", "S-31 / lost write", "S-11 S-32 / #51", "S-11 / normal window close"):
+        if not any(name.startswith(prefix) for name in window_cases):
+            raise ValueError(f"Missing window acceptance: {prefix}")
     # S-28 to S-39 / R-29 to R-36. Two applications calling each other in real pages, and every decision the
     # owner takes about it, on the prebuilt Host. S-38 runs the same Host with a plan supplied from outside.
     run(["node","--test","--test-reporter=junit",
