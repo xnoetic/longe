@@ -497,6 +497,10 @@ def worker():
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
     worker_evidence.check_robustness(names)
+    for probe in ("AgUiDualClientInteropTests.IndependentDotNetClient_ContractCompare_Resume_DisconnectRecovery_Unauthorized_WriteDeny_Stop",
+                  "AgUiDisableDrillTests.DisableEntry_BlocksNewAgUiWith503_PreservesPriorReceiptsAndLegacyEntry_AndReEnableZeroAutoReplay"):
+        if not any(name.endswith("." + probe) for name in names):
+            raise ValueError("Missing M17 Worker case: " + probe)
     for marker, expected in (("ProfilePolicyGrading_", 1), ("OutboundSecretShape_", 1),
                              ("SseSlidingWindow_", 1), ("TightenDuringModelCall_", 2),
                              ("ToolOutputPhishing_", 2), ("PersonalMcpRawChinesePhishing_", 1),
@@ -529,7 +533,19 @@ def worker():
     worker_mem_ui = len(list(ET.parse(output("worker-memory-m11.xml")).iter("testcase")))
     if worker_mem_ui < 1:
         raise ValueError("Missing worker M11 memory UI browser check")
+    # M17 / A-26. Each browser file must actually produce a passing JUnit case. Separate
+    # these loopback Worker restarts from the desktop workbench suite (M17 #404).
+    agui_files = ("ag-ui-dual-clients.test.mjs", "ag-ui-baici.test.mjs", "ag-ui-e2e-and-disable.test.mjs")
+    run(["node", "--test", "--test-concurrency=1", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "worker-ag-ui.xml"),
+         *("tests/browser/" + name for name in agui_files)])
+    run(["python3", "-B", "build/check-results.py", "worker-ag-ui.xml"])
+    agui_cases = list(ET.parse(output("worker-ag-ui.xml")).iter("testcase"))
+    agui_counts = {name: sum(Path(c.get("file", "")).name == name for c in agui_cases) for name in agui_files}
+    if not all(agui_counts.values()):
+        raise ValueError(f"Missing M17 browser cases: {agui_counts}")
     return {"agentCore": core, "worker": server, "embedBrowser": embed, "workerMemoryBrowser": worker_mem_ui,
+            "agUiBrowser": agui_counts,
             "postgres": "not run by this gate, see build/test-worker-postgres.py for isolated HTTP and store verification",
             "optionalVectors": "loopback embedding server only, no live external embedding cloud"}
 
@@ -950,6 +966,9 @@ def browser():
     workbench_cases = [case for case in cases if workbench_evidence.is_workbench_case(case)]
     if len(workbench_cases) < sum(expected for _, expected in workbench_evidence.WORKBENCH_TEST_FILES):
         raise ValueError("Missing split workbench browser cases")
+    if not any(Path(c.get("file", "")).name == "workbench-external-ag-ui.test.mjs" and
+               c.get("name", "").startswith("M17 #404") for c in workbench_cases):
+        raise ValueError("Missing M17 external handoff browser case")
     if not any(c.get("name", "").startswith("S-2 / A-5 A-6 A-7 A-9 A-10 A-20 /") for c in workbench_cases):
         raise ValueError("Missing real skill choice, write approval and live wiring revocation")
     if sum(case.get("file","").endswith("entry.test.mjs") and case.get("name","").startswith("A-108 /")

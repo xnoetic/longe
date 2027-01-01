@@ -69,6 +69,7 @@ WORKBENCH_TEST_FILES = (
     ("workbench-replay.test.mjs", 6),
     ("workbench-settings.test.mjs", 9),
     ("workbench-contracts.test.mjs", 9),
+    ("workbench-external-ag-ui.test.mjs", 1),
 )
 
 

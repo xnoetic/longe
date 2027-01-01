@@ -11,9 +11,9 @@ namespace Longe.Worker.Tests;
 
 // M17 (#407) — Worker R-15, S-18, A-26.
 // Full disable & re-enable drill across three real Worker lifecycles sharing the same checkpointed SQLite DB:
-// 1. Enabled: completes AG-UI contract turn + native session turn; persists receipts and history.
+// 1. Enabled: completes an AG-UI contract turn and creates a separate empty native session.
 // 2. Disabled (AgUi.Enabled=false): POST /v1/ag-ui, GET /v1/ag-ui/runs/..., and POST .../stop all return 503 AGUI_DISABLED
-//    with 0 model calls, while prior receipts, sessions, permissions, and legacy /v1/sessions endpoints stay 100% functional!
+//    with 0 model calls, while the native snapshot retrieves the prior answer and the regular session accepts a turn.
 // 3. Re-enabled (AgUi.Enabled=true): startup performs 0 automatic replays of prior actions; prior receipt remains queryable;
 //    idempotent resend of completed runId replays original result with 0 new model calls.
 public sealed class AgUiDisableDrillTests
@@ -50,6 +50,7 @@ public sealed class AgUiDisableDrillTests
         {
             string agUiSessionId;
             string nativeSessionId;
+            string? originalTask;
             const string completedRunId = "drill-contract-r1";
             const string expectedAnswer = "第二期付款条件由 30 天延后至 45 天，延后 15 天。";
 
@@ -89,6 +90,8 @@ public sealed class AgUiDisableDrillTests
                     RunId: completedRunId,
                     Messages: [new AgUiMessage("u1", "user", JsonDocument.Parse("\"比较两版合同付款条件\"").RootElement.Clone())]), token);
                 Assert.True(run.IsProtocolSuccess);
+                originalTask = run.TaskId;
+                Assert.False(string.IsNullOrEmpty(originalTask));
                 Assert.Equal(expectedAnswer, run.TextContent);
                 Assert.Equal(1, Volatile.Read(ref p1Calls));
 
@@ -114,6 +117,7 @@ public sealed class AgUiDisableDrillTests
                 // All AG-UI endpoints immediately return 503 AGUI_DISABLED with 0 model executions!
                 using (var postResp = await PostAgUiAsync(host2, token, new
                 {
+                    protocolVersion = "1.0",
                     threadId = agUiSessionId,
                     runId = "drill-new-when-disabled",
                     messages = new[] { new { id = "u2", role = "user", content = "关闭后尝试新请求" } }
@@ -131,6 +135,7 @@ public sealed class AgUiDisableDrillTests
                 Assert.Equal(HttpStatusCode.ServiceUnavailable, stopResp.StatusCode);
                 Assert.Contains("AGUI_DISABLED", await stopResp.Content.ReadAsStringAsync());
                 Assert.Equal(0, Volatile.Read(ref p2AgUiCalls));
+                Assert.Empty(host2.ModelClient.CapturedRequests);
 
                 // Original native /v1/sessions/{id} STILL retrieves prior AG-UI committed receipt & answer!
                 var snapshotResp = await host2.SendAsync(HttpMethod.Get, $"/v1/sessions/{agUiSessionId}", token);
@@ -173,9 +178,8 @@ public sealed class AgUiDisableDrillTests
                     return Task.FromResult(new CoreModelResponse("SHOULD_NOT_AUTO_REPLAY", [], new CoreModelUsage(1, 1)));
                 });
 
-                // Wait briefly after startup to prove zero automatic background replay!
-                await Task.Delay(150);
-                Assert.Equal(0, Volatile.Read(ref p3Calls));
+                // Captures start before the app boots, including calls before SetHandler was installed.
+                Assert.Empty(host3.ModelClient.CapturedRequests);
 
                 var token = host3.IssueDataToken("tenant-a", "client-contract", "emp-1");
                 var receiptResp = await host3.SendAsync(HttpMethod.Get, $"/v1/ag-ui/runs/{agUiSessionId}/{completedRunId}", token);
@@ -184,6 +188,7 @@ public sealed class AgUiDisableDrillTests
                 {
                     Assert.True(doc.RootElement.GetProperty("found").GetBoolean());
                     Assert.Equal("completed", doc.RootElement.GetProperty("agUiOutcome").GetString());
+                    Assert.Equal(originalTask, doc.RootElement.GetProperty("taskId").GetString());
                     Assert.Equal(expectedAnswer, doc.RootElement.GetProperty("assistantText").GetString());
                 }
 
@@ -194,6 +199,8 @@ public sealed class AgUiDisableDrillTests
                     RunId: completedRunId,
                     Messages: [new AgUiMessage("u1", "user", JsonDocument.Parse("\"比较两版合同付款条件\"").RootElement.Clone())]), token);
                 Assert.True(replayed.IsProtocolSuccess);
+                Assert.Equal(originalTask, replayed.TaskId);
+                Assert.Empty(host3.ModelClient.CapturedRequests);
                 Assert.Equal(expectedAnswer, replayed.TextContent);
                 Assert.Equal(0, Volatile.Read(ref p3Calls));
             }

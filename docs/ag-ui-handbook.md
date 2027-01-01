@@ -1,50 +1,25 @@
-# Longe AG-UI 1.0 接入手册与停用演练指南
+# 在业务页面接入 Longe Worker 的 AG-UI 1.0 接口
 
-[实施提案](ag-ui.md) · [能力矩阵](ag-ui-capabilities.md) · [双端互通报告](ag-ui-dual-client-report.md) · [Worker 规则](../semantics/worker/03-rules.md) · [工作台规则](../semantics/workbench/03-rules.md) · [任务索引 #397](https://github.com/xnoetic/longe/issues/397)
+[能力表](ag-ui-capabilities.md) · [双端互通报告](ag-ui-dual-client-report.md) · [Worker 规则](../semantics/worker/03-rules.md) · [工作台规则](../semantics/workbench/03-rules.md) · [合成合同](../semantics/worker/ag-ui-contract-fixtures.json)
 
-本手册面向在自有页面中接入 Longe Worker AG-UI 1.0 接口的业务宿主，以及需要验证安全停用和工作台外部接入的维护者。本手册对应当前本机候选实现，不构成生产部署或对外发布授权（遵循 D-21）。
+用自己的业务页面展示 Longe Agent 的回答、工具摘要与追问时，可在本地开发或受控测试环境启用此接口。已使用嵌入式工作台的应用可以沿用原入口。此处只说明接入和本机演练，公开部署及发行另需授权。
 
-## 1. 协议与依赖版本表
+## 1. 版本与边界
 
-| 组件 / 契约 | 锁定版本 / 提交 | 说明 |
-| --- | --- | --- |
-| AG-UI 协议版本 | `1.0`（请求头 `X-AG-UI-Protocol-Version: 1.0`） | 仅接受 `1.0`；其他版本返回 `400 AGUI_UNSUPPORTED_VERSION` |
-| 官方客户端（Client 1） | `@ag-ui/client@1.0.9`、`@ag-ui/core@1.0.9` | 离线锁定于 `tests/browser/package.json`，零 Zod 校验告警 |
-| 独立 .NET 客户端（Client 2） | `Longe.Agent.Core.AgUi.AgUiHttpSseClient` | 独立 SSE 帧解析与事件折叠器，不依赖官方 JS SDK |
-| Worker AG-UI 端点 | `POST /v1/ag-ui`、`GET /v1/ag-ui/runs/{threadId}/{runId}`、`POST /v1/ag-ui/runs/{threadId}/{runId}/stop` | 默认关闭（`LongeWorker:AgUi:Enabled=false`） |
-| 工具摘要活动类型 | `longe.tool.summary.v1` | 仅在 `turn.tool` 持久化后发出获准结果摘要 |
-| 白瓷卡片活动类型（可选） | `longe.baici.v1`（`xnoetic/longe-ui@992aaaf6b4542a2bcf3d6b24891e268548a151b3`） | 需显式开启 `LongeWorker:AgUi:AllowBaiciActivity=true`，限受信 Longe 源、已完成回答、27 组件白名单、≤ 32 KB |
-| 多 Agent 进度活动类型 | `longe.subagent.progress.v1` | 按 `(threadId, runId, subagentRunId)` 归属，已授权摘要 ≤ 600 Unicode 标量 |
+| 项目 | 要求 |
+| --- | --- |
+| AG-UI | 每次运行都在 JSON 顶层传 `"protocolVersion": "1.0"`，初次提问和续答都要传。无需额外请求头。单独设置 `X-AG-UI-Protocol-Version` 无法替代该字段 |
+| 官方客户端 | `@ag-ui/client@1.0.9`、`@ag-ui/core@1.0.9`，详见 [npm 锁文件](../tests/browser/package-lock.json)。`HttpAgent.runAgent` 会填写协议版本 |
+| 独立客户端 | [.NET AgUiHttpSseClient](../runtime/workbench/Longe.Agent.Core/AgUi/AgUiHttpSseClient.cs) 直接解析 SSE |
+| 会话 | 使用本端当前账户创建的专用只读会话。账户、租户、客户端和授权代次由服务端核对 |
+| 操作 | 支持经授权的只读业务工具及单个 `ask_user` 追问。禁止写业务数据、批准确认卡、运行个人 MCP 或前端工具、写个人记忆、收附件及触发例行任务 |
+| 页面数据 | 仅提交当前消息或对已有问题的回答。不要发送共享状态、额外上下文、未提交的表单或工具结果 |
 
-## 2. 首批支持范围与硬边界
+## 2. 开启接口并建会话
 
-- **允许**：企业只读工具（逐次经租户/账户/Profile/MCP 网关鉴权）与单个 `ask_user` 访谈追问；SSE 流式文本、工具结果摘要、回执查询与按任务显式停止。
-- **禁止（服务端入口与工具目录双侧收紧）**：业务写工具、确认卡批准（`/decisions/{id}` 同样拒绝）、个人 MCP、保存/提议个人记忆、跨会话检索、例行任务、前端工具执行（`tools`）、共享状态写入（`state`）、外部 `context` 注入与非纯文本附件。
-- **专用会话约束**：须先由业务宿主通过原有认证和 `POST /v1/sessions` 创建 `agUiReadOnly: true` 专用会话；非专用会话（或未标记只读的旧会话）在 `POST /v1/ag-ui` 返回 `403 AGUI_SESSION_NOT_DEDICATED`。
-- **待裁定项（暂按更保守路径执行）**：会话范围、业务写入、工作台外部交接范围（待裁定 #36）与第三方白瓷来源（待裁定 #37）均记在 `semantics/worker/open-questions.md` 与 `semantics/workbench/open-questions.md`，未获负责人裁定前不放开。
+接口默认关闭。配置 `LongeWorker:AgUi:Enabled=true` 或环境变量 `LongeWorker__AgUi__Enabled=true` 后重启 Worker。首次联调可保持 `LongeWorker:AgUi:AllowBaiciActivity=false`，纯文字及访谈不依赖卡片。
 
-## 3. 首次调用流程（登录 → 建会话 → SSE 运行）
-
-### 3.1 开启配置
-
-在本地开发或受控测试环境中显式开启（生产默认关闭）：
-
-```json
-{
-  "LongeWorker": {
-    "AgUi": {
-      "Enabled": true,
-      "AllowBaiciActivity": false
-    }
-  }
-}
-```
-
-对应环境变量：`LongeWorker__AgUi__Enabled=true`、`LongeWorker__AgUi__AllowBaiciActivity=false`。
-
-### 3.2 建立本端专用会话
-
-业务宿主沿用既有数据面 Bearer Token，调用原生建会话接口并声明 `agUiReadOnly: true`：
+业务宿主负责取得并更新数据面令牌。以下 HTTP 示例里的占位符仅用于说明。每次调用都由宿主设置 `Authorization: Bearer <data-jwt>`。不要把真实令牌写进页面源码或提交到仓库。
 
 ```http
 POST /v1/sessions HTTP/1.1
@@ -57,129 +32,87 @@ Content-Type: application/json
 }
 ```
 
-从响应中取 `sessionId`，将其作为后续 AG-UI 请求的 `threadId`。
+取响应的 `sessionId` 作为后续 `threadId`，每次新运行分配唯一 `runId`。业务宿主保留两者，便于在断线后查询原回执。
 
-### 3.3 发起首轮运行
+## 3. 提问与续答
+
+下例使用刚创建的空会话，所以 `expectedSeq` 为 0。后续从已提交回执的 `finalSeq` 或最新会话快照取得条目序号。SSE 的事件游标只表示读取位置，不能填入 `expectedSeq`。
 
 ```http
 POST /v1/ag-ui HTTP/1.1
 Authorization: Bearer <data-jwt>
 Content-Type: application/json
 Accept: text/event-stream
-X-AG-UI-Protocol-Version: 1.0
 
 {
+  "protocolVersion": "1.0",
   "threadId": "<sessionId>",
   "runId": "contract-cmp-r1",
   "messages": [
-    { "id": "u1", "role": "user", "content": "比较两版合同的付款条件变化" }
+    { "id": "u1", "role": "user", "content": "两版付款条件有什么变化" }
   ],
-  "forwardedProps": {
-    "longe": {
-      "expectedSeq": 0
-    }
-  }
+  "forwardedProps": { "longe": { "expectedSeq": 0 } }
 }
 ```
 
-响应为标准 `text/event-stream`：
+受理前拒绝返回 HTTP 错误和 JSON 错误码。受理后，读取 `text/event-stream` 中的以下事件。
 
-- `RUN_STARTED`（携带 `metadata.longe.protocolVersion = "1.0"`、`taskId`、`acceptedSeq`、`wasIdempotentReplay`）
-- `ACTIVITY_SNAPSHOT` / `ACTIVITY_DELTA`（`activityType = "longe.tool.summary.v1"`）
-- `TEXT_MESSAGE_START` → `TEXT_MESSAGE_CONTENT` → `TEXT_MESSAGE_END`
-- `RUN_FINISHED`：
-  - 成功：`outcome: { "type": "success" }`
-  - 访谈追问：`outcome: { "type": "interrupt", "interrupts": [{ "id": "iv_...", "reason": "ask_user", "message": "...", "metadata": { ... } }] }`
-  - 显式停止：`outcome: { "type": "cancelled" }`
-- 或 `RUN_ERROR`（策略阻断 `POLICY_BLOCKED`、重认证 `REAUTH_REQUIRED`、重启后结果未知 `OUTCOME_UNKNOWN`）。
+| 事件 | 页面操作 |
+| --- | --- |
+| `RUN_STARTED` | 核对 `threadId`、`runId` 和顶层 `protocolVersion`。按需保存 `metadata.longe` 中的任务号等信息 |
+| `TEXT_MESSAGE_START`、`TEXT_MESSAGE_CONTENT`、`TEXT_MESSAGE_END` | 按 `messageId` 合并增量，只显示一次答复 |
+| `ACTIVITY_SNAPSHOT`、`ACTIVITY_DELTA` | `longe.tool.summary.v1` 显示已记录的工具摘要。缺少基线或补丁无效时保留上一份有效内容。未知活动不执行，保留文字 |
+| `RUN_FINISHED` | 区分 `outcome.type` 的 `success`、`interrupt` 和 `cancelled`。访谈等用户回答，取消不记为完成 |
+| `RUN_ERROR` | 提示原因，区分策略阻断、重新认证、执行失败及重启后结果未知 |
 
-## 4. 访谈续答、断线恢复与按任务停止
-
-### 4.1 访谈单次续答（`resume`）
-
-收到 `RUN_FINISHED`（`outcome.type = "interrupt"`）后，用新 `runId` 在同一 `threadId` 提交 `resume`（不得同时混入新用户消息）：
+收到 `interrupt` 后读取 `outcome.interrupts[0]`，展示 `message` 和 `metadata.options`。同一会话使用新运行号向 `POST /v1/ag-ui` 发送续答。选项和本人手输分开传入，不同时发送新的用户消息。
 
 ```json
 {
+  "protocolVersion": "1.0",
   "threadId": "<sessionId>",
   "runId": "contract-cmp-r2",
   "messages": [],
   "resume": [
     {
-      "interruptId": "iv_...",
+      "interruptId": "<outcome.interrupts[0].id>",
       "status": "resolved",
-      "payload": {
-        "selectedOptions": ["按日期"],
-        "freeText": "只看第二期"
-      }
+      "payload": { "selectedOptions": ["按日期"], "freeText": "只看第二期" }
     }
   ]
 }
 ```
 
-服务端将选项记为 `InterviewAnswer`、手输补充记为 `InterviewFreeText`；同 `runId` 同内容重放返回原回执且新增执行数为 0；已消费、取消或过期的 `interruptId` 拒绝再次执行。
+官方 SDK 可直接调用 `runAgent({ runId, resume })`，无需自行拆分 SSE。取消追问使用 `status: "cancelled"`，不触发后续模型调用。回答、取消与白瓷按钮都不能批准业务写入。
 
-### 4.2 断线 / 刷新核对（不自动重发）
+## 4. 断线恢复与停止
 
-AG-UI 断连不等于取消后台任务。页面刷新或网络中断后，先查询原运行回执：
+1. HTTP 200 只表示请求被处理。若没有收到终态，先查 `GET /v1/ag-ui/runs/{threadId}/{runId}`。核对 `found`、`agUiOutcome`、`taskId`、`finalSeq` 及可用的答复或追问。查不到回执时保留草稿，核对原会话，避免自动重发。
+2. 断开 SSE 或调用 SDK 的 `abortRun()` 只结束本次接收，后台任务可以继续。恢复时优先读取原回执和 `GET /v1/sessions/{id}` 快照。需要核对原样重放时，沿用原 `runId` 和原始请求内容，包括原期望序号。
+3. 明确停止任务时，调用 `POST /v1/ag-ui/runs/{threadId}/{runId}/stop`。核对响应的 `stopped` 和原运行的取消终态。收到 `stopped: false` 时查原回执，不要把已停止接收显示为远端已停止。
 
-```http
-GET /v1/ag-ui/runs/{threadId}/{runId}
-Authorization: Bearer <data-jwt>
-```
+| 响应 | 应对 |
+| --- | --- |
+| `503 AGUI_DISABLED` | 入口已关闭，改查原生会话快照 |
+| `400 UNSUPPORTED_PROTOCOL_VERSION` | 核对请求体顶层 `protocolVersion` 是否恰为 `"1.0"` |
+| `400 AGUI_FRONTEND_TOOLS_FORBIDDEN`、`AGUI_UNTRUSTED_CONTEXT_FORBIDDEN`、`AGUI_UNTRUSTED_STATE_FORBIDDEN` | 移除前端工具、外来上下文和共享状态 |
+| `403 AGUI_DEDICATED_SESSION_REQUIRED` | 从当前客户端创建专用只读会话 |
+| `401`、`403`、`404` | 核对账户状态和会话归属。需要重新登录时先撤下旧内容，不转发草稿 |
+| `409 REQUEST_CONFLICT` | 同号内容不同。核对原回执，只有新的用户操作才分配新号 |
+| `409 TURN_IN_PROGRESS` | 等待当前任务结束，或由本人显式停止 |
+| `409 AGUI_HISTORY_MISMATCH`、`STALE_SEQ` | 保留草稿，重新读取会话历史和条目序号 |
+| `409 AGUI_INTERRUPT_ALREADY_CONSUMED`、`AGUI_INTERRUPT_EXPIRED`、`AGUI_INTERRUPT_CANCELLED` | 旧追问已不可答，先查原运行记录 |
+| `RUN_ERROR` | 例如 `POLICY_BLOCKED`、`REAUTH_REQUIRED`、`OUTCOME_UNKNOWN`。保留原请求号核对，禁止自动重试 |
 
-- 返回当前状态（`running` / `completed` / `waiting_interview` / `cancelled` / `blocked` / `reauth_required` / `unknown_after_restart`）、`taskId`、`finalSeq`、文本回答或待答中断。
-- 如状态仍为 `running`，可直接用**相同的 `runId` 和请求内容**重新调用 `POST /v1/ag-ui`，服务端按幂等回执续接流或重放结果，绝不开启第二次模型执行。
-- 切勿用事件流 `afterSeq` 替代事务 `finalSeq` 填入 `expectedSeq`。
+## 5. 选配卡片与多 Agent 进度
 
-### 4.3 按任务停止
+- `longe.baici.v1` 只用于展示。获准的 Longe 来源、约定目录与版本、完整回答、通过本地校验的卡片缺一不可。渲染失败就显示文字。表单值留在本地，点击仅准备可改的空草稿，发送由用户决定。
+- `longe.subagent.progress.v1` 的进度按 `(threadId, runId, subagentRunId)` 归属。缺少子调用号时只显示普通进度。已有完成回执的子任务在父任务停止后仍显示完成。此项另有合成事件与本地协调器测试，未核实分布式生产运行。
 
-```http
-POST /v1/ag-ui/runs/{threadId}/{runId}/stop
-Authorization: Bearer <data-jwt>
-```
+## 6. 本机关闭和重开演练
 
-仅当该 `runId` 绑定的 `taskId` 仍处于运行态时停止对应任务；迟到的旧停止请求绝不会停掉同会话中已新启动的后续任务。
+1. 保存一个已完成运行的会话号、运行号、任务号、`finalSeq` 和合成答复。保持原 SQLite 库及账户配置不变。
+2. 设置 `LongeWorker:AgUi:Enabled=false` 后重启。分别核对提交、查回执和停止都返回 `503 AGUI_DISABLED`，计数模型未收到新请求。原 `GET /v1/sessions/{id}` 仍能取回答复，普通会话仍然可以通过原入口对话。
+3. 恢复 `Enabled=true` 后重启。查询旧回执，核对任务号、序号和答复。确认停用时被拒绝的运行没有回执，原样重放已完成请求不增加模型调用。
 
-## 5. 常见错误码与恢复动作
-
-| HTTP / 事件 | 错误码 | 含义 | 建议恢复动作 |
-| --- | --- | --- | --- |
-| `503` | `AGUI_DISABLED` | AG-UI 入口处于关闭状态 | 检查配置；如需核对旧任务请改用原入口或嵌入工作台查询回执 |
-| `400` | `AGUI_UNSUPPORTED_VERSION` | 请求声明的协议版本非 `1.0` | 发送 `X-AG-UI-Protocol-Version: 1.0` |
-| `400` | `AGUI_UNSUPPORTED_INPUT` | 携带了 `tools`/`state`/`context` 或非文本部件 | 删去未支持字段；表单值留在浏览器本地，勿同步到共享 `state` |
-| `403` | `AGUI_SESSION_NOT_DEDICATED` | 目标会话未标记 `agUiReadOnly=true` | 通过 `POST /v1/sessions` 新建 `agUiReadOnly: true` 会话 |
-| `404` / `403` | `NOT_FOUND` / `FORBIDDEN` | 跨租户、跨账号或跨客户端访问无权会话 | 核对登录令牌与原客户端归属；只读跨端不可续写或停止 |
-| `409` | `AGUI_IDEMPOTENCY_CONFLICT` | 同 `runId` 重提交但内容指纹不同 | 保留原 `runId` 仅用于原样重试；新请求须分配全新 `runId` |
-| `409` | `TURN_IN_PROGRESS` | 同一会话已有运行中回合 | 等待原回合结束或调用 `/stop` 后再发起新 `runId` |
-| `409` | `AGUI_HISTORY_MISMATCH` | 客户端 `messages` 前缀与服务端账本不一致 | 刷新拉取权威历史并保留用户草稿，不信任客户端改写 |
-| `409` / `410` | `AGUI_INTERRUPT_ALREADY_CONSUMED` / `EXPIRED` | 追问已消费、取消或过期 | 查回执确认已有结果，或发起新运行 |
-| `RUN_ERROR` | `POLICY_BLOCKED` / `REAUTH_REQUIRED` / `OUTCOME_UNKNOWN` | 策略阻断 / 需重登 / 重启后结果未知 | 禁止客户端自动重试；向用户明确展示原因并由用户决定是否重发 |
-
-## 6. 关闭入口与重新启用演练步骤
-
-### 6.1 紧急关闭入口
-
-1. 将 `LongeWorker:AgUi:Enabled`（或环境变量 `LongeWorker__AgUi__Enabled`）设为 `false` 并重启 Worker 实例。
-2. 核对新请求：`POST /v1/ag-ui`、`GET /v1/ag-ui/runs/{threadId}/{runId}`、`POST /v1/ag-ui/runs/{threadId}/{runId}/stop` 均立即返回 `503 AGUI_DISABLED`，新增模型调用数为 0。
-3. 核对原入口与既有回执：同一数据库上的原有会话、权限、已提交回执与原生接口（`GET /v1/sessions/{id}` 快照、`GET /v1/sessions/{id}/events` 事件流、非 AG-UI 会话的 `/v1/sessions/{id}/turns` 及嵌入式工作台）继续正常工作，不丢失已受理记录，无需重发。
-4. 在本机可通过 `./lg why agui` 只读核对入口约束与关闭检查项。
-
-### 6.2 重新启用核对
-
-1. 将 `LongeWorker:AgUi:Enabled` 恢复为 `true` 并重启 Worker。
-2. 核对重启后自动模型调用数为 **0**（绝不自动重放关闭前的任何旧请求或访谈）。
-3. 调用 `GET /v1/ag-ui/runs/{threadId}/{runId}` 可继续查回关闭前已提交的原回执；原样重放已完成的 `runId` 返回幂等回执且新增模型调用数为 0。
-
-## 7. 本机合成验收与未验证范围对照
-
-本机合成夹具可通过 `./lg data seed agui --write`（先用 `./lg data seed agui` 预览）导出到临时目录，不安装、不启动、不发外网请求。
-
-| 范围 | 本机验证状态 | 证据 / 说明 |
-| --- | --- | --- |
-| Lean 4 模型与 329 条向量对拍 | 已验证（macOS arm64） | `formal/Formal/AgUiProtocol.lean` + `bash formal/gate/formal-gate.sh` |
-| Worker AG-UI 入口、只读收窄、流式、断线核对、访谈续答、关闭演练 | 已验证（macOS arm64 + SQLite 回环） | `Longe.Worker.Tests`（`AgUi*Tests`），重复执行/越权/写入/未发送字段泄露均为 0 |
-| 双独立客户端互通（`@ag-ui/client@1.0.9` + `AgUiHttpSseClient`） | 已验证（macOS arm64 + 回环 Worker） | `tests/browser/ag-ui-dual-clients.test.mjs`、`AgUiDualClientInteropTests`、[双端报告](ag-ui-dual-client-report.md) |
-| 工作台受限消费外部 AG-UI + 受信白瓷回退与 6 字段零回传 + 多 Agent 进度归属 | 已验证（macOS arm64 + 回环服务 / 真实 `LeadCoordinatorService`） | `ExternalAgUiConsumerTests`、`AgUiBaici*Tests`、`AgUiSubagentProgressTests`、`LeadAgUiProgressTests`、`tests/browser/ag-ui-*.test.mjs` |
-| 真实企业 ERP/SSO/MCP、外部 PostgreSQL 生产库、公开部署、发版与生产回滚 | **未验证**（不在本票授权内） | 依赖真实外部系统或按 D-21 另行授权 |
-| 第 6 节四项待裁定问题（会话范围、业务写入、外部交接范围 #36、第三方白瓷来源 #37） | **待负责人裁定** | 保留在 `semantics/worker/open-questions.md` 与 `semantics/workbench/open-questions.md`，当前按最保守范围执行 |
+用 `./lg why agui` 读取检查说明。`./lg data seed agui` 预览合成验收样例，增加 `--write` 才导出临时文件。验收范围与本机复核依据见[双端报告](ag-ui-dual-client-report.md)。会话范围和业务写入的产品决定见 [Worker 待裁定](../semantics/worker/open-questions.md)，外发范围和第三方卡片来源见[工作台待裁定](../semantics/workbench/open-questions.md)。

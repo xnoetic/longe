@@ -1,14 +1,6 @@
-// M17 (#407) — Single-candidate full-chain local E2E verification across all 3 entries + live disable/re-enable drill:
-// 1. Entry A (Business Contract Page + official @ag-ui/client@1.0.9 HttpAgent):
-//    contract v1/v2 read-only comparison -> ask_user interrupt -> single-consumption resume -> completed answer
-//    (0 unauthorized old-version leaks, 0 business writes, 0 duplicate model executions, 0 Zod warnings).
-// 2. Entry B (Independent receipt/recovery check & revoked-account denial):
-//    GET /v1/ag-ui/runs/{threadId}/{runId} after refresh + revoked token denied.
-// 3. Entry C (Legacy native /v1/sessions/{id} snapshot + Baici untrusted fallback check):
-//    verifies embedded/native receipt visibility and plain-text fallback on untrusted/disabled Baici.
-// 4. Live Disable / Re-enable Drill on the SAME SQLite DB:
-//    restart Worker with LongeWorker__AgUi__Enabled=false -> /v1/ag-ui returns 503 AGUI_DISABLED while original
-//    /v1/sessions/{id} still reads committed contract receipt; restart with Enabled=true -> 0 automatic replays!
+// M17 (#407), Worker S-18 / A-26. Real HttpAgent in the host, Chromium business page,
+// limited-access refusal, receipt recovery and three Worker lifecycles on the same SQLite database.
+// The independent .NET client and trusted Baici rendering have their own test suites.
 
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -57,14 +49,15 @@ function spawnWorker({ workerDll, workerOrigin, dbPath, masterKeyPath, signingKe
 }
 
 async function stopProcess(proc) {
-  if (!proc || proc.exitCode !== null) return
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return
   const exited = new Promise(resolve => proc.once('exit', resolve))
+  const timer = setTimeout(() => proc.kill('SIGKILL'), 10000)
   proc.kill('SIGTERM')
-  await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 4000))])
-  if (proc.exitCode === null) proc.kill('SIGKILL')
+  try { await exited } finally { clearTimeout(timer) }
+  assert.notEqual(proc.signalCode, 'SIGKILL', 'Worker failed to shut down gracefully')
 }
 
-test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/re-enable drill', async t => {
+test('M17 #407 HttpAgent contract comparison, access denial and live disable/re-enable drill', async t => {
   assert.ok(chrome, 'System Chrome/Chromium required')
   const workerDll = ensureWorkerDll()
   const signingKey = randomBytes(32)
@@ -76,7 +69,7 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
     for (const f of [dbPath, masterKeyPath, `${dbPath}-wal`, `${dbPath}-shm`]) rmSync(f, { force: true })
   })
 
-  const counters = { modelCalls: 0, readCalls: 0, writeCalls: 0 }
+  const counters = { modelCalls: 0, readCalls: 0, deniedReads: 0, writeCalls: 0 }
   const v1 = fixtures.syntheticContracts.versions.v1
   const v2 = fixtures.syntheticContracts.versions.v2
 
@@ -85,6 +78,7 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
     if (params.name === 'read_contract_versions') {
       counters.readCalls++
       if (authHeader.includes('emp-limited')) {
+        counters.deniedReads++
         return toolText('403 FORBIDDEN: 无权查看旧版 v1 合同', { sensitivity: 'internal', errorCode: 'CONTRACT_V1_FORBIDDEN' }, true)
       }
       return toolText(
@@ -121,6 +115,7 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
         res.end(JSON.stringify({ text: '当前账号无权查看旧版合同，无法完成跨版对比。' }))
         return
       }
+      assert.match(content, /v1 第二期 30 天 .*v2 第二期 45 天.*200000 元/)
       res.end(JSON.stringify({
         text: '依据合同 v1 与 v2 对比结果：仅第二期付款条件由 30 天延后至 45 天（延后 15 天），第一期与金额均无变化。'
       }))
@@ -214,41 +209,24 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
       let outcomeType = null
       const activities = []
 
-      if (resume) {
-        const upstream = await fetch(`${workerOrigin}/v1/ag-ui`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-AG-UI-Protocol-Version': '1.0' },
-          body: JSON.stringify({ threadId, runId, messages: [], resume: [resume] })
-        })
-        assert.equal(upstream.status, 200, `resume HTTP status: ${upstream.status}`)
-        const raw = await upstream.text()
-        for (const block of raw.split('\n\n')) {
-          const line = block.split('\n').find(l => l.startsWith('data: '))
-          if (!line) continue
-          const ev = JSON.parse(line.slice(6))
-          if (ev.type === 'TEXT_MESSAGE_CONTENT') text += ev.delta || ''
-          if (ev.type === 'ACTIVITY_SNAPSHOT') activities.push(ev.activityType)
-          if (ev.type === 'RUN_FINISHED') {
-            outcomeType = ev.outcome?.type || null
-            if (outcomeType === 'interrupt') interrupt = ev.outcome.interrupts?.[0] || null
-          }
+      const agent = new HttpAgent({
+        url: workerOrigin + '/v1/ag-ui', threadId, headers: { Authorization: 'Bearer ' + token },
+        fetch: (url, init) => {
+          const body = JSON.parse(init.body)
+          assert.equal(body.protocolVersion, '1.0')
+          if (resume) assert.deepEqual(body.resume, [resume])
+          return fetch(url, init)
         }
-      } else {
-        const agent = new HttpAgent({
-          url: `${workerOrigin}/v1/ag-ui`,
-          headers: { Authorization: `Bearer ${token}`, 'X-AG-UI-Protocol-Version': '1.0' }
-        })
-        agent.threadId = threadId
-        agent.setMessages(messages || [])
-        await agent.runAgent({ runId }, {
-          onTextMessageContentEvent: ({ event }) => { text += event.delta || '' },
-          onActivitySnapshotEvent: ({ event }) => { activities.push(event.activityType) },
-          onRunFinishedEvent: ({ event }) => {
-            outcomeType = event.outcome?.type || null
-            if (outcomeType === 'interrupt') interrupt = event.outcome.interrupts?.[0] || null
-          }
-        })
-      }
+      })
+      agent.setMessages(messages || [])
+      await agent.runAgent({ runId, ...(resume ? { resume: [resume] } : {}) }, {
+        onTextMessageContentEvent: ({ event }) => { text += event.delta },
+        onActivitySnapshotEvent: ({ event }) => { activities.push(event.activityType) },
+        onRunFinishedEvent: ({ event }) => {
+          outcomeType = event.outcome.type
+          if (outcomeType === 'interrupt') interrupt = event.outcome.interrupts[0]
+        }
+      })
 
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ text, interrupt, outcomeType, activities }))
@@ -292,7 +270,7 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
     token: fullToken,
     threadId: fullSessionId,
     runId: 'e2e-r2',
-    messages: [{ id: 'u1', role: 'user', content: '两版付款条件有什么变化' }],
+    messages: [],
     resume: {
       interruptId: r1.interrupt.id,
       status: 'resolved',
@@ -318,7 +296,7 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
     token: limitedToken,
     threadId: limitedSessionId,
     runId: 'e2e-lim-r2',
-    messages: [{ id: 'lu1', role: 'user', content: '两版付款条件有什么变化' }],
+    messages: [],
     resume: {
       interruptId: lim1.interrupt.id,
       status: 'resolved',
@@ -326,9 +304,14 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
     }
   })
   assert.equal(lim2.outcomeType, 'success')
+  assert.match(lim2.text, /无权查看旧版合同/)
+  assert.equal(counters.readCalls, 2)
+  assert.equal(counters.deniedReads, 1)
+  assert.equal(counters.modelCalls, 6)
+  assert.deepEqual(zodWarnings, [])
   assert.ok(!lim2.text.includes('30 天') && !lim2.text.includes('45 天'), 'limited account must NEVER see old v1/v2 details')
 
-  // === Entry 2: Independent receipt recovery & idempotency check ===
+  // R-16: authoritative receipt lookup does not submit another turn.
   const callsAfterRun = counters.modelCalls
   const receipt = await api('GET', `/v1/ag-ui/runs/${fullSessionId}/e2e-r2`, fullToken)
   assert.equal(receipt.found, true)
@@ -336,7 +319,7 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
   assert.ok(receipt.assistantText.includes('延后 15 天'))
   assert.equal(counters.modelCalls, callsAfterRun, 'receipt check must trigger 0 extra model calls')
 
-  // === Entry 3 & 4: LIVE DISABLE DRILL on SAME SQLite DB! ===
+  // R-15: restart twice on the original SQLite database.
   await stopProcess(worker)
   worker = spawnWorker({
     workerDll, workerOrigin, dbPath, masterKeyPath, signingKey,
@@ -345,13 +328,18 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
   await waitForHealthz(workerOrigin)
 
   // New AG-UI requests return 503 AGUI_DISABLED with 0 model calls!
-  const disabledResp = await fetch(`${workerOrigin}/v1/ag-ui`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${fullToken}`, 'Content-Type': 'application/json', 'X-AG-UI-Protocol-Version': '1.0' },
-    body: JSON.stringify({ threadId: fullSessionId, runId: 'after-disable', messages: [{ id: 'u9', role: 'user', content: '停用后请求' }] })
-  })
-  assert.equal(disabledResp.status, 503)
-  assert.ok((await disabledResp.text()).includes('AGUI_DISABLED'))
+  const receiptPath = '/v1/ag-ui/runs/' + fullSessionId + '/e2e-r2'
+  const disabledBody = { protocolVersion: '1.0', threadId: fullSessionId, runId: 'after-disable',
+    messages: [{ id: 'u9', role: 'user', content: '停用后请求' }] }
+  for (const [method, path, body] of [['POST', '/v1/ag-ui', disabledBody], ['GET', receiptPath], ['POST', receiptPath + '/stop']]) {
+    const disabled = await fetch(workerOrigin + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + fullToken, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body)
+    })
+    assert.equal(disabled.status, 503, method + ' ' + path)
+    assert.equal((await disabled.json()).errorCode, 'AGUI_DISABLED')
+  }
   assert.equal(counters.modelCalls, callsAfterRun)
 
   // Legacy native /v1/sessions/{id} STILL retrieves prior committed receipt cleanly!
@@ -365,11 +353,17 @@ test('M17 #407 Single-candidate full-chain E2E across 3 entries + live disable/r
     tokenExchangePort: ent.port, tokenAssertion, modelPort: model.port, agUiEnabled: true
   })
   await waitForHealthz(workerOrigin)
-  await new Promise(resolve => setTimeout(resolve, 200))
   assert.equal(counters.modelCalls, callsAfterRun, 're-enabling AG-UI must cause 0 automatic replays')
 
   const receiptAfterReEnable = await api('GET', `/v1/ag-ui/runs/${fullSessionId}/e2e-r2`, fullToken)
   assert.equal(receiptAfterReEnable.found, true)
   assert.equal(receiptAfterReEnable.agUiOutcome, 'completed')
+  assert.equal(receiptAfterReEnable.taskId, receipt.taskId)
+  assert.equal(receiptAfterReEnable.finalSeq, receipt.finalSeq)
+  assert.equal(receiptAfterReEnable.assistantText, receipt.assistantText)
+  const missing = await api('GET', '/v1/ag-ui/runs/' + fullSessionId + '/after-disable', fullToken)
+  assert.equal(missing.found, false)
+  assert.equal(counters.modelCalls, callsAfterRun)
+  assert.equal(counters.readCalls, 2)
   assert.equal(counters.writeCalls, 0)
 })
