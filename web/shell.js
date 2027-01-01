@@ -16,6 +16,10 @@ import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
+import { createWaitingInbox } from './inbox.js'
+import { createHostTaskBoard } from './taskboard.js'
+import { createNotifications } from './notifications.js'
+import { createEventsUi } from './events.js'
 import { agentMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
@@ -1190,10 +1194,101 @@ async function openAgent(agent,text) {
   if (page?.port) await deliverSelection(page,selection)
   else if (page) page.pendingSelection = selection
 }
+let waitingInbox = null
+async function navigateInboxItem(item) {
+  if (!item) return
+  if (item.targetKind === 'session' || item.targetKind === 'resource_write_diff') {
+    const app = homeApp()
+    if (!homePage() && app) await openApp(app)
+    const page = homePage()
+    if (page) {
+      activate(page)
+      const selection = item.targetKind === 'resource_write_diff'
+        ? { action:'open', session:item.targetId, resourceWriteCardId:item.subId }
+        : { action:'open', session:item.targetId }
+      if (page.port) page.port.postMessage({ selection })
+      else page.pendingSelection = selection
+    }
+    return
+  }
+  if (item.targetKind === 'app_detail') {
+    showLibrary()
+    const target = snapshot?.applications?.find(a => a.key === item.targetId)
+    if (target) detail(target)
+    return
+  }
+  if (item.targetKind === 'wiring') {
+    showLibrary()
+    el('wiringTitle')?.scrollIntoView({ behavior:'smooth', block:'start' })
+    el('wiringTitle')?.focus({ preventScroll:true })
+    return
+  }
+  if (item.targetKind === 'publish_reconcile') {
+    const target = snapshot?.applications?.find(a => a.key === item.subId && activeEntry(a))
+    if (target) await openApp(target)
+    else showLibrary()
+    return
+  }
+  if (item.targetKind === 'taskboard_card' || item.targetKind === 'taskboard_review') {
+    if (typeof window.__longeOpenTaskBoard === 'function') {
+      await window.__longeOpenTaskBoard(item.targetId)
+    } else {
+      const app = homeApp()
+      if (!homePage() && app) await openApp(app)
+      const page = homePage()
+      if (page) {
+        activate(page)
+        page.port?.postMessage({ selection:{ action:'openTaskBoard', cardId:item.targetId } })
+      }
+    }
+    return
+  }
+  if (item.targetKind === 'proposal') {
+    if (typeof window.__longeOpenProposal === 'function') await window.__longeOpenProposal(item.targetId)
+    else settingsPage?.open?.('general', { trigger: el('openSettings') })
+    return
+  }
+  if (item.targetKind === 'events_settings') {
+    showLibrary()
+    const target = snapshot?.applications?.find(a => a.key === item.targetId)
+    if (target) detail(target)
+  }
+}
+
+let tianguanVisible = false
+async function refreshTaiweiPresence() {
+  if (connection.ended || connection.unavailable || !token) return
+  const twRunning = !!snapshot?.applications?.some(a => a.id === 'ai.longe.taiwei' && activeEntry(a))
+  if (!twRunning) {
+    if (tianguanVisible) {
+      tianguanVisible = false
+      deskband?.update?.()
+    }
+    return
+  }
+  try {
+    const gov = await api('taiwei/governance')
+    const next = !!gov?.tianguanVisible
+    if (next !== tianguanVisible) {
+      tianguanVisible = next
+      deskband?.update?.()
+    }
+  } catch { /* ignore when unavailable */ }
+}
+
 const deskband = createDeskband({
   root:el('layout'), api, node, button, icon, modal, close, report, glyph,
   menu:(trigger,rows,align='end') => commandMenu(trigger,rows,align),
   snapshot:() => snapshot, ended:() => connection.ended, homePage,
+  inboxCount:() => waitingInbox?.count?.() || 0,
+  openInbox:() => waitingInbox?.open?.().catch(report),
+  tianguanVisible:() => tianguanVisible,
+  openTianguan:() => {
+    const tw = snapshot?.applications?.find(a => a.id === 'ai.longe.taiwei' && activeEntry(a))
+    if (tw) openApp(tw).catch(report)
+    else settingsPage?.open?.('taiwei', { trigger: el('openSettings') })
+  },
+  settingsOpen:() => !!(settingsPage?.openState || settingsPage?.isOpen?.()),
   save:savePreferences, told:text => notice(text),
   // 磁贴画好以后应用可能已经升级，打开前按现在的记录来。
   openApp(app,side) {
@@ -1219,6 +1314,104 @@ const deskband = createDeskband({
     showReview(preview,bundle,source)
   }
 })
+waitingInbox = createWaitingInbox({
+  api, node, button, icon, report,
+  isUnavailable:() => connection.ended || connection.unavailable || !token,
+  isPaused:() => !!settingsPage?.openState,
+  shouldPollBackground:() => !!homePage() && !el('deskband').hidden,
+  onCountChanged:snap => {
+    if (!isDetachedWindow) {
+      deskband.update()
+      notifications?.updateTabTitle?.(snap?.totalCount || 0)
+      refreshTaiweiPresence().catch(() => {})
+    }
+  },
+  onNavigate:navigateInboxItem
+})
+const notifications = createNotifications({
+  api,
+  isUnavailable:() => connection.ended || connection.unavailable || !token || isDetachedWindow,
+  isPaused:() => !!settingsPage?.openState,
+  isEnabled:() => !!cachedNotificationSettings?.enabled,
+  onOpenInbox:() => waitingInbox?.open?.().catch(report),
+  getBaseTitle:() => 'Longe'
+})
+const hostTaskBoard = createHostTaskBoard({
+  api, node, button, icon, modal, close, report,
+  onOpenSession:sid => {
+    const app = homeApp()
+    const go = () => {
+      const page = homePage()
+      if (!page) return
+      activate(page)
+      page.port?.postMessage({ selection:{ action:'open', session:sid } })
+    }
+    if (!homePage() && app) openApp(app).then(go).catch(report)
+    else go()
+  },
+  onChanged:() => {
+    waitingInbox?.refresh?.(true).catch(() => {})
+    waitingInbox?.announce?.()
+    changes.postMessage('sessions')
+  },
+  onRequestNotifyPerm:() => notifications.requestBrowserPermission()
+})
+const eventsUi = createEventsUi({
+  api, node, button, modal, close, report,
+  onChanged:() => {
+    waitingInbox?.refresh?.(true).catch(() => {})
+    waitingInbox?.announce?.()
+  },
+  onExecuteDestination:async res => {
+    if (!res?.navigateAction) return
+    if (res.navigateAction === 'open_taskboard') {
+      await hostTaskBoard.open(res.createdCardId || null)
+      return
+    }
+    if (res.navigateAction === 'open_new_session') {
+      const app = homeApp()
+      const go = () => {
+        const page = homePage()
+        if (!page) return
+        activate(page)
+        page.port?.postMessage({ selection:{ action:'newSession', draft:res.prefillDraft || '' } })
+      }
+      if (!homePage() && app) await openApp(app)
+      go()
+      return
+    }
+    if (res.navigateAction === 'start_cold_review' || res.navigateAction === 'start_host_verify') {
+      const sid = (res.targetPointer || '').replace(/^longe:\/\/session\//, '')
+      const app = homeApp()
+      if (!homePage() && app) await openApp(app)
+      const page = homePage()
+      if (page && sid) {
+        activate(page)
+        page.port?.postMessage({ selection:{ action:'open', session:sid } })
+      }
+      return
+    }
+    if (res.navigateAction === 'open_pointer' && res.targetPointer) {
+      if (res.targetPointer.startsWith('longe://task_card/')) {
+        await hostTaskBoard.open(res.targetPointer.slice('longe://task_card/'.length))
+      } else if (res.targetPointer.startsWith('longe://session/')) {
+        const app = homeApp()
+        if (!homePage() && app) await openApp(app)
+        const page = homePage()
+        if (page) {
+          activate(page)
+          page.port?.postMessage({ selection:{ action:'open', session:res.targetPointer.slice('longe://session/'.length) } })
+        }
+      } else if (res.targetPointer.startsWith('longe://manuscript/') || res.targetPointer.startsWith('longe://note/')) {
+        const shiye = snapshot?.applications?.find(a => a.id === 'ai.longe.shiye' && activeEntry(a))
+        if (shiye) await openApp(shiye)
+      }
+    }
+  }
+})
+window.__longeOpenProposal = id => eventsUi.openProposal(id)
+window.__longeOpenTaskBoard = cardId => hostTaskBoard.open(cardId)
+if (el('openHostTaskBoard')) el('openHostTaskBoard').onclick = () => hostTaskBoard.open().catch(report)
 // 应用管理和案头用同一个「添加应用」。
 function addApplication() {
   if (isBusy() || connection.ended) return
@@ -1366,9 +1559,35 @@ if (!isDetachedWindow) {
   })
 }
 
+let cachedNotificationSettings = null
+async function readNotificationSettings() {
+  try {
+    cachedNotificationSettings = await api('notifications/settings')
+    settingsPage?.sync?.({ reason: 'notifications' })
+  } catch { /* best-effort read; Settings falls back cleanly */ }
+}
+
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
+  api,
+  onTaiweiChanged:()=>refreshTaiweiPresence().catch(()=>{}),
+  isTaiweiInstalled:()=>!!snapshot?.applications?.some(a => a.id === 'ai.longe.taiwei' && a.installation?.state !== 'fresh' && a.installation?.state !== 'removed'),
+  optInBundledOffers:()=>optInBundledOffers(),
+  installBundledKey:key=>previewBundledByKey(key).catch(report),
   getCommandEnvironment:()=>api('command-environment'),
+  getCachedNotificationSettings:()=>cachedNotificationSettings,
+  getNotificationSettings:async ()=>{
+    const v = await api('notifications/settings')
+    cachedNotificationSettings = v
+    return v
+  },
+  saveNotificationSettings:async patch=>{
+    const v = await api('notifications/settings',patch)
+    cachedNotificationSettings = v
+    if (v?.enabled) notifications.poll().catch(() => {})
+    return v
+  },
+  requestBrowserNotifyPermission:()=>notifications.requestBrowserPermission(),
   isEnded:()=>connection.ended,
   isUnavailable:()=>connection.unavailable,
   getSnapshot:()=>snapshot,
@@ -1567,6 +1786,7 @@ const settingsPage=createSettingsPage({
     el('openSettings').setAttribute('aria-expanded',String(open && tab!=='appearance' && tab!=='usage'))
     el('arrange').setAttribute('aria-expanded',String(open && tab==='appearance'))
     el('openUsage').setAttribute('aria-expanded',String(open && tab==='usage'))
+    deskband.update()
   }
 })
 remoteSettingsRef = settingsPage
@@ -1594,7 +1814,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
+    for (const id of ['desk','openApps','openHostTaskBoard','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderStorage()
@@ -1860,6 +2080,12 @@ function detail(app,note) {
     accSection.open = true
     facts.push(accSection)
   }
+  // R-100. Declared host event subscriptions (bundled worker apps only).
+  if (app.events?.length) {
+    const evHost = node('div', null)
+    eventsUi.buildAppEventsSection(app, evHost, () => waitingInbox?.refresh?.(true).catch(() => {}))
+    facts.push(evHost)
+  }
   // R-16, R-18. What this application needs, and which enabled applications need it.
   if (app.dependencies?.length) facts.push(group('依赖',relations(app.dependencies,{subject:s})))
   if (app.dependents?.length) facts.push(group('依赖它的应用',relations(app.dependents,{code:'DEPENDED_ON',subject:s})))
@@ -2008,7 +2234,10 @@ function relations(items,{ code,subject } = {}) {
   return list
 }
 // T-55, R-44. What came with this Longe and its owner can still do something with. The Host decides which and what.
-const bundledOffers = () => (snapshot?.bundled || []).filter(item => item.offer)
+// R-44 exception (#376 / S-107): opt-in bundled companions (e.g. Taiwei) stay separate from auto-install bundled offers
+// so default 应用管理 keeps zero visual change until the user installs them on demand.
+const bundledOffers = () => (snapshot?.bundled || []).filter(item => item.offer && !item.optIn)
+const optInBundledOffers = () => (snapshot?.bundled || []).filter(item => item.offer && item.optIn)
 const bundledNotes = {
   install:() => '还没有安装。',
   reinstall:app => '已卸载'+(exportable(app) || app.hasSessions ? '，已保存的内容仍在本机。' : '。'),
@@ -2279,6 +2508,8 @@ function showReview(review,bundle,source,note) {
       ['试验接口',review.experimental?.length ? experimentalNote(review.experimental) : null]])]
   // R-37, R-38. What it adds to the machine besides a page.
   if (app.worker) facts.push(node('p','带一个后台程序，用到时以你的身份运行，闲下来自动停。'))
+  // R-100, D-122 (#381). Declared host events are off by default until consented per kind after installation.
+  if (app.events?.length) facts.push(node('p','声明可订阅 '+app.events.length+' 种宿主结构化事件（默认全部关闭，安装后在应用详情按种类同意）。'))
   // R-77, R-78. Declared outbound network destinations and upgrade widening reconfirmation.
   if (review.networkWidened) facts.push(networkWideningNote(review.networkWidened))
   if (app.network?.length) facts.push(node('h3','联网目的地'),networkList(app.network))
@@ -2373,6 +2604,11 @@ async function scoped(target,payload,data) {
     if (op==='usage') {
       if (!valid || target!==homePage() || target.pane.hidden || document.querySelector('dialog[open]')) throw failure('DENIED')
       settingsPage.open('usage', { trigger: el('openUsage') })
+      return true
+    }
+    if (op==='taskBoard') {
+      if (target!==homePage() || target.pane.hidden || document.querySelector('dialog[open]')) throw failure('DENIED')
+      await hostTaskBoard.open()
       return true
     }
     if ((!valid && op!=='taskBoardAuth') || target.pane.hidden || document.querySelector('dialog[open]') ||
@@ -3634,7 +3870,16 @@ function notifyWiringChanged() {
     if (!page.expired && page.port && page.wiring) page.port.postMessage({ wiringChanged: true })
   }
 }
+let lastInboxStateStamp = null
+function inboxStateStamp(data) {
+  return (data?.applications || [])
+    .map(a => `${a.key}:${a.installation?.state || ''}:${a.installation?.pending?.requestId || ''}`)
+    .join('|')
+}
 function acceptState(data) {
+  const nextInboxStamp = inboxStateStamp(data)
+  const inboxStateChanged = lastInboxStateStamp === null || nextInboxStamp !== lastInboxStateStamp
+  lastInboxStateStamp = nextInboxStamp
   snapshot = data
   const live = outstanding()
   for (const [key, op] of [...pendingOps]) {
@@ -3646,8 +3891,10 @@ function acceptState(data) {
   // R-93. Another window can revoke a module while Settings covers the workbench.
   if (settingsPage?.openState && ['providers', 'usage'].includes(settingsPage.activeTab))
     refreshWorkbenchModules().catch(() => {})
-  // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh.
+  // S-6, R-6. Only the visible accounts tab needs a new projection on each state refresh;
+  // deskband is hidden under full-screen Settings and unchanged polls do not re-query /api/inbox.
   if (settingsPage?.openState && settingsPage.activeTab === 'accounts') readAccounts().catch(() => {})
+  if (!isDetachedWindow && !settingsPage?.openState && inboxStateChanged) waitingInbox?.refresh?.(true).catch(() => {})
   draw()
 }
 // M15 #333, Shiye R-11..R-13, Workbench R-61.
@@ -4750,7 +4997,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   windowPhase = home ? 'launching' : 'booting'
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper(),readAccounts(),remote.refresh()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper(),readAccounts(),remote.refresh(),readNotificationSettings()])
     if (connection.ended) return
     // R-61. This isolated Host has never held a profile lease. A damaged
     // existing profile has view=diagnostics and retains the recovery UI.
@@ -4817,6 +5064,27 @@ el('runtimeDialog').onclose = () => {
 backdropClose(el('runtimeDialog'), () => closeRuntimeDialog(true))
 el('reconnect').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => addApplication()
+async function previewBundledByKey(key) {
+  if (isBusy() || storage.paused || connection.ended) return
+  mutationPhase = 'previewing'
+  renderDeveloper()
+  let row = null
+  try {
+    await refresh()
+    row = (await api('catalogue')).find(item => item.key === key)
+    if (!row) throw failure('UNAVAILABLE')
+  } catch (e) {
+    if (mutationPhase === 'previewing') mutationPhase = 'idle'
+    renderDeveloper()
+    throw e
+  }
+  if (mutationPhase === 'previewing') mutationPhase = 'idle'
+  renderDeveloper()
+  if (connection.ended) return
+  expectedKey = null
+  await preview(new File([JSON.stringify(row.bundle)], row.name + ' · 随附签名包'),
+    snapshot.applications.find(app => app.key === row.key)?.installation ?? { fingerprint: row.keyFingerprint })
+}
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (isBusy() || storage.paused || connection.ended) return
   mutationPhase = 'previewing'
@@ -4897,7 +5165,12 @@ if (!isDetachedWindow) {
     if (event.data==='railGroups') { readRailGroups();return }
     if (event.data==='remote') { remote.refresh().catch(report);return }
     if (event.data==='accounts') { readAccounts().catch(report);return }
-    if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}});return }
+    if (event.data==='sessions') {
+      homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}})
+      waitingInbox?.refresh?.(true).catch(() => {})
+      return
+    }
+    waitingInbox?.refresh?.(true).catch(() => {})
     pollUsageBadges()
     autoRefresh(true)
   }

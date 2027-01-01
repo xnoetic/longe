@@ -10,6 +10,10 @@ namespace Longe.Core;
 // something needs it, and follows the installation record. It never changes that record.
 public sealed partial class ApplicationCenter
 {
+    public const string EventsInterface = "longe.events@1";
+    /// <summary>R-100 · #381. Notified when an active bundled worker reports object changes in its write reply.</summary>
+    public Action<string, ObjectChangeReport[]>? OnWorkerObjectChanged { get; set; }
+
     // The scenarios shorten these.
     internal WorkerLimits WorkerLimits { get; init; } = WorkerLimits.Default;
     internal TimeSpan RestLimit { get; init; } = TimeSpan.FromSeconds(5);
@@ -74,6 +78,8 @@ public sealed partial class ApplicationCenter
     // because its wiring or its page went away, takes nothing from this.
     private void AnswerWorker(Flight flight, WorkerEnd end, JsonElement? output)
     {
+        (string AppKey, ObjectChangeReport[] Changes)? reportedChanges = null;
+        JsonElement? resolved = null;
         lock (crossApp)
         {
             libraryWrites.Remove(flight.Id);
@@ -85,10 +91,113 @@ public sealed partial class ApplicationCenter
                 return;
             }
             flights.Remove(flight.Id);
-            if (end == WorkerEnd.Answered && output is { } value && Shaped(value,flight.Operation.Output))
-                flight.Done.TrySetResult(value);
+            if (end == WorkerEnd.Answered && output is { } value)
+            {
+                var parsed = flight.Worker != null ? ExtractChangedObjects(value) : null;
+                var sanitized = parsed != null || (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("changedObjects", out _))
+                    ? StripJsonProperty(value, "changedObjects")
+                    : value;
+                if (Shaped(sanitized,flight.Operation.Output))
+                {
+                    if (parsed is { Length: > 0 } && OnWorkerObjectChanged != null)
+                    {
+                        var appKey = slots.FirstOrDefault(p => ReferenceEquals(p.Value.Worker, flight.Worker)).Key;
+                        if (!string.IsNullOrEmpty(appKey)) reportedChanges = (appKey, parsed);
+                    }
+                    resolved = sanitized;
+                }
+                else flight.Done.TrySetException(new HostError("PROVIDER_FAILED",502));
+            }
             else flight.Done.TrySetException(end == WorkerEnd.Refused ? new HostError("PROVIDER_STOPPED") : new HostError("PROVIDER_FAILED",502));
         }
+        if (reportedChanges is { } changes)
+        {
+            try { OnWorkerObjectChanged?.Invoke(changes.AppKey, changes.Changes); }
+            catch { /* Secondary event notification never fails the primary worker operation. */ }
+        }
+        if (resolved is { } ok) flight.Done.TrySetResult(ok);
+    }
+
+    private static ObjectChangeReport[]? ExtractChangedObjects(JsonElement output)
+    {
+        if (output.ValueKind != JsonValueKind.Object ||
+            !output.TryGetProperty("changedObjects", out var arr) ||
+            arr.ValueKind != JsonValueKind.Array)
+            return null;
+        var list = new List<ObjectChangeReport>();
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            if (!item.TryGetProperty("pointer", out var ptrEl) || ptrEl.ValueKind != JsonValueKind.String) continue;
+            if (!item.TryGetProperty("changeKind", out var kindEl) || kindEl.ValueKind != JsonValueKind.String) continue;
+            var ptr = ptrEl.GetString();
+            var kind = kindEl.GetString();
+            if (!string.IsNullOrWhiteSpace(ptr) && kind is "added" or "updated" or "deleted")
+                list.Add(new ObjectChangeReport(ptr, kind));
+        }
+        return list.Count > 0 ? [.. list] : null;
+    }
+
+    // Host R-100 / R-29. Removes Host-internal event metadata (`changedObjects`) before checking output schema
+    // or returning to any application page / cross-app caller. NativeAOT-safe via Utf8JsonWriter.
+    private static JsonElement StripJsonProperty(JsonElement obj, string propertyName)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return obj;
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, propertyName, StringComparison.Ordinal)) continue;
+                prop.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        using var doc = JsonDocument.Parse(ms.GetBuffer().AsMemory(0, (int)ms.Length));
+        return doc.RootElement.Clone();
+    }
+
+    /// <summary>Host R-100 / R-39 exception · D-122 · #381. Wakes a consented bundled application's worker
+    /// without opening its page and delivers one structured, content-free event batch over <c>longe.events@1</c>.
+    /// Throws on worker unavailability/failure so <see cref="EventCatalogCenter"/> retains outbox items for idempotent redelivery.</summary>
+    public async Task<WorkerEventReply?> DeliverEventsAsync(
+        string appKey,
+        WorkerEventBatchPayload batch,
+        CancellationToken token = default)
+    {
+        if (IsUnavailable || !IsKey(appKey))
+            throw new HostError("PROVIDER_STOPPED", 409);
+
+        var rawBytes = JsonSerializer.SerializeToUtf8Bytes(batch, CoreJsonContext.Strict.WorkerEventBatchPayload);
+        if (rawBytes.Length > MaxBody)
+            throw new HostError("BAD_INPUT", 400);
+        using var doc = JsonDocument.Parse(rawBytes);
+        var input = doc.RootElement.Clone();
+
+        AppWorker worker;
+        lock (crossApp)
+        {
+            if (!slots.TryGetValue(appKey, out var slot))
+                throw new HostError("NO_APP", 404);
+            var node = slot.Service.WiringNode(serving: true);
+            if (node.State != "active" || node.Pending)
+                throw new HostError("PROVIDER_STOPPED", 409);
+            if (Worker(appKey, node.Generation) is not { } own || !Answers(own.Worker.Current(node.Generation), false))
+                throw new HostError("PROVIDER_STOPPED", 409);
+            worker = own.Worker;
+        }
+
+        var done = new TaskCompletionSource<(WorkerEnd End, JsonElement? Output)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        worker.Call(EventsInterface, "deliverEvents", input, TimeSpan.FromSeconds(15), (end, output) =>
+            done.TrySetResult((end, output)));
+
+        var (resultEnd, resultOutput) = await done.Task.WaitAsync(TimeSpan.FromSeconds(16), token).ConfigureAwait(false);
+        if (resultEnd != WorkerEnd.Answered)
+            throw resultEnd == WorkerEnd.Refused ? new HostError("PROVIDER_STOPPED", 409) : new HostError("PROVIDER_FAILED", 502);
+        if (resultOutput is not { ValueKind: JsonValueKind.Object } obj)
+            return null;
+        return JsonSerializer.Deserialize(obj.GetRawText(), CoreJsonContext.Strict.WorkerEventReply);
     }
 
     /// <summary>R-40. Only the owner's own click. One more try, and the answer says whether it came up.</summary>

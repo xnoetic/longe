@@ -186,11 +186,13 @@ public sealed class WorkbenchModuleResetTests : IDisposable
         desk.WorkbenchModuleChanged("longe.workbench.models@1", "taker-key", isOwn: false, reason: "lifecycle");
         board = Board(new { action = "snapshot" });
         Assert.False(board.GetProperty("auth").GetProperty("configuredByOwner").GetBoolean());
-        board = Board(new { action = "createCard", expectedBoardRevision = Rev(board), title = "等重新选择模型" });
-        var card = board.GetProperty("cards")[0];
-        Assert.Equal("todo", card.GetProperty("column").GetString());
-        var refused = Assert.Throws<DeskError>(() => Board(new { action = "startCard", expectedBoardRevision = Rev(board),
-            cardId = card.GetProperty("id").GetString(), expectedCardRevision = card.GetProperty("revision").GetInt64() }));
+        // Host R-99 (#380): untrusted workbench taskBoard mutations are denied; Host-owned ActiveTaskBoard creates/starts cards.
+        Assert.Equal("DENIED", Assert.Throws<DeskError>(() =>
+            Board(new { action = "createCard", expectedBoardRevision = Rev(board), title = "等重新选择模型" })).Code);
+        var created = desk.ActiveTaskBoard.CreateCard(Rev(board), "等重新选择模型", owner: TaskBoardCardOwner.Agent);
+        var card = created.Cards[0];
+        Assert.Equal(TaskBoardColumn.Todo, card.Column);
+        var refused = Assert.Throws<DeskError>(() => desk.ActiveTaskBoard.StartCard(created.BoardRevision, card.Id, card.Revision));
         Assert.Equal("PREAUTH_REQUIRED", refused.Code);
     }
 

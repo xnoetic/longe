@@ -1,0 +1,30 @@
+{
+  "packageId": "ai.longe.taiwei",
+  "name": "太微",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [],
+  "events": [
+    "turn.completed",
+    "turn.waiting",
+    "project.files_changed",
+    "check.completed",
+    "app.object_changed",
+    "publish.completed",
+    "taskboard.changed",
+    "wake.scheduled"
+  ],
+  "worker": {
+    "entry": "Longe.Taiwei.Worker.dll",
+    "operations": [
+      { "name": "state", "effect": "read", "input": [], "output": ["revision", "dutiesRevision", "enabledDutyCount", "totalDutyCount", "pendingReviewCount", "pendingTypesetCount", "eventsHandled24h", "proposalsEmitted", "proposalsWithdrawn", "lastBatchAtMs"] },
+      { "name": "briefing", "effect": "read", "input": [], "output": ["generatedAtMs", "mode", "summary", "devEnabled", "writingEnabled", "pendingReviews", "pendingTypesets", "highlights"] },
+      { "name": "duties", "effect": "read", "input": [], "output": ["revision", "duties"] },
+      { "name": "saveDuty", "effect": "write", "input": ["id", "enabled", "delayMinutes", "proposalTitle", "proposalDraft"], "output": ["revision", "duty", "refused", "detail"] },
+      { "name": "resetDuties", "effect": "write", "input": [], "output": ["revision", "duties"] },
+      { "name": "ledger", "effect": "read", "input": ["limit"], "output": ["revision", "entries"] }
+    ]
+  }
+}

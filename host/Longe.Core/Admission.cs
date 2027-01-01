@@ -101,6 +101,8 @@ public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<De
     public IReadOnlyList<NetworkDestination> Network { get; init; } = [];
     /// <summary>R-82. The manifest declares normalized remote account slots.</summary>
     public IReadOnlyList<NormalizedAccountSlot> Accounts { get; init; } = [];
+    /// <summary>R-100, D-122, #381. The manifest declares structured host event subscriptions.</summary>
+    public IReadOnlyList<string> Events { get; init; } = [];
 }
 
 /// <summary>Accepted with its contract, or rejected with a code and its itemized detail.</summary>
@@ -190,6 +192,14 @@ public static class Admission
     /// whether or not developer mode is on.</summary>
     public static bool WorkerAllowed(PackageFacts p) => !p.Worker || p.Signer == Signer.Bundled;
 
+    /// <summary>R-100, D-122, #381. Event subscriptions are a closed set of 8 structured kinds with no repeats.</summary>
+    public static bool EventsFormed(PackageFacts p) =>
+        Distinct(p.Events) && p.Events.All(EventCatalogDecisions.IsValidEventName);
+
+    /// <summary>R-100, D-122, #381. Only a bundled application that brings a worker may subscribe to host events.</summary>
+    public static bool EventsAllowed(PackageFacts p) =>
+        p.Events.Count == 0 || (p.Signer == Signer.Bundled && p.Worker);
+
     private static bool LoopbackOriginAllowed(HostFacts host, Signer signer, string origin) =>
         !AppNetworkPolicy.IsLoopbackOrigin(origin) ||
         host.Mode && signer == Signer.Local && host.LoopbackOrigins.Contains(origin);
@@ -230,7 +240,7 @@ public static class Admission
             return AdmissionVerdict.Reject("UNSUPPORTED_DECLARATION", Listed(p.Declarations).Select(Name).ToArray());
         if (p.Outdated) return AdmissionVerdict.Reject("OUTDATED_MANIFEST");
         if (VersionRange.ParseContract(p.Contract) is not { } range || !p.Fields || !Formed(p) ||
-            !AppNetworkPolicy.NetworkFormed(p.Network) || !AppAccountPolicy.AccountsFormed(p.Network, p.Accounts))
+            !EventsFormed(p) || !AppNetworkPolicy.NetworkFormed(p.Network) || !AppAccountPolicy.AccountsFormed(p.Network, p.Accounts))
             return AdmissionVerdict.Reject("BAD_PACKAGE");
         if (Select(host.Contracts, range) is not { } contract) return AdmissionVerdict.Reject("INCOMPATIBLE");
         return Allowed(contract.Version, p.Capabilities) && Known(host.Interfaces, p) ? AdmissionVerdict.Accept(contract) :
@@ -247,6 +257,7 @@ public static class Admission
         if (middle.Accepted == null) return middle;
         if (!ExperimentalAllowed(host, p.Experimental)) return AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
         if (!WorkerAllowed(p)) return AdmissionVerdict.Reject("WORKER_NOT_ALLOWED");
+        if (!EventsAllowed(p)) return AdmissionVerdict.Reject("EVENTS_NOT_ALLOWED");
         if (!TerminalTakeoverAllowed(p)) return AdmissionVerdict.Reject("TERMINAL_TAKEOVER_FORBIDDEN", [WorkbenchTerminalInterface]);
         return LoopbackAllowed(host, p) ? middle :
             AdmissionVerdict.Reject("NETWORK_LOOPBACK_NOT_ALLOWED", DisallowedLoopbackOrigins(host, p));

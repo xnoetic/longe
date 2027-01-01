@@ -321,6 +321,8 @@ public sealed partial class AgentDesk
                             Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,
                             Artifacts:noteArtifacts,
                             HostVerify:new HostVerifyRecord(cmd,timedOut,outcome.Failed,duration,exitCode)));
+                        EmitCheckCompletedSignal(s, "host_verify", passed: !outcome.Failed && !timedOut,
+                            unresolvedFindingCount: (outcome.Failed || timedOut) ? 1 : 0);
                     }
                     catch { }
                 }
@@ -809,7 +811,7 @@ public sealed partial class AgentDesk
                         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                             job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
                             job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);
-                        decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action);
+                        decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action) { CreatedAt=Now };
                         Move(job,JobSignal.Prompt,"actionReview",action.Subject,provenance:provenance);
                         job.Pending=decision;
                     }

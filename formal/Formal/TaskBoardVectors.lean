@@ -168,8 +168,54 @@ def parallelCases : List String :=
              ("canCreateWorktree", boolJson canWt), ("isWriteTask", boolJson isWrite)]
             (natJson (effectiveParallel req isGit canWt isWrite))
 
+def ownerName : CardOwner → String
+  | .user => "user" | .agent => "agent" | .external => "external"
+
+def ownedStepVectors : List String :=
+  let cases : List (String × CardOwner × CardState × CardOp × DispatchEnv × Bool) :=
+    [ ("user-start-denied", .user, todoIdle, .startDispatch, baseEnv 1, true),
+      ("external-start-denied", .external, todoIdle, .startDispatch, baseEnv 1, true),
+      ("user-move-todo-to-doing-ok", .user, todoIdle, .humanMove .doing, baseEnv 1, true),
+      ("external-move-todo-to-doing-ok", .external, todoIdle, .humanMove .doing, baseEnv 1, true),
+      ("user-move-doing-to-done-ok", .user, { todoIdle with column := .doing, revision := 2 }, .humanMove .done, baseEnv 2, true),
+      ("agent-project-mismatch-denied", .agent, todoIdle, .startDispatch, baseEnv 1, false),
+      ("agent-project-match-ok", .agent, todoIdle, .startDispatch, baseEnv 1, true),
+      ("agent-todo-to-doing-still-must-dispatch", .agent, todoIdle, .humanMove .doing, baseEnv 1, true) ]
+  cases.map fun (n, ow, s, op, env, pm) =>
+    let r := stepOwnedCard ⟨ow, s⟩ op ⟨env, pm⟩
+    vec "stepOwnedCard" n
+      [("owner", strJson (ownerName ow)),
+       ("column", strJson (colName s.column)),
+       ("revision", natJson s.revision),
+       ("dispatching", boolJson s.dispatching),
+       ("hasActiveSession", boolJson s.hasActiveSession),
+       ("pendingReviewSeq", optNatStr s.pendingReviewSeq |> fun x => if x == "none" then "null" else x),
+       ("needsYou", boolJson s.needsYou),
+       ("anomaly", boolJson s.anomaly),
+       ("errorReceipt", boolJson s.errorReceipt),
+       ("cardOp", strJson (opName op)),
+       ("preauthorized", boolJson env.preauthorized),
+       ("silentFullAccess", boolJson env.silentFullAccess),
+       ("autoFill", boolJson env.autoFill),
+       ("doingCount", natJson env.doingCount),
+       ("effectiveParallel", natJson env.effectiveParallel),
+       ("expectedRev", natJson env.expectedRev),
+       ("sessionHeadSeq", natJson env.sessionHeadSeq),
+       ("turnRunning", boolJson env.turnRunning),
+       ("projectMatches", boolJson pm)]
+      (strJson (encodeResult r))
+
+def siblingTitleVectors : List String :=
+  let owners : List CardOwner := [.user, .agent, .external]
+  let cols : List Column := [.todo, .doing, .review, .done]
+  owners.flatMap fun ow =>
+    cols.map fun c =>
+      vec "includeSiblingTitle" s!"{ownerName ow}-{colName c}"
+        [("owner", strJson (ownerName ow)), ("column", strJson (colName c))]
+        (boolJson (includeSiblingTitle ow c))
+
 def vectorFile : VectorFile :=
   { fileName := "taskboard-vectors.json"
-    vectors := stepVectors ++ parallelCases ++ abnormalVectors }
+    vectors := stepVectors ++ parallelCases ++ abnormalVectors ++ ownedStepVectors ++ siblingTitleVectors }
 
 end Formal.TaskBoard

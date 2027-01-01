@@ -18,6 +18,12 @@ internal sealed class TaskBoardColumnJson() : JsonStringEnumConverter<TaskBoardC
 [JsonConverter(typeof(TaskBoardColumnJson))]
 internal enum TaskBoardColumn { Todo, Doing, Review, Done }
 
+// Collaboration CR-25 / Host R-99 · D-122 · #380. Three-state card ownership.
+internal sealed class TaskBoardCardOwnerJson() : JsonStringEnumConverter<TaskBoardCardOwner>(JsonNamingPolicy.CamelCase, false);
+
+[JsonConverter(typeof(TaskBoardCardOwnerJson))]
+internal enum TaskBoardCardOwner { User, Agent, External }
+
 internal enum TaskBoardTurnEnd { Completed, Failed, Stopped, Interrupted, Declined, StepLimit, BudgetLimit }
 
 internal enum TaskBoardOpKind
@@ -329,6 +335,54 @@ internal static class TaskBoardDecisions
                 return new(TaskBoardStepOutcome.RejectedInvalidTransition, s, false);
         }
     }
+
+    // Collaboration CR-25 / CR-27 / Host R-99 · #380. Non-agent card pure column movement: never dispatches or opens a session.
+    internal static TaskBoardStepResult StepNonAgentCard(TaskBoardCardModel card, TaskBoardOp op, TaskBoardDispatchEnv env) =>
+        op.Kind switch
+        {
+            TaskBoardOpKind.AgentMove => new(TaskBoardStepOutcome.RejectedRoleDenied, card, false),
+            TaskBoardOpKind.StartDispatch => new(TaskBoardStepOutcome.RejectedRoleDenied, card, false),
+            TaskBoardOpKind.HumanMove => env.ExpectedRev != card.Revision
+                ? new(TaskBoardStepOutcome.RejectedStale, card, false)
+                : card.Column == op.Target
+                    ? new(TaskBoardStepOutcome.RejectedInvalidTransition, card, false)
+                    : new(TaskBoardStepOutcome.Applied, card with
+                    {
+                        Column = op.Target,
+                        Revision = card.Revision + 1,
+                        Dispatching = false,
+                        HasActiveSession = false,
+                        PendingReviewSeq = null,
+                        NeedsYou = false,
+                        Anomaly = false,
+                    }, false),
+            _ => new(TaskBoardStepOutcome.RejectedInvalidTransition, card, false),
+        };
+
+    // Collaboration CR-25 / CR-27 / Host R-99 · #380. Owner-aware single step mirroring Formal.TaskBoard.stepOwnedCard.
+    internal static TaskBoardStepResult StepOwnedCard(
+        TaskBoardCardOwner owner,
+        TaskBoardCardModel card,
+        TaskBoardOp op,
+        TaskBoardDispatchEnv env,
+        bool projectMatches)
+    {
+        if (owner == TaskBoardCardOwner.Agent)
+        {
+            if (op.Kind == TaskBoardOpKind.StartDispatch && !projectMatches)
+                return new(TaskBoardStepOutcome.RejectedPreauth, card, false);
+            return StepCard(card, op, env);
+        }
+        return StepNonAgentCard(card, op, env);
+    }
+
+    // Collaboration CR-27 / Host R-99 · #380. Parallel quota counts only Agent cards in doing.
+    internal static int CountAgentDoingQuota(IEnumerable<(TaskBoardCardOwner Owner, TaskBoardColumn Column)> cards) =>
+        cards.Count(c => c.Owner == TaskBoardCardOwner.Agent && c.Column == TaskBoardColumn.Doing);
+
+    // Collaboration CR-29 / Host R-99 · #380. [Board context] sibling titles include unfinished Agent cards only.
+    internal static bool IncludeSiblingTitle(TaskBoardCardOwner owner, TaskBoardColumn column) =>
+        owner == TaskBoardCardOwner.Agent && column != TaskBoardColumn.Done;
 }
 
 // CR-29. [Board context] untrusted reference-data fence and surrogate-safe rune clipping.
@@ -612,6 +666,45 @@ internal sealed record TaskBoardAuthConfig(
     bool ConfiguredByOwner = false,
     DateTimeOffset? ConfiguredAt = null);
 
+internal sealed record TaskBoardCompletionEvidence(
+    long CompletedAtMs,
+    string[] Pointers,
+    string? CommandOutput = null,
+    bool NoEvidence = false);
+
+internal sealed record TaskBoardLegacyMergeOffer(
+    string LegacyPath,
+    string LegacySha256,
+    int NewCardCount);
+
+internal sealed record TaskBoardReminderStepInput(
+    TaskBoardColumn Column,
+    bool Voided,
+    long DeadlineKey,
+    long? RemindAtMs,
+    long AskAtMs,
+    long? RemindedDeadlineKey,
+    long? AskedDeadlineKey,
+    bool DailyAsk,
+    long? LastDailyAskDay,
+    bool CreatedAlreadyExpired);
+
+internal sealed record TaskBoardReminderStepResult(
+    long? NextRemindedDeadlineKey,
+    long? NextAskedDeadlineKey,
+    long? NextLastDailyAskDay,
+    bool EmittedRemind,
+    bool EmittedAsk,
+    bool SuppressNotification);
+
+internal sealed record TaskBoardReminderTrigger(
+    string CardId,
+    string Title,
+    bool IsRemind,
+    bool IsAsk,
+    bool SuppressNotification,
+    bool MissedWhileOffline);
+
 internal sealed record TaskBoardCardRecord(
     string Id,
     string Title,
@@ -635,7 +728,27 @@ internal sealed record TaskBoardCardRecord(
     string? AnomalyCode = null,
     string? LastReply = null,
     string? LastErrorCode = null,
-    string? LastErrorMessage = null)
+    string? LastErrorMessage = null,
+    // Host R-99 / Collaboration CR-25, CR-27..CR-29 · D-122 · #380.
+    TaskBoardCardOwner Owner = TaskBoardCardOwner.User,
+    string? ExternalOwnerName = null,
+    string? DueDate = null,
+    long DeadlineKey = 0,
+    long? RemindAtMs = null,
+    long? AskAtMs = null,
+    long? RemindedDeadlineKey = null,
+    long? AskedDeadlineKey = null,
+    bool DailyAsk = false,
+    long? LastDailyAskDay = null,
+    bool CreatedAlreadyExpired = false,
+    string? ProjectPath = null,
+    string? DoneCriteria = null,
+    string[]? CriteriaPointers = null,
+    TaskBoardCompletionEvidence? CompletionEvidence = null,
+    bool Voided = false,
+    long? VoidedAtMs = null,
+    string? OriginProposalId = null,
+    int OriginRound = 0)
 {
     internal TaskBoardCardModel ToModel() =>
         new(Column, Revision, Dispatching, HasActiveSession, PendingReviewSeq, NeedsYou, Anomaly, ErrorReceipt);
@@ -681,7 +794,22 @@ internal sealed record TaskBoardInput(
     string? Body = null,
     string? TargetColumn = null,
     string? SessionId = null,
-    string? Actor = null);
+    string? Actor = null,
+    string? Owner = null,
+    string? ExternalOwnerName = null,
+    string? DueDate = null,
+    bool? DailyAsk = null,
+    string? ProjectPath = null,
+    string? DoneCriteria = null,
+    string[]? CriteriaPointers = null,
+    bool ConfirmExternalSwitch = false,
+    string[]? EvidencePointers = null,
+    string? EvidenceCommandOutput = null,
+    bool EvidenceNoEvidence = false,
+    string? Disposition = null,
+    string? SplitSubTitle = null,
+    string? OriginProposalId = null,
+    int OriginRound = 0);
 
 internal sealed record TaskBoardAuthInput(
     long ExpectedBoardRevision,
@@ -701,7 +829,11 @@ internal sealed record TaskBoardSnapshot(
     string? SerialDegradeReason,
     int DoingCount,
     int DebounceMs,
-    TaskBoardCardRecord[] Cards);
+    TaskBoardCardRecord[] Cards,
+    string? LegacyPreauthResetNotice = null,
+    string? LegacyCorruptPath = null,
+    TaskBoardLegacyMergeOffer? LegacyMergeOffer = null,
+    int OfflineMissedCount = 0);
 
 // CR-24..CR-29. Single-writer persistent TaskBoard engine stored at <workbench-sessions-v1>/taskboard-v1.json.
 // Shares Journal's writer.lock and IStorageGate; never overwrites a structurally corrupt file.
@@ -722,7 +854,12 @@ internal sealed class TaskBoardEngine : IDisposable
         long BoardRevision,
         TaskBoardAuthConfig Auth,
         List<TaskBoardCardRecord> Cards,
-        string? SerialDegradeReason = null);
+        string? SerialDegradeReason = null,
+        string? MigratedFromLegacyPath = null,
+        string? MigratedLegacySha256 = null,
+        string? LegacyPreauthResetNotice = null,
+        string? LegacyMergeDismissedSha256 = null,
+        long LastReminderEvalMs = 0);
 
     private readonly string directory;
     private readonly string filePath;
@@ -737,8 +874,17 @@ internal sealed class TaskBoardEngine : IDisposable
     private bool disposed;
     private PersistedBoard? state;
     private bool broken;
+    private string? legacyCorruptPath;
+    private string? legacyFilePath;
+    private int offlineMissedCount;
     // Snapshots poll under the desk lock. Ask Git once per project, and again before each dispatch.
     private (string Root, bool Git)? repository;
+
+    /// <summary>Optional deadline scheduler supplied by Host (mirrors ReminderPolicyDecisions.ComputeLocalSchedule).</summary>
+    internal Func<string?, long, (bool AlreadyExpired, long? RemindAtMs, long AskAtMs)?>? DeadlineScheduler { get; set; }
+
+    /// <summary>Optional event callback: (eventKind, cardId, originProposalId, originRound).</summary>
+    internal Action<string, string, string?, int>? OnBoardEvent { get; set; }
 
     internal string FilePath => filePath;
 
@@ -808,25 +954,47 @@ internal sealed class TaskBoardEngine : IDisposable
                     degrade = "当前项目不是 Git 仓库根目录，写任务自动退化为串行执行（parallel = 1）。";
             }
 
-            board = board with { Auth = nextAuth, SerialDegradeReason = degrade };
+            board = board with { Auth = nextAuth, SerialDegradeReason = degrade, LegacyPreauthResetNotice = null };
             board = SaveLocked(board);
             return BuildSnapshotLocked(board);
         }
     }
 
-    internal TaskBoardSnapshot CreateCard(long expectedBoardRevision, string title, string? body = null, string? explicitId = null)
+    internal TaskBoardSnapshot CreateCard(
+        long expectedBoardRevision,
+        string title,
+        string? body = null,
+        string? explicitId = null,
+        TaskBoardCardOwner owner = TaskBoardCardOwner.User,
+        string? externalOwnerName = null,
+        string? dueDate = null,
+        bool dailyAsk = false,
+        string? projectPath = null,
+        string? doneCriteria = null,
+        string[]? criteriaPointers = null,
+        string? originProposalId = null,
+        int originRound = 0)
     {
+        string createdId;
+        TaskBoardSnapshot snap;
         lock (sync)
         {
             var board = BeginWriteLocked(expectedBoardRevision);
             if (board.Cards.Count >= MaxCards) throw new DeskError("LIMIT");
             var cleanTitle = NormalizeTitle(title);
             var cleanBody = NormalizeBody(body);
+            var cleanExtOwner = owner == TaskBoardCardOwner.External ? NormalizeOptionalShort(externalOwnerName, 80) : null;
+            var cleanDue = NormalizeDueDate(dueDate);
+            var cleanProject = string.IsNullOrWhiteSpace(projectPath) ? null : NormalizeProjectPath(projectPath);
+            var cleanCriteria = NormalizeOptionalShort(doneCriteria, 400);
+            var cleanPointers = NormalizePointers(criteriaPointers);
             var id = explicitId ?? Wire.Id();
             if (!Wire.ValidId(id)) throw new DeskError("BAD_INPUT");
             if (board.Cards.Any(c => string.Equals(c.Id, id, StringComparison.Ordinal)))
                 throw new DeskError("CONFLICT");
             var now = clock.GetUtcNow();
+            var nowMs = now.ToUnixTimeMilliseconds();
+            var sched = cleanDue != null ? DeadlineScheduler?.Invoke(cleanDue, nowMs) : null;
             var nextOrder = board.Cards.Count == 0 ? 0 : board.Cards.Max(c => c.Order) + 1;
             var card = new TaskBoardCardRecord(
                 Id: id, Title: cleanTitle, Body: cleanBody, Column: TaskBoardColumn.Todo,
@@ -834,14 +1002,47 @@ internal sealed class TaskBoardEngine : IDisposable
                 SessionId: null, WorktreeWorkspaceId: null, WorktreePath: null, WorktreeBranch: null,
                 PendingReviewSeq: null, PendingReviewDueAt: null, NeedsYou: false, Anomaly: false,
                 AnomalyCode: null, LastReply: null, ErrorReceipt: false, LastErrorCode: null,
-                LastErrorMessage: null, CreatedAt: now, UpdatedAt: now);
+                LastErrorMessage: null, CreatedAt: now, UpdatedAt: now,
+                Owner: owner,
+                ExternalOwnerName: cleanExtOwner,
+                DueDate: cleanDue,
+                DeadlineKey: cleanDue != null ? 1 : 0,
+                RemindAtMs: sched?.RemindAtMs,
+                AskAtMs: sched?.AskAtMs,
+                DailyAsk: dailyAsk,
+                CreatedAlreadyExpired: sched?.AlreadyExpired ?? false,
+                ProjectPath: cleanProject,
+                DoneCriteria: cleanCriteria,
+                CriteriaPointers: cleanPointers,
+                OriginProposalId: string.IsNullOrWhiteSpace(originProposalId) ? null : originProposalId.Trim(),
+                OriginRound: Math.Max(0, originRound));
             board.Cards.Add(card);
             board = SaveLocked(board);
-            return BuildSnapshotLocked(board);
+            createdId = id;
+            snap = BuildSnapshotLocked(board);
         }
+        OnBoardEvent?.Invoke("task.created", createdId, originProposalId, originRound);
+        return snap;
     }
 
-    internal TaskBoardSnapshot UpdateCard(long expectedBoardRevision, string cardId, long expectedCardRevision, string title, string? body)
+    internal TaskBoardSnapshot UpdateCard(
+        long expectedBoardRevision,
+        string cardId,
+        long expectedCardRevision,
+        string title,
+        string? body,
+        TaskBoardCardOwner? owner = null,
+        string? externalOwnerName = null,
+        bool setDueDate = false,
+        string? dueDate = null,
+        bool? dailyAsk = null,
+        bool setProjectPath = false,
+        string? projectPath = null,
+        bool setDoneCriteria = false,
+        string? doneCriteria = null,
+        bool setCriteriaPointers = false,
+        string[]? criteriaPointers = null,
+        bool confirmExternalSwitch = false)
     {
         lock (sync)
         {
@@ -849,14 +1050,125 @@ internal sealed class TaskBoardEngine : IDisposable
             var idx = FindCardIndexLocked(board, cardId);
             var card = board.Cards[idx];
             if (card.Revision != expectedCardRevision) throw new DeskError("STALE");
+            var nextOwner = owner ?? card.Owner;
+            // Host R-99 / #380: switching a non-Agent card to Agent must explicitly confirm outbound model scope.
+            if (card.Owner != TaskBoardCardOwner.Agent && nextOwner == TaskBoardCardOwner.Agent && !confirmExternalSwitch)
+                throw new DeskError("CONFIRM_REQUIRED");
+            var nextExtOwner = nextOwner == TaskBoardCardOwner.External
+                ? (externalOwnerName != null ? NormalizeOptionalShort(externalOwnerName, 80) : card.ExternalOwnerName)
+                : null;
+            var nextDue = setDueDate ? NormalizeDueDate(dueDate) : card.DueDate;
+            var dueChanged = setDueDate && !string.Equals(nextDue, card.DueDate, StringComparison.Ordinal);
+            var now = clock.GetUtcNow();
+            var nowMs = now.ToUnixTimeMilliseconds();
+            var nextDeadlineKey = card.DeadlineKey;
+            long? nextRemind = card.RemindAtMs;
+            long? nextAsk = card.AskAtMs;
+            long? nextRemindedKey = card.RemindedDeadlineKey;
+            long? nextAskedKey = card.AskedDeadlineKey;
+            long? nextLastDaily = card.LastDailyAskDay;
+            var nextAlreadyExpired = card.CreatedAlreadyExpired;
+            if (dueChanged)
+            {
+                if (nextDue == null)
+                {
+                    nextDeadlineKey = card.DeadlineKey + 1;
+                    nextRemind = null;
+                    nextAsk = null;
+                    nextRemindedKey = null;
+                    nextAskedKey = null;
+                    nextLastDaily = null;
+                    nextAlreadyExpired = false;
+                }
+                else
+                {
+                    nextDeadlineKey = card.DeadlineKey + 1;
+                    var sched = DeadlineScheduler?.Invoke(nextDue, nowMs);
+                    nextRemind = sched?.RemindAtMs;
+                    nextAsk = sched?.AskAtMs;
+                    nextRemindedKey = null;
+                    nextAskedKey = null;
+                    nextLastDaily = null;
+                    nextAlreadyExpired = sched?.AlreadyExpired ?? false;
+                }
+            }
+
             var updated = card with
             {
                 Title = NormalizeTitle(title),
                 Body = NormalizeBody(body),
+                Owner = nextOwner,
+                ExternalOwnerName = nextExtOwner,
+                DueDate = nextDue,
+                DeadlineKey = nextDeadlineKey,
+                RemindAtMs = nextRemind,
+                AskAtMs = nextAsk,
+                RemindedDeadlineKey = nextRemindedKey,
+                AskedDeadlineKey = nextAskedKey,
+                DailyAsk = dailyAsk ?? card.DailyAsk,
+                LastDailyAskDay = nextLastDaily,
+                CreatedAlreadyExpired = nextAlreadyExpired,
+                ProjectPath = setProjectPath ? (string.IsNullOrWhiteSpace(projectPath) ? null : NormalizeProjectPath(projectPath)) : card.ProjectPath,
+                DoneCriteria = setDoneCriteria ? NormalizeOptionalShort(doneCriteria, 400) : card.DoneCriteria,
+                CriteriaPointers = setCriteriaPointers ? NormalizePointers(criteriaPointers) : card.CriteriaPointers,
                 Revision = card.Revision + 1,
-                UpdatedAt = clock.GetUtcNow()
+                UpdatedAt = now
             };
             board.Cards[idx] = updated;
+            board = SaveLocked(board);
+            return BuildSnapshotLocked(board);
+        }
+    }
+
+    internal TaskBoardSnapshot VoidCard(long expectedBoardRevision, string cardId, long expectedCardRevision)
+    {
+        lock (sync)
+        {
+            var board = BeginWriteLocked(expectedBoardRevision);
+            var idx = FindCardIndexLocked(board, cardId);
+            var card = board.Cards[idx];
+            if (card.Revision != expectedCardRevision) throw new DeskError("STALE");
+            if (card.Dispatching) throw new DeskError("BUSY");
+            EnsureSessionIdleLocked(card);
+            CancelTimerLocked(cardId);
+            var now = clock.GetUtcNow();
+            board.Cards[idx] = card with
+            {
+                Voided = true,
+                VoidedAtMs = now.ToUnixTimeMilliseconds(),
+                PendingReviewSeq = null,
+                PendingReviewDueAt = null,
+                NeedsYou = false,
+                Anomaly = false,
+                Revision = card.Revision + 1,
+                UpdatedAt = now
+            };
+            board = SaveLocked(board);
+            return BuildSnapshotLocked(board);
+        }
+    }
+
+    internal TaskBoardSnapshot RestoreCard(long expectedBoardRevision, string cardId, long expectedCardRevision)
+    {
+        lock (sync)
+        {
+            var board = BeginWriteLocked(expectedBoardRevision);
+            var idx = FindCardIndexLocked(board, cardId);
+            var card = board.Cards[idx];
+            if (card.Revision != expectedCardRevision) throw new DeskError("STALE");
+            if (!card.Voided) throw new DeskError("BAD_INPUT");
+            var now = clock.GetUtcNow();
+            board.Cards[idx] = card with
+            {
+                Voided = false,
+                VoidedAtMs = null,
+                Column = TaskBoardColumn.Todo,
+                Dispatching = false,
+                HasActiveSession = false,
+                SessionId = null,
+                Revision = card.Revision + 1,
+                UpdatedAt = now
+            };
             board = SaveLocked(board);
             return BuildSnapshotLocked(board);
         }
@@ -905,8 +1217,17 @@ internal sealed class TaskBoardEngine : IDisposable
         }
     }
 
-    internal TaskBoardSnapshot MoveCard(long? expectedBoardRevision, string cardId, long expectedCardRevision, TaskBoardColumn target)
+    internal TaskBoardSnapshot MoveCard(
+        long? expectedBoardRevision,
+        string cardId,
+        long expectedCardRevision,
+        TaskBoardColumn target,
+        TaskBoardCompletionEvidence? evidence = null)
     {
+        string? movedCardId = null;
+        string? originProp = null;
+        int originRound = 0;
+        TaskBoardSnapshot snap;
         lock (sync)
         {
             var board = LoadLocked();
@@ -915,10 +1236,18 @@ internal sealed class TaskBoardEngine : IDisposable
                 throw new DeskError("STALE");
             var idx = FindCardIndexLocked(board, cardId);
             var card = board.Cards[idx];
-            if (target == TaskBoardColumn.Doing && card.Column == TaskBoardColumn.Todo)
+            if (card.Voided) throw new DeskError("BAD_INPUT");
+
+            // Host R-99 / CR-25: Agent cards moving todo -> doing MUST go through StartCardCoreLocked;
+            // non-Agent (user / external) cards simply change column with ZERO session and ZERO quota usage!
+            if (card.Owner == TaskBoardCardOwner.Agent && target == TaskBoardColumn.Doing && card.Column == TaskBoardColumn.Todo)
             {
                 var (started, _) = StartCardCoreLocked(board, cardId, expectedCardRevision, autoFill: false);
-                return BuildSnapshotLocked(started);
+                snap = BuildSnapshotLocked(started);
+                movedCardId = card.Id;
+                originProp = card.OriginProposalId;
+                originRound = card.OriginRound;
+                goto Done;
             }
             var authCheck = adapter.ValidatePreauth(board.Auth);
             var effPar = ComputeEffectiveParallelLocked(board, out _);
@@ -931,7 +1260,8 @@ internal sealed class TaskBoardEngine : IDisposable
                 ExpectedRev: expectedCardRevision,
                 SessionHeadSeq: 0,
                 TurnRunning: false);
-            var result = TaskBoardDecisions.StepCard(card.ToModel(), new(TaskBoardOpKind.HumanMove, Target: target), env);
+            var result = TaskBoardDecisions.StepOwnedCard(card.Owner, card.ToModel(),
+                new(TaskBoardOpKind.HumanMove, Target: target), env, ProjectMatchesLocked(card, board.Auth));
             switch (result.Outcome)
             {
                 case TaskBoardStepOutcome.RejectedStale: throw new DeskError("STALE");
@@ -944,17 +1274,29 @@ internal sealed class TaskBoardEngine : IDisposable
             if (target is TaskBoardColumn.Todo or TaskBoardColumn.Done)
                 EnsureSessionIdleLocked(card);
             CancelTimerLocked(cardId);
-            var updated = ApplyModel(card, result.Card, clock.GetUtcNow());
+            var now = clock.GetUtcNow();
+            var updated = ApplyModel(card, result.Card, now);
             if (target == TaskBoardColumn.Todo)
                 updated = updated with { SessionId = null, WorktreeWorkspaceId = null, WorktreePath = null, WorktreeBranch = null, AnomalyCode = null };
+            else if (target == TaskBoardColumn.Done)
+            {
+                var finalEvidence = evidence ?? new TaskBoardCompletionEvidence(now.ToUnixTimeMilliseconds(), [], null, NoEvidence: true);
+                updated = updated with { AnomalyCode = null, CompletionEvidence = finalEvidence };
+            }
             else
                 updated = updated with { AnomalyCode = null };
             board.Cards[idx] = updated;
             board = SaveLocked(board);
             if (result.TriggersAutoFill)
                 board = TryAutoFillLocked(board);
-            return BuildSnapshotLocked(board);
+            movedCardId = card.Id;
+            originProp = card.OriginProposalId;
+            originRound = card.OriginRound;
+            snap = BuildSnapshotLocked(board);
         }
+    Done:
+        if (movedCardId != null) OnBoardEvent?.Invoke("task.moved", movedCardId, originProp, originRound);
+        return snap;
     }
 
     // CR-26 / CR-27. Invoked when human explicitly sends a follow-up in a card's session.
@@ -1086,6 +1428,17 @@ internal sealed class TaskBoardEngine : IDisposable
     {
         var idx = FindCardIndexLocked(board, cardId);
         var card = board.Cards[idx];
+        if (card.Voided)
+        {
+            if (autoFill) return (board, TaskBoardStepOutcome.RejectedInvalidTransition);
+            throw new DeskError("BAD_INPUT");
+        }
+        if (card.Owner != TaskBoardCardOwner.Agent)
+        {
+            if (autoFill) return (board, TaskBoardStepOutcome.RejectedRoleDenied);
+            throw new DeskError("ROLE_DENIED");
+        }
+        var projectMatches = ProjectMatchesLocked(card, board.Auth);
         var authCheck = adapter.ValidatePreauth(board.Auth);
         repository = null;
         var effPar = ComputeEffectiveParallelLocked(board, out var degradeReason);
@@ -1099,13 +1452,15 @@ internal sealed class TaskBoardEngine : IDisposable
             SessionHeadSeq: 0,
             TurnRunning: false);
 
-        var step = TaskBoardDecisions.StepCard(card.ToModel(), new(TaskBoardOpKind.StartDispatch), env);
+        var step = TaskBoardDecisions.StepOwnedCard(card.Owner, card.ToModel(), new(TaskBoardOpKind.StartDispatch), env, projectMatches);
         if (step.Outcome != TaskBoardStepOutcome.Applied)
         {
             if (autoFill) return (board, step.Outcome);
+            if (!projectMatches) throw new DeskError("PROJECT_MISMATCH");
             throw step.Outcome switch
             {
                 TaskBoardStepOutcome.RejectedStale => new DeskError("STALE"),
+                TaskBoardStepOutcome.RejectedRoleDenied => new DeskError("ROLE_DENIED"),
                 TaskBoardStepOutcome.RejectedAlreadyDispatched => new DeskError("ALREADY_DISPATCHED"),
                 TaskBoardStepOutcome.RejectedPreauth => new DeskError(authCheck.ErrorCode ?? "PREAUTH_REQUIRED"),
                 TaskBoardStepOutcome.RejectedQuota => new DeskError("QUOTA_FULL"),
@@ -1163,9 +1518,9 @@ internal sealed class TaskBoardEngine : IDisposable
             }
         }
 
-        // CR-29. Build [Board context] fenced prompt with sibling incomplete card titles.
+        // CR-29 / Host R-99 (#380). Build [Board context] fenced prompt with ONLY unfinished Agent card titles.
         var siblingTitles = board.Cards
-            .Where(c => c.Id != card.Id && c.Column != TaskBoardColumn.Done)
+            .Where(c => c.Id != card.Id && !c.Voided && TaskBoardDecisions.IncludeSiblingTitle(c.Owner, c.Column))
             .OrderBy(c => c.Order)
             .Select(c => c.Title)
             .ToArray();
@@ -1210,8 +1565,10 @@ internal sealed class TaskBoardEngine : IDisposable
         while (CountDoingLocked(board) < effPar)
         {
             // Never auto-retry a card that already failed dispatch with an error receipt.
+            // Host R-99 / CR-27: skip non-Agent, voided, or project-mismatched cards cleanly!
             var nextTodo = board.Cards
-                .Where(c => c.Column == TaskBoardColumn.Todo && !c.Dispatching && !c.HasActiveSession && !c.ErrorReceipt)
+                .Where(c => !c.Voided && c.Owner == TaskBoardCardOwner.Agent && c.Column == TaskBoardColumn.Todo &&
+                            !c.Dispatching && !c.HasActiveSession && !c.ErrorReceipt && ProjectMatchesLocked(c, board.Auth))
                 .OrderBy(c => c.Order)
                 .FirstOrDefault();
             if (nextTodo == null) break;
@@ -1320,7 +1677,18 @@ internal sealed class TaskBoardEngine : IDisposable
     }
 
     private static int CountDoingLocked(PersistedBoard board) =>
-        board.Cards.Count(c => c.Column == TaskBoardColumn.Doing && (c.HasActiveSession || c.Dispatching));
+        board.Cards.Count(c => !c.Voided && c.Owner == TaskBoardCardOwner.Agent && c.Column == TaskBoardColumn.Doing &&
+                               (c.HasActiveSession || c.Dispatching));
+
+    private static bool ProjectMatchesLocked(TaskBoardCardRecord card, TaskBoardAuthConfig auth)
+    {
+        if (string.IsNullOrWhiteSpace(card.ProjectPath)) return true;
+        if (string.IsNullOrWhiteSpace(auth.ProjectRoot)) return false;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(
+            WorktreeAutoCleanup.Normalize(card.ProjectPath),
+            WorktreeAutoCleanup.Normalize(auth.ProjectRoot), cmp);
+    }
 
     private static TaskBoardCardRecord ApplyModel(TaskBoardCardRecord card, TaskBoardCardModel m, DateTimeOffset now) =>
         card with
@@ -1339,6 +1707,7 @@ internal sealed class TaskBoardEngine : IDisposable
     private TaskBoardSnapshot BuildSnapshotLocked(PersistedBoard board)
     {
         var effPar = ComputeEffectiveParallelLocked(board, out var degrade);
+        var mergeOffer = legacyFilePath != null ? InspectLegacyMergeLocked(board, legacyFilePath) : null;
         return new TaskBoardSnapshot(
             BoardRevision: board.BoardRevision,
             Broken: broken,
@@ -1347,7 +1716,233 @@ internal sealed class TaskBoardEngine : IDisposable
             SerialDegradeReason: degrade,
             DoingCount: CountDoingLocked(board),
             DebounceMs: (int)debounceDelay.TotalMilliseconds,
-            Cards: board.Cards.OrderBy(c => c.Order).Select(WithLiveInterruption).ToArray());
+            Cards: board.Cards.OrderBy(c => c.Order).Select(WithLiveInterruption).ToArray(),
+            LegacyPreauthResetNotice: board.LegacyPreauthResetNotice,
+            LegacyCorruptPath: legacyCorruptPath,
+            LegacyMergeOffer: mergeOffer,
+            OfflineMissedCount: offlineMissedCount);
+    }
+
+    // Host R-99 · #380. One-time atomic migration from legacy Workbench taskboard-v1.json into Host home.
+    // Never modifies or deletes legacyFilePath; migrated cards become Owner=Agent; Auth is NOT migrated.
+    internal (bool Migrated, bool LegacyCorrupt) MigrateFromLegacyIfNeeded(string legacyPath)
+    {
+        lock (sync)
+        {
+            legacyFilePath = legacyPath;
+            if (LocalPathProbe.InspectKind(filePath) == LocalPathEntryKind.RegularFile)
+            {
+                _ = LoadLocked();
+                return (false, false);
+            }
+            if (LocalPathProbe.InspectKind(legacyPath) != LocalPathEntryKind.RegularFile)
+                return (false, false);
+
+            try
+            {
+                var raw = Wire.Read(legacyPath, MaxFileBytes);
+                var sha = Convert.ToHexStringLower(SHA256.HashData(raw));
+                var loaded = JsonSerializer.Deserialize(raw, AgentJsonContext.Strict.PersistedBoard);
+                if (loaded is not { Version: CurrentVersion, Cards: not null, Auth: not null })
+                {
+                    legacyCorruptPath = legacyPath;
+                    return (false, true);
+                }
+                var migratedCards = loaded.Cards
+                    .Select(c => c with { Owner = TaskBoardCardOwner.Agent })
+                    .ToList();
+                var notice = loaded.Auth.ConfiguredByOwner
+                    ? "看板已移至 Longe，请重新确认预授权后再开工。"
+                    : null;
+                var next = new PersistedBoard(
+                    Version: CurrentVersion,
+                    BoardRevision: Math.Max(0, loaded.BoardRevision),
+                    Auth: new TaskBoardAuthConfig(),
+                    Cards: migratedCards,
+                    SerialDegradeReason: null,
+                    MigratedFromLegacyPath: legacyPath,
+                    MigratedLegacySha256: sha,
+                    LegacyPreauthResetNotice: notice);
+                SaveLocked(next);
+                return (true, false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DeskError)
+            {
+                legacyCorruptPath = legacyPath;
+                return (false, true);
+            }
+        }
+    }
+
+    internal TaskBoardSnapshot MergeLegacyNewCards(long expectedBoardRevision, string legacyPath)
+    {
+        lock (sync)
+        {
+            legacyFilePath = legacyPath;
+            var board = BeginWriteLocked(expectedBoardRevision);
+            if (LocalPathProbe.InspectKind(legacyPath) != LocalPathEntryKind.RegularFile)
+                return BuildSnapshotLocked(board);
+            var raw = Wire.Read(legacyPath, MaxFileBytes);
+            var sha = Convert.ToHexStringLower(SHA256.HashData(raw));
+            var loaded = JsonSerializer.Deserialize(raw, AgentJsonContext.Strict.PersistedBoard);
+            if (loaded is not { Version: CurrentVersion, Cards: not null })
+                throw new DeskError("BAD_INPUT");
+            var existingIds = board.Cards.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+            var nextOrder = board.Cards.Count == 0 ? 0 : board.Cards.Max(c => c.Order) + 1;
+            foreach (var c in loaded.Cards)
+            {
+                if (!existingIds.Add(c.Id)) continue;
+                board.Cards.Add(c with { Owner = TaskBoardCardOwner.Agent, Order = nextOrder++ });
+            }
+            board = SaveLocked(board with { MigratedFromLegacyPath = legacyPath, MigratedLegacySha256 = sha });
+            return BuildSnapshotLocked(board);
+        }
+    }
+
+    internal TaskBoardSnapshot DismissLegacyMerge(long expectedBoardRevision, string legacyPath)
+    {
+        lock (sync)
+        {
+            legacyFilePath = legacyPath;
+            var board = BeginWriteLocked(expectedBoardRevision);
+            if (LocalPathProbe.InspectKind(legacyPath) != LocalPathEntryKind.RegularFile)
+                return BuildSnapshotLocked(board);
+            var raw = Wire.Read(legacyPath, MaxFileBytes);
+            var sha = Convert.ToHexStringLower(SHA256.HashData(raw));
+            board = SaveLocked(board with { LegacyMergeDismissedSha256 = sha });
+            return BuildSnapshotLocked(board);
+        }
+    }
+
+    private static TaskBoardLegacyMergeOffer? InspectLegacyMergeLocked(PersistedBoard board, string legacyPath)
+    {
+        if (LocalPathProbe.InspectKind(legacyPath) != LocalPathEntryKind.RegularFile) return null;
+        try
+        {
+            var raw = Wire.Read(legacyPath, MaxFileBytes);
+            var sha = Convert.ToHexStringLower(SHA256.HashData(raw));
+            if (string.Equals(sha, board.MigratedLegacySha256, StringComparison.Ordinal) ||
+                string.Equals(sha, board.LegacyMergeDismissedSha256, StringComparison.Ordinal))
+                return null;
+            var loaded = JsonSerializer.Deserialize(raw, AgentJsonContext.Strict.PersistedBoard);
+            if (loaded is not { Version: CurrentVersion, Cards: not null }) return null;
+            var existing = board.Cards.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+            var missing = loaded.Cards.Count(c => !existing.Contains(c.Id));
+            return missing > 0 ? new TaskBoardLegacyMergeOffer(legacyPath, sha, missing) : null;
+        }
+        catch { return null; }
+    }
+
+    // Host R-99 · D-122 · #380. Pure rule reminder evaluation (0 model calls, 0 auto-dispatch, 0 auto-void).
+    internal TaskBoardReminderTrigger[] EvaluateReminders(
+        Func<TaskBoardReminderStepInput, TaskBoardReminderStepResult> stepCard,
+        bool detectOfflineMissed = false)
+    {
+        var triggers = new List<TaskBoardReminderTrigger>();
+        var overdueCardIds = new List<(string CardId, string? OriginProposalId, int OriginRound)>();
+        lock (sync)
+        {
+            var board = LoadLocked();
+            if (broken) return [];
+            var nowMs = clock.GetUtcNow().ToUnixTimeMilliseconds();
+            var prevEvalMs = board.LastReminderEvalMs;
+            var changed = false;
+            var missed = 0;
+
+            for (var i = 0; i < board.Cards.Count; i++)
+            {
+                var c = board.Cards[i];
+                if (c.Voided || c.DueDate == null) continue;
+                var remindAt = c.RemindAtMs;
+                var askAt = c.AskAtMs;
+                var alreadyExpired = c.CreatedAlreadyExpired;
+                if (askAt == null && DeadlineScheduler != null)
+                {
+                    var sched = DeadlineScheduler(c.DueDate, c.CreatedAt.ToUnixTimeMilliseconds());
+                    if (sched != null)
+                    {
+                        remindAt = sched.Value.RemindAtMs;
+                        askAt = sched.Value.AskAtMs;
+                        alreadyExpired = sched.Value.AlreadyExpired;
+                        c = c with { RemindAtMs = remindAt, AskAtMs = askAt, CreatedAlreadyExpired = alreadyExpired };
+                        board.Cards[i] = c;
+                        changed = true;
+                    }
+                }
+                if (askAt == null) continue;
+                var step = stepCard(new TaskBoardReminderStepInput(
+                    c.Column, c.Voided, c.DeadlineKey, remindAt, askAt.Value,
+                    c.RemindedDeadlineKey, c.AskedDeadlineKey, c.DailyAsk, c.LastDailyAskDay, alreadyExpired));
+                if (step.EmittedRemind || step.EmittedAsk ||
+                    step.NextRemindedDeadlineKey != c.RemindedDeadlineKey ||
+                    step.NextAskedDeadlineKey != c.AskedDeadlineKey ||
+                    step.NextLastDailyAskDay != c.LastDailyAskDay)
+                {
+                    board.Cards[i] = c with
+                    {
+                        RemindedDeadlineKey = step.NextRemindedDeadlineKey,
+                        AskedDeadlineKey = step.NextAskedDeadlineKey,
+                        LastDailyAskDay = step.NextLastDailyAskDay
+                    };
+                    changed = true;
+                }
+                if (step.EmittedRemind || step.EmittedAsk)
+                {
+                    var wasOffline = detectOfflineMissed && prevEvalMs > 0 &&
+                        ((step.EmittedAsk && askAt.Value < nowMs - 60_000) ||
+                         (step.EmittedRemind && remindAt.HasValue && remindAt.Value < nowMs - 60_000));
+                    if (wasOffline) missed++;
+                    triggers.Add(new TaskBoardReminderTrigger(
+                        c.Id, c.Title, step.EmittedRemind, step.EmittedAsk, step.SuppressNotification, wasOffline));
+                    if (step.EmittedAsk) overdueCardIds.Add((c.Id, c.OriginProposalId, c.OriginRound));
+                }
+            }
+
+            if (detectOfflineMissed && missed > 0) offlineMissedCount = missed;
+            if (changed || nowMs > board.LastReminderEvalMs)
+            {
+                try { SaveLocked(board with { LastReminderEvalMs = Math.Max(nowMs, board.LastReminderEvalMs) }); }
+                catch (DeskError) { }
+            }
+        }
+        foreach (var o in overdueCardIds)
+            OnBoardEvent?.Invoke("task.overdue", o.CardId, o.OriginProposalId, o.OriginRound);
+        return triggers.ToArray();
+    }
+
+    internal void ClearOfflineMissedCount()
+    {
+        lock (sync) offlineMissedCount = 0;
+    }
+
+    private static string? NormalizeOptionalShort(string? raw, int maxRunes)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.Contains('\0')) throw new DeskError("BAD_INPUT");
+        return BoardContextFence.ClipRunes(trimmed, maxRunes);
+    }
+
+    private static string? NormalizeDueDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.Length > 32 || trimmed.Any(char.IsControl)) throw new DeskError("BAD_INPUT");
+        return trimmed;
+    }
+
+    private static string NormalizeProjectPath(string raw)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.Any(char.IsControl) || trimmed.Length > 1024) throw new DeskError("BAD_INPUT");
+        return ProjectFile.RootPath(trimmed);
+    }
+
+    private static string[]? NormalizePointers(string[]? raw)
+    {
+        if (raw == null || raw.Length == 0) return null;
+        var cleaned = raw.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct(StringComparer.Ordinal).Take(16).ToArray();
+        return cleaned.Length == 0 ? null : cleaned;
     }
 
     private TaskBoardCardRecord WithLiveInterruption(TaskBoardCardRecord card)

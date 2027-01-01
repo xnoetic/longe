@@ -322,7 +322,7 @@ P0 先在同一台机器、同一份合成数据上把下面几项测出来，�
 | 存文件。导出数据和导出会话（[shell.js](../web/shell.js)、[authority.js](../web/authority.js)）用的是带 `download` 的 `blob:` 链接。 | 导航闸把它转成下载（4.3），再实现下载回调，让用户选保存位置。抽样里文件名和内容都能拿对。 | 放行会把应用页面换成导出的文本，拒绝则没有反应。导出（S-3、T-16）用不了。 |
 | 读剪贴板。终端右键菜单的粘贴用 `navigator.clipboard.readText`（[terminal.js](../web/terminal.js)）。 | 未验证。WebKit 对脚本读剪贴板可能再弹一次系统的粘贴确认，P1 在真机上看。键盘粘贴走页面的粘贴事件，不经过这个接口。 | 未验证 |
 
-宿主页面和工作台的脚本里没有脚本弹框、系统通知、WebSocket 和 Worker，这几样不用接。拖入文件和粘贴图片走页面自己的事件，没有验证。
+宿主页面和工作台的脚本里没有脚本弹框、WebSocket 和 Worker，这几样不用接；系统通知按 [D-122](../semantics/decisions.md)（`#380`）改为由宿主经控制管道 `notify.send` 请桌面外壳弹出（默认关闭、不含标题、无批准按钮、用户答应开启后才向系统申请许可、拒绝不反复问），常驻网页版则经浏览器通知并在多页签间去重。拖入文件和粘贴图片走页面自己的事件，没有验证。
 
 **页面用到的特性决定最低系统版本。**页面的菜单和浮层用 Popover API，WebKit 从 Safari 17 起才支持，对应 macOS 14。再低的系统上这些菜单和浮层打不开。另有几处只影响观感：`text-wrap: balance` 和 `@starting-style` 要 Safari 17.5，`scrollbar-gutter` 和 `scrollbar-width` 要 18.2。不带前缀的 `backdrop-filter` 要 18，样式里每一处都同时写了 `-webkit-` 前缀。版本取自 MDN 的浏览器兼容性数据。最低支持哪个系统版本（第 9 节第 7 条）要连这些一起定。
 

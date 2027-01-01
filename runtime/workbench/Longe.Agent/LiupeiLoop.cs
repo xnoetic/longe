@@ -115,7 +115,7 @@ public sealed partial class AgentDesk
     {
         var until=Now+Dialogue.Patience;
         var decision=new Decision(Wire.Digest(new QuestionGrantIdPayload(job.Id,job.Step,questions,job.Grant.Revision,until)),"question",
-            string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions);
+            string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions) { CreatedAt=Now };
         log.Append(job.Session,new Note("question",decision.Text,job.Id,
             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
             Step:job.Step,Questions:questions,Generation:binding.Generation));
@@ -337,7 +337,7 @@ public sealed partial class AgentDesk
         var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,job.Snapshot,grantId,
             "accept_covenant",job.Step,null,null,Contracts.Covenant,job.Snapshot.RuntimeVersion,
             job.Snapshot.ToolCatalogDigest,null,until);
-        var decision=new Decision(grantId,"covenant","请核对约定卡："+card.Goal,null,until,provenance) { Card=card };
+        var decision=new Decision(grantId,"covenant","请核对约定卡："+card.Goal,null,until,provenance) { Card=card, CreatedAt=Now };
         Move(job,JobSignal.Prompt,"covenant",decision.Text,provenance:provenance,
             liupei:job.Case.Snapshot("covenant",job.Next,job.Reins));
         job.Pending=decision;

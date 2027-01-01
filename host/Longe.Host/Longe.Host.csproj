@@ -26,6 +26,9 @@
     <EmbeddedResource Include="../../apps/whiteboard-catalog.json" LogicalName="Longe.WhiteboardCatalog" />
     <EmbeddedResource Include="../../apps/whiteboard-program.zip" LogicalName="Longe.WhiteboardProgram" />
     <EmbeddedResource Include="../../apps/retired-whiteboard-identities.json" LogicalName="Longe.RetiredWhiteboardIdentities" />
+    <EmbeddedResource Include="../../apps/taiwei-catalog.json" LogicalName="Longe.TaiweiCatalog" />
+    <EmbeddedResource Include="../../apps/taiwei-program.zip" LogicalName="Longe.TaiweiProgram" />
+    <EmbeddedResource Include="../../apps/retired-taiwei-identities.json" LogicalName="Longe.RetiredTaiweiIdentities" />
     <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/usage.css;../../web/usage.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -39,7 +42,7 @@
     <Content Include="../../web/vendor/xterm/*" Link="web/vendor/xterm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/shelf/**/*" Link="web/shelf/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/appworker.js;../../web/references.js;../../web/fragment-sanitizer.js;../../web/remote.js;../../web/relay-e2e.js;../../web/detached.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/index.html;../../web/connection.js;../../web/wiring.js;../../web/wirings.js;../../web/appworker.js;../../web/references.js;../../web/fragment-sanitizer.js;../../web/remote.js;../../web/relay-e2e.js;../../web/detached.js;../../web/storage.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css;../../web/deskband.js;../../web/deskband.css;../../web/deskart.js;../../web/inbox.js;../../web/inbox.css;../../web/taskboard.js;../../web/taskboard.css;../../web/notifications.js;../../web/events.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup Condition="'$(LongePublishAot)' == 'true'">
     <PublishAot>true</PublishAot>

@@ -15,13 +15,15 @@ internal sealed record WhoAmIPayload(string Subject, string Environment, string 
 internal sealed record TicketPayload(string Ticket);
 internal sealed record FreezePayload(string Text, int Lines, int Bytes);
 internal sealed record PickerPayload(string Prompt);
+internal sealed record NotifySendPayload(string Id, string Title, string Body, string ClickTarget);
 internal sealed record PipeHandoff(int Port, string Instance, string Version, string Ticket);
 internal sealed record StartupErrorPayload(string Error, bool ReadOnly, string Message);
 internal sealed record StopPayload(int Requested, int Remaining);
 internal sealed record PendingOpPayload(string Key, string Name, string? Action);
 internal sealed record ActiveTerminalPayload(string Id, string Shell, string Folder, string? Workspace);
+internal sealed record WaitingPipeItemPayload(string Id, string Kind, string CategoryLabel, string SourceLabel, string TargetId, long? ExpiresAtMs);
 internal sealed record TaskStatusPayload(Longe.Agent.ActiveTaskSummary[] ActiveTasks, PendingOpPayload[] PendingOps,
-    ActiveTerminalPayload[] ActiveTerminals, bool CanQuitImmediately);
+    ActiveTerminalPayload[] ActiveTerminals, bool CanQuitImmediately, WaitingPipeItemPayload[]? WaitingItems = null);
 internal sealed record OkPayload(bool Ok);
 internal sealed record FolderPayload(string Folder);
 internal sealed record RootPayload(string Root);
@@ -170,6 +172,7 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(AppWorkerRoutes.WorkerRetry))]
 [JsonSerializable(typeof(WorkerView))]
 [JsonSerializable(typeof(PickerPayload))]
+[JsonSerializable(typeof(NotifySendPayload))]
 [JsonSerializable(typeof(PipeHandoff))]
 [JsonSerializable(typeof(StartupErrorPayload))]
 [JsonSerializable(typeof(StopPayload))]
@@ -349,6 +352,60 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(PublishWithdrawPrepareView))]
 [JsonSerializable(typeof(PublishWithdrawExecuteInput))]
 [JsonSerializable(typeof(PublishActionResult))]
+// M16 #379 WaitingInbox
+[JsonSerializable(typeof(WaitingPipeItemPayload))]
+[JsonSerializable(typeof(WaitingPipeItemPayload[]))]
+[JsonSerializable(typeof(WaitingInboxItem))]
+[JsonSerializable(typeof(WaitingInboxItem[]))]
+[JsonSerializable(typeof(WaitingInboxDegradedSource))]
+[JsonSerializable(typeof(WaitingInboxDegradedSource[]))]
+[JsonSerializable(typeof(WaitingInboxSnapshot))]
+[JsonSerializable(typeof(WaitingInboxAckInput))]
+[JsonSerializable(typeof(WaitingInboxCheckInput))]
+[JsonSerializable(typeof(WaitingInboxCheckResult))]
+// M16 #380 Host TaskBoard & Notifications
+[JsonSerializable(typeof(Longe.Agent.TaskBoardInput))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardAuthInput))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardAuthView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardModelChoiceView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardCardView))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardCompletionEvidence))]
+[JsonSerializable(typeof(Longe.Agent.TaskBoardLegacyMergeOffer))]
+[JsonSerializable(typeof(NotificationSettingsRecord))]
+[JsonSerializable(typeof(NotificationSettingsPatch))]
+[JsonSerializable(typeof(DispatchedNotification))]
+[JsonSerializable(typeof(DispatchedNotification[]))]
+[JsonSerializable(typeof(NotificationPollView))]
+[JsonSerializable(typeof(EventConsentInput))]
+[JsonSerializable(typeof(EventRevokeInput))]
+[JsonSerializable(typeof(EventUnmuteRuleInput))]
+[JsonSerializable(typeof(ProposalApproveInput))]
+[JsonSerializable(typeof(ProposalDecisionResult))]
+[JsonSerializable(typeof(PersistedEventConsent))]
+[JsonSerializable(typeof(PersistedProposal))]
+[JsonSerializable(typeof(PersistedProposal[]))]
+[JsonSerializable(typeof(LoopAlertRecord))]
+[JsonSerializable(typeof(LoopAlertRecord[]))]
+[JsonSerializable(typeof(AppEventDiagnosticsView))]
+[JsonSerializable(typeof(AppEventDiagnosticsView[]))]
+[JsonSerializable(typeof(EventConsentResultView))]
+[JsonSerializable(typeof(ProposalsSnapshotView))]
+[JsonSerializable(typeof(ProposalApproveResponse))]
+[JsonSerializable(typeof(EventFlushResponse))]
+[JsonSerializable(typeof(OfficeAuthorityRecord))]
+[JsonSerializable(typeof(ThinkingWindowConfig))]
+[JsonSerializable(typeof(ExternalGitProjectWatch))]
+[JsonSerializable(typeof(TaiweiGovernanceLedger))]
+[JsonSerializable(typeof(OfficeAuthorityPatch))]
+[JsonSerializable(typeof(ThinkingWindowPatch))]
+[JsonSerializable(typeof(ExternalGitWatchInput))]
+[JsonSerializable(typeof(ExternalGitScanOutcome))]
+[JsonSerializable(typeof(ExternalGitScanOutcome[]))]
+[JsonSerializable(typeof(TaiweiGovernanceView))]
+[JsonSerializable(typeof(ThinkingWindowCheckInput))]
+[JsonSerializable(typeof(ThinkingWindowCheckResult))]
+[JsonSerializable(typeof(ExternalGitScanResponse))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

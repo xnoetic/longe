@@ -29,7 +29,9 @@ public sealed record ApplicationManifest(string PackageId, string Name, string V
     // R-77. Declared outbound network destinations proxied by Longe Host.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NetworkDestination[]? Network = null,
     // R-82, D-118, D-119. Declared remote account slots bound to network destinations.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AccountSlot[]? Accounts = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AccountSlot[]? Accounts = null,
+    // R-100, D-122, #381. Declared structured host event kinds (bundled worker apps only).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Events = null);
 
 /// <summary>What the folder or archive bytes say, before any signature: the facts R-11 needs apart
 /// from the envelope and the signer, and the parsed application when its fields are well formed.</summary>
@@ -51,7 +53,7 @@ public sealed partial class VerifiedPackage
     // R-11. The only top-level fields. Names are exact and case-sensitive.
     private static readonly HashSet<string> Fields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities", "dependencies", "experimental",
-         "provides", "consumes", "supersedes", "worker", "network", "accounts"];
+         "provides", "consumes", "supersedes", "worker", "network", "accounts", "events"];
     private static readonly string[] RequiredFields =
         ["packageId", "name", "version", "kind", "entry", "contract", "capabilities"];
 
@@ -333,8 +335,15 @@ public sealed partial class VerifiedPackage
             }
             accounts = parsedAcc.ToArray();
         }
+        // R-100, D-122, #381. Strict string array for declared host events; closed vocabulary & bundled-worker checks run in Admission.
+        string[]? events = null;
+        if (root.TryGetProperty("events", out var eventsElem))
+        {
+            events = Strings(eventsElem);
+            if (events == null) return null;
+        }
         return new ApplicationManifest(packageId!,name!,version!,kind,entry,contract,capabilities,dependencies,experimental,
-            provides,consumes,supersedes,worker,network,accounts);
+            provides,consumes,supersedes,worker,network,accounts,events);
     }
 
     // R-11..R-16, R-22. Everything the bytes say, independent of who signed them. `outer` is the
@@ -395,7 +404,8 @@ public sealed partial class VerifiedPackage
                     Supersedes=app?.Supersedes ?? [],
                     Worker=app?.Worker != null,
                     Network=app?.Network ?? [],
-                    Accounts=AppAccountPolicy.NormalizeAll(app?.Network, app?.Accounts)
+                    Accounts=AppAccountPolicy.NormalizeAll(app?.Network, app?.Accounts),
+                    Events=app?.Events ?? []
                 },
                 fields ? app : null,archive,html);
         }

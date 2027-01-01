@@ -18,13 +18,14 @@ public sealed record ServiceBinding(AppOwner Owner, long Generation, string Dige
     // may use them, and only for the workbench it bundles. Never sessions or grants.
     public IReadOnlyList<AppOwner> Earlier { get; init; }=[];
 }
-// R-37. Program is the archive of the worker the signed manifest names. It is not part of the bundle.
+// R-37, R-44 / D-122 (#376). Program is the archive of the worker the signed manifest names.
+// AutoInstall=false keeps a bundled package available on-demand in application management without auto-installing it.
 public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBundle Bundle, bool Home=false,
-    byte[]? Program=null);
+    byte[]? Program=null, bool AutoInstall=true);
 public sealed record LaunchPlan(string? Key, string Action);
 // T-55, R-44. One application that came with this Longe. Offer: what its owner can do with that copy now
 // (install, reinstall, restore, upgrade), null when nothing. Prepare: Longe installs it by itself this once.
-public sealed record BundledView(string Key, string Name, string Version, string? Offer, bool Prepare);
+public sealed record BundledView(string Key, string Name, string Version, string? Offer, bool Prepare, bool OptIn = false);
 public sealed record RetainedHistory(string Key, string Name);
 
 public interface IApplicationServices
@@ -242,12 +243,15 @@ public sealed partial class ApplicationCenter
             // R-27. Preparing the bundled workbench is an installation like any other.
             home=new(key,next=="prepare" && paused ? "management" : next);
         }
-        return (home,(extensions?.Included ?? []).Select(item=>(item.Home,Package:Admitted(item))).Where(x=>x.Package!=null).Select(x=>
+        return (home,(extensions?.Included ?? []).Select(item=>(item.Home,item.AutoInstall,Package:Admitted(item))).Where(x=>x.Package!=null).Select(x=>
         {
             var key=Key(x.Package!.Owner);
+            var offer=Offer(key,x.Package,apps.SingleOrDefault(a=>a.Key==key)?.Installation);
+            var optIn=!x.AutoInstall && offer=="install";
             return new BundledView(key,x.Package.Application!.Name,x.Package.Version,
-                Offer(key,x.Package,apps.SingleOrDefault(a=>a.Key==key)?.Installation),
-                !x.Home && !paused && Lifecycle.Beside(home.Action,Settled(key,x.Package.Owner),!unavailable));
+                offer,
+                x.AutoInstall && !x.Home && !paused && Lifecycle.Beside(home.Action,Settled(key,x.Package.Owner),!unavailable),
+                optIn);
         }).ToArray());
     }
 

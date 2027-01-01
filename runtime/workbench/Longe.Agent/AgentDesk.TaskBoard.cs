@@ -41,7 +41,20 @@ internal sealed record TaskBoardCardView(
     string? LastErrorCode,
     string? LastErrorMessage,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string Owner = "user",
+    string? ExternalOwnerName = null,
+    string? DueDate = null,
+    bool DailyAsk = false,
+    bool Overdue = false,
+    string? ProjectPath = null,
+    string? DoneCriteria = null,
+    string[]? CriteriaPointers = null,
+    TaskBoardCompletionEvidence? CompletionEvidence = null,
+    bool Voided = false,
+    long? VoidedAtMs = null,
+    string? OriginProposalId = null,
+    int OriginRound = 0);
 internal sealed record TaskBoardView(
     long BoardRevision,
     bool Broken,
@@ -51,61 +64,113 @@ internal sealed record TaskBoardView(
     string? SerialDegradeReason,
     int DoingCount,
     int DebounceMs,
-    TaskBoardCardView[] Cards);
+    TaskBoardCardView[] Cards,
+    bool WorkbenchAvailable = true,
+    string? WorkbenchUnavailableReason = null,
+    string? LegacyPreauthResetNotice = null,
+    string? LegacyCorruptPath = null,
+    TaskBoardLegacyMergeOffer? LegacyMergeOffer = null,
+    int OfflineMissedCount = 0);
+internal sealed record TaskBoardSummaryView(
+    long BoardRevision,
+    int AttentionCount,
+    int ReviewCount,
+    int DoingCount,
+    int OverdueCount);
 
 public sealed partial class AgentDesk : ITaskBoardHostAdapter
 {
     object ITaskBoardHostAdapter.SessionSync => sync;
 
     private TaskBoardEngine? taskBoard;
-    private TaskBoardEngine Board => taskBoard ??= new TaskBoardEngine(
-        log.DirectoryPath, log.Own, binding.Space, this, worktreeAllocator: taskBoardWorktrees, clock: time, debounceDelay: taskBoardDebounce);
+    private readonly System.Threading.Channels.Channel<Action> externalBoardNotifications =
+        System.Threading.Channels.Channel.CreateUnbounded<Action>(new() { SingleReader = true });
+    private int externalBoardPumpStarted;
+    /// <summary>Host R-99 · #380. When Host owns the board, AgentDesk forwards phase/follow-up/auth-withdraw hooks to it.</summary>
+    internal TaskBoardEngine? ExternalTaskBoard { get; set; }
+    internal TaskBoardEngine ActiveTaskBoard => Board;
+    private TaskBoardEngine Board => ExternalTaskBoard ?? (taskBoard ??= new TaskBoardEngine(
+        log.DirectoryPath, log.Own, binding.Space, this, worktreeAllocator: taskBoardWorktrees, clock: time, debounceDelay: taskBoardDebounce));
+
+    // Host R-99 · #380. Lock-order safe external TaskBoard read path (called outside AgentDesk.sync).
+    private object TaskBoardInvokeExternal(TaskBoardInput input)
+    {
+        if (string.IsNullOrWhiteSpace(input.Action)) throw new DeskError("BAD_INPUT");
+        if (string.Equals(input.Actor, "agent", StringComparison.OrdinalIgnoreCase))
+            throw new DeskError("ROLE_DENIED");
+        var ext = ExternalTaskBoard ?? throw new DeskError("DISABLED");
+        return input.Action switch
+        {
+            "summary" => BuildBoardSummary(ext.Snapshot()),
+            "snapshot" => ToBoardDtoStatic(ext.Snapshot(), ListBoardModels(), Now.ToUnixTimeMilliseconds(), true, null),
+            _ => throw new DeskError("DENIED")
+        };
+    }
 
     internal ITaskBoardWorktreeAllocator? TaskBoardWorktrees { get => taskBoardWorktrees; set => taskBoardWorktrees = value; }
     private ITaskBoardWorktreeAllocator? taskBoardWorktrees;
     private TimeSpan? taskBoardDebounce;
     internal TimeSpan? TaskBoardDebounce { get => taskBoardDebounce; set => taskBoardDebounce = value; }
 
+    // Host R-99 · #380. Untrusted workbench page may ONLY read summary counts (or read-only snapshot).
+    // All card/auth mutations belong exclusively to Host trusted routes (/api/taskboard/*).
     private object TaskBoardInvoke(TaskBoardInput input)
     {
         if (string.IsNullOrWhiteSpace(input.Action)) throw new DeskError("BAD_INPUT");
-        // Untrusted channel can never alter pre-authorized model/access/project settings.
-        if (string.Equals(input.Action, "configureAuth", StringComparison.OrdinalIgnoreCase))
-            throw new DeskError("DENIED");
-        if (string.Equals(input.Actor, "agent", StringComparison.OrdinalIgnoreCase) &&
-            input.Action is "moveCard" or "agentMove" or "startCard")
+        if (string.Equals(input.Actor, "agent", StringComparison.OrdinalIgnoreCase))
             throw new DeskError("ROLE_DENIED");
 
         return input.Action switch
         {
+            "summary" => BuildBoardSummary(Board.Snapshot()),
             "snapshot" => ToBoardDto(Board.Snapshot()),
-            "createCard" => ToBoardDto(Board.CreateCard(
-                input.ExpectedBoardRevision ?? throw new DeskError("BAD_INPUT"),
-                input.Title ?? "",
-                input.Body)),
-            "updateCard" => ToBoardDto(Board.UpdateCard(
-                input.ExpectedBoardRevision ?? throw new DeskError("BAD_INPUT"),
-                input.CardId ?? "",
-                input.ExpectedCardRevision ?? throw new DeskError("BAD_INPUT"),
-                input.Title ?? "",
-                input.Body)),
-            "deleteCard" => ToBoardDto(Board.DeleteCard(
-                input.ExpectedBoardRevision ?? throw new DeskError("BAD_INPUT"),
-                input.CardId ?? "",
-                input.ExpectedCardRevision ?? throw new DeskError("BAD_INPUT"))),
-            "startCard" => ToBoardDto(Board.StartCard(
-                input.ExpectedBoardRevision,
-                input.CardId ?? "",
-                input.ExpectedCardRevision ?? throw new DeskError("BAD_INPUT"))),
-            "moveCard" => ToBoardDto(Board.MoveCard(
-                input.ExpectedBoardRevision,
-                input.CardId ?? "",
-                input.ExpectedCardRevision ?? throw new DeskError("BAD_INPUT"),
-                ParseBoardColumn(input.TargetColumn))),
-            "agentMove" => RejectAgentMove(input.CardId, ParseBoardColumn(input.TargetColumn)),
-            "processDue" => ProcessDueAndSnapshot(),
-            _ => throw new DeskError("BAD_INPUT")
+            _ => throw new DeskError("DENIED")
         };
+    }
+
+    private TaskBoardSummaryView BuildBoardSummary(TaskBoardSnapshot snap)
+    {
+        var nowMs = Now.ToUnixTimeMilliseconds();
+        var activeCards = snap.Cards.Where(c => !c.Voided).ToArray();
+        var attention = activeCards.Count(c => c.Column == TaskBoardColumn.Doing && (c.NeedsYou || c.Anomaly));
+        var review = activeCards.Count(c => c.Column == TaskBoardColumn.Review);
+        var overdue = activeCards.Count(c => c.Column is TaskBoardColumn.Todo or TaskBoardColumn.Doing && c.AskAtMs is { } a && nowMs >= a);
+        return new TaskBoardSummaryView(snap.BoardRevision, attention, review, snap.DoingCount, overdue);
+    }
+
+    internal TaskBoardModelChoiceView[] ListBoardModels()
+    {
+        lock (sync)
+        {
+            if (closed) return [];
+            return AllModels()
+                .Where(m => m is not LocalAgent)
+                .Select(m => new TaskBoardModelChoiceView(
+                    m.Profile.Id,
+                    m switch { RouteModel r => r.Descriptor.Name, GroupModel g => g.Profile.Label, _ => m.Profile.Label },
+                    m.Profile.External)).ToArray();
+        }
+    }
+
+    internal TaskBoardAuthCheck ValidateBoardPreauth(TaskBoardAuthConfig config)
+    {
+        lock (sync) return ((ITaskBoardHostAdapter)this).ValidatePreauth(config);
+    }
+
+    internal TaskBoardStartResult StartBoardSession(
+        TaskBoardCardRecord card, TaskBoardAuthConfig config, string? effectiveRoot, string? effectiveWorkspaceId, string prompt)
+    {
+        lock (sync) return ((ITaskBoardHostAdapter)this).StartSession(card, config, effectiveRoot, effectiveWorkspaceId, prompt);
+    }
+
+    internal TaskBoardSessionLive ReadBoardSession(string sessionId)
+    {
+        lock (sync) return ((ITaskBoardHostAdapter)this).ReadSession(sessionId);
+    }
+
+    internal void RegisterBoardWorktree(ManagedWorktreeEntry entry)
+    {
+        lock (sync) ((ITaskBoardHostAdapter)this).RegisterWorktree(entry);
     }
 
     private object TaskBoardAuthInvoke(TaskBoardAuthInput input)
@@ -136,7 +201,14 @@ public sealed partial class AgentDesk : ITaskBoardHostAdapter
         _ => throw new DeskError("BAD_INPUT")
     };
 
-    private TaskBoardView ToBoardDto(TaskBoardSnapshot snap) => new(
+    private TaskBoardView ToBoardDto(TaskBoardSnapshot snap) => ToBoardDtoStatic(snap, ListBoardModels(), Now.ToUnixTimeMilliseconds(), workbenchAvailable: true, workbenchUnavailableReason: null);
+
+    internal static TaskBoardView ToBoardDtoStatic(
+        TaskBoardSnapshot snap,
+        TaskBoardModelChoiceView[] models,
+        long nowMs,
+        bool workbenchAvailable,
+        string? workbenchUnavailableReason) => new(
         snap.BoardRevision,
         snap.Broken,
         new TaskBoardAuthView(
@@ -150,12 +222,7 @@ public sealed partial class AgentDesk : ITaskBoardHostAdapter
             snap.Auth.RequestedParallel,
             snap.Auth.ConfiguredByOwner,
             snap.Auth.ConfiguredAt),
-        AllModels()
-            .Where(m => m is not LocalAgent)
-            .Select(m => new TaskBoardModelChoiceView(
-                m.Profile.Id,
-                m switch { RouteModel r => r.Descriptor.Name, GroupModel g => g.Profile.Label, _ => m.Profile.Label },
-                m.Profile.External)).ToArray(),
+        models,
         snap.EffectiveParallel,
         snap.SerialDegradeReason,
         snap.DoingCount,
@@ -183,7 +250,26 @@ public sealed partial class AgentDesk : ITaskBoardHostAdapter
             c.LastErrorCode,
             c.LastErrorMessage,
             c.CreatedAt,
-            c.UpdatedAt)).ToArray());
+            c.UpdatedAt,
+            Owner: c.Owner.ToString().ToLowerInvariant(),
+            ExternalOwnerName: c.ExternalOwnerName,
+            DueDate: c.DueDate,
+            DailyAsk: c.DailyAsk,
+            Overdue: !c.Voided && c.Column != TaskBoardColumn.Done && c.AskAtMs is { } a && nowMs >= a,
+            ProjectPath: c.ProjectPath,
+            DoneCriteria: c.DoneCriteria,
+            CriteriaPointers: c.CriteriaPointers,
+            CompletionEvidence: c.CompletionEvidence,
+            Voided: c.Voided,
+            VoidedAtMs: c.VoidedAtMs,
+            OriginProposalId: c.OriginProposalId,
+            OriginRound: c.OriginRound)).ToArray(),
+        WorkbenchAvailable: workbenchAvailable,
+        WorkbenchUnavailableReason: workbenchUnavailableReason,
+        LegacyPreauthResetNotice: snap.LegacyPreauthResetNotice,
+        LegacyCorruptPath: snap.LegacyCorruptPath,
+        LegacyMergeOffer: snap.LegacyMergeOffer,
+        OfflineMissedCount: snap.OfflineMissedCount);
 
     TaskBoardAuthCheck ITaskBoardHostAdapter.ValidatePreauth(TaskBoardAuthConfig config)
     {
@@ -304,6 +390,22 @@ public sealed partial class AgentDesk : ITaskBoardHostAdapter
 
     private void TryNotifyTaskBoard(Action update)
     {
+        if (ExternalTaskBoard != null)
+        {
+            if (Interlocked.CompareExchange(ref externalBoardPumpStarted, 1, 0) == 0)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await foreach (var work in externalBoardNotifications.Reader.ReadAllAsync().ConfigureAwait(false))
+                    {
+                        try { work(); }
+                        catch (Exception ex) when (ex is DeskError or IOException or JsonException or UnauthorizedAccessException) { }
+                    }
+                });
+            }
+            externalBoardNotifications.Writer.TryWrite(update);
+            return;
+        }
         if (taskBoard == null && !File.Exists(Path.Combine(log.DirectoryPath, TaskBoardEngine.FileName)))
             return;
         // The journal transition is durable. A secondary board write must not strand the job.

@@ -250,7 +250,7 @@ test('S-10 S-17 / ordinary conversation replay joins calls by identity and rende
     if(operation==='snapshot'&&input.session===session)
       return route.fulfill({json:{...summary,history:history.slice(input.after)}})
     // The header badge reads the task board; it is not part of the replay and may fail quietly.
-    if(operation==='taskBoard'&&input.action==='snapshot')return route.abort()
+    if(operation==='taskBoard'&&(input.action==='snapshot'||input.action==='summary'))return route.abort()
     unexpected++
     return route.abort()
   })
@@ -355,7 +355,7 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
     if(operation==='snapshot'&&input.session===session)
       return route.fulfill({json:{...summary,history:history.slice(input.after)}})
     // The header badge reads the task board; it is not part of the replay and may fail quietly.
-    if(operation==='taskBoard'&&input.action==='snapshot')return route.abort()
+    if(operation==='taskBoard'&&(input.action==='snapshot'||input.action==='summary'))return route.abort()
     unexpected++
     return route.abort()
   })
@@ -415,7 +415,7 @@ test('S-14 / retries stay on one closed line that updates in place and replays t
     if(operation==='snapshot'&&input.session===session)
       return route.fulfill({json:{...summary(),history:history.slice(input.after)}})
     // The header badge reads the task board; it is not part of the replay and may fail quietly.
-    if(operation==='taskBoard'&&input.action==='snapshot')return route.abort()
+    if(operation==='taskBoard'&&(input.action==='snapshot'||input.action==='summary'))return route.abort()
     unexpected++
     return route.abort()
   })

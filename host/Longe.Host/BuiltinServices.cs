@@ -28,7 +28,11 @@ internal sealed class BuiltinServices : IApplicationServices
     // the identities of its earlier development signatures, and the interfaces the workbench uses of it without
     // the owner having to agree to each (R-35).
     internal sealed record Supply(Func<Stream?> Catalog,Func<Stream?>? Program=null,Func<Stream?>? Earlier=null,
-        params string[] Wired);
+        params string[] Wired)
+    {
+        // R-44 exception · D-122 (#376): bundled applications may ship on-demand without auto-installing.
+        internal bool AutoInstall { get; init; } = true;
+    }
     // Source: digest of the sources the program was built from. build/PrepareBundledApp compares it.
     internal sealed record Parcel(byte[] PublicKey,SignedBundle Bundle,string? Source=null);
     private static readonly Supply[] Supplies=
@@ -42,7 +46,10 @@ internal sealed class BuiltinServices : IApplicationServices
         // longe.resource.read@1, longe.resource.write@1 and longe.calendar.reminder@1 (R-35, R-44).
         new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
         // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
-        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface)
+        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
+        // D-122 (#376), R-44 exception. Bundled Taiwei governance app with worker & private directory;
+        // ships bundled for on-demand installation, NEVER auto-installed, zero default wirings.
+        new(()=>Resource("Longe.TaiweiCatalog"),()=>Resource("Longe.TaiweiProgram"),()=>Resource("Longe.RetiredTaiweiIdentities")) { AutoInstall = false }
     ];
 
     private readonly string homeDir;
@@ -61,6 +68,11 @@ internal sealed class BuiltinServices : IApplicationServices
     internal Func<Longe.Agent.Core.AgentGuardSettings>? GuardSettings { get; set; }
     // M15 #334 (R-56, R-87). Live pointer kind registry bound to registered publisher fingerprints.
     internal Func<ReferenceRegistry>? ReferenceRegistryProvider { get; set; }
+    // M16 #380 (Host R-99). Host-owned TaskBoard engine & task_card pointer resolver.
+    internal TaskBoardEngine? ExternalTaskBoard { get; set; }
+    internal Func<string, TaskBoardCardRecord?>? TaskCardResolver { get; set; }
+    // M16 #381 (Host R-100). Host EventCatalog signal sink bound to bundled workbench.
+    internal Action<AgentDeskEventSignal>? HostEventSignalSink { get; set; }
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -230,7 +242,7 @@ internal sealed class BuiltinServices : IApplicationServices
                     {PublicKey.Length:>0,Bundle:not null} signed) continue;
                 var owner=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey).Owner;
                 if (!current.Add(owner)) continue;
-                included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program)));
+                included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program),AutoInstall:supply.AutoInstall));
                 if (workbench!=null) wirings.AddRange(supply.Wired.Select(name=>new WiringLink(workbench,owner,name)));
             }
             catch (Exception error) when (Unreadable(error)) { }
@@ -457,6 +469,21 @@ internal sealed class BuiltinServices : IApplicationServices
     // limit are supplied by AgentDesk from the live session, never by the requesting page.
     private (ReferenceAccessContext Context,ReferenceTargetObject Target)? ReadPublicReference(ParsedReference parsed)
     {
+        if (parsed.Kind=="task_card" && TaskCardResolver?.Invoke(parsed.Id) is { } card)
+        {
+            var fields=new Dictionary<string,string>
+            {
+                ["id"]=card.Id,
+                ["title"]=card.Title,
+                ["column"]=card.Column.ToString().ToLowerInvariant(),
+                ["owner"]=card.Owner.ToString().ToLowerInvariant()
+            };
+            if (!string.IsNullOrEmpty(card.DueDate)) fields["dueDate"]=card.DueDate;
+            if (!string.IsNullOrEmpty(card.DoneCriteria)) fields["doneCriteria"]=card.DoneCriteria;
+            return (new("","",false,SensitivityLevel.Secret,SensitivityLevel.Public,true,
+                        WiringAuthState.Active,ProviderRunState.Running,false),
+                    new(true,"task_card","","",false,SensitivityLevel.Public,Fields:fields));
+        }
         if (parsed.Kind!="rearview" || rearview?.ResolvePublicReference(parsed.Id) is not { } row) return null;
         return (new("","",false,SensitivityLevel.Secret,SensitivityLevel.Public,true,
                     WiringAuthState.Active,ProviderRunState.Running,false),
@@ -482,7 +509,7 @@ internal sealed class BuiltinServices : IApplicationServices
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
             {Storage=storage==null ? null : new Gate(storage),
              ReferenceRegistryProvider=currentWorkbench ? ReferenceRegistryProvider : null,
-             ReferenceResolver=currentWorkbench && rearview!=null ? ReadPublicReference : null,
+             ReferenceResolver=currentWorkbench && (rearview!=null || TaskCardResolver!=null) ? ReadPublicReference : null,
              Rearview=rearview==null ? null : new RearviewSinkAdapter(rearview),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null,
              RunningApps=currentWorkbench ? ()=>RunningApps?.Invoke() ?? [] : null,
@@ -492,6 +519,8 @@ internal sealed class BuiltinServices : IApplicationServices
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
              GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
+        if (currentWorkbench && ExternalTaskBoard!=null) desk.ExternalTaskBoard=ExternalTaskBoard;
+        if (currentWorkbench && HostEventSignalSink!=null) desk.OnHostEventSignal=HostEventSignalSink;
         var bound=new BoundDesk(desk);
         lock (storeGate)
         {

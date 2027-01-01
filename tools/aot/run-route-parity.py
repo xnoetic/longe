@@ -50,28 +50,34 @@ SECURITY_HEADERS = (
 # between two runtimes alone must not admit two missing or overly permissive handlers.
 POST_SAMPLES = {
     200: ("ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
-          "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void"),
+          "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void",
+          "inbox/ack-expired", "inbox/check", "taskboard/op", "notifications/settings",
+          "events/flush", "taiwei/git-watch/scan"),
     400: ("developer", "developer/pack", "preview", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",
           "calendar/memory", "calendar/reminder/resolve",
-          "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
+          "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out",
+          "taiwei/thinking-window", "taiwei/git-watch"),
     401: ("session",),
     403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",
           "remote/cards/{cardId}/confirm", "remote/cards/{cardId}/reject", "remote/devices/{deviceId}/revoke",
           "remote/emergency-disconnect", "remote/enabled", "remote/pair", "remote/pair/{id}/cancel",
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
           "team/policy", "team/preview", "team/private", "team/quote", "team/revoke",
-          "m3/transfer/preview"),
+          "m3/transfer/preview", "taiwei/office", "taiwei/thinking-window/check"),
     404: ("wiring/revoke", "usage", "call", "picker", "service", "shelf", "views",
           "views/{viewId}/attach", "views/{viewId}/close", "worker/retry",
           "network/request", "accounts/consent-preview", "accounts/connect",
-          "accounts/login/{loginId}/cancel", "accounts/status"),
+          "accounts/login/{loginId}/cancel", "accounts/status",
+          "events/consent", "events/revoke", "events/unmute-rule",
+          "proposals/{proposalId}/approve", "proposals/{proposalId}/reject",
+          "proposals/alerts/{alertId}/dismiss"),
     409: ("terminal/claim", "terminal/close", "terminal/input", "terminal/open", "terminal/resize",
           "terminal/shell", "wiring/confirm", "actions", "storage/clean",
-          "storage/sessions/delete", "trial",
+          "storage/sessions/delete", "trial", "taskboard/auth",
           *(f"m3/transfer/{step}" for step in
             ("meaning", "plan", "approve", "reject", "recompute", "verify", "revoke", "cancel"))),
 }
@@ -123,7 +129,7 @@ def parse_routes_md(path: Path) -> list[tuple[str, str, str]]:
                            chr(96) + r"([^" + chr(96) + r"]+)" + chr(96), text, re.M)
     exercised = {("shell->host", name) for name in
                  ("ticket.issue", "tasks.status", "tasks.stop", "view.close", "host.shutdown", "EOF")}
-    exercised.update(("host->shell", name) for name in ("handoff", "picker.open", "startup.error", "protocol.error"))
+    exercised.update(("host->shell", name) for name in ("handoff", "picker.open", "notify.send", "startup.error", "protocol.error"))
     if len(verbs) != len(exercised) or set(verbs) != exercised:
         raise ValueError("Pipe inventory differs from exercised operations")
     return rows
@@ -321,6 +327,8 @@ def norm_json(obj, route_path: str = ""):
                 out[k] = "<HEX_24>" if (isinstance(v, str) and re.fullmatch(r"[0-9a-f]{24}", v)) else v
             elif k == "scannedAt" and route_path == "/api/storage/scan":
                 out[k] = "<ISO_TS>" if (isinstance(v, str) and "T" in v) else v
+            elif k == "generatedAtMs" and route_path == "/api/inbox":
+                out[k] = "<POS_INT>" if (type(v) is int and v > 0) else v
             else:
                 out[k] = norm_json(v, route_path)
         return out
@@ -461,7 +469,9 @@ def fill_route(path: str) -> str:
             .replace("{requestId}", "0" * 32)
             .replace("{transferId}", "0" * 32)
             .replace("{viewId}", "0" * 32)
-            .replace("{loginId}", "0" * 32))
+            .replace("{loginId}", "0" * 32)
+            .replace("{proposalId}", "p" * 32)
+            .replace("{alertId}", "a" * 32))
 
 
 def sample_body(path: str) -> bytes:
@@ -530,6 +540,23 @@ def sample_body(path: str) -> bytes:
                                      "expectedBeforeDigest": "", "expectedAfterDigest": "", "writePermission": True},
         "/api/m3/transfer/reject": {"transferId": "0" * 32, "candidateId": "0" * 32},
         "/api/m3/transfer/recompute": {"transferId": "0" * 32, "candidateId": "0" * 32, "content": "x"},
+        "/api/inbox/ack-expired": {"sessionId": "0" * 32},
+        "/api/inbox/check": {"itemId": "missing"},
+        "/api/taskboard/op": {"action": "snapshot"},
+        "/api/taskboard/auth": {"expectedBoardRevision": 0, "modelId": "test-model"},
+        "/api/notifications/settings": {},
+        "/api/events/consent": {"appKey": "0" * 64, "consentedKinds": []},
+        "/api/events/revoke": {"appKey": "0" * 64},
+        "/api/events/unmute-rule": {"appKey": "0" * 64, "ruleId": "r1"},
+        "/api/events/flush": {},
+        "/api/proposals/{proposalId}/approve": {},
+        "/api/proposals/{proposalId}/reject": {},
+        "/api/proposals/alerts/{alertId}/dismiss": {},
+        "/api/taiwei/office": {"officeId": "tianguan", "granted": True, "preapprovedActions": ["external_send"]},
+        "/api/taiwei/thinking-window": {"enabled": True, "windowSlots": []},
+        "/api/taiwei/thinking-window/check": {"readOnlyIdentity": True, "estimatedTokens": 1000},
+        "/api/taiwei/git-watch": {"projectKey": "", "displayName": "", "directoryPath": "", "enabled": True},
+        "/api/taiwei/git-watch/scan": {},
         **{f"/api/m3/transfer/{step}": {"transferId": "0" * 32}
            for step in ("meaning", "plan", "verify", "revoke", "cancel")},
     }

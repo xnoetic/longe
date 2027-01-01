@@ -181,22 +181,44 @@ public final class QuitCoordinator: @unchecked Sendable {
     public static func parseTasksStatus(_ payload: [String: Any]?) -> (tasks: [QuitTaskSummary], pendingOps: [QuitPendingOp]) {
         guard let payload, payload["activeTasks"] is [Any] else { return ([unknownStatus], []) }
         var tasks: [QuitTaskSummary] = []
+        var activeSessionIds: Set<String> = []
         if let rawTasks = payload["activeTasks"] as? [[String: Any]] {
             for t in rawTasks {
                 let sid = t["sessionId"] as? String ?? ""
                 let tid = t["taskId"] as? String ?? ""
                 let title = t["title"] as? String ?? "未命名任务"
                 let pendingKind = t["pendingKind"] as? String
+                if !sid.isEmpty { activeSessionIds.insert(sid) }
                 tasks.append(QuitTaskSummary(sessionId: sid, taskId: tid, title: title, pendingKind: pendingKind))
             }
         }
         var ops: [QuitPendingOp] = []
+        var seenOpKeys: Set<String> = []
         if let rawOps = payload["pendingOps"] as? [[String: Any]] {
             for o in rawOps {
                 let key = o["key"] as? String ?? ""
                 let name = o["name"] as? String ?? "应用"
                 let action = o["action"] as? String ?? "pending"
+                if !key.isEmpty { seenOpKeys.insert(key) }
                 ops.append(QuitPendingOp(key: key, name: name, action: action))
+            }
+        }
+        // Host R-62 / R-98 / Workbench R-17 (#379): unify with Host WaitingInbox items without duplicating active tasks or pending ops.
+        if let rawWaiting = payload["waitingItems"] as? [[String: Any]] {
+            for w in rawWaiting {
+                let id = w["id"] as? String ?? ""
+                let kind = w["kind"] as? String ?? ""
+                let targetId = w["targetId"] as? String ?? ""
+                if kind == "session_expired" { continue }
+                if (kind == "session_question" || kind == "session_approval") && !targetId.isEmpty && activeSessionIds.contains(targetId) {
+                    continue
+                }
+                if kind == "app_pending_op" && !targetId.isEmpty && seenOpKeys.contains(targetId) {
+                    continue
+                }
+                let source = w["sourceLabel"] as? String ?? "待处理项"
+                let category = w["categoryLabel"] as? String ?? "等你拍板"
+                ops.append(QuitPendingOp(key: id, name: source, action: category))
             }
         }
         return (tasks, ops)

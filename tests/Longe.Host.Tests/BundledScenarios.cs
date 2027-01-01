@@ -65,17 +65,22 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A91_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary()
     {
-        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", whiteboard = "ai.longe.whiteboard";
+        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", whiteboard = "ai.longe.whiteboard", taiwei = "ai.longe.taiwei";
         var services = new BuiltinServices(home);
-        Assert.Equal([("ai.longe.workbench",true,false),(library,false,true),(shiye,false,true),(calendar,false,true),(whiteboard,false,true)],services.Included.Select(b =>
-            (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null)));
+        Assert.Equal([("ai.longe.workbench",true,false,true),(library,false,true,true),(shiye,false,true,true),(calendar,false,true,true),(whiteboard,false,true,true),(taiwei,false,true,false)],services.Included.Select(b =>
+            (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null,b.AutoInstall)));
         await using var runtime = new HostRuntime();
         await runtime.StartAsync();
         await using var center = new ApplicationCenter(home,runtime,services) { WorkerLimits=Quick };
         await center.StartAsync();
         await center.ApplyAsync(Choose(center,services.Included[0].Bundle));
         var prepared = center.State().Bundled.Where(b => b.Prepare).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
+        // R-44 exception (#376): Taiwei ships bundled with AutoInstall=false, so only skills/shiye/calendar/whiteboard auto-prepare.
         Assert.Equal(4,prepared.Count);
+        var taiweiKey = AppKey(VerifiedPackage.Inspect(services.Included[5].Bundle,services.Included[5].PublicKey).Owner);
+        Assert.DoesNotContain(taiweiKey,prepared);
+        Assert.Equal("install",Shelved(center,taiweiKey).Offer);
+        Assert.False(Shelved(center,taiweiKey).Prepare);
         await center.ApplyAsync(Choose(center,services.Included[1].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[2].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[3].Bundle));

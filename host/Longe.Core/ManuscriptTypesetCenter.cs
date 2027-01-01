@@ -150,6 +150,8 @@ internal sealed record StagedTypesetFilePointer(
 
 public sealed partial class ApplicationCenter
 {
+    /// <summary>Host R-100 · #381. Notified when a manuscript typeset check completes (pointer, passed, issueCount).</summary>
+    public Action<string, bool, int>? OnManuscriptTypesetOutcome { get; set; }
     public const string DefaultTypesetDestinationId = "dengxia";
     public const string DefaultTypesetAccountSlotId = "xnoetic";
     public const string TypesetFormatPath = "/open/v1/format";
@@ -902,6 +904,7 @@ public sealed partial class ApplicationCenter
                 target.Destination.Id, target.Destination.Origin, TypesetCheckPath, "POST",
                 "OK", "relay", $"typeset_volumes_{stagedDoc.Volumes.Length}");
 
+            OnManuscriptTypesetOutcome?.Invoke($"longe://manuscript/{manuscriptId}", allOk && allIssues.Count == 0, allIssues.Count);
             return new ManuscriptTypesetResult(
                 Ok: allOk && allIssues.Count == 0,
                 ManuscriptId: manuscriptId,

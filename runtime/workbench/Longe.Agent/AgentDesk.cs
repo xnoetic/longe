@@ -217,6 +217,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (Browses(operation,trusted)) return Browse(operation,input);
         if (!trusted && operation=="memoryMaintain" && input.Input<MemoryMaintainInput>() is { Action:"consolidate" } request)
             return RunConsolidationAsync(request,CancellationToken.None).GetAwaiter().GetResult();
+        // Host R-99 (#380): never acquire ExternalTaskBoard.sync while holding AgentDesk.sync (prevents AB-BA deadlock).
+        if (!trusted && operation=="taskBoard" && ExternalTaskBoard!=null)
+            return TaskBoardInvokeExternal(input.Input<TaskBoardInput>());
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
@@ -655,6 +658,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private object Snapshot(PageInput input)
     {
         var s=log.Read(input.Session);
+        viewedExpiredSessions.Add(s.Id);
         var view=View(s);
         if (input.After<0 || input.After>s.Seq) throw new DeskError("STALE");
         active.TryGetValue(s.Id,out var job);
@@ -1302,6 +1306,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 lock (sync)
                 {
                     access.Clear();
+                    externalBoardNotifications.Writer.TryComplete();
                     taskBoard?.Dispose();
                     memoryEngine?.Dispose();
                     log.Dispose();

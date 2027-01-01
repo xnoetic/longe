@@ -214,4 +214,47 @@ struct LongeShellCoreTests {
         #expect(q6.beginQuit(reason: .systemPowerOff, tasks: [task], pendingOps: [op]) == .gracefulPowerOff)
         #expect(q6.completePowerOff() == .readyToTerminate(mode: .powerOffGraceful))
     }
+
+    @Test("R-62, R-98 (#379) tasks.status merges unified WaitingInbox items without duplicating active tasks or pending ops")
+    func quitUnifiedWaitingInbox() {
+        let payload: [String: Any] = [
+            "activeTasks": [
+                ["sessionId": "s1", "taskId": "t1", "title": "修测试", "pendingKind": "question"]
+            ],
+            "pendingOps": [
+                ["key": "k1", "name": "拾页", "action": "upgrade"]
+            ],
+            "waitingItems": [
+                ["id": "session:s1:w1", "kind": "session_question", "sourceLabel": "修测试", "categoryLabel": "会话提问", "targetId": "s1"],
+                ["id": "app:pending:k1:r1", "kind": "app_pending_op", "sourceLabel": "拾页", "categoryLabel": "应用操作待核对", "targetId": "k1"],
+                ["id": "session-expired:s2:5", "kind": "session_expired", "sourceLabel": "旧会话", "categoryLabel": "等待已超时", "targetId": "s2"],
+                ["id": "publish:unknown:shiye:m1", "kind": "publish_unknown", "sourceLabel": "书稿 · 第一卷", "categoryLabel": "外发结果待核对", "targetId": "m1"],
+                ["id": "wiring:reconfirm:wb:iface", "kind": "wiring_reconfirm", "sourceLabel": "工作台 → 拾页", "categoryLabel": "接线待重确认", "targetId": "iface"]
+            ]
+        ]
+        let parsed = QuitCoordinator.parseTasksStatus(payload)
+        #expect(parsed.tasks.count == 1)
+        // 1 original pendingOp + 2 non-duplicate waitingItems (publish_unknown + wiring_reconfirm)
+        #expect(parsed.pendingOps.count == 3)
+        let summary = QuitCoordinator.formatItemsSummary(tasks: parsed.tasks, pendingOps: parsed.pendingOps)
+        #expect(summary.contains("书稿 · 第一卷"))
+        #expect(summary.contains("接线待重确认"))
+        #expect(!summary.contains("旧会话"))
+    }
+
+    @Test("R-62, R-99 (#380) ControlPipeClient exposes notify.send callback handler")
+    func controlPipeClientNotifyHook() async {
+        let client = ControlPipeClient()
+        actor Box { var seen: (String, String, String, String)? = nil; func set(_ v: (String, String, String, String)) { seen = v } }
+        let box = Box()
+        client.onNotifyRequest = { id, title, body, target in
+            await box.set((id, title, body, target))
+            return "granted"
+        }
+        let perm = await client.onNotifyRequest?("n1", "Longe", "有 2 件事等你拍板", "inbox")
+        #expect(perm == "granted")
+        let recorded = await box.seen
+        #expect(recorded?.0 == "n1")
+        #expect(recorded?.2 == "有 2 件事等你拍板")
+    }
 }

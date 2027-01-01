@@ -115,5 +115,11 @@
   "PUBLISH_OUTCOME_UNKNOWN": "提交或上架后没有得到明确答复，结果不明；已阻止自动重发，请先查询远端状态。",
   "PUBLISH_IN_PROGRESS": "这份书稿的上一次发布还在进行，请等它结束后再操作。",
   "PUBLISH_CONSUMED": "本次发布确认已使用、已作废或已过期，请重新发起确认。",
-  "PUBLISH_UPSTREAM_FAILED": "远端发布接口返回错误，未完成本次操作。"
+  "PUBLISH_UPSTREAM_FAILED": "远端发布接口返回错误，未完成本次操作。",
+  "EVENTS_NOT_ALLOWED": "只有随 Longe 附带且带后台程序的应用才能订阅事件目录，未执行。",
+  "EVENTS_RECONFIRM": "新版本新增了事件订阅种类，请先在应用管理里逐项重新确认，确认前不会投递新增种类。",
+  "PROPOSAL_INVALID": "应用提交的呈报缺少必填项、超出长度上限、目标入口不合法或引用了未送达的指针，已退回。",
+  "PROPOSAL_LOOP_LIMIT": "同一原件衍生的呈报已达两轮上限，第三轮已拒收并在「等你拍板」清单留档提醒。",
+  "PREAPPROVAL_FORBIDDEN": "对外发送、付款、合并、删除、发布、安装应用与修改授权禁止预先批准，必须每次由用户确认。",
+  "THINKING_WINDOW_CLOSED": "当前未开启、不在已批准的动脑时段内，或当日动脑额度已用尽，未发起模型请求。"
 }

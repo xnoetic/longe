@@ -181,7 +181,7 @@ public sealed partial class AgentDesk
                 var provenance = ApprovalVerifier.CreateProvenance(binding, job.Session, job.Grant,
                     job.Snapshot, grantId, input.Tool, job.Step, call.Id, null, input.Tool,
                     job.Snapshot.RuntimeVersion, Contracts.ToolSchemaDigest(input.Tool), null, until);
-                wait = new(grantId, "action", input.Description, null, until, provenance) { Web = review };
+                wait = new(grantId, "action", input.Description, null, until, provenance) { Web = review, CreatedAt = Now };
                 Move(job, JobSignal.Prompt, "actionReview", input.Description, provenance: provenance);
                 job.Pending = wait;
             }

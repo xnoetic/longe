@@ -80,7 +80,8 @@ internal sealed class ShellPipe : IAsyncDisposable
 
     internal async Task<JsonElement> RequestAsync(string method, object? parameters, CancellationToken token)
     {
-        if (method != "picker.open") throw new HostError("DENIED", 403);
+        // Host R-62 / R-99 (#380): strict allowlist for Host->Shell requests (picker + system notifications).
+        if (method is not ("picker.open" or "notify.send")) throw new HostError("DENIED", 403);
         if (Volatile.Read(ref closed) != 0 || stop.IsCancellationRequested) throw new HostError("UNAVAILABLE", 503);
         var id = Guid.NewGuid().ToString("N");
         var tcs = new TaskCompletionSource<PipeFrame>(TaskCreationOptions.RunContinuationsAsynchronously);

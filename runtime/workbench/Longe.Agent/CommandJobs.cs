@@ -109,7 +109,7 @@ public sealed partial class AgentDesk
             var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
                 job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
                 job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);
-            decision=new(grantId,"action",follow.Subject,null,until,provenance:provenance,action:follow);
+            decision=new(grantId,"action",follow.Subject,null,until,provenance:provenance,action:follow) { CreatedAt=Now };
             Move(job,JobSignal.Prompt,"actionReview",follow.Subject,provenance:provenance);
             job.Pending=decision;
         }

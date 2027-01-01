@@ -56,6 +56,7 @@ public final class ControlPipeClient: @unchecked Sendable {
     private var readerRunning = false
 
     public var onPickerRequest: (@Sendable (_ prompt: String) async -> String)?
+    public var onNotifyRequest: (@Sendable (_ id: String, _ title: String, _ body: String, _ clickTarget: String) async -> String)?
     public var onHostExited: (@Sendable (_ status: Int32) -> Void)?
 
     public init() {}
@@ -430,6 +431,21 @@ public final class ControlPipeClient: @unchecked Sendable {
                         "kind": "response",
                         "ok": true,
                         "result": ["folder": folder]
+                    ])
+                }
+            } else if method == "notify.send" {
+                let params = obj["params"] as? [String: Any]
+                let notifId = params?["id"] as? String ?? id
+                let title = params?["title"] as? String ?? "Longe"
+                let body = params?["body"] as? String ?? ""
+                let clickTarget = params?["clickTarget"] as? String ?? "inbox"
+                Task { [weak self] in
+                    let perm = await self?.onNotifyRequest?(notifId, title, body, clickTarget) ?? "unsupported"
+                    try? self?.writeFrame([
+                        "id": id,
+                        "kind": "response",
+                        "ok": true,
+                        "result": ["permission": perm]
                     ])
                 }
             } else {

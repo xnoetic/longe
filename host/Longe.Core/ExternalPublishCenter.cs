@@ -320,6 +320,8 @@ internal sealed record DengxiaChangeGroupsRequest(long[] Groups);
 
 public sealed partial class ApplicationCenter
 {
+    /// <summary>Host R-100 · #381. Notified when an external manuscript publish reaches succeeded/failed/unknown.</summary>
+    public Action<string, string>? OnExternalPublishOutcome { get; set; }
     public const string PublishWorksBasePath = "/open/v1/works";
     public const string PublishGroupsPath = "/open/v1/works/groups";
     private const string ExternalPublishLedgerFile = "external-publish-ledger.json";
@@ -393,6 +395,17 @@ public sealed partial class ApplicationCenter
     private void EndPublishFlight(string appKey, string manuscriptId)
     {
         lock (publishGate) publishInFlight.Remove(PublishFlightKey(appKey, manuscriptId));
+    }
+
+    /// <summary>Host R-98 · #379. Read-only projection of unresolved unknown-outcome external publish records.
+    /// Never modifies the ledger or initiates any remote request.</summary>
+    public (bool Readable, PersistedUnknownPublish[] Items) ListUnknownPublishOutcomes()
+    {
+        lock (publishGate)
+        {
+            if (!publishLedgerReadable) return (false, []);
+            return (true, publishLedger.UnknownOutcomes.ToArray());
+        }
     }
 
     /// <summary>Internal test-only seam to simulate a misbehaving worker returning an outside path,
@@ -1589,6 +1602,7 @@ public sealed partial class ApplicationCenter
                         PublishedAt: heldVersion.At ?? nowIso,
                         UpdatedAt: nowIso), updateLastPublished: true).ConfigureAwait(false);
                     Forget();
+                    OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "succeeded");
                     return new PublishExecuteResult(
                         Ok: true,
                         Outcome: heldVersion.State,
@@ -1675,6 +1689,7 @@ public sealed partial class ApplicationCenter
                 UpdatedAt: doneTs);
             var savedFinal = await SaveReceiptAsync(finalReceipt, updateLastPublished: true).ConfigureAwait(false);
             Forget();
+            OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "succeeded");
 
             return new PublishExecuteResult(
                 Ok: true,
@@ -1692,10 +1707,12 @@ public sealed partial class ApplicationCenter
         {
             // Nothing left this machine, or the remote refused outright: the next step is up to the user.
             Forget();
+            OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "failed");
             throw;
         }
         catch (Exception)
         {
+            OnExternalPublishOutcome?.Invoke($"longe://manuscript/{ticket.ManuscriptId}", "unknown");
             throw await MarkUnknownAsync().ConfigureAwait(false);
         }
     }

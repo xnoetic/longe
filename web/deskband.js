@@ -346,12 +346,25 @@ export function createDeskband(ctx) {
       item.append(b,...(count ? [count] : []),more)
       card.append(item)
     }
+    // Host R-102 · D-122 · #376. Tianguan (天官冢宰) coexists beside default Workbench ONLY when Taiwei is active AND Tianguan is granted.
+    if (ctx.tianguanVisible?.()) {
+      const twItem = node('li', null, 'crewRow')
+      twItem.dataset.office = 'tianguan'
+      const twBtn = button(null, () => ctx.openTianguan?.(), 'crewOpen')
+      twBtn.append(icon('apps'), node('span', '天官冢宰', 'truncate'))
+      twBtn.title = '打开太微 · 天官冢宰（与默认工作台并列共存）'
+      twBtn.setAttribute('aria-label', twBtn.title)
+      twItem.append(twBtn)
+      card.append(twItem)
+    }
     return card
   }
   function draw(force = false) {
     if (!ready || band.hidden) return
     const apps = present().filter(a => !agentOf(a)), id = seated(), foundHabit = habit()
-    const now = JSON.stringify([open,style,id,hints,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
+    const inboxCount = Number(ctx.inboxCount?.() || 0)
+    const tianguanOn = !!ctx.tianguanVisible?.()
+    const now = JSON.stringify([open,style,id,hints,inboxCount,tianguanOn,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
       sessions().map(s => [s.session,s.title,s.busy,s.pending,s.agent,s.blank,placeOf(s)])])
     if (!force && now === signature) { if (open) apps.forEach(look);return }
     signature = now
@@ -363,6 +376,14 @@ export function createDeskband(ctx) {
       names.append(node('span','案头','deskTitle'))
       if (foundHabit) names.append(hint(foundHabit))
     } else {
+      // Host R-98 · #379. Collapsed deskband shows cinnabar 「N 件等你」 pill when items await decision.
+      if (inboxCount > 0 && ctx.openInbox) {
+        const pill = button(inboxCount+' 件等你',() => ctx.openInbox(),'deskInboxPill')
+        pill.dataset.state = 'asks'
+        pill.title = '打开「等你拍板」清单（'+inboxCount+' 件）'
+        pill.setAttribute('aria-label',pill.title)
+        names.append(pill)
+      }
       const group = node('span',null,'deskAgents')
       for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
       if (group.childElementCount) names.append(group)
@@ -391,8 +412,19 @@ export function createDeskband(ctx) {
     plus.setAttribute('aria-label',plus.title)
     add.append(plus)
     const scroll = top.querySelector('.deskTiles')?.scrollLeft || 0
-    // 一位 Agent 都没有时，不留一张空卡片。
-    top.replaceChildren(...(roster().length ? [crew()] : []),list,add)
+    // Host R-98 · #379. Expanded desk places the 「等你拍板」 bar directly above the Agent card.
+    const leadCol = node('div',null,'deskCrewWrap')
+    if (ctx.openInbox) {
+      const inboxBar = button(null,() => ctx.openInbox(),'deskInboxBar')
+      inboxBar.dataset.hasWaiting = String(inboxCount > 0)
+      inboxBar.append(node('span','等你拍板'))
+      if (inboxCount > 0) inboxBar.append(node('b',String(inboxCount)))
+      inboxBar.title = inboxCount > 0 ? '等你拍板：'+inboxCount+' 件' : '等你拍板：当前无待处理项'
+      inboxBar.setAttribute('aria-label',inboxBar.title)
+      leadCol.append(inboxBar)
+    }
+    if (roster().length) leadCol.append(crew())
+    top.replaceChildren(...(leadCol.childElementCount ? [leadCol] : []),list,add)
     list.scrollLeft = scroll
     // 放不下时边上淡出，说明还能横着滚。
     const edge = () => {
@@ -618,7 +650,7 @@ export function createDeskband(ctx) {
       if (app && open && !band.hidden) look(app)
     },
     update() {
-      const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing()
+      const show = !!ctx.snapshot() && !ctx.ended() && !ctx.managing() && !ctx.settingsOpen?.()
       mist()
       if (band.hidden === show) { band.hidden = !show;shape() }
       draw()

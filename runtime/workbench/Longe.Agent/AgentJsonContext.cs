@@ -754,7 +754,10 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(NoteReferencesInput))]
 [JsonSerializable(typeof(ResolveReferenceInput))]
 [JsonSerializable(typeof(Longe.Agent.Core.References.ReferenceResolveResponse))]
-// #234. TaskBoard four-column single-writer contracts.
+// #234, #380. TaskBoard four-column single-writer contracts.
+[JsonSerializable(typeof(TaskBoardCardOwner))]
+[JsonSerializable(typeof(TaskBoardCompletionEvidence))]
+[JsonSerializable(typeof(TaskBoardLegacyMergeOffer))]
 [JsonSerializable(typeof(TaskBoardInput))]
 [JsonSerializable(typeof(TaskBoardAuthInput))]
 [JsonSerializable(typeof(TaskBoardEngine.PersistedBoard))]
@@ -762,6 +765,7 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(TaskBoardAuthView))]
 [JsonSerializable(typeof(TaskBoardModelChoiceView))]
 [JsonSerializable(typeof(TaskBoardCardView))]
+[JsonSerializable(typeof(TaskBoardSummaryView))]
 [JsonSerializable(typeof(ExternalManuscriptTypesetIssue))]
 [JsonSerializable(typeof(ExternalManuscriptTypesetStatus))]
 [JsonSerializable(typeof(ExternalManuscriptTypesetResult))]

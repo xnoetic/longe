@@ -20,15 +20,16 @@ using Longe.PluginArtifacts;
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "taiwei","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "taiwei","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard|taiwei --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
 if (which is null or "calendar") await CalendarAsync();
 if (which is null or "whiteboard") await WhiteboardAsync();
+if (which is null or "taiwei") await TaiweiAsync();
 
 async Task WorkbenchAsync()
 {
@@ -100,6 +101,16 @@ async Task WhiteboardAsync()
     await WorkerBundledAsync("whiteboard","apps/whiteboard",["whiteboard.css","dom.js","markdown.js","board.js","office.js","store.js",
         "cards.js","canvas.js","panels.js","whiteboard.js"],
         file,archive,"apps/retired-whiteboard-identities.json",project,wanted);
+}
+
+// D-122 (#376), R-37, R-44 exception (bundled, AutoInstall=false), R-100..R-102. Bundled Taiwei governance app.
+async Task TaiweiAsync()
+{
+    const string file = "apps/taiwei-catalog.json", archive = "apps/taiwei-program.zip";
+    const string project = "runtime/app-worker/Longe.Taiwei.Worker/Longe.Taiwei.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Taiwei.Worker.dll"];
+    await WorkerBundledAsync("taiwei","apps/taiwei",["taiwei.css","taiwei.js"],
+        file,archive,"apps/retired-taiwei-identities.json",project,wanted);
 }
 
 static string WrapFragmentSanitizer(string esmSource)

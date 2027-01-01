@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
 import { explainCalls, explainWorkers } from '../tools/lg/wiring.mjs'
+import { explainEvents, readEventCatalogLedger } from '../tools/lg/events.mjs'
 import { explainRequests } from '../tools/lg/network.mjs'
 import { standIns } from '../tools/lg/desk.mjs'
 import { shiyeManuscriptSeedData, shiyeSeedData, shiyeSourceKeySeedData } from '../tools/lg/shiye.mjs'
@@ -744,4 +745,82 @@ test('M15 #341 / seedShiyeDemo creates 2 sourceKey notebooks + 1 manuscript once
     symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.shiye-v1'))
     assert.throws(() => seedShiyeDemo(evilProfile, pub), { code: 'INVALID_TARGET' })
   }
+})
+
+// M16 #376/#379/#380/#381 (R-98..R-102, S-103). Error codes, `lg why event`, and `lg data seed taiwei`.
+test('M16 #376/#381 / lg code, why event and data seed taiwei', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-taiwei-lg-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  for (const code of [
+    'EVENTS_NOT_ALLOWED', 'EVENTS_RECONFIRM', 'PROPOSAL_INVALID',
+    'PROPOSAL_LOOP_LIMIT', 'PREAPPROVAL_FORBIDDEN', 'THINKING_WINDOW_CLOSED'
+  ]) {
+    const out = cli(dir, ['code', code], 0)
+    assert.equal(out.result.code, code)
+    assert.ok(out.result.description.length > 4)
+  }
+
+  // `why event` explains revoked, reconfirm, cooldown, empty outbox, and corrupt ledger cleanly.
+  assert.equal(explainEvents({ applications: [] }, { readable: false }, null).code, 'READ_ONLY')
+  assert.equal(explainEvents({ applications: [] }, { readable: true, ledger: null }, 'ai.longe.taiwei').code, 'NO_APP')
+
+  const key = 'a'.repeat(64)
+  const now = 1_800_000_000_000
+  const baseState = {
+    applications: [{
+      key,
+      id: 'ai.longe.taiwei',
+      name: '太微',
+      running: true,
+      installation: { state: 'active' },
+      worker: { state: 'idle' },
+      events: ['turn.completed', 'taskboard.changed']
+    }]
+  }
+  const reconfirmOut = explainEvents(baseState, {
+    readable: true,
+    ledger: {
+      schema: 1,
+      consents: [{
+        appKey: key, appName: '太微', packageId: 'ai.longe.taiwei',
+        declaredKinds: ['turn.completed', 'taskboard.changed'],
+        consentedKinds: ['turn.completed'],
+        excludedProjects: [],
+        revoked: false,
+        needsReconfirm: true,
+        pendingNewKinds: ['taskboard.changed'],
+        lastWakeAtMs: 0,
+        recentWakeTimestampsMs: [now - 10_000],
+        submittedProposalCount: 2,
+        rejectedProposalCount: 1,
+        ruleSilences: { 'r-1': { consecutiveRejects: 2, muted: true } }
+      }],
+      outbox: { [key]: [{ eventId: 'e1' }] },
+      wakes: [{ appKey: key }],
+      proposals: [{ appKey: key, status: 'open' }]
+    }
+  }, 'ai.longe.taiwei', now)
+  assert.equal(reconfirmOut.allowed, false)
+  assert.equal(reconfirmOut.code, 'EVENTS_RECONFIRM')
+  assert.deepEqual(reconfirmOut.mutedRules, ['r-1'])
+  assert.equal(reconfirmOut.wakesLast7Days, 1)
+  assert.equal(reconfirmOut.openProposalCount, 1)
+
+  // Corrupt event-catalog-v1.json is reported READ_ONLY without modifying it.
+  const badProfile = join(dir, 'bad-events')
+  mkdirSync(badProfile, { mode: 0o700 })
+  writeFileSync(join(badProfile, 'event-catalog-v1.json'), '{broken', { mode: 0o600 })
+  assert.equal(readEventCatalogLedger(badProfile).readable, false)
+
+  // `lg why event` offline returns OFFLINE; `lg data seed taiwei` previews by default and seeds into fresh tmpdir.
+  assert.equal(cli(dir, ['why', 'event'], 3).code, 'OFFLINE')
+  assert.equal(cli(dir, ['data', 'seed', 'taiwei'], 0).status, 'preview')
+  assert.equal(cli(dir, ['data', 'seed', 'taiwei', 'extra', '--write'], 2).code, 'USAGE')
+  const seeded = cli(dir, ['data', 'seed', 'taiwei', '--write'], 0).result
+  t.after(() => rmSync(seeded.folder, { recursive: true, force: true }))
+  assert.equal(seeded.installed, 0)
+  assert.equal(seeded.sampleCardsCount, 3)
+  assert.equal(existsSync(join(seeded.externalGitRepo, '.git')), true)
+  assert.equal(existsSync(seeded.sampleCardsFile), true)
 })

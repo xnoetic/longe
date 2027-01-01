@@ -105,6 +105,41 @@ try
         // The desk requests this when it applies preferences, before it learns
         // that this --apps window has no profile. Do not discover local agents.
         empty.MapGet("/api/shelf", () => Results.Json(Array.Empty<ShelfItemPayload>(), HostJsonContext.Strict.ShelfItemPayloadArray));
+        empty.MapGet("/api/inbox", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new WaitingInboxSnapshot(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 0, [], [], false),
+                HostJsonContext.Strict.WaitingInboxSnapshot);
+        });
+        empty.MapGet("/api/notifications/settings", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new NotificationSettingsRecord(1, false, false, false, "unknown", null, 0, 0),
+                HostJsonContext.Strict.NotificationSettingsRecord);
+        });
+        empty.MapGet("/api/notifications/poll", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new NotificationPollView(new NotificationSettingsRecord(1, false, false, false, "unknown", null, 0, 0), 0, []),
+                HostJsonContext.Strict.NotificationPollView);
+        });
+        empty.MapGet("/api/events/apps", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(Array.Empty<AppEventDiagnosticsView>(), HostJsonContext.Strict.AppEventDiagnosticsViewArray);
+        });
+        empty.MapGet("/api/proposals", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new ProposalsSnapshotView([], []), HostJsonContext.Strict.ProposalsSnapshotView);
+        });
+        empty.MapGet("/api/taiwei/governance", (HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(new TaiweiGovernanceView(
+                new TaiweiGovernanceLedger(1, 0, [], new ThinkingWindowConfig(false, [], null, 4, 50_000, null, 0, 0), []),
+                false, false, null, false, []), HostJsonContext.Strict.TaiweiGovernanceView);
+        });
         empty.MapGet("/api/storage", () => Results.Json(new StorageHealthSnapshot(StorageStatus.Unknown,
             null, null, null, "none", null, false, true, 0, 0, "READ_ONLY"), HostJsonContext.Strict.StorageHealthSnapshot));
         await LocalServer.RunWithPipeAsync(empty, access, shellPipe!, (frame, _) =>
@@ -175,8 +210,92 @@ try
         var (desk,deskLease)=services.BorrowWorkbenchDesk();
         using (deskLease) desk?.WorkbenchModuleChanged(interfaceName,providerKey,isOwn,reason);
     };
+    var notifications = new NotificationCenter(home, TimeProvider.System, storage: health);
+    var eventCatalog = new EventCatalogCenter(home, TimeProvider.System, storage: health, notifications: notifications);
+    var taiweiGovernance = new TaiweiGovernanceCenter(home, TimeProvider.System, storage: health);
+    HostTaskBoard? hostTaskBoardRef = null;
+    using var hostTaskBoard = new HostTaskBoard(home, health, services.BorrowWorkbenchDesk, notifications,
+        onBoardEvent: (_, cardId, originProp, originRound) =>
+        {
+            var card = hostTaskBoardRef?.FindCard(cardId);
+            if (card == null) return;
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            eventCatalog.EmitEvent(new HostEventEnvelope(
+                EventId: "",
+                Kind: "taskboard.changed",
+                OccurredAtMs: nowMs,
+                Pointer: $"longe://task_card/{card.Id}",
+                BoardColumn: card.Column.ToString().ToLowerInvariant(),
+                BoardDeadline: card.DueDate,
+                BoardOwner: card.Owner.ToString().ToLowerInvariant(),
+                BoardReminded: card.RemindedDeadlineKey != null && card.RemindedDeadlineKey == card.DeadlineKey,
+                BoardOverdue: card.AskAtMs is { } askAt && nowMs >= askAt,
+                OriginProposalId: originProp ?? card.OriginProposalId,
+                OriginRound: originRound > 0 ? originRound : card.OriginRound), isIncognito: false);
+        });
+    hostTaskBoardRef = hostTaskBoard;
+    services.ExternalTaskBoard = hostTaskBoard.Engine;
+    services.TaskCardResolver = hostTaskBoard.FindCard;
+    services.HostEventSignalSink = sig =>
+    {
+        if (sig.IsIncognito) return;
+        eventCatalog.EmitEvent(EventCatalogRoutes.ToEnvelope(sig, "", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), isIncognito: false);
+    };
+    eventCatalog.BindRuntime(
+        invoker: (appKey, batch, ct) => center.DeliverEventsAsync(appKey, batch, ct),
+        snapshotProvider: (_, excluded) => EventCatalogRoutes.BuildCurrentSnapshot(hostTaskBoard, services.BorrowWorkbenchDesk, excluded, TimeProvider.System),
+        pointerOwnerCheck: center.DoesAppOwnPointer,
+        runtimeCheck: center.DescribeAppEventRuntime);
+    center.OnAppEventsDeclared = (appKey, appName, pkgId, evts) => eventCatalog.SyncAppDeclaration(appKey, appName, pkgId, evts);
+    center.OnAppEventsStopped = (appKey, uninstalled) => eventCatalog.OnAppStopped(appKey, uninstalled);
+    center.OnWorkerObjectChanged = (appKey, changes) =>
+    {
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var chg in changes)
+        {
+            if (!center.DoesAppOwnPointer(appKey, chg.Pointer)) continue;
+            eventCatalog.EmitEvent(new HostEventEnvelope(
+                EventId: "",
+                Kind: "app.object_changed",
+                OccurredAtMs: nowMs,
+                Pointer: chg.Pointer,
+                ObjectChangeKind: chg.ChangeKind), isIncognito: false);
+        }
+    };
+    center.OnExternalPublishOutcome = (pointer, status) =>
+    {
+        eventCatalog.EmitEvent(new HostEventEnvelope(
+            EventId: "",
+            Kind: "publish.completed",
+            OccurredAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Pointer: pointer,
+            PublishStatus: status), isIncognito: false);
+    };
+    center.OnManuscriptTypesetOutcome = (pointer, passed, issueCount) =>
+    {
+        eventCatalog.EmitEvent(new HostEventEnvelope(
+            EventId: "",
+            Kind: "check.completed",
+            OccurredAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Pointer: pointer,
+            CheckKind: "typeset",
+            CheckPassed: passed,
+            UnresolvedFindingCount: issueCount), isIncognito: false);
+    };
+    using var eventFlushTimer = new Timer(_ => { _ = eventCatalog.FlushDueAsync(ignoreTimingWindows: false); },
+        null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));
+    using var externalGitWatchTimer = new Timer(_ =>
+    {
+        try
+        {
+            if (TaiweiRoutes.InspectTaiwei(center).Running)
+                taiweiGovernance.ScanExternalGitProjects(eventCatalog, forceScan: false);
+        }
+        catch { /* Non-fatal background scan. */ }
+    }, null, TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(30));
     access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
+    EventCatalogRoutes.SyncAllDeclaredApps(center, eventCatalog);
     rearview.Mark(bootTrail, RearviewWaypoint.HostBoot,
         center.State().View == "diagnostics" ? RearviewSlotEvent.ObserveUnknown : RearviewSlotEvent.ObserveOk);
     rearview.Finish(bootTrail);
@@ -193,7 +312,9 @@ try
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);
     HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview,
-        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk);
+        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk,
+        hostTaskBoard: hostTaskBoard, notifications: notifications, eventCatalog: eventCatalog,
+        taiweiGovernance: taiweiGovernance);
 
     if (shellPipe is not null)
     {
@@ -207,12 +328,22 @@ try
                 ? folderEl.GetString() ?? ""
                 : "";
         });
+        notifications.BindShellSender(async (notif, token) =>
+        {
+            var result = await activePipe.RequestAsync("notify.send",
+                new NotifySendPayload(notif.Id, notif.Title, notif.Body, notif.ClickTarget), token);
+            return result.ValueKind == JsonValueKind.Object &&
+                result.TryGetProperty("permission", out var permEl) &&
+                permEl.ValueKind == JsonValueKind.String
+                ? permEl.GetString()
+                : null;
+        });
     }
 
     if (shellPipe is not null)
     {
         await LocalServer.RunWithPipeAsync(app, access, shellPipe, (frame, _) =>
-            HandleControlRequestAsync(frame, access, center, services, terminals, lifecycle),
+            HandleControlRequestAsync(frame, access, center, services, terminals, lifecycle, hostTaskBoard, eventCatalog),
             lifecycleSignals, () => serverStarted = true);
     }
     else
@@ -253,7 +384,9 @@ static Task<object?> HandleControlRequestAsync(
     ApplicationCenter? center,
     BuiltinServices? services,
     TerminalHub? terminals,
-    HostLifecycleLog? lifecycle = null)
+    HostLifecycleLog? lifecycle = null,
+    HostTaskBoard? hostTaskBoard = null,
+    EventCatalogCenter? eventCatalog = null)
 {
     switch (frame.Method)
     {
@@ -265,7 +398,7 @@ static Task<object?> HandleControlRequestAsync(
         case "tasks.status":
         {
             if (services is null || center is null || terminals is null)
-                return Task.FromResult<object?>(new TaskStatusPayload([], [], [], true));
+                return Task.FromResult<object?>(new TaskStatusPayload([], [], [], true, []));
             var (desk, deskLease) = services.BorrowWorkbenchDesk();
             Longe.Agent.ActiveTaskSummary[] activeTasks;
             using (deskLease) activeTasks = desk?.ActiveTasks().ToArray() ?? [];
@@ -276,8 +409,16 @@ static Task<object?> HandleControlRequestAsync(
             var activeTerms = terminals.ActiveTerminals()
                 .Select(t => new ActiveTerminalPayload(t.Id, t.Shell, t.Folder, t.Workspace))
                 .ToArray();
+            var inbox = WaitingInboxRoutes.BuildSnapshot(center, services.BorrowWorkbenchDesk,
+                events: eventCatalog,
+                hostBoardSource: hostTaskBoard != null ? hostTaskBoard.CollectForWaitingInbox : null);
+            var waitingPipe = inbox.Items
+                .Select(i => new WaitingPipeItemPayload(i.Id, i.Kind, i.CategoryLabel, i.SourceLabel, i.TargetId, i.ExpiresAtMs))
+                .ToArray();
+            var hasBlockingWaiting = waitingPipe.Any(w => w.Kind != "session_expired");
             return Task.FromResult<object?>(new TaskStatusPayload(activeTasks, pendingOps, activeTerms,
-                activeTasks.Length == 0 && pendingOps.Length == 0 && activeTerms.Length == 0));
+                activeTasks.Length == 0 && pendingOps.Length == 0 && activeTerms.Length == 0 && !hasBlockingWaiting,
+                waitingPipe));
         }
         case "tasks.stop":
         {
