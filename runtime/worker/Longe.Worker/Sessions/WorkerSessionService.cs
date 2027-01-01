@@ -862,6 +862,7 @@ public sealed class WorkerSessionService(
         long? expectedSeq,
         string? modelAlias,
         IReadOnlyList<string>? selectedSkillIds,
+        string protocolVersion,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
@@ -881,28 +882,16 @@ public sealed class WorkerSessionService(
         // R-15: a reused run id denotes one operation, even across ordinary input, resume and cancellation.
         using var runLock = await agUiResumeLocks.AcquireAsync(sessionId, ct).ConfigureAwait(false);
         var preEntries = await store.GetEntriesAsync(sessionId, afterSeq: 0, ct).ConfigureAwait(false);
-        var visibleHistory = ExtractVisibleHistory(preEntries);
         var requestId = AgUiCanonicalFingerprint.ToTurnRequestId(runId);
-        var existingEarly = await store.LookupRequestReceiptAsync(sessionId, requestId, ct).ConfigureAwait(false);
-
-        // Extract user text without rejecting an already-committed prefix on idempotent replay!
-        string candidateUserText;
-        if (existingEarly is not null)
-        {
-            if (!TryExtractLastUserTextOnly(clientMessages, out candidateUserText, out var roleErrCode, out var roleErrMsg))
-                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, roleErrCode!, roleErrMsg!);
-        }
-        else
-        {
-            if (!AgUiHistoryPrefixVerifier.TryExtractNewTurnAndVerifyPrefix(
-                    clientMessages, visibleHistory, out candidateUserText, out var histErrCode, out var histErrMsg))
-            {
-                var status = string.Equals(histErrCode, "AGUI_HISTORY_MISMATCH", StringComparison.Ordinal)
-                    ? StatusCodes.Status409Conflict
-                    : StatusCodes.Status400BadRequest;
-                return ServiceOutcome<SubmitTurnResponse>.Fail(status, histErrCode!, histErrMsg!);
-            }
-        }
+        var prior = await store.LookupRequestReceiptAsync(sessionId, requestId, ct).ConfigureAwait(false);
+        // A replay carries the original visible history, before this request was accepted.
+        var history = ExtractVisibleHistory(prior is null ? preEntries : preEntries.Where(e => e.Seq < prior.AcceptedSeq).ToArray());
+        var validPrefix = AgUiHistoryPrefixVerifier.TryExtractNewTurnAndVerifyPrefix(
+            clientMessages, history, out var candidateUserText, out var histError, out var histMessage);
+        if (!validPrefix && histError != "AGUI_HISTORY_MISMATCH")
+            return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, histError!, histMessage!);
+        if (!validPrefix && !TryExtractLastUserTextOnly(clientMessages, out candidateUserText, out var roleError, out var roleMessage))
+            return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, roleError!, roleMessage!);
 
         var aliasId = string.IsNullOrWhiteSpace(modelAlias) ? WorkerModelRegistry.DefaultInternalAlias : modelAlias.Trim();
         var explicitFingerprint = AgUiCanonicalFingerprint.ComputeTurnFingerprint(
@@ -915,6 +904,39 @@ public sealed class WorkerSessionService(
             aliasId,
             selectedSkillIds,
             expectedSeq);
+
+        // Same policy as the R-15 admission vectors. The actual acquisition and the final
+        // identity, history and sequence checks still happen inside SubmitTurnAsync.
+        var identity = principal.Principal;
+        var session = gate.Session;
+        var receipt = prior is null ? AgUiReceiptLookup.Missing : prior.Fingerprint == explicitFingerprint
+            ? AgUiReceiptLookup.SameFingerprint : AgUiReceiptLookup.DiffFingerprint;
+        var seqMatches = expectedSeq is null || expectedSeq == (preEntries.LastOrDefault()?.Seq ?? 0);
+        var verdict = AgUiProtocolDecisions.EvaluateAdmission(agUiOptions.Enabled,
+            protocolVersion == AgUiProtocolConstants.SupportedProtocolVersion,
+            identity.TenantId == session.TenantId && identity.AccountId == session.AccountId && identity.ClientAppId == session.OriginClientAppId,
+            session.AgUiReadOnly, selectedSkillIds is { Count: > 0 }, receipt, occupancy.Current(sessionId) is not null, seqMatches, validPrefix);
+        switch (verdict)
+        {
+            case AgUiAdmissionVerdict.DenyDisabled:
+                return ServiceOutcome<SubmitTurnResponse>.Fail(503, "AGUI_DISABLED", "AG-UI 入口未开启。");
+            case AgUiAdmissionVerdict.DenyUnsupportedVersion:
+                return ServiceOutcome<SubmitTurnResponse>.Fail(400, "UNSUPPORTED_PROTOCOL_VERSION", "请求须声明 AG-UI 协议版本 1.0。");
+            case AgUiAdmissionVerdict.DenyConflict:
+                return ServiceOutcome<SubmitTurnResponse>.Fail(409, "REQUEST_CONFLICT", "此运行号已用于其他请求。");
+            case AgUiAdmissionVerdict.DenyBusy:
+                return OccupiedFailure<SubmitTurnResponse>(sessionId) ??
+                    ServiceOutcome<SubmitTurnResponse>.Fail(409, "TURN_IN_PROGRESS", "请核对上一次运行的结果。");
+            case AgUiAdmissionVerdict.DenyStaleOrHistoryMismatch when !seqMatches:
+                return ServiceOutcome<SubmitTurnResponse>.Fail(409, "STALE_SEQ", "会话已经变化，请核对最新记录。");
+            case AgUiAdmissionVerdict.AcceptNew:
+            case AgUiAdmissionVerdict.ReplayExisting:
+            case AgUiAdmissionVerdict.DenyStaleOrHistoryMismatch:
+                if (!validPrefix) return ServiceOutcome<SubmitTurnResponse>.Fail(409, histError!, histMessage!);
+                break;
+            default:
+                return ServiceOutcome<SubmitTurnResponse>.Fail(403, "AGUI_REJECTED", "当前请求不符合接入条件。");
+        }
 
         return await SubmitTurnAsync(
             principal,
@@ -1726,6 +1748,11 @@ public sealed class WorkerSessionService(
         var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionStop, ct).ConfigureAwait(false);
         if (!gate.Succeeded)
             return ServiceOutcome<object>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
+
+        if (expectedRunId is not null && !gate.Session!.AgUiReadOnly)
+            return ServiceOutcome<object>.Fail(StatusCodes.Status403Forbidden, "AGUI_DEDICATED_SESSION_REQUIRED", "此操作仅适用于 AG-UI 专用会话。");
+        if (expectedRunId is not null && string.IsNullOrWhiteSpace(expectedRunId))
+            return ServiceOutcome<object>.Fail(StatusCodes.Status400BadRequest, "AGUI_INVALID_RUN_ID", "请核对运行标识。");
 
         // R-16: select the exact turn under the acceptance lock. The cancellation callbacks and
         // the turn's final commit can take that lock themselves, so wait only after releasing it.

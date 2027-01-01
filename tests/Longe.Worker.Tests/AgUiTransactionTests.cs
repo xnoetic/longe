@@ -174,6 +174,58 @@ public sealed class AgUiTransactionTests
     }
 
     [Fact]
+    public async Task R16_RunSpecificStopDoesNotActOnOrdinaryOrUnnamedTurns()
+    {
+        await using var host = await WorkerTestHost.StartAsync(configure: o => o.AgUi.Enabled = true);
+        var (token, dedicated) = await StartSession(host);
+        using var create = await host.SendAsync(HttpMethod.Post, "/v1/sessions", token, new CreateSessionRequest());
+        var ordinary = JsonSerializer.Deserialize<JsonElement>(await create.Content.ReadAsStringAsync()).GetProperty("sessionId").GetString();
+        using var unsuitable = await host.SendAsync(HttpMethod.Post, $"/v1/ag-ui/runs/{ordinary}/run/stop", token);
+        Assert.Equal(HttpStatusCode.Forbidden, unsuitable.StatusCode);
+        using var blank = await host.SendAsync(HttpMethod.Post, $"/v1/ag-ui/runs/{dedicated}/%20/stop", token);
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+        using var padded = await host.SendAsync(HttpMethod.Get, $"/v1/ag-ui/runs/{dedicated}/%20run", token);
+        Assert.Equal(HttpStatusCode.BadRequest, padded.StatusCode);
+        Assert.Empty(host.ModelClient.CapturedRequests);
+    }
+
+    [Fact]
+    public async Task R15_UpgradePreservesAnExistingOrdinarySessionAndItsContents()
+    {
+        // Recreate the schema immediately before M17 in a disposable local test database.
+        var folder = Directory.CreateTempSubdirectory("longe-agui-upgrade-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "upgrade.db");
+            var options = new WorkerStorageOptions { SqliteDbPath = path };
+            var now = DateTimeOffset.UtcNow;
+            using (var store = new SqliteWorkerStore(options))
+            {
+                await store.CreateSessionAsync(new WorkerSessionRecord("ordinary", "tenant-a", "client-contract", "emp-1",
+                    "default", "原有会话", SensitivityLevel.Public, false, 0, false, "原草稿", 1, [], null, null, now, now));
+            }
+            await using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                await db.OpenAsync();
+                await using var cmd = db.CreateCommand();
+                cmd.CommandText = "DROP TABLE agui_interrupts; ALTER TABLE sessions DROP COLUMN agui_read_only";
+                await cmd.ExecuteNonQueryAsync();
+            }
+            // The additive migration must also be safe on the second startup.
+            for (var pass = 0; pass < 2; pass++)
+            {
+                using var reopened = new SqliteWorkerStore(options);
+                var session = Assert.IsType<WorkerSessionRecord>(await reopened.GetSessionByIdAsync("ordinary"));
+                Assert.Equal("原有会话", session.Title);
+                Assert.False(session.AgUiReadOnly);
+                Assert.Equal("原草稿", session.DraftText);
+                Assert.Null(await reopened.GetAgUiInterruptAsync("ordinary", "none"));
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task R15_ReadOnlyAppliesToLegacyAttachmentsAndReservedRunIds()
     {
         await using var host = await WorkerTestHost.StartAsync(configure: o => o.AgUi.Enabled = true);

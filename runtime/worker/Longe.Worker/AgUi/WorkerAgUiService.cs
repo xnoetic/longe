@@ -31,6 +31,12 @@ public sealed class WorkerAgUiService(
     private readonly WorkerEventBusOptions busOptions = busOptions ?? throw new ArgumentNullException(nameof(busOptions));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
+    // R-15/R-16: all three routes must refer to the same exact run, without trimming
+    // a malformed id into a different one or treating it as an unbound session stop.
+    private static bool IsRunId(string? id) =>
+        id is { Length: > 0 and <= 128 } && id != "." && id != ".." && id.Trim() == id &&
+        !id.Any(ch => char.IsControl(ch) || ch is '/' or '\\' or '?' or '#');
+
     public async Task HandleRunAsync(
         HttpContext ctx,
         WorkerTokenAuthenticator auth,
@@ -103,8 +109,7 @@ public sealed class WorkerAgUiService(
             return;
         }
 
-        if (runId.Length > 128 || runId != input.RunId || runId is "." or ".." ||
-            runId.Any(ch => char.IsControl(ch) || ch is '/' or '\\' or '?' or '#'))
+        if (!IsRunId(input.RunId))
         {
             await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_RUN_ID", "请提供可用于查询回执的运行标识。", ct).ConfigureAwait(false);
             return;
@@ -199,6 +204,7 @@ public sealed class WorkerAgUiService(
             expectedSeq: expectedSeq,
             modelAlias: modelAlias,
             selectedSkillIds: null,
+            protocolVersion: input.ProtocolVersion!,
             ct: ct).ConfigureAwait(false);
 
         if (!submitOutcome.Succeeded || submitOutcome.Value is null)
@@ -247,6 +253,12 @@ public sealed class WorkerAgUiService(
         {
             var f = authResult.Failure!;
             await WriteJsonErrorAsync(ctx, f.StatusCode, f.ErrorCode, f.Message, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!IsRunId(runId))
+        {
+            await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_RUN_ID", "请核对运行标识。", ct).ConfigureAwait(false);
             return;
         }
 
@@ -358,6 +370,12 @@ public sealed class WorkerAgUiService(
         {
             var f = authResult.Failure!;
             await WriteJsonErrorAsync(ctx, f.StatusCode, f.ErrorCode, f.Message, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!IsRunId(runId))
+        {
+            await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_RUN_ID", "请核对运行标识。", ct).ConfigureAwait(false);
             return;
         }
 
