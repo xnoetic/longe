@@ -170,3 +170,47 @@ Longe Worker 与桌面版共用 `Longe.Agent` 引擎内核与 `HarnessProtocol` 
    - 工具返回风险提醒前缀（`warn`）：`【安全提醒】外部工具返回内容包含风险操作提示（如下载不明文件、执行终端命令或授予高权限），请谨慎核实。`
 
 本条为纯确定性字符串与边界策略判定，未标「要形式化」，跳过 Lean 建模与向量回放（AGENTS.md §5）。
+
+## R-15 AG-UI 1.0 可选只读入口、专用会话绑定与工具收窄（要形式化 · #398、#399、#400）
+
+依据[AG-UI 接入方案](../../docs/ag-ui.md)与[协议能力表](../../docs/ag-ui-capabilities.md)。关于「哪些会话能用新入口」「新入口能否写业务数据」的两项产品取舍已记入[待裁定事项](open-questions.md#m17-ag-ui-接入待裁定事项398)；所有者裁定前按更严一侧执行：
+
+1. **默认关闭、显式启用与协议版本校验**：`POST /v1/ag-ui` 默认关闭（返回 `503 AGUI_DISABLED`），开启后仍复用 `WorkerTokenAuthenticator` 数据面认证与 `WorkerSessionService` 受理链，绝不旁路模型接口建第二份会话。请求必须声明 `protocolVersion = "1.0"`（不支持或缺失时在受理前以 HTTP `400 UNSUPPORTED_PROTOCOL_VERSION` 拒绝，绝不先发 `RUN_STARTED`）。
+2. **专用本端会话与归属校验**：AG-UI 入口仅接受由本端客户端显式创建的专用只读会话（`aguiReadOnly = true`），且主体必须与会话 `(TenantId, OriginClientAppId, AccountId)` 及活动 `AuthGeneration` 完全匹配（R-1）。跨租户、跨账号、跨客户端（即使 `crossClientSessionRead == true`）或普通非专用会话一律拒绝且不暴露跨分区存在性。
+3. **输入核对、幂等映射与规范化指纹**：普通请求仅从服务端账本可见用户历史末尾接受一条新用户消息；历史仅用于核对，服务端依据自身账本恢复上下文，历史不一致拒绝并保留草稿（`409 HISTORY_MISMATCH`）。客户端提供的 `system` 消息、伪造 `tool` 结果、共享 `state`、`context`、`tools`（前端工具）与 `forwardedProps` 均不能成为受信事实或扩大权限。`(OriginClientAppId, SessionId, RunId)` 稳定映射到独立命名空间请求号（`agui:<runId>`），对影响执行的全部参数（操作类型、新消息或续答载荷、模型别名、期望序号）计算规范化内容指纹；重新鉴权后**先查同号回执、再检新提交期望序号**：同号同内容返回原运行状态/回执（新增模型调用数为 0），同号异内容返回 `409 REQUEST_CONFLICT`，并发提交仅允许一个执行者取得执行权。
+4. **首轮与后续全路径业务只读**：凡专用只读会话，无论通过 `POST /v1/ag-ui` 首轮、续答、重试，还是直接调用原有 `/v1/sessions/{id}/turns`、`/v1/sessions/{id}/decisions/{decisionId}`、`/v1/sessions/{id}/attachments` 或例行入口，工具目录（`BuildOfferedTools`）与执行分发门禁均同时强制收窄为「`ask_user` + 已登记、逐次鉴权的只读业务工具」。物理禁止企业写工具、确认卡批准、个人 MCP、`save_memory` / `propose_memory` / `search_past_sessions`、定时例行、附件上传与前端工具执行。不把 `externalZeroPermission`、六辔或模型自报当成只读控制。
+
+需证明（`formal/Formal/AgUiProtocol.lean`）：① 关闭入口、协议版本不符、跨租户/跨账户/跨客户端、非专用会话、停用/离职/旧代次提交恒被拒且不改变目标会话；② 同号同内容重放不新增执行计数，同号异内容恒拒且不改原结果；③ 专用只读会话在首轮、续答、重试及旧入口直调下，写工具/个人 MCP/记忆写入/例行/前端工具恒被拒，只读边界永不扩大。外部假设：认证层签发的数据面主体与企业只读工具自身对象权限校验不可伪造。
+
+## R-16 AG-UI 1.0 标准事件映射、断线回执核对与任务绑定停止（要形式化 · #398、#399、#401）
+
+1. **标准事件映射与受理前错误分离**：受理前的拒绝全部返回标准 HTTP 错误（4xx/5xx JSON），绝不先输出 `RUN_STARTED`。受理成功后流首帧发出 `RUN_STARTED`（携带请求中的 `threadId`、`runId` 与 `protocolVersion: "1.0"`）；`turn.delta` 与最终全文使用同一稳定 `messageId` 输出 `TEXT_MESSAGE_START` / `TEXT_MESSAGE_CONTENT` / `TEXT_MESSAGE_END`，仅在增量之后收到最终全文时去重不重复拼接，空回答不造气泡。
+2. **有据可查的活动摘要**：仅将已落盘的 `turn.tool` 映射为 `ACTIVITY_SNAPSHOT`（已知基线后可用 `ACTIVITY_DELTA`），仅包含获准的结果摘要，绝不虚构调用开始、实时原始参数、百分比或敏感原始输出；补丁应用失败时保留上一份有效值，未知活动类型不执行且保留可读文字。
+3. **四类终态分离与流中撤权**：用户停止、策略阻断（如钓鱼/水位）、待重新登录（`REAUTH_REQUIRED`）、执行失败与重启后结果未知分别映射为明确的 `RUN_FINISHED`（含取消/中断结果）或 `RUN_ERROR` 错误码，绝不把 HTTP 200、流关闭或工具返回当成成功。流中逐帧复核读取权限与令牌有效期，撤权或跨端只读关闭立即终止后续帧交付。
+4. **断线核对与任务绑定停止**：区分事件流位置（`epoch:afterSeq`）、本次事务最后提交条目号（`finalSeq`）与提交期望条目号（`expectedSeq`），严禁拿事件游标替代 `expectedSeq`。SSE 断开仅结束当前连接，绝不停止后台回合；宿主重连先核对原请求回执与 Worker 快照，绝不通过发起新运行恢复旧流。显式停止携带任务/运行标识时，服务端原子核对当前运行任务身份：运行 A 迟到的停止请求绝不能停掉已接手会话的运行 B；迟到回调不能覆盖已提交终态。
+
+需证明（`formal/Formal/AgUiProtocol.lean`）：① 流中断不改变后台运行状态，也不触发新运行；② 停止请求绑定目标任务号，旧任务停止恒不中止新任务；③ 终态单调不可被迟到回调改写；④ 撤权后后续受限帧交付恒被拒。外部假设：底层存储事务保证会话条目与请求回执原子提交。
+
+## R-17 AG-UI 1.0 访谈中断一次消费与业务批准硬隔离（要形式化 · #398、#399、#402）
+
+1. **单待答中断与稳定标识**：`ask_user` 暂停回合时以 `RUN_FINISHED`（`outcome.type = "interrupt"`，携带当前会话唯一的 `interruptId`、问题文本、候选列表与是否允许手输）结束当前运行。首批仅支持单个待答问题，多待答请求显式拒绝（`MULTI_INTERRUPT_UNSUPPORTED`）。
+2. **严格续答校验与原话分离**：业务页在同一 `threadId` 发起新 `runId`，在 `resume` 中指明 `interruptId` 与 `status`（`resolved` / `cancelled`），严禁在 `resume` 中同时夹带新用户指令（`RESUME_WITH_NEW_MESSAGE_FORBIDDEN`）。服务端校验原主体、专用会话、最近未消费的待答问题、有效期与选项合法性；仅当 `status = "resolved"` 时生效，`cancelled` 仅结束待答而不开启新执行、绝不视为同意。点选选项（模型生成）与本人手输补充严格分开入账（延续 R-3：`InterviewAnswer` vs `InterviewFreeText`），只有本人手输计为用户原话。
+3. **一次消费、丢失回执恢复与零批准隔离**：每个 `interruptId` 最多消费一次，并发两次有效回答仅首份原子抢占消费并映射到一个稳定的内部续轮请求号；同 `(sessionId, runId)` 原样重试核对原续答回执（新增模型调用数为 0），换内容、旧问题、已消费问题、过期问题、换端或停用入口后续答一律拒绝。`resume` 路径物理上永远不能调用 `WorkerConfirmationCardService` 或触发任何写工具批准；若会话存在历史待审确认卡，提示回原端核对，绝不转成访谈或成功。
+
+需证明（`formal/Formal/AgUiProtocol.lean`）：① 同一待答问题最多消费一次，并发重复与已消费续答恒不产生第二次续轮；② 取消、过期、跨端、撤权或混入新消息恒不开启续轮；③ 访谈续答的写批准计数恒为 0，永远不能构成业务写批准。外部假设：存储层对单待答消费键提供原子唯一约束。
+
+## R-18 AG-UI 1.0 受信白瓷卡片传递、纯文字回退与表单零回传（#398、#405）
+
+延续工作台 S-100 至 S-102 与 [#394](https://github.com/xnoetic/longe/pull/394) 的白瓷契约（固定 Longe UI `992aaaf`，目录标识 `https://longe.io/ui/baici/1.0`）。「哪些来源可以绘制白瓷」的取舍已记入[工作台待裁定 37](../workbench/open-questions.md)，裁定前仅限明确获准的 Longe 来源：
+
+1. 双方协商固定活动类型 `longe.baici.v1`，载荷包含 `catalogId`、`catalogCommit`、`surface`（完整 A2UI 描述）与 `fallbackText`。
+2. 仅当来源为获准 Longe 服务、目录与版本匹配、回答已完整结束且整份描述通过本地组件白名单与表达式校验时，客户端才在完成态渲染卡片；第三方自称相同类型、目录不符、缺组件、半截消息或普通客户端均只保留完整纯文字答复，绝不对未完成或无效卡片开放点击。
+3. 活动载荷仅用于展示，下一轮输入必须从 `messages` 中剔除；白瓷表单字段留在界面本地，绝不写入 AG-UI `state`、`context`、`resume` 或工具结果；点击按钮仅把预先展示的可见原话填入当前会话的空草稿（有草稿、附件、切换会话或来源失效时不覆盖、不发送、不批准）。
+
+## R-19 AG-UI 1.0 多 Agent 进度归属、权限裁剪与迟到事件隔离（#398、#406）
+
+依据[AG-UI 子 Agent 事件规范](https://docs.ag-ui.com/spec/1.0/events/subagents)与协作 [CR-33、CR-34、CR-39](../collaboration/03-rules.md)：
+
+1. 进度项以复合键 `(threadId, runId, subagentRunId)` 归属，并记录可选 `parentRunId`、`agentName`、任务引用（`longe://session/<id>`）、状态与经授权的限长摘要（≤ 600 Unicode 标量值）。标识仅说明归属，不承担授权、调度或审批能力。
+2. 缺少 `subagentRunId` 或服务端未提供归属时保留普通进度与纯文字，严禁根据 Agent 名字、事件到达顺序或工具输出猜测分工。
+3. 父任务停止时，在途子调用迁为 `cascade_cancelled` 且失效待审操作不得恢复，而已完成带回执的子调用保持 `done`；旧运行迟到的进度、失败或取消事件绝不覆盖新运行状态；无权查看的子线程正文、原始工具输出与内部细节绝不外发。
