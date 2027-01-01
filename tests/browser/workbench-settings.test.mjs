@@ -549,17 +549,25 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   const railTip=page.locator('#railTooltip')
   for(const [id,expected] of [['openUsage','用量与额度'],['runtime','运行状态'],['openSettings','设置']]){
     const btn=page.locator('#'+id)
-    await btn.hover()
-    await railTip.waitFor({state:'visible'})
-    const tipInfo=await page.evaluate(btnId=>{
-      const tip=document.getElementById('railTooltip'),b=document.getElementById(btnId)
-      const r=tip.getBoundingClientRect()
-      return {
-        text:tip.textContent,
-        described:b.getAttribute('aria-describedby'),
-        inViewport:r.left>=4&&r.right<=window.innerWidth-4&&r.top>=4&&r.bottom<=window.innerHeight-4
-      }
-    },id)
+    let tipInfo
+    // Laid out anew after the resize, the workbench's frame reports its last pointer once more. When that arrives late
+    // it puts the tooltip away, and a pointer that rests does not bring it back. So leave and come again.
+    for(let tries=0;!tipInfo?.shown;tries++){
+      assert.ok(tries<5,`No tooltip for ${id}`)
+      await page.mouse.move(0,0)
+      await btn.hover()
+      await railTip.waitFor({state:'visible',timeout:2000}).catch(()=>{})
+      tipInfo=await page.evaluate(btnId=>{
+        const tip=document.getElementById('railTooltip'),b=document.getElementById(btnId)
+        const r=tip.getBoundingClientRect()
+        return {
+          shown:!tip.hidden,
+          text:tip.textContent,
+          described:b.getAttribute('aria-describedby'),
+          inViewport:r.left>=4&&r.right<=window.innerWidth-4&&r.top>=4&&r.bottom<=window.innerHeight-4
+        }
+      },id)
+    }
     assert.ok(tipInfo.text.includes(expected),`${id} tooltip expected ${expected}, got ${tipInfo.text}`)
     assert.equal(tipInfo.described,'railTooltip')
     assert.equal(tipInfo.inViewport,true,`Tooltip clipped for ${id}`)

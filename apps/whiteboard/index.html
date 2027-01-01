@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>思维白板</title>
+  <style>/* @whiteboard.css */</style>
+</head>
+<body>
+  <div class="app">
+    <header id="top" class="top" data-ui>
+      <div id="saved" class="saved" role="status" aria-live="polite"></div>
+      <div id="tools" class="tools" role="toolbar" aria-label="白板工具"></div>
+    </header>
+    <div id="notice" class="notice" role="alert" data-ui hidden></div>
+    <div class="middle">
+      <aside id="left" class="side left" data-ui data-panel hidden></aside>
+      <main id="stage" class="stage" tabindex="0" aria-label="画布">
+        <div id="world" class="world">
+          <div id="frames"></div>
+          <svg id="lines" aria-hidden="true"></svg>
+          <div id="cards"></div>
+        </div>
+        <div id="guides" class="guides"></div>
+        <div id="overlay" class="overlay"></div>
+        <div id="marquee" class="marquee" hidden></div>
+        <div id="empty" class="empty" hidden>
+          <p>双击空白处写一张卡片，按 <kbd>/</kbd> 选别的，也可以把图片和文件拖进来。</p>
+        </div>
+        <div id="closed" class="closed" data-ui hidden></div>
+        <div id="bar" class="tray" role="toolbar" aria-label="选中的内容" data-ui hidden></div>
+        <nav id="dock" class="dock" role="toolbar" aria-label="放进来" data-ui></nav>
+        <div class="corner" data-ui>
+          <canvas id="map" class="map" width="320" height="200" aria-hidden="true" hidden></canvas>
+          <div id="zoom" class="zoom" role="group" aria-label="缩放"></div>
+        </div>
+        <div id="showBar" class="showBar" role="toolbar" aria-label="放映" data-ui hidden></div>
+      </main>
+      <aside id="right" class="side right" data-ui data-panel hidden></aside>
+    </div>
+  </div>
+  <div id="viewer" class="viewer" role="dialog" aria-modal="true" hidden></div>
+  <div id="say" class="say" role="status" aria-live="polite" hidden></div>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <script>
+(() => {
+'use strict'
+/* @dom.js */
+/* @markdown.js */
+/* @board.js */
+/* @office.js */
+/* @store.js */
+/* @cards.js */
+/* @canvas.js */
+/* @panels.js */
+/* @whiteboard.js */
+})()
+  </script>
+</body>
+</html>

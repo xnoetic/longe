@@ -373,7 +373,8 @@ async function twoConversations(t,second){
       return el.getAttribute('aria-label')||el.querySelector('.truncate')?.textContent||el.id||el.tagName
     }),
     async tab(name,key='Tab'){
-      for(let i=0;i<40;i++){
+      // Only a stop for a walk that never arrives. The way through 应用管理 grows with every application that comes with Longe.
+      for(let i=0;i<100;i++){
         await page.keyboard.press(key)
         if(await this.focused()===name)return
       }
@@ -615,6 +616,9 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await target('核对清单').locator('.unread').waitFor({state:'hidden'})
   await manage('核对清单','归档')
   await target('核对清单').waitFor({state:'hidden'})
+  // The rail is first to know. Until the workbench has turned to the next conversation, the archived one still counts
+  // as open there, and a click on it does nothing.
+  await desk.locator('#title').filter({hasText:'第二个会话'}).waitFor({state:'attached'})
   await setting('仅显示已归档')
   await target('核对清单').locator('.session').click()
   await desk.locator('#project').filter({hasText:'已归档'}).waitFor({state:'attached'})
