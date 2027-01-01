@@ -95,7 +95,8 @@ function takeState(state) {
 }
 const putRow = row => { app.boards = app.boards.some(one => one.id === row.id) ? app.boards.map(one => one.id === row.id ? row : one) : [...app.boards, row] }
 
-const createBoard = (name, board) => send('createBoard', { name }, encoder.encode(JSON.stringify(withHeights(board)))).then(answer => { putRow(answer.board); return answer.board })
+// R-8。带进来的卡片可能和当前板重号，不能借用画布上量到的高度。
+const createBoard = (name, board) => send('createBoard', { name }, encoder.encode(JSON.stringify(board === app.board ? withHeights(board) : board))).then(answer => { putRow(answer.board); return answer.board })
 // 高度跟着存下来，后台程序才知道一项内容的中心落在哪个分区。
 const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: Math.round(heights.get(card.id) || card.h || 0) })) })
 
@@ -109,7 +110,7 @@ function touched() {
   if (app.closed) return
   saver.dirty = true
   saver.since ||= Date.now()
-  if (saver.problem?.code === 'conflict') return showSaved()
+  if (['conflict', 'missing'].includes(saver.problem?.code)) return showSaved()
   clearTimeout(saver.timer)
   saver.timer = setTimeout(save, Math.max(0, Math.min(450, saver.since + 2000 - Date.now())))
   showSaved()
@@ -118,13 +119,14 @@ function touched() {
 // 返回 true 表示屏幕上的都存好了。
 function save() {
   clearTimeout(saver.timer)
+  if (saver.problem?.code === 'conflict' || (replacing && saver.problem?.code === 'missing')) return Promise.resolve(false)
   // 先记下正在存，再动手：saveAll 一开头就要看它，晚一拍就会在路上写成「已保存」。
   return saver.running ||= Promise.resolve().then(saveAll).finally(() => { saver.running = null; showSaved() })
 }
 
 // 屏幕上的都存好了才算数，正在路上的那一次也要等它回来。
 async function settled() {
-  while (saver.dirty || saver.running) if (!await save()) return false
+  while (saver.dirty || saver.running) if (app.closed || !await save()) return false
   return true
 }
 
@@ -140,6 +142,8 @@ async function saveAll() {
       const { board } = await send('saveBoard', { boardId: id, base: revision }, encoder.encode(JSON.stringify(withHeights(app.board))))
       putRow(board)
       if (app.id === id) Object.assign(app, { revision: board.revision, dropped: 0 })
+      // R-3。另一窗口把白板放回来后，重试成功就不再提供放弃原稿的操作。
+      byId('notice').hidden = true
       saver.problem = null
       saver.retry = 0
     } catch (error) {
@@ -178,11 +182,32 @@ function showSaved() {
 
 // ---- 打开和切换，R-2 ----
 
-let opening = 0
+let opening = 0, replacing = ''
+
+// R-1、R-3、R-5。普通切换允许继续写旧板。只有删除和处理冲突会放弃旧稿，
+// 从取稿到打开新板独占这一步，失败则原稿解锁，仍由用户决定下一步。
+async function replaceCurrent(action, run) {
+  if (replacing) return
+  ++opening
+  cancelOp()
+  finishEditing()
+  closePop(false)
+  replacing = action
+  const shell = document.querySelector('.app')
+  shell.inert = true
+  byId('say').inert = true
+  try { await run() } finally {
+    replacing = ''
+    shell.inert = false
+    byId('say').inert = false
+    backToStage()
+  }
+}
+
 async function openBoard(id, { quiet = false } = {}) {
   const turn = ++opening
   let read = null, problem = null
-  if (!quiet) finishEditing()
+  if (!quiet) { cancelOp(); finishEditing() }
   // 读的这一会儿里又改了，就先存好再读一遍。
   do {
     if (!await settled()) {
@@ -191,6 +216,9 @@ async function openBoard(id, { quiet = false } = {}) {
     }
     try { [read, problem] = [await readBoard(id), null] } catch (error) { problem = error }
     if (turn !== opening) return false
+    // 拖动和编辑结束时持有旧板的快照，不能等到换板以后再结束。
+    cancelOp()
+    finishEditing()
   } while (saver.dirty || saver.running)
   keepView()
   const row = problem ? app.boards.find(one => one.id === id) : read.row
@@ -238,10 +266,13 @@ async function start() {
 
 // 切回这个窗口时看一眼别处有没有改过。这里有没存的就不动，存的时候自然会发现。
 async function refresh() {
-  if (!app.id || saver.dirty || saver.running) return
-  try { takeState(await ask('state')) } catch { return }
+  if (!app.id || replacing || showing || saver.dirty || saver.running) return
+  const turn = opening
+  let state
+  try { state = await ask('state') } catch { return }
+  if (turn !== opening || replacing || showing || op || saver.dirty || saver.running || editing) return
+  takeState(state)
   const row = app.boards.find(one => one.id === app.id)
-  if (saver.dirty || saver.running || editing) return
   if (!row) {
     say(`「${app.name}」在别处删掉了，可以从「最近删除」里放回来。`)
     app.boards.length ? await openBoard(app.boards[0].id) : await start()
