@@ -29,8 +29,9 @@ public sealed record NormalizedAccountSlot(
     string[] Paths,
     string[] Methods);
 
-/// <summary>D-119. Unique master credential key: (local profile id, issuer origin, clientId).</summary>
-public readonly record struct AccountTriple(string Profile, string Issuer, string ClientId);
+/// <summary>R-84. Within a D-119 group each saved login gets a distinct vault partition.
+/// A null partition preserves the original key for accounts saved before multi-account support.</summary>
+public readonly record struct AccountTriple(string Profile, string Issuer, string ClientId, string? CredentialId = null);
 
 /// <summary>R-82. Scopes added on an existing account slot during upgrade or replace.</summary>
 public sealed record WidenedAccountScopesItem(string SlotId, string Issuer, string ClientId, string[] AddedScopes);
@@ -128,7 +129,11 @@ public sealed record AccountGroupView(
     string[] ApprovedAudiences,
     string[] ApprovedScopes,
     string? SignedInAt,
-    AccountAppGrantView[] Apps);
+    AccountAppGrantView[] Apps,
+    SavedAccountView[] SavedAccounts);
+
+/// <summary>R-84. Local identifiers and display metadata only. No tokens leave the Host.</summary>
+public sealed record SavedAccountView(string Id, string? Subject, string? DisplayName, bool Current);
 
 /// <summary>Sanitized in-progress browser login / incremental consent state (never exposes PKCE verifier, state or tokens).</summary>
 public sealed record AccountLoginStatusView(
@@ -150,10 +155,10 @@ public sealed record AccountsStateView(
     AccountLoginStatusView[] PendingLogins);
 
 /// <summary>Trusted UI request naming one installed application and declared account slot.</summary>
-public sealed record AccountTargetRequest(string AppKey, string SlotId);
+public sealed record AccountTargetRequest(string AppKey, string SlotId, bool ChooseAccount = false, string? SavedAccountId = null);
 
 /// <summary>Trusted UI request to sign out one <c>(issuer, clientId)</c> triple.</summary>
-public sealed record AccountSignOutRequest(string Issuer, string ClientId);
+public sealed record AccountSignOutRequest(string Issuer, string ClientId, string? AccountId = null);
 
 /// <summary>Result of initiating app consent/login from trusted UI.</summary>
 public sealed record AccountLoginStartResponse(
@@ -257,6 +262,10 @@ public abstract record AccountMachineEvent
 /// token-echo guard and formal security state machine. Mapping: Formal.Admission (accounts) and Formal.AppAccounts.</summary>
 public static class AppAccountPolicy
 {
+    // R-84, S-81. Replayed against Formal.AppAccounts.selectedAccount.
+    public static string SelectedAccount(string active, string target, IEnumerable<string> saved, bool verified) =>
+        verified && saved.Contains(target, StringComparer.Ordinal) ? target : active;
+
     public const int MaxAccountSlots = 16;
     public const int MaxScopesPerSlot = 32;
     public const int MaxClientIdLength = 128;

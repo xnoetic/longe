@@ -66,7 +66,7 @@ const SEARCH_CATALOG = [
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
   { id: 'tab-agent-access', tab: 'agent-access', title: 'Agent 应用访问权限与流向', section: 'Agent 权限', keywords: 'agent 权限 访问 白板 拾页 日历 仅本机 默认读取 开关 关闭未用 permission access whiteboard' },
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
-  { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
+  { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 切换账户 添加账户 移除 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
   { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
   { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
   { id: 'developer-loopback', tab: 'apps', title: '本机假服务回环来源', section: '应用管理', keywords: '联网 回环 loopback localhost 127.0.0.1 假服务 开发者模式 network' },
@@ -2199,13 +2199,13 @@ export function createSettingsPage(ctx) {
     }, 350)
   }
 
-  async function openAccountConsentModal(appKey, slotId) {
+  async function openAccountConsentModal(appKey, slotId, chooseAccount = false) {
     if (accountsBusy || ctx.isEnded()) return
     accountsBusy = true
     accountsNotice = ''
     accountsNoticeBad = false
     try {
-      const preview = await ctx.previewAccountConsent(appKey, slotId)
+      const preview = await ctx.previewAccountConsent(appKey, slotId, chooseAccount)
       const body = []
       if (preview.borrowingExistingLogin) {
         const banner = node('div', null, 'flagNote')
@@ -2220,7 +2220,9 @@ export function createSettingsPage(ctx) {
         banner.append(svgUse('info'), copy)
         body.push(banner)
       } else {
-        body.push(node('p', '确认后将在系统默认浏览器打开身份提供方的登录页面，Longe 仅在登录期间临时监听本机随机回环端口。'))
+        body.push(node('p', chooseAccount
+          ? '在浏览器里选择账户。登录成功后切换，原账户留在本机。取消时保留当前账户。'
+          : '在系统浏览器里选择账户。登录凭据由系统安全存储保管。'))
       }
       const dl = node('dl')
       const rowsData = [
@@ -2249,7 +2251,7 @@ export function createSettingsPage(ctx) {
       const okBtn = actionBtn(confirmText, async () => {
         ctx.closeModal?.()
         try {
-          const started = await ctx.connectAccount(appKey, slotId)
+          const started = await ctx.connectAccount(appKey, slotId, chooseAccount)
           if (started.phase === 'completed') {
             accountsNotice = `已授权「${preview.appName}」使用该账户槽位。`
             accountsNoticeBad = false
@@ -2277,20 +2279,85 @@ export function createSettingsPage(ctx) {
     }
   }
 
-  function confirmSignOutGroup(group) {
-    const label = group.showClientId ? `${group.issuer}（clientId: ${group.clientId}）` : group.issuer
-    const body = [
-      node('p', `确定退出「${label}」的登录状态吗？`),
-      node('p', 'Longe 会先清除本机保存的主刷新令牌与全部派生的受众访问令牌，再通知远端身份提供方吊销；不影响同一身份提供方下的其他客户端标识。')
-    ]
+  // S-81. Only the trusted settings page sees saved account labels. The host validates a saved
+  // refresh credential before it changes selection, leaving the current account intact on failure.
+  function openAccountSelector(group) {
+    const apps = group.apps || []
+    const body = []
+    const list = node('div', null, 'spAccountChoices')
+    for (const saved of group.savedAccounts || []) {
+      const info = node('div', null, 'spAccountAppInfo')
+      info.append(node('b', saved.displayName || saved.subject || '已保存账户'))
+      if (saved.subject && saved.displayName) info.append(node('small', saved.subject))
+      const actions = node('div', null, 'spAppActions')
+      if (saved.current) actions.append(node('span', '当前账户', 'spPill ok'))
+      else {
+        const use = actionBtn('切换', async () => {
+          if (accountsBusy) return
+          accountsBusy = true
+          ctx.closeModal?.()
+          accountsNotice = '正在确认账户…'
+          accountsNoticeBad = false
+          if (isOpen && activeTab === 'accounts') renderAccounts()
+          try {
+            await ctx.connectAccount(apps[0].appKey, apps[0].slotId, false, saved.id)
+            accountsNotice = '已切换账户。'
+          } catch (err) {
+            await ctx.readAccounts?.().catch(() => {})
+            accountsNotice = err?.code === 'ACCOUNT_SIGNIN_REQUIRED'
+              ? '该账户的登录已失效，请重新添加。' : '未能切换账户，请检查网络后重试。'
+            accountsNoticeBad = true
+          } finally {
+            accountsBusy = false
+            if (isOpen && activeTab === 'accounts') renderAccounts()
+          }
+        }, 'primary')
+        use.dataset.accountUse = saved.id
+        use.disabled = !apps.length
+        const remove = actionBtn('移除', () => {
+          ctx.closeModal?.()
+          confirmSignOutGroup(group, saved)
+        }, 'secondary')
+        remove.dataset.accountForget = saved.id
+        actions.append(use, remove)
+      }
+      const entry = node('div', null, 'spAccountAppRow')
+      entry.append(info, actions)
+      list.append(entry)
+    }
+    body.push(list)
+    const add = app => {
+      ctx.closeModal?.()
+      void openAccountConsentModal(app.appKey, app.slotId, true)
+    }
+    const buttons = [actionBtn('取消', () => ctx.closeModal?.(), 'secondary')]
+    if (apps.length === 1) {
+      buttons.push(actionBtn('添加账户', () => add(apps[0]), 'primary', null, 'addSavedAccount'))
+    } else if (apps.length > 1) {
+      body.push(node('p', '添加账户时，选择要授权的应用。', 'note'))
+      const choices = node('div', null, 'spAppActions')
+      for (const app of apps) {
+        const button = actionBtn('添加账户 · ' + app.appName + ' · ' + app.slotId, () => add(app), 'secondary')
+        button.dataset.accountAdd = app.appId + ':' + app.slotId
+        choices.append(button)
+      }
+      body.push(choices)
+    }
+    ctx.modal?.('切换账户', body, buttons)
+  }
+
+  function confirmSignOutGroup(group, saved = group.savedAccounts?.find(account => account.current)) {
+    const removing = saved && !saved.current
+    const label = [saved?.displayName, saved?.subject].filter(Boolean).join(' · ') || group.issuer
+    const body = [node('p', '将从本机移除「' + label + '」的登录凭据和应用授权，不影响其他账户。')]
     const cancelBtn = actionBtn('取消', () => ctx.closeModal?.(), 'secondary')
-    const okBtn = actionBtn('确认退出登录', async () => {
+    const okBtn = actionBtn(removing ? '确认移除' : '确认退出登录', async () => {
       ctx.closeModal?.()
       try {
-        const res = await ctx.signOutAccount(group.issuer, group.clientId)
+        const res = await ctx.signOutAccount(group.issuer, group.clientId, saved?.id)
         accountsNotice = res.remoteRevoked
-          ? `已退出「${label}」，本机凭据已清除且远端已吊销。`
-          : `已退出「${label}」，本机凭据已清除；远端未能应答吊销请求，远端会话可能仍有效。`
+          ? '已从本机移除「' + label + '」。'
+          : '已清除本机凭据，远端未确认退出。'
         accountsNoticeBad = false
       } catch (err) {
         accountsNotice = ctx.message?.(err?.code || 'UNAVAILABLE') || '退出登录失败。'
@@ -2298,7 +2365,7 @@ export function createSettingsPage(ctx) {
       }
       if (isOpen && activeTab === 'accounts') renderAccounts()
     }, 'danger', null, 'confirmAccountSignOut')
-    ctx.modal?.('退出远端账户？', body, [cancelBtn, okBtn])
+    ctx.modal?.(removing ? '移除账户？' : '退出远端账户？', body, [cancelBtn, okBtn])
   }
 
   function renderAccounts() {
@@ -2309,7 +2376,7 @@ export function createSettingsPage(ctx) {
     const refreshBtn = actionBtn('刷新', () => {
       ctx.readAccounts?.().catch(() => {})
     }, 'secondary', 'refresh', 'settingsAccountsRefresh')
-    const head = pageHeader('账户', '统一管理应用声明的远端账户槽位与主凭据。访问令牌仅由宿主代发注入，应用无法读取。', [refreshBtn])
+    const head = pageHeader('账户', '切换账户、管理应用授权。登录凭据由系统安全存储保管。', [refreshBtn])
     const blocks = [head]
 
     if (accountsNotice) {
@@ -2357,6 +2424,13 @@ export function createSettingsPage(ctx) {
       gTitle.append(node('span', g.signedIn ? '已登录' : '未登录', 'spPill ' + (g.signedIn ? 'ok' : '')))
 
       const gActions = node('div', null, 'spAppActions')
+      if (g.savedAccounts?.length) {
+        const select = actionBtn('切换账户', () => openAccountSelector(g), 'secondary')
+        select.dataset.accountSwitch = g.issuer + '|' + g.clientId
+        select.disabled = unavailable || accountsBusy || !state.readable || !state.vaultAvailable ||
+          (state.pendingLogins || []).some(p => p.phase === 'pending' && p.issuer === g.issuer && p.clientId === g.clientId)
+        gActions.append(select)
+      }
       if (g.signedIn) {
         const signOutBtn = actionBtn('退出登录', () => confirmSignOutGroup(g), 'secondary')
         signOutBtn.dataset.accountSignout = g.issuer + '|' + g.clientId

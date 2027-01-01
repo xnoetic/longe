@@ -95,7 +95,7 @@ internal sealed class TokenExchangeClient
         secretStore.TryResolve(triple, out _);
 
     private SemaphoreSlim GateFor(AccountTriple triple) =>
-        tripleLocks.GetOrAdd(triple, _ => new SemaphoreSlim(1, 1));
+        tripleLocks.GetOrAdd(triple with { CredentialId = null }, _ => new SemaphoreSlim(1, 1));
 
     /// <summary>R-83. Fetches and validates <c>issuer/.well-known/openid-configuration</c> without following
     /// redirects; rejects if any endpoint leaves <paramref name="issuer"/>'s exact origin.</summary>
@@ -227,9 +227,6 @@ internal sealed class TokenExchangeClient
             if (string.IsNullOrEmpty(refreshToken))
                 throw new HostError("ACCOUNT_LOGIN_FAILED", 502);
 
-            // Persist master refresh token under strictly (profile, issuer, clientId).
-            secretStore.Save(triple, refreshToken);
-
             // Optionally fetch userinfo if displayName missing and endpoint available + access token issued.
             if (string.IsNullOrEmpty(displayName) && !string.IsNullOrEmpty(accessToken) &&
                 !string.IsNullOrEmpty(discovery.UserInfoEndpoint))
@@ -251,6 +248,10 @@ internal sealed class TokenExchangeClient
                 .Where(a => !string.IsNullOrWhiteSpace(a))
                 .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
 
+            // R-84. Each authorization is staged in its own partition. The ledger activates it
+            // only after the callback, subject check and persistence have all succeeded.
+            cancellationToken.ThrowIfCancellationRequested();
+            secretStore.Save(triple, refreshToken);
             DateTimeOffset? expiresAt = null;
             if (!string.IsNullOrEmpty(accessToken) && !string.IsNullOrEmpty(audience))
             {
@@ -486,6 +487,19 @@ internal sealed class TokenExchangeClient
                 accessCache.TryRemove(key, out _);
             }
         }
+    }
+
+    // R-84. A late refresh must finish before retiring the old partition so that it cannot undo cleanup.
+    internal async Task DiscardCredentialAsync(AccountTriple triple)
+    {
+        var gate = GateFor(triple);
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            ClearTripleCache(triple);
+            secretStore.Clear(triple);
+        }
+        finally { gate.Release(); }
     }
 
     internal void ClearTripleCache(AccountTriple triple)
