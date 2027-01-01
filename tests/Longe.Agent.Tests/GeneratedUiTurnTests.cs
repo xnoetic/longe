@@ -74,6 +74,13 @@ public sealed class GeneratedUiTurnTests
         Assert.Equal(ui,Assert.Single(t.Notes("answer")).GetProperty("ui").GetString());
         // R-10. A cold start still requires explicit handoff before resending any history.
         var reference=t.History().EnumerateArray().Single(e=>e.GetProperty("item").GetProperty("kind").GetString()=="answer");
+        // R-104. The Host can copy the completed answer only. A user message or ordinary
+        // answer in the same session cannot stand in for its event sequence.
+        var original=t.Desk.SurfaceAnswer(t.Id,reference.GetProperty("seq").GetInt64());
+        Assert.Equal(ui,original.Ui);
+        Assert.Equal(t.App.Identity,original.Identity);
+        Assert.Equal(t.App.Generation,original.Generation);
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>t.Desk.SurfaceAnswer(t.Id,1)).Code);
         t.Route(model.Profile.Id,[reference.GetProperty("seq").GetInt64()]);
         t.Send("普通问题");
         await t.Wait();

@@ -266,3 +266,9 @@
 .apartManifest summary { cursor:pointer;font-size:var(--text-sm) }
 .apartManifest pre { margin:8px 0 0;padding:12px;overflow:auto;font-size:var(--text-xs);background:var(--soft);border-radius:var(--r) }
 @media (forced-colors:active) { #deskband { border-top:1px solid CanvasText } }
+
+/* S-109. A separate action, never part of the count of installed applications. */
+#deskband #keptSurfaces { flex:none;pointer-events:auto;gap:6px;width:auto;min-width:32px;height:calc(var(--desk-line) - 8px);min-height:0;max-height:36px;padding:0 9px;color:var(--d-quiet);font-size:var(--text-sm);border-radius:var(--d-radius,8px) }
+#deskband #keptSurfaces svg { width:16px;height:16px;fill:none }
+#deskband #keptSurfaces:hover { color:var(--d-ink);background:var(--d-hover) }
+@media(max-width:760px){#keptSurfaces span{display:none}#deskband #keptSurfaces{padding:0 6px}}
