@@ -21,6 +21,29 @@ public sealed class LeadAgUiProgressTests
         IsWrite: false);
 
     [Fact]
+    public void R71_StopRespectsCompletedChildrenAndNewApprovalsSinceLastSnapshot()
+    {
+        var lead = new LeadCoordinatorService(Wire.Id(), "lead-audit", TimeProvider.System);
+        lead.ConfigurePreGrant(new(AccessMode.Plan, ["a"], 20, 20000, true, DateTimeOffset.UtcNow), true);
+        var done = Wire.Id();
+        var waiting = Wire.Id();
+        Assert.True(lead.Dispatch(done, MakeReadBrief("a", "复核")).Accepted);
+        Assert.True(lead.Dispatch(waiting, MakeReadBrief("a", "确认")).Accepted);
+        var tracker = new AgUiSubagentProgressTracker();
+        LeadAgUiProgressProjection.ProjectSnapshot(lead, "run", tracker, 1);
+        Assert.True(lead.VerifyCompletionReport(done, "check", "已核对", 0, "成功").Verified);
+        lead.UpdateStatus(waiting, LeadChildState.NeedsYou, "待确认", needsYouApprovalId: "approval-1");
+        var receipt = lead.CascadeCancel(LeadCascadeTrigger.LeadStop, "USER_STOP");
+        var projection = LeadAgUiProgressProjection.ProjectCascadeReceipt(lead, "run", receipt, tracker);
+        Assert.Equal([done], projection.PreservedDoneSubagentRunIds);
+        Assert.Equal([waiting], projection.CascadeCancelledSubagentRunIds);
+        Assert.Equal(["approval-1"], projection.VoidedApprovalIds);
+        Assert.Equal(AgUiSubagentStatus.Done, tracker.Get(lead.LeadSessionId, "run", done)!.Status);
+        Assert.Equal(AgUiSubagentStatus.CascadeCancelled, tracker.Get(lead.LeadSessionId, "run", waiting)!.Status);
+        Assert.Equal(["approval-1"], tracker.GetThreadView(lead.LeadSessionId).VoidedApprovalIds);
+    }
+
+    [Fact]
     public void RealLeadCoordinator_ProjectsMultiAgentStatuses_Receipts_AndAtomicCascadeStopIntoAgUiView()
     {
         var leadId = Wire.Id();

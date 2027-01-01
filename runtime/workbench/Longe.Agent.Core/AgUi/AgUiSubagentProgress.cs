@@ -106,7 +106,8 @@ public sealed class AgUiSubagentProgressTracker
     private readonly HashSet<(string ThreadId, string RunId)> stoppedRuns = [];
     private readonly Dictionary<AgUiSubagentKey, AgUiSubagentRecord> records = new();
     private readonly Dictionary<string, List<AgUiPlainProgressEntry>> plainByThread = new(StringComparer.Ordinal);
-    private readonly HashSet<string> voidedApprovals = new(StringComparer.Ordinal);
+    // Approval IDs are local to each run. Two unrelated conversations may use the same ID.
+    private readonly HashSet<(string ThreadId, string RunId, string ApprovalId)> voidedApprovals = [];
     private readonly HashSet<string> seenEventFingerprints = new(StringComparer.Ordinal);
 
     public static bool IsInFlight(AgUiSubagentStatus status) =>
@@ -200,8 +201,8 @@ public sealed class AgUiSubagentProgressTracker
         var threadId = ev.ThreadId.Trim();
         var runId = ev.RunId.Trim();
         var subId = string.IsNullOrWhiteSpace(ev.SubagentRunId) ? null : ev.SubagentRunId.Trim();
-        var approvalId = string.IsNullOrWhiteSpace(ev.ApprovalId) ? null : ev.ApprovalId.Trim();
-        var receiptId = string.IsNullOrWhiteSpace(ev.ReceiptId) ? null : ev.ReceiptId.Trim();
+        var approvalId = !ev.CallerAuthorizedForSubthread || string.IsNullOrWhiteSpace(ev.ApprovalId) ? null : ev.ApprovalId.Trim();
+        var receiptId = !ev.CallerAuthorizedForSubthread || string.IsNullOrWhiteSpace(ev.ReceiptId) ? null : ev.ReceiptId.Trim();
 
         // Notice: SubthreadRawProse, RawToolOutput, and InternalDetails are intentionally NEVER stored or read!
         var sanitizedSummary = ev.CallerAuthorizedForSubthread
@@ -223,6 +224,22 @@ public sealed class AgUiSubagentProgressTracker
 
             var runOrder = RegisterRunLocked(threadId, runId);
 
+            // Voided approvals from a parent cascade stop can NEVER be resurrected by late events (CR-34, CR-39).
+            if (approvalId is not null && voidedApprovals.Contains((threadId, runId, approvalId)))
+                return new(false, "VOIDED_APPROVAL_BLOCKED", StaleOrBlocked: true);
+
+            // Older run guard: once a newer run exists on the same thread, late events from an older run
+            // cannot overwrite newer run records or mutate superseded older-run state.
+            if (latestRunByThread.TryGetValue(threadId, out var latest) && runOrder < latest.Order)
+                return new(false, "STALE_OLDER_RUN_IGNORED", StaleOrBlocked: true);
+
+            // Parent cascade stop guard: stopped runs reject new in-flight children or late overwrites.
+            if (stoppedRuns.Contains((threadId, runId)) ||
+                (!string.IsNullOrWhiteSpace(ev.ParentRunId) && stoppedRuns.Contains((threadId, ev.ParentRunId.Trim()))))
+            {
+                return new(false, "PARENT_STOPPED_IGNORED", StaleOrBlocked: true);
+            }
+
             // R-19 / R-71: If server does not support subagents OR subagentRunId is absent,
             // keep ordinary unattributed plain progress — NEVER guess attribution by agentName, order, or tool output!
             if (!ev.ServerSupportsSubagents || subId is null)
@@ -239,22 +256,6 @@ public sealed class AgUiSubagentProgressTracker
                 return new(true, "FALLBACK_PLAIN_PROGRESS", FallbackPlainText: true);
             }
 
-            // Voided approvals from a parent cascade stop can NEVER be resurrected by late events (CR-34, CR-39).
-            if (approvalId is not null && voidedApprovals.Contains(approvalId))
-                return new(false, "VOIDED_APPROVAL_BLOCKED", StaleOrBlocked: true);
-
-            // Older run guard: once a newer run exists on the same thread, late events from an older run
-            // cannot overwrite newer run records or mutate superseded older-run state.
-            if (latestRunByThread.TryGetValue(threadId, out var latest) && runOrder < latest.Order)
-                return new(false, "STALE_OLDER_RUN_IGNORED", StaleOrBlocked: true);
-
-            // Parent cascade stop guard: stopped runs reject new in-flight children or late overwrites.
-            if (stoppedRuns.Contains((threadId, runId)) ||
-                (!string.IsNullOrWhiteSpace(ev.ParentRunId) && stoppedRuns.Contains((threadId, ev.ParentRunId.Trim()))))
-            {
-                return new(false, "PARENT_STOPPED_IGNORED", StaleOrBlocked: true);
-            }
-
             var key = new AgUiSubagentKey(threadId, runId, subId);
             if (records.TryGetValue(key, out var existing))
             {
@@ -263,7 +264,7 @@ public sealed class AgUiSubagentProgressTracker
                     return new(false, "TERMINAL_STATE_IMMUTABLE", StaleOrBlocked: true);
 
                 // Strictly reject out-of-order older sequence numbers for the same subagent run.
-                if (ev.EventSeq < existing.LastEventSeq)
+                if (ev.EventSeq <= existing.LastEventSeq)
                     return new(false, "STALE_EVENT_SEQ_IGNORED", StaleOrBlocked: true);
 
                 var nextApproval = ev.Status == AgUiSubagentStatus.NeedsYou ? approvalId : null;
@@ -342,7 +343,7 @@ public sealed class AgUiSubagentProgressTracker
 
                 if (!string.IsNullOrWhiteSpace(rec.ActiveApprovalId))
                 {
-                    voidedApprovals.Add(rec.ActiveApprovalId);
+                    voidedApprovals.Add((rec.Key.ThreadId, rec.Key.RunId, rec.ActiveApprovalId));
                     newlyVoided.Add(rec.ActiveApprovalId);
                 }
 
@@ -362,6 +363,24 @@ public sealed class AgUiSubagentProgressTracker
         cascadeCancelled.Sort(StringComparer.Ordinal);
         newlyVoided.Sort(StringComparer.Ordinal);
         return new AgUiSubagentCascadeResult(tid, rid, reason, preservedDone, cascadeCancelled, newlyVoided);
+    }
+
+    // CR-34. A host receipt may arrive after an earlier display snapshot. Record the actual
+    // retractions, including approvals first created between that snapshot and the stop.
+    public void RecordHostStop(AgUiSubagentCascadeResult receipt)
+    {
+        lock (sync)
+        {
+            stoppedRuns.Add((receipt.ThreadId, receipt.RunId));
+            foreach (var id in receipt.VoidedApprovalIds)
+                voidedApprovals.Add((receipt.ThreadId, receipt.RunId, id));
+            foreach (var childId in receipt.CascadeCancelledSubagentRunIds)
+            {
+                var key = new AgUiSubagentKey(receipt.ThreadId, receipt.RunId, childId);
+                if (records.TryGetValue(key, out var rec) && IsInFlight(rec.Status))
+                    records[key] = rec with { Status = AgUiSubagentStatus.CascadeCancelled, ActiveApprovalId = null };
+            }
+        }
     }
 
     public AgUiSubagentRecord? Get(string threadId, string runId, string subagentRunId)
@@ -416,7 +435,8 @@ public sealed class AgUiSubagentProgressTracker
                 Subagents: subs,
                 UnattributedPlainProgress: plains,
                 ActiveApprovalIds: activeApprovals,
-                VoidedApprovalIds: voidedApprovals.Order(StringComparer.Ordinal).ToArray());
+                VoidedApprovalIds: voidedApprovals.Where(a => a.ThreadId == tid)
+                    .Select(a => a.ApprovalId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
         }
     }
 
@@ -439,13 +459,13 @@ public sealed class AgUiSubagentProgressTracker
                 subagentRunId = r.Key.SubagentRunId,
                 parentRunId = r.ParentRunId,
                 parentSubagentRunId = r.ParentSubagentRunId,
-                agentName = r.AgentName,
+                agentName = r.Authorized ? r.AgentName : null,
                 status = r.Status.ToString(),
                 authorized = r.Authorized,
                 pointerUri = r.Authorized ? r.PointerUri : null,
                 summary = r.Authorized ? r.Summary : string.Empty,
-                activeApprovalId = r.ActiveApprovalId,
-                receiptId = r.ReceiptId,
+                activeApprovalId = r.Authorized ? r.ActiveApprovalId : null,
+                receiptId = r.Authorized ? r.ReceiptId : null,
                 receiptSummary = r.Authorized ? r.ReceiptSummary : null
             }).ToArray()
         };

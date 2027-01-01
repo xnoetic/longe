@@ -7,8 +7,33 @@ namespace Longe.Agent;
 // AG-UI 1.0 subagent progress view keyed strictly by (threadId, runId, subagentRunId).
 // Read-only projection: never launches child threads, never alters approvals, and never exposes
 // unauthorized subthread prose or raw tool outputs.
+internal sealed record LeadProgressItem(string ThreadId, string RunId, string SubagentRunId,
+    string Status, string? PointerUri, string Summary, string? ReceiptId);
+internal sealed record LeadProgressActivity(string ActivityType, string ThreadId, string RunId, LeadProgressItem[] Items);
+
 internal static class LeadAgUiProgressProjection
 {
+    // R-71. Read the signed desk's existing Lead journal. A persisted configure entry starts a
+    // grant generation. Never infer a child from an agent name or move older work under a new grant.
+    internal static LeadProgressActivity? Current(Conversation session, LeadCoordinatorService coordinator,
+        LeadCascadeReceipt? stop = null)
+    {
+        var configure = session.OwnEvents.LastOrDefault(e => e.Item.LeadEvent?.Action == "configure");
+        if (configure == null) return null;
+        var dispatched = session.OwnEvents.Where(e => e.Seq > configure.Seq && e.Item.LeadEvent?.Action == "dispatch")
+            .Select(e => e.Item.LeadEvent!.ChildSessionId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (dispatched.Count == 0) return null;
+        var runId = $"lead-{configure.Seq}";
+        var tracker = new AgUiSubagentProgressTracker();
+        ProjectSnapshot(coordinator, runId, tracker, session.Seq, child => dispatched.Contains(child.ChildSessionId));
+        if (stop != null) ProjectCascadeReceipt(coordinator, runId, stop, tracker);
+        var items = tracker.GetRunRecords(session.Id, runId)
+            .Where(r => r.Authorized && dispatched.Contains(r.Key.SubagentRunId))
+            .Select(r => new LeadProgressItem(r.Key.ThreadId, r.Key.RunId, r.Key.SubagentRunId,
+                r.Status.ToString(), r.PointerUri, r.Summary, r.ReceiptId)).ToArray();
+        return new(AgUiProtocolConstants.SubagentProgressActivityType, session.Id, runId, items);
+    }
+
     internal static AgUiSubagentStatus MapLeadChildState(LeadChildState state, bool evidenceVerified, bool evidenceMissing) => state switch
     {
         LeadChildState.Starting => AgUiSubagentStatus.Starting,
@@ -86,6 +111,14 @@ internal static class LeadAgUiProgressProjection
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(receipt);
         ArgumentNullException.ThrowIfNull(tracker);
-        return tracker.CascadeParentStop(coordinator.LeadSessionId, runId, receipt.Reason);
+        // Do not infer stop outcomes from a stale UI frame. Re-read the coordinator's frozen
+        // children: a child might have finished (or requested approval) since the last snapshot.
+        var threadId = coordinator.LeadSessionId;
+        ProjectSnapshot(coordinator, runId, tracker, long.MaxValue,
+            child => tracker.Get(threadId, runId, child.ChildSessionId)?.Authorized ?? false);
+        var result = new AgUiSubagentCascadeResult(threadId, runId, receipt.Reason,
+            receipt.CompletedWithReceipt, receipt.CascadeCancelled, receipt.RetractedApprovalIds);
+        tracker.RecordHostStop(result);
+        return result;
     }
 }

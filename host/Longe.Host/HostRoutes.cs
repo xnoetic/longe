@@ -125,7 +125,7 @@ internal static class HostRoutes
             if (call.Operation == "resourceWriteContainers") return LocalServer.JsonValue(await center.ResourceWriteContainersAsync(call, token));
             if (call.Operation == "resourceWriteDecide") return LocalServer.JsonValue(await center.ResourceWriteDecideAsync(call, token));
             if (call.Operation == "resourceWriteReconcile") return LocalServer.JsonValue(await center.ResourceWriteReconcileAsync(call, token));
-            return LocalServer.JsonValue(await center.DecideAsync(call));
+            return LocalServer.JsonValue(await center.DecideAsync(call, token));
         });
         app.MapPost("/api/picker", (ServiceRequest call, HttpRequest request, CancellationToken token) =>
         {

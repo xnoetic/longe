@@ -536,6 +536,8 @@ internal sealed class BuiltinServices : IApplicationServices
     {
         private int disposed;
         public object Invoke(string operation,JsonElement input,bool trusted)=>bound.Desk.Invoke(operation,input,trusted);
+        public Task<object> ExternalAgUiAsync(string operation,JsonElement input,CancellationToken token)=>
+            bound.Desk.ExternalAgUiHostAsync(operation,input,token);
         public Task<Func<object>> PrepareLibraryAsync(string operation,JsonElement input)=>bound.Desk.PrepareLibraryAsync(operation,input);
         public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>bound.Desk.SuggestAsync(grant,line,token);
         public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>bound.Desk.UsageAsync(input,token);

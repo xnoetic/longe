@@ -1,7 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using Longe.Agent.Core.Ports;
 
 namespace Longe.Agent.Core.AgUi;
 
@@ -41,7 +40,7 @@ public sealed record AgUiClientRunResult(
     IReadOnlyList<string> ObservedEventTypes,
     IReadOnlyList<AgUiSseFrame> RawFrames)
 {
-    public bool IsProtocolSuccess => HttpStatusCode == 200 && string.Equals(FinishOutcome, "success", StringComparison.Ordinal);
+    public bool IsProtocolSuccess => HttpStatusCode == 200 && RunStarted && ErrorCode is null && string.Equals(FinishOutcome, "success", StringComparison.Ordinal);
     public bool IsInterrupt => HttpStatusCode == 200 && string.Equals(FinishOutcome, "interrupt", StringComparison.Ordinal);
     public bool IsCancelled => HttpStatusCode == 200 && string.Equals(FinishOutcome, "cancelled", StringComparison.Ordinal);
     public bool IsRunError => HttpStatusCode == 200 && ErrorCode is not null;
@@ -61,6 +60,42 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
     private readonly HttpClient httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly string endpointPath = string.IsNullOrWhiteSpace(endpointPath) ? "/v1/ag-ui" : endpointPath;
 
+    // The desktop does not depend on reflection or its private Journal schema to serialize a handoff.
+    private static byte[] Encode(AgUiClientRunRequest request)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new Utf8JsonWriter(stream);
+        writer.WriteStartObject();
+        writer.WriteString("threadId", request.ThreadId);
+        writer.WriteString("runId", request.RunId);
+        if (!string.IsNullOrWhiteSpace(request.ProtocolVersion)) writer.WriteString("protocolVersion", request.ProtocolVersion);
+        writer.WriteStartArray("messages");
+        foreach (var message in request.Messages)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", message.Id);
+            writer.WriteString("role", message.Role);
+            writer.WritePropertyName("content");
+            message.Content.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+        writer.WriteStartObject("forwardedProps");
+        if (!string.IsNullOrWhiteSpace(request.ProtocolVersion)) writer.WriteString("protocolVersion", request.ProtocolVersion);
+        if (request.ExpectedSeq is { } expected) writer.WriteNumber("expectedSeq", expected);
+        if (!string.IsNullOrWhiteSpace(request.ModelAlias)) writer.WriteString("modelAlias", request.ModelAlias);
+        writer.WriteEndObject();
+        if (request.Resume is { } resume)
+        {
+            writer.WritePropertyName("resume");
+            if (resume is JsonElement json) json.WriteTo(writer);
+            else JsonSerializer.Serialize(writer, resume, JsonSerializerOptions.Web.GetTypeInfo(resume.GetType()));
+        }
+        writer.WriteEndObject();
+        writer.Flush();
+        return stream.ToArray();
+    }
+
     public async Task<AgUiClientRunResult> RunAsync(
         AgUiClientRunRequest request,
         string? bearerToken = null,
@@ -69,43 +104,23 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var forwardedProps = new Dictionary<string, object?>();
-        if (!string.IsNullOrWhiteSpace(request.ProtocolVersion))
-            forwardedProps["protocolVersion"] = request.ProtocolVersion;
-        if (request.ExpectedSeq.HasValue)
-            forwardedProps["expectedSeq"] = request.ExpectedSeq.Value;
-        if (!string.IsNullOrWhiteSpace(request.ModelAlias))
-            forwardedProps["modelAlias"] = request.ModelAlias;
-
-        var payload = new Dictionary<string, object?>
-        {
-            ["threadId"] = request.ThreadId,
-            ["runId"] = request.RunId,
-            ["messages"] = request.Messages.Select(m => new Dictionary<string, object?>
-            {
-                ["id"] = m.Id,
-                ["role"] = m.Role,
-                ["content"] = m.Content
-            }).ToArray(),
-            ["forwardedProps"] = forwardedProps
-        };
-        if (request.Resume is not null)
-            payload["resume"] = request.Resume;
-
         using var httpReq = new HttpRequestMessage(HttpMethod.Post, endpointPath);
         if (!string.IsNullOrWhiteSpace(bearerToken))
             httpReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
         if (!string.IsNullOrWhiteSpace(request.ProtocolVersion))
             httpReq.Headers.TryAddWithoutValidation(AgUiProtocolConstants.ProtocolVersionHeader, request.ProtocolVersion);
         httpReq.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        httpReq.Content = new StringContent(JsonSerializer.Serialize(payload, CoreDigest.Json), Encoding.UTF8, "application/json");
+        httpReq.Content = new ByteArrayContent(Encode(request));
+        httpReq.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
 
         using var resp = await httpClient.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         var statusCode = (int)resp.StatusCode;
         var contentType = resp.Content.Headers.ContentType?.MediaType ?? string.Empty;
 
-        if (!resp.IsSuccessStatusCode || !contentType.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase))
+        if (statusCode != 200 || !string.Equals(contentType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
         {
+            // The desktop surface only needs a bounded error descriptor.
+            await resp.Content.LoadIntoBufferAsync(64 * 1024, ct).ConfigureAwait(false);
             var errBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             string? errCode = null;
             string? errMsg = null;
@@ -152,8 +167,15 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
         string? runErrorMessage = null;
         AgUiClientInterrupt? interrupt = null;
 
+        // R-69. HTTP success is not a terminal protocol receipt. Correlate both lifecycle
+        // events and reject late, reordered, conflicting, or truncated responses.
+        var terminal = false;
+        var invalid = false;
+        bool Matches(JsonElement e, string name, string expected) => e.TryGetProperty(name, out var field) &&
+            field.ValueKind == JsonValueKind.String && field.GetString() == expected;
         void ReduceFrame(AgUiSseFrame frame)
         {
+            if (terminal || invalid) { invalid = true; return; }
             rawFrames.Add(frame);
             if (!string.IsNullOrEmpty(frame.EventType))
                 eventTypes.Add(frame.EventType);
@@ -162,10 +184,20 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
             try
             {
                 using var doc = JsonDocument.Parse(frame.DataJson);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                    return;
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) { invalid = true; return; }
                 var root = doc.RootElement;
                 var evType = root.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+                var lifecycle = evType is "RUN_STARTED" or "RUN_FINISHED";
+                if (string.IsNullOrWhiteSpace(evType) ||
+                    (!runStarted && evType is not ("RUN_STARTED" or "RUN_ERROR")) ||
+                    (runStarted && evType == "RUN_STARTED") ||
+                    ((lifecycle || root.TryGetProperty("threadId", out _)) && !Matches(root, "threadId", request.ThreadId)) ||
+                    ((lifecycle || root.TryGetProperty("runId", out _)) && !Matches(root, "runId", request.RunId)))
+                {
+                    invalid = true;
+                    return;
+                }
+                terminal = evType is "RUN_FINISHED" or "RUN_ERROR";
                 switch (evType)
                 {
                     case "RUN_STARTED":
@@ -208,7 +240,7 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
                             {
                                 finishOutcome = outEl.TryGetProperty("type", out var otEl) && otEl.ValueKind == JsonValueKind.String
                                     ? otEl.GetString()
-                                    : "success";
+                                    : null;
                                 if (outEl.TryGetProperty("interrupts", out var outIvs) && outIvs.ValueKind == JsonValueKind.Array && outIvs.GetArrayLength() > 0)
                                     interrupt = ParseInterrupt(outIvs[0]);
                             }
@@ -238,25 +270,37 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
                         break;
                 }
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
-                // Ignore malformed JSON frames cleanly without crashing or taking side effects.
+                invalid = true;
             }
         }
 
         await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: false);
         var buf = new char[1024];
+        var chars = 0;
         while (true)
         {
             var read = await reader.ReadAsync(buf.AsMemory(), ct).ConfigureAwait(false);
             if (read == 0)
                 break;
+            chars += read;
+            if (chars > 4 * 1024 * 1024 || rawFrames.Count > 32768) { invalid = true; break; }
             foreach (var f in parser.Push(buf.AsSpan(0, read)))
                 ReduceFrame(f);
+            if (invalid) break;
         }
-        foreach (var f in parser.Flush())
-            ReduceFrame(f);
+        // SSE dispatch requires a complete event delimiter. A partial final line is not a receipt.
+        if (invalid || !terminal || (runErrorCode is null && finishOutcome is not ("success" or "cancelled" or "interrupt")))
+        {
+            finishOutcome = null;
+            runErrorCode = invalid ? "INVALID_AGUI_STREAM" : "INCOMPLETE_AGUI_STREAM";
+            runErrorMessage = "未能核实本次运行的结束回执。";
+            activities.Clear();
+            if (invalid) text.Clear();
+            interrupt = null;
+        }
 
         return new AgUiClientRunResult(
             HttpStatusCode: statusCode,

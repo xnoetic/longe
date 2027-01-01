@@ -218,16 +218,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (!trusted && operation=="memoryMaintain" && input.Input<MemoryMaintainInput>() is { Action:"consolidate" } request)
             return RunConsolidationAsync(request,CancellationToken.None).GetAwaiter().GetResult();
         // M17 (#404): External AG-UI network I/O runs strictly outside AgentDesk's sync lock.
-        if (trusted && operation=="externalAgUiSend")
-        {
-            var r=ExternalAgUiSend(input.Input<ExternalAgUiSendInput>());
-            return JsonSerializer.SerializeToElement(r,AgentJsonContext.GetStrictTypeInfo(r.GetType()));
-        }
-        if (trusted && operation=="externalAgUiStop")
-        {
-            var r=ExternalAgUiStop(input.Input<ExternalAgUiStopInput>());
-            return JsonSerializer.SerializeToElement(r,AgentJsonContext.GetStrictTypeInfo(r.GetType()));
-        }
+        if (trusted && operation is "externalAgUiSend" or "externalAgUiStop")
+            return ExternalAgUiHostAsync(operation, input, CancellationToken.None).GetAwaiter().GetResult();
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
@@ -1288,6 +1280,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             if (deskState==DeskState.Disposed) return ValueTask.CompletedTask;
             if (disposeTask!=null) return new ValueTask(disposeTask);
             deskState=DeskState.Draining;
+            externalAgUi.Close();
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             CancelAllColdReviews();
             foreach (var run in consolidations.Values.ToArray()) run.Revoke();

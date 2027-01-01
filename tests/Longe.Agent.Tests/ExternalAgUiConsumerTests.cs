@@ -100,13 +100,18 @@ public sealed class ExternalAgUiConsumerTests
             ctx.Response.OutputStream.Close();
         }
 
-        private static Task DefaultOkHandler(HttpListenerContext ctx, string body) =>
-            WriteSseAsync(ctx,
-                new { type = "RUN_STARTED", threadId = "t1", runId = "r1" },
+        private static Task DefaultOkHandler(HttpListenerContext ctx, string body)
+        {
+            using var doc = JsonDocument.Parse(body);
+            var threadId = doc.RootElement.GetProperty("threadId").GetString();
+            var runId = doc.RootElement.GetProperty("runId").GetString();
+            return WriteSseAsync(ctx,
+                new { type = "RUN_STARTED", threadId, runId },
                 new { type = "TEXT_MESSAGE_START", messageId = "m1", role = "assistant" },
                 new { type = "TEXT_MESSAGE_CONTENT", messageId = "m1", delta = "外部法务助手：条款二延后 15 天。" },
                 new { type = "TEXT_MESSAGE_END", messageId = "m1" },
-                new { type = "RUN_FINISHED", threadId = "t1", runId = "r1", outcome = new { type = "success" } });
+                new { type = "RUN_FINISHED", threadId, runId, outcome = new { type = "success" } });
+        }
 
         public async ValueTask DisposeAsync()
         {
@@ -217,7 +222,7 @@ public sealed class ExternalAgUiConsumerTests
         var digest = ExternalAgUiConsumer.DigestSelectedText(selectedText);
         var res = await consumer.SendAsync(new ExternalAgUiSendRequest(
             "ses-wb-1", "ext-legal", "run-ok-1", selectedText,
-            new ExternalAgUiHandoffConfirmation(true, true, "ext-legal", endpointUrl, digest)));
+            new ExternalAgUiHandoffConfirmation(true, true, "ext-legal", endpointUrl, digest), RemoteThreadId: "t1"));
 
         Assert.Equal("completed", res.Outcome);
         Assert.True(res.IsExternal);
@@ -242,6 +247,7 @@ public sealed class ExternalAgUiConsumerTests
         // Outbound request contained STRICTLY ONE user message == selectedText (zero history/memories/files)!
         var captured = Assert.Single(server.Captured);
         using var reqDoc = JsonDocument.Parse(captured.Body);
+        Assert.Equal("1.0", reqDoc.RootElement.GetProperty("protocolVersion").GetString());
         var msgs = reqDoc.RootElement.GetProperty("messages");
         Assert.Equal(1, msgs.GetArrayLength());
         Assert.Equal("user", msgs[0].GetProperty("role").GetString());
@@ -258,18 +264,24 @@ public sealed class ExternalAgUiConsumerTests
     {
         var remoteStopHit = 0;
         var streamStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var server = LoopbackAgUiServer.Start(async (ctx, _) =>
+        await using var server = LoopbackAgUiServer.Start(async (ctx, request) =>
         {
             if (ctx.Request.Url?.AbsolutePath.EndsWith("/stop", StringComparison.Ordinal) == true)
             {
                 Interlocked.Increment(ref remoteStopHit);
                 ctx.Response.StatusCode = 200;
+                var ids = ctx.Request.Url!.AbsolutePath.Split('/');
+                var ack = new { threadId = ids[2], runId = ids[3], stopped = true, status = "stopped" };
+                await ctx.Response.OutputStream.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(ack));
                 ctx.Response.OutputStream.Close();
                 return;
             }
             ctx.Response.StatusCode = 200;
             ctx.Response.ContentType = "text/event-stream; charset=utf-8";
-            var startFrame = Encoding.UTF8.GetBytes(AgUiSseParser.FormatEvent(JsonSerializer.Serialize(new { type = "RUN_STARTED", threadId = "t1", runId = "r1" })));
+            using var body = JsonDocument.Parse(request);
+            var threadId = body.RootElement.GetProperty("threadId").GetString();
+            var runId = body.RootElement.GetProperty("runId").GetString();
+            var startFrame = Encoding.UTF8.GetBytes(AgUiSseParser.FormatEvent(JsonSerializer.Serialize(new { type = "RUN_STARTED", threadId, runId })));
             await ctx.Response.OutputStream.WriteAsync(startFrame);
             await ctx.Response.OutputStream.FlushAsync();
             streamStarted.TrySetResult();
@@ -326,6 +338,43 @@ public sealed class ExternalAgUiConsumerTests
         Assert.Equal(countBeforeTimeout + 1, server.Captured.Count);
     }
 
+    [Theory]
+    [InlineData(202, "accepted")]
+    [InlineData(200, "idle")]
+    [InlineData(200, "run_mismatch")]
+    public async Task R69_StopAcknowledgementMustConfirmTheCurrentRun(int statusCode, string state)
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = LoopbackAgUiServer.Start(async (ctx, body) =>
+        {
+            if (ctx.Request.Url!.AbsolutePath.EndsWith("/stop", StringComparison.Ordinal))
+            {
+                ctx.Response.StatusCode = statusCode;
+                var reply = new { status = state, stopped = false, sessionId = "thread" };
+                await ctx.Response.OutputStream.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(reply));
+                ctx.Response.Close();
+                return;
+            }
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentType = "text/event-stream";
+            var start = new { type = "RUN_STARTED", runId = "run", threadId = "thread" };
+            await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(AgUiSseParser.FormatEvent(JsonSerializer.Serialize(start))));
+            await ctx.Response.OutputStream.FlushAsync();
+            started.TrySetResult();
+        });
+        var client = new ExternalAgUiConsumer();
+        var url = server.BaseUrl + "/ag-ui";
+        var stop = server.BaseUrl + "/runs/{threadId}/{runId}/stop";
+        client.RegisterEndpoint(new("peer", "合同", url, new(ProtocolVersion: "1.0", Cancel: true, StopEndpointPath: stop)), true);
+        var run = client.SendAsync(new("local", "peer", "run", "文字",
+            new(true, true, "peer", url, ExternalAgUiConsumer.DigestSelectedText("文字")), RemoteThreadId: "thread"));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var result = await client.StopRunAsync("local", "run", true);
+        Assert.True(result.LocalStopped);
+        Assert.False(result.RemoteStopConfirmed);
+        Assert.Equal("local_reception_stopped", (await run).StopStatus);
+    }
+
     [Fact]
     public async Task AgentDesk_EnforcesTrustedSurfaceBoundaryForExternalAgUiOperations()
     {
@@ -340,6 +389,9 @@ public sealed class ExternalAgUiConsumerTests
         Assert.False(DesktopOperationPolicy.TryMap("externalAgUiSend", trusted: false, out _, out _));
         Assert.False(DesktopOperationPolicy.TryMap("externalAgUiStop", trusted: false, out _, out _));
 
+        // The initial TestSession is a tutorial. Use an ordinary conversation for external handoff.
+        t.Id = Wire.Id();
+        t.Call("create", new { session = t.Id });
         // Trusted authority registers endpoint & performs per-turn confirmed send
         t.Call("externalAgUiRegister", new
         {
@@ -374,6 +426,44 @@ public sealed class ExternalAgUiConsumerTests
         Assert.Single(server.Captured);
     }
 
+    [Theory]
+    [InlineData("truncated")]
+    [InlineData("wrongStart")]
+    [InlineData("wrongEnd")]
+    [InlineData("duplicateEnd")]
+    [InlineData("lateContent")]
+    [InlineData("invalidOutcome")]
+    [InlineData("html")]
+    public async Task R69_FalseOrMissingTerminal_NeverCompletesOrResends(string mode)
+    {
+        await using var server = LoopbackAgUiServer.Start((ctx, _) =>
+        {
+            if (mode == "html")
+            {
+                ctx.Response.ContentType = "text/html";
+                ctx.Response.Close();
+                return Task.CompletedTask;
+            }
+            var events = new List<object> { new { type = "RUN_STARTED", threadId = mode == "wrongStart" ? "another" : "thread", runId = "run" } };
+            if (mode != "truncated") events.Add(new { type = "RUN_FINISHED", threadId = "thread", runId = mode == "wrongEnd" ? "late" : "run",
+                outcome = new { type = mode == "invalidOutcome" ? "bogus" : "success" } });
+            if (mode == "duplicateEnd") events.Add(events.Last());
+            if (mode == "lateContent") events.Add(new { type = "TEXT_MESSAGE_CONTENT", delta = "不应接受" });
+            return LoopbackAgUiServer.WriteSseAsync(ctx, events.ToArray());
+        });
+        var consumer = new ExternalAgUiConsumer();
+        var url = server.BaseUrl + "/ag-ui";
+        consumer.RegisterEndpoint(new("peer", "回环", url, new(ProtocolVersion: "1.0")), true);
+        var request = new ExternalAgUiSendRequest("ses", "peer", "run", "核对",
+            new(true, true, "peer", url, ExternalAgUiConsumer.DigestSelectedText("核对")), RemoteThreadId: "thread");
+        var result = await consumer.SendAsync(request);
+        Assert.Equal("error", result.Outcome);
+        Assert.False(result.AutoRetried);
+        Assert.Empty(result.Activities);
+        await Assert.ThrowsAsync<DeskError>(() => consumer.SendAsync(request));
+        Assert.Single(server.Captured);
+    }
+
     [Fact]
     public async Task BaiciActivity_MountsOnlyForTrustedLongeSource_AndFallsBackToPlainTextForUntrustedThirdParty()
     {
@@ -384,7 +474,7 @@ public sealed class ExternalAgUiConsumerTests
             createSurface = new
             {
                 surfaceId = "compare",
-                catalogId = AgUiBaiciContract.CanonicalCatalogId,
+                catalogId = "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
                 components = new object[]
                 {
                     new { id = "root", component = "Column", children = new[] { "t", "btn" } },
@@ -394,13 +484,19 @@ public sealed class ExternalAgUiConsumerTests
             }
         };
 
-        await using var server = LoopbackAgUiServer.Start((ctx, _) => LoopbackAgUiServer.WriteSseAsync(ctx,
-            new { type = "RUN_STARTED", threadId = "t1", runId = "r-baici" },
+        await using var server = LoopbackAgUiServer.Start((ctx, input) =>
+        {
+            using var doc = JsonDocument.Parse(input);
+            var threadId = doc.RootElement.GetProperty("threadId").GetString();
+            var runId = doc.RootElement.GetProperty("runId").GetString();
+            return LoopbackAgUiServer.WriteSseAsync(ctx,
+            new { type = "RUN_STARTED", threadId, runId },
             new { type = "TEXT_MESSAGE_START", messageId = "m1", role = "assistant" },
             new { type = "TEXT_MESSAGE_CONTENT", messageId = "m1", delta = "套餐对比文字回退：B 每月 89 元，含 80 GB 流量。" },
             new { type = "TEXT_MESSAGE_END", messageId = "m1" },
             new { type = "ACTIVITY_SNAPSHOT", messageId = "baici:r-baici", activityType = AgUiBaiciContract.ActivityType, content = baiciPayload },
-            new { type = "RUN_FINISHED", threadId = "t1", runId = "r-baici", outcome = new { type = "success" } }));
+            new { type = "RUN_FINISHED", threadId, runId, outcome = new { type = "success" } });
+        });
 
         var consumer = new ExternalAgUiConsumer();
         var url = $"{server.BaseUrl}/ag-ui";
@@ -415,6 +511,7 @@ public sealed class ExternalAgUiConsumerTests
             new ExternalAgUiHandoffConfirmation(true, true, "ext-untrusted", url, digest)));
         Assert.Equal("completed", untrustedRes.Outcome);
         Assert.Contains("套餐对比文字回退", untrustedRes.TextContent);
+        Assert.Empty(untrustedRes.Activities);
         Assert.Empty(untrustedRes.ValidatedBaiciCards!);
         Assert.Contains("BAICI_UNTRUSTED_SOURCE", untrustedRes.RejectedBaiciReasons!);
 

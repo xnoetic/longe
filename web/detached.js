@@ -436,7 +436,7 @@ export async function startDetachedWindow({
       task: s.task,
       pageName: view.appName + ' · 独立窗口',
       snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: view.objectId, after }),
-      call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
+      call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : method === 'externalAgUiList' ? 'service' : 'authority', method, args)
     })
     if (phase === 'active') {
       if (ok) changes.postMessage('sessions')
@@ -597,7 +597,7 @@ export async function startDetachedWindow({
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
           if ((!valid && op !== 'taskBoardAuth') || document.querySelector('dialog[open]') ||
-              !['taskBoardAuth', 'materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
+              !['externalAgUi', 'taskBoardAuth', 'materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -621,7 +621,7 @@ export async function startDetachedWindow({
               snapshot: op === 'taskBoardAuth'
                 ? () => serviceCall('service', 'taskBoard', { action: 'snapshot' })
                 : (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
-              call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
+              call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : method === 'externalAgUiList' ? 'service' : 'authority', method, args)
             })
             if (phase === 'active' && !['export', 'material', 'file'].includes(op)) changes.postMessage('sessions')
             reply({ value })

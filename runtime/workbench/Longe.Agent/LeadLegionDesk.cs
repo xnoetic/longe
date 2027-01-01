@@ -48,10 +48,10 @@ internal sealed record LegionAdoptInput(
     string AdoptionState);
 
 internal sealed record LeadStateView(string Session, string[] Tools, LeadPreGrant? PreGrant, bool Stopped,
-    LeadGroupedSummary Grouped, LeadChildRef[] Children);
+    LeadGroupedSummary Grouped, LeadChildRef[] Children, LeadProgressActivity? Progress);
 internal sealed record LeadConfigureReply(string Id, LeadPreGrant PreGrant, string[] Tools);
 internal sealed record LeadDispatchReply(bool Accepted, string Code, LeadChildRef Child, LeadGroupedSummary Grouped);
-internal sealed record LeadStopReply(LeadCascadeReceipt Receipt, LeadGroupedSummary Grouped);
+internal sealed record LeadStopReply(LeadCascadeReceipt Receipt, LeadGroupedSummary Grouped, LeadProgressActivity? Progress);
 internal sealed record LegionStateView(string Session, string RoleBoundaryNote, LegionJournalEvent? Config,
     LegionSettlementReport[] Reports, bool Verifying);
 internal sealed record LegionVerifyReply(string RunId, bool Verifying);
@@ -112,7 +112,7 @@ public sealed partial class AgentDesk
         var svc = GetOrCreateLead(s.Id);
         var summary = svc.BuildGroupedSummary();
         return new LeadStateView(s.Id, LeadToolCatalog.AllowedNames, svc.PreGrant, svc.IsStopped,
-            summary, svc.ListChildren());
+            summary, svc.ListChildren(), LeadAgUiProgressProjection.Current(s, svc));
     }
 
     private object LeadConfigure(LeadConfigureInput input)
@@ -193,7 +193,7 @@ public sealed partial class AgentDesk
                 CascadeCancelled: receipt.CascadeCancelled,
                 RetractedApprovalIds: receipt.RetractedApprovalIds,
                 ReapedProcessCount: receipt.ReapedProcessIds.Length)));
-        return new LeadStopReply(receipt, svc.BuildGroupedSummary());
+        return new LeadStopReply(receipt, svc.BuildGroupedSummary(), LeadAgUiProgressProjection.Current(s, svc, receipt));
     }
 
     // CR-35. Share only confirmed project configuration, never another session's run receipts.

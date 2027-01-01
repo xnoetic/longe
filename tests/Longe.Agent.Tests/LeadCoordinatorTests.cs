@@ -333,5 +333,13 @@ public sealed class LeadCoordinatorTests : IDisposable
         Assert.Single(state.GetProperty("children").EnumerateArray());
         var stopRes = (JsonElement)desk.Invoke("leadStop", JsonSerializer.SerializeToElement(new { session = sessionId, trigger = "watchdog_halt", reason = "STALL" }, TestWire.Json), true);
         Assert.Single(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray());
+        var snapshot = stopRes.GetProperty("progress");
+        Assert.Equal(sessionId, snapshot.GetProperty("threadId").GetString());
+        Assert.Equal("longe.subagent.progress.v1", snapshot.GetProperty("activityType").GetString());
+        var child = Assert.Single(snapshot.GetProperty("items").EnumerateArray());
+        Assert.Equal(snapshot.GetProperty("runId").GetString(), child.GetProperty("runId").GetString());
+        Assert.Equal("CascadeCancelled", child.GetProperty("status").GetString());
+        Assert.Equal(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled")[0].GetString(),
+            child.GetProperty("subagentRunId").GetString());
     }
 }
