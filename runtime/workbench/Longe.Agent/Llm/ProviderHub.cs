@@ -1316,6 +1316,10 @@ internal sealed class ProviderHub : IAsyncDisposable
             try
             {
                 Task<HttpResponseMessage> dispatch;
+                // R-11. A compatibility retry never passes through AgentDesk.BeginAsync again.
+                // Check the library outside the provider lock and never hold its lock across HTTP.
+                if (turn.SkillDataLink is { } expected && app.LibrarySource?.Current()!=expected)
+                    throw new DeskError("REVOKED");
                 lock (gate)
                 {
                     if (retry>0) RequireFallbackRetry();

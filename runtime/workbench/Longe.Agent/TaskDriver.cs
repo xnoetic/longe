@@ -157,7 +157,7 @@ public sealed partial class AgentDesk
         internal bool ProposedSkill;
         internal SkillReviewIntent? ReviewIntent { get; init; }
         internal SkillReviewSession? Review;
-        internal LocalSkillTools.SkillReviewArgs? ImprovementTarget;
+        internal SkillReviewFinding? ImprovementTarget { get; init; }
         internal int TurnCalendarReminderProposals;
         // D-108, R-9 (#273): spans the entire task including post-#64 checkpoint continuation and Full access mode.
         internal readonly Longe.Agent.Core.RepeatedCallGuard RepeatedCalls=
@@ -223,8 +223,7 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null);
-            if (ReviewIntent!=null) baseText+="\n"+ReviewIntent.Guide;
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent);
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
         }
@@ -239,20 +238,12 @@ public sealed partial class AgentDesk
             var receipt=SkillCatalog.Instruction(Skill,record:true);
             return sent.Contains(section,StringComparison.Ordinal) ? sent.Replace(section,receipt,StringComparison.Ordinal) : receipt;
         }
-        private string[] AvailableTools()
-        {
-            var available=Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null);
-            // Keep ordinary conversations free of the report schema. A review can't run commands or change files.
-            if (ReviewIntent==null) return available.Where(t=>t is not (LocalSkillTools.Review or LocalSkillTools.Publish)).ToArray();
-            var finish=ImprovementTarget==null ? LocalSkillTools.Publish : LocalSkillTools.Propose;
-            return available.Where(t=>t is LocalSkillTools.Review or LocalSkillTools.Read || t==finish).ToArray();
-        }
         private Turn BuildTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            AvailableTools(),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources);
 
         // R-40. Only the tools of the move the program allows this round.
@@ -746,6 +737,15 @@ public sealed partial class AgentDesk
                                 continue;
                             }
                         }
+                        // Skills R-13. A text claim alone cannot complete a requested report or draft.
+                        if (job.ReviewIntent!=null && (job.ImprovementTarget==null ? job.Review?.Published!=true : !job.ProposedSkill))
+                        {
+                            var detail=job.ImprovementTarget==null ? "未生成审查报告。请检查技能库连接后重新审查。" :
+                                job.Review==null ? "未能核对原技能。请重新审查后再改进。" : "未生成改进草稿。请核对原技能后重试。";
+                            binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Failed);
+                            Move(job,JobSignal.Fail,"failed",detail,"SKILL_REVIEW_INCOMPLETE",detail:detail);
+                            return;
+                        }
                         // R-3, T-94, #277 Tier A. Mark normal tool-less answers that announced a next step
                         // without calling any tool; never trigger automatic follow-up requests.
                         string? answerCode=unresolved ? "NEEDS_INPUT" : null;
@@ -1068,7 +1068,7 @@ public sealed partial class AgentDesk
     private RuntimeCapabilitySnapshot RefreshSnapshot(Job job)=>
         ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
-            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null);
+            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent);
 
     private bool ApplyHandover(Job job)
     {
@@ -1419,6 +1419,7 @@ public sealed partial class AgentDesk
                         {
                             CacheRetryWatermark=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(
                                 prior,job.MemoryProjection?.HighestInjectedSensitivity ?? prior),
+                            SkillDataLink=job.HasSkillData ? job.SkillLink : null,
                             OnResponseIds=OnResponseIds,
                             EffectiveMaxTokens=job.Snapshot.DynamicOutputCeiling ? budget.EffectiveMaxTokens : null
                         };

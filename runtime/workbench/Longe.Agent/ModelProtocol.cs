@@ -27,6 +27,9 @@ internal sealed record Turn(string Session,string Task,string Step,Stage Stage,s
     // R-9. Transport-only authorization for the optional cache_control retry. Never model input or history.
     [System.Text.Json.Serialization.JsonIgnore]
     internal Longe.Agent.Core.Ports.SensitivityLevel? CacheRetryWatermark { get; init; }
+    // Skills R-11. Recheck the same local read consent on each physical send, including compatibility retries.
+    [JsonIgnore]
+    internal LibraryLink? SkillDataLink { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal int? CurrentInputStart { get; init; }
     // R-8, R-12, D-112 (#302). Transport-only per-attempt sink populated immediately on HTTP response
@@ -98,9 +101,12 @@ internal static class Contracts
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
         ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false,
         bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false,SkillReviewIntent? review=null)
     {
-        string[] raw=[
+        // R-13. Admission, metering, the journal and the actual request all use the same tool set.
+        var skills=executor=="longe" && dialogue && method==null && stage==Stage.Answer && localSkillTools;
+        string[] raw=review!=null ? skills ? [LocalSkillTools.Review,LocalSkillTools.Read,
+            review.Report==null ? LocalSkillTools.Publish : LocalSkillTools.Propose] : [] : [
             ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.ToolName) ? new[]{ResourceGrantPolicy.ToolName} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.SearchToolName) ? new[]{ResourceGrantPolicy.SearchToolName} : Array.Empty<string>(),
@@ -118,8 +124,7 @@ internal static class Contracts
             } : Array.Empty<string>(),
             ..executor=="longe" && dialogue && calendarReminderTool ? new[]{CalendarTools.ProposeReminder} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && calendarJournalTool ? new[]{CalendarTools.SearchJournal} : Array.Empty<string>(),
-            ..executor=="longe" && dialogue && method==null && stage==Stage.Answer && localSkillTools
-                ? new[]{LocalSkillTools.List,LocalSkillTools.Read,LocalSkillTools.Propose,LocalSkillTools.Review,LocalSkillTools.Publish} : Array.Empty<string>(),
+            ..skills ? new[]{LocalSkillTools.List,LocalSkillTools.Read,LocalSkillTools.Propose} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && webTools && method==null ? new[]{WebTools.Search,WebTools.Fetch} : Array.Empty<string>(),
@@ -138,8 +143,9 @@ internal static class Contracts
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
         bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe",
         ProjectPlanRecord? activePlan=null,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false,SkillReviewIntent? review=null)
     {
+        if (review!=null) return Policy+"\n"+review.Guide;
         var mode=stage switch
         {
             Stage.Answer when project!=null=>"回答问题，或完成用户这次交代的事。",

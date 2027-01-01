@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { press } from './apps-harness.mjs'
-import { app, row, button, entry, loopbackModel, management, openApp, say, shot } from './workbench-harness.mjs'
+import { app, row, button, choose, entry, loopbackModel, management, models, openApp, say, shot } from './workbench-harness.mjs'
 
 // Skills S-8, A-29 / A-30. Real signed applications, real Host, synthetic HOME and a local model.
 async function setup(t,seed) {
@@ -95,7 +95,7 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
   const original = '---\nname: meeting-notes\ndescription: 汇总会议。\n---\n# 整理会议\n'+
     '只列原文中有依据的结论。\n'.repeat(3)
   let source
-  const {page,desk} = await setup(t,home => {
+  const {page,desk,errors,outside} = await setup(t,home => {
     const directory = join(home,'.claude','skills','meeting-notes')
     mkdirSync(directory,{recursive:true})
     source = join(directory,'SKILL.md')
@@ -107,13 +107,68 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
     summary:'同一条要求写了三次。',findings:[{ref:1,action:'improve',reason:'核对原文的要求重复。',suggestion:'只保留一次。'}]
   }]]
   await model.connect(page)
+  // A-32. An available model is not a selection. No local data is sent until the user chooses one.
+  await press(page,button(desk,'审查本机技能'))
+  await models(page).waitFor()
+  assert.equal(model.bodies.length,0)
+  await choose(page,'回环模型')
+  await models(page).waitFor({state:'hidden'})
+  await desk.locator('#label').filter({hasText:'回环模型'}).waitFor()
+  const input = desk.locator('#input')
+  await input.fill('这段草稿不能随审查发送')
+  await press(page,button(desk,'审查本机技能'))
+  await desk.locator('#banner').filter({hasText:'已为你保留'}).waitFor()
+  assert.equal(await input.inputValue(),'这段草稿不能随审查发送')
+  assert.equal(model.bodies.length,0)
+  await desk.locator('#hideError').click()
+  await input.fill('')
   await press(page,button(desk,'审查本机技能'))
   const report = desk.locator('[data-kind="skillReviewed"]')
   await report.getByText('meeting-notes',{exact:true}).waitFor()
+  await report.locator('.reviewImprove:enabled').waitFor()
+  await shot(page,'skill-review')
   assert.match(await report.innerText(),/已读完正文 1 份/)
   assert.equal(await report.getByRole('link').getAttribute('href'),'longe://app/ai.longe.skills')
   await press(page,button(report,'建议改进 1'))
+  assert.equal(await button(report,'建议改进 1').getAttribute('aria-pressed'),'true')
+  assert.equal(await report.locator('li:visible').count(),1)
   await press(page,button(report,'去技能库查看'))
-  await app(page).locator('#sheet h2').filter({hasText:'meeting-notes'}).waitFor()
+  const library = app(page)
+  await library.locator('#sheet h2').filter({hasText:'meeting-notes'}).waitFor()
   assert.equal(readFileSync(source,'utf8'),original)
+  const count = Number(await library.locator('#count').innerText())
+  const back = async () => {
+    await management(page)
+    await button(row(page),'打开').click()
+    await report.locator('.reviewImprove:enabled').waitFor()
+  }
+  await back()
+  const markdown = original.replace('meeting-notes','concise-notes').replace(/(只列.*\n){3}/,'只列原文中有依据的结论。\n')
+  model.tools.steps = [['review_local_skills',{}],['read_local_skill',{ref:1}],['propose_skill',{markdown}]]
+  await press(page,button(report,'帮我改进'))
+  const proposal = desk.locator('[data-kind="skillProposed"]')
+  await button(proposal,'查看并导入').waitFor()
+  assert.equal(await proposal.locator('pre').textContent(),markdown)
+  await press(page,button(proposal,'查看并导入'))
+  const confirm = button(library,'导入到工作台')
+  await confirm.waitFor()
+  assert.equal(Number(await library.locator('#count').innerText()),count)
+  await press(page,confirm)
+  await library.locator('#count').filter({hasText:new RegExp('^'+(count+1)+'$')}).waitFor()
+  assert.equal(readFileSync(source,'utf8'),original)
+
+  // A-34. Neither a same-name copy nor a new version can stand in for the reported original.
+  await back()
+  const copy = join(source,'..','..','copy')
+  mkdirSync(copy)
+  writeFileSync(join(copy,'SKILL.md'),original)
+  writeFileSync(source,original+'已改过。\n')
+  await press(page,button(report,'去技能库查看'))
+  await library.locator('#note').filter({hasText:'报告中的技能已改变或找不到了'}).waitFor()
+  assert.equal(await library.locator('#sheet h2').count(),0)
+  await back()
+  await press(page,report.getByRole('link'))
+  await page.locator('#surface .appPane:not([hidden]) iframe[title="技能库"]').waitFor()
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
 })

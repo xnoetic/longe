@@ -187,24 +187,61 @@ internal sealed partial class SkillShelf
         if (from == 0) found = await lookout.DiscoverAsync(stop);
         var (seen,state) = (found,await KeptAsync(stop));
         var names = await NamesAsync(state,stop);
-        var (skills,next) = await PageAsync(seen.Skills,from,skill =>
+        var checkedLocations = CheckedLocations(seen);
+        var inventory = InventoryId(seen);
+        List<object>? issues = null;
+        if (from == 0)
         {
+            issues = [];
+            var issueRoom = 20 * 1024;
+            foreach (var i in seen.Issues.Take(Listed))
+            {
+                var issue = new { place=Shown(i.Location),kind=i.Kind.ToString().ToLowerInvariant() };
+                issueRoom -= JsonSize(issue) + 1;
+                if (issueRoom < 0) break;
+                issues.Add(issue);
+            }
+        }
+
+        // R-9. A single skill can have hundreds of aliases. Count locations, not rows, so even
+        // that skill can span pages. Adjacent fragments retain the same source and document id.
+        var skills = new List<object>();
+        var (at,room) = (0,RowRoom);
+        foreach (var skill in seen.Skills)
+        {
+            var first = Math.Max(0,from - at);
+            if (first >= skill.Installations.Count) { at += skill.Installations.Count; continue; }
+            at += first;
             var name = skill.Declared ?? skill.Name;
             var known = Known(state,skill.Location);
-            return ValueTask.FromResult<object?>(new
+            var places = new List<string>();
+            var installations = new List<object>();
+            var row = new
             {
-                source=skill.Location,id=skill.Identity,documentDigest=skill.DocumentDigest,name,description=Short(skill.Description),known,
+                source=skill.Location,id=skill.Identity,documentDigest=skill.DocumentDigest,
+                name=name.Length <= 256 ? name : Short(name,256),description=Short(skill.Description),known,
                 taken=known == null && Taken(names,name,null) is var (code,_) ? code : null,
-                tools=skill.Installations.Select(i => i.Provider).Distinct().ToArray(),
-                places=skill.Installations.Select(i => Shown(i.Location)).Distinct().ToArray(),
-                installations=skill.Installations.Select(i => InstallationRow(skill,i)).ToArray()
-            });
-        });
-        return new
-        {
-            skills,next,
-            issues=from > 0 ? null : seen.Issues.Take(Listed).Select(i => new { place=Shown(i.Location),kind=i.Kind.ToString().ToLowerInvariant() }).ToArray()
-        };
+                tools=skill.Installations.Select(i => i.Provider).Distinct().ToArray(),places,installations
+            };
+            room -= JsonSize(row) + 1;
+            for (var i = first; i < skill.Installations.Count; i++)
+            {
+                var entry = skill.Installations[i];
+                var place = Shown(entry.Location);
+                var location = InstallationRow(skill,entry,checkedLocations);
+                room -= JsonSize(location) + JsonSize(place) + 2;
+                if (room < 0)
+                {
+                    if (skills.Count == 0) throw new Refusal("size");
+                    return new { skills,next=at,issues,inventory };
+                }
+                if (i == first) skills.Add(row);
+                places.Add(place);
+                installations.Add(location);
+                at++;
+            }
+        }
+        return new { skills,issues,inventory };
     }
 
     private async Task<object> LookAsync(string typed, CancellationToken stop)
@@ -427,6 +464,8 @@ internal sealed partial class SkillShelf
 
     private static JsonElement Answer(object value) => JsonSerializer.SerializeToElement(value,value.GetType(),Json);
 
+    private static int JsonSize(object value) => JsonSerializer.SerializeToUtf8Bytes(value,value.GetType(),Json).Length;
+
     /// <summary>Rows from here on, as many as fit, and where to go on. Null rows are left out.</summary>
     private static async Task<(object[] Rows,int? Next)> PageAsync<T>(IReadOnlyList<T> items, int from, Func<T,ValueTask<object?>> show)
     {
@@ -434,7 +473,7 @@ internal sealed partial class SkillShelf
         for (var i = from; i < items.Count; i++)
         {
             if (await show(items[i]) is not { } row) continue;
-            room -= JsonSerializer.SerializeToUtf8Bytes(row,row.GetType(),Json).Length + 1;
+            room -= JsonSize(row) + 1;
             if (room < 0 && rows.Count > 0) return ([..rows],i);
             rows.Add(row);
         }

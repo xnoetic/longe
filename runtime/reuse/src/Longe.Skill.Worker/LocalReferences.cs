@@ -7,6 +7,21 @@ namespace Longe.Skill.Worker;
 
 internal sealed partial class SkillShelf
 {
+    // R-13. Offsets are meaningful only within one ordered inventory. Include aliases so
+    // another window moving a copy cannot silently change a later page's provenance.
+    private static string InventoryId(SkillDiscoverySnapshot snapshot)
+    {
+        var rows = new StringBuilder();
+        foreach (var skill in snapshot.Skills)
+        {
+            rows.Append(skill.Identity).Append(skill.DocumentDigest);
+            foreach (var installation in skill.Installations)
+                rows.Append(installation.Provider).Append('\0').Append(installation.Location).Append('\0');
+            rows.Append('\0');
+        }
+        return Stamp(rows.ToString());
+    }
+
     // R-11. Resolve only entries in the current user-level catalogue. An app page or a
     // model never supplies a file name. Never pass a physical location across this wire.
     private async Task<object> LocalListAsync(int from, CancellationToken stop)
@@ -25,7 +40,7 @@ internal sealed partial class SkillShelf
                 estimatedTokens=review.EstimatedTokens,repeatedTokens=review.RepeatedTokens,signals
             });
         });
-        return new { skills,next,partial=snapshot.Issues.Count != 0 };
+        return new { skills,next,partial=snapshot.Issues.Count != 0,inventory=InventoryId(snapshot) };
     }
 
     private async Task<object> LocalReadAsync(string id, string digest, int from, CancellationToken stop)

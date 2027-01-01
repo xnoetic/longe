@@ -5,7 +5,9 @@ const effortNames={off:'关闭',minimal:'极低',low:'低',medium:'中',high:'�
 let preferredModel=null
 const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决定',completed:'已完成',failed:'执行中断',
   stopped:'已终止',stopping:'正在停止',interrupted:'上次执行已中断',declined:'未采纳'}
-const causes={SKILL_REVIEW_UNAVAILABLE:'请使用支持工具调用的 Longe Agent 模型，确认已授权并连接技能库。',NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
+const causes={SKILL_REVIEW_UNAVAILABLE:'请使用支持工具调用的 Longe Agent 模型，确认已授权并连接技能库。',
+  SKILL_REVIEW_INCOMPLETE:'模型没有提交审查报告或改进草稿。请重新审查，或换一个支持工具调用的模型再试。',
+  NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
   CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
   LIMIT:'内容超出可用范围。',NO_EDITOR:'当前无法写入目标文档。',DENIED:'当前操作未获授权或会话状态已变化，请核对项目目录与权限后再试。',
   OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在输入框旁重新选择模型，确认发送范围。',NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源或另选模型。',SUSPENDED:'这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
@@ -84,7 +86,7 @@ const noteLabels={accepted:'你',steerAccepted:'补充消息',answer:'Longe Agen
   projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见',
   projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见',
   memorySaved:'个人记忆',memoryProposed:'建议记住',memoryNotice:'记忆提示',
-  calendarReminderProposed:'日历提醒提议',skillProposed:'技能草稿',
+  calendarReminderProposed:'日历提醒提议',skillProposed:'技能草稿',skillReviewed:'本机技能审查报告',
   resourceWriteGrant:'外部写入授权',resourceWriteRevoked:'已撤回外部写入授权',resourceWriteProposed:'外部写入差异卡'}
 const stepLabels={accepted:'任务与来源',steerAccepted:'插话已排队',steerDelivered:'插话已送达',steerNotDelivered:'插话未送达',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
@@ -98,13 +100,13 @@ const stepLabels={accepted:'任务与来源',steerAccepted:'插话已排队',ste
   coldReviewIntent:'独立冷复核请求',coldReviewRead:'冷复核外发读取',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断',coldReviewTriage:'冷复核消项',
   normsCheckupIntent:'规范冷体检请求',normsCheckupResult:'规范冷体检结果',normsCheckupFailed:'规范冷体检中断',
   memorySaved:'个人记忆直存',memoryProposed:'提交建议记住',memoryNotice:'记忆水位提示',
-  calendarReminderProposed:'提议日历提醒',skillProposed:'提议导入技能',
+  calendarReminderProposed:'提议日历提醒',skillProposed:'提议导入技能',skillReviewed:'本机技能审查报告',
   pinned_memory_snapshot:'置顶记忆快照',memory_recall_snapshot:'动态召回快照',
   resourceWriteGrant:'授予外部写入提议权',resourceWriteRevoked:'撤回外部写入授权',resourceWriteProposed:'提交外部写入差异卡',
   resourceWriteAccepted:'用户接受外部写入',resourceWriteApplied:'外部写入已落盘',resourceWriteRejected:'用户拒绝外部写入',
   resourceWriteVoided:'外部写入差异卡已作废',resourceWriteUnknown:'外部写入结果不明',resourceWriteReconciled:'外部写入核对最新摘要'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
-const msg=e=>e?.message==='IMAGE_DIMENSION_LIMIT'&&typeof e.detail==='string'&&e.detail?e.detail:
+const msg=e=>['IMAGE_DIMENSION_LIMIT','SKILL_REVIEW_INCOMPLETE'].includes(e?.message)&&typeof e.detail==='string'&&e.detail?e.detail:
   causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
 function node(name,text,cls){
   const n=document.createElement(name)
@@ -962,6 +964,12 @@ async function send({skillReview=null,expectedText,owner}={}){
       if(attemptedKey){
         ledger.reconcilePendingFailure(attemptedKey,e?.message||'refused')
         removePendingSend(attemptedKey)
+        // Skills A-32. Never leave a refused one-click request as an ordinary send. Do
+        // not clear a user's later edit or a request whose receipt is still outstanding.
+        if(skillReview&&owner===session&&!aborted&&!dirty&&!conflict&&input.value===expectedText){
+          input.value=''
+          queueSave()
+        }
       }
       if(e?.message==='MATERIAL_CHANGED'&&typeof e.detail==='string'){
         const split=e.detail.indexOf(':')

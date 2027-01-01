@@ -169,6 +169,80 @@ public sealed partial class SkillLibraryTests
         Assert.Equal(before,Everything(source));
     }
 
+    [Fact]
+    public async Task A26_Deleting_a_source_requires_an_exhaustive_scan_of_other_installations()
+    {
+        var source = Put(".agents/skills/weekly");
+        var (id,digest) = await Inspect(source);
+        // A new alias appears later than a root at which the discovery budget runs out.
+        var crowded = Directory.CreateDirectory(Path.Combine(User,".claude/skills"));
+        for (var index = 0; index < 4096; index++) File.WriteAllText(Path.Combine(crowded.FullName,index + ".txt"),"");
+        var alias = Path.Combine(User,".cursor");
+        Directory.CreateSymbolicLink(alias,Path.Combine(User,".agents"));
+        var page = await Own("scan",new { from=0 });
+        Assert.Contains(page.GetProperty("issues").EnumerateArray(),issue => Said(issue,"kind") == "limit");
+        var item = Assert.Single(page.GetProperty("skills").EnumerateArray());
+        var location = Assert.Single(item.GetProperty("installations").EnumerateArray());
+        Assert.False(location.GetProperty("removable").GetBoolean());
+        Assert.NotNull(Said(await Own("uninstall",new { id,digest }),"refused"));
+        Assert.True(File.Exists(Path.Combine(alias,"skills/weekly/SKILL.md")));
+        Assert.Empty((await Locations()).GetProperty("deleted").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task A26_All_aliases_in_one_root_remain_visible_and_read_only_across_pages()
+    {
+        var source = Put(".claude/skills/weekly");
+        var (id,digest) = await Inspect(source);
+        var root = Path.GetDirectoryName(source)!;
+        var names = new HashSet<string> { "~/.claude/skills/weekly" };
+        for (var index = 0; index < 240; index++)
+        {
+            var name = "copy-" + new string('x',90) + index;
+            Directory.CreateSymbolicLink(Path.Combine(root,name),source);
+            names.Add("~/.claude/skills/" + name);
+        }
+        Put(".claude/skills/zzz","另一份");
+        var other = 0;
+        for (int? from = 0; from != null;)
+        {
+            var page = await Own("scan",new { from });
+            Assert.True(System.Text.Encoding.UTF8.GetByteCount(page.GetRawText()) <= 64 * 1024);
+            foreach (var row in page.GetProperty("skills").EnumerateArray())
+            {
+                if (Said(row,"name") == "另一份") { other++; continue; }
+                foreach (var item in row.GetProperty("installations").EnumerateArray())
+                {
+                    Assert.True(names.Remove(Said(item,"place")!));
+                    Assert.False(item.GetProperty("removable").GetBoolean());
+                }
+            }
+            from = page.TryGetProperty("next",out var next) ? next.GetInt32() : null;
+        }
+        Assert.Empty(names);
+        Assert.Equal(1,other);
+        Assert.Equal("link",Said(await Own("uninstall",new { id,digest }),"refused"));
+        Assert.True(Directory.Exists(source));
+    }
+
+    [Theory]
+    [InlineData(".gemini/skills")]
+    [InlineData(".gemini/skills/team")]
+    public async Task A26_Restoring_into_a_new_ancestor_skill_preserves_both_skills(string ancestor)
+    {
+        var path = Put(".gemini/skills/team/weekly");
+        var (id,digest) = await DeleteAt(path);
+        var document = Path.Combine(User,ancestor,"SKILL.md");
+        File.WriteAllText(document,"A new skill");
+        Assert.Equal("occupied",Said(await Own("reinstall",new { id,digest }),"refused"));
+        Assert.False(Directory.Exists(path));
+        Assert.Equal("A new skill",File.ReadAllText(document));
+        Assert.Equal(id,Said(Assert.Single((await Locations()).GetProperty("deleted").EnumerateArray()),"id"));
+        File.Delete(document);
+        Assert.Null(Said(await Own("reinstall",new { id,digest }),"refused"));
+        Assert.Equal(digest,(await Inspect(path)).digest);
+    }
+
     [Theory]
     [InlineData("receipt")]
     [InlineData("content")]

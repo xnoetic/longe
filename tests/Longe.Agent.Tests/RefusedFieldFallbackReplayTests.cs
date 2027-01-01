@@ -110,6 +110,43 @@ public sealed class RefusedFieldFallbackReplayTests
         AnthropicEvent("message_delta", new { type = "message_delta", delta = new { stop_reason = "end_turn" }, usage = new { output_tokens = 4 } }) +
         AnthropicEvent("message_stop", new { type = "message_stop" });
 
+    // Skills R-11, A-31. A compatibility fallback sends the same skill data again without a new Agent step.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A31_CompatibilityRetryRechecksTheSkillLink(bool reconnect)
+    {
+        var library = new LocalSkillToolsTests.Library();
+        await using var gw = new StrictGateway((path, root) =>
+        {
+            if (!root.GetProperty("messages").EnumerateArray().Any(m => m.GetProperty("role").GetString() == "tool"))
+            {
+                var call = new { index = 0, id = "list", type = "function", function = new { name = "list_local_skills", arguments = "{}" } };
+                return (200, "text/event-stream", SseData(new {
+                    choices = new[] { new { index = 0, delta = new { tool_calls = new[] { call } }, finish_reason = "tool_calls" } }
+                }) + "data: [DONE]\n\n");
+            }
+            if (!root.TryGetProperty("stream_options", out _)) return (200, "text/event-stream", ChatOkStream());
+            if (reconnect) library.Connected = library.Connected! with { Serial = 4 };
+            return (400, "application/json", """{"error":{"message":"Unsupported parameter: 'stream_options'"}}""");
+        });
+        await using var t = new TestSession(library: library);
+        await t.Desk.DisposeAsync();
+        t.Desk = new AgentDesk(t.App, [new PracticeModel()], directory: new ProviderHub(t.App, _ => new FixtureSecret()));
+        t.Call("provider", new { action = "save", route = "gw", profile = new {
+            kind = "openai-compatible", baseURL = gw.Base + "v1", models = new[] { new { id = "m1" } }
+        } }, true);
+        t.Id = Wire.Id();
+        t.Call("create", new { session = t.Id });
+        t.Route("gw/m1", [], true);
+        t.Send("列出本机技能");
+        var end = await t.Wait();
+        Assert.Single(library.Requests);
+        Assert.Equal(reconnect ? 2 : 3, gw.Seen.Count);
+        Assert.Equal(reconnect ? "failed" : "completed", end.GetProperty("phase").GetString());
+        if (reconnect) Assert.Equal("REVOKED", Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
+    }
+
     [Fact]
     public async Task StrictGatewayRefusesStreamOptions_AutoDropsRemembersMarksUnreported_AndKeepsR8AndHealthClean()
     {

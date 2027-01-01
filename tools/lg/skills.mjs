@@ -58,7 +58,17 @@ export function skillsSeed() {
       more?.(join(folder,sample),join(folder,'outside'))
       samples.push({ sample,folder:join(folder,sample),import:false,says })
     }
-    return { folder,samples,
+    // S-7 to S-9. An isolated profile for local review, plus a draft that can be compared
+    // with both originals. No application, global directory, or remote model is touched.
+    const home = join(folder,'review-home')
+    const notes = skill('meeting-notes','汇总会议。','# 整理会议\n' + '只列原文中有依据的结论。\n'.repeat(3))
+    const sources = ['.claude','.codex'].map(agent => {
+      const file = join('review-home',agent,'skills','meeting-notes','SKILL.md')
+      put(file,notes)
+      return join(folder,file)
+    })
+    put('concise-notes/SKILL.md',skill('concise-notes','汇总会议。','# 整理会议\n只列原文中有依据的结论。'))
+    return { folder,samples,review:{ home,sources,draft:join(folder,'concise-notes') },
       update:{ of:join(folder,'weekly-report'),with:join(folder,'weekly-report-1.1'),says:'加 2 行，删 2 行' },installed:0 }
   } catch (error) {
     rmSync(folder,{ recursive:true,force:true })

@@ -6,8 +6,9 @@ let startingSkillReview=false
 function reviewAllowed(){
   return !!state&&activeAgentId()==='longe'&&!state.readOnly&&!state.tutorial&&!state.memory?.incognito
 }
-function reviewLocked(){
-  return startingSkillReview||aborted||sending||opening||presenting||starting||pending||conflict||composing||state?.busy||state?.orphan||spacePaused()
+function reviewLocked(){return startingSkillReview||reviewBlocked()}
+function reviewBlocked(){
+  return aborted||sending||opening||presenting||starting||pending||conflict||composing||state?.busy||state?.orphan||spacePaused()
 }
 function reviewHasDraft(){
   return !!(input.value||draftFiles().length||materialCards.length||adding.length||skill||continuePlanSeq!=null)
@@ -20,7 +21,7 @@ async function requestSkillReview(entry=null,index=null){
   const before=session
   try{
     if(!session||creating)await ensureSession()
-    if(aborted||!session||(before&&before!==session)||!reviewAllowed()||reviewHasDraft()||state.busy||opening||pending||queuedOpen)return
+    if(!session||(before&&before!==session)||!reviewAllowed()||reviewHasDraft()||reviewBlocked()||queuedOpen)return
     if(!state.model||state.external&&!state.authorized){
       await present('model')
       return

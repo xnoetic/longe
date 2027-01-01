@@ -23,10 +23,15 @@ internal sealed partial class SkillShelf
     private SkillDiscoveryLocation? RootOf(SkillDiscoveryLocation entry) => roots.FirstOrDefault(root =>
         root.Provider == entry.Provider && entry.Location.StartsWith(root.Location + Path.DirectorySeparatorChar,StringComparison.Ordinal));
 
-    private object InstallationRow(DiscoveredSkill skill, SkillDiscoveryLocation entry)
+    // R-9. A single location in a truncated scan is no evidence of exclusive ownership.
+    // A malformed document was inspected and cannot hide another installation of a valid skill.
+    private static bool CheckedLocations(SkillDiscoverySnapshot seen) =>
+        !seen.Issues.Any(issue => issue.Kind != SkillDiscoveryTrouble.Malformed);
+
+    private object InstallationRow(DiscoveredSkill skill, SkillDiscoveryLocation entry, bool checkedLocations)
     {
         var removable = false;
-        if (skill.Installations.Count == 1 && RootOf(entry) is { } root)
+        if (checkedLocations && skill.Installations.Count == 1 && RootOf(entry) is { } root)
         {
             try { CheckChain(root,entry.Location); removable = true; }
             catch (Exception error) when (error is Refusal or IOException or UnauthorizedAccessException) { }
@@ -42,6 +47,18 @@ internal sealed partial class SkillShelf
             path != Path.GetFullPath(path)) throw new Refusal("location");
         for (var current = path; current != homes[0]; current = Path.GetDirectoryName(current) ?? throw new Refusal("location"))
             if (new DirectoryInfo(current).LinkTarget != null) throw new Refusal("link");
+    }
+
+    // Discovery stops at a SKILL.md. Never place a skill under another skill, even if the
+    // same parent directory still exists and only its role changed since deletion.
+    private void CheckContainer(SkillDiscoveryLocation root, string parent)
+    {
+        CheckChain(root,parent);
+        for (var folder = parent; ; folder = Path.GetDirectoryName(folder) ?? throw new Refusal("location"))
+        {
+            if (OwnerOnlyPath.ValidateFileOrDirectoryIfExists(Path.Combine(folder,Reading.Document))) throw new Refusal("occupied");
+            if (folder == root.Location) return;
+        }
     }
 
     private async Task<object> AtLocationsAsync(Func<Task<object>> operation, CancellationToken stop)
@@ -88,8 +105,8 @@ internal sealed partial class SkillShelf
         if (!OwnerOnlyPath.ValidateDirectoryIfExists(root.Location,tightenPermissions:false)) OwnerOnlyPath.EnsureDirectory(root.Location);
         var parent = OwnerOnlyPath.CaptureDirectory(root.Location,tightenPermissions:false);
         var destination = Path.Combine(root.Location,alias);
-        if (OwnerOnlyPath.ValidateFileOrDirectoryIfExists(destination) ||
-            OwnerOnlyPath.ValidateFileOrDirectoryIfExists(Path.Combine(root.Location,Reading.Document))) throw new Refusal("occupied");
+        CheckContainer(root,root.Location);
+        if (OwnerOnlyPath.ValidateFileOrDirectoryIfExists(destination)) throw new Refusal("occupied");
 
         // Prepare privately. A crash or a second writer cannot expose a partial skill or replace the winner.
         var stage = Path.Combine(home,"install-" + Guid.NewGuid().ToString("N"));
@@ -105,7 +122,7 @@ internal sealed partial class SkillShelf
             }
             await AtomicDirectory.MoveVerifiedAsync(stage,identity,destination,async (path,ct) =>
             {
-                CheckChain(root,root.Location);
+                CheckContainer(root,root.Location);
                 OwnerOnlyPath.ValidateDirectory(root.Location,parent,tightenPermissions:false);
                 await VerifyTreeAsync(path,copy.Digest,ct);
             },stop);
@@ -144,6 +161,7 @@ internal sealed partial class SkillShelf
     {
         // Never trust a path remembered by a page or an older scan. Locate it among current installations.
         var current = await lookout.DiscoverAsync(stop);
+        if (!CheckedLocations(current)) throw new Refusal("unreadable");
         foreach (var skill in current.Skills)
         foreach (var entry in skill.Installations)
         {
@@ -165,7 +183,7 @@ internal sealed partial class SkillShelf
             await WriteNewAsync(Path.Combine(Bin,key + ".json"),bytes,stop);
             await AtomicDirectory.MoveVerifiedAsync(path,identity,Path.Combine(Bin,key),async (folder,ct) =>
             {
-                CheckChain(root,parent);
+                CheckContainer(root,parent);
                 if (IdentityOf(parent) != record.Parent) throw new Refusal("changed");
                 if (await VerifyTreeAsync(folder,digest,ct) != record.Executables) throw new Refusal("changed");
             },stop);
@@ -218,7 +236,7 @@ internal sealed partial class SkillShelf
         var (record,root,path) = await ReadReceiptAsync(id,stop);
         if (digest != record.Digest) throw new Refusal("archive");
         var parent = Path.GetDirectoryName(path)!;
-        CheckChain(root,parent);
+        CheckContainer(root,parent);
         if (IdentityOf(parent) != record.Parent) throw new Refusal("archive");
         if (OwnerOnlyPath.ValidateFileOrDirectoryIfExists(path)) throw new Refusal("occupied");
         var archived = Path.Combine(Bin,id);
@@ -226,7 +244,7 @@ internal sealed partial class SkillShelf
         if (OwnerOnlyPath.DescribeIdentity(identity) != record.Folder) throw new Refusal("archive");
         await AtomicDirectory.MoveVerifiedAsync(archived,identity,path,async (folder,ct) =>
         {
-            CheckChain(root,parent);
+            CheckContainer(root,parent);
             if (IdentityOf(parent) != record.Parent) throw new Refusal("archive");
             OwnerOnlyPath.ValidateFile(marker,markerIdentity,tightenPermissions:false);
             if (await VerifyTreeAsync(folder,digest,ct) != record.Executables) throw new Refusal("changed");

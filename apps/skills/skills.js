@@ -24,30 +24,45 @@ async function ask(operation,input = {}) {
   return answer
 }
 
-async function load() {
+async function readLibrary() {
   // A-18, R-3. Publish only after the last page of one revision.
   for (let round = 0; round < 5; round++) {
     let answer = await ask('state',{ from:0 })
-    setCount(answer.count)
     const { revision } = answer, skills = [...answer.skills], bundled = [...(answer.bundled ?? [])]
     while (answer.next != null && (answer = await ask('state',{ from:answer.next })).revision === revision) skills.push(...answer.skills)
     // Changed between two parts of the answer. Read it again from the start.
     if (answer.revision !== revision) continue
     skills.sort((a,b) => order.compare(a.name,b.name) || order.compare(a.place,b.place))
     bundled.sort((a,b) => order.compare(a.name,b.name))
-    library = { revision,skills,bundled }
-    setCount(skills.filter(s => !s.removed).length)
-    return
+    return { revision,skills,bundled }
   }
   throw new Error('LIBRARY_CHANGING')
 }
 
+function acceptLibrary(next) {
+  library = next
+  setCount(next.skills.filter(s => !s.removed).length)
+}
+
 async function scan() {
   let answer = await ask('scan',{ from:0 })
-  const skills = [...answer.skills], issues = answer.issues ?? []
-  while (answer.next != null) skills.push(...(answer = await ask('scan',{ from:answer.next })).skills)
+  const { inventory } = answer
+  const skills = [], issues = answer.issues ?? []
+  // R-9. One source with many installation paths may span several worker replies.
+  for (;;) {
+    for (const row of answer.skills) {
+      const last = skills.at(-1)
+      if (row.id && last?.id === row.id && last.documentDigest === row.documentDigest) {
+        last.installations.push(...row.installations)
+        last.places.push(...row.places)
+      } else skills.push(row)
+    }
+    if (answer.next == null) break
+    answer = await ask('scan',{ from:answer.next })
+    if (answer.inventory !== inventory) throw new Error('LIBRARY_CHANGING')
+  }
   skills.sort((a,b) => order.compare(a.name,b.name) || order.compare(a.source,b.source))
-  found = { skills,issues }
+  return { skills,issues }
 }
 
 async function readText(digest) {
@@ -184,15 +199,26 @@ function setCount(value) {
   total = value
   $('count').textContent = String(value)
 }
-// Resuming a hidden window should update the number without silently rebasing a pending edit.
+// R-12 / A-28. Retire a background read as soon as another refresh or any write starts.
 let summaryRequest = 0
-async function refreshCount() {
+async function refreshLibrary() {
   if (!library || changing || failed || Longe.signal.aborted || document.hidden) return
   const current = library, request = ++summaryRequest
+  const live = () => !changing && !Longe.signal.aborted && current === library && request === summaryRequest
   try {
     const result = await ask('summary')
-    if (!changing && library === current && request === summaryRequest && result.revision >= current.revision) setCount(result.count)
-  } catch { /* Preserve the last confirmed total until the next successful read. */ }
+    if (!live() || result.revision < current.revision) return
+    setCount(result.count)
+    if (result.revision === current.revision) return
+    const next = await readLibrary()
+    if (!live() || next.revision < result.revision) return
+    const previous = skillOf()
+    acceptLibrary(next)
+    drawRows()
+    refreshDetail(previous)
+  } catch {
+    if (live()) say('没有读到最新的技能列表。',{ act:button('再试一次',refreshLibrary,'link'),stay:true })
+  }
 }
 function drawTop() {
   for (const [id,name] of [['tabLibrary','library'],['tabDiscover','discover']]) {
@@ -404,7 +430,7 @@ function foundSheet() {
 function foundBar() {
   const { seen } = view
   if (view.stale) return [el('p',null,'报告中的版本已失效，没有改动文件。')]
-  if (view.trouble) return [el('span',{ class:'space' }),button('重新读一遍',() => openFound(view.path,view.hint),'side','again')]
+  if (view.trouble) return [el('span',{ class:'space' }),button('重新读一遍',() => openFound(view.path,view.hint,false,view.expectedDigest),'side','again')]
   if (!seen) return [el('p')]
   const own = library.skills.find(s => s.source === seen.source)
   if (own?.removed) return [el('p',null,refusals.removed()),button('恢复',() => restore(own),'main','restore')]
@@ -476,7 +502,7 @@ function openBundled(id,picked) {
   if (skill) forView(async mine => { mine.text = await readText(skill.digest) })
 }
 function openFound(path,hint,picked,expectedDigest) {
-  show({ kind:'found',path,hint },picked)
+  show({ kind:'found',path,hint,expectedDigest },picked)
   forView(async mine => {
     const seen = await ask('look',{ path })
     if (view !== mine) return
@@ -492,12 +518,21 @@ function openFound(path,hint,picked,expectedDigest) {
     mine.text = await readText(seen.digest)
   })
 }
+// R-3 / R-12. A different revision cannot keep the old text under a new version or confirm
+// an old comparison. Recheck a proposal against the new list without changing the draft.
+function refreshDetail(previous) {
+  const skill = skillOf()
+  if (skill && (skill.digest !== previous?.digest || skill.broken !== previous?.broken || view.compare || view.checking)) return openKept(view.id)
+  if (library && view?.kind === 'draft') return previewDraft(view.text)
+  if (library && view?.kind === 'found' && !view.stale) return openFound(view.path,view.hint,false,view.expectedDigest)
+  drawDetail()
+}
 function openTyped() {
   openFound(typed(),null,true)
 }
 function turnTo(name,id) {
   navigation++
-  if (tab !== name) refreshCount()
+  if (tab !== name) refreshLibrary()
   tab = name
   $('filter').value = ''
   if (id) chosen[name] = id
@@ -525,6 +560,7 @@ const focusRow = () => ($('rows').querySelector('[aria-current]') ?? $('rows').q
 /** One change, and then how things are. `done` is said when it worked. Returns the code of why it did not. */
 async function change(operation,input,done,act) {
   if (changing || !library) return 'busy'
+  summaryRequest++
   changing = true
   quiet()
   document.body.setAttribute('data-busy','')
@@ -537,14 +573,15 @@ async function change(operation,input,done,act) {
     words = error.message === 'stale' ? '技能库刚在别处改过，这一次没有做。' :
       error.refused || host[error.message] ? why(error) : '后台程序中途停了，不知道做完没有。请核对列表。'
   }
-  try { await load() }
+  try { acceptLibrary(await readLibrary()) }
   catch (error) { failed = why(error); library = null }
   changing = false
   document.body.removeAttribute('data-busy')
   if (Longe.signal.aborted) return refused
   drawTop()
   drawRows()
-  if (view?.kind === 'kept' && !refused && ['update','rollback'].includes(operation)) openKept(view.id)
+  if (refused === 'stale') refreshDetail()
+  else if (view?.kind === 'kept' && !refused && ['update','rollback'].includes(operation)) openKept(view.id)
   else drawDetail()
   if (pendingSelection && library) { receiveSelection(); return refused }
   if (library && refused === 'stale') words += '列表已经是现在的样子，再点一次。'
@@ -555,9 +592,9 @@ async function change(operation,input,done,act) {
 async function take(seen) {
   const refused = await change('import',{ source:seen.source,digest:seen.digest,enable:enabling },
     quoted(seen.name) + (enabling ? '已收进技能库，在工作台输入 / 就能选。' : '已收进技能库，还没有启用。'))
-  if (library && refused === 'changed') {
-    say('这个文件夹刚刚又变了，没有导入。这里换成了现在的内容，再看一遍。',{ stay:true })
-    openFound(seen.source,view?.hint)
+  if (library && refused === 'changed' && view?.kind === 'found' && view.path === seen.source) {
+    say(view.expectedDigest ? '报告中的文件夹已变化，没有导入。' : '这个文件夹刚刚又变了，没有导入。这里换成了现在的内容，再看一遍。',{ stay:true })
+    openFound(seen.source,view.hint,false,view.expectedDigest)
   }
 }
 async function compare(skill) {
@@ -597,15 +634,18 @@ const restore = skill => change('restore',{ id:skill.id },quoted(skill.name) + (
 
 // R-10. The workbench can propose a document. Only an explicit click in this page can keep it.
 function receiveSelection() {
+  if (!pendingSelection || !library || changing || Longe.signal.aborted || document.querySelector('dialog[open]')) return
   const selected = pendingSelection
   pendingSelection = null
   if (selected.action === 'locateSkill') return locateSkill(selected)
-  const { markdown } = selected
   $('filter').value = ''
   tab = 'library'
   enabling = true
   drawTop()
-  show({ kind:'draft',text:markdown },true)
+  previewDraft(selected.markdown,true)
+}
+function previewDraft(markdown,picked) {
+  show({ kind:'draft',text:markdown },picked)
   forView(async mine => { mine.seen = await ask('previewDraft',{ markdown }) })
 }
 function draftSheet() {
@@ -638,34 +678,40 @@ async function locateSkill({ id,digest }) {
   drawRows()
   drawDetail()
   const generation = ++navigation
-  try {
-    await Promise.all([scan(),loadLocations()])
-    if (Longe.signal.aborted || generation !== navigation || tab !== 'discover' || view) return
-    scanFailed = null
-    drawRows()
-    const item = found.skills.find(row => row.id === id && row.documentDigest === digest)
-    if (!item) return say('报告中的技能已改变或找不到了，请返回工作台重新审查。',{ stay:true })
-    openFound(item.source,item,true,digest)
-    $('rows').querySelector('[aria-current]')?.scrollIntoView({ block:'nearest' })
-  } catch (error) {
-    if (generation !== navigation) return
-    scanFailed = why(error)
-    drawRows()
-  }
+  if (!await rescan(true) || generation !== navigation || tab !== 'discover' || view) return
+  const item = found.skills.find(row => row.id === id && row.documentDigest === digest)
+  if (!item) return say('报告中的技能已改变或找不到了，请返回工作台重新审查。',{ stay:true })
+  openFound(item.source,item,true,digest)
+  $('rows').querySelector('[aria-current]')?.scrollIntoView({ block:'nearest' })
 }
 
 // ---- Starting ----
 
-async function rescan() {
+let scanRequest = 0
+async function rescan(force = false) {
   const box = $('rescan')
-  if (box.getAttribute('aria-busy') === 'true') return
+  if (force !== true && box.getAttribute('aria-busy') === 'true') return
+  if (force === true) {
+    found = scanFailed = null
+    drawRows()
+  }
+  const request = ++scanRequest
   box.setAttribute('aria-busy','true')
   try {
-    await Promise.all([scan(),loadLocations()])
+    const [result] = await Promise.all([scan(),loadLocations()])
+    if (request !== scanRequest || Longe.signal.aborted) return
+    found = result
     scanFailed = null
-  } catch (error) { if (!found) scanFailed = why(error); else say(why(error),{ stay:true }) }
-  box.setAttribute('aria-busy','false')
-  if (!Longe.signal.aborted) drawRows()
+    return true
+  } catch (error) {
+    if (request !== scanRequest || Longe.signal.aborted) return
+    if (!found) scanFailed = why(error); else say(why(error),{ stay:true })
+  } finally {
+    if (request === scanRequest && !Longe.signal.aborted) {
+      box.setAttribute('aria-busy','false')
+      drawRows()
+    }
+  }
 }
 async function start() {
   quiet()
@@ -677,7 +723,7 @@ async function start() {
     setCount(summary.count)
     if (!library && summary.count === 0) tab = 'discover'
     drawTop()
-    await load()
+    acceptLibrary(await readLibrary())
   } catch (error) { failed = why(error); library = null; total = null }
   if (Longe.signal.aborted) return
   if (library && !library.skills.length) tab = 'discover'
@@ -703,7 +749,7 @@ $('createSkill').onclick = async () => {
   catch (error) { say(error.message === 'UNAVAILABLE' ? '工作台暂不可用。请先在应用管理中启用工作台。' : why(error),{ stay:true }) }
   finally { if (!Longe.signal.aborted) item.disabled = false }
 }
-$('rescan').onclick = rescan
+$('rescan').onclick = () => rescan()
 $('tabLibrary').onclick = () => turnTo('library')
 $('tabDiscover').onclick = () => turnTo('discover')
 document.querySelector('[role=tablist]').onkeydown = event => {
@@ -724,16 +770,16 @@ $('rows').onkeydown = event => {
 }
 $('sheet').onkeydown = event => { if (event.key === 'Escape' && !wide.matches && view) $('back').click() }
 
-document.addEventListener('visibilitychange',refreshCount)
-window.addEventListener('focus',refreshCount)
+document.addEventListener('visibilitychange',refreshLibrary)
+window.addEventListener('focus',refreshLibrary)
 window.addEventListener('longe:workspace',({ detail }) => {
   const selection = detail.selection
   if (selection?.action === 'previewSkill' && typeof selection.markdown === 'string' ||
       selection?.action === 'locateSkill' && /^[a-f0-9]{64}$/.test(selection.id) && /^[a-f0-9]{64}$/.test(selection.digest)) {
     pendingSelection = selection
-    if (library && !changing) receiveSelection()
+    receiveSelection()
   }
-  if (detail.active === true) refreshCount()
+  if (detail.active === true) refreshLibrary()
   if (detail.preferences?.theme) document.documentElement.dataset.theme = detail.preferences.theme
 })
 // This window of it is over. What is written here can still be copied.

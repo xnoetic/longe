@@ -405,7 +405,8 @@ function renderEvent(entry,replay=false){
       block.append(list)
     } else block.append(node('p',e.text,'receiptSkip'))
   } else if(e.kind==='failed'){
-    const text=e.text&&e.text!=='执行中断。'?e.text:(e.detail||msg(e.code))
+    const text=e.code==='SKILL_REVIEW_INCOMPLETE'?e.detail||msg(e.code):
+      e.text&&e.text!=='执行中断。'?e.text:(e.detail||msg(e.code))
     block.append(node('pre',text))
     if(e.code==='UNREACHABLE'){
       const act=node('div',null,'row original')

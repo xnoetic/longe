@@ -36,11 +36,12 @@ function dialog(title,description,submit,confirm) {
       changing = false
       box.removeAttribute('aria-busy')
       if (!Longe.signal.aborted) for (const item of disabled) item.disabled = false
+      receiveSelection()
     }
   },submit === '确认删除' ? 'danger' : 'main')
   box.append(el('h2',{ id:'decisionTitle' },title),el('p',null,description),fields,message,el('footer',null,cancel,apply))
   box.oncancel = event => { if (changing) event.preventDefault() }
-  box.onclose = () => box.remove()
+  box.onclose = () => { box.remove(); receiveSelection() }
   document.body.append(box)
   box.showModal()
   cancel.focus()
@@ -56,6 +57,7 @@ async function installAt(skill) {
       const result = await ask('install',{ id:skill.id,digest:skill.digest,revision,target:target.id,alias:alias.value.trim() })
       return () => {
         found = null
+        if ($('rescan').getAttribute('aria-busy') === 'true') rescan(true)
         say('已添加到 ' + result.place)
       }
     })
@@ -93,7 +95,11 @@ function installedAt(hint,seen) {
   if (!hint?.installations?.length) return null
   return el('section',{ class:'installed','aria-label':'安装位置' },...hint.installations.map(location => {
     const place = el('div',null,el('b',null,tools[location.provider] ?? location.provider),el('code',null,...marked(location.place)))
-    if (!location.removable) return el('div',null,place,el('small',null,'只读'))
+    if (!location.removable) {
+      const incomplete = found?.issues.some(issue => issue.kind !== 'malformed')
+      const reason = incomplete ? '只读。部分目录未读全，无法确认是否共用。' : '只读'
+      return el('div',null,place,el('small',null,reason))
+    }
     const remove = button('删除',() => {
       const { fields } = dialog('从' + (tools[location.provider] ?? location.provider) + '删除' + quoted(seen.name) + '？',
         '只删除这个位置的文件夹。之后可以在「发现」的「已删除」中恢复。','确认删除',async () => {
@@ -102,7 +108,7 @@ function installedAt(hint,seen) {
             chosen.discover = null
             view = null
             drawDetail()
-            await rescan()
+            await rescan(true)
             say('已删除 ' + result.place,{ act:button('恢复',() => recoverLocation({ id:result.id,digest:seen.digest,name:seen.name }),'link') })
           }
         })
@@ -127,8 +133,8 @@ async function recoverLocation(item) {
   changing = true
   try {
     const { place } = await ask('reinstall',{ id:item.id,digest:item.digest })
-    await rescan()
+    await rescan(true)
     say('已恢复到 ' + place)
   } catch (error) { say(why(error),{ stay:true }) }
-  finally { changing = false }
+  finally { changing = false; receiveSelection() }
 }

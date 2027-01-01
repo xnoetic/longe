@@ -643,7 +643,9 @@ def browser():
          "tests/browser/skills-creator.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","skills.xml"])
-    if len(list(ET.parse(output("skills.xml")).iter("testcase"))) < 9:
+    skill_cases = [case.attrib.get("name", "") for case in ET.parse(output("skills.xml")).iter("testcase")]
+    if len(skill_cases) < 11 or any(not any(case.startswith(scenario) for case in skill_cases)
+                                    for scenario in ("S-7, A-25", "S-8 A-29 A-30", "S-8 A-29 /", "S-9 A-32")):
         raise ValueError("Missing skill library checks in real pages")
     # semantics/whiteboard F-1 to F-3 (D-128). The signed whiteboard in the product's own Host: long boards, two windows
     # and a save that fails. Then its page without a Host, so that single calls can be held back, and what it shows of

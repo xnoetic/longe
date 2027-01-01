@@ -10,7 +10,7 @@
     {
       "interface": "ai.longe.skills.library@1",
       "operations": [
-        { "name": "localList", "effect": "read", "input": ["from"], "output": ["skills", "next", "partial"] },
+        { "name": "localList", "effect": "read", "input": ["from"], "output": ["skills", "next", "partial", "inventory"] },
         { "name": "localRead", "effect": "read", "input": ["id", "digest", "from"], "output": ["current", "text", "digest", "next"] },
         { "name": "list", "effect": "read", "input": ["from"], "output": ["revision", "skills", "next"] },
         { "name": "read", "effect": "read", "input": ["id", "digest", "revision", "from"], "output": ["current", "name", "version", "others", "text", "next"] }
@@ -24,7 +24,7 @@
       { "name": "previewDraft", "effect": "read", "input": ["markdown"], "output": ["name", "description", "version", "digest", "size", "known", "taken", "refused", "detail"] },
       { "name": "importDraft", "effect": "write", "input": ["markdown", "digest", "enable", "revision"], "output": ["revision", "count", "refused", "detail"] },
       { "name": "state", "effect": "read", "input": ["from"], "output": ["revision", "count", "skills", "bundled", "next", "refused", "detail"] },
-      { "name": "scan", "effect": "read", "input": ["from"], "output": ["skills", "next", "issues", "refused", "detail"] },
+      { "name": "scan", "effect": "read", "input": ["from"], "output": ["skills", "next", "issues", "inventory", "refused", "detail"] },
       { "name": "locations", "effect": "read", "input": ["from"], "output": ["targets", "deleted", "next", "refused", "detail"] },
       { "name": "install", "effect": "write", "input": ["id", "digest", "revision", "target", "alias"], "output": ["place", "refused", "detail"] },
       { "name": "uninstall", "effect": "write", "input": ["id", "digest"], "output": ["id", "place", "refused", "detail"] },

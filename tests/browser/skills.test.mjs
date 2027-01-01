@@ -261,6 +261,9 @@ test('S-3, A-7, A-8, A-15, A-16 / what changed in the folder is shown before it 
   rmSync(source,{ recursive:true })
   await tap(page,'检查更新')
   await said(page,'原来的文件夹找不到了。库里的两版不变。')
+  // Close the old origin before restarting on another port. Its outstanding storage poll
+  // must finish under the old route, while the new window may only use the new origin.
+  await page.close()
   own.run('bash','build/local.sh','down')
   own.up = false
   own.origin = own.run('./desktop/应用管理.command').origin
@@ -311,9 +314,17 @@ test('S-4, A-11, A-17, A-18 / other windows, damaged content, taking it out and 
   await said(other,'技能库刚在别处改过，这一次没有做。')
   assert.equal(await toggle(other).getAttribute('aria-checked'),'false')
   await count(other,2)
+  // A-28. Return to the already open library without clicking inside the iframe.
+  await manage(page)
+  await row(page,'Agent 工作台').getByRole('button',{name:'打开',exact:true}).click()
+  await bench(page).locator('#input').waitFor()
   await tap(other,'移出')
   await said(other,'「写周报」已移出')
   await count(other,1)
+  await open(page)
+  await count(page,1)
+  await toggle(page).waitFor({state:'hidden'})
+  await bar(page,'恢复').waitFor()
   // A-11. Both versions are still there, and so is whether it was enabled.
   await press(other,lib(other).locator('#note').getByRole('button',{ name:'恢复' }))
   await said(other,'「写周报」已恢复，还没有启用。')
@@ -485,7 +496,7 @@ test('S-1, 05-ui / characters nobody would see are named, and the declaration, h
 
 // R-9 / R-12. Start from a real local directory, publish to another Agent and move only the new copy.
 test('S-7, A-25, A-27 / read and manage an Agent copy without changing the source', { timeout:240000 }, async t => {
-  const original = skill('weekly-plan','每周整理计划。','# 计划
+  const original = skill('weekly-plan','每周整理计划。',`# 计划
 
 - **日期**
 - 任务
@@ -496,7 +507,7 @@ test('S-7, A-25, A-27 / read and manage an Agent copy without changing the sourc
 |---|---|
 |书稿|初稿|
 
-![外部图片](https://example.invalid/tracker)')
+![外部图片](https://example.invalid/tracker)`)
   const { page,home,own } = await start(t,put => put('.claude/skills/weekly-plan/SKILL.md',original))
   const ui = lib(page)
   await pick(page,'weekly-plan')

@@ -2418,8 +2418,8 @@ async function scoped(target,payload,data) {
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
     if (pending && pending.request!==input.request) throw failure('PENDING')
-    const {request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq}=input
-    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq}))
+    const {request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq,skillReview,executor}=input
+    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq,skillReview,executor}))
   }
   const clear=()=> {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
@@ -2516,7 +2516,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.calendarUpdated || data.reference) return deliver(data)
+            if (data.active === true || data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.calendarUpdated || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -3080,7 +3080,11 @@ function renderPages() {
   opened.hidden = !tabs
   el('workbar').classList.toggle('has-tabs',tabs)
   for (const page of pages) {
-    page.pane.hidden = page!==active && page!==side
+    // Skills R-12. Hiding an iframe does not change its document.visibilityState.
+    const hidden = page!==active && page!==side
+    if (page.pane.hidden && !hidden && !page.expired && usable.some(a => a.key===page.key && a.id==='ai.longe.skills'))
+      page.port?.postMessage({active:true})
+    page.pane.hidden = hidden
     page.pane.dataset.slot = page===side?'side':'main'
   }
   // A background status refresh must not replace focused controls or scroll a tab list.

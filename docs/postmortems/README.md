@@ -14,6 +14,11 @@
 
 ## 按模块索引
 
+### 技能库
+
+- [389-shared-skill-removal.md](389-shared-skill-removal.md) — 扫描中断时共用技能可能被误删，恢复前上级目录的用途也可能改变（PR #389）
+- [012-skill-review-result.md](012-skill-review-result.md) — 审查缺少报告或改进草稿时误报完成（PR #389）
+
 ### 拾页笔记
 
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
