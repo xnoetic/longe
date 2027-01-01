@@ -746,6 +746,17 @@ test('S-93 / D-106 rename needs confirmation for the latest name, never a stale 
   await draft.and(page.locator(':read-write')).waitFor()
   assert.equal(await draft.inputValue(), '复核')
   await listed(other, '审核').waitFor()
+
+  // The complete proposed name must be readable before confirmation, even in a narrow window.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const longest = 'W'.repeat(24)
+  await draft.fill(longest)
+  await draft.press('Enter')
+  const body = sheet(page).locator('.uiDialogBody')
+  await body.getByText(longest).waitFor()
+  assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button(sheet(page), '取消').click()
+  await draft.fill('复核')
   await draft.press('Enter')
   await sheet(page).getByText(/审核.*复核/).waitFor()
 

@@ -1042,6 +1042,7 @@ export function createSettingsPage(ctx) {
     input.setAttribute('aria-describedby', notice.id)
     item.append(box, notice)
     renaming = { id: tag.id, name: tag.name, item, input, saveBtn, cancelBtn, notice }
+    orgTagMessage = ''
     confirmingDeleteTagId = ''
     paintSessionTags()
     input.focus()
