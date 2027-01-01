@@ -26,7 +26,7 @@ function heading(card) {
 }
 
 function statusButton(card) {
-  return card.status && h('button', { type: 'button', class: 'status', 'data-key': 'status', 'data-status': card.status, 'aria-haspopup': 'menu', 'aria-label': `状态：${STATUS_NAME[card.status]}`,
+  return card.status && h('button', { type: 'button', class: 'status', disabled: card.locked, 'data-key': 'status', 'data-status': card.status, 'aria-haspopup': 'menu', 'aria-label': `状态：${STATUS_NAME[card.status]}`,
     on: { click: event => { event.stopPropagation(); pick([card.id]); openStatusMenu(event.currentTarget, [card]) } } }, STATUS_NAME[card.status])
 }
 
@@ -37,7 +37,7 @@ function cardBody(card) {
     !card.title?.trim() && !card.body?.trim() && h('p', { class: 'hint' }, '双击写点什么'),
     told && h('p', { class: `told${told.reopened ? ' reopened' : ''}` }, h('b', null, told.reopened ? '原来的结论' : '结论'), told.text, (told.by || told.at) && h('small', null, [told.by, told.at && shortDay(told.at)].filter(Boolean).join(' · '))),
     (card.status || card.owner) && h('footer', null, statusButton(card), card.owner && h('span', { class: 'owner' }, card.owner)),
-    kids.length > 0 && h('button', { type: 'button', class: 'fold', 'data-key': 'fold', 'aria-expanded': String(!card.collapsed), 'aria-label': card.collapsed ? `展开 ${below(app.board, card.id).length} 张下级` : '收起下级',
+    kids.length > 0 && h('button', { type: 'button', class: 'fold', disabled: card.locked, 'data-key': 'fold', 'aria-expanded': String(!card.collapsed), 'aria-label': card.collapsed ? `展开 ${below(app.board, card.id).length} 张下级` : '收起下级',
       on: { click: event => { event.stopPropagation(); change(() => { card.collapsed ? delete card.collapsed : card.collapsed = true }) } } }, card.collapsed ? below(app.board, card.id).length : icon('minus'))
   ]
 }
@@ -49,7 +49,7 @@ const flowBody = card => h('div', { class: 'shape' }, h('div', { class: 'shapeTe
 
 // ---- 表格 ----
 
-const STATE_WORDS = [[/完成|正常|通过|已确认|上线|是$/, 'ok'], [/风险|逾期|阻塞|失败|否$|异常/, 'bad'], [/进行|推进|处理|评审|讨论/, 'busy'], [/未|待|暂停/, 'wait']]
+const STATE_WORDS = [[/风险|逾期|阻塞|失败|否$|异常|[未不]通过|不正常/, 'bad'], [/未|待|暂停/, 'wait'], [/进行|推进|处理|评审|讨论/, 'busy'], [/完成|正常|通过|已确认|上线|是$/, 'ok']]
 const stateOf = text => STATE_WORDS.find(([words]) => words.test(text.trim()))?.[1] || 'plain'
 
 function tableBody(card) {
@@ -59,7 +59,7 @@ function tableBody(card) {
     h('tbody', null, card.rows.slice(0, SHOWN.rows).map((row, at) => h('tr', null, row.slice(0, SHOWN.cols).map((text, col) => cell('td', text, at, col))))))),
   partly(SHOWN.rows, card.rows.length, '行'), partly(SHOWN.cols, card.cols.length, '列'),
   !card.locked && h('div', { class: 'addRow' }, h('button', { type: 'button', class: 'quiet', 'data-key': 'addRow', on: { click: () => { if (addRow(card)) editCell(card, card.rows.length - 1, 0) } } }, icon('plus'), '加一行'),
-    h('button', { type: 'button', class: 'quiet', 'data-key': 'addCol', on: { click: () => { if (tooMany(card.cols.length, SHOWN.cols, '一张表格', '列')) return; change(() => { card.cols.push(''); card.rows.forEach(row => row.push('')); card.w = Math.min(MAX_W, card.w + 120) }); editCell(card, -1, card.cols.length - 1) } } }, icon('plus'), '加一列'))]
+    h('button', { type: 'button', class: 'quiet', 'data-key': 'addCol', on: { click: () => appendColumn(card) } }, icon('plus'), '加一列'))]
 }
 
 function tooMany(now, most, what, unit) {
@@ -70,6 +70,21 @@ function addRow(card) {
   if (tooMany(card.rows.length, SHOWN.rows, '一张表格', '行')) return false
   change(() => card.rows.push(card.cols.map(() => '')))
   return true
+}
+
+function appendColumn(card) {
+  if (tooMany(card.cols.length, SHOWN.cols, '一张表格', '列')) return
+  change(() => {
+    card.cols.push('')
+    card.rows.forEach(row => row.push(''))
+    // R-13、A-14。只用表格右边的空地，挨着别的卡片时在原宽度里分列。
+    const extra = { x: card.x + card.w, y: card.y, w: Math.min(120, MAX_W - card.w), h: boxOf(card).h }
+    for (const other of app.board.cards) {
+      if (other !== card && overlaps(extra, boxOf(other), 8)) extra.w = Math.max(0, other.x - extra.x - 8)
+    }
+    card.w += extra.w
+  })
+  editCell(card, -1, card.cols.length - 1)
 }
 
 const readCell = (card, row, col) => row < 0 ? card.cols[col] : card.rows[row][col]
@@ -137,10 +152,11 @@ const overdue = item => item.due && !item.done && item.due < today()
 
 function todoBody(card) {
   const done = card.items.filter(item => item.done).length, shown = card.items.filter(item => !card.open || !item.done)
+  // R-1、S-3。正在编辑待办条目时勾选或筛选，焦点仍在这张卡片里，须先结束编辑并立即重画。
   return [h('header', null, heading(card) || h('h3', { class: 'title hint' }, '待办清单'), h('span', { class: 'count' }, `${done} / ${card.items.length}`),
-    done > 0 && h('button', { type: 'button', class: 'quiet small', 'data-key': 'filter', on: { click: () => change(() => { card.open ? delete card.open : card.open = true }) } }, card.open ? '全部' : '只看没做的')),
+    done > 0 && h('button', { type: 'button', class: 'quiet small', disabled: card.locked, 'data-key': 'filter', on: { click: () => { finishEditing(); change(() => { card.open ? delete card.open : card.open = true }); drawNow() } } }, card.open ? '全部' : '只看没做的')),
   h('ul', { class: 'rows' }, shown.slice(0, SHOWN.todo).map(item => h('li', { class: item.done ? 'done' : null, 'data-item': item.id },
-    tick(item.done, item.text || '没写内容的待办', on => edit(card, () => { item.done = on })),
+    tick(item.done, item.text || '没写内容的待办', !card.locked && (on => { finishEditing(); if (card.items.includes(item)) edit(card, () => { item.done = on }); drawNow() })),
     h('div', { class: 'rowMain' }, h('div', { class: 'rowText' }, inlineNodes(item.text || ''), !item.text && h('span', { class: 'hint' }, '写一件要做的事')), item.note && h('p', { class: 'small' }, item.note),
       (item.priority || item.owner || item.due) && h('p', { class: 'meta' }, item.priority && h('span', { class: 'priority', 'data-priority': item.priority }, item.priority), item.owner && h('span', { class: 'owner' }, item.owner),
         item.due && h('span', { class: `due${overdue(item) ? ' late' : ''}` }, overdue(item) ? `${shortDay(item.due)} 已过期` : shortDay(item.due)))),
@@ -249,14 +265,23 @@ function fileBody(card) {
 
 const grow = box => { box.style.height = '0'; box.style.height = `${box.scrollHeight}px` }
 
+// R-1、A-14。焦点落到卡片壳（tabindex="-1"）或浮层关掉后已离开输入框，不能继续留着编辑态跳过重画。
+const settleEditing = () => {
+  if (!editing) return
+  const active = document.activeElement
+  if (editing.node.contains(active) && active.matches('textarea,input') || popped?.node.contains(active)) return
+  // A-14。按下同一张卡片的按钮就会失焦。松手前换掉按钮，浏览器就不会派发 click。
+  if (editing.node.querySelector('button:active')) return requestAnimationFrame(settleEditing)
+  finishEditing()
+}
+onPopClose = returned => returned ? settleEditing() : setTimeout(settleEditing)
+
 function begin(item, box, { onFinish, cell } = {}) {
   pick([item.id])
   const node = nodeOf(item.id)
   editing = { id: item.id, node, cell, finish: () => { editing = null; onFinish?.() } }
   // 切到别的窗口不算离开：那时焦点还记在这个框里。
-  node.addEventListener('focusout', () => setTimeout(() => {
-    if (editing?.node === node && !node.contains(document.activeElement) && !popped?.node.contains(document.activeElement)) finishEditing()
-  }))
+  node.addEventListener('focusout', () => setTimeout(settleEditing))
   grow(box)
   box.focus({ preventScroll: true })
   box.setSelectionRange(box.value.length, box.value.length)
