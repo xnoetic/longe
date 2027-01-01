@@ -623,15 +623,16 @@ export function createDeskband(ctx) {
       save.disabled = true
       problem.hidden = true
       try {
-        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version })
+        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version,digest:source.digest })
         if (epoch !== dialogEpoch || !document.getElementById('modal').open) return
         close()
         ctx.review(packed.preview,packed.package,'你改过的「'+source.name+'」')
       } catch (e) {
         if (epoch !== dialogEpoch) return
-        problem.textContent = e.message
+        problem.textContent = e.code === 'STALE' ? '这款应用已被改动。请先复制你的修改，再重新拆开。' : e.message
         problem.hidden = false
-        save.disabled = false
+        save.disabled = e.code === 'STALE'
+        problem.scrollIntoView({ block:'nearest' })
       }
     },'primary')
     // R-48, R-77. Show exactly the destinations declared in the same verified source we display.

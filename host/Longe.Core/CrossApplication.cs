@@ -15,7 +15,7 @@ public sealed record DependencyStatus(string? Key, string? Name, string Publishe
     string Versions, string Status, bool OtherPublisher);
 
 /// <summary>R-24, R-61. The UI can pack in an initialized, writable profile. Only the public fingerprint is exposed.</summary>
-public sealed record PackView(bool Available, string? Fingerprint);
+public sealed record PackView(bool Available, string? Fingerprint, bool UseLocalDengxiaPublisher = false);
 public sealed record PackRequest(string Folder);
 public sealed record Packed(SignedBundle Package, Preview Preview);
 
@@ -141,7 +141,11 @@ public sealed partial class ApplicationCenter
     private Func<string,VerifiedPackage?,HostError?> CrossCheck(Slot slot) =>
         (action,candidate) => Judge(slot.Label.Identity,action,candidate);
 
-    public PackView PackState() => new(!IsUnavailable && PrivateDirectory(directory), LocalKey.Fingerprint(home));
+    // R-87. Both pointer resolution and navigation use this opt-in, independent of the ability to sign.
+    internal bool UseLocalDengxiaPublisher { get; init; }
+
+    public PackView PackState() => new(!IsUnavailable && PrivateDirectory(directory), LocalKey.Fingerprint(home),
+        UseLocalDengxiaPublisher);
 
     /// <summary>R-24. The owner's trusted UI chooses the folder. Signing returns a preview only.
     /// Installing still needs the user's confirmation.</summary>

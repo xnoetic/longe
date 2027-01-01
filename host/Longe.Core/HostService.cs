@@ -288,13 +288,14 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     }
 
     // R-48. The verified package on record, enabled or not. Reading it runs nothing.
-    internal VerifiedPackage OnRecord()
+    internal (VerifiedPackage Package, bool Enabled, bool Pending) OnRecord()
     {
         lock (gate)
         {
             var r = Required();
             if (r.State is not ("active" or "disabled")) throw new HostError("NO_APP");
-            return Recorded(r,source.Verify) ?? throw new HostError("READ_ONLY");
+            var package = Recorded(r,source.Verify) ?? throw new HostError("READ_ONLY");
+            return (package,r.State == "active",r.Pending != null);
         }
     }
 

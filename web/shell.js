@@ -993,16 +993,26 @@ async function signOutAccount(issuer, clientId) {
   notifyPagesAccountChanged()
   return res
 }
+// R-77, A-122. Neither an older query nor a late reply from this window can undo a newer list.
+let loopbackRevision = 0
 async function readLoopback() {
+  const revision = ++loopbackRevision
   try {
     const view = await api('network/loopback')
-    if (Array.isArray(view?.origins)) loopbackAllowlist = view
+    if (revision === loopbackRevision && Array.isArray(view?.origins)) loopbackAllowlist = view
   } catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
 }
 async function setLoopbackOrigin(origin, allowed) {
+  const before = loopbackRevision
   const view = await api('network/loopback', { origin, allowed })
-  if (Array.isArray(view?.origins)) loopbackAllowlist = view
   changes.postMessage('loopback')
+  if (before !== loopbackRevision) {
+    // A second window changed the list while the write was pending. Ask for the final order.
+    await readLoopback()
+  } else {
+    ++loopbackRevision
+    if (Array.isArray(view?.origins)) loopbackAllowlist = view
+  }
   settingsPage.sync({ reason:'state' })
   return loopbackAllowlist
 }
@@ -3463,7 +3473,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
 // strictly verifying package ID + publisher fingerprint ownership; never opens spoofed apps.
 function liveReferenceRegistry() {
   return createStandardRegistry({
-    dengxiaPublisherFingerprint: packing.fingerprint || ''
+    dengxiaPublisherFingerprint: packing.useLocalDengxiaPublisher === true ? packing.fingerprint || '' : ''
   })
 }
 function deliverReference(target,reference) {

@@ -70,7 +70,7 @@ public sealed partial class CenterScenarios
 
         var before = App(center,choice.Key).Installation;
         var changed = page.Replace("待办","我的待办");
-        var packed = await center.RewriteAsync(choice.Key,new(changed," 我的待办 ",source.Version));
+        var packed = await center.RewriteAsync(choice.Key,new(changed," 我的待办 ",source.Version,source.Digest));
         Assert.Equal(("upgrade","1.0.10","我的待办"),(packed.Preview.Action,packed.Preview.Application.Version,packed.Preview.Application.Name));
         Assert.Equal(choice.Key,packed.Preview.Key);
         // Only looking and packing leave the version in use as it was.
@@ -89,7 +89,35 @@ public sealed partial class CenterScenarios
         Assert.Equal("不外传的内容",center.Export(choice.Key).Text);
         // The window was still showing the version before.
         Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
-            center.RewriteAsync(choice.Key,new(page,"todo",source.Version)))).Code);
+            center.RewriteAsync(choice.Key,new(page,"todo",source.Version,source.Digest)))).Code);
+        await Close((runtime,center));
+    }
+
+    // A-99, R-22, R-48. Two windows can be editing different copies of the same version.
+    [Fact]
+    public async Task A99_ReplacingTheSameVersionInvalidatesAnOpenEditor()
+    {
+        KeepKey();
+        var (runtime,center) = await Open();
+        var key = await Install(center,Make("todo"));
+        var original = center.Source(key);
+        const string revised = "<!doctype html><html><body>另一个窗口</body></html>";
+        var replacement = Choose(center,Make("todo",html:revised));
+        Assert.Equal("applied",(await center.ApplyAsync(replacement)).Phase);
+        var current = center.Source(key);
+        Assert.Equal(original.Version,current.Version);
+        Assert.NotEqual(original.Digest,current.Digest);
+        var before = App(center,key).Installation;
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
+            center.RewriteAsync(key,new(original.Text,"我的待办",original.Version,original.Digest)))).Code);
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
+            center.RewriteAsync(key,new(current.Text,"我的待办",current.Version)))).Code);
+        var after = App(center,key).Installation;
+        Assert.Equal((before.Generation,before.Revision,before.Digest,before.Latest),
+            (after.Generation,after.Revision,after.Digest,after.Latest));
+        Assert.Equal(revised,center.Source(key).Text);
+        var fresh = await center.RewriteAsync(key,new(current.Text,"我的待办",current.Version,current.Digest));
+        Assert.Equal("upgrade",fresh.Preview.Action);
         await Close((runtime,center));
     }
 
@@ -119,7 +147,7 @@ public sealed partial class CenterScenarios
         await center.ApplyAsync(Request(center,own.Key,"enable"));
         Assert.True(center.Source(own.Key).Active);
         // R-48, R-49. Both operations produce previews. Neither applies the proposed change.
-        Assert.Equal("upgrade",(await center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0"))).Preview.Action);
+        Assert.Equal("upgrade",(await center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0",center.Source(own.Key).Digest))).Preview.Action);
         Assert.Equal("install",(await center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes")))).Preview.Action);
         Assert.Equal("1.0.0",center.Source(own.Key).Version);
         Assert.Equal(2,center.State().Applications.Length);

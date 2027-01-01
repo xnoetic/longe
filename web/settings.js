@@ -1860,6 +1860,7 @@ export function createSettingsPage(ctx) {
     )
   }
 
+  const loopbackSection = createLoopbackSection()
   function renderApps() {
     const snap = ctx.getSnapshot()
     const apps = snap?.applications || []
@@ -1894,6 +1895,7 @@ export function createSettingsPage(ctx) {
 
     paintAppsNotice()
     const blocks = [head, appsNoticeEl]
+    const addresses = loopbackSection()
     const s = ctx.getStorage()
     if (s?.admissionPaused) {
       const note = node('div', null, 'spStorageNote')
@@ -1917,8 +1919,8 @@ export function createSettingsPage(ctx) {
         acts
       )
       if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
-      blocks.push(empty, loopbackSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
-      contentEl.replaceChildren(...blocks)
+      blocks.push(empty, addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+      replaceAround(blocks, addresses)
       return
     }
 
@@ -2015,12 +2017,12 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), loopbackSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }
       : null
-    contentEl.replaceChildren(...blocks)
+    replaceAround(blocks, addresses)
     if (activeSearch) {
       const input = contentEl.querySelector('#settingsAppsSearch')
       input?.focus({ preventScroll: true })
@@ -2039,60 +2041,74 @@ export function createSettingsPage(ctx) {
   }
 
   // R-77, R-81. These addresses are per-profile and apply only to locally packed apps.
-  function loopbackSection() {
-    const paused = ctx.isBusy() || !ctx.packable() || !!ctx.getStorage()?.admissionPaused
+  function createLoopbackSection() {
+    let pending = false, shown = null
     const controls = node('div', null, 'spLoopbackBox')
     const input = node('input', null, 'spLoopbackInput mono')
     input.type = 'text'
-    input.placeholder = 'http://127.0.0.1:17399'
+    input.placeholder = 'http://127.0.0.1:80'
     input.setAttribute('aria-label', '本机地址')
-    input.disabled = paused
     const problem = node('p', null, 'warning')
     problem.setAttribute('role', 'alert')
     problem.hidden = true
+    function syncDisabled() {
+      const disabled = pending || ctx.isBusy() || !ctx.packable() || !!ctx.getStorage()?.admissionPaused
+      for (const control of controls.querySelectorAll('input,button')) control.disabled = disabled
+    }
     async function update(origin, allowed) {
-      if (paused || addBtn.disabled) return
+      if (pending || addBtn.disabled) return
       if (!origin) {
         input.focus()
         return
       }
       problem.hidden = true
-      for (const control of controls.querySelectorAll('input,button')) control.disabled = true
+      pending = true
+      syncDisabled()
       try {
         await ctx.setLoopbackOrigin(origin, allowed)
+        if (allowed) input.value = ''
       } catch (err) {
-        problem.textContent = err?.message || '未能更改本机地址，请核对地址和端口后重试。'
+        problem.textContent = err?.code === 'BAD_INPUT'
+          ? '请填写完整的本机地址和端口，例如 ' + input.placeholder + '。最多允许 32 个地址。'
+          : err?.message || '未能更改本机地址，请核对地址和端口后重试。'
         problem.hidden = false
-        for (const control of controls.querySelectorAll('input,button')) control.disabled = false
-        input.focus()
+      } finally {
+        pending = false
+        syncDisabled()
+        if (document.activeElement === document.body) input.focus({ preventScroll: true })
       }
     }
     const addBtn = actionBtn('允许', () => update(input.value.trim(), true), 'secondary')
-    addBtn.disabled = paused
     input.onkeydown = e => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBtn.click() }
     }
     const form = node('div', null, 'spLoopbackForm')
     form.append(input, addBtn)
     controls.append(form, problem)
-    const origins = ctx.loopbackState().origins
-    if (origins.length) {
-      const list = node('ul', null, 'relations')
-      for (const origin of origins) {
-        const li = node('li', null, 'relation')
-        const remove = actionBtn('移除', () => update(origin, false), 'secondary')
-        remove.setAttribute('aria-label', '移除 '+origin)
-        remove.disabled = paused
-        li.append(node('span', origin, 'mono'), remove)
-        list.append(li)
-      }
-      controls.append(list)
-    }
-    return section('', card(row({
+    const panel = section('', card(row({
       id: 'app-loopback', title: '本机地址',
       hint: '只有本机打包的应用能访问这里逐个允许的地址。移除后，正在发往该地址的请求会取消。',
       control: controls, wrap: true
     })))
+    // A-122. Refresh the list around the edit, including while the Host is answering.
+    const list = node('ul', null, 'relations')
+    return () => {
+      const origins = ctx.loopbackState().origins
+      if (shown !== origins) {
+        shown = origins
+        list.replaceChildren(...origins.map(origin => {
+          const li = node('li', null, 'relation')
+          const remove = actionBtn('移除', () => update(origin, false), 'secondary')
+          remove.setAttribute('aria-label', '移除 ' + origin)
+          li.append(node('span', origin, 'mono'), remove)
+          return li
+        }))
+        if (origins.length) controls.append(list)
+        else list.remove()
+      }
+      syncDisabled()
+      return panel
+    }
   }
 
   // R-83..R-86, D-118, D-119. Trusted 「账户」 page grouped by (issuer, clientId).
@@ -3455,18 +3471,20 @@ export function createSettingsPage(ctx) {
       blocks.push(section('宿主服务', card(...svcRows), { desc: '以下宿主服务随本机进程就绪并隔离提供。' }))
     }
 
-    if (!mounted) {
+    replaceAround(blocks, mounted)
+    if (mounted) updateRearview(mounted)
+  }
+
+  // Keep the active editor or frozen snapshot mounted so refresh preserves focus and selection.
+  function replaceAround(blocks, mounted) {
+    if (mounted?.parentElement !== contentEl) {
       contentEl.replaceChildren(...blocks)
       return
     }
-    // Health checks, a bundled worker starting and a manual runtime refresh can
-    // all finish while the owner is reviewing a frozen snapshot. Detaching it
-    // even briefly would lose keyboard focus, selection and the text scroll.
     const index = blocks.indexOf(mounted)
     for (const child of [...contentEl.children]) if (child !== mounted) child.remove()
     mounted.before(...blocks.slice(0, index))
     mounted.after(...blocks.slice(index + 1))
-    updateRearview(mounted)
   }
 
   function renderActiveTab(opts = {}) {

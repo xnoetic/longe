@@ -67,8 +67,14 @@ def check_pack() -> None:
         invalid = shutil.copytree(notebook, home / "不兼容")
         manifest = invalid / "longe-plugin.json"
         manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "contract": ">=9.0.0 <10.0.0"}))
-        # First a refusal, then a cancelled preview, then a confirmed install.
-        fingerprint = run_window(home, [invalid, notebook, notebook])
+        # A-143. The local publisher can sign a page with the reader's package ID,
+        # but is not the registered publisher for pointer navigation in production.
+        reader = shutil.copytree(notebook, home / "本机阅读样例")
+        manifest = reader / "longe-plugin.json"
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()),
+                                       "packageId": "ai.dengxia.reader", "name": "本机阅读样例"}))
+        # First a refusal, then a cancelled preview, then two confirmed installs.
+        fingerprint = run_window(home, [invalid, notebook, notebook, reader])
         # Same folder, same version, different digest. The Host must offer a replacement
         # under the existing publisher, not a fresh install or an identical-package error.
         with (notebook / "note.html").open("a") as page:

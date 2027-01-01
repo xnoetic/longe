@@ -83,6 +83,12 @@ try {
     await button('确认安装').click()
     await page.locator('#note').filter({hasText:'「随记」已安装'}).waitFor()
     assert.deepEqual(commits, ['/api/trial','/api/actions'])
+    stage = 'local-reader'
+    const local = await pack('安装「本机阅读样例」')
+    assert.equal((await local.json()).preview.fingerprint, publisher)
+    await button('确认安装').click()
+    await page.locator('#note').filter({hasText:'「本机阅读样例」已安装'}).waitFor()
+    assert.deepEqual(commits, ['/api/trial','/api/actions','/api/trial','/api/actions'])
   } else {
     stage = 'restart'
     assert.equal(saved.installation.state, 'active')
@@ -112,6 +118,14 @@ try {
     assert.equal(await editor.inputValue(), sample)
     await page.screenshot({path:'artifacts/verification/production-pack-reopened.png'})
   }
+  // A-143. Check both the first pack and the restored profile, with a real active caller.
+  stage = 'unregistered-reader'
+  await editor.click()
+  const result = await editor.evaluate(() => window.Longe.openReference('longe://dengxia/shanlin-jia/v2:0-18'))
+  assert.equal(result.code, 'APP_NOT_INSTALLED')
+  assert.equal(result.requiredApp.packageId, 'ai.dengxia.reader')
+  assert.equal(await page.locator('.appPane[aria-label="本机阅读样例"]').count(), 0)
+  assert.ok(await editor.isVisible())
   assert.equal(errors, 0)
   console.log('A-53 OK')
 } catch {

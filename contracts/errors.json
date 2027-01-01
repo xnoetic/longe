@@ -83,7 +83,7 @@
   "NETWORK_CONTENT_TYPE_REFUSED": "远端响应的媒体类型不是允许的 JSON 或文本，已拒绝。",
   "NETWORK_RESPONSE_TOO_LARGE": "远端响应正文超过 1 MiB 上限，已截断拒绝。",
   "NETWORK_TIMEOUT": "代发请求超过 30 秒未完成，已超时取消。",
-  "NETWORK_CANCELLED": "应用已停用、卸载、进入修复或切换版本，在途请求已取消。",
+  "NETWORK_CANCELLED": "应用状态已变化、页面已关闭或本机地址的允许已收回，请求已取消。",
   "NETWORK_UNREACHABLE": "无法连接到目标服务或域名解析失败。",
   "ACCOUNT_RECONFIRM": "新版本新增或改动了远端账户槽位（含变更 clientId 或扩大范围），请先核对差异并重新确认，旧版本继续照常运行。",
   "ACCOUNT_SLOT_UNDECLARED": "应用试图使用清单里没有声明的账户槽位，已拒绝。",

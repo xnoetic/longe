@@ -764,8 +764,8 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","app-network.xml"])
-    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 1:
-        raise ValueError("Missing M15 #330 app-network browser checks")
+    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing app network or multi-window address checks")
     # Host F-19 / S-76..S-81 / R-82..R-86 (M15 #331, D-118, D-119). Remote account slots, Kestrel loopback login, trusted 账户 page.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-accounts.xml"),"tests/browser/app-accounts.test.mjs"],

@@ -320,7 +320,7 @@ class ProductionPipeTests(unittest.TestCase):
                 # A-49, A-106. A profile-less management window never gains a signer or a picker,
                 # even when a different Host creates the real profile while this window is open.
                 self.assertEqual(http_json(port, "GET", "/api/pack", headers=headers),
-                                 (200, {"available": False, "fingerprint": None}))
+                                 (200, {"available": False, "fingerprint": None, "useLocalDengxiaPublisher": False}))
                 for path in ("rail", "rail/groups", "preferences", "catalogue", "storage"):
                     self.assertEqual(http_json(port, "GET", "/api/" + path, headers=headers)[0], 200)
                 for path in ("preferences", "actions", "storage/recheck", "service", "rail/groups", "team/join",

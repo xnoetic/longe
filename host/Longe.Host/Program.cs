@@ -146,7 +146,8 @@ try
         AccountSecretEntryFactory = PlatformAccountSecret.CreateFactory(productionMode),
         AccountLoopbackListener = new KestrelOAuthLoopbackListener(),
         AccountBrowserLauncher = new SystemBrowserLauncher(productionMode),
-        DevOriginMap = ApplicationCenter.ParseDevOriginMap(productionMode)
+        DevOriginMap = ApplicationCenter.ParseDevOriginMap(productionMode),
+        UseLocalDengxiaPublisher = !productionMode
     };
     services.RunningApps=center.RunningPackages;
     services.LibrarySource=(key,generation)=>new HostLibrarySource(center,key,generation);
@@ -155,7 +156,7 @@ try
     // R-87. A local stand-in for the publisher is only valid in the debug build.
     // In production keep the binding closed until the actual publisher is registered.
     services.ReferenceRegistryProvider=()=>Longe.Agent.Core.References.ReferenceRegistry.WithStandardExtensions(
-        productionMode ? "" : center.PackState().Fingerprint ?? "");
+        center.UseLocalDengxiaPublisher ? center.PackState().Fingerprint ?? "" : "");
     center.OnPackageStopped=packageId=>
     {
         var (desk, deskLease) = services.BorrowWorkbenchDesk();

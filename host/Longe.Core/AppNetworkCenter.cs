@@ -60,18 +60,25 @@ public sealed partial class ApplicationCenter
         if (input == null || !AppNetworkPolicy.IsLoopbackOrigin(input.Origin))
             throw new HostError("BAD_INPUT", 400);
         storage?.Require(StorageWork.Change);
+        string[] updated;
+        List<Task> cancellations = [];
         await loopbackGate.WaitAsync().ConfigureAwait(false);
         try
         {
             var existing = CurrentLoopbackOrigins().ToHashSet(StringComparer.Ordinal);
             if (input.Allowed) existing.Add(input.Origin);
             else existing.Remove(input.Origin);
-            var updated = AppNetworkLoopbackStore.Write(home, existing, storage);
-            Volatile.Write(ref loopbackOrigins, updated);
-            if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin);
-            return new LoopbackAllowlistView(updated);
+            updated = AppNetworkLoopbackStore.Write(home, existing, storage);
+            lock (networkGate)
+            {
+                Volatile.Write(ref loopbackOrigins, updated);
+                if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin, cancellations);
+            }
         }
         finally { loopbackGate.Release(); }
+        // CancelAsync marks each token before a new grant can arrive. Callbacks may reenter the host.
+        await Task.WhenAll(cancellations).ConfigureAwait(false);
+        return new LoopbackAllowlistView(updated);
     }
 
     /// <summary>R-6. Recent sanitized network diagnostics for <c>lg why request</c>.</summary>
@@ -124,28 +131,18 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    private void CancelNetworkFlightsByOrigin(string origin)
+    // R-81. Called with networkGate held, in the same update as the allowlist change.
+    private void CancelNetworkFlightsByOrigin(string origin, List<Task> cancellations)
     {
-        List<CancellationTokenSource> toCancel = [];
-        lock (networkGate)
+        foreach (var (key, list) in networkFlights.ToArray())
         {
-            foreach (var (key, list) in networkFlights.ToArray())
+            for (var i = list.Count - 1; i >= 0; i--)
             {
-                for (var i = list.Count - 1; i >= 0; i--)
-                {
-                    if (string.Equals(list[i].Origin, origin, StringComparison.Ordinal))
-                    {
-                        toCancel.Add(list[i].Cts);
-                        list.RemoveAt(i);
-                    }
-                }
-                if (list.Count == 0) networkFlights.Remove(key);
+                if (list[i].Origin != origin) continue;
+                cancellations.Add(list[i].Cts.CancelAsync());
+                list.RemoveAt(i);
             }
-        }
-        foreach (var cts in toCancel)
-        {
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
+            if (list.Count == 0) networkFlights.Remove(key);
         }
     }
 
@@ -326,20 +323,26 @@ public sealed partial class ApplicationCenter
             }
 
             // Reserve rate-limit slot and register in-flight request bound to exact (key, generation, lease.Stopping).
-            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, lease.Stopping);
-            flight = new NetworkFlight(lease.Info.Generation, dest.Origin, linkedCts);
             lock (networkGate)
             {
+                // R-81. A revoke either sees this flight or has already removed its origin.
+                if (AppNetworkPolicy.IsLoopbackOrigin(dest.Origin) && !CurrentLoopbackOrigins().Contains(dest.Origin))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "NETWORK_CANCELLED", "none", "origin_revoked");
+                    throw new HostError("NETWORK_CANCELLED", 409);
+                }
                 var q = networkRates[input.Key];
                 var cutoff = now - TimeSpan.FromMinutes(1);
                 while (q.Count > 0 && q.Peek() <= cutoff) q.Dequeue();
                 if (q.Count >= NetworkCaps.MaxRequestsPerMinute)
                 {
-                    linkedCts.Dispose();
                     RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
                         "NETWORK_RATE_LIMITED", "none", "rate_limit_exceeded");
                     throw new HostError("NETWORK_RATE_LIMITED", 429);
                 }
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, lease.Stopping);
+                flight = new NetworkFlight(lease.Info.Generation, dest.Origin, linkedCts);
                 q.Enqueue(now);
                 if (!networkFlights.TryGetValue(input.Key, out var list))
                 {

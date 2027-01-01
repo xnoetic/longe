@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { begin, report } from './apps-harness.mjs'
 
 // M15 #330 (R-77..R-81, A-122..A-128). Real Chromium E2E over the real Host, shell, sandboxed iframe,
 // window.Longe.request bridge, install preview, detail view, upgrade widening reconfirm, and `./lg`.
@@ -113,6 +114,89 @@ function packFolder(dir, name, manifest, html, env) {
   execFileSync('./lg', ['pack', stage, outFile, '--write'], { cwd: root, env, encoding: 'utf8' })
   return outFile
 }
+
+// A-122, R-77. A redraw cannot erase the owner's edit or undo a completed change.
+test('S-73 / a local address survives refresh, rejection and late queries', { timeout: 90000 }, async t => {
+  const { page, context, run, env, errors } = await begin(t, { samples: false })
+  await page.locator('#openSettings').click()
+  await page.locator('#settingsPage button[data-tab="apps"]').click()
+  const box = page.locator('[data-setting-id="app-loopback"]')
+  const input = box.getByRole('textbox', { name: '本机地址' })
+  const allow = box.getByRole('button', { name: '允许' })
+  const address = 'http://127.0.0.1:17399'
+  const remove = box.getByRole('button', { name: '移除 ' + address })
+  // Wait for the settings pane to have applied the response, not merely received it.
+  async function redraw(trigger) {
+    const previous = await page.locator('#settingsPack').elementHandle()
+    await trigger()
+    await page.waitForFunction(button => !button.isConnected, previous)
+  }
+  const refocus = () => redraw(() => page.evaluate(() => window.dispatchEvent(new Event('focus'))))
+  await input.fill('http://127.0.0.1:')
+  await input.evaluate(el => el.setSelectionRange(7, 16))
+  await refocus()
+  assert.equal(await input.inputValue(), 'http://127.0.0.1:')
+  assert.deepEqual(await input.evaluate(el => [el.matches(':focus'), el.selectionStart, el.selectionEnd]), [true, 7, 16])
+
+  // Hold the real Host response until after the next redraw, including the rejected edit.
+  async function holdResponse(trigger) {
+    const held = Promise.withResolvers()
+    await page.route('**/api/network/loopback', async route => {
+      const response = await route.fetch()
+      held.resolve(() => route.fulfill({ response }))
+    }, { times: 1 })
+    await trigger()
+    return held.promise
+  }
+  const reject = await holdResponse(() => input.press('Enter'))
+  await refocus()
+  assert.ok(await input.isDisabled() && await allow.isDisabled())
+  await reject()
+  await box.getByRole('alert').waitFor()
+  await refocus()
+  assert.match(await box.getByRole('alert').innerText(), /端口/)
+  assert.equal(await input.inputValue(), 'http://127.0.0.1:')
+  assert.ok(await allow.isEnabled())
+  await page.screenshot({ path: join(report, 'local-address-rejected.png') })
+
+  // A change in another window starts a read. Deliver that snapshot after the local write.
+  run('./lg', 'login', '--open', '--apps', '--write')
+  const peer = await context.newPage()
+  await peer.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
+  await peer.locator('#openSettings').click()
+  await peer.locator('#settingsPage button[data-tab="apps"]').click()
+  const other = 'http://localhost:17398'
+  const peerInput = peer.getByRole('textbox', { name: '本机地址' })
+  const peerAdd = async () => { await peerInput.fill(other); await peerInput.press('Enter') }
+  await input.fill(address)
+  const beforeAdd = await holdResponse(peerAdd)
+  await allow.click()
+  await remove.waitFor()
+  await redraw(beforeAdd)
+  assert.ok(await remove.isVisible())
+  assert.equal(await input.inputValue(), '')
+  assert.ok(!await box.getByRole('alert').isVisible())
+  await page.screenshot({ path: join(report, 'local-address-allowed.png') })
+  const beforeRemove = await holdResponse(() => peer.getByRole('button', { name: '移除 ' + other }).click())
+  await remove.click()
+  await remove.waitFor({ state: 'detached' })
+  await redraw(beforeRemove)
+  assert.equal(await remove.count(), 0)
+
+  // Reverse the order. Our reply, held after the Host applied the change, must not hide the peer's later edit.
+  await input.fill(address)
+  const afterAdd = await holdResponse(() => allow.click())
+  await peerAdd()
+  const otherRow = box.getByRole('button', { name: '移除 ' + other })
+  await otherRow.waitFor()
+  assert.ok(await input.isDisabled())
+  await afterAdd()
+  await box.locator('input:enabled').waitFor()
+  assert.ok(await remove.isVisible() && await otherRow.isVisible())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await box.screenshot({ path: join(report, 'local-address-narrow.png') })
+  assert.deepEqual(errors, [])
+})
 
 test('M15 #330 / browser E2E: loopback allowlist, preview, window.Longe.request, detail, upgrade widening reconfirm, lg why request', { timeout: 120000 }, async t => {
   assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
