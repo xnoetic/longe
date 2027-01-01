@@ -111,6 +111,13 @@ test('S-100 S-101 S-102 / generated answers, one correction, draft-only buttons 
   const picker=generated(desk,choiceText)
   await picker.getByText('Agent 画的',{exact:true}).waitFor()
   assert.equal(await picker.count(),1)
+  // Expanding the repaired turn's tool fold must report the rejected first draw_ui honestly, not as 已完成.
+  const repairTools=desk.locator('#record details.turnActions').last()
+  await repairTools.locator('summary').click()
+  const repairText=await repairTools.innerText()
+  assert.ok(repairText.includes('这次没有画成界面'), 'Expected failed draw_ui status in tool fold: '+repairText)
+  assert.ok(repairText.includes('绘制界面完成'), 'Expected succeeded draw_ui status in tool fold: '+repairText)
+  await repairTools.locator('summary').click()
   const choose=picker.locator('button.btn'),input=desk.locator('#input')
   const messages=desk.locator('#record [data-kind=accepted]')
   const beforeChoice=model.bodies.length,accepted=await messages.count()
@@ -122,6 +129,11 @@ test('S-100 S-101 S-102 / generated answers, one correction, draft-only buttons 
   const warning=desk.getByText('请先处理输入框里的草稿',{exact:false})
   await warning.waitFor()
   assert.equal(await input.inputValue(),'原来写了一半的内容')
+  // Clearing the text draft and clicking immediately (within the 280ms save debounce) must succeed.
+  await input.fill('')
+  await choose.click()
+  assert.equal(await input.inputValue(),'我选套餐 B')
+  assert.ok(await desk.locator('#send').isEnabled(),'#send should enable immediately after button fill')
   await input.fill('')
   if(await desk.locator('#hideError').isVisible())await desk.locator('#hideError').click()
   // A draft can also consist solely of an attachment (regression #294).
@@ -154,6 +166,8 @@ test('S-100 S-101 S-102 / generated answers, one correction, draft-only buttons 
   model.tools.reply='已记下选择。'
   await desk.locator('#send:enabled').click()
   await answer(desk,model.tools.reply).waitFor()
+  // Once sent, the stale "已放入输入框，尚未发送。" status must clear.
+  await picker.locator('.generatedUiStatus').waitFor({state:'hidden'})
   assert.equal(await messages.count(),accepted+1)
   assert.equal(model.bodies.length,beforeChoice+1)
   const latest=JSON.stringify(model.bodies.at(-1).messages)

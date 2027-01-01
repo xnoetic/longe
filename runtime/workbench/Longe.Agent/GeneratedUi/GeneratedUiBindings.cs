@@ -82,7 +82,7 @@ internal static partial class GeneratedUiValidator
         private static string[] Fields(string path)
         {
             var keys = path.Split('/');
-            Require(Filled(path) && !path.Contains('~') && !keys.Contains(""), "请使用有效的数据路径。");
+            Require(Filled(path) && !path.Contains('~') && !keys.Contains("") && !keys.Contains("__proto__"), "请使用有效的数据路径。");
             return keys;
         }
         private object? Path(string path, Row? scope)
@@ -173,8 +173,11 @@ internal static partial class GeneratedUiValidator
                 switch (kind)
                 {
                     case "Steps":
-                        Require(Filled(row.GetValueOrDefault("title")) && row.GetValueOrDefault("state") is null or "done" or "now" or "todo",
-                            "请核对步骤标题和状态。");
+                        Require(Filled(row.GetValueOrDefault("title")) &&
+                            Scalar(row.GetValueOrDefault("time")) &&
+                            Scalar(row.GetValueOrDefault("text")) &&
+                            row.GetValueOrDefault("state") is null or "done" or "now" or "todo",
+                            "请核对步骤标题、时间和状态。");
                         break;
                     case "Checklist": Require(Cell("doneField") is bool, "勾选状态必须是布尔值。"); break;
                     case "Timeline":
@@ -207,7 +210,7 @@ internal static partial class GeneratedUiValidator
                     var condition = Object(item)["condition"];
                     Require(condition is bool || condition is Row result && result.GetValueOrDefault("valid") is bool, "校验条件必须返回布尔值。");
                 }
-            if (c.TryGetValue("rows", out var rows)) CheckRows(c, rows);
+            if (c.TryGetValue("rows", out var rows) && (rows != null || scope != empty)) CheckRows(c, rows);
             if (c.GetValueOrDefault("line") is Row line && line.GetValueOrDefault("value") is { } target)
                 Require(target is double n && (kind != "BarChart" || n >= 0), "目标线需要有效数值。");
             var max = c.GetValueOrDefault("max");
@@ -219,12 +222,18 @@ internal static partial class GeneratedUiValidator
                         Require(Scalar(item["label"]) && Scalar(item["value"]), "每个字段需要单个名称和值。");
                     break;
                 case "Tabs":
-                    foreach (var tab in List(c["tabs"])) Require(Filled(Object(tab)["title"]), "请填写页签标题。");
+                    foreach (var tab in List(c["tabs"]))
+                    {
+                        var title = Object(tab)["title"];
+                        Require(Filled(title) || (title is null && scope == empty), "请填写页签标题。");
+                    }
                     break;
-                case "Steps": case "Checklist": CheckRows(c, c["items"]); break;
+                case "Steps": case "Checklist":
+                    if (c["items"] != null || scope != empty) CheckRows(c, c["items"]);
+                    break;
                 case "Button":
                     var e = Object(Object(c["action"])["event"]);
-                    Require(Filled(e["name"]) && Filled(e["userMessage"]), "按钮必须有事件名和非空 userMessage。");
+                    Require(Filled(e["name"]) && (Filled(e["userMessage"]) || (e["userMessage"] is null && scope == empty)), "按钮必须有事件名和非空 userMessage。");
                     break;
                 case "NumberField": case "Slider":
                     var lower = c.GetValueOrDefault("min") as double?;
@@ -251,12 +260,19 @@ internal static partial class GeneratedUiValidator
                     IEnumerable<object?> values;
                     if (options is Row option)
                     {
-                        var choices = List(Path(StringValue(option["path"]), scope));
+                        var rawChoices = Path(StringValue(option["path"]), scope);
+                        if (rawChoices is null && scope == empty) break;
+                        var choices = List(rawChoices);
                         CheckRows(option, choices);
                         var field = Fields(StringValue(option["valueField"]));
                         values = choices.Select(x => Lookup(x, field));
                     }
-                    else values = List(options).Select(x => Object(x)["value"]);
+                    else
+                    {
+                        var literal = List(options).Select(Object).ToArray();
+                        foreach (var item in literal) Require(Filled(item["label"]), "请填写选项名称。");
+                        values = literal.Select(x => x["value"]);
+                    }
                     var allowed = new HashSet<object?>();
                     foreach (var x in values) Require(Scalar(x) && allowed.Add(x), "选项值必须是互不相同的单个值。");
                     if (value != null) Require(c.GetValueOrDefault("multiple") is true ? List(value).All(allowed.Contains) : allowed.Contains(value),

@@ -32,6 +32,9 @@ internal static class GeneratedUiTools
         return "白瓷 · 用 draw_ui 的 ui 参数提交完整对象。\n"+guide[start..end];
     });
 
+    private static readonly Lazy<string> SampleNames=new(()=>
+        string.Join("、",Samples.Value.EnumerateObject().Select(p=>p.Name)));
+
     internal static bool Offered(bool desktop,IModel model,Conversation s,string executor,bool write,MethodStamp? method,
         ProjectTools? project=null) => GeneratedUiPolicy.Offer(
             desktop && !s.Tutorial && !s.ReadOnly,
@@ -44,8 +47,13 @@ internal static class GeneratedUiTools
         (sample==null ? "" : "\n参考样例，须换成本次数据。\n"+sample)+
         "\n请将完整消息放在 draw_ui 的 ui 参数中，另用 text 给出可独立阅读的回答。单独调用，正文不写 JSON。";
 
+    // R-68. draw_ui (alone or mixed) always enters the exclusive single-correction handler.
+    // A valid single ui_guide enters HandleUi to return the local guide; malformed or mixed
+    // ui_guide calls fall through to ValidateCalls so the model can correct them without ending the turn.
     internal static bool Handles(Turn turn,Completion reply) => turn.Stage==Stage.Answer && turn.Executor=="longe" &&
-        reply.Calls.Any(c=>(c.Name is Guide or Draw) && TurnToolGate.IsAllowed(turn.Tools,c.Name));
+        (reply.Calls.Any(c=>c.Name==Draw && TurnToolGate.IsAllowed(turn.Tools,Draw)) ||
+         (reply.Calls.Length==1 && reply.Calls[0].Name==Guide && TurnToolGate.IsAllowed(turn.Tools,Guide) &&
+          TryRead(reply.Calls[0],out _,out _,out _)));
 
     internal static JsonObject Schema(string name)
     {
@@ -84,7 +92,9 @@ internal static class GeneratedUiTools
     {
         text=null;
         ui=null;
-        error=call.Name==Guide ? "请传空对象，或在 example 指定一份已登记的样例。" : "请提供文字回答和完整的白瓷界面。";
+        error=call.Name==Guide
+            ? $"请传空对象，或在 example 指定已登记样例：{SampleNames.Value}。"
+            : "请提供文字回答和完整的白瓷界面。";
         if (call.Arguments is not {Length:>0 and <=256*1024}) return false;
         try
         {
@@ -103,8 +113,13 @@ internal static class GeneratedUiTools
             if (call.Name!=Draw || !root.TryGetProperty("text",out var caption) || caption.ValueKind!=JsonValueKind.String ||
                 caption.GetString()?.Trim() is not { Length:>0 and <=128*1024 } answer) return false;
             text=answer;
-            if (!root.TryGetProperty("ui",out var surface) || root.EnumerateObject().Count()!=2 ||
-                !GeneratedUiValidator.TryValidate(surface,out var checkedJson,out error)) return false;
+            if (!root.TryGetProperty("ui",out var surface)) return false;
+            if (root.EnumerateObject().Count()!=2)
+            {
+                error="draw_ui 只接受 text 和 ui 两个参数。";
+                return false;
+            }
+            if (!GeneratedUiValidator.TryValidate(surface,out var checkedJson,out error)) return false;
             ui=checkedJson;
             return true;
         }
@@ -150,7 +165,7 @@ public sealed partial class AgentDesk
                 using var doc=JsonDocument.Parse(ui,new JsonDocumentOptions { AllowDuplicateProperties=false });
                 if (GeneratedUiValidator.TryValidate(doc.RootElement,out _,out _)) return entry;
             }
-            catch (JsonException) { }
+            catch (Exception e) when (e is JsonException or ArgumentException) { }
         }
         return entry with { Item=entry.Item with { Ui=null } };
     }
@@ -161,10 +176,11 @@ public sealed partial class AgentDesk
         var name=call.Name==GeneratedUiTools.Guide ? GeneratedUiTools.Guide : GeneratedUiTools.Draw;
         var key=turn.Step+"/0/"+call.Id;
         var title=name==GeneratedUiTools.Guide ? "查阅白瓷画法" : "绘制界面";
+        var failedText=name==GeneratedUiTools.Guide ? "查阅白瓷画法未完成。" : "这次没有画成界面。";
         log.Append(job.Session,new Note("tool",title,job.Id,Step:key,Code:name,Generation:binding.Generation));
         job.PendingTools.Add(key);
         if (accepted) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
-        log.Append(job.Session,new Note("toolResult",accepted ? title+"完成" : "这次没有画成界面。",job.Id,Step:key,
+        log.Append(job.Session,new Note("toolResult",accepted ? title+"完成" : failedText,job.Id,Step:key,
             Code:accepted ? null : "TOOL_FAILED",Generation:binding.Generation));
         job.PendingTools.Remove(key);
     }
@@ -203,6 +219,17 @@ public sealed partial class AgentDesk
                 job.ToolMeta[feedback]=new(call.Name,null,false,++job.ToolSeq);
                 return true;
             }
+            var overflow=new Line("tool","当前上下文余量不足以加载白瓷画法，请直接用文字回答。",Correlation:call.Id);
+            if (Fits(job,job.NextTurn([..job.Messages,request,overflow])))
+            {
+                RecordUiCall(job,turn,call,false);
+                if (job.RepeatedCalls.Observe(turn.Step+"/0/"+call.Id,call.Name,call.Arguments,false,null,overflow.Content) is { } hit)
+                    throw RepeatedCallError(hit);
+                job.Messages.Add(request);
+                job.Messages.Add(overflow);
+                job.ToolMeta[overflow]=new(call.Name,null,true,++job.ToolSeq);
+                return true;
+            }
         }
         var draw=offered && call.Name==GeneratedUiTools.Draw;
         var canRepair=draw && hasStep && !job.UiRetried && binding.Space.AllowsAutomatic &&
@@ -224,7 +251,9 @@ public sealed partial class AgentDesk
             job.Correction=null;
         }
         if (decision==GeneratedUiDecision.Draw) ui=json;
-        reply=reply with { Text=text ?? correction?.Text ?? GeneratedUiTools.NotDrawn,Calls=[] };
+        var fallbackText=text ?? correction?.Text ??
+            (call.Name==GeneratedUiTools.Guide && !string.IsNullOrWhiteSpace(reply.Text) ? reply.Text.Trim() : GeneratedUiTools.NotDrawn);
+        reply=reply with { Text=fallbackText,Calls=[] };
         return false;
     }
 }

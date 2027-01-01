@@ -67,7 +67,10 @@ internal static partial class GeneratedUiValidator
             case JsonValueKind.Object:
                 var row = new Row(StringComparer.Ordinal);
                 foreach (var member in element.EnumerateObject())
+                {
+                    Require(member.Name != "__proto__", "请去掉非法属性名。");
                     Require(row.TryAdd(member.Name, Read(member.Value, depth + 1)), "请去掉重复的 JSON 字段。");
+                }
                 return row;
             case JsonValueKind.Array:
                 Require(element.GetArrayLength() <= 512, "列表过长，请减少行数。");
@@ -199,7 +202,7 @@ internal static partial class GeneratedUiValidator
                 Common("DynamicString", Object(rule["condition"]));
                 return;
             case "DynamicString" when value is string: return;
-            case "DynamicValue" when value is (string or double or bool or object?[]): return;
+            case "DynamicValue" when value is (string or double or bool or object?[] or null): return;
             case "DynamicValue":
             case "DynamicString":
             case "DataBinding":

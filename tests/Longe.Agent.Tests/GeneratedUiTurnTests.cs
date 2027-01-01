@@ -213,4 +213,101 @@ public sealed class GeneratedUiTurnTests
         Assert.DoesNotContain("ui_guide",turn.Tools);
         Assert.False(Assert.Single(t.Notes("answer")).TryGetProperty("ui",out _));
     }
+
+    [Fact]
+    public async Task BadOrMixedGuideReturnsErrorAndRecoversWithoutExecutingNeighbours()
+    {
+        var model=new Model((_,n,_)=>n switch
+        {
+            1=>Result("",new ToolCall("g1","ui_guide","{\"example\":\"unknown\"}")),
+            2=>Result("",new ToolCall("g2","ui_guide","{}"),new ToolCall("t1","update_todos","{\"items\":[]}")),
+            3=>Result("",new ToolCall("g3","ui_guide","{\"example\":\"loan\"}")),
+            _=>Result("",Draw)
+        });
+        await using var t=await Create(model);
+        t.Send("先查画法再画图");
+        await t.Wait();
+        Assert.Equal(4,model.Seen.Count);
+        Assert.Contains("loan",model.Seen[1].Messages[^1].Content);
+        Assert.Contains("须单独调用",model.Seen[2].Messages[^1].Content);
+        Assert.Contains("createSurface",model.Seen[3].Messages[^1].Content);
+        Assert.Empty(t.Notes("todos"));
+        var answer=Assert.Single(t.Notes("answer"));
+        Assert.True(answer.TryGetProperty("ui",out _));
+        Assert.Equal("还剩两个名额。",answer.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task GuideContextOverflowLetsModelFallbackToTextAnswer()
+    {
+        var model=new Model((_,n,_)=>n==1
+            ? Result("",new ToolCall("g1","ui_guide","{\"example\":\"loan\"}"))
+            : Result("当前空间紧张，这里直接用文字说明：月供约 3,547.85 元。"))
+        {
+            Cost=turn=>turn.Messages.Any(m=>m.Role=="tool" && m.Content.Contains("createSurface",StringComparison.Ordinal))
+                ? 500000 : 128
+        };
+        await using var t=await Create(model);
+        t.Send("画月供表");
+        await t.Wait();
+        Assert.Equal(2,model.Seen.Count);
+        Assert.Contains("上下文余量不足",model.Seen[1].Messages[^1].Content);
+        var answer=Assert.Single(t.Notes("answer"));
+        Assert.False(answer.TryGetProperty("ui",out _));
+        Assert.Contains("3,547.85",answer.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task IncognitoDrawingWorksInMemoryAndNeverWritesToDiskOrOrdinarySessions()
+    {
+        var model=new Model((_,n,_)=>n==1 ? Result("",Draw) : Result("普通回答"));
+        await using var t=await Create(model);
+        var normalId=t.Id;
+        var incogId=Wire.Id();
+        t.Call("create",new {session=incogId,incognito=true});
+        t.Id=incogId;
+        t.Route(model.Profile.Id,[]);
+        t.Send("无痕里画一张表");
+        await t.Wait();
+        var answer=Assert.Single(t.Notes("answer"));
+        Assert.Equal("还剩两个名额。",answer.GetProperty("text").GetString());
+        Assert.Contains("createSurface",answer.GetProperty("ui").GetString());
+        // Nothing from the incognito session is persisted to disk or leaked to ordinary sessions.
+        Assert.False(File.Exists(Path.Combine(t.Store,incogId+".jsonl")));
+        t.Id=normalId;
+        Assert.Empty(t.Notes("answer"));
+    }
+
+    [Theory]
+    [InlineData("plan")]
+    [InlineData("tutorial")]
+    [InlineData("liupei")]
+    public async Task IneligibleModesDoNotOfferOrAdmitDrawingTools(string mode)
+    {
+        var model=new Model((_,n,_)=>n==1 ? Result("",Draw) : Result("只用文字答复。"));
+        await using var t=await Create(model);
+        if (mode=="tutorial")
+        {
+            t.Id=Wire.Id();
+            t.Call("create",new {session=t.Id,tutorial=true});
+            t.Route(model.Profile.Id,[]);
+        }
+        else if (mode=="liupei")
+        {
+            t.Id=Wire.Id();
+            t.Call("create",new {session=t.Id,agent="liupei"});
+            t.Route(model.Profile.Id,[]);
+        }
+        else
+        {
+            t.Call("access",new {session=t.Id,expected=t.Seq,mode="plan"},true);
+        }
+        var request=t.Request("画一张图");
+        if (mode=="liupei") request=request with {Executor="liupei"};
+        Assert.Equal("accepted",t.Call("submit",request).GetProperty("state").GetString());
+        await t.Wait();
+        Assert.DoesNotContain("draw_ui",model.Seen[0].Tools);
+        Assert.DoesNotContain("ui_guide",model.Seen[0].Tools);
+        foreach (var ans in t.Notes("answer")) Assert.False(ans.TryGetProperty("ui",out _));
+    }
 }
