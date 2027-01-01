@@ -254,7 +254,7 @@ async function officeXlsx(bytes) {
   const is1904 = wbPr ? ['1', 'true'].includes(officeAttr(wbPr, 'date1904')) : false;
   const rels = await officeRels(zip, 'xl/workbook.xml'), shared = [];
   if (zip.has('xl/sharedStrings.xml')) for (const si of officeFindAll(await zip.xml('xl/sharedStrings.xml'), 'si')) shared.push(officeRichText(si));
-  const styles = zip.has('xl/styles.xml') ? officeParseStyles(await zip.xml('xl/styles.xml')) : { dateXf: new Set(), pctXf: new Set() };
+  const styles = zip.has('xl/styles.xml') ? officeParseStyles(await zip.xml('xl/styles.xml')) : { dateXf: new Set(), timeXf: new Set(), pctXf: new Set() };
   const visible = [];
   let hidden = 0;
   officeFindAll(wb, 'sheet').forEach((el, seq) => {

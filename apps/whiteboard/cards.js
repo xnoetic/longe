@@ -137,10 +137,11 @@ const overdue = item => item.due && !item.done && item.due < today()
 
 function todoBody(card) {
   const done = card.items.filter(item => item.done).length, shown = card.items.filter(item => !card.open || !item.done)
+  // R-1、S-3。正在编辑待办条目时勾选或筛选，焦点仍在这张卡片里，须先结束编辑并立即重画。
   return [h('header', null, heading(card) || h('h3', { class: 'title hint' }, '待办清单'), h('span', { class: 'count' }, `${done} / ${card.items.length}`),
-    done > 0 && h('button', { type: 'button', class: 'quiet small', disabled: card.locked, 'data-key': 'filter', on: { click: () => change(() => { card.open ? delete card.open : card.open = true }) } }, card.open ? '全部' : '只看没做的')),
+    done > 0 && h('button', { type: 'button', class: 'quiet small', disabled: card.locked, 'data-key': 'filter', on: { click: () => { finishEditing(); change(() => { card.open ? delete card.open : card.open = true }); drawNow() } } }, card.open ? '全部' : '只看没做的')),
   h('ul', { class: 'rows' }, shown.slice(0, SHOWN.todo).map(item => h('li', { class: item.done ? 'done' : null, 'data-item': item.id },
-    tick(item.done, item.text || '没写内容的待办', !card.locked && (on => edit(card, () => { item.done = on }))),
+    tick(item.done, item.text || '没写内容的待办', !card.locked && (on => { finishEditing(); if (card.items.includes(item)) edit(card, () => { item.done = on }); drawNow() })),
     h('div', { class: 'rowMain' }, h('div', { class: 'rowText' }, inlineNodes(item.text || ''), !item.text && h('span', { class: 'hint' }, '写一件要做的事')), item.note && h('p', { class: 'small' }, item.note),
       (item.priority || item.owner || item.due) && h('p', { class: 'meta' }, item.priority && h('span', { class: 'priority', 'data-priority': item.priority }, item.priority), item.owner && h('span', { class: 'owner' }, item.owner),
         item.due && h('span', { class: `due${overdue(item) ? ' late' : ''}` }, overdue(item) ? `${shortDay(item.due)} 已过期` : shortDay(item.due)))),
@@ -249,14 +250,19 @@ function fileBody(card) {
 
 const grow = box => { box.style.height = '0'; box.style.height = `${box.scrollHeight}px` }
 
+// R-1、A-14。焦点落到卡片壳（tabindex="-1"）或浮层关掉后已离开输入框，不能继续留着编辑态跳过重画。
+const settleEditing = () => {
+  const active = document.activeElement
+  if (editing && !(editing.node.contains(active) && active.matches('textarea,input')) && !popped?.node.contains(active)) finishEditing()
+}
+onPopClose = returned => returned ? settleEditing() : setTimeout(settleEditing)
+
 function begin(item, box, { onFinish, cell } = {}) {
   pick([item.id])
   const node = nodeOf(item.id)
   editing = { id: item.id, node, cell, finish: () => { editing = null; onFinish?.() } }
   // 切到别的窗口不算离开：那时焦点还记在这个框里。
-  node.addEventListener('focusout', () => setTimeout(() => {
-    if (editing?.node === node && !node.contains(document.activeElement) && !popped?.node.contains(document.activeElement)) finishEditing()
-  }))
+  node.addEventListener('focusout', () => setTimeout(settleEditing))
   grow(box)
   box.focus({ preventScroll: true })
   box.setSelectionRange(box.value.length, box.value.length)

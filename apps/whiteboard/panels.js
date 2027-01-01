@@ -121,12 +121,17 @@ function openItemMenu(at) {
 }
 
 function swapKind(item) {
+  if (item.locked || cardOf(item.id) !== item) return
+  if (editing?.id === item.id) finishEditing()
+  const at = app.board.cards.indexOf(item)
+  if (at < 0) return
   change(() => {
-    const at = app.board.cards.indexOf(item), note = item.kind === 'card'
+    const note = item.kind === 'card'
     const next = cleanCard({ ...item, kind: note ? 'note' : 'card', body: note && item.title ? `**${asLine(item.title)}**${item.body ? `\n\n${item.body}` : ''}` : item.body })
     app.board.cards[at] = { ...next, id: item.id }
     forget(item.id)
   })
+  drawNow()
 }
 
 function cellMoves(card, cell) {

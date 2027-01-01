@@ -107,7 +107,7 @@ function iconButton(name, label, run, props = {}) {
 
 // ---- 浮层：菜单、日历和小表单共用一处，同时只开一个 ----
 
-let popped = null
+let popped = null, onPopClose = null
 
 function closePop(returnFocus = true) {
   if (!popped) return
@@ -116,6 +116,7 @@ function closePop(returnFocus = true) {
   node.remove()
   onClose?.()
   if (returnFocus) back?.isConnected ? back.focus({ preventScroll: true }) : backToStage()
+  onPopClose?.(returnFocus)
 }
 
 // at 是一个元素，或者屏幕上的一点 { x, y }。

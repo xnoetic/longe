@@ -770,7 +770,7 @@ public sealed class WhiteboardTests : IDisposable
             {
                 frames = new object[]
                 {
-                    new { id = "f1", x = 0, y = 0, w = 1000, h = 1000, title = "背景", note = "说明", color = "" },
+                    new { id = "f1", x = 0, y = 0, w = 1000, h = 1000, title = "背景", note = "说明\n里面有：\n背景备注", color = "" },
                     new { id = "f2", x = 1200, y = 0, w = 500, h = 500, title = "材料", note = "里面有：\n不能删掉的说明", color = "" }
                 },
                 cards = new object[]
@@ -787,6 +787,7 @@ public sealed class WhiteboardTests : IDisposable
             var markdown = File.ReadAllText(oldFile);
             Assert.Contains("# 项目计划", markdown);
             Assert.Contains("## 背景", markdown);
+            Assert.Contains("说明\n里面有：\n背景备注", markdown);
             Assert.Contains("里面有：\n不能删掉的说明", markdown);
             Assert.DoesNotContain("- 卡片：要点", markdown);
             Assert.Contains("要点", markdown);

@@ -334,6 +334,80 @@ test('S-2, A-14: details follow the clicked cell and structural edits never keep
   assert.deepEqual(it.problems, [])
 })
 
+test('R-1, A-13, A-14: locking, converting, or dismissing menus during editing updates immediately without stale editors', async t => {
+  const it = await start(t, [['甲', { cards: [
+    card('a', '卡片', 0, 0, { body: '正文' }),
+    card('t', '表格', 400, 0, { kind: 'table', w: 420, cols: ['甲', '乙'], rows: [['一', '二']] })
+  ] }]]), { app } = it
+  // Dismissing a context menu by clicking another cell on the same table must close the editor and restore the toolbar.
+  await app.dblclick('[data-cell="0:0"]')
+  await app.click('[data-cell="0:1"]', { button: 'right' })
+  await app.locator('.menu').waitFor()
+  await app.click('[data-cell="0:1"]')
+  await it.rest()
+  assert.equal(await app.locator('.cellEdit').count(), 0)
+  assert.equal(await app.locator('#bar').isVisible(), true)
+  // Locking via context menu while editing must end editing immediately and block further typing.
+  await app.dblclick('[data-cell="0:0"]')
+  await app.click('[data-cell="0:1"]', { button: 'right' })
+  await app.getByRole('menuitem', { name: '锁定' }).click()
+  assert.equal(await app.locator('.cellEdit').count(), 0)
+  assert.equal(await app.locator('[data-id="t"] .locked').count(), 1)
+  await it.type('不该写进去')
+  assert.deepEqual((await it.stored('甲')).cards.find(one => one.id === 't').rows, [['一', '二']])
+  // Changing color from Details dropdown while editing a card must close the editor and apply the color on screen.
+  await app.click('[data-id="a"]')
+  await it.canvas()
+  await it.key('e')
+  await app.dblclick('[data-id="a"]')
+  await app.locator('#right [data-key="颜色"]').click()
+  await app.getByRole('menuitemradio', { name: '绿' }).click()
+  await it.rest()
+  assert.equal(await app.locator('[data-id="a"] textarea').count(), 0)
+  assert.equal(await app.locator('[data-id="a"]').getAttribute('data-color'), 'green')
+  // Converting card -> note via context menu while editing must not keep a detached textarea alive.
+  await app.dblclick('[data-id="a"]')
+  const box = await it.box('[data-id="a"]')
+  await it.page.mouse.click(box.x + 6, box.y + 6, { button: 'right' })
+  await app.getByRole('menuitem', { name: '改成便签' }).click()
+  assert.equal(await app.locator('[data-id="a"] textarea').count(), 0)
+  assert.equal(await app.locator('[data-id="a"].note').count(), 1)
+  await it.type('失联输入')
+  const savedCard = (await it.stored('甲')).cards.find(one => one.id === 'a')
+  assert.equal(savedCard.kind, 'note')
+  assert.doesNotMatch(savedCard.body, /失联输入/)
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-1, S-3: checking or filtering a todo list while editing a row updates on the first frame', async t => {
+  const it = await start(t, [['甲', { cards: [card('l', '清单', 0, 0, { kind: 'todo', w: 340, items: [{ text: '买票' }, { text: '借场地' }] })] }]]), { app } = it
+  await app.locator('.item.todo .rowText').first().dblclick()
+  await it.type('!')
+  const checked = await app.locator('.item.todo li').nth(1).locator('.tick').evaluate(node => new Promise(done => {
+    requestAnimationFrame(() => done({
+      checked: document.querySelectorAll('.item.todo .tick')[1]?.getAttribute('aria-checked'),
+      count: document.querySelector('.item.todo .count')?.textContent,
+      editing: document.querySelectorAll('.rowEdit').length
+    }))
+    node.click()
+  }))
+  assert.deepEqual(checked, { checked: 'true', count: '1 / 2', editing: 0 })
+  await app.locator('.item.todo .rowText').first().dblclick()
+  const filtered = await app.locator('.item.todo [data-key="filter"]').evaluate(node => new Promise(done => {
+    requestAnimationFrame(() => done({
+      rows: document.querySelectorAll('.item.todo .rows li').length,
+      label: document.querySelector('.item.todo [data-key="filter"]')?.textContent,
+      editing: document.querySelectorAll('.rowEdit').length
+    }))
+    node.click()
+  }))
+  assert.deepEqual(filtered, { rows: 1, label: '全部', editing: 0 })
+  const [list] = (await it.stored('甲')).cards
+  assert.deepEqual(list.items.map(one => [one.text, !!one.done]), [['买票!', false], ['借场地', true]])
+  assert.equal(list.open, true)
+  assert.deepEqual(it.problems, [])
+})
+
 test('S-2, A-17: quotes inside cells preserve the rest of the table, including negative statuses', async t => {
   const it = await start(t)
   await it.paste({ data: { 'text/plain': '型号\t状态\n屏幕 15"\t未完成\n"甲\n乙"\t未通过\n键盘\t已完成' } })

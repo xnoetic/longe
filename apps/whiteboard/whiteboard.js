@@ -291,9 +291,15 @@ function reorder(front) {
   })
 }
 
-const setAll = (items, name, value) => change(() => {
-  for (const item of items) if (!item.locked || name === 'locked') value === undefined ? delete item[name] : item[name] = value
-})
+function setAll(items, name, value) {
+  if (name === 'locked' && value && editing && items.some(item => item.id === editing.id)) finishEditing()
+  const live = items.filter(item => itemOf(item.id) === item || edgeOf(item.id) === item)
+  if (!live.length) return
+  change(() => {
+    for (const item of live) if (!item.locked || name === 'locked') value === undefined ? delete item[name] : item[name] = value
+  })
+  if (name === 'locked') drawNow()
+}
 
 function setStatus(cards, status) {
   change(() => {
