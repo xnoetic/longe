@@ -258,12 +258,6 @@ internal sealed partial class WhiteboardStore(string home)
     private object Store(BoardEntry entry, byte[] content)
     {
         files.Save(entry, content);
-        files.Change(next =>
-        {
-            var place = next.Boards.FindIndex(other => other.Id == entry.Id);
-            if (place < 0) next.Boards.Add(entry);
-            else next.Boards[place] = entry;
-        });
         last = (entry.Id, entry.Revision, content);
         files.SaveText(entry, BoardText.Markdown(entry.Name, BoardText.Items(content)));
         return Row(entry);
