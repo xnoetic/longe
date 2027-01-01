@@ -1153,6 +1153,7 @@ export function createRightPanel({
     },
     syncTerminalTabs,
     activateCreatedTerminal,
+    closeMenus() { closeAddMenu(false) },
     openKind,
     openTerminal(options = {}) { return openKind('terminal', { forceNew: true, ...options }) },
     setSummary(next) {
