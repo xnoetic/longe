@@ -11,6 +11,8 @@
 
 PR #382 评审后补齐草稿保留、同日冲突、按天完成提醒、「仅本机」即时生效与资源读写口径（A-11）。改动后在 Linux x64 通过 `CalendarHostTests`、`CalendarAgentTests`、`calendar-almanac.test.mjs` 与 `calendar.test.mjs`；上表 macOS 结果取自评审改动之前，改动后的 macOS/Windows 与真实云模型未验证。
 
+评审 #386 时在 macOS arm64 回放了保存冲突后点「记入记忆」和「请 Agent 提炼」、切日时输入标签、上一条提醒还在保存时修改时刻和重复方式、清空搜索后打开菜单、周历跨周与农历小月。日历单测和真实宿主浏览器用例共 9 项通过。使用旧版写入的「仅本机」日志、状态、标签、闪念和每周提醒，换签重启后仍可读取，详见[复盘 386](../../docs/postmortems/386-calendar-interactions.md)。
+
 D-129 换了三个页面的界面：柔雕白瓷，一页只浮起一块瓷面，少用的操作平时收起，数据和确认门槛不变。改动后在 macOS arm64 通过 `calendar-almanac.test.mjs`、`calendar.test.mjs`、`bundled.test.mjs`、`desk.test.mjs` 与宿主日历测试，旧版写下的日志、闪念和提醒换上新版后原样还在；顺带补上三处会丢字或记错日期的情形，见[复盘 382](../../docs/postmortems/382-calendar-draft-loss.md)；键盘走查、360–1900px 各档宽度、文字对比度和触屏布局在 Chrome 里另外查过，系统 WebKit 里核对过排版和打字时的光标。Linux、Windows 实机与真实云模型未验证。
 
 ## 场景
@@ -18,7 +20,7 @@ D-129 换了三个页面的界面：柔雕白瓷，一页只浮起一块瓷面�
 | 场景 | 状态 | 备注 |
 | --- | --- | --- |
 | S-1 | 完成 | 随附包签名、首次随工作台自动安装一次、卸载/停用不重装、R-43 压缩包导出与私有目录保留（`CalendarHostTests`、`bundled.test.mjs`、`desk.test.mjs` 通过）。 |
-| S-2 | 完成 | 2000–2050 离线农历/干支/24 节气/72 候、2026–2028 法定休班与昼夜 33 景 Canvas 画景。D-129 起直接画在瓷面上，题款下不落笔、同一节气换哪天都是同一幅（`calendar-almanac.test.mjs` 7/7 与 `calendar.test.mjs` 亮/暗双截图目检通过）。 |
+| S-2 | 完成 | 2000–2050 离线农历/干支/24 节气/72 候、2026–2028 法定休班与昼夜 33 景 Canvas 画景。D-129 起直接画在瓷面上，题款下不落笔、同一节气换哪天都是同一幅（`calendar-almanac.test.mjs` 8/8 与 `calendar.test.mjs` 亮/暗双截图目检通过）。 |
 | S-3 | 完成 | 每日日志（120,000 字分段保存、`STALE` 乐观锁、`STORAGE_PAUSED` 只读保护）、闪念流、那年今日、年度热力图与站内搜索。D-129 起没存下来的原因写在保存按钮旁边，会盖掉别处改动时按钮写作「覆盖保存」（`CalendarHostTests` 与 `calendar.test.mjs` 通过）。 |
 | S-4 | 完成 | 今日 Longe 足迹只读聚合（严格排除无痕/空白/教程会话）与本地零模型草稿拼接（`CalendarAgentTests` 与 `CalendarHostTests` 通过）。 |
 | S-5 | 完成 | 手选日志或闪念经宿主受信弹窗按日志日期锚定相对日期直存 `DesktopSqliteMemoryStore` 并盖「已入记忆」（`CalendarHostTests`、`CalendarAgentTests` 与 `calendar.test.mjs` 通过）。 |

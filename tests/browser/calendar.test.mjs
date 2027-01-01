@@ -236,6 +236,17 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await note.filter({ hasText: '会盖掉别处的改动' }).waitFor()
   assert.equal(await save.textContent(), '覆盖保存')
   await page.screenshot({ path: join(report, 'calendar-conflict.png') })
+  // R-3, R-4. Neither memory action is consent to overwrite an edit from another window.
+  const idle = () => frame.locator('body').evaluate(async () => { await busyDone })
+  for (const id of ['pushMemoryBtn', 'distillAgentBtn']) {
+    await frame.locator('#moreBtn').click()
+    await frame.locator('#' + id).click()
+    await idle()
+    assert.equal(await hostDialog.isVisible(), false)
+    assert.equal(await stored('2027-02-10'), '别处写的')
+    assert.equal(await body.inputValue(), '我的第二稿')
+    assert.equal(await save.textContent(), '覆盖保存')
+  }
   assert.equal(await stored('2027-02-10'), '别处写的')
   await save.click()
   await status.filter({ hasText: /^已保存/ }).waitFor()
@@ -243,11 +254,23 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   assert.equal(await save.textContent(), '保存')
   assert.equal(await stored('2027-02-10'), '我的第二稿')
 
+  // Hold actual worker requests while interacting with the page, then wait for their replies.
+  const hold = () => frame.locator('body').evaluate(() => {
+    const real = window.ask, gate = new Promise(go => { window.letGo = () => { window.ask = real; go() } })
+    window.ask = async (...call) => { await gate; return real(...call) }
+  })
+  const letGo = () => frame.locator('body').evaluate(() => window.letGo())
+
   // Giving the draft up shows what is stored.
   await body.fill('不要了')
   await other('saveDay', { date: '2027-02-10', body: '最新内容', commit: true })
   await frame.locator('#saveDayBtn').click()
+  await note.filter({ hasText: '会盖掉别处的改动' }).waitFor()
+  await hold()
   await frame.locator('#discardDraftBtn').click()
+  assert.equal(await body.isEditable(), false)
+  assert.equal(await frame.locator('#tagInput').isEditable(), false)
+  await letGo()
   await status.filter({ hasText: '已放弃草稿' }).waitFor()
   assert.equal(await body.inputValue(), '最新内容')
 
@@ -265,12 +288,15 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   assert.equal(await stored('2027-02-10'), '离开前写的')
   assert.equal(await frame.locator('#dayRemList .remRow:not(.done)').filter({ hasText: '每天喝水' }).count(), 1)
 
-  // Holds the app's own requests, so that something can be done while one is under way.
-  const hold = () => frame.locator('body').evaluate(() => {
-    const real = window.ask, gate = new Promise(go => { window.letGo = () => { window.ask = real; go() } })
-    window.ask = async (...call) => { await gate; return real(...call) }
-  })
-  const letGo = () => frame.locator('body').evaluate(() => window.letGo())
+  // A-11. While loading another day even an uncommitted tag belongs to the old editor.
+  await hold()
+  await cell('2027-02-12').click()
+  assert.equal(await body.isEditable(), false)
+  assert.equal(await frame.locator('#tagInput').isEditable(), false)
+  await letGo()
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  await cell('2027-02-20').click()
+  await frame.locator('#journalBody:not([readonly])').waitFor()
 
   // What is changed while the draft is being saved on the way out is saved too, and so is a tag typed without Enter. Neither follows to the next day.
   await frame.locator('#tagInput').fill('晨读')
@@ -295,10 +321,31 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await frame.locator('#dayRemList .remRow').filter({ hasText: '先加这一条' }).waitFor()
   await frame.locator('body').evaluate(async () => { await busyDone })
   assert.equal(await title.inputValue(), '接着写下一条')
+  await hold()
+  await title.press('Enter')
+  await frame.locator('#quickRemTime').fill('18:45')
+  await frame.locator('#quickRemRecur').click()
+  await frame.getByRole('option', { name: '每周', exact: true }).click()
+  await letGo()
+  await idle()
+  assert.equal(await title.inputValue(), '接着写下一条')
+  assert.equal(await frame.locator('#quickRemTime').inputValue(), '18:45')
+  assert.equal(await frame.locator('#quickRemRecur').evaluate(b => b.value), 'weekly')
   await title.fill('')
 
   // Search results open again after they were closed once, and opening one goes to its day.
   const search = frame.locator('#searchInput'), hits = frame.locator('#searchResults .hit')
+  // A-3. A late response cannot take the place of an unrelated open menu.
+  await hold()
+  await search.fill('桂花乌龙')
+  await search.press('Enter')
+  await frame.locator('#searchCloseBtn').click()
+  await frame.locator('#moreBtn').click()
+  await letGo()
+  await other('day', { date: '2027-02-11' })
+  assert.equal(await frame.locator('#pushMemoryBtn').isVisible(), true)
+  assert.equal(await frame.locator('#searchResults').isVisible(), false)
+  await page.keyboard.press('Escape')
   await search.fill('桂花乌龙')
   await hits.first().waitFor()
   await search.press('Escape')
@@ -310,6 +357,16 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
 
   // In a smaller window the day's reminders, moments and footprint move below the journal and must still be reachable.
   const size = page.viewportSize()
+  // S-2. Arrow keys and week paging must leave exactly one visible tab stop.
+  await page.setViewportSize({ width: 960, height: 900 })
+  await frame.locator('#monthPlate[data-span="week"]').waitFor()
+  await cell('2027-02-20').focus()
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await cell('2027-02-27').evaluate(b => b === document.activeElement), true)
+  await frame.locator('#prevMonthBtn').click()
+  assert.equal(await frame.locator('.dayCell:not([inert])[tabindex="0"]').count(), 1)
+  await frame.locator('#nextMonthBtn').click()
+  assert.equal(await cell('2027-02-27').evaluate(b => b.inert), false)
   await page.setViewportSize({ width: 1280, height: 800 })
   assert.equal(await frame.locator('.rail').evaluate(rail => rail.scrollHeight - rail.clientHeight), 0, 'Part of the day is cut off where no scrolling reaches it')
   await frame.locator('#momentInput').click()
@@ -335,6 +392,26 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   assert.equal(await frame.locator('#termsGallery .termCard').count(), 24)
   await frame.locator('#termsGallery .termCard').filter({ hasText: '春分' }).click()
   await frame.locator('#sceneSeal').filter({ hasText: '春分' }).waitFor()
+
+  // A-8. Confirm the actual lunar recurrence and start on the reminders page. The 30th
+  // of the third lunar month falls on the 29th in a short month, in the grid and on the day.
+  await other('saveReminder', { date: '2026-05-16', title: '农历生日', recurrence: 'lunar_yearly',
+    lunarMonth: 3, lunarDay: 30, lunarLeap: false, status: 'active', time: '09:30' })
+  await navigateToMonth(2027, 5)
+  await cell('2027-05-05').locator('.bead.rem').waitFor()
+  await cell('2027-05-05').click()
+  await frame.locator('#dayRemList .remRow').filter({ hasText: '农历生日' }).waitFor()
+  await frame.locator('#tabReminders').click()
+  const birthday = frame.locator('#activeRemList .remRow').filter({ hasText: '农历生日' })
+  // 起始日靠近本机今天时，会写成「昨天」「今天」等相对日期。
+  assert.match(await birthday.locator('.remMeta').textContent(), /^(?:.*5 月 16 日.*|昨天|今天|明天|后天)起$/)
+  assert.equal(await birthday.locator('.at').textContent(), '农历每年三月三十 09:30')
+  await frame.locator('#fullRemTitle').fill('非法时刻不应写入')
+  await frame.locator('#fullRemTime').fill('六十')
+  await frame.locator('#fullRemAddBtn').click()
+  await status.filter({ hasText: '没看懂这个时刻' }).waitFor()
+  assert.equal(await frame.locator('#fullRemTime').inputValue(), '六十')
+  assert.equal(await frame.locator('#activeRemList').getByText('非法时刻不应写入').count(), 0)
 
   // Zero external requests & zero runtime errors!
   assert.deepEqual(outside, [], 'Calendar app must make zero external network requests')

@@ -135,10 +135,16 @@ function isDirty() {
 }
 
 // 换日期还没读完时，编辑区里仍是上一天，先不让写。
-const locked = () => loadedDate !== selectedDate
+let discarding = false
+const locked = () => discarding || loadedDate !== selectedDate
 
 function lockEditor() {
-  $('dayTitleInput').readOnly = $('journalBody').readOnly = locked()
+  const pending = locked()
+  $('dayTitleInput').readOnly = $('journalBody').readOnly = pending
+  $('tagInput').readOnly = pending || draftTags.length >= 16
+  $('moodBtn').disabled = $('sensitivityBtn').disabled = $('moreBtn').disabled = pending
+  $('tagList').inert = pending
+  updateSaveBtn()
   // 右栏这时列的也还是上一天的，先点不动，免得勾错一天
   $('dayRemList').inert = $('momentList').inert = locked()
 }
@@ -214,6 +220,7 @@ const remindersOn = cell => allReminders.filter(r => r.status === 'active' && r.
 function buildCell(c) {
   const btn = button(null, 'dayCell', () => selectDate(c.date))
   btn.dataset.date = c.date
+  btn.disabled = c.year < 2000 || c.year > 2050
   btn.tabIndex = -1
   return btn
 }
@@ -248,7 +255,7 @@ function fillCell(btn, c, today) {
   if (!btn.isEqualNode(face)) btn.replaceChildren(...parts)
 }
 
-function renderMonthGrid() {
+function renderMonthGrid(recenter = false) {
   $('monthTitle').textContent = `${viewYear} 年 ${viewMonth} 月`
   const today = Almanac.todayStr(), key = `${viewYear}-${viewMonth}`, turned = key !== gridKey
   if (turned) {
@@ -269,20 +276,24 @@ function renderMonthGrid() {
   if (at >= 0) {
     keycap.style.setProperty('--col', at % 7)
     keycap.style.setProperty('--line', Math.floor(at / 7))
-    weekLine = Math.floor(at / 7)
+    if (turned || recenter || span !== 'week') weekLine = Math.floor(at / 7)
   } else if (turned) weekLine = 0
   void keycap.offsetWidth
   keycap.classList.remove('still')
-  const stop = cellButtons.includes(document.activeElement) ? cellButtons.indexOf(document.activeElement) : at >= 0 ? at : cells.findIndex(c => c.inMonth)
-  cellButtons.forEach((b, i) => { b.tabIndex = i === stop ? 0 : -1 })
-  renderWeek()
+  const focused = cellButtons.indexOf(document.activeElement)
+  renderWeek(focused >= 0 ? focused : at)
 }
 
-function renderWeek() {
+function renderWeek(preferred = cellButtons.findIndex(b => b.tabIndex === 0)) {
   if (!cells.length) return
   plate.style.setProperty('--line', weekLine)
   const weekly = span === 'week'
   cellButtons.forEach((b, i) => { b.inert = weekly && Math.floor(i / 7) !== weekLine })
+  const available = b => !b.inert && !b.disabled
+  const visible = cellButtons.filter(available)
+  const stop = visible.includes(cellButtons[preferred]) ? cellButtons[preferred]
+    : visible.find(b => b.hasAttribute('aria-current')) || visible.find(b => !b.classList.contains('outside')) || visible[0]
+  for (const b of cellButtons) b.tabIndex = b === stop ? 0 : -1
   // 只列有内容的日子，没写的那几天在上面的日期里点
   const week = cells.slice(weekLine * 7, weekLine * 7 + 7), today = Almanac.todayStr()
   // 已经停在今天，就不用「今天」这一枚
@@ -314,7 +325,8 @@ function renderWeek() {
 const nearRead = new Map()
 async function loadNearDays(week) {
   if (window.Longe.checking) return
-  const near = [...($('weekList').offsetHeight ? week : []), ...cells.filter(c => c.year !== viewYear)].filter(c => c.year !== viewYear || c.month !== viewMonth)
+  const near = [...($('weekList').offsetHeight ? week : []), ...cells.filter(c => c.year !== viewYear)]
+    .filter(c => c.year >= 2000 && c.year <= 2050 && (c.year !== viewYear || c.month !== viewMonth))
   for (const month of new Set(near.map(c => c.date.slice(0, 7)))) {
     const seen = revision
     if (nearRead.get(month) === seen) continue
@@ -348,8 +360,10 @@ function setSpan(next, instant = false) {
 }
 
 async function stepWeek(dir) {
-  const monday = shiftDate(cells[weekLine * 7].date, 7 * dir), mid = Almanac.parseDateStr(shiftDate(monday, 3))
-  if (mid.year < 2000 || mid.year > 2050) return
+  const monday = shiftDate(cells[weekLine * 7].date, 7 * dir)
+  if (monday > '2050-12-31' || shiftDate(monday, 6) < '2000-01-01') return
+  // 跨年那一周只要还有可选的日子，就能翻过去。
+  const mid = Almanac.parseDateStr(monday < '2000-01-01' ? '2000-01-01' : shiftDate(monday, 3))
   if (mid.year !== viewYear || mid.month !== viewMonth) await browseMonth(mid.year, mid.month)
   const i = cells.findIndex(c => c.date === monday)
   weekLine = i < 0 ? 0 : i / 7
@@ -374,9 +388,7 @@ function reminderMatchesCell(r, cell) {
     const last = new Date(cell.year, cell.month, 0).getDate()
     return cell.month === orig.month && cell.day === Math.min(orig.day, last)
   }
-  if (r.recurrence === 'lunar_yearly' && cell.lunar && r.lunarMonth && r.lunarDay) {
-    return cell.lunar.month === r.lunarMonth && cell.lunar.day === r.lunarDay && (!!cell.lunar.isLeap === !!r.lunarLeap)
-  }
+  if (r.recurrence === 'lunar_yearly') return Almanac.matchesLunar(r, cell.lunar)
   return false
 }
 
@@ -388,7 +400,8 @@ const openSession = id => window.Longe.calendarOpenSession(id).catch(() => {})
 function inboxRows(items) {
   return items.map(r => {
     const box = node('div', null, 'inboxItem'), acts = node('div', null, 'inboxActs'), sid = sessionOf(r)
-    const when = r.recurrence && r.recurrence !== 'none' ? repeatText(r) : nearDate(r.date), meta = node('div', null, 'inboxMeta num')
+    const when = r.recurrence && r.recurrence !== 'none' ? nearDate(r.date) + '起 · ' + repeatText(r) : nearDate(r.date)
+    const meta = node('div', null, 'inboxMeta num')
     for (const piece of [`${when} ${r.time || '全天'}`, ...(r.sourceLabel || 'Agent 提议').split(' · '), r.notes]) if (piece) meta.append(node('span', piece))
     if (sid) acts.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
     acts.append(button('收下', 'btn', () => resolveInbox(r.id, 'accept')), iconButton('close', '忽略：' + r.title, '', () => resolveInbox(r.id, 'dismiss')))
@@ -431,6 +444,7 @@ const setMood = Controls.chooser($('moodBtn'), [['', '不记', '状态'], ...MOO
 
 function renderMoodAndTags() {
   setMood(draftMood)
+  $('tagInput').readOnly = locked() || draftTags.length >= 16
   $('moodBtn').firstElementChild.style.setProperty('--bead', `var(--glaze-${draftMood})`)
 
   const lock = $('sensitivityBtn'), secret = draftSensitivity === 'secret'
@@ -485,7 +499,7 @@ function repeatText(r) {
   if (!info) return RECUR_LABELS[r.recurrence] || r.recurrence
   return {
     daily: '每天', weekly: '每' + info.weekdayText.replace('星期', '周'), monthly: `每月 ${info.day} 日`, yearly: `每年 ${info.month} 月 ${info.day} 日`,
-    lunar_yearly: info.lunar ? `农历每年${info.lunar.monthText}${info.lunar.dayText}` : '农历每年'
+    lunar_yearly: '农历每年' + Almanac.lunarLabel(r)
   }[r.recurrence] || r.recurrence
 }
 
@@ -507,6 +521,7 @@ function buildReminderRow(r, showDate = false, dateSaid = false) {
 
   // 当天只写标题和时刻，来源和备注指到时再说；「提醒」里照实写全
   const main = node('div'), facts = [r.source === 'agent' ? r.sourceLabel || 'Agent' : '', r.notes].filter(Boolean)
+  if (showDate && repeats) facts.unshift(nearDate(r.date) + '起')
   main.append(node('div', r.title, 'remTitle'))
   if (showDate && facts.length) {
     const meta = node('div', null, 'remMeta')
@@ -815,6 +830,11 @@ async function loadDay(date, { discard = false } = {}) {
   const fresh = await fetchDay(date)
   if (seq !== daySeq || date !== selectedDate) return
   revision = Math.max(revision, fresh.revision)
+  // R-6. 新日期的足迹单独读取，期间不能显示或拼入上一天的会话。
+  if (currentFootprint.date !== date) {
+    currentFootprint = { date, sessions: [], memories: [] }
+    renderFootprint()
+  }
   currentDay = fresh.day
   currentSameDay = fresh.sameDayHistory
   currentDayReminders = fresh.reminders
@@ -849,8 +869,8 @@ async function loadDay(date, { discard = false } = {}) {
 async function loadFootprint(date) {
   let fp = null
   try { fp = await window.Longe.calendarFootprint(date) } catch { /* 足迹只是参考，读不到就留空。 */ }
-  if (date !== selectedDate) return
-  const next = fp || { date, sessions: [], memories: [] }
+  if (date !== selectedDate || date !== loadedDate) return
+  const next = fp?.date === date ? fp : { date, sessions: [], memories: [] }
   // 没有变化就不重排，正点着的那一行才不会被换掉
   if (JSON.stringify(next) === JSON.stringify(currentFootprint)) return
   currentFootprint = next
@@ -882,7 +902,7 @@ async function selectDate(date) {
   try {
     const y = +date.slice(0, 4), m = +date.slice(5, 7)
     if (y !== viewYear || m !== viewMonth) await loadState(y, m)
-    else renderMonthGrid()
+    else renderMonthGrid(true)
     if (nav === navSeq) await loadDay(date)
   } catch (err) {
     if (nav !== navSeq) return
@@ -930,7 +950,7 @@ async function sendDay(date, draft, rev) {
 }
 
 /** 存下编辑区里的草稿，成功才返回 true。失败时草稿原样留着。 */
-async function saveDay({ leaving = false } = {}) {
+async function saveDay({ leaving = false, explicit = false } = {}) {
   while (busy && leaving) await busyDone
   if (busy || locked() || window.Longe.signal.aborted) return false
   commitTag()
@@ -948,7 +968,8 @@ async function saveDay({ leaving = false } = {}) {
         // 版本号变了不等于这一天变了，先看看这一天现在是什么样。
         const fresh = await fetchDay(date)
         const key = contentKey(fresh.content)
-        if (key !== contentKey(savedSnapshot) && key !== contentKey(draft) && (leaving || key !== overwriteKey)) {
+        // R-3.3. 换日、记入记忆、请 Agent 提炼都不能代替用户点「覆盖保存」。
+        if (key !== contentKey(savedSnapshot) && key !== contentKey(draft) && (!explicit || key !== overwriteKey)) {
           if (!leaving) overwriteKey = key
           throw new Error(leaving ? 'CONFLICT_LEAVING' : 'CONFLICT')
         }
@@ -975,11 +996,19 @@ async function saveDay({ leaving = false } = {}) {
 }
 
 async function discardDraft() {
-  if (busy) return
+  if (busy || locked()) return
+  discarding = true
+  setBusy(true)
+  lockEditor()
   try {
     await loadDay(selectedDate, { discard: true })
     setStatus('已放弃草稿，载入最新内容', 'ok')
   } catch (err) { setStatus(explainError(err), 'error') }
+  finally {
+    discarding = false
+    lockEditor()
+    setBusy(false)
+  }
 }
 
 /** 一次不涉及草稿正文的写入。版本号过期时刷新后再试一次；做完只刷新周围内容。 */
@@ -1088,6 +1117,7 @@ async function pushSnippetToMemory(explicitText = '', momentId = null) {
   }
   const date = loadedDate
   if (isDirty() && !await saveDay()) return
+  if (locked() || date !== loadedDate) return
   try {
     const res = await window.Longe.calendarSaveToMemory({ date, content, momentId, localOnly: savedSnapshot.sensitivity === 'secret' })
     if (res?.cancelled) return
@@ -1103,13 +1133,14 @@ async function pushSnippetToMemory(explicitText = '', momentId = null) {
 }
 
 async function distillRecentWithAgent() {
-  if (locked() || (isDirty() && !await saveDay())) return
-  const p = Almanac.parseDateStr(selectedDate)
+  const toDate = loadedDate
+  if (locked() || (isDirty() && !await saveDay()) || toDate !== selectedDate) return
+  const p = Almanac.parseDateStr(toDate)
   const startDt = new Date(p.year, p.month - 1, p.day - 6)
   const fromDate = Almanac.formatDate(startDt.getFullYear(), startDt.getMonth() + 1, startDt.getDate())
-  const toDate = selectedDate
   try {
     const range = await ask('rangeDays', { fromDate, toDate, includeSecret: false })
+    if (toDate !== selectedDate) return
     if (!range.days?.length) {
       setStatus(`${fromDate} 至 ${toDate} 暂无可提炼的公开日志。`, 'error')
       return
@@ -1142,7 +1173,7 @@ function generateLocalDraftFromFootprint() {
     for (const r of openRems) lines.push(`- [ ] ${r.time ? r.time + ' ' : ''}${r.title}`)
     lines.push('')
   }
-  if (currentFootprint.sessions?.length) {
+  if (currentFootprint.date === loadedDate && currentFootprint.sessions?.length) {
     lines.push('### 今日 Longe 工作主题')
     for (const s of currentFootprint.sessions) {
       lines.push(`- ${s.time} ${s.title}${s.project ? `（${s.project}）` : ''}`)
@@ -1170,14 +1201,24 @@ searchList.setAttribute('aria-label', '搜索结果')
 const hits = () => [...searchList.querySelectorAll('.hit')]
 Controls.roam(searchList, hits, 1, step => { if (step < 0) $('searchInput').focus() })
 
+// S-3. 输入改变或离开搜索立即撤销旧查询，迟到的结果不能抢走新菜单。
+function cancelSearch() {
+  clearTimeout(searchTimer)
+  searchSeq++
+}
+function closeSearch() {
+  cancelSearch()
+  if (Controls.isOpen($('searchBar'))) Controls.hidePop()
+}
 async function runSearch() {
   clearTimeout(searchTimer)
   const q = $('searchInput').value.trim(), seq = ++searchSeq
-  if (!q) { Controls.hidePop(); return }
+  if (!q || document.activeElement !== $('searchInput')) return
+  const current = () => seq === searchSeq && document.activeElement === $('searchInput')
   let res
   try { res = await ask('search', { query: q }) }
-  catch (err) { setStatus(explainError(err), 'error'); return }
-  if (seq !== searchSeq) return
+  catch (err) { if (current()) setStatus(explainError(err), 'error'); return }
+  if (!current()) return
   const go = (date, title, text) => {
     const b = button(null, 'hit', () => {
       Controls.hidePop()
@@ -1242,23 +1283,31 @@ const typed = () => {
   $('searchBar').classList.toggle('set', some)
   $('searchCloseBtn').hidden = !some
 }
-$('searchInput').oninput = e => {
+$('searchBar').addEventListener('popclose', cancelSearch)
+$('searchBar').addEventListener('focusout', e => {
+  if (!$('searchBar').contains(e.relatedTarget) && !searchList.contains(e.relatedTarget)) closeSearch()
+})
+function scheduleSearch(e) {
   typed()
-  clearTimeout(searchTimer)
-  if (!e.isComposing) searchTimer = setTimeout(runSearch, 220)
+  closeSearch()
+  if (!e.isComposing && $('searchInput').value.trim()) searchTimer = setTimeout(runSearch, 220)
 }
-$('searchInput').addEventListener('compositionend', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 220) })
+$('searchInput').oninput = scheduleSearch
+$('searchInput').addEventListener('compositionend', scheduleSearch)
 $('searchInput').onfocus = e => { if ($('searchInput').value.trim() && !searchList.contains(e.relatedTarget)) void runSearch() } // 从结果里退回来的，不再弹一次
 $('searchInput').onkeydown = e => {
   if (e.isComposing) return
   if (e.key === 'Enter') { e.preventDefault(); void runSearch() }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); hits()[0]?.focus() }
-  else if (e.key === 'Escape' && !$('searchInput').value) $('searchInput').blur()
+  else if (e.key === 'ArrowDown' && Controls.isOpen($('searchBar'))) { e.preventDefault(); hits()[0]?.focus() }
+  else if (e.key === 'Escape') {
+    closeSearch()
+    if (!$('searchInput').value) $('searchInput').blur()
+  }
 }
 $('searchCloseBtn').onclick = () => {
   $('searchInput').value = ''
   typed()
-  Controls.hidePop()
+  closeSearch()
   $('searchInput').focus()
 }
 
@@ -1277,23 +1326,19 @@ $('spanBtn').onclick = () => setSpan(span === 'week' ? 'month' : 'week')
 Controls.roam(grid, () => cellButtons, 7, async (step, i) => {
   const to = shiftDate(cells[i].date, step), p = Almanac.parseDateStr(to)
   if (p.year < 2000 || p.year > 2050) return
-  await browseMonth(p.year, p.month)
+  if (!cells.some(c => c.date === to)) await browseMonth(p.year, p.month)
   const at = cells.findIndex(c => c.date === to)
   if (at < 0) return
-  cellButtons.forEach((b, n) => { b.tabIndex = n === at ? 0 : -1 })
-  if (span === 'week') { weekLine = Math.floor(at / 7); renderWeek() }
+  if (span === 'week') weekLine = Math.floor(at / 7)
+  renderWeek(at)
   cellButtons[at].focus()
-})
-grid.addEventListener('focusin', () => {
-  const at = cellButtons.indexOf(document.activeElement)
-  if (span === 'week' && at >= 0 && Math.floor(at / 7) !== weekLine) { weekLine = Math.floor(at / 7); renderWeek() }
 })
 Controls.roam($('heatmapGrid'), () => heatCells, 7, null, true)
 
 $('dayTitleInput').oninput = updateSaveBtn
 $('journalBody').oninput = updateSaveBtn
 $('dayTitleInput').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('journalBody').focus() } }
-$('saveDayBtn').onclick = () => void saveDay()
+$('saveDayBtn').onclick = () => void saveDay({ explicit: true })
 Controls.menu($('moreBtn'), [
   { id: 'draftFromFootprintBtn', icon: 'draft', text: '生成今日草稿', hint: '把提醒和会话标题拼成草稿，不调用模型', run: generateLocalDraftFromFootprint },
   { id: 'distillAgentBtn', icon: 'agent', text: '请 Agent 提炼', hint: '带上最近七天的日志，你看过再发送', run: () => void distillRecentWithAgent() },
@@ -1364,8 +1409,10 @@ function reminderForm(prefix, dateOf) {
       $(prefix + 'Time').focus()
       return
     }
-    void createReminder({ title: text, date: dateOf(), time, recurrence: $(prefix + 'Recur').value }).then(ok => {
-      if (!ok || title.value !== text) return // 已经接着写下一条了，就别清掉
+    const date = dateOf(), recurrence = $(prefix + 'Recur').value
+    void createReminder({ title: text, date, time, recurrence }).then(ok => {
+      // A-11. 同一标题也可能接着改时刻、重复方式或日期。
+      if (!ok || title.value !== text || $(prefix + 'Time').value !== time || $(prefix + 'Recur').value !== recurrence || dateOf() !== date) return
       title.value = ''
       clock.clear()
       setRepeat('none')
@@ -1381,7 +1428,7 @@ reminderForm('fullRem', () => $('fullRemDate').value || selectedDate)
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
-    if (!$('saveDayBtn').disabled) void saveDay()
+    if (!$('saveDayBtn').disabled && activeTab === 'calendar') $('saveDayBtn').click()
   }
 })
 
@@ -1426,6 +1473,7 @@ window.Longe.signal.addEventListener('abort', () => {
   setStatus('应用已停止或版本已变化', 'error')
 })
 
+lockEditor()
 setSpan(narrow.matches ? 'week' : 'month', true)
 renderBanner()
 renderMonthGrid()

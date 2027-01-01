@@ -146,7 +146,9 @@ const LongeCalendarControls = (() => {
       const to = step ? i + step : e.key === 'Home' ? i - i % columns : e.key === 'End' ? Math.min(items.length - 1, i - i % columns + columns - 1) : -1
       if (!step && e.key !== 'Home' && e.key !== 'End') return
       e.preventDefault()
-      if (to < 0 || to >= items.length) { onEdge?.(step, i); return }
+      // 日期落在折叠的另一周时，先让调用方展开对应行，再移动焦点。
+      if (!items[to] || items[to].inert) { onEdge?.(step, i); return }
+      if (items[to].disabled) return
       items[i].tabIndex = -1
       items[to].tabIndex = 0
       items[to].focus()
@@ -233,16 +235,21 @@ const LongeCalendarControls = (() => {
   function readTime(raw) {
     const s = String(raw || '').normalize('NFKC').replace(/\s+/g, '').replace(/[.。]/g, ':').replace(/两/g, '二')
       .replace(/([一三])刻/, (_, q) => q === '一' ? '15分' : '45分')
-      .replace(/([二三四五])?十([一二三四五六七八九])?/g, (_, a, b) => (a ? NUM.indexOf(a) : 1) * 10 + (b ? NUM.indexOf(b) : 0))
-      .replace(/[零一二三四五六七八九]/g, c => NUM.indexOf(c))
+      .replace(/[零一二三四五六七八九十]+/g, digits => {
+        if (!digits.includes('十')) return [...digits].map(c => NUM.indexOf(c)).join('')
+        const tens = /^([二三四五])?十([一二三四五六七八九])?$/.exec(digits)
+        if (!tens) return digits // 不把「六十」分拆成 6 和 10 再按 6:10 读
+        return (tens[1] ? NUM.indexOf(tens[1]) : 1) * 10 + (tens[2] ? NUM.indexOf(tens[2]) : 0)
+      })
     if (!s || s === '全天') return ''
     const m = /^(凌晨|早上|上午|中午|下午|傍晚|晚上)?(?:(\d{1,2})(?::(\d{1,2})|[点时](?:钟|整|(半|\d{1,2})分?)?)?|(\d{1,2})(\d{2}))$/.exec(s)
     if (!m) return null
     const part = m[1], min = m[6] != null ? +m[6] : m[4] === '半' ? 30 : +(m[3] ?? m[4] ?? 0)
     let h = +(m[2] ?? m[5])
+    if (!h && /中午|下午|傍晚/.test(part)) return null
     if (part === '凌晨' && h === 12) h = 0
     else if (part === '中午' ? h < 3 : part === '晚上' ? h > 4 && h < 12 : /下午|傍晚/.test(part) && h < 12) h += 12
-    const fits = { 凌晨: h < 7, 早上: h < 12, 上午: h < 13, 中午: h > 10 && h < 15, 晚上: h > 16 }[part] ?? true
+    const fits = { 凌晨: h < 7, 早上: h < 12, 上午: h < 13, 中午: h > 10 && h < 15, 傍晚: h >= 16 && h < 21, 晚上: h > 16 }[part] ?? true
     return fits && h < 24 && min < 60 ? `${pad(h)}:${pad(min)}` : null
   }
 
@@ -363,6 +370,7 @@ const LongeCalendarControls = (() => {
           const b = el('button', 'cell num' + (c.inMonth ? '' : ' outside') + (c.date === today ? ' today' : ''), String(c.day))
           b.type = 'button'
           b.dataset.date = c.date
+          b.disabled = c.year < 2000 || c.year > 2050
           b.tabIndex = -1
           b.setAttribute('aria-label', `${c.month} 月 ${c.day} 日 ${c.cellLabel}`)
           b.setAttribute('aria-pressed', String(c.date === button.value))

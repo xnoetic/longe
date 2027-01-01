@@ -34,6 +34,18 @@ test('2026-2028 key lunar dates, GanZhi and traditional festivals match astronom
   }
 })
 
+// S-8, R-3. A lunar birthday on the 30th moves to the 29th in a short month.
+test('lunar reminders follow the actual month length and leap flag', () => {
+  const reminder = { lunarMonth: 3, lunarDay: 30, lunarLeap: false }
+  assert.equal(Almanac.lunarLabel(reminder), '三月三十')
+  assert.equal(Almanac.lunarLabel({ lunarMonth: 1, lunarDay: 1 }), '正月初一')
+  for (const [date, expected] of [['2026-05-15', false], ['2026-05-16', true], ['2027-05-04', false], ['2027-05-05', true], ['2027-05-06', false]]) {
+    const { lunar } = Almanac.dayInfo(date)
+    assert.equal(Almanac.matchesLunar(reminder, lunar), expected, date)
+    assert.equal(Almanac.matchesLunar({ ...reminder, lunarLeap: true }, lunar), false)
+  }
+})
+
 test('all 24 solar terms in 2027 resolve in order with valid dates and pentads', () => {
   const terms = Almanac.solarTermDatesInYear(2027)
   assert.equal(terms.length, 24)
@@ -146,14 +158,14 @@ test('R-3: a typed time is read the way people write it, and anything else is re
   for (const [typed, expected] of [
     ['', ''], ['全天', ''], ['15:00', '15:00'], ['9', '09:00'], ['930', '09:30'], ['1530', '15:30'], ['9：05', '09:05'], ['9.30', '09:30'],
     ['9点', '09:00'], ['9 点半', '09:30'], ['下午3点', '15:00'], ['下午 3 点 20 分', '15:20'], ['晚上8点', '20:00'], ['中午12点', '12:00'], ['中午1点', '13:00'],
-    ['凌晨2点', '02:00'], ['0:00', '00:00'], ['23:59', '23:59']
+    ['傍晚六点半', '18:30'], ['凌晨2点', '02:00'], ['0:00', '00:00'], ['23:59', '23:59']
   ]) assert.equal(readTime(typed), expected, `「${typed}」`)
   // 用中文写的、全角的也认
   for (const [typed, expected] of [
     ['九点', '09:00'], ['九点半', '09:30'], ['下午三点一刻', '15:15'], ['晚上十点', '22:00'], ['二十点三十', '20:30'], ['两点零五分', '02:05'], ['十点整', '10:00'], ['3点钟', '03:00'], ['９：３０', '09:30'],
     ['凌晨12点', '00:00'], ['中午十二点', '12:00'], ['中午1点', '13:00'], ['下午12点半', '12:30']
   ]) assert.equal(readTime(typed), expected, `「${typed}」`)
-  for (const typed of ['24:00', '9:60', '明天', '12345', '-1', '9:3:1', '9点分', '早上23点', '中午9点']) assert.equal(readTime(typed), null, `「${typed}」`)
+  for (const typed of ['24:00', '9:60', '明天', '12345', '-1', '9:3:1', '9点分', '早上23点', '中午9点', '六十', '十十', '傍晚一点', '傍晚12点', '下午0点', '中午0点']) assert.equal(readTime(typed), null, `「${typed}」`)
   // 夜里十二点到四点说不准是今晚还是明天，宁可说没看懂
   for (const typed of ['晚上12点', '晚上0点半', '晚上1点']) assert.equal(readTime(typed), null, `「${typed}」`)
 })

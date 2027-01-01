@@ -13,7 +13,7 @@
   --text-base: 0.875rem;
   --text-md: 1rem;
   --text-lg: 1.125rem;
-  --text-hero: clamp(3.5rem, 2.5rem + 3dvh, 4.75rem);
+  --text-hero: clamp(3.5rem, 2.25rem + 3dvh, 4.5rem);
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
@@ -78,6 +78,7 @@
   --radius-slab: 22px;
   --radius-pill: 999px;
   --side: 28px; /* 页面两侧留白 */
+  --month-width: 280px;
 
   --instant: 120ms;
   --state: 200ms;
@@ -375,7 +376,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 /* ---- 日历：左右两栏放在台面上，只有当天的日志是一块瓷 ---- */
 .views { min-height: 0; }
 .calView { height: 100%; padding: 4px var(--side) 26px; }
-#viewCalendar { display: grid; grid-template-columns: 280px minmax(0, 1fr) 256px; gap: 34px; }
+#viewCalendar { display: grid; grid-template-columns: var(--month-width) minmax(0, 1fr) 256px; gap: 34px; }
 /* 窗口太矮时整列滚动；四周让出一点边，键帽的投影不会被切断 */
 .monthCol { display: flex; flex-direction: column; gap: 18px; min-height: 0; margin: -8px -12px -26px; padding: 8px 12px 26px; overflow-y: auto; scrollbar-width: none; }
 
@@ -420,27 +421,30 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   align-items: center;
   justify-content: center;
   min-width: 0;
-  padding-top: 5px;
+  padding-top: 4px;
   border-radius: 13px;
   color: var(--color-text);
   line-height: 1;
 }
 .dayCell::before { content: ""; position: absolute; inset: 2px 1px; border-radius: 13px; transition: background-color var(--instant) var(--ease); }
-.dayCell:hover:not(.selected)::before { background: var(--color-hover); }
-.dayCell:active:not(.selected)::before { box-shadow: var(--shadow-press); }
+.dayCell:hover:not(.selected, :disabled)::before { background: var(--color-hover); }
+.dayCell:active:not(.selected, :disabled)::before { box-shadow: var(--shadow-press); }
 .dayCell > * { position: relative; }
 .dayCell:focus-visible { outline-offset: -3px; }
-.dayNum { font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.dayCell:disabled, .miniGrid .cell:disabled { cursor: default; visibility: hidden; }
+.dayNum { display: inline-flex; align-items: flex-start; gap: 3px; font-size: var(--text-md); font-variant-numeric: tabular-nums; }
 .daySub { margin-top: 5px; color: var(--color-text-faint); font-size: var(--text-xs); white-space: nowrap; }
 .daySub.term { color: var(--color-jade); }
 .daySub.festival { color: var(--color-accent); }
-.beads { display: flex; align-items: center; gap: 3px; height: 5px; margin-top: 5px; }
+.beads { display: flex; align-items: center; gap: 4px; height: 6px; margin-top: 6px; }
+.beads .bead { width: 5px; height: 5px; }
+.beads .rem { width: 6px; height: 6px; border-width: 1.5px; }
 .dayCell.outside .dayNum { color: var(--color-text-faint); }
 .dayCell.selected .dayNum { font-weight: var(--weight-semibold); }
 .dayCell.selected .daySub:not(.term, .festival) { color: var(--color-text-muted); }
 .dayCell.today .dayNum { color: var(--color-accent); font-weight: var(--weight-semibold); }
 /* 休、班挂在数字的右上角，两位数也不压字 */
-.restMark { position: absolute; top: -4px; left: calc(100% + 1px); color: var(--color-jade); font-size: var(--text-xs); font-weight: var(--weight-regular); line-height: 1; }
+.restMark { margin-top: -2px; color: var(--color-jade); font-size: var(--text-xs); font-weight: var(--weight-regular); line-height: 1; }
 .restMark.work { color: var(--color-text-muted); }
 /* 一列的窗口里月历先收成一周，这一枚用来展开 */
 .spanBtn { display: none; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 34px; border-radius: var(--radius-control); color: var(--color-text-muted); font-size: var(--text-xs); }
@@ -492,7 +496,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 
 .titleRow { display: flex; align-items: center; gap: 4px; padding: 6px 22px 0 var(--inset); }
 .dayTitle { flex: 1; min-width: 0; height: 38px; font-size: var(--text-lg); font-weight: var(--weight-semibold); text-overflow: ellipsis; }
-.dayTitle::placeholder { font-weight: var(--weight-medium); }
+.dayTitle::placeholder { font-weight: var(--weight-regular); }
 .lock { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 32px; height: 32px; justify-content: center; border-radius: var(--radius-pill); color: var(--color-text-muted); font-size: var(--text-xs); white-space: nowrap; transition: background-color var(--instant) var(--ease), color var(--instant) var(--ease); }
 .lock:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
 .lock[aria-pressed="true"] { padding: 0 11px 0 9px; color: var(--color-warning); }
@@ -553,9 +557,9 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .rail { min-height: 0; margin: -4px -10px -26px; }
 /* 还有内容在下面时，边上淡出一点 */
 .railScroll { height: 100%; padding: 12px 10px 34px; overflow-y: auto; scrollbar-width: none; mask-image: linear-gradient(to bottom, black calc(100% - 34px), transparent); }
-.sec + .sec { margin-top: 30px; }
+.sec + .sec { margin-top: 32px; }
 :is(.rail, .hubSide, .agenda) h2 { padding-bottom: 6px; color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-medium); }
-:is(.remRow, .momentRow, .footRow) { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; align-items: baseline; width: calc(100% + 20px); margin: 0 -10px; padding: 6px 10px; border-radius: var(--radius-control); font-size: var(--text-sm); line-height: var(--leading-ui); text-align: left; transition: background-color var(--instant) var(--ease); }
+:is(.remRow, .momentRow, .footRow) { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; align-items: baseline; width: calc(100% + 20px); margin: 0 -10px; padding: 8px 10px; border-radius: var(--radius-control); font-size: var(--text-sm); line-height: var(--leading-ui); text-align: left; transition: background-color var(--instant) var(--ease); }
 :is(.remRow, .momentRow, button.footRow):is(:hover, :has(:focus-visible)) { background: var(--color-hover); }
 .remRow { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 12px; }
 .remRow > input { align-self: start; }
@@ -604,7 +608,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .form > .chooser .i:not(.caret) { width: 17px; height: 17px; }
 
 /* ---- 提醒 ---- */
-.hub { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 34px; }
+.hub { display: grid; grid-template-columns: var(--month-width) minmax(0, 1fr); gap: 34px; }
 .hubSide { display: flex; flex-direction: column; gap: 30px; min-height: 0; margin: 0 -12px; padding: 8px 12px 0; overflow-y: auto; }
 .inboxItem { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 10px 0; }
 .inboxTitle { grid-column: 1 / -1; text-wrap: pretty; font-size: var(--text-sm); font-weight: var(--weight-medium); line-height: var(--leading-ui); overflow-wrap: anywhere; }
@@ -765,6 +769,9 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .settle { animation: settle var(--state) var(--ease); }
 
 /* ---- 尺寸 ---- */
+@media (min-width: 1120px) {
+  :root { --month-width: 294px; }
+}
 @media (min-width: 1400px) {
   :root { --side: 36px; }
   #viewCalendar { grid-template-columns: 308px minmax(0, 1fr) 300px; gap: 44px; }
@@ -822,13 +829,17 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   .calView { height: auto; padding-block: 4px 20px; }
   #viewCalendar, .hub { display: flex; flex-direction: column; gap: 22px; overflow: visible; mask-image: none; }
   .monthCol { position: static; gap: 8px; height: auto; margin: 0; padding: 0; overflow: visible; }
-  .plate { --row: 54px; }
+  .plate { --row: 58px; }
+  .dayCell { padding-top: 2px; }
+  .beads { margin-top: 4px; }
   .weekList { display: none; }
   .spanBtn { display: flex; }
   .hubSide, .agenda, .agendaScroll { overflow: visible; }
   .agendaScroll { height: auto; mask-image: none; }
   .blank { min-height: 0; padding: 28px 0 24px; }
-  .sheet { min-height: 440px; }
+  .sheet { min-height: 400px; }
+  .dayHead { height: 140px; }
+  .inscription { top: 16px; }
   .year { overflow: visible; mask-image: none; }
   .termsGallery { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 }
@@ -837,9 +848,18 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   .railScroll { grid-template-columns: 1fr; gap: 26px; }
   .seg button { padding: 0 12px; }
   .search { --wide: calc(100vw - var(--side) * 2); }
+  .tools:has(#exportIcsBtn:not([hidden])) .search { --wide: calc(100vw - var(--side) * 2 - 48px); }
   .agendaScroll { padding-inline: 14px; }
   .termsGallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stats dl { gap: 16px; }
+  .heat { padding: 20px; }
+  .heatKey { gap: 3px; padding-inline: 0; white-space: nowrap; }
+  .heatKey .hasMem { margin-left: 8px; }
+  .heatKey i { width: 12px; }
+  .stats dl { flex-wrap: wrap; gap: 4px 16px; }
+  .group .remRow { grid-template-columns: 20px minmax(0, 1fr); gap: 4px 12px; }
+  .group .remSide { display: flex; align-items: center; justify-content: space-between; grid-column: 2; }
+  .group .rowActs { position: static; margin-block: -4px; box-shadow: none; transform: none; }
+  .group .at { font-size: var(--text-xs); }
   .fact.note { display: none; }
 }
 @media (hover: none) {
@@ -854,6 +874,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   .search:not(:focus-within, .set) { width: 44px; }
   .search > .i { left: 12.5px; }
   .mini { width: 36px; height: 36px; }
+  .search input, .tagInput, .composer > input, .composer .timeField input { font-size: var(--text-md); }
   .mini::before { content: ""; position: absolute; inset: -4px 0; }
   .tagChip .mini::before { inset: -10px -4px; }
   .tagChip { min-height: 36px; }

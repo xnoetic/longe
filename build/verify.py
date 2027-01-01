@@ -670,7 +670,7 @@ def browser():
          "tests/calendar-almanac.test.mjs","tests/browser/calendar.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","calendar.xml"])
-    if len(list(ET.parse(output("calendar.xml")).iter("testcase"))) < 8:
+    if len(list(ET.parse(output("calendar.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing calendar checks")
     for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
         output(image + ".png")
