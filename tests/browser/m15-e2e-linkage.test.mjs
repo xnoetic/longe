@@ -467,7 +467,8 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await view.waitFor({ state: 'hidden' })
   await press(page, desk.locator('#model'))
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(250)
+  // web/models.js ignores clicks within 250ms of opening the picker to prevent double-click fallthrough.
+  await page.waitForTimeout(300)
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
@@ -578,7 +579,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await desk.locator('#incognitoBadge').waitFor()
   await press(page, desk.locator('#model'))
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(300)
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
   await modelsDialog(page).waitFor({ state: 'hidden' })
   mockModel.setHandler(() => ({ text: '无痕会话的一条可收回答。' }))
@@ -669,7 +670,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await desk2.locator('#incognitoBadge').waitFor({ state: 'hidden' })
   await press(page, desk2.locator('#model'))
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(300)
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
@@ -754,7 +755,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await page.locator('#newSession').click()
   await press(page, desk3.locator('#model'))
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(300)
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
   await modelsDialog(page).waitFor({ state: 'hidden' })
 

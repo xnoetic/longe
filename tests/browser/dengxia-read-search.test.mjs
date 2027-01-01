@@ -484,7 +484,8 @@ async function runReader(t, ask) {
   await view.waitFor({ state: 'hidden' })
   await press(page, desk.locator('#model'))
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '灯下回环模型' }).waitFor()
-  await page.waitForTimeout(200)
+  // web/models.js ignores clicks within 250ms of opening the picker to prevent double-click fallthrough.
+  await page.waitForTimeout(300)
   await modelsDialog(page).locator('.mpRow').filter({ hasText: '灯下回环模型' }).click()
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
@@ -603,7 +604,7 @@ async function runReader(t, ask) {
     await press(page,desk.locator('#model'))
     const localRow=modelsDialog(page).locator('.mpRow').filter({hasText:'灯下回环模型'})
     await localRow.waitFor()
-    await page.waitForTimeout(250)
+    await page.waitForTimeout(300)
     await localRow.click()
     await modelsDialog(page).waitFor({state:'hidden'})
     readerSession = {frame:side}
