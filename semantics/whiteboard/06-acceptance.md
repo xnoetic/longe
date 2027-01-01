@@ -17,3 +17,4 @@
 | A-11 | [DESIGN.md](../../DESIGN.md) | 字号、字重和行高取自令牌。340 到 1400 像素宽，入口和工具都露全，互不压着。浅色和深色都清楚。 | `build/check-typography.py`、`tests/browser/whiteboard-page.test.mjs`；深浅色由人看 `whiteboard-light.png` 和 `whiteboard-dark.png` |
 | A-12 | [随附应用](../../apps/README.md) | 签名包、清单、页面和后台程序与源码一致，压缩后不超过 512 KiB。 | `dotnet run --project build/PrepareBundledApp` |
 | A-13 | [界面](05-ui.md) 第 12 条 | 不用鼠标能选中、多选、连线、接上下级、改宽、改名和打开菜单。按过的按钮在重画以后仍有焦点，那个按钮没了就回到画布，不落到别的按钮上。输入法选字用的回车不当成回车。锁住的内容不动，并写明原因。 | `tests/browser/whiteboard-page.test.mjs` |
+| A-14 | S-2，R-1、R-5，[界面](05-ui.md) 第 16 条 | 正在编辑或刚加完列，右键另一格删列，第一帧就看到新的表头和每行的值。详情里的行列操作也一样。原来的输入框不会改到别的格，撤销、重做和重开后的内容一致。剩一列时不能再删列。 | `tests/browser/whiteboard-page.test.mjs`、`tests/browser/whiteboard.test.mjs` |
