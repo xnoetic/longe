@@ -52,7 +52,7 @@ public sealed record AgUiClientRunRequest(
     IReadOnlyList<AgUiMessage> Messages,
     long? ExpectedSeq = null,
     string? ModelAlias = null,
-    object? Resume = null,
+    JsonElement? Resume = null,
     string? ProtocolVersion = AgUiProtocolConstants.SupportedProtocolVersion);
 
 public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath = "/v1/ag-ui")
@@ -88,8 +88,9 @@ public sealed class AgUiHttpSseClient(HttpClient httpClient, string endpointPath
         if (request.Resume is { } resume)
         {
             writer.WritePropertyName("resume");
-            if (resume is JsonElement json) json.WriteTo(writer);
-            else JsonSerializer.Serialize(writer, resume, JsonSerializerOptions.Web.GetTypeInfo(resume.GetType()));
+            // AG-UI 1.0 resume is an array of protocol data, never an arbitrary CLR object.
+            if (resume.ValueKind != JsonValueKind.Array) throw new ArgumentException("resume must be an array.", nameof(request));
+            resume.WriteTo(writer);
         }
         writer.WriteEndObject();
         writer.Flush();

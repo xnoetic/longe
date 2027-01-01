@@ -132,7 +132,7 @@ public sealed class AgUiDualClientInteropTests
             ThreadId: legalSession,
             RunId: "dotnet-r2",
             Messages: [],
-            Resume: new[]
+            Resume: JsonSerializer.SerializeToElement(new[]
             {
                 new
                 {
@@ -140,7 +140,7 @@ public sealed class AgUiDualClientInteropTests
                     status = "resolved",
                     payload = new { selectedOptions = new[] { "按日期" }, freeText = "只看第二期" }
                 }
-            }), legalToken);
+            })), legalToken);
 
         Assert.True(r2.IsProtocolSuccess);
         Assert.Equal(3, Volatile.Read(ref modelCalls));
@@ -159,7 +159,7 @@ public sealed class AgUiDualClientInteropTests
             ThreadId: legalSession,
             RunId: "dotnet-r2",
             Messages: [],
-            Resume: new[]
+            Resume: JsonSerializer.SerializeToElement(new[]
             {
                 new
                 {
@@ -167,7 +167,7 @@ public sealed class AgUiDualClientInteropTests
                     status = "resolved",
                     payload = new { selectedOptions = new[] { "按日期" }, freeText = "只看第二期" }
                 }
-            }), legalToken);
+            })), legalToken);
         Assert.True(r2Replay.IsProtocolSuccess);
         Assert.Equal(r2.TaskId, r2Replay.TaskId);
         Assert.Equal(r2.TextContent, r2Replay.TextContent);
