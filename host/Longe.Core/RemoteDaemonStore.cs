@@ -416,8 +416,11 @@ public sealed class RemoteDaemonStore
         RemoteDeviceRole? role = null,
         RemoteDaemonAccessMode? maxMode = null,
         string[]? allowedWorkspaces = null,
-        bool replaceWorkspaces = false)
+        bool replaceWorkspaces = false,
+        bool confirmed = false)
     {
+        // A list without the replace flag used to be dropped silently, leaving the old range in force.
+        if (allowedWorkspaces is not null && !replaceWorkspaces) throw new HostError("BAD_INPUT", 400);
         RemoteDaemonDeviceRecord updated;
         bool widened;
         RemoteDaemonNotice? broadcast = null;
@@ -435,6 +438,12 @@ public sealed class RemoteDaemonStore
             var nextCap = maxMode.HasValue ? RemoteDaemonPolicy.NormalizeCap(maxMode.Value) : prevCap;
             widened = RemoteDaemonPolicy.ModeRank(nextCap) > RemoteDaemonPolicy.ModeRank(prevCap);
             var nextWs = replaceWorkspaces ? NormalizeWorkspaces(allowedWorkspaces) : existing.AllowedWorkspaces;
+            var roleWidened = existing.ParsedRole == RemoteDeviceRole.Viewer && nextRole == RemoteDeviceRole.Operator;
+            var workspacesWidened = existing.AllowedWorkspaces is { } before &&
+                (nextWs is null || nextWs.Except(before, StringComparer.Ordinal).Any());
+            // Judged against the record held under this lock, so two racing edits cannot widen unconfirmed.
+            if ((widened || roleWidened || workspacesWidened) && !confirmed)
+                throw new HostError("DENIED", 403, "放宽设备角色、档位上限或项目范围须显式确认。");
 
             updated = existing with
             {
@@ -449,7 +458,18 @@ public sealed class RemoteDaemonStore
             copy[idx] = updated;
             PersistLocked(state with { Devices = copy });
 
-            if (widened)
+            if (roleWidened || workspacesWidened)
+            {
+                string[] changes =
+                [
+                    .. roleWidened ? ["角色由只读改为可操作"] : Array.Empty<string>(),
+                    .. widened ? [$"上限从 {RemoteDaemonPolicy.FormatAccessMode(prevCap)} 放宽至 {updated.MaxMode}"] : Array.Empty<string>(),
+                    .. workspacesWidened ? [nextWs is null ? "项目范围扩大为全部项目" : $"项目范围扩大为 {nextWs.Length} 个项目"] : Array.Empty<string>()
+                ];
+                broadcast = RecordNoticeLocked("devicePermissionWidened", updated.DeviceId, updated.DeviceName,
+                    updated.Role, updated.MaxMode!, clock.GetUtcNow(), string.Join("；", changes));
+            }
+            else if (widened)
             {
                 broadcast = RecordNoticeLocked("deviceMaxModeWidened", updated.DeviceId, updated.DeviceName,
                     updated.Role, updated.MaxMode!, clock.GetUtcNow(),
@@ -607,7 +627,8 @@ public sealed class RemoteDaemonStore
         return notice;
     }
 
-    private static string[]? NormalizeWorkspaces(string[]? workspaces)
+    /// <summary>null means every project. An explicit empty list is refused instead of silently meaning "all".</summary>
+    internal static string[]? NormalizeWorkspaces(string[]? workspaces)
     {
         if (workspaces is null) return null;
         var clean = workspaces
@@ -615,6 +636,6 @@ public sealed class RemoteDaemonStore
             .Select(w => w.Trim())
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        return clean.Length == 0 ? null : clean;
+        return clean.Length == 0 ? throw new HostError("BAD_INPUT", 400) : clean;
     }
 }

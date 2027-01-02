@@ -125,6 +125,8 @@ namespace Longe.Host.Tests;
 // route: POST /api/daemon/devices/{deviceId}/revoke
 // route: POST /api/daemon/disconnect-all
 // route: POST /api/daemon/notices/{id}/dismiss
+// route: GET /api/daemon/preserved-commands
+// route: POST /api/daemon/preserved-commands/{id}/stop
 // route: GET /api/projects
 // route: POST /api/projects
 // route: POST /api/projects/remove

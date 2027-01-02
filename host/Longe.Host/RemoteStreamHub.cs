@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Channels;
 using Longe.Agent;
 using Longe.Core;
 
@@ -57,18 +56,24 @@ internal sealed class RemoteStreamHub : IDisposable
     {
         private readonly RemoteStreamHub hub;
         private readonly CancellationTokenSource cts;
-        private readonly Channel<string> outbound;
+        private readonly int liveCapacity;
+        private readonly Lock queueLock = new();
+        private readonly Queue<(string Json, bool Replay)> queue = new();
+        private readonly SemaphoreSlim ready = new(0);
+        private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int liveQueued;
+        private string? terminal;
+        private bool ended;
         private readonly Lock stateLock = new();
         private string token;
         private LiveRemoteSession session;
         private readonly HashSet<string> subscribedSessions = new(StringComparer.Ordinal);
-        private int closed;
+        private int detached;
 
         public string StreamId { get; } = "str-" + Guid.NewGuid().ToString("N");
         public string DeviceId { get { lock (stateLock) return session.DeviceId; } }
         public long SessionGen { get { lock (stateLock) return session.SessionGen; } }
         public RemoteDeviceRole Role { get { lock (stateLock) return session.Role; } }
-        public ChannelReader<string> Reader => outbound.Reader;
         public CancellationToken Token => cts.Token;
 
         public Subscriber(RemoteStreamHub hub, string sessionToken, LiveRemoteSession session, int queueCapacity, CancellationToken requestAborted)
@@ -77,12 +82,7 @@ internal sealed class RemoteStreamHub : IDisposable
             token = sessionToken;
             this.session = session;
             cts = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
-            outbound = Channel.CreateBounded<string>(new BoundedChannelOptions(queueCapacity)
-            {
-                SingleReader = true,
-                SingleWriter = false,
-                FullMode = BoundedChannelFullMode.Wait
-            });
+            liveCapacity = queueCapacity;
         }
 
         public (string Token, LiveRemoteSession Session) CurrentAuth()
@@ -90,12 +90,16 @@ internal sealed class RemoteStreamHub : IDisposable
             lock (stateLock) return (token, session);
         }
 
-        public void UpdateAuth(string newToken, LiveRemoteSession newSession)
+        /// <summary>Renewal only extends this connection. Another device or generation must open its own.</summary>
+        public bool TryUpdateAuth(string newToken, LiveRemoteSession newSession)
         {
             lock (stateLock)
             {
+                if (!string.Equals(newSession.DeviceId, session.DeviceId, StringComparison.Ordinal) ||
+                    newSession.SessionGen != session.SessionGen) return false;
                 token = newToken;
                 session = newSession;
+                return true;
             }
         }
 
@@ -119,9 +123,13 @@ internal sealed class RemoteStreamHub : IDisposable
             lock (stateLock) return subscribedSessions.Contains(sessionId);
         }
 
-        public bool EnqueueFrame(RemoteStreamServerFrame frame)
+        /// <summary>
+        /// Replayed history does not count against the live limit: its length depends on how long the client was
+        /// away, and counting it would cut a long conversation off again on every reconnect.
+        /// </summary>
+        public bool EnqueueFrame(RemoteStreamServerFrame frame, bool replay = false)
         {
-            if (Volatile.Read(ref closed) != 0) return false;
+            lock (queueLock) if (ended) return false;
             var json = JsonSerializer.Serialize(frame, HostJsonContext.Compact.RemoteStreamServerFrame);
             if (Encoding.UTF8.GetByteCount(json) > RemoteStreamLimits.MaxFrameBytes)
             {
@@ -133,33 +141,74 @@ internal sealed class RemoteStreamHub : IDisposable
                     Reason: "单帧超出契约上限，请按游标重新拉取快照。");
                 json = JsonSerializer.Serialize(truncated, HostJsonContext.Compact.RemoteStreamServerFrame);
             }
-            if (!outbound.Writer.TryWrite(json))
+            var slow = false;
+            lock (queueLock)
+            {
+                if (ended) return false;
+                if (!replay && liveQueued >= liveCapacity) slow = true;
+                else
+                {
+                    queue.Enqueue((json, replay));
+                    if (!replay) liveQueued++;
+                }
+            }
+            if (slow)
             {
                 // Slow client exceeded MaxPendingQueueFrames -> cut this subscriber cleanly without blocking others!
-                DisconnectSlowClient();
+                Close();
                 return false;
             }
+            ready.Release();
             return true;
         }
 
-        private void DisconnectSlowClient()
+        /// <summary>
+        /// The next frame to send, or null when the stream has ended. After revocation the only frame left is the
+        /// final notice. Returns an empty string when nothing happened for a while.
+        /// </summary>
+        public async Task<string?> NextAsync(TimeSpan idle)
         {
-            if (Interlocked.Exchange(ref closed, 1) != 0) return;
-            outbound.Writer.TryComplete();
-            try { cts.Cancel(); } catch (ObjectDisposedException) { }
-            hub.DetachSubscriber(this);
+            while (true)
+            {
+                var signalled = await ready.WaitAsync(idle, cts.Token);
+                lock (queueLock)
+                {
+                    if (terminal is { } last)
+                    {
+                        terminal = null;
+                        return last;
+                    }
+                    if (ended) return null;
+                    if (queue.TryDequeue(out var next))
+                    {
+                        if (!next.Replay) liveQueued--;
+                        return next.Json;
+                    }
+                }
+                if (!signalled) return "";
+            }
         }
+
+        public void MarkFinished() => finished.TrySetResult();
 
         public Task NotifyAndCloseAsync(string code, string reason)
         {
-            if (Interlocked.Exchange(ref closed, 1) != 0) return Task.CompletedTask;
             var json = JsonSerializer.Serialize(
                 new RemoteStreamServerFrame(Op: "error", Code: code, Reason: reason),
                 HostJsonContext.Compact.RemoteStreamServerFrame);
-            // Best-effort enqueue terminal notice before closing channel.
-            outbound.Writer.TryWrite(json);
-            outbound.Writer.TryComplete();
-            return Task.CompletedTask;
+            lock (queueLock)
+            {
+                if (ended) return finished.Task;
+                ended = true;
+                // Frames still waiting were produced for a device that no longer has access.
+                queue.Clear();
+                liveQueued = 0;
+                terminal = json;
+            }
+            ready.Release(2);
+            // A client that stopped reading can hold a write open. Cut it even if the notice never gets through.
+            try { cts.CancelAfter(CutOffDelay); } catch (ObjectDisposedException) { }
+            return finished.Task;
         }
 
         public Task TrySendNoticeAsync(RemoteDaemonNotice notice)
@@ -170,13 +219,23 @@ internal sealed class RemoteStreamHub : IDisposable
 
         public void Close()
         {
-            if (Interlocked.Exchange(ref closed, 1) != 0) return;
-            outbound.Writer.TryComplete();
-            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            lock (queueLock)
+            {
+                ended = true;
+                queue.Clear();
+                liveQueued = 0;
+            }
+            if (Interlocked.Exchange(ref detached, 1) != 0) return;
             hub.DetachSubscriber(this);
-            cts.Dispose();
+            finished.TrySetResult();
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
+
+        public void Release() => cts.Dispose();
     }
+
+    private static readonly TimeSpan CutOffDelay = TimeSpan.FromMilliseconds(80);
+    private static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(20);
 
     private readonly RemoteDaemonService daemon;
     private readonly RemoteWorkbenchDispatcher dispatcher;
@@ -321,7 +380,6 @@ internal sealed class RemoteStreamHub : IDisposable
         {
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
             EnsureDeskHooked(desk);
-            dispatcher.EnsureRevocationHook(desk);
             var (_, liveSession) = sub.CurrentAuth();
             try
             {
@@ -337,7 +395,7 @@ internal sealed class RemoteStreamHub : IDisposable
                             SessionId: sessionId,
                             CommittedSeq: catchup.CurrentCommittedSeq,
                             StreamEpoch: catchup.ActiveStreamEpoch,
-                            DeltaSeq: catchup.ActiveDeltaSeq));
+                            DeltaSeq: catchup.ActiveDeltaSeq), replay: true);
 
                         foreach (var ev in catchup.CommittedEvents)
                         {
@@ -351,7 +409,7 @@ internal sealed class RemoteStreamHub : IDisposable
                                 Text: ev.Text,
                                 Code: ev.Code,
                                 PendingKind: ev.PendingKind,
-                                PendingDecisionId: ev.PendingDecisionId));
+                                PendingDecisionId: ev.PendingDecisionId), replay: true);
                         }
 
                         foreach (var d in catchup.Deltas)
@@ -364,7 +422,7 @@ internal sealed class RemoteStreamHub : IDisposable
                                 DeltaSeq: d.DeltaSeq,
                                 Delta: d.Delta,
                                 AccumulatedText: d.IsSnapshotResync ? d.AccumulatedText : null,
-                                Resync: d.IsSnapshotResync ? true : null));
+                                Resync: d.IsSnapshotResync ? true : null), replay: true);
                         }
 
                         AttachSession(sub, sessionId);
@@ -391,6 +449,7 @@ internal sealed class RemoteStreamHub : IDisposable
 
         using var ws = await context.WebSockets.AcceptWebSocketAsync();
         Subscriber? sub = null;
+        Task? writer = null;
         try
         {
             // 5-second hello timeout (Spec 6.1 & #426)
@@ -443,7 +502,7 @@ internal sealed class RemoteStreamHub : IDisposable
             {
                 try
                 {
-                    await foreach (var json in sub.Reader.ReadAllAsync(sub.Token))
+                    while (await NextFrameAsync(sub) is { } json)
                     {
                         var bytes = Encoding.UTF8.GetBytes(json);
                         await ws.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, sub.Token);
@@ -451,6 +510,7 @@ internal sealed class RemoteStreamHub : IDisposable
                     // Send a clean CloseOutput frame and briefly allow the client to drain the final error/close frames
                     // before cancelling readCts and disposing the underlying socket (avoids TCP RST truncating REMOTE_DEVICE_REVOKED).
                     await SafeCloseWsAsync(ws, WebSocketCloseStatus.NormalClosure, "closed");
+                    sub.MarkFinished();
                     await Task.Delay(50);
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException or ObjectDisposedException)
@@ -459,10 +519,12 @@ internal sealed class RemoteStreamHub : IDisposable
                 }
                 finally
                 {
+                    sub.MarkFinished();
                     try { readCts.Cancel(); } catch (ObjectDisposedException) { }
                 }
             });
 
+            writer = writerTask;
             while (!readCts.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
                 var incoming = await ReceiveTextFrameAsync(ws, readCts.Token);
@@ -487,7 +549,8 @@ internal sealed class RemoteStreamHub : IDisposable
                         try
                         {
                             var renewed = daemon.AuthenticateToken(msg.SessionToken, RemoteDaemonCapability.StreamEvents, context.Request);
-                            sub.UpdateAuth(msg.SessionToken, renewed);
+                            if (!sub.TryUpdateAuth(msg.SessionToken, renewed))
+                                throw new HostError("REMOTE_SESSION_STALE", 401);
                             sub.EnqueueFrame(new RemoteStreamServerFrame(Op: "reauth_ok", CommittedSeq: renewed.SessionGen));
                         }
                         catch (HostError err)
@@ -535,16 +598,24 @@ internal sealed class RemoteStreamHub : IDisposable
             }
 
             sub.Close();
-            try { await writerTask; } catch { }
+            await writerTask;
         }
         catch (OperationCanceledException)
         {
             await SafeCloseWsAsync(ws, WebSocketCloseStatus.PolicyViolation, "timeout");
         }
+        catch (HostError err)
+        {
+            await SafeCloseWsAsync(ws, WebSocketCloseStatus.PolicyViolation, err.Code);
+        }
+        // The client vanished. Nothing is left to answer.
+        catch (Exception ex) when (ex is WebSocketException or IOException) { }
         finally
         {
             // Disconnecting only removes this subscriber; NEVER cancels any AgentDesk task!
             sub?.Close();
+            if (writer is not null) await writer;
+            sub?.Release();
         }
     }
 
@@ -579,19 +650,38 @@ internal sealed class RemoteStreamHub : IDisposable
             context.Response.ContentType = "application/x-ndjson; charset=utf-8";
             await context.Response.StartAsync(sub.Token);
 
-            await foreach (var json in sub.Reader.ReadAllAsync(sub.Token))
+            while (await NextFrameAsync(sub) is { } json)
             {
                 var line = Encoding.UTF8.GetBytes(json + "\n");
                 await context.Response.Body.WriteAsync(line, sub.Token);
                 await context.Response.Body.FlushAsync(sub.Token);
             }
         }
-        catch (OperationCanceledException) { }
+        // Cut off or slow: end the connection, or Kestrel keeps trying to deliver what is already buffered.
+        catch (OperationCanceledException) { context.Abort(); }
         finally
         {
             // Disconnecting only removes this subscriber; NEVER cancels any AgentDesk task!
             sub.Close();
+            sub.Release();
         }
+    }
+
+    private async Task<string?> NextFrameAsync(Subscriber sub)
+    {
+        var json = await sub.NextAsync(IdleInterval);
+        if (json != "") return json;
+        // Events come from the workbench this hub listens to. After an update replaces it the stream would stay
+        // silent for good, so end it and let the client subscribe again with its cursors.
+        var (desk, lease) = borrowDesk();
+        using (lease)
+        {
+            lock (deskHookLock)
+                if (hookedDesk is not null && !ReferenceEquals(desk, hookedDesk))
+                    _ = sub.NotifyAndCloseAsync("UNAVAILABLE", "工作台已更换，请重新连接。");
+        }
+        return JsonSerializer.Serialize(new RemoteStreamServerFrame(Op: "pong"),
+            HostJsonContext.Compact.RemoteStreamServerFrame);
     }
 
     private static async Task<string?> ReceiveTextFrameAsync(WebSocket ws, CancellationToken ct)

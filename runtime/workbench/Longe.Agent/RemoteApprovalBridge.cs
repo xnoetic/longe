@@ -37,7 +37,11 @@ public sealed record RemotePendingApprovalView(
     long? PlanSeq = null,
     string? NetworkTarget = null,
     string? StoredMode = null,
-    string? EffectiveMode = null);
+    string? EffectiveMode = null,
+    string? Before = null,
+    string? After = null,
+    bool ContentTruncated = false,
+    string? EscalationReason = null);
 
 public sealed record RemoteApproveResultView(
     long Seq,
@@ -68,9 +72,29 @@ public sealed partial class AgentDesk
         long Seq,
         string? ExecutionRequestId = null,
         string? ExecutionTaskId = null,
-        string? EffectiveMode = null);
+        string? EffectiveMode = null,
+        string SessionId = "");
 
+    private const int MaxDecisionRecords = 2048;
+    /// <summary>A change longer than this cannot be reviewed in full on a remote screen, so it is approved locally.</summary>
+    internal const int MaxRemoteReviewChars = 256 * 1024;
     private readonly Dictionary<string, RemoteDecisionRecord> remoteDecisionRecords = new(StringComparer.Ordinal);
+    private readonly Queue<string> remoteDecisionOrder = new();
+
+    private void RememberRemoteDecisionLocked(string decisionId, RemoteDecisionRecord record)
+    {
+        if (!remoteDecisionRecords.ContainsKey(decisionId)) remoteDecisionOrder.Enqueue(decisionId);
+        remoteDecisionRecords[decisionId] = record;
+        while (remoteDecisionOrder.Count > MaxDecisionRecords)
+            remoteDecisionRecords.Remove(remoteDecisionOrder.Dequeue());
+    }
+
+    private static bool ExceedsRemoteReview(Decision wait) =>
+        wait.Action is { } act && act.Tool != ProjectTools.Run &&
+        (act.Before?.Length ?? 0) + (act.After?.Length ?? 0) > MaxRemoteReviewChars;
+
+    private static string? Head(string? text, int limit) =>
+        text is null || text.Length <= limit ? text : text[..(char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit)];
 
     /// <summary>M18 (#427). Fired after a pending approval settles so RemoteStreamHub can notify sibling devices.</summary>
     public event Action<string, string, string, string>? OnRemoteDecisionResolved;
@@ -194,6 +218,8 @@ public sealed partial class AgentDesk
             var kind = ClassifyRemoteApprovalKind(wait);
             var digest = ComputeDecisionPayloadSha256(wait, kind);
             var eff = EffectiveModeForSession(s);
+            var file = wait.Action is { } act && act.Tool != ProjectTools.Run ? act : null;
+            var cut = ExceedsRemoteReview(wait);
             return new RemotePendingApprovalView(
                 SessionId: s.Id,
                 TaskId: job.Id,
@@ -211,7 +237,11 @@ public sealed partial class AgentDesk
                 PlanSeq: wait.ProjectPlan is not null ? wait.PlanSeq : null,
                 NetworkTarget: wait.Web?.Request.Value,
                 StoredMode: FormatAccessMode(s.Mode),
-                EffectiveMode: FormatAccessMode(eff));
+                EffectiveMode: FormatAccessMode(eff),
+                Before: cut ? Head(file?.Before, MaxRemoteReviewChars / 2) : file?.Before,
+                After: cut ? Head(file?.After, MaxRemoteReviewChars / 2) : file?.After,
+                ContentTruncated: cut,
+                EscalationReason: wait.Action?.EscalationReason);
         }
     }
 
@@ -251,12 +281,14 @@ public sealed partial class AgentDesk
             if (closed) throw new DeskError("DENIED");
             var s = log.Read(Wire.RequireId(input.SessionId));
             RequireRemoteSessionVisibleLocked(s, caller);
-            if (LocalAgents.Seat(s.Model) != null)
-                throw new DeskError("REMOTE_EXECUTOR_RESTRICTED");
+            RequireRemoteExecutor(s);
 
             // 1. Check already-settled decision (atomic idempotency for same-direction replay; STALE_DECISION for opposite/superseded).
             if (remoteDecisionRecords.TryGetValue(input.DecisionId, out var priorRec))
             {
+                // A decision id settled in another conversation says nothing about this one.
+                if (!string.Equals(priorRec.SessionId, s.Id, StringComparison.Ordinal))
+                    throw new DeskError("STALE_DECISION");
                 if ((input.Approve && priorRec.Status == "approved") ||
                     (!input.Approve && priorRec.Status == "rejected"))
                 {
@@ -295,6 +327,8 @@ public sealed partial class AgentDesk
             if (input.Approve)
             {
                 if (!IsClosedRemoteApproveKind(actualKind))
+                    throw new DeskError("REMOTE_CAPABILITY_FORBIDDEN");
+                if (ExceedsRemoteReview(wait))
                     throw new DeskError("REMOTE_CAPABILITY_FORBIDDEN");
                 if (wait.Action?.EscalationReason is not null && capMode != AccessMode.Full)
                     throw new DeskError("REMOTE_SANDBOX_RELAX_FORBIDDEN");
@@ -346,8 +380,7 @@ public sealed partial class AgentDesk
 
             if (input.Approve) binding.Space.RequireChange();
 
-            var digestShort = actualDigest.Length >= 12 ? actualDigest[..12] : actualDigest;
-            var auditTag = $"（远端设备：{caller.DeviceName} [{caller.DeviceId} · gen={caller.SessionGen} · decision={wait.Id} · sha256={digestShort}]）";
+            var auditTag = $"（远端设备：{caller.DeviceName} [{caller.DeviceId} · gen={caller.SessionGen} · decision={wait.Id} · sha256={actualDigest}]）";
 
             // 5. Execute atomic CAS decision by kind.
             currentRemoteCaller = caller;
@@ -378,7 +411,7 @@ public sealed partial class AgentDesk
                         job.Pending = null;
                         Move(job, JobSignal.Decline, "declined", "未采纳计划契约" + auditTag, provenance: provenance);
                         wait.Answer.TrySetResult(new(Course.End));
-                        result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s.Seq);
+                        result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s);
                     }
                     else
                     {
@@ -445,7 +478,7 @@ public sealed partial class AgentDesk
                         _ = worker.ContinueWith(t => { lock (sync) workers.Remove(t); }, CancellationToken.None,
                             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-                        result = RecordAndBuildResult(wait.Id, actualKind, "approved", caller, s.Seq,
+                        result = RecordAndBuildResult(wait.Id, actualKind, "approved", caller, s,
                             planExecReqId, execJob.Id, FormatAccessMode(effectiveExecMode));
                     }
                 }
@@ -458,7 +491,7 @@ public sealed partial class AgentDesk
                         Move(job, JobSignal.Resume, "projectPlanAmendDeclined",
                             $"未采纳计划修订，原计划（#{prevPlan.PlanSeq}）保持不变" + auditTag, provenance: provenance);
                         wait.Answer.TrySetResult(new(Course.Denied));
-                        result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s.Seq);
+                        result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s);
                     }
                     else
                     {
@@ -475,14 +508,14 @@ public sealed partial class AgentDesk
                             $"已批准计划修订（#{wait.PlanSeq}，修订自 #{prevPlan.PlanSeq}；理由：{amendDraft.AmendReason}）" + auditTag,
                             provenance: provenance with { Consumed = true }, projectPlan: amendedRecord);
                         wait.Answer.TrySetResult(new(Course.Approved));
-                        result = RecordAndBuildResult(wait.Id, actualKind, "approved", caller, s.Seq);
+                        result = RecordAndBuildResult(wait.Id, actualKind, "approved", caller, s);
                     }
                 }
                 else if (wait.Web is { } net)
                 {
                     job.Pending = null;
-                    DecideWeb(job, wait, net, input.Approve, provenance);
-                    result = RecordAndBuildResult(wait.Id, actualKind, input.Approve ? "approved" : "rejected", caller, s.Seq);
+                    DecideWeb(job, wait, net, input.Approve, provenance, auditTag);
+                    result = RecordAndBuildResult(wait.Id, actualKind, input.Approve ? "approved" : "rejected", caller, s);
                 }
                 else if (wait.Action is not null)
                 {
@@ -505,7 +538,7 @@ public sealed partial class AgentDesk
                         Move(job, JobSignal.Resume, "actionApproved", "已批准：" + wait.Text + auditTag,
                             provenance: provenance with { Consumed = true });
                         wait.Answer.TrySetResult(new(Course.Approved));
-                        result = RecordAndBuildResult(wait.Id, actualKind, "approved", caller, s.Seq,
+                        result = RecordAndBuildResult(wait.Id, actualKind, "approved", caller, s,
                             effectiveMode: FormatAccessMode(job.Project.Mode));
                     }
                     else
@@ -514,7 +547,7 @@ public sealed partial class AgentDesk
                         job.Pending = null;
                         Move(job, JobSignal.Resume, "actionDenied", "已拒绝：" + wait.Text + auditTag, provenance: provenance);
                         wait.Answer.TrySetResult(new(Course.Denied));
-                        result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s.Seq);
+                        result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s);
                     }
                 }
                 else
@@ -535,7 +568,7 @@ public sealed partial class AgentDesk
                             document: rejected, provenance: provenance);
                         wait.Answer.TrySetResult(new(Course.End));
                     }
-                    result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s.Seq);
+                    result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s);
                 }
 
                 notifySession = s.Id;
@@ -560,15 +593,14 @@ public sealed partial class AgentDesk
         string kind,
         string status,
         RemoteCallerContext caller,
-        long seq,
+        Conversation s,
         string? execReqId = null,
         string? execTaskId = null,
         string? effectiveMode = null)
     {
-        remoteDecisionRecords[decisionId] = new RemoteDecisionRecord(
-            status, kind, caller.DeviceId, caller.DeviceName, seq, execReqId, execTaskId, effectiveMode);
-        if (remoteDecisionRecords.Count > 2048)
-            remoteDecisionRecords.Clear();
+        var seq = s.Seq;
+        RememberRemoteDecisionLocked(decisionId, new RemoteDecisionRecord(
+            status, kind, caller.DeviceId, caller.DeviceName, seq, execReqId, execTaskId, effectiveMode, s.Id));
         return new RemoteApproveResultView(seq, status, Replayed: false, decisionId, kind,
             caller.DeviceId, caller.DeviceName, execReqId, execTaskId, effectiveMode);
     }
@@ -630,8 +662,8 @@ public sealed partial class AgentDesk
                     {
                         var waitKind = ClassifyRemoteApprovalKind(wait);
                         wait.RevokeGrant();
-                        remoteDecisionRecords[wait.Id] = new RemoteDecisionRecord(
-                            "superseded", waitKind, deviceId, rt.DeviceName, s.Seq + 1);
+                        RememberRemoteDecisionLocked(wait.Id, new RemoteDecisionRecord(
+                            "superseded", waitKind, deviceId, rt.DeviceName, s.Seq + 1, SessionId: s.Id));
                         supersededDecisions.Add(wait.Id);
                         notifications.Add((s.Id, wait.Id));
                         try

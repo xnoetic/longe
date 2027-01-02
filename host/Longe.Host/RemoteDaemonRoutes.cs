@@ -107,6 +107,19 @@ internal static class RemoteDaemonRoutes
             return Results.Json(status, HostJsonContext.Strict.RemoteDaemonStatusView);
         });
 
+        // Commands that were already running when their device was revoked keep running until the owner stops them.
+        app.MapGet("/api/daemon/preserved-commands", (HttpRequest request) =>
+        {
+            TrustedUiOrCliAdmin(request);
+            return Results.Json(daemon.PreservedCommands(), HostJsonContext.Strict.RemotePreservedCommandsView);
+        });
+
+        app.MapPost("/api/daemon/preserved-commands/{id}/stop", async (string id, HttpRequest request) =>
+        {
+            TrustedUiOrCliAdmin(request);
+            return Results.Json(await daemon.StopPreservedCommandAsync(id), HostJsonContext.Strict.RemotePreservedCommandsView);
+        });
+
         app.MapPost("/api/daemon/notices/{id}/dismiss", (string id, HttpRequest request) =>
         {
             TrustedUiOrCliAdmin(request);

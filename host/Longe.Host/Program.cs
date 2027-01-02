@@ -192,6 +192,8 @@ try
     var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
     await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);
     var daemonStore = new RemoteDaemonStore(home, TimeProvider.System, health);
+    services.IsRemoteDeviceRevoked = id =>
+        daemonStore.FindDevice(id) is not { } device || device.ParsedState == RemoteDeviceLedgerState.Revoked;
     var daemonIdentity = new RemoteHostIdentityManager(home, TimeProvider.System);
     await using var remoteDaemon = new RemoteDaemonService(
         daemonStore,

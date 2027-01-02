@@ -181,6 +181,10 @@ internal sealed record RemoteDaemonRevokePreviewView(
     RemoteDaemonDeviceRecord[] FollowUpDevices,
     string CompromisedWarning);
 
+internal sealed record RemotePreservedCommandView(
+    string Id, string Command, DateTimeOffset StartedAtUtc, string Status, string Scope, bool Running);
+internal sealed record RemotePreservedCommandsView(RemotePreservedCommandView[] Commands);
+
 internal sealed record RemoteDaemonRevokeInput(
     string[]? AlsoRevokeIds = null,
     bool Compromised = false,
@@ -192,7 +196,8 @@ internal sealed record RemoteDaemonCompromisedResultView(
     string[] RevokedDeviceIds,
     long CliAdminEpoch,
     RemoteHostIdentityRecord NewHostIdentity,
-    string Warning);
+    string Warning,
+    string CliAdminKey);
 
 // =============================================================================
 // Shared Crypto Primitives for Pairing & Challenge-Response (Server & Client)
@@ -498,7 +503,8 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     private readonly Func<ActiveTaskSummary[]>? activeTasksProvider;
     private readonly Action<WebApplication, RemoteDaemonService>? extraRouteMapper;
     private readonly Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk;
-    private readonly Action? rotateCliAdminKey;
+    private readonly Func<bool>? rotateCliAdminKey;
+    private readonly SemaphoreSlim lifecycle = new(1, 1);
     private readonly RemoteWorkbenchDispatcher? workbenchDispatcher;
     private readonly RemoteStreamHub? streamHub;
     private readonly Lock sync = new();
@@ -526,7 +532,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         bool enforceAskOnlyCap = false,
         int streamQueueCapacity = RemoteStreamLimits.MaxPendingQueueFrames,
         RearviewLedger? rearview = null,
-        Action? rotateCliAdminKey = null,
+        Func<bool>? rotateCliAdminKey = null,
         int maxGlobalPerMinute = 2000,
         int maxPerDevicePerMinute = 300,
         int maxPerIpPerMinute = 600)
@@ -574,7 +580,11 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     public void RegisterStream(IRemoteActiveStream stream) => streams[stream.StreamId] = stream;
     public void UnregisterStream(string streamId) => streams.TryRemove(streamId, out _);
 
-    private void HandleCircuitTripped()
+    // Raised while the ledger holds its lock. Everything else takes the service lock first and the ledger
+    // lock second, so the cleanup must run elsewhere. Requests and frames already check IsCircuitOpen.
+    private void HandleCircuitTripped() => _ = Task.Run(CutAfterCircuitTripped);
+
+    private void CutAfterCircuitTripped()
     {
         List<IRemoteActiveStream> toClose;
         lock (sync)
@@ -651,9 +661,22 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         }
     }
 
+    // Enable, disable, compromised reset and shutdown each stop and start the listener in several steps.
+    private sealed class LifecycleTurn(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
+    private async Task<LifecycleTurn> EnterLifecycleAsync(CancellationToken ct)
+    {
+        await lifecycle.WaitAsync(ct);
+        return new LifecycleTurn(lifecycle);
+    }
+
     /// <summary>Auto-start listener on boot if remote-devices-v2.json has Enabled == true.</summary>
     public async Task StartIfEnabledAsync(CancellationToken ct = default)
     {
+        using var turn = await EnterLifecycleAsync(ct);
         var ledger = store.Read();
         if (!ledger.Config.Enabled || store.IsCircuitOpen) return;
         await StartListenerAsync(ledger.Config, ct);
@@ -662,6 +685,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     public async Task<RemoteDaemonStatusView> EnableAsync(RemoteDaemonEnableInput input, CancellationToken ct = default)
     {
         if (!input.Confirmed) throw new HostError("DENIED", 403);
+        using var turn = await EnterLifecycleAsync(ct);
         var patch = new RemoteDaemonConfigPatch(
             HostName: input.HostName,
             ListenAddress: input.ListenAddress,
@@ -690,6 +714,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     public async Task<RemoteDaemonStatusView> DisableAsync(bool confirmed, CancellationToken ct = default)
     {
         if (!confirmed) throw new HostError("DENIED", 403);
+        using var turn = await EnterLifecycleAsync(ct);
         store.SetEnabled(false);
         await StopListenerAsync(revokeSessions: true, ct);
         return Status();
@@ -828,6 +853,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
                 : RemoteDaemonAccessMode.Full;
         }
 
+        var allowedWorkspaces = RemoteDaemonStore.NormalizeWorkspaces(req.AllowedWorkspaces);
         var idRec = identity.EnsureIdentity(ledger.Config.HostName);
         var advertise = ResolveAdvertiseEndpoint(ledger.Config);
         var code = RelayProtocol.GeneratePairingCode(RelayProtocol.DefaultPairingCodeBytes);
@@ -846,7 +872,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
                 PairingCodeBytes = codeBytes,
                 Role = role,
                 MaxMode = maxMode,
-                AllowedWorkspaces = req.AllowedWorkspaces,
+                AllowedWorkspaces = allowedWorkspaces,
                 TlsMode = tlsMode,
                 RequireConfirm = req.RequireConfirm,
                 ExpiresAtUtc = expires,
@@ -902,11 +928,11 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
 
     public RemoteDaemonStatusView ConfirmPairing(string pairingId, bool approve)
     {
-        ActivePairingSlot? slot;
-        (string DeviceName, string DevicePubSpkiBase64, string DeviceFingerprint)? pending;
+        // Register while holding the service lock: a replaced, expired or cancelled ticket must never
+        // leave a paired device behind. Lock order is always service, then ledger.
         lock (sync)
         {
-            slot = pairingSlot;
+            var slot = pairingSlot;
             if (slot is null || !string.Equals(slot.PairingId, pairingId, StringComparison.Ordinal))
                 throw new HostError("NOT_FOUND", 404);
             ExpireSlotIfNeededLocked(slot);
@@ -914,47 +940,19 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
                 throw new HostError("PAIR_UNAVAILABLE", 409);
             if (!approve)
             {
-                var (next, _) = RemoteDaemonPolicy.PairingOwnerConfirm(slot.Model, approved: false, persisted: false);
-                slot.Model = next;
+                var (rejected, _) = RemoteDaemonPolicy.PairingOwnerConfirm(slot.Model, approved: false, persisted: false);
+                slot.Model = rejected;
                 slot.ZeroSecrets();
                 return Status();
             }
-            pending = slot.PendingConfirmDevice;
-            if (pending is null) throw new HostError("PAIR_UNAVAILABLE", 409);
-        }
+            if (slot.PendingConfirmDevice is not { } pending) throw new HostError("PAIR_UNAVAILABLE", 409);
 
-        // Persist device outside service lock, then transition slot to Completed.
-        var record = store.RegisterPairedDevice(
-            pending.Value.DeviceName,
-            pending.Value.DevicePubSpkiBase64,
-            pending.Value.DeviceFingerprint,
-            slot.Role,
-            slot.MaxMode,
-            slot.TlsMode,
-            slot.AllowedWorkspaces);
-
-        var idRec = identity.EnsureIdentity(store.Read().Config.HostName);
-        var hostSig = identity.SignBase64(RemoteDaemonCrypto.BuildPairFinishHostSigInput(
-            idRec.HostId, record.DeviceId, record.Generation, record.Role,
-            RemoteDaemonPolicy.FormatAccessMode(record.EffectiveMaxMode), record.TlsMode));
-
-        lock (sync)
-        {
-            if (ReferenceEquals(pairingSlot, slot))
-            {
-                slot.Model = slot.Model with { DeviceId = record.DeviceId };
-                var (next, _) = RemoteDaemonPolicy.PairingOwnerConfirm(slot.Model, approved: true, persisted: true);
-                slot.Model = next;
-                slot.CachedFinishResponse = new RemotePairFinishResponse(
-                    Status: "completed",
-                    DeviceId: record.DeviceId,
-                    SessionGen: record.Generation,
-                    Role: record.Role,
-                    MaxMode: RemoteDaemonPolicy.FormatAccessMode(record.EffectiveMaxMode),
-                    TlsMode: record.TlsMode,
-                    HostSig: hostSig);
-                slot.ZeroSecrets();
-            }
+            var reply = RegisterFromSlotLocked(slot, pending.DeviceName, pending.DevicePubSpkiBase64, pending.DeviceFingerprint);
+            slot.Model = slot.Model with { DeviceId = reply.DeviceId };
+            var (next, _) = RemoteDaemonPolicy.PairingOwnerConfirm(slot.Model, approved: true, persisted: true);
+            slot.Model = next;
+            slot.CachedFinishResponse = reply;
+            slot.ZeroSecrets();
         }
         return Status();
     }
@@ -1181,23 +1179,28 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
                 slot.ZeroHandshakeSecrets();
                 return new RemotePairFinishResponse(Status: "awaitingConfirm");
             }
+
+            // Persist the device first. Only then is the slot completed and its secret cleared.
+            var reply = RegisterFromSlotLocked(slot, envelope.DeviceName.Trim(), envelope.DevicePubSpkiBase64, deviceFingerprint);
+            var (completed, _) = RemoteDaemonPolicy.PairingFinish(
+                slot.Model, confirmValid: true, popSigValid: true, persisted: true, finishDigest, reply.DeviceId!);
+            slot.Model = completed;
+            slot.CachedFinishResponse = reply;
+            slot.ZeroSecrets();
+            return reply;
         }
+    }
 
-        // Persist device to remote-devices-v2.json FIRST; only then mark slot Completed & zero pairing secret!
-        var record = store.RegisterPairedDevice(
-            envelope.DeviceName.Trim(),
-            envelope.DevicePubSpkiBase64,
-            deviceFingerprint,
-            slot.Role,
-            slot.MaxMode,
-            slot.TlsMode,
-            slot.AllowedWorkspaces);
-
+    private RemotePairFinishResponse RegisterFromSlotLocked(
+        ActivePairingSlot slot, string deviceName, string publicKeySpkiBase64, string fingerprint)
+    {
+        var record = store.RegisterPairedDevice(deviceName, publicKeySpkiBase64, fingerprint,
+            slot.Role, slot.MaxMode, slot.TlsMode, slot.AllowedWorkspaces);
+        var idRec = identity.EnsureIdentity(store.Read().Config.HostName);
         var hostSig = identity.SignBase64(RemoteDaemonCrypto.BuildPairFinishHostSigInput(
             idRec.HostId, record.DeviceId, record.Generation, record.Role,
             RemoteDaemonPolicy.FormatAccessMode(record.EffectiveMaxMode), record.TlsMode));
-
-        var reply = new RemotePairFinishResponse(
+        return new RemotePairFinishResponse(
             Status: "completed",
             DeviceId: record.DeviceId,
             SessionGen: record.Generation,
@@ -1205,20 +1208,6 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             MaxMode: RemoteDaemonPolicy.FormatAccessMode(record.EffectiveMaxMode),
             TlsMode: record.TlsMode,
             HostSig: hostSig);
-
-        lock (sync)
-        {
-            if (ReferenceEquals(pairingSlot, slot))
-            {
-                var (next, _) = RemoteDaemonPolicy.PairingFinish(
-                    slot.Model, confirmValid: true, popSigValid: true, persisted: true, finishDigest, record.DeviceId);
-                slot.Model = next;
-                slot.CachedFinishResponse = reply;
-                slot.ZeroSecrets();
-            }
-        }
-
-        return reply;
     }
 
     public RemoteAuthChallengeResponse AuthChallenge(RemoteAuthChallengeInput input, HttpRequest request)
@@ -1479,12 +1468,12 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             cap = parsed.Value;
         }
 
-        // Check if widening requires explicit confirmation.
-        var existing = store.FindDevice(deviceId) ?? throw new HostError("NOT_FOUND", 404);
-        if (cap.HasValue && RemoteDaemonPolicy.ModeRank(cap.Value) > RemoteDaemonPolicy.ModeRank(existing.EffectiveMaxMode) && !input.Confirmed)
-            throw new HostError("DENIED", 403, "放宽设备档位上限须显式确认。");
-
-        var (updated, _) = store.UpdateDevice(deviceId, role, cap, input.AllowedWorkspaces, input.ReplaceWorkspaces);
+        var (updated, _) = store.UpdateDevice(deviceId, role, cap, input.AllowedWorkspaces,
+            input.ReplaceWorkspaces, input.Confirmed);
+        WithDesk(desk => desk.OnRemoteDeviceCapChanged(deviceId,
+            updated.ParsedRole == RemoteDeviceRole.Operator
+                ? RemoteDaemonPolicy.FormatAccessMode(updated.EffectiveMaxMode)
+                : RemoteDaemonPolicy.FormatAccessMode(RemoteDaemonAccessMode.Ask)));
 
         // Immediately invalidate old-generation sessions & streams (<100ms); client can re-challenge without re-pairing.
         await CutDeviceConnectionsAsync([deviceId], "REMOTE_SESSION_STALE", "设备权限已变更，请按新代次重新认证。", maxGenExclusive: updated.Generation);
@@ -1531,6 +1520,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     public async Task<RemoteDaemonCompromisedResultView> CompromisedResetAsync(bool confirmed, CancellationToken ct = default)
     {
         if (!confirmed) throw new HostError("DENIED", 403);
+        using var turn = await EnterLifecycleAsync(ct);
         var (_, revokedIds) = store.EmergencyDisconnect();
         bool wasListening;
         long newEpoch;
@@ -1546,7 +1536,11 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         }
 
         NotifyWorkbenchDevicesRevoked(revokedIds);
-        try { rotateCliAdminKey?.Invoke(); } catch { }
+        // The reset continues when the old CLI key cannot be removed, but the owner must be told.
+        string cliAdminKey;
+        try { cliAdminKey = rotateCliAdminKey?.Invoke() == true ? "rotated" : "disabled"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        { cliAdminKey = "failed"; }
         await CutDeviceConnectionsAsync(revokedIds, "REMOTE_DEVICE_REVOKED", "主机按失窃处理，已吊销全部设备。", maxGenExclusive: long.MaxValue, cutAll: true);
 
         var cfg = store.Read().Config;
@@ -1560,20 +1554,51 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             await StartListenerAsync(store.Read().Config, ct);
         }
 
-        return new RemoteDaemonCompromisedResultView(revokedIds, newEpoch, newId, CompromisedWarningText);
+        return new RemoteDaemonCompromisedResultView(revokedIds, newEpoch, newId,
+            cliAdminKey == "failed"
+                ? CompromisedWarningText + " 旧的命令行管理密钥文件 cli-admin.key 未能删除，请手动删除后重启宿主。"
+                : CompromisedWarningText,
+            cliAdminKey);
     }
 
     private void NotifyWorkbenchDevicesRevoked(IReadOnlyCollection<string> revokedIds)
     {
-        if (borrowDesk is null || revokedIds.Count == 0) return;
+        if (revokedIds.Count == 0) return;
+        WithDesk(desk =>
+        {
+            foreach (var id in revokedIds)
+                desk.OnRemoteDeviceRevoked(id);
+        });
+    }
+
+    public RemotePreservedCommandsView PreservedCommands()
+    {
+        var found = Array.Empty<RemotePreservedCommandView>();
+        WithDesk(desk => found = [.. desk.ListRevokedPreservedCommands().Select(c =>
+            new RemotePreservedCommandView(c.ResourceId, c.Command, c.Started, c.Status, c.Scope, c.Running))]);
+        return new(found);
+    }
+
+    public async Task<RemotePreservedCommandsView> StopPreservedCommandAsync(string id)
+    {
+        var (desk, lease) = borrowDesk?.Invoke() ?? default;
+        using (lease)
+        {
+            if (desk is null) throw new HostError("UNAVAILABLE", 503);
+            if (!await desk.StopRevokedPreservedCommandAsync(id)) throw new HostError("NOT_FOUND", 404);
+        }
+        return PreservedCommands();
+    }
+
+    private void WithDesk(Action<AgentDesk> action)
+    {
+        if (borrowDesk is null) return;
         try
         {
             var (desk, lease) = borrowDesk();
             using (lease)
             {
-                if (desk is null) return;
-                foreach (var id in revokedIds)
-                    desk.OnRemoteDeviceRevoked(id);
+                if (desk is not null) action(desk);
             }
         }
         catch { }
@@ -1726,13 +1751,14 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
 
     private void CheckRateLimit(IPAddress? remoteIp, string? deviceId)
     {
-        if (!globalLimiter.TryAcquire("global"))
-            throw new HostError("RATE_LIMITED", 429);
+        // Per-source limits go first: one noisy address or device must not use up the allowance of the rest.
         if (!string.IsNullOrEmpty(deviceId) && !deviceLimiter.TryAcquire("dev:" + deviceId))
             throw new HostError("RATE_LIMITED", 429);
         // Never trust X-Forwarded-For; apply direct-IP rate limit only when not behind TLS proxy.
         if (!store.Read().Config.BehindTlsProxy && remoteIp is not null &&
             !directIpLimiter.TryAcquire("ip:" + remoteIp))
+            throw new HostError("RATE_LIMITED", 429);
+        if (!globalLimiter.TryAcquire("global"))
             throw new HostError("RATE_LIMITED", 429);
     }
 
@@ -1767,7 +1793,8 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         store.OnCircuitTripped -= HandleCircuitTripped;
         store.OnOperatorNotice -= HandleOperatorNotice;
         streamHub?.Dispose();
-        await StopListenerAsync(revokeSessions: true, CancellationToken.None);
+        using (await EnterLifecycleAsync(CancellationToken.None))
+            await StopListenerAsync(revokeSessions: true, CancellationToken.None);
         identity.Dispose();
     }
 }

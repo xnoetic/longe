@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -1063,14 +1064,25 @@ public sealed class RemoteWorkbenchStreamTests
                 Encoding.UTF8, "application/json")
         };
         slowReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", slowToken);
-        using var slowRes = await h.Http.SendAsync(slowReq, HttpCompletionOption.ResponseHeadersRead);
+        // The kernel otherwise grows the receive buffer to several MiB and hides a client that stopped reading.
+        using var slowHttp = new HttpClient(new SocketsHttpHandler
+        {
+            ConnectCallback = async (context, ct) =>
+            {
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = 4096 };
+                await socket.ConnectAsync(context.DnsEndPoint, ct);
+                return new NetworkStream(socket, ownsSocket: true);
+            },
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true }
+        });
+        using var slowRes = await slowHttp.SendAsync(slowReq, HttpCompletionOption.ResponseHeadersRead);
         Assert.Equal(HttpStatusCode.OK, slowRes.StatusCode);
         Assert.Equal(2, h.Service.StreamHub!.SubscriberCountForSession(sid));
 
-        // Emit 16 steps x 10 chunks x 10 KiB = ~1.6 MiB (each step < 128 KiB Visible cap),
+        // Emit 56 steps x 10 chunks x 10 KiB = ~5.6 MiB, more than the 4 MiB a Linux socket may hold in its send buffer,
         // saturating unread slow client's TCP recv buffer + Channel(4) so DisconnectSlowClient() fires under real backpressure
         // while fastWs drains every chunk uninterrupted.
-        const int steps = 16;
+        const int steps = 56;
         const int chunksPerStep = 10;
         var chunkBody = new string('X', 10 * 1024);
         for (var s = 0; s < steps; s++)

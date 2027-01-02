@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 216 |
-| 已配 `// route:` 契约注解 | 216 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 247 |
+| 已配 `// route:` 契约注解 | 247 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -72,6 +72,8 @@
 | `POST` | `/api/daemon/pair` | Remote Daemon (D-141) | `covered` |
 | `POST` | `/api/daemon/pair/{id}/cancel` | Remote Daemon (D-141) | `covered` |
 | `POST` | `/api/daemon/pair/{id}/confirm` | Remote Daemon (D-141) | `covered` |
+| `GET` | `/api/daemon/preserved-commands` | Remote Daemon (D-141) | `covered` |
+| `POST` | `/api/daemon/preserved-commands/{id}/stop` | Remote Daemon (D-141) | `covered` |
 | `GET` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |

@@ -95,7 +95,8 @@ internal sealed class LocalAccess
             }
             if (!createIfMissing) return;
             var fresh = DevelopmentProfile.Secret();
-            WriteCliAdminKeyFile(path, fresh);
+            Directory.CreateDirectory(profileHome);
+            DevelopmentProfile.Write(profileHome, CliAdminKeyFileName, Encoding.ASCII.GetBytes(fresh));
             cliAdminKey = Encoding.ASCII.GetBytes(fresh);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
@@ -104,35 +105,24 @@ internal sealed class LocalAccess
         }
     }
 
-    /// <summary>M18 Q6 (#428): Rotate cli-admin.key on compromised reset, immediately invalidating old CLI credentials.</summary>
+    /// <summary>
+    /// M18 Q6 (#428): the old key stops working first, in memory and on disk, whatever happens next.
+    /// True: a new key is in place. False: CLI administration is now off. Throws when the old file is still there.
+    /// </summary>
     public bool RotateCliAdminKey()
     {
         lock (sync)
         {
-            if (profileHome is null || !readDenyVerified()) return false;
-            var fresh = DevelopmentProfile.Secret();
-            WriteCliAdminKeyFile(Path.Combine(profileHome, CliAdminKeyFileName), fresh);
             if (cliAdminKey is not null) CryptographicOperations.ZeroMemory(cliAdminKey);
+            cliAdminKey = null;
+            if (profileHome is null) return false;
+            var path = Path.Combine(profileHome, CliAdminKeyFileName);
+            File.Delete(path);
+            if (!readDenyVerified()) return false;
+            var fresh = DevelopmentProfile.Secret();
+            DevelopmentProfile.Write(profileHome, CliAdminKeyFileName, Encoding.ASCII.GetBytes(fresh));
             cliAdminKey = Encoding.ASCII.GetBytes(fresh);
             return true;
-        }
-    }
-
-    private static void WriteCliAdminKeyFile(string path, string keyHex)
-    {
-        var dir = Path.GetDirectoryName(path)!;
-        Directory.CreateDirectory(dir);
-        var tmp = Path.Combine(dir, ".tmp-cli-admin-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            File.WriteAllText(tmp, keyHex, Encoding.ASCII);
-            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            File.Move(tmp, path, overwrite: true);
-        }
-        finally
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 

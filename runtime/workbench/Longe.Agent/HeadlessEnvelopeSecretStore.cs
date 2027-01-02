@@ -375,7 +375,11 @@ internal sealed class HeadlessEnvelopeSecretStore : IDeviceSecret
         var tmp = Path.Combine(dir, ".tmp-" + Guid.NewGuid().ToString("N"));
         try
         {
-            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            // Private from the first byte: a chmod afterwards leaves a moment when others can open it.
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var fs = new FileStream(tmp, options))
                 fs.Write(bytes);
             if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
                 File.SetUnixFileMode(tmp, mode);

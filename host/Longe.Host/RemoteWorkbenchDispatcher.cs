@@ -43,7 +43,10 @@ internal sealed class RemoteWorkbenchDispatcher
     private readonly RemoteDaemonService daemon;
     private readonly bool enforceAskOnlyCap;
     private readonly RearviewLedger? rearview;
-    private readonly ConcurrentDictionary<string, IdempotencyEntry> idempotency = new(StringComparer.Ordinal);
+    private const int MaxIdempotencyEntries = 2048;
+    private readonly Lock idempotencyGate = new();
+    private readonly Dictionary<string, IdempotencyEntry> idempotency = new(StringComparer.Ordinal);
+    private readonly Queue<string> idempotencyOrder = new();
 
     internal RemoteWorkbenchDispatcher(
         Func<(AgentDesk? Desk, IDisposable? Lease)> borrowDesk,
@@ -79,7 +82,6 @@ internal sealed class RemoteWorkbenchDispatcher
         using (lease)
         {
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
-            EnsureRevocationHook(desk);
             return desk.ListAuthorizedProjects(session.AllowedWorkspaces);
         }
     }
@@ -94,7 +96,6 @@ internal sealed class RemoteWorkbenchDispatcher
         using (lease)
         {
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
-            EnsureRevocationHook(desk);
             try
             {
                 return desk.InvokeRemoteQuery(req.Operation, req.Input, BuildCallerContext(session));
@@ -143,37 +144,42 @@ internal sealed class RemoteWorkbenchDispatcher
 
         // Compute idempotency key for submit/steer/answer/create.
         var (idemKey, payloadDigest) = ComputeIdempotencyKey(session, op, req);
-        if (idemKey is not null && idempotency.TryGetValue(idemKey, out var prior))
-        {
-            if (string.Equals(prior.DeviceId, session.DeviceId, StringComparison.Ordinal) &&
-                string.Equals(prior.PayloadDigest, payloadDigest, StringComparison.Ordinal))
-                return prior.Result;
-            throw new HostError("CONFLICT", 409);
-        }
+        if (idemKey is null || payloadDigest is null) return RunCommand(session, op, req);
 
+        // Look up, run and record as one step, or two copies of one request both miss and both run.
+        // The desk runs commands one at a time anyway, so this does not slow different requests down.
+        lock (idempotencyGate)
+        {
+            if (idempotency.TryGetValue(idemKey, out var prior))
+            {
+                if (string.Equals(prior.DeviceId, session.DeviceId, StringComparison.Ordinal) &&
+                    string.Equals(prior.PayloadDigest, payloadDigest, StringComparison.Ordinal))
+                    return prior.Result;
+                throw new HostError("CONFLICT", 409);
+            }
+            var result = RunCommand(session, op, req);
+            idempotency[idemKey] = new IdempotencyEntry(session.DeviceId, payloadDigest, result.Clone());
+            idempotencyOrder.Enqueue(idemKey);
+            while (idempotencyOrder.Count > MaxIdempotencyEntries) idempotency.Remove(idempotencyOrder.Dequeue());
+            return result;
+        }
+    }
+
+    private JsonElement RunCommand(LiveRemoteSession session, string op, RemoteWorkbenchRequest req)
+    {
         var (desk, lease) = borrowDesk();
         using (lease)
         {
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
-            EnsureRevocationHook(desk);
-            JsonElement result;
             try
             {
-                result = desk.InvokeRemoteCommand(op, req.Input, BuildCallerContext(session),
+                return desk.InvokeRemoteCommand(op, req.Input, BuildCallerContext(session),
                     allowElevatedAccess: !enforceAskOnlyCap);
             }
             catch (DeskError ex)
             {
                 throw MapDeskError(ex);
             }
-
-            if (idemKey is not null && payloadDigest is not null)
-            {
-                idempotency.TryAdd(idemKey, new IdempotencyEntry(session.DeviceId, payloadDigest, result.Clone()));
-                if (idempotency.Count > 2048)
-                    idempotency.Clear();
-            }
-            return result;
         }
     }
 
@@ -247,7 +253,6 @@ internal sealed class RemoteWorkbenchDispatcher
         using (lease)
         {
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
-            EnsureRevocationHook(desk);
             try
             {
                 return new RemotePendingReply(desk.GetPendingApproval(sessionId, BuildCallerContext(session)));
@@ -290,7 +295,6 @@ internal sealed class RemoteWorkbenchDispatcher
         using (lease)
         {
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
-            EnsureRevocationHook(desk);
             RemoteApproveResultView result;
             try
             {
@@ -312,15 +316,6 @@ internal sealed class RemoteWorkbenchDispatcher
             }
             return result;
         }
-    }
-
-    internal void EnsureRevocationHook(AgentDesk desk)
-    {
-        desk.IsRemoteDeviceRevoked ??= deviceId =>
-        {
-            var rec = daemon.Store.FindDevice(deviceId);
-            return rec is null || rec.ParsedState == RemoteDeviceLedgerState.Revoked;
-        };
     }
 
     internal static HostError MapDeskError(DeskError ex) => ex.Code switch

@@ -379,7 +379,7 @@ public sealed partial class AgentDesk
         // Q7: incognito, tutorial, and unbound sessions are excluded from remote access.
         if (s.Incognito || s.Tutorial || string.IsNullOrEmpty(s.Workspace))
             throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
-        if (caller.AllowedWorkspaces is { Length: > 0 } allowed &&
+        if (caller.AllowedWorkspaces is { } allowed &&
             !allowed.Contains(s.Workspace, StringComparer.Ordinal))
             throw new DeskError("REMOTE_WORKSPACE_FORBIDDEN");
     }
@@ -388,7 +388,7 @@ public sealed partial class AgentDesk
     {
         if (string.IsNullOrWhiteSpace(workspaceId) || !workspaces.ContainsKey((workspaceId, false)))
             throw new DeskError("REMOTE_WORKSPACE_FORBIDDEN");
-        if (caller.AllowedWorkspaces is { Length: > 0 } allowed &&
+        if (caller.AllowedWorkspaces is { } allowed &&
             !allowed.Contains(workspaceId, StringComparer.Ordinal))
             throw new DeskError("REMOTE_WORKSPACE_FORBIDDEN");
     }
@@ -462,7 +462,8 @@ public sealed partial class AgentDesk
                 {
                     "create" => RemoteCreateLocked(input.Input<RemoteCreateSessionInput>(), caller),
                     "fork" => RemoteForkLocked(input.Input<ForkInput>(), caller),
-                    "organize" => RemoteSessionChecked(input.Input<OrganizeInput>(), x => x.Session, caller, Organize),
+                    "organize" => RemoteSessionChecked(input.Input<OrganizeInput>(), x => x.Session, caller, Organize,
+                        checkExecutor: input.Input<OrganizeInput>().Action == "agent"),
                     "draft" => RemoteSessionChecked(input.Input<DraftInput>(), x => x.Session, caller, Save, checkExecutor: true),
                     "attach" => RemoteSessionChecked(input.Input<AttachInput>(), x => x.Session, caller, Attach, checkExecutor: true),
                     "detach" => RemoteSessionChecked(input.Input<DetachInput>(), x => x.Session, caller, Detach, checkExecutor: true),
@@ -494,7 +495,7 @@ public sealed partial class AgentDesk
             string? Grouped, DateTimeOffset? GroupTime)>();
         var facts = new Dictionary<string, OrganizationSessionFact>(StringComparer.Ordinal);
         var links = new HashSet<ProjectRelation>();
-        var allowedSet = caller.AllowedWorkspaces is { Length: > 0 }
+        var allowedSet = caller.AllowedWorkspaces is not null
             ? new HashSet<string>(caller.AllowedWorkspaces, StringComparer.Ordinal)
             : null;
 
@@ -572,7 +573,7 @@ public sealed partial class AgentDesk
     private object RemoteSearchLocked(SearchInput input, RemoteCallerContext caller)
     {
         var raw = (SearchResultsView)Search(input);
-        var allowedSet = caller.AllowedWorkspaces is { Length: > 0 }
+        var allowedSet = caller.AllowedWorkspaces is not null
             ? new HashSet<string>(caller.AllowedWorkspaces, StringComparer.Ordinal)
             : null;
         var filtered = raw.Matches.Where(m =>
@@ -608,7 +609,18 @@ public sealed partial class AgentDesk
             throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
-        return MemoryList(input with { Scope = "project" });
+        var view = (MemoryListView)MemoryList(input with { Scope = "project" });
+        // The local panel lists pending proposals and archived batches of every project and of this device.
+        bool Mine(string kind, string id) => kind == "project" && string.Equals(id, s.Workspace, StringComparison.Ordinal);
+        return view with
+        {
+            Candidates = view.Candidates.Where(c => Mine(c.ScopeKind, c.ScopeId)).ToArray(),
+            ArchivedBatches = view.ArchivedBatches
+                .Select(b => b with { Items = b.Items.Where(m => Mine(m.ScopeKind, m.ScopeId)).ToArray() })
+                .Where(b => b.Items.Length > 0)
+                .Select(b => b with { Count = b.Items.Length })
+                .ToArray()
+        };
     }
 
     private object RemoteOutputLocked(OutputInput input, RemoteCallerContext caller)
@@ -622,15 +634,23 @@ public sealed partial class AgentDesk
     {
         if (string.IsNullOrEmpty(input.WorkspaceId) && string.IsNullOrEmpty(input.ProjectSession))
             throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
+        // Create answers a repeated id with the conversation that already exists. Check that one first, or a
+        // guessed id would bind a private local conversation to a project the device can read.
+        Conversation? existing = log.Exists(Wire.RequireId(input.Session)) ? log.Read(input.Session) : null;
+        if (existing is not null) RequireRemoteSessionVisibleLocked(existing, caller);
         if (!string.IsNullOrEmpty(input.ProjectSession))
         {
             var src = log.Read(Wire.RequireId(input.ProjectSession));
             RequireRemoteSessionVisibleLocked(src, caller);
+            if (existing is not null && !string.Equals(existing.Workspace, src.Workspace, StringComparison.Ordinal))
+                throw new DeskError("CONFLICT");
             return Create(new CreateInput(input.Session, Tutorial: false, ProjectSession: input.ProjectSession, Agent: input.Agent, Incognito: false));
         }
 
         var wsId = input.WorkspaceId!;
         RequireRemoteWorkspaceAllowedLocked(wsId, caller);
+        if (existing is not null && !string.Equals(existing.Workspace, wsId, StringComparison.Ordinal))
+            throw new DeskError("CONFLICT");
         var created = Create(new CreateInput(input.Session, Tutorial: false, ProjectSession: null, Agent: input.Agent, Incognito: false));
         var s = log.Read(input.Session);
         if (string.IsNullOrEmpty(s.Workspace))
@@ -660,17 +680,54 @@ public sealed partial class AgentDesk
     {
         var s = log.Read(Wire.RequireId(getSession(input)));
         RequireRemoteSessionVisibleLocked(s, caller);
-        if (checkExecutor && LocalAgents.Seat(s.Model) != null)
-            throw new DeskError("REMOTE_EXECUTOR_RESTRICTED");
+        if (checkExecutor) RequireRemoteExecutor(s);
         return action(input);
+    }
+
+    /// <summary>
+    /// A local agent runs outside the host sandbox. A lead conversation starts child turns on its own, and those
+    /// carry no remote stamp, so a device could reach past its cap through them. Neither takes remote instructions.
+    /// </summary>
+    private static void RequireRemoteExecutor(Conversation s)
+    {
+        if (LocalAgents.Seat(s.Model) != null || IsLeadSession(s))
+            throw new DeskError("REMOTE_EXECUTOR_RESTRICTED");
+    }
+
+    /// <summary>
+    /// M18 (#427). The owner lowered a device while it is steering a turn: lower that turn now and judge its
+    /// pending approval again. A raised cap never loosens a running turn; only the owner's own mode change does.
+    /// </summary>
+    public void OnRemoteDeviceCapChanged(string deviceId, string cap)
+    {
+        lock (sync)
+        {
+            if (closed) return;
+            var next = ParseCapMode(cap);
+            foreach (var job in active.Values.ToArray())
+            {
+                var s = job.Session;
+                if (s.RemoteTurn is not { Kind: "clamped" } turn ||
+                    !string.Equals(turn.DeviceId, deviceId, StringComparison.Ordinal) ||
+                    AccessRank(next) >= AccessRank(ParseCapMode(turn.Cap))) continue;
+                var stamp = turn with { Cap = FormatAccessMode(next), Seq = s.Seq + 1 };
+                var effective = EffectiveModeFor(s.Mode, stamp);
+                // Tighten the running tools first. They must not stay loose if the record cannot be written.
+                job.Project?.SetMode(effective);
+                var (code, _) = ProjectTools.AccessMeta(s.Mode);
+                var label = ProjectTools.AccessMeta(effective).Label;
+                log.Append(s, new Note("access",
+                    $"远端设备（{turn.DeviceName ?? deviceId}）的权限已被调低，本轮按{label}执行", Code: code, RemoteTurn: stamp));
+                ApplyLiveAccess(job, effective, label);
+            }
+        }
     }
 
     private object RemoteSubmitLocked(Submission input, bool retire, RemoteCallerContext caller)
     {
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
-        if (!retire && LocalAgents.Seat(s.Model) != null)
-            throw new DeskError("REMOTE_EXECUTOR_RESTRICTED");
+        if (!retire) RequireRemoteExecutor(s);
         return LibrarySubmit(input, retire, null, null);
     }
 
@@ -678,6 +735,7 @@ public sealed partial class AgentDesk
     {
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
+        RequireRemoteExecutor(s);
         if (LocalAgents.Seat(input.Model) != null)
             throw new DeskError("REMOTE_EXECUTOR_RESTRICTED");
         return Route(input);
@@ -687,8 +745,7 @@ public sealed partial class AgentDesk
     {
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
-        if (LocalAgents.Seat(s.Model) != null)
-            throw new DeskError("REMOTE_EXECUTOR_RESTRICTED");
+        RequireRemoteExecutor(s);
         if (!projectTools || !Enum.IsDefined(input.Mode))
             throw new DeskError("REMOTE_CAPABILITY_FORBIDDEN");
         if (input.Mode is AccessMode.AcceptEdits or AccessMode.Full)
@@ -729,6 +786,10 @@ public sealed partial class AgentDesk
             throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
+        // Settings belong to the whole device, not to one project.
+        if (input.Action is not ("create" or "update" or "promote"))
+            throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
+        RequireProjectMemoryLocked(s, input.MemoryId, input.CandidateId);
         return MemorySave(input with { ScopeKind = "project", ScopeId = s.Workspace });
     }
 
@@ -738,6 +799,20 @@ public sealed partial class AgentDesk
             throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
+        RequireProjectMemoryLocked(s, input.MemoryId, input.CandidateId);
         return MemoryDelete(input);
+    }
+
+    /// <summary>Ids come from the device. Only entries of this conversation's own project may be touched.</summary>
+    private void RequireProjectMemoryLocked(Conversation s, string? memoryId, string? candidateId)
+    {
+        if (!string.IsNullOrWhiteSpace(memoryId) &&
+            Memory.Store.GetMemoryByIdAsync(memoryId).GetAwaiter().GetResult() is { } m &&
+            (m.ScopeKind != MemoryScopeKind.Project || !string.Equals(m.ScopeId, s.Workspace, StringComparison.Ordinal)))
+            throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
+        if (!string.IsNullOrWhiteSpace(candidateId) &&
+            Memory.Store.GetCandidateByIdAsync(candidateId).GetAwaiter().GetResult() is { } c &&
+            (c.ScopeKind != MemoryScopeKind.Project || !string.Equals(c.ScopeId, s.Workspace, StringComparison.Ordinal)))
+            throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
     }
 }

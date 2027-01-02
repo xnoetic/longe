@@ -140,20 +140,8 @@ internal sealed class RemoteClientBridge : IDisposable
     private void SaveLedgerLocked()
     {
         var file = new KnownHostsLedgerFile(1, [.. hosts]);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(file, HostJsonContext.Strict.KnownHostsLedgerFile);
-        var tmp = Path.Combine(home, ".tmp-known-hosts-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(home);
-            File.WriteAllBytes(tmp, bytes);
-            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            File.Move(tmp, ledgerPath, overwrite: true);
-        }
-        finally
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-        }
+        Directory.CreateDirectory(home);
+        DevelopmentProfile.Store(home, Path.GetFileName(ledgerPath), file, HostJsonContext.Strict.KnownHostsLedgerFile);
     }
 
     public KnownRemoteHostStatusView[] ListHosts()
@@ -223,7 +211,28 @@ internal sealed class RemoteClientBridge : IDisposable
         return true;
     }
 
-    public async Task<KnownRemoteHostStatusView> PairAsync(RemoteClientPairInput input, CancellationToken ct = default)
+    public Task<KnownRemoteHostStatusView> PairAsync(RemoteClientPairInput input, CancellationToken ct = default) =>
+        Guard(() => PairCoreAsync(input, ct), ct);
+
+    /// <summary>The far side may be unreachable or may answer with anything. Neither may surface as an internal error.</summary>
+    private static async Task<T> Guard<T>(Func<Task<T>> call, CancellationToken ct)
+    {
+        try { return await call().ConfigureAwait(false); }
+        catch (Exception ex) when (ex is FormatException or JsonException or CryptographicException)
+        {
+            throw new HostError("UNAVAILABLE", 502, "远程主机返回了无法识别的内容。");
+        }
+        catch (HttpRequestException)
+        {
+            throw new HostError("OFFLINE", 503, "远程主机当前无法连接。");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new HostError("OFFLINE", 503, "远程主机没有及时回应。");
+        }
+    }
+
+    private async Task<KnownRemoteHostStatusView> PairCoreAsync(RemoteClientPairInput input, CancellationToken ct)
     {
         var (address, expectedHfp, code, tlsModeStr, deviceName) = ParsePairInput(input);
         var tlsMode = tlsModeStr == "public" ? RemoteTlsMode.Public : RemoteTlsMode.Pinned;
@@ -287,6 +296,14 @@ internal sealed class RemoteClientBridge : IDisposable
                 Convert.FromBase64String(hello.HostSig)))
             throw new HostError("HOST_IDENTITY_MISMATCH", 403, "远端主机签名校验失败。");
 
+        // Another machine must not take the place of a host paired earlier by claiming its id.
+        lock (sync)
+        {
+            if (hosts.Any(h => string.Equals(h.HostId, hello.HostId, StringComparison.Ordinal) &&
+                               !string.Equals(h.Hfp, expectedHfp, StringComparison.Ordinal)))
+                throw new HostError("HOST_IDENTITY_MISMATCH", 403, "已有同编号但身份不同的主机，请先移除旧主机再配对。");
+        }
+
         // Generate independent P-256 device key for (profileFingerprint, hostId).
         using var deviceKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var devicePubSpki = Convert.ToBase64String(deviceKey.ExportSubjectPublicKeyInfo());
@@ -298,22 +315,23 @@ internal sealed class RemoteClientBridge : IDisposable
             HostJsonContext.Strict.RemotePairFinishEnvelope);
         var (nonce, ctBytes) = RemoteDaemonCrypto.EncryptEnvelope(aeadKey, envBytes, transcript);
 
-        using var fReq = new HttpRequestMessage(HttpMethod.Post, address + "/remote/v1/pair/finish")
+        // While the owner has not confirmed on the host yet, ask again with the identical body. The host answers
+        // repeats of the same finish without registering twice, and the key below stays the one it registers.
+        var finishBody = JsonSerializer.Serialize(new RemotePairFinishInput(
+            Convert.ToBase64String(confirmC), Convert.ToBase64String(nonce), Convert.ToBase64String(ctBytes)),
+            HostJsonContext.Strict.RemotePairFinishInput);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        RemotePairFinishResponse fin;
+        while (true)
         {
-            Content = new StringContent(
-                JsonSerializer.Serialize(new RemotePairFinishInput(
-                    Convert.ToBase64String(confirmC), Convert.ToBase64String(nonce), Convert.ToBase64String(ctBytes)),
-                    HostJsonContext.Strict.RemotePairFinishInput),
-                Encoding.UTF8, "application/json")
-        };
-        if (tlsMode == RemoteTlsMode.Public) fReq.Headers.Add("Origin", address);
-        using var fRes = await http.SendAsync(fReq, ct).ConfigureAwait(false);
-        if (!fRes.IsSuccessStatusCode) throw await ReadRemoteErrorAsync(fRes, ct).ConfigureAwait(false);
-        var fin = JsonSerializer.Deserialize(await fRes.Content.ReadAsStringAsync(ct).ConfigureAwait(false),
-            HostJsonContext.Strict.RemotePairFinishResponse)
-            ?? throw new HostError("UNAVAILABLE", 502);
+            fin = await SendFinishAsync(http, address, tlsMode, finishBody, ct).ConfigureAwait(false);
+            if (fin.Status != "awaitingConfirm") break;
+            if (waited.Elapsed > PairConfirmWait)
+                throw new HostError("PAIR_UNAVAILABLE", 410, "主机端一直没有确认这次配对，请重新生成配对码。");
+            await Task.Delay(PairConfirmPoll, ct).ConfigureAwait(false);
+        }
         if (!string.Equals(fin.Status, "completed", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(fin.DeviceId))
-            throw new HostError("PAIRING_PENDING_CONFIRM", 202, "配对请求正在等待主机端确认。");
+            throw new HostError("UNAVAILABLE", 502);
 
         // Store private key ONLY in IDeviceSecret (base64 PKCS#8), never in known-hosts-v1.json!
         var pkcs8 = deviceKey.ExportPkcs8PrivateKey();
@@ -372,6 +390,34 @@ internal sealed class RemoteClientBridge : IDisposable
         return ListHosts().First(h => h.HostId == rec.HostId);
     }
 
+    internal TimeSpan PairConfirmWait { get; init; } = TimeSpan.FromMinutes(10);
+    internal TimeSpan PairConfirmPoll { get; init; } = TimeSpan.FromSeconds(2);
+
+    private static async Task<RemotePairFinishResponse> SendFinishAsync(
+        HttpClient http, string address, RemoteTlsMode tlsMode, string body, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, address + "/remote/v1/pair/finish")
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                if (tlsMode == RemoteTlsMode.Public) req.Headers.Add("Origin", address);
+                using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
+                if (!res.IsSuccessStatusCode) throw await ReadRemoteErrorAsync(res, ct).ConfigureAwait(false);
+                return JsonSerializer.Deserialize(await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false),
+                    HostJsonContext.Strict.RemotePairFinishResponse) ?? throw new HostError("UNAVAILABLE", 502);
+            }
+            // A lost reply is no reason to give up a device the host may already have registered.
+            catch (HttpRequestException) when (attempt < 2)
+            {
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
     public async Task<RemoteHostView> ConnectAndFetchHostAsync(string hostId, CancellationToken ct = default)
     {
         var rec = RequireHost(hostId);
@@ -419,32 +465,13 @@ internal sealed class RemoteClientBridge : IDisposable
     public async Task RelayEventsStreamAsync(string hostId, RemoteEventsRequest input, HttpContext downstream, CancellationToken ct)
     {
         var rec = RequireHost(hostId);
-        var token = await EnsureTokenAsync(rec, forceRefresh: false, ct).ConfigureAwait(false);
         using var http = CreateClientFor(rec, out var certMismatch);
-        var body = JsonSerializer.Serialize(input, HostJsonContext.Compact.RemoteEventsRequest);
-        using var req = new HttpRequestMessage(HttpMethod.Post, rec.Address + "/remote/v1/events")
-        {
-            Content = new StringContent(body, Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        if (rec.TlsMode == "public") req.Headers.Add("Origin", rec.Address);
-
-        HttpResponseMessage upstream;
+        using var upstream = await Guard(() => OpenEventsAsync(rec, input, http, certMismatch, ct), ct).ConfigureAwait(false);
+        downstream.Response.StatusCode = 200;
+        downstream.Response.ContentType = "application/x-ndjson; charset=utf-8";
+        await downstream.Response.StartAsync(ct).ConfigureAwait(false);
         try
         {
-            upstream = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        }
-        catch (HttpRequestException) when (certMismatch.Value)
-        {
-            MarkIdentityMismatch(rec.HostId);
-            throw new HostError("HOST_IDENTITY_MISMATCH", 403, "远端主机证书指纹与已钉扎记录不匹配，已阻断连接。");
-        }
-        using (upstream)
-        {
-            if (!upstream.IsSuccessStatusCode) throw await ReadRemoteErrorAsync(upstream, ct).ConfigureAwait(false);
-            downstream.Response.StatusCode = 200;
-            downstream.Response.ContentType = "application/x-ndjson; charset=utf-8";
-            await downstream.Response.StartAsync(ct).ConfigureAwait(false);
             using var upStream = await upstream.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             var buf = new byte[16 * 1024];
             int n;
@@ -454,9 +481,55 @@ internal sealed class RemoteClientBridge : IDisposable
                 await downstream.Response.Body.FlushAsync(ct).ConfigureAwait(false);
             }
         }
+        // The far side cut the stream. The page sees it end and reconnects with its cursors.
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException) { }
     }
 
-    private async Task<T> SendAuthenticatedJsonAsync<T>(
+    private async Task<HttpResponseMessage> OpenEventsAsync(
+        KnownRemoteHostRecord rec, RemoteEventsRequest input, HttpClient http, BoolBox certMismatch, CancellationToken ct)
+    {
+        var body = JsonSerializer.Serialize(input, HostJsonContext.Compact.RemoteEventsRequest);
+        for (var attempt = 0; ; attempt++)
+        {
+            var token = await EnsureTokenAsync(rec, forceRefresh: attempt > 0, ct).ConfigureAwait(false);
+            using var req = new HttpRequestMessage(HttpMethod.Post, rec.Address + "/remote/v1/events")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            if (rec.TlsMode == "public") req.Headers.Add("Origin", rec.Address);
+
+            HttpResponseMessage upstream;
+            try
+            {
+                upstream = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            }
+            catch (HttpRequestException) when (certMismatch.Value)
+            {
+                MarkIdentityMismatch(rec.HostId);
+                throw new HostError("HOST_IDENTITY_MISMATCH", 403, "远端主机证书指纹与已钉扎记录不匹配，已阻断连接。");
+            }
+            if (upstream.IsSuccessStatusCode) return upstream;
+            using (upstream)
+            {
+                var err = await ReadRemoteErrorAsync(upstream, ct).ConfigureAwait(false);
+                if (err.Code == "REMOTE_SESSION_STALE" && attempt == 0) continue;
+                if (err.Code == "REMOTE_DEVICE_REVOKED") MarkRevoked(rec.HostId);
+                throw err;
+            }
+        }
+    }
+
+    private Task<T> SendAuthenticatedJsonAsync<T>(
+        KnownRemoteHostRecord rec,
+        HttpMethod method,
+        string path,
+        string? jsonBody,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
+        CancellationToken ct) =>
+        Guard(() => SendAuthenticatedJsonCoreAsync(rec, method, path, jsonBody, typeInfo, ct), ct);
+
+    private async Task<T> SendAuthenticatedJsonCoreAsync<T>(
         KnownRemoteHostRecord rec,
         HttpMethod method,
         string path,

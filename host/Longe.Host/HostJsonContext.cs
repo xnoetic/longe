@@ -147,6 +147,7 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(RemoteDaemonDeviceUpdateInput))]
 [JsonSerializable(typeof(RemoteDaemonRevokePreviewView))]
 [JsonSerializable(typeof(RemoteDaemonRevokeInput))]
+[JsonSerializable(typeof(RemotePreservedCommandsView))]
 [JsonSerializable(typeof(RemoteDaemonDisconnectAllInput))]
 [JsonSerializable(typeof(RemoteDaemonCompromisedResultView))]
 [JsonSerializable(typeof(RemoteWorkbenchRequest))]
