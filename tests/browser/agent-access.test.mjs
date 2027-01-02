@@ -9,7 +9,7 @@ import { root } from '../../tools/lg/client.mjs'
 
 // D-130 / Host R-98 / Workbench R-67 / Whiteboard R-10.
 // End-to-end Chromium verification of:
-// 1. Bundled 思维白板 defaults to 云端可读 (public) and toggles immediately to 仅本机 (secret) with persistence across reload.
+// 1. Bundled 白板 defaults to 云端可读 (public) and toggles immediately to 仅本机 (secret) with persistence across reload.
 // 2. Settings → 「Agent 权限」 interactive 3-column flow-ribbon control surface:
 //    - displays real bundled apps, unused pill, 7/30/90-day segmented window, 4-column SVG flow-ribbon diagram
 //    - reflects live whiteboard container sensitivity synced from the worker
@@ -87,8 +87,8 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   await page.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
   await page.locator('#deskband').waitFor({ timeout: 30000 })
 
-  // 1. Open bundled 思维白板, verify default 云端可读 (public), toggle to 仅本机 (secret), and confirm persistence.
-  const wbTile = page.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '思维白板' })
+  // 1. Open bundled 白板, verify default 云端可读 (public), toggle to 仅本机 (secret), and confirm persistence.
+  const wbTile = page.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '白板' })
   await wbTile.waitFor({ timeout: 60000 })
   await wbTile.click()
   const frame = appFrame(page)
@@ -118,11 +118,11 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   await panel.locator('svg.aaSvg').waitFor({ state: 'visible', timeout: 15000 })
   await panel.getByText('Agent 权限').waitFor()
 
-  // Select 思维白板 read entry and verify 白板 1 is listed as 本机 (secret) synced from Whiteboard!
+  // Select 白板 read entry and verify 白板 1 is listed as 本机 (secret) synced from Whiteboard!
   const wbRow = panel.locator('.aaRow[data-entry-id="ai.longe.whiteboard:longe.resource.read@1"]')
   await wbRow.waitFor({ state: 'visible' })
   await wbRow.click()
-  await panel.locator('.aaDetailCol h3').filter({ hasText: 'Longe Agent 可读取 思维白板' }).waitFor()
+  await panel.locator('.aaDetailCol h3').filter({ hasText: 'Longe Agent 可读取 白板' }).waitFor()
 
   const boardContainer = panel.locator('.aaContainerRow').first()
   await boardContainer.waitFor({ state: 'visible' })
@@ -177,7 +177,7 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   await panel.locator('.aaNodeChip[aria-label="Agent：六辔 Agent"]').click()
   await panel.locator('.aaDetailCol h3').filter({ hasText: '六辔 Agent' }).waitFor()
   await panel.locator('.aaDetailCol button').filter({ hasText: '查看 Longe Agent 权限' }).click()
-  await panel.locator('.aaDetailCol h3').filter({ hasText: 'Longe Agent 可读取 思维白板' }).waitFor()
+  await panel.locator('.aaDetailCol h3').filter({ hasText: 'Longe Agent 可读取 白板' }).waitFor()
 
   // Switch to Dark theme (月夜青墨) and verify rendering + capture screenshot.
   await page.locator('#settingsTab-appearance').click()

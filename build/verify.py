@@ -326,7 +326,8 @@ def formal():
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
@@ -364,7 +365,8 @@ def formal():
                                 ("worker-lifecycle-vectors.json", "WorkerLifecycleFormalVectorTests", 201)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -421,7 +423,8 @@ def formal():
                                 ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}

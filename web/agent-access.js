@@ -28,7 +28,7 @@ const APP_TONES = {
 
 const APP_GLYPH_CHAR = {
   'ai.longe.whiteboard': '板',
-  'ai.longe.shiye': '页',
+  'ai.longe.shiye': '记',
   'ai.longe.calendar': '历',
   'ai.longe.skills': '技'
 }
@@ -854,8 +854,8 @@ export function mountAgentAccess({
         )
       } else if (entry.interfaceId === 'ai.longe.skills.library@1') {
         box.append(
-          node('strong', '技能库只读机制'),
-          node('p', '开启后工作台可列出并调用你装在技能库里的只读语义技能；关闭接线后不会再读取技能库内容。')
+          node('strong', '技能只读机制'),
+          node('p', '开启后工作台可列出并调用你装在技能里的只读语义技能；关闭接线后不会再读取技能内容。')
         )
       } else {
         box.append(
@@ -1029,7 +1029,7 @@ export function mountAgentAccess({
       const empty = node('div', null, 'aaEmpty')
       empty.append(
         node('h3', '还没有可由 Agent 访问的应用'),
-        node('p', '安装或启用随附应用（如思维白板、拾页笔记、日历、技能库）后，这里会展示每项权限的流向、使用记录与逐项开关。')
+        node('p', '安装或启用随附应用（如白板、笔记、日历、技能）后，这里会展示每项权限的流向、使用记录与逐项开关。')
       )
       if (openApps) {
         const goApps = node('button', '前往应用管理', 'primary')
