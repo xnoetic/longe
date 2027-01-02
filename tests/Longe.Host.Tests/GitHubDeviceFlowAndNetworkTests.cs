@@ -115,25 +115,25 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         // 1. Third-party package ID signed by local key -> ACCOUNT_PROVIDER_APP_FORBIDDEN (403)
         var evilLocal = MakeApp("com.evil.clone", "EvilClone", network: net, accounts: acc);
         var err1 = Assert.Throws<HostError>(() =>
-            VerifiedPackage.Inspect(evilLocal, author.ExportSubjectPublicKeyInfo(), Signer.Local, HostFacts.Open));
+            VerifiedPackage.Inspect(evilLocal, author.ExportSubjectPublicKeyInfo(), Signer.Local, HostFacts.Current));
         Assert.Equal("ACCOUNT_PROVIDER_APP_FORBIDDEN", err1.Code);
         Assert.Equal(403, err1.HttpStatus);
 
         // 2. Spoofed package ID even with bundled signer -> ACCOUNT_PROVIDER_APP_FORBIDDEN
         var evilBundled = MakeApp("com.evil.clone", "EvilClone", network: net, accounts: acc);
         var err2 = Assert.Throws<HostError>(() =>
-            VerifiedPackage.Inspect(evilBundled, author.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Closed));
+            VerifiedPackage.Inspect(evilBundled, author.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Current));
         Assert.Equal("ACCOUNT_PROVIDER_APP_FORBIDDEN", err2.Code);
 
         // 3. Official package ID signed by local key (not bundled) -> ACCOUNT_PROVIDER_APP_FORBIDDEN
         var spoofedLocal = MakeApp("ai.longe.github", "GitHub", network: net, accounts: acc);
         var err3 = Assert.Throws<HostError>(() =>
-            VerifiedPackage.Inspect(spoofedLocal, author.ExportSubjectPublicKeyInfo(), Signer.Local, HostFacts.Open));
+            VerifiedPackage.Inspect(spoofedLocal, author.ExportSubjectPublicKeyInfo(), Signer.Local, HostFacts.Current));
         Assert.Equal("ACCOUNT_PROVIDER_APP_FORBIDDEN", err3.Code);
 
         // 4. Official bundled ai.longe.github -> admitted!
         var official = MakeApp("ai.longe.github", "GitHub", network: net, accounts: acc);
-        var verified = VerifiedPackage.Inspect(official, author.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Closed);
+        var verified = VerifiedPackage.Inspect(official, author.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Current);
         Assert.Equal("ai.longe.github", verified.Application!.PackageId);
     }
 
@@ -446,7 +446,7 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
             network: [new NetworkDestination("gh", "https://api.github.com", ["/graphql"], ["POST"],
                 Queries: [new ManifestGraphQlQuery("bad", "mutation { closeIssue(id: \"1\") { id } }")])]);
         var err = Assert.Throws<HostError>(() =>
-            VerifiedPackage.Inspect(mutPkg, author.ExportSubjectPublicKeyInfo(), Signer.Local, HostFacts.Open));
+            VerifiedPackage.Inspect(mutPkg, author.ExportSubjectPublicKeyInfo(), Signer.Local, HostFacts.Current));
         Assert.Equal("GRAPHQL_MUTATION_FORBIDDEN", err.Code);
     }
 
