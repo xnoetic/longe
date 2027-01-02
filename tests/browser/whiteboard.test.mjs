@@ -177,7 +177,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   }
 
   const enter = async p => {
-    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '思维白板' })
+    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '白板' })
     await tile.waitFor({ timeout: 60000 })
     await tile.click()
     const f = appFrame(p)

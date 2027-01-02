@@ -574,7 +574,7 @@ test('D-124 / S-45 a terminal finishing startup stays parked behind a newer spli
     await page.locator('#openProjectTerminal').click()
     await gate.held
     await split.click()
-    await page.getByRole('menuitem',{name:'技能库',exact:true}).click()
+    await page.getByRole('menuitem',{name:'技能',exact:true}).click()
     await page.locator('#sideHead').waitFor()
   } finally { gate.release() }
   assert.equal((await ack).status(),200)

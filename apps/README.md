@@ -5,13 +5,13 @@
 | 应用 | 源文件 | 签名产物 | 换签前的身份 |
 | --- | --- | --- | --- |
 | Agent 工作台 | `workbench/` | `development-catalog.json`：签名包、公钥、文档服务的签名摘要和随附技能目录的签名 | `retired-workbench-identities.json` |
-| 技能库 | 页面在 `skills/`，后台程序在 `runtime/reuse/src/Longe.Skill.Worker/` | `skills-catalog.json`：签名包、公钥和后台程序的源码摘要；`skills-program.zip`：编译好的后台程序 | `retired-skills-identities.json` |
-| 拾页笔记 | 页面在 `shiye/`，后台程序在 `runtime/app-worker/Longe.Shiye.Worker/` | `shiye-catalog.json`：签名包、公钥和后台程序的源码摘要；`shiye-program.zip`：编译好的后台程序 | `retired-shiye-identities.json` |
+| 技能 | 页面在 `skills/`，后台程序在 `runtime/reuse/src/Longe.Skill.Worker/` | `skills-catalog.json`：签名包、公钥和后台程序的源码摘要；`skills-program.zip`：编译好的后台程序 | `retired-skills-identities.json` |
+| 笔记 | 页面在 `shiye/`，后台程序在 `runtime/app-worker/Longe.Shiye.Worker/` | `shiye-catalog.json`：签名包、公钥和后台程序的源码摘要；`shiye-program.zip`：编译好的后台程序 | `retired-shiye-identities.json` |
 | 日历 | 页面在 `calendar/`，后台程序在 `runtime/app-worker/Longe.Calendar.Worker/` | `calendar-catalog.json`：签名包、公钥和后台程序的源码摘要；`calendar-program.zip`：编译好的后台程序 | `retired-calendar-identities.json` |
-| 思维白板 | 页面在 `whiteboard/`，后台程序在 `runtime/app-worker/Longe.Whiteboard.Worker/` | `whiteboard-catalog.json`：签名包、公钥和后台程序的源码摘要；`whiteboard-program.zip`：编译好的后台程序 | `retired-whiteboard-identities.json` |
+| 白板 | 页面在 `whiteboard/`，后台程序在 `runtime/app-worker/Longe.Whiteboard.Worker/` | `whiteboard-catalog.json`：签名包、公钥和后台程序的源码摘要；`whiteboard-program.zip`：编译好的后台程序 | `retired-whiteboard-identities.json` |
 | 账本 | 页面在 `ledger/`，后台程序在 `runtime/app-worker/Longe.Ledger.Worker/` | `ledger-catalog.json`：签名包、公钥和后台程序的源码摘要；`ledger-program.zip`：编译好的后台程序 | `retired-ledger-identities.json` |
 
-首次打开 Longe 时，宿主只为指定的工作台完成验签、试启动和预装。工作台打开以后再安静地装上技能库、拾页笔记、日历、思维白板与账本，并建立随附默认接线（宿主 R-35），用户停用或卸载过的不再装回来。独立管理入口只读取状态。安装器不接受本机任意文件自带的信任根。
+首次打开 Longe 时，宿主只为指定的工作台完成验签、试启动和预装。工作台打开以后再安静地装上技能、笔记、日历、白板与账本，并建立随附默认接线（宿主 R-35），用户停用或卸载过的不再装回来。独立管理入口只读取状态。安装器不接受本机任意文件自带的信任根。
 
 ## 核对
 
@@ -19,7 +19,7 @@
 
 - 按固定名单把同目录的脚本和样式内联到 `index.html`，签名包里的清单和页面要和组装结果逐字相同。
 - 工作台另查文档服务的摘要，以及随附技能目录的签名。这个签名绑定工作台包的摘要和内嵌技能的标识、版本、原文摘要与候选产物，不符时不向应用提供该目录。
-- 技能库、拾页笔记、日历、思维白板和账本另查后台程序：压缩包的摘要要和清单里写的一样，源码摘要要和现在的源码一样。源码改了而没有重新签名，会报错提示重新签名。
+- 技能、笔记、日历、白板和账本另查后台程序：压缩包的摘要要和清单里写的一样，源码摘要要和现在的源码一样。源码改了而没有重新签名，会报错提示重新签名。
 
 后台程序连同签名一起提交，不在构建时现编：清单里写死了它的摘要，不同的 SDK 编出来的字节不一定相同。压缩包里的文件名、顺序和时间都是固定的，不带调试信息，也不带编译那台电脑上的路径。里面两份第三方程序集的许可见[声明](THIRD_PARTY_NOTICES.md)。
 

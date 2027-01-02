@@ -174,7 +174,7 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
   const bundledCard = page.locator(`#list article[data-key="${shiyeKey}"]`)
   const openBundledBtn = (await bundledCard.count())
     ? bundledCard.getByRole('button', { name: '打开', exact: true })
-    : page.locator('#list article').filter({ has: page.getByRole('heading', { name: '拾页笔记', exact: true }) }).first().getByRole('button', { name: '打开', exact: true })
+    : page.locator('#list article').filter({ has: page.getByRole('heading', { name: '笔记', exact: true }) }).first().getByRole('button', { name: '打开', exact: true })
   await openBundledBtn.click()
   const shFrame = appFrame(page)
   await shFrame.locator('#migrateBanner').waitFor({ state: 'visible' })

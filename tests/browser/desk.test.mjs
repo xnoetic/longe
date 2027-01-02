@@ -159,13 +159,14 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
     assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent'])
     assert.equal(await band(page).locator('.deskTiles .deskTile').count(),0)
   } finally { release() }
-  await tile(page,'技能库').waitFor()
-  await tile(page,'拾页笔记').waitFor()
+  await tile(page,'技能').waitFor()
+  await tile(page,'笔记').waitFor()
   await tile(page,'日历').waitFor()
-  await tile(page,'思维白板').waitFor()
+  await tile(page,'白板').waitFor()
   await tile(page,'账本').waitFor()
-  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','思维白板','账本'].includes(name))
+  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板','账本'].includes(name))
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),bundledNames)
+  assert.equal(await band(page).locator('.deskTiles .deskOpen b svg.appMark').count(),5)
   assert.equal(installed(skills).state,'active')
   assert.equal(installed(shiye).state,'active')
   assert.equal(installed(calendar).state,'active')
@@ -197,7 +198,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-95. One tile each. Every Agent shares one card, narrower than a tile.
   await tile(page,'待办').waitFor()
   // R-46. In the same order as 应用管理.
-  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','思维白板','账本','随记','待办'].includes(name))
+  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板','账本','随记','待办'].includes(name))
   assert.equal(listed.length,7)
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),listed)
   assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent','Codex','Claude Code'])
@@ -360,7 +361,7 @@ async function readable(page) {
 test('S-52 / A-97 focus survives folding and resizing the desk style picker',async t => {
   const { launch } = await start(t)
   const page = await launch()
-  await tile(page,'拾页笔记').waitFor()
+  await tile(page,'笔记').waitFor()
   await install(page,'随记')
   await install(page,'待办')
   await band(page).locator('.crewOpen').first().focus()
@@ -393,7 +394,7 @@ test('S-52 / A-97 focus survives folding and resizing the desk style picker',asy
 test('S-52 / A-97 desk style popover dismisses on outside clicks including app iframes and trigger toggle',async t => {
   const { launch,errors,outside } = await start(t)
   const page = await launch()
-  await tile(page,'拾页笔记').waitFor()
+  await tile(page,'笔记').waitFor()
   const panel = page.locator('#deskStyles')
   const waitClosed = () => page.locator('#deskStyles:popover-open').waitFor({ state:'hidden' })
   const settledBand = () => page.waitForFunction(() =>
@@ -452,7 +453,7 @@ test('S-52 / A-97 desk style popover dismisses on outside clicks including app i
   assert.notEqual(await page.evaluate(() => document.activeElement?.id),'deskPlace')
 
   // 5. Clicking inside a side-pane iframe also dismisses #deskStyles.
-  await more(page,tile(page,'拾页笔记'),'并排打开')
+  await more(page,tile(page,'笔记'),'并排打开')
   const sideFrameLocator = page.locator('.appPane[data-slot="side"]:not([hidden]) iframe')
   await sideFrameLocator.waitFor()
   await openAndSwitch('shore')
@@ -461,8 +462,8 @@ test('S-52 / A-97 desk style popover dismisses on outside clicks including app i
   await waitClosed()
 
   // 6. A manual command menu (.uiPopup) opened from the desk also dismisses when clicking inside the main iframe.
-  await tile(page,'拾页笔记').hover()
-  await tile(page,'拾页笔记').locator('.deskMore').click()
+  await tile(page,'笔记').hover()
+  await tile(page,'笔记').locator('.deskMore').click()
   await page.locator('.uiPopup:popover-open').waitFor()
   await page.mouse.click(mainFrame.x + 120,mainFrame.y + 120)
   await page.locator('.uiPopup:popover-open').waitFor({ state:'detached' })

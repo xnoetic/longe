@@ -1,6 +1,6 @@
 {
   "packageId": "ai.longe.whiteboard",
-  "name": "思维白板",
+  "name": "白板",
   "version": "1.0.0",
   "kind": "bundle",
   "entry": "index.html",
