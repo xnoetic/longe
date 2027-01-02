@@ -56,7 +56,8 @@ public sealed partial class AgentDesk
                 var reason = action.EscalationReason is { } why ? "。放宽理由："+why : "";
                 log.Append(job.Session,new Note("commandScope",CommandRuntime.Label(scope)+reason,job.Id,
                     Step:key,Code:scope.ToString(),Generation:binding.Generation));
-                run = CommandRun.Start(spec,scope,token);
+                var spawnToken = spec.Background ? job.CommandCancel.Token : token;
+                run = CommandRun.Start(spec,scope,spawnToken);
                 if (spec.Background) detached = DetachCommand(job,run,action.Command!);
             }).ConfigureAwait(false)) return (null,asked);
             if (run == null) throw new DeskError("DENIED");
@@ -187,10 +188,32 @@ public sealed partial class AgentDesk
         }
     }
 
+    private readonly Dictionary<string,BackgroundCommand> preservedCommandsAfterRevoke=new(StringComparer.Ordinal);
+
     private async Task DrainCommandsAsync(Job job)
     {
         BackgroundCommand[] all;
-        lock (sync) all=job.Commands.Values.ToArray();
+        bool preserve;
+        lock (sync)
+        {
+            all=job.Commands.Values.ToArray();
+            preserve=job.PreserveRunningCommandsOnStop;
+            if (preserve)
+            {
+                foreach (var entry in all)
+                {
+                    if (!entry.Run.Result.IsCompleted)
+                        preservedCommandsAfterRevoke[entry.Id]=entry;
+                }
+            }
+        }
+        if (preserve)
+        {
+            // M18 #427: Revoking a remote device stops its turn without force-killing already-started commands;
+            // running commands are preserved in preservedCommandsAfterRevoke for the owner to inspect & stop manually.
+            return;
+        }
+        try { job.CommandCancel.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var entry in all) _=entry.Run.StopAsync();
         foreach (var entry in all)
         {

@@ -779,6 +779,10 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(RemoteCommittedEvent[]))]
 [JsonSerializable(typeof(RemoteStreamCatchup))]
 [JsonSerializable(typeof(RemoteTurnClampView))]
+[JsonSerializable(typeof(RemoteApproveInput))]
+[JsonSerializable(typeof(RemotePendingApprovalView))]
+[JsonSerializable(typeof(RemoteApproveResultView))]
+[JsonSerializable(typeof(RemoteRevokeImpactView))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
     private static AgentJsonContext? strictInstance;

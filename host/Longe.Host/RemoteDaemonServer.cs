@@ -233,6 +233,20 @@ internal sealed class RemoteDaemonServer : IAsyncDisposable
                     return Results.Json(dispatcher.Command(session, input), HostJsonContext.Strict.JsonElement);
                 });
 
+                // M18 (#427): Dedicated remote pending inspection & atomic approval endpoints.
+                app.MapGet("/remote/v1/workbench/pending", (string sessionId, HttpRequest req) =>
+                {
+                    var session = service.AuthenticateRequest(req, RemoteDaemonCapability.ReadWorkbench);
+                    return Results.Json(dispatcher.GetPendingApproval(session, sessionId), HostJsonContext.Strict.RemotePendingReply);
+                });
+
+                app.MapPost("/remote/v1/workbench/approve", (Longe.Agent.RemoteApproveInput input, HttpRequest req) =>
+                {
+                    var cap = input.Approve ? RemoteDaemonCapability.ApproveDecision : RemoteDaemonCapability.RejectDecision;
+                    var session = service.AuthenticateRequest(req, cap);
+                    return Results.Json(dispatcher.Approve(session, input), HostJsonContext.Strict.RemoteApproveResultView);
+                });
+
                 app.MapGet("/remote/v1/stream", (HttpContext ctx) => streamHub.HandleWebSocketAsync(ctx));
 
                 app.MapPost("/remote/v1/events", (RemoteEventsRequest input, HttpContext ctx) =>

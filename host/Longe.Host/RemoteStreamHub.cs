@@ -211,10 +211,12 @@ internal sealed class RemoteStreamHub : IDisposable
             {
                 hookedDesk.OnRemoteDelta -= HandleDelta;
                 hookedDesk.OnRemoteCommitted -= HandleCommitted;
+                hookedDesk.OnRemoteDecisionResolved -= BroadcastDecisionResolved;
             }
             hookedDesk = desk;
             desk.OnRemoteDelta += HandleDelta;
             desk.OnRemoteCommitted += HandleCommitted;
+            desk.OnRemoteDecisionResolved += BroadcastDecisionResolved;
         }
     }
 
@@ -638,6 +640,7 @@ internal sealed class RemoteStreamHub : IDisposable
             {
                 hookedDesk.OnRemoteDelta -= HandleDelta;
                 hookedDesk.OnRemoteCommitted -= HandleCommitted;
+                hookedDesk.OnRemoteDecisionResolved -= BroadcastDecisionResolved;
                 hookedDesk = null;
             }
         }

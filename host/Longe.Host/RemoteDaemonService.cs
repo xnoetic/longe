@@ -497,6 +497,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     private readonly Func<string[]>? availableModelsProvider;
     private readonly Func<ActiveTaskSummary[]>? activeTasksProvider;
     private readonly Action<WebApplication, RemoteDaemonService>? extraRouteMapper;
+    private readonly Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk;
     private readonly RemoteWorkbenchDispatcher? workbenchDispatcher;
     private readonly RemoteStreamHub? streamHub;
     private readonly Lock sync = new();
@@ -521,8 +522,9 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         Func<ActiveTaskSummary[]>? activeTasksProvider = null,
         Action<WebApplication, RemoteDaemonService>? extraRouteMapper = null,
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
-        bool enforceAskOnlyCap = true,
+        bool enforceAskOnlyCap = false,
         int streamQueueCapacity = RemoteStreamLimits.MaxPendingQueueFrames,
+        RearviewLedger? rearview = null,
         int maxGlobalPerMinute = 2000,
         int maxPerDevicePerMinute = 300,
         int maxPerIpPerMinute = 600)
@@ -533,9 +535,10 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         this.availableModelsProvider = availableModelsProvider;
         this.activeTasksProvider = activeTasksProvider;
         this.extraRouteMapper = extraRouteMapper;
+        this.borrowDesk = borrowDesk;
         if (borrowDesk is not null)
         {
-            workbenchDispatcher = new RemoteWorkbenchDispatcher(borrowDesk, this, enforceAskOnlyCap);
+            workbenchDispatcher = new RemoteWorkbenchDispatcher(borrowDesk, this, enforceAskOnlyCap, rearview);
             streamHub = new RemoteStreamHub(this, workbenchDispatcher, borrowDesk, streamQueueCapacity);
         }
         globalLimiter = new(this.clock, maxGlobalPerMinute);
@@ -1500,6 +1503,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             return Status();
         }
         var (_, revokedIds) = store.RevokeDevice(deviceId, input?.AlsoRevokeIds);
+        NotifyWorkbenchDevicesRevoked(revokedIds);
         await CutDeviceConnectionsAsync(revokedIds, "REMOTE_DEVICE_REVOKED", "设备已被主机吊销。", maxGenExclusive: long.MaxValue);
         return Status();
     }
@@ -1515,6 +1519,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             challenges.Clear();
             sessions.Clear();
         }
+        NotifyWorkbenchDevicesRevoked(revokedIds);
         await CutDeviceConnectionsAsync(revokedIds, "REMOTE_DEVICE_REVOKED", "主机已执行全部断开并吊销设备。", maxGenExclusive: long.MaxValue, cutAll: true);
         return Status();
     }
@@ -1537,6 +1542,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             wasListening = listenerState == RemoteDaemonListenerState.Listening;
         }
 
+        NotifyWorkbenchDevicesRevoked(revokedIds);
         await CutDeviceConnectionsAsync(revokedIds, "REMOTE_DEVICE_REVOKED", "主机按失窃处理，已吊销全部设备。", maxGenExclusive: long.MaxValue, cutAll: true);
 
         var cfg = store.Read().Config;
@@ -1551,6 +1557,22 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         }
 
         return new RemoteDaemonCompromisedResultView(revokedIds, newEpoch, newId, CompromisedWarningText);
+    }
+
+    private void NotifyWorkbenchDevicesRevoked(IReadOnlyCollection<string> revokedIds)
+    {
+        if (borrowDesk is null || revokedIds.Count == 0) return;
+        try
+        {
+            var (desk, lease) = borrowDesk();
+            using (lease)
+            {
+                if (desk is null) return;
+                foreach (var id in revokedIds)
+                    desk.OnRemoteDeviceRevoked(id);
+            }
+        }
+        catch { }
     }
 
     private async Task CutDeviceConnectionsAsync(

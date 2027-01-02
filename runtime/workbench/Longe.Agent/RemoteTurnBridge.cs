@@ -703,7 +703,7 @@ public sealed partial class AgentDesk
         if (input.Expected < 0 || input.Expected > s.Seq ||
             s.Events.Skip((int)input.Expected).Any(e => e.Item.Kind is "access" or "revoke" or "archive" ||
                 e.Item.RemoteTurn?.Kind == "clamped"))
-            throw new DeskError("STALE");
+            throw new DeskError("STALE_DECISION");
 
         var (code, label) = ProjectTools.AccessMeta(input.Mode);
         // Remote mode changes NEVER release a clamped turn to LocalOnly/Released; they keep Clamped bounded by cap!

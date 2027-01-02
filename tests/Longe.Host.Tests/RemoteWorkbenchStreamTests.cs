@@ -669,23 +669,23 @@ public sealed class RemoteWorkbenchStreamTests
     public async Task FaultInjection_MidStreamDisconnect_ThreeCursorCatchup_SiblingUnaffected_AndLiveRevoke(bool useWebSocket)
     {
         await using var h = new Harness();
-        var (dev1Id, _, tok1, _) = await h.PairAndAuthAsync("Device-1", role: "operator", maxMode: "ask");
-        var (_, _, tok2, _) = await h.PairAndAuthAsync("Device-2", role: "viewer", maxMode: "ask");
+        var (dev1Id, _, tok1, _) = await h.PairAndAuthAsync("Device-1", role: "viewer", maxMode: "ask");
+        var (_, _, tok2, _) = await h.PairAndAuthAsync("Device-2", role: "operator", maxMode: "ask");
 
         var sid = Guid.NewGuid().ToString("N");
-        await h.PostRemoteAsync(tok1, "/remote/v1/workbench/command", "create", new { session = sid, workspaceId = h.WorkspaceA });
-        var (_, snap0) = await h.PostRemoteAsync(tok1, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
-        await h.PostRemoteAsync(tok1, "/remote/v1/workbench/command", "route", new
+        await h.PostRemoteAsync(tok2, "/remote/v1/workbench/command", "create", new { session = sid, workspaceId = h.WorkspaceA });
+        var (_, snap0) = await h.PostRemoteAsync(tok2, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
+        await h.PostRemoteAsync(tok2, "/remote/v1/workbench/command", "route", new
         {
             session = sid, expected = snap0.GetProperty("seq").GetInt64(), model = "remote-test-model",
             references = Array.Empty<long>(), external = false
         });
-        (_, snap0) = await h.PostRemoteAsync(tok1, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
-        await h.PostRemoteAsync(tok1, "/remote/v1/workbench/command", "draft", new
+        (_, snap0) = await h.PostRemoteAsync(tok2, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
+        await h.PostRemoteAsync(tok2, "/remote/v1/workbench/command", "draft", new
         {
             session = sid, version = snap0.GetProperty("draftVersion").GetInt64(), text = "流式故障测试"
         });
-        (_, snap0) = await h.PostRemoteAsync(tok1, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
+        (_, snap0) = await h.PostRemoteAsync(tok2, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
         var baselineSeq = snap0.GetProperty("seq").GetInt64();
 
         var afterFirstTwo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -745,9 +745,9 @@ public sealed class RemoteWorkbenchStreamTests
             Assert.Equal("subscribed", ack1!.Op);
         }
 
-        // Submit turn.
+        // Submit turn from Device-2 so revoking subscriber Device-1 tests mid-stream subscriber cutoff without cancelling Device-2's turn.
         var reqId = Guid.NewGuid().ToString("N");
-        var (subSt, _) = await h.PostRemoteAsync(tok1, "/remote/v1/workbench/command", "submit", new
+        var (subSt, _) = await h.PostRemoteAsync(tok2, "/remote/v1/workbench/command", "submit", new
         {
             session = sid, request = reqId, expected = baselineSeq,
             draftVersion = snap0.GetProperty("draftVersion").GetInt64(),

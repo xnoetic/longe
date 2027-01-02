@@ -201,7 +201,8 @@ try
             var (desk, deskLease) = services.BorrowWorkbenchDesk();
             using (deskLease) return desk?.ActiveTasks().ToArray() ?? [];
         },
-        borrowDesk: services.BorrowWorkbenchDesk);
+        borrowDesk: services.BorrowWorkbenchDesk,
+        rearview: rearview);
     await remoteDaemon.StartIfEnabledAsync();
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);

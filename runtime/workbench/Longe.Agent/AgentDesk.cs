@@ -971,7 +971,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             RemoteTurn:remoteStamp));
         if (remoteStamp!=null)
             job.Project?.SetMode(EffectiveModeFor(s.Mode,remoteStamp));
-        job.SteerQueue.Add(new QueuedSteer(input.Request,fingerprint,input.Text,files,entry.Seq));
+        job.SteerQueue.Add(new QueuedSteer(input.Request,fingerprint,input.Text,files,entry.Seq,currentRemoteCaller?.DeviceId));
         ClearUploadsForSession(s.Id);
         return Lookup(new(s.Id,input.Request));
     }
@@ -1326,6 +1326,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         try
         {
             // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
+            try { await StopAllPreservedCommandsOnDisposeAsync().ConfigureAwait(false); } catch { }
             var queries=usage?.DisposeAsync() ?? ValueTask.CompletedTask;
             try { await Task.WhenAll(tasks).ConfigureAwait(false); }
             finally

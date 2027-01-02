@@ -13,13 +13,15 @@ internal sealed record RemoteWorkbenchRequest(
 
 internal sealed record RemoteProjectsReply(RemoteProjectSummary[] Projects);
 
+internal sealed record RemotePendingReply(RemotePendingApprovalView? Pending);
+
 /// <summary>
-/// M18 (D-138, Host R-108, Workbench R-73..R-75, #426).
+/// M18 (D-138, Host R-108, Workbench R-73..R-75, #426, #427).
 /// Transport-independent remote workbench dispatcher.
 /// Invokes <see cref="AgentDesk"/> directly in-process (never via loopback HTTP or LocalAccess tickets),
 /// enforces closed read/write verb allowlists, Q7 content filtering, allowedWorkspaces filtering,
 /// (sessionId, requestId) / (deviceId, requestId) idempotency with payloadDigest+device comparison,
-/// and per-turn RemoteTurnState clamping.
+/// per-turn RemoteTurnState clamping (bounded by device maxMode), and dedicated atomic remote approval.
 /// </summary>
 internal sealed class RemoteWorkbenchDispatcher
 {
@@ -40,16 +42,19 @@ internal sealed class RemoteWorkbenchDispatcher
     private readonly Func<(AgentDesk? Desk, IDisposable? Lease)> borrowDesk;
     private readonly RemoteDaemonService daemon;
     private readonly bool enforceAskOnlyCap;
+    private readonly RearviewLedger? rearview;
     private readonly ConcurrentDictionary<string, IdempotencyEntry> idempotency = new(StringComparer.Ordinal);
 
     internal RemoteWorkbenchDispatcher(
         Func<(AgentDesk? Desk, IDisposable? Lease)> borrowDesk,
         RemoteDaemonService daemon,
-        bool enforceAskOnlyCap = true)
+        bool enforceAskOnlyCap = false,
+        RearviewLedger? rearview = null)
     {
         this.borrowDesk = borrowDesk;
         this.daemon = daemon;
         this.enforceAskOnlyCap = enforceAskOnlyCap;
+        this.rearview = rearview;
     }
 
     internal bool EnforceAskOnlyCap => enforceAskOnlyCap;
@@ -232,6 +237,82 @@ internal sealed class RemoteWorkbenchDispatcher
         "access" => RemoteDaemonCapability.ChangeAccess,
         _ => RemoteDaemonCapability.MutateSession
     };
+
+    /// <summary>M18 (#427). Pure read of current pending approval metadata including canonical payloadSha256.</summary>
+    public RemotePendingReply GetPendingApproval(LiveRemoteSession session, string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+            throw new HostError("BAD_INPUT", 400);
+        var (desk, lease) = borrowDesk();
+        using (lease)
+        {
+            if (desk is null) throw new HostError("UNAVAILABLE", 503);
+            EnsureRevocationHook(desk);
+            try
+            {
+                return new RemotePendingReply(desk.GetPendingApproval(sessionId, BuildCallerContext(session)));
+            }
+            catch (DeskError ex)
+            {
+                throw MapDeskError(ex);
+            }
+        }
+    }
+
+    /// <summary>M18 (#427). Dedicated remote approval endpoint (never deserializes ReviewInput directly).</summary>
+    public RemoteApproveResultView Approve(LiveRemoteSession session, RemoteApproveInput input)
+    {
+        if (input is null)
+            throw new HostError("REMOTE_CONFIRMATION_REQUIRED", 400);
+        if (session.Role != RemoteDeviceRole.Operator)
+            throw new HostError("REMOTE_ROLE_FORBIDDEN", 403);
+
+        var cap = input.Approve ? RemoteDaemonCapability.ApproveDecision : RemoteDaemonCapability.RejectDecision;
+        var models = daemon.Store.SnapshotPolicyModels();
+        var authDecision = RemoteDaemonPolicy.Authorize(new RemoteDaemonAuthRequest(
+            Enabled: daemon.Store.Read().Config.Enabled,
+            StoragePaused: daemon.Store.IsCircuitOpen,
+            Caller: RemoteDaemonCallerKind.RemoteDirect,
+            Capability: cap,
+            ContentRestricted: false,
+            ExecutorRestricted: false,
+            StoredMode: RemoteDaemonAccessMode.Ask,
+            TurnState: RemoteTurnState.LocalOnly,
+            Session: new RemoteDaemonSessionModel(session.DeviceId, session.SessionGen, Active: true),
+            Devices: models));
+        if (!authDecision.Allowed)
+        {
+            var (status, code) = RemoteDaemonPolicy.ToHttpError(authDecision);
+            throw new HostError(code, status);
+        }
+
+        var (desk, lease) = borrowDesk();
+        using (lease)
+        {
+            if (desk is null) throw new HostError("UNAVAILABLE", 503);
+            EnsureRevocationHook(desk);
+            RemoteApproveResultView result;
+            try
+            {
+                result = desk.InvokeRemoteApprove(input, BuildCallerContext(session));
+            }
+            catch (DeskError ex)
+            {
+                throw MapDeskError(ex);
+            }
+
+            if (!result.Replayed)
+            {
+                // R-51..R-55 (#225) & #427: Write Rearview local correlation entry using strictly closed public waypoint
+                // (never putting device names, paths, or private content into the 4 public columns).
+                rearview?.RecordOnce(
+                    RearviewWaypoint.ToolWrite,
+                    input.Approve ? RearviewReceipt.Ok : RearviewReceipt.Failed,
+                    new RearviewLocalColumns(SessionId: input.SessionId, OperationId: input.DecisionId));
+            }
+            return result;
+        }
+    }
 
     internal void EnsureRevocationHook(AgentDesk desk)
     {
