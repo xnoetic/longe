@@ -951,15 +951,18 @@ export async function startDetachedWindow({
       if (operation === 'network') {
         const destination = data.text
         const opts = data.revision ?? {}
-        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account'])
+        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account', 'ifNoneMatch', 'queryId', 'variables'])
         if (typeof destination !== 'string' || !destination || !opts || typeof opts !== 'object' || Array.isArray(opts) ||
             Object.keys(opts).some(k => !allowedKeys.has(k)))
           return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
-        const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+        const { path, query = null, method = 'GET', body = null, contentType = null, account = null, ifNoneMatch = null, queryId = null, variables = null } = opts
         if (typeof path !== 'string' || !path || typeof method !== 'string' ||
             (body !== null && typeof body !== 'string') ||
             (contentType !== null && typeof contentType !== 'string') ||
             (account !== null && (typeof account !== 'string' || !account)) ||
+            (ifNoneMatch !== null && typeof ifNoneMatch !== 'string') ||
+            (queryId !== null && (typeof queryId !== 'string' || !queryId)) ||
+            (variables !== null && (typeof variables !== 'object' || Array.isArray(variables))) ||
             (query !== null && (typeof query !== 'object' || Array.isArray(query))))
           return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
         const reqBody = { key: view.appKey, generation: view.generation, token: payload.token, destination, path, method }
@@ -967,6 +970,9 @@ export async function startDetachedWindow({
         if (body !== null) reqBody.body = body
         if (contentType !== null) reqBody.contentType = contentType
         if (account !== null) reqBody.account = account
+        if (ifNoneMatch !== null) reqBody.ifNoneMatch = ifNoneMatch
+        if (queryId !== null) reqBody.queryId = queryId
+        if (variables !== null) reqBody.variables = variables
         const timer = AbortSignal.timeout(35000)
         const combined = AbortSignal.any([networkAbort.signal, timer])
         try {

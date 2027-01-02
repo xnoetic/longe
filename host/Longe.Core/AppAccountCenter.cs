@@ -24,7 +24,7 @@ public sealed partial class ApplicationCenter
 
     private sealed class PendingAccountLogin(
         string loginId, string issuer, string clientId, string appKey, string slotId,
-        bool reusedSession, CancellationTokenSource cts)
+        bool reusedSession, CancellationTokenSource cts, string authFlow = "oidc_pkce")
     {
         internal string LoginId { get; } = loginId;
         internal string Issuer { get; } = issuer;
@@ -33,14 +33,23 @@ public sealed partial class ApplicationCenter
         internal string SlotId { get; } = slotId;
         internal bool ReusedSession { get; } = reusedSession;
         internal CancellationTokenSource Cts { get; } = cts;
+        internal string AuthFlow { get; } = authFlow;
         internal IOAuthLoopbackSession? Listener { get; set; }
+        // R-112: RFC 8628 device_code stays strictly in Host memory; NEVER exported by View().
+        internal string? DeviceCode { get; set; }
+        internal string? UserCode { get; set; }
+        internal string? VerificationUri { get; set; }
+        internal string? ExpiresAt { get; set; }
+        internal int? IntervalSec { get; set; }
+        internal bool SlowedDown { get; set; }
         internal string Phase { get; set; } = "pending";
         internal string? ErrorCode { get; set; }
         internal DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
         internal Task? BackgroundTask { get; set; }
 
         internal AccountLoginStatusView View() =>
-            new(LoginId, Phase, Issuer, ClientId, AppKey, SlotId, ReusedSession, ErrorCode);
+            new(LoginId, Phase, Issuer, ClientId, AppKey, SlotId, ReusedSession, ErrorCode,
+                AuthFlow, UserCode, VerificationUri, ExpiresAt, IntervalSec, SlowedDown);
     }
 
     /// <summary>R-84. Platform secret-slot factory (<c>DeviceKeychain</c> / <c>LinuxSecretService</c>, 4,096 B cap).
@@ -55,6 +64,36 @@ public sealed partial class ApplicationCenter
 
     /// <summary>R-83. Login callback timeout (5 minutes in production; configurable in tests).</summary>
     internal TimeSpan AccountLoginTimeout { get; init; } = DefaultAccountLoginTimeout;
+
+    /// <summary>R-112. Official Longe GitHub App clientId (empty until registered by owner; keeps prod GitHub login closed).</summary>
+    internal string OfficialGitHubClientId { get; init; } = Environment.GetEnvironmentVariable("LONGE_GITHUB_CLIENT_ID") ?? "";
+
+    /// <summary>R-112. Loopback GitHub provider registry for local mock servers. Never registered by the production entry; each origin must also be on the allowlist.</summary>
+    internal IReadOnlyDictionary<string, WellKnownAccountProvider>? DevGitHubProviders { get; init; }
+
+    /// <summary>Test-only override for RFC 8628 poll wait delay while keeping reported <c>IntervalSec</c> exact.</summary>
+    internal TimeSpan? AccountDeviceFlowPollIntervalOverride { get; init; }
+
+    /// <summary>Test-only override for RFC 8628 login timeout cap.</summary>
+    internal TimeSpan? AccountDeviceFlowTimeoutOverride { get; init; }
+
+    internal WellKnownAccountProvider? ResolveBuiltInProvider(string? issuer)
+    {
+        if (WellKnownAccountProviders.TryGet(issuer) is { } prod) return prod;
+        if (string.IsNullOrEmpty(issuer) || DevGitHubProviders == null) return null;
+        var hostFacts = Facts();
+        if (!hostFacts.LoopbackOrigins.Contains(issuer)) return null;
+        return DevGitHubProviders.TryGetValue(issuer, out var dev) ? dev : null;
+    }
+
+    internal WellKnownAccountProvider? ResolveBuiltInProviderByApiOrigin(string? origin)
+    {
+        if (WellKnownAccountProviders.IsBuiltInApiOrigin(origin)) return WellKnownAccountProviders.GitHub;
+        if (string.IsNullOrEmpty(origin) || DevGitHubProviders == null) return null;
+        var hostFacts = Facts();
+        if (!hostFacts.LoopbackOrigins.Contains(origin)) return null;
+        return DevGitHubProviders.Values.FirstOrDefault(p => string.Equals(p.ApiOrigin, origin, StringComparison.Ordinal));
+    }
 
     /// <summary>Notified when a triple signs out or is remotely revoked (<c>invalid_grant</c>) or an app's consent changes.</summary>
     public Action<string, string>? OnAccountStateChanged { get; set; }
@@ -94,7 +133,8 @@ public sealed partial class ApplicationCenter
                 store,
                 () => new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork, ResolveDevTransportOrigin),
                 NetworkClock,
-                NetworkTimeout);
+                NetworkTimeout,
+                ResolveBuiltInProvider);
             return tokenExchangeClient;
         }
     }
@@ -278,6 +318,12 @@ public sealed partial class ApplicationCenter
             : declaredSlot.Scopes;
         var needsBrowser = !borrowing || missingAud.Length > 0 || missingScopes.Length > 0;
 
+        var builtInProvider = ResolveBuiltInProvider(declaredSlot.Issuer);
+        var authFlow = builtInProvider?.Flow == AccountAuthFlow.GitHubDeviceCode ? "github_device_code" : "oidc_pkce";
+        var scopesNotice = builtInProvider?.Flow == AccountAuthFlow.GitHubDeviceCode
+            ? "上述范围仅表示 Longe 内允许本应用使用的路径与能力，不会作为 OAuth 范围发送给 GitHub；实际仓库权限以你在 GitHub 上为官方应用授权的仓库为准。"
+            : null;
+
         return new AccountConsentPromptView(
             input.AppKey, appId, appName, publisher, fp, declaredSlot.Id,
             declaredSlot.Issuer, declaredSlot.ClientId, declaredSlot.Destination, declaredSlot.Audience,
@@ -287,7 +333,9 @@ public sealed partial class ApplicationCenter
             AccountSubject: borrowing ? master!.Subject : null,
             NeedsBrowserConsent: needsBrowser,
             MissingAudiences: missingAud,
-            MissingScopes: missingScopes);
+            MissingScopes: missingScopes,
+            AuthFlow: authFlow,
+            ScopesNotice: scopesNotice);
     }
 
     /// <summary>R-83, D-118, D-119. Trusted UI only. Grants consent directly if the <c>(profile, issuer, clientId)</c>
@@ -340,6 +388,14 @@ public sealed partial class ApplicationCenter
             RecordAppConsent(input.AppKey, appIdentity, fp, declaredSlot, existingMaster!);
             OnAccountStateChanged?.Invoke(declaredSlot.Issuer, declaredSlot.ClientId);
             return new AccountLoginStartResponse(null, "completed", ReusedSession: true, BrowserOpened: false);
+        }
+
+        // Case A2 (R-112): Built-in GitHub provider uses RFC 8628 Device Flow (no ephemeral callback port, no OIDC discovery).
+        if (ResolveBuiltInProvider(declaredSlot.Issuer) is { Flow: AccountAuthFlow.GitHubDeviceCode } builtInGitHub)
+        {
+            return await StartGitHubDeviceFlowAsync(
+                builtInGitHub, input, appIdentity, fp, declaredSlot, existingMaster, hasMaster, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         // Case B: Fresh login OR passwordless incremental consent via system browser + ephemeral Kestrel loopback listener.
@@ -485,6 +541,237 @@ public sealed partial class ApplicationCenter
         });
 
         return new AccountLoginStartResponse(loginId, "pending", ReusedSession: hasMaster, BrowserOpened: true);
+    }
+
+    /// <summary>R-112, D-144 Q5. Starts an RFC 8628 device authorization flow for the built-in GitHub provider.</summary>
+    private async Task<AccountLoginStartResponse> StartGitHubDeviceFlowAsync(
+        WellKnownAccountProvider provider,
+        AccountTargetRequest input,
+        string appIdentity,
+        string fp,
+        NormalizedAccountSlot declaredSlot,
+        PersistedAccountMaster? existingMaster,
+        bool hasMaster,
+        CancellationToken cancellationToken)
+    {
+        var isProdGitHub = WellKnownAccountProviders.IsBuiltInIssuer(declaredSlot.Issuer);
+        var devMapped = isProdGitHub && ResolveDevTransportOrigin(WellKnownAccountProviders.GitHubIssuer) != null;
+        if (isProdGitHub && !devMapped)
+        {
+            if (string.IsNullOrWhiteSpace(OfficialGitHubClientId) ||
+                string.Equals(declaredSlot.ClientId, WellKnownAccountProviders.UnconfiguredClientIdPlaceholder, StringComparison.Ordinal))
+                throw new HostError("GITHUB_APP_UNCONFIGURED", 503);
+            // R-112: one client id for the whole life of the login. Asking with one id and polling or refreshing
+            // with another would leave a credential that can never be renewed.
+            if (!string.Equals(declaredSlot.ClientId, OfficialGitHubClientId, StringComparison.Ordinal))
+                throw new HostError("ACCOUNT_PROVIDER_APP_FORBIDDEN", 403);
+        }
+
+        var exchange = TokenExchange();
+        var device = await exchange.StartDeviceAuthorizationAsync(provider, declaredSlot.ClientId, cancellationToken)
+            .ConfigureAwait(false);
+
+        var now = NetworkClock.GetUtcNow();
+        var expiresAt = now.AddSeconds(device.ExpiresInSec);
+        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId, Guid.NewGuid().ToString("N"));
+        var loginId = Guid.NewGuid().ToString("N");
+        var loginCts = new CancellationTokenSource();
+        var pending = new PendingAccountLogin(loginId, declaredSlot.Issuer, declaredSlot.ClientId,
+            input.AppKey, declaredSlot.Id, reusedSession: hasMaster, loginCts, authFlow: "github_device_code")
+        {
+            DeviceCode = device.DeviceCode,
+            UserCode = device.UserCode,
+            VerificationUri = device.VerificationUri,
+            ExpiresAt = expiresAt.ToString("O"),
+            IntervalSec = device.IntervalSec,
+            SlowedDown = false,
+            CreatedAt = now
+        };
+        PruneFinishedLogins();
+        pendingLogins[loginId] = pending;
+
+        var browserOpened = false;
+        if (AccountBrowserLauncher != null)
+        {
+            try
+            {
+                await AccountBrowserLauncher.LaunchAsync(
+                    RewriteDevTransportUri(new Uri(device.VerificationUri)), cancellationToken)
+                    .ConfigureAwait(false);
+                browserOpened = true;
+            }
+            catch
+            {
+                // Device flow still allows manual copy + opening verificationUri in the trusted UI.
+            }
+        }
+
+        var unionAudiences = (hasMaster ? existingMaster!.ApprovedAudiences : [])
+            .Concat([declaredSlot.Audience])
+            .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var unionScopes = (hasMaster ? existingMaster!.ApprovedScopes : [])
+            .Concat(declaredSlot.Scopes)
+            .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+        var timeoutSpan = AccountDeviceFlowTimeoutOverride is { } ov && ov < TimeSpan.FromSeconds(device.ExpiresInSec)
+            ? ov
+            : TimeSpan.FromSeconds(device.ExpiresInSec);
+        var deadline = now + timeoutSpan;
+
+        pending.BackgroundTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var remaining = deadline - NetworkClock.GetUtcNow();
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        pending.Phase = "timeout";
+                        pending.ErrorCode = "ACCOUNT_LOGIN_TIMEOUT";
+                        return;
+                    }
+                    var wait = AccountDeviceFlowPollIntervalOverride ?? TimeSpan.FromSeconds(pending.IntervalSec ?? 5);
+                    if (wait > remaining) wait = remaining;
+                    await Task.Delay(wait, loginCts.Token).ConfigureAwait(false);
+
+                    if (NetworkClock.GetUtcNow() >= deadline)
+                    {
+                        pending.Phase = "timeout";
+                        pending.ErrorCode = "ACCOUNT_LOGIN_TIMEOUT";
+                        return;
+                    }
+
+                    var code = pending.DeviceCode;
+                    if (string.IsNullOrEmpty(code))
+                    {
+                        pending.Phase = "cancelled";
+                        pending.ErrorCode = "ACCOUNT_LOGIN_CANCELLED";
+                        return;
+                    }
+
+                    var step = await exchange.PollDeviceTokenOnceAsync(
+                        provider, triple, code, declaredSlot.Scopes, loginCts.Token).ConfigureAwait(false);
+
+                    switch (step.Kind)
+                    {
+                        case DevicePollKind.Pending:
+                            continue;
+                        case DevicePollKind.SlowDown:
+                            pending.IntervalSec = GitHubAppPolicy.NextSlowDownInterval(pending.IntervalSec ?? 5, step.ServerIntervalSec);
+                            pending.SlowedDown = true;
+                            continue;
+                        case DevicePollKind.Cancelled:
+                            pending.Phase = "cancelled";
+                            pending.ErrorCode = step.ErrorCode ?? "ACCOUNT_LOGIN_CANCELLED";
+                            return;
+                        case DevicePollKind.TimedOut:
+                            pending.Phase = "timeout";
+                            pending.ErrorCode = step.ErrorCode ?? "ACCOUNT_LOGIN_TIMEOUT";
+                            return;
+                        case DevicePollKind.UnverifiedEmail:
+                            pending.Phase = "failed";
+                            pending.ErrorCode = "ACCOUNT_EMAIL_UNVERIFIED";
+                            return;
+                        case DevicePollKind.Failed:
+                            pending.Phase = "failed";
+                            pending.ErrorCode = step.ErrorCode ?? "ACCOUNT_LOGIN_FAILED";
+                            return;
+                        case DevicePollKind.Completed when step.Outcome is { } outcome:
+                            PersistedAccountMaster? replaced;
+                            try
+                            {
+                                loginCts.Token.ThrowIfCancellationRequested();
+                                replaced = RecordMasterAndConsent(triple, existingMaster, hasMaster, outcome,
+                                    unionAudiences, unionScopes, input.AppKey, appIdentity, fp, declaredSlot);
+                            }
+                            catch
+                            {
+                                await exchange.DiscardCredentialAsync(triple).ConfigureAwait(false);
+                                throw;
+                            }
+                            if (replaced != null)
+                                await exchange.DiscardCredentialAsync(TripleFor(replaced.Issuer, replaced.ClientId, replaced.CredentialId)).ConfigureAwait(false);
+                            if (existingMaster != null)
+                            {
+                                exchange.ClearTripleCache(TripleFor(existingMaster.Issuer, existingMaster.ClientId, existingMaster.CredentialId));
+                                if (existingMaster != replaced)
+                                    InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
+                            }
+                            pending.Phase = "completed";
+                            pending.ErrorCode = null;
+                            OnAccountStateChanged?.Invoke(declaredSlot.Issuer, declaredSlot.ClientId);
+                            return;
+                    }
+                }
+            }
+            catch (HostError err)
+            {
+                pending.Phase = "failed";
+                pending.ErrorCode = err.Code;
+            }
+            catch (OperationCanceledException)
+            {
+                pending.Phase = "cancelled";
+                pending.ErrorCode = "ACCOUNT_LOGIN_CANCELLED";
+            }
+            catch
+            {
+                pending.Phase = "failed";
+                pending.ErrorCode = "ACCOUNT_LOGIN_FAILED";
+            }
+            finally
+            {
+                pending.DeviceCode = null;
+                loginCts.Dispose();
+            }
+        });
+
+        return new AccountLoginStartResponse(
+            loginId, "pending", ReusedSession: hasMaster, BrowserOpened: browserOpened,
+            AuthFlow: "github_device_code", UserCode: device.UserCode,
+            VerificationUri: device.VerificationUri, ExpiresAt: expiresAt.ToString("O"),
+            IntervalSec: device.IntervalSec);
+    }
+
+    /// <summary>R-112. Trusted UI button "打开 GitHub 输入验证码": re-opens the already-validated pinned
+    /// verification URI in the OS browser without ever accepting a URL from the page.</summary>
+    public async Task OpenAccountLoginBrowserAsync(string loginId, CancellationToken cancellationToken = default)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        if (string.IsNullOrEmpty(loginId) || !pendingLogins.TryGetValue(loginId, out var pending))
+            throw new HostError("BAD_INPUT", 404);
+        if (pending.Phase != "pending" || string.IsNullOrEmpty(pending.VerificationUri))
+            throw new HostError("BAD_INPUT", 409);
+        var provider = ResolveBuiltInProvider(pending.Issuer)
+            ?? throw new HostError("ACCOUNT_DISCOVERY_INVALID", 400);
+        if (!WellKnownAccountProviders.IsValidVerificationUri(provider, pending.VerificationUri))
+            throw new HostError("ACCOUNT_DISCOVERY_INVALID", 400);
+        var launcher = AccountBrowserLauncher ?? throw new HostError("UNAVAILABLE", 503);
+        await launcher.LaunchAsync(RewriteDevTransportUri(new Uri(pending.VerificationUri)), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>R-112. Trusted UI / onboarding helper: inspects GitHub App installations for the active account.</summary>
+    public async Task<GitHubInstallationsView> GetGitHubInstallationsAsync(
+        AccountTargetRequest input, CancellationToken cancellationToken = default)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        if (input == null || !IsKey(input.AppKey) || !AppNetworkPolicy.IsValidDestId(input.SlotId))
+            throw new HostError("BAD_INPUT", 400);
+        var (_, _, _, _, _, declaredSlot) = ResolveDeclaredAccountSlot(input.AppKey, input.SlotId);
+        var provider = ResolveBuiltInProvider(declaredSlot.Issuer)
+            ?? throw new HostError("BAD_INPUT", 400);
+        PersistedAccountMaster? master;
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable) throw new HostError("READ_ONLY");
+            master = ActiveMaster(accountLedger, declaredSlot.Issuer, declaredSlot.ClientId);
+        }
+        if (master == null) throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+        var triple = TripleFor(master.Issuer, master.ClientId, master.CredentialId);
+        return await TokenExchange().FetchGitHubInstallationsAsync(provider, triple, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public AccountLoginStatusView GetAccountLoginStatus(string loginId)
@@ -877,9 +1164,12 @@ public sealed partial class ApplicationCenter
             ?? throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
         var triple = TripleFor(selected.Issuer, selected.ClientId, selected.CredentialId);
         var exchange = TokenExchange();
+        var isBuiltInGitHub = ResolveBuiltInProvider(selected.Issuer)?.Flow == AccountAuthFlow.GitHubDeviceCode;
         var check = await exchange.AcquireAccessTokenAsync(triple, "", "", audience, grant?.Scopes ?? selected.ApprovedScopes,
             forceRefresh: true, cancellationToken).ConfigureAwait(false);
-        exchange.ClearTripleCache(triple);
+        // R-113: Built-in GitHub shares a single ghu_ across account switch and subsequent API requests;
+        // do not discard the freshly rotated ghu_ for the newly selected GitHub account.
+        if (!isBuiltInGitHub) exchange.ClearTripleCache(triple);
         if (check.SignedOutTriple)
         {
             HandleTripleSignedOutFromInvalidGrant(triple);

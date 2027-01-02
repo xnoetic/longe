@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 254 |
-| 已配 `// route:` 契约注解 | 254 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 256 |
+| 已配 `// route:` 契约注解 | 256 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -44,8 +44,10 @@
 | `GET` | `/api/accounts` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/connect` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/consent-preview` | Remote Accounts (R-82..R-86) | `covered` |
+| `POST` | `/api/accounts/github/installations` | Remote Accounts (R-82..R-86) | `covered` |
 | `GET` | `/api/accounts/login/{loginId}` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/login/{loginId}/cancel` | Remote Accounts (R-82..R-86) | `covered` |
+| `POST` | `/api/accounts/login/{loginId}/open-browser` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/revoke-app` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/sign-out` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/status` | Remote Accounts (R-82..R-86) | `covered` |
