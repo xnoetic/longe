@@ -1,0 +1,30 @@
+{
+  "packageId": "ai.longe.ledger",
+  "name": "账本",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [],
+  "provides": [
+    {
+      "interface": "longe.resource.read@1",
+      "operations": [
+        { "name": "listContainers", "effect": "read", "input": [], "output": ["containers"] },
+        { "name": "listItems", "effect": "read", "input": ["containerId"], "output": ["container", "items", "sensitivity"] },
+        { "name": "readContainer", "effect": "read", "input": ["containerId"], "output": ["container", "items", "digest", "sensitivity"] },
+        { "name": "readItem", "effect": "read", "input": ["containerId", "itemId", "start", "end"], "output": ["container", "item", "digest", "range", "totalLength", "nextStart", "sensitivity"] },
+        { "name": "search", "effect": "read", "input": ["containerId", "query", "cursor"], "output": ["container", "hits", "nextCursor", "sensitivity"] }
+      ]
+    }
+  ],
+  "worker": {
+    "entry": "Longe.Ledger.Worker.dll",
+    "operations": [
+      { "name": "meta", "effect": "read", "input": [], "output": ["revision", "updatedAt", "hasData", "copies", "refused"] },
+      { "name": "readLedger", "effect": "read", "input": ["revision", "offset"], "output": ["revision", "updatedAt", "hasData", "chunk", "total", "next", "refused"] },
+      { "name": "saveLedger", "effect": "write", "input": ["base", "upload", "offset", "total", "chunk"], "output": ["revision", "updatedAt", "upload", "next", "refused"] },
+      { "name": "restoreCopy", "effect": "write", "input": ["day"], "output": ["revision", "updatedAt", "refused"] }
+    ]
+  }
+}

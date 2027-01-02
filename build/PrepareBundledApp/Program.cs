@@ -14,21 +14,22 @@ using Longe.PluginArtifacts;
 // the two signed files of each, plus the program of the one that brings one.
 //   dotnet run --project build/PrepareBundledApp
 //     compares what is signed with the sources. Ordinary builds do this and never sign.
-//   dotnet run --project build/PrepareBundledApp -- workbench|skills|shiye|calendar --write [--rotate-development-fixture]
+//   dotnet run --project build/PrepareBundledApp -- workbench|skills|shiye|calendar|whiteboard|ledger --write [--rotate-development-fixture]
 //     signs one of them. Development fixtures only: the private part of the key exists only in this process, so
 //     signing again changes the publisher, and that has to be asked for.
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "ledger","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "ledger","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard|ledger --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
 if (which is null or "calendar") await CalendarAsync();
 if (which is null or "whiteboard") await WhiteboardAsync();
+if (which is null or "ledger") await LedgerAsync();
 
 async Task WorkbenchAsync()
 {
@@ -101,6 +102,16 @@ async Task WhiteboardAsync()
         "surface.js","cards.js","canvas.js","panels.js","whiteboard.js"],
         file,archive,"apps/retired-whiteboard-identities.json",project,wanted,
         [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
+}
+
+// D-143. Bundled desktop Ledger (账本) app with its background worker & private directory.
+async Task LedgerAsync()
+{
+    const string file = "apps/ledger-catalog.json", archive = "apps/ledger-program.zip";
+    const string project = "runtime/app-worker/Longe.Ledger.Worker/Longe.Ledger.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Ledger.Worker.dll"];
+    await WorkerBundledAsync("ledger","apps/ledger",["ledger.css","model.js","store.js","gauge.js","ledger.js"],
+        file,archive,"apps/retired-ledger-identities.json",project,wanted);
 }
 
 static string WrapFragmentSanitizer(string esmSource)
