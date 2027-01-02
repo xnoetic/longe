@@ -201,7 +201,7 @@ test('m3 seed reproduces all six complete scenarios through lg', t => {
   assert.deepEqual(readdirSync(dir),[])
 })
 
-// S-12 to S-25. The M4 samples sign with the profile's key, so writing needs a profile with developer mode on.
+// S-12 to S-25. The M4 samples sign with the profile's key, so writing needs an initialized debug profile.
 test('m4 seed previews by default and needs a profile to write', t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-m4-test-'))
   t.after(() => rmSync(dir,{recursive:true,force:true}))

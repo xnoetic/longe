@@ -47,7 +47,6 @@ public sealed class AppAccountTests : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()

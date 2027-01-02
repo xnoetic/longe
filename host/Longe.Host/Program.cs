@@ -98,13 +98,12 @@ try
         empty.MapGet("/api/rail", () => Results.Json(new RailView("project", "updated", "hide", [], [], 0), HostJsonContext.Strict.RailView));
         empty.MapGet("/api/rail/groups", () => Results.Json(new RailGroupView([], 0), HostJsonContext.Strict.RailGroupView));
         empty.MapGet("/api/remote", () => Results.Json(RemoteAccessState.Default, HostJsonContext.Strict.RemoteAccessState));
-        empty.MapGet("/api/daemon", () => Results.Json(new RemoteDaemonStatusView(
-            false, RemoteDaemonListenerState.Disabled.ToString(), null, null, null, 0,
+        empty.MapGet("/api/daemon", () => Results.Json(new RemoteDaemonStatusView(false,
+            nameof(RemoteDaemonListenerState.Disabled), null, null, null, 0,
             RemoteDaemonConfigRecord.Default, null, 0, [], [], null, []), HostJsonContext.Strict.RemoteDaemonStatusView));
-        empty.MapGet("/api/remote-bridge/hosts", () => Results.Json(
-            new KnownHostsListReply([]), HostJsonContext.Strict.KnownHostsListReply));
-        empty.MapGet("/api/developer", () => Results.Json(new DeveloperModeView(false, false, [], null), HostJsonContext.Strict.DeveloperModeView));
-        empty.MapGet("/api/network/loopback", () => Results.Json(new LoopbackAllowlistView(false, []), HostJsonContext.Strict.LoopbackAllowlistView));
+        empty.MapGet("/api/remote-bridge/hosts", () => Results.Json(new KnownHostsListReply([]), HostJsonContext.Strict.KnownHostsListReply));
+        empty.MapGet("/api/pack", () => Results.Json(new PackView(false, null), HostJsonContext.Strict.PackView));
+        empty.MapGet("/api/network/loopback", () => Results.Json(new LoopbackAllowlistView([]), HostJsonContext.Strict.LoopbackAllowlistView));
         empty.MapGet("/api/accounts", () => Results.Json(new AccountsStateView(true, false, 0, [], []), HostJsonContext.Strict.AccountsStateView));
         empty.MapGet("/api/catalogue", () => Results.Json(Array.Empty<CatalogueEntry>(), HostJsonContext.Strict.CatalogueEntryArray));
         // The desk requests this when it applies preferences, before it learns
@@ -152,20 +151,17 @@ try
         AccountSecretEntryFactory = PlatformAccountSecret.CreateFactory(productionMode),
         AccountLoopbackListener = new KestrelOAuthLoopbackListener(),
         AccountBrowserLauncher = new SystemBrowserLauncher(productionMode),
-        DevOriginMap = ApplicationCenter.ParseDevOriginMap(productionMode)
+        DevOriginMap = ApplicationCenter.ParseDevOriginMap(productionMode),
+        UseLocalDengxiaPublisher = !productionMode
     };
     services.RunningApps=center.RunningPackages;
     services.LibrarySource=(key,generation)=>new HostLibrarySource(center,key,generation);
     services.ResourceBridge=(userKey,userGeneration)=>new HostResourceBridge(center,userKey,userGeneration);
     services.CalendarBridge=(userKey,userGeneration)=>new HostCalendarBridge(center,userKey,userGeneration);
-    // M15 #334 (R-56, R-87). Official Dengxia publisher fingerprint is not published yet; in developer mode
-    // bind dengxia pointers to the active local developer fingerprint, otherwise fail closed with "".
-    services.ReferenceRegistryProvider=()=>
-    {
-        var dev = center.DeveloperState();
-        return Longe.Agent.Core.References.ReferenceRegistry.WithStandardExtensions(
-            dev.Enabled && !string.IsNullOrEmpty(dev.Fingerprint) ? dev.Fingerprint : "");
-    };
+    // R-87. A local stand-in for the publisher is only valid in the debug build.
+    // In production keep the binding closed until the actual publisher is registered.
+    services.ReferenceRegistryProvider=()=>Longe.Agent.Core.References.ReferenceRegistry.WithStandardExtensions(
+        center.UseLocalDengxiaPublisher ? center.PackState().Fingerprint ?? "" : "");
     center.OnPackageStopped=packageId=>
     {
         var (desk, deskLease) = services.BorrowWorkbenchDesk();

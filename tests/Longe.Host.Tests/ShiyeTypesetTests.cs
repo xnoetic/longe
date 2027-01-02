@@ -24,7 +24,6 @@ public sealed class ShiyeTypesetTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-typeset-host-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()

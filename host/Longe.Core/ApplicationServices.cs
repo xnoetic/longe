@@ -200,27 +200,23 @@ public sealed partial class ApplicationCenter
         var facts = Facts();
         var bundled = extensions?.Included.FirstOrDefault(p => p.Bundle == bundle);
         if (bundled != null) return Complete(bundled,facts);
-        // R-22. This profile's development key is trusted only while developer mode is on. Otherwise
-        // the signature is simply untrusted, and the answer does not mention the mode.
+        // R-22. A local signature is verified only against this profile’s public key.
         byte[] key;
-        try { key = facts.Mode ? Trust() : []; }
+        try { key = Trust(); }
         catch (HostError) { key = []; }
         return VerifiedPackage.Inspect(bundle,key,Signer.Local,facts);
     }
 
-    private readonly ConditionalWeakTable<BundledPackage,ConcurrentDictionary<bool,VerifiedPackage?>> admitted=[];
+    private readonly ConditionalWeakTable<BundledPackage,Lazy<VerifiedPackage?>> admitted=[];
 
     // R-11. A bundled package that does not pass admission is unavailable itself, and only it: null. What it says
     // never changes while Longe runs, and the state is read often, so each answer is worked out once.
-    private VerifiedPackage? Admitted(BundledPackage item)
-    {
-        var facts=Facts();
-        return admitted.GetValue(item,_=>new()).GetOrAdd(facts.Mode,_=>
+    private VerifiedPackage? Admitted(BundledPackage item) =>
+        admitted.GetValue(item, candidate => new Lazy<VerifiedPackage?>(() =>
         {
-            try { return Complete(item,facts); }
+            try { return Complete(candidate,Facts()); }
             catch (HostError) { return null; }
-        });
-    }
+        })).Value;
 
     public CatalogueEntry[] Catalogue() => extensions?.Included.Select(p => Admitted(p) is { } package ?
         new CatalogueEntry(Key(package.Owner), package.Application!.Name, package.Version,

@@ -92,7 +92,7 @@ test('D-145 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Han
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({ state: 'attached' })
 
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)
@@ -120,7 +120,7 @@ test('D-145 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Han
   await page.reload()
 
   async function openShiye() {
-    await page.locator('#developerBadge').waitFor()
+    await page.locator('#pack:not([hidden])').waitFor({ state: 'attached' })
     if (!await page.locator('#list').isVisible().catch(() => false)) {
       const libBtn = page.locator('#library')
       if (await libBtn.isVisible().catch(() => false)) await libBtn.click()

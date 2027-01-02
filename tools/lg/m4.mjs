@@ -8,8 +8,7 @@ import { pack } from './local.mjs'
 // S-12 to S-25. Synthetic M4 samples in a fresh temp folder, never installed. Signed packages show a
 // dependency, a same-version reinstall and an upgrade past a dependent's range. The unsigned folders
 // are refused by packing with an itemized reason. S-28 to S-39: applications that can be wired, some that
-// take over, versions that change what was agreed, and one that carries a part of its own. Signing needs
-// developer mode, like lg pack (R-24).
+// take over, versions that change what was agreed, and one that carries a part of its own. Signing follows lg pack (R-24).
 const sample = name => join(root,'tests','applications',name)
 
 function copy(folder, from, name, change, html = text => text) {
@@ -31,15 +30,15 @@ export function m4Seed() {
       const file = pack(copy(folder,from,name,change,html),join(folder,name + '.longe')).file
       packages.push({ name,file,...expect })
     }
-    // S-15. Install notes first. The first pack creates the profile's local development key (T-34).
+    // S-15. Install notes first. The first pack creates the profile's local signing key (T-34).
     sign('notes-1.0.0','notebook',m => m,{ action:'install' })
     const publisher = createHash('sha256').update(readFileSync(join(home,'author.spki'))).digest('hex')
     // S-15, S-16. Tasks requires notes 1.x from the same publisher: unmet until notes is enabled.
     sign('tasks-needs-notes','tasks',m => ({ ...m,
       dependencies:[{ packageId:'dev.longe.notes',publisher,versions:'>=1.0.0 <2.0.0' }] }),
     { action:'install',refusedUntilNotesEnabled:'DEPENDENCY_UNMET' })
-    // S-20. Same version, other content: a reinstall of the same version while developer mode is on.
-    sign('notes-1.0.0-again','notebook',m => m,{ action:'replace',refusedWhenModeClosed:'VERSION_CONFLICT' },
+    // S-20. Same version, other content: a reinstall of the same version.
+    sign('notes-1.0.0-again','notebook',m => m,{ action:'replace' },
       text => text + '\n<!-- M4 sample: same version, other content -->\n')
     // S-17. A newer notes leaves the range tasks accepts: refused while tasks is enabled.
     sign('notes-2.0.0','notebook',m => ({ ...m,version:'2.0.0' }),
