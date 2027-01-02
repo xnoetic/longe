@@ -14,7 +14,12 @@ public enum RemoteDaemonCallerKind
     RemoteDirect
 }
 
+/// <summary>The device ledger stores names such as "operator". A number would change its meaning when a member moves.</summary>
+public sealed class RemoteNameJson<T>() : System.Text.Json.Serialization.JsonStringEnumConverter<T>(
+    System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false) where T : struct, Enum;
+
 /// <summary>T-119, T-120, R-107 (D-141). Paired device role matching Formal.RemoteDaemon.DeviceRole.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(RemoteNameJson<RemoteDeviceRole>))]
 public enum RemoteDeviceRole
 {
     Viewer,
@@ -22,6 +27,7 @@ public enum RemoteDeviceRole
 }
 
 /// <summary>T-121, Workbench R-74 (D-141). Access mode ordered strictly plan &lt; ask &lt; acceptEdits &lt; full.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(RemoteNameJson<RemoteDaemonAccessMode>))]
 public enum RemoteDaemonAccessMode
 {
     Plan,
@@ -71,6 +77,7 @@ public sealed record RemotePairingSlotModel(
     int CreatedCount);
 
 /// <summary>R-107 (D-141). Device ledger state matching Formal.RemoteDaemon.DeviceState.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(RemoteNameJson<RemoteDeviceLedgerState>))]
 public enum RemoteDeviceLedgerState
 {
     Active,
@@ -85,6 +92,7 @@ public enum RemoteRevokeReason
 }
 
 /// <summary>R-105 (D-141 Q4). TLS verification mode persisted per device from the pairing ticket.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(RemoteNameJson<RemoteTlsMode>))]
 public enum RemoteTlsMode
 {
     Pinned,
