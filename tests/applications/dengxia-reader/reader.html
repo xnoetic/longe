@@ -214,7 +214,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 <script>
 // === BEGIN SHARED FRAGMENT SANITIZER (parity-checked against web/fragment-sanitizer.js) ===
 const ALLOWED_TAGS = Object.freeze(new Set([
-  'h2', 'h3', 'p', 'span', 'b', 'i', 'small', 'mark', 'br',
+  'h2', 'h3', 'h4', 'section', 'p', 'span', 'b', 'strong', 'i', 'small', 'mark', 'br',
+  'sup', 'sub', 'ruby', 'rt', 'rp', 'details', 'summary',
   'table', 'thead', 'tbody', 'tr', 'th', 'td',
   'figure', 'figcaption', 'div', 'button'
 ]))
@@ -226,20 +227,39 @@ const DROP_SUBTREE_TAGS = Object.freeze(new Set([
 ]))
 const ALLOWED_CLASSES = Object.freeze(new Set([
   'verse', 'note', 'comment', 'aside-note', 'note-body',
-  'inote', 'inote-raw', 'inote-pin', 'elision', 'pair',
+  'inote', 'inote-raw', 'inote-pin', 'elision', 'missing-leaf', 'pair',
   'case', 'pillars', 'pillar', 'when', 'luck', 'status',
-  'lit', 'asked', 'cited'
+  'lit', 'asked', 'cited',
+  'text', 'classical', 'novel', 'modern', 'poetry', 'drama',
+  'tb-band', 'tb-card', 'tb-think', 'tb-method', 'tb-lab', 'tb-example', 'tb-vocab', 'tb-exercise',
+  'tb-head', 'tb-head-plain', 'tb-tag', 'tb-title', 'tb-alert', 'alert-lead', 'tb-subhead', 'subhead-lead',
+  'sec-num', 'sec-no', 'sec-sep', 'sec-title',
+  'poem', 'poem-modern', 'poem-lead', 'chapter-end',
+  'stanza', 'stanza-label', 'stanza-line',
+  'drama-cue', 'drama-line', 'is-verse', 'drama-aria', 'drama-speaker',
+  'quote-cite', 'quote-raw',
+  'entry', 'item', 'item-titled', 'item-no', 'lead', 'b-item', 'b-mark',
+  'q-item', 'q-no', 'choice', 'choice-no', 'step', 'step-lead',
+  'dialogue', 'speaker', 'foreign', 'word', 'vocab-list', 'vocab-word', 'vocab-gap',
+  'fig-caption', 'table-caption', 'table-note', 'compact',
+  'gloss', 'gloss-body', 'fold-label',
+  'math', 'math-inline', 'math-block', 'math-display', 'math-raw', 'math-render',
+  'fnref', 'fnref-side', 'fnref-raw', 'fnref-attached', 'fnref-standalone', 'fnref-pin', 'fnref-pill',
+  'fn-section', 'fn-section-toggle', 'fn-section-body', 'fn-standalone-wrap', 'fn-def-block'
 ]))
 const ALLOWED_ATTRS_BY_TAG = Object.freeze({
-  '*': Object.freeze(new Set(['class', 'lang', 'dir', 'title', 'aria-label', 'aria-expanded', 'aria-pressed', 'aria-live'])),
+  '*': Object.freeze(new Set(['class', 'lang', 'dir', 'title', 'role', 'aria-label', 'aria-expanded', 'aria-pressed', 'aria-live', 'aria-hidden'])),
   h2: Object.freeze(new Set(['id'])),
   h3: Object.freeze(new Set(['id'])),
-  p: Object.freeze(new Set(['data-at', 'data-author', 'data-tone'])),
+  h4: Object.freeze(new Set(['id'])),
+  div: Object.freeze(new Set(['data-at', 'data-fnlayer', 'data-fn-section', 'data-fn-count'])),
+  p: Object.freeze(new Set(['data-at', 'data-author', 'data-tone', 'data-fnlayer'])),
   td: Object.freeze(new Set(['data-at', 'colspan', 'rowspan'])),
   th: Object.freeze(new Set(['colspan', 'rowspan'])),
-  span: Object.freeze(new Set(['data-nid', 'data-nlen'])),
+  span: Object.freeze(new Set(['data-nid', 'data-nlen', 'data-fnid', 'data-fnlayer', 'data-tone', 'data-ui', 'data-tex'])),
   figure: Object.freeze(new Set(['data-case-at'])),
-  button: Object.freeze(new Set(['type', 'disabled', 'data-ui', 'data-kind']))
+  details: Object.freeze(new Set(['open'])),
+  button: Object.freeze(new Set(['type', 'disabled', 'data-ui', 'data-kind', 'data-mark', 'data-label']))
 })
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const SAFE_INT = /^-?[0-9]{1,10}$/
@@ -249,6 +269,8 @@ const SAFE_LANG = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/
 const SAFE_DIRS = new Set(['ltr', 'rtl', 'auto'])
 const SAFE_BOOL = new Set(['true', 'false'])
 const SAFE_LIVE = new Set(['off', 'polite', 'assertive'])
+const SAFE_ROLES = new Set(['note'])
+const UNSAFE_TEXT_URL = /url\s*\(|javascript:|data:/i
 const FORBIDDEN_ATTRS = new Set([
   'style', 'srcdoc', 'src', 'href', 'xlink:href', 'action', 'formaction',
   'poster', 'background', 'srcset', 'ping', 'dynsrc', 'lowsrc', 'usemap', 'longdesc'
@@ -260,19 +282,28 @@ function isAllowedAttrValue(tag, name, val) {
     const kept = val.split(/\s+/).filter(c => ALLOWED_CLASSES.has(c))
     return kept.length ? kept.join(' ') : null
   }
-  if (name === 'id') return SAFE_ID.test(val) ? val : null
-  if (name === 'data-at' || name === 'data-case-at' || name === 'data-nlen') return SAFE_INT.test(val) ? val : null
-  if (name === 'data-author' || name === 'data-tone' || name === 'data-nid' || name === 'data-kind') {
+  if (name === 'id' || name === 'data-fnid') return SAFE_ID.test(val) ? val : null
+  if (name === 'data-at' || name === 'data-case-at' || name === 'data-nlen' || name === 'data-fn-count') {
+    return SAFE_INT.test(val) ? val : null
+  }
+  if (name === 'data-author' || name === 'data-tone' || name === 'data-nid' || name === 'data-kind' || name === 'data-fnlayer') {
     return SAFE_TOKEN.test(val) ? val : null
   }
-  if (name === 'data-ui') return val === '1' ? '1' : null
+  if (name === 'data-ui' || name === 'data-fn-section') return val === '1' ? '1' : null
+  if (name === 'open' && tag === 'details') return ''
   if (name === 'type' && tag === 'button') return 'button'
   if (name === 'disabled' && tag === 'button') return ''
   if (name === 'colspan' || name === 'rowspan') return SAFE_SPAN.test(val) ? val : null
   if (name === 'lang') return SAFE_LANG.test(val.trim()) ? val.trim() : null
   if (name === 'dir') { const lower = val.trim().toLowerCase(); return SAFE_DIRS.has(lower) ? lower : null }
-  if (name === 'aria-expanded' || name === 'aria-pressed') { const lower = val.trim().toLowerCase(); return SAFE_BOOL.has(lower) ? lower : null }
+  if (name === 'role') { const lower = val.trim().toLowerCase(); return SAFE_ROLES.has(lower) ? lower : null }
+  if (name === 'aria-expanded' || name === 'aria-pressed' || name === 'aria-hidden') { const lower = val.trim().toLowerCase(); return SAFE_BOOL.has(lower) ? lower : null }
   if (name === 'aria-live') { const lower = val.trim().toLowerCase(); return SAFE_LIVE.has(lower) ? lower : null }
+  if (name === 'data-mark' || name === 'data-label' || name === 'data-tex') {
+    const clean = val.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    if (!clean || clean.length > 512 || UNSAFE_TEXT_URL.test(clean)) return null
+    return clean
+  }
   if (name === 'title' || name === 'aria-label') return val.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
   return null
 }

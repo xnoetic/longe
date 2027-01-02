@@ -26,7 +26,11 @@ internal static class HostRoutes
         RemoteAccessStore remoteStore,
         RemoteTunnelService remoteTunnel,
         Team.TeamWorkspace teams,
-        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null)
+        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
+        RemoteDaemonService? remoteDaemon = null,
+        RemoteClientBridge? remoteBridge = null,
+        CalendarVibeService? calendarVibe = null,
+        INoteSubanExecutor? noteSubanExecutor = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
         WindowRoutes.Map(app, center, cleaner.Home, health, borrowDesk);
@@ -41,6 +45,12 @@ internal static class HostRoutes
         SurfaceRoutes.Map(app,center,cleaner.Home,health,borrowDesk);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
+        if (remoteDaemon is not null)
+            RemoteDaemonRoutes.Map(app, remoteDaemon, borrowDesk, cleaner.Home);
+        if (remoteBridge is not null)
+            RemoteClientBridgeRoutes.Map(app, remoteBridge);
+        CalendarVibeRoutes.Map(app, calendarVibe ?? new CalendarVibeService(
+            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
@@ -180,6 +190,11 @@ internal static class HostRoutes
         MapShiyeMigration(app, center);
         MapShiyeCapture(app, center, borrowDesk);
         MapShiyeTypeset(app, center);
+        NoteSubanRoutes.Map(app, new NoteSubanService(
+            center,
+            new NoteSubanAgentSettings(cleaner.Home),
+            health,
+            noteSubanExecutor ?? new DeskNoteSubanExecutor(borrowDesk)));
         MapExternalPublish(app, center);
         MapCalendar(app, center, borrowDesk);
 

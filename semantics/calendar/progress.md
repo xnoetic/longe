@@ -8,6 +8,7 @@
 | F-2 | 验收通过 | D-121 每日日志（120,000 字分段存取、乐观锁、站内搜索）、闪念流、那年今日、今日 Longe 非无痕足迹只读聚合与本地草稿拼接及 `STORAGE_PAUSED` 保护，已在 macOS arm64 通过 `CalendarHostTests`、`CalendarAgentTests` 与 `calendar.test.mjs` 验收；Linux/Windows 实机未验证。 |
 | F-3 | 验收通过 | D-121 日志双轨接入桌面记忆（手选日志经宿主受信弹窗按日志日期锚定直存 `DesktopSqliteMemoryStore` 并盖「已入记忆」、一键带入工作台草稿由 Agent 提炼进 `PendingCandidate`、`search_calendar_journal` 按需只读回查与单日「仅本机 (`secret`)」锁），已在 macOS arm64 通过 `CalendarHostTests`、`CalendarAgentTests` 与 `calendar.test.mjs` 验收；真实外部云模型对话实测与 Linux/Windows 实机未验证。 |
 | F-4 | 验收通过 | D-121 本地提醒、农历年重复（含 2027/2028 春节跨年验证）、RFC 5545 `.ics` 导出、零拉起顶栏提醒徽章，以及 `longe.calendar.reminder@1` / `propose_calendar_reminder` 对话轻量确认卡与 50 条待收收件箱防冒充边界，已在 macOS arm64 通过 `CalendarHostTests`、`CalendarAgentTests` 与 `calendar.test.mjs` 验收；真实外部云模型触发对话卡片实测与 Linux/Windows 实机未验证。 |
+| F-5 | 验收通过 | D-138 Vibe Coding 痕迹全链路（宿主 `gh` 双通道采集、两级缓存、SingleFlight、`vibe-config.json` 多账号人物分组、外壳桥接与柔雕白瓷第四页「Vibe 痕迹」含 24 小时脉搏、全部人物对比、六维本地筛选与填入当日日志草稿），已在 macOS arm64 通过 `CalendarVibeTests`、`CalendarHostTests`、`RouteContractTests`、`calendar-almanac.test.mjs`、`calendar.test.mjs`（含亮/暗双主题及 780px 窄屏渲染图目检）与 `check-typography.py`；合并前评审修复后，在 Linux x64 通过 `CalendarVibeTests` 与 `calendar.test.mjs`（失败日、慢响应换日、分批查询及渲染图目检），并用真实 `gh` 读取五个高产日核对采集；浏览器端到端使用确定性本地 `gh` 桩，Windows 实机未验证。 |
 
 PR #382 评审后补齐草稿保留、同日冲突、按天完成提醒、「仅本机」即时生效与资源读写口径（A-11）。改动后在 Linux x64 通过 `CalendarHostTests`、`CalendarAgentTests`、`calendar-almanac.test.mjs` 与 `calendar.test.mjs`；上表 macOS 结果取自评审改动之前，改动后的 macOS/Windows 与真实云模型未验证。
 
@@ -28,3 +29,4 @@ D-129 换了三个页面的界面：柔雕白瓷，一页只浮起一块瓷面�
 | S-7 | 完成 | `search_calendar_journal` 按需只读检索与单日「仅本机 (`secret`)」锁对云模型零泄露跳过（`CalendarHostTests`、`CalendarAgentTests` 通过；真实云模型在线调用未实测）。 |
 | S-8 | 完成 | 本地提醒、公历/农历每年重复、RFC 5545 `.ics` 受信下载导出与零拉起顶栏提醒徽章（`CalendarHostTests` 与 `calendar.test.mjs` 通过）。 |
 | S-9 | 完成 | `longe.calendar.reminder@1` 与 `propose_calendar_reminder` 待收收件箱（上限 50、幂等去重、防 `autoAccept` 冒充、磁盘满仍允许忽略清理）及工作台轻量确认卡（`CalendarHostTests` 与 `CalendarAgentTests` 通过；真实云模型触发对话卡片未实测）。 |
+| S-10 | 完成 | D-138 宿主 `gh` CLI 按需采集、双通道去重、人物别名配置（`vibe-config.json`）、两级缓存与柔雕白瓷「Vibe 痕迹」视图已贯通（`CalendarVibeTests`、`CalendarHostTests`、`RouteContractTests` 与 `calendar.test.mjs` 亮/暗/窄屏目检通过；Linux x64 已验证，采集另用真实 `gh` 核对；端到端用本地 `gh` 桩，Windows 未验证）。 |

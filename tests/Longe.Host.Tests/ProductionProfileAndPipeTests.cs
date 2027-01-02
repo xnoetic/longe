@@ -304,7 +304,7 @@ public sealed class ProductionProfileAndPipeTests : IDisposable
         Assert.Equal("left", legacy.LayoutNav);
         Assert.Equal("right", legacy.LayoutSide);
         Assert.Null(legacy.LayoutNavWidth);
-        Assert.Equal(360, legacy.LayoutSideWidth);
+        Assert.Null(legacy.LayoutSideWidth);
         Assert.Equal(330, legacy.LayoutSideHeight);
         Assert.True(legacy.LayoutRail);
         Assert.True(legacy.LayoutTabs);
@@ -324,14 +324,18 @@ public sealed class ProductionProfileAndPipeTests : IDisposable
         Assert.Equal("right", updated.LayoutNav);
         Assert.Equal("left", updated.LayoutSide);
         Assert.Equal(268, updated.LayoutNavWidth);
+        Assert.Equal(408, updated.LayoutSideWidth);
         Assert.Equal(420, updated.RightPanelWidth);
 
-        var cleared = settings.Apply(new ShellPreferencesPatch(Revision: 3, ClearLayoutNavWidth: true, RightPanelWidth: 0));
+        var cleared = settings.Apply(new ShellPreferencesPatch(Revision: 3, ClearLayoutNavWidth: true, ClearLayoutSideWidth: true, RightPanelWidth: 0));
         Assert.Null(cleared.LayoutNavWidth);
+        Assert.Null(cleared.LayoutSideWidth);
         Assert.Equal(0, cleared.RightPanelWidth);
 
         Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, LayoutNav: "top")));
         Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, LayoutNavWidth: 50)));
+        Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, LayoutSideWidth: 50)));
+        Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, LayoutSideWidth: 2401)));
         Assert.Throws<HostError>(() => settings.Apply(new ShellPreferencesPatch(Revision: 4, RightPanelWidth: 120)));
 
         // D-103 §9 #10 / R-72: Update switches default ON and persist cleanly in the Host profile.

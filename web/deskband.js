@@ -1,7 +1,7 @@
 // R-46..R-50, D-101. The desk is for using: open, side by side, add. Versions, stopping, uninstalling, export and
 // connections are in application management.
 // 整条就是一个按钮：点空白处收起或展开。它不读应用页面，只取应用已经保存在本机的内容做预览。
-import { DESK_STYLES, agentMark, paintSample } from './deskart.js'
+import { DESK_STYLES, agentMark, appMark, paintSample } from './deskart.js'
 
 const PACKAGE = 'ai.longe.agent.'
 const AGENTS = {
@@ -153,12 +153,22 @@ export function createDeskband(ctx) {
     if (all.length > 1) b.setAttribute('aria-haspopup','menu')
     return b
   }
-  function agentButton(id,lead) {
-    const b = button(null,() => lead ? ctx.openAgent() : ctx.openAgent(id),'deskAgent')
+  function openAgent(app,id,lead) {
+    if (!app.running) return ctx.detail(app)
+    // D-124. A click on the workbench in the side pane only focuses it.
+    if (id === 'longe' && ctx.showing(app) === 'side') return ctx.openApp(app)
+    return lead ? ctx.openAgent() : ctx.openAgent(id)
+  }
+  function agentButton(app,id,lead) {
+    const b = button(null,() => openAgent(app,id,lead),'deskAgent')
     b.append(agentMark(id))
     // 收着的时候只有管案头的露名字，别的留个标记。
     if (lead) { b.append(node('span',agentName(id)));b.classList.add('lead') }
     b.title = lead ? '打开 '+agentName(id) : '和 '+agentName(id)+' 开一段新会话'
+    if (id === 'longe') {
+      shown(b,b,app,agentName(id))
+      b.oncontextmenu = e => { e.preventDefault();menu(b,agentActions(app,id,lead)) }
+    }
     b.setAttribute('aria-label',b.title)
     return b
   }
@@ -193,13 +203,22 @@ export function createDeskband(ctx) {
     // 还放不下，就让管案头的名字末尾省略。
     names.classList.toggle('tight',names.scrollWidth > names.clientWidth)
   }
-  // 已经在主区或辅助栏里的，在案头上标出来。
-  function shown(b,holder,app) {
+  // 已经在主区或并排栏里的，在案头上标出来。
+  function shown(b,holder,app,name=app.name) {
     const at = ctx.showing(app)
     if (at === 'main') b.setAttribute('aria-current','page')
     if (at !== 'side') return
-    b.title = app.name+'，在辅助栏'
+    b.title = name+'，在并排栏'
     holder.append(icon('beside'))
+  }
+  const sideAction = app => ['并排打开',() => ctx.openApp(app,true),{ disabled:!app.running || !!ctx.showing(app) }]
+  function appActions(app) {
+    return [
+      ['打开',() => ctx.openApp(app)],
+      sideAction(app),
+      ['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }],
+      null,['管理…',() => ctx.detail(app)]
+    ]
   }
   function appButton(app,at) {
     const b = button(null,() => ctx.openApp(app),'deskName')
@@ -209,6 +228,8 @@ export function createDeskband(ctx) {
     else b.title = '打开'+app.name
     shown(b,b,app)
     b.setAttribute('aria-label',b.title)
+    // D-124. Collapsed desk strip also supports right-click side-by-side opening.
+    b.oncontextmenu = e => { e.preventDefault();menu(b,appActions(app)) }
     return b
   }
 
@@ -240,9 +261,20 @@ export function createDeskband(ctx) {
       draw(true)
     } catch { /* 没有内容可看，磁贴照常能打开。 */ }
   }
-  // 釉器按摆放的次序取色，相邻两件不会同色。英文或数字首字改走无衬线（DESIGN.md）。
+  // 釉器按摆放的次序取色，相邻两件不会同色；随附四款应用使用清琉双墨专属图标（临水直接落水线，釉色托轻瓷底）。
   function vessel(holder,app,at) {
-    if (style !== 'glaze') return
+    const art = appMark(app.id)
+    if (style !== 'glaze') {
+      if (art) holder.append(art)
+      return
+    }
+    if (art) {
+      const mark = node('i',null,'deskGlyph hasMark')
+      mark.setAttribute('aria-hidden','true')
+      mark.append(art)
+      holder.append(mark)
+      return
+    }
     const ch = [...(app.name || '').trim()][0] || '应'
     const mark = node('i',ch,'deskGlyph')
     mark.dataset.tint = String(at%6)
@@ -264,13 +296,7 @@ export function createDeskband(ctx) {
     b.title = '打开'+app.name
     shown(b,title,app)
     b.setAttribute('aria-label',b.title)
-    const more = button(null,() => menu(more,[
-      ['打开',() => ctx.openApp(app)],
-      ['并排打开',() => ctx.openApp(app,true),{ disabled:!app.running || !!ctx.showing(app) }],
-      ['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }],
-      null,
-      ['管理…',() => ctx.detail(app)]
-    ]),'icon deskMore')
+    const more = button(null,() => menu(more,appActions(app)),'icon deskMore')
     more.append(icon('more'))
     more.title = app.name+'的操作'
     more.setAttribute('aria-label',more.title)
@@ -326,6 +352,17 @@ export function createDeskband(ctx) {
     box.append(go,no)
     return box
   }
+  function agentActions(app,id,first) {
+    const disabled = !app.running
+    return [
+      ['开一段新会话',() => ctx.openAgent(id),{ disabled }],
+      ...(id === 'longe' ? [sideAction(app)] : []),
+      first ? ['换一位来管案头',() => chooseSteward()] : ['请它来管案头',() => handOver(id),{ disabled }],
+      ...(id === 'longe' ? [] : [['看它的名片',() => ctx.openApp(app),{ disabled }],['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }]]),
+      ['装一个 Agent',() => addAgent().catch(report)],
+      null,['管理…',() => ctx.detail(app)]
+    ]
+  }
   // 所有 Agent 在同一张卡片里，一位一行。点名字就去找它，其余的事在这一行的「更多」里。
   function crew() {
     const card = node('ul',null,'deskCrew'), rows = roster(), lead = seated()
@@ -333,19 +370,15 @@ export function createDeskband(ctx) {
     for (const { app,id } of rows) {
       const name = AGENTS[id].label, first = id === lead, on = app.running
       const missing = shelf?.find(s => s.agent === id)?.ready === false
-      const item = node('li',null,'crewRow'), b = button(null,() => !on ? ctx.detail(app) : first ? ctx.openAgent() : ctx.openAgent(id),'crewOpen')
+      const item = node('li',null,'crewRow'), b = button(null,() => openAgent(app,id,first),'crewOpen')
       b.append(agentMark(id),node('span',name,'truncate'))
       if (first) item.classList.add('lead')
       if (!on || missing) item.classList.add('away')
       b.title = !on ? name+'，已停用' : missing ? name+'，本机还没装它的程序' :
         first ? '打开 '+name+(rows.length > 1 ? '，它管着案头' : '') : '和 '+name+' 开一段新会话'
+      if (id === 'longe') shown(b,b,app,name)
       b.setAttribute('aria-label',b.title)
-      const more = button(null,() => menu(more,[
-        ['开一段新会话',() => ctx.openAgent(id),{ disabled:!on }],
-        first ? ['换一位来管案头',() => chooseSteward()] : ['请它来管案头',() => handOver(id),{ disabled:!on }],
-        ...(id === 'longe' ? [] : [['看它的名片',() => ctx.openApp(app),{ disabled:!on }],['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }]]),
-        ['装一个 Agent',() => addAgent().catch(report)],
-        null,['管理…',() => ctx.detail(app)]]),'icon deskMore')
+      const more = button(null,() => menu(more,agentActions(app,id,first)),'icon deskMore')
       more.append(icon('more'))
       more.title = name+'的操作'
       more.setAttribute('aria-label',more.title)
@@ -371,7 +404,7 @@ export function createDeskband(ctx) {
       if (foundHabit) names.append(hint(foundHabit))
     } else {
       const group = node('span',null,'deskAgents')
-      for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
+      for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(app,each,each === id))
       if (group.childElementCount) names.append(group)
       const count = tally(null,true)
       if (count) names.append(count)

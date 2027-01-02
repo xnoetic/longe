@@ -755,11 +755,43 @@ test('ui seed previews by default and writes only three standalone synthetic cas
   const samples = cli(base,['data','seed','ui','--write'],0).result
   t.after(()=>rmSync(samples.directory,{recursive:true,force:true}))
   assert.equal(samples.submitted,false)
-  assert.deepEqual(readdirSync(samples.directory).sort(),['choices.json','invalid.json','loan.json'])
+  assert.deepEqual(readdirSync(samples.directory).sort(),['choices.json','invalid.json','loan.json','readonly.json'])
   const surface = key => JSON.parse(readFileSync(samples[key],'utf8')).ui.createSurface
   assert.equal(surface('loan').dataModel.amount,80)
   assert.equal(samples.copies.kept.amount,85)
   assert.equal(samples.copies.board.amount,90)
   assert.equal(surface('choices').components.at(-1).action.event.name,'choose')
+  assert.equal(surface('readonly').dataModel.total,4280)
   assert.deepEqual(surface('invalid').components[0].children,['missing'])
+})
+
+// M18 (#430): remote-daemon seed, why & doctor diagnostics are read-only / secret-free.
+test('M18 remote-daemon seed previews by default, writes sanitized fixtures, and why/doctor stay read-only', t => {
+  const base = mkdtempSync(join(tmpdir(),'longe-m18-lg-'))
+  t.after(()=>rmSync(base,{recursive:true,force:true}))
+  assert.equal(cli(base,['data','seed','remote-daemon'],0).status,'preview')
+  assert.equal(cli(base,['data','seed','remote-daemon','extra','--write'],2).code,'USAGE')
+  const seeded = cli(base,['data','seed','remote-daemon','--write'],0).result
+  t.after(()=>rmSync(seeded.directory,{recursive:true,force:true}))
+  assert.equal(seeded.started,false)
+  assert.equal(seeded.secretsWritten,false)
+  assert.deepEqual(readdirSync(seeded.directory).sort(),[
+    'host-identity-sample.json',
+    'pairing-paths-sample.json',
+    'remote-devices-sample.json'
+  ])
+  const whyRes = cli(base,['why','remote-daemon'],0)
+  assert.equal(whyRes.status,'ok')
+  assert.equal(whyRes.result.enabled,false)
+  assert.equal(whyRes.result.source,'profile-offline')
+  const docProc = spawnSync('./lg', ['doctor'], {
+    cwd: root,
+    env: { ...process.env, LONGE_DEV_HOME: join(base, 'profile') },
+    encoding: 'utf8',
+    timeout: 15000,
+  })
+  assert.ok(docProc.status === 0 || docProc.status === 3, docProc.stderr)
+  const docRes = JSON.parse(docProc.stdout)
+  assert.ok('remoteDaemon' in docRes.result)
+  assert.equal(docRes.result.remoteDaemon.daemonEnabled, false)
 })

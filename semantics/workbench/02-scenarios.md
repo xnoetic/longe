@@ -467,3 +467,23 @@ S-89、S-90 分别用于单本只读资源与托管工作树，S-95 用于本机
 ### S-106 留下当前值或送到一块白板
 
 用户在回答里调节数值后点「留着」或「送到白板」，选择独立保存在案头或某一块白板。以后两处互不更新。
+
+## F-22 远程工作台直连、有效档位钳制与无头金库
+里程碑：M18
+依赖：F-1, F-2
+
+### S-109 远端查看与操作会话、三游标断线续流与结果未知幂等对账
+
+已配对的 `operator` 设备可浏览设备允许项目内的会话、文件与轨迹，新建/分叉/归档会话、发消息、插话、回答 `ask_user`、停止任务、切模型、管理附件与记忆；`viewer` 设备只读看流，调用任意写/控动词均返 `403 REMOTE_ROLE_FORBIDDEN`；仅本机记忆、无痕会话与未绑定项目会话均不出现且直访返 `403 REMOTE_CONTENT_FORBIDDEN`。客户端断网不取消远程主机任务，重连凭 `(committedSeq, streamEpoch, deltaSeq)` 补齐零漏字、零重复气泡；慢客户端超待发缓冲即断开重连，不阻塞其他订阅者。提交断网进入 `OutcomeUnknown` 先调只读 `lookup`，同内容重发沿用原 `requestId`，改内容须先 `void` 原号，严禁换新号重复扣费。
+
+### S-110 远端回合有效档位钳制、本机改档立即放行与远端确认升档
+
+会话落盘档位即使为 `Full`，上限为 `ask` 的远程 `operator` 发起 `submit`/`steer`/`answer` 或批准计划时，回合进入 `Clamped` 并按 `min(StoredMode, cap)` 执行（多台设备取最严者，派生子任务继承）。主人在本机受信界面选 `acceptEdits` 或 `full`（含 `Clamped` 下同档重选并核对 `seq`）即转 `Released` 立即放行新档位覆盖的待审项，切换前列出待放行项与来源设备；下一条远端指令到来重新进入 `Clamped`。上限允许时，远端带 `confirmed: true` 与 `expectedSeq` 可切到 `acceptEdits` 或 `full`（超过上限或缺确认均拒）；吊销来源设备时作废其排队消息、停止其最近介入的回合，待审项转 `Superseded(DeviceRevoked)` 且此后本机改档不得放行。
+
+### S-111 远端绑定摘要逐次审批、双设备并发仲裁与双账本审计
+
+远程 `operator` 通过独立输入类型提交绑定 `(requestId, sessionId, taskId, decisionId, expectedKind, expectedSeq, payloadSha256)` 的批准，仅可批准封闭表内的 `fileWrite`、`fileCreate`、`command`、`projectPlan`、`projectPlanAmend` 与仅限本次的联网（单次沙箱放宽与命令转后台仅限 `maxMode=full` 设备），且可拒绝任意待审项避免任务卡死；对无法接入逐次确认卡的 M7 外部本机 CLI 执行者发起写请求返 `403 REMOTE_EXECUTOR_RESTRICTED`。双设备或本机并发点批准以 `Pending` 为前态原子 CAS，首写者胜出并广播 `decisionResolved`，底层写入或命令至多执行 1 次；批准/拒绝同步写入会话 `Journal` 与 `RearviewLedger` 设备归属记录。
+
+### S-112 无桌面 Linux 信封加密盲金库、命令沙箱拒读与 R-8 红线
+
+在无桌面钥匙串的 Linux 服务器上显式初始化信封加密盲金库，所有密钥调用点经同一工厂走 `HeadlessEnvelopeSecretStore`，`secret-tool` 调用数为 `0`；主密钥文件经严格权限与非符号链接校验，严禁环境变量、`.env` 或命令行参数传模型 API Key。D-115 命令沙箱扩展拒读规则，阻止项目命令读取主密钥、`vault-v1/`、`owner.key` 与 `$CREDENTIALS_DIRECTORY`（并剥离子进程该环境变量），防止沙箱内命令窃密或自行配对；本机/远端「完全访问」、放宽沙箱与外部 Agent 的剩余风险在界面与帮助中明示。

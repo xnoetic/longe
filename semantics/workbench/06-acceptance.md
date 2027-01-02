@@ -326,3 +326,14 @@ R-2、R-3、R-6、R-7 的模型从上述输入独立推导决定。R-3、R-12 �
 ## 界面副本
 
 S-106、R-72。只有已完成回答的合格界面旁出现两个按钮。切换会话、旧页面迟到、模型自造同名按钮都不能代替用户实际选择。两次操作的结果独立。
+
+## 远程直连工作台、有效档位钳制与无头金库（F-22，D-141）
+
+| 场景 | 规则 | 输入或故障 | 可观察结果 |
+| --- | --- | --- | --- |
+| S-109 | R-73 | `operator` 列项目、建会话、流式问答、插话、答 `ask_user`、停止；`viewer` 调任一写/控/审批动词；访问未授权项目、无痕会话、未绑定项目会话与仅本机记忆 | `operator` 正常走通；`viewer` 一律返 `403 REMOTE_ROLE_FORBIDDEN` 且状态零变更；越界项目返 `403 REMOTE_WORKSPACE_FORBIDDEN`；排除内容列表不出现且直访返 `403 REMOTE_CONTENT_FORBIDDEN`；只读查询零写日志与零模型调用 |
+| S-109 | R-73 | 流输出中途断 WebSocket；提交已落盘但响应丢失；`lookup` 查无后旧请求迟到；慢客户端停读；禁用 WS 改走 `/remote/v1/events` | 断网不取消任务，重连按三游标补齐零漏字、零重复气泡；`lookup` 找回原运行，模型调用严格为 `1`；同号重发仍只调 `1` 次，`void` 后旧请求不受理；慢客户端超限断开重连不阻塞他人；HTTPS 事件流结果一致 |
+| S-110 | R-74 | 本机已为 `full` 的会话由上限 `ask` 的远程 `operator` 发消息；主人随后在本机再选一次 `full`；主人打开切档面板后又来新远端指令；放开后远端再插话；吊销来源设备后再在本机改 `full` | 原本已是 `full` 不自动放行，未经批准写盘与命令数为 `0`；本机再选 `full` 立即放行且仅执行 `1` 次并记日志；交错新远端指令旧放开返 `STALE` 零执行；远端再插话重新钳制；吊销设备后其待审项转 `Superseded(DeviceRevoked)`，本机改 `full` 执行数为 `0` |
+| S-110 | R-74 | 上限为 `full` 的设备带 `confirmed: true` 与 `expectedSeq` 切到 `full`；缺 `confirmed` 或序号过期切档；上限为 `ask` 或账本缺失 `maxMode` 时切 `full` | 首项切档成功、待审项执行 `1` 次；缺确认返 `400 REMOTE_CONFIRMATION_REQUIRED`；超上限或缺失字段按 `ask` 返 `403 REMOTE_CAPABILITY_FORBIDDEN`；本机调低上限立即重新待审 |
+| S-111 | R-75 | `operator` 提交合法绑定批准；篡改 `payloadSha256` 或 `expectedSeq` 过期；缺绑定字段；上限低于 `full` 夹带 `mode: "full"` 或批准越界沙箱放宽；远端批准整段会话联网 vs 拒绝同一项；两台 `operator` 并发点批准同一命令；远端向 M7 外部 CLI 发起写入 | 合法批准真实执行且 `applied=true`、双账本记设备归属；篡改/过期返 `409 STALE_DECISION`；缺字段返 `400 REMOTE_CONFIRMATION_REQUIRED`；超限夹带与整段会话联网返 `403 REMOTE_CAPABILITY_FORBIDDEN`；越界放宽返 `403 REMOTE_SANDBOX_RELAX_FORBIDDEN`；拒绝整段会话联网成功且任务不卡死；并发批准进程启动次数严格 `== 1`；M7 外部 CLI 写返 `403 REMOTE_EXECUTOR_RESTRICTED` |
+| S-112 | R-76、R-8 | 无桌面环境下初始化信封金库并经 `stdin` 录入密钥；尝试 `0644` 或符号链接主密钥文件、环境变量或命令行参数传 API Key；沙箱内项目命令读主密钥/`vault-v1/`/`owner.key`/`$CREDENTIALS_DIRECTORY` 或执行 `longe daemon pair` | 无头初始化、录密、重启恢复全部成功且 `secret-tool` 调用数为 `0`；弱权限/软链主密钥与环境变量/参数密钥一律拒收，日志与终端输出密钥原文出现次数为 `0`；沙箱内读取凭据与发起配对全部失败 |

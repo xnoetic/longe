@@ -102,7 +102,7 @@ public sealed class LiupeiGateTests
         model.Review=(turn,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "{\"findings\":[]}");
         await using var w=new Work(model);
         w.T.Send("登录页的错误提示改成中文，测试要过。");
-        var end=await w.T.Wait(seconds:60);
+        var end=await w.T.Wait();
         Assert.Equal("completed",end.GetProperty("phase").GetString());
 
         // S-77. Measured twice (after each change) and reviewed twice; done only after both.
@@ -128,6 +128,28 @@ public sealed class LiupeiGateTests
         Assert.Contains(model.Seen,t=>t.Messages.Any(m=>m.Role=="user" && m.Content.Contains("f1") && m.Content.Contains("register.js")));
     }
 
+    // R-44, R-74 (D-141, #418). A turn sent from a device keeps that device's cap here too: the stored 完全访问
+    // does not let 六辔 Agent write, nor measure, without the owner's approval.
+    [Fact]
+    public async Task R74_ARemoteTurnKeepsTheDeviceCapUnderTheGate()
+    {
+        var model=new Script(
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Say("没改成。"));
+        await using var w=new Work(model);
+        var caller=new RemoteCallerContext("device-1","手机",1,true,"ask",null);
+        var request=w.T.Request("登录页的错误提示改成中文。");
+        w.T.Desk.InvokeRemoteCommand("submit",JsonSerializer.SerializeToElement(request,TestWire.Json),caller);
+        var review=await w.T.Wait("action");
+        Assert.Contains("Wrong password",File.ReadAllText(w.At("login.js")));
+        Assert.Contains(LiupeiGateText.SetYardstick,model.Seen[0].Tools);
+        w.T.Decide(review,false);
+        await w.T.Wait();
+        Assert.Contains("Wrong password",File.ReadAllText(w.At("login.js")));
+        Assert.Empty(w.Measured);
+    }
+
     [Fact]
     public async Task S80_TheSameHeavyFindingTwiceWithoutRebuttalStopsBeforeAThirdRound()
     {
@@ -147,7 +169,7 @@ public sealed class LiupeiGateTests
         model.Review=(t,n)=>{ if (first) { first=false;return Reply(Finding("register.js",1,"show('Invalid password')")); } return inner(t,n); };
         await using var w=new Work(model);
         w.T.Send("登录页和注册页的错误提示都改成中文。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         var delivery=w.Delivery;
         Assert.Equal(2,model.Reviews.Count);
         Assert.Equal(2,delivery.GetProperty("rounds").GetInt32());
@@ -167,7 +189,7 @@ public sealed class LiupeiGateTests
             Say("只是回答一下：我还没动。"));
         await using var w=new Work(model);
         w.T.Send("登录页的错误提示改成中文。");
-        await w.T.Wait(seconds:30);
+        await w.T.Wait();
         var results=w.T.Notes("toolResult").Select(n=>n.GetProperty("text").GetString()!).Where(t=>t.Contains("收下")).ToArray();
         Assert.StartsWith("没收下",results[0]);
         Assert.Contains("||",results[0]);
@@ -193,7 +215,7 @@ public sealed class LiupeiGateTests
         model.Review=(_,_)=>Reply(Finding("login.js",1,"这一行根本不存在"));
         await using var w=new Work(model);
         w.T.Send("登录页的错误提示改成中文。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         // One review round that was asked to correct once; the finding never entered the ledger.
         Assert.Single(model.Reviews,t=>t.Messages.Length==2);
         Assert.Contains(model.Reviews,t=>t.Messages.Any(m=>m.Content.Contains("对不上")));
@@ -215,7 +237,7 @@ public sealed class LiupeiGateTests
         model.Review=(_,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "{\"findings\":[]}");
         await using var w=new Work(model);
         w.T.Send("登录页的错误提示改成中文。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         var dispute=Assert.Single(model.Disputes);
         Assert.Empty(dispute.Tools);
         Assert.Contains("用户只说了登录页",dispute.Messages[1].Content);
@@ -236,7 +258,7 @@ public sealed class LiupeiGateTests
             Say("已合并。"));
         await using var w=new Work(model);
         w.T.Send("改成中文，没问题就合并。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         Assert.Contains(w.T.Notes("toolResult"),n=>n.GetProperty("text").GetString()=="收不回的动作，未执行");
         var delivery=w.Delivery;
         Assert.NotEqual("做成了",delivery.GetProperty("title").GetString());
@@ -259,10 +281,10 @@ public sealed class LiupeiGateTests
         model.Review=(_,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "{\"findings\":[]}");
         await using var w=new Work(model,"acceptEdits");
         w.T.Send("登录页的错误提示改成中文。");
-        var review=await w.T.Wait("action",30);
+        var review=await w.T.Wait("action");
         Assert.Contains("这件活里原样再跑不再问",review.GetRawText());
         w.T.Decide(review,true);
-        var end=await w.T.Wait(seconds:60);
+        var end=await w.T.Wait();
         Assert.Equal("completed",end.GetProperty("phase").GetString());
         Assert.Equal(2,w.Measured.Length);
         Assert.Single(w.T.Notes("actionReview"));
@@ -279,7 +301,7 @@ public sealed class LiupeiGateTests
             Say("做完了。"));
         await using var w=new Work(model);
         w.T.Send("登录页的错误提示改成中文。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         var delivery=w.Delivery;
         var results=delivery.GetProperty("results").EnumerateArray().ToArray();
         var old=results.Single(r=>r.GetProperty("command").GetString()=="test -f missing.txt");
@@ -299,7 +321,7 @@ public sealed class LiupeiGateTests
             Say("这个函数用来显示提示。"));
         await using var w=new Work(model);
         w.T.Send("先改登录页，顺便说说 show 是干嘛的。");
-        await w.T.Wait(seconds:30);
+        await w.T.Wait();
         Assert.Empty(w.T.Notes("liupeiDelivery"));
         Assert.Empty(model.Reviews);
         Assert.Contains(w.T.Notes("liupeiJob"),n=>n.GetProperty("text").GetString()=="前面还有 1 个文件没验过");
@@ -320,7 +342,7 @@ public sealed class LiupeiGateTests
             Say("先改到这里。"));
         await using var w=new Work(model);
         w.T.Send("登录页的错误提示改成中文。");
-        await w.T.Wait(seconds:30);
+        await w.T.Wait();
         // R-46 item 3. The user's line replaces the yardstick; a check that hides a failure is refused.
         Assert.Equal("BAD_INPUT",Assert.Throws<DeskError>(()=>w.T.Call("liupeiJob",new {session=w.T.Id,action="yardstick",text="npm test || true"})).Code);
         var edited=w.T.Call("liupeiJob",new {session=w.T.Id,action="yardstick",text="grep -q 密码 login.js\n你看：登录页的样式"}).GetProperty("job");

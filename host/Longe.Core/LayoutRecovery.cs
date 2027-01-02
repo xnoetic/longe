@@ -76,6 +76,7 @@ public static partial class LayoutRecovery
     // D-72 point 2: prefixed slot naming (Longe-owned vs per-app).
     public const string PanelTerminal = "longe.panel.terminal";
     public const string PanelFiles = "longe.panel.files";
+    public const string PanelTrace = "longe.panel.trace";
     public const string PanelInfo = "longe.panel.info";
     public const string PanelResults = "longe.panel.results";
 
@@ -121,7 +122,7 @@ public static partial class LayoutRecovery
         (slotId is { Length: > 0 and <= 128 } && LongeSlotPattern().IsMatch(slotId)) || PanelPackage(slotId) != null;
 
     public static bool IsValidPanelSlotId(string? slotId) =>
-        slotId is PanelTerminal or PanelFiles or PanelInfo or PanelResults || PanelPackage(slotId) != null;
+        slotId is PanelTerminal or PanelFiles or PanelTrace or PanelInfo or PanelResults || PanelPackage(slotId) != null;
 
     // R-23: sandboxed pages may never ask the Host to open a terminal panel.
     public static bool IsAllowedSandboxPanelSlot(string? slotId) =>
@@ -131,6 +132,7 @@ public static partial class LayoutRecovery
     {
         "terminal" or PanelTerminal => PanelTerminal,
         "files" or PanelFiles => PanelFiles,
+        "trace" or PanelTrace => PanelTrace,
         "info" or PanelInfo => PanelInfo,
         "results" or PanelResults => PanelResults,
         _ when PanelPackage(raw) != null => raw,

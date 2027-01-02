@@ -1,14 +1,38 @@
-// S-2, S-9, S-11, S-17. Append messages once. Polls and streaming do not
+// S-2, S-9, S-11, S-17, D-142 (#459). Append messages once. Polls and streaming do not
 // replace the transcript, steal a text selection, or reset expanded evidence.
-function goMessage(seq,focus=true){
-  const target=$('event-'+seq)
+let linkedPulseTimer=0,linkedPulseTarget=null
+function pulseLinkedMessage(target){
+  if(linkedPulseTimer){clearTimeout(linkedPulseTimer);linkedPulseTimer=0}
+  if(linkedPulseTarget&&linkedPulseTarget!==target)linkedPulseTarget.classList.remove('traceLinked')
+  linkedPulseTarget=target
+  target.classList.add('traceLinked')
+  linkedPulseTimer=setTimeout(()=>{
+    target.classList.remove('traceLinked')
+    if(linkedPulseTarget===target)linkedPulseTarget=null
+    linkedPulseTimer=0
+  },1600)
+}
+// `seq` is one record, or several in order of preference. The first one the transcript shows wins.
+const shownMessage=seq=>[seq].flat().map(n=>$('event-'+n)).find(Boolean)
+function scrollMessageTo(seq){
+  const target=shownMessage(seq)
   if(!target)return
-  if(view!=='chat')showView('chat',false)
+  pinned=false
+  const fold=target.closest('.retries')
+  if(fold){fold.hidden=false;fold.open=true}
+  target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})
+  pulseLinkedMessage(target)
+  $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
+}
+function goMessage(seq,focus=true){
+  const target=shownMessage(seq)
+  if(!target)return
   pinned=false
   const fold=target.closest('.retries')
   if(fold){fold.hidden=false;fold.open=true}
   if(focus)target.focus({preventScroll:true})
   target.scrollIntoView({block:'start'})
+  pulseLinkedMessage(target)
   $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 }
 // R-9, S-14. Failed attempts that follow each other in a turn share one closed line. A reply that was cut off
@@ -1106,7 +1130,7 @@ function renderTurns(){
   }
   renderColdReviews()
   const jump=$('jump')
-  jump.hidden=view!=='chat'||turns.length<2
+  jump.hidden=turns.length<2
   if(jump.childElementCount!==turns.length){
     jump.replaceChildren(...turns.map(t=>{
       const b=button('跳转到第 '+t.number+' 轮',()=>goMessage(t.seq))

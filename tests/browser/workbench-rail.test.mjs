@@ -13,7 +13,7 @@ import {
   output, appName, chrome, app, row, dialog, models, access, centre, sheet,
   clickBackdrop, openHostView, pick, choose, button, fullTexts, shot, hash,
   managed, reinstall, openEmbeddedLesson, startPracticeFromSettings, setTheme,
-  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
+  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, drafted, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
 import { solarTerm } from '../../web/season.js'
@@ -232,7 +232,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await paper(),'1')
   const frame=await page.locator('#surface iframe').elementHandle()
   const geometry=()=>page.evaluate(()=>[
-    ...['rail','workbar','barBrand','arrange','openApps'].map(id=>document.getElementById(id)),
+    ...['rail','workbar','barBrand','arrange'].map(id=>document.getElementById(id)),
     ...document.querySelectorAll('#opened .place')
   ].map(el=>{
     const rect=el.getBoundingClientRect()
@@ -244,16 +244,23 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.deepEqual(await geometry(),before)
   assert.equal(await frame.isVisible(),false)
   assert.equal(await rail.evaluate(r=>r.offsetWidth),280)
-  // With the two panes on the same side the separator belongs in the
-  // gap. On opposite sides, the outer edges line up with the toolbar.
+  // D-124. Opening side-by-side from management opens the available app directly (or via menu if >1).
   await page.locator('#toggleSide').click()
-  const sideEdges=()=>page.evaluate(()=>{
-    const rect=id=>document.getElementById(id).getBoundingClientRect()
-    const bar=rect('workbar'),head=rect('sideHead'),choices=rect('sideChoices')
-    const rail=rect('rail'),grip=rect('navGrip')
-    return {aligned:head.left===choices.left && head.width===choices.width,
-      right:bar.right-head.right,gap:head.left-rail.right,grip:grip.x+grip.width/2-rail.right}
-  })
+  if (await page.locator('.uiMenu:popover-open').isVisible().catch(()=>false)) {
+    await page.locator('.uiMenu:popover-open').getByRole('menuitem',{name:'Agent 工作台',exact:true}).click()
+  }
+  await page.locator('#sideHead').waitFor()
+  const sideEdges=async()=>{
+    await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming?.().iterations===1).map(a=>a.finished)))
+    return page.evaluate(()=>{
+      const rect=id=>document.getElementById(id).getBoundingClientRect()
+      const pane=document.querySelector('.appPane[data-slot="side"]:not([hidden])').getBoundingClientRect()
+      const bar=rect('workbar'),head=rect('sideHead')
+      const rail=rect('rail'),grip=rect('navGrip')
+      return {aligned:head.left===pane.left && head.width===pane.width,
+        right:bar.right-head.right,gap:head.left-rail.right,grip:grip.x+grip.width/2-rail.right}
+    })
+  }
   const moveSide=async dock=>{
     await page.locator('#arrange').click()
     await page.locator('#sidePosition [data-dock='+dock+']').click()
@@ -332,6 +339,139 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await rail.waitFor()
   await page.keyboard.press('Escape')
   await rail.waitFor({state:'hidden'})
+  // D-124. Narrow bar keeps top-left #barBrand reachable with no duplicate #openApps.
+  assert.equal(await page.locator('#openApps').count(),0)
+  assert.equal(await page.locator('#barBrand').isVisible(),true)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+test('D-124 / resize and switch split panes without covering the composer or losing a page',async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  await page.setViewportSize({width:1440,height:900})
+  await desk.locator('#input').fill('保留这一段')
+  const split=page.locator('#toggleSide[aria-haspopup=menu]')
+  const openSide=async()=>{
+    await split.click()
+    await page.getByRole('menuitem',{name:'技能',exact:true}).click()
+    await page.locator('#sideHead').waitFor()
+  }
+  // D-124. Let a later choice win even while a document is still opening in the Host.
+  const opening = new URL('/api/open/*',page.url()).href
+  async function delayOpen(start,chooseInstead) {
+    const pending = Promise.withResolvers()
+    await page.route(opening,async route=>{
+      await pending.promise
+      await route.continue()
+    },{times:1})
+    const requested = page.waitForRequest(opening)
+    try {
+      await start()
+      await requested
+      await chooseInstead()
+    } finally { pending.resolve() }
+    const response = await (await requested).response()
+    assert.equal(response.status(),200)
+    await response.finished()
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+  }
+  await delayOpen(async()=>{
+    await split.click()
+    await page.getByRole('menuitem',{name:'技能',exact:true}).click()
+  },()=>page.locator('#openProjectPanel').click())
+  assert.ok(await page.locator('#projectPanel').isVisible(),'opening a document late displaced the project panel')
+  assert.equal(await page.locator('#sideHead').isVisible(),false)
+  await openSide()
+  // At 1440px (280 nav + 560 side -> 600 main < 640, preserving D-37 landscape >= 600px), opening side auto-collapses project panel.
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  assert.equal(Number(await page.locator('#sideGrip').getAttribute('aria-valuenow')),560)
+  // Re-opening project panel at 1440px auto-exits side-by-side while keeping the side app tab mounted.
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#projectPanel').waitFor()
+  assert.equal(await page.locator('#sideHead').isVisible(),false)
+  assert.ok(await page.locator('#opened .place').count()>=2)
+  // At 1920px (280 nav + 820 side -> 820 main >= 640), both coexist cleanly with zero overlap.
+  await page.setViewportSize({width:1920,height:900})
+  await openSide()
+  assert.equal(await page.locator('#projectPanel').isVisible(),true)
+  assert.equal(await page.locator('#sideHead').isVisible(),true)
+  const boxes=await page.evaluate(()=>{
+    const r=el=>el.getBoundingClientRect()
+    return {
+      main:r(document.querySelector('.appPane[data-slot="main"]:not([hidden])')),
+      panel:r(document.getElementById('projectPanel')),
+      side:r(document.querySelector('.appPane[data-slot="side"]:not([hidden])'))
+    }
+  })
+  assert.ok(boxes.main.width>=320 && boxes.panel.width>=296,JSON.stringify(boxes))
+  assert.ok(boxes.main.right<=boxes.panel.left+1 && boxes.panel.right<=boxes.side.left+1,JSON.stringify(boxes))
+  // A-35 / D-124. The last pixel that fits keeps both panes. Shrinking must not cover the composer.
+  const resize = async width => {
+    await page.setViewportSize({width,height:900})
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+  }
+  const sideWidth = () => page.locator('#sideHead').evaluate(el=>el.offsetWidth)
+  const sideFrame = await page.locator('.appPane[data-slot=side] iframe').elementHandle()
+  // A late response from 更换 must yield to the user's subsequent tab selection.
+  await delayOpen(async()=>{
+    await page.locator('#pickSide').click()
+    await page.getByRole('menuitem',{name:'笔记',exact:true}).click()
+  },()=>page.locator('#opened .inSide .placeName').click())
+  await resize(1560)
+  assert.ok(await page.locator('#projectPanel').isVisible())
+  await resize(1559)
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  assert.ok(await sideFrame.isVisible())
+  // A project panel hidden behind management must not reappear over the split on return.
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#barBrand').click()
+  await page.locator('#library').waitFor()
+  await openSide()
+  await page.locator('#opened .placeName').filter({hasText:appName}).click()
+  assert.equal(await desk.locator('#input').inputValue(),'保留这一段')
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  assert.ok(await sideFrame.isVisible())
+  await resize(1183)
+  const beforeResize = await sideWidth()
+  assert.ok(await page.locator('#sideTitle .truncate').evaluate(el=>el.scrollWidth<=el.clientWidth),'short side title clipped')
+  await resize(1184)
+  assert.ok(Math.abs(await sideWidth()-beforeResize)<=1,'one pixel must not move a whole pane')
+  await resize(3840)
+  const grip = page.locator('#sideGrip')
+  const saveWidth = async (match,act) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/api/preferences') && r.request().method()==='POST' && match(r.request().postDataJSON())),
+      act()
+    ])
+    assert.equal(response.status(),200)
+  }
+  await saveWidth(p=>p.layoutSideWidth!=null,()=>grip.press('End'))
+  assert.equal(await sideWidth(),2400)
+  await saveWidth(p=>p.clearLayoutSideWidth,()=>grip.dblclick())
+  assert.equal(await sideWidth(),1780)
+  await resize(390)
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#projectPanel').waitFor()
+  assert.equal(await page.locator('#sideHead').isVisible(),false)
+  assert.ok(await sideFrame.evaluate(f=>f.isConnected))
+  await page.locator('#collapseProjectPanel').click()
+  // An empty notification area must not intercept the Longe button on a narrow bar.
+  await page.locator('#barBrand').click()
+  await page.locator('#library').waitFor()
+  // Layout stress only. Populate the two notices without enabling remote access or adding a reminder.
+  for (const width of [320,390,760]) {
+    await resize(width)
+    const clipped = await page.evaluate(()=>{
+      const id = key=>document.getElementById(key)
+      id('calendarAlertText').textContent='今日提醒 99 · 待收 99'
+      id('calendarAlert').hidden=id('remoteBadge').hidden=false
+      return ['barBrand','toggleSide','arrange','calendarAlert','remoteBadge'].filter(key=>{
+        const el=id(key),r=el.getBoundingClientRect()
+        return r.left<0 || r.right>innerWidth || !el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+      })
+    })
+    assert.deepEqual(clipped,[],width+'px toolbar')
+  }
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -482,7 +622,7 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   await finish()
   assert.equal(await focused(),'甲的交接安排')
   // Opening a conversation from the rail with the keyboard while viewing management stays in the rail.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await two.tab('甲的交接安排')
   await page.keyboard.press('Enter')
@@ -527,7 +667,7 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   await finish()
   assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
   // Narrow window + management -> opening from the keyboard drawer also lands on #toggleNav.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await page.locator('#toggleNav').press('Enter')
   await two.tab('乙要分步整理')
@@ -537,6 +677,73 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   await finish()
   await desk.locator('#ask .askRow').first().waitFor()
   assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-27, D-33. The rail belongs to the Host and stays clickable while the page is still busy with the last request.
+test('D-33 / the rail keeps to the conversation being opened, and a click right after an archive is not lost',
+  {timeout:180000},async t=>{
+  const {page,desk,rail,target,menu,settled,errors,outside}=await twoConversations(t,'乙要慢慢整理')
+  const id=name=>target(name).locator('.session').getAttribute('data-session')
+  const [from,to]=[await id('乙要慢慢整理'),await id('甲的交接安排')]
+  // 乙 is running, so the page asks for its progress all the time. An answer about 乙 that comes in after 甲 has been
+  // read would move the mark back to 乙.
+  let asked=false,slow=false,written=false,ask,show,late,again,early,free
+  const asking=new Promise(resolve=>{ask=resolve}),reading=new Promise(resolve=>{show=resolve})
+  const progress=new Promise(resolve=>{late=resolve}),outdated=new Promise(resolve=>{free=resolve})
+  await page.route(url=>url.pathname==='/api/service',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='snapshot'&&input.session===to&&!asked){asked=true;ask();await reading}
+    else if(operation==='snapshot'&&input.session===from&&asked)await progress
+    if(operation==='list'&&early){
+      const read=early
+      early=null
+      const response=await route.fetch()
+      read()
+      await outdated
+      return route.fulfill({response})
+    }
+    if(operation==='organize')written=true
+    else if(operation==='list'&&written){written=false;again()}
+    if(slow&&['list','snapshot'].includes(operation))await new Promise(resolve=>setTimeout(resolve,700))
+    await route.fallback()
+  })
+  await target('甲的交接安排').locator('.session').click()
+  await asking
+  await page.waitForTimeout(700)
+  show()
+  const mark=rail.locator('[aria-current=page]')
+  await mark.filter({hasText:'甲的交接安排'}).waitFor()
+  late()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  assert.match(await mark.innerText(),/甲的交接安排/)
+  // Archiving the open conversation moves on to another one. What is clicked meanwhile comes first: after the row has
+  // gone, while the page is on its way, and before that, while the list is still being read again.
+  const startAnew=async(name,gone)=>{
+    slow=true
+    const reread=new Promise(resolve=>{again=resolve})
+    await target(name).locator('.rowMenu').press('Enter')
+    await menu.getByRole('menuitem',{name:'归档',exact:true}).click()
+    await reread
+    if(gone)await target(name).waitFor({state:'hidden'})
+    await page.locator('#newSession').click()
+    await rail.locator('.blankSession[aria-current=page]').waitFor()
+    await desk.locator('#title').filter({hasText:'新会话'}).waitFor({state:'attached'})
+    slow=false
+  }
+  // The list is read again and again while 乙 runs. One that was read before the archive and comes in after it must not
+  // bring 甲 back.
+  await new Promise(resolve=>{early=resolve})
+  await startAnew('甲的交接安排',true)
+  free()
+  await page.waitForTimeout(500)
+  assert.equal(await target('甲的交接安排').count(),0)
+  await say(page,'丙的核对清单')
+  // Wait for the turn's boundary to reach the rail before opening the row menu, or the late list update closes it.
+  await desk.locator('#stop').waitFor({state:'hidden'})
+  await settled()
+  await target('丙的核对清单').waitFor()
+  await startAnew('丙的核对清单',false)
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -733,7 +940,7 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   assert.equal(await input.inputValue(),'')
   await start.click()
   await rail.locator('.chatHead.currentProject').waitFor()
-  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  await drafted(input,'先放在这里的草稿')
   // S-54. An attachment moves with the text, content included.
   const note=desk.locator('#fileRail .file:not(.adding)')
   await input.evaluate(el=>{
@@ -752,7 +959,7 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   await page.keyboard.press('Escape')
   await start.click()
   await rail.locator('.chatHead.currentProject').waitFor()
-  assert.equal(await input.inputValue(),'')
+  await drafted(input,'')
   assert.equal(await note.count(),0)
   assert.equal(await list.count(),0)
   // An unsent draft is not a search result.

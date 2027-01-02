@@ -363,4 +363,57 @@ internal static class DesktopOperationPolicy
         mappedOperation = resolved.Value;
         return true;
     }
+
+    /// <summary>
+    /// M18 (D-141, Workbench R-73..R-75, #426): Explicit default-deny operation mapping for remote direct callers.
+    /// Includes <c>void</c> in the remote whitelist; strictly excludes host-only verbs (picker, project, providers,
+    /// credential, connection, webSettings, editor, background, suggest, etc.).
+    /// </summary>
+    internal static bool TryMapRemote(
+        string operation,
+        bool isOperator,
+        out OperationActorKind actor,
+        out AgentOperationKind mappedOperation)
+    {
+        actor = isOperator ? OperationActorKind.RemoteOperator : OperationActorKind.RemoteViewer;
+        AgentOperationKind? resolved = operation switch
+        {
+            // Pure-read query allowlist (9 verbs)
+            "list" => AgentOperationKind.SessionList,
+            "snapshot" => AgentOperationKind.SessionRead,
+            "lookup" => AgentOperationKind.SessionRead,
+            "search" => AgentOperationKind.SessionSearch,
+            "files" => AgentOperationKind.SessionRead,
+            "attachment" => AgentOperationKind.AttachmentRead,
+            "materialCard" => AgentOperationKind.SessionRead,
+            "memoryList" => AgentOperationKind.MemoryList,
+            "output" => AgentOperationKind.SessionRead,
+
+            // Operator command allowlist (17 verbs + decide for #427)
+            "create" => AgentOperationKind.SessionCreate,
+            "fork" => AgentOperationKind.SessionFork,
+            "organize" => AgentOperationKind.SessionArchive,
+            "draft" => AgentOperationKind.SessionSaveDraft,
+            "attach" => AgentOperationKind.AttachmentUpload,
+            "detach" => AgentOperationKind.AttachmentErase,
+            "erase" => AgentOperationKind.AttachmentErase,
+            "submit" or "void" or "steer" => AgentOperationKind.SessionSubmitTurn,
+            "stop" => AgentOperationKind.SessionStop,
+            "answer" => AgentOperationKind.InterviewAnswer,
+            "route" => AgentOperationKind.SelectLogicalModelAlias,
+            "access" => AgentOperationKind.DecisionApproveOrReject,
+            "compress" => AgentOperationKind.SessionSubmitTurn,
+            "memorySave" => AgentOperationKind.MemoryWrite,
+            "memoryDelete" => AgentOperationKind.MemoryDelete,
+            "decide" => AgentOperationKind.DecisionApproveOrReject,
+            _ => null
+        };
+        if (resolved is null)
+        {
+            mappedOperation = default;
+            return false;
+        }
+        mappedOperation = resolved.Value;
+        return true;
+    }
 }

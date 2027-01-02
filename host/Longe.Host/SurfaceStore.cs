@@ -4,13 +4,15 @@ using Longe.Core;
 
 namespace Longe.Host;
 
-internal sealed record KeptSurface(string Id, string Title, long Revision, string Ui, string RequestId)
+internal sealed record KeptSurface(
+    string Id, string Title, long Revision, string Ui, string RequestId,
+    int OpenCount = 0, bool PromptDismissed = false)
 {
     internal SurfaceSummary Summary() => new(Id, Title, Revision);
 }
 internal sealed record KeptSurfaces(int Schema, KeptSurface[] Items);
 
-// R-104, A-193..A-195. The app model, credentials and source session are not part of a desk copy.
+// R-104, R-111, A-193..A-195, A-204..A-206. The app model, credentials and source session are not part of a desk copy.
 // The Host holds the exclusive profile lease; this gate orders windows within that one writer.
 internal sealed class SurfaceStore(string home, StorageHealth health)
 {
@@ -23,9 +25,11 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
     internal static bool ValidTitle(string? title) => !string.IsNullOrWhiteSpace(title) && !title.Any(char.IsControl) &&
         title.EnumerateRunes().Count() <= 60;
 
+    internal bool Writable => !health.Snapshot.AdmissionPaused;
+
     internal void RequireWrite(bool confirmed, bool board = false, bool selected = false)
     {
-        if (!SurfaceCopyPolicy.Allowed(true, confirmed, !health.Snapshot.AdmissionPaused, board, selected))
+        if (!SurfaceCopyPolicy.Allowed(true, confirmed, Writable, board, selected))
         {
             if (!confirmed) throw new HostError("CONFIRM_REQUIRED");
             if (board && !selected) throw new HostError("BAD_INPUT",400);
@@ -47,7 +51,8 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
             {
                 if (item == null || !Guid.TryParseExact(item.Id,"N",out _) || !ids.Add(item.Id) ||
                     !ValidTitle(item.Title) || !ValidRequestId(item.RequestId) || !requests.Add(item.RequestId) ||
-                    item.Revision is <= 0 or >= 9007199254740991L || item.Ui == null) throw new HostError("READ_ONLY");
+                    item.Revision is <= 0 or >= 9007199254740991L || item.OpenCount < 0 || item.Ui == null)
+                    throw new HostError("READ_ONLY");
                 using var doc = JsonDocument.Parse(item.Ui);
                 if (!GeneratedUiValidator.TryValidate(doc.RootElement,out _,out _)) throw new HostError("READ_ONLY");
             }
@@ -74,10 +79,51 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
 
     internal SurfaceDetail Read(string? id)
     {
+        var item = ReadRecord(id);
+        return new(item.Id, item.Title, item.Revision, item.Ui, item.OpenCount,
+            GeneratedUiValidator.HasEditableControls(item.Ui), item.PromptDismissed);
+    }
+
+    internal KeptSurface ReadRecord(string? id)
+    {
+        lock (gate) return Load().FirstOrDefault(x => x.Id == id) ?? throw new HostError("STALE");
+    }
+
+    // R-111. Only explicit opening from the desk list increments OpenCount. Revision stays unchanged
+    // so an open editor in another window is not invalidated merely by reading the same kept item.
+    internal KeptSurface OpenRecord(string? id)
+    {
         lock (gate)
         {
-            var item = Load().FirstOrDefault(x => x.Id == id) ?? throw new HostError("STALE");
-            return new(item.Id,item.Title,item.Revision,item.Ui);
+            var items = Load();
+            var index = Array.FindIndex(items, x => x.Id == id);
+            if (index < 0) throw new HostError("STALE");
+            var item = items[index];
+            if (!Writable) return item;
+            var nextCount = item.OpenCount < int.MaxValue ? item.OpenCount + 1 : item.OpenCount;
+            var updated = item with { OpenCount = nextCount };
+            items[index] = updated;
+            try { Commit(items); return updated; }
+            catch (HostError) { return item; }
+        }
+    }
+
+    internal SurfaceSummary DismissPrompt(SurfaceRequest input)
+    {
+        lock (gate)
+        {
+            RequireWrite(input.Confirmed);
+            var items = Load();
+            var index = Array.FindIndex(items, x => x.Id == input.Id);
+            if (index < 0 || (input.Revision != null && items[index].Revision != input.Revision))
+                throw new HostError("STALE");
+            var item = items[index];
+            if (!item.PromptDismissed)
+            {
+                items[index] = item with { PromptDismissed = true };
+                Commit(items);
+            }
+            return items[index].Summary();
         }
     }
 

@@ -193,6 +193,7 @@ internal sealed partial class CalendarStore
     private readonly string indexPath;
     private readonly string daysDir;
     private readonly string remindersPath;
+    private readonly string vibeConfigPath;
     private readonly string readableJournalPath;
     private readonly string readableRemindersPath;
     private readonly string icsPath;
@@ -205,6 +206,7 @@ internal sealed partial class CalendarStore
         indexPath = Path.Combine(home, "index.json");
         daysDir = Path.Combine(home, "days");
         remindersPath = Path.Combine(home, "reminders.json");
+        vibeConfigPath = Path.Combine(home, "vibe-config.json");
         readableJournalPath = Path.Combine(home, "journal.txt");
         readableRemindersPath = Path.Combine(home, "reminders.txt");
         icsPath = Path.Combine(home, "calendar.ics");
@@ -243,6 +245,8 @@ internal sealed partial class CalendarStore
                 "search" => await SearchOwnAsync(input, stop).ConfigureAwait(false),
                 "rangeDays" => await RangeDaysAsync(input, stop).ConfigureAwait(false),
                 "exportIcs" => await ExportIcsAsync(input, stop).ConfigureAwait(false),
+                "getVibeConfig" => await GetVibeConfigAsync(stop).ConfigureAwait(false),
+                "saveVibeConfig" => await SaveVibeConfigAsync(input, stop).ConfigureAwait(false),
                 _ => throw new InvalidOperationException(request.Operation)
             };
         }

@@ -113,6 +113,7 @@ try
     }
 
     using var endpoint = productionMode ? null : new LocalEndpoint(home);
+    Longe.Agent.DeviceSecretFactory.ConfigureProfileHome(home);
     await using var health = new StorageHealth(home);
     var lifecycle = new HostLifecycleLog(home, storage: health);
     using var lifecycleSignals = HostLifecycleSignals.Attach(lifecycle);
@@ -190,10 +191,29 @@ try
     await using var app = LocalServer.Create(access,port,health,lifecycle);
     var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
     await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);
+    var daemonStore = new RemoteDaemonStore(home, TimeProvider.System, health);
+    services.IsRemoteDeviceRevoked = id =>
+        daemonStore.FindDevice(id) is not { } device || device.ParsedState == RemoteDeviceLedgerState.Revoked;
+    var daemonIdentity = new RemoteHostIdentityManager(home, TimeProvider.System);
+    await using var remoteDaemon = new RemoteDaemonService(
+        daemonStore,
+        daemonIdentity,
+        TimeProvider.System,
+        activeTasksProvider: () =>
+        {
+            var (desk, deskLease) = services.BorrowWorkbenchDesk();
+            using (deskLease) return desk?.ActiveTasks().ToArray() ?? [];
+        },
+        borrowDesk: services.BorrowWorkbenchDesk,
+        rearview: rearview,
+        rotateCliAdminKey: () => access.RotateCliAdminKey());
+    await remoteDaemon.StartIfEnabledAsync();
+    using var remoteBridge = new RemoteClientBridge(home, TimeProvider.System);
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);
     HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview,
-        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk);
+        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk,
+        remoteDaemon: remoteDaemon, remoteBridge: remoteBridge);
 
     if (shellPipe is not null)
     {

@@ -557,6 +557,18 @@ async function selectAgent(nextId){
   }
   selectingAgent=true
   const targetSession=session
+  const revert=()=>{
+    if(session!==targetSession)return
+    preferredAgent=prevId
+    if(state){state.executor=state.agent=prevId}
+    renderAgent()
+    nameModel(state)
+    renderMode()
+    renderSkill()
+    updatePlaceholder()
+    renderPanel()
+    actions()
+  }
   preferredAgent=nextId
   if(state){state.executor=state.agent=nextId}
   renderAgent()
@@ -567,27 +579,30 @@ async function selectAgent(nextId){
   renderPanel()
   actions()
   try{
-    if(targetSession)await editSession('agent',{text:nextId})
+    if(targetSession){
+      // D-40. Typing on while the draft is being saved postpones the choice; it does not take it back.
+      let saved=await editSession('agent',{text:nextId})
+      while(!saved&&(dirty||composing)&&!aborted&&session===targetSession&&!conflict&&!pending&&!spacePaused()&&!state?.readOnly){
+        await new Promise(done=>setTimeout(done,120))
+        if(!aborted&&session===targetSession)saved=await editSession('agent',{text:nextId})
+      }
+      if(!saved&&!aborted)revert()
+    }
     if(targetSession&&isLocalAgent(prevId))await fresh()
     if(!aborted)takeFocus()
   }catch(e){
-    if(session===targetSession){
-      preferredAgent=prevId
-      if(state){state.executor=state.agent=prevId}
-      renderAgent()
-      nameModel(state)
-      renderMode()
-      renderSkill()
-      updatePlaceholder()
-      renderPanel()
-      actions()
-    }
+    revert()
     throw e
   }finally{
     selectingAgent=false
     const wanted=nextAgent
     nextAgent=null
     if(wanted&&session===targetSession)guard(selectAgent)(wanted)
+    // D-40. An autosave can advance the revision that the executor change is based on.
+    // Keep typing available, then resume draft saves and sending after the last choice settles. Another conversation
+    // may be open by now, and its draft was held back just the same.
+    if(!aborted&&dirty)scheduleSave()
+    actions()
   }
 }
 function agentMenu(){

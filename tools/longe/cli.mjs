@@ -50,6 +50,15 @@ import {
   switchRelease,
   syncSource,
 } from './builder.mjs'
+import {
+  confirmInFlightBeforeUpdate,
+  runConnectCommand,
+  runDaemonCommand,
+  runHostManageCommand,
+  runHostsCommand,
+  runModelCommand,
+  runProjectCommand,
+} from './daemon-cli.mjs'
 
 export const EXIT_INCOMPATIBLE_UNRESOLVED = 10
 
@@ -66,6 +75,12 @@ function printHelp(out = process.stdout) {
   longe backup [--to <目录>]     将当前档案完整备份到独立目录
   longe backups                  列出已有档案备份
   longe logs [-n <行数>]         查看常驻服务最近日志
+  longe daemon <子命令>          管理个人远程守护（init|enable|disable|status|pair|confirm|devices|set-device|revoke|disconnect-all|commands|stop-command）
+  longe project <子命令>         管理已授权项目目录（add|list|remove）
+  longe model <子命令>           管理模型提供方密钥（providers|set-key|clear-key，禁命令行明文密钥）
+  longe connect [名称或配对链接] 配对或直连已保存的远程 Longe 主机
+  longe hosts [--json]           查看已配对的远程主机与状态
+  longe host <子命令>            管理远程主机（remove|set-address）
   longe uninstall [--remove-runtime]  卸载常驻服务与 CLI（绝不删除你的档案数据）
 
 常用选项：
@@ -83,9 +98,13 @@ function printHelp(out = process.stdout) {
 export function parseCliArgs(argv) {
   const valueFlags = new Set([
     'from', 'repo', 'branch', 'port', 'bin-dir', 'to', 'on-incompatible', 'lines', 'n', '_source-ready',
+    'master-key', 'listen', 'advertise', 'public-url', 'tls-cert', 'tls-key', 'host-name',
+    'role', 'max-mode', 'workspace', 'key', 'address', 'hfp', 'code', 'tls-mode', 'device-name',
   ])
   const boolFlags = new Set([
     'apps', 'no-open', 'no-start', 'no-service', 'force', 'json', 'remove-runtime', 'help', 'version',
+    'systemd-credential', 'behind-tls-proxy', 'browser-untrusted', 'browser', 'require-confirm',
+    'compromised', 'reject', 'stdin',
   ])
   let command = null
   const opts = {}
@@ -377,6 +396,7 @@ async function cmdInstall(opts) {
   const oldLive = await getHostStatus(cfg.profileHome)
   let oldState = null
   if (oldLive) {
+    await confirmInFlightBeforeUpdate({ profileHome: cfg.profileHome, force: Boolean(opts.force) })
     try {
       const session = await connectHost(cfg.profileHome)
       oldState = await session.api('/api/state')
@@ -590,6 +610,7 @@ async function cmdUpdate(opts) {
 
   let oldState = null
   if (oldLive) {
+    await confirmInFlightBeforeUpdate({ profileHome: cfg.profileHome, force: Boolean(opts.force) })
     try {
       const session = await connectHost(cfg.profileHome)
       oldState = await session.api('/api/state')
@@ -874,9 +895,6 @@ async function cmdUninstall(opts) {
 
 async function main(argv = process.argv.slice(2)) {
   const { command, opts, rest } = parseCliArgs(argv)
-  if (rest.length > 0) {
-    throw new LongeError('USAGE', `多余的参数：${rest.join(' ')}（运行 longe --help 查看用法）`, { exit: 2 })
-  }
   if (opts.help || command === 'help') {
     printHelp()
     return
@@ -886,6 +904,39 @@ async function main(argv = process.argv.slice(2)) {
     const current = readCurrentRelease(installDir)
     process.stdout.write(`longe ${current?.meta?.version || '0.1.0'} (${current?.meta?.shortRevision || 'dev'})\n`)
     return
+  }
+  if (command === 'daemon') {
+    const installDir = resolveInstallDir()
+    const cfg = loadConfig(installDir)
+    return await runDaemonCommand(rest[0], rest.slice(1), opts, { profileHome: cfg.profileHome })
+  }
+  if (command === 'project') {
+    const installDir = resolveInstallDir()
+    const cfg = loadConfig(installDir)
+    return await runProjectCommand(rest[0], rest.slice(1), opts, { profileHome: cfg.profileHome })
+  }
+  if (command === 'model') {
+    const installDir = resolveInstallDir()
+    const cfg = loadConfig(installDir)
+    return await runModelCommand(rest[0], rest.slice(1), opts, { profileHome: cfg.profileHome })
+  }
+  if (command === 'connect') {
+    const installDir = resolveInstallDir()
+    const cfg = loadConfig(installDir)
+    return await runConnectCommand(rest, opts, { profileHome: cfg.profileHome, openUi: openWebUi })
+  }
+  if (command === 'hosts') {
+    const installDir = resolveInstallDir()
+    const cfg = loadConfig(installDir)
+    return await runHostsCommand(opts, { profileHome: cfg.profileHome })
+  }
+  if (command === 'host') {
+    const installDir = resolveInstallDir()
+    const cfg = loadConfig(installDir)
+    return await runHostManageCommand(rest[0], rest.slice(1), opts, { profileHome: cfg.profileHome })
+  }
+  if (rest.length > 0) {
+    throw new LongeError('USAGE', `多余的参数：${rest.join(' ')}（运行 longe --help 查看用法）`, { exit: 2 })
   }
   switch (command) {
     case 'open': return await cmdOpen(opts)

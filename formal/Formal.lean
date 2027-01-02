@@ -80,6 +80,8 @@ import Formal.LibrarySkill
 import Formal.LibrarySkillVectors
 import Formal.RemoteAccess
 import Formal.RemoteAccessVectors
+import Formal.RemoteDaemon
+import Formal.RemoteDaemonVectors
 import Formal.ContextBudget
 import Formal.ContextBudgetVectors
 import Formal.SessionDeletion
@@ -95,7 +97,10 @@ import Formal.WorkbenchModulesVectors
 import Formal.MaterialCard
 import Formal.GeneratedUi
 import Formal.SurfaceCopy
+import Formal.SurfaceApp
 import Formal.ManuscriptTypeset
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublish
 import Formal.ExternalPublishVectors
+import Formal.CapabilityEconomy
+import Formal.CapabilityEconomyVectors

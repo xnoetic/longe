@@ -145,7 +145,9 @@ internal static class LocalServer
                 Version: typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
                 Revision: access.IsProduction ? typeof(LocalServer).Assembly.GetName().Version?.ToString(3) ?? "unversioned"
                     : Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
-                Proof: !access.IsProduction && phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null),
+                Proof: phase == "live" && request.Headers["X-Longe-Client"] == "cli-admin"
+                    ? access.CliAdminProof(request.Headers["X-Longe-Challenge"].ToString())
+                    : !access.IsProduction && phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null),
                 HostJsonContext.Strict.HealthPayload));
         }
         app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new WhoAmIPayload(
@@ -248,6 +250,11 @@ internal static class LocalServer
             ("/deskart.js", "deskart.js", "text/javascript; charset=utf-8"),
             ("/relay-e2e.js", "relay-e2e.js", "text/javascript; charset=utf-8"),
             ("/remote.js", "remote.js", "text/javascript; charset=utf-8"),
+            ("/remote-daemon-panel.js", "remote-daemon-panel.js", "text/javascript; charset=utf-8"),
+            // M18 (#429). Path A: the same workbench page, with this Host forwarding its calls.
+            ("/remote-workbench", "remote-workbench.html", "text/html; charset=utf-8"),
+            ("/remote-workbench.css", "remote-workbench.css", "text/css; charset=utf-8"),
+            ("/remote-client.js", "remote-client.js", "text/javascript; charset=utf-8"),
             ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),
             ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
             ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),
@@ -256,6 +263,8 @@ internal static class LocalServer
             ("/terminal.css", "terminal.css", "text/css; charset=utf-8"),
             ("/rightpanel.js", "rightpanel.js", "text/javascript; charset=utf-8"),
             ("/rightpanel.css", "rightpanel.css", "text/css; charset=utf-8"),
+            ("/tracepanel.js", "tracepanel.js", "text/javascript; charset=utf-8"),
+            ("/tracepanel.css", "tracepanel.css", "text/css; charset=utf-8"),
             ("/team-thread-state-ledger.js", "team-thread-state-ledger.js", "text/javascript; charset=utf-8"),
             ("/team", "team.html", "text/html; charset=utf-8"),
             ("/team.css", "team.css", "text/css; charset=utf-8"),
