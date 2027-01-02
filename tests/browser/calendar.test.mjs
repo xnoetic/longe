@@ -26,14 +26,199 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   mkdirSync(report, { recursive: true })
   const dir = mkdtempSync(join(tmpdir(), 'longe-calendar-e2e-'))
   const ticket = join(dir, 'entry')
+  const ghLog = join(dir, 'gh-calls.log')
   const opener = join(dir, process.platform === 'darwin' ? 'open' : 'xdg-open')
   writeFileSync(opener, '#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
   chmodSync(opener, 0o700)
+
+  // Deterministic fake `gh` CLI placed ahead of system PATH so D-138 Vibe Coding E2E exercises
+  // the real Longe.Host collector + real Longe.Calendar.Worker + real Chromium UI with zero network calls.
+  const ghStubJs = join(dir, 'gh-stub.mjs')
+  writeFileSync(ghStubJs, `import { appendFileSync } from 'node:fs'
+const args = process.argv.slice(2)
+if (process.env.LONGE_GH_LOG) appendFileSync(process.env.LONGE_GH_LOG, args.slice(0, 4).join(' ') + '\\n')
+const val = prefix => (args.find(a => a.startsWith(prefix)) || '').slice(prefix.length)
+if (args[0] === '--version') {
+  process.stdout.write('gh version 2.96.0 (2026-07-02)\\n')
+  process.exit(0)
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  process.stdout.write(JSON.stringify({
+    hosts: {
+      'github.com': [
+        { state: 'success', active: true, host: 'github.com', login: 'EanCuznaivy', tokenSource: 'keyring', scopes: 'gist, read:org, repo' },
+        { state: 'success', active: false, host: 'github.com', login: 'Yiqi', tokenSource: 'keyring', scopes: 'repo' }
+      ]
+    }
+  }))
+  process.exit(0)
+}
+const emptySearch = { issueCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }
+if (args[0] === 'api' && args[1] === 'graphql') {
+  const login = val('login=')
+  const qCreated = val('qCreated=')
+  const m = /created:(\\d{4}-\\d{2}-\\d{2})T00:00:00([+-]\\d{2}:\\d{2}|Z)/.exec(qCreated)
+  const date = m ? m[1] : '2027-05-05'
+  const tz = m ? m[2] : 'Z'
+  const ts = hhmm => \`\${date}T\${hhmm}:00\${tz}\`
+  if (date === '2027-05-04' && login.toLowerCase() === 'peer-dev') {
+    process.stdout.write(JSON.stringify({
+      data: { user: null, created: emptySearch, merged: emptySearch, closed: emptySearch, updatedPrs: emptySearch },
+      errors: [{ type: 'NOT_FOUND', path: ['user'], message: "Could not resolve to a User with the login of 'peer-dev'." }]
+    }))
+    process.exit(0)
+  }
+  if (date === '2027-05-05' && login.toLowerCase() === 'eancuznaivy') {
+    const pr42 = {
+      __typename: 'PullRequest', number: 42, title: '接入日历白瓷 Vibe Coding 痕迹视图', state: 'MERGED',
+      url: 'https://github.com/xnoetic/longe/pull/42',
+      createdAt: ts('09:30'), mergedAt: ts('10:45'), closedAt: ts('10:45'), updatedAt: ts('10:45'),
+      isDraft: false, additions: 180, deletions: 42, changedFiles: 6,
+      repository: { nameWithOwner: 'xnoetic/longe', isPrivate: false }
+    }
+    const issue430 = {
+      __typename: 'Issue', number: 430, title: '[Calendar] 支持多账号人物合并统计', state: 'OPEN',
+      url: 'https://github.com/xnoetic/longe/issues/430',
+      createdAt: ts('09:10'), closedAt: null, updatedAt: ts('09:10'),
+      repository: { nameWithOwner: 'xnoetic/longe', isPrivate: false }
+    }
+    process.stdout.write(JSON.stringify({
+      data: {
+        user: { login: 'EanCuznaivy', name: 'Yiqi', avatarUrl: '' },
+        created: { issueCount: 2, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr42, issue430] },
+        merged: { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr42] },
+        closed: emptySearch,
+        updatedPrs: {
+          issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [{
+            number: 42, repository: { nameWithOwner: 'xnoetic/longe', isPrivate: false },
+            commits: {
+              totalCount: 1,
+              nodes: [{
+                commit: {
+                  oid: 'a1b2c3d4e5f60001', abbreviatedOid: 'a1b2c3d',
+                  authoredDate: ts('09:40'), committedDate: ts('09:40'),
+                  messageHeadline: 'feat(calendar): add vibe coding trace tab',
+                  url: 'https://github.com/xnoetic/longe/commit/a1b2c3d4e5f60001',
+                  parents: { totalCount: 1 },
+                  author: { user: { login: 'EanCuznaivy' }, name: 'Yiqi' }
+                }
+              }]
+            }
+          }]
+        }
+      }
+    }))
+    process.exit(0)
+  }
+  if (date === '2027-05-05' && login.toLowerCase() === 'yiqi') {
+    const pr13 = {
+      __typename: 'PullRequest', number: 13, title: '排盘岁运取消改用朱笔勾消', state: 'OPEN',
+      url: 'https://github.com/xnoetic/fatenomy/pull/13',
+      createdAt: ts('14:20'), mergedAt: null, closedAt: null, updatedAt: ts('14:20'),
+      isDraft: false, additions: 96, deletions: 18, changedFiles: 4,
+      repository: { nameWithOwner: 'xnoetic/fatenomy', isPrivate: true }
+    }
+    const issue19 = {
+      __typename: 'Issue', number: 19, title: '修复私有仓时区边界', state: 'CLOSED',
+      url: 'https://github.com/xnoetic/fatenomy/issues/19',
+      createdAt: '2027-05-01T08:00:00Z', closedAt: ts('15:10'), updatedAt: ts('15:10'),
+      repository: { nameWithOwner: 'xnoetic/fatenomy', isPrivate: true }
+    }
+    process.stdout.write(JSON.stringify({
+      data: {
+        user: { login: 'Yiqi', name: 'Yiqi Alt', avatarUrl: '' },
+        created: { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr13] },
+        merged: emptySearch,
+        closed: { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [issue19] },
+        updatedPrs: emptySearch
+      }
+    }))
+    process.exit(0)
+  }
+  if (date === '2027-05-05' && login.toLowerCase() === 'peer-dev') {
+    const pr88 = {
+      __typename: 'PullRequest', number: 88, title: '优化工作台流式渲染帧率', state: 'OPEN',
+      url: 'https://github.com/xnoetic/longe/pull/88',
+      createdAt: ts('16:00'), mergedAt: null, closedAt: null, updatedAt: ts('16:00'),
+      isDraft: false, additions: 45, deletions: 12, changedFiles: 2,
+      repository: { nameWithOwner: 'xnoetic/longe', isPrivate: false }
+    }
+    process.stdout.write(JSON.stringify({
+      data: {
+        user: { login: 'peer-dev', name: 'Peer Dev', avatarUrl: '' },
+        created: { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pr88] },
+        merged: emptySearch, closed: emptySearch, updatedPrs: emptySearch
+      }
+    }))
+    process.exit(0)
+  }
+  process.stdout.write(JSON.stringify({
+    data: { user: { login, name: login, avatarUrl: '' }, created: emptySearch, merged: emptySearch, closed: emptySearch, updatedPrs: emptySearch }
+  }))
+  process.exit(0)
+}
+if (args[0] === 'api' && args.includes('search/commits')) {
+  const q = val('q=')
+  const author = (/author:([^\\s]+)/.exec(q) || [])[1] || ''
+  const m = /author-date:(\\d{4}-\\d{2}-\\d{2})T00:00:00([+-]\\d{2}:\\d{2}|Z)/.exec(q)
+  const date = m ? m[1] : '2027-05-05'
+  const tz = m ? m[2] : 'Z'
+  const ts = hhmm => \`\${date}T\${hhmm}:00\${tz}\`
+  const items = []
+  if (date === '2027-05-05' && author.toLowerCase() === 'eancuznaivy') {
+    items.push(
+      {
+        sha: 'a1b2c3d4e5f60001', html_url: 'https://github.com/xnoetic/longe/commit/a1b2c3d4e5f60001',
+        repository: { full_name: 'xnoetic/longe', private: false },
+        commit: { message: 'feat(calendar): add vibe coding trace tab', author: { date: ts('09:40') } },
+        parents: [{ sha: '0000001' }]
+      },
+      {
+        sha: '9988776655443322', html_url: 'https://github.com/xnoetic/longe/commit/9988776655443322',
+        repository: { full_name: 'xnoetic/longe', private: false },
+        commit: { message: 'Merge pull request #42 from xnoetic/vibe-ui', author: { date: ts('10:46') } },
+        parents: [{ sha: '0000001' }, { sha: 'a1b2c3d4e5f60001' }]
+      }
+    )
+  } else if (date === '2027-05-05' && author.toLowerCase() === 'yiqi') {
+    items.push({
+      sha: 'f00ba11223344556', html_url: 'https://github.com/xnoetic/fatenomy/commit/f00ba11223344556',
+      repository: { full_name: 'xnoetic/fatenomy', private: true },
+      commit: { message: 'refactor(fatenomy): refine stroke cancel', author: { date: ts('14:15') } },
+      parents: [{ sha: '0000002' }]
+    })
+  } else if (date === '2027-05-05' && author.toLowerCase() === 'peer-dev') {
+    items.push({
+      sha: 'd3adb33f00112233', html_url: 'https://github.com/xnoetic/longe/commit/d3adb33f00112233',
+      repository: { full_name: 'xnoetic/longe', private: false },
+      commit: { message: 'perf(workbench): batch stream chunks', author: { date: ts('15:50') } },
+      parents: [{ sha: '0000003' }]
+    })
+  } else if (date === '2027-05-04' && author.toLowerCase() === 'eancuznaivy') {
+    items.push({
+      sha: '77aa88bbccddeeff', html_url: 'https://github.com/xnoetic/longe/commit/77aa88bbccddeeff',
+      repository: { full_name: 'xnoetic/longe', private: false },
+      commit: { message: 'docs: update vibe spec', author: { date: ts('11:20') } },
+      parents: [{ sha: '0000004' }]
+    })
+  }
+  process.stdout.write(JSON.stringify({ total_count: items.length, incomplete_results: false, items }))
+  process.exit(0)
+}
+process.stderr.write('unexpected gh args: ' + args.join(' '))
+process.exit(1)
+`)
+  const ghBin = join(dir, 'gh')
+  writeFileSync(ghBin, `#!/bin/sh\nexec "${process.execPath}" "${ghStubJs}" "$@"\n`)
+  chmodSync(ghBin, 0o700)
+
   const env = {
     ...process.env,
     TMPDIR: dir,
     LONGE_DEV_HOME: join(dir, 'profile'),
     LONGE_TEST_FILE: ticket,
+    LONGE_GH_LOG: ghLog,
     LONGE_DEV_PREBUILT: '1',
     PATH: dir + ':' + process.env.PATH
   }
@@ -412,6 +597,170 @@ test('D-121 / Bundled Calendar E2E: auto-install, 2027 scenes, journal, moments,
   await status.filter({ hasText: '没看懂这个时刻' }).waitFor()
   assert.equal(await frame.locator('#fullRemTime').inputValue(), '六十')
   assert.equal(await frame.locator('#activeRemList').getByText('非法时刻不应写入').count(), 0)
+
+  // D-138 / A-12 / S-10. Vibe Coding traces tab: lazy gh probe, multi-account alias grouping,
+  // peer comparison, local instant multi-dimensional filtering, partial failure warning, external
+  // GitHub link opening, local journal draft insertion, and vibe-config.json reload persistence.
+  assert.equal(existsSync(ghLog), false, 'gh CLI must never be invoked before opening the Vibe tab')
+
+  // Keyboard roving across all 4 tabs (#tabReminders -> #tabYear -> #tabVibe)
+  await frame.locator('#tabReminders').focus()
+  await page.keyboard.press('ArrowRight')
+  await frame.locator('#tabYear[aria-selected="true"]').waitFor()
+  await page.keyboard.press('ArrowRight')
+  await frame.locator('#tabVibe[aria-selected="true"]').waitFor()
+  await frame.locator('#viewVibe:not([hidden])').waitFor()
+
+  // Default self (`EanCuznaivy`) traces on 2027-05-05
+  await frame.locator('#vibeGhLine').filter({ hasText: 'EanCuznaivy' }).waitFor()
+  await frame.locator('#vibeFeed .vibeRow').first().waitFor()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 4)
+  assert.equal(await frame.locator('#vibeStatCommits').textContent(), '2')
+  assert.equal(await frame.locator('#vibeStatPrs').textContent(), '1')
+  assert.equal(await frame.locator('#vibeStatIssues').textContent(), '1')
+  assert.equal(await frame.locator('#vibeStatRepos').textContent(), '1')
+  assert.equal(await frame.locator('#vibeHours .vibeHourBar').count(), 24)
+
+  // Promote implicit default self into named alias `yiqi -> [EanCuznaivy, Yiqi]`
+  await frame.locator('#vibePersonList button[aria-label="编辑 EanCuznaivy"]').click()
+  await frame.locator('#vibePersonEditor:not([hidden])').waitFor()
+  await frame.locator('#vibePersonNameInput').fill('yiqi')
+  await frame.locator('#vibeLocalSuggestions button').filter({ hasText: '+ Yiqi' }).click()
+  await frame.locator('#vibeEditorSaveBtn').click()
+  await frame.locator('#vibePersonEditor').waitFor({ state: 'hidden' })
+  await frame.locator('#vibePersonList .vibePersonBtn').filter({ hasText: 'yiqi' }).filter({ hasText: 'EanCuznaivy · Yiqi' }).waitFor()
+  await frame.locator('#vibeFeed .vibeRow').nth(6).waitFor()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+  assert.equal(await frame.locator('#vibeStatRepos').textContent(), '2')
+  assert.equal(await frame.locator('#vibeAccountFilter').isVisible(), true)
+
+  // Add colleague `同事A -> [peer-dev]`, verifying cross-person duplicate login rejection first
+  await frame.locator('#vibeAddPersonBtn').click()
+  await frame.locator('#vibePersonEditor:not([hidden])').waitFor()
+  await frame.locator('#vibePersonNameInput').fill('同事A')
+  await frame.locator('#vibeLoginInput').fill('Yiqi')
+  await frame.locator('#vibeLoginInput').press('Enter')
+  await frame.locator('#vibeEditorSaveBtn').click()
+  await frame.locator('#vibeEditorErr').filter({ hasText: '已绑定到其他人物' }).waitFor()
+  await frame.locator('#vibeLoginChips button[aria-label="移除账号 Yiqi"]').click()
+  await frame.locator('#vibeLoginInput').fill('peer-dev')
+  await frame.locator('#vibeEditorSaveBtn').click()
+  await frame.locator('#vibePersonEditor').waitFor({ state: 'hidden' })
+  await frame.locator('#vibeFeed .vibeRow').filter({ hasText: '优化工作台流式渲染帧率' }).waitFor()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 2)
+
+  // View "全部人物" comparison bar in dark mode and capture screenshot
+  await frame.locator('#vibePersonList .vibePersonBtn').filter({ hasText: '全部人物' }).click()
+  await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 9)
+  assert.equal(await frame.locator('#vibeCompare .vibeCompRow').count(), 2)
+  assert.match((await frame.locator('#vibeCompare .vibeCompRow').first().textContent()) || '', /yiqi.*7 条/)
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: join(report, 'calendar-vibe-all-dark.png') })
+
+  // Click `yiqi` inside comparison bar -> switches to `yiqi`; capture light-mode & narrow screenshots
+  await frame.locator('#vibeCompare .vibeCompRow').filter({ hasText: 'yiqi' }).click()
+  await frame.locator('#vibeCompare').waitFor({ state: 'hidden' })
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+
+  await page.locator('#arrange').click()
+  await page.locator('#themeLight').click()
+  await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: join(report, 'calendar-vibe-yiqi-light.png') })
+
+  await page.setViewportSize({ width: 780, height: 900 })
+  await page.waitForTimeout(150)
+  const narrowOverflow = await frame.locator('body').evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  assert.ok(narrowOverflow <= 1, `Vibe tab narrow viewport overflowed horizontally by ${narrowOverflow}px`)
+  await page.screenshot({ path: join(report, 'calendar-vibe-narrow-light.png') })
+  await page.setViewportSize(size)
+
+  // Local instant multi-dimensional filtering (must not trigger extra `gh` calls)
+  const ghCallsBeforeFilter = readFileSync(ghLog, 'utf8').trim().split('\n').length
+  await frame.locator('#vibeKindSeg button[data-kind="pr"]').click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 2)
+  await frame.locator('#vibeKindSeg button[data-kind="issue"]').click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 2)
+  await frame.locator('#vibeKindSeg button[data-kind="commit"]').click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 3)
+  await frame.locator('#vibeKindSeg button[data-kind="all"]').click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+
+  await frame.locator('#vibeAccountFilter').click()
+  await frame.getByRole('option', { name: 'Yiqi', exact: true }).click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 3)
+  await frame.locator('#vibeAccountFilter').click()
+  await frame.getByRole('option', { name: '全部账号' }).click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+
+  await frame.locator('#vibeVisFilter').click()
+  await frame.getByRole('option', { name: '私有仓库' }).click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 3)
+  await frame.locator('#vibeVisFilter').click()
+  await frame.getByRole('option', { name: '全部仓库' }).click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+
+  await frame.locator('#vibeHideMerges').check()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 6)
+  await frame.locator('#vibeHideMerges').uncheck()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+
+  await frame.locator('#vibeRepoList .vibeRepoBtn').filter({ hasText: 'xnoetic/fatenomy' }).click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 3)
+  await frame.locator('#vibeClearRepoBtn').click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+
+  await frame.locator('#vibeFilterInput').fill('白瓷')
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 1)
+  await frame.locator('#vibeFilterInput').fill('绝对不存在的词')
+  await frame.locator('#vibeFeed .vibeEmpty').filter({ hasText: '当前筛选条件下没有记录' }).waitFor()
+  await frame.locator('#vibeFeed .vibeEmpty button').filter({ hasText: '清空筛选' }).click()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
+  assert.equal(readFileSync(ghLog, 'utf8').trim().split('\n').length, ghCallsBeforeFilter, 'Local filters must not call gh again')
+
+  // Clicking a trace row opens its GitHub URL via Host system browser launcher
+  await frame.locator('#vibeFeed .vibeRow').filter({ hasText: '接入日历白瓷 Vibe Coding 痕迹视图' }).click()
+  for (let i = 0; i < 40 && !existsSync(ticket); i++) await page.waitForTimeout(100)
+  assert.equal(existsSync(ticket), true, 'Clicking a Vibe trace row must open GitHub via Host')
+  assert.equal(readFileSync(ticket, 'utf8').trim(), 'https://github.com/xnoetic/longe/pull/42')
+  unlinkSync(ticket)
+
+  // Partial failure warning on 2027-05-04 (`peer-dev` NOT_FOUND does not wipe `yiqi`'s trace)
+  await frame.locator('#vibePersonList .vibePersonBtn').filter({ hasText: '全部人物' }).click()
+  await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
+  await frame.locator('#vibePrevDayBtn').click()
+  await frame.locator('#vibeWarnings .vibeWarnRow').filter({ hasText: 'peer-dev' }).waitFor()
+  await frame.locator('#vibeFeed .vibeRow').filter({ hasText: 'docs: update vibe spec' }).waitFor()
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 1)
+
+  // Date picker popup switches back to 2027-05-05
+  await frame.locator('#vibeDateBtn').click()
+  await frame.getByRole('dialog', { name: '选择日期' }).locator('button[data-date="2027-05-05"]').click()
+  await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
+  assert.equal(await frame.locator('#vibeWarnings').isHidden(), true)
+
+  // "填入当日日志" switches to Calendar tab and appends to draft without auto-saving
+  await frame.locator('#vibePersonList .vibePersonBtn').filter({ hasText: 'yiqi' }).click()
+  await frame.locator('#vibeFeed .vibeRow').nth(6).waitFor()
+  await frame.locator('#vibeToDraftBtn').click()
+  await frame.locator('#viewCalendar:not([hidden])').waitFor()
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  const draftText = await body.inputValue()
+  assert.match(draftText, /【Vibe Coding 痕迹 · yiqi】/)
+  assert.match(draftText, /xnoetic\/longe#42/)
+  assert.equal(await stored('2027-05-05'), '', '填入当日日志 must not auto-save')
+
+  // Reload page and confirm `vibe-config.json` tracked people persisted across restart/reload
+  await page.reload()
+  await page.locator('#deskband').waitFor({ timeout: 30000 })
+  await page.locator('#deskband .deskTile .deskOpen').filter({ hasText: '日历' }).click()
+  const frameAfter = appFrame(page)
+  await frameAfter.locator('#tabVibe').waitFor({ timeout: 20000 })
+  await frameAfter.locator('#tabVibe').click()
+  await frameAfter.locator('#vibePersonList .vibePersonBtn').filter({ hasText: 'yiqi' }).filter({ hasText: 'EanCuznaivy · Yiqi' }).waitFor()
+  await frameAfter.locator('#vibePersonList .vibePersonBtn').filter({ hasText: '同事A' }).filter({ hasText: 'peer-dev' }).waitFor()
 
   // Zero external requests & zero runtime errors!
   assert.deepEqual(outside, [], 'Calendar app must make zero external network requests')
