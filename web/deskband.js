@@ -22,6 +22,19 @@ export function createDeskband(ctx) {
   const previews = new Map(), wrote = new Set()
   const roomy = () => innerHeight >= SHORT && innerWidth >= 480
   let tall = roomy(), wanted = true, hints = true, open = null, style = 'shore', steward = 'longe', ready = false, signature = '', shelf = null, shelfRead = 0, passed = [], dialogEpoch = 0
+  let keptItems = [], keptLoaded = false, keptSeq = 0, appsKeySig = ''
+
+  async function refreshSurfaces() {
+    if (!ctx.listSurfaces || !ctx.snapshot() || ctx.ended()) return
+    const seq = ++keptSeq
+    try {
+      const result = await ctx.listSurfaces()
+      if (seq !== keptSeq || ctx.ended()) return
+      keptLoaded = true
+      keptItems = Array.isArray(result?.items) ? result.items : []
+      draw()
+    } catch { /* READ_ONLY or offline: keep the current desk visible without overwriting anything */ }
+  }
 
   const agentOf = app => app.id === ctx.snapshot()?.home?.id || app.key === ctx.snapshot()?.home?.key ? 'longe' :
     app.id.startsWith(PACKAGE) && AGENTS[app.id.slice(PACKAGE.length)] ? app.id.slice(PACKAGE.length) : null
@@ -180,20 +193,39 @@ export function createDeskband(ctx) {
     names.classList.remove('tight')
     const count = names.querySelector(':scope>.deskTally')
     if (count) for (const el of count.children) { el.hidden = false;if (el.dataset.full) el.textContent = el.dataset.full }
-    const all = [...names.querySelectorAll('.deskAgent:not(.lead),.deskName')], gap = names.querySelector('.deskGap')
-    for (const b of all) b.hidden = false
-    if (gap) gap.hidden = false
+    const appAll = [...names.querySelectorAll('.deskAgent:not(.lead),.deskName')]
+    const surfaceAll = [...names.querySelectorAll('.deskSurfaceChip')]
+    const keptGap = names.querySelector('.deskGap.keptGap'), appGap = names.querySelector('.deskGap.appGap')
+    for (const b of [...appAll, ...surfaceAll]) b.hidden = false
+    if (keptGap) keptGap.hidden = false
+    if (appGap) appGap.hidden = false
     if (open || names.scrollWidth <= names.clientWidth) return
     const more = node('span',null,'deskLeft')
     names.append(more)
-    let hidden = 0
-    for (const b of all.reverse()) {
-      if (hidden && names.scrollWidth <= names.clientWidth) break
+    let hiddenApps = 0, hiddenSurfaces = 0
+    const writeMore = () => {
+      // R-46, D-150. Never count kept surfaces as installed applications.
+      const parts = []
+      if (hiddenApps) parts.push('还有 '+hiddenApps+' 款')
+      if (hiddenSurfaces) parts.push((hiddenApps ? '' : '还有 ')+hiddenSurfaces+' 张')
+      more.textContent = parts.join(' · ')
+    }
+    for (const b of [...appAll].reverse()) {
+      if ((hiddenApps || hiddenSurfaces) && names.scrollWidth <= names.clientWidth) break
       if (document.activeElement === b) toggle.focus({ preventScroll:true })
       b.hidden = true
-      more.textContent = '还有 '+(++hidden)+' 款'
+      hiddenApps++
+      writeMore()
     }
-    if (gap) gap.hidden = !names.querySelector('.deskName:not([hidden])')
+    for (const b of [...surfaceAll].reverse()) {
+      if ((hiddenApps || hiddenSurfaces) && names.scrollWidth <= names.clientWidth) break
+      if (document.activeElement === b) toggle.focus({ preventScroll:true })
+      b.hidden = true
+      hiddenSurfaces++
+      writeMore()
+    }
+    if (keptGap) keptGap.hidden = !names.querySelector('.deskSurfaceChip:not([hidden])')
+    if (appGap) appGap.hidden = !names.querySelector('.deskName:not([hidden])')
     // 极窄窗口同时带着件数时，先收短件数写法，保住「还有几款」不被裁断。
     if (count && names.scrollWidth > names.clientWidth) {
       const asks = count.querySelector('.asks'), works = count.querySelector('.works')
@@ -282,6 +314,70 @@ export function createDeskband(ctx) {
     mark.setAttribute('aria-hidden','true')
     holder.append(mark)
   }
+  // ── 留着的卡片（D-150，直接摆上案头） ──────────
+  function surfaceActions(item) {
+    const rows = [['打开',() => ctx.openSurface?.(item.id)]]
+    if (item.installedAppKey && ctx.openAppByKey) rows.push(['打开应用',() => ctx.openAppByKey(item.installedAppKey)])
+    else if (item.interactive && item.packAvailable !== false && ctx.packable() && ctx.packSurface)
+      rows.push(['做成应用',() => ctx.packSurface(item)])
+    rows.push(null,['移除',() => ctx.removeSurface?.(item)])
+    return rows
+  }
+  function surfaceButton(item) {
+    const hasDraft = !!ctx.hasSurfaceDraft?.(item.id)
+    const b = button(null,() => ctx.openSurface?.(item.id),'deskSurfaceChip'+(hasDraft ? ' hasDraft' : ''))
+    b.dataset.surfaceId = item.id
+    b.append(icon('surface'),node('span',item.title,'truncate'))
+    b.title = '打开留着的卡片「'+item.title+'」'+(hasDraft ? '（有改动尚未保存）' : '')
+    b.setAttribute('aria-label',b.title)
+    b.oncontextmenu = e => { e.preventDefault();menu(b,surfaceActions(item)) }
+    return b
+  }
+  function surfaceTile(item) {
+    const hasDraft = !!ctx.hasSurfaceDraft?.(item.id)
+    const card = node('li',null,'deskTile deskSurfaceTile'+(hasDraft ? ' hasDraft' : ''))
+    card.dataset.surfaceId = item.id
+    const b = button(null,() => ctx.openSurface?.(item.id),'deskOpen')
+    const title = node('b')
+    if (style === 'glaze') {
+      const mark = node('i',null,'deskGlyph isSurface')
+      mark.setAttribute('aria-hidden','true')
+      mark.append(icon('surface'))
+      title.append(mark)
+    } else {
+      const mark = node('span',null,'deskSurfaceMark')
+      mark.setAttribute('aria-hidden','true')
+      mark.append(icon('surface'))
+      title.append(mark)
+    }
+    title.append(node('span',item.title,'truncate'))
+    if (hasDraft) title.append(node('em','未保存','deskSurfaceTag draft'))
+    else if (item.installedAppKey) title.append(node('em','已成应用','deskSurfaceTag done'))
+    else if (item.shouldPrompt) title.append(node('em','可成应用','deskSurfaceTag hint'))
+    b.append(title)
+    const body = node('div',null,'deskPeek')
+    const preview = Array.isArray(item.preview) ? item.preview : []
+    if (style === 'glaze') {
+      if (hasDraft) body.append(node('p','有改动尚未保存','draft'))
+      else if (preview.length) body.append(node('p',preview.slice(0,2).join(' · ')))
+      else body.append(node('p','点开继续使用','quiet'))
+    } else {
+      if (hasDraft) body.append(node('p','有改动尚未保存','draft'))
+      if (preview.length) for (const row of preview.slice(0,hasDraft ? 3 : 4)) body.append(node('p',row))
+      else if (!hasDraft) body.append(node('p','点开继续使用','quiet'))
+    }
+    b.append(body)
+    b.title = '打开留着的卡片「'+item.title+'」'
+    b.setAttribute('aria-label',b.title)
+    b.oncontextmenu = e => { e.preventDefault();menu(b,surfaceActions(item)) }
+    const more = button(null,() => menu(more,surfaceActions(item)),'icon deskMore')
+    more.append(icon('more'))
+    more.title = '留着的卡片「'+item.title+'」的操作'
+    more.setAttribute('aria-label',more.title)
+    card.append(b,more)
+    return card
+  }
+
   function tile(app,at) {
     const item = node('li',null,'deskTile'), b = button(null,() => ctx.openApp(app),'deskOpen')
     const title = node('b')
@@ -392,6 +488,7 @@ export function createDeskband(ctx) {
     if (!ready || band.hidden) return
     const apps = present().filter(a => !agentOf(a)), id = seated(), foundHabit = habit()
     const now = JSON.stringify([open,style,id,hints,passed.join(','),foundHabit?.key,foundHabit?.times,shelf?.map(s => s.ready),present().map(a => [a.key,a.name,a.installation.version,a.installation.generation,a.running,a.installation.state,a.installation.data?.revision,ctx.showing(a)]),
+      keptItems.map(k => [k.id,k.title,k.revision,k.openCount,k.installedAppKey,k.shouldPrompt,k.preview,!!ctx.hasSurfaceDraft?.(k.id)]),
       sessions().map(s => [s.session,s.title,s.busy,s.pending,s.agent,s.blank,placeOf(s)])])
     if (!force && now === signature) { if (open) apps.forEach(look);return }
     signature = now
@@ -409,8 +506,12 @@ export function createDeskband(ctx) {
       const count = tally(null,true)
       if (count) names.append(count)
     }
+    if (!open && keptItems.length) {
+      if (names.childElementCount) names.append(node('i',null,'deskGap keptGap'))
+      names.append(...keptItems.map(surfaceButton))
+    }
     if (!open && apps.length) {
-      if (names.childElementCount) names.append(node('i',null,'deskGap'))
+      if (names.childElementCount) names.append(node('i',null,'deskGap appGap'))
       names.append(...apps.map(appButton))
     }
     const place = button(null,() => showPanel(),'icon deskPlace')
@@ -421,15 +522,19 @@ export function createDeskband(ctx) {
     place.setAttribute('aria-haspopup','dialog')
     place.setAttribute('aria-controls','deskStyles')
     place.setAttribute('aria-expanded',String(panel.matches(':popover-open')))
-    const kept = button(null,ctx.openKept,'icon deskKept')
-    kept.id = 'keptSurfaces'
-    kept.append(icon('surface'),node('span','留着的界面'))
-    kept.title = '留着的界面'
-    kept.setAttribute('aria-label',kept.title)
-    kept.setAttribute('aria-haspopup','dialog')
-    line.replaceChildren(names,kept,place)
+    line.replaceChildren(names,place)
     fit()
     const list = node('ul',null,'deskTiles')
+    if (keptItems.length) {
+      list.append(...keptItems.map(surfaceTile))
+      if (apps.length) {
+        const sep = node('li',null,'deskTilesDivider')
+        sep.setAttribute('role','separator')
+        sep.setAttribute('aria-orientation','vertical')
+        sep.setAttribute('aria-hidden','true')
+        list.append(sep)
+      }
+    }
     list.append(...apps.map(tile))
     const add = node('div',null,'deskTile empty'), plus = button(null,() => addApp().catch(report),'deskOpen')
     plus.append(icon('plus'),node('span','添加应用'))
@@ -695,7 +800,8 @@ export function createDeskband(ctx) {
   })
 
   return {
-    addAgent, addApp, stylePicker, dismissPanel,
+    addAgent, addApp, stylePicker, dismissPanel, refreshSurfaces,
+    redrawSurfaces() { draw(true) },
     // R-46. Something was just stored, here or in a window of its own. Only this tile reads again.
     saved(key) {
       const app = present().find(a => a.key === key), had = previews.get(key)
@@ -711,6 +817,11 @@ export function createDeskband(ctx) {
         if (!show && panel.matches(':popover-open')) dismissPanel(false)
         shape()
       }
+      const nextAppsSig = present().map(a => a.key+':'+a.installation.state).join(',')
+      if (ctx.snapshot() && !ctx.ended() && (!keptLoaded || (keptItems.length > 0 && nextAppsSig !== appsKeySig))) {
+        appsKeySig = nextAppsSig
+        refreshSurfaces()
+      } else appsKeySig = nextAppsSig
       draw()
     },
     apply(preferences) {
@@ -723,6 +834,7 @@ export function createDeskband(ctx) {
       if (!ready) {
         ready = true
         readShelf().then(() => draw()).catch(() => {})
+        refreshSurfaces()
       }
       shape()
       if (panel.matches(':popover-open')) {

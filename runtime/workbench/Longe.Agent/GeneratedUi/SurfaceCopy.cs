@@ -26,6 +26,176 @@ public sealed partial class AgentDesk
 
 internal static partial class GeneratedUiValidator
 {
+    // R-104, D-150. Extract concise human-readable preview lines directly from a validated surface's
+    // data model without executing page code or formulas, for displaying kept cards directly on the desk.
+    internal static string[] Summarize(string ui, int limit = 4)
+    {
+        if (limit <= 0) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(ui);
+            if (!TryValidate(doc.RootElement, out _, out _)) return [];
+            var surface = doc.RootElement.GetProperty("createSurface");
+            var model = surface.TryGetProperty("dataModel", out var initial) ? Object(Read(initial, 0)) : new Row();
+            var components = surface.GetProperty("components").EnumerateArray();
+            var lines = new List<string>(limit);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            void Add(string? raw)
+            {
+                if (lines.Count >= limit || string.IsNullOrWhiteSpace(raw)) return;
+                var clean = string.Concat(raw.Trim().EnumerateRunes()
+                    .Where(r => !Rune.IsControl(r)).Take(60));
+                if (clean.Length > 0 && seen.Add(clean)) lines.Add(clean);
+            }
+            static object? LookupPath(Row root, string? path)
+            {
+                if (string.IsNullOrEmpty(path) || !path.StartsWith('/')) return null;
+                object? cur = root;
+                foreach (var segment in path[1..].Split('/'))
+                {
+                    if (cur is Row row && row.TryGetValue(segment, out var next)) cur = next;
+                    else if (cur is object?[] arr && int.TryParse(segment, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var idx) && idx >= 0 && idx < arr.Length)
+                        cur = arr[idx];
+                    else return null;
+                }
+                return cur;
+            }
+            static object? ResolveProp(JsonElement node, string name, Row root)
+            {
+                if (!node.TryGetProperty(name, out var prop)) return null;
+                if (prop.ValueKind == JsonValueKind.String) return prop.GetString();
+                if (prop.ValueKind == JsonValueKind.Number) return prop.TryGetInt64(out var i) ? i : prop.GetDouble();
+                if (prop.ValueKind is JsonValueKind.True or JsonValueKind.False) return prop.GetBoolean();
+                if (prop.ValueKind == JsonValueKind.Object && prop.TryGetProperty("@path", out var p) &&
+                    p.ValueKind == JsonValueKind.String)
+                    return LookupPath(root, p.GetString());
+                return null;
+            }
+            static string? FormatScalar(object? value) => value switch
+            {
+                null => null,
+                string s => s.Trim() is { Length: > 0 } t ? t : null,
+                bool b => b ? "是" : "否",
+                long l => l.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                int i => i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                double d => Math.Abs(d - Math.Round(d)) < 1e-9
+                    ? Math.Round(d).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                    : d.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                _ => null
+            };
+            static string? TextProp(JsonElement node, string name, Row root) =>
+                FormatScalar(ResolveProp(node, name, root));
+            static string JoinUnit(string val, string? unit) =>
+                string.IsNullOrWhiteSpace(unit) ? val :
+                (unit is "%" or "‰" or "°" ? val + unit : val + " " + unit.Trim());
+
+            foreach (var c in components)
+            {
+                if (lines.Count >= limit) break;
+                var kind = c.TryGetProperty("component", out var k) ? k.GetString() : null;
+                if (kind is null or "Button") continue;
+                var label = TextProp(c, "label", model) ?? TextProp(c, "title", model);
+                var unit = TextProp(c, "unit", model);
+                switch (kind)
+                {
+                    case "Slider":
+                    case "NumberField":
+                    case "Stat":
+                    {
+                        var val = FormatScalar(ResolveProp(c, "value", model));
+                        if (val != null) Add(label != null ? $"{label} {JoinUnit(val, unit)}" : JoinUnit(val, unit));
+                        break;
+                    }
+                    case "TextField":
+                    case "DateField":
+                    {
+                        var val = FormatScalar(ResolveProp(c, "value", model));
+                        if (val != null) Add(label != null ? $"{label}：{val}" : val);
+                        break;
+                    }
+                    case "Switch":
+                    {
+                        if (ResolveProp(c, "value", model) is bool on)
+                            Add(label != null ? $"{label}：{(on ? "已开启" : "已关闭")}" : (on ? "已开启" : "已关闭"));
+                        break;
+                    }
+                    case "Choice":
+                    case "Select":
+                    {
+                        var selected = ResolveProp(c, "value", model);
+                        var optionLabels = new Dictionary<string, string>(StringComparer.Ordinal);
+                        if (c.TryGetProperty("options", out var opts) && opts.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var opt in opts.EnumerateArray())
+                            {
+                                var ov = opt.TryGetProperty("value", out var vp) ? FormatScalar(Read(vp, 0)) : null;
+                                var ol = opt.TryGetProperty("label", out var lp) && lp.ValueKind == JsonValueKind.String ? lp.GetString()?.Trim() : null;
+                                if (ov != null && !string.IsNullOrEmpty(ol)) optionLabels[ov] = ol;
+                            }
+                        }
+                        string? display = null;
+                        if (selected is object?[] many)
+                        {
+                            var picked = many.Select(FormatScalar).Where(v => v != null)
+                                .Select(v => optionLabels.GetValueOrDefault(v!, v!)).ToArray();
+                            if (picked.Length > 0) display = string.Join("、", picked);
+                        }
+                        else if (FormatScalar(selected) is { } one)
+                            display = optionLabels.GetValueOrDefault(one, one);
+                        if (display != null) Add(label != null ? $"{label}：{display}" : display);
+                        break;
+                    }
+                    case "Checklist":
+                    {
+                        if (c.TryGetProperty("items", out var itemsProp) && itemsProp.ValueKind == JsonValueKind.Object &&
+                            itemsProp.TryGetProperty("@path", out var ip) && ip.ValueKind == JsonValueKind.String &&
+                            LookupPath(model, ip.GetString()) is object?[] rows && rows.Length > 0)
+                        {
+                            var doneField = c.TryGetProperty("doneField", out var df) && df.ValueKind == JsonValueKind.String ? df.GetString()! : "done";
+                            var textField = c.TryGetProperty("textField", out var tf) && tf.ValueKind == JsonValueKind.String ? tf.GetString()! : "text";
+                            int doneCount = 0;
+                            string? firstPending = null;
+                            foreach (var item in rows)
+                            {
+                                if (item is not Row row) continue;
+                                var isDone = row.TryGetValue(doneField, out var dv) && dv is true;
+                                if (isDone) doneCount++;
+                                else if (firstPending == null && row.TryGetValue(textField, out var tv) && tv is string ts && !string.IsNullOrWhiteSpace(ts))
+                                    firstPending = ts.Trim();
+                            }
+                            Add(label != null ? $"{label}：已完成 {doneCount}/{rows.Length} 项" : $"已完成 {doneCount}/{rows.Length} 项");
+                            if (firstPending != null && lines.Count < limit) Add($"待办：{firstPending}");
+                        }
+                        break;
+                    }
+                    case "BarChart":
+                    {
+                        if (c.TryGetProperty("rows", out var rowsProp) && rowsProp.ValueKind == JsonValueKind.Object &&
+                            rowsProp.TryGetProperty("@path", out var rp) && rp.ValueKind == JsonValueKind.String &&
+                            LookupPath(model, rp.GetString()) is object?[] rows && rows.Length > 0)
+                        {
+                            var lf = c.TryGetProperty("labelField", out var lfp) && lfp.ValueKind == JsonValueKind.String ? lfp.GetString()! : "label";
+                            var vf = c.TryGetProperty("valueField", out var vfp) && vfp.ValueKind == JsonValueKind.String ? vfp.GetString()! : "value";
+                            foreach (var item in rows)
+                            {
+                                if (lines.Count >= limit) break;
+                                if (item is not Row row) continue;
+                                var rl = row.TryGetValue(lf, out var lv) ? FormatScalar(lv) : null;
+                                var rv = row.TryGetValue(vf, out var vv) ? FormatScalar(vv) : null;
+                                if (rl != null && rv != null) Add($"{rl} {JoinUnit(rv, unit)}");
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            return lines.ToArray();
+        }
+        catch (Exception e) when (e is Invalid or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException)
+        { return []; }
+    }
+
     // R-111, D-140. True iff a validated surface contains at least one reachable editable control
     // (slider, field, choice, switch, select or checklist). Read-only charts/tables/stats return false.
     internal static bool HasEditableControls(string ui)

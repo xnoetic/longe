@@ -343,9 +343,9 @@ internal sealed partial class WhiteboardStore(string home)
     // All rows and the settings are one answer. With the longest names they still fit into it.
     private static object Row(BoardEntry entry) => new { entry.Id, entry.Name, entry.UpdatedAt, entry.Revision, entry.Items, sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity), entry.DeletedAt };
 
-    private static string Name(JsonElement input)
+    private static string Name(JsonElement input, string field = "name")
     {
-        var name = Text(input, "name").Trim();
+        var name = Text(input, field).Trim();
         var runes = name.EnumerateRunes().ToList();
         return runes.Count is 0 or > MaxNameLength || runes.Any(rune => Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or
             UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.PrivateUse && rune.Value != 0x200D) ? throw new Refused("bad_name") : name;

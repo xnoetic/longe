@@ -155,4 +155,25 @@ public sealed class SurfaceCopyTests : IDisposable
         Assert.Equal("READ_ONLY",Assert.Throws<HostError>(() => store.Keep(Keep,Ui)).Code);
         Assert.Equal(damaged,File.ReadAllText(path));
     }
+
+    [Fact]
+    public void D150_SummarizeExtractsSafePreviewLinesAndValidatesNewBoardNames()
+    {
+        var initialLines = GeneratedUiValidator.Summarize(Ui);
+        Assert.Contains("贷款金额 80", initialLines);
+        Assert.Contains("已完成 1/2 项", initialLines);
+        Assert.DoesNotContain(initialLines, l => l.Contains("amount*rate", StringComparison.Ordinal));
+
+        var editedUi = GeneratedUiValidator.CopyWithValues(Ui, Edited);
+        var editedLines = GeneratedUiValidator.Summarize(editedUi);
+        Assert.Contains("贷款金额 85", editedLines);
+        Assert.Contains("已完成 2/2 项", editedLines);
+
+        Assert.True(SurfaceRoutes.ValidBoardName("家装预算"));
+        Assert.True(SurfaceRoutes.ValidBoardName("  白板 1  "));
+        Assert.False(SurfaceRoutes.ValidBoardName(""));
+        Assert.False(SurfaceRoutes.ValidBoardName("   "));
+        Assert.False(SurfaceRoutes.ValidBoardName("含\n换行"));
+        Assert.False(SurfaceRoutes.ValidBoardName(new string('板', 81)));
+    }
 }

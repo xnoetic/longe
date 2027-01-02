@@ -1150,6 +1150,13 @@ function refreshSurfaceBoard(detail) {
 }
 const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,report,theme:()=>dark,
   delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})},
+  onChanged(remote=true){
+    if (!isDetachedWindow) {
+      if (remote) deskband.refreshSurfaces()
+      else deskband.redrawSurfaces()
+    }
+    if (remote) changes.postMessage('surfaces')
+  },
   review(preview,bundle,source,note){
     if (outstanding().has(preview.key)) { close(); return report(failure('PENDING')) }
     expectedKey = null
@@ -1159,9 +1166,20 @@ const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,repo
     const live = snapshot?.applications.find(a => a.key === key)
     if (live) activeEntry(live) ? openApp(live).catch(report) : detail(live)
   }})
-changes.addEventListener('message',({data})=>{if(data?.surfaceDelivered)refreshSurfaceBoard(data.surfaceDelivered)})
+changes.addEventListener('message',({data})=>{
+  if(data?.surfaceDelivered)refreshSurfaceBoard(data.surfaceDelivered)
+  if(data==='surfaces' && !isDetachedWindow)deskband.refreshSurfaces()
+})
 const deskband = createDeskband({
-  openKept:surfaceCopies.list,
+  listSurfaces:surfaceCopies.list,
+  openSurface:surfaceCopies.open,
+  removeSurface:surfaceCopies.remove,
+  packSurface:surfaceCopies.pack,
+  hasSurfaceDraft:surfaceCopies.hasDraft,
+  openAppByKey(key) {
+    const live = snapshot?.applications.find(a => a.key === key)
+    if (live) activeEntry(live) ? openApp(live).catch(report) : detail(live)
+  },
   root:el('layout'), api, node, button, icon, modal, close, report, glyph,
   menu:(trigger,rows,align='end') => commandMenu(trigger,rows,align),
   snapshot:() => snapshot, ended:() => connection.ended, homePage,

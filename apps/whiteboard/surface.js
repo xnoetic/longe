@@ -150,7 +150,15 @@ window.addEventListener('longe:surface', async ({ detail }) => {
   if (!detail || typeof detail.boardId !== 'string' || typeof detail.cardId !== 'string' || !Number.isInteger(detail.revision)) return
   if (arrivedSurfaces.get(detail.boardId)?.revision >= detail.revision) return
   arrivedSurfaces.set(detail.boardId, detail)
-  if (app.id !== detail.boardId || replacing || showing || editing || op || saver.dirty || saver.running || app.closed) return
+  if (replacing || showing || app.closed) return
+  if (app.id !== detail.boardId) {
+    // D-150. A newly created board should appear in the board list immediately without switching away from the active board.
+    if (!app.boards.some(b => b.id === detail.boardId)) {
+      ask('state').then(state => { if (!replacing && !showing && !app.closed) takeState(state) }).catch(() => {})
+    }
+    return
+  }
+  if (editing || op || saver.dirty || saver.running) return
   if (app.revision < detail.revision) await refresh()
   if (app.id === detail.boardId && !app.closed && !editing && !op && !saver.dirty && !saver.running) showArrivedSurface()
 })
