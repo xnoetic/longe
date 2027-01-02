@@ -66,7 +66,9 @@ internal sealed partial class ProviderHub
             var parts=new List<string>{"chat-selection-v1",app.Identity,app.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 app.PackageHash,session,model.Profile.Id};
             if (model is GroupModel g) parts.Add(versions[g.Group.ModelId]);
-            var destinations=sources.Select(source=>Wire.Digest(new[]{source.Id,source.Profile.Destination,
+            // R-21. Consent covers destinations. A single model is pinned by Profile.Id above. Another model
+            // of a provider the group already reached is not a new destination, matching Widened in this run.
+            var destinations=sources.DistinctBy(source=>source.Route).Select(source=>Wire.Digest(new[]{source.Route,source.Profile.Destination,
                 source.RouteFingerprint,versions[source.Route],source.KeyState,source.RouteProfile.Suspended ? "off" : "on"}));
             return new(Wire.Digest(parts.ToArray()),destinations.Order(StringComparer.Ordinal).ToArray());
         }
@@ -93,13 +95,13 @@ internal sealed partial class ProviderHub
 
     private void InvalidateChangedSelections(ProviderSettings next)
     {
-        static HashSet<string> Members(ProviderSettings config,ModelGroup group)=>
+        static HashSet<string> Providers(ProviderSettings config,ModelGroup group)=>
             new[]{group}.Concat(group.Hours.Select(h=>config.Group(h.Group)).OfType<ModelGroup>())
-                .SelectMany(g=>g.Sources).Where(s=>!s.Off).Select(s=>s.Id).ToHashSet(StringComparer.Ordinal);
+                .SelectMany(g=>g.Sources).Where(s=>!s.Off).Select(s=>s.Provider).ToHashSet(StringComparer.Ordinal);
         var routes=settings.Profiles.Values.Where(old=>!next.Profiles.TryGetValue(old.Route,out var updated) ||
             old.Fingerprint!=updated.Fingerprint || old.Suspended!=updated.Suspended).Select(old=>old.Route);
         var groups=settings.Groups.Where(old=>next.Group(old.Id) is not { } updated ||
-            !Members(next,updated).IsSubsetOf(Members(settings,old))).Select(old=>old.ModelId);
+            !Providers(next,updated).IsSubsetOf(Providers(settings,old))).Select(old=>old.ModelId);
         InvalidateChat(routes.Concat(groups));
     }
 }

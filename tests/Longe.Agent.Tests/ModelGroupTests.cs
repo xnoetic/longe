@@ -276,9 +276,11 @@ public sealed class ModelGroupTests
         Assert.Equal("two/m",t.Snapshot().GetProperty("model").GetString());
     }
 
-    // S-12. Saving the same settings or removing a fallback must not force another choice.
+    // S-12, R-21. The same settings, a removed fallback or another model of a provider already in the
+    // group reach nothing new, so none of them may force another choice.
     [Theory]
     [InlineData("same")]
+    [InlineData("same-provider")]
     [InlineData("narrow")]
     [InlineData("materials")]
     [InlineData("no-external")]
@@ -289,12 +291,22 @@ public sealed class ModelGroupTests
         await using var t=await Desk(one,two);
         t.Id=Wire.Id();
         t.Call("create",new {session=t.Id});
-        t.Route(action=="narrow" ? "group:g1" : "one/m",[],true);
+        object Source(string provider,string model)=>new {provider,model};
+        void Group(params object[] sources)=>t.Call("provider",new {action="group",group=new {id="g1",name="日常",sources}},true);
+        if (action=="same-provider")
+        {
+            t.Call("provider",new {action="save",route="one",profile=new {kind="openai-compatible",baseURL=one.Base+"v1",
+                models=new object[]{new {id="m"},new {id="n"}}}},true);
+            Group(Source("one","m"));
+        }
+        t.Route(action is "narrow" or "same-provider" ? "group:g1" : "one/m",[],true);
         if (action=="same")
             t.Call("provider",new {action="save",route="one",profile=new {kind="openai-compatible",baseURL=one.Base+"v1",
                 models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}},true);
         else if (action=="narrow")
-            t.Call("provider",new {action="group",group=new {id="g1",name="日常",sources=new[]{new {provider="one",model="m"}}}},true);
+            Group(Source("one","m"));
+        else if (action=="same-provider")
+            Group(Source("one","m"),Source("one","n"));
         else t.Grant(write:false,external:action=="materials");
         var expected=action!="no-external";
         Assert.Equal(expected,t.Snapshot().GetProperty("authorized").GetBoolean());
@@ -316,6 +328,7 @@ public sealed class ModelGroupTests
     [InlineData("suspend")]
     [InlineData("address")]
     [InlineData("group")]
+    [InlineData("hours")]
     public async Task RestartDoesNotReviveWithdrawnModelConsent(string change)
     {
         await using var one=new Endpoint("one");
@@ -328,8 +341,17 @@ public sealed class ModelGroupTests
             baseURL=endpoint.Base+"v1",models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}});
         void Group(params string[] ids)=>Provider(new {action="group",group=new {id="g1",name="日常",strategy="order",effort="high",
             sources=ids.Select(provider=>new {provider,model="m"})}});
+        // R-21. The exception names another group, whose own sources can change without touching this one.
+        void Night(string provider)=>Provider(new {action="group",group=new {id="g2",name="夜间",
+            sources=new[]{new {provider,model="m"}}}});
         if (change=="group") Group("one");
-        t.Route(change=="group" ? "group:g1" : "one/m",[],true);
+        if (change=="hours")
+        {
+            Night("one");
+            Provider(new {action="group",group=new {id="g1",name="日常",sources=new[]{new {provider="one",model="m"}},
+                hours=new[]{new {from=0,to=1,days=new[]{0},group="g2"}}}});
+        }
+        t.Route(change is "group" or "hours" ? "group:g1" : "one/m",[],true);
         await Reopen(t);
         // Provider edits must apply to unopened sessions too, including change-and-undo.
         switch (change)
@@ -347,6 +369,7 @@ public sealed class ModelGroupTests
                 break;
             case "address": Save(two); Save(one); break;
             case "group": Group("one","two"); Group("one"); break;
+            case "hours": Night("two"); Night("one"); break;
         }
         await Reopen(t,change switch
         {

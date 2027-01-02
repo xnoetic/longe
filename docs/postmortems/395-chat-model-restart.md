@@ -17,5 +17,5 @@
 ## 防再犯
 
 - `tests/browser/workbench-settings.test.mjs` 的 S-12 直接点击发送，检查模型、推理强度、草稿、请求次数与历史。S-90 检查重建项目工作树后模型仍可用。
-- `tests/Longe.Agent.Tests/ModelGroupTests.cs` 的两次重启用例检查默认模型不被覆盖，未选的旧历史不进入请求。撤回、改地址再改回、替换密钥和扩充路由不得恢复旧同意。
+- `tests/Longe.Agent.Tests/ModelGroupTests.cs` 的两次重启用例检查默认模型不被覆盖，未选的旧历史不进入请求。撤回、改地址再改回、替换密钥和扩充路由不得恢复旧同意。例外时段指向的路由换过提供方也算扩充。同一提供方在路由里多一个模型没有新增目的地，重启后仍可直接发送。
 - `formal/dotnet/Formal.Replay.Tests/WorkbenchFormalVectorTests.cs` 回放有无记录、记录是否匹配及原选择是否有效的组合。
