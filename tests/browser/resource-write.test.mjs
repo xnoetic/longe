@@ -427,7 +427,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
   await page.locator('#barBrand').click().catch(() => {})
   const shOpenBtn = page.locator(`#list article[data-key="${shiyeKey}"]`).getByRole('button', { name: '打开', exact: true })
   if (await shOpenBtn.isVisible().catch(() => false)) await shOpenBtn.click()
-  else await page.locator('#navApps button', { hasText: '拾页笔记' }).first().click()
+  else await page.locator('#navApps button', { hasText: '笔记' }).first().click()
   const shFrame2 = appFrame(page)
   await shFrame2.locator('#noteBody').waitFor()
   // Confirm Shiye automatically refreshed to show the Agent's accepted edit & latest revision!

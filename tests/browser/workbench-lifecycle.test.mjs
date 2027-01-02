@@ -51,7 +51,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await page.locator('#library').waitFor()
   assert.equal(await page.locator('#deskband').isVisible(),false)
   // S-46. The second application is installed without a prompt even if management opens immediately.
-  await page.locator('#list article').getByRole('heading',{name:'技能库',exact:true}).waitFor({timeout:30000})
+  await page.locator('#list article').getByRole('heading',{name:'技能',exact:true}).waitFor({timeout:30000})
   await shot(page,'apps-menu')
   await openApp(page)
   assert.equal(await page.locator('#deskband').isVisible(),true)

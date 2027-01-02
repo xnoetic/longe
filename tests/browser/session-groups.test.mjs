@@ -658,6 +658,9 @@ test('S-93 / D-106 a half-typed tag name outlives what another window changes', 
     await other.locator('#newSessionTagInput').fill(name)
     await other.locator('#addSessionTagBtn').click()
     await listed(name).waitFor()
+    // The other window adds the next one from its own list, which catches up separately.
+    await other.locator('#settingsPage .spTagRow').filter({ hasText: name }).waitFor()
+    await other.locator('#addSessionTagBtn:enabled').waitFor()
   }
 
   // The text, the caret in the middle of it and the focus: typing simply goes on.

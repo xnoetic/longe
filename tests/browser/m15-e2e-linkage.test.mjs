@@ -524,7 +524,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
     await deskFrame.locator('.noteCaptureBtn[data-captured="true"]').last().waitFor()
   }
 
-  assert.equal(await page.locator('#surface .appPane[aria-label="拾页笔记"]').count(), 0, 'Shiye window must be closed during capture')
+  assert.equal(await page.locator('#surface .appPane[aria-label="笔记"]').count(), 0, 'Shiye window must be closed during capture')
   await captureLatestAnswer(desk)
   await desk.locator('.noteOpenLink').last().waitFor()
 
@@ -606,7 +606,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await waitForCondition(() => getJiaHighlights().length === 1, 'highlight auto-captured into Shiye')
 
   // Open Shiye -> open 《山林考略》(shanlin-jia) -> switch to 「划线」 -> write personal commentary!
-  const shFrame = await openAppByKey(shiyeKey, '拾页笔记')
+  const shFrame = await openAppByKey(shiyeKey, '笔记')
   const jiaBookId = readShiyePrivate(profileDir).books.find(b => b.sourceKey?.endsWith('/shanlin-jia')).id
   await shFrame.locator(`#bookList .rowItem[data-book-id="${jiaBookId}"]`).waitFor()
   await press(page, shFrame.locator(`#bookList .rowItem[data-book-id="${jiaBookId}"]`))
@@ -695,7 +695,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   // =========================================================================
   // STAGE 6 (丁·整理成书稿 → 登录 → 试排发现问题 → 灯下排版技能 + 差异卡拒绝/接受 → 复试通过, §9 #8, #9):
   // =========================================================================
-  const sh2 = await openAppByKey(shiyeKey, '拾页笔记')
+  const sh2 = await openAppByKey(shiyeKey, '笔记')
   await press(page, sh2.locator(`#bookList .rowItem[data-book-id="${jiaBookId}"]`))
   // Turn captured notebook into standalone manuscript without hand-editing disk!
   await press(page, sh2.locator('#copyBookToManuscriptBtn'))
@@ -834,7 +834,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   // =========================================================================
   // STAGE 7 (丁·受信确认发布 → 回执 → 分组可见性 → 改分组 → 撤回 → Agent 绝无发布能力, §9 #9):
   // =========================================================================
-  const sh3 = await openAppByKey(shiyeKey, '拾页笔记')
+  const sh3 = await openAppByKey(shiyeKey, '笔记')
   await press(page, sh3.locator('#tabManuscripts'))
   await press(page, sh3.locator(`#manuscriptList .rowItem[data-manuscript-id="${msId}"]`))
   await sh3.locator('#typesetSummaryTitle').filter({ hasText: '试排通过' }).waitFor()

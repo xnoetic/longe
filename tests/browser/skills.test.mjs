@@ -14,7 +14,7 @@ import { act, begin, bench, chrome, fitWindow, manage, modal, press as meet, rep
 // product's own Host and page, the program in the repository, and a throwaway home folder with synthetic skills.
 // What the engine and its worker decide case by case is in runtime/reuse/tests.
 // The one in front. A page of an earlier generation stays behind it until its owner closes it (host S-5).
-const lib = page => page.frameLocator('#surface .appPane:not([hidden]) iframe[title="技能库"]')
+const lib = page => page.frameLocator('#surface .appPane:not([hidden]) iframe[title="技能"]')
 const under = folder => readdirSync(folder,{ recursive:true,withFileTypes:true }).filter(f => f.isFile()).map(f => join(f.parentPath,f.name)).sort()
 const digest = folder => createHash('sha256').update(under(folder).map(f => f + '\0' + readFileSync(f,'hex')).join('\n')).digest('hex')
 const kept = own => join(own.env.LONGE_DEV_HOME,'bundled-ai.longe.skills-v1/private/library/revisions')
@@ -39,7 +39,7 @@ async function start(t,fill = () => {}) {
 }
 async function open(page) {
   await manage(page)
-  await row(page,'技能库').getByRole('button',{name:'打开',exact:true}).click({timeout:30000})
+  await row(page,'技能').getByRole('button',{name:'打开',exact:true}).click({timeout:30000})
   await lib(page).locator('#count').filter({ hasText:/^\d+$/ }).waitFor()
 }
 const press = (page,target) => meet(page,target,12)
@@ -264,7 +264,7 @@ test('S-3, A-7, A-8, A-15, A-16 / what changed in the folder is shown before it 
   own.up = true
   const later = await own.context.newPage()
   await later.goto(readFileSync(own.env.LONGE_TEST_FILE,'utf8'))
-  await row(later,'技能库').getByRole('button',{ name:'打开',exact:true }).click()
+  await row(later,'技能').getByRole('button',{ name:'打开',exact:true }).click()
   await count(later,1)
   assert.match(await fact(later,'当前版').innerText(),/^1\.3 · /)
   assert.match(await fact(later,'上一版').innerText(),/^1\.2 · /)
@@ -325,12 +325,12 @@ test('S-4, A-11, A-17, A-18 / other windows, damaged content, taking it out and 
   appendFileSync(current[0],'\n改掉的一行。\n')
   await manage(other)
   for (const step of ['停用','启用']) {
-    if (step === '停用') await row(other,'技能库').getByRole('button',{ name:'管理技能库' }).click()
-    await (step === '停用' ? modal(other) : row(other,'技能库')).getByRole('button',{ name:step,exact:true }).click()
+    if (step === '停用') await row(other,'技能').getByRole('button',{ name:'管理技能' }).click()
+    await (step === '停用' ? modal(other) : row(other,'技能')).getByRole('button',{ name:step,exact:true }).click()
     await modal(other).locator('#actions .primary').click()
     await modal(other).waitFor({ state:'hidden' })
   }
-  await row(other,'技能库').getByRole('button',{ name:'打开',exact:true }).click()
+  await row(other,'技能').getByRole('button',{ name:'打开',exact:true }).click()
   await line(other,'写周报').getByText('内容坏了，现在用不了').waitFor()
   await pick(other,'写周报')
   await lib(other).getByText('存着的内容和收进来时对不上，工作台已经不用它了。').waitFor()
@@ -342,14 +342,14 @@ test('S-4, A-11, A-17, A-18 / other windows, damaged content, taking it out and 
 
   // A-11. Uninstalled and installed again, with everything in it.
   await manage(other)
-  await row(other,'技能库').getByRole('button',{ name:'管理技能库' }).click()
+  await row(other,'技能').getByRole('button',{ name:'管理技能' }).click()
   await modal(other).getByRole('button',{ name:'卸载',exact:true }).click()
   await act(other,'确认卸载')
   await modal(other).waitFor({ state:'hidden' })
   await other.locator('#bundled').click()
   await modal(other).locator('#actions .primary').click()
-  await row(other,'技能库').getByText('运行中').waitFor()
-  await row(other,'技能库').getByRole('button',{ name:'打开',exact:true }).click()
+  await row(other,'技能').getByText('运行中').waitFor()
+  await row(other,'技能').getByRole('button',{ name:'打开',exact:true }).click()
   await count(other,2)
   await pick(other,'写周报')
   assert.match(await fact(other,'当前版').innerText(),/^1\.1 · /)

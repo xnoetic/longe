@@ -1,7 +1,7 @@
 // R-46..R-50, D-101. The desk is for using: open, side by side, add. Versions, stopping, uninstalling, export and
 // connections are in application management.
 // 整条就是一个按钮：点空白处收起或展开。它不读应用页面，只取应用已经保存在本机的内容做预览。
-import { DESK_STYLES, agentMark, paintSample } from './deskart.js'
+import { DESK_STYLES, agentMark, appMark, paintSample } from './deskart.js'
 
 const PACKAGE = 'ai.longe.agent.'
 const AGENTS = {
@@ -261,9 +261,20 @@ export function createDeskband(ctx) {
       draw(true)
     } catch { /* 没有内容可看，磁贴照常能打开。 */ }
   }
-  // 釉器按摆放的次序取色，相邻两件不会同色。英文或数字首字改走无衬线（DESIGN.md）。
+  // 釉器按摆放的次序取色，相邻两件不会同色；随附四款应用使用清琉双墨专属图标（临水直接落水线，釉色托轻瓷底）。
   function vessel(holder,app,at) {
-    if (style !== 'glaze') return
+    const art = appMark(app.id)
+    if (style !== 'glaze') {
+      if (art) holder.append(art)
+      return
+    }
+    if (art) {
+      const mark = node('i',null,'deskGlyph hasMark')
+      mark.setAttribute('aria-hidden','true')
+      mark.append(art)
+      holder.append(mark)
+      return
+    }
     const ch = [...(app.name || '').trim()][0] || '应'
     const mark = node('i',ch,'deskGlyph')
     mark.dataset.tint = String(at%6)

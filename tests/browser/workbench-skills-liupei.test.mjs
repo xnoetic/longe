@@ -513,7 +513,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   const desk=await openApp(page),owner=dialog(page),input=desk.locator('#input')
   const controls=await launch('应用管理')
   const openLibrary=async()=>{
-    await button(row(controls,'技能库'),'打开').click({timeout:30000})
+    await button(row(controls,'技能'),'打开').click({timeout:30000})
     const lib=app(controls)
     await lib.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
     await lib.locator('#sheet h2').filter({hasText:'写周报'}).waitFor()
@@ -576,7 +576,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   assert.doesNotMatch(instructions(ordinary),/按项目分节/)
   // The owner updates from a separate window. A fresh slash command must see the new revision.
   const management=await launch('应用管理')
-  await button(row(management,'技能库'),'打开').click()
+  await button(row(management,'技能'),'打开').click()
   const updated=app(management)
   await updated.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
   writeFileSync(document,weekly('1.1').replace('每节只写三句','每节只写四句'))
@@ -589,7 +589,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   assert.ok(model.bodies.some(b=>instructions(b).includes('每节只写四句')))
   await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.1'}).waitFor()
   await management.locator('#barBrand').click()
-  const manageLibrary=row(management,'技能库')
+  const manageLibrary=row(management,'技能')
   const modal=management.locator('#modal')
   const draft='草稿不丢 📝  本周继续'
   const stale=async()=>{
@@ -602,14 +602,14 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   }
   await select('1.1')
   for(const action of ['停用','启用']){
-    if(action==='停用')await button(manageLibrary,'管理技能库').click()
+    if(action==='停用')await button(manageLibrary,'管理技能').click()
     await button(action==='停用'?modal:manageLibrary,action).click()
     await modal.locator('#actions .primary').click()
     await modal.waitFor({state:'hidden'})
   }
   await stale()
   await select('1.1')
-  await management.getByRole('button',{name:/^撤回，Agent 工作台用技能库/}).click()
+  await management.getByRole('button',{name:/^撤回，Agent 工作台用技能/}).click()
   await management.locator('#note').filter({hasText:'已撤回'}).waitFor()
   await stale()
   await input.fill('/')
