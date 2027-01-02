@@ -183,6 +183,8 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(CalendarSummaryReminderView))]
 [JsonSerializable(typeof(CalendarSummaryView))]
 [JsonSerializable(typeof(CalendarWiringStatus))]
+[JsonSerializable(typeof(LedgerCalendarStatusView))]
+[JsonSerializable(typeof(LedgerCalendarSyncResult))]
 [JsonSerializable(typeof(AgentAccessContainerView))]
 [JsonSerializable(typeof(AgentAccessEntryView))]
 [JsonSerializable(typeof(AgentAccessAgentView))]

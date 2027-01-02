@@ -28,6 +28,7 @@
 2. **`longe.resource.write@1`**：支持标准差异确认写入日志草稿。
 3. **`longe.calendar.reminder@1`**（新增正式接口）：
    - `proposeReminder`（写）：默认以 `status="pending"` 落入日历「待收提醒」收件箱；仅宿主受信确认路径（`callerTrustedProxy=true`）允许直接置为 `active` 或由用户确认待收项转正。
+   - `syncManagedReminders`（写，D-150）：供已接线并经宿主受信代理转发的随附应用（如账本 `ai.longe.zhangben`）按调用方作用域幂等同步周期托管提醒（支持 `quarterly` 与 `advanceDays` 提前回算），直接生效并标注来源，支持单期完成勾选，整条修改与删除交回源应用管理。
    - `listUpcoming`（读）：返回近期到期与待收统计，供宿主顶栏轻提示与工作台确认卡状态同步。
 
 ## 4. 日志接入记忆（双轨并进）

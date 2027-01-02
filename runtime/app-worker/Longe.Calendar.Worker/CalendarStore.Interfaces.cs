@@ -485,6 +485,7 @@ internal sealed partial class CalendarStore
                 "listUpcoming" => ListUpcoming(input),
                 "searchJournal" => SearchJournalForAgent(input),
                 "recordMemoryLink" => RecordMemoryLinkViaInterface(callerTrustedProxy, input),
+                "syncManagedReminders" => SyncManagedReminders(callerIdentity, callerTrustedProxy, input),
                 _ => throw new InvalidOperationException(operation)
             };
         }
@@ -668,7 +669,7 @@ internal sealed partial class CalendarStore
             var dStr = start.AddDays(offset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             foreach (var r in remFile.Items.Where(x => IsOpenOn(x, dStr)).OrderBy(x => x.Time, StringComparer.Ordinal))
             {
-                var row = new { matchDate = dStr, id = r.Id, title = r.Title, date = r.Date, time = r.Time, source = r.Source, sourceLabel = r.SourceLabel, recurrence = r.Recurrence };
+                var row = new { matchDate = dStr, id = r.Id, title = r.Title, date = r.Date, time = r.Time, source = r.Source, sourceLabel = r.SourceLabel, recurrence = r.Recurrence, advanceDays = r.AdvanceDays is > 0 ? r.AdvanceDays : (int?)null, managed = r.Managed == true ? (bool?)true : null };
                 room -= Utf8WireBytes(row) + 1;
                 if (upcoming.Count >= 30 || room < 0) break;
                 upcoming.Add(row);
@@ -820,6 +821,159 @@ internal sealed partial class CalendarStore
         return Wire(new { status = "ok", revision = index.Revision });
     }
 
+    // D-150 / Calendar R-9: Idempotent caller-scoped sync of source-app managed recurring reminders (e.g. Ledger subscriptions).
+    private JsonElement SyncManagedReminders(string? callerIdentity, bool callerTrustedProxy, JsonElement input)
+    {
+        if (!callerTrustedProxy || string.IsNullOrWhiteSpace(callerIdentity))
+            return Wire(new { status = "refused", refused = "denied", detail = "仅宿主受信通道可同步托管提醒。" });
+
+        if (!input.TryGetProperty("items", out var itemsEl) || itemsEl.ValueKind != JsonValueKind.Array)
+            return Wire(new { status = "refused", refused = "bad_input", detail = "同步列表格式无效。" });
+
+        var count = itemsEl.GetArrayLength();
+        if (count > MaxManagedPerCaller)
+            return Wire(new { status = "refused", refused = "limit", detail = $"单次最多同步 {MaxManagedPerCaller} 条托管提醒。" });
+
+        var parsed = new List<(string ExternalId, string Title, string Date, string Time, string Notes, string Recurrence, int AdvanceDays, string Source, string SourceLabel, string? ManagedTarget)>(count);
+        var seenExt = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var el in itemsEl.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Object)
+                return Wire(new { status = "refused", refused = "bad_input", detail = "托管提醒项格式无效。" });
+
+            var externalId = (OptionalText(el, "externalId") ?? "").Trim();
+            if (externalId.Length == 0 || externalId.Length > 128 || HasControlChars(externalId) || !seenExt.Add(externalId))
+                return Wire(new { status = "refused", refused = "bad_input", detail = "托管提醒标识无效或重复。" });
+
+            var title = SanitizeInline(OptionalText(el, "title") ?? "", MaxReminderTitleChars);
+            if (title.Length == 0)
+                return Wire(new { status = "refused", refused = "bad_input", detail = "提醒标题不能为空。" });
+
+            var dateRaw = (OptionalText(el, "date") ?? "").Trim();
+            if (!IsRealDate(dateRaw))
+                return Wire(new { status = "refused", refused = "bad_input", detail = "日期格式应为 YYYY-MM-DD。" });
+
+            var time = (OptionalText(el, "time") ?? "").Trim();
+            if (time.Length > 0 && !TimePattern.IsMatch(time))
+                return Wire(new { status = "refused", refused = "bad_input", detail = "时间格式应为 HH:mm。" });
+
+            var notes = NormalizeNewlines(OptionalText(el, "notes") ?? "").Trim();
+            if (notes.Length > MaxReminderNotesChars)
+                return Wire(new { status = "refused", refused = "bad_input", detail = "备注不能超过 1000 字。" });
+
+            var recurrence = (OptionalText(el, "recurrence") ?? "none").Trim();
+            if (recurrence is not ("none" or "weekly" or "monthly" or "quarterly" or "yearly"))
+                return Wire(new { status = "refused", refused = "bad_input", detail = "托管提醒重复规则无效。" });
+
+            var advanceDays = OptionalInt(el, "advanceDays", 0);
+            if (advanceDays < 0 || advanceDays > MaxAdvanceDays)
+                return Wire(new { status = "refused", refused = "bad_input", detail = $"提前提醒天数需在 0 至 {MaxAdvanceDays} 之间。" });
+
+            var source = (OptionalText(el, "source") ?? "ledger").Trim();
+            if (source != "ledger")
+                return Wire(new { status = "refused", refused = "bad_input", detail = "来源类型无效。" });
+
+            var sourceLabel = SanitizeInline(OptionalText(el, "sourceLabel") ?? "来自账本", 64);
+            if (sourceLabel.Length == 0) sourceLabel = "来自账本";
+
+            var managedTarget = OptionalText(el, "managedTarget")?.Trim();
+            if (!string.IsNullOrEmpty(managedTarget) && (managedTarget.Length > 80 || HasControlChars(managedTarget)))
+                return Wire(new { status = "refused", refused = "bad_input", detail = "目标标识无效。" });
+
+            parsed.Add((externalId, title, dateRaw, time, notes, recurrence, advanceDays, source, sourceLabel, string.IsNullOrEmpty(managedTarget) ? null : managedTarget));
+        }
+
+        var remFile = LoadReminders();
+        var index = LoadIndex();
+        var existingByExt = new Dictionary<string, ReminderDoc>(StringComparer.Ordinal);
+        foreach (var r in remFile.Items)
+        {
+            if (r.Managed == true && string.Equals(r.CallerIdentity, callerIdentity, StringComparison.Ordinal) && !string.IsNullOrEmpty(r.ExternalId))
+                existingByExt[r.ExternalId] = r;
+        }
+
+        var nonOwnedCount = remFile.Items.Count - existingByExt.Count;
+        if (nonOwnedCount + parsed.Count > MaxRemindersTotal)
+            return Wire(new { status = "refused", refused = "limit", detail = "日历提醒数量已达上限。" });
+
+        var now = NowIso();
+        var changed = false;
+
+        foreach (var item in parsed)
+        {
+            int? advOrNull = item.AdvanceDays > 0 ? item.AdvanceDays : null;
+            if (existingByExt.TryGetValue(item.ExternalId, out var existing))
+            {
+                var dateChanged = !string.Equals(existing.Date, item.Date, StringComparison.Ordinal) ||
+                                  !string.Equals(existing.Recurrence, item.Recurrence, StringComparison.Ordinal) ||
+                                  existing.AdvanceDays != advOrNull;
+                var wantsActive = existing.Recurrence != "none" || dateChanged;
+                var nextStatus = wantsActive ? "active" : existing.Status;
+                if (!string.Equals(existing.Title, item.Title, StringComparison.Ordinal) ||
+                    dateChanged ||
+                    !string.Equals(existing.Time, item.Time, StringComparison.Ordinal) ||
+                    !string.Equals(existing.Notes, item.Notes, StringComparison.Ordinal) ||
+                    !string.Equals(existing.Source, item.Source, StringComparison.Ordinal) ||
+                    !string.Equals(existing.SourceLabel, item.SourceLabel, StringComparison.Ordinal) ||
+                    !string.Equals(existing.ManagedTarget, item.ManagedTarget, StringComparison.Ordinal) ||
+                    !string.Equals(existing.Status, nextStatus, StringComparison.Ordinal))
+                {
+                    existing.Title = item.Title;
+                    existing.Date = item.Date;
+                    existing.Time = item.Time;
+                    existing.Notes = item.Notes;
+                    existing.Recurrence = item.Recurrence;
+                    existing.AdvanceDays = advOrNull;
+                    existing.Source = item.Source;
+                    existing.SourceLabel = item.SourceLabel;
+                    existing.ManagedTarget = item.ManagedTarget;
+                    existing.Status = nextStatus;
+                    existing.UpdatedAt = now;
+                    changed = true;
+                }
+            }
+            else
+            {
+                remFile.Items.Add(new ReminderDoc
+                {
+                    Id = "rem_" + Guid.NewGuid().ToString("N")[..12],
+                    Title = item.Title,
+                    Date = item.Date,
+                    Time = item.Time,
+                    Notes = item.Notes,
+                    Recurrence = item.Recurrence,
+                    AdvanceDays = advOrNull,
+                    Managed = true,
+                    ManagedTarget = item.ManagedTarget,
+                    Status = "active",
+                    Source = item.Source,
+                    SourceLabel = item.SourceLabel,
+                    ExternalId = item.ExternalId,
+                    CallerIdentity = callerIdentity,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+                changed = true;
+            }
+        }
+
+        var removed = remFile.Items.RemoveAll(r =>
+            r.Managed == true &&
+            string.Equals(r.CallerIdentity, callerIdentity, StringComparison.Ordinal) &&
+            (string.IsNullOrEmpty(r.ExternalId) || !seenExt.Contains(r.ExternalId)));
+        if (removed > 0) changed = true;
+
+        if (changed)
+        {
+            WriteRemindersAtomic(remFile);
+            index.Revision++;
+            WriteIndexAtomic(index);
+            WriteReadableExportsAtomic(index, remFile);
+        }
+
+        return Wire(new { status = "ok", synced = parsed.Count, removed, revision = index.Revision });
+    }
+
     private static string FormatReminderBody(ReminderDoc r)
     {
         var sb = new StringBuilder();
@@ -827,13 +981,14 @@ internal sealed partial class CalendarStore
         if (!string.IsNullOrEmpty(r.Time)) sb.Append(' ').Append(r.Time);
         sb.Append(" · ").Append(r.Title);
         if (r.Recurrence != "none") sb.Append(" [重复: ").Append(r.Recurrence).Append(']');
+        if (r.AdvanceDays is > 0) sb.Append(" [提前 ").Append(r.AdvanceDays.Value).Append(" 天]");
         if (r.Status == "done") sb.Append(" [已完成]");
         if (!string.IsNullOrWhiteSpace(r.Notes)) sb.Append('\n').Append(r.Notes);
         return sb.ToString();
     }
 
     private static string ReminderDigest(ReminderDoc r) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{r.Id}|{r.Date}|{r.Time}|{r.Title}|{r.Notes}|{r.Status}|{r.Recurrence}")));
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{r.Id}|{r.Date}|{r.Time}|{r.Title}|{r.Notes}|{r.Status}|{r.Recurrence}|{r.AdvanceDays ?? 0}|{r.Managed == true}")));
 
     private static string ContentDigest(string title, string body) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(title + "\0" + body)));

@@ -597,6 +597,27 @@ internal static class HostRoutes
             var detail = !ok && reply.TryGetProperty("detail", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
             return Results.Json(new CalendarResolveResult(ok, st, rem, errCode, detail), HostJsonContext.Strict.CalendarResolveResult);
         });
+
+        // D-150 / Ledger R-10 / Calendar R-9. Host-trusted status & managed reminder sync from bundled Ledger to Calendar.
+        app.MapGet("/api/ledger/calendar/status", (HttpRequest request) =>
+        {
+            Trusted(request);
+            return Results.Json(center.LedgerCalendarStatus(), HostJsonContext.Strict.LedgerCalendarStatusView);
+        });
+
+        app.MapPost("/api/ledger/calendar/sync", async (HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            JsonElement payload;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: token).ConfigureAwait(false);
+                payload = doc.RootElement.Clone();
+            }
+            catch (JsonException) { throw new HostError("BAD_INPUT", 400); }
+            var result = await center.SyncLedgerCalendarRemindersAsync(payload, token).ConfigureAwait(false);
+            return Results.Json(result, HostJsonContext.Strict.LedgerCalendarSyncResult);
+        });
     }
 
     // D-130, Host R-98. Trusted owner-only Agent Access policy, usage snapshot, and per-app/container toggles.

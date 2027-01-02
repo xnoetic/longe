@@ -12,8 +12,8 @@ internal sealed partial class LedgerStore(string home)
 {
     // WorkerConnection caps each JSON message at 64 KiB; 45,000 raw bytes encode to 60,000 Base64 chars.
     internal const int PartBytes = 45_000;
-    internal const int MaxAccounts = 50, MaxEntries = 20_000, MaxLedgerBytes = 8 << 20;
-    private const int MaxNameRunes = 60, MaxCatRunes = 40, MaxUploads = 4;
+    internal const int MaxAccounts = 50, MaxEntries = 20_000, MaxSubscriptions = 200, MaxLedgerBytes = 8 << 20;
+    private const int MaxNameRunes = 60, MaxCatRunes = 40, MaxPlanRunes = 80, MaxUploads = 4;
     private const long MaxAmountCents = 999_999_999L;
     // R-6 limits one entry, not what an account adds up to. This only keeps sums exact in the page's numbers.
     private const long MaxBalanceCents = 99_999_999_999_999L;
@@ -261,8 +261,75 @@ internal sealed partial class LedgerStore(string home)
                     throw new Refused("bad_ledger");
             }
 
+            // D-150 / Ledger R-9: optional recurring subscriptions validation.
+            if (root.TryGetProperty("subscriptions", out var subsEl))
+            {
+                if (subsEl.ValueKind != JsonValueKind.Array) throw new Refused("bad_ledger");
+                if (subsEl.GetArrayLength() > MaxSubscriptions) throw new Refused("too_many");
+                var seenSubIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var s in subsEl.EnumerateArray())
+                {
+                    if (s.ValueKind != JsonValueKind.Object) throw new Refused("bad_ledger");
+                    var sid = s.TryGetProperty("id", out var sidEl) && sidEl.ValueKind == JsonValueKind.String ? sidEl.GetString() ?? "" : "";
+                    if (!ValidName(sid, 64) || !seenSubIds.Add(sid.Trim())) throw new Refused("bad_ledger");
+                    var sname = s.TryGetProperty("name", out var snEl) && snEl.ValueKind == JsonValueKind.String ? snEl.GetString() ?? "" : "";
+                    if (!ValidName(sname, MaxNameRunes)) throw new Refused("bad_name");
+                    if (s.TryGetProperty("plan", out var spEl) && spEl.ValueKind == JsonValueKind.String)
+                    {
+                        var plan = spEl.GetString() ?? "";
+                        if (plan.Length > 0 && !ValidOptionalText(plan, MaxPlanRunes)) throw new Refused("bad_name");
+                    }
+                    var cur = s.TryGetProperty("currency", out var curEl) && curEl.ValueKind == JsonValueKind.String ? curEl.GetString() ?? "" : "";
+                    if (cur is not ("CNY" or "USD")) throw new Refused("bad_ledger");
+                    if (!s.TryGetProperty("priceCents", out var pcEl) || !pcEl.TryGetInt64(out var pc) || pc <= 0 || pc > MaxAmountCents)
+                        throw new Refused("bad_ledger");
+                    if (s.TryGetProperty("rateBp", out var rbEl) && (!rbEl.TryGetInt64(out var rb) || rb < 100 || rb > 10_000_000))
+                        throw new Refused("bad_ledger");
+                    var cycle = s.TryGetProperty("cycle", out var cyEl) && cyEl.ValueKind == JsonValueKind.String ? cyEl.GetString() ?? "" : "";
+                    if (cycle is not ("weekly" or "monthly" or "quarterly" or "yearly")) throw new Refused("bad_ledger");
+                    var anchor = s.TryGetProperty("anchorDate", out var adEl) && adEl.ValueKind == JsonValueKind.String ? adEl.GetString() ?? "" : "";
+                    if (!IsExactDate(anchor)) throw new Refused("bad_ledger");
+                    if (!s.TryGetProperty("accountId", out var acIdEl) || !acIdEl.TryGetInt64(out var acId) || acId <= 0)
+                        throw new Refused("bad_ledger");
+                    var status = s.TryGetProperty("status", out var stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() ?? "" : "";
+                    if (status is not ("active" or "cancelled")) throw new Refused("bad_ledger");
+                    if (s.TryGetProperty("remindOffsets", out var roEl))
+                    {
+                        if (roEl.ValueKind != JsonValueKind.Array || roEl.GetArrayLength() > 4) throw new Refused("bad_ledger");
+                        foreach (var off in roEl.EnumerateArray())
+                            if (!off.TryGetInt32(out var d) || d < 0 || d > 30) throw new Refused("bad_ledger");
+                    }
+                    if (s.TryGetProperty("remindTime", out var rtEl) && rtEl.ValueKind == JsonValueKind.String)
+                    {
+                        var rt = (rtEl.GetString() ?? "").Trim();
+                        if (rt.Length > 0 && (rt.Length != 5 || rt[2] != ':' || !int.TryParse(rt[..2], out var hh) || !int.TryParse(rt[3..], out var mm) || hh is < 0 or > 23 || mm is < 0 or > 59))
+                            throw new Refused("bad_ledger");
+                    }
+                    if (s.TryGetProperty("cancelledAt", out var caEl) && caEl.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(caEl.GetString()) && !IsExactDate(caEl.GetString()!))
+                        throw new Refused("bad_ledger");
+                    if (s.TryGetProperty("serviceEndMemo", out var seEl) && seEl.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(seEl.GetString()) && !IsExactDate(seEl.GetString()!))
+                        throw new Refused("bad_ledger");
+                    if (s.TryGetProperty("lastBookedCycle", out var lbEl) && lbEl.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(lbEl.GetString()) && !IsExactDate(lbEl.GetString()!))
+                        throw new Refused("bad_ledger");
+                }
+            }
+
             return (accountCount, entryCount);
         }
+    }
+
+    private static bool IsExactDate(string value) =>
+        value.Length == 10 && DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
+    private static bool ValidOptionalText(string value, int maxRunes)
+    {
+        var count = 0;
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (System.Text.Rune.IsControl(rune)) return false;
+            if (++count > maxRunes) return false;
+        }
+        return true;
     }
 
     private static bool ValidName(string value, int maxRunes)

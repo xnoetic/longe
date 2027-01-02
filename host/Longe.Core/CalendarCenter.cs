@@ -43,9 +43,26 @@ public sealed record CalendarSummaryView(
     CalendarSummaryReminderView[] DueToday,
     CalendarSummaryReminderView[] Pending);
 
+public sealed record LedgerCalendarStatusView(
+    string State,
+    bool Ready,
+    string? CalendarKey,
+    string CalendarName,
+    string? Detail);
+
+public sealed record LedgerCalendarSyncResult(
+    bool Ok,
+    string Status,
+    int Synced,
+    int Removed,
+    long Revision,
+    string? Code,
+    string? Detail);
+
 public sealed partial class ApplicationCenter
 {
     public const string CalendarPackageId = "ai.longe.rili";
+    public const string LedgerPackageId = "ai.longe.zhangben";
 
     public string? BundledCalendarIdentity()
     {
@@ -57,6 +74,175 @@ public sealed partial class ApplicationCenter
                 return pkg.Owner;
         }
         return null;
+    }
+
+    public string? BundledLedgerIdentity()
+    {
+        if (extensions == null) return null;
+        foreach (var item in extensions.Included)
+        {
+            var pkg = Admitted(item);
+            if (pkg?.Application?.PackageId == LedgerPackageId)
+                return pkg.Owner;
+        }
+        return null;
+    }
+
+    /// <summary>D-150 / Ledger R-10. Zero-spawn inspection of Ledger -> Calendar reminder wiring state.</summary>
+    public LedgerCalendarStatusView LedgerCalendarStatus()
+    {
+        if (unavailable)
+            return new("unavailable", false, null, "日历", "宿主应用管理暂不可用。");
+        lock (crossApp)
+        {
+            var ledgerId = BundledLedgerIdentity();
+            var calId = BundledCalendarIdentity();
+            if (ledgerId == null || calId == null)
+                return new("unavailable", false, null, "日历", "未找到随附账本或日历应用。");
+            var ledgerKey = Key(ledgerId);
+            if (!slots.TryGetValue(ledgerKey, out var ledgerSlot))
+                return new("unavailable", false, Key(calId), "日历", "账本未安装。");
+            var ledgerNode = ledgerSlot.Service.WiringNode(serving: true);
+            if (ledgerNode.State != "active" || ledgerNode.Pending)
+                return new("unavailable", false, Key(calId), "日历", "账本未运行。");
+
+            var calKey = Key(calId);
+            if (!slots.TryGetValue(calKey, out var calSlot))
+                return new("not_installed", false, calKey, "日历", "日历尚未安装。");
+
+            var calState = calSlot.Service.Describe(out var meta);
+            var calName = meta?.Name ?? calSlot.Label.Name;
+            if (calState.State is "fresh" or "removed")
+                return new("not_installed", false, calKey, calName, "日历已卸载或尚未安装。");
+            if (calState.State == "disabled")
+                return new("disabled", false, calKey, calName, "日历已停用，启用后自动恢复同步。");
+            if (calState.State != "active" || calState.Pending != null)
+                return new("provider_stopped", false, calKey, calName, "日历暂未运行。");
+
+            var ledgerWiring = wiring;
+            if (ledgerWiring == null)
+                return new("unavailable", false, calKey, calName, "接线状态暂不可用。");
+
+            var provider = Side(calId, provider: true);
+            var consent = ledgerWiring.Consents.FirstOrDefault(c =>
+                c.User == ledgerNode.Id && c.Provider == calId &&
+                c.Interface == Admission.CalendarReminderInterface && Wiring.Live(ledgerNode, provider, c));
+            if (consent == null)
+                return new("wiring_missing", false, calKey, calName, "账本与日历的提醒接线未开启或已撤回。");
+            if (Wiring.Widened(ledgerNode, provider, consent))
+                return new("wiring_reconfirm", false, calKey, calName, "日历或账本升级后需重新确认提醒接线。");
+            if (!provider.Up)
+                return new("provider_stopped", false, calKey, calName, "日历后台服务暂未就绪。");
+
+            return new("ready", true, calKey, calName, null);
+        }
+    }
+
+    /// <summary>D-150 / Ledger R-10 / Calendar R-9. Host-trusted dispatch of <c>syncManagedReminders</c> from bundled Ledger to bundled Calendar.</summary>
+    public async Task<LedgerCalendarSyncResult> SyncLedgerCalendarRemindersAsync(JsonElement input, CancellationToken token = default)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+            throw new HostError("BAD_INPUT", 400);
+        // D-150, Ledger R-10. 200 reminders with their notes do not fit in the 64 KiB of an ordinary call.
+        if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxWriteWireBody)
+            throw new HostError("BAD_INPUT", 400);
+
+        var trail = rearview?.Begin(RearviewWaypoint.AppWire);
+        if (trail != null) rearview?.TouchCollapsed(trail, RearviewFamily.App);
+        var receipt = RearviewSlotEvent.ObserveUnknown;
+        try
+        {
+            Flight flight;
+            lock (crossApp)
+            {
+                if (IsUnavailable) throw new HostError("UNAVAILABLE", 503);
+                var ledgerId = BundledLedgerIdentity();
+                var calId = BundledCalendarIdentity();
+                if (ledgerId == null || calId == null)
+                    throw new HostError("UNAVAILABLE", 409);
+                var ledgerKey = Key(ledgerId);
+                if (!slots.TryGetValue(ledgerKey, out var ledgerSlot))
+                    throw new HostError("DENIED", 403);
+                var userNode = ledgerSlot.Service.WiringNode(serving: true);
+                if (userNode.State != "active" || userNode.Pending)
+                    throw new HostError("DENIED", 403);
+
+                var calKey = Key(calId);
+                var wiringDoc = wiring ?? throw new HostError("UNAVAILABLE", 503);
+                var providerSlot = slots.TryGetValue(calKey, out var ps) ? ps : throw new HostError("WIRING_MISSING", 404);
+                var provider = Side(providerSlot.Label.Identity, provider: true);
+                var consent = wiringDoc.Consents.FirstOrDefault(c =>
+                    c.User == userNode.Id && Key(c.Provider) == calKey &&
+                    c.Interface == Admission.CalendarReminderInterface && Wiring.Live(userNode, provider, c))
+                    ?? throw new HostError("WIRING_MISSING", 404);
+                if (Wiring.Widened(userNode, provider, consent)) throw new HostError("WIRING_RECONFIRM", 409);
+                if (flights.Values.Count(f => f.Caller == null && f.User == userNode.Id) >= MaxFlights)
+                    throw new HostError("UNAVAILABLE", 429);
+                if (!provider.Up) throw new HostError("PROVIDER_STOPPED", 409);
+
+                var dispatched = Wiring.Dispatch(userNode, provider, wiringDoc, consent, userNode.Id)
+                    ?? throw new HostError(Refusal(Wiring.Status(userNode, provider, consent), provider), 409);
+
+                var worker = Worker(calKey, provider.Generation);
+                WiringPage? callee = null;
+                AppLease providerLease;
+                if (worker is { } w) providerLease = w.Lease;
+                else
+                {
+                    callee = ReadyPage(calKey, provider.Generation) ?? throw new HostError("PROVIDER_STOPPED", 409);
+                    providerLease = callee.Lease;
+                }
+                var structure = providerLease.Provides.FirstOrDefault(p => p.Interface == Admission.CalendarReminderInterface)?
+                    .Operations.FirstOrDefault(o => o.Name == "syncManagedReminders")
+                    ?? throw new HostError("INTERFACE_NOT_DECLARED", 400);
+                // R-7 / R-27 / D-150: Respect STORAGE_PAUSED consistently on both sides.
+                storage?.Require(StorageWork.Change);
+                if (!Shaped(input, structure.Input, MaxWriteWireBody) || (worker != null && !Written(input)))
+                    throw new HostError("BAD_INPUT", 400);
+
+                var call = new WiringCall(consent, userNode.Generation, provider.Generation);
+                flight = new Flight(++flightSequence, userNode.Id, null, callee, worker?.Worker, call, Admission.CalendarReminderInterface, structure);
+                flights.Add(flight.Id, flight);
+                if (worker is { } target)
+                    target.Worker.Call(Admission.CalendarReminderInterface, "syncManagedReminders", input.Clone(), WiringLimit,
+                        (end, output) => AnswerWorker(flight, end, output),
+                        callerIdentity: dispatched.CallerIdentity,
+                        callerTrustedProxy: true);
+                else
+                    callee!.Deliver(new WiringRequest(flight.Id, Admission.CalendarReminderInterface, "syncManagedReminders", input.Clone(), dispatched.CallerIdentity));
+            }
+
+            JsonElement reply;
+            try { reply = await flight.Done.Task.WaitAsync(WiringLimit, token).ConfigureAwait(false); }
+            catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+            {
+                lock (crossApp) flights.Remove(flight.Id);
+                throw error is TimeoutException ? new HostError("PROVIDER_FAILED", 504) : new HostError("REVOKED", 403);
+            }
+            receipt = RearviewSlotEvent.ObserveOk;
+            var status = reply.TryGetProperty("status", out var sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() ?? "" : "";
+            var ok = status == "ok";
+            var synced = reply.TryGetProperty("synced", out var syEl) && syEl.TryGetInt32(out var sy) ? sy : 0;
+            var removed = reply.TryGetProperty("removed", out var rmEl) && rmEl.TryGetInt32(out var rm) ? rm : 0;
+            var rev = reply.TryGetProperty("revision", out var rvEl) && rvEl.TryGetInt64(out var rv) ? rv : 0L;
+            var code = !ok && reply.TryGetProperty("refused", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString() : null;
+            var detail = !ok && reply.TryGetProperty("detail", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
+            return new LedgerCalendarSyncResult(ok, status, synced, removed, rev, code, detail);
+        }
+        catch (HostError err)
+        {
+            if (err.Code != "WIRING_ENDED" && err.HttpStatus != 504) receipt = RearviewSlotEvent.ObserveFail;
+            throw;
+        }
+        finally
+        {
+            if (trail != null)
+            {
+                rearview?.Mark(trail, RearviewWaypoint.AppWire, receipt);
+                rearview?.MarkCollapsed(trail, RearviewFamily.App, receipt);
+                rearview?.Finish(trail);
+            }
+        }
     }
 
     public CalendarWiringStatus CalendarStatus()
@@ -342,15 +528,19 @@ public sealed partial class ApplicationCenter
         {
             if (!DateOnly.TryParseExact(dateStr, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin))
                 return false;
-            if (origin == target) return true;
-            if (target < origin) return false;
+            var adv = el.TryGetProperty("advanceDays", out var advEl) && advEl.ValueKind == JsonValueKind.Number && advEl.TryGetInt32(out var a) && a is > 0 and <= 30 ? a : 0;
+            var effectiveTarget = adv > 0 ? target.AddDays(adv) : target;
+            if (origin == effectiveTarget) return true;
+            if (effectiveTarget < origin) return false;
             return recurrence switch
             {
                 "daily" => true,
-                "weekly" => origin.DayOfWeek == target.DayOfWeek,
-                "monthly" => target.Day == Math.Min(origin.Day, DateTime.DaysInMonth(target.Year, target.Month)),
-                "yearly" => target.Month == origin.Month && target.Day == Math.Min(origin.Day, DateTime.DaysInMonth(target.Year, target.Month)),
-                "lunar_yearly" => MatchesLunarNoSpawn(el, target),
+                "weekly" => origin.DayOfWeek == effectiveTarget.DayOfWeek,
+                "monthly" => effectiveTarget.Day == Math.Min(origin.Day, DateTime.DaysInMonth(effectiveTarget.Year, effectiveTarget.Month)),
+                "quarterly" => ((effectiveTarget.Year - origin.Year) * 12 + (effectiveTarget.Month - origin.Month)) is >= 0 and var mdiff && mdiff % 3 == 0 &&
+                    effectiveTarget.Day == Math.Min(origin.Day, DateTime.DaysInMonth(effectiveTarget.Year, effectiveTarget.Month)),
+                "yearly" => effectiveTarget.Month == origin.Month && effectiveTarget.Day == Math.Min(origin.Day, DateTime.DaysInMonth(effectiveTarget.Year, effectiveTarget.Month)),
+                "lunar_yearly" => MatchesLunarNoSpawn(el, effectiveTarget),
                 _ => false
             };
         }
