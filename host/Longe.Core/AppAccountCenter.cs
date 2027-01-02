@@ -590,21 +590,10 @@ public sealed partial class ApplicationCenter
         PruneFinishedLogins();
         pendingLogins[loginId] = pending;
 
-        var browserOpened = false;
-        if (AccountBrowserLauncher != null)
-        {
-            try
-            {
-                await AccountBrowserLauncher.LaunchAsync(
-                    RewriteDevTransportUri(new Uri(device.VerificationUri)), cancellationToken)
-                    .ConfigureAwait(false);
-                browserOpened = true;
-            }
-            catch
-            {
-                // Device flow still allows manual copy + opening verificationUri in the trusted UI.
-            }
-        }
+        // R-112: never hijack window focus by launching the OS browser before the trusted UI shows the
+        // 8-character user_code. The user reads or copies user_code first and explicitly opens the
+        // host-validated verification_uri via POST /api/accounts/login/{loginId}/open-browser.
+        const bool browserOpened = false;
 
         var unionAudiences = (hasMaster ? existingMaster!.ApprovedAudiences : [])
             .Concat([declaredSlot.Audience])
@@ -734,7 +723,7 @@ public sealed partial class ApplicationCenter
             IntervalSec: device.IntervalSec);
     }
 
-    /// <summary>R-112. Trusted UI button "打开 GitHub 输入验证码": re-opens the already-validated pinned
+    /// <summary>R-112. Trusted UI action "复制验证码并打开 GitHub": opens the already-validated pinned
     /// verification URI in the OS browser without ever accepting a URL from the page.</summary>
     public async Task OpenAccountLoginBrowserAsync(string loginId, CancellationToken cancellationToken = default)
     {

@@ -80,9 +80,20 @@
         </div>
       </div>
 
-      <div id="zeroInstallBanner" class="ghBanner info" hidden>
-        <span>当前账号尚未在 GitHub 上为官方 Longe 应用授予任何仓库访问权限；请前往 GitHub 安装页选择仓库后再点「刷新」。</span>
-      </div>
+      <section id="zeroInstallBanner" class="ghInstallCard" aria-live="polite" hidden>
+        <div class="ghInstallHead">
+          <h3 id="zeroInstallTitle">已登录，前往 GitHub 选择要授权的仓库</h3>
+          <p class="ghInstallDesc">为官方「XNoetic Longe」GitHub 应用勾选需要访问的个人或组织仓库；授权后回到这里点刷新即可同步收件箱、审阅与活动流。</p>
+        </div>
+        <div class="ghInstallUrlRow">
+          <code id="zeroInstallUrl" class="ghInstallUrl ghMono">https://github.com/apps/xnoetic-longe/installations/new</code>
+          <div class="ghInstallActions">
+            <button id="openInstallUrlBtn" type="button" class="ghBtn primary">前往 GitHub 授权仓库</button>
+            <button id="copyInstallUrlBtn" type="button" class="ghBtn">复制链接</button>
+            <button id="refreshAfterInstallBtn" type="button" class="ghBtn">我已授权，立即刷新</button>
+          </div>
+        </div>
+      </section>
 
       <div id="inboxList" class="ghList" role="listbox" aria-label="PR 与 Issue 列表"></div>
       <div id="inboxEmpty" class="ghEmpty" hidden>暂无条目。点击「刷新」同步最新收件箱，或在右上输入 <code class="ghMono">owner/repo#编号</code> 直达审阅。</div>
@@ -202,8 +213,11 @@
   <!-- Safe external link preview bar (never auto-navigates) -->
   <div id="externalUrlToast" class="ghExtToast" role="status" hidden>
     <span id="externalUrlText" class="ghMono"></span>
-    <button id="copyExternalUrlBtn" type="button" class="ghBtn">复制链接</button>
-    <button id="closeExternalUrlBtn" type="button" class="ghBtn quiet">关闭</button>
+    <div class="ghExtToastActions">
+      <button id="openExternalUrlBtn" type="button" class="ghBtn primary" hidden>在浏览器打开</button>
+      <button id="copyExternalUrlBtn" type="button" class="ghBtn">复制链接</button>
+      <button id="closeExternalUrlBtn" type="button" class="ghBtn quiet">关闭</button>
+    </div>
   </div>
 </div>
 

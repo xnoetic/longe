@@ -34,7 +34,7 @@ public sealed class ResourceGrantTests : IDisposable
     private sealed class MockBridge : IExternalResourceBridge
     {
         public string AppKey { get; set; } = new('a', 64);
-        public string AppIdentity { get; set; } = "ai.longe.shiye@" + new string('b', 64);
+        public string AppIdentity { get; set; } = "ai.longe.biji@" + new string('b', 64);
         public string AppName { get; set; } = "拾页笔记";
         public long Generation { get; set; } = 1;
         public string ConsentDigest { get; set; } = new('c',64);
@@ -389,7 +389,7 @@ public sealed class ResourceGrantTests : IDisposable
         Assert.True(Call(desk, "resourceState", new { session = sid }).GetProperty("usable").GetBoolean());
 
         // Disable -> Enable bumps appGeneration from 1 to 2.
-        desk.PackageStopped("ai.longe.shiye");
+        desk.PackageStopped("ai.longe.biji");
         bridge.Generation = 2;
         desk.ResourceGenerationChanged(bridge.AppIdentity, 2);
         var afterToggle = Call(desk, "resourceState", new { session = sid });
@@ -401,7 +401,7 @@ public sealed class ResourceGrantTests : IDisposable
             session = sid, providerKey = bridge.AppKey, choice = await Choice(desk,sid), resourceId = "bk_alpha", resourceLabel = "山谷书店", executor = "longe"
         }), true);
         bridge.Wired = false;
-        desk.PackageStopped("ai.longe.shiye");
+        desk.PackageStopped("ai.longe.biji");
         var afterUninstall = Call(desk, "resourceState", new { session = sid });
         Assert.False(afterUninstall.GetProperty("usable").GetBoolean());
     }
@@ -626,7 +626,7 @@ public sealed class ResourceGrantTests : IDisposable
         var registry = ReferenceRegistry.WithStandardExtensions(new string('e', 64));
         foreach (var (identity, expected) in new[]
         {
-            ("ai.longe.shiye@" + new string('a', 64), "longe://note/bk_a/nt_1:4-9"),
+            ("ai.longe.biji@" + new string('a', 64), "longe://note/bk_a/nt_1:4-9"),
             ("ai.dengxia.reader@" + new string('e', 64), "longe://dengxia/bk_a/nt_1:4-9")
         })
         {
@@ -880,7 +880,7 @@ public sealed class ResourceGrantTests : IDisposable
         bridge.HoldNextSearch = null;
         bridge.ReadEntered = null;
         Call(desk, "resourceGrant", new { session = sid, providerKey = bridge.AppKey, choice = await Choice(desk, sid), resourceId = "bk_alpha", resourceLabel = "山谷书店" }, true);
-        desk.PackageStopped("ai.longe.shiye");
+        desk.PackageStopped("ai.longe.biji");
         bridge.Generation = 2;
         desk.ResourceGenerationChanged(bridge.AppIdentity, 2);
         var state = Call(desk, "resourceState", new { session = sid });

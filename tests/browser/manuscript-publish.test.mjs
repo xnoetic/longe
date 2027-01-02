@@ -218,7 +218,7 @@ test('M15-12 / M15-13 (#340) / External publish to Dengxia: login, preflight, tr
 
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(wbEntry && shiyeEntry)
   const state0 = await trusted(page, '/api/state')
   for (const entry of [wbEntry, shiyeEntry]) {

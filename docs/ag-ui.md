@@ -1,10 +1,10 @@
 # M17 · AG-UI 接入与工作台互通
 
-[里程碑 M17](https://github.com/xnoetic/longe/milestone/16) · [任务索引 #397](https://github.com/xnoetic/longe/issues/397) · [全局规划](global-plan.md) · [Longe Worker](longe-worker.md) · [工作台执行者接口](../semantics/workbench/04-agent.md) · [AG-UI 1.0 规范](https://docs.ag-ui.com/spec/1.0/index)
+[里程碑 M17](https://github.com/xnoetic/longe/milestone/16) · [任务索引 #397](https://github.com/xnoetic/longe/issues/397) · [接入手册与停用演练](ag-ui-handbook.md) · [能力矩阵](ag-ui-capabilities.md) · [双端互通报告](ag-ui-dual-client-report.md) · [全局规划](global-plan.md) · [Longe Worker](longe-worker.md) · [工作台执行者接口](../semantics/workbench/04-agent.md) · [AG-UI 1.0 规范](https://docs.ag-ui.com/spec/1.0/index)
 
 **先让业务页面用自己的界面调用 Longe Agent。** 在 Longe Worker 的数据面增加可选的 AG-UI 1.0 接口。原有嵌入式工作台、桌面协议、会话账本和确认卡继续使用。第二步让工作台显示已获准的外部 Agent 的回答，第三步验证白瓷和多 Agent 进度能复用到什么程度。
 
-这是实施提案。下文的接口路径、首批能力和样例是建议，尚未交付。涉及新授权、数据发往哪里或用户动作含义的取舍，按第 6 节逐项裁定。本文不授予访问业务系统、发布或部署的权限。
+本机候选已按第 7 节顺序完成实现、形式化对拍与双端回环验收（详见[接入手册](ag-ui-handbook.md)与[双端报告](ag-ui-dual-client-report.md)）。第 6 节四项待裁定取舍仍待负责人定夺，当前按最保守范围执行；真实企业系统、外部 PostgreSQL 生产环境、公开部署与发版不在授权范围内。
 
 ## 1. 从一份合同开始
 

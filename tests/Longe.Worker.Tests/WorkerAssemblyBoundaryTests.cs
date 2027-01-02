@@ -48,8 +48,10 @@ public sealed class WorkerAssemblyBoundaryTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS tenants", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS accounts", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS sessions", adapter.SchemaSql);
+        Assert.Contains("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS agui_read_only BOOLEAN NOT NULL DEFAULT FALSE;", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS session_entries", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS session_requests", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS agui_interrupts", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS attachments", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS memories", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS audit_logs", adapter.SchemaSql);

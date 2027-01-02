@@ -763,16 +763,16 @@ public sealed partial class ApplicationCenter
     }
 
     /// <summary>M15 #332, Shiye T-11 / R-8. Deterministic provider priority independent of startup or consent order:
-    /// bundled <c>ai.longe.shiye</c> first, then other bundled providers, then external <c>ai.longe.shiye</c>,
+    /// bundled <c>ai.longe.biji</c> first, then other bundled providers, then external <c>ai.longe.biji</c> / legacy <c>ai.longe.shiye</c>,
     /// then other external providers, tie-broken by ordinal <c>AppIdentity</c>.</summary>
     public static int CompareResourceProviders(ResourceProviderInfo a, ResourceProviderInfo b)
     {
         static int Rank(ResourceProviderInfo p)
         {
             var pkg = p.AppIdentity.Split('@')[0];
-            if (p.IsBundled && pkg == "ai.longe.shiye") return 0;
+            if (p.IsBundled && pkg == "ai.longe.biji") return 0;
             if (p.IsBundled) return 1;
-            if (pkg == "ai.longe.shiye") return 2;
+            if (pkg is "ai.longe.biji" or "ai.longe.shiye") return 2;
             return 3;
         }
         var cmp = Rank(a).CompareTo(Rank(b));

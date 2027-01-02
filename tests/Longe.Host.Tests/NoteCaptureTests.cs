@@ -85,7 +85,7 @@ public sealed class NoteCaptureTests : IDisposable
                 await InstallBundleAsync(center, byKey[item.Key]);
         }
         var wbKey = center.State().Applications.Single(a => a.Id == "ai.longe.workbench").Key;
-        var shiyeKey = center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key;
+        var shiyeKey = center.State().Applications.Single(a => a.Id == "ai.longe.biji").Key;
         return (wbKey, shiyeKey);
     }
 
@@ -710,7 +710,7 @@ public sealed class NoteCaptureTests : IDisposable
             Assert.Equal(rearviewBefore, rearview.ExportFreeze());
 
             // Verify Shiye private directory has ZERO mention of incognitoSid anywhere!
-            var shiyePrivateDir = Path.Combine(home, "bundled-ai.longe.shiye-v1", "private");
+            var shiyePrivateDir = Path.Combine(home, "bundled-ai.longe.biji-v1", "private");
             foreach (var file in Directory.EnumerateFiles(shiyePrivateDir, "*", SearchOption.AllDirectories))
             {
                 var content = File.ReadAllText(file);
@@ -983,7 +983,7 @@ public sealed class NoteCaptureTests : IDisposable
                 Assert.Equal(5, bookAfter.GetProperty("book").GetProperty("highlightCount").GetInt32());
 
                 // Readable R-43 export (notes.txt) also contains both deletion mark and user's personal commentary.
-                var readable = File.ReadAllText(Path.Combine(home, "bundled-ai.longe.shiye-v1", "private", "notes.txt"));
+                var readable = File.ReadAllText(Path.Combine(home, "bundled-ai.longe.biji-v1", "private", "notes.txt"));
                 Assert.Contains("[原划线已删]", readable);
                 Assert.Contains(myPersonalNote, readable);
             }

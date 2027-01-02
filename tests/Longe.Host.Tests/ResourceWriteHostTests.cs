@@ -76,7 +76,7 @@ public sealed class ResourceWriteHostTests : IDisposable
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
         var wbKey = await InstallBundleAsync(center, byId["ai.longe.workbench"]);
-        var shiyeKey = await InstallBundleAsync(center, byId["ai.longe.shiye"]);
+        var shiyeKey = await InstallBundleAsync(center, byId["ai.longe.biji"]);
         return (wbKey, shiyeKey);
     }
 
@@ -435,7 +435,7 @@ public sealed class ResourceWriteHostTests : IDisposable
         Assert.Equal(1, rw2.GetProperty("pendingCount").GetInt32());
 
         await DoActionAsync(center, shiyeKey, "disable");
-        desk.StopResourceWritesForPackage("ai.longe.shiye");
+        desk.StopResourceWritesForPackage("ai.longe.biji");
         var afterDisable = AsJson(desk.Invoke("resourceWriteState", Elem(new { session = sid }), false));
         Assert.Equal(0, afterDisable.GetProperty("pendingCount").GetInt32());
         Assert.Equal("voided", afterDisable.GetProperty("cards")[1].GetProperty("status").GetString());

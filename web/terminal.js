@@ -516,7 +516,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
 
   function create(item, Terminal, FitAddon) {
     const term = new Terminal({
-      fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace',
+      fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono","Noto Sans Mono","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace',
       fontSize,
       lineHeight: READING,
       cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,

@@ -228,7 +228,7 @@ public sealed class ShiyeTypesetTests : IDisposable
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
         return (await InstallBundleAsync(center, byId["ai.longe.workbench"]),
-                await InstallBundleAsync(center, byId["ai.longe.shiye"]));
+                await InstallBundleAsync(center, byId["ai.longe.biji"]));
     }
 
     private async Task<ApplicationCenter> StartCenterAsync(
@@ -375,7 +375,7 @@ public sealed class ShiyeTypesetTests : IDisposable
         Assert.Equal(3, mock.CheckRequests);
 
         // Staging temp file MUST be deleted immediately after relay (Host R-94).
-        var stagingDir = Path.Combine(home, "bundled-ai.longe.shiye-v1", "private", "typeset-staging");
+        var stagingDir = Path.Combine(home, "bundled-ai.longe.biji-v1", "private", "typeset-staging");
         if (Directory.Exists(stagingDir))
             Assert.Empty(Directory.GetFiles(stagingDir));
 
@@ -487,7 +487,7 @@ public sealed class ShiyeTypesetTests : IDisposable
             await CompleteAccountLoginAsync(center, shiyeKey);
             center.GrantManuscriptTypesetConsent(new ManuscriptTypesetConsentInput(msId));
 
-            var privateDir = Path.Combine(home, "bundled-ai.longe.shiye-v1", "private");
+            var privateDir = Path.Combine(home, "bundled-ai.longe.biji-v1", "private");
             var stagingDir = Path.Combine(privateDir, "typeset-staging");
             Directory.CreateDirectory(stagingDir);
 

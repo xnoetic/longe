@@ -46,6 +46,8 @@ public interface IApplicationServices
 public interface IScopedServices : IAsyncDisposable
 {
     object Invoke(string operation, JsonElement input, bool trusted);
+    // R-69. Only the Host's confirmation surface starts or stops an external handoff.
+    Task<object> ExternalAgUiAsync(string operation, JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // Memory R-7 (#284). An explicit consolidation may need several model calls.
     Task<object> ConsolidateMemoryAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // D-78. Only the signed workbench prepares library reads. I/O completes outside the application gate.
@@ -136,6 +138,10 @@ internal static class ServiceProtocol
             [(true, "leadConfigure")] = "agent@1",
             [(true, "leadDispatch")] = "agent@1",
             [(true, "leadStop")] = "agent@1",
+            [(false, "externalAgUiList")] = "agent@1",
+            [(true, "externalAgUiRegister")] = "agent@1",
+            [(true, "externalAgUiSend")] = "agent@1",
+            [(true, "externalAgUiStop")] = "agent@1",
             [(true, "legionScan")] = "agent@1",
             [(true, "legionConfirm")] = "agent@1",
             [(true, "legionVerify")] = "agent@1",
@@ -347,7 +353,18 @@ public sealed partial class ApplicationCenter
         return await InvokeServiceAsync(call,false).ConfigureAwait(false);
     }
 
-    public Task<object> DecideAsync(ServiceRequest call) => InvokeServiceAsync(call,true);
+    public Task<object> DecideAsync(ServiceRequest call, CancellationToken token = default) =>
+        call.Operation is "externalAgUiSend" or "externalAgUiStop"
+            ? ExternalAgUiAsync(call, token) : InvokeServiceAsync(call,true);
+
+    private async Task<object> ExternalAgUiAsync(ServiceRequest call, CancellationToken token)
+    {
+        // R-69. Dispatch under the current lease. A slow SSE stream must not block Stop or revoke.
+        var (owner, pending) = await EnterAsync(call, true, scope =>
+            (scope, scope.ExternalAgUiAsync(call.Operation, call.Input, token)));
+        var result = await pending.ConfigureAwait(false);
+        return await EnterAsync(call, true, scope => ReferenceEquals(owner, scope) ? result : throw new HostError("DENIED", 403));
+    }
 
     private async Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted)
     {

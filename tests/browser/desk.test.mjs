@@ -175,7 +175,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A quick trial must not race the assertion that the workbench opens first.
   let page, release
   const waiting = new Promise(resolve => { release = resolve })
-  const skills = 'ai.longe.skills', shiye = 'ai.longe.shiye', calendar = 'ai.longe.calendar', whiteboard = 'ai.longe.whiteboard', ledger = 'ai.longe.ledger', github = 'ai.longe.github'
+  const skills = 'ai.longe.jineng', shiye = 'ai.longe.biji', calendar = 'ai.longe.rili', whiteboard = 'ai.longe.baiban', ledger = 'ai.longe.zhangben', github = 'ai.longe.github'
   await own.context.route('**/api/trial', async route => {
     const request = route.request()
     if (request.method() === 'POST' && new URL(request.url()).hostname === '127.0.0.1') {

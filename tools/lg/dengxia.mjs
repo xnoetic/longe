@@ -6,7 +6,7 @@ import { checkHome, pack, seed as baseSeed } from './local.mjs'
 
 // M15 #334 & #341 (S-82..S-84, A-145, A-147). Idempotent Dengxia + Shiye local seed:
 // writes signed local packages into <home>/samples/dengxia/ and seeds Shiye's private store
-// (<home>/bundled-ai.longe.shiye-v1/private/) without duplicating on re-run:
+// (<home>/bundled-ai.longe.biji-v1/private/) without duplicating on re-run:
 //   - Mock Dengxia service metadata (3 synthetic books: 2 same-name 山林考略 + 1 group-only 分组秘录)
 //   - dengxia-reader-1.0.0.longe (ai.dengxia.reader, full precheck manifest: network/accounts/provides/consumes)
 //   - dengxia-imposter-1.0.0.longe (dev.fake.dengxia, for verifying R-87 pointer owner rejection)
@@ -227,7 +227,7 @@ export function buildShiyeDemoFixtures(publisher) {
  */
 export function seedShiyeDemo(profileHome, publisher) {
   const homeReal = realpathSync(profileHome)
-  const bundleDir = ensurePrivateDir(join(profileHome, 'bundled-ai.longe.shiye-v1'), homeReal, 'bundled-ai.longe.shiye-v1')
+  const bundleDir = ensurePrivateDir(join(profileHome, 'bundled-ai.longe.biji-v1'), homeReal, 'bundled-ai.longe.biji-v1')
   const privDir = ensurePrivateDir(join(bundleDir, 'private'), bundleDir, 'private')
   const booksDir = ensurePrivateDir(join(privDir, 'books'), privDir, 'books')
   const manuscriptsDir = ensurePrivateDir(join(privDir, 'manuscripts'), privDir, 'manuscripts')

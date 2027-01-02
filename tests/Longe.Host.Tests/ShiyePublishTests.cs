@@ -529,7 +529,7 @@ public sealed class ShiyePublishTests : IDisposable
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
         return (await InstallBundleAsync(center, byId["ai.longe.workbench"]),
-                await InstallBundleAsync(center, byId["ai.longe.shiye"]));
+                await InstallBundleAsync(center, byId["ai.longe.biji"]));
     }
 
     private async Task<ApplicationCenter> StartCenterAsync(
