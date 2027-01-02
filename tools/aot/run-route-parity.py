@@ -63,6 +63,14 @@ POST_SAMPLES = {
     403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",
           "remote/cards/{cardId}/confirm", "remote/cards/{cardId}/reject", "remote/devices/{deviceId}/revoke",
           "remote/emergency-disconnect", "remote/enabled", "remote/pair", "remote/pair/{id}/cancel",
+          "daemon/enable", "daemon/disable", "daemon/pair", "daemon/pair/{id}/cancel", "daemon/pair/{id}/confirm",
+          "daemon/devices/{deviceId}/update", "daemon/devices/{deviceId}/revoke", "daemon/disconnect-all",
+          "daemon/preserved-commands/{id}/stop", "daemon/notices/{id}/dismiss",
+          "projects", "projects/remove", "models/key/set", "models/key/clear",
+          "remote-bridge/pair", "remote-bridge/hosts/{hostId}/address", "remote-bridge/hosts/{hostId}/remove",
+          "remote-bridge/hosts/{hostId}/connect", "remote-bridge/hosts/{hostId}/query",
+          "remote-bridge/hosts/{hostId}/command", "remote-bridge/hosts/{hostId}/approve",
+          "remote-bridge/hosts/{hostId}/events",
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
           "team/policy", "team/preview", "team/private", "team/quote", "team/revoke",
           "m3/transfer/preview"),
@@ -77,7 +85,9 @@ POST_SAMPLES = {
             ("meaning", "plan", "approve", "reject", "recompute", "verify", "revoke", "cancel"))),
 }
 MISSING_GET = ("layout/apps/{key}", "export/{key}", "files/{key}", "history/{key}", "open/{key}",
-               "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}")
+               "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}",
+               "daemon/devices/{deviceId}/revoke-preview",
+               "remote-bridge/hosts/{hostId}/projects", "remote-bridge/hosts/{hostId}/pending")
 STALE_GET = ("m3/transfer/{transferId}",)
 EXPECTED_STATUS = {("POST", "/api/" + path): status
                    for status, paths in POST_SAMPLES.items() for path in paths}
@@ -457,8 +467,9 @@ def ws_frames(sock, port: int, origin: str | None, messages: list[dict], *, peer
 
 
 def fill_route(path: str) -> str:
-    return (path
+    filled = (path
             .replace("{deviceId}", "d" * 32)
+            .replace("{hostId}", "h" * 32)
             .replace("{cardId}", "c" * 32)
             .replace("{id}", "b" * 32)
             .replace("{key}", "0" * 64)
@@ -466,6 +477,9 @@ def fill_route(path: str) -> str:
             .replace("{transferId}", "0" * 32)
             .replace("{viewId}", "0" * 32)
             .replace("{loginId}", "0" * 32))
+    if path == "/api/remote-bridge/hosts/{hostId}/pending":
+        return filled + "?sessionId=" + ("0" * 32)
+    return filled
 
 
 def sample_body(path: str) -> bytes:
@@ -480,6 +494,21 @@ def sample_body(path: str) -> bytes:
                                     "session": "d" * 32, "uri": "longe://note/missing"},
         "/api/remote/enabled": {"enabled": True, "confirmed": False},
         "/api/remote/cards/{cardId}/confirm": {"targetVersion": "one", "payloadHash": "d" * 64},
+        "/api/daemon/enable": {"confirmed": False},
+        "/api/daemon/disable": {"confirmed": False},
+        "/api/daemon/pair/{id}/confirm": {"approve": False},
+        "/api/daemon/disconnect-all": {"confirmed": False},
+        "/api/projects": {"path": "/nonexistent"},
+        "/api/projects/remove": {"idOrPath": "missing"},
+        "/api/models/key/set": {"route": "missing", "key": "not-a-secret"},
+        "/api/models/key/clear": {"route": "missing"},
+        "/api/remote-bridge/hosts/{hostId}/address": {"address": "127.0.0.1:17311"},
+        "/api/remote-bridge/hosts/{hostId}/query": {"operation": "list", "input": {}},
+        "/api/remote-bridge/hosts/{hostId}/command": {"operation": "list", "input": {}},
+        "/api/remote-bridge/hosts/{hostId}/approve": {
+            "requestId": "0" * 32, "sessionId": "0" * 32, "taskId": "0" * 32, "decisionId": "0" * 32,
+            "approve": False, "expectedKind": "command", "expectedSeq": 1, "payloadSha256": "0" * 64},
+        "/api/remote-bridge/hosts/{hostId}/events": {"subscriptions": []},
         "/api/team/connect": {"mode": "invalid"},
         "/api/team/object": {"kind": "slot", "id": "x"},
         "/api/team/preview": {"model": None, "body": "test"},
@@ -649,9 +678,13 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
         elif path in ("/api/developer/folder", "/api/preferences/instructions-folder"):
             # Native macOS osascript folder picker cannot run headless; verify UI-only auth guard (403).
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, b"{}")
-        elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")) and path != "/api/remote/enabled":
+        elif method == "POST" and (
+            (path.startswith(("/api/team/", "/api/remote/")) and path != "/api/remote/enabled")
+            or path.startswith(("/api/daemon/", "/api/remote-bridge/", "/api/models/key/"))
+            or path in ("/api/projects", "/api/projects/remove")
+        ):
             # Exercise the group-level UI guard with a real owner credential. Never
-            # create or join a team, start inference, or connect to a relay in this sweep.
+            # create or join a team, start inference, start the remote daemon, mutate keys/projects, or connect to a relay in this sweep.
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, sample_body(path))
         elif path == "/api/lifecycle":
             st, hdrs, body = http_call(port, method, actual_path, lg_headers)
@@ -779,7 +812,14 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         data = entry.get("json", {})
         require(status == 200 and data.get("enabled") is False and data.get("accessMode") == "ask"
                 and data.get("devices") == [] and data.get("activeSessions") == [], check + " remote off")
-    elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")):
+    elif path == "/api/daemon":
+        data = entry.get("json", {})
+        require(status == 200 and data.get("enabled") is False and data.get("devices") == []
+                and data.get("activeSessions") == [], check + " remote daemon off")
+    elif method == "GET" and path in ("/api/projects", "/api/models/providers"):
+        require(status == 503 and entry.get("json", {}).get("code") == "UNAVAILABLE", check + " no active workbench")
+    elif method == "POST" and (path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/"))
+                               or path in ("/api/projects", "/api/projects/remove")):
         require(status == 403 and entry.get("json", {}).get("code") == "DENIED", check + " no implicit consent")
     elif path == "/api/rail/groups":
         require(status == 200 and entry.get("json") == {"collapsedGroups": [], "revision": 0},
