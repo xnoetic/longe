@@ -50,7 +50,9 @@
       { "name": "deleteReminder", "effect": "write", "input": ["id", "revision"], "output": ["revision", "refused", "detail"] },
       { "name": "search", "effect": "read", "input": ["query", "fromDate", "toDate"], "output": ["hits", "reminders", "refused", "detail"] },
       { "name": "rangeDays", "effect": "read", "input": ["fromDate", "toDate", "includeSecret"], "output": ["fromDate", "toDate", "days", "skippedSecret", "omittedDays", "refused", "detail"] },
-      { "name": "exportIcs", "effect": "read", "input": ["from"], "output": ["text", "next", "totalLength", "refused", "detail"] }
+      { "name": "exportIcs", "effect": "read", "input": ["from"], "output": ["text", "next", "totalLength", "refused", "detail"] },
+      { "name": "getVibeConfig", "effect": "read", "input": [], "output": ["revision", "defaultPersonId", "hideMerges", "people", "refused", "detail"] },
+      { "name": "saveVibeConfig", "effect": "write", "input": ["defaultPersonId", "hideMerges", "people", "revision"], "output": ["revision", "defaultPersonId", "hideMerges", "people", "refused", "detail"] }
     ]
   }
 }

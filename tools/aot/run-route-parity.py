@@ -56,7 +56,7 @@ POST_SAMPLES = {
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",
-          "calendar/memory", "calendar/reminder/resolve",
+          "calendar/memory", "calendar/reminder/resolve", "calendar/vibe/query", "calendar/vibe/open",
           "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
     401: ("session",),
     403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",

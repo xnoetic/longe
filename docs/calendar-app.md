@@ -6,7 +6,7 @@
 
 日历（`ai.longe.calendar`）是 Longe 的第四款随附应用，定位为**离线岁时日志本 + 记忆素材站 + 轻量提醒收件箱**：
 
-- **零外部联网、纯本机可用**：公历/农历/干支/24 节气/2026–2028 法定节假日与调休、24 节气及 9 大节日的山水画景全部本机离线计算与绘制。
+- **日历本身零外网直连、按需经宿主查 GitHub**：公历/农历/干支/24 节气/2026–2028 法定节假日与调休、24 节气及 9 大节日的山水画景全部本机离线计算与绘制；「Vibe Coding 痕迹」视图（D-138）的 GitHub 查询仅在用户进入或刷新时由宿主进程调用本机 `gh` CLI 执行，页面与后台工作进程仍保持 `network` 为空。
 - **独立进程与私有目录**：`Longe.Calendar.Worker.dll` 运行在隔离工作进程中，数据存于 `bundled-ai.longe.calendar-v1/private/`，升级换签保留，卸载后可通过 R-43 一键导出可读的 `journal.txt`、`reminders.txt` 与 `calendar.ics`。
 - **与工作台协同而不破坏红线**：守住 D-102 防投毒、无痕零痕迹、单日仅本机密级锁以及 Agent 写提醒必经人确认的边界。
 
@@ -17,7 +17,8 @@
 - `index.json`：全局递增 `revision`、按日索引摘要（是否含正文、闪念数、情绪、标签、密级、已入记忆条数）与提醒统计。
 - `days/<YYYY-MM>.json`：按自然月分文件存放每日日志（`date`、`title`、`mood`、`tags`、`sensitivity`、`body`、`moments`、`memoryLinks`、`digest`）。
 - `reminders.json`：全部提醒条目，区分 `pending`（Agent 待收收件箱，上限 50 条）、`active`（已生效）、`done`（已完成）。预留 `source`、`sourceLabel`、`sessionPointer`、`externalId`、`dedupeKey` 与农历年重复字段（`lunarMonth`、`lunarDay`、`lunarLeap`）。
-- `journal.txt`、`reminders.txt`、`calendar.ics`：每次写盘原子刷新的可读导出物。
+- `vibe-config.json`：Vibe Coding 痕迹的人物分组配置（将多个 GitHub 账号归并到同一命名如 `yiqi -> [EanCuznaivy, Yiqi]`、默认筛选人物与合并提交偏好），随私有目录换签保留。
+- `journal.txt`、`reminders.txt`、`calendar.ics`：每次写盘原子刷新的可读导出物（Vibe Coding 流水账与宿主缓存不混入导出物）。
 
 ## 3. 接口与跨应用接线
 
@@ -73,3 +74,17 @@
 - **窄窗口**：窄于 `1080px` 时右栏接到日志下面，正文随内容长高，正文露出两行以后，保存栏贴在窗口底边；窄于 `820px` 时改成一列，月历先收成一周，点「展开整月」打开。用上下方向键可以跨周移动焦点。窗口太矮时，左栏整列滚动。
 
 页面源码在 `apps/calendar/`：`almanac.js` 是历法，`scenes.js` 是画景，`controls.js` 是控件（下拉、菜单、日期、月份、时刻、浮层、图标说明），`calendar.js` 是页面和数据，`calendar.css` 是样式。
+
+## 6. Vibe Coding 痕迹后端与人物分组（D-138）
+
+为展示指定 GitHub 账号在某一自然日内的开发流水账，后端按职责拆分为两层：
+
+1. **宿主采集与缓存层（`Longe.Host`）**：
+   - `GET /api/calendar/vibe/status`：只读探测本机 `gh` CLI 安装与登录状态，返回当前激活账号 `activeLogin` 与已登录账号元数据（不含令牌）。
+   - `POST /api/calendar/vibe/query`：按本机自然日（`YYYY-MM-DD` 与时区偏移）和人物/账号列表执行双通道采集——GraphQL `search(type: ISSUE)` 拉取当日新建 Issue/PR、关闭 Issue、合并 PR 与活跃 PR 分支 commits，REST `search/commits` 补齐默认分支 commits，按 `(repo, sha)` 去重并合并同对象同日多动作；提供按人物/账号/类型/仓库/可见性/合并提交/关键词筛选与汇总统计（总计、按人物、按仓库、24 小时活跃分布）。
+   - `POST /api/calendar/vibe/open`：校验 `https://github.com/...` 白名单后由宿主打开系统默认浏览器查看对应 PR/Issue/Commit。
+   - **缓存与保护**：按 `(date, login)` 提供 SingleFlight 去重与「内存 + 宿主私有磁盘目录 `<home>/cache/calendar-vibe/`」两级缓存（当日 5 分钟 TTL、历史日期落盘供离线回看，`forceRefresh=true` 强制重拉；`STORAGE_PAUSED` 时不写盘）；单账号不存在或限流局部标出，绝不将失败伪装为 0 条记录。
+2. **日历 Worker 配置层（`Longe.Calendar.Worker`）**：
+   - 新增 `getVibeConfig` 与 `saveVibeConfig` 两个私有操作，以 `vibe-config.json` 原子保存追踪人物与 GitHub 账号绑定关系（上限 30 人物 × 10 账号，login 忽略大小写全局唯一，乐观锁 `revision` 校验与 `STORAGE_PAUSED` 保护）。
+3. **宿主外壳桥接（`web/shell.js`）**：
+   - 仅向活跃随附日历页面开放 `window.Longe.calendarVibeStatus()`、`window.Longe.calendarVibeQuery(payload)` 与需真实用户点击的 `window.Longe.calendarOpenGithubUrl(url)`。
