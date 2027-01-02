@@ -16,9 +16,9 @@
     <ProjectReference Include="../../host/Longe.Host/Longe.Host.csproj" />
     <ProjectReference Include="../../host/Longe.Relay/Longe.Relay.csproj" />
     <ProjectReference Include="../../runtime/cordis/src/Cordis.Hmr/Cordis.Hmr.csproj" />
-    <ProjectReference Include="../../runtime/app-worker/Longe.GitHub.Worker/Longe.GitHub.Worker.csproj" />
     <!-- A-88. Built beside the tests and only ever run in a process of its own, never loaded here. -->
     <ProjectReference Include="../Longe.AppWorker.Sample/Longe.AppWorker.Sample.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../runtime/app-worker/Longe.GitHub.Worker/Longe.GitHub.Worker.csproj" ReferenceOutputAssembly="false" />
     <Compile Include="../Longe.Relay.Tests/LoopbackRelayServer.cs" Link="LoopbackRelayServer.cs" />
     <Content Include="../../semantics/host/specs/lifecycle.json;../../semantics/host/specs/cases.json" Link="specs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../fixtures/workbench/dist/*.json" Link="packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

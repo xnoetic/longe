@@ -603,6 +603,9 @@ public sealed partial class ApplicationCenter
         var receipt = RearviewSlotEvent.ObserveUnknown;
         try
         {
+            string caller;
+            lock (crossApp) caller = Caller(page).Id;
+            input = await GradeGitHubOfferAsync(caller,name,operation,input);
             Flight flight;
             lock (crossApp) flight = Accept(page,name,operation,input,connection);
             var result = await LandAsync(flight);

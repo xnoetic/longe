@@ -273,31 +273,44 @@ internal sealed class CalendarVibeService
     private readonly IGhCliRunner runner;
     private readonly ISystemBrowserLauncher? browserLauncher;
     private readonly TimeProvider clock;
+    private readonly Func<string?>? resolveGitHubWorkerHome;
     private readonly SemaphoreSlim fetchConcurrency = new(MaxConcurrency, MaxConcurrency);
     private readonly ConcurrentDictionary<string, AccountFetchOutcome> memoryCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<AccountFetchOutcome>>> inFlight = new(StringComparer.Ordinal);
     private readonly Lock rateLimitLock = new();
     private DateTimeOffset? rateLimitResetUtc;
 
+    private const string GitHubAppSourceNotice = "只含已授权仓库，日历可见私有仓名称与标题；打开 GitHub 应用刷新";
+
+    // One refresh of the GitHub page reads this far back. Any day outside it is unknown, not empty.
+    private static readonly TimeSpan GitHubAppSnapshotSpan = TimeSpan.FromDays(30);
+
+    private sealed record GitHubAppAccountSnapshot(string Login, DateTimeOffset FetchedAtUtc, CalendarVibeRawItem[] Items);
+
     internal CalendarVibeService(
         string hostHome,
         StorageHealth? health,
         IGhCliRunner runner,
         ISystemBrowserLauncher? browserLauncher = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        Func<string?>? resolveGitHubWorkerHome = null)
     {
         cacheRoot = Path.Combine(hostHome, "cache", "calendar-vibe");
         this.health = health;
         this.runner = runner;
         this.browserLauncher = browserLauncher;
         this.clock = clock ?? TimeProvider.System;
+        this.resolveGitHubWorkerHome = resolveGitHubWorkerHome;
     }
 
     public async Task<CalendarVibeStatusView> GetStatusAsync(CancellationToken token)
     {
+        var ghApp = ReadGitHubAppSnapshots();
         var versionRes = await runner.RunAsync(["--version"], StatusTimeout, token).ConfigureAwait(false);
         if (versionRes.NotFound)
         {
+            if (ghApp.Length > 0)
+                return BuildGitHubAppFallbackStatus(ghApp);
             return new CalendarVibeStatusView(
                 Installed: false,
                 Version: null,
@@ -305,7 +318,11 @@ internal sealed class CalendarVibeService
                 ActiveLogin: null,
                 Accounts: [],
                 RateLimitResetAt: ActiveRateLimitResetIso(),
-                Detail: "未检测到本机 gh CLI，请先安装并执行 gh auth login。");
+                Detail: "未检测到本机 gh CLI，请先安装并执行 gh auth login。",
+                Source: "unavailable",
+                GitHubAppAvailable: false,
+                GitHubAppFetchedAt: null,
+                SourceNotice: null);
         }
 
         var version = ExtractGhVersion(versionRes.Stdout);
@@ -316,6 +333,8 @@ internal sealed class CalendarVibeService
         {
             var active = accounts.FirstOrDefault(a => a.Active)?.Login;
             var authenticated = !string.IsNullOrEmpty(active);
+            if (!authenticated && ghApp.Length > 0)
+                return BuildGitHubAppFallbackStatus(ghApp);
             return new CalendarVibeStatusView(
                 Installed: true,
                 Version: version,
@@ -323,7 +342,11 @@ internal sealed class CalendarVibeService
                 ActiveLogin: active,
                 Accounts: accounts,
                 RateLimitResetAt: ActiveRateLimitResetIso(),
-                Detail: authenticated ? null : "gh CLI 已安装但尚未登录 github.com，请运行 gh auth login。");
+                Detail: authenticated ? null : "gh CLI 已安装但尚未登录 github.com，请运行 gh auth login。",
+                Source: authenticated ? "gh_cli" : "unavailable",
+                GitHubAppAvailable: ghApp.Length > 0,
+                GitHubAppFetchedAt: LatestFetchedAt(ghApp),
+                SourceNotice: authenticated && ghApp.Length > 0 ? "优先使用本机 gh CLI，并与 GitHub 应用本地缓存去重合并。" : null);
         }
 
         // Fallback for older gh CLI releases that do not support `gh auth status --json hosts`.
@@ -340,9 +363,16 @@ internal sealed class CalendarVibeService
                     ActiveLogin: login,
                     Accounts: [new CalendarVibeAccountInfo(login, "github.com", true, [])],
                     RateLimitResetAt: ActiveRateLimitResetIso(),
-                    Detail: null);
+                    Detail: null,
+                    Source: "gh_cli",
+                    GitHubAppAvailable: ghApp.Length > 0,
+                    GitHubAppFetchedAt: LatestFetchedAt(ghApp),
+                    SourceNotice: ghApp.Length > 0 ? "优先使用本机 gh CLI，并与 GitHub 应用本地缓存去重合并。" : null);
             }
         }
+
+        if (ghApp.Length > 0)
+            return BuildGitHubAppFallbackStatus(ghApp);
 
         var detail = userRes.TimedOut || authRes.TimedOut
             ? "检测本机 gh 登录状态超时。"
@@ -354,7 +384,29 @@ internal sealed class CalendarVibeService
             ActiveLogin: null,
             Accounts: [],
             RateLimitResetAt: ActiveRateLimitResetIso(),
-            Detail: detail);
+            Detail: detail,
+            Source: "unavailable",
+            GitHubAppAvailable: false,
+            GitHubAppFetchedAt: null,
+            SourceNotice: null);
+    }
+
+    private CalendarVibeStatusView BuildGitHubAppFallbackStatus(GitHubAppAccountSnapshot[] ghApp)
+    {
+        var active = ghApp[0].Login;
+        var accs = ghApp.Select((a, idx) => new CalendarVibeAccountInfo(a.Login, "github.com", idx == 0, ["github_app_cache"])).ToArray();
+        return new CalendarVibeStatusView(
+            Installed: true,
+            Version: "github-app-cache",
+            Authenticated: true,
+            ActiveLogin: active,
+            Accounts: accs,
+            RateLimitResetAt: ActiveRateLimitResetIso(),
+            Detail: $"本机未登录 gh CLI，当前使用 GitHub 应用本地缓存（{GitHubAppSourceNotice}）。",
+            Source: "github_app_cache",
+            GitHubAppAvailable: true,
+            GitHubAppFetchedAt: LatestFetchedAt(ghApp),
+            SourceNotice: GitHubAppSourceNotice);
     }
 
     public async Task<CalendarVibeQueryResult> QueryAsync(CalendarVibeQueryInput input, CancellationToken token)
@@ -383,7 +435,9 @@ internal sealed class CalendarVibeService
                 Warnings: [normalizedPeople.UnavailableReason],
                 AccountStatuses: [],
                 Summary: EmptySummary([]),
-                Items: []);
+                Items: [],
+                Source: "unavailable",
+                SourceNotice: null);
         }
 
         var accountSpecs = new List<(string Login, string PersonId, string PersonName)>();
@@ -393,9 +447,14 @@ internal sealed class CalendarVibeService
                 accountSpecs.Add((login, p.Id!, p.Name!));
         }
 
-        var tasks = accountSpecs.Select(spec =>
-            FetchAccountWithDedupAsync(dateOnly, dateStr, tzOffsetMinutes, spec.Login, input.IncludePrBranchCommits, input.ForceRefresh, token));
+        // M19 #441 (D-144 Q4, R-8 §6). Chosen per account: `gh` where it answers, the GitHub page's own copy where it does not.
+        var ghApp = ReadGitHubAppSnapshots().ToDictionary(s => s.Login, StringComparer.OrdinalIgnoreCase);
+        var tasks = accountSpecs.Select(spec => normalizedPeople.UseGitHubAppOnly
+            ? Task.FromResult(new AccountFetchOutcome(spec.Login, "gh_unavailable", false, false, null, null, null, null, nowUtc, []))
+            : FetchAccountWithDedupAsync(dateOnly, dateStr, tzOffsetMinutes, spec.Login, input.IncludePrBranchCommits, input.ForceRefresh, token));
         var outcomes = await Task.WhenAll(tasks).ConfigureAwait(false);
+        var fromGitHubApp = 0;
+        var merged = false;
 
         var accountStatuses = new List<CalendarVibeAccountStatus>(outcomes.Length);
         var warnings = new List<string>();
@@ -408,6 +467,15 @@ internal sealed class CalendarVibeService
         {
             var outcome = outcomes[i];
             var spec = accountSpecs[i];
+            var cached = ghApp.TryGetValue(spec.Login, out var snapshot) && Covers(snapshot, dateOnly, offset)
+                ? snapshot.Items.Where(item => IsOnDay(item, dateOnly, offset)).ToArray()
+                : null;
+            if (cached is not null && outcome.Status is "gh_unavailable" or "unauthenticated")
+            {
+                outcome = new AccountFetchOutcome(spec.Login, "ok", true, false, null, null, null, null, snapshot!.FetchedAtUtc, cached);
+                cached = null;
+                fromGitHubApp++;
+            }
             if (!outcome.FromCache) allFromCache = false;
             if (outcome.Truncated) anyTruncated = true;
             if (outcome.FetchedAtUtc > latestFetchedUtc) latestFetchedUtc = outcome.FetchedAtUtc;
@@ -432,34 +500,25 @@ internal sealed class CalendarVibeService
                 if (!DateTimeOffset.TryParse(raw.OccurredAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var occurredUtc))
                     continue;
                 var local = occurredUtc.ToOffset(offset);
-                allItems.Add(new CalendarVibeItem(
-                    Id: raw.Id,
-                    Kind: raw.Kind,
-                    Action: raw.Action,
-                    Actions: raw.Actions,
-                    OccurredAt: local.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
-                    Time: local.ToString("HH:mm", CultureInfo.InvariantCulture),
-                    PersonId: spec.PersonId,
-                    PersonName: spec.PersonName,
-                    GithubLogin: outcome.Login,
-                    Repo: raw.Repo,
-                    IsPrivate: raw.IsPrivate,
-                    Title: raw.Title,
-                    Url: raw.Url,
-                    Number: raw.Number,
-                    Sha: raw.Sha,
-                    ShortSha: raw.ShortSha,
-                    State: raw.State,
-                    IsDraft: raw.IsDraft,
-                    IsMergeCommit: raw.IsMergeCommit,
-                    SourcePrNumber: raw.SourcePrNumber,
-                    Additions: raw.Additions,
-                    Deletions: raw.Deletions,
-                    ChangedFiles: raw.ChangedFiles));
+                allItems.Add(ToVibeItem(raw, local, spec.PersonId, spec.PersonName, outcome.Login));
+            }
+
+            // The GitHub page knows commits only as "n commits in this repository". Beside gh's own list those
+            // would be counted a second time, so only what can be told apart is added.
+            foreach (var raw in cached ?? [])
+            {
+                if (raw.Sha is null && raw.Number is null || !TryParseIso(raw.OccurredAtUtc, out var occurredUtc)) continue;
+                allItems.Add(ToVibeItem(raw, occurredUtc.ToOffset(offset), spec.PersonId, spec.PersonName, outcome.Login));
+                merged = true;
             }
         }
 
-        var filtered = ApplyFilter(allItems, input.Filter)
+        if (fromGitHubApp > 0) warnings.Add(GitHubAppSourceNotice);
+        var sourceNotice = fromGitHubApp > 0 ? GitHubAppSourceNotice
+            : merged ? "已与 GitHub 应用本地缓存按 (host, repo, sha)/(host, repo, number) 去重合并。" : null;
+
+        var deduplicated = DeduplicateVibeItems(allItems);
+        var filtered = ApplyFilter(deduplicated, input.Filter)
             .OrderByDescending(item => item.OccurredAt, StringComparer.Ordinal)
             .ThenBy(item => item.Id, StringComparer.Ordinal)
             .ToArray();
@@ -479,7 +538,170 @@ internal sealed class CalendarVibeService
             Warnings: [.. warnings.Distinct(StringComparer.Ordinal)],
             AccountStatuses: [.. accountStatuses],
             Summary: summary,
-            Items: filtered);
+            Items: filtered,
+            Source: fromGitHubApp > 0 && fromGitHubApp == outcomes.Length ? "github_app_cache" : "gh_cli",
+            SourceNotice: sourceNotice);
+    }
+
+    private static CalendarVibeItem ToVibeItem(
+        CalendarVibeRawItem raw,
+        DateTimeOffset local,
+        string personId,
+        string personName,
+        string login) =>
+        new(
+            Id: raw.Id,
+            Kind: raw.Kind,
+            Action: raw.Action,
+            Actions: raw.Actions,
+            OccurredAt: local.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
+            Time: local.ToString("HH:mm", CultureInfo.InvariantCulture),
+            PersonId: personId,
+            PersonName: personName,
+            GithubLogin: login,
+            Repo: raw.Repo,
+            IsPrivate: raw.IsPrivate,
+            Title: raw.Title,
+            Url: raw.Url,
+            Number: raw.Number,
+            Sha: raw.Sha,
+            ShortSha: raw.ShortSha,
+            State: raw.State,
+            IsDraft: raw.IsDraft,
+            IsMergeCommit: raw.IsMergeCommit,
+            SourcePrNumber: raw.SourcePrNumber,
+            Additions: raw.Additions,
+            Deletions: raw.Deletions,
+            ChangedFiles: raw.ChangedFiles);
+
+    /// <summary>M19 #441 (D-144 Q4, Calendar R-8 §6). Within one person, deduplicates commits by (host, repo, sha) and
+    /// PR/Issues by (host, repo, kind, number), preserving the first occurrence (so gh_cli details win over lightweight cache).</summary>
+    internal static CalendarVibeItem[] DeduplicateVibeItems(IEnumerable<CalendarVibeItem> items)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<CalendarVibeItem>();
+        foreach (var item in items)
+        {
+            var host = ExtractHost(item.Url);
+            string key;
+            if (string.Equals(item.Kind, "commit", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(item.Sha))
+                key = $"commit|{host}|{item.Repo}|{item.Sha}";
+            else if ((string.Equals(item.Kind, "pr", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(item.Kind, "issue", StringComparison.OrdinalIgnoreCase)) && item.Number is > 0)
+                key = $"{item.Kind}|{host}|{item.Repo}|{item.Number.Value}";
+            else
+                key = item.Id;
+
+            if (seen.Add(item.PersonId + "\n" + key))
+                result.Add(item);
+        }
+        return [.. result];
+    }
+
+    private static string ExtractHost(string? url)
+    {
+        if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host))
+            return uri.Host;
+        return "github.com";
+    }
+
+    private static string? LatestFetchedAt(GitHubAppAccountSnapshot[] snapshots) => snapshots.Length == 0
+        ? null
+        : snapshots.Max(s => s.FetchedAtUtc).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+    private static bool Covers(GitHubAppAccountSnapshot snapshot, DateOnly day, TimeSpan offset)
+    {
+        var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), offset);
+        return start <= snapshot.FetchedAtUtc && start >= snapshot.FetchedAtUtc - GitHubAppSnapshotSpan;
+    }
+
+    private static bool IsOnDay(CalendarVibeRawItem item, DateOnly day, TimeSpan offset) =>
+        TryParseIso(item.OccurredAtUtc, out var at) && DateOnly.FromDateTime(at.ToOffset(offset).DateTime) == day;
+
+    /// <summary>M19 #441 (D-144 Q4, Host R-116). Reads the activity snapshots the GitHub page left behind, skipping
+    /// any partition waiting to be erased. Only the directory the Host names is read, never another application's.</summary>
+    private GitHubAppAccountSnapshot[] ReadGitHubAppSnapshots()
+    {
+        var home = resolveGitHubWorkerHome?.Invoke();
+        if (string.IsNullOrWhiteSpace(home)) return [];
+        var found = new Dictionary<string, GitHubAppAccountSnapshot>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var partition in Directory.EnumerateDirectories(Path.Combine(home, "partitions")))
+            {
+                if (ReadGitHubAppSnapshot(home, partition) is { } snapshot &&
+                    (!found.TryGetValue(snapshot.Login, out var other) || other.FetchedAtUtc < snapshot.FetchedAtUtc))
+                    found[snapshot.Login] = snapshot;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No readable partitions: the same as no snapshot.
+        }
+        return [.. found.Values.OrderByDescending(s => s.FetchedAtUtc)];
+    }
+
+    private static GitHubAppAccountSnapshot? ReadGitHubAppSnapshot(string home, string partition)
+    {
+        if (File.Exists(Path.Combine(home, "erase-markers", Path.GetFileName(partition) + ".erasing"))) return null;
+        JsonDocument? doc;
+        try { doc = TryParseJson(File.ReadAllText(Path.Combine(partition, "activity.json"))); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        using (doc)
+        {
+            if (doc is null) return null;
+            // The page stores the name it shows, "@login".
+            var login = OptStr(doc.RootElement, "accountLogin")?.Trim().TrimStart('@');
+            if (!IsValidLogin(login) || !TryParseIso(OptStr(doc.RootElement, "fetchedAt"), out var fetchedAt)) return null;
+            var items = new List<CalendarVibeRawItem>();
+            foreach (var day in Entries(doc.RootElement, "days"))
+                foreach (var entry in Entries(day, "entries"))
+                    if (ReadGitHubAppEntry(entry, login!) is { } item) items.Add(item);
+            return new GitHubAppAccountSnapshot(login!, fetchedAt, [.. items]);
+        }
+    }
+
+    private static IEnumerable<JsonElement> Entries(JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray()
+            : [];
+
+    private static CalendarVibeRawItem? ReadGitHubAppEntry(JsonElement e, string login)
+    {
+        // Reviews have no counterpart in this view and must not pass for commits or for opening the pull request.
+        var kind = OptStr(e, "kind");
+        var repo = OptStr(e, "repo");
+        var at = OptStr(e, "timestamp");
+        if (kind is not ("commit" or "pr" or "issue") || string.IsNullOrWhiteSpace(repo) || !TryParseIso(at, out _)) return null;
+        var sha = kind == "commit" && OptStr(e, "sha") is { Length: >= 7 } s && s.All(char.IsAsciiHexDigit) ? s : null;
+        int? number = kind != "commit" && e.TryGetProperty("number", out var n) && n.ValueKind == JsonValueKind.Number &&
+            n.TryGetInt32(out var parsed) && parsed > 0 ? parsed : null;
+        if (kind != "commit" && number is null) return null;
+        var title = OptStr(e, "title") ?? "";
+        var site = $"https://{OptStr(e, "host") ?? "github.com"}/{repo}";
+        // GitHub reports these by the moment the item was opened; its state now says nothing about that day.
+        var action = kind == "commit" ? "committed" : "opened";
+        return new CalendarVibeRawItem(
+            Id: kind == "commit" ? $"commit:{repo}:{sha ?? at}" : $"{kind}:{repo}#{number}",
+            Kind: kind,
+            Action: action,
+            Actions: [action],
+            OccurredAtUtc: at!,
+            GithubLogin: login,
+            Repo: repo,
+            IsPrivate: !string.Equals(OptStr(e, "visibility"), "public", StringComparison.OrdinalIgnoreCase),
+            Title: title,
+            Url: kind == "commit" ? (sha is null ? site : $"{site}/commit/{sha}") : $"{site}/{(kind == "pr" ? "pull" : "issues")}/{number}",
+            Number: number,
+            Sha: sha,
+            ShortSha: sha?[..7],
+            State: OptStr(e, "state")?.ToUpperInvariant(),
+            IsDraft: false,
+            IsMergeCommit: false,
+            SourcePrNumber: null,
+            Additions: null,
+            Deletions: null,
+            ChangedFiles: null);
     }
 
     public async Task<CalendarVibeOpenResult> OpenGithubUrlAsync(string? rawUrl, CancellationToken token)
@@ -506,7 +728,7 @@ internal sealed class CalendarVibeService
         return new CalendarVibeOpenResult(true, uri.AbsoluteUri);
     }
 
-    private sealed record ResolvedPeople(CalendarVibePersonInput[] People, string? UnavailableReason);
+    private sealed record ResolvedPeople(CalendarVibePersonInput[] People, string? UnavailableReason, bool UseGitHubAppOnly = false);
 
     private async Task<ResolvedPeople> ResolvePeopleAsync(CalendarVibePersonInput[]? people, CancellationToken token)
     {
@@ -517,6 +739,12 @@ internal sealed class CalendarVibeService
                 return new ResolvedPeople([], status.Detail ?? "未检测到本机 gh CLI。");
             if (!status.Authenticated || string.IsNullOrEmpty(status.ActiveLogin))
                 return new ResolvedPeople([], status.Detail ?? "本机 gh CLI 尚未登录 github.com。");
+            if (string.Equals(status.Source, "github_app_cache", StringComparison.Ordinal))
+            {
+                var logins = status.Accounts.Select(a => a.Login).Where(IsValidLogin).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (logins.Length == 0) logins = [status.ActiveLogin];
+                return new ResolvedPeople([new CalendarVibePersonInput("self", status.ActiveLogin, logins)], null, UseGitHubAppOnly: true);
+            }
             return new ResolvedPeople([new CalendarVibePersonInput("self", status.ActiveLogin, [status.ActiveLogin])], null);
         }
 

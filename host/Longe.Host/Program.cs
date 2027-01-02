@@ -158,10 +158,14 @@ try
     services.LibrarySource=(key,generation)=>new HostLibrarySource(center,key,generation);
     services.ResourceBridge=(userKey,userGeneration)=>new HostResourceBridge(center,userKey,userGeneration);
     services.CalendarBridge=(userKey,userGeneration)=>new HostCalendarBridge(center,userKey,userGeneration);
-    // R-87. A local stand-in for the publisher is only valid in the debug build.
-    // In production keep the binding closed until the actual publisher is registered.
+    // R-87, R-116. A local stand-in for the Dengxia publisher is only valid in the debug build; in production keep
+    // the binding closed until the actual publisher is registered. GitHub pointers belong to the bundled copy alone.
+    var bundledGitHubFp = services.Included
+        .Where(b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application?.PackageId == WellKnownAccountProviders.OfficialGitHubPackageId)
+        .Select(b => VerifiedPackage.Hash(b.PublicKey))
+        .FirstOrDefault() ?? "";
     services.ReferenceRegistryProvider=()=>Longe.Agent.Core.References.ReferenceRegistry.WithStandardExtensions(
-        center.UseLocalDengxiaPublisher ? center.PackState().Fingerprint ?? "" : "");
+        center.UseLocalDengxiaPublisher ? center.PackState().Fingerprint ?? "" : "",bundledGitHubFp);
     center.OnPackageStopped=packageId=>
     {
         var (desk, deskLease) = services.BorrowWorkbenchDesk();

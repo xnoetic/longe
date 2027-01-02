@@ -3,9 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Longe.AppWorker;
 using Longe.Core;
-using Longe.GitHub.Worker;
 using Longe.Host;
 using Longe.LocalStorage;
 using Longe.PluginArtifacts;
@@ -56,39 +54,37 @@ public sealed class GitHubAppAndActionsTests : IDisposable
     public async Task WorkerEnforcesQ8BodyPrivacyDraftPersistenceEraseMarkersAndClosedWindowInterfaces()
     {
         var workerHome = Path.Combine(home, "worker-unit");
-        var store = new GitHubCacheStore(workerHome);
+        await using var store = await GitHubWorkerFixture.StartAsync(workerHome);
         var partA = ApplicationCenter.ComputeGitHubPartitionId("prof1", "https://github.com", "cid", "1001");
         var partB = ApplicationCenter.ComputeGitHubPartitionId("prof1", "https://github.com", "cid", "2002");
 
-        static JsonElement J(object o) => JsonDocument.Parse(JsonSerializer.Serialize(o)).RootElement.Clone();
-
         // 1. Public repo persists body/comments/diff
-        var savePub = await store.AnswerAsync(new WorkerRequest(null, "savePrCache", J(new
+        var savePub = await store.AskAsync(null, "savePrCache", new
         {
             partitionId = partA, owner = "xnoetic", repo = "longe", kind = "pull", number = 433,
             visibility = "public", title = "Public PR", state = "open", etag = "\"e1\"",
             bodyMarkdown = "Public secretless body",
             comments = new[] { new { id = "1", author = "alice", createdAt = "2027-01-01T00:00:00Z", bodyMarkdown = "LGTM" } },
             diffSummary = new[] { new { filename = "a.cs", status = "modified", additions = 2, deletions = 1, patch = "+ok" } }
-        })), CancellationToken.None);
+        });
         Assert.True(savePub.GetProperty("bodyPersisted").GetBoolean());
 
-        var readPub = await store.AnswerAsync(new WorkerRequest(null, "getPrCache", J(new
+        var readPub = await store.AskAsync(null, "getPrCache", new
         {
             partitionId = partA, owner = "xnoetic", repo = "longe", kind = "pull", number = 433
-        })), CancellationToken.None);
+        });
         Assert.True(readPub.GetProperty("found").GetBoolean());
         Assert.Equal("Public secretless body", readPub.GetProperty("item").GetProperty("bodyMarkdown").GetString());
 
         // 2. Public -> Private visibility downgrade strips body/comments/diff on disk!
-        var saveDowngraded = await store.AnswerAsync(new WorkerRequest(null, "savePrCache", J(new
+        var saveDowngraded = await store.AskAsync(null, "savePrCache", new
         {
             partitionId = partA, owner = "xnoetic", repo = "longe", kind = "pull", number = 433,
             visibility = "private", title = "Now Private PR", state = "open",
             bodyMarkdown = "CONFIDENTIAL CODE MUST NOT HIT DISK",
             comments = new[] { new { id = "2", author = "bob", createdAt = "2027-01-01T00:00:00Z", bodyMarkdown = "SECRET" } },
             diffSummary = new[] { new { filename = "s.cs", status = "modified", additions = 1, deletions = 0, patch = "+secret" } }
-        })), CancellationToken.None);
+        });
         Assert.False(saveDowngraded.GetProperty("bodyPersisted").GetBoolean());
 
         var diskFiles = Directory.GetFiles(Path.Combine(workerHome, "partitions", partA, "details"), "*.json");
@@ -99,60 +95,60 @@ public sealed class GitHubAppAndActionsTests : IDisposable
         Assert.Contains("Now Private PR", rawDisk);
 
         // 3. Unknown visibility ALSO refuses body persistence; user unsent draft STILL persists!
-        var saveUnknown = await store.AnswerAsync(new WorkerRequest(null, "savePrCache", J(new
+        var saveUnknown = await store.AskAsync(null, "savePrCache", new
         {
             partitionId = partA, owner = "org", repo = "mystery", kind = "issues", number = 9,
             visibility = "unknown", title = "Mystery", bodyMarkdown = "SHOULD_NOT_PERSIST"
-        })), CancellationToken.None);
+        });
         Assert.False(saveUnknown.GetProperty("bodyPersisted").GetBoolean());
 
-        var saveDraft = await store.AnswerAsync(new WorkerRequest(null, "saveDraft", J(new
+        var saveDraft = await store.AskAsync(null, "saveDraft", new
         {
             partitionId = partA, targetKey = "xnoetic/longe/pull/433", kind = "comment", body = "Unsent draft survives reload"
-        })), CancellationToken.None);
+        });
         Assert.True(saveDraft.GetProperty("ok").GetBoolean());
-        var gotDraft = await store.AnswerAsync(new WorkerRequest(null, "getDraft", J(new
+        var gotDraft = await store.AskAsync(null, "getDraft", new
         {
             partitionId = partA, targetKey = "xnoetic/longe/pull/433"
-        })), CancellationToken.None);
+        });
         Assert.Equal("Unsent draft survives reload", gotDraft.GetProperty("draft").GetProperty("body").GetString());
 
         // 4. Activity snapshot & closed-window ai.longe.github.activity@1
-        await store.AnswerAsync(new WorkerRequest(null, "saveActivitySnapshot", J(new
+        await store.AskAsync(null, "saveActivitySnapshot", new
         {
             partitionId = partA, fetchedAt = "2027-01-02T08:00:00Z", accountLogin = "@alice",
             days = new[]
             {
                 new { date = "2027-01-02", entries = new[] { new { kind = "pr", host = "github.com", repo = "xnoetic/longe", number = 433, title = "M19", visibility = "public", timestamp = "2027-01-02T07:00:00Z" } } }
             }
-        })), CancellationToken.None);
-        await store.AnswerAsync(new WorkerRequest(null, "saveActivitySnapshot", J(new
+        });
+        await store.AskAsync(null, "saveActivitySnapshot", new
         {
             partitionId = partB, fetchedAt = "2027-01-02T09:00:00Z", accountLogin = "@bob",
             days = new[]
             {
                 new { date = "2027-01-02", entries = new[] { new { kind = "commit", host = "github.com", repo = "xnoetic/other", title = "3 commits", visibility = "private", timestamp = "2027-01-02T08:30:00Z" } } }
             }
-        })), CancellationToken.None);
+        });
 
-        var actStatus = await store.AnswerAsync(new WorkerRequest("ai.longe.github.activity@1", "status", J(new { })), CancellationToken.None);
+        var actStatus = await store.AskAsync("ai.longe.github.activity@1", "status", new { });
         Assert.True(actStatus.GetProperty("available").GetBoolean());
         Assert.Equal(2, actStatus.GetProperty("accountCount").GetInt32());
 
         // 5. Pending-erase marker blocks ONLY partA with GITHUB_CACHE_ERASING while partB keeps working!
         File.WriteAllText(Path.Combine(workerHome, "erase-markers", partA + ".erasing"), "erasing");
-        var blockedA = await store.AnswerAsync(new WorkerRequest(null, "getInbox", J(new { partitionId = partA })), CancellationToken.None);
+        var blockedA = await store.AskAsync(null, "getInbox", new { partitionId = partA });
         Assert.Equal("GITHUB_CACHE_ERASING", blockedA.GetProperty("refused").GetString());
-        var allowedB = await store.AnswerAsync(new WorkerRequest(null, "getActivitySnapshot", J(new { partitionId = partB })), CancellationToken.None);
+        var allowedB = await store.AskAsync(null, "getActivitySnapshot", new { partitionId = partB });
         Assert.Equal(JsonValueKind.Null, allowedB.GetProperty("refused").ValueKind);
         Assert.Equal("@bob", allowedB.GetProperty("accountLogin").GetString());
 
         // 6. 403/404 purgeRepoCache removes only that repo's files
         File.Delete(Path.Combine(workerHome, "erase-markers", partA + ".erasing"));
-        var purged = await store.AnswerAsync(new WorkerRequest(null, "purgeRepoCache", J(new
+        var purged = await store.AskAsync(null, "purgeRepoCache", new
         {
             partitionId = partA, owner = "xnoetic", repo = "longe"
-        })), CancellationToken.None);
+        });
         Assert.Equal(1, purged.GetProperty("removed").GetInt32());
     }
 
