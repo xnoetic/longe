@@ -236,6 +236,8 @@ public sealed class ProjectPlanTests
             Call((ProjectTools.Run,new {command="echo RUN_TEST_1",timeoutSeconds=20})),
             // Step 6: finish execution turn
             Say("执行完毕"),
+            // Step 6b (#419): the one work order names RUN_TEST_2; the executor says why it stops here
+            Say("RUN_TEST_2 这里跑不了，先交给你看。"),
             // Step 7: a later, unrelated task in the same session
             Call((ProjectTools.Edit,new {path="src/extra.txt",old="CHANGED_OUT_OF_PLAN",@new="LATER"})),
             Say("另一件事做完了"));
@@ -321,6 +323,12 @@ public sealed class ProjectPlanTests
         Assert.False(files.Single(f=>f.GetProperty("path").GetString()=="src/app.txt").GetProperty("outOfPlan").GetBoolean());
         Assert.True(files.Single(f=>f.GetProperty("path").GetString()=="src/extra.txt").GetProperty("outOfPlan").GetBoolean());
         Assert.Equal(["echo RUN_TEST_2"],execCheck.GetProperty("missingVerifyCommands").EnumerateArray().Select(x=>x.GetString()!).ToArray());
+        // S-108 (#419). One work order named the unrun command and the out-of-plan file; the turn then ended as it stood.
+        var order=Assert.Single(t.Notes("workOrder"));
+        Assert.Equal(execTaskId,order.GetProperty("task").GetString());
+        Assert.Contains("`echo RUN_TEST_2`",order.GetProperty("text").GetString());
+        Assert.Contains("src/extra.txt",order.GetProperty("text").GetString());
+        Assert.DoesNotContain("`echo RUN_TEST_1`",order.GetProperty("text").GetString());
 
         // A later task is not held to the old plan: no contract in its prompt, nothing marked 计划外.
         t.Send("顺手把 extra 改掉");
@@ -366,5 +374,110 @@ public sealed class ProjectPlanTests
         Assert.Equal("plan",done.GetProperty("access").GetString());
         Assert.False(done.TryGetProperty("activePlan",out var ap3));
         Assert.Single(t.Notes("accepted"));
+    }
+
+    // S-108, R-27 (#419). Accept a frozen plan with one verification command and return the execution task id.
+    private static async Task<string> AcceptPlan(TestSession t,string mode="acceptEdits")
+    {
+        var preview=await t.Wait("projectPlan");
+        var receipt=t.Call("decide",new
+        {
+            session=t.Id,task=t.Current,decision=preview.GetProperty("decision").GetString(),approve=true,mode,
+            expectedKind="projectPlan",planDigest=preview.GetProperty("digest").GetString(),
+            expectedSeq=preview.GetProperty("expectedSeq").GetInt64(),
+            permissionRevision=preview.GetProperty("permissionRevision").GetString(),
+            generation=preview.GetProperty("generation").GetInt64()
+        },owner:true);
+        return receipt.GetProperty("executionTaskId").GetString()!;
+    }
+
+    private static Func<Turn,Completion> Plan(string verify)=>Call((ProjectPlan.Tool,new
+    {
+        goal="把 two 改成 TWO",criteria=new[]{"src/app.txt 中 two 变为 TWO"},outOfScope=Array.Empty<string>(),
+        plannedFiles=new[]{"src/app.txt"},verifyCommands=new[]{verify}
+    }));
+
+    [Fact]
+    public async Task S108_AForgottenVerificationIsSentBackOnceAndThenRunsInTheSameTurn()
+    {
+        var model=new ScriptedModel(
+            Plan("grep -q TWO src/app.txt"),
+            Call((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Call((ProjectTools.Edit,new {path="src/app.txt",old="two",@new="TWO"})),
+            Say("已完成。"),
+            Call((ProjectTools.Run,new {command="grep -q TWO src/app.txt",timeoutSeconds=20})),
+            Say("补跑通过。"));
+        var (t,_)=CreateBoundProject(model);
+        await using var _t=t;
+        t.Send("把 two 改成 TWO");
+        var exec=await AcceptPlan(t);
+        t.Decide(await t.Wait("action"),true);
+        var done=await t.Wait();
+        Assert.Equal("completed",done.GetProperty("phase").GetString());
+        var order=Assert.Single(t.Notes("workOrder"));
+        Assert.Contains("`grep -q TWO src/app.txt`",order.GetProperty("text").GetString());
+        Assert.Contains("末次写入是第",order.GetProperty("text").GetString());
+        // The executor saw the order as the next input of the same turn.
+        Assert.Contains(model.Seen,turn=>turn.Messages[^1].Role=="user" && turn.Messages[^1].Content.StartsWith("宿主核对计划契约",StringComparison.Ordinal));
+        Assert.Equal(2,t.Notes("accepted").Count());
+        var check=done.GetProperty("turnChecks").EnumerateArray().Single(c=>c.GetProperty("task").GetString()==exec);
+        Assert.False(check.TryGetProperty("missingVerifyCommands",out var left) && left.ValueKind==JsonValueKind.Array);
+        Assert.Equal("post_write_zero",check.GetProperty("statusKind").GetString());
+        Assert.Equal("补跑通过。",t.Notes("answer").Last().GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task S108_AfterOneWorkOrderTheTurnEndsAndTheCardStaysYellow()
+    {
+        var model=new ScriptedModel(
+            Plan("grep -q TWO src/app.txt"),
+            Call((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Call((ProjectTools.Edit,new {path="src/app.txt",old="two",@new="TWO"})),
+            Say("已完成。"),
+            Say("还是没跑，交给你。"));
+        var (t,_)=CreateBoundProject(model);
+        await using var _t=t;
+        t.Send("把 two 改成 TWO");
+        var exec=await AcceptPlan(t);
+        var done=await t.Wait();
+        Assert.Equal("completed",done.GetProperty("phase").GetString());
+        Assert.Single(t.Notes("workOrder"));
+        var check=done.GetProperty("turnChecks").EnumerateArray().Single(c=>c.GetProperty("task").GetString()==exec);
+        Assert.Equal("warning",check.GetProperty("statusTone").GetString());
+        Assert.Equal(["grep -q TWO src/app.txt"],check.GetProperty("missingVerifyCommands").EnumerateArray().Select(x=>x.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public async Task S108_ADeniedCommandOrNoPlanMeansNoWorkOrder()
+    {
+        // Denied: the user refused the verification command, the executor explains and the turn ends at once.
+        var model=new ScriptedModel(
+            Plan("grep -q TWO src/app.txt"),
+            Call((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Call((ProjectTools.Edit,new {path="src/app.txt",old="two",@new="TWO"})),
+            Call((ProjectTools.Run,new {command="grep -q TWO src/app.txt",timeoutSeconds=20})),
+            Say("你没让跑验证，我先停在这里。"));
+        var (t,_)=CreateBoundProject(model);
+        await using (t)
+        {
+            t.Send("把 two 改成 TWO");
+            await AcceptPlan(t);
+            t.Decide(await t.Wait("action"),false);
+            Assert.Equal("completed",(await t.Wait()).GetProperty("phase").GetString());
+            Assert.Empty(t.Notes("workOrder"));
+        }
+        // No plan: an ordinary edit that never ran a command is not sent back.
+        var plain=new ScriptedModel(
+            Call((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Call((ProjectTools.Edit,new {path="src/app.txt",old="two",@new="TWO"})),
+            Say("改好了。"));
+        var (u,_)=CreateBoundProject(plain,mode:"acceptEdits");
+        await using (u)
+        {
+            u.Send("把 two 改成 TWO");
+            Assert.Equal("completed",(await u.Wait()).GetProperty("phase").GetString());
+            Assert.Empty(u.Notes("workOrder"));
+            Assert.Equal(3,plain.Seen.Count);
+        }
     }
 }

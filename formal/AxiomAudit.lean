@@ -336,6 +336,11 @@ import Formal
 #print axioms Formal.TurnCheck.nonzero_exit_never_satisfies
 #print axioms Formal.TurnCheck.unsafe_shell_never_satisfies
 #print axioms Formal.TurnCheck.verifySatisfied_iff
+#print axioms Formal.TurnCheck.workOrder_at_most_once
+#print axioms Formal.TurnCheck.no_plan_no_workOrder
+#print axioms Formal.TurnCheck.blocked_no_workOrder
+#print axioms Formal.TurnCheck.workOrder_only_on_contract_gap
+#print axioms Formal.TurnCheck.unmet_after_workOrder_not_neutral
 #print axioms Formal.ColdReview.toolAllowed_independent_of_mode
 #print axioms Formal.ColdReview.toolAllowed_only_three_probes
 #print axioms Formal.ColdReview.full_mode_still_denies_write_run_and_toolOutput

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace Longe.Agent;
 
 // T-94..T-98, D-89 (#151, #175, #177, #178, #180).
-// Pure decision core mirrored 1-to-1 by formal/Formal/TurnCheck.lean (182 exhaustive vectors).
+// Pure decision core mirrored 1-to-1 by formal/Formal/TurnCheck.lean (950 exhaustive vectors, #419 work order included).
 internal enum ShellWrapKind { Clean, OrElse, Semicolon, UnguardedPipe, Background, NarrowedArgs }
 internal enum TurnCheckTone { Danger, Warning, Neutral, None }
 internal enum TurnCheckKind
@@ -39,6 +39,13 @@ internal static class TurnCheckDecisions
         if (!hasWrites && hasAnyCmd) return (TurnCheckKind.CommandZero,TurnCheckTone.Neutral);
         return (TurnCheckKind.ReadOnly,TurnCheckTone.None);
     }
+
+    // R-27, S-108 (#419). At most one structured work order before a turn bound to a frozen plan ends,
+    // and only for a gap in that plan's verification.
+    internal static bool WorkOrder(bool hasActivePlan,bool missingVerify,bool postWriteFailed,int orders,
+        bool denied,bool stopped,bool planMode,bool exhausted,bool noSandbox)=>
+        hasActivePlan && (missingVerify || postWriteFailed) && orders==0 &&
+        !denied && !stopped && !planMode && !exhausted && !noSandbox;
 }
 
 internal sealed record TurnCheckFile(
@@ -133,6 +140,39 @@ internal sealed record TurnCheckSummary(
 
 internal static partial class TurnCheck
 {
+    // R-27, S-108 (#419). The work order lists facts only: the frozen commands not yet run cleanly after the
+    // last write, the latest failure or the reason a run did not count, the files outside the plan, and the exits.
+    internal static string WorkOrderText(TurnCheckSummary c)
+    {
+        var text=new System.Text.StringBuilder("宿主核对计划契约：这一轮还不能算完，先处理下面几项。本回合只打回这一次。\n");
+        var missing=c.MissingVerifyCommands ?? [];
+        var step=c.LastWriteStep is int n ? $"（末次写入是第 {n.ToString(CultureInfo.InvariantCulture)} 步）" : "";
+        if (missing.Length>0)
+        {
+            text.Append("① 末次写入之后还没按原写法跑通的冻结验证命令").Append(step).Append('：');
+            foreach (var m in missing) text.Append("\n- `").Append(m).Append('`');
+            text.Append('\n');
+        }
+        var failed=c.FailedVerifyCommands ?? [];
+        var variants=c.VariantVerifyCommands ?? [];
+        if (failed.Length>0 || variants.Length>0)
+        {
+            text.Append("② 最近一次没算数的运行：");
+            foreach (var f in failed)
+            {
+                var ran=c.Commands.LastOrDefault(x=>x.Failed && ProjectPlan.ClassifyCommand(x.Command,f).Matched);
+                text.Append("\n- `").Append(f).Append("` 失败").Append(ran?.ExitCode is int code
+                    ? "，退出码 "+code.ToString(CultureInfo.InvariantCulture) : ran?.TimedOut==true ? "，超时" : "");
+            }
+            foreach (var v in variants) text.Append("\n- `").Append(v.Executed).Append("` 不算数：").Append(v.Reason);
+            text.Append('\n');
+        }
+        var outside=c.Files.Where(f=>f.OutOfPlan || f.OutOfScopeHit).Select(f=>f.Path).ToArray();
+        if (outside.Length>0) text.Append("③ 碰到的计划外或不碰范围里的文件：").AppendJoin("、",outside).Append('\n');
+        text.Append("④ 请补跑或修好；确实做不到的，说明原因（缺权限、缺环境，或要用 amend_plan 修订计划），不要只说已完成。");
+        return text.ToString();
+    }
+
     private enum ToolExecutionPhase { Registered, Started, Succeeded, Failed, Interrupted }
 
     private sealed class ToolRecord(long seq,string stepKey,int? stepNumber,string tool,string text)
@@ -228,7 +268,8 @@ internal static partial class TurnCheck
     [GeneratedRegex(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant)]
     private static partial Regex ExitCodeRegex();
 
-    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null,string? activeColdReviewId=null)
+    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null,string? activeColdReviewId=null,
+        string? provisional=null)
     {
         var turns=new List<TurnAccumulator>();
         var byTask=new Dictionary<string,TurnAccumulator>(StringComparer.Ordinal);
@@ -351,6 +392,13 @@ internal static partial class TurnCheck
             {
                 open.MarkInterrupted(null,"",open.StartedSeq!=null ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED");
             }
+        }
+
+        // R-27, S-108 (#419). The task still running is checked as if it ended now, without interrupting its tools.
+        if (provisional!=null && byTask.TryGetValue(provisional,out var live) && live.EndPhase==null)
+        {
+            live.BoundarySeq=conversation.Seq;
+            live.EndPhase=JobState.Running;
         }
 
         foreach (var turn in turns)
