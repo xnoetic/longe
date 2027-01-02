@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 247 |
-| 已配 `// route:` 契约注解 | 247 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 250 |
+| 已配 `// route:` 契约注解 | 250 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -239,7 +239,10 @@
 | `GET` | `/projects.js` | Static Asset | `covered` |
 | `GET` | `/references.js` | Static Asset | `covered` |
 | `GET` | `/relay-e2e.js` | Static Asset | `covered` |
+| `GET` | `/remote-client.js` | Static Asset | `covered` |
 | `GET` | `/remote-daemon-panel.js` | Static Asset | `covered` |
+| `GET` | `/remote-workbench` | Static Asset | `covered` |
+| `GET` | `/remote-workbench.css` | Static Asset | `covered` |
 | `GET` | `/remote.js` | Static Asset | `covered` |
 | `GET` | `/rightpanel.css` | Static Asset | `covered` |
 | `GET` | `/rightpanel.js` | Static Asset | `covered` |

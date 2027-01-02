@@ -24,6 +24,9 @@ namespace Longe.Host.Tests;
 // route: GET /relay-e2e.js
 // route: GET /remote.js
 // route: GET /remote-daemon-panel.js
+// route: GET /remote-workbench
+// route: GET /remote-workbench.css
+// route: GET /remote-client.js
 // route: GET /team
 // route: GET /team-ledger.js
 // route: GET /team-thread-state-ledger.js

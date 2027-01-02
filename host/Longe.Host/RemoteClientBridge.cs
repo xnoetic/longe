@@ -109,8 +109,8 @@ internal sealed class RemoteClientBridge : IDisposable
         ledgerPath = Path.Combine(this.home, KnownHostsFileName);
         profileFingerprint = HeadlessEnvelopeSecretStore.ComputeProfileFingerprint(this.home);
         this.clock = clock ?? TimeProvider.System;
-        this.secretFactory = secretFactory ?? (partition =>
-            DeviceSecretFactory.Create(partition, ClientSecretServiceName, ClientSecretItemLabel, 4096, profileHome: this.home));
+        this.secretFactory = secretFactory ??
+            RemoteHostIdentityManager.CreateDefaultSecretFactory(this.home, ClientSecretServiceName, ClientSecretItemLabel);
         this.customHandlerFactory = customHandlerFactory;
         LoadLedgerLocked();
     }

@@ -121,7 +121,10 @@ export async function connectCliAdmin(profileHome, { read = readFileSync, send =
     throw new LongeError('OFFLINE', '未检测到运行中的 Longe 实例', { exit: 3 })
   }
   const origin = validateEndpoint(record)
-  const health = await send(origin, '/health/live')
+  const nonce = randomBytes(24).toString('hex')
+  const health = await send(origin, '/health/live', {
+    headers: { 'X-Longe-Challenge': nonce, 'X-Longe-Client': 'cli-admin' },
+  })
   if (health?.instance !== record.instance || health?.ok !== true) {
     throw new LongeError('INVALID_TARGET', '端口上的进程与当前档案的实例标识不匹配', { exit: 3 })
   }
@@ -133,6 +136,15 @@ export async function connectCliAdmin(profileHome, { read = readFileSync, send =
   }
   if (!/^[a-f0-9]{64}$/.test(token)) {
     throw new LongeError('UNAUTHORIZED', 'cli-admin.key 格式损坏', { exit: 1 })
+  }
+  // Another process can take the port after the Host stops. It must show it holds the same key first.
+  if (!health.proof) {
+    throw new LongeError('UNAUTHORIZED', '宿主未启用命令行管理：本机沙箱未能证明会拒绝智能体读取 cli-admin.key。请在 Longe 界面中操作。', { exit: 1 })
+  }
+  const expected = createHmac('sha256', token).update(`cli-admin:${nonce}:${record.instance}`).digest()
+  const proof = /^[a-f0-9]{64}$/.test(health.proof) ? Buffer.from(health.proof, 'hex') : Buffer.alloc(0)
+  if (proof.length !== expected.length || !timingSafeEqual(proof, expected)) {
+    throw new LongeError('INVALID_TARGET', '端口上的进程无法证明持有本档案的管理密钥，未发送密钥。', { exit: 3 })
   }
   return {
     origin,

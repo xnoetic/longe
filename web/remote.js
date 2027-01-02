@@ -7,13 +7,13 @@ import { createRemoteDaemonController } from './remote-daemon-panel.js'
 
 const BANNER = '远端连接 · 受限能力'
 
-export function createRemoteController({ api, modal, close, notice, report, onState, onChange }) {
+export function createRemoteController({ api, modal, close, notice, report, onState, onChange, lendSession }) {
   let state = { enabled: false, relayUrl: null, banner: BANNER, accessMode: 'ask', devices: [], activeSessions: [] }
   let pairing = null
   const daemonPanel = createRemoteDaemonController({
     api, modal, close, notice, report,
     onState: () => onState?.(state),
-    onChange,
+    onChange, lendSession,
   })
 
   let request = 0

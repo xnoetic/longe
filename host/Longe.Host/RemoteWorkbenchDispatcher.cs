@@ -13,7 +13,7 @@ internal sealed record RemoteWorkbenchRequest(
 
 internal sealed record RemoteProjectsReply(RemoteProjectSummary[] Projects);
 
-internal sealed record RemotePendingReply(RemotePendingApprovalView? Pending);
+internal sealed record RemotePendingReply(RemotePendingApprovalView? Pending, RemoteTurnClampView? Turn = null);
 
 /// <summary>
 /// M18 (D-141, Host R-108, Workbench R-73..R-75, #426, #427).
@@ -255,7 +255,9 @@ internal sealed class RemoteWorkbenchDispatcher
             if (desk is null) throw new HostError("UNAVAILABLE", 503);
             try
             {
-                return new RemotePendingReply(desk.GetPendingApproval(sessionId, BuildCallerContext(session)));
+                // Reading the approval first also refuses a conversation this device may not see.
+                var pending = desk.GetPendingApproval(sessionId, BuildCallerContext(session));
+                return new RemotePendingReply(pending, desk.GetRemoteTurnView(sessionId));
             }
             catch (DeskError ex)
             {

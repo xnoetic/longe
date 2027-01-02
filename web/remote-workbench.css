@@ -89,6 +89,11 @@
   box-sizing: border-box;
 }
 
+/* A class that sets `display` must never bring a hidden control back. */
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -104,9 +109,15 @@ html, body {
 .rwApp {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   max-width: 100vw;
   overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.rwApp > * {
+  flex-shrink: 0;
 }
 
 .rwTopbar {
@@ -397,7 +408,9 @@ html, body {
   flex: 1;
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
-  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  /* The composer stays on screen; only a window too short for this scrolls as a whole. */
+  min-height: 440px;
 }
 
 .rwLayout[hidden] {
@@ -538,6 +551,9 @@ html, body {
 
 .rwApprovalHost {
   padding: 12px 20px 0;
+  max-height: 60%;
+  overflow-y: auto;
+  flex-shrink: 0;
 }
 
 .rwApprovalHost[hidden] {
@@ -680,11 +696,13 @@ html, body {
 
   .rwLayout {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     position: relative;
   }
 
   .rwSidebar {
     display: none;
+    grid-row: 1;
     border-right: none;
     border-bottom: 1px solid var(--color-shell-line);
     max-height: 45vh;
@@ -692,6 +710,10 @@ html, body {
 
   .rwSidebar.open {
     display: flex;
+  }
+
+  .rwMain {
+    grid-row: 2;
   }
 
   .rwSessionBar,
@@ -702,3 +724,23 @@ html, body {
     padding-right: 12px;
   }
 }
+
+.rwApprovalField { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.rwApprovalField > :last-child { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rwMono { font-family: var(--font-mono); font-size: var(--text-xs); }
+.rwDiff pre, .rwEvent pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--r);
+  background: var(--color-surface-sunken);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rwDiff summary, .rwEvent summary { cursor: pointer; overflow-wrap: anywhere; }
+.rwEvent { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.rwAsk { margin: 0; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--r); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rwAsk label { display: flex; gap: 8px; align-items: baseline; }
+.rwAsk input[type="text"] { width: 100%; }

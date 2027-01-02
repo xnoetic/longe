@@ -127,7 +127,8 @@ internal sealed record RemoteDaemonStatusView(
     RemoteDaemonDeviceRecord[] Devices,
     RemoteDaemonActiveSessionView[] ActiveSessions,
     RemoteDaemonPendingPairingView? PendingPairing,
-    RemoteDaemonNotice[] Notices);
+    RemoteDaemonNotice[] Notices,
+    RemoteDaemonCompromisedResultView? Compromised = null);
 
 internal sealed record RemoteDaemonEnableInput(
     bool Confirmed,
@@ -1491,8 +1492,9 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     {
         if (input?.Compromised == true)
         {
-            await CompromisedResetAsync(input.Confirmed);
-            return Status();
+            // The caller must learn whether the old CLI key is gone, and what this reset cannot undo.
+            var reset = await CompromisedResetAsync(input.Confirmed);
+            return Status() with { Compromised = reset };
         }
         var (_, revokedIds) = store.RevokeDevice(deviceId, input?.AlsoRevokeIds);
         NotifyWorkbenchDevicesRevoked(revokedIds);

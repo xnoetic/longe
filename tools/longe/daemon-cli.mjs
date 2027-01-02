@@ -5,6 +5,16 @@ import { createInterface } from 'node:readline/promises'
 import { LongeError, writePrivateFileAtomic } from './config.mjs'
 import { connectCliAdmin } from './host-client.mjs'
 import { checkSystemdLinger } from './service.mjs'
+import { renderTextQr } from './qr.mjs'
+
+export { renderTextQr }
+
+// Starting or stopping the listener and cutting connections can take longer than a plain read.
+const SLOW = { timeoutMs: 60_000 }
+// The host owner may have up to 10 minutes to confirm the new device.
+const PAIR_WAIT = { timeoutMs: 11 * 60_000 }
+const workspaceList = value => value
+  ? String(value).split(',').map(s => s.trim()).filter(Boolean) : undefined
 
 const FORBIDDEN_MASTER_KEY_ROOTS = ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp']
 const FORBIDDEN_PROJECT_ROOTS = new Set([
@@ -42,49 +52,6 @@ export async function requireInteractiveConfirmation({
   } finally {
     rl?.close()
   }
-}
-
-/**
- * Compact deterministic text block matrix (UTF-8 half-block QR-style visual + explicit copyable URI)
- * for terminal display when running `longe daemon pair --browser` over SSH.
- */
-export function renderTextQr(uri) {
-  const hash = createHash('sha256').update(String(uri)).digest()
-  const size = 21
-  const grid = Array.from({ length: size }, () => Array(size).fill(false))
-  const drawFinder = (r0, c0) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const edge = r === 0 || r === 6 || c === 0 || c === 6
-        const center = r >= 2 && r <= 4 && c >= 2 && c <= 4
-        grid[r0 + r][c0 + c] = edge || center
-      }
-    }
-  }
-  drawFinder(0, 0)
-  drawFinder(0, size - 7)
-  drawFinder(size - 7, 0)
-  let bitIdx = 0
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const inFinder = (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8)
-      if (inFinder) continue
-      const byte = hash[Math.floor(bitIdx / 8) % hash.length]
-      grid[r][c] = ((byte >> (bitIdx % 8)) & 1) === 1
-      bitIdx++
-    }
-  }
-  const lines = []
-  for (let r = 0; r < size; r += 2) {
-    let row = '  '
-    for (let c = 0; c < size; c++) {
-      const top = grid[r][c]
-      const bot = r + 1 < size ? grid[r + 1][c] : false
-      row += top && bot ? '█' : top ? '▀' : bot ? '▄' : ' '
-    }
-    lines.push(row)
-  }
-  return lines.join('\n')
 }
 
 function assertMasterKeyPathSafe(fullPath, env = process.env) {
@@ -243,10 +210,56 @@ export async function runDaemonCommand(subcmd, args, opts, {
     if (status.boundPort) write(`监听端口：${status.boundPort}\n`)
     if (status.publishedOrigin) write(`公网地址：${status.publishedOrigin}\n`)
     write(`已配对设备数：${(status.devices || []).length}，在线会话数：${(status.activeSessions || []).length}\n`)
+    const waiting = status.pendingPairing
+    if (waiting?.pendingDeviceName) {
+      write(`\n等待确认的设备：${waiting.pendingDeviceName}（角色 ${waiting.role}，上限 ${waiting.maxMode}，指纹 ${waiting.pendingDeviceFingerprint || '未知'}）\n`)
+      write(`  核对无误后运行：longe daemon confirm ${waiting.pairingId}，拒绝则加 --reject\n`)
+    }
+    for (const n of status.notices || []) write(`\n[提醒] ${n.message}\n`)
     if (linger.supported && !linger.enabled && linger.hint) {
       write(`\n[提示] ${linger.hint}\n`)
     }
     return status
+  }
+
+  if (subcmd === 'confirm') {
+    const pairingId = args[0]
+    if (!pairingId) throw new LongeError('USAGE', '用法：longe daemon confirm <pairingId> [--reject]', { exit: 2 })
+    const client = await connect(profileHome)
+    const approve = !opts.reject
+    if (approve) {
+      const waiting = (await client.api('/api/daemon')).pendingPairing
+      if (waiting?.pairingId !== pairingId || !waiting.pendingDeviceName) {
+        throw new LongeError('NOT_FOUND', '没有等待确认的这次配对，可能已过期或已处理。', { exit: 1 })
+      }
+      await requireInteractiveConfirmation({
+        actionLabel: `允许设备「${waiting.pendingDeviceName}」接入`,
+        warningLines: [`设备指纹 ${waiting.pendingDeviceFingerprint || '未知'}，角色 ${waiting.role}，权限上限 ${waiting.maxMode}。请与对方屏幕上的信息核对。`],
+        isTTY,
+        ask,
+        write: writeErr,
+      })
+    }
+    const status = await client.api(`/api/daemon/pair/${encodeURIComponent(pairingId)}/confirm`, { approve })
+    write(approve ? '已允许该设备接入。\n' : '已拒绝该设备。\n')
+    return status
+  }
+
+  if (subcmd === 'commands') {
+    const client = await connect(profileHome)
+    const { commands = [] } = await client.api('/api/daemon/preserved-commands')
+    if (opts.json) write(JSON.stringify(commands, null, 2) + '\n')
+    else if (commands.length === 0) write('没有由已吊销设备启动后仍保留的后台命令。\n')
+    else for (const c of commands) write(`${c.id}  ${c.status}  ${c.startedAtUtc}  ${c.command}\n`)
+    return commands
+  }
+
+  if (subcmd === 'stop-command') {
+    if (!args[0]) throw new LongeError('USAGE', '用法：longe daemon stop-command <命令id>（先用 longe daemon commands 查看）', { exit: 2 })
+    const client = await connect(profileHome)
+    const reply = await client.api(`/api/daemon/preserved-commands/${encodeURIComponent(args[0])}/stop`, {}, SLOW)
+    write(`已停止后台命令 ${args[0]}。\n`)
+    return reply
   }
 
   if (subcmd === 'init') {
@@ -260,6 +273,7 @@ export async function runDaemonCommand(subcmd, args, opts, {
     write(`已初始化无头加密密库：${res.vaultDir}\n`)
     if (res.config.masterKeyPath) write(`主密钥路径（0600）：${res.config.masterKeyPath}\n`)
     if (res.config.useSystemdCredential) write(`主密钥来源：systemd LoadCredentialEncrypted (longe-master.key)\n`)
+    write('提示：命令行管理还要求本机沙箱能拒绝智能体读取密钥，宿主启动时会检查。启动后请运行 longe daemon status 确认。\n')
     if (linger.supported && !linger.enabled && linger.hint) {
       write(`\n[提示] ${linger.hint}\n`)
     }
@@ -289,7 +303,7 @@ export async function runDaemonCommand(subcmd, args, opts, {
       ...(opts['tls-cert'] ? { tlsCertPath: resolve(opts['tls-cert']) } : {}),
       ...(opts['tls-key'] ? { tlsKeyPath: resolve(opts['tls-key']) } : {}),
     }
-    const status = await client.api('/api/daemon/enable', body)
+    const status = await client.api('/api/daemon/enable', body, SLOW)
     write(`已开启远程守护进程（端口 ${status.boundPort || '未绑定'}）。\n`)
     const linger = lingerCheck()
     if (linger.supported && !linger.enabled && linger.hint) {
@@ -300,7 +314,7 @@ export async function runDaemonCommand(subcmd, args, opts, {
 
   if (subcmd === 'disable') {
     const client = await connect(profileHome)
-    const status = await client.api('/api/daemon/disable', { confirmed: true })
+    const status = await client.api('/api/daemon/disable', { confirmed: true }, SLOW)
     write('已关闭远程守护进程监听（已配对设备记录完整保留）。\n')
     return status
   }
@@ -322,9 +336,7 @@ export async function runDaemonCommand(subcmd, args, opts, {
       })
     }
     const client = await connect(profileHome)
-    const allowedWorkspaces = opts.workspace
-      ? String(opts.workspace).split(',').map(s => s.trim()).filter(Boolean)
-      : undefined
+    const allowedWorkspaces = workspaceList(opts.workspace)
     const ticket = await client.api('/api/daemon/pair', {
       role,
       maxMode,
@@ -360,7 +372,7 @@ export async function runDaemonCommand(subcmd, args, opts, {
       return devices
     }
     for (const d of devices) {
-      write(`${d.deviceId}  ${d.name}  role=${d.role}  maxMode=${d.maxMode}  state=${d.state}  gen=${d.generation}\n`)
+      write(`${d.deviceId}  ${d.deviceName}  role=${d.role}  maxMode=${d.maxMode || 'ask'}  state=${d.state}  gen=${d.generation}\n`)
     }
     return devices
   }
@@ -368,25 +380,31 @@ export async function runDaemonCommand(subcmd, args, opts, {
   if (subcmd === 'set-device') {
     const deviceId = args[0]
     if (!deviceId) throw new LongeError('USAGE', '用法：longe daemon set-device <deviceId> [--role ...] [--max-mode ...]', { exit: 2 })
-    const widening = opts['max-mode'] === 'acceptEdits' || opts['max-mode'] === 'full' || opts.role === 'operator'
-    if (widening) {
-      await requireInteractiveConfirmation({
-        actionLabel: `放宽设备 ${deviceId} 权限`,
-        isTTY,
-        ask,
-        write: writeErr,
-      })
-    }
     const client = await connect(profileHome)
-    const allowedWorkspaces = opts.workspace
-      ? String(opts.workspace).split(',').map(s => s.trim()).filter(Boolean)
-      : undefined
-    const status = await client.api(`/api/daemon/devices/${encodeURIComponent(deviceId)}/update`, {
+    const allowedWorkspaces = workspaceList(opts.workspace)
+    const send = confirmed => client.api(`/api/daemon/devices/${encodeURIComponent(deviceId)}/update`, {
       ...(opts.role ? { role: opts.role } : {}),
       ...(opts['max-mode'] ? { maxMode: opts['max-mode'] } : {}),
       ...(allowedWorkspaces ? { allowedWorkspaces, replaceWorkspaces: true } : {}),
-      confirmed: true,
+      confirmed,
+    }, SLOW)
+    const confirm = () => requireInteractiveConfirmation({
+      actionLabel: `放宽设备 ${deviceId} 权限`,
+      isTTY,
+      ask,
+      write: writeErr,
     })
+    // The Host knows the current values, so it decides what widens. The ones that plainly do are asked first.
+    const widening = opts['max-mode'] === 'acceptEdits' || opts['max-mode'] === 'full' || opts.role === 'operator'
+    if (widening) await confirm()
+    let status
+    try {
+      status = await send(widening)
+    } catch (err) {
+      if (err?.code !== 'DENIED' || widening) throw err
+      await confirm()
+      status = await send(true)
+    }
     write(`已更新设备 ${deviceId} 权限（旧代次令牌已立即失效）。\n`)
     return status
   }
@@ -412,8 +430,17 @@ export async function runDaemonCommand(subcmd, args, opts, {
     const status = await client.api(`/api/daemon/devices/${encodeURIComponent(deviceId)}/revoke`, {
       compromised,
       confirmed: true,
-    })
-    write(compromised ? '已完成失窃处置：已吊销全部设备并轮换主机身份与 CLI 凭据。\n' : `已吊销设备 ${deviceId}。\n`)
+    }, SLOW)
+    if (!compromised) write(`已吊销设备 ${deviceId}。\n`)
+    else {
+      const key = status.compromised?.cliAdminKey
+      write('已吊销全部设备并更换主机身份。\n')
+      write({
+        rotated: '命令行管理密钥已更换。\n',
+        disabled: '旧的命令行管理密钥已作废，新密钥未生成，命令行管理已停用。\n',
+      }[key] || '[警告] 旧的命令行管理密钥未能确认删除，请手动删除 cli-admin.key 后重启宿主。\n')
+      if (status.compromised?.warning) write(`${status.compromised.warning}\n`)
+    }
     return status
   }
 
@@ -425,7 +452,7 @@ export async function runDaemonCommand(subcmd, args, opts, {
       write: writeErr,
     })
     const client = await connect(profileHome)
-    const status = await client.api('/api/daemon/disconnect-all', { confirmed: true })
+    const status = await client.api('/api/daemon/disconnect-all', { confirmed: true }, SLOW)
     write('已立即断开并吊销全部远程设备。\n')
     return status
   }
@@ -606,7 +633,8 @@ export async function runConnectCommand(args, opts, {
           tlsMode: opts['tls-mode'] || 'pinned',
           ...(opts['device-name'] ? { deviceName: opts['device-name'] } : {}),
         }
-    const added = await client.api('/api/remote-bridge/pair', body)
+    writeErr('正在配对。如果主机要求确认，请在主机上核对并允许本设备（最多等待 10 分钟）。\n')
+    const added = await client.api('/api/remote-bridge/pair', body, PAIR_WAIT)
     if (opts.json) {
       write(JSON.stringify(added, null, 2) + '\n')
       return added

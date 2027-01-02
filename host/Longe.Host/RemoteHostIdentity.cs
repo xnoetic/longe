@@ -39,7 +39,8 @@ internal sealed class RemoteHostIdentityManager
     private string PartitionName =>
         "host-identity-" + RemoteDaemonPolicy.Sha256Hex(Path.GetFullPath(home))[..16];
 
-    internal static Func<string, IDeviceSecret> CreateDefaultSecretFactory(string home)
+    internal static Func<string, IDeviceSecret> CreateDefaultSecretFactory(
+        string home, string service = SecretServiceName, string label = SecretItemLabel)
     {
         if (string.Equals(Environment.GetEnvironmentVariable("LONGE_DEV_MEMORY_VAULT"), "1", StringComparison.Ordinal))
         {
@@ -47,7 +48,7 @@ internal sealed class RemoteHostIdentityManager
             return partition => mem.Open(partition);
         }
         return partition => DeviceSecretFactory.Create(
-            partition, SecretServiceName, SecretItemLabel, MaxKeyBytes, profileHome: home);
+            partition, service, label, MaxKeyBytes, profileHome: home);
     }
 
     /// <summary>Pure read of public identity metadata without touching OS keychain (R-8).</summary>

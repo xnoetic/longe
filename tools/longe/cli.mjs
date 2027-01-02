@@ -75,7 +75,7 @@ function printHelp(out = process.stdout) {
   longe backup [--to <目录>]     将当前档案完整备份到独立目录
   longe backups                  列出已有档案备份
   longe logs [-n <行数>]         查看常驻服务最近日志
-  longe daemon <子命令>          管理个人远程守护（init|enable|disable|status|pair|devices|set-device|revoke|disconnect-all）
+  longe daemon <子命令>          管理个人远程守护（init|enable|disable|status|pair|confirm|devices|set-device|revoke|disconnect-all|commands|stop-command）
   longe project <子命令>         管理已授权项目目录（add|list|remove）
   longe model <子命令>           管理模型提供方密钥（providers|set-key|clear-key，禁命令行明文密钥）
   longe connect [名称或配对链接] 配对或直连已保存的远程 Longe 主机
@@ -104,7 +104,7 @@ export function parseCliArgs(argv) {
   const boolFlags = new Set([
     'apps', 'no-open', 'no-start', 'no-service', 'force', 'json', 'remove-runtime', 'help', 'version',
     'systemd-credential', 'behind-tls-proxy', 'browser-untrusted', 'browser', 'require-confirm',
-    'compromised', 'stdin',
+    'compromised', 'reject', 'stdin',
   ])
   let command = null
   const opts = {}

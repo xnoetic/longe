@@ -44,7 +44,7 @@
       </div>
       <div id="outcomeBanner" class="rwBanner warn" role="alert" hidden>
         <div>
-          <strong>连接中断，正在核对原请求…</strong>
+          <strong>结果未知</strong>
           <span id="outcomeText"></span>
         </div>
         <div class="rwBannerActions">
@@ -70,7 +70,7 @@
           </div>
           <div class="rwField">
             <label for="pairCodeInput">一次性配对码（10 分钟有效）</label>
-            <input id="pairCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴主机端生成的配对码或链接">
+            <input id="pairCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴主机端生成的配对码">
           </div>
           <div class="rwField">
             <label for="hfpInput">主机公钥指纹（hfp，64 位十六进制）</label>
@@ -130,6 +130,7 @@
         </div>
 
         <div id="approvalHost" class="rwApprovalHost" aria-live="polite" hidden></div>
+        <div id="askHost" class="rwApprovalHost" aria-live="polite" hidden></div>
 
         <div id="transcript" class="rwTranscript" role="log" aria-live="polite">
           <p class="rwEmpty">选择一个已授权项目和会话即可查看进展或发送指令。</p>

@@ -134,6 +134,21 @@ internal sealed class LocalAccess
             Encoding.ASCII.GetBytes(challenge + ":" + Instance)));
     }
 
+    /// <summary>
+    /// M18 (#428). Lets the CLI check this process before it sends cli-admin.key, in production too.
+    /// The prefix keeps this answer apart from the owner proof.
+    /// </summary>
+    public string? CliAdminProof(string? challenge)
+    {
+        if (challenge is not { Length: 48 } || !challenge.All(char.IsAsciiHexDigitLower)) return null;
+        lock (sync)
+        {
+            if (cliAdminKey is null || !readDenyVerified()) return null;
+            return Convert.ToHexStringLower(HMACSHA256.HashData(cliAdminKey,
+                Encoding.ASCII.GetBytes("cli-admin:" + challenge + ":" + Instance)));
+        }
+    }
+
     public bool Authorize(HttpRequest request, bool ownerOnly = false)
     {
         var auth = request.Headers.Authorization.ToString();
