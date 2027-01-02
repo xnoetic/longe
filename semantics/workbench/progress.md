@@ -129,4 +129,4 @@
 | S-109 | 进行中 | #423、#426、#430　远端查看与操作会话、WSS/HTTPS NDJSON 三游标断线续流与 `OutcomeUnknown` 幂等对账已在 macOS arm64 实测（计数 3、6 均 `= 0`）；待完整 `build/verify.sh` 终验。 |
 | S-110 | 进行中 | #423、#426、#427、#430　远端回合有效档位钳制、本机改档立即放行与远端确认升档已在 macOS arm64 实测（计数 4 `= 0`）；待完整 `build/verify.sh` 终验。 |
 | S-111 | 进行中 | #423、#427、#430　远端绑定摘要逐次审批、双设备并发仲裁与双账本审计已在 macOS arm64 实测；待完整 `build/verify.sh` 终验。 |
-| S-112 | 进行中 | #423、#428、#430　无桌面信封加密盲金库、Seatbelt 命令沙箱拒读与 R-8 红线已在 macOS arm64 实测；物理 Linux（Landlock / `systemd --user`）未实机验证。 |
+| S-112 | 进行中 | #423、#428、#430　无桌面信封加密盲金库、Seatbelt 命令沙箱拒读与 R-8 红线已在 macOS arm64 实测；Landlock 拒读已在启用该模块的 Linux 7.0 虚拟机验证，物理 Linux 与 `systemd --user` 未实机验证。 |

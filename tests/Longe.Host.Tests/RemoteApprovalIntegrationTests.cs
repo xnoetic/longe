@@ -25,7 +25,7 @@ namespace Longe.Host.Tests;
 /// Rearview + Journal dual audit trails, and revocation linkage (steer void + turn stop +
 /// pending superseded + preserved running commands + zero post-revoke local full auto-release).
 /// </summary>
-public sealed class RemoteApprovalIntegrationTests
+public sealed partial class RemoteApprovalIntegrationTests
 {
     private sealed class ScriptedModel : IModel
     {
@@ -768,6 +768,10 @@ public sealed class RemoteApprovalIntegrationTests
         var preserved = h.Desk.ListRevokedPreservedCommands();
         Assert.Single(preserved);
         Assert.True(preserved[0].Running, "Already-started command must NOT be force-killed on device revoke");
+        var listed = Assert.Single(h.Service.PreservedCommands().Commands);
+        Assert.Equal(preserved[0].ResourceId, listed.Id);
+        Assert.True(listed.Running);
+        Assert.Equal("NOT_FOUND", (await Assert.ThrowsAsync<HostError>(() => h.Service.StopPreservedCommandAsync("missing"))).Code);
 
         // 3) Owner switching local access to Full AFTER revoke MUST NOT execute the superseded write!
         h.LocalInvoke("access", new

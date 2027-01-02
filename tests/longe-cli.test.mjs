@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import {
   DEFAULT_PORT,
   LongeError,
@@ -48,6 +48,8 @@ import {
   renderSystemdUnit,
 } from '../tools/longe/service.mjs'
 import { pruneOldReleases, rollbackRelease, switchRelease } from '../tools/longe/builder.mjs'
+import { connectCliAdmin } from '../tools/longe/host-client.mjs'
+import { qrMatrix } from '../tools/longe/qr.mjs'
 import { parseCliArgs, resolveIncompatibility } from '../tools/longe/cli.mjs'
 
 function makeValidProfile(dir) {
@@ -606,4 +608,86 @@ test('M18 (#429): client CLI connect / hosts / host remove / host set-address fl
   })
   assert.equal(hosts.length, 0)
   assert.match(rmOut, /已移除远程主机/)
+})
+
+test('M18 (#428): the CLI sends cli-admin.key only to a process that proves it holds the same key', async () => {
+  const key = 'ab'.repeat(32)
+  const instance = 'cd'.repeat(16)
+  const record = JSON.stringify({ url: 'http://127.0.0.1:17310', port: 17310, instance })
+  const read = path => String(path).endsWith('cli-admin.key') ? key + '\n' : record
+  const connectWith = async prove => {
+    const sent = []
+    const send = async (_origin, path, opts = {}) => {
+      sent.push(JSON.stringify(opts.headers || {}))
+      if (path === '/health/live') return { ok: true, instance, ...prove(opts.headers['X-Longe-Challenge']) }
+      return { ok: true }
+    }
+    try {
+      const client = await connectCliAdmin('/profile', { read, send })
+      await client.api('/api/daemon')
+      return { sent }
+    } catch (error) {
+      return { sent, error }
+    }
+  }
+  const proofOf = secret => nonce => ({ proof: createHmac('sha256', secret).update(`cli-admin:${nonce}:${instance}`).digest('hex') })
+
+  const real = await connectWith(proofOf(key))
+  assert.equal(real.error, undefined)
+  assert.ok(real.sent.at(-1).includes(key))
+  for (const [prove, code] of [
+    [() => ({}), 'UNAUTHORIZED'],
+    [() => ({ proof: 'not-hex' }), 'INVALID_TARGET'],
+    [proofOf('ef'.repeat(32)), 'INVALID_TARGET'],
+  ]) {
+    const fake = await connectWith(prove)
+    assert.equal(fake.error?.code, code)
+    assert.equal(fake.sent.length, 1)
+    assert.ok(!fake.sent[0].includes(key), 'the key must not reach an unproven process')
+  }
+})
+
+test('M18 (#428): widening a device and admitting a waiting device both stop for the owner', async () => {
+  const calls = []
+  const waiting = { pairingId: 'p1', pendingDeviceName: 'Phone', pendingDeviceFingerprint: 'ff00', role: 'operator', maxMode: 'ask' }
+  const connect = async () => ({
+    api: async (path, body) => {
+      calls.push([path, body])
+      if (path === '/api/daemon') return { pendingPairing: waiting }
+      if (path.endsWith('/update') && !body.confirmed) throw new LongeError('DENIED', '需要确认')
+      return { ok: true }
+    },
+  })
+  const run = (command, args, opts, answer) => runDaemonCommand(command, args, opts, {
+    profileHome: '/profile', connect, isTTY: true, ask: async () => answer, write: () => {}, writeErr: () => {},
+  })
+
+  // "ask" looks harmless, yet it widens a device now held at less. Only the Host knows, and its refusal asks the owner.
+  await assert.rejects(() => run('set-device', ['dev-1'], { 'max-mode': 'ask' }, 'no'))
+  assert.deepEqual(calls.map(c => c[1].confirmed), [false])
+  calls.length = 0
+  await run('set-device', ['dev-1'], { 'max-mode': 'ask' }, 'yes')
+  assert.deepEqual(calls.map(c => c[1].confirmed), [false, true])
+
+  calls.length = 0
+  await assert.rejects(() => run('confirm', ['p1'], {}, 'no'))
+  await assert.rejects(() => run('confirm', ['other'], {}, 'yes'), { code: 'NOT_FOUND' })
+  assert.ok(calls.every(c => c[0] === '/api/daemon'))
+  await run('confirm', ['p1'], {}, 'yes')
+  assert.deepEqual(calls.at(-1), ['/api/daemon/pair/p1/confirm', { approve: true }])
+  await run('confirm', ['p1'], { reject: true }, 'no')
+  assert.deepEqual(calls.at(-1), ['/api/daemon/pair/p1/confirm', { approve: false }])
+})
+
+test('M18 (#428): the pairing QR code is a real one', () => {
+  // Both matrices were read back by OpenCV's decoder when these digests were recorded.
+  for (const [text, size, digest] of [
+    ['https://192.168.1.20:17311/#pair=ABCD', 29, 'fd9480cd3c90e075f97462365681a1ead313ec40e5706ccd3754d572e090b4b4'],
+    ['x'.repeat(200), 53, '71ddfbc79101aebe329e96f941cecd5e8440af18575c5b44b1700da69a5e03d3'],
+  ]) {
+    const matrix = qrMatrix(text)
+    assert.equal(matrix.length, size)
+    const rows = matrix.map(row => Array.from(row, on => on ? 1 : 0).join('')).join('\n')
+    assert.equal(createHash('sha256').update(rows).digest('hex'), digest)
+  }
 })

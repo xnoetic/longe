@@ -163,6 +163,49 @@ public sealed class RemoteClientBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task PathA_waits_for_host_confirmation_and_reauthenticates_after_a_permission_change()
+    {
+        var (_, hostService, _, hostDesk, _) = CreateHostHarness("host-confirm");
+        await using var _s = hostService;
+        await using var _d = hostDesk;
+        await hostService.EnableAsync(new RemoteDaemonEnableInput(
+            Confirmed: true, HostName: "Workstation-C", ListenAddress: "127.0.0.1:0"));
+        var clientHome = Path.Combine(root, "client-confirm");
+        Directory.CreateDirectory(clientHome);
+        var secrets = new RemoteHostIdentityManager.InMemoryDeviceSecretStore();
+        using var bridge = new RemoteClientBridge(clientHome, TimeProvider.System, secrets.Open);
+
+        async Task<(Task<KnownRemoteHostStatusView> Pairing, string Id)> StartAsync()
+        {
+            var ticket = hostService.CreatePairing(new RemoteDaemonPairInput(Role: "operator", MaxMode: "ask", RequireConfirm: true));
+            var pairing = bridge.PairAsync(new RemoteClientPairInput(Uri: ticket.Uri, DeviceName: "Laptop"));
+            for (var i = 0; i < 200 && hostService.Status().PendingPairing?.PendingDeviceName is null; i++) await Task.Delay(25);
+            Assert.Equal("Laptop", hostService.Status().PendingPairing?.PendingDeviceName);
+            Assert.False(pairing.IsCompleted, "the client must wait for the owner");
+            Assert.Empty(hostService.Status().Devices);
+            return (pairing, ticket.PairingId);
+        }
+
+        var (rejected, rejectedId) = await StartAsync();
+        hostService.ConfirmPairing(rejectedId, approve: false);
+        await Assert.ThrowsAsync<HostError>(() => rejected);
+        Assert.Empty(hostService.Status().Devices);
+        Assert.Empty(bridge.ListHosts());
+
+        var (accepted, acceptedId) = await StartAsync();
+        hostService.ConfirmPairing(acceptedId, approve: true);
+        var host = await accepted.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal("connected", host.ConnectionState);
+
+        // The change ends every open session of the device. The bridge signs in again without pairing again.
+        await bridge.ListRemoteProjectsAsync(host.HostId);
+        var device = Assert.Single(hostService.Status().Devices);
+        await hostService.UpdateDeviceAsync(device.DeviceId, new RemoteDaemonDeviceUpdateInput(Role: "viewer"));
+        Assert.Single((await bridge.ListRemoteProjectsAsync(host.HostId)).Projects);
+        Assert.Equal("viewer", (await bridge.ConnectAndFetchHostAsync(host.HostId)).Role);
+    }
+
+    [Fact]
     public async Task PathA_pinned_cert_replacement_and_forged_hostSig_hard_block_with_HOST_IDENTITY_MISMATCH()
     {
         // Start Host 1 and pair client
