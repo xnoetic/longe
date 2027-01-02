@@ -508,7 +508,7 @@ internal sealed class TokenExchangeClient
                 SamlSsoRequired: true,
                 SamlSsoUrl: ssoUrl,
                 Installations: [],
-                InstallUrl: "https://github.com/apps",
+                InstallUrl: WellKnownAccountProviders.GitHubInstallUrl,
                 Warning: "该组织启用了 SAML SSO，请在浏览器完成 SSO 授权后再刷新。");
         }
         if (res.Status < 200 || res.Status >= 300)
@@ -547,7 +547,7 @@ internal sealed class TokenExchangeClient
                 SamlSsoRequired: false,
                 SamlSsoUrl: null,
                 Installations: list.ToArray(),
-                InstallUrl: total == 0 ? "https://github.com/apps" : null);
+                InstallUrl: total == 0 ? WellKnownAccountProviders.GitHubInstallUrl : null);
         }
         catch (JsonException)
         {

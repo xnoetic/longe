@@ -2656,7 +2656,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         githubAction:(action,input={})=>call('githubAction',action,input),
         githubReconcile:recordId=>call('githubReconcile',recordId),
         githubPending:()=>call('githubPending'),
-        githubMergeCheck:(target={})=>call('githubMergeCheck',target)
+        githubMergeCheck:(target={})=>call('githubMergeCheck',target),
+        githubOpenUrl:url=>call('githubOpenUrl',url)
       })})
     })()</script>`
   // As with the bridge, only Host-owned static markup is added. The signed
@@ -3660,9 +3661,24 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
-      if (['githubAction','githubReconcile','githubPending','githubMergeCheck'].includes(operation) &&
+      if (['githubAction','githubReconcile','githubPending','githubMergeCheck','githubOpenUrl'].includes(operation) &&
           !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
         return reply({ error:'DENIED', detail:message('DENIED') })
+      if (operation==='githubOpenUrl') {
+        if ((target !== active && target !== companion) || !userActed())
+          return reply({ error:'DENIED', detail:message('DENIED') })
+        const url = typeof data.text === 'string' ? data.text.trim() : ''
+        if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048)
+          return reply({ error:'BAD_INPUT', detail:message('BAD_INPUT') })
+        try {
+          const value = await api('calendar/vibe/open', { url })
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'UNAVAILABLE'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
       if (operation==='githubAction') {
         try {
           const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision, target.networkAbort.signal)
