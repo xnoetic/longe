@@ -12,11 +12,19 @@ public sealed class ProjectToolsTests
     {
         private int at;
         internal readonly List<Turn> Seen=[];
+        internal bool Streams { get; init; }
         public ModelProfile Profile { get; init; }=new("helper","项目模型","local",false,262144,2048,Dialogue:true);
         public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
         {
             Seen.Add(turn);
-            return Task.FromResult(steps[Math.Min(at++,steps.Length-1)](turn));
+            var reply=steps[Math.Min(at++,steps.Length-1)](turn);
+            return Streams ? StreamAsync() : Task.FromResult(reply);
+            async Task<Completion> StreamAsync()
+            {
+                onText(reply.Text);
+                await Task.Delay(200,token);
+                return reply;
+            }
         }
         internal string Last(int turn)=>Seen[turn].Messages[^1].Content;
     }
@@ -315,6 +323,38 @@ public sealed class ProjectToolsTests
         var snapshot=p.T.Call("reattach",new {session=p.T.Id,resourceId=id,generation=1,cursor=0});
         Assert.Equal("STOPPED",snapshot.GetProperty("completionEvidence").GetString());
         Assert.DoesNotContain("delta",snapshot.GetRawText());
+    }
+
+    // S-9. A turn ends only after its background commands have been stopped, and that takes a moment. The answer is in
+    // view by then. It must not vanish before it is on record.
+    [Fact]
+    public async Task S9_TheAnswerStaysInViewUntilItIsOnRecord()
+    {
+        var model=new Scripted(Use((ProjectTools.Run,new {command="exec sleep 1000",runInBackground=true})),Say("都做完了。")) { Streams=true };
+        await using var p=new Project(model);
+        p.Mode("full");
+        p.T.Send("后台");
+        var seen=false;
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        while (true)
+        {
+            var now=p.T.Snapshot();
+            var stream=now.GetProperty("stream").GetString();
+            if (now.GetProperty("history").EnumerateArray().Any(x=>x.GetProperty("item").GetProperty("kind").GetString()=="answer"))
+            {
+                Assert.Equal("",stream);
+                break;
+            }
+            var shown=stream=="都做完了。";
+            Assert.True(shown || !seen,"The answer vanished before it was on record");
+            seen|=shown;
+            await Task.Delay(10,deadline.Token);
+        }
+        Assert.True(seen);
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        Assert.Single(p.T.Notes("commandBackground"));
+        Assert.Equal("STOPPED",Assert.Single(p.T.Notes("commandEnd")).GetProperty("code").GetString());
+        Assert.Equal("都做完了。",Assert.Single(p.T.Notes("answer")).GetProperty("text").GetString());
     }
 
     // R-22, S-9, S-41. The owner and job_output must see the same qualified hint as the receipt.
