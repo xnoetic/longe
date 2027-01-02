@@ -340,14 +340,14 @@ internal sealed class HeadlessEnvelopeSecretStore : IDeviceSecret
         if (!isSystemdCred)
             ValidateMasterKeyLocation(keyPath, env);
 
-        if (!LocalFileOwnership.TryInspectRegularFile(keyPath, out var ownedByCurrentUser, out var entryMode))
+        if (LocalPathProbe.InspectKind(keyPath) != LocalPathEntryKind.RegularFile)
             throw new DeskError("KEYCHAIN", "主密钥必须是常规文件且不能是符号链接。");
 
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
         {
-            if (!isSystemdCred && !ownedByCurrentUser)
+            if (!isSystemdCred && !OwnedByCurrentUser(keyPath))
                 throw new DeskError("KEYCHAIN", "主密钥文件属主必须为当前进程用户。");
-            var mode = entryMode ?? File.GetUnixFileMode(keyPath);
+            var mode = File.GetUnixFileMode(keyPath);
             var forbiddenBits = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
                                 UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute |
                                 UnixFileMode.UserExecute;
@@ -366,6 +366,12 @@ internal sealed class HeadlessEnvelopeSecretStore : IDeviceSecret
         {
             CryptographicOperations.ZeroMemory(raw);
         }
+    }
+
+    private static bool OwnedByCurrentUser(string path)
+    {
+        try { return OwnerOnlyPath.InspectPrivateFacts(path).OwnerMatchesCurrentUser; }
+        catch (LocalPathSecurityException) { return false; }
     }
 
     private static void WritePrivateFile(string path, byte[] bytes, UnixFileMode mode)
