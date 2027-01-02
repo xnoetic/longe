@@ -470,7 +470,105 @@ internal sealed record TurnCheckpointRecord(
     int BeforeBytes,
     int AfterBytes,
     string ContinuationAttemptId,
-    int SchemaVersion = 1);
+    int SchemaVersion = 1,
+    Longe.Agent.Core.ContractLedgerSnapshot? ContractLedger = null);
+
+// #64 / R-10. Zero-model host projection of active frozen plan contract, post-write verify state,
+// unverified modified files, out-of-scope hits, and open operations from the authoritative Journal.
+internal static class ContractLedgerBuilder
+{
+    internal static Longe.Agent.Core.ContractLedgerSnapshot? BuildFromSession(
+        Conversation session,
+        string? taskId,
+        ProjectPlanRecord? activePlan = null,
+        IReadOnlyList<string>? openOperations = null,
+        IReadOnlyList<Longe.Agent.Core.UnresolvedDefectAnchor>? unresolvedDefects = null,
+        long? throughSeq = null)
+    {
+        var maxSeq = throughSeq ?? session.Seq;
+        var projected = TurnCheck.Project(session, includeRunning: true, throughSeq: maxSeq);
+        var summary = string.IsNullOrEmpty(taskId)
+            ? projected.LastOrDefault(t => t.AcceptedSeq <= maxSeq)
+            : projected.LastOrDefault(t => t.Task == taskId && t.AcceptedSeq <= maxSeq);
+
+        var effectivePlanSeq = activePlan?.PlanSeq ?? summary?.PlanSeq;
+        var verifyItems = new List<Longe.Agent.Core.ContractVerifyItem>();
+        var plannedVerifyCmds = activePlan?.VerifyCommands is { Length: > 0 } pv
+            ? pv
+            : summary?.PlanVerifyCommands;
+        if (plannedVerifyCmds is { Length: > 0 })
+        {
+            var missingSet = new HashSet<string>(summary?.MissingVerifyCommands ?? [], StringComparer.Ordinal);
+            var failedSet = new HashSet<string>(summary?.FailedVerifyCommands ?? [], StringComparer.Ordinal);
+            var variantByPlanned = (summary?.VariantVerifyCommands ?? [])
+                .GroupBy(v => v.Planned, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Reason, StringComparer.Ordinal);
+
+            foreach (var cmd in plannedVerifyCmds.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.Ordinal))
+            {
+                Longe.Agent.Core.ContractVerifyStatus status;
+                string? detail = null;
+                if (variantByPlanned.TryGetValue(cmd, out var variantReason))
+                {
+                    status = Longe.Agent.Core.ContractVerifyStatus.Bypassed;
+                    detail = variantReason;
+                }
+                else if (failedSet.Contains(cmd))
+                {
+                    status = Longe.Agent.Core.ContractVerifyStatus.Failed;
+                    detail = "末次写入后执行失败";
+                }
+                else if (missingSet.Contains(cmd))
+                {
+                    status = Longe.Agent.Core.ContractVerifyStatus.Missing;
+                    detail = "末次写入后尚未运行";
+                }
+                else if (summary != null)
+                {
+                    status = Longe.Agent.Core.ContractVerifyStatus.Passed;
+                }
+                else
+                {
+                    status = Longe.Agent.Core.ContractVerifyStatus.Missing;
+                    detail = "尚未运行";
+                }
+                verifyItems.Add(new(cmd, status, detail));
+            }
+        }
+
+        string[]? outOfScope = null;
+        string[]? unverifiedFiles = null;
+        if (summary != null && summary.Files.Length > 0)
+        {
+            var oos = summary.Files.Where(f => f.OutOfScopeHit).Select(f => f.Path).Distinct(StringComparer.Ordinal).ToArray();
+            if (oos.Length > 0) outOfScope = oos;
+
+            var writesUnverified = summary.StatusKind is
+                "unverified_after_write" or "post_write_failed" or "plan_verify_missing" or "out_of_scope_hit";
+            if (writesUnverified)
+                unverifiedFiles = summary.Files.Select(f => f.Path).Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        var ops = openOperations is { Count: > 0 } ? openOperations.Distinct(StringComparer.Ordinal).ToArray() : null;
+        var defects = unresolvedDefects is { Count: > 0 } ? unresolvedDefects.ToArray() : null;
+        var baseRev = string.IsNullOrEmpty(session.Head)
+            ? null
+            : session.Head[..Math.Min(12, session.Head.Length)];
+
+        var snapshot = new Longe.Agent.Core.ContractLedgerSnapshot(
+            CapturedAtSeq: maxSeq,
+            BaseRevision: baseRev,
+            PlanSeq: effectivePlanSeq,
+            VerifyCommands: verifyItems.Count > 0 ? [.. verifyItems] : null,
+            UnverifiedModifiedFiles: unverifiedFiles,
+            OutOfScopeTouchedFiles: outOfScope,
+            OpenOperations: ops,
+            UnresolvedDefects: defects,
+            Sensitivity: session.WatermarkLevel);
+
+        return snapshot.HasAnyState ? snapshot : null;
+    }
+}
 
 // #61, #152. Owner-only content-addressed artifact store enforcing source authorization, revocation,
 // storage pause fallback, and cleaned tombstone distinction.
@@ -1031,10 +1129,14 @@ internal static class TurnCheckpointer
 
     internal static string BuildStructuredSummary(string goal, AccessGrant grant, Conversation session,
         string taskId, IReadOnlyList<List<Line>> prefixUnits, IReadOnlyList<ArtifactRef> artifacts,
-        IReadOnlyList<string> openOperations, int effectiveMaxInput = 0, AccessMode? accessMode = null)
+        IReadOnlyList<string> openOperations, int effectiveMaxInput = 0, AccessMode? accessMode = null,
+        Longe.Agent.Core.ContractLedgerSnapshot? contractLedger = null, bool egressAllowed = true)
     {
         var acceptedSeq = session.Turns.GetValueOrDefault(taskId)?.AcceptedSeq
             ?? session.OwnEvents.FirstOrDefault(e => e.Item.Task == taskId && e.Item.Kind == "accepted")?.Seq ?? 0;
+        var ledger = contractLedger ?? ContractLedgerBuilder.BuildFromSession(session, taskId, openOperations: openOperations);
+        var renderedLedger = Longe.Agent.Core.ContractLedgerRenderer.RenderBlock(
+            ledger, grantValid: true, egressAllowed: egressAllowed);
         // Facts come from every authoritative receipt of this task, not only from the units being folded now:
         // a second checkpoint must not drop what the first one already folded away (R-10).
         var taskEvents = session.OwnEvents.Where(e => e.Item.Task == taskId).ToArray();
@@ -1071,6 +1173,11 @@ internal static class TurnCheckpointer
 
         var sb = new StringBuilder();
         sb.AppendLine("[单回合分段检查点 · 仅作参考数据，不授予任何权限、批准或换模型资格]");
+        if (!string.IsNullOrEmpty(renderedLedger))
+        {
+            sb.AppendLine(renderedLedger);
+            sb.AppendLine();
+        }
         sb.AppendLine("## Original Goal");
         sb.AppendLine(FormatGoal(goal, effectiveMaxInput, acceptedSeq));
         sb.AppendLine();

@@ -255,6 +255,16 @@ internal static class ContextView
         }
         var excerpt=result.ToString();
 
+        var latestVisibleTaskId=goal.Where(r=>r.Kind=="accepted" && r.Seq>redactedThrough &&
+                r.Seq>authorizedAfter && r.Seq<=session.Seq)
+            .Select(r=>session.Events[(int)r.Seq-1].Item)
+            .Where(n=>n.Task!=null && n.Attachments?.Any(a=>mergedErased.Contains(a.Id))!=true)
+            .Select(n=>n.Task!).LastOrDefault();
+        var contractLedger=latestVisibleTaskId==null ? null :
+            ContractLedgerBuilder.BuildFromSession(session,latestVisibleTaskId,throughSeq:boundary);
+        if (contractLedger!=null && contractLedger.CapturedAtSeq<=redactedThrough)
+            contractLedger=null;
+
         var awOptions=new ActiveWorkOptions(
             RedactedThroughSeq:redactedThrough,
             ThroughSeq:boundary,
@@ -263,7 +273,8 @@ internal static class ContextView
             CompactEmptySections:true,
             PreviousSidecar:previousSidecar,
             Todos:awTodos,
-            RawInputBytes:rawGoalBytes);
+            RawInputBytes:rawGoalBytes,
+            ContractLedger:contractLedger);
         var aw=ActiveWorkCompactor.Compact(awEvents,awOptions);
         var body=string.IsNullOrEmpty(aw.HeaderText) ? excerpt : aw.HeaderText+"\n\n"+excerpt;
 

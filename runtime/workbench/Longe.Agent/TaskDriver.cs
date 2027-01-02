@@ -945,6 +945,7 @@ public sealed partial class AgentDesk
         List<List<Line>> units;
         long baseRevision;
         string basePrefixDigest,permRev,defaultSummary;
+        Longe.Agent.Core.ContractLedgerSnapshot? contractLedger;
         int beforeBytes;
         lock (sync)
         {
@@ -960,8 +961,9 @@ public sealed partial class AgentDesk
             beforeBytes=Meter(job,job.NextTurn()).UncalibratedInput;
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
             var effectiveMaxInput=EffectiveMaxInputOf(job.Snapshot);
+            contractLedger=ContractLedgerBuilder.BuildFromSession(job.Session,job.Id,job.ActivePlan,openOps);
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
-                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
+                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode,contractLedger);
         }
 
         string? extraSummary=null;
@@ -1026,7 +1028,7 @@ public sealed partial class AgentDesk
             var cp=new TurnCheckpointRecord(Wire.Id(),s.Id,job.Id,sourceStart,baseRevision,lastToolSeq,
                 baseRevision,basePrefixDigest,job.Snapshot.Generation,job.Snapshot.SnapshotId,permRev,
                 sourceRefs,openOps,artifactIds,Wire.Hash(Wire.Utf8.GetBytes(sanitizedSummary)),
-                beforeBytes,afterBytes,continuationStep);
+                beforeBytes,afterBytes,continuationStep,ContractLedger:contractLedger);
             log.Append(s,new Note("turnCheckpoint",sanitizedSummary,job.Id,Step:continuationStep,
                 Generation:binding.Generation,Usage:new Usage(beforeBytes,afterBytes),
                 Code:"LOCAL_BYTES",References:sourceRefs,Checkpoint:cp));

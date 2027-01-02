@@ -137,6 +137,11 @@ import Formal
 #print axioms Formal.HarnessProtocol.checkpoint_unsafe_boundary_rejected
 #print axioms Formal.HarnessProtocol.checkpoint_stale_state_never_commits
 #print axioms Formal.HarnessProtocol.checkpoint_no_gain_or_loop_limit_never_commits
+#print axioms Formal.HarnessProtocol.summarizer_cannot_forge_contract_pass
+#print axioms Formal.HarnessProtocol.revoked_contract_projection_blocked
+#print axioms Formal.HarnessProtocol.egress_exceeded_contract_projection_blocked
+#print axioms Formal.HarnessProtocol.contract_projection_ignores_summarizer_claim
+#print axioms Formal.HarnessProtocol.active_ledger_projects_authoritative_iff_authorized
 #print axioms Formal.Liupei.hypothesis_never_proves_fact
 #print axioms Formal.Liupei.research_only_never_enters
 #print axioms Formal.Liupei.unwired_never_enters
