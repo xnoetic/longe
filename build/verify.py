@@ -276,8 +276,8 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations to the 700 prior cases.
-    if len(inputs) != 734 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations; D-149 adds 8 chatScope combinations.
+    if len(inputs) != 742 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
     driver = json.loads(harness)["vectors"]

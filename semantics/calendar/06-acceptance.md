@@ -5,7 +5,7 @@
 | 编号 | 对应场景与规则 | 验收标准 | 校验方式 |
 | --- | --- | --- | --- |
 | A-1 | S-1，R-1 | 全新启动打开工作台后，随附日历自动安装一次并默认接通 `longe.resource.read@1`、`longe.resource.write@1`、`longe.calendar.reminder@1`；卸载后重启三次不再自动装回；导出包含 `journal.txt`、`reminders.txt`、`calendar.ics`。 | `Longe.Host.Tests`（`CalendarHostTests`）+ `BundledScenarios` |
-| A-2 | S-2，R-2 | 离线算法准确核对 2027-01-01（丙午年冬月廿四·元旦）、2027-02-06（丁未年正月初一·春节）、2027-03-21（春分）与法定节假日/调休表；24 节气与 9 大节日均渲染对应昼夜画幅且零外网请求。周历用方向键跨周，焦点跟着日期走，不能选中范围外的日期。样式过 `build/check-typography.py`。 | `tests/calendar-almanac.test.mjs` + `tests/browser/calendar.test.mjs` + `build/check-typography.py` |
+| A-2 | S-2，R-2 | 离线算法准确核对 2026-12-31（农历冬月廿三 · 丙午年 庚子月 己卯日）、2027-01-01（农历冬月廿四 · 丙午年 庚子月 庚辰日 · 元旦）、2027-02-04（立春 · 丁未年 壬寅月 甲寅日）、2027-02-06（农历正月初一 · 丁未年 壬寅月 丙辰日 · 春节）、2027-03-21（春分）与法定节假日/调休表，并验证 2000–2050 年全区间干支年月日连续与交节不变量；24 节气与 9 大节日均渲染对应昼夜画幅且零外网请求。周历用方向键跨周，焦点跟着日期走，不能选中范围外的日期。样式过 `build/check-typography.py`。 | `tests/calendar-almanac.test.mjs` + `tests/browser/calendar.test.mjs` + `build/check-typography.py` |
 | A-3 | S-3，R-3 | 写入当日日志、多条闪念、情绪标签与 120,000 字长日志分段保存后重开完全一致；「那年今日」命中他年同月日；站内搜索命中日志与闪念，清空或离开搜索后旧结果不再弹出。并发过期 `revision` 返 `STALE` 不覆盖。 | `Longe.Host.Tests`（`CalendarHostTests`）+ `tests/browser/calendar.test.mjs` |
 | A-4 | S-4，R-6 | 当日同时存在普通会话与无痕会话时，`/api/calendar/footprint` 与日历足迹区仅显示普通会话和当日记忆，无痕会话零泄露；点「生成今日草稿」只用当天的内容，本地填入编辑区且不自动保存或发模型。 | `CalendarHostTests` + `tests/browser/calendar.test.mjs` |
 | A-5 | S-5，R-4 | 在 2027-01-01 日志中点击「记入记忆」，经宿主受信弹窗确认后写入桌面统一记忆库，相对时间「明天」锚定为 `2027-01-02`，日历对应条目展示「已入记忆」印记；拒绝非随附或未点击伪造请求。 | `CalendarHostTests` + `tests/browser/calendar.test.mjs` |

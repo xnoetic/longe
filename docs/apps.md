@@ -1,6 +1,6 @@
 # 应用从哪里来，安装后能做什么
 
-[构建顺序](build-order.md) · [应用管理](host.md) · [默认 Agent](agent.md) · [应用架构 v2](app-architecture.md)
+[构建顺序](build-order.md) · [应用管理](host.md) · [默认 Agent](agent.md) · [应用架构 v2](app-architecture.md) · [应用商店与开放生态](app-market.md)
 
 ## 同一安装器，三条路径
 
@@ -49,4 +49,4 @@
 
 后续用[成圣](https://github.com/xnoetic/longe-legacy/blob/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/site/pages/chengsheng.md)验证全屏游戏、独立存档与恢复，用 Xenda 验证组织登录、租户隔离及服务端授权。Longe 的本地同意不能扩大企业用户的角色权限。画布、项目看板、媒体生成等按是否具备独立任务和数据边界逐一评估。首发不预装这些应用。
 
-> **应用之间怎样互相调用**　一款应用开放接口、另一款经用户同意后使用，没有主页的扩展、钩子和门禁，工作台的模型配置、用量与额度、终端可以被提供同一接口的应用接替，都记在[应用架构 v2](app-architecture.md)，依据是 [D-68 至 D-73](../semantics/decisions.md)。
+> **应用之间怎样互相调用**　一款应用开放接口、另一款经用户同意后使用，没有主页的扩展、钩子和门禁，工作台的模型配置、用量与额度、终端可以被提供同一接口的应用接替，都记在[应用架构 v2](app-architecture.md)，依据是 [D-68 至 D-73](../semantics/decisions.md)。仓外独立应用的外部发布者签名、D-15 换钥轮换、契约 `1.1.0` 受配额多条目本地存储（`window.Longe.kv`）、GitHub Repo URL 双轨一键/AI 安装以及随附白瓷应用商店（`ai.longe.market`）接替左上角 `Longe` 入口的完整设计见 [M20 应用商店与开放生态方案](app-market.md)（[#471](https://github.com/xnoetic/longe/issues/471)）。
