@@ -346,7 +346,7 @@ def formal():
     turn_check = (ROOT / "formal/vectors/turn-check-vectors.json").read_bytes()
     turn_check_cases = json.loads(turn_check)["vectors"]
     turn_check_runs = [r.attrib["testName"] for r in cases if "TurnCheckFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(turn_check_cases) != 182 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
+    if len(turn_check_cases) != 950 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
         raise ValueError("Incomplete or duplicate turn-check replay")
     cold_review = (ROOT / "formal/vectors/cold-review-vectors.json").read_bytes()
     cold_review_cases = json.loads(cold_review)["vectors"]
