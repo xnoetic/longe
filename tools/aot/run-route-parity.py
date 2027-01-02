@@ -51,7 +51,7 @@ SECURITY_HEADERS = (
 POST_SAMPLES = {
     200: ("ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void"),
-    400: ("developer", "developer/pack", "preview", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
+    400: ("developer", "developer/pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
@@ -512,6 +512,7 @@ def sample_body(path: str) -> bytes:
         "/api/wiring/confirm": {"user": "0" * 64, "provider": "1" * 64, "interface": "a.b.c@1", "userRevision": 0, "providerRevision": 0},
         "/api/wiring/revoke": {"user": "0" * 64, "provider": "1" * 64, "interface": "a.b.c@1", "userRevision": 0, "providerRevision": 0},
         "/api/shelf": {"id": "missing"},
+        "/api/surfaces": {"action": "invalid"},
         "/api/source/{key}": {"text": "", "name": "x", "version": "1.0.0"},
         "/api/network/loopback": {"origin": "https://not-loopback.invalid", "allowed": False},
         "/api/network/request": {"key": "0" * 64, "generation": 1, "token": "0" * 64,

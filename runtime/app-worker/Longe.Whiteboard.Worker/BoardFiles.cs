@@ -33,6 +33,8 @@ internal sealed class BoardEntry
     public string UpdatedAt { get; set; } = "";
     public int Revision { get; set; }
     public int Items { get; set; }
+    // R-14. Keep the public count independent of cards omitted from the Agent projection.
+    public int Surfaces { get; set; }
     public string? DeletedAt { get; set; }
 }
 
@@ -133,7 +135,7 @@ internal sealed partial class BoardFiles
             if (Header(file) is { } header)
             {
                 if (known == null) index.Boards.Add(header);
-                else (known.Name, known.Revision, known.Items, known.UpdatedAt) = (header.Name, header.Revision, header.Items, header.UpdatedAt);
+                else (known.Name, known.Revision, known.Items, known.Surfaces, known.UpdatedAt) = (header.Name, header.Revision, header.Items, header.Surfaces, header.UpdatedAt);
             }
             else if (known == null) index.Boards.Add(new BoardEntry { Id = id });
         }
@@ -170,6 +172,7 @@ internal sealed partial class BoardFiles
             json.WriteString("updatedAt", entry.UpdatedAt);
             json.WriteNumber("revision", entry.Revision);
             json.WriteNumber("items", entry.Items);
+            if (entry.Surfaces > 0) json.WriteNumber("surfaces", entry.Surfaces);
             json.WritePropertyName("board");
             json.WriteRawValue(content, skipInputValidation: true);
             json.WriteEndObject();
@@ -201,7 +204,8 @@ internal sealed partial class BoardFiles
                 CreatedAt = root.GetProperty("createdAt").GetString() ?? "",
                 UpdatedAt = root.GetProperty("updatedAt").GetString() ?? "",
                 Revision = root.GetProperty("revision").GetInt32(),
-                Items = root.GetProperty("items").GetInt32()
+                Items = root.GetProperty("items").GetInt32(),
+                Surfaces = root.TryGetProperty("surfaces", out var count) ? count.GetInt32() : 0
             }, JsonMarshal.GetRawUtf8Value(content).ToArray());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
@@ -243,6 +247,7 @@ internal sealed partial class BoardFiles
                     case "updatedAt": entry.UpdatedAt = json.GetString() ?? ""; break;
                     case "revision": entry.Revision = json.GetInt32(); break;
                     case "items": entry.Items = json.GetInt32(); break;
+                    case "surfaces": entry.Surfaces = json.GetInt32(); break;
                 }
             }
             return null;

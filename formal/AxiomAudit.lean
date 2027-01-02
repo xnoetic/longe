@@ -1077,7 +1077,6 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
-
 -- M17 (#399) AG-UI 1.0 Admission, Read-Only Tool Scope, Run Lifecycle, Interview Single-Consumption & External Handoff (Worker R-15..R-17, Workbench R-69)
 #print axioms Formal.AgUiProtocol.disabled_entry_never_accepts
 #print axioms Formal.AgUiProtocol.unsupported_version_never_accepts
@@ -1104,3 +1103,7 @@ import Formal
 #print axioms Formal.AgUiProtocol.external_handoff_allow_iff
 #print axioms Formal.AgUiProtocol.denied_external_handoff_sends_zero
 #print axioms Formal.AgUiProtocol.external_event_zero_local_side_effects
+#print axioms Formal.SurfaceCopy.needs_owner
+#print axioms Formal.SurfaceCopy.board_requires_choice
+#print axioms Formal.SurfaceCopy.invalid_rejected
+#print axioms Formal.SurfaceCopy.read_only
