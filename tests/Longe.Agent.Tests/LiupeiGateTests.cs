@@ -1325,8 +1325,9 @@ public sealed class LiupeiGateTests
             w.T.Send("登录页改成中文，没问题就合并。");
             await w.T.Wait();
             Assert.Single(model.Auths);
-            var job=w.T.Call("liupeiJob",new {session=w.T.Id,action="look"}).GetProperty("job");
-            Assert.Equal(usable ? "settled" : "open",job.GetProperty("state").GetString());
+            var card=w.Delivery;
+            Assert.Equal(!usable,card.GetProperty("card").EnumerateArray().Any(m=>m.GetString()!.Contains("这类收不回的动作没有做",StringComparison.Ordinal)));
+            if (!usable) Assert.NotEqual("做成了",card.GetProperty("title").GetString());
         }
     }
 
