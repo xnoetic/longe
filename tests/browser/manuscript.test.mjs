@@ -233,13 +233,26 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   await press(page, shFrame.locator('#saveBtn'))
   await shFrame.locator('#status').getByText('已保存').waitFor()
 
-  // Click 「整理成书稿」 -> creates independent manuscript copy!
+  // D-130 / R-4, R-16. Copying a locked notebook must not make its contents public.
+  await press(page, shFrame.locator('#bookSensitivityBtn'))
+  await shFrame.locator('#bookSensitivityBtn[aria-pressed="true"]').waitFor()
   await press(page, shFrame.locator('#copyBookToManuscriptBtn'))
   await shFrame.locator('#msIdTag').waitFor({ state: 'visible' })
   const msId = (await shFrame.locator('#msIdTag').innerText()).trim()
   assert.ok(msId.startsWith('ms_'))
   const vol1Id = (await shFrame.locator('#volumeIdTag').innerText()).trim()
   assert.ok(vol1Id.startsWith('vol_'))
+  const manuscriptLock = shFrame.locator('#msSensitivityBtn')
+  assert.equal(readDiskJson(msId + '.json').sensitivity, 'secret')
+  assert.equal(await manuscriptLock.getAttribute('aria-pressed'), 'true')
+  await press(page, shFrame.locator('#tabBooks'))
+  await shFrame.locator('#bookSensitivityBtn[aria-pressed="true"]').waitFor()
+  await press(page, shFrame.locator('#tabManuscripts'))
+  await shFrame.locator('#volumeIdTag').waitFor()
+  assert.equal(await manuscriptLock.getAttribute('aria-pressed'), 'true')
+  await press(page, manuscriptLock)
+  await shFrame.locator('#msSensitivityBtn[aria-pressed="false"]').waitFor()
+  assert.equal(readDiskJson(bookId + '.json').sensitivity, 'secret', 'unlocking the copy leaves the source locked')
 
   // Verify provenance-by-operation notice & zero-network/zero-model guard notice are visible!
   await shFrame.locator('#provenanceNotice').getByText('来源按操作记').waitFor()
@@ -314,6 +327,28 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
     }
     assert.fail('Turn did not settle for: ' + text)
   }
+
+  // D-130, R-67. Exercise the actual Host / worker boundary before any manual grant.
+  const app = 'ai.longe.shiye'
+  const scope = { app, containerId: msId }
+  mockModel.plan.nextTools = [
+    { name: 'list_app_containers', args: { app } },
+    { name: 'read_app_container', args: scope },
+    { name: 'search_app_container', args: { ...scope, query: '春山' } },
+    { name: 'read_app_item', args: { ...scope, itemId: vol1Id, start: 0, end: 12 } }
+  ]
+  let bundled = []
+  mockModel.plan.reply = messages => {
+    bundled = messages.map(m => JSON.parse(m.content))
+    return '春山出现在第一卷。'
+  }
+  await sendMessage('我在拾页写的山居新编里哪一卷提到了春山？')
+  assert.equal(bundled.length, 4)
+  assert.ok(bundled[0].containers.some(c => c.id === msId))
+  assert.ok(bundled[1].items.some(i => i.id === vol1Id))
+  assert.ok(bundled[2].hits.some(h => h.itemId === vol1Id))
+  assert.equal(bundled[3].itemId, vol1Id)
+  assert.match(bundled[3].body, /春山/)
 
   // Grant read-only on manuscript to fetch volume digest via Agent.
   await press(page, desk.locator('#add'))

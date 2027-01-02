@@ -31,6 +31,52 @@ function hold(it, wanted) {
   return { reached: () => until(() => held.length, `a held ${wanted}`), go: () => { it.before = null; for (const done of held) done() } }
 }
 
+test('R-10: a late lock reply stays on its board and the next one stays public', async t => {
+  const it = await start(t, [['乙', {}], ['甲', {}]]), change = hold(it, 'setSensitivity')
+  const lock = it.app.locator('#boardSensitivity')
+  await lock.click()
+  await change.reached()
+  await it.choose('乙')
+  await it.named('乙')
+  change.go()
+  await until(async () => (await it.back.row('甲')).sensitivity === 'secret', 'the first board to be locked')
+  await until(async () => {
+    await it.app.click('#boardName')
+    const updated = await it.app.locator('.boards button.line', { hasText: '甲' }).locator('.localTag').isVisible()
+    await it.key('Escape')
+    return updated
+  }, 'the original row to show its lock')
+  assert.equal(await lock.getAttribute('aria-pressed'), 'false')
+  assert.equal((await it.back.row('乙')).sensitivity, 'public')
+})
+
+test('R-10: a lock changed in Settings updates even while the editor is saving', async t => {
+  const it = await start(t), saving = hold(it, 'saveBoard')
+  await it.write(500, 300, '编辑器里的草稿')
+  await saving.reached()
+  const { id } = await it.back.row('甲')
+  await it.back.call('setSensitivity', { boardId: id, sensitivity: 'secret' })
+  await it.app.evaluate(() => dispatchEvent(new CustomEvent('longe:workspace', { detail: { agentAccessChanged: true } })))
+  await it.app.locator('#boardSensitivity[aria-pressed="true"]').waitFor()
+  saving.go()
+  const saved = await it.stored('甲')
+  assert.equal(saved.row.sensitivity, 'secret')
+  assert.deepEqual(titles(saved), ['编辑器里的草稿'])
+})
+
+test('R-10: an explicit copy starts locked and a blank board still starts public', async t => {
+  const it = await start(t)
+  await it.app.click('#boardSensitivity')
+  await it.app.locator('#boardSensitivity[aria-pressed="true"]').waitFor()
+  await it.choose('再来一份')
+  await it.named('甲 副本')
+  assert.equal((await it.back.row('甲 副本')).sensitivity, 'secret')
+  assert.equal(await it.app.locator('#boardSensitivity').getAttribute('aria-pressed'), 'true')
+  await it.choose('新建空白白板')
+  await it.named('白板 1')
+  assert.equal((await it.back.row('白板 1')).sensitivity, 'public')
+})
+
 test('R-1: it says saved only once the program has the words, and another board waits for that', async t => {
   const it = await start(t, [['乙', { cards: [card('b', '乙的卡片', 0, 0)] }], ['甲', {}]]), saving = hold(it, 'saveBoard')
   await it.write(500, 300, '还在路上')
@@ -207,6 +253,8 @@ test('R-2: items that are not known stay in a board of their own before the firs
   const unknown = { ...card('y', '后来才有的一种', 0, 200), kind: 'mindmap' }
   const it = await start(t, [['甲', { cards: [card('a', '一张', 0, 0), unknown] }]]), row = await it.back.row('甲')
   await it.heard(/有 1 项认不出，没有显示/)
+  await it.app.click('#boardSensitivity')
+  await it.app.locator('#boardSensitivity[aria-pressed="true"]').waitFor()
   // The copy cannot be made: then nothing is written over the board either.
   it.before = operation => operation === 'copyBoard' ? 'full' : null
   await it.write(500, 600, '新写的')
@@ -223,6 +271,7 @@ test('R-2: items that are not known stay in a board of their own before the firs
   await it.write(500, 600, '新写的')
   await it.saved()
   assert.equal(copies, 1)
+  assert.equal((await it.back.row('甲（原样）')).sensitivity, 'secret', 'R-10: automatic copies must keep the lock')
   assert.deepEqual([titles(await it.back.read('甲')), titles(await it.back.read('甲（原样）'))], [['一张', '新写的'], ['一张', '后来才有的一种']])
   await it.write(500, 700, '再写一张')
   await it.saved()

@@ -97,6 +97,7 @@ internal sealed partial class ShiyeStore
         public string UpdatedAt { get; set; } = "";
         public int NoteCount { get; set; }
         public int HighlightCount { get; set; }
+        public string Sensitivity { get; set; } = "public";
         public string Digest { get; set; } = "";
     }
 
@@ -109,6 +110,7 @@ internal sealed partial class ShiyeStore
         public bool IsUncategorized { get; set; }
         public string CreatedAt { get; set; } = "";
         public string UpdatedAt { get; set; } = "";
+        public string Sensitivity { get; set; } = "public";
         public List<NoteDoc> Notes { get; set; } = [];
     }
 
@@ -217,7 +219,9 @@ internal sealed partial class ShiyeStore
                 "book" => await BookAsync(RequiredText(input, "bookId"), OptionalInt(input, "from", 0), stop).ConfigureAwait(false),
                 "note" => await NoteAsync(RequiredText(input, "bookId"), RequiredText(input, "noteId"), OptionalInt(input, "from", 0), OptionalText(input, "part"), stop).ConfigureAwait(false),
                 "createBook" => await CreateBookAsync(RequiredText(input, "name"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
-                "renameBook" => await RenameBookAsync(RequiredText(input, "bookId"), RequiredText(input, "name"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
+                "renameBook" => OptionalText(input, "sensitivity") is { } bookSens && OptionalText(input, "name") == null
+                    ? await SetBookSensitivityAsync(RequiredText(input, "bookId"), bookSens, RequiredLong(input, "revision"), stop).ConfigureAwait(false)
+                    : await RenameBookAsync(RequiredText(input, "bookId"), RequiredText(input, "name"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "rebindSource" => await RebindSourceAsync(RequiredText(input, "bookId"), OptionalText(input, "sourceKey"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "deleteBook" => await DeleteBookAsync(RequiredText(input, "bookId"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "saveNote" => await SaveNoteAsync(input, stop).ConfigureAwait(false),
@@ -236,7 +240,11 @@ internal sealed partial class ShiyeStore
                 "volume" => await VolumeAsync(RequiredText(input, "manuscriptId"), RequiredText(input, "volumeId"), OptionalInt(input, "from", 0), stop).ConfigureAwait(false),
                 "createManuscript" => await CreateManuscriptAsync(input, stop).ConfigureAwait(false),
                 "copyBookToManuscript" => await CopyBookToManuscriptAsync(input, stop).ConfigureAwait(false),
-                "updateManuscript" => await UpdateManuscriptAsync(input, stop).ConfigureAwait(false),
+                "updateManuscript" => OptionalText(input, "sensitivity") is { } msSens &&
+                    OptionalText(input, "title") == null && OptionalText(input, "author") == null &&
+                    OptionalText(input, "summary") == null && OptionalText(input, "coverColor") == null
+                    ? await SetManuscriptSensitivityAsync(RequiredText(input, "manuscriptId"), msSens, RequiredLong(input, "revision"), stop).ConfigureAwait(false)
+                    : await UpdateManuscriptAsync(input, stop).ConfigureAwait(false),
                 "deleteManuscript" => await DeleteManuscriptAsync(RequiredText(input, "manuscriptId"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "createVolume" => await CreateVolumeAsync(RequiredText(input, "manuscriptId"), OptionalText(input, "title"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "saveVolume" => await SaveVolumeAsync(input, stop).ConfigureAwait(false),
@@ -280,13 +288,19 @@ internal sealed partial class ShiyeStore
         finally { gate.Release(); }
     }
 
+    /// <summary>D-130 / Shiye R-4: default public; missing or empty reads as public, unknown non-empty fails closed to secret.</summary>
+    internal static string NormalizeSensitivity(string? value) =>
+        string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), "public", StringComparison.OrdinalIgnoreCase)
+            ? "public"
+            : "secret";
+
     private JsonElement ListContainers(IndexDoc index)
     {
         var containers = new List<object>();
         var room = ResourceRoom;
         foreach (var b in index.Books)
         {
-            var row = new { id = b.Id, name = b.Name, itemCount = b.NoteCount, updatedAt = b.UpdatedAt };
+            var row = new { id = b.Id, name = b.Name, itemCount = b.NoteCount, updatedAt = b.UpdatedAt, sensitivity = NormalizeSensitivity(b.Sensitivity) };
             var size = Utf8WireBytes(row) + 1;
             if (room - size < 0 && containers.Count > 0) break;
             room -= size;
@@ -296,7 +310,7 @@ internal sealed partial class ShiyeStore
         {
             foreach (var m in index.Manuscripts)
             {
-                var row = new { id = m.Id, name = m.Title, itemCount = m.VolumeCount, updatedAt = m.UpdatedAt };
+                var row = new { id = m.Id, name = m.Title, itemCount = m.VolumeCount, updatedAt = m.UpdatedAt, sensitivity = NormalizeSensitivity(m.Sensitivity) };
                 var size = Utf8WireBytes(row) + 1;
                 if (room - size < 0 && containers.Count > 0) break;
                 room -= size;
@@ -323,7 +337,7 @@ internal sealed partial class ShiyeStore
             room -= size;
             items.Add(row);
         }
-        return Wire(new { container, items, sensitivity = "secret" });
+        return Wire(new { container, items, sensitivity = NormalizeSensitivity(book.Sensitivity) });
     }
 
     private JsonElement ReadContainer(IndexDoc index, string? containerId)
@@ -387,7 +401,7 @@ internal sealed partial class ShiyeStore
             room -= clippedSize;
             items.Add(clippedEntry);
         }
-        return Wire(new { container, items, digest, sensitivity = "secret" });
+        return Wire(new { container, items, digest, sensitivity = NormalizeSensitivity(book.Sensitivity) });
     }
 
     private JsonElement ReadItem(IndexDoc index, JsonElement input)
@@ -430,7 +444,7 @@ internal sealed partial class ShiyeStore
             range = new { start = 0, end = 0 },
             totalLength = 0,
             nextStart = 0,
-            sensitivity = "secret"
+            sensitivity = NormalizeSensitivity(book.Sensitivity)
         }) + 512;
         var bodyBudget = Math.Max(512, ResourceRoom - overhead);
 
@@ -456,7 +470,7 @@ internal sealed partial class ShiyeStore
             range = new { start = actualStart, end = actualEnd },
             totalLength,
             nextStart,
-            sensitivity = "secret"
+            sensitivity = NormalizeSensitivity(book.Sensitivity)
         });
     }
 
@@ -538,7 +552,7 @@ internal sealed partial class ShiyeStore
                 if (hits.Count >= MaxSearchHits || (room - rowSize < 0 && hits.Count > 0))
                 {
                     nextCursor = $"{noteIdx}:{hitStartCp}";
-                    return Wire(new { container, hits, nextCursor, sensitivity = "secret" });
+                    return Wire(new { container, hits, nextCursor, sensitivity = NormalizeSensitivity(book.Sensitivity) });
                 }
 
                 room -= rowSize;
@@ -547,7 +561,7 @@ internal sealed partial class ShiyeStore
             }
         }
 
-        return Wire(new { container, hits, nextCursor, sensitivity = "secret" });
+        return Wire(new { container, hits, nextCursor, sensitivity = NormalizeSensitivity(book.Sensitivity) });
     }
 
     // ---- longe.note.capture@1 (M15 #333, Shiye R-11, R-12) ----
@@ -1442,7 +1456,8 @@ internal sealed partial class ShiyeStore
                 updatedAt = b.UpdatedAt,
                 noteCount = b.NoteCount,
                 highlightCount = b.HighlightCount,
-                regularNoteCount = Math.Max(0, b.NoteCount - b.HighlightCount)
+                regularNoteCount = Math.Max(0, b.NoteCount - b.HighlightCount),
+                sensitivity = NormalizeSensitivity(b.Sensitivity)
             });
             return Wire(new
             {
@@ -1526,7 +1541,8 @@ internal sealed partial class ShiyeStore
                     updatedAt = book.UpdatedAt,
                     noteCount = book.Notes.Count,
                     highlightCount = highlightNotes.Count,
-                    regularNoteCount = regularNotes.Count
+                    regularNoteCount = regularNotes.Count,
+                    sensitivity = NormalizeSensitivity(book.Sensitivity)
                 },
                 notes = rows,
                 next
@@ -1634,6 +1650,43 @@ internal sealed partial class ShiyeStore
             {
                 revision = index.Revision,
                 book = new { id = book.Id, name = book.Name, createdAt = book.CreatedAt, updatedAt = book.UpdatedAt, noteCount = 0 }
+            });
+        }
+        finally { gate.Release(); }
+    }
+
+    private async Task<JsonElement> SetBookSensitivityAsync(string bookId, string rawSensitivity, long expectedRevision, CancellationToken stop)
+    {
+        if (!ValidId(bookId)) throw new Refusal("bad_id");
+        var normalized = rawSensitivity.Trim().ToLowerInvariant();
+        if (normalized is not ("public" or "secret")) throw new Refusal("bad_input", "密级只支持 public 或 secret。");
+        await gate.WaitAsync(stop).ConfigureAwait(false);
+        try
+        {
+            var index = LoadIndex();
+            if (expectedRevision >= 0 && index.Revision != expectedRevision) throw new Refusal("stale");
+            var book = LoadBookRequired(index, bookId);
+            book.Sensitivity = normalized;
+            WriteBookAtomic(book);
+            ReplaceMeta(index, book);
+            index.Revision++;
+            WriteIndexAtomic(index);
+            return Wire(new
+            {
+                revision = index.Revision,
+                book = new
+                {
+                    id = book.Id,
+                    name = book.Name,
+                    sourceKey = book.SourceKey,
+                    isUncategorized = book.IsUncategorized ? (bool?)true : null,
+                    createdAt = book.CreatedAt,
+                    updatedAt = book.UpdatedAt,
+                    noteCount = book.Notes.Count,
+                    highlightCount = book.Notes.Count(n => IsHighlightCapture(n.Capture)),
+                    regularNoteCount = book.Notes.Count(n => !IsHighlightCapture(n.Capture)),
+                    sensitivity = NormalizeSensitivity(book.Sensitivity)
+                }
             });
         }
         finally { gate.Release(); }
@@ -2307,6 +2360,7 @@ internal sealed partial class ShiyeStore
         UpdatedAt = book.UpdatedAt,
         NoteCount = book.Notes.Count,
         HighlightCount = book.Notes.Count(n => IsHighlightCapture(n.Capture)),
+        Sensitivity = NormalizeSensitivity(book.Sensitivity),
         Digest = BookDigest(book)
     };
 

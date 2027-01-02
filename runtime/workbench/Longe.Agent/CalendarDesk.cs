@@ -407,6 +407,13 @@ public sealed partial class AgentDesk
                 maxSensTag = maxSens >= SensitivityLevel.Secret ? "secret" : "public";
             }
 
+            // R-67. Track the journal like other app reads until the next model request.
+            var reader = job.BundledReadApps.FirstOrDefault(p =>
+                p.AppIdentity.StartsWith("ai.longe.calendar@", StringComparison.Ordinal));
+            var resources = binding.ExternalResources;
+            if (reader == null || resources == null || !job.CalendarJournalToolEnabled)
+                return Refuse("REVOKED", "日历日志读取权限已关闭。");
+            var revision = resources.AgentReadRevision(reader.AppIdentity);
             var res = await cal.SearchJournalAsync(
                 (args.Query ?? "").Trim(),
                 args.FromDate?.Trim(),
@@ -423,6 +430,10 @@ public sealed partial class AgentDesk
                     log.Append(s, new Note("toolResult", $"日历日志检索未通过：{res.ErrorCode}", job.Id, Step: stepKey, Code: res.ErrorCode, Generation: binding.Generation));
                     return Wire.Text(new CalendarJournalSearchResult(false, [], 0, res.ErrorCode, res.Error));
                 }
+                if (!BundledReadCurrent(resources, reader, job, job.Cancel.Token, revision) ||
+                    res.Hits.Any(h => h.Date.Length < 7 || resources.IsContainerBlocked(reader.AppIdentity, "month_" + h.Date[..7])))
+                    return Refuse("REVOKED", "日历日志读取权限已更改。");
+                TrackBundledRead(job, reader, revision, res.Hits.Select(h => "month_" + h.Date[..7]));
                 var raisedSecret = res.Hits.Any(h => string.Equals(h.Sensitivity, "secret", StringComparison.OrdinalIgnoreCase))
                     && SensitivityLevel.Secret > s.WatermarkLevel
                     ? SensitivityLevel.Secret

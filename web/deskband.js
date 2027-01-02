@@ -261,7 +261,7 @@ export function createDeskband(ctx) {
       draw(true)
     } catch { /* 没有内容可看，磁贴照常能打开。 */ }
   }
-  // 釉器按摆放的次序取色，相邻两件不会同色；随附四款应用使用清琉双墨专属图标（临水直接落水线，釉色托轻瓷底）。
+  // 釉器按摆放的次序取色，相邻两件不会同色；随附应用使用清琉双墨专属图标（临水直接落水线，釉色托轻瓷底）。
   function vessel(holder,app,at) {
     const art = appMark(app.id)
     if (style !== 'glaze') {
