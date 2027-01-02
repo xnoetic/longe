@@ -50,7 +50,15 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | CA-28 | CR-22 | 技能候选提交 → 独立验收 → 人类批准 → 撤回；新任务不再发现已撤版本，旧任务保留历史证据引用但不可复用已撤授权；显式标注 R-13 修订前提 | `CollaborationPr3Tests` |
 | CA-29 | CR-23 | 影子/异构成本对比账本固定模型（禁静默换源），零真实支出与零虚假收入，按验收通过产出核算总成本（含失败、重跑、监督、人工时间）与工期 | `CollaborationPr3Tests` |
 
-> 注：M9-B 真实狗粮任务（`#68`）、异构外部执行端对接（`#70` 需 M7）、组织涌现与经济闭环实验（`#70`）及工作台面板槽位接线（`#72` UI 槽位）均不在 PR 3 宣称完成。
+## M9 06 能力账本、异构双向对照与独立实验验收项（#70）
+
+| 编号 | 规则 | 场景与反例 | 验证方式 |
+| --- | --- | --- | --- |
+| CA-52 | CR-21、CR-23 | 能力图谱边永不赋权、撤权后全量重建绝不恢复已撤能力；异构试验运行器（`HeterogeneousExperimentRunner`）在关闭智能路由与固定提供方/模型下对同批冻结样本运行单模型 vs 异构分工，并列输出误放行数（`MissedDefectCount`/`FalseAcceptanceRate`）、误拒数（`FalseRejectionCount`/`FalseRejectionRate`）、误拒浪费 Token、用户绕过次数与净有效交付比；全拒流程净有效交付比为 0 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-53 | CR-23 | 组织涌现沙箱（`OrganizationEmergenceSandbox`）拦截自行任命、角色合并/扩权与超基线预算提案；在相同预算与同批样本上比较固定分工与建议分工，无净提升时显式返还 `NoGainDiscard` 结束实验 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-54 | CR-23 | 影子经济账本（`ShadowEconomyLedger`）严格分列 `ActualSpend = 0`、`TotalQuotedShadowCost`、`TotalEstimatedSavings` 与 `RealRevenue = 0`，禁用真实钱包；超预算上限确定性停机（`SHADOW_BUDGET_HALT`），篡改历史影子回执导致哈希链对账失配确定性停机（`SHADOW_RECONCILE_MISMATCH`） | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+
+> 注：M9-B 真实狗粮任务（`#68`）、真实在线异构外部模型对照（`#70` 需外部在线提供方）及工作台面板槽位接线（`#72` UI 槽位）均不宣称已做真实在线实测。
 
 ## TaskBoard 四列后端驱动任务看板验收项（#234）
 
