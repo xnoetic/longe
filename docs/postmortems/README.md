@@ -113,6 +113,7 @@
 
 ### Workbench / UI
 
+- [019-memory-panel-ui-and-size-jump.md](019-memory-panel-ui-and-size-jump.md) — 桌面工作台记忆面板尺寸随内容反复跳动且混用系统原生控件
 - [018-github-zero-install-missing-url.md](018-github-zero-install-missing-url.md) — GitHub 应用零仓库授权提示缺少可点击的安装链接
 - [017-accounts-device-flow-ux-and-layout.md](017-accounts-device-flow-ux-and-layout.md) — 账户页设备流抢先弹浏览器遮挡验证码，且页面布局挤压错乱
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交

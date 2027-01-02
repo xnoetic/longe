@@ -146,20 +146,29 @@
   <div class="memDlgHead">
     <div class="memDlgTitleGroup">
       <h2 id="memoryDialogTitle">个人记忆</h2>
-      <span id="memScopePill" class="memTag">全局个人</span>
+      <span id="memScopePill" class="memScopePill">全局个人</span>
     </div>
     <div class="memDlgHeadActions">
-      <button id="memConsolidateBtn" type="button" class="outline">整理记忆</button>
-      <button id="memExportBtn" type="button" class="outline" aria-haspopup="menu">导出</button>
-      <button id="closeMemoryDialog" type="button" aria-label="关闭个人记忆" title="关闭"><i data-icon="close"></i></button>
+      <button id="memConsolidateBtn" type="button" class="memGhostBtn">整理记忆</button>
+      <button id="memExportBtn" type="button" class="memGhostBtn" aria-expanded="false">导出</button>
+      <button id="closeMemoryDialog" type="button" class="memIconBtn" aria-label="关闭个人记忆" title="关闭"><i data-icon="close"></i></button>
     </div>
   </div>
-  <nav role="tablist" class="memDlgTabs" aria-label="记忆分类视图">
-    <button role="tab" type="button" id="memTab-active" aria-selected="true">已记住 <span id="memTabCountActive" class="memTabCount">0</span></button>
-    <button role="tab" type="button" id="memTab-candidates" aria-selected="false" tabindex="-1">待确认建议 <span id="memTabCountCandidates" class="memTabCount">0</span></button>
-    <button role="tab" type="button" id="memTab-archived" aria-selected="false" tabindex="-1">30 天软归档 <span id="memTabCountArchived" class="memTabCount">0</span></button>
-  </nav>
+  <div class="memDlgNav">
+    <nav id="memDlgTabs" role="tablist" class="memDlgTabs" aria-label="记忆分类视图">
+      <button role="tab" type="button" id="memTab-active" aria-selected="true">已记住 <span id="memTabCountActive" class="memTabCount">0</span></button>
+      <button role="tab" type="button" id="memTab-candidates" aria-selected="false" tabindex="-1">待确认建议 <span id="memTabCountCandidates" class="memTabCount">0</span></button>
+      <button role="tab" type="button" id="memTab-archived" aria-selected="false" tabindex="-1">30 天软归档 <span id="memTabCountArchived" class="memTabCount">0</span></button>
+    </nav>
+    <button id="memAddToggle" type="button" class="memNewBtn" aria-expanded="false"><i data-icon="plus"></i><span>新建记忆</span></button>
+  </div>
   <div id="memDialogBody" class="memDlgBody"></div>
+  <div id="memStatusWrap" class="memStatusWrap" hidden>
+    <span class="memStatusDot" aria-hidden="true"></span>
+    <p id="memStatusLine" class="memStatusLine" role="status"></p>
+    <button id="memStatusClose" type="button" class="memStatusClose" aria-label="关闭提示" title="关闭"><i data-icon="close"></i></button>
+  </div>
+  <footer id="memDialogFoot" class="memDlgFoot"></footer>
 </dialog>
 <dialog id="taskBoardDialog" aria-labelledby="taskBoardTitle">
   <div class="tbHead">
