@@ -85,18 +85,14 @@ internal static class AcpReplayBudget
         string latestQuestion,
         Func<string, bool>? isErased = null,
         AcpReplayBudgetOptions? options = null,
-        LineFile[]? latestFiles = null,
-        Longe.Agent.Core.ContractLedgerSnapshot? contractLedger = null)
+        LineFile[]? latestFiles = null)
     {
         var rows = ContextView.Authorized(session, from, handoff);
         var historyLines = ContextView.Lines(rows);
         var combined = new List<Line>(historyLines.Length + 1);
         combined.AddRange(historyLines);
         combined.Add(new("user", latestQuestion, Files: latestFiles));
-        var ledgerBlock = Longe.Agent.Core.ContractLedgerRenderer.RenderBlock(
-            contractLedger, grantValid: true, egressAllowed: true);
-        var fullHeader = string.IsNullOrEmpty(ledgerBlock) ? header : header + ledgerBlock + "\n\n";
-        return Fit(fullHeader, combined, options ?? new(), isErased, includeHeaderInPrompt: true);
+        return Fit(header, combined, options ?? new(), isErased, includeHeaderInPrompt: true);
     }
 
     // Fits a sequence of conversation messages (excluding any separate system prompt message)

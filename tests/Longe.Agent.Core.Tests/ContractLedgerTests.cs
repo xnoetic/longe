@@ -108,4 +108,56 @@ public sealed class ContractLedgerTests
         Assert.NotNull(filtered);
         Assert.Null(filtered!.ContractLedger);
     }
+
+    [Fact]
+    public void RenderHeader_KeepsActiveWorkFirst_AndRepeatedCompactionDoesNotNestHeaders()
+    {
+        ActiveWorkResult Run(IReadOnlyList<ActiveWorkEvent> events, long through) => ActiveWorkCompactor.Compact(events,
+            new ActiveWorkOptions(RedactedThroughSeq: 0, ThroughSeq: through, ContractLedger: SampleLedger(capturedSeq: through)));
+        var first = Run([new(2, ActiveWorkEventKind.User, "修复检查点，分支 feat/m2-64")], 3);
+        Assert.StartsWith(ActiveWorkCompactor.Heading + "\n", first.HeaderText, StringComparison.Ordinal);
+        Assert.True(ActiveWorkCompactor.StartsWithHeader(first.HeaderText));
+
+        var second = Run([new(5, ActiveWorkEventKind.Summary, first.HeaderText, TrustedLocalProjection: true),
+            new(6, ActiveWorkEventKind.Assistant, "继续")], 7);
+        Assert.Equal("修复检查点，分支 feat/m2-64", second.Snapshot.OriginalRequest?.Text);
+        Assert.Equal(2, second.HeaderText.Split(ContractLedgerRenderer.Heading).Length);
+        Assert.Equal(2, second.HeaderText.Split(ActiveWorkCompactor.Heading).Length);
+        Assert.Equal("正文", ActiveWorkCompactor.StripExistingHeader(first.HeaderText + "\n\n正文"));
+    }
+
+    [Fact]
+    public void RenderBlock_ListsOpenItemsBeforePassedOnes_AndAlwaysMarksACut()
+    {
+        var passed = Enumerable.Range(0, 30).Select(i => new ContractVerifyItem($"passed-{i}", ContractVerifyStatus.Passed));
+        var ledger = new ContractLedgerSnapshot(9, VerifyCommands: [.. passed, new("still-red", ContractVerifyStatus.Failed)],
+            OpenOperations: [.. Enumerable.Range(0, 14).Select(i => $"op-{i}")]);
+        var block = ContractLedgerRenderer.RenderBlock(ledger);
+        Assert.InRange(block.IndexOf("still-red", StringComparison.Ordinal), 0, block.IndexOf("passed-0", StringComparison.Ordinal));
+        Assert.Contains("等 14 项", block);
+        Assert.Contains("另有 20 条已通过", block);
+
+        for (var max = 0; max < block.Length + 20; max++)
+        {
+            var cut = ContractLedgerRenderer.RenderBlock(ledger, maxChars: max);
+            Assert.True(cut.Length <= max, $"{cut.Length} > {max}");
+            if (cut.Length > 0 && cut != block) Assert.EndsWith("（权威账本块按预算截断）", cut, StringComparison.Ordinal);
+        }
+        var snapshot = ActiveWorkSnapshot.Empty(9, 0) with
+        {
+            OriginalRequest = new(new string('长', 900), 2), ContractLedger = ledger
+        };
+        for (var max = 64; max < 2400; max += 7)
+            Assert.True(ActiveWorkCompactor.RenderHeader(snapshot, true, max).Length <= max);
+        Assert.Contains("still-red", ActiveWorkCompactor.RenderHeader(snapshot, true, 400));
+    }
+
+    [Fact]
+    public void Compact_DoesNotReviveALedgerFromAnOldSidecar()
+    {
+        var old = ActiveWorkSnapshot.Empty(5, 0) with { ContractLedger = SampleLedger(capturedSeq: 5) };
+        var res = ActiveWorkCompactor.Compact([new(6, ActiveWorkEventKind.User, "下一件事")],
+            new ActiveWorkOptions(RedactedThroughSeq: 0, ThroughSeq: 7, PreviousSidecar: old));
+        Assert.Null(res.Snapshot.ContractLedger);
+    }
 }

@@ -6,10 +6,10 @@ using Longe.Agent.Core.Ports;
 namespace Longe.Agent.Core;
 
 // #64, R-5, R-10.
-// Host-projected authoritative contract & unresolved ledger snapshot shared across:
+// Host-projected authoritative contract & unresolved ledger snapshot shared by:
 // - intra-turn segmented checkpoints (TurnCheckpointRecord)
-// - session compaction (ActiveWorkSnapshot / ActiveWorkCompactor)
-// - cross-role handoff references (CR-12) and external executor replay (R-59 AcpReplayBudget).
+// - session compaction (ActiveWorkSnapshot / ActiveWorkCompactor).
+// Handoff and external executor replay (R-59) receive the block inside that summary text.
 // Mirrored 1-to-1 by Formal.HarnessProtocol.evaluateContractProjection & effectiveVerifyPass.
 
 [JsonConverter(typeof(ContractProjectionVerdictJson))]
@@ -107,6 +107,7 @@ public static class ContractLedgerRenderer
 
     public const int DefaultMaxChars = 1600;
     private const int MaxItemsPerGroup = 10;
+    private const string TruncationMark = "\n- （权威账本块按预算截断）";
 
     // Fence-safe sanitization (aligned with postmortem 005): collapse newlines and escape angle brackets
     // so arbitrary command/path/summary strings cannot escape XML/markdown fences or inject sibling headings.
@@ -175,25 +176,15 @@ public static class ContractLedgerRenderer
         if (metaParts.Count > 0)
             lines.Add($"- 契约基线：{string.Join(" · ", metaParts)}");
 
-        if (snapshot.VerifyCommands is { Length: > 0 } cmds)
-        {
-            foreach (var item in cmds.Take(MaxItemsPerGroup))
+        // Open items come first. Neither the per-group cap nor the budget may hide them behind passed commands.
+        var unresolved = (snapshot.VerifyCommands ?? []).Where(c => c.Status != ContractVerifyStatus.Passed)
+            .OrderBy(c => c.Status switch
             {
-                var passed = ContractProjectionDecisions.EffectiveVerifyPass(
-                    item.Status == ContractVerifyStatus.Passed, summarizerClaimedPass);
-                var tag = item.Status switch
-                {
-                    ContractVerifyStatus.Passed when passed => "PASSED",
-                    ContractVerifyStatus.Failed => "FAILED",
-                    ContractVerifyStatus.Bypassed => "BYPASSED",
-                    _ => "MISSING"
-                };
-                var detail = string.IsNullOrWhiteSpace(item.Detail) ? "" : $"（{Sanitize(item.Detail, 96)}）";
-                lines.Add($"- 验证命令 [{tag}]：{Sanitize(item.Command, 140)}{detail}");
-            }
-            if (cmds.Length > MaxItemsPerGroup)
-                lines.Add($"- （另有 {cmds.Length - MaxItemsPerGroup} 条计划验证命令省略）");
-        }
+                ContractVerifyStatus.Failed => 0,
+                ContractVerifyStatus.Missing => 1,
+                _ => 2
+            }).ToArray();
+        AppendCommands(unresolved, "条未通过的验证命令");
 
         if (snapshot.OutOfScopeTouchedFiles is { Length: > 0 } oos)
         {
@@ -212,7 +203,8 @@ public static class ContractLedgerRenderer
         if (snapshot.OpenOperations is { Length: > 0 } ops)
         {
             var listed = string.Join("、", ops.Take(MaxItemsPerGroup).Select(o => Sanitize(o, 64)));
-            lines.Add($"- 待核对操作：{listed}");
+            var extra = ops.Length > MaxItemsPerGroup ? $" 等 {ops.Length} 项" : "";
+            lines.Add($"- 待核对操作：{listed}{extra}");
         }
 
         if (snapshot.UnresolvedDefects is { Length: > 0 } defs)
@@ -225,19 +217,42 @@ public static class ContractLedgerRenderer
                 lines.Add($"- （另有 {defs.Length - MaxItemsPerGroup} 条未消重错省略）");
         }
 
-        var sb = new StringBuilder();
-        var budget = Math.Max(120, maxChars);
-        for (var i = 0; i < lines.Count; i++)
+        AppendCommands((snapshot.VerifyCommands ?? []).Where(c => c.Status == ContractVerifyStatus.Passed).ToArray(),
+            "条已通过的验证命令");
+
+        // The heading and the truncation mark always fit together, so a cut block never reads as complete.
+        if (maxChars < Heading.Length + TruncationMark.Length) return "";
+        var sb = new StringBuilder(lines[0]);
+        for (var i = 1; i < lines.Count; i++)
         {
-            var candidate = i == 0 ? lines[i] : "\n" + lines[i];
-            if (sb.Length + candidate.Length > budget)
+            var reserve = i == lines.Count - 1 ? 0 : TruncationMark.Length;
+            if (sb.Length + 1 + lines[i].Length + reserve > maxChars)
             {
-                if (i == 0) sb.Append(lines[0][..Math.Min(lines[0].Length, budget)]);
-                else if (sb.Length + 24 <= budget) sb.Append("\n- （权威账本块按预算截断）");
+                sb.Append(TruncationMark);
                 break;
             }
-            sb.Append(candidate);
+            sb.Append('\n').Append(lines[i]);
         }
         return sb.ToString();
+
+        void AppendCommands(ContractVerifyItem[] items, string omittedUnit)
+        {
+            foreach (var item in items.Take(MaxItemsPerGroup))
+            {
+                var passed = ContractProjectionDecisions.EffectiveVerifyPass(
+                    item.Status == ContractVerifyStatus.Passed, summarizerClaimedPass);
+                var tag = item.Status switch
+                {
+                    ContractVerifyStatus.Passed when passed => "PASSED",
+                    ContractVerifyStatus.Failed => "FAILED",
+                    ContractVerifyStatus.Bypassed => "BYPASSED",
+                    _ => "MISSING"
+                };
+                var detail = string.IsNullOrWhiteSpace(item.Detail) ? "" : $"（{Sanitize(item.Detail, 96)}）";
+                lines.Add($"- 验证命令 [{tag}]：{Sanitize(item.Command, 140)}{detail}");
+            }
+            if (items.Length > MaxItemsPerGroup)
+                lines.Add($"- （另有 {items.Length - MaxItemsPerGroup} {omittedUnit}省略）");
+        }
     }
 }

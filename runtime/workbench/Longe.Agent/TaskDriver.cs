@@ -338,7 +338,7 @@ public sealed partial class AgentDesk
         var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
         var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
         var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased,
-            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot));
+            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot),projectRoot:PresentRoot(s));
         Summarize(s,result);
         return new CompressView(s.Seq,result.Before,result.After,result.References);
     }
@@ -368,7 +368,7 @@ public sealed partial class AgentDesk
         try
         {
             result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased,
-                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot),projectRoot:PresentRoot(s));
         }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^result.RetainedCount..]],compacted:true);
@@ -961,7 +961,8 @@ public sealed partial class AgentDesk
             beforeBytes=Meter(job,job.NextTurn()).UncalibratedInput;
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
             var effectiveMaxInput=EffectiveMaxInputOf(job.Snapshot);
-            contractLedger=ContractLedgerBuilder.BuildFromSession(job.Session,job.Id,job.ActivePlan,openOps);
+            contractLedger=ContractLedgerBuilder.BuildFromSession(job.Session,job.Id,job.ActivePlan,openOps,
+                projectRoot:job.Project?.Root);
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
                 job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode,contractLedger);
         }
@@ -1198,7 +1199,7 @@ public sealed partial class AgentDesk
             try
             {
                 result=ContextView.Compact(s,rows,ignoreBusy:true,previousSidecar:sidecar,erasedIds:erased,
-                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot),projectRoot:PresentRoot(s));
             }
             catch (DeskError)
             {

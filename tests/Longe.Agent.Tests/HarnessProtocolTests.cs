@@ -1197,13 +1197,6 @@ public sealed class HarnessProtocolTests
         var roundTrip = JsonSerializer.Deserialize(json, AgentJsonContext.Strict.TurnCheckpointRecord);
         Assert.NotNull(roundTrip?.ContractLedger);
         Assert.Equal(2, roundTrip!.ContractLedger!.PlanSeq);
-
-        // AcpReplayBudget shares the same authoritative ledger block inside dual budget.
-        var replay = AcpReplayBudget.BuildFromAuthorized(
-            s, from: 0, handoff: [], AcpReplayBudget.LocalAgentHeader, "继续完成剩余验证",
-            contractLedger: ledger);
-        Assert.Contains(Longe.Agent.Core.ContractLedgerRenderer.Heading, replay.Prompt);
-        Assert.Contains("[MISSING]：python3 build/check-docs.py", replay.Prompt);
     }
 
     [Fact]
@@ -1255,5 +1248,81 @@ public sealed class HarnessProtocolTests
         Assert.Null(condensed.ActiveWork?.ContractLedger);
         Assert.DoesNotContain("dotnet test secret", condensed.Text);
         Assert.DoesNotContain("secret/a.cs", condensed.Text);
+    }
+
+    private static ProjectPlanRecord Plan64(long seq, params string[] verify) => new("dec", "digest", seq, "目标", ["判据"], [],
+        ["a.cs"], verify, AccessMode.AcceptEdits, "req", OutOfScopePaths: ["host/"]);
+
+    private static (Conversation S, Action<Note> Add) Session64()
+    {
+        var s = new Conversation(Wire.Id());
+        void Add(Note n) => s.Apply(new Entry(s.Seq + 1, DateTimeOffset.UnixEpoch.AddSeconds(s.Seq + 1), n), Wire.Id());
+        Add(new("created"));
+        return (s, Add);
+    }
+
+    private static string Turn64(Action<Note> add, string text, ProjectPlanRecord? plan, AttachmentStamp[]? files = null,
+        params (string Tool, string Text, string Result)[] steps)
+    {
+        var task = Wire.Id();
+        add(new("accepted", text, task, JobState.Accepted, Request: Wire.Id(), ProjectPlan: plan, Attachments: files));
+        add(new("running", Task: task, Phase: JobState.Running));
+        for (var i = 0; i < steps.Length; i++)
+        {
+            var step = $"{i + 1}/1/a/0/c";
+            add(new("tool", steps[i].Text, task, Step: step, Code: steps[i].Tool));
+            add(new("toolStarted", Task: task, Step: step));
+            add(new("toolResult", steps[i].Result, task, Step: step));
+        }
+        add(new("answer", "答复：" + new string('答', 200), task, JobState.Completed));
+        return task;
+    }
+
+    [Fact]
+    public void Checkpoint_64_Ledger_NeverReportsAnUncheckedCommandAsPassed_AndKeepsVerifiedFilesOut()
+    {
+        var (s, add) = Session64();
+        var task = Turn64(add, "改", Plan64(1, "dotnet test"), null,
+            (ProjectTools.Edit, "修改 /repo/host/a.cs", "+1 −0"), (ProjectTools.Run, "运行 dotnet test", "退出码 0"));
+        // The absolute path only counts as out of scope once the project root is known.
+        var ledger = ContractLedgerBuilder.BuildFromSession(s, task, projectRoot: "/repo")!;
+        Assert.Equal(["/repo/host/a.cs"], ledger.OutOfScopeTouchedFiles!);
+        Assert.Null(ledger.UnverifiedModifiedFiles);
+        Assert.NotNull(ledger.BaseRevision);
+        Assert.Null(ContractLedgerBuilder.BuildFromSession(s, task, throughSeq: s.Seq - 1)!.BaseRevision);
+
+        // A plan amended after the projection adds a command that nothing has checked.
+        var amended = ContractLedgerBuilder.BuildFromSession(s, task, Plan64(2, "dotnet test", "npm test"))!;
+        Assert.Equal(Longe.Agent.Core.ContractVerifyStatus.Missing, amended.VerifyCommands!.Single(c => c.Command == "npm test").Status);
+        Assert.Equal(["/repo/host/a.cs"], amended.UnverifiedModifiedFiles!);
+    }
+
+    [Fact]
+    public void Checkpoint_64_Ledger_SurvivesPlainTalkAndRepeatedCompaction_AndGoesWithAnErasedAttachment()
+    {
+        var (s, add) = Session64();
+        var file = new AttachmentStamp(Wire.Id(), "a.txt", "text/plain", 3, Wire.Hash(Wire.Utf8.GetBytes("abc")));
+        Turn64(add, "按附件改：" + new string('改', 300), Plan64(1, "npm test"), [file], (ProjectTools.Edit, "修改 a.cs", "+1 −0"));
+        for (var i = 0; i < 3; i++) Turn64(add, $"闲聊 {i}：" + new string('聊', 300), null);
+
+        Condensed Compact() => ContextView.Compact(s, ContextView.Authorized(s, 0, []));
+        void Save(Condensed c) => add(new("summary", c.Text, Code: "LOCAL_BYTES", References: c.References));
+        var first = Compact();
+        Assert.Contains("[MISSING]：npm test", first.Text);
+        Save(first);
+        for (var i = 0; i < 3; i++) Turn64(add, $"再聊 {i}：" + new string('聊', 300), null);
+        var second = Compact();
+        Assert.Contains("[MISSING]：npm test", second.Text);
+        Assert.Equal(2, second.Text.Split(Longe.Agent.Core.ContractLedgerRenderer.Heading).Length);
+        Save(second);
+
+        // What reaches an external executor is this same summary text.
+        var replay = AcpReplayBudget.BuildFromAuthorized(s, 0, [], AcpReplayBudget.LocalAgentHeader, "继续");
+        Assert.Contains("[MISSING]：npm test", replay.Prompt);
+
+        var erased = new HashSet<string>(StringComparer.Ordinal) { file.Id };
+        var rows = ContextView.Authorized(s, 0, [], erasedIds: erased);
+        Assert.DoesNotContain(rows, r => r.Text.Contains("npm test", StringComparison.Ordinal) ||
+            r.Text.Contains(Longe.Agent.Core.ContractLedgerRenderer.Heading, StringComparison.Ordinal));
     }
 }

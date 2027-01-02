@@ -120,7 +120,7 @@ internal static class ContextView
                 e.Item.Kind=="summary" && e.Item.References?.Any(affected.Contains)==true)
                 affected.Add(e.Seq);
         return visible.Select(x=>x.Kind=="summary" && affected.Contains(x.Seq) &&
-                x.Text.StartsWith(ActiveWorkCompactor.Heading+"\n",StringComparison.Ordinal)
+                ActiveWorkCompactor.StartsWithHeader(x.Text)
             ? x with { Text=ActiveWorkCompactor.StripExistingHeader(x.Text) } : x)
             .Where(x=>x.Kind!="summary" || !string.IsNullOrWhiteSpace(x.Text)).ToArray();
     }
@@ -135,7 +135,7 @@ internal static class ContextView
     // attachments (D-39), and isolated cold-review/audit records (D-85/D-89).
     internal static Condensed Compact(Conversation session,HistoryItem[] rows,bool ignoreBusy=false,
         ActiveWorkSnapshot? previousSidecar=null,IReadOnlySet<string>? erasedIds=null,long authorizedAfter=0,
-        int? effectiveMaxInputTokens=null)
+        int? effectiveMaxInputTokens=null,string? projectRoot=null)
     {
         var redactedThrough=Math.Max(session.Origin?.RedactedThrough ?? 0,
             session.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
@@ -232,7 +232,7 @@ internal static class ContextView
             {
                 // Carry the already selected excerpt once. Repeating a generated
                 // header in every subsequent summary would multiply stale facts.
-                var text=row.Kind=="summary" && row.Text.StartsWith(ActiveWorkCompactor.Heading+"\n",StringComparison.Ordinal)
+                var text=row.Kind=="summary" && ActiveWorkCompactor.StartsWithHeader(row.Text)
                     && row.Text.Contains("\n\n历史摘录",StringComparison.Ordinal)
                     ? row.Text[(row.Text.IndexOf("\n\n历史摘录",StringComparison.Ordinal)+2)..] : row.Text;
                 result.Append($"\n#{row.Seq} {text}");
@@ -255,15 +255,21 @@ internal static class ContextView
         }
         var excerpt=result.ToString();
 
-        var latestVisibleTaskId=goal.Where(r=>r.Kind=="accepted" && r.Seq>redactedThrough &&
-                r.Seq>authorizedAfter && r.Seq<=session.Seq)
-            .Select(r=>session.Events[(int)r.Seq-1].Item)
-            .Where(n=>n.Task!=null && n.Attachments?.Any(a=>mergedErased.Contains(a.Id))!=true)
-            .Select(n=>n.Task!).LastOrDefault();
-        var contractLedger=latestVisibleTaskId==null ? null :
-            ContractLedgerBuilder.BuildFromSession(session,latestVisibleTaskId,throughSeq:boundary);
-        if (contractLedger!=null && contractLedger.CapturedAtSeq<=redactedThrough)
-            contractLedger=null;
+        // #64. The newest covered turn that used tools decides what is still open. A turn of plain talk
+        // settles nothing. Turns already folded into a selected summary are reached through its references.
+        var coveredSeqs=new HashSet<long>();
+        var pendingSeqs=new Stack<long>(goal.Select(r=>r.Seq));
+        while (pendingSeqs.TryPop(out var coveredSeq))
+        {
+            if (coveredSeq<=redactedThrough || coveredSeq<=authorizedAfter || coveredSeq>session.Seq ||
+                !coveredSeqs.Add(coveredSeq)) continue;
+            if (session.Events[(int)coveredSeq-1].Item is {Kind:"summary",References:{} inner})
+                foreach (var seq in inner) pendingSeqs.Push(seq);
+        }
+        var ledgerTasks=coveredSeqs.OrderDescending().Select(seq=>session.Events[(int)seq-1].Item)
+            .Where(n=>n.Kind=="accepted" && n.Task!=null && n.Attachments?.Any(a=>mergedErased.Contains(a.Id))!=true)
+            .Select(n=>n.Task!).ToArray();
+        var contractLedger=ContractLedgerBuilder.BuildFromLatest(session,ledgerTasks,boundary,projectRoot);
 
         var awOptions=new ActiveWorkOptions(
             RedactedThroughSeq:redactedThrough,

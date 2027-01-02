@@ -64,6 +64,8 @@ namespace Longe.Host.Tests;
 // route: GET /settings.css
 // route: GET /workspace.js
 // route: GET /season.js
+// route: GET /kept-ui.js
+// route: GET /baici.generated.js
 // route: GET /deskband.js
 // route: GET /deskband.css
 // route: GET /deskart.js
@@ -166,6 +168,7 @@ namespace Longe.Host.Tests;
 // route: GET /api/command-environment
 // route: GET /api/shelf
 // route: POST /api/shelf
+// route: POST /api/surfaces
 // route: GET /api/source/{key}
 // route: POST /api/source/{key}
 //
@@ -294,7 +297,7 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/accounts", StringComparison.Ordinal) => "Remote Accounts (R-82..R-86)",
         var p when p.StartsWith("/api/network", StringComparison.Ordinal) => "App Network (R-77..R-81)",
         var p when p.StartsWith("/api/publish", StringComparison.Ordinal) => "External Publish (R-95..R-97)",
-        var p when p == "/api/command-environment" || p.StartsWith("/api/shelf", StringComparison.Ordinal) ||
+        var p when p == "/api/command-environment" || p.StartsWith("/api/shelf", StringComparison.Ordinal) || p == "/api/surfaces" ||
             p.StartsWith("/api/source", StringComparison.Ordinal) => "Desk (D-101)",
         var p when p.StartsWith("/api/", StringComparison.Ordinal) => "Host & Apps",
         _ => "Static Asset",

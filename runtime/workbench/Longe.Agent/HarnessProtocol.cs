@@ -483,14 +483,38 @@ internal static class ContractLedgerBuilder
         ProjectPlanRecord? activePlan = null,
         IReadOnlyList<string>? openOperations = null,
         IReadOnlyList<Longe.Agent.Core.UnresolvedDefectAnchor>? unresolvedDefects = null,
-        long? throughSeq = null)
+        long? throughSeq = null,
+        string? projectRoot = null)
     {
         var maxSeq = throughSeq ?? session.Seq;
-        var projected = TurnCheck.Project(session, includeRunning: true, throughSeq: maxSeq);
+        var projected = TurnCheck.Project(session, projectRoot: projectRoot, includeRunning: true, throughSeq: maxSeq);
         var summary = string.IsNullOrEmpty(taskId)
-            ? projected.LastOrDefault(t => t.AcceptedSeq <= maxSeq)
-            : projected.LastOrDefault(t => t.Task == taskId && t.AcceptedSeq <= maxSeq);
+            ? projected.LastOrDefault()
+            : projected.LastOrDefault(t => t.Task == taskId);
+        return Build(session, summary, activePlan, openOperations, unresolvedDefects, maxSeq);
+    }
 
+    // `tasks` runs from newest to oldest. Stops at the first turn that used tools, or that carries a plan not yet run.
+    internal static Longe.Agent.Core.ContractLedgerSnapshot? BuildFromLatest(
+        Conversation session, IReadOnlyList<string> tasks, long throughSeq, string? projectRoot = null)
+    {
+        if (tasks.Count == 0) return null;
+        var projected = TurnCheck.Project(session, projectRoot: projectRoot, includeRunning: true, throughSeq: throughSeq)
+            .ToDictionary(t => t.Task, StringComparer.Ordinal);
+        foreach (var task in tasks)
+        {
+            projected.TryGetValue(task, out var summary);
+            var plan = summary != null ? null : session.Events.LastOrDefault(e => e.Seq <= throughSeq && e.Item.Task == task &&
+                e.Item.Kind is "accepted" or "projectPlanAmended" && e.Item.ProjectPlan != null)?.Item.ProjectPlan;
+            if (summary != null || plan != null) return Build(session, summary, plan, null, null, throughSeq);
+        }
+        return null;
+    }
+
+    private static Longe.Agent.Core.ContractLedgerSnapshot? Build(
+        Conversation session, TurnCheckSummary? summary, ProjectPlanRecord? activePlan, IReadOnlyList<string>? openOperations,
+        IReadOnlyList<Longe.Agent.Core.UnresolvedDefectAnchor>? unresolvedDefects, long maxSeq)
+    {
         var effectivePlanSeq = activePlan?.PlanSeq ?? summary?.PlanSeq;
         var verifyItems = new List<Longe.Agent.Core.ContractVerifyItem>();
         var plannedVerifyCmds = activePlan?.VerifyCommands is { Length: > 0 } pv
@@ -498,6 +522,8 @@ internal static class ContractLedgerBuilder
             : summary?.PlanVerifyCommands;
         if (plannedVerifyCmds is { Length: > 0 })
         {
+            // Passed needs a check of this exact command. A plan newer than the projection has none yet.
+            var checkedSet = new HashSet<string>(summary?.PlanVerifyCommands ?? [], StringComparer.Ordinal);
             var missingSet = new HashSet<string>(summary?.MissingVerifyCommands ?? [], StringComparer.Ordinal);
             var failedSet = new HashSet<string>(summary?.FailedVerifyCommands ?? [], StringComparer.Ordinal);
             var variantByPlanned = (summary?.VariantVerifyCommands ?? [])
@@ -523,7 +549,7 @@ internal static class ContractLedgerBuilder
                     status = Longe.Agent.Core.ContractVerifyStatus.Missing;
                     detail = "末次写入后尚未运行";
                 }
-                else if (summary != null)
+                else if (checkedSet.Contains(cmd))
                 {
                     status = Longe.Agent.Core.ContractVerifyStatus.Passed;
                 }
@@ -543,15 +569,17 @@ internal static class ContractLedgerBuilder
             var oos = summary.Files.Where(f => f.OutOfScopeHit).Select(f => f.Path).Distinct(StringComparer.Ordinal).ToArray();
             if (oos.Length > 0) outOfScope = oos;
 
-            var writesUnverified = summary.StatusKind is
-                "unverified_after_write" or "post_write_failed" or "plan_verify_missing" or "out_of_scope_hit";
-            if (writesUnverified)
+            // Touching an out-of-scope path is its own finding. It does not undo a check that ran after the last write.
+            var afterWrite = summary.Commands.Where(c => c.HostVerified || c.AfterLastWrite).ToArray();
+            if (afterWrite.Length == 0 || afterWrite.Any(c => c.Failed) ||
+                verifyItems.Any(v => v.Status != Longe.Agent.Core.ContractVerifyStatus.Passed))
                 unverifiedFiles = summary.Files.Select(f => f.Path).Distinct(StringComparer.Ordinal).ToArray();
         }
 
         var ops = openOperations is { Count: > 0 } ? openOperations.Distinct(StringComparer.Ordinal).ToArray() : null;
         var defects = unresolvedDefects is { Count: > 0 } ? unresolvedDefects.ToArray() : null;
-        var baseRev = string.IsNullOrEmpty(session.Head)
+        // Head names the newest event only. An earlier boundary has no revision of its own to quote.
+        var baseRev = maxSeq != session.Seq || string.IsNullOrEmpty(session.Head)
             ? null
             : session.Head[..Math.Min(12, session.Head.Length)];
 

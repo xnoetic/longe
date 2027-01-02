@@ -386,9 +386,10 @@ public static partial class ActiveWorkCompactor
         if (hardFacts.Length > maxHardFacts)
             hardFacts = hardFacts[^maxHardFacts..];
 
+        // The ledger is projected from the journal on every run. A cached one may predate a later check.
         // 10. Render ## Active work block with empty-section folding and compact budget.
         var contractLedger = ContractLedgerRenderer.FilterForBoundary(
-            options.ContractLedger ?? sidecar?.ContractLedger, redacted, through);
+            options.ContractLedger, redacted, through);
         if (contractLedger is not null)
             maxSensitivity = SensitivityPolicy.Raise(maxSensitivity, contractLedger.Sensitivity);
 
@@ -592,6 +593,13 @@ public static partial class ActiveWorkCompactor
 
     public static string RenderHeader(ActiveWorkSnapshot snapshot, bool compactEmptySections = true, int maxChars = 2400)
     {
+        // The Active work section stays first: readers and the erasure path identify a local summary by it.
+        // The contract block follows, with its own share of the budget that free text cannot use up.
+        var contractBlock = ContractLedgerRenderer.RenderBlock(snapshot.ContractLedger, maxChars:
+            Math.Min(maxChars, Math.Clamp(maxChars / 2, 160, ContractLedgerRenderer.DefaultMaxChars)));
+        var totalChars = maxChars;
+        if (contractBlock.Length > 0) maxChars = Math.Max(0, maxChars - contractBlock.Length - 2);
+
         var sb = new StringBuilder();
         sb.Append(Heading);
 
@@ -648,30 +656,26 @@ public static partial class ActiveWorkCompactor
         AppendSingle(SecFirstNextAction, snapshot.FirstNextAction);
         AppendList(SecHardFacts, snapshot.HardFacts);
 
-        var contractBudget = Math.Min(ContractLedgerRenderer.DefaultMaxChars, Math.Max(160, maxChars / 2));
-        var contractBlock = ContractLedgerRenderer.RenderBlock(snapshot.ContractLedger, maxChars: contractBudget);
-
         if (!wroteAny && compactEmptySections)
             return contractBlock;
 
-        var activeRendered = sb.ToString();
-        var rendered = string.IsNullOrEmpty(contractBlock)
-            ? activeRendered
-            : contractBlock + "\n\n" + activeRendered;
-        if (rendered.Length <= maxChars) return rendered;
-        if (!string.IsNullOrEmpty(contractBlock) && contractBlock.Length <= maxChars)
+        var rendered = sb.ToString();
+        if (rendered.Length > maxChars)
         {
-            var remaining = maxChars - contractBlock.Length - 2;
-            if (remaining <= Heading.Length) return contractBlock;
-            var cut = remaining - 1;
-            if (cut > 0 && char.IsHighSurrogate(activeRendered[cut - 1])) cut--;
-            return contractBlock + "\n\n" + activeRendered[..cut] + "…";
+            if (maxChars <= Heading.Length) return contractBlock;
+            var end = maxChars - 1;
+            if (end > 0 && char.IsHighSurrogate(rendered[end - 1])) end--;
+            rendered = rendered[..end] + "…";
         }
-        if (maxChars <= Heading.Length) return string.Empty;
-        var end = maxChars - 1;
-        if (end > 0 && char.IsHighSurrogate(rendered[end - 1])) end--;
-        return rendered[..end] + "…";
+        if (contractBlock.Length == 0) return rendered;
+        System.Diagnostics.Debug.Assert(rendered.Length + 2 + contractBlock.Length <= totalChars);
+        return rendered + "\n\n" + contractBlock;
     }
+
+    // A local summary opens with Active work, or with the contract block when nothing else is pinned.
+    public static bool StartsWithHeader(string text) =>
+        text.StartsWith(Heading + "\n", StringComparison.Ordinal) ||
+        text.StartsWith(ContractLedgerRenderer.Heading + "\n", StringComparison.Ordinal);
 
     public static string StripExistingHeader(string text)
     {

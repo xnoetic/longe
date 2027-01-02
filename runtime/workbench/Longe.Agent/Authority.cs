@@ -353,7 +353,7 @@ public sealed partial class AgentDesk
             if (!input.All) throw new DeskError("CAPACITY");
             try
             {
-                var condensed=ContextView.Compact(s,rows,effectiveMaxInputTokens:RetainWindowTokensOf(trialSnapshot));
+                var condensed=ContextView.Compact(s,rows,effectiveMaxInputTokens:RetainWindowTokensOf(trialSnapshot),projectRoot:PresentRoot(s));
                 SetHistory(trial,[new(s.Seq+1,"summary",condensed.Text),..rows[^condensed.RetainedCount..]],compacted:true);
             }
             catch (DeskError) { throw new DeskError("CAPACITY"); }
