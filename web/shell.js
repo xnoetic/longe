@@ -18,7 +18,7 @@ import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
 import { createSurfaceCopies } from './kept-ui.js'
-import { agentMark } from './deskart.js'
+import { agentMark, appMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
 import { createStandardRegistry, matchesReferenceOwner, parseReferenceUri } from './references.js'
@@ -274,6 +274,10 @@ function glyph(app) {
   const id = app.id || snapshot?.applications?.find(a => a.key === app.key)?.id || ''
   const agent = ['codex','claude','pi'].find(name => id === 'ai.longe.agent.'+name)
   if (agent) { item.replaceChildren(agentMark(agent));item.classList.add('ofAgent') }
+  else {
+    const art = appMark(id)
+    if (art) { item.replaceChildren(art);item.classList.add('ofApp') }
+  }
   return item
 }
 function pageTitle(title) {
