@@ -562,3 +562,141 @@ export async function confirmInFlightBeforeUpdate({
   })
   return { proceed: true, activeSessions: activeSessions.length }
 }
+
+/**
+ * M18 (#429): Client-side `longe connect [hostNameOrPairingUri]` via local RemoteClientBridge.
+ */
+export async function runConnectCommand(args, opts, {
+  profileHome,
+  connect = connectCliAdmin,
+  openUi = null,
+  isTTY = Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  ask = null,
+  write = text => process.stdout.write(text),
+  writeErr = text => process.stderr.write(text),
+}) {
+  const client = await connect(profileHome)
+  let target = args[0] ? String(args[0]).trim() : ''
+
+  if (!target && !opts.address) {
+    if (!isTTY && !ask) {
+      throw new LongeError('USAGE', '请传入已配对主机名或配对链接（longe://pair?...#pair=...）。', { exit: 2 })
+    }
+    let rl = null
+    const promptFn = ask || (async q => {
+      if (!rl) rl = createInterface({ input: process.stdin, output: process.stderr })
+      return rl.question(q)
+    })
+    try {
+      target = (await promptFn('请粘贴主机端生成的一次性配对链接（或输入已配对主机名）：')).trim()
+    } finally {
+      rl?.close()
+    }
+    if (!target) throw new LongeError('CANCELLED', '已取消连接。', { exit: 1 })
+  }
+
+  const looksLikePairUri = target.startsWith('longe://') || target.startsWith('https://') || target.includes('#pair=')
+  if (looksLikePairUri || opts.address) {
+    const body = looksLikePairUri
+      ? { uri: target, ...(opts['device-name'] ? { deviceName: opts['device-name'] } : {}) }
+      : {
+          address: opts.address,
+          hfp: opts.hfp,
+          code: opts.code,
+          tlsMode: opts['tls-mode'] || 'pinned',
+          ...(opts['device-name'] ? { deviceName: opts['device-name'] } : {}),
+        }
+    const added = await client.api('/api/remote-bridge/pair', body)
+    if (opts.json) {
+      write(JSON.stringify(added, null, 2) + '\n')
+      return added
+    }
+    write(`已配对并保存远程主机：${added.hostName}（${added.address}）\n`)
+    write(`  hostId=${added.hostId}  模式=${added.tlsMode}  角色=${added.role}  上限=${added.maxMode}\n`)
+    write(`  主机指纹 (hfp)=${added.hfp}\n`)
+    if (!opts['no-open'] && openUi) await openUi(profileHome, { apps: false })
+    return added
+  }
+
+  // Existing host lookup by hostId or hostName
+  const reply = await client.api('/api/remote-bridge/hosts')
+  const hosts = reply?.hosts || []
+  const found = hosts.find(h =>
+    h.hostId === target || String(h.hostName || '').toLowerCase() === target.toLowerCase())
+  if (!found) {
+    throw new LongeError('NOT_FOUND', `未找到名为「${target}」的已配对远程主机。可运行 longe hosts 查看列表或粘贴配对链接。`, { exit: 1 })
+  }
+  if (opts.json) {
+    write(JSON.stringify(found, null, 2) + '\n')
+    return found
+  }
+  write(`已定位远程主机：${found.hostName}（${found.address}，状态=${found.connectionState}，角色=${found.role}）\n`)
+  if (!opts['no-open'] && openUi) {
+    await openUi(profileHome, { apps: false })
+    writeErr('已打开本机 Longe Web UI，可在远程主机列表中直连该主机工作台。\n')
+  }
+  return found
+}
+
+/**
+ * M18 (#429): Client-side `longe hosts [--json]`.
+ */
+export async function runHostsCommand(opts, {
+  profileHome,
+  connect = connectCliAdmin,
+  write = text => process.stdout.write(text),
+}) {
+  const client = await connect(profileHome)
+  const reply = await client.api('/api/remote-bridge/hosts')
+  const hosts = reply?.hosts || []
+  if (opts.json) {
+    write(JSON.stringify(hosts, null, 2) + '\n')
+    return hosts
+  }
+  if (hosts.length === 0) {
+    write('暂无已保存的远程主机。可运行 longe connect 粘贴配对链接添加。\n')
+    return hosts
+  }
+  for (const h of hosts) {
+    write(`${h.hostName}  ${h.hostId}  ${h.address}  tls=${h.tlsMode}  role=${h.role}  maxMode=${h.maxMode}  state=${h.connectionState}  hfp=${String(h.hfp || '').slice(0, 12)}…\n`)
+  }
+  return hosts
+}
+
+/**
+ * M18 (#429): Client-side `longe host remove <nameOrId>` & `longe host set-address <nameOrId> <newAddr>`.
+ */
+export async function runHostManageCommand(subcmd, args, opts, {
+  profileHome,
+  connect = connectCliAdmin,
+  write = text => process.stdout.write(text),
+}) {
+  const client = await connect(profileHome)
+  if (subcmd === 'remove') {
+    const target = args[0]
+    if (!target) throw new LongeError('USAGE', '用法：longe host remove <名称或hostId>', { exit: 2 })
+    const reply = await client.api('/api/remote-bridge/hosts')
+    const found = (reply?.hosts || []).find(h =>
+      h.hostId === target || String(h.hostName || '').toLowerCase() === target.toLowerCase())
+    const id = found ? found.hostId : target
+    await client.api(`/api/remote-bridge/hosts/${encodeURIComponent(id)}/remove`, {})
+    write(`已移除远程主机 ${found ? `${found.hostName} (${found.hostId})` : target} 并清理对应私钥。\n`)
+    return { removed: true, hostId: id }
+  }
+  if (subcmd === 'set-address') {
+    const [target, newAddress] = args
+    if (!target || !newAddress) {
+      throw new LongeError('USAGE', '用法：longe host set-address <名称或hostId> <新地址>', { exit: 2 })
+    }
+    const reply = await client.api('/api/remote-bridge/hosts')
+    const found = (reply?.hosts || []).find(h =>
+      h.hostId === target || String(h.hostName || '').toLowerCase() === target.toLowerCase())
+    if (!found) throw new LongeError('NOT_FOUND', `未找到远程主机：${target}`, { exit: 1 })
+    const updated = await client.api(`/api/remote-bridge/hosts/${encodeURIComponent(found.hostId)}/address`, {
+      address: newAddress,
+    })
+    write(`已更新远程主机 ${updated.hostName} 地址为 ${updated.address}（沿用已钉扎公钥与私钥，无需重新配对）。\n`)
+    return updated
+  }
+  throw new LongeError('USAGE', `未知 host 子命令：${subcmd}（支持 remove | set-address）`, { exit: 2 })
+}

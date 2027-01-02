@@ -23,6 +23,7 @@ namespace Longe.Host.Tests;
 // route: GET /fragment-sanitizer.js
 // route: GET /relay-e2e.js
 // route: GET /remote.js
+// route: GET /remote-daemon-panel.js
 // route: GET /team
 // route: GET /team-ledger.js
 // route: GET /team-thread-state-ledger.js
@@ -127,6 +128,17 @@ namespace Longe.Host.Tests;
 // route: GET /api/models/providers
 // route: POST /api/models/key/set
 // route: POST /api/models/key/clear
+// route: GET /api/remote-bridge/hosts
+// route: POST /api/remote-bridge/pair
+// route: POST /api/remote-bridge/hosts/{hostId}/address
+// route: POST /api/remote-bridge/hosts/{hostId}/remove
+// route: POST /api/remote-bridge/hosts/{hostId}/connect
+// route: GET /api/remote-bridge/hosts/{hostId}/projects
+// route: POST /api/remote-bridge/hosts/{hostId}/query
+// route: POST /api/remote-bridge/hosts/{hostId}/command
+// route: GET /api/remote-bridge/hosts/{hostId}/pending
+// route: POST /api/remote-bridge/hosts/{hostId}/approve
+// route: POST /api/remote-bridge/hosts/{hostId}/events
 // route: GET /api/team/status
 // route: GET /api/team/snapshot
 // route: POST /api/team/connect
@@ -302,6 +314,7 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/preferences", StringComparison.Ordinal) ||
             p is "/api/rail" or "/api/rail/groups" => "Preferences & Rail",
         var p when p.StartsWith("/api/team/", StringComparison.Ordinal) => "Team (D-104)",
+        var p when p.StartsWith("/api/remote-bridge/", StringComparison.Ordinal) => "Remote Client Bridge (D-138)",
         var p when p.StartsWith("/api/remote", StringComparison.Ordinal) => "Remote Access (D-104)",
         var p when p.StartsWith("/api/daemon", StringComparison.Ordinal) ||
             p.StartsWith("/api/projects", StringComparison.Ordinal) ||
@@ -444,8 +457,9 @@ public sealed class RouteContractTests : IDisposable
         var daemonMem = new RemoteHostIdentityManager.InMemoryDeviceSecretStore();
         await using var remoteDaemon = new RemoteDaemonService(
             daemonStore, new RemoteHostIdentityManager(home, TimeProvider.System, daemonMem.Open), TimeProvider.System);
+        using var remoteBridge = new RemoteClientBridge(home, TimeProvider.System, daemonMem.Open);
         await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
-        HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview, remoteStore, remoteTunnel, teams, remoteDaemon: remoteDaemon);
+        HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview, remoteStore, remoteTunnel, teams, remoteDaemon: remoteDaemon, remoteBridge: remoteBridge);
 
         await app.StartAsync();
         (string Method, string Path)[] live;

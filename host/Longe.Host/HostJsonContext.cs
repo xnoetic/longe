@@ -400,6 +400,14 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(LocalProjectRemoveInput))]
 [JsonSerializable(typeof(LocalModelKeySetInput))]
 [JsonSerializable(typeof(LocalModelKeyClearInput))]
+[JsonSerializable(typeof(KnownRemoteHostRecord))]
+[JsonSerializable(typeof(KnownRemoteHostRecord[]))]
+[JsonSerializable(typeof(KnownHostsLedgerFile))]
+[JsonSerializable(typeof(KnownRemoteHostStatusView))]
+[JsonSerializable(typeof(KnownRemoteHostStatusView[]))]
+[JsonSerializable(typeof(KnownHostsListReply))]
+[JsonSerializable(typeof(RemoteClientPairInput))]
+[JsonSerializable(typeof(RemoteClientAddressUpdateInput))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

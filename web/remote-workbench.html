@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Longe · 远程工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/mark.svg">
+  <link rel="stylesheet" href="/remote-workbench.css">
+</head>
+<body>
+  <div id="app" class="rwApp" data-state="checking">
+    <header class="rwTopbar">
+      <div class="rwBrand">
+        <img src="/mark.svg" alt="" class="rwMark" width="24" height="24">
+        <span class="rwBrandName">Longe</span>
+        <span id="hostTitle" class="rwHostName">远程工作台</span>
+      </div>
+      <div class="rwTopMeta">
+        <span id="roleBadge" class="rwPill" hidden></span>
+        <span id="modeBadge" class="rwPill" hidden></span>
+        <span id="transportBadge" class="rwPill subtle" hidden></span>
+        <button type="button" id="toggleSidebarBtn" class="rwBtn secondary rwMobileOnly" aria-label="展开项目与会话" aria-expanded="false">会话</button>
+        <button type="button" id="themeBtn" class="rwBtn secondary" aria-label="切换深浅色主题">深色</button>
+        <button type="button" id="logoutBtn" class="rwBtn secondary" hidden>断开会话</button>
+      </div>
+    </header>
+
+    <div id="banners" class="rwBanners" aria-live="polite">
+      <div id="untrustedBanner" class="rwBanner warn" role="status" hidden>
+        <div>
+          <strong>自签证书局域网连接</strong>
+          <span id="untrustedText">当前为自签证书浏览器连接。请人工核对主机指纹，默认权限上限为 ask，建议改用客户端或公信域名。</span>
+          <code id="untrustedHfp" class="rwMono"></code>
+        </div>
+      </div>
+      <div id="fullBanner" class="rwBanner danger" role="status" hidden>
+        <strong>当前处于「完全访问 (full)」档位</strong>
+        <span>该回合内的文件修改与命令无需逐次确认即可执行，请留意指令与变更结果。</span>
+      </div>
+      <div id="clampBanner" class="rwBanner info" role="status" hidden>
+        <strong id="clampTitle">远程权限受限</strong>
+        <span id="clampText"></span>
+      </div>
+      <div id="outcomeBanner" class="rwBanner warn" role="alert" hidden>
+        <div>
+          <strong>连接中断，正在核对原请求…</strong>
+          <span id="outcomeText"></span>
+        </div>
+        <div class="rwBannerActions">
+          <button type="button" id="reconcileBtn" class="rwBtn secondary">立即核对</button>
+          <button type="button" id="resendSameBtn" class="rwBtn primary" hidden>沿用原号重发</button>
+          <button type="button" id="voidPendingBtn" class="rwBtn secondary" hidden>作废原请求</button>
+        </div>
+      </div>
+      <div id="statusNotice" class="rwBanner info" role="status" hidden></div>
+    </div>
+
+    <section id="gateView" class="rwGate" aria-labelledby="gateHeading">
+      <div class="rwGateCard">
+        <h1 id="gateHeading" class="rwGateTitle">连接到 Longe 主机</h1>
+        <p id="gateDesc" class="rwGateDesc">正在检查安全上下文与本机加密凭据…</p>
+
+        <div id="gateAlert" class="rwInlineAlert" role="alert" hidden></div>
+
+        <form id="pairForm" class="rwForm" hidden novalidate>
+          <div class="rwField">
+            <label for="deviceNameInput">本设备名称</label>
+            <input id="deviceNameInput" type="text" maxlength="64" autocomplete="off" placeholder="例如：随身浏览器">
+          </div>
+          <div class="rwField">
+            <label for="pairCodeInput">一次性配对码（10 分钟有效）</label>
+            <input id="pairCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴主机端生成的配对码或链接">
+          </div>
+          <div class="rwField">
+            <label for="hfpInput">主机公钥指纹（hfp，64 位十六进制）</label>
+            <input id="hfpInput" type="text" class="rwMono" autocomplete="off" spellcheck="false" placeholder="与主机端显示的 hfp 核对一致">
+          </div>
+          <div class="rwFormActions">
+            <button type="submit" id="pairSubmitBtn" class="rwBtn primary">完成配对并连接</button>
+          </div>
+        </form>
+
+        <div id="gateActions" class="rwFormActions" hidden>
+          <button type="button" id="retryAuthBtn" class="rwBtn primary">重新连接</button>
+          <button type="button" id="forgetHostBtn" class="rwBtn danger">清除本机配对密钥并重配</button>
+        </div>
+      </div>
+    </section>
+
+    <main id="workbenchView" class="rwLayout" hidden>
+      <aside id="sidebar" class="rwSidebar" aria-label="项目与会话">
+        <div class="rwSideHead">
+          <h2>项目</h2>
+          <button type="button" id="refreshBtn" class="rwBtn ghost">刷新</button>
+        </div>
+        <div id="projectList" class="rwList" role="listbox" aria-label="已授权项目"></div>
+
+        <div class="rwSideHead">
+          <h2>会话</h2>
+          <button type="button" id="newSessionBtn" class="rwBtn secondary" hidden>新建</button>
+        </div>
+        <div id="sessionList" class="rwList" role="listbox" aria-label="项目会话"></div>
+
+        <div class="rwSideFoot">
+          <div class="rwMetaLine"><span>主机指纹</span><code id="sideHfp" class="rwMono"></code></div>
+          <div class="rwMetaLine"><span>设备代次</span><span id="sideGen" class="rwNum"></span></div>
+          <button type="button" id="forgetPairedBtn" class="rwBtn ghost dangerText">移除本机配对密钥</button>
+        </div>
+      </aside>
+
+      <section class="rwMain" aria-label="会话详情与指令">
+        <div class="rwSessionBar">
+          <div class="rwSessionInfo">
+            <h2 id="sessionTitle">请选择或新建会话</h2>
+            <span id="sessionMeta" class="rwMuted"></span>
+          </div>
+          <div class="rwSessionControls">
+            <label class="rwModeWrap" for="accessModeSelect" id="accessModeWrap" hidden>
+              <span>权限档位</span>
+              <select id="accessModeSelect" aria-label="会话权限档位">
+                <option value="plan">只做计划 (plan)</option>
+                <option value="ask">逐次确认 (ask)</option>
+                <option value="acceptEdits">允许编辑 (acceptEdits)</option>
+                <option value="full">完全访问 (full)</option>
+              </select>
+            </label>
+            <button type="button" id="stopTurnBtn" class="rwBtn secondary" hidden>停止回合</button>
+          </div>
+        </div>
+
+        <div id="approvalHost" class="rwApprovalHost" aria-live="polite" hidden></div>
+
+        <div id="transcript" class="rwTranscript" role="log" aria-live="polite">
+          <p class="rwEmpty">选择一个已授权项目和会话即可查看进展或发送指令。</p>
+        </div>
+
+        <form id="composer" class="rwComposer" hidden novalidate>
+          <textarea id="promptInput" rows="3" placeholder="输入指令或追问…（Ctrl/Cmd + Enter 发送）" aria-label="工作台指令输入框"></textarea>
+          <div class="rwComposerBar">
+            <span id="composerHint" class="rwMuted"></span>
+            <div class="rwComposerButtons">
+              <button type="button" id="steerBtn" class="rwBtn secondary" hidden>插话</button>
+              <button type="submit" id="sendBtn" class="rwBtn primary">发送</button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <dialog id="confirmDialog" class="rwDialog" aria-labelledby="confirmTitle">
+      <h3 id="confirmTitle">确认操作</h3>
+      <p id="confirmBody" class="rwDialogBody"></p>
+      <div class="rwDialogActions">
+        <button type="button" id="confirmCancelBtn" class="rwBtn secondary">取消</button>
+        <button type="button" id="confirmOkBtn" class="rwBtn primary">确认</button>
+      </div>
+    </dialog>
+  </div>
+
+  <script type="module" src="/remote-client.js"></script>
+</body>
+</html>

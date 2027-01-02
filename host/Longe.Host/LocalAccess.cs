@@ -69,6 +69,12 @@ internal sealed class LocalAccess
         if (p == "/api/daemon" || p.StartsWith("/api/daemon/", StringComparison.Ordinal)) return true;
         if (p == "/api/projects" || p == "/api/projects/remove") return true;
         if (p == "/api/models/providers" || p == "/api/models/key/set" || p == "/api/models/key/clear") return true;
+        // M18 (#429): Client CLI (`longe connect`, `longe hosts`, `longe host remove/set-address`)
+        // may manage only the local known-hosts registry; never workbench forwarding or event streams.
+        if (p == "/api/remote-bridge/hosts" || p == "/api/remote-bridge/pair") return true;
+        if (p.StartsWith("/api/remote-bridge/hosts/", StringComparison.Ordinal) &&
+            (p.EndsWith("/address", StringComparison.Ordinal) || p.EndsWith("/remove", StringComparison.Ordinal)))
+            return true;
         return false;
     }
 

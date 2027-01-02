@@ -27,7 +27,10 @@ import {
   confirmInFlightBeforeUpdate,
   initHeadlessVault,
   renderTextQr,
+  runConnectCommand,
   runDaemonCommand,
+  runHostManageCommand,
+  runHostsCommand,
   runModelCommand,
   runProjectCommand,
 } from '../tools/longe/daemon-cli.mjs'
@@ -526,4 +529,81 @@ test('M18 #428: headless init, high-risk CLI confirmations, no-echo model key, p
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
+})
+
+test('M18 (#429): client CLI connect / hosts / host remove / host set-address flows', async () => {
+  const hosts = []
+  const calls = []
+  const fakeConnect = async () => ({
+    api: async (path, body) => {
+      calls.push([path, body])
+      if (path === '/api/remote-bridge/pair') {
+        const added = {
+          hostId: 'host-devpc-1',
+          hostName: 'DevPC',
+          address: 'https://192.168.1.20:17311',
+          tlsMode: 'pinned',
+          hfp: 'a'.repeat(64),
+          role: 'operator',
+          maxMode: 'ask',
+          connectionState: 'connected',
+        }
+        hosts.push(added)
+        return added
+      }
+      if (path === '/api/remote-bridge/hosts') return { hosts }
+      if (path === '/api/remote-bridge/hosts/host-devpc-1/address') {
+        hosts[0].address = 'https://' + body.address.replace(/^https?:\/\//, '')
+        return hosts[0]
+      }
+      if (path === '/api/remote-bridge/hosts/host-devpc-1/remove') {
+        hosts.length = 0
+        return { ok: true }
+      }
+      return { ok: true }
+    },
+  })
+
+  let out = ''
+  const added = await runConnectCommand(
+    ['longe://pair?addr=192.168.1.20:17311&tls=pinned&hfp=' + 'a'.repeat(64) + '#pair=ABCDEF'],
+    { 'no-open': true },
+    { profileHome: '/tmp/unused', connect: fakeConnect, write: s => { out += s }, writeErr: () => {} },
+  )
+  assert.equal(added.hostName, 'DevPC')
+  assert.match(out, /已配对并保存远程主机：DevPC/)
+
+  let listOut = ''
+  const listed = await runHostsCommand({}, { profileHome: '/tmp/unused', connect: fakeConnect, write: s => { listOut += s } })
+  assert.equal(listed.length, 1)
+  assert.match(listOut, /DevPC/)
+
+  let addrOut = ''
+  const updated = await runHostManageCommand('set-address', ['DevPC', '10.0.0.9:17311'], {}, {
+    profileHome: '/tmp/unused',
+    connect: fakeConnect,
+    write: s => { addrOut += s },
+  })
+  assert.equal(updated.address, 'https://10.0.0.9:17311')
+  assert.match(addrOut, /无需重新配对/)
+
+  let openedUi = false
+  const found = await runConnectCommand(['DevPC'], {}, {
+    profileHome: '/tmp/unused',
+    connect: fakeConnect,
+    openUi: async () => { openedUi = true },
+    write: () => {},
+    writeErr: () => {},
+  })
+  assert.equal(found.hostId, 'host-devpc-1')
+  assert.equal(openedUi, true)
+
+  let rmOut = ''
+  await runHostManageCommand('remove', ['DevPC'], {}, {
+    profileHome: '/tmp/unused',
+    connect: fakeConnect,
+    write: s => { rmOut += s },
+  })
+  assert.equal(hosts.length, 0)
+  assert.match(rmOut, /已移除远程主机/)
 })

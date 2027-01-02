@@ -353,9 +353,16 @@ public sealed class RemoteDaemonIntegrationTests
                 Assert.Equal(HttpStatusCode.Forbidden, await SendRawLoopbackRequestAsync(localPort, "evil.local:" + localPort, null));
                 Assert.Equal(HttpStatusCode.Forbidden, await SendRawLoopbackRequestAsync(localPort, "127.0.0.1:" + localPort, "https://evil.example"));
 
-                // RemoteDaemonServer EndpointDataSource ONLY mounts /remote/v1/* (zero /api/* routes)
+                // RemoteDaemonServer EndpointDataSource ONLY mounts /remote/v1/* and the 4 closed browser shell assets (zero /api/* routes)
+                var allowedBrowserAssets = new HashSet<string>(StringComparer.Ordinal)
+                {
+                    "GET /", "GET /remote-workbench.css", "GET /remote-client.js", "GET /mark.svg"
+                };
                 var remoteRoutes = daemon.ActiveEndpointRoutes();
-                Assert.All(remoteRoutes, r => Assert.Contains(" /remote/v1/", r, StringComparison.Ordinal));
+                Assert.NotEmpty(remoteRoutes);
+                Assert.All(remoteRoutes, r =>
+                    Assert.True(r.Contains(" /remote/v1/", StringComparison.Ordinal) || allowedBrowserAssets.Contains(r),
+                        $"Unexpected route on RemoteDaemonServer: {r}"));
                 Assert.DoesNotContain(remoteRoutes, r => r.Contains("/api/", StringComparison.Ordinal));
 
                 // Probing local /api/* endpoints on RemoteDaemonServer returns 404 (physically unmounted)

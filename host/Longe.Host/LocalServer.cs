@@ -245,6 +245,7 @@ internal static class LocalServer
             ("/deskart.js", "deskart.js", "text/javascript; charset=utf-8"),
             ("/relay-e2e.js", "relay-e2e.js", "text/javascript; charset=utf-8"),
             ("/remote.js", "remote.js", "text/javascript; charset=utf-8"),
+            ("/remote-daemon-panel.js", "remote-daemon-panel.js", "text/javascript; charset=utf-8"),
             ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),
             ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
             ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),

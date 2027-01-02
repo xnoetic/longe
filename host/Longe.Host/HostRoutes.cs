@@ -27,7 +27,8 @@ internal static class HostRoutes
         RemoteTunnelService remoteTunnel,
         Team.TeamWorkspace teams,
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
-        RemoteDaemonService? remoteDaemon = null)
+        RemoteDaemonService? remoteDaemon = null,
+        RemoteClientBridge? remoteBridge = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
         UsageRoutes.Map(app, center);
@@ -42,6 +43,8 @@ internal static class HostRoutes
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
         if (remoteDaemon is not null)
             RemoteDaemonRoutes.Map(app, remoteDaemon, borrowDesk, cleaner.Home);
+        if (remoteBridge is not null)
+            RemoteClientBridgeRoutes.Map(app, remoteBridge);
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);

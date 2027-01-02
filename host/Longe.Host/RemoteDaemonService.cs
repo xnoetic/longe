@@ -1642,10 +1642,25 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
             case RemoteTlsMode.Untrusted:
                 if (!cfg.BrowserUntrustedEnabled)
                     throw new HostError("REMOTE_UNTRUSTED_DISABLED", 403);
-                var normUntrusted = RemoteDaemonPolicy.NormalizeHttpsOrigin(rawOrigin);
-                if (normUntrusted is null || !GetPublishedOriginsLocked(cfg).Contains(normUntrusted))
+                if (rawOrigin.Length > 0)
+                {
+                    var normUntrusted = RemoteDaemonPolicy.NormalizeHttpsOrigin(rawOrigin);
+                    if (normUntrusted is null || !GetPublishedOriginsLocked(cfg).Contains(normUntrusted))
+                        throw new HostError("REMOTE_ORIGIN_FORBIDDEN", 403);
+                    return RemoteDaemonPolicy.ComputeTlsBinding(RemoteTlsMode.Untrusted, null, normUntrusted);
+                }
+                // WHATWG Fetch spec: browsers omit Origin on same-origin GET (e.g. /remote/v1/host, /projects, /pending),
+                // while ALWAYS sending Origin on POST and WebSocket. Require Origin on all non-GET requests;
+                // on authenticated GET without Origin, verify Sec-Fetch-Site (when present) and Host against published origins.
+                if (!HttpMethods.IsGet(request.Method))
                     throw new HostError("REMOTE_ORIGIN_FORBIDDEN", 403);
-                return RemoteDaemonPolicy.ComputeTlsBinding(RemoteTlsMode.Untrusted, null, normUntrusted);
+                var fetchSite = request.Headers["Sec-Fetch-Site"].ToString().Trim();
+                if (fetchSite.Length > 0 && !string.Equals(fetchSite, "same-origin", StringComparison.OrdinalIgnoreCase))
+                    throw new HostError("REMOTE_ORIGIN_FORBIDDEN", 403);
+                var hostOrigin = RemoteDaemonPolicy.NormalizeHttpsOrigin("https://" + request.Host.Value);
+                if (hostOrigin is null || !GetPublishedOriginsLocked(cfg).Contains(hostOrigin))
+                    throw new HostError("REMOTE_ORIGIN_FORBIDDEN", 403);
+                return RemoteDaemonPolicy.ComputeTlsBinding(RemoteTlsMode.Untrusted, null, hostOrigin);
 
             default:
                 throw new HostError("BAD_INPUT", 400);

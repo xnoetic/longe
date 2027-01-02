@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 218 |
-| 已配 `// route:` 契约注解 | 218 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 230 |
+| 已配 `// route:` 契约注解 | 230 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -120,6 +120,17 @@
 | `GET` | `/api/receipt/{key}/{requestId}` | Host & Apps | `covered` |
 | `POST` | `/api/references/resolve` | Explicit References | `covered` |
 | `GET` | `/api/remote` | Remote Access (D-104) | `covered` |
+| `GET` | `/api/remote-bridge/hosts` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/address` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/approve` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/command` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/connect` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/events` | Remote Client Bridge (D-138) | `covered` |
+| `GET` | `/api/remote-bridge/hosts/{hostId}/pending` | Remote Client Bridge (D-138) | `covered` |
+| `GET` | `/api/remote-bridge/hosts/{hostId}/projects` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/query` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/hosts/{hostId}/remove` | Remote Client Bridge (D-138) | `covered` |
+| `POST` | `/api/remote-bridge/pair` | Remote Client Bridge (D-138) | `covered` |
 | `POST` | `/api/remote/cards/{cardId}/confirm` | Remote Access (D-104) | `covered` |
 | `POST` | `/api/remote/cards/{cardId}/reject` | Remote Access (D-104) | `covered` |
 | `POST` | `/api/remote/devices/{deviceId}/revoke` | Remote Access (D-104) | `covered` |
@@ -211,6 +222,7 @@
 | `GET` | `/projects.js` | Static Asset | `covered` |
 | `GET` | `/references.js` | Static Asset | `covered` |
 | `GET` | `/relay-e2e.js` | Static Asset | `covered` |
+| `GET` | `/remote-daemon-panel.js` | Static Asset | `covered` |
 | `GET` | `/remote.js` | Static Asset | `covered` |
 | `GET` | `/rightpanel.css` | Static Asset | `covered` |
 | `GET` | `/rightpanel.js` | Static Asset | `covered` |

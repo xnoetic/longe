@@ -206,10 +206,12 @@ try
         rearview: rearview,
         rotateCliAdminKey: () => access.RotateCliAdminKey());
     await remoteDaemon.StartIfEnabledAsync();
+    using var remoteBridge = new RemoteClientBridge(home, TimeProvider.System);
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);
     HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview,
-        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk, remoteDaemon: remoteDaemon);
+        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk,
+        remoteDaemon: remoteDaemon, remoteBridge: remoteBridge);
 
     if (shellPipe is not null)
     {

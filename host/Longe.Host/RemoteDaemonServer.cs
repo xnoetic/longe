@@ -143,9 +143,19 @@ internal sealed class RemoteDaemonServer : IAsyncDisposable
                 response.Headers.CacheControl = "no-store";
                 response.Headers["Referrer-Policy"] = "no-referrer";
                 response.Headers["X-Content-Type-Options"] = "nosniff";
+                response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
                 response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
                 response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
                 response.Headers["X-Frame-Options"] = "DENY";
+                var hostHeader = request.Host.Value ?? "";
+                var safeWssHost = hostHeader.Length > 0 && hostHeader.Length <= 260 &&
+                    hostHeader.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':' or '[' or ']')
+                    ? " wss://" + hostHeader
+                    : "";
+                response.Headers["Content-Security-Policy"] =
+                    "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; " +
+                    "connect-src 'self'" + safeWssHost + "; frame-src 'none'; worker-src 'none'; " +
+                    "frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
                 if (isPublicCert && !cfg.BrowserUntrustedEnabled)
                     response.Headers["Strict-Transport-Security"] = "max-age=31536000";
 
@@ -181,6 +191,22 @@ internal sealed class RemoteDaemonServer : IAsyncDisposable
                     await LocalServer.Error("BAD_INPUT", 400).ExecuteAsync(context);
                 }
             });
+
+            // M18 (#429, D-138): Minimal zero-install browser workbench shell for Path B (Public HTTPS) & Path C (Untrusted Self-Signed).
+            // Strictly closed 4-file static allowlist; zero inline scripts/styles, zero Set-Cookie, zero /api/* exposure.
+            var webRoot = Path.Combine(AppContext.BaseDirectory, "web");
+            foreach (var (route, file, mime) in new[]
+            {
+                ("/", "remote-workbench.html", "text/html; charset=utf-8"),
+                ("/remote-workbench.css", "remote-workbench.css", "text/css; charset=utf-8"),
+                ("/remote-client.js", "remote-client.js", "text/javascript; charset=utf-8"),
+                ("/mark.svg", "mark.svg", "image/svg+xml")
+            })
+            {
+                var fullPath = Path.Combine(webRoot, file);
+                if (File.Exists(fullPath))
+                    app.MapGet(route, () => Results.File(fullPath, mime));
+            }
 
             // Closed /remote/v1/* contract for PR 03 (#425).
             app.MapGet("/remote/v1/ping", (HttpContext ctx) =>
@@ -247,7 +273,8 @@ internal sealed class RemoteDaemonServer : IAsyncDisposable
                     return Results.Json(dispatcher.Approve(session, input), HostJsonContext.Strict.RemoteApproveResultView);
                 });
 
-                app.MapGet("/remote/v1/stream", (HttpContext ctx) => streamHub.HandleWebSocketAsync(ctx));
+                // Support both HTTP/1.1 WebSocket upgrade (GET) and HTTP/2 RFC 8441 Extended CONNECT (CONNECT).
+                app.MapMethods("/remote/v1/stream", ["GET", "CONNECT"], (HttpContext ctx) => streamHub.HandleWebSocketAsync(ctx));
 
                 app.MapPost("/remote/v1/events", (RemoteEventsRequest input, HttpContext ctx) =>
                     streamHub.HandleEventsAsync(ctx, input));
