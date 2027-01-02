@@ -417,6 +417,10 @@ function renderGateLine(host){
   if(stamp===renderGateLine.stamp&&host.firstChild)return
   renderGateLine.stamp=stamp
   const box=node('div',null,'gateLine')
+  if(job&&job.job&&job.state!=='open'){
+    for(const el of document.querySelectorAll('#record .liupeiCard .gateButtons'))
+      if(el.closest('.liupeiCard')?.dataset?.job===job.job)el.remove()
+  }
   if(line){
     const text=node('button',line,'gateYardstick')
     text.type='button'
@@ -454,6 +458,7 @@ function renderDelivery(entry){
   card.id='event-'+entry.seq
   card.dataset.kind=e.kind
   if(e.task)card.dataset.task=e.task
+  card.dataset.job=job.job||''
   card.dataset.title=job.title||''
   const head=node('div',null,'row deliveryHead')
   const counts='量了 '+job.results.length+' 条 · 挑出 '+job.findings.length+' 处 · 改了 '+
@@ -472,6 +477,10 @@ function renderDelivery(entry){
   if(live){
     const row=node('div',null,'row gateButtons')
     if(job.title==='等你看')row.append(button('看过了',()=>gateAction('look'),'tcLink'))
+    if(job.outAction&&job.outAction.state==='pending'&&job.outAction.command){
+      const label=({合并:'仍然合并',推主干:'仍然推主干','关掉 issue 或合并请求':'仍然关闭',发布:'仍然发布',部署:'仍然部署',删远端分支:'仍然删远端分支'})[job.outAction.kind]||'仍然执行'
+      row.append(button(label,()=>present('liupeiIrreversible'),'tcLink'))
+    }
     for(const f of job.findings.filter(x=>x.status==='disputed')){
       const pick=node('div',null,'row gateDispute')
       pick.append(node('small',f.path+':'+f.start+'　'+f.trigger,'tcMuted'),

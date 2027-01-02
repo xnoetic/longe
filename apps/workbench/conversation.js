@@ -283,6 +283,15 @@ function renderEvent(entry,replay=false){
     return
   }
   if(e.kind==='liupeiDelivery'&&e.liupeiJob)return renderDelivery(entry)
+  if(e.kind==='liupeiJob'&&e.liupeiJob&&e.text&&(e.text.startsWith('前面还有')||e.text.startsWith('没看过'))){
+    if($('event-'+entry.seq))return
+    const note=node('p',e.text,'gateAnswerNote')
+    note.id='event-'+entry.seq
+    note.dataset.kind=e.kind
+    if(e.task)note.dataset.task=e.task
+    $('record').append(note)
+    return
+  }
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'||e.kind==='steerAccepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'

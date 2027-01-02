@@ -529,7 +529,7 @@ async function ensureSession() {
 function schedule(){
   clearTimeout(timer)
   if(!session||aborted)return
-  const fast=state?.busy||state?.hostVerifying||state?.coldReviews?.some(r=>r.status==='running')||state?.normsCheckups?.some(r=>r.status==='running')
+  const fast=state?.busy||state?.hostVerifying||!!state?.liupeiStep||state?.coldReviews?.some(r=>r.status==='running')||state?.normsCheckups?.some(r=>r.status==='running')
   timer=setTimeout(guard(sync),fast?280:2300)
 }
 function sync(initial){

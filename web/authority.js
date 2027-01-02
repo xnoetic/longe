@@ -1191,6 +1191,27 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     try {paint(await call('background',{session,task}))}
     catch(e){if(e.code!=='STALE')throw e;page('后台命令',[node('p','本轮已结束，结果可在轨迹中查看。')],[button('关闭',()=>finish(),'primary')])}
   }
+  // R-48 item 6, 05-ui item 3. Host-only trusted confirmation for 「仍然合并」 / 「仍然发布」 etc.
+  async function liupeiIrreversible(){
+    resetViewClass()
+    const data=await call('liupeiIrreversiblePreview',{session})
+    const rows=[
+      info('动作类型',data.kind||'收不回的动作'),
+      data.target?info('目标对象',data.target):null,
+      data.targetHead?info('目标头提交',data.targetHead):null,
+      info('项目目录',data.folder||''),
+      node('p','将由宿主按原样执行以下收不回的命令（仅执行一次，执行后自动核对状态）：'),
+      node('pre',data.command||'','ownerCmd'),
+      info('当前状态与未齐条件',data.unmetSummary||data.title||'条件尚未齐备'),
+      node('p','该动作不可撤回。点背景或按 Esc 不会执行；确认后会核对版本未变并只执行一次，交付卡将注明由你决定。','ownerNote')
+    ]
+    page('核对收不回的动作',rows,[
+      back(),
+      commit(data.buttonLabel||'仍然执行','liupeiIrreversibleConfirm',()=>({
+        session,jobId:data.jobId,expectedVersion:data.version||'',expectedTargetHead:data.targetHead||null
+      }))
+    ])
+  }
   // D-89 (#177). Trusted Host-only independent re-execution of frozen plan verifyCommands.
   async function hostVerify(){
     resetViewClass()
@@ -1910,6 +1931,6 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     renderCard(data)
   }
   // Not awaited: a view closed during its first read is over at once, however long that read takes.
-  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,background,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview,taskBoardAuth,leadConfig,leadStop,legionConfig,legionVerify,legionAdopt})[view],true)
+  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,liupeiIrreversible,background,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview,taskBoardAuth,leadConfig,leadStop,legionConfig,legionVerify,legionAdopt})[view],true)
   return result
 }

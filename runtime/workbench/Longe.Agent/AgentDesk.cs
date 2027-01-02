@@ -122,6 +122,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly int? inlineToolOutputLines;
     private readonly Func<Conversation,string,string,CancellationToken,Task<string>>? checkpointSummarizer;
     private readonly LiupeiPolicySwitches liupeiSwitches;
+    internal Func<string,string?,CancellationToken,Task<ToolOutcome>?>? TestGateCommandHook { get; set; }
     private readonly Dictionary<string,Access> access=[];
     // D-66: admission applies to a newly selected group until its first accepted task, not to resumed sessions.
     private readonly HashSet<string> freshGroups=[];
@@ -287,6 +288,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"coldReviewStart")=>StartColdReview(input.Input<ColdReviewStartInput>()),
                     (true,"hostVerifyPreview")=>PreviewHostVerify(input.Input<StopInput>()),
                     (true,"hostVerify")=>StartHostVerify(input.Input<HostVerifyInput>()),
+                    (true,"liupeiIrreversiblePreview")=>PreviewLiupeiIrreversible(input.Input<LiupeiIrreversiblePreviewInput>()),
+                    (true,"liupeiIrreversibleConfirm")=>ConfirmLiupeiIrreversible(input.Input<LiupeiIrreversibleConfirmInput>()),
                     (true,"normsCheckupPreview")=>PreviewNormsCheckup(input.Input<NormsCheckupPreviewInput>()),
                     (true,"normsCheckupStart")=>StartNormsCheckup(input.Input<NormsCheckupStartInput>()),
                     (true,"resourceProviders")=>ResourceProviders(input.Input<ResourceProvidersInput>()),
@@ -445,6 +448,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 Cancel(job,"MODULE_CHANGED");
             CancelAllColdReviews();
             CancelAllHostVerifies();
+            CancelAllLiupeiOverrides();
             foreach (var id in log.List())
             {
                 try
@@ -796,7 +800,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             history.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(UiForDisplay).ToArray(),history.LastOrDefault()?.Seq ?? input.After,
             ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq).ToArray(),
             // R-44, 05-ui (#418). The yardstick line, the current step and the ledger behind the delivery card.
-            s.Executor=="liupei" ? job?.Gate ?? LatestGate(s) : null,job?.GateStepText,job?.GateStepText==null ? null : job.GateStepSince);
+            s.Executor=="liupei" ? job?.Gate ?? LatestGate(s) : null,
+            job?.GateStepText ?? (activeLiupeiOverrides.TryGetValue(s.Id,out var ovRun) ? ovRun.StepText : null),
+            job?.GateStepText!=null ? job.GateStepSince : activeLiupeiOverrides.TryGetValue(s.Id,out var ovRun2) ? ovRun2.Since : null);
     }
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
@@ -1359,6 +1365,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             CancelAllColdReviews();
             foreach (var run in consolidations.Values.ToArray()) run.Revoke();
             CancelAllHostVerifies();
+            CancelAllLiupeiOverrides();
             uploads.Clear();
             tasks=workers.ToArray();
             gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
