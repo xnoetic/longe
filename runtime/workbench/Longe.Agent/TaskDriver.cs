@@ -815,6 +815,9 @@ public sealed partial class AgentDesk
                         {
                             job.WorkOrders++;
                             var order=TurnCheck.WorkOrderText(check);
+                            // As with D-109, what the executor already said stays with the user and in history.
+                            if (!string.IsNullOrWhiteSpace(reply.Text))
+                                log.Append(job.Session,new Note("answer",reply.Text,job.Id,Step:job.Step,Generation:binding.Generation));
                             log.Append(job.Session,new Note("workOrder",order,job.Id,Step:job.Step,Generation:binding.Generation));
                             job.Messages.Add(new("assistant",reply.Text,PrivateReasoning:reply.PrivateReasoning));
                             job.Messages.Add(new("user",order));

@@ -423,7 +423,8 @@ public sealed class ProjectPlanTests
         var check=done.GetProperty("turnChecks").EnumerateArray().Single(c=>c.GetProperty("task").GetString()==exec);
         Assert.False(check.TryGetProperty("missingVerifyCommands",out var left) && left.ValueKind==JsonValueKind.Array);
         Assert.Equal("post_write_zero",check.GetProperty("statusKind").GetString());
-        Assert.Equal("补跑通过。",t.Notes("answer").Last().GetProperty("text").GetString());
+        // What it said before being sent back is kept, in front of the work order.
+        Assert.Equal(["已完成。","补跑通过。"],t.Notes("answer").Where(n=>n.GetProperty("task").GetString()==exec).Select(n=>n.GetProperty("text").GetString()!).ToArray());
     }
 
     [Fact]
@@ -442,6 +443,7 @@ public sealed class ProjectPlanTests
         var done=await t.Wait();
         Assert.Equal("completed",done.GetProperty("phase").GetString());
         Assert.Single(t.Notes("workOrder"));
+        Assert.Equal(["已完成。","还是没跑，交给你。"],t.Notes("answer").Where(n=>n.GetProperty("task").GetString()==exec).Select(n=>n.GetProperty("text").GetString()!).ToArray());
         var check=done.GetProperty("turnChecks").EnumerateArray().Single(c=>c.GetProperty("task").GetString()==exec);
         Assert.Equal("warning",check.GetProperty("statusTone").GetString());
         Assert.Equal(["grep -q TWO src/app.txt"],check.GetProperty("missingVerifyCommands").EnumerateArray().Select(x=>x.GetString()!).ToArray());
