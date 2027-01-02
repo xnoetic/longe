@@ -1330,6 +1330,12 @@ dialog.leaveSheet[open] { display:flex;flex-direction:column }
 .keptList { display:grid;gap:4px }
 .keptList .keptOpen { width:100%;padding:11px 10px;border-radius:9px;justify-content:space-between;gap:14px;min-height:44px;text-align:start }
 .keptOpen>span:first-child { overflow-wrap:anywhere;font-weight:var(--weight-medium) }
+.surfacePrompt,.surfaceInstalled {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;
+  padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--sheet);
+}
+.surfacePrompt p,.surfaceInstalled span { margin:0;color:var(--ink);font-size:var(--text-sm);line-height:var(--leading-ui) }
+.surfacePromptActions { display:flex;flex-wrap:wrap;gap:8px;align-items:center }
 .keptOpen>span:last-child { flex:none;color:var(--muted);font-size:var(--text-sm) }
 #modal:has(.keptArea) { width:min(660px,calc(100vw - 28px)) }
 .keptArea { grid-template-columns:minmax(0,1fr);gap:8px }

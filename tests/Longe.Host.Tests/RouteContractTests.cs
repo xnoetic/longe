@@ -82,6 +82,8 @@ namespace Longe.Host.Tests;
 // route: GET /terminal.css
 // route: GET /rightpanel.js
 // route: GET /rightpanel.css
+// route: GET /tracepanel.js
+// route: GET /tracepanel.css
 // route: GET /vendor/xterm/xterm.mjs
 // route: GET /vendor/xterm/xterm.css
 // route: GET /vendor/xterm/addon-fit.mjs
@@ -254,6 +256,9 @@ namespace Longe.Host.Tests;
 // route: POST /api/shiye/typeset/consent
 // route: POST /api/shiye/typeset/revoke
 // route: POST /api/shiye/typeset
+// route: GET /api/shiye/suban/agents
+// route: POST /api/shiye/suban/agent-preference
+// route: POST /api/shiye/suban/typeset
 // route: POST /api/publish/preflight
 // route: POST /api/publish/execute
 // route: POST /api/publish/reconcile
