@@ -83,7 +83,7 @@
 | A-77 | 对着真实 `id.xnoetic.com` 与线上灯下开放接口发布（分组内读者看得到、组外读者得到和不存在一样的页面）：本机无线上联调环境时诚实标「未验证」，归 `#341` / `dengxia#96`。 | 实机线上联调（本机标「未验证」） |
 | A-78 | `vendor/suban` submodule 指向 `xnoetic/suban` 含 `Suban.Core` 与 `SubanFragmentRenderer` 的最新提交；`Longe.Host` 引用 `Suban.Core.csproj` 零警告通过编译，`PrepareBundledApp` 直接从 `vendor/suban/src/Suban/wwwroot/` 封装素版样式内联进拾页，`check-typography.py` 通过。 | `dotnet build host/Longe.slnx` + `PrepareBundledApp` + `check-typography.py` |
 | A-79 | 全局排印 Agent 缓存（`lastAgentId`、最多 4 条 LRU `recentAgents`、`autoRunOnPick`）落盘于宿主 `shiye-suban-agents-v1.json`，跨笔记本、跨笔记与重启保持一致；切换 Agent、清空最近、不可用 Agent 拒绝与 `STORAGE_PAUSED` 保护全部正确。 | `ShiyeNoteSubanTests` + 浏览器回归 |
-| A-80 | 在拾页写完普通纯文本笔记后一键交给指定 Agent 转为素版排版，宿主经 `SubanFragmentRenderer` 产出简/繁双版并持久化至拾页工作进程（零联网），拾页经 `fragment-sanitizer.js` 白名单展示并支持三态切换、夹注弹窗、简繁/套印/字号微调；改动原文任一字即标 `stale`；打开笔记零自动模型调用。 | `ShiyeNoteSubanTests` + `tests/fragment-sanitizer.test.mjs` + 浏览器回归 |
+| A-80 | 在拾页写完普通纯文本笔记后一键交给指定 Agent 转为素版排版，宿主经 `SubanFragmentRenderer` 产出简/繁双版并持久化至拾页工作进程（零联网），拾页经 `fragment-sanitizer.js` 白名单展示并支持三态切换、夹注弹窗、简繁/套印/字号微调；排版稿与原文逐字比对并如实标明；同一篇不并发排印；渲染失败保留旧结果；改动原文任一字即标 `stale`；打开笔记零自动模型调用。 | `ShiyeNoteSubanTests` + `tests/fragment-sanitizer.test.mjs` + 浏览器回归 |
 
 ## 明确未覆盖（留给后续 M6 / M15 任务）
 

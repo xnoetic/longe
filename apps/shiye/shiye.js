@@ -257,6 +257,9 @@ const hostErrors = {
   SUBAN_NOTE_EMPTY: '笔记内容为空，先写下正文再排印。',
   SUBAN_NOTE_TOO_LARGE: '单篇笔记过长，请分段后再素版排印。',
   SUBAN_RESULT_TOO_LARGE: '素版排印结果超出保存上限，请精简后再试。',
+  SUBAN_BUSY: '这篇笔记还在排印，排完会自动保存，请稍候。',
+  SUBAN_TIMEOUT: '排印太久没有完成，已停止。可以重试或换一位 Agent。',
+  SUBAN_RENDER_FAILED: '这次的排版稿素版排不出来，没有保存。可以重试或换一位 Agent。',
   OFFLINE: '与宿主的连接已断开。'
 }
 const explain = err => {
@@ -2915,7 +2918,7 @@ function renderSubanChrome() {
     const steps = [
       '读取当前笔记原文',
       `交由 ${subanRun.agentLabel} 转为素版结构`,
-      '素版引擎渲染纸页并核对字数'
+      '素版引擎渲染纸页并与原文逐字比对'
     ]
     subanRunSteps.textContent = ''
     steps.forEach((label, idx) => {
@@ -2932,8 +2935,8 @@ function renderSubanChrome() {
     sbProfileBadge.textContent = activeNoteSuban.profileLabel || activeNoteSuban.profile || '素版精排'
     sbAgentUsed.textContent = activeNoteSuban.agentLabel ? `由 ${activeNoteSuban.agentLabel} 排印` : ''
     sbZeroDiff.textContent = activeNoteSuban.exactTextPreserved
-      ? `零改字 · ${activeNoteSuban.sourceChars.toLocaleString('zh-CN')} 字`
-      : `原文 ${activeNoteSuban.sourceChars} 字 / 素版 ${activeNoteSuban.renderedChars} 字`
+      ? `与原文一致 · ${activeNoteSuban.sourceChars.toLocaleString('zh-CN')} 字`
+      : `与原文有出入 · 原文 ${activeNoteSuban.sourceChars} 字 / 素版 ${activeNoteSuban.renderedChars} 字`
     sbStaleBadge.hidden = !stale
     scriptHansBtn.classList.toggle('on', subanPrefs.script === 'hans')
     scriptHantBtn.classList.toggle('on', subanPrefs.script === 'hant')
@@ -2970,9 +2973,9 @@ function renderReceiptDrawer() {
   }
   addItem('排印 Agent', `${res.agentLabel || res.agentId}（${res.agentId}）`)
   addItem('素版文体', res.profileLabel || res.profile)
-  addItem('字数核验', res.exactTextPreserved
-    ? `通过 · 原文 ${res.sourceChars} 字，未增删正文`
-    : `原文 ${res.sourceChars} 字 · 渲染 ${res.renderedChars} 字（请核对中间稿）`)
+  addItem('原文比对', res.exactTextPreserved
+    ? `一致 · 原文 ${res.sourceChars} 字，除标题和引文标记外逐字相同`
+    : `有出入 · 原文 ${res.sourceChars} 字，素版 ${res.renderedChars} 字（你的原文没动，请对照中间稿）`)
   addItem('已启用素版特性', (res.features && res.features.length) ? res.features.join('、') : '标准正文精排')
   addItem('排印时间', res.typesetAt ? new Date(res.typesetAt).toLocaleString('zh-CN') : '—')
 
@@ -3146,8 +3149,13 @@ function bindSubanPaperInteractions(rootEl) {
       const raw = wrap?.querySelector('.fnref-raw')?.textContent?.trim() || ''
       const label = fnBtn.getAttribute('aria-label') || '注释'
       const mark = fnBtn.dataset.mark || ''
-      const defBody = wrap?.closest('.fn-standalone-wrap')?.querySelector('.fn-def-block')?.textContent?.trim() || ''
-      openInotePopup(fnBtn, mark ? `注释 ${mark}` : label, defBody || raw || '（见本篇注释区）')
+      const def = wrap?.closest('.fn-standalone-wrap')?.querySelector('.fn-def-block')
+        // 注释通常集中在文末；编号可能逐章重来，所以取这个圆点之后的第一条。
+        || (raw && [...rootEl.querySelectorAll('.fn-def-block, .fn-section-body p')].find(el =>
+          el.textContent.trim().startsWith(raw) && (fnBtn.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)))
+      const defText = def?.textContent?.trim() || ''
+      const defBody = defText.startsWith(raw) ? defText.slice(raw.length).trim() : defText
+      openInotePopup(fnBtn, mark ? `注释 ${mark}` : label, defBody || '没有找到这条注释的正文')
     }
   })
 }
@@ -3493,7 +3501,7 @@ cancelSubanRunBtn.onclick = () => {
   if (!subanRun) return
   clearInterval(subanRun.timer)
   subanRun = null
-  setStatus('已取消等待本次素版排印')
+  setStatus('已不再等待。Agent 仍在后台排，排完会自动保存')
   renderNotes()
   renderSubanChrome()
 }

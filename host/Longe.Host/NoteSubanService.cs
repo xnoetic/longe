@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Longe.Agent;
@@ -271,7 +272,7 @@ internal sealed class DeskNoteSubanExecutor(Func<(AgentDesk? Desk, IDisposable? 
         {
             new("longe", "Longe Agent", "LG", "4", "workbench", "Longe 工作台", "默认路由",
                 "工作台尚未启动或未配置模型", false, "请先打开工作台并配置模型提供方"),
-            new("liupei", "六辔 Agent", "辔", "5", "workbench", "Longe 工作台", "严核零改字",
+            new("liupei", "六辔 Agent", "辔", "5", "workbench", "Longe 工作台", "逐句核对",
                 "工作台尚未启动或未配置模型", false, "请先打开工作台并配置模型提供方")
         };
         foreach (var kind in LocalAgents.All)
@@ -282,7 +283,7 @@ internal sealed class DeskNoteSubanExecutor(Func<(AgentDesk? Desk, IDisposable? 
                 kind.Id, kind.Label, shortMark, tone, "local", "本机已装 Agent",
                 found ? "本机 CLI" : "未安装",
                 found ? kind.Description : $"这台电脑上还没装 {kind.Label}",
-                found, found ? null : $"本机未检测到 {kind.Program}"));
+                false, found ? "请先打开工作台，再用它排印" : $"本机未检测到 {kind.Program}"));
         }
         return [.. list];
     }
@@ -296,6 +297,9 @@ internal sealed partial class NoteSubanService(
     TimeProvider? clock = null)
 {
     private const int MaxNoteInputChars = 120_000;
+    // Longer than an installed Agent's own 3 minutes and shorter than the shell's wait, so the exact cause arrives first.
+    private static readonly TimeSpan AgentLimit = TimeSpan.FromSeconds(210);
+    private readonly ConcurrentDictionary<(string Book, string Note), byte> running = new();
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private static readonly ScriptTables Scripts = ScriptTables.LoadDefault();
 
@@ -338,12 +342,25 @@ internal sealed partial class NoteSubanService(
         return new SubanAgentsStateResponse(agents, updated, effective);
     }
 
+    /// <summary>R-25. One run per note: leaving the progress strip does not stop the Agent, so a second click
+    /// must not start another one that later overwrites the first.</summary>
     internal async Task<NoteSubanTypesetResponse> TypesetNoteAsync(
         NoteSubanTypesetInput input,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(input.BookId) || string.IsNullOrWhiteSpace(input.NoteId))
             throw new HostError("BAD_INPUT", 400);
+        var key = (input.BookId, input.NoteId);
+        if (!running.TryAdd(key, 0))
+            throw new HostError("SUBAN_BUSY", 409, "这篇笔记还在排印，排完会自动保存，请稍候");
+        try { return await TypesetOnceAsync(input, cancellationToken).ConfigureAwait(false); }
+        finally { running.TryRemove(key, out _); }
+    }
+
+    private async Task<NoteSubanTypesetResponse> TypesetOnceAsync(
+        NoteSubanTypesetInput input,
+        CancellationToken cancellationToken)
+    {
 
         var agents = executor.DescribeAgents();
         var currentCache = agentSettings.Read();
@@ -368,16 +385,22 @@ internal sealed partial class NoteSubanService(
         if (note.Body.Length > MaxNoteInputChars)
             throw new HostError("SUBAN_NOTE_TOO_LARGE", 413, "单篇笔记过长，请分段后再素版排印");
 
-        var execResult = await executor.ExecuteAsync(
-            chosen.Id, note.Title, note.Body, input.ProfileHint, cancellationToken).ConfigureAwait(false);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(AgentLimit);
+        SubanAgentExecutionResult execResult;
+        try
+        {
+            execResult = await executor.ExecuteAsync(
+                chosen.Id, note.Title, note.Body, input.ProfileHint, limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HostError("SUBAN_TIMEOUT", 504, $"{chosen.Label} 太久没有排完，已停止。可以重试或换一位 Agent");
+        }
 
         var (profile, markdown) = ParseAgentOutput(execResult.RawOutput, input.ProfileHint);
-        var renderedHans = RenderWithFallback(note.Title, markdown, note.Body, profile, Script.Hans);
-        var renderedHant = RenderWithFallback(note.Title, markdown, note.Body, renderedHans.Profile, Script.Hant);
-
-        var sourceChars = CountNonWhitespaceRunes(note.Body);
-        var renderedChars = CountNonWhitespaceRunes(StripMarkdownSyntax(markdown));
-        var exactPreserved = sourceChars == renderedChars;
+        var (renderedHans, renderedHant) = Render(note.Title, markdown, profile, execResult.AgentLabel);
+        var (sourceChars, renderedChars, exactPreserved) = CompareText(note.Title, note.Body, markdown);
 
         var now = time.GetUtcNow();
         var payload = new PersistedNoteSubanPayload(
@@ -391,7 +414,7 @@ internal sealed partial class NoteSubanService(
             HtmlHans: renderedHans.Html,
             HtmlHant: renderedHant.Html,
             SourceChars: sourceChars,
-            RenderedChars: renderedHans.PlainChars,
+            RenderedChars: renderedChars,
             ExactTextPreserved: exactPreserved,
             Features: renderedHans.Features.ToArray(),
             TypesetAt: now.ToString("O"));
@@ -449,34 +472,23 @@ internal sealed partial class NoteSubanService(
         return (parsedProfile, markdown);
     }
 
-    private static RenderedSubanFragment RenderWithFallback(
-        string title,
-        string markdown,
-        string originalBody,
-        ReadingProfile profile,
-        string lang)
+    /// <summary>R-25. Both scripts come from the one Markdown that is saved. A draft Suban cannot typeset is refused,
+    /// so the earlier result stays and nobody is told an Agent made a page it did not make.</summary>
+    private static (RenderedSubanFragment Hans, RenderedSubanFragment Hant) Render(
+        string title, string markdown, ReadingProfile profile, string agentLabel)
     {
+        RenderedSubanFragment One(ReadingProfile use, string lang) => SubanFragmentRenderer.RenderMarkdown(
+            title: title, markdown: markdown, profile: use, lang: lang, scripts: Scripts,
+            enableFootnotes: true, enableRuby: true);
         try
         {
-            return SubanFragmentRenderer.RenderMarkdown(
-                title: title,
-                markdown: markdown,
-                profile: profile,
-                lang: lang,
-                scripts: Scripts,
-                enableFootnotes: true,
-                enableRuby: true);
+            var hans = One(profile, Script.Hans);
+            return (hans, One(hans.Profile, Script.Hant));
         }
-        catch (InvalidDataException)
+        catch (Exception e) when (e is InvalidDataException or NotSupportedException)
         {
-            return SubanFragmentRenderer.RenderMarkdown(
-                title: title,
-                markdown: originalBody,
-                profile: profile,
-                lang: lang,
-                scripts: Scripts,
-                enableFootnotes: true,
-                enableRuby: true);
+            throw new HostError("SUBAN_RENDER_FAILED", 422,
+                $"{agentLabel} 给出的排版稿素版排不出来，这次没有保存。原文和之前的素版都没动，可以重试或换一位 Agent");
         }
     }
 
@@ -501,27 +513,34 @@ internal sealed partial class NoteSubanService(
         _ => "现代精排 · ModernProse"
     };
 
-    private static int CountNonWhitespaceRunes(string text)
+    /// <summary>R-25. The note and the typeset draft must read the same once the marks an Agent may add are gone:
+    /// heading and quote marks, rules, and the 诗 / 剧本 fences. Any other difference, in any single character, counts.</summary>
+    internal static (int SourceChars, int RenderedChars, bool Exact) CompareText(string title, string source, string markdown)
     {
-        var count = 0;
-        foreach (var rune in (text ?? "").EnumerateRunes())
-            if (!System.Text.Rune.IsWhiteSpace(rune)) count++;
-        return count;
+        var before = PlainText(source);
+        var after = PlainText(markdown);
+        if (!string.Equals(before, after, StringComparison.Ordinal) &&
+            FirstTitle().Match(markdown.TrimStart()) is { Success: true } lead &&
+            string.Equals(PlainText(lead.Groups[1].Value), PlainText(title), StringComparison.Ordinal))
+        {
+            // The draft opens by repeating the note title, which the note body does not hold.
+            after = PlainText(markdown.TrimStart()[lead.Length..]);
+        }
+        return (before.EnumerateRunes().Count(), after.EnumerateRunes().Count(),
+            string.Equals(before, after, StringComparison.Ordinal));
     }
 
-    private static string StripMarkdownSyntax(string md)
+    private static string PlainText(string text)
     {
-        var lines = (md ?? "").Replace("\r\n", "\n").Split('\n');
-        var kept = new List<string>(lines.Length);
-        foreach (var raw in lines)
+        var kept = new System.Text.StringBuilder(text.Length);
+        foreach (var raw in text.Split('\n'))
         {
-            var t = raw.Trim();
-            if (t == "---" || t.StartsWith(":::", StringComparison.Ordinal)) continue;
-            if (t.StartsWith("# ", StringComparison.Ordinal) && kept.Count == 0) continue;
-            t = LeadingHeadingOrQuote().Replace(t, "");
-            kept.Add(t);
+            var line = raw.Trim();
+            if (line == "---" || Fence().IsMatch(line)) continue;
+            foreach (var ch in LeadingMark().Replace(line, ""))
+                if (!char.IsWhiteSpace(ch)) kept.Append(ch);
         }
-        return string.Join('\n', kept);
+        return kept.ToString();
     }
 
     [GeneratedRegex(@"^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n```$")]
@@ -530,8 +549,14 @@ internal sealed partial class NoteSubanService(
     [GeneratedRegex(@"^PROFILE\s*[:：]\s*([A-Za-z\u4e00-\u9fff]+)$", RegexOptions.IgnoreCase)]
     private static partial Regex ProfileHeader();
 
-    [GeneratedRegex(@"^(?:#{1,4}\s+|>\s*)")]
-    private static partial Regex LeadingHeadingOrQuote();
+    [GeneratedRegex(@"^(?:#{1,6}\s+|>\s*)")]
+    private static partial Regex LeadingMark();
+
+    [GeneratedRegex(@"^:::\s*(?:诗|剧本)?$")]
+    private static partial Regex Fence();
+
+    [GeneratedRegex(@"^#[ \t]+([^\n]+)")]
+    private static partial Regex FirstTitle();
 }
 
 internal static class NoteSubanRoutes

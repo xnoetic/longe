@@ -197,11 +197,11 @@ test('D-143 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Han
       profileLabel: '现代精排 · ModernProse',
       bodyClass: 'text modern',
       subanMarkdown: '# 论笔记与素版排印\n\n## 1.1 核心结论\n\n写完纯文本笔记后（无需手写标记），只需一键即可交给所选 Agent 转为素版纸页。\n\n### 思考与讨论\n\n如何在不打断写作节奏的前提下获得出版级阅读体验？',
-      htmlHans: '<h2 class="sec-num"><span class="sec-no">1.1</span><span class="sec-sep"> </span><span class="sec-title">核心结论</span></h2><p data-at="0">写完纯文本笔记后<span class="inote" data-nid="n1" data-nlen="6"><span class="inote-raw">（无需手写标记）</span><button type="button" class="inote-pin" data-ui="1" aria-expanded="false" aria-label="展开原书夹注"></button></span>，只需一键即可交给所选 Agent 转为素版纸页。<script>window.__subanXss=1</script></p><section class="tb-band tb-think"><h3 class="tb-head"><span class="tb-tag">思考与讨论</span></h3><p data-at="40">如何在不打断写作节奏的前提下获得出版级阅读体验？</p></section>',
+      htmlHans: '<h2 class="sec-num"><span class="sec-no">1.1</span><span class="sec-sep"> </span><span class="sec-title">核心结论</span></h2><p data-at="0">写完纯文本笔记后<span class="inote" data-nid="n1" data-nlen="6"><span class="inote-raw">（无需手写标记）</span><button type="button" class="inote-pin" data-ui="1" aria-expanded="false" aria-label="展开原书夹注"></button></span>，只需一键即可交给所选 Agent 转为素版纸页。<script>window.__subanXss=1</script></p><section class="tb-band tb-think"><h3 class="tb-head"><span class="tb-tag">思考与讨论</span></h3><p data-at="40">如何在不打断写作节奏的前提下获得出版级阅读体验？</p></section><p data-at="70">此说有据<span class="fnref" data-fnid="fn1" data-fnlayer="footnote" data-tone="zhe"><span class="fnref-raw">[1]</span><button type="button" class="fnref-pin" data-ui="1" data-mark="1" aria-expanded="false" aria-label="查看注释 [1]"></button></span>。</p><div class="fn-section" data-fn-section="1" data-fn-count="1"><button type="button" class="fn-section-toggle" data-ui="1" aria-expanded="false" data-label="本篇注释 · 1 条"></button><div class="fn-section-body"><h2 id="p1">注释</h2><p data-at="80">[1] 文末注释正文。</p></div></div>',
       htmlHant: '<h2 class="sec-num"><span class="sec-no">1.1</span><span class="sec-sep"> </span><span class="sec-title">核心結論</span></h2><p data-at="0">寫完純文字筆記後<span class="inote" data-nid="n1" data-nlen="6"><span class="inote-raw">（無需手寫標記）</span><button type="button" class="inote-pin" data-ui="1" aria-expanded="false" aria-label="展開原書夾注"></button></span>，只需一鍵即可交給所選 Agent 轉為素版紙頁。</p><section class="tb-band tb-think"><h3 class="tb-head"><span class="tb-tag">思考與討論</span></h3><p data-at="40">如何在不打斷寫作節奏的前提下獲得出版級閱讀體驗？</p></section>',
       sourceChars: 34,
       renderedChars: 34,
-      exactTextPreserved: true,
+      exactTextPreserved: false,
       features: ['层级标题', '五色栏目带', '双行/圆点夹注'],
       typesetAt: '2027-01-02T08:00:00.000Z'
     })
@@ -242,6 +242,15 @@ test('D-143 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Han
   await shFrame.locator('#inotePopupBody').getByText('无需手写标记').waitFor()
   await press(page, shFrame.locator('#inotePopupClose'))
   await shFrame.locator('#inotePopup').waitFor({ state: 'hidden' })
+
+  // 注释正文在文末的注释区，圆点弹窗要能取到它（postmortem 462）。
+  await press(page, shFrame.locator('#subanPaper button.fnref-pin'))
+  await shFrame.locator('#inotePopupBody').getByText('文末注释正文。', { exact: true }).waitFor()
+  await press(page, shFrame.locator('#inotePopupClose'))
+  await shFrame.locator('#inotePopup').waitFor({ state: 'hidden' })
+  // 与原文不一致时不得显示为一致。
+  await shFrame.getByText('与原文有出入').first().waitFor({ state: 'visible' })
+  assert.equal(await shFrame.getByText('与原文一致', { exact: true }).count(), 0)
 
   // Switch 简 -> 繁 locally from worker (zero Agent calls!).
   await press(page, shFrame.locator('#scriptHantBtn'))

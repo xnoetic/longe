@@ -110,7 +110,7 @@ async function api(path, body, raw = false, started = null) {
       // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
       path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
       // Calendar R-8 & Shiye D-143. One busy query or Agent Suban typeset takes longer than 15 seconds.
-      path === 'calendar/vibe/query' || path === 'shiye/suban/typeset' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
+      path === 'shiye/suban/typeset' ? 240000 : path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)

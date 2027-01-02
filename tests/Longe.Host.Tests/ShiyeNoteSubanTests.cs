@@ -40,7 +40,7 @@ public sealed class ShiyeNoteSubanTests : IDisposable
         public List<SubanAgentDescriptor> Catalog { get; set; } =
         [
             new("longe", "Longe Agent", "LG", "4", "workbench", "Longe 工作台", "默认路由", "工作台默认路由", true, null),
-            new("liupei", "六辔 Agent", "辔", "5", "workbench", "Longe 工作台", "严核零改字", "严核零改字", true, null),
+            new("liupei", "六辔 Agent", "辔", "5", "workbench", "Longe 工作台", "逐句核对", "逐句核对", true, null),
             new("claude", "Claude Code", "CC", "0", "local", "本机已装 Agent", "本机 CLI", "本机 Claude Code", true, null),
             new("codex", "Codex", "CX", "3", "local", "本机已装 Agent", "本机 CLI", "本机 Codex", true, null),
             new("pi", "pi", "pi", "2", "local", "本机已装 Agent", "未安装", "未检测到 pi", false, "本机未检测到 pi")
@@ -51,10 +51,11 @@ public sealed class ShiyeNoteSubanTests : IDisposable
         public string? LastTitle { get; private set; }
         public string? LastBody { get; private set; }
         public Func<string, string, string, string>? Transform { get; set; }
+        public TaskCompletionSource? Hold { get; set; }
 
         public SubanAgentDescriptor[] DescribeAgents() => [.. Catalog];
 
-        public Task<SubanAgentExecutionResult> ExecuteAsync(
+        public async Task<SubanAgentExecutionResult> ExecuteAsync(
             string agentId,
             string title,
             string body,
@@ -69,7 +70,8 @@ public sealed class ShiyeNoteSubanTests : IDisposable
             var raw = Transform != null
                 ? Transform(agentId, title, body)
                 : $"PROFILE: ModernProse\n\n# {title}\n\n{body}";
-            return Task.FromResult(new SubanAgentExecutionResult(agentId, label, raw));
+            if (Hold is { } hold) await hold.Task.WaitAsync(cancellationToken);
+            return new SubanAgentExecutionResult(agentId, label, raw);
         }
     }
 
@@ -167,6 +169,33 @@ public sealed class ShiyeNoteSubanTests : IDisposable
         Assert.Contains("原注：", md);
     }
 
+    [Theory]
+    // Only marks were added, or the draft repeats the note title.
+    [InlineData("甲乙丙。\n丁戊", "## 甲乙丙。\n\n> 丁戊", true)]
+    [InlineData("甲乙丙。", "# 题目\n\n甲乙丙。", true)]
+    [InlineData("床前明月光", "::: 诗\n床前明月光\n:::", true)]
+    [InlineData("# 题目\n甲", "# 题目\n\n甲", true)]
+    // Same length, different words. Counting characters used to call this unchanged.
+    [InlineData("今天不去开会", "今天必去开会", false)]
+    [InlineData("甲乙", "乙甲", false)]
+    // Additions, losses and a foreign opening title.
+    [InlineData("甲乙丙。", "## 核心结论\n\n甲乙丙。", false)]
+    [InlineData("甲乙丙。\n丁", "甲乙丙。", false)]
+    [InlineData("甲乙丙。", "# 别的题目\n\n甲乙丙。", false)]
+    [InlineData("甲\n::: 重要", "甲", false)]
+    [InlineData("甲，乙", "甲,乙", false)]
+    public void R25_ComparesEveryCharacterNotTheCount(string source, string draft, bool exact) =>
+        Assert.Equal(exact, NoteSubanService.CompareText("题目", source, draft).Exact);
+
+    [Fact]
+    public void R26_WithoutAWorkbenchNoAgentClaimsToBeReady()
+    {
+        // Running one needs the workbench, installed or not.
+        var agents = new DeskNoteSubanExecutor(null).DescribeAgents();
+        Assert.NotEmpty(agents);
+        Assert.All(agents, a => { Assert.False(a.Ready); Assert.False(string.IsNullOrEmpty(a.UnavailableReason)); });
+    }
+
     [Fact]
     public async Task A78_A79_A80_EndToEnd_OneClickSubanTypeset_GlobalCache_HansHant_AndStaleOnEdit()
     {
@@ -230,6 +259,8 @@ public sealed class ShiyeNoteSubanTests : IDisposable
             Assert.Equal("Claude Code", res1.Result.AgentLabel);
             Assert.Equal("ModernProse", res1.Result.Profile);
             Assert.Contains("tb-think", res1.Result.HtmlHans);
+            Assert.False(res1.Result.ExactTextPreserved); // The stub adds a heading and a question of its own.
+            Assert.True(res1.Result.RenderedChars > res1.Result.SourceChars);
             Assert.Contains("核心結論", res1.Result.HtmlHant); // Real Suban Hans -> Hant conversion!
             Assert.Equal("claude", res1.AgentsState.Cache.LastAgentId);
             Assert.Equal(["longe"], res1.AgentsState.Cache.RecentAgents!.Select(r => r.AgentId).ToArray());
@@ -277,6 +308,33 @@ public sealed class ShiyeNoteSubanTests : IDisposable
             var res3 = await subanService.TypesetNoteAsync(new NoteSubanTypesetInput(book1, note1, "codex"), CancellationToken.None);
             Assert.Equal("codex", res3.AgentsState.Cache.LastAgentId);
             Assert.Equal(["claude", "longe"], res3.AgentsState.Cache.RecentAgents!.Select(r => r.AgentId).ToArray());
+
+            // R-25: a second click while one is running is refused, and the note is free again afterwards.
+            var transform = stub.Transform;
+            stub.Transform = (_, _, body) => $"PROFILE: ModernProse\n---\n{body}";
+            stub.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var first = subanService.TypesetNoteAsync(new NoteSubanTypesetInput(book2, note2, "codex"), CancellationToken.None);
+            while (stub.Calls < 4) await Task.Delay(10);
+            var again = await Assert.ThrowsAsync<HostError>(() =>
+                subanService.TypesetNoteAsync(new NoteSubanTypesetInput(book2, note2, "codex"), CancellationToken.None));
+            Assert.Equal("SUBAN_BUSY", again.Code);
+            Assert.Equal(4, stub.Calls);
+            stub.Hold.SetResult();
+            Assert.True((await first).Result.ExactTextPreserved);
+
+            // Leaving the page cancels the run itself and keeps the earlier result.
+            stub.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var gone = new CancellationTokenSource())
+            {
+                var left = subanService.TypesetNoteAsync(new NoteSubanTypesetInput(book2, note2, "claude"), gone.Token);
+                gone.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left);
+            }
+            var kept = await center.CallWorkerAsync(page, "noteSuban", Elem(new { bookId = book2, noteId = note2, script = "hans", from = 0 }));
+            Assert.Equal("codex", kept.GetProperty("agentId").GetString());
+            Assert.Equal("codex", subanService.GetAgentsState().Cache.LastAgentId);
+            stub.Hold = null;
+            stub.Transform = transform;
 
             // Unavailable Agent fails clearly with SUBAN_AGENT_UNAVAILABLE without changing cache.
             var unavail = await Assert.ThrowsAsync<HostError>(() =>
