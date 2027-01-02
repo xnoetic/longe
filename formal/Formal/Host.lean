@@ -15,7 +15,7 @@ inductive Slot where
 
 inductive Action where
   | bootstrap | install | upgrade | disable | uninstall | damage | enable | reinstall | restore
-  -- R-22. Same-version replacement in developer mode: trial, receipt and a new generation.
+  -- R-22. Same-version replacement: trial, receipt and a new generation.
   | replace
 
 inductive Actor where
@@ -68,6 +68,13 @@ def change (s : Slot) (a : Action) (w : Actor) (ok : Bool) : Option Slot :=
   | .removed, .reinstall, .user
   | .repair, .restore, .user => some (if ok then .active else s)
   | _, _, _ => none
+
+-- R-22、R-24。仅受信界面确认的应用变更映射为 user。签名、预检本身和
+-- 后台请求不能产生用户提交。来源鉴别与确认框经真实入口另验。
+theorem install_requires_user (s : Slot) (a : Action) (who : Actor) (ok : Bool)
+    (install : a = .install ∨ a = .upgrade ∨ a = .replace ∨ a = .reinstall ∨ a = .restore)
+    (accepted : change s a who ok ≠ none) : who = .user := by
+  rcases install with rfl | rfl | rfl | rfl | rfl <;> cases who <;> cases s <;> simp_all [change]
 
 def restart (s : Slot) (ok : Bool) : Slot :=
   (change s .bootstrap .host ok).getD s

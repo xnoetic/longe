@@ -61,6 +61,35 @@ public sealed class WhiteboardTests : IDisposable
         }
     }
 
+    // R-1, R-3: the board file is authoritative even if updating the index failed after the rename.
+    [Fact]
+    public async Task IndexWriteFailureCannotRollBackACommittedRevision()
+    {
+        var host = await StartHostAsync();
+        try
+        {
+            var page = await OpenBoardPageAsync(host.Center);
+            var id = await CreateBoardAsync(host.Center, page, "修订");
+            var first = CardContent("第一版", "已经写进白板文件");
+            var blocked = Directory.CreateDirectory(Path.Combine(PrivateDir, "index.json.part"));
+            var saved = await SaveBoardAsync(host.Center, page, id, 1, first);
+            blocked.Delete();
+            Assert.Equal(2, saved.GetProperty("board").GetProperty("revision").GetInt32());
+            Assert.Equal("conflict", RefusedBy(await SaveBoardAsync(host.Center, page, id, 1, CardContent("旧版", "不能覆盖"))));
+            var retry = await SaveBoardAsync(host.Center, page, id, 1, first);
+            Assert.Equal(2, retry.GetProperty("board").GetProperty("revision").GetInt32());
+            Assert.Equal(first, (await ReadBoardAsync(host.Center, page, id)).Content);
+            host.Center.LeaveWiring(page);
+            host = await RestartHostAsync(host);
+            page = await OpenBoardPageAsync(host.Center);
+            var (read, row) = await ReadBoardAsync(host.Center, page, id);
+            Assert.Equal(first, read);
+            Assert.Equal(2, row.GetProperty("revision").GetInt32());
+            host.Center.LeaveWiring(page);
+        }
+        finally { await host.DisposeAsync(); }
+    }
+
     // R-3.
     [Fact]
     public async Task StaleRevisionConflictsWithoutChangingDiskAndSameContentAgainIsNotAConflict()
@@ -196,6 +225,7 @@ public sealed class WhiteboardTests : IDisposable
             var indexFile = Path.Combine(PrivateDir, "index.json");
             var index = JsonNode.Parse(File.ReadAllText(indexFile))!;
             index["schema"] = 2;
+            index["boards"] = new JsonObject(); // R-2: a future schema need not use the old array shape.
             File.WriteAllText(indexFile, index.ToJsonString(Relaxed));
             var before = File.ReadAllBytes(indexFile);
 
@@ -301,6 +331,26 @@ public sealed class WhiteboardTests : IDisposable
         {
             await host.DisposeAsync();
         }
+    }
+
+    // R-4, R-10: a restored copy must respect the lock at both snapshot and restore time.
+    [Theory]
+    [InlineData("secret", "public", "secret")]
+    [InlineData("public", "secret", "secret")]
+    [InlineData("public", "public", "public")]
+    public async Task RestoredCopyKeepsStricterLock(string previous, string current, string expected)
+    {
+        await using var host = await StartHostAsync();
+        var page = await OpenBoardPageAsync(host.Center);
+        var boardId = await CreateBoardAsync(host.Center, page, "副本");
+        const string day = "2026-12-29";
+        AssertNotRefused(await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = previous }));
+        WriteCopyFile(boardId, day);
+        AssertNotRefused(await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = current }));
+        var copied = await AskAsync(host.Center, page, "copyBoard", new { boardId, day, name = "恢复" });
+        AssertNotRefused(copied);
+        Assert.Equal(expected, copied.GetProperty("board").GetProperty("sensitivity").GetString());
+        host.Center.LeaveWiring(page);
     }
 
     // R-4.
@@ -557,15 +607,16 @@ public sealed class WhiteboardTests : IDisposable
             var container = Assert.Single(containers.GetProperty("containers").EnumerateArray(), c => c.GetProperty("id").GetString() == boardId);
             Assert.Equal("方案白板", container.GetProperty("name").GetString());
             Assert.Equal(12, container.GetProperty("itemCount").GetInt32());
+            Assert.Equal("public", container.GetProperty("sensitivity").GetString());
 
             var listed = await Read("listItems", new { containerId = boardId });
-            Assert.Equal("secret", listed.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", listed.GetProperty("sensitivity").GetString());
             Assert.Equal(12, listed.GetProperty("items").GetArrayLength());
             Assert.Equal("方案", ItemOf(listed, "f1").GetProperty("title").GetString());
             Assert.Equal("总方案", ItemOf(listed, "c1").GetProperty("title").GetString());
 
             var containerRead = await Read("readContainer", new { containerId = boardId });
-            Assert.Equal("secret", containerRead.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", containerRead.GetProperty("sensitivity").GetString());
             Assert.False(string.IsNullOrEmpty(containerRead.GetProperty("digest").GetString()));
             Assert.Equal(12, containerRead.GetProperty("items").GetArrayLength());
             var section = ItemOf(containerRead, "f1").GetProperty("body").GetString()!;
@@ -609,15 +660,23 @@ public sealed class WhiteboardTests : IDisposable
             Assert.Contains("文件名：预算.xlsx", ItemOf(containerRead, "fi1").GetProperty("body").GetString()!);
 
             var itemRead = await Read("readItem", new { containerId = boardId, itemId = "td1" });
-            Assert.Equal("secret", itemRead.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", itemRead.GetProperty("sensitivity").GetString());
             Assert.Equal("待办", itemRead.GetProperty("item").GetProperty("title").GetString());
             Assert.Contains("- [ ] 评审", itemRead.GetProperty("item").GetProperty("body").GetString());
 
             var search = await Read("search", new { containerId = boardId, query = "按甲案推进" });
-            Assert.Equal("secret", search.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", search.GetProperty("sensitivity").GetString());
             var hit = Assert.Single(search.GetProperty("hits").EnumerateArray());
             Assert.Equal("c1", hit.GetProperty("itemId").GetString());
             Assert.Contains("按甲案推进", hit.GetProperty("snippet").GetString());
+
+            // D-130 / Whiteboard R-10: toggling to local-only ("secret") takes effect immediately without bumping revision.
+            var locked = await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = "secret" });
+            AssertNotRefused(locked);
+            Assert.Equal("secret", locked.GetProperty("board").GetProperty("sensitivity").GetString());
+            Assert.Equal(2, locked.GetProperty("board").GetProperty("revision").GetInt32());
+            Assert.Equal("secret", (await Read("readContainer", new { containerId = boardId })).GetProperty("sensitivity").GetString());
+            Assert.Equal("secret", (await Read("search", new { containerId = boardId, query = "按甲案推进" })).GetProperty("sensitivity").GetString());
 
             await AskAsync(host.Center, page, "deleteBoard", new { boardId });
             var afterContainers = await Read("listContainers", new { });
@@ -740,7 +799,8 @@ public sealed class WhiteboardTests : IDisposable
             {
                 frames = new object[]
                 {
-                    new { id = "f1", x = 0, y = 0, w = 1000, h = 1000, title = "背景", note = "说明", color = "" }
+                    new { id = "f1", x = 0, y = 0, w = 1000, h = 1000, title = "背景", note = "说明\n里面有：\n背景备注", color = "" },
+                    new { id = "f2", x = 1200, y = 0, w = 500, h = 500, title = "材料", note = "里面有：\n不能删掉的说明", color = "" }
                 },
                 cards = new object[]
                 {
@@ -756,6 +816,9 @@ public sealed class WhiteboardTests : IDisposable
             var markdown = File.ReadAllText(oldFile);
             Assert.Contains("# 项目计划", markdown);
             Assert.Contains("## 背景", markdown);
+            Assert.Contains("说明\n里面有：\n背景备注", markdown);
+            Assert.Contains("里面有：\n不能删掉的说明", markdown);
+            Assert.DoesNotContain("- 卡片：要点", markdown);
             Assert.Contains("要点", markdown);
             Assert.Contains("第一行", markdown);
 

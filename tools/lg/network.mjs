@@ -94,7 +94,7 @@ window.Longe.ready()
 `
 
 const mockServerScript = `#!/usr/bin/env node
-// M15 #330 local mock HTTP server + optional HTTP CONNECT proxy for developer-mode testing.
+// M15 #330 local mock HTTP server + optional HTTP CONNECT proxy for local testing.
 // Usage: node mock-server.mjs [port]
 import http from 'node:http'
 
@@ -195,7 +195,7 @@ export function networkSeed() {
     const pkg2 = pack(stage2, join(folder, 'network-reader-1.1.0.longe'))
     rmSync(stage2, { recursive: true, force: true })
 
-    // Loopback test folder: requires developer mode + explicit allowlist entry http://127.0.0.1:17399 before packing.
+    // Loopback test folder: requires an explicit allowlist entry http://127.0.0.1:17399 before packing.
     const loopbackFolder = join(folder, 'mock-loopback-app')
     const loopbackManifest = {
       packageId: 'dev.longe.network.mock',
@@ -231,7 +231,7 @@ export function networkSeed() {
       loopbackSample: {
         folder: loopbackFolder,
         origin: 'http://127.0.0.1:17399',
-        note: '先在「设置 → 应用管理 → 开发者模式」允许 http://127.0.0.1:17399，再打包或安装此文件夹。'
+        note: '先在「设置 → 应用管理 → 本机地址」允许 http://127.0.0.1:17399，再打包或安装此文件夹。'
       },
       mockServer: {
         script: mockServer,

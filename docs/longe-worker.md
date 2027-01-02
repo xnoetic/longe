@@ -1,6 +1,6 @@
 # Longe Worker：服务端多账户 Agent 运行时设计
 
-[全局规划](global-plan.md) · [应用架构 v2](app-architecture.md) · [构建顺序](build-order.md) · [默认 Agent](agent.md) · [演进护栏](agent-evolution-guardrails.md) · [应用与开放分发](apps.md) · [裁定记录](../semantics/decisions.md) · [AG-UI 接入方案](ag-ui.md) · [里程碑](../semantics/milestones.md) · [Worker 语义包](../semantics/worker/02-scenarios.md)
+[全局规划](global-plan.md) · [应用架构 v2](app-architecture.md) · [构建顺序](build-order.md) · [默认 Agent](agent.md) · [演进护栏](agent-evolution-guardrails.md) · [应用与开放分发](apps.md) · [裁定记录](../semantics/decisions.md) · [AG-UI 接入方案](ag-ui.md) · [远程守护进程方案](remote-daemon.md) · [里程碑](../semantics/milestones.md) · [Worker 语义包](../semantics/worker/02-scenarios.md)
 
 > **文档性质**　本文记录 [D-88](../semantics/decisions.md) 与 [D-90](../semantics/decisions.md) 定稿的新模块 **Longe Worker** 的架构、边界、协议与分期路线，同时回应 [Xenda 提案 #183](https://github.com/xnoetic/longe/issues/183)，并已吸收 [#184](https://github.com/xnoetic/longe/issues/184) 至 [#192](https://github.com/xnoetic/longe/issues/192) 的全部评审修订与所有者裁定。一期与二期的服务端已经实现，各场景的状态与未覆盖项见[进度](../semantics/worker/progress.md)；业务规则、词表、场景与验收样例以[语义包](../semantics/worker/03-rules.md)为准，二/三期延后事项见[待裁定清单](../semantics/worker/open-questions.md)。
 

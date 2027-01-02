@@ -408,8 +408,9 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
     assert.equal(await mine.first().locator('.fileFace').evaluate(f=>f.firstElementChild.clientHeight<=f.clientHeight),true)
     await shot(page,'attachments-chat-'+width)
   }
-  await desk.locator('#traceTab').click()
-  const line=desk.locator('#evidence tr').filter({hasText:'哪里不一致'}).first()
+  await openRightTab(page,'trace')
+  const trace=page.locator('#tracePane')
+  const line=trace.locator('#evidence tr').filter({hasText:'哪里不一致'}).first()
   assert.equal(await line.locator('.file').count(),3)
   await line.locator('img').first().waitFor()
   await shot(page,'attachments-trace-702')
@@ -418,9 +419,9 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   await button(viewer,'关闭预览').click()
   await page.setViewportSize({width:1440,height:900})
   await line.locator('.tag').click()
-  await desk.locator('#detailBody').getByText(/image\/png · /).waitFor()
+  await trace.locator('#detailBody').getByText(/image\/png · /).waitFor()
   await shot(page,'attachments-trace-1440')
-  await desk.locator('#chatTab').click()
+  await page.locator('#collapseProjectPanel').click()
   await page.setViewportSize({width:1024,height:768})
   await fitWindow(page)
 
@@ -483,10 +484,10 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
     await desk.locator('#record [data-kind=accepted]').first().evaluate(e=>e.scrollIntoView({block:'start'}))
     await shot(page,'attachments-erased-'+width)
   }
-  await desk.locator('#traceTab').click()
-  await desk.locator('#evidence tr').filter({hasText:'哪里不一致'}).first().getByText('内容已删除').waitFor()
+  await openRightTab(page,'trace')
+  await page.locator('#tracePane #evidence tr').filter({hasText:'哪里不一致'}).first().getByText('内容已删除').waitFor()
   await shot(page,'attachments-erased-trace-702')
-  await desk.locator('#chatTab').click()
+  await page.locator('#collapseProjectPanel').click()
   await page.setViewportSize({width:1024,height:768})
   // The journal on disk holds references only, and the content is private to the owner.
   const files=readdirSync(join(temp,'home'),{recursive:true}).map(f=>join(temp,'home',f)).filter(f=>statSync(f).isFile())

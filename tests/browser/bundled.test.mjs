@@ -7,7 +7,7 @@ import { act, app, begin, bench, fixture, manage, modal, press, row, shelf, shel
 // F-13, S-46, S-47 / R-44. What this build of Longe brings (the workbench, the skill library and Shiye Notes) and, after them, an
 // application with a background program that came with the same Longe, as their owner meets them. What the Host decides
 // about them is in tests/Longe.Host.Tests/BundledScenarios.cs (A-91 to A-94).
-const desk = 'Agent 工作台', library = '技能库', shiye = '拾页笔记', calendar = '日历', whiteboard = '思维白板', name = shelved
+const desk = 'Agent 工作台', library = '技能', shiye = '笔记', calendar = '日历', whiteboard = '白板', ledger = '账本', name = shelved
 const offers = page => page.locator('#firstBundled:visible,#bundled:visible')
 const confirm = async page => {
   await modal(page).locator('#actions .primary').click()
@@ -35,16 +35,18 @@ test('S-46, A-91 / what else came with Longe follows the workbench once, without
   await settled(own,'active',shiye)
   await settled(own,'active',calendar)
   await settled(own,'active',whiteboard)
-  const [first,second,third,fourth,fifth] = [desk,library,shiye,calendar,whiteboard].map(which => records(own)[which][1])
+  await settled(own,'active',ledger)
+  const [first,second,third,fourth,fifth,sixth] = [desk,library,shiye,calendar,whiteboard,ledger].map(which => records(own)[which][1])
   assert.deepEqual(records(own),{
     [desk]:['active',first,1,1],
     [library]:['active',second,1,1],
     [shiye]:['active',third,1,1],
     [calendar]:['active',fourth,1,1],
     [whiteboard]:['active',fifth,1,1],
+    [ledger]:['active',sixth,1,1],
     [name]:['active','1.0.0',1,1]
   })
-  assert.deepEqual(own.posts.filter(path => path === '/api/actions').length,6)
+  assert.deepEqual(own.posts.filter(path => path === '/api/actions').length,7)
   for (page of pages) {
     // D-101. Bundled applications join the desk without navigating to management.
     await page.locator('#deskband .deskTile').filter({hasText:name}).waitFor({state:'attached'})
@@ -85,6 +87,7 @@ test('S-46, S-47, A-92, A-93 / one that did not come up, was uninstalled or has 
   await settled(own,'active',shiye)
   await settled(own,'active',calendar)
   await settled(own,'active',whiteboard)
+  await settled(own,'active',ledger)
   const workbench = records(own)[desk]
 
   // Its background program says nothing, so the trial takes as long as Longe waits for one.

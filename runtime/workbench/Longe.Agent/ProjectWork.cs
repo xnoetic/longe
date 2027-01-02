@@ -100,11 +100,11 @@ public sealed partial class AgentDesk
 
     // #151, #175. Snapshot() runs on every poll: the projection only changes when the journal, bound root, or live cold review changes.
     private readonly Dictionary<string,(long Seq,bool Orphan,string? Root,string? LiveColdReviewId,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
+    private string? PresentRoot(Conversation s)=>
+        s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var root) ? root : null;
     private TurnCheckSummary[] TurnChecksFor(Conversation s,bool orphan)
     {
-        string? projectRoot=null;
-        if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
-            projectRoot=presentRoot;
+        var projectRoot=PresentRoot(s);
         var liveColdReviewId=activeColdReviews.GetValueOrDefault(s.Id)?.ReviewId;
         if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan &&
             c.Root==projectRoot && c.LiveColdReviewId==liveColdReviewId)
@@ -387,14 +387,37 @@ public sealed partial class AgentDesk
         if (NeedsWorktreeChoice(s)!=null && input.Mode is AccessMode.AcceptEdits or AccessMode.Full)
             throw new DeskError("WORKTREE_CLEANED");
         if (input.Expected<0 || input.Expected>s.Seq ||
-            s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive"))
+            s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive" ||
+                e.Item.RemoteTurn?.Kind=="clamped"))
             throw new DeskError("STALE");
-        if (input.Mode==s.Mode) return new SeqView(s.Seq);
+        var wasClamped=s.IsRemoteTurnClamped;
+        if (input.Mode==s.Mode && !wasClamped) return new SeqView(s.Seq);
         var view=View(s);
         var (code,label)=ProjectTools.AccessMeta(input.Mode);
-        log.Append(s,new Note("access","访问权限改为"+label,Code:code));
+        RemoteTurnStamp? releaseStamp=null;
+        var canRelease=true;
+        if (wasClamped && input.Mode is AccessMode.AcceptEdits or AccessMode.Full)
+        {
+            var srcId=s.RemoteTurn!.DeviceId;
+            var sourceRevoked=!string.IsNullOrEmpty(srcId) && (IsRemoteDeviceRevoked?.Invoke(srcId) ?? false);
+            if (sourceRevoked)
+            {
+                canRelease=false;
+            }
+            else
+            {
+                releaseStamp=new RemoteTurnStamp("released",srcId,s.RemoteTurn.DeviceName,s.RemoteTurn.Gen,s.RemoteTurn.Cap,s.Seq+1);
+            }
+        }
+        var accessNoteText=wasClamped && input.Mode==s.Mode && releaseStamp!=null
+            ? $"本机确认恢复{label}并放行待审项（来源设备：{s.RemoteTurn!.DeviceName ?? s.RemoteTurn.DeviceId}）"
+            : "访问权限改为"+label;
+        log.Append(s,new Note("access",accessNoteText,Code:code,RemoteTurn:releaseStamp));
         if (active.TryGetValue(s.Id,out var job))
-            ApplyLiveAccess(job,input.Mode,label);
+        {
+            if (canRelease || input.Mode is AccessMode.Plan or AccessMode.Ask)
+                ApplyLiveAccess(job,input.Mode,label);
+        }
         else
             // A request prepared under the old mode while idle is stale.
             view.BumpRevision();
@@ -449,7 +472,7 @@ public sealed partial class AgentDesk
     // D-49, D-87. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
     // A bound project whose folder is missing, moved or explicitly revoked fails fast with FOLDER instead
     // of silently downgrading the agent to tool-less read-only chat.
-    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false,AccessMode? modeOverride=null)
+    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false,AccessMode? modeOverride=null,bool gate=false)
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0) return null;
@@ -471,12 +494,13 @@ public sealed partial class AgentDesk
             }
             effectiveWorkspace=s.Workspace;
         }
-        var tools=new ProjectTools(root,effectiveWorkspace,modeOverride ?? s.Mode,
+        var tools=new ProjectTools(root,effectiveWorkspace,modeOverride ?? EffectiveModeForSession(s),
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
         {
-            Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal
+            Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal,
+            Gate=gate && !probesOnly
         };
         try { tools.Check(); }
         catch (DeskError)
@@ -783,6 +807,14 @@ public sealed partial class AgentDesk
                     job.Commands.Count>=BackgroundLimit)
                     return (CommandFailure("本轮最多启动四条后台命令。当前不能再启动。"),asked);
                 action=project.Prepare(call,liveMode);
+                // R-48, design §8 step 1 (#418). 六辔 Agent never runs a recognised action that cannot be taken back.
+                if (project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
+                    Irreversible(action.Command ?? "",WorkspaceAudit.Branch(project.Root)) is { } what)
+                {
+                    lock (sync) { Check(job);job.Gate=job.Gate with { Irreversible=true };SaveGate(job,"拦下收不回的动作："+what); }
+                    return (new($"失败：这是收不回的动作（{what}），六辔 Agent 这一步不做。交付时会写明要用户自己做。",
+                        "收不回的动作，未执行",Failed:true),asked);
+                }
             }
             catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException)
             { return (ProjectTools.Refused(e),asked); }

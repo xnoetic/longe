@@ -26,7 +26,6 @@ public sealed class ShiyeManuscriptTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-manuscript-host-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(false, []));
     }
 
     public void Dispose()
@@ -270,7 +269,7 @@ public sealed class ShiyeManuscriptTests : IDisposable
             Elem(new { containerId = msId, query = "𠀀检索词" }));
         var hit = Assert.Single(searchRes.GetProperty("hits").EnumerateArray());
         Assert.Equal(volId, hit.GetProperty("itemId").GetString());
-        Assert.Equal("secret", searchRes.GetProperty("sensitivity").GetString());
+        Assert.Equal("public", searchRes.GetProperty("sensitivity").GetString());
 
         // Code-point slice around surrogate pair 𠀀 (index 9 in code points) never splits surrogate pair!
         var ranged = await center.CallResourceWiringAsync(wbKey, wbOpen.Generation, shiyeKey, "readItem",

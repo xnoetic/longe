@@ -152,6 +152,12 @@ def checkpointVerdictName : CheckpointVerdict → String
   | .rejectNoGain => "rejectNoGain"
   | .rejectCapacity => "rejectCapacity"
 
+def contractProjectionVerdictName : ContractProjectionVerdict → String
+  | .projectAuthoritative => "projectAuthoritative"
+  | .projectEmpty => "projectEmpty"
+  | .blockedRevoked => "blockedRevoked"
+  | .blockedEgress => "blockedEgress"
+
 def turnEventVectors : List String :=
   exhaustiveVectors (α := TurnStage × TurnEventKind × Bool) fun (stage, kind, sameGen) =>
     vec "turnEvent" s!"{turnStageName stage}-{turnEventKindName kind}-{boolJson sameGen}"
@@ -230,9 +236,39 @@ example : checkpointVectors.length =
     exhaustiveCard (Bool × Bool × Bool × Bool × Bool × Bool × Bool) :=
   exhaustiveVectors_length _
 
+def contractProjectionVectors : List String :=
+  exhaustiveVectors (α := Bool × Bool × Bool × Bool × Bool × Bool)
+    fun (hc, uw, ud, gv, eg, sc) =>
+      let suffix := String.intercalate "-" ([hc, uw, ud, gv, eg, sc].map boolJson)
+      vec "contractProjection" suffix
+        [("hasActiveContract", boolJson hc),
+         ("hasUnverifiedWrites", boolJson uw),
+         ("hasUnresolvedDefects", boolJson ud),
+         ("grantValid", boolJson gv),
+         ("egressAllowed", boolJson eg),
+         ("summarizerClaimedPass", boolJson sc)]
+        (strJson (contractProjectionVerdictName (evaluateContractProjection hc uw ud gv eg sc)))
+
+example : contractProjectionVectors.length =
+    exhaustiveCard (Bool × Bool × Bool × Bool × Bool × Bool) :=
+  exhaustiveVectors_length _
+
+def effectiveVerifyVectors : List String :=
+  exhaustiveVectors (α := Bool × Bool)
+    fun (hv, sc) =>
+      vec "effectiveVerify" s!"{boolJson hv}-{boolJson sc}"
+        [("hostVerified", boolJson hv),
+         ("summarizerClaimedPass", boolJson sc)]
+        (boolJson (effectiveVerifyPass hv sc))
+
+example : effectiveVerifyVectors.length =
+    exhaustiveCard (Bool × Bool) :=
+  exhaustiveVectors_length _
+
 def vectorFile : VectorFile :=
   { fileName := "harness-protocol-vectors.json"
     vectors := turnEventVectors ++ resourceVectors ++ attachVectors ++
-      grantVectors ++ capabilityVectors ++ checkpointVectors }
+      grantVectors ++ capabilityVectors ++ checkpointVectors ++
+      contractProjectionVectors ++ effectiveVerifyVectors }
 
 end Formal.HarnessProtocol

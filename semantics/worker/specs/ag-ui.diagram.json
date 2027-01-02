@@ -1,0 +1,51 @@
+{
+  "kind": "sequence",
+  "alt": "AG-UI 接入主线时序：业务宿主建只读专用会话并经标准客户端调用 Worker AG-UI 接口，经逐次鉴权与访谈单次续答交付可读结果，断线可按回执核对，停用入口后原入口仍可查回。",
+  "width": 760,
+  "actors": [
+    { "id": "biz", "title": "业务页面", "lines": ["自有界面与标准客户端"], "tone": "blue" },
+    { "id": "agui", "title": "Worker AG-UI 入口", "lines": ["可选开启 · 只读收窄"], "tone": "navy" },
+    { "id": "session", "title": "Worker 会话账本", "lines": ["幂等回执与权限核验"], "tone": "teal" },
+    { "id": "workbench", "title": "桌面工作台", "lines": ["受限外部消费与白瓷校验"], "tone": "amber" }
+  ],
+  "messages": [
+    {
+      "from": "biz",
+      "to": "session",
+      "label": "① 凭原令牌建只读专用会话",
+      "lines": ["POST /v1/sessions (agUiReadOnly)"],
+      "tone": "blue"
+    },
+    {
+      "from": "biz",
+      "to": "agui",
+      "label": "② POST /v1/ag-ui (协议 1.0)",
+      "lines": ["核对历史前缀、runId 指纹与只读目录"],
+      "tone": "navy"
+    },
+    {
+      "from": "agui",
+      "to": "biz",
+      "label": "③ 推文本、工具摘要与访谈中断",
+      "lines": ["RUN_FINISHED(interrupt) 等单次续答"],
+      "style": "dashed",
+      "tone": "teal"
+    },
+    {
+      "from": "biz",
+      "to": "agui",
+      "label": "④ 提交 resume 或查原运行回执",
+      "lines": ["断线不重发；停用后回原入口查账本"],
+      "state": "零重放",
+      "tone": "green"
+    },
+    {
+      "from": "workbench",
+      "to": "agui",
+      "label": "⑤ 工作台逐次确认选中文本外发",
+      "lines": ["零本机副作用，白瓷失败退纯文字"],
+      "state": "受限展示",
+      "tone": "amber"
+    }
+  ]
+}

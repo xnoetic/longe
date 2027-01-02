@@ -38,12 +38,12 @@ def optNatJson : Option ProviderId → String
   | some n => natJson n
 
 def admitVectors : List String :=
-  exhaustiveVectors (α := ((ModuleKind × Bool) × Bool) × Bool) fun (((m, sup), dev), bun) =>
+  exhaustiveVectors (α := (ModuleKind × Bool) × Bool) fun ((m, sup), bun) =>
     vec "admit"
-      (String.intercalate "-" [moduleName m, boolJson sup, boolJson dev, boolJson bun])
+      (String.intercalate "-" [moduleName m, boolJson sup, boolJson bun])
       [("module", strJson (moduleName m)), ("supersedes", boolJson sup),
-       ("devMode", boolJson dev), ("bundled", boolJson bun)]
-      (strJson (admitOutName (admitTakeover m sup dev bun)))
+       ("bundled", boolJson bun)]
+      (strJson (admitOutName (admitTakeover m sup bun)))
 
 def optProviderDomain : List (Option ProviderId) := [none, some 0, some 1, some 2]
 

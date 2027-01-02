@@ -106,6 +106,9 @@ mark { background: var(--amber-bg); color: var(--amber-fg); border-radius: 3px; 
 .saved span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved[data-state="failed"] { color: var(--danger); }
 .saved button { min-height: 24px; padding: 0 6px; font-size: var(--text-xs); }
+.localLockBtn { gap: 4px; padding: 0 8px; font-size: var(--text-xs); color: var(--muted); }
+button.localLockBtn[aria-pressed="true"] { background: var(--amber-bg); color: var(--amber-fg); font-weight: var(--weight-medium); }
+.localTag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--amber-bg); color: var(--amber-fg); font-size: var(--text-xs); line-height: var(--leading-tight); }
 .tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .tools .quiet:not(.iconOnly) { padding: 0 9px; }
 .split { width: 1px; height: 18px; margin: 0 5px; flex: none; background: var(--line); }
@@ -380,6 +383,8 @@ textarea::placeholder, input::placeholder { color: var(--muted); opacity: 0.8; }
 .far .addRow { visibility: hidden; }
 
 .pop { position: fixed; z-index: 20; display: flex; animation: rise 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+/* A-14。白板打开后的提示不能挡住正在选的菜单项。 */
+.menuPop { z-index: 35; }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 .pop > * { max-height: inherit; overflow: auto; border-radius: 12px; padding: 5px; }
 .menu { min-width: 176px; max-width: min(320px, calc(100vw - 32px)); }
@@ -469,6 +474,11 @@ button.line.tall small { display: block; margin-top: 2px; }
   .side.right { right: 0; }
 }
 @media (max-width: 560px) { #do-undo, #do-redo, .tools .split { display: none; } .top { padding-inline: 6px; } }
+@media (max-width: 480px) {
+  .top { flex-wrap: wrap; gap: 4px; }
+  .saved { flex: 1; justify-content: end; }
+  .tools { width: 100%; justify-content: space-between; }
+}
 
 /* 白板列表 */
 .boards { width: 300px; }
@@ -520,3 +530,9 @@ button.line.tall small { display: block; margin-top: 2px; }
 
 @media (pointer: coarse) { button { min-height: 40px; } button.iconOnly { width: 40px; } .status, .tick, .fold, .stop, .grow { min-height: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+/* R-14. Drag the title, resize from the lower right. The body scrolls independently. */
+.item.surface { display:flex; flex-direction:column; background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:var(--r); padding:0; }
+.surfaceTitle { margin:0; padding:10px 14px; border-bottom:1px solid var(--line); font-size:var(--text-base); font-weight:var(--weight-semibold); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; cursor:grab; flex:none; }
+.boardSurface { min-height:0; flex:1; padding:14px; overflow:auto; overscroll-behavior:contain; user-select:text; -webkit-user-select:text; cursor:auto; }
+.boardSurface:focus-visible { outline-offset:-3px; }

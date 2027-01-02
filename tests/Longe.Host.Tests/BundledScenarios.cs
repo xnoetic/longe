@@ -65,9 +65,9 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A91_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary()
     {
-        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", whiteboard = "ai.longe.whiteboard";
+        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", whiteboard = "ai.longe.whiteboard", ledger = "ai.longe.ledger", github = "ai.longe.github";
         var services = new BuiltinServices(home);
-        Assert.Equal([("ai.longe.workbench",true,false),(library,false,true),(shiye,false,true),(calendar,false,true),(whiteboard,false,true)],services.Included.Select(b =>
+        Assert.Equal([("ai.longe.workbench",true,false),(library,false,true),(shiye,false,true),(calendar,false,true),(whiteboard,false,true),(ledger,false,true),(github,false,true)],services.Included.Select(b =>
             (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null)));
         await using var runtime = new HostRuntime();
         await runtime.StartAsync();
@@ -75,23 +75,31 @@ public sealed partial class CenterScenarios
         await center.StartAsync();
         await center.ApplyAsync(Choose(center,services.Included[0].Bundle));
         var prepared = center.State().Bundled.Where(b => b.Prepare).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
-        Assert.Equal(4,prepared.Count);
+        Assert.Equal(6,prepared.Count);
         await center.ApplyAsync(Choose(center,services.Included[1].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[2].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[3].Bundle));
         await center.ApplyAsync(Choose(center,services.Included[4].Bundle));
+        await center.ApplyAsync(Choose(center,services.Included[5].Bundle));
+        await center.ApplyAsync(Choose(center,services.Included[6].Bundle));
         var key = center.State().Applications.Single(a => a.Id == library).Key;
         var shiyeKey = center.State().Applications.Single(a => a.Id == shiye).Key;
         var calendarKey = center.State().Applications.Single(a => a.Id == calendar).Key;
         var boardKey = center.State().Applications.Single(a => a.Id == whiteboard).Key;
+        var ledgerKey = center.State().Applications.Single(a => a.Id == ledger).Key;
+        var githubKey = center.State().Applications.Single(a => a.Id == github).Key;
         Assert.Contains(key,prepared);
         Assert.Contains(shiyeKey,prepared);
         Assert.Contains(calendarKey,prepared);
         Assert.Contains(boardKey,prepared);
+        Assert.Contains(ledgerKey,prepared);
+        Assert.Contains(githubKey,prepared);
         Assert.Equal((true,false),(App(center,key).Running,App(center,key).Files));
         Assert.Equal((true,false),(App(center,shiyeKey).Running,App(center,shiyeKey).Files));
         Assert.Equal((true,false),(App(center,calendarKey).Running,App(center,calendarKey).Files));
         Assert.Equal((true,false),(App(center,boardKey).Running,App(center,boardKey).Files));
+        Assert.Equal((true,false),(App(center,ledgerKey).Running,App(center,ledgerKey).Files));
+        Assert.Equal((true,false),(App(center,githubKey).Running,App(center,githubKey).Files));
 
         var page = await Visit(center,key,ready:false);
         async Task<JsonElement> Call(string operation, object input) =>

@@ -6,7 +6,7 @@ const encoder = new TextEncoder(), decoder = new TextDecoder()
 
 const app = {
   boards: [], deleted: [], prefs: {},
-  id: '', name: '', revision: 0, board: emptyBoard(),
+  id: '', name: '', revision: 0, sensitivity: 'public', board: emptyBoard(),
   // 文件里有几项认不出，没有画出来。
   dropped: 0,
   // 读不出来、版本太新或还没打开时是一句话，这时什么也不能改。
@@ -17,7 +17,7 @@ const REASONS = {
   missing: '这块白板已经不在了。', conflict: '这块白板在别处改过。', unreadable: '这块白板的文件读不出来，可能已经损坏。',
   newer: '这些白板是更新的 Longe 存的。升级 Longe 以后再打开，内容都在。', too_large: '这块白板超过 8 MB 了。把一部分内容挪到另一块白板。',
   too_many: '一块白板最多两千项。把一部分内容挪到另一块白板。', bad_board: '这块白板里有认不出的内容。', bad_name: '名字要有一到六十个字，不能有看不见的字符。',
-  full: '已经有一百块白板了。先删掉几块不用的。', bad_asset: '这份文件的类型收不了。', storage: '磁盘上写不进去，可能是空间满了或没有权限。', bad_prefs: '设置没存上。'
+  full: '已经有一百块白板了。先删掉几块不用的。', bad_asset: '这份文件的类型收不了。', storage: '磁盘上写不进去，可能是空间满了或没有权限。', bad_prefs: '设置没存上。', bad_sensitivity: '仅本机状态没改上。'
 }
 
 class Refusal extends Error {
@@ -95,9 +95,16 @@ function takeState(state) {
 }
 const putRow = row => { app.boards = app.boards.some(one => one.id === row.id) ? app.boards.map(one => one.id === row.id ? row : one) : [...app.boards, row] }
 
-const createBoard = (name, board) => send('createBoard', { name }, encoder.encode(JSON.stringify(withHeights(board)))).then(answer => { putRow(answer.board); return answer.board })
+// R-10. Copying the current board or saving a conflicting draft as a new board keeps its lock.
+const copySource = () => ({ sourceBoardId: app.id, localOnly: app.sensitivity === 'secret' })
+async function createBoard(name, board, source = {}) {
+  // R-8. Imported cards can share IDs with the open board but not its measured heights.
+  const answer = await send('createBoard', { name, ...source }, encoder.encode(JSON.stringify(board === app.board ? withHeights(board) : board)))
+  putRow(answer.board)
+  return answer.board
+}
 // 高度跟着存下来，后台程序才知道一项内容的中心落在哪个分区。
-const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: Math.round(heights.get(card.id) || card.h || 0) })) })
+const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: card.kind === 'surface' ? card.h : Math.round(heights.get(card.id) || card.h || 0) })) })
 
 // ---- 自动保存，R-1、R-3 ----
 
@@ -109,7 +116,7 @@ function touched() {
   if (app.closed) return
   saver.dirty = true
   saver.since ||= Date.now()
-  if (saver.problem?.code === 'conflict') return showSaved()
+  if (['conflict', 'missing'].includes(saver.problem?.code)) return showSaved()
   clearTimeout(saver.timer)
   saver.timer = setTimeout(save, Math.max(0, Math.min(450, saver.since + 2000 - Date.now())))
   showSaved()
@@ -118,18 +125,21 @@ function touched() {
 // 返回 true 表示屏幕上的都存好了。
 function save() {
   clearTimeout(saver.timer)
+  if (saver.problem?.code === 'conflict' || (replacing && saver.problem?.code === 'missing')) return Promise.resolve(false)
   // 先记下正在存，再动手：saveAll 一开头就要看它，晚一拍就会在路上写成「已保存」。
   return saver.running ||= Promise.resolve().then(saveAll).finally(() => { saver.running = null; showSaved() })
 }
 
 // 屏幕上的都存好了才算数，正在路上的那一次也要等它回来。
 async function settled() {
-  while (saver.dirty || saver.running) if (!await save()) return false
+  while (saver.dirty || saver.running) if (app.closed || !await save()) return false
   return true
 }
 
 async function saveAll() {
   while (saver.dirty && !app.closed) {
+    await surfacesChecked()
+    if (!saver.dirty || app.closed) break
     const { id, revision } = app
     saver.dirty = false
     saver.since = 0
@@ -140,6 +150,8 @@ async function saveAll() {
       const { board } = await send('saveBoard', { boardId: id, base: revision }, encoder.encode(JSON.stringify(withHeights(app.board))))
       putRow(board)
       if (app.id === id) Object.assign(app, { revision: board.revision, dropped: 0 })
+      // R-3。另一窗口把白板放回来后，重试成功就不再提供放弃原稿的操作。
+      byId('notice').hidden = true
       saver.problem = null
       saver.retry = 0
     } catch (error) {
@@ -178,11 +190,32 @@ function showSaved() {
 
 // ---- 打开和切换，R-2 ----
 
-let opening = 0
+let opening = 0, replacing = ''
+
+// R-1、R-3、R-5。普通切换允许继续写旧板。只有删除和处理冲突会放弃旧稿，
+// 从取稿到打开新板独占这一步，失败则原稿解锁，仍由用户决定下一步。
+async function replaceCurrent(action, run) {
+  if (replacing) return
+  ++opening
+  cancelOp()
+  finishEditing()
+  closePop(false)
+  replacing = action
+  const shell = document.querySelector('.app')
+  shell.inert = true
+  byId('say').inert = true
+  try { await run() } finally {
+    replacing = ''
+    shell.inert = false
+    byId('say').inert = false
+    backToStage()
+  }
+}
+
 async function openBoard(id, { quiet = false } = {}) {
   const turn = ++opening
   let read = null, problem = null
-  if (!quiet) finishEditing()
+  if (!quiet) { cancelOp(); finishEditing() }
   // 读的这一会儿里又改了，就先存好再读一遍。
   do {
     if (!await settled()) {
@@ -191,10 +224,13 @@ async function openBoard(id, { quiet = false } = {}) {
     }
     try { [read, problem] = [await readBoard(id), null] } catch (error) { problem = error }
     if (turn !== opening) return false
+    // 拖动和编辑结束时持有旧板的快照，不能等到换板以后再结束。
+    cancelOp()
+    finishEditing()
   } while (saver.dirty || saver.running)
   keepView()
   const row = problem ? app.boards.find(one => one.id === id) : read.row
-  Object.assign(app, { id, name: row?.name || '', revision: problem ? 0 : row.revision, board: problem ? emptyBoard() : read.board, dropped: problem ? 0 : read.dropped, closed: problem ? inWords(problem) : '' })
+  Object.assign(app, { id, name: row?.name || '', revision: problem ? 0 : row.revision, sensitivity: row?.sensitivity === 'secret' ? 'secret' : 'public', board: problem ? emptyBoard() : read.board, dropped: problem ? 0 : read.dropped, closed: problem ? inWords(problem) : '' })
   Object.assign(saver, { dirty: false, problem: null, retry: 0, since: 0 })
   if (problem) {
     showBoard({})
@@ -236,12 +272,22 @@ async function start() {
   }
 }
 
-// 切回这个窗口时看一眼别处有没有改过。这里有没存的就不动，存的时候自然会发现。
-async function refresh() {
-  if (!app.id || saver.dirty || saver.running) return
-  try { takeState(await ask('state')) } catch { return }
+// R-10. 切回窗口、从设置改锁时，哪怕画布有草稿也要刷新锁。未保存的内容保持原样。
+let refreshSeq = 0
+async function refresh({ locksOnly = false } = {}) {
+  if (!app.id || replacing || showing) return
+  const turn = opening
+  const seq = ++refreshSeq
+  let state
+  try { state = await ask('state') } catch { return }
+  if (seq !== refreshSeq || turn !== opening || replacing || showing) return
+  takeState(state)
   const row = app.boards.find(one => one.id === app.id)
-  if (saver.dirty || saver.running || editing) return
+  if (row && row.sensitivity !== app.sensitivity) {
+    app.sensitivity = row.sensitivity === 'secret' ? 'secret' : 'public'
+    showName()
+  }
+  if (locksOnly || op || saver.dirty || saver.running || editing) return
   if (!row) {
     say(`「${app.name}」在别处删掉了，可以从「最近删除」里放回来。`)
     app.boards.length ? await openBoard(app.boards[0].id) : await start()

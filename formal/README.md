@@ -30,18 +30,19 @@
 | `dotnet/Formal.Replay.Tests/` | 回放测试和加载器的契约测试 |
 | `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9、R-44 的决策模型与向量生成器，含 R-22 的重装同一版本：只在启用中、由用户发起，生效后仍为启用；随附应用只在工作台已打开时自动装，每款至多一次 |
 | `Formal/Harness.lean`、`Formal/HarnessVectors.lean` | 工作台 R-3、R-12 的 Longe Agent 驱动模型：尝试收尾、日志检查和修复前写法的反例 |
-| `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10 与工作台 R-15 的独立窗口视图模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变与仅由执行者推进 |
+| `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10、S-11 与工作台 R-15、R-17（D-72、D-77）的独立窗口与布局恢复模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变、仅由执行者推进、布局跳过未知/丢弃禁字段/应用非启用回管理页、终端无权隐藏与退出不重放、最后一窗直接离开且不触发停止/批准/重试、单轴显示区域收回 |
 | `Formal/MemorySelection.lean`、`Formal/MemorySelectionVectors.lean` | 记忆 R-4、R-7（#284、#286）。压缩边界后的回放、中途置顶与同类去重共 40 条向量。实际模型绑定、取消和原子提交由集成测试验证。 |
 | `Formal/Storage.lean`、`Formal/StorageVectors.lean` | 宿主 R-26 至 R-28 的存储健康模型：阈值、写满暂停、接纳、重新检查和快照新旧 |
 | `Formal/Liupei.lean`、`Formal/LiupeiVectors.lean` | 工作台 D-38 与 R-28 至 R-32 的六辔 Agent 编排模型：内核准入拒绝、事实/假设隔离、五类立法闭集、双路平局与 D 组顺序、至多一次换框、五项退路核验、循名验实与受控起草门禁 |
 | `Formal/LiupeiReins.lean`、`Formal/LiupeiReinsVectors.lean` | 工作台 D-47、D-58 与 R-34、R-36 第 6 款、R-40 至 R-43 的六辔 Agent 只读办事模型：第零关分流、八格与六辔读数、约定卡确认、升格门槛、留余与收束、交付卡徽章、察传与察今。对应的条文按 D-98 撤回，代码拆掉之前照旧回放 |
-| `Formal/Admission.lean`、`Formal/AdmissionVectors.lean` | 宿主 R-11 至 R-15、R-22、R-24、R-29、R-37 的单包准入模型：各项都过才准入、答复原因的次序、不支持的声明逐项列出、开发者模式只放宽受信签名者和试验接口、契约版本范围不跨主版本且推出的版本唯一、接口声明写法与未登记 `longe.` 接口拒收、升级不改数据版本、卸载后重装与升级判定相同且数据版本不明又保存过内容时不生效（D-74）、打包与安装用同一判定、带工作进程的只收随附目录签名的（D-99） |
-| `Formal/Dependencies.lean`、`Formal/DependenciesVectors.lean` | 宿主 R-16 至 R-21 的依赖模型：跨应用复核通过的每一步都保持依赖在场、无环、普通应用不依赖靠开发者模式安装的应用；冲突的两个动作任意次序至多一方生效；启动复核不让依赖它的应用失去依赖 |
-| `Formal/DeveloperMode.lean`、`Formal/DeveloperModeVectors.lean` | 宿主 R-22、R-23、R-25、R-47 的开发者模式模型：关掉以后只有本机用户确认才再打开、关闭时停用靠它安装的应用且不让其他应用失去依赖、没有选过时默认打开而关过的任意次重启都还是关着、记录读不出来不放宽（R-47）、任意次开关都不让应用自行启用、同版本重装只在模式打开时可以、启动复核清掉过时写法和未登记的试验接口 |
+| `Formal/Admission.lean`、`Formal/AdmissionVectors.lean` | 宿主 R-11 至 R-15、R-22、R-24、R-29、R-37 的单包准入模型：各项都过才准入、答复原因的次序、不支持的声明逐项列出、只接受受信签名、已登记的试验接口，回环只接受本机签名和逐个批准的来源、契约版本范围不跨主版本且推出的版本唯一、接口声明写法与未登记 `longe.` 接口拒收、升级不改数据版本、卸载后重装与升级判定相同且数据版本不明又保存过内容时不生效（D-74）、打包与安装用同一判定、带工作进程的只收随附目录签名的（D-99） |
+| `Formal/Dependencies.lean`、`Formal/DependenciesVectors.lean` | 宿主 R-16 至 R-21 的依赖模型：跨应用复核通过的每一步都保持依赖在场、无环；冲突的两个动作任意次序至多一方生效；启动复核不让依赖它的应用失去依赖 |
+| `Formal/LocalPackage.lean`、`Formal/LocalPackageVectors.lean` | 宿主 R-13、R-22、R-25 的重装与复核。版本不变、摘要不同才重装，更高版本走升级，启动时复核旧清单和试验接口。`Formal/Host.lean` 核对安装类动作要求用户提交与停用状态跨重启保留。 |
 | `Formal/LocalAgent.lean`、`Formal/LocalAgentVectors.lean` | 工作台 R-50、R-51、R-53 的本机 Agent 模型：由它做的回合，去向、许可和点名都是同一位，外壳在、程序在；这样的回合从不带写文件、技能、规则和计划；页面自己点不了名，受信界面点的只用一次；换回 Longe Agent 时许可收回。启动参数是不是真的只给了只读能力不在模型里 |
 | `Formal/Wiring.lean`、`Formal/WiringVectors.lean` | 宿主 R-30 至 R-36 的接线模型：没有经用户确认的安装和启动都不改变接线指向谁、确认了的接替只指向新装的那一款、能不能用只由同意和两边当前的记录推出、作废的同意不复活、变宽就停下、迟到的结果不交付、接线不拦停用。向量在 `Longe.Core` 的接线判定上回放 |
 | `Formal/AppWorker.lean`、`Formal/AppWorkerVectors.lean` | 宿主 R-38 至 R-40、R-43 的工作进程模型：至多一个、用到才拉起、旧的一代不作数、每次调用恰好有一个去处且不重发、连续三次起不来就等用户、打包时没有工作进程。和下面四个 Longe Worker 模型不是一回事 |
-| `Formal/TurnCheck.lean`、`Formal/TurnCheckVectors.lean` | 工作台 T-94 至 T-98、D-89 的回合核对决策模型：不碰范围优先警示红、改后失败与无命令不落中性、计划内验证须改后退出 0 且无 Shell 降级或收窄参数包装、永不输出「通过」/标绿 |
+| `Formal/LiupeiGate.lean`、`Formal/LiupeiGateVectors.lean` | 工作台 R-45 至 R-47、D-98（#418）的六辔 Agent 第 1 步定局表：每种情形唯一的走法、写「做成了」必有条件都齐、执行者的话只能让结论变弱、收不回的动作在第 1 步做不成「做成了」、任何改动之后量过归零（改了自己的内容时挑过也归零）、没有用户动作时尺子只增不减且盖过失败的检查不收、挑错至多三轮、同一条重错第二轮原样复发又没有反证就交人、程序自己办的量和挑各让剩余度量严格变小。2836 条向量在 `LiupeiGateDecisions` 上回放；不含第 3、11 格，锚点是否相同由单元测试覆盖 |
+| `Formal/TurnCheck.lean`、`Formal/TurnCheckVectors.lean` | 工作台 T-94 至 T-98、D-89 的回合核对决策模型：不碰范围优先警示红、改后失败与无命令不落中性、计划内验证须改后退出 0 且无 Shell 降级或收窄参数包装、永不输出「通过」/标绿；绑定冻结计划的执行轮交卷前至多打回一次，只在计划内验证没过时打回，拒绝过审批、停止、计划模式、到了上限或沙箱不可用时不打回（#419） |
 | `Formal/MemoryDelivery.lean`、`Formal/MemoryDeliveryVectors.lean` | 记忆 R-4、D-107（#283）。区分未发、拒收、结果未知与收到回复，证明切源水位下限。64 条向量回放 `MemoryDeliveryPolicy.Resolve`，传输结果分类和日志恢复另由桌面集成测试验证。 |
 | `Formal/ColdReview.lean`、`Formal/ColdReviewVectors.lean` | 工作台 R-22、D-85、D-89 的独立冷复核准入与隔离模型：协议层在所有访问模式下仅放行三只读探针、按端点与模型家族三档判跨源且同家族必判同源、智能路由/阻塞/未确认降级/未确认跨目的地/未确认同源一律拒绝 |
 | `Formal/WorkerIsolation.lean`、`Formal/WorkerIsolationVectors.lean` | Worker R-1、R-10、D-88、D-90 Q2 的多账户、跨客户端受控只读与租户硬隔离模型：跨租户/跨账户/非活跃/旧代次一律拒绝、个人记忆与会话写操作永不跨客户端放行、跨客户端会话只读当且仅当开关开启放行、管理员永不读取用户对话正文或个人记忆 |
@@ -96,9 +97,9 @@
 
 从仓库根在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `bash build/verify.sh`。仅核对模型时用 `bash formal/gate/model-check.sh`，取证见 [AGENTS](../AGENTS.md)。模板的预订示例已移出项目。
 
-- [工作台模型](Formal/Workbench.lean)针对[请求、任务、操作与撤权](../semantics/workbench/03-rules.md)。25 条性质覆盖去重、互斥、停止、冷恢复边界、压缩配对和结果未知时不得重新发出。其中 4 条对任意长度的序列成立：同一请求号无论收到多少次发送或作废，至多受理或封存一次；终态不被迟到信号改变；停止中只会走到已终止或已中断。[回放](dotnet/Formal.Replay.Tests/WorkbenchFormalVectorTests.cs)逐条调用 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)，检查 48 个受理、81 个任务和 162 个操作输入。另在[上下文视图](../runtime/workbench/Longe.Agent/ContextView.cs)复验 341 个工具配对顺序和 4 个恢复边界。工具顺序穷举两个标识、零至四条事件，配对定理适用于任意长度的事件列表。身份、文件版本、发出前持久化和权威回执属于独立集成验证。
+- [工作台模型](Formal/Workbench.lean)针对[请求、任务、操作与撤权](../semantics/workbench/03-rules.md)。28 条性质覆盖去重、互斥、停止、冷恢复边界、聊天选择和目的地核对、压缩配对和结果未知时不得重新发出。其中 4 条对任意长度的序列成立：同一请求号无论收到多少次发送或作废，至多受理或封存一次；终态不被迟到信号改变；停止中只会走到已终止或已中断。[回放](dotnet/Formal.Replay.Tests/WorkbenchFormalVectorTests.cs)逐条调用 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)，检查 48 个受理、81 个任务和 162 个操作输入。另在[上下文视图](../runtime/workbench/Longe.Agent/ContextView.cs)复验 341 个工具配对顺序、4 个恢复边界、18 个聊天选择组合及 16 个目的地集合组合。工具顺序穷举两个标识、零至四条事件，配对定理适用于任意长度的事件列表。身份、文件版本、发出前持久化和权威回执属于独立集成验证。
 - [驱动模型](Formal/Harness.lean)针对 [R-3、R-12](../semantics/workbench/03-rules.md) 的尝试记录。Longe Agent 驱动抽象成 400 个状态、13 种动作（发起请求或在发出前失败、流式文本、完整回复、工具调用、可重试或不可重试的模型报错、发出后的非模型故障、取消生效、驱动对结果的反应、用户停止、撤权或停用、等待中被停止），每个状态上的每个动作都经内核判定核对一遍，由此推出任意长度、任意交错的动作序列都写出能通过尝试检查的日志：尝试先登记后结束、交替出现，只在运行中发起，尝试进行中只接受停止请求，任务结束时没有未结束的尝试，停止后不再记「收到回复」，阶段转换都是 R-3 表中的合法转换。修复前的写法定义为 `legacy`，三条证词分别给出首帧前停止、发出前失败和流式输出中撤权时留下未结束尝试的序列。[回放](dotnet/Formal.Replay.Tests/HarnessFormalVectorTests.cs)在 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)上穷尽检查 8 个收尾标签、10 个文本留存和 270 个检查器单步输入，[集成测试](../tests/Longe.Agent.Tests/AttemptTests.cs)用同一个检查器核对真实日志。模型不含步骤号、工具读取、文档操作和写盘失败，它们分别由配对检查、操作模型和崩溃恢复测试覆盖。
-- [Harness 协议模型](Formal/HarnessProtocol.lean)针对 [#60–#64](../semantics/workbench/06-acceptance.md) 在 R-2、R-3、R-5、R-6、R-7、R-10 下的协议加固。24 条性质覆盖回合规范终态与代次隔离、执行资源证据与冲突保留、单调输出游标重新附着、统一授权来源一次性消费、能力快照验证与显式降级、单回合分段检查点安全边界与收益门禁。[回放](dotnet/Formal.Replay.Tests/HarnessProtocolFormalVectorTests.cs)在 [HarnessProtocol](../runtime/workbench/Longe.Agent/HarnessProtocol.cs) 上穷尽复验 `harness-protocol-vectors.json` 全部 604 条向量。
+- [Harness 协议模型](Formal/HarnessProtocol.lean)针对 [#60–#64](../semantics/workbench/06-acceptance.md) 在 R-2、R-3、R-5、R-6、R-7、R-10 下的协议加固。24 条性质覆盖回合规范终态与代次隔离、执行资源证据与冲突保留、单调输出游标重新附着、统一授权来源一次性消费、能力快照验证与显式降级、单回合分段检查点安全边界与收益门禁。[回放](dotnet/Formal.Replay.Tests/HarnessProtocolFormalVectorTests.cs)在 [HarnessProtocol](../runtime/workbench/Longe.Agent/HarnessProtocol.cs) 上穷尽复验 `harness-protocol-vectors.json` 全部 672 条向量。
 - [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。另有三条针对 [R-44](../semantics/host/03-rules.md#随附应用)：随附应用当且仅当工作台已打开、它从没装过、档案可信时自动装；离开「从没装过」以后，任意多步都回不去；所以每款至多自动装一次。
 - [视图模型](Formal/Views.lean)针对宿主 S-10 与工作台 [R-15](../semantics/workbench/03-rules.md)。十一条性质分别覆盖待连接不等于已显示、交付须处于活跃且匹配当前代次、终态视图不可复活且保留首个终态原因、关闭视图只影响目标视图、应用撤权命中所有旧代次且不波及他应用、任意视图开闭撤权序列不改变任务/请求/决定/写入计数、全部视图关闭后任务仍仅由执行者事件推进，以及一条把关窗错写成停止任务的反例证词。[回放](dotnet/Formal.Replay.Tests/ViewsFormalVectorTests.cs)穷尽核对 `ViewPhase × ViewAction × Bool` 全部 32 条向量，调用 [ViewLifecycle](../host/Longe.Core/ViewRegistry.cs)。
 - [六辔编排模型](Formal/Liupei.lean)针对工作台 [D-38](../semantics/decisions.md) 与 [R-28 至 R-32](../semantics/workbench/03-rules.md)。十八条性质覆盖仅研究/未接入内核拒绝、假设不入已证事实、五类立法闭集优先序与待补证/闭集外弃权、双路平局不压过成本或排除力、结果未知禁换框与至多一次换框、五项先验退路核验、循名验实裁决优先序及受控起草门禁。[回放](dotnet/Formal.Replay.Tests/LiupeiFormalVectorTests.cs)在 [LiupeiDecisions](../runtime/workbench/Longe.Agent.Core/Liupei/LiupeiDecisions.cs) 上穷尽复验 `liupei-vectors.json` 全部 460 条向量。
@@ -118,3 +119,15 @@
 - 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。
 
 技能库 R-5 的选择失效与一次受理由 `Formal.LibrarySkill` 建模。32 个受理组合和 8 个目录展示组合在工作台的纯判定上回放；接线序号、代次不复用和工作进程文件校验由真实 Host 和后台程序测试核对。
+
+## 工作台回答里的白瓷（R-68）
+
+[GeneratedUi.lean](Formal/GeneratedUi.lean) 枚举提供绘图工具的条件，以及接纳、修正、退回文字和丢弃的分支。两张布尔表各 16 条。[回放](dotnet/Formal.Replay.Tests/GeneratedUiTests.cs) 对照宿主决定。模型不证明组件解析、视觉结果或隔离实现，这些另有协议样例和工作台浏览器场景。
+
+## 交互界面副本（R-104）
+
+[SurfaceCopy.lean](Formal/SurfaceCopy.lean) 对照 [SurfaceCopyPolicy](../host/Longe.Core/SurfaceCopyPolicy.cs)。32 条输入组合覆盖来源有效、用户确认、可写、送到白板和已选目标，具体的回答身份、控件变更、并发修订和写入结果另由集成测试核对。
+
+## 交互界面做成应用（R-111）
+
+[SurfaceApp.lean](Formal/SurfaceApp.lean) 对照 [SurfaceAppPolicy](../host/Longe.Core/SurfaceAppPolicy.cs)。104 条穷举向量覆盖用满 3 次提醒判定（40 条，只读界面、不足 3 次、已忽略或已安装永不提醒）以及机械打包与安装确认判定（64 条，非受信、无效、只读、存储暂停、打包不可用永不打包，未确认永不安装）；实际按钮剔除、签名包构造、试运行与数据持久化另由宿主单测和浏览器集成测试核对。

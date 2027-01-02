@@ -8,6 +8,7 @@ Workbench T-94..T-98 · D-89 · #175 · #177 · #180. Turn check priority table,
 | `TurnCheckDecisions.Classify` | `classify` |
 | `TurnCheckDecisions.VerifySatisfied` | `verifySatisfied` |
 | `TurnCheckDecisions.IsCleanShell` | `isCleanShell` |
+| `TurnCheckDecisions.WorkOrder` | `workOrder` |
 
 方向前提
 
@@ -128,5 +129,37 @@ theorem verifySatisfied_iff
       exitZero = true ∧ wrap = .clean ∧ (hasWrites = false ∨ afterLastWrite = true) := by
   cases hasWrites <;> cases afterLastWrite <;> cases exitZero <;> cases wrap <;>
     simp [verifySatisfied, isCleanShell]
+
+/-- R-27, #419. Before a turn bound to a confirmed frozen plan contract ends, the host sends at most one
+structured work order, and only for a gap in that contract: a frozen verification command that has not yet
+run cleanly after the last write, or a verification that failed after it. A denied approval, a stop, plan mode,
+the step or budget limit, or an unavailable sandbox all mean no work order. -/
+def workOrder (hasActivePlan missingVerify postWriteFailed : Bool) (orders : Nat)
+    (denied stopped planMode exhausted noSandbox : Bool) : Bool :=
+  hasActivePlan && (missingVerify || postWriteFailed) && orders == 0 &&
+    !denied && !stopped && !planMode && !exhausted && !noSandbox
+
+theorem workOrder_at_most_once (p m f : Bool) (orders : Nat) (d s pl e n : Bool) (h : 1 ≤ orders) :
+    workOrder p m f orders d s pl e n = false := by
+  have : orders ≠ 0 := by omega
+  simp [workOrder, this]
+
+theorem no_plan_no_workOrder (m f : Bool) (orders : Nat) (d s pl e n : Bool) :
+    workOrder false m f orders d s pl e n = false := by
+  simp [workOrder]
+
+theorem blocked_no_workOrder (p m f : Bool) (orders : Nat) (d s pl e n : Bool)
+    (h : d = true ∨ s = true ∨ pl = true ∨ e = true ∨ n = true) :
+    workOrder p m f orders d s pl e n = false := by
+  rcases h with h | h | h | h | h <;> subst h <;> simp [workOrder]
+
+theorem workOrder_only_on_contract_gap (p m f : Bool) (orders : Nat) (d s pl e n : Bool)
+    (h : workOrder p m f orders d s pl e n = true) : p = true ∧ (m = true ∨ f = true) := by
+  cases p <;> cases m <;> cases f <;> simp_all [workOrder]
+
+/-- After the one work order, an unmet contract still never reads as neutral on the turn check card. -/
+theorem unmet_after_workOrder_not_neutral (hw oos pwf hpwc acf hac : Bool) :
+    isNeutralOrNone (classify hw oos pwf hpwc true acf hac).2 = false :=
+  missingPlanVerify_never_neutral hw oos pwf hpwc acf hac
 
 end Formal.TurnCheck

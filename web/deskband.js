@@ -1,7 +1,7 @@
 // R-46..R-50, D-101. The desk is for using: open, side by side, add. Versions, stopping, uninstalling, export and
 // connections are in application management.
 // 整条就是一个按钮：点空白处收起或展开。它不读应用页面，只取应用已经保存在本机的内容做预览。
-import { DESK_STYLES, agentMark, paintSample } from './deskart.js'
+import { DESK_STYLES, agentMark, appMark, paintSample } from './deskart.js'
 
 const PACKAGE = 'ai.longe.agent.'
 const AGENTS = {
@@ -153,12 +153,22 @@ export function createDeskband(ctx) {
     if (all.length > 1) b.setAttribute('aria-haspopup','menu')
     return b
   }
-  function agentButton(id,lead) {
-    const b = button(null,() => lead ? ctx.openAgent() : ctx.openAgent(id),'deskAgent')
+  function openAgent(app,id,lead) {
+    if (!app.running) return ctx.detail(app)
+    // D-124. A click on the workbench in the side pane only focuses it.
+    if (id === 'longe' && ctx.showing(app) === 'side') return ctx.openApp(app)
+    return lead ? ctx.openAgent() : ctx.openAgent(id)
+  }
+  function agentButton(app,id,lead) {
+    const b = button(null,() => openAgent(app,id,lead),'deskAgent')
     b.append(agentMark(id))
     // 收着的时候只有管案头的露名字，别的留个标记。
     if (lead) { b.append(node('span',agentName(id)));b.classList.add('lead') }
     b.title = lead ? '打开 '+agentName(id) : '和 '+agentName(id)+' 开一段新会话'
+    if (id === 'longe') {
+      shown(b,b,app,agentName(id))
+      b.oncontextmenu = e => { e.preventDefault();menu(b,agentActions(app,id,lead)) }
+    }
     b.setAttribute('aria-label',b.title)
     return b
   }
@@ -167,6 +177,7 @@ export function createDeskband(ctx) {
     const names = line.querySelector('.deskNames'), left = names?.querySelector('.deskLeft')
     if (!names) return
     left?.remove()
+    names.classList.remove('tight')
     const count = names.querySelector(':scope>.deskTally')
     if (count) for (const el of count.children) { el.hidden = false;if (el.dataset.full) el.textContent = el.dataset.full }
     const all = [...names.querySelectorAll('.deskAgent:not(.lead),.deskName')], gap = names.querySelector('.deskGap')
@@ -189,14 +200,25 @@ export function createDeskband(ctx) {
       if (asks && works) works.hidden = true
       for (const el of count.children) if (el.dataset.short) el.textContent = el.dataset.short
     }
+    // 还放不下，就让管案头的名字末尾省略。
+    names.classList.toggle('tight',names.scrollWidth > names.clientWidth)
   }
-  // 已经在主区或辅助栏里的，在案头上标出来。
-  function shown(b,holder,app) {
+  // 已经在主区或并排栏里的，在案头上标出来。
+  function shown(b,holder,app,name=app.name) {
     const at = ctx.showing(app)
     if (at === 'main') b.setAttribute('aria-current','page')
     if (at !== 'side') return
-    b.title = app.name+'，在辅助栏'
+    b.title = name+'，在并排栏'
     holder.append(icon('beside'))
+  }
+  const sideAction = app => ['并排打开',() => ctx.openApp(app,true),{ disabled:!app.running || !!ctx.showing(app) }]
+  function appActions(app) {
+    return [
+      ['打开',() => ctx.openApp(app)],
+      sideAction(app),
+      ['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }],
+      null,['管理…',() => ctx.detail(app)]
+    ]
   }
   function appButton(app,at) {
     const b = button(null,() => ctx.openApp(app),'deskName')
@@ -206,6 +228,8 @@ export function createDeskband(ctx) {
     else b.title = '打开'+app.name
     shown(b,b,app)
     b.setAttribute('aria-label',b.title)
+    // D-124. Collapsed desk strip also supports right-click side-by-side opening.
+    b.oncontextmenu = e => { e.preventDefault();menu(b,appActions(app)) }
     return b
   }
 
@@ -237,9 +261,20 @@ export function createDeskband(ctx) {
       draw(true)
     } catch { /* 没有内容可看，磁贴照常能打开。 */ }
   }
-  // 釉器按摆放的次序取色，相邻两件不会同色。英文或数字首字改走无衬线（DESIGN.md）。
+  // 釉器按摆放的次序取色，相邻两件不会同色；随附应用使用清琉双墨专属图标（临水直接落水线，釉色托轻瓷底）。
   function vessel(holder,app,at) {
-    if (style !== 'glaze') return
+    const art = appMark(app.id)
+    if (style !== 'glaze') {
+      if (art) holder.append(art)
+      return
+    }
+    if (art) {
+      const mark = node('i',null,'deskGlyph hasMark')
+      mark.setAttribute('aria-hidden','true')
+      mark.append(art)
+      holder.append(mark)
+      return
+    }
     const ch = [...(app.name || '').trim()][0] || '应'
     const mark = node('i',ch,'deskGlyph')
     mark.dataset.tint = String(at%6)
@@ -261,13 +296,7 @@ export function createDeskband(ctx) {
     b.title = '打开'+app.name
     shown(b,title,app)
     b.setAttribute('aria-label',b.title)
-    const more = button(null,() => menu(more,[
-      ['打开',() => ctx.openApp(app)],
-      ['并排打开',() => ctx.openApp(app,true),{ disabled:!app.running || !!ctx.showing(app) }],
-      ['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }],
-      null,
-      ['管理…',() => ctx.detail(app)]
-    ]),'icon deskMore')
+    const more = button(null,() => menu(more,appActions(app)),'icon deskMore')
     more.append(icon('more'))
     more.title = app.name+'的操作'
     more.setAttribute('aria-label',more.title)
@@ -323,6 +352,17 @@ export function createDeskband(ctx) {
     box.append(go,no)
     return box
   }
+  function agentActions(app,id,first) {
+    const disabled = !app.running
+    return [
+      ['开一段新会话',() => ctx.openAgent(id),{ disabled }],
+      ...(id === 'longe' ? [sideAction(app)] : []),
+      first ? ['换一位来管案头',() => chooseSteward()] : ['请它来管案头',() => handOver(id),{ disabled }],
+      ...(id === 'longe' ? [] : [['看它的名片',() => ctx.openApp(app),{ disabled }],['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }]]),
+      ['装一个 Agent',() => addAgent().catch(report)],
+      null,['管理…',() => ctx.detail(app)]
+    ]
+  }
   // 所有 Agent 在同一张卡片里，一位一行。点名字就去找它，其余的事在这一行的「更多」里。
   function crew() {
     const card = node('ul',null,'deskCrew'), rows = roster(), lead = seated()
@@ -330,19 +370,15 @@ export function createDeskband(ctx) {
     for (const { app,id } of rows) {
       const name = AGENTS[id].label, first = id === lead, on = app.running
       const missing = shelf?.find(s => s.agent === id)?.ready === false
-      const item = node('li',null,'crewRow'), b = button(null,() => !on ? ctx.detail(app) : first ? ctx.openAgent() : ctx.openAgent(id),'crewOpen')
+      const item = node('li',null,'crewRow'), b = button(null,() => openAgent(app,id,first),'crewOpen')
       b.append(agentMark(id),node('span',name,'truncate'))
       if (first) item.classList.add('lead')
       if (!on || missing) item.classList.add('away')
       b.title = !on ? name+'，已停用' : missing ? name+'，本机还没装它的程序' :
         first ? '打开 '+name+(rows.length > 1 ? '，它管着案头' : '') : '和 '+name+' 开一段新会话'
+      if (id === 'longe') shown(b,b,app,name)
       b.setAttribute('aria-label',b.title)
-      const more = button(null,() => menu(more,[
-        ['开一段新会话',() => ctx.openAgent(id),{ disabled:!on }],
-        first ? ['换一位来管案头',() => chooseSteward()] : ['请它来管案头',() => handOver(id),{ disabled:!on }],
-        ...(id === 'longe' ? [] : [['看它的名片',() => ctx.openApp(app),{ disabled:!on }],['拆开看看',() => takeApart(app).catch(report),{ disabled:!whole(app) }]]),
-        ['装一个 Agent',() => addAgent().catch(report)],
-        null,['管理…',() => ctx.detail(app)]]),'icon deskMore')
+      const more = button(null,() => menu(more,agentActions(app,id,first)),'icon deskMore')
       more.append(icon('more'))
       more.title = name+'的操作'
       more.setAttribute('aria-label',more.title)
@@ -368,7 +404,7 @@ export function createDeskband(ctx) {
       if (foundHabit) names.append(hint(foundHabit))
     } else {
       const group = node('span',null,'deskAgents')
-      for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(each,each === id))
+      for (const { id:each,app } of roster()) if (app.running || each === id) group.append(agentButton(app,each,each === id))
       if (group.childElementCount) names.append(group)
       const count = tally(null,true)
       if (count) names.append(count)
@@ -385,7 +421,13 @@ export function createDeskband(ctx) {
     place.setAttribute('aria-haspopup','dialog')
     place.setAttribute('aria-controls','deskStyles')
     place.setAttribute('aria-expanded',String(panel.matches(':popover-open')))
-    line.replaceChildren(names,place)
+    const kept = button(null,ctx.openKept,'icon deskKept')
+    kept.id = 'keptSurfaces'
+    kept.append(icon('surface'),node('span','留着的界面'))
+    kept.title = '留着的界面'
+    kept.setAttribute('aria-label',kept.title)
+    kept.setAttribute('aria-haspopup','dialog')
+    line.replaceChildren(names,kept,place)
     fit()
     const list = node('ul',null,'deskTiles')
     list.append(...apps.map(tile))
@@ -534,14 +576,8 @@ export function createDeskband(ctx) {
       throw error
     }
   }
-  // R-49. Packing here needs developer mode. The owner closed it, so say that first and leave the choice to them.
-  const modeClosed = () => {
-    if (ctx.packable()) return []
-    const row = node('div',null,'shelfClosed')
-    row.append(node('p','开发者模式关着。随带的应用要在这台电脑上打包，先打开它才能装。','deskNote'),
-      button('打开开发者模式',() => { close();ctx.openMode() },'secondary'))
-    return [row]
-  }
+  // R-49, R-61. A read-only profile cannot sign an application.
+  const packingNotice = () => ctx.packable() ? [] : [node('p','现在无法在本机打包，请在应用管理里查看原因。','deskNote')]
   const installed = item => present().find(a => a.id === item.packageId)
   function shelfRow(item,epoch) {
     const row = node('div',null,'shelfRow'), text = node('div'), had = installed(item)
@@ -564,14 +600,14 @@ export function createDeskband(ctx) {
       button('从文件添加',() => { close();ctx.choose() },'secondary'),
       ...(ctx.packable() ? [button('从文件夹打包',() => { close();ctx.pack() },'secondary')] : []))
     const rows = (title,list) => list.length ? [node('h3',title),...list.map(item => shelfRow(item,epoch))] : []
-    modal('添加应用',[own,...modeClosed(),...rows('Longe 随带的应用',items.filter(i => !i.agent)),...rows('Agent',items.filter(i => i.agent)),
-      node('p','装上的都能拆开看、照自己的意思改。Longe 只收开源的应用。','deskNote')],[])
+    modal('添加应用',[own,...packingNotice(),...rows('Longe 随带的应用',items.filter(i => !i.agent)),...rows('Agent',items.filter(i => i.agent)),
+      node('p','装上的应用都能拆开看。只含清单和一个页面的本机应用，还可以自己改。','deskNote')],[])
   }
   async function addAgent() {
     const epoch = ++dialogEpoch
     const items = (await readShelf(true)).filter(i => i.agent)
     if (epoch !== dialogEpoch) return
-    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...modeClosed(),...items.map(item => shelfRow(item,epoch)),
+    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...packingNotice(),...items.map(item => shelfRow(item,epoch)),
       node('p','Claude Code 本体不是开源软件，这里开源的是它的外壳。','deskNote')],[button('谁来管案头',() => chooseSteward(),'secondary')])
   }
 
@@ -629,22 +665,26 @@ export function createDeskband(ctx) {
       save.disabled = true
       problem.hidden = true
       try {
-        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version })
+        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version,digest:source.digest })
         if (epoch !== dialogEpoch || !document.getElementById('modal').open) return
         close()
         ctx.review(packed.preview,packed.package,'你改过的「'+source.name+'」')
       } catch (e) {
         if (epoch !== dialogEpoch) return
-        problem.textContent = e.message
+        problem.textContent = e.code === 'STALE' ? '这款应用已被改动。请先复制你的修改，再重新拆开。' : e.message
         problem.hidden = false
-        save.disabled = false
+        save.disabled = e.code === 'STALE'
+        problem.scrollIntoView({ block:'nearest' })
       }
     },'primary')
-    const whyReadOnly = !source.own ? '这一份不是在这台电脑上打的包，先只能看。' :
-      !ctx.packable() ? '开发者模式关着，先只能看。打开它以后就能改。' :
+    // R-48, R-77. Show exactly the destinations declared in the same verified source we display.
+    const destinations = JSON.parse(source.manifest).network || []
+    const whyReadOnly = !source.own ? '只有本机打包、只含清单和一个页面的应用可以改。' :
+      !ctx.packable() ? '现在无法在本机打包，只能查看源码。' :
       '这款应用现在没有启用，先只能看。在应用管理里启用它以后就能改。'
     modal('拆开「'+source.name+'」',[label,node('p',source.entry+'，第 '+source.version+' 版','deskNote'),text,manifest,
-      node('p','它不联网：Longe 现在不让应用自己上网，所以这里没有外部请求可看。','deskNote'),
+      ...(destinations.length ? [node('h3','联网目的地'),ctx.networkList(destinations)] :
+        [node('p','清单没有声明联网目的地。','deskNote')]),
       ...(mine ? [] : [node('p',whyReadOnly,'deskNote')]),problem],
     [button('合上',close,'secondary'),...(mine ? [save] : [])])
     document.getElementById('modal').classList.add('apart')

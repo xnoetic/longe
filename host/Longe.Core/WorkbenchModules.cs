@@ -83,8 +83,8 @@ public static class WorkbenchModuleRules
     public static bool IsReplaceable(string interfaceName) =>
         interfaceName is ModelsInterface or UsageInterface;
 
-    // R-91. Always refuses terminal takeover before confirmation regardless of developer mode or signer.
-    public static string AdmitTakeover(WorkbenchModuleKind kind, bool supersedes, bool devMode, bool bundled) =>
+    // R-91. Always refuses terminal takeover before confirmation regardless of signer.
+    public static string AdmitTakeover(WorkbenchModuleKind kind, bool supersedes, bool bundled) =>
         supersedes && !IsReplaceable(kind) ? "TERMINAL_TAKEOVER_FORBIDDEN" : "OK";
 
     // R-90. Current answering provider: built-in when there is no consent or the taker is disabled/repair/removed.

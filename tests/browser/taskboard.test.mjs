@@ -235,14 +235,20 @@ test('TaskBoard four-column dispatch, fenced [Board context], 4s debounce review
 
   // Re-open board, test rework review -> doing and human done.
   // CR-24. Another card changing while this window still shows the older board must not refuse the move.
-  // Polling is held from the moment the opening refresh has finished until the card has been dropped.
-  await desk.locator('body').evaluate(() => {
-    window.realInterval = window.setInterval
-    window.setInterval = () => { window.boardOpened = true; return 0 }
+  // Both polling and the workbench's session list can refresh this window. Let the opening read
+  // finish, then hold only background reads until drop submits the stale revision (CA-37).
+  const updates = await desk.locator('body').evaluateHandle(() => {
+    const refresh = tbRefresh, opened = Promise.withResolvers(), resume = Promise.withResolvers()
+    tbRefresh = async quiet => {
+      if (quiet) await resume.promise
+      await refresh(quiet)
+      if (!quiet) opened.resolve()
+    }
+    return { opened: opened.promise, release() { tbRefresh = refresh; resume.resolve() } }
   })
   await desk.locator('#openTaskBoard').click()
   await desk.locator('#taskBoardDialog[open]').waitFor()
-  while (!await desk.locator('body').evaluate(() => window.boardOpened)) await page.waitForTimeout(20)
+  await updates.evaluate(gate => gate.opened)
   await second.locator('#tbAddFold > summary').click()
   await second.locator('#tbNewTitle').fill('另一窗口新建')
   await second.locator('#tbAddSubmit').click()
@@ -255,10 +261,8 @@ test('TaskBoard four-column dispatch, fenced [Board context], 4s debounce review
   await doing.dispatchEvent('dragover', { dataTransfer })
   await doing.dispatchEvent('drop', { dataTransfer })
   await dataTransfer.dispose()
-  await desk.locator('body').evaluate(() => {
-    window.setInterval = window.realInterval
-    tbPollTimer = setInterval(() => tbRefresh(true), 2000)
-  })
+  await updates.evaluate(gate => gate.release())
+  await updates.dispose()
   await desk.locator('.tbCol[data-column="doing"] .tbCardTitle', { hasText: '实现登录校验' }).waitFor()
   await otherCard('doing').waitFor()
   await button(otherCard('doing'), '标记完成').click()
