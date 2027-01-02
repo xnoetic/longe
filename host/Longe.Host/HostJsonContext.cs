@@ -455,6 +455,16 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(KnownHostsListReply))]
 [JsonSerializable(typeof(RemoteClientPairInput))]
 [JsonSerializable(typeof(RemoteClientAddressUpdateInput))]
+[JsonSerializable(typeof(Longe.Agent.SubanAgentDescriptor))]
+[JsonSerializable(typeof(Longe.Agent.SubanAgentDescriptor[]))]
+[JsonSerializable(typeof(SubanRecentAgentEntry))]
+[JsonSerializable(typeof(SubanRecentAgentEntry[]))]
+[JsonSerializable(typeof(SubanAgentCacheState))]
+[JsonSerializable(typeof(SubanAgentsStateResponse))]
+[JsonSerializable(typeof(SubanAgentPreferenceInput))]
+[JsonSerializable(typeof(NoteSubanTypesetInput))]
+[JsonSerializable(typeof(PersistedNoteSubanPayload))]
+[JsonSerializable(typeof(NoteSubanTypesetResponse))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

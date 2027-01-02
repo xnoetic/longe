@@ -359,6 +359,20 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   await shot(sessionPop, 'detached-session-dark')
   await sessionPop.locator('#detachedTheme').click()
 
+  // D-142. A session window has no Host sidebar. The trace opens as a drawer beside the conversation.
+  const inDrawer = () => sessionDesk.locator('#trace').evaluate(el => el.contains(document.activeElement))
+  await sessionDesk.locator('#input').focus()
+  await sessionDesk.locator('body').evaluate(() => window.showView('trace'))
+  await sessionDesk.locator('#evidence .turnStart').first().waitFor()
+  assert.equal(await sessionDesk.locator('#reading').isVisible(), true)
+  assert.equal(await inDrawer(), true)
+  await sessionDesk.locator('#evidence .turnStart').first().click()
+  await sessionDesk.locator('#evidence tr').nth(1).click({ trial: true })
+  await shot(sessionPop, 'detached-trace')
+  await sessionDesk.locator('#closeTraceDrawer').click()
+  await sessionDesk.locator('#trace').waitFor({ state: 'hidden' })
+  assert.equal(await sessionDesk.locator('#input').evaluate(el => el === document.activeElement), true)
+
   // Close the detached session view: task in main window MUST still be waiting (not stopped!).
   const sessionClosed = sessionPop.waitForEvent('close')
   await sessionPop.locator('#closeView').click()
