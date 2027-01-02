@@ -514,3 +514,27 @@ Host 落盘已配对设备（设备名、公钥指纹、配对代次、最近活
 ### S-118 只读界面永不提醒且打包不越权
 
 用户将一张只能看的界面（如上个月的花销统计图，无任何可拖、可勾、可填控件）留在案头，从案头打开满 3 次及以上，不出现「做成应用」提醒，也不提供打包入口。未确认安装、界面无效、存储暂停、本机打包不可用，或来自应用页、模型、外部执行者与远程连接的请求一律无法打包或安装。
+
+## F-29 个人远程守护进程与直连工作台
+里程碑：M18
+依赖：F-17
+
+### S-112 独立远程端口监听、回环零退化与双口隔离
+
+远程主机默认关闭远程守护端口。主人通过本机受信界面或主机 CLI 显式开启独立监听端口（默认 `17311`，HTTPS + WSS 共端口，TLS ≥ 1.2 且仅允许 ECDHE + AEAD）。开启前后，`LocalServer`（`127.0.0.1:17310`）仍只绑定回环并对非回环 `Host`、`RemoteIpAddress` 与非法 `Origin` 100% 返回 `403 INVALID_TARGET`；远程端口使用独立 Kestrel 管道与封闭路由表 `/remote/v1/*`，物理不挂载 `/api/ticket`、`/api/terminal/*`、`/api/developer/*`、`/api/picker`、`/api/accounts/*` 等本地管理路由。使用 `--behind-tls-proxy --public-url` 时强制仅限回环监听；`longe daemon disable` 优雅排空监听但保留已配对设备，`longe daemon disconnect-all` 经确认后吊销全部设备。
+
+### S-113 256-bit 一次性配对防抢占、重发幂等与可选二次确认
+
+主机生成 10 分钟有效的单一活跃 256-bit 配对槽位，配对码仅放 `#pair=` 片段（Query 含 `pair=` 直接返 `400 PAIR_QUERY_FORBIDDEN`），且预绑定设备角色、项目范围、档位上限与 TLS 模式（`0.0.0.0` 不可写入配对链接）。不知道配对码的客户端洪泛 `hello` 因 `helloMac` 不符仅受限流，不占槽位也不计失败次数；持码握手后连续 3 次校验失败或超时即失败关闭并清零内存配对码。设备落盘成功后槽位才转 `Completed`；响应丢失时原样重发同一 `finish` 返回同一 `deviceId` 且不新建重复设备、不直接发会话令牌。附加 `--confirm` 时握手停在 `AwaitingConfirm`，等主机当面确认设备名与指纹后落盘。
+
+### S-114 P-256 挑战重连、改角色不停配、连入提示与即时吊销及失窃处理
+
+已配对设备通过 `auth/challenge`（返回当前 `sessionGen` 与主机签名）与 `auth/verify`（单次原子核销挑战、验设备签名与 `tlsBinding`）换取 15 分钟纯内存 `Bearer` 会话（零 Cookie），活跃期自动无感续期。新设备完成配对与连入时，本机界面不阻塞地提示设备名、角色与上限并附「吊销」（新配对与放宽上限另通知其他在线 `operator`）。主机修改角色、上限或允许项目时递增 `generation`，旧会话立即返回 `401 REMOTE_SESSION_STALE`，设备无需重配即可按新代次重登。吊销单台设备在服务端 `<100ms` 内切断其旧代次连接并留墓碑返回 `403 REMOTE_DEVICE_REVOKED`，其余设备不受影响；吊销上限曾为 `full` 的设备时列出其后配对的所有设备供一并吊销，并支持「按失窃处理」（吊销全量设备、作废 CLI 管理凭据、更换主机身份、提示更换模型密钥并明示无法清除已植入程序）。
+
+### S-115 主机 CLI 管理身份、沙箱拒读前置门禁与无头 Linux 常驻
+
+在无 `zenity`、无 `secret-tool`/D-Bus 的无头 Linux 服务器上，主人用独立 CLI 管理身份（非普通 `lg`）完成信封金库初始化、关闭回显 `stdin` 录密钥、`longe project add` 授权项目、开启守护与生成配对链接；高危动词须本机交互终端输入确认。启用无头金库与 CLI 管理前，D-115 命令沙箱必须通过拒读主密钥、`vault-v1/`、`owner.key` 与 `$CREDENTIALS_DIRECTORY` 及沙箱内运行 `longe daemon pair/enable` 全部失败的反例。`./lg doctor` 与 `longe daemon enable` 在 Linux 上检测 `systemd --user` `Linger` 状态；`longe update` 升级前列出在途任务请确认，重启后保留主机身份、金库与已配对设备账本。
+
+### S-116 客户端钉扎直连、公信 HTTPS 与浏览器自签证书三路径接入
+
+随身电脑在本地 Longe（或 `longe connect`）经路径 A 客户端桥直连纯 `IP:Port` 自签守护实例：桥接路由仅认 `X-Longe-Client: ui` 且只连已配对主机，设备私钥与 `sessionToken` 不出本机宿主，浏览器零自签警告；若远程主机身份公钥变更，立即硬阻断报 `HOST_IDENTITY_MISMATCH`。配置公信 HTTPS 时，浏览器按路径 B 使用 `extractable: false` WebCrypto 密钥配对并立即擦除地址栏 `#pair=`。无公信证书且无客户端时，浏览器可按路径 C 跳过自签证书警告接入（主机不发 HSTS、仅接公布源、页面直说冒充风险、新设备默认 `maxMode=ask`，WebSocket 不通自动换用 `/remote/v1/events` HTTPS 事件流）。

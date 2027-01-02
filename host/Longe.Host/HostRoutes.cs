@@ -27,6 +27,8 @@ internal static class HostRoutes
         RemoteTunnelService remoteTunnel,
         Team.TeamWorkspace teams,
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
+        RemoteDaemonService? remoteDaemon = null,
+        RemoteClientBridge? remoteBridge = null,
         CalendarVibeService? calendarVibe = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
@@ -42,6 +44,10 @@ internal static class HostRoutes
         SurfaceRoutes.Map(app,center,cleaner.Home,health,borrowDesk);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
+        if (remoteDaemon is not null)
+            RemoteDaemonRoutes.Map(app, remoteDaemon, borrowDesk, cleaner.Home);
+        if (remoteBridge is not null)
+            RemoteClientBridgeRoutes.Map(app, remoteBridge);
         CalendarVibeRoutes.Map(app, calendarVibe ?? new CalendarVibeService(
             cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>

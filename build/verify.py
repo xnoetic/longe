@@ -321,6 +321,7 @@ def formal():
                                 ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
+                                ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
@@ -577,7 +578,9 @@ def browser():
              "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
              "tests/browser/connection.test.mjs",*workbench_files],
             # D-59. Parallel profiles must not inherit one fixed port from the developer shell.
-            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=1800)
+            # Most tests have their own deadlines. The suite-wide hang guard also has to accommodate
+            # 77 tests taking over 30 minutes when other local verifications are running.
+            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=3600)
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         log = output("browser.xml").read_text()
@@ -786,6 +789,13 @@ def browser():
     run(["python3","-B","build/check-results.py","remote-access.xml"])
     if len(list(ET.parse(output("remote-access.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing remote access UI checks")
+    # Host F-29 / R-105..R-110, Workbench R-73..R-76 (M18, #429, #430). Direct remote workbench against a real Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "remote-daemon.xml"),"tests/browser/remote-daemon-browser.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","remote-daemon.xml"])
+    if len(list(ET.parse(output("remote-daemon.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing direct remote workbench checks")
     # Host F-18 / S-73..S-75 / R-77..R-81 (M15 #330). App network allowlist, window.Longe.request, preview/detail/reconfirm.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],

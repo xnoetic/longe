@@ -38,6 +38,7 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job);
+                    job.Visible.Clear();
                     // R-43. Words alone are a delivery: the program writes the basis and the badge.
                     Deliver(job,reply.Text,"");
                 }

@@ -27,12 +27,8 @@ internal sealed class TeamMemberCredentialStore
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 
-    internal static IDeviceSecret CreatePlatformSecret(string partition)
-    {
-        if (OperatingSystem.IsLinux())
-            return new LinuxSecretService(partition, ServiceName, LinuxLabel, MaxStoredBytes);
-        return new DeviceKeychain(partition, ServiceName, MaxStoredBytes);
-    }
+    internal static IDeviceSecret CreatePlatformSecret(string partition) =>
+        DeviceSecretFactory.Create(partition, ServiceName, LinuxLabel, MaxStoredBytes);
 
     internal bool Available(string origin, string teamHostId, string memberId) =>
         factory(PartitionFor(origin, teamHostId, memberId)).Available;

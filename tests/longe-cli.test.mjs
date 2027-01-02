@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import {
   DEFAULT_PORT,
   LongeError,
@@ -22,6 +22,18 @@ import {
   PROFILE_MARKER_CONTENT,
   resolveToolPaths,
 } from '../tools/longe/config.mjs'
+import { checkSystemdLinger } from '../tools/longe/service.mjs'
+import {
+  confirmInFlightBeforeUpdate,
+  initHeadlessVault,
+  renderTextQr,
+  runConnectCommand,
+  runDaemonCommand,
+  runHostManageCommand,
+  runHostsCommand,
+  runModelCommand,
+  runProjectCommand,
+} from '../tools/longe/daemon-cli.mjs'
 import {
   backupProfile,
   cleanProfile,
@@ -36,6 +48,8 @@ import {
   renderSystemdUnit,
 } from '../tools/longe/service.mjs'
 import { pruneOldReleases, rollbackRelease, switchRelease } from '../tools/longe/builder.mjs'
+import { connectCliAdmin } from '../tools/longe/host-client.mjs'
+import { qrMatrix } from '../tools/longe/qr.mjs'
 import { parseCliArgs, resolveIncompatibility } from '../tools/longe/cli.mjs'
 
 function makeValidProfile(dir) {
@@ -372,4 +386,308 @@ test('D-120. Interactive incompatibility resolver enforces explicit choice and d
     write,
   })
   assert.equal(explicitKeep.action, 'keep')
+})
+
+test('M18 #428: headless init, high-risk CLI confirmations, no-echo model key, project guards, linger hint & in-flight update guard', async () => {
+  const { homedir } = await import('node:os')
+  const base = mkdtempSync(join(homedir(), '.cache', 'longe-cli-m18-'))
+  try {
+    const profileHome = join(base, 'profile')
+    mkdirSync(profileHome, { recursive: true })
+    const keyPath = join(base, 'keys', 'master.key')
+
+    // 1. Refuse temp directory master key & missing systemd credential (no silent fallback)
+    assert.throws(
+      () => initHeadlessVault({ profileHome, masterKeyPath: '/tmp/evil-master.key' }),
+      err => err instanceof LongeError && err.code === 'BAD_INPUT',
+    )
+    assert.throws(
+      () => initHeadlessVault({ profileHome, useSystemdCredential: true, env: {} }),
+      err => err instanceof LongeError && err.code === 'NO_KEYCHAIN',
+    )
+
+    // 2. Valid init writes 0600 master.key, headless-config.json & cli-admin.key
+    const initialized = initHeadlessVault({ profileHome, masterKeyPath: keyPath, env: {} })
+    assert.equal(initialized.config.enabled, true)
+    assert.ok(existsSync(keyPath))
+    assert.ok(existsSync(initialized.cliAdminPath))
+
+    // 3. High-risk daemon commands require interactive confirmation (rejected in non-TTY)
+    const calls = []
+    const fakeConnect = async () => ({
+      api: async (path, body) => {
+        calls.push({ path, body })
+        if (path === '/api/daemon/enable') return { enabled: true, boundPort: 17311, listenerState: 'Listening' }
+        if (path === '/api/daemon/pair') {
+          return {
+            codeBase32: 'ABCD-1234',
+            hfp: 'a'.repeat(64),
+            uri: 'longe://pair#pair=ABCD',
+            browserUri: 'https://192.168.1.10:17311/#pair=ABCD',
+            riskWarning: '自签风险警告：仅限可信局域网使用',
+          }
+        }
+        if (path === '/api/daemon') {
+          return {
+            enabled: true,
+            listenerState: 'Listening',
+            devices: [],
+            activeSessions: [{ deviceId: 'dev-1', deviceName: 'Phone', role: 'operator' }],
+          }
+        }
+        return { ok: true, workspaceId: 'ws-1', name: 'proj-ok' }
+      },
+    })
+
+    await assert.rejects(
+      () => runDaemonCommand('enable', [], {}, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => runDaemonCommand('pair', [], { role: 'operator' }, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => runDaemonCommand('revoke', ['dev-1'], { compromised: true }, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => runDaemonCommand('disconnect-all', [], {}, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+
+    // Interactive confirmation succeeds and --browser outputs risk warning + text QR
+    let pairOut = ''
+    await runDaemonCommand('pair', [], { role: 'operator', browser: true }, {
+      profileHome,
+      connect: fakeConnect,
+      isTTY: true,
+      ask: async () => 'yes',
+      write: s => { pairOut += s },
+      writeErr: () => {},
+    })
+    assert.match(pairOut, /自签风险警告/)
+    assert.match(pairOut, /https:\/\/192\.168\.1\.10:17311\/#pair=ABCD/)
+    assert.ok(renderTextQr('https://example.com').includes('█'))
+
+    // 4. Model set-key strictly forbids CLI plaintext args & echoes zero plaintext
+    await assert.rejects(
+      () => runModelCommand('set-key', ['openai', 'sk-leaked-arg'], {}, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'USAGE',
+    )
+    await assert.rejects(
+      () => runModelCommand('set-key', ['openai'], { key: 'sk-leaked-flag' }, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'USAGE',
+    )
+    let modelOut = ''
+    await runModelCommand('set-key', ['openai'], { stdin: true }, {
+      profileHome,
+      connect: fakeConnect,
+      readKey: async () => 'sk-super-secret-value-999',
+      write: s => { modelOut += s },
+    })
+    assert.ok(!modelOut.includes('sk-super-secret-value-999'))
+
+    // 5. Project add rejects /etc and symlinks
+    const realProj = join(base, 'real-proj')
+    mkdirSync(realProj, { recursive: true })
+    const symProj = join(base, 'sym-proj')
+    symlinkSync(realProj, symProj)
+    await assert.rejects(
+      () => runProjectCommand('add', ['/etc'], {}, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'DENIED',
+    )
+    await assert.rejects(
+      () => runProjectCommand('add', [symProj], {}, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'BAD_INPUT',
+    )
+
+    // 6. Linux systemd Linger detection hints manual sudo command without ever invoking sudo
+    const invoked = []
+    const lingerNo = checkSystemdLinger({
+      user: 'alice',
+      platform: 'linux',
+      run: (cmd, args) => { invoked.push([cmd, args]); return { status: 0, stdout: 'no\n' } },
+    })
+    assert.equal(lingerNo.supported, true)
+    assert.equal(lingerNo.enabled, false)
+    assert.match(lingerNo.hint, /sudo loginctl enable-linger alice/)
+    assert.ok(invoked.every(([cmd]) => cmd !== 'sudo'))
+
+    // 7. In-flight remote sessions block non-interactive update restart and pass when confirmed
+    await assert.rejects(
+      () => confirmInFlightBeforeUpdate({ profileHome, connect: fakeConnect, isTTY: false, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    const updOk = await confirmInFlightBeforeUpdate({
+      profileHome,
+      connect: fakeConnect,
+      isTTY: true,
+      ask: async () => 'yes',
+      write: () => {},
+    })
+    assert.equal(updOk.proceed, true)
+    assert.equal(updOk.activeSessions, 1)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('M18 (#429): client CLI connect / hosts / host remove / host set-address flows', async () => {
+  const hosts = []
+  const calls = []
+  const fakeConnect = async () => ({
+    api: async (path, body) => {
+      calls.push([path, body])
+      if (path === '/api/remote-bridge/pair') {
+        const added = {
+          hostId: 'host-devpc-1',
+          hostName: 'DevPC',
+          address: 'https://192.168.1.20:17311',
+          tlsMode: 'pinned',
+          hfp: 'a'.repeat(64),
+          role: 'operator',
+          maxMode: 'ask',
+          connectionState: 'connected',
+        }
+        hosts.push(added)
+        return added
+      }
+      if (path === '/api/remote-bridge/hosts') return { hosts }
+      if (path === '/api/remote-bridge/hosts/host-devpc-1/address') {
+        hosts[0].address = 'https://' + body.address.replace(/^https?:\/\//, '')
+        return hosts[0]
+      }
+      if (path === '/api/remote-bridge/hosts/host-devpc-1/remove') {
+        hosts.length = 0
+        return { ok: true }
+      }
+      return { ok: true }
+    },
+  })
+
+  let out = ''
+  const added = await runConnectCommand(
+    ['longe://pair?addr=192.168.1.20:17311&tls=pinned&hfp=' + 'a'.repeat(64) + '#pair=ABCDEF'],
+    { 'no-open': true },
+    { profileHome: '/tmp/unused', connect: fakeConnect, write: s => { out += s }, writeErr: () => {} },
+  )
+  assert.equal(added.hostName, 'DevPC')
+  assert.match(out, /已配对并保存远程主机：DevPC/)
+
+  let listOut = ''
+  const listed = await runHostsCommand({}, { profileHome: '/tmp/unused', connect: fakeConnect, write: s => { listOut += s } })
+  assert.equal(listed.length, 1)
+  assert.match(listOut, /DevPC/)
+
+  let addrOut = ''
+  const updated = await runHostManageCommand('set-address', ['DevPC', '10.0.0.9:17311'], {}, {
+    profileHome: '/tmp/unused',
+    connect: fakeConnect,
+    write: s => { addrOut += s },
+  })
+  assert.equal(updated.address, 'https://10.0.0.9:17311')
+  assert.match(addrOut, /无需重新配对/)
+
+  let openedUi = false
+  const found = await runConnectCommand(['DevPC'], {}, {
+    profileHome: '/tmp/unused',
+    connect: fakeConnect,
+    openUi: async () => { openedUi = true },
+    write: () => {},
+    writeErr: () => {},
+  })
+  assert.equal(found.hostId, 'host-devpc-1')
+  assert.equal(openedUi, true)
+
+  let rmOut = ''
+  await runHostManageCommand('remove', ['DevPC'], {}, {
+    profileHome: '/tmp/unused',
+    connect: fakeConnect,
+    write: s => { rmOut += s },
+  })
+  assert.equal(hosts.length, 0)
+  assert.match(rmOut, /已移除远程主机/)
+})
+
+test('M18 (#428): the CLI sends cli-admin.key only to a process that proves it holds the same key', async () => {
+  const key = 'ab'.repeat(32)
+  const instance = 'cd'.repeat(16)
+  const record = JSON.stringify({ url: 'http://127.0.0.1:17310', port: 17310, instance })
+  const read = path => String(path).endsWith('cli-admin.key') ? key + '\n' : record
+  const connectWith = async prove => {
+    const sent = []
+    const send = async (_origin, path, opts = {}) => {
+      sent.push(JSON.stringify(opts.headers || {}))
+      if (path === '/health/live') return { ok: true, instance, ...prove(opts.headers['X-Longe-Challenge']) }
+      return { ok: true }
+    }
+    try {
+      const client = await connectCliAdmin('/profile', { read, send })
+      await client.api('/api/daemon')
+      return { sent }
+    } catch (error) {
+      return { sent, error }
+    }
+  }
+  const proofOf = secret => nonce => ({ proof: createHmac('sha256', secret).update(`cli-admin:${nonce}:${instance}`).digest('hex') })
+
+  const real = await connectWith(proofOf(key))
+  assert.equal(real.error, undefined)
+  assert.ok(real.sent.at(-1).includes(key))
+  for (const [prove, code] of [
+    [() => ({}), 'UNAUTHORIZED'],
+    [() => ({ proof: 'not-hex' }), 'INVALID_TARGET'],
+    [proofOf('ef'.repeat(32)), 'INVALID_TARGET'],
+  ]) {
+    const fake = await connectWith(prove)
+    assert.equal(fake.error?.code, code)
+    assert.equal(fake.sent.length, 1)
+    assert.ok(!fake.sent[0].includes(key), 'the key must not reach an unproven process')
+  }
+})
+
+test('M18 (#428): widening a device and admitting a waiting device both stop for the owner', async () => {
+  const calls = []
+  const waiting = { pairingId: 'p1', pendingDeviceName: 'Phone', pendingDeviceFingerprint: 'ff00', role: 'operator', maxMode: 'ask' }
+  const connect = async () => ({
+    api: async (path, body) => {
+      calls.push([path, body])
+      if (path === '/api/daemon') return { pendingPairing: waiting }
+      if (path.endsWith('/update') && !body.confirmed) throw new LongeError('DENIED', '需要确认')
+      return { ok: true }
+    },
+  })
+  const run = (command, args, opts, answer) => runDaemonCommand(command, args, opts, {
+    profileHome: '/profile', connect, isTTY: true, ask: async () => answer, write: () => {}, writeErr: () => {},
+  })
+
+  // "ask" looks harmless, yet it widens a device now held at less. Only the Host knows, and its refusal asks the owner.
+  await assert.rejects(() => run('set-device', ['dev-1'], { 'max-mode': 'ask' }, 'no'))
+  assert.deepEqual(calls.map(c => c[1].confirmed), [false])
+  calls.length = 0
+  await run('set-device', ['dev-1'], { 'max-mode': 'ask' }, 'yes')
+  assert.deepEqual(calls.map(c => c[1].confirmed), [false, true])
+
+  calls.length = 0
+  await assert.rejects(() => run('confirm', ['p1'], {}, 'no'))
+  await assert.rejects(() => run('confirm', ['other'], {}, 'yes'), { code: 'NOT_FOUND' })
+  assert.ok(calls.every(c => c[0] === '/api/daemon'))
+  await run('confirm', ['p1'], {}, 'yes')
+  assert.deepEqual(calls.at(-1), ['/api/daemon/pair/p1/confirm', { approve: true }])
+  await run('confirm', ['p1'], { reject: true }, 'no')
+  assert.deepEqual(calls.at(-1), ['/api/daemon/pair/p1/confirm', { approve: false }])
+})
+
+test('M18 (#428): the pairing QR code is a real one', () => {
+  // Both matrices were read back by OpenCV's decoder when these digests were recorded.
+  for (const [text, size, digest] of [
+    ['https://192.168.1.20:17311/#pair=ABCD', 29, 'fd9480cd3c90e075f97462365681a1ead313ec40e5706ccd3754d572e090b4b4'],
+    ['x'.repeat(200), 53, '71ddfbc79101aebe329e96f941cecd5e8440af18575c5b44b1700da69a5e03d3'],
+  ]) {
+    const matrix = qrMatrix(text)
+    assert.equal(matrix.length, size)
+    const rows = matrix.map(row => Array.from(row, on => on ? 1 : 0).join('')).join('\n')
+    assert.equal(createHash('sha256').update(rows).digest('hex'), digest)
+  }
 })

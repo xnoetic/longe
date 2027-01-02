@@ -74,6 +74,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     private FileStream? writer;
     private JournalState state=JournalState.ReadOnly;
     internal Action<string>? Fault { get; init; }
+    internal Action<Conversation, Entry>? OnAppended { get; set; }
     internal JournalCapabilities Capabilities => new(true);
 
     private string FileAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+".events");
@@ -560,6 +561,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             Wire.Write(HeadAt(session.Id),JsonSerializer.SerializeToUtf8Bytes(
                 new Cursor(1,identity,session.Id,session.Seq,hash),AgentJsonContext.Strict.Cursor));
             Fault?.Invoke("projected:"+item.Kind);
+            OnAppended?.Invoke(session,entry);
             return entry;
         }
         catch (Exception error)

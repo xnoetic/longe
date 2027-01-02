@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M6 #136, D-64 third point, D-68, D-71 §7, D-99, D-105, M15 #332 (D-116 M15-5).
@@ -42,15 +43,6 @@ async function waitForBooks(sheet) {
     const warning = await sheet.locator('.ownerWarning').allTextContents()
     throw new Error(`拾页目录未加载，候选应用 ${providers} 个，提示 ${warning.join('、').slice(0, 96) || '无'}`, { cause })
   }
-}
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
 }
 
 test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, closed-window grant & lifecycle' + variant, { timeout: 240000 }, async t => {
