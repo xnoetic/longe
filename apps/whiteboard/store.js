@@ -132,6 +132,8 @@ async function settled() {
 
 async function saveAll() {
   while (saver.dirty && !app.closed) {
+    await surfacesChecked()
+    if (!saver.dirty || app.closed) break
     const { id, revision } = app
     saver.dirty = false
     saver.since = 0

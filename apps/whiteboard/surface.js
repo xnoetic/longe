@@ -14,8 +14,12 @@ const boardSurfaceStyle = [
   '.sld input::-moz-range-thumb { width:18px; height:18px; border-radius:50%; background:var(--surface); border:2px solid var(--ok); box-shadow:none }',
   '.rule { margin-inline:10px }',
   '.btn:disabled { cursor:default }',
+  '.unsaved { margin:10px 0 0; color:var(--warn); font-size:var(--text-sm) }',
 ].join('\n')
 const surfaceViews = new Map()
+// R-14. Saving waits for these, so an edit cannot be left behind while the worker is still checking it.
+const surfaceChecks = new Set()
+const surfacesChecked = async () => { while (surfaceChecks.size) await Promise.all(surfaceChecks) }
 function releaseSurfaceView(article) {
   if (!article.classList.contains('surface')) return
   const host = article.querySelector('.boardSurface')
@@ -31,8 +35,8 @@ function surfaceBody(card) {
   const host = h('div', { class: 'boardSurface', 'data-ui': true, inert: !!card.locked }, '正在读取…')
   const board = app.board, root = host.attachShadow({ mode: 'open' })
   const present = () => host.isConnected && app.board === board && cardOf(card.id) === card && surfaceViews.has(host)
-  let view, buttons
-  surfaceViews.set(host, () => { observer.disconnect(); buttons?.disconnect(); view?.destroy() })
+  let view, buttons, draft = null, checking = null, retry = 0
+  surfaceViews.set(host, () => { clearTimeout(retry); observer.disconnect(); buttons?.disconnect(); view?.destroy() })
   // R-8. Never mount a clipboard, imported or restored description based on its claimed origin.
   async function load() {
     const ui = card.ui
@@ -46,8 +50,42 @@ function surfaceBody(card) {
       const message = JSON.parse(ui), spec = message.createSurface
       if (message.version !== '1.0' || spec?.catalogId !== baiciRenderer.catalogId) throw new Error()
       const style = h('style', null, baiciRenderer.style, '\n', boardSurfaceStyle)
-      const panel = h('div', { class: 'slab' })
-      root.replaceChildren(style, panel)
+      const panel = h('div', { class: 'slab' }), unsaved = h('p', { class: 'unsaved', role: 'status', hidden: true })
+      root.replaceChildren(style, panel, unsaved)
+      const hold = text => { unsaved.textContent = text; unsaved.hidden = !text }
+      // R-14. The renderer lets people type values that its own validator refuses, such as an empty bound label.
+      // Put only a checked description on the board, otherwise the card could not be shown again.
+      async function settleDraft() {
+        while (draft && present()) {
+          const { next, merge } = draft
+          let valid
+          try { valid = (await ask('validateSurface', { payload: toBase64(encoder.encode(next)) })).valid === true } catch (error) {
+            // The worker answers an unacceptable description with a refusal. Anything else is worth another try.
+            if (error.code !== 'bad_surface') {
+              if (present()) {
+                hold('刚才的改动还没存上，正在重试。')
+                clearTimeout(retry)
+                retry = setTimeout(checkDraft, 4000)
+              }
+              return
+            }
+            valid = false
+          }
+          if (!present() || card.locked || shut()) return
+          if (draft.next !== next) continue
+          draft = null
+          hold(valid ? '' : '现在填的内容不能保存，白板里仍是上次的内容。')
+          if (valid) change(() => { card.ui = next }, { merge })
+          silenceActions()
+        }
+      }
+      function checkDraft() {
+        if (checking || !draft || !present()) return
+        clearTimeout(retry)
+        const check = checking = settleDraft().finally(() => { surfaceChecks.delete(check); checking = null })
+        surfaceChecks.add(check)
+        touched()
+      }
       function silenceActions() {
         for (const button of panel.querySelectorAll('button.btn')) {
           button.disabled = true
@@ -68,8 +106,9 @@ function surfaceBody(card) {
           const field = root.activeElement
           const merge = field?.matches('input[type=range],input[type=text],input[type=number],textarea')
             ? card.id + ':surface:' + [...panel.querySelectorAll('input,textarea')].indexOf(field) : null
-          change(() => { card.ui = next }, { merge })
+          draft = { next, merge }
           silenceActions()
+          checkDraft()
         }
       })
       // A tab may mount its button after the first paint. No onAction callback is ever provided.

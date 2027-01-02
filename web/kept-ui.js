@@ -4,6 +4,8 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
   const dialog=document.getElementById('modal')
   const send=(action,data={})=>api('surfaces',{...data,action})
   let choosing=false, selection=0
+  // R-104. Edits that were not saved stay here, in this window only, until they are saved or the copy is removed.
+  const drafts=new Map()
   const errorText=error=>({
     STALE:'这份内容刚在别处改过，请重新打开。',
     CONFLICT:'这份内容刚在别处改过，请重新打开。',
@@ -124,14 +126,17 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     const area=node('div',null,'keptArea'),hint=node('p',null,'surfaceNote')
     hint.setAttribute('role','status');hint.textContent='正在打开…';area.append(frame,hint)
     const channel=new MessageChannel(),port=channel.port1
-    let values=null,revision=item.revision,writing=false,changed=0,available=true
+    let draft=drafts.get(id)
+    const outdated=draft&&draft.revision!==item.revision
+    if(outdated){drafts.delete(id);draft=undefined}
+    let values=draft?.state??null,revision=item.revision,writing=false,changed=0,available=true
     const remove=button('移除',()=>{
       if(writing)return
       release()
       const confirm=button('确认移除',async()=>{
         if(confirm.disabled)return
         confirm.disabled=true
-        try{await send('remove',{id,revision,confirmed:true});close();notice('已从案头移除。')}
+        try{await send('remove',{id,revision,confirmed:true});drafts.delete(id);close();notice('已从案头移除。')}
         catch(error){errorIn(warn,error)}
       },'primary')
       const warn=node('p',null,'surfaceCaution');warn.hidden=true
@@ -139,17 +144,22 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     },'secondary')
     const save=button('保存',async()=>{
       if(writing||values===null||!available)return
-      const before=changed
+      const before=changed,submitted=values
       let savedOk=false
-      save.disabled=remove.disabled=writing=true
+      save.disabled=remove.disabled=back.disabled=writing=true
       try{
-        const saved=await send('save',{id,revision,confirmed:true,state:values})
+        const saved=await send('save',{id,revision,confirmed:true,state:submitted})
+        // The dialog may have closed meanwhile. What was just saved is no longer a draft.
+        const left=drafts.get(id)
+        if(left?.state===submitted)drafts.delete(id)
+        else if(left)left.revision=saved.revision
         if(!available)return
         revision=saved.revision;savedOk=true;hint.textContent=changed===before?'已保存。':'还有改动没有保存。'
       }catch(error){errorIn(hint,error)}
-      finally{writing=false;remove.disabled=false;save.disabled=savedOk&&changed===before}
+      finally{writing=false;remove.disabled=back.disabled=false;save.disabled=savedOk&&changed===before}
     },'primary')
-    save.disabled=true
+    save.disabled=values===null
+    const back=button('返回列表',()=>{release();return list()},'secondary')
     function release(){
       available=false;port.close();dialog.removeEventListener('close',release);frame.onload=null;frame.remove()
     }
@@ -157,18 +167,18 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
       if(!available||!frame.isConnected||!dialog.open)return
       if(data?.failed){hint.textContent='暂时无法显示，原内容已保留。';return}
       if(data?.height)frame.style.height=Math.max(150,Math.min(720,data.height))+'px'
-      if(data?.ready)hint.textContent='修改后点「保存」，只更新案头这一份。'
+      if(data?.ready)hint.textContent=draft?'有改动尚未保存。':outdated?'这份内容在别处改过，之前没保存的改动已放弃。':'修改后点「保存」，只更新案头这一份。'
       if(typeof data?.state==='string'){
-        values=data.state;changed++;save.disabled=writing;hint.textContent='有改动尚未保存。'
+        values=data.state;changed++;drafts.set(id,{revision,state:values});save.disabled=writing;hint.textContent='有改动尚未保存。'
       }
     }
     frame.onload=()=>{
       frame.onload=null
-      frame.contentWindow.postMessage({ui:item.ui,dark:theme()},'*',[channel.port2])
+      frame.contentWindow.postMessage({ui:item.ui,state:values,dark:theme()},'*',[channel.port2])
     }
     // The sandbox gets no account, app, or communication bridge. Its only port carries local state and height.
     frame.srcdoc='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';script-src \'unsafe-inline\';style-src \'unsafe-inline\';base-uri \'none\';form-action \'none\'"><style>body{margin:0}</style><body><div id="surface"></div><script>'+renderer+'\n;('+isolated.toString()+')()<\/script></body></html>'
-    modal(item.title,[area],[remove,button('返回列表',()=>{release();return list()},'secondary'),save])
+    modal(item.title,[area],[remove,back,save])
     dialog.addEventListener('close',release,{once:true})
   }
   return {copy,list:()=>list().catch(report)}
@@ -182,6 +192,7 @@ function isolated(){
     try{
       const spec=JSON.parse(event.data.ui).createSurface
       if(spec.catalogId!==baiciRenderer.catalogId)throw new Error()
+      if(typeof event.data.state==='string')spec.dataModel=JSON.parse(event.data.state)
       document.documentElement.style.colorScheme=event.data.dark?'dark':'light'
       const tree=document.getElementById('surface').attachShadow({mode:'open'})
       const panel=document.createElement('div'),style=document.createElement('style')

@@ -1196,6 +1196,48 @@ test('R-14 A-19: edit a copy without dragging the board, undo, reload, and keep 
   assert.deepEqual(it.problems, [])
 })
 
+// #421. The renderer writes what was typed, and the validator refuses some of it. Such a card could not be shown again.
+test('R-14 A-19: a value the validator refuses never replaces the last one that can be shown', async t => {
+  const it = await start(t), back = it.back
+  const ui = structuredClone(surfaceCopy), { components } = ui.createSurface
+  components[0].children.push('heading', 'years')
+  components.push({ id: 'heading', component: 'Stat', label: { '@path': '/label' }, value: 1 },
+    { id: 'years', component: 'NumberField', label: '年限', min: 1, max: 30, step: 1, value: { '@path': '/years' } })
+  ui.createSurface.dataModel.years = 20
+  const arrived = await back.call('receiveSurface',
+    { ...makeDelivery(await back.row()), payload: Buffer.from(JSON.stringify(ui)).toString('base64') }, trustedWorkbench)
+  await it.app.evaluate(detail => window.dispatchEvent(new CustomEvent('longe:surface', { detail })), arrived)
+  const stored = async () => JSON.parse((await back.read()).cards[0].ui).createSurface.dataModel
+  const tile = it.app.locator('article.item.surface'), unsaved = tile.locator('.unsaved')
+  const text = tile.locator('[data-part=TextField] input'), years = tile.locator('[data-part=NumberField] input')
+  await text.waitFor()
+  await text.fill('')
+  await tile.getByText('现在填的内容不能保存，白板里仍是上次的内容。').waitFor()
+  await it.saved()
+  assert.equal((await stored()).label, '只在白板里的文字')
+  assert.equal(await text.inputValue(), '', 'what is being typed stays in the field')
+  await text.fill('新的备注')
+  await unsaved.waitFor({ state: 'hidden' })
+  await until(async () => (await stored()).label === '新的备注', 'the next valid text to reach disk')
+  it.before = operation => operation === 'validateSurface' ? 'throw' : null
+  await years.fill('25')
+  await tile.getByText('刚才的改动还没存上，正在重试。').waitFor()
+  await it.saved()
+  assert.equal((await stored()).years, 20)
+  it.before = null
+  await until(async () => (await stored()).years === 25, 'the edit to go in once the program answers again')
+  await unsaved.waitFor({ state: 'hidden' })
+  await years.fill('200')
+  await unsaved.waitFor()
+  await it.saved()
+  assert.equal((await stored()).years, 25)
+  await it.page.reload()
+  const copy = it.page.frameLocator('iframe').locator('article.item.surface')
+  assert.equal(await copy.locator('[data-part=NumberField] input').inputValue(), '25')
+  assert.equal(await copy.locator('[data-part=TextField] input').inputValue(), '新的备注')
+  assert.deepEqual(it.problems, [])
+})
+
 test('R-14 A-19: drag by the heading, resize in two directions and edit a duplicate independently', async t => {
   const it = await start(t), back = it.back
   const arrived = await back.call('receiveSurface', makeDelivery(await back.row()), trustedWorkbench)
