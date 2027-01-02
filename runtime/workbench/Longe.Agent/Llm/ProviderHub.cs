@@ -23,7 +23,7 @@ internal sealed record UsageRouteEntry(string Route,string DisplayName,string Ki
 /// a route and model from it. Keys stay in the device secret store, one entry per route (R-8).
 /// Opening the settings never unlocks the keychain: only sending, discovery and saving do.
 /// </summary>
-internal sealed class ProviderHub : IAsyncDisposable
+internal sealed partial class ProviderHub : IAsyncDisposable
 {
     private enum HubLifecycle { Open, Disposing, Disposed }
     private enum DiscoveryState { Running, Done, Failed }
@@ -189,6 +189,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     private void Persist(ProviderSettings next)
     {
         OwnerOnlyPath.EnsureDirectory(folder);
+        InvalidateChangedSelections(next);
         Wire.Write(SettingsFile,next.Serialize());
         settings=next;
         issue=null;
@@ -678,6 +679,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     }
                     case "remove":
                         Known(route);
+                        InvalidateChat([route!]);
                         if (keys.Remove(route!))
                         {
                             Key(route!).Clear();
@@ -698,6 +700,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         {
                             DeviceKeychain.Check(value);
                             OwnerOnlyPath.EnsureDirectory(folder);
+                            InvalidateChat([route!]);
                             vault(route!).Save(value);
                         }
                         finally { CryptographicOperations.ZeroMemory(value); }
@@ -716,6 +719,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     }
                     case "clearKey":
                         Known(route);
+                        InvalidateChat([route!]);
                         Key(route!).Clear();
                         if (places.Remove(route!)) PersistPlaces();
                         keys.Remove(route!);

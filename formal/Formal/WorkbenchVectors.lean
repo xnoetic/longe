@@ -134,6 +134,25 @@ def coldViews : List String :=
         [("external", boolJson external), ("bound", boolJson bound)]
         (strJson (toString (recoverFrom 13 6 external bound)))
 
+def resumeCases : List String :=
+  let choices := [none, some "first", some "second"]
+  bits.flatMap fun current =>
+    choices.flatMap fun saved =>
+      choices.map fun live =>
+        let name := String.intercalate "-" [boolJson current,saved.getD "missing",live.getD "missing"]
+        vec "resumeChat" name [("current", boolJson current), ("saved", strJson (saved.getD "")),
+          ("live", strJson (live.getD ""))] (strJson (if resumeChat current saved live then "allow" else "deny"))
+
+def destinationCases : List String :=
+  let choices : List (List String) := [[], ["a"], ["b"], ["a","b"]]
+  choices.flatMap fun saved =>
+    choices.map fun live =>
+      let before := String.intercalate "," saved
+      let after := String.intercalate "," live
+      vec "resumeSources" ("sources-" ++ before ++ "-" ++ after)
+        [("saved", strJson before), ("live", strJson after)]
+        (strJson (if coveredSources saved live then "allow" else "deny"))
+
 def sourceCases : List String :=
   [6,7,13,14].flatMap fun seq =>
     bits.flatMap fun selected =>
@@ -166,6 +185,6 @@ def ledgerVectorFile : VectorFile :=
 
 def vectorFile : VectorFile :=
   { fileName := "workbench-vectors.json"
-    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews ++ sourceCases }
+    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews ++ resumeCases ++ destinationCases ++ sourceCases }
 
 end Formal.Workbench
