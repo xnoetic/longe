@@ -49,6 +49,7 @@
 
 ### 案头
 
+- [451-surface-app-saving.md](451-surface-app-saving.md) — 做成应用后最后一次修改会丢，太大的界面装得上却存不了（PR #451）
 - [421-surface-copy-edits.md](421-surface-copy-edits.md) — 留着的界面丢掉没保存的改动，白板卡片存进校验不认的值（PR #421）
 - [008-desk-style-popover-dismiss.md](008-desk-style-popover-dismiss.md) — 切换案头样式后点击应用页面或调色盘按钮无法关闭样式弹窗
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）

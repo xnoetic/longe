@@ -1226,7 +1226,16 @@ function refreshSurfaceBoard(detail) {
   }
 }
 const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,report,theme:()=>dark,
-  delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})}})
+  delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})},
+  review(preview,bundle,source,note){
+    if (outstanding().has(preview.key)) { close(); return report(failure('PENDING')) }
+    expectedKey = null
+    showReview(preview,bundle,source,note)
+  },
+  openApp(key){
+    const live = snapshot?.applications.find(a => a.key === key)
+    if (live) activeEntry(live) ? openApp(live).catch(report) : detail(live)
+  }})
 changes.addEventListener('message',({data})=>{if(data?.surfaceDelivered)refreshSurfaceBoard(data.surfaceDelivered)})
 const deskband = createDeskband({
   openKept:surfaceCopies.list,
