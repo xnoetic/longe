@@ -933,6 +933,16 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spConfirmDialog h3 { margin:0 0 8px;font-size:var(--text-md);font-weight:var(--weight-semibold);color:var(--ink) }
 .spConfirmDialog p { margin:0 0 16px;font-size:var(--text-sm);color:var(--muted);line-height:var(--leading-reading) }
 .spConfirmFoot { display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap }
+.ghConfirm { max-width:560px }
+.ghConfirm dl { display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:0 0 16px;font-size:var(--text-sm) }
+.ghConfirm dt { color:var(--muted) }
+.ghConfirm dd { margin:0;color:var(--ink);overflow-wrap:anywhere }
+.ghConfirm h4 { margin:0 0 6px;font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--ink) }
+.ghConfirmBody {
+  max-height:min(40vh,320px);overflow:auto;margin:0 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--soft);color:var(--ink);font:inherit;font-size:var(--text-sm);line-height:var(--leading-reading);
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
 .spRearviewFoot { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 18px }
 .spRearviewFoot .spCleanupHint { flex:1 1 16em;min-width:0 }
 .spRearviewActions { display:flex;align-items:center;gap:8px;flex-wrap:wrap }

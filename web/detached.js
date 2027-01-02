@@ -101,7 +101,7 @@ export function inspectorReader(snapshot) {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, runGitHubActionBridge, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -1014,6 +1014,47 @@ export async function startDetachedWindow({
           const code = error.code || 'DENIED'
           if (code === 'NETWORK_CANCELLED' || code === 'DENIED') verifyLiveGeneration()
           reply({ error: code, detail: message(code) })
+        }
+        return
+      }
+      if (['githubAction', 'githubReconcile', 'githubPending'].includes(operation)) {
+        // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
+        let owner = null
+        try {
+          const state = await api('state')
+          owner = state.bundled?.some(item => item.key === view.appKey) && state.applications.find(a => a.key === view.appKey)
+        } catch {}
+        if (phase !== 'active') return
+        if (owner?.id !== 'ai.longe.github') return reply({ error: 'DENIED', detail: message('DENIED') })
+      }
+      if (operation === 'githubAction') {
+        try {
+          const value = await runGitHubActionBridge(view.appKey, view.generation, payload.token, data.text, data.revision, networkAbort.signal)
+          if (phase === 'active') reply({ value })
+        } catch (error) {
+          if (phase !== 'active') return
+          const code = error.code || 'BAD_INPUT'
+          reply({ error: code, detail: error.detail || message(code), info: error.info })
+        }
+        return
+      }
+      if (operation === 'githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const val = await api('github/action/reconcile', { recordId })
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'BAD_INPUT', detail: message(error.code || 'BAD_INPUT') })
+        }
+        return
+      }
+      if (operation === 'githubPending') {
+        try {
+          const val = await api('github/action/pending')
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') })
         }
         return
       }

@@ -2376,10 +2376,14 @@ export function createSettingsPage(ctx) {
     ctx.modal?.('切换账户', body, buttons)
   }
 
-  function confirmSignOutGroup(group, saved = group.savedAccounts?.find(account => account.current)) {
+  async function confirmSignOutGroup(group, saved = group.savedAccounts?.find(account => account.current)) {
     const removing = saved && !saved.current
     const label = [saved?.displayName, saved?.subject].filter(Boolean).join(' · ') || group.issuer
-    const body = [node('p', '将从本机移除「' + label + '」的登录凭据和应用授权，不影响其他账户。')]
+    const body = [node('p', '将从本机移除「' + label + '」的登录凭据、本地分区缓存和应用授权，不影响其他账户。')]
+    const draftInfo = await ctx.getGitHubDraftCount?.(group.issuer, group.clientId, saved?.id).catch(() => null)
+    if (draftInfo && draftInfo.draftCount > 0) {
+      body.push(node('p', `该账户本地还有 ${draftInfo.draftCount} 份未发出的 GitHub 草稿，退出后将随分区缓存一并清除。`, 'note'))
+    }
     const cancelBtn = actionBtn('取消', () => ctx.closeModal?.(), 'secondary')
     const okBtn = actionBtn(removing ? '确认移除' : '确认退出登录', async () => {
       ctx.closeModal?.()

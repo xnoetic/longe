@@ -828,6 +828,7 @@ public sealed partial class ApplicationCenter
         string? evictedIdentity = null;
         string? affectedIssuer = null;
         string? affectedClientId = null;
+        string? affectedSubject = null;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
@@ -840,6 +841,7 @@ public sealed partial class ApplicationCenter
                 evictedIdentity = existing.AppIdentity;
                 affectedIssuer = existing.Issuer;
                 affectedClientId = existing.ClientId;
+                affectedSubject = ActiveMaster(accountLedger, existing.Issuer, existing.ClientId)?.Subject;
                 var nextConsents = accountLedger.Consents
                     .Where(c => !ReferenceEquals(c, existing))
                     .ToArray();
@@ -850,6 +852,12 @@ public sealed partial class ApplicationCenter
         {
             TokenExchange().EvictAppTokens(evictedIdentity, input.SlotId);
             InvalidateManuscriptTypesetConsentsByApp(input.AppKey, input.SlotId);
+            if (string.Equals(evictedIdentity.Split('@')[0], WellKnownAccountProviders.OfficialGitHubPackageId, StringComparison.Ordinal) &&
+                !string.IsNullOrEmpty(affectedSubject))
+            {
+                EraseGitHubPartitionAsync(affectedIssuer!, affectedClientId!, affectedSubject, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
             OnAccountStateChanged?.Invoke(affectedIssuer!, affectedClientId!);
         }
         else if (slots.TryGetValue(input.AppKey, out var slot))
@@ -873,21 +881,33 @@ public sealed partial class ApplicationCenter
         storage?.Require(StorageWork.Change);
 
         PersistedAccountMaster? removed;
+        string? githubPartition = null;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
             removed = accountLedger.Masters.FirstOrDefault(m => m.InGroup(input.Issuer, input.ClientId) &&
                 (input.AccountId == null ? !m.Dormant : m.LocalId == input.AccountId));
             if (removed == null) return new AccountSignOutResult(true, true);
+            // R-116, S-121. Closed before the account is gone: a crash between the two must not leave the data readable.
+            if (ResolveBuiltInProvider(input.Issuer) != null && !string.IsNullOrEmpty(removed.Subject))
+                githubPartition = MarkGitHubPartitionErasing(input.Issuer, input.ClientId, removed.Subject);
             RemoveMasterLocked(removed);
         }
+        if (githubPartition != null) ForgetGitHubActionsFor(input.Issuer, input.ClientId, removed.Subject!);
         var triple = TripleFor(input.Issuer, input.ClientId, removed.CredentialId);
         try
         {
-            return await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
+            var result = await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
+            return result;
         }
         finally
         {
+            if (githubPartition != null)
+            {
+                // The account is already signed out. Files that cannot be deleted now stay closed and go at the next start.
+                try { await CompleteGitHubPartitionEraseAsync(githubPartition, CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            }
             if (!removed.Dormant) InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId);
             OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
         }
