@@ -737,7 +737,7 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "session-groups.xml"),"tests/browser/session-groups.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","session-groups.xml"])
-    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 2:
+    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 4:
         raise ValueError("Missing D-106 session groups browser checks")
     # Collaboration CR-24..CR-29 (#234). TaskBoard four-column E2E browser check.
     run(["node","--test","--test-reporter=junit",
