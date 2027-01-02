@@ -10,7 +10,7 @@ public sealed class RemoteDaemonFormalVectorTests
     private const string FileName = "remote-daemon-vectors.json";
 
     public static IEnumerable<object[]> Cases() =>
-        FormalVectors.All(FileName).Select(v => new object[] { v.Op, v.Name });
+        FormalVectors.All(FileName).Select((v, index) => new object[] { index, v.Op, v.Name });
 
     private static RemoteDaemonCallerKind ParseCaller(string s) => s switch
     {
@@ -162,9 +162,11 @@ public sealed class RemoteDaemonFormalVectorTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void MatchesLean(string op, string name)
+    public void MatchesLean(int index, string op, string name)
     {
-        var v = FormalVectors.Load(FileName, op).Single(x => x.Name == name);
+        var v = FormalVectors.All(FileName)[index];
+        Assert.Equal(op, v.Op);
+        Assert.Equal(name, v.Name);
         switch (op)
         {
             case "effectiveTurnMode":

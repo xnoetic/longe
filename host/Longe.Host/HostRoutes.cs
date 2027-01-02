@@ -179,6 +179,7 @@ internal static class HostRoutes
             var data = await center.CallAsync(input);
             return Results.Json(new CallDataPayload(data.Text, data.Revision), HostJsonContext.Strict.CallDataPayload);
         });
+        MapScratchpad(app, center);
         app.MapGet("/api/export/{key}", (string key) =>
             Results.Json(new TextPayload(center.Export(key).Text), HostJsonContext.Strict.TextPayload));
         app.MapGet("/api/previous", () =>
@@ -222,6 +223,31 @@ internal static class HostRoutes
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             access.RevokeViewTickets(viewId);
             return Results.Json(center.CloseView(viewId, input?.Reason), HostJsonContext.Strict.ViewSummary);
+        });
+    }
+
+    // D-127, R-103. Host-isolated per-application temporary UI draft scratchpad.
+    // Allow JSON escaping and metadata. ApplicationCenter enforces the exact UTF-8 payload limit.
+    internal static void MapScratchpad(WebApplication app, ApplicationCenter center)
+    {
+        app.MapPost("/api/draft", async (HttpContext context, CancellationToken token) =>
+        {
+            if (context.Request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = ApplicationCenter.ScratchpadRequestMaxBytes;
+            AppScratchpadRequest? input;
+            try
+            {
+                input = await context.Request.ReadFromJsonAsync(HostJsonContext.Strict.AppScratchpadRequest, token)
+                    .ConfigureAwait(false);
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                throw new HostError("DRAFT_TOO_LARGE", 413);
+            }
+            if (input == null) throw new HostError("BAD_INPUT", 400);
+            return Results.Json(await center.ScratchpadAsync(input).ConfigureAwait(false),
+                HostJsonContext.Strict.AppScratchpadResult);
         });
     }
 
