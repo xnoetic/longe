@@ -66,6 +66,7 @@
 
 ### Workbench / Agent
 
+- [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
 - [393-agent-access.md](393-agent-access.md) — 关闭读取后，旧授权和日历回查仍可读到内容（PR #393）
 
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
