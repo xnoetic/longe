@@ -43,7 +43,8 @@ let memDiffConfirmBatchId=null
 let memDiffConfirmSummary=''
 let memExportState=null
 let memOpenPopup=null
-let memPopupDismissedAt=0
+let memPopupDismissed=false
+let memScrollView=''
 
 function memSensRank(level){
   const i=memSensOrder.indexOf(level||'Public')
@@ -186,7 +187,7 @@ function makeMemSelect(idName,labelText,options,selectedValue,onChange){
       else if(e.key==='End')mark(rows.length-1)
       else if(e.key==='Enter'||e.key===' '){if(rows[at])pick(rows[at])}
       else if(e.key==='Escape'){closeMemPopup(true)}
-      else if(e.key==='Tab'){closeMemPopup(false);return}
+      else if(e.key==='Tab'){closeMemPopup(true);return}
       else return
       e.preventDefault()
       e.stopPropagation()
@@ -267,6 +268,17 @@ async function refreshMemoryCache(silent=true){
   }
   return memoryCache
 }
+
+// A failure inside the open dialog is reported there. The page banner sits behind the backdrop.
+function memAction(action){return async(...args)=>{
+  try{await action(...args)}
+  catch(e){
+    if(!$('memoryDialog')?.open)throw e
+    if(!aborted)setMemStatus(msg(e),true)
+  }
+}}
+const memGuard=action=>guard(memAction(action))
+const memButton=(label,action,cls)=>button(label,memAction(action),cls)
 
 function setMemStatus(text,isErr=false){
   memStatusMsg=text||''
@@ -558,9 +570,17 @@ function renderMemoryFooter(){
   autoGroup.title='开启后，模型可经原话核验直存偏好，或提交「建议记住」待你确认'
   const autoLbl=node('label','自动记住','memAutoLabel')
   autoLbl.htmlFor='memAutoSwitch'
-  const autoSw=makeMemSwitch('memAutoSwitch','自动记住',memoryCache.autoSaveEnabled,guard(async next=>{
-    await call('memorySave',{action:'settings',session,autoSaveEnabled:next})
-    await refreshMemoryCache(false)
+  const autoSw=makeMemSwitch('memAutoSwitch','自动记住',memoryCache.autoSaveEnabled,memGuard(async next=>{
+    const focused=document.activeElement===autoSw
+    try{
+      const res=await call('memorySave',{action:'settings',session,autoSaveEnabled:next})
+      if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
+      await refreshMemoryCache(false)
+    }finally{
+      // Repaint from the saved value: a failed write must not leave the switch flipped.
+      renderMemoryFooter()
+      if(focused&&document.activeElement===document.body)$('memAutoSwitch')?.focus({preventScroll:true})
+    }
     setMemStatus(next?'已开启自动记住。':'已关闭自动记住，仍可手动新建记忆。')
   }))
   autoSw.disabled=spacePaused()
@@ -606,7 +626,8 @@ function renderMemoryDialog(){
     if(!btn)continue
     const sel=!memExportState&&memDialogTab===tab
     btn.setAttribute('aria-selected',String(sel))
-    btn.tabIndex=sel?0:-1
+    // The export view selects no tab, yet the tab list must stay reachable by keyboard.
+    btn.tabIndex=memDialogTab===tab?0:-1
   }
 
   const consolidateBtn=$('memConsolidateBtn')
@@ -623,7 +644,11 @@ function renderMemoryDialog(){
   setMemStatus(memStatusMsg,memStatusError)
   renderMemoryFooter()
 
+  // The scroller is rebuilt with its rows. Pinning, deleting or editing far down the list stays there.
   const body=$('memDialogBody')
+  const view=memExportState?'export':memDialogTab
+  const scrollTop=view===memScrollView?body.querySelector('.memScroll')?.scrollTop||0:0
+  memScrollView=view
   body.replaceChildren()
 
   const banners=[]
@@ -651,6 +676,7 @@ function renderMemoryDialog(){
   if(memDialogTab==='active')renderActiveMemoriesTab(body)
   else if(memDialogTab==='candidates')renderCandidatesTab(body)
   else renderArchivedTab(body)
+  if(scrollTop)body.querySelector('.memScroll').scrollTop=scrollTop
 }
 
 function renderExportView(body){
@@ -666,14 +692,14 @@ function renderExportView(body){
     const b=node('button',label,'memSegBtn')
     b.type='button'
     b.setAttribute('aria-pressed',String(memExportState.format===fmt))
-    b.onclick=guard(()=>exportMemories(fmt))
+    b.onclick=memGuard(()=>exportMemories(fmt))
     fmtSeg.append(b)
   }
   titleGroup.append(fmtSeg)
 
   const acts=node('div',null,'memRowActions alwaysSolid')
-  const copyBtn=button('复制全文',()=>copyValue(memExportState.text),'outline')
-  const closeBtn=button('收起',()=>{memExportState=null;renderMemoryDialog()},'outline')
+  const copyBtn=memButton('复制全文',()=>copyValue(memExportState.text),'outline')
+  const closeBtn=memButton('收起',()=>{memExportState=null;renderMemoryDialog()},'outline')
   acts.append(copyBtn,closeBtn)
   head.append(titleGroup,acts)
 
@@ -697,6 +723,7 @@ function buildAddMemoryPanel(){
   const form=node('div',null,'memForm')
   const ta=node('textarea')
   ta.id='memAddContent'
+  ta.setAttribute('aria-label','记忆内容')
   ta.maxLength=8000
   ta.placeholder='写下希望 Longe 记住的长期偏好、项目背景、经验或当前状态…'
   ta.value=memAddDraft.content
@@ -737,7 +764,7 @@ function buildAddMemoryPanel(){
   pinRow.append(pinSw,node('span','置顶到核心区'))
 
   const footRight=node('div',null,'memFormFootRight')
-  const cancelBtn=button('取消',()=>{
+  const cancelBtn=memButton('取消',()=>{
     closeMemPopup(false)
     memAddOpen=false
     renderMemoryDialog()
@@ -747,7 +774,7 @@ function buildAddMemoryPanel(){
   submitBtn.type='button'
   submitBtn.id='memAddSubmit'
   submitBtn.disabled=spacePaused()
-  submitBtn.onclick=guard(async()=>{
+  submitBtn.onclick=memGuard(async()=>{
     const content=ta.value.trim()
     if(!content){setMemStatus('请先填写记忆内容。',true);ta.focus();return}
     submitBtn.disabled=true
@@ -877,7 +904,7 @@ function buildEmptyState(iconName,titleText,descText,actionLabel,onAction){
   ico.append(symbol(iconName))
   box.append(ico,node('p',titleText,'memEmptyTitle'),node('p',descText,'memEmptyDesc'))
   if(actionLabel&&onAction){
-    const btn=button(actionLabel,onAction,'outline memEmptyAction')
+    const btn=memButton(actionLabel,onAction,'outline memEmptyAction')
     btn.disabled=spacePaused()&&actionLabel==='新建一条记忆'
     box.append(btn)
   }
@@ -982,17 +1009,17 @@ function renderActiveMemoryRows(){
     pinBtn.title=m.pinned?'取消置顶':'置顶到核心区'
     pinBtn.append(symbol('pin'),node('span',m.pinned?'取消置顶':'置顶'))
     pinBtn.disabled=spacePaused()
-    pinBtn.onclick=guard(async()=>{
+    pinBtn.onclick=memGuard(async()=>{
       const res=await call('memorySave',{action:'update',session,memoryId:m.memoryId,pinned:!m.pinned})
       if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
       await refreshMemoryCache(false)
       setMemStatus(m.pinned?'已取消置顶。':'已置顶到核心记忆区。')
     })
 
-    const editBtn=button('编辑',()=>{memEditingId=m.memoryId;renderActiveMemoryRows()},'memActGhost')
+    const editBtn=memButton('编辑',()=>{memEditingId=m.memoryId;renderActiveMemoryRows();focusMemInlineForm()},'memActGhost')
     editBtn.disabled=spacePaused()
 
-    const delBtn=button('彻底删除',async()=>{
+    const delBtn=memButton('彻底删除',async()=>{
       const res=await call('memoryDelete',{action:'delete',session,memoryId:m.memoryId})
       if(!res.ok){setMemStatus(msg(res.errorCode),true);return}
       await refreshMemoryCache(false)
@@ -1004,6 +1031,11 @@ function renderActiveMemoryRows(){
     row.append(foot)
     list.append(row)
   }
+}
+
+// The pressed button is gone once the form replaces its row, so the keyboard moves into the form.
+function focusMemInlineForm(){
+  $('memDialogBody').querySelector('.memInlineForm textarea')?.focus()
 }
 
 function buildInlineEditForm(m){
@@ -1031,8 +1063,8 @@ function buildInlineEditForm(m){
     foot.append(node('span','如需降低敏感级别，请彻底删除后重新创建','memAddPanelHint'))
   }
   const right=node('div',null,'memFormFootRight')
-  const cancelBtn=button('取消',()=>{closeMemPopup(false);memEditingId=null;renderActiveMemoryRows()},'outline')
-  const saveBtn=button('保存修改',async()=>{
+  const cancelBtn=memButton('取消',()=>{closeMemPopup(false);memEditingId=null;renderActiveMemoryRows()},'outline')
+  const saveBtn=memButton('保存修改',async()=>{
     const text=ta.value.trim()
     if(!text){setMemStatus('记忆内容不能为空。',true);return}
     const res=await call('memorySave',{
@@ -1111,14 +1143,14 @@ function renderCandidatesTab(body){
     }
 
     const acts=node('div',null,'memRowActions alwaysSolid')
-    const promoteBtn=button('确认记住',async()=>{
+    const promoteBtn=memButton('确认记住',async()=>{
       const res=await call('memorySave',{action:'promote',session,candidateId:c.candidateId})
       if(!res.ok){setMemStatus(res.error||msg(res.errorCode),true);return}
       await refreshMemoryCache(false)
       setMemStatus('已确认并转正为正式记忆。')
     },'primary')
-    const editBtn=button('编辑后记住',()=>{memPromotingCandId=c.candidateId;renderMemoryDialog()},'outline')
-    const ignoreBtn=button('忽略并删除',async()=>{
+    const editBtn=memButton('编辑后记住',()=>{memPromotingCandId=c.candidateId;renderMemoryDialog();focusMemInlineForm()},'outline')
+    const ignoreBtn=memButton('忽略并删除',async()=>{
       const res=await call('memoryDelete',{action:'ignore',session,candidateId:c.candidateId})
       if(!res.ok){setMemStatus(msg(res.errorCode),true);return}
       await refreshMemoryCache(false)
@@ -1156,8 +1188,8 @@ function buildPromoteForm(c){
 
   const foot=node('div',null,'memFormFoot')
   const right=node('div',null,'memFormFootRight')
-  const cancelBtn=button('取消',()=>{closeMemPopup(false);memPromotingCandId=null;renderMemoryDialog()},'outline')
-  const okBtn=button('确认转正为正式记忆',async()=>{
+  const cancelBtn=memButton('取消',()=>{closeMemPopup(false);memPromotingCandId=null;renderMemoryDialog()},'outline')
+  const okBtn=memButton('确认转正为正式记忆',async()=>{
     const text=ta.value.trim()
     if(!text){setMemStatus('转正内容不能为空。',true);return}
     const res=await call('memorySave',{
@@ -1214,7 +1246,7 @@ function renderArchivedTab(body){
 
     if(memDiffConfirmBatchId!==b.batchId){
       const acts=node('div',null,'memRowActions alwaysSolid')
-      const restoreBtn=button('一键还原批次',()=>restoreMemoryBatch(b.batchId,false),'outline')
+      const restoreBtn=memButton('一键还原批次',()=>restoreMemoryBatch(b.batchId,false),'outline')
       restoreBtn.disabled=spacePaused()
       acts.append(restoreBtn)
       head.append(acts)
@@ -1242,8 +1274,8 @@ function renderArchivedTab(body){
       )
       const acts=node('div',null,'memRowActions alwaysSolid')
       acts.append(
-        button('取消',()=>{memDiffConfirmBatchId=null;memDiffConfirmSummary='';renderMemoryDialog()},'outline'),
-        button('确认差异并还原批次',()=>restoreMemoryBatch(b.batchId,true),'primary')
+        memButton('取消',()=>{memDiffConfirmBatchId=null;memDiffConfirmSummary='';renderMemoryDialog()},'outline'),
+        memButton('确认差异并还原批次',()=>restoreMemoryBatch(b.batchId,true),'primary')
       )
       box.append(acts)
       row.append(box)
@@ -1303,8 +1335,8 @@ function initMemory(){
   const dlg=$('memoryDialog')
   if(!dlg)return
   backdropClose(dlg,()=>{
-    if(closeMemPopup(true))return
-    if(performance.now()-memPopupDismissedAt<350){memPopupDismissedAt=0;return}
+    // The press that dismissed an open list must not also close the dialog, however long it is held.
+    if(memPopupDismissed){memPopupDismissed=false;return}
     dlg.close()
   })
   dlg.addEventListener('cancel',e=>{
@@ -1313,24 +1345,25 @@ function initMemory(){
   dlg.addEventListener('close',()=>closeMemPopup(false))
 
   document.addEventListener('pointerdown',e=>{
+    memPopupDismissed=false
     if(!memOpenPopup)return
     if(!memOpenPopup.popup.isConnected||(!memOpenPopup.popup.contains(e.target)&&!memOpenPopup.trigger.contains(e.target))){
-      memPopupDismissedAt=performance.now()
+      memPopupDismissed=true
       closeMemPopup(false)
     }
   },true)
-  addEventListener('resize',()=>closeMemPopup(false))
+  addEventListener('resize',()=>closeMemPopup(true))
   document.addEventListener('scroll',()=>{
     if(!memOpenPopup)return
     if(!memOpenPopup.popup.isConnected||!memOpenPopup.trigger.isConnected||Math.abs(memOpenPopup.trigger.getBoundingClientRect().top-memOpenPopup.top)>2){
-      closeMemPopup(false)
+      closeMemPopup(true)
     }
   },true)
 
   click('openMemory',()=>openMemoryDialog())
   click('closeMemoryDialog',()=>dlg.close())
-  click('memConsolidateBtn',runMemoryConsolidation)
-  click('memExportBtn',()=>memExportState?(memExportState=null,renderMemoryDialog()):exportMemories('markdown'))
+  click('memConsolidateBtn',memAction(runMemoryConsolidation))
+  click('memExportBtn',memAction(()=>memExportState?(memExportState=null,renderMemoryDialog()):exportMemories('markdown')))
   click('memStatusClose',()=>setMemStatus(''))
   click('memAddToggle',()=>{
     if(spacePaused())return

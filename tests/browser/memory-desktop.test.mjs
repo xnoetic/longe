@@ -14,7 +14,7 @@ const extraShotsDir = process.env.LONGE_EXTRA_MEM_SHOTS || ''
 const chrome = [
   process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/Chromium',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
   '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium', '/usr/bin/chromium-browser'
 ].find(p => p && existsSync(p))
@@ -37,6 +37,8 @@ async function assertDialogStable(dlg, expected, label) {
   assert.ok(Math.abs(box.x - expected.x) <= 1, `${label}: dialog x shifted ${expected.x} -> ${box.x}`)
   assert.ok(Math.abs(box.y - expected.y) <= 1, `${label}: dialog y shifted ${expected.y} -> ${box.y}`)
 }
+
+const focusedId = dlg => dlg.evaluate(el => el.ownerDocument.activeElement?.id || '')
 
 async function assertNoNativeControlsOrOverflow(dlg, label) {
   const check = await dlg.evaluate(el => {
@@ -134,6 +136,23 @@ test('M11 #215 desktop memory management UI, fixed geometry, custom controls, co
   await popup.waitFor({ state: 'hidden' })
   assert.equal(await dlg.isVisible(), true, 'Escape on open combobox must not close #memoryDialog')
 
+  // Tab leaves an open list from its trigger, not from the removed popup
+  await dlg.locator('#memAddCategory').click()
+  await popup.waitFor({ state: 'visible' })
+  await page.keyboard.press('Tab')
+  await popup.waitFor({ state: 'hidden' })
+  assert.equal(await focusedId(dlg), 'memAddScope', 'Tab from an open list must move to the next field')
+
+  // A press outside the dialog first dismisses the list, even when held, and only the next one closes the dialog
+  await dlg.locator('#memAddCategory').click()
+  await popup.waitFor({ state: 'visible' })
+  await page.mouse.move(baseBox.x + baseBox.width / 2, baseBox.y - 12)
+  await page.mouse.down()
+  await page.waitForTimeout(500)
+  await page.mouse.up()
+  await popup.waitFor({ state: 'hidden' })
+  assert.equal(await dlg.isVisible(), true, 'Dismissing the list must not close #memoryDialog')
+
   // Add pinned preference
   await dlg.locator('#memAddContent').fill('汇报风格：先给三行结论，再列行动项清单')
   await pickMemSelect(dlg, '#memAddCategory', 'preference')
@@ -158,7 +177,7 @@ test('M11 #215 desktop memory management UI, fixed geometry, custom controls, co
   await assertNoNativeControlsOrOverflow(dlg, '3 active memories')
 
   // Capture Light theme screenshot of Memory Dialog
-  await page.screenshot({ path: join(output, 'memory-desktop-light.png') })
+  await page.screenshot({ path: join(output, 'memory-desktop-light.png'), animations: 'disabled' })
 
   // Verify search filtering -> 0 matches does not collapse dialog height, and custom clear works
   await dlg.locator('#memSearchInput').fill('绝对不会命中的关键词')
@@ -172,6 +191,7 @@ test('M11 #215 desktop memory management UI, fixed geometry, custom controls, co
   const firstRow = dlg.locator('.memRow', { hasText: '先给三行结论' })
   await firstRow.getByRole('button', { name: '编辑' }).click()
   await dlg.locator('.memInlineForm').waitFor({ state: 'visible' })
+  assert.equal(await dlg.locator('.memInlineForm textarea').evaluate(el => el === document.activeElement), true, 'editing must focus the form')
   await assertNoNativeControlsOrOverflow(dlg, 'inline edit form')
   await assertDialogStable(dlg, baseBox, 'inline edit form open')
   await dlg.locator('.memInlineForm').getByRole('button', { name: '取消' }).click()
@@ -206,8 +226,42 @@ test('M11 #215 desktop memory management UI, fixed geometry, custom controls, co
   await dlg.locator('#memExportPanel button', { hasText: 'JSON' }).click()
   await dlg.locator('#memExportPanel .memExportPre', { hasText: '"memories"' }).waitFor()
   await assertDialogStable(dlg, baseBox, 'export json view')
+  // No tab is selected here, yet the tab list keeps one keyboard stop
+  assert.equal(await dlg.locator('#memTab-active').getAttribute('aria-selected'), 'false')
+  assert.equal(await dlg.locator('#memDlgTabs [role=tab][tabindex="0"]').count(), 1, 'export view must keep a tab stop')
   await dlg.locator('#memExportPanel button', { hasText: '收起' }).click()
   await assertDialogStable(dlg, baseBox, 'after closing export view')
+
+  // Acting on a row far down the list keeps the scroll position, though the scroller is rebuilt
+  for (let i = 0; i < 6; i++) {
+    await dlg.locator('#memAddToggle').click()
+    await dlg.locator('#memAddContent').fill(`滚动用例第 ${i} 条：列表要长到需要滚动`)
+    await dlg.locator('#memAddSubmit').click()
+    await dlg.locator('#memAddContent').waitFor({ state: 'hidden' })
+  }
+  const scroller = dlg.locator('#memActiveScroll')
+  const before = await scroller.evaluate(el => { el.scrollTop = 160; return el.scrollTop })
+  assert.ok(before > 100, `list must scroll, got ${before}`)
+  await dlg.locator('#memStatusClose').click()
+  await dlg.locator('#memAutoSwitch').click()
+  await dlg.locator('#memStatusLine', { hasText: '已关闭自动记住' }).waitFor()
+  assert.ok(Math.abs(await scroller.evaluate(el => el.scrollTop) - before) <= 1, 'refreshing the list must keep its scroll position')
+  assert.equal(await focusedId(dlg), 'memAutoSwitch', 'the rebuilt switch keeps the keyboard focus')
+  await dlg.locator('#memAutoSwitch').click()
+  await dlg.locator('#memStatusLine', { hasText: '已开启自动记住' }).waitFor()
+
+  // A failed settings write leaves the switch at the saved value and is reported inside the dialog
+  await page.route('**/*', route => route.request().postData()?.includes('autoSaveEnabled')
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.continue())
+  await dlg.locator('#memAutoSwitch').click()
+  await dlg.locator('#memStatusLine.error').waitFor()
+  assert.equal(await desk.locator('#banner').isVisible(), false, 'the error must not land behind the dialog')
+  await dlg.locator('#memAutoSwitch[aria-checked="true"]').waitFor()
+  await page.unroute('**/*')
+  await dlg.locator('#memAutoSwitch').click()
+  await dlg.locator('#memStatusLine', { hasText: '已关闭自动记住' }).waitFor()
+  await dlg.locator('#memAutoSwitch').click()
+  await dlg.locator('#memStatusLine', { hasText: '已开启自动记住' }).waitFor()
 
   // 4. Close Memory Dialog, switch to Dark theme, reopen Memory Dialog & capture Dark theme screenshot
   await dlg.locator('#closeMemoryDialog').click()
@@ -242,7 +296,7 @@ test('M11 #215 desktop memory management UI, fixed geometry, custom controls, co
   await dlg.waitFor({ state: 'visible' })
   await assertDialogStable(dlg, baseBox, 'dark theme reopened')
   await assertNoNativeControlsOrOverflow(dlg, 'dark theme active memories')
-  await page.screenshot({ path: join(output, 'memory-desktop-dark.png') })
+  await page.screenshot({ path: join(output, 'memory-desktop-dark.png'), animations: 'disabled' })
 
   // Verify narrow/compact viewport layout stability & zero horizontal overflow
   await page.setViewportSize({ width: 520, height: 680 })
