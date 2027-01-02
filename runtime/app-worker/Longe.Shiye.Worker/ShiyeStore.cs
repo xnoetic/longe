@@ -154,6 +154,9 @@ internal sealed partial class ShiyeStore
         /// note the model created, <c>model_edited</c> once both have written in it. Absent on notes written before
         /// this was recorded.</summary>
         public string? Provenance { get; set; }
+
+        /// <summary>D-143, Shiye R-25: cached local Suban typography result for this note (null until typeset).</summary>
+        public NoteSubanDoc? Suban { get; set; }
     }
 
     private sealed class PendingUpload(string bookId, string? noteId, int total, DateTimeOffset created)
@@ -245,6 +248,8 @@ internal sealed partial class ShiyeStore
                 "stageManuscriptPublish" => await StageManuscriptPublishAsync(RequiredText(input, "manuscriptId"), stop).ConfigureAwait(false),
                 "manuscriptPublishDigest" => await ManuscriptPublishDigestAsync(RequiredText(input, "manuscriptId"), stop).ConfigureAwait(false),
                 "savePublishReceipt" => await SavePublishReceiptAsync(input, stop).ConfigureAwait(false),
+                "saveNoteSuban" => await SaveNoteSubanAsync(input, stop).ConfigureAwait(false),
+                "noteSuban" => await NoteSubanAsync(RequiredText(input, "bookId"), RequiredText(input, "noteId"), OptionalText(input, "script"), OptionalInt(input, "from", 0), stop).ConfigureAwait(false),
                 _ => throw new InvalidOperationException(request.Operation)
             };
         }
@@ -1476,7 +1481,10 @@ internal sealed partial class ShiyeStore
                         title = n.Title,
                         createdAt = n.CreatedAt,
                         updatedAt = n.UpdatedAt,
-                        length = n.Body.Length
+                        length = n.Body.Length,
+                        subanState = NoteSubanState(book.Id, n),
+                        subanAgentLabel = n.Suban?.AgentLabel,
+                        subanProfileLabel = n.Suban?.ProfileLabel
                     };
                 }
                 var cap = n.Capture!;
@@ -1576,6 +1584,9 @@ internal sealed partial class ShiyeStore
                 createdAt = note.CreatedAt,
                 updatedAt = note.UpdatedAt,
                 digest = NoteDigest(book.Id, note),
+                subanState = NoteSubanState(book.Id, note),
+                subanAgentLabel = !isHl ? note.Suban?.AgentLabel : null,
+                subanProfileLabel = !isHl ? note.Suban?.ProfileLabel : null,
                 sourcePointers = cap?.SourcePointers,
                 sessionPointer = cap?.SessionPointer,
                 userEdited = cap?.UserEdited == true ? (bool?)true : null,
@@ -1806,7 +1817,18 @@ internal sealed partial class ShiyeStore
             return Wire(new
             {
                 revision = index.Revision,
-                note = new { id = note.Id, title = note.Title, createdAt = note.CreatedAt, updatedAt = note.UpdatedAt, digest = NoteDigest(book.Id, note), length = note.Body.Length }
+                note = new
+                {
+                    id = note.Id,
+                    title = note.Title,
+                    createdAt = note.CreatedAt,
+                    updatedAt = note.UpdatedAt,
+                    digest = NoteDigest(book.Id, note),
+                    length = note.Body.Length,
+                    subanState = NoteSubanState(book.Id, note),
+                    subanAgentLabel = note.Suban?.AgentLabel,
+                    subanProfileLabel = note.Suban?.ProfileLabel
+                }
             });
         }
         finally { gate.Release(); }

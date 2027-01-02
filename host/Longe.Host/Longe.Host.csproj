@@ -12,6 +12,7 @@
     <ProjectReference Include="../Longe.Relay/Longe.Relay.csproj" />
     <ProjectReference Include="../Longe.Terminal/Longe.Terminal.csproj" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
+    <ProjectReference Include="../../vendor/suban/src/Suban.Core/Suban.Core.csproj" />
     <EmbeddedResource Include="../../apps/development-catalog.json" LogicalName="Longe.BundledCatalog" />
     <EmbeddedResource Include="../../apps/retired-workbench-identities.json" LogicalName="Longe.RetiredWorkbenchIdentities" />
     <EmbeddedResource Include="../../apps/skills-catalog.json" LogicalName="Longe.SkillLibraryCatalog" />
@@ -83,6 +84,10 @@
       <WorkerPublishDir>$([System.IO.Path]::GetFullPath('$(PublishDir)worker', '$(MSBuildProjectDirectory)'))</WorkerPublishDir>
     </PropertyGroup>
     <Exec Command='dotnet publish "../../deploy/macos/Longe.BundledWorker/Longe.BundledWorker.csproj" -c "$(Configuration)" -r "$(RuntimeIdentifier)" --self-contained true -p:RuntimeFrameworkVersion="$(RuntimeFrameworkVersion)" -o "$(WorkerPublishDir)"' />
+  </Target>
+  <Target Name="CheckSuban" BeforeTargets="ResolveProjectReferences;BeforeBuild"
+          Condition="!Exists('../../vendor/suban/src/Suban.Core/Suban.Core.csproj')">
+    <Error Text="缺少 vendor/suban submodule，请先在仓库根目录运行：git submodule update --init --recursive" />
   </Target>
   <Target Name="DescribeEditor" BeforeTargets="GetAssemblyAttributes">
     <GetFileHash Files="../../runtime/workbench/Longe.Agent/DocumentService.cs" Algorithm="SHA256">

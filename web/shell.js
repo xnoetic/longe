@@ -109,8 +109,8 @@ async function api(path, body, raw = false, started = null) {
       ['usage','actions','worker/retry'].includes(path) ? 50000 :
       // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
       path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
-      // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
-      path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
+      // Calendar R-8 & Shiye D-143. One busy query or Agent Suban typeset takes longer than 15 seconds.
+      path === 'calendar/vibe/query' || path === 'shiye/suban/typeset' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -2631,6 +2631,10 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         typesetManuscript:manuscriptId=>call('typesetManuscript',{manuscriptId}),
         revokeTypesetConsent:manuscriptId=>call('revokeTypesetConsent',{manuscriptId}),
         openTypesetSetup:(manuscriptId,mode='all')=>call('typesetSetup',{manuscriptId,mode}),
+        // D-143, Shiye S-33 / S-34 / R-25 / R-26. One-click Agent Suban typesetting & global Agent cache.
+        noteSubanAgents:()=>call('noteSubanAgents',{}),
+        saveNoteSubanAgent:patch=>call('saveNoteSubanAgent',patch),
+        typesetNoteSuban:payload=>call('typesetNoteSuban',payload),
         // M15 #340. Host-trusted external publish confirmation, unknown-outcome reconcile, group change & withdraw (never exposed to Agent).
         publishManuscript:(manuscriptId,action='submit_and_publish')=>call('publishManuscript',{manuscriptId,action}),
         reconcilePublish:manuscriptId=>call('reconcilePublish',{manuscriptId}),
@@ -3515,6 +3519,39 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           reply({value:res})
         } catch (e) {
           reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})})
+        }
+        return
+      }
+      if (operation==='noteSubanAgents' || operation==='saveNoteSubanAgent' || operation==='typesetNoteSuban') {
+        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
+        if (operation === 'noteSubanAgents') {
+          try { reply({value:await api('shiye/suban/agents')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')}) }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        try {
+          if (operation === 'saveNoteSubanAgent') {
+            const p = data.text && typeof data.text === 'object' ? data.text : {}
+            const body = {}
+            if (typeof p.selectAgentId === 'string' && p.selectAgentId.trim()) body.selectAgentId = p.selectAgentId.trim()
+            if (p.clearRecent === true) body.clearRecent = true
+            if (typeof p.autoRunOnPick === 'boolean') body.autoRunOnPick = p.autoRunOnPick
+            reply({value:await api('shiye/suban/agent-preference', body)})
+          } else {
+            const p = data.text && typeof data.text === 'object' ? data.text : {}
+            const bookId = typeof p.bookId === 'string' ? p.bookId.trim() : ''
+            const noteId = typeof p.noteId === 'string' ? p.noteId.trim() : ''
+            if (!/^[A-Za-z0-9_-]{1,80}$/.test(bookId) || !/^[A-Za-z0-9_-]{1,80}$/.test(noteId))
+              return reply({error:'BAD_INPUT'})
+            const body = { bookId, noteId }
+            if (typeof p.agentId === 'string' && p.agentId.trim()) body.agentId = p.agentId.trim()
+            if (typeof p.profileHint === 'string' && p.profileHint.trim()) body.profileHint = p.profileHint.trim()
+            reply({value:await api('shiye/suban/typeset', body)})
+          }
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')})
         }
         return
       }

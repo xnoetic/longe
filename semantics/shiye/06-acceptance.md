@@ -81,6 +81,9 @@
 | A-75 | 已上架书稿可经宿主受信确认完成「改分组」（实时查分组）与「撤回」（确认界面写明「已经被读到的收不回」），并支持按需「刷新状态」更新退回/被撤下理由与状态；亮/暗双主题真实浏览器截图目检无重叠溢出。 | `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
 | A-76 | 让工作台 Agent「帮我发布」（包括已获写入授权且已同意试排、试排通过的书稿），Agent 无发布工具也无一次性发布许可，发不出去且假灯下服务收到发布请求数为 0（M15-13）。 | `ManuscriptTypesetAgentTests` + `ShiyePublishTests` + `tests/browser/manuscript-publish.test.mjs` |
 | A-77 | 对着真实 `id.xnoetic.com` 与线上灯下开放接口发布（分组内读者看得到、组外读者得到和不存在一样的页面）：本机无线上联调环境时诚实标「未验证」，归 `#341` / `dengxia#96`。 | 实机线上联调（本机标「未验证」） |
+| A-78 | `vendor/suban` submodule 指向 `xnoetic/suban` 含 `Suban.Core` 与 `SubanFragmentRenderer` 的最新提交；`Longe.Host` 引用 `Suban.Core.csproj` 零警告通过编译，`PrepareBundledApp` 直接从 `vendor/suban/src/Suban/wwwroot/` 封装素版样式内联进拾页，`check-typography.py` 通过。 | `dotnet build host/Longe.slnx` + `PrepareBundledApp` + `check-typography.py` |
+| A-79 | 全局排印 Agent 缓存（`lastAgentId`、最多 4 条 LRU `recentAgents`、`autoRunOnPick`）落盘于宿主 `shiye-suban-agents-v1.json`，跨笔记本、跨笔记与重启保持一致；切换 Agent、清空最近、不可用 Agent 拒绝与 `STORAGE_PAUSED` 保护全部正确。 | `ShiyeNoteSubanTests` + 浏览器回归 |
+| A-80 | 在拾页写完普通纯文本笔记后一键交给指定 Agent 转为素版排版，宿主经 `SubanFragmentRenderer` 产出简/繁双版并持久化至拾页工作进程（零联网），拾页经 `fragment-sanitizer.js` 白名单展示并支持三态切换、夹注弹窗、简繁/套印/字号微调；改动原文任一字即标 `stale`；打开笔记零自动模型调用。 | `ShiyeNoteSubanTests` + `tests/fragment-sanitizer.test.mjs` + 浏览器回归 |
 
 ## 明确未覆盖（留给后续 M6 / M15 任务）
 
