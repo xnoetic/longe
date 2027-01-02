@@ -807,7 +807,7 @@ public sealed partial class AgentDesk
                     job.Commands.Count>=BackgroundLimit)
                     return (CommandFailure("本轮最多启动四条后台命令。当前不能再启动。"),asked);
                 action=project.Prepare(call,liveMode);
-                // R-48, D-145 (#418, #456). 六辔 Agent never runs a recognised action that cannot be taken back.
+                // R-48, D-148 (#418, #456). 六辔 Agent never runs a recognised action that cannot be taken back.
                 if (liupeiSwitches.IrreversibleSplit && project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
                     Irreversible(action.Command ?? "",WorkspaceAudit.Branch(project.Root)) is { } what)
                 {

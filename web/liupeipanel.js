@@ -1,4 +1,4 @@
-// D-145 (#456). Trusted Host-rendered 六辔 dual-track skill sidebar (`longe.panel.liupei`).
+// D-148 (#456). Trusted Host-rendered 六辔 dual-track skill sidebar (`longe.panel.liupei`).
 // Strictly read-only consumption of recorded `liupeiSkill` events (zero model requests, zero innerHTML).
 // Never pre-enumerates or spoils un-triggered skills (no 百家谱, no preview switches).
 

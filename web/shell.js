@@ -109,8 +109,8 @@ async function api(path, body, raw = false, started = null) {
       ['usage','actions','worker/retry'].includes(path) ? 50000 :
       // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
       path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
-      // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
-      path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
+      // Calendar R-8 & Shiye D-145. One busy query or Agent Suban typeset takes longer than 15 seconds.
+      path === 'shiye/suban/typeset' ? 240000 : path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -674,10 +674,13 @@ function syncWorkbenchChrome(){
   const page=homePage()
   if (page?.port) {
     const chrome=rightPanel?.triggersVisible?76:0
-    if (page.theme!==mode || page.chrome!==chrome) {
+    // D-142. In the side pane the workbench has no right sidebar beside it and shows its own trace drawer.
+    const sidebar=page===active
+    if (page.theme!==mode || page.chrome!==chrome || page.sidebar!==sidebar) {
       page.theme=mode
       page.chrome=chrome
-      page.port.postMessage({preferences:{chrome,theme:mode}})
+      page.sidebar=sidebar
+      page.port.postMessage({preferences:{chrome,theme:mode,sidebar}})
     }
   }
   // R-46. Application pages follow Longe's own light/dark theme, not the OS color scheme.
@@ -687,6 +690,7 @@ function syncWorkbenchChrome(){
     other.port.postMessage({preferences:{theme:mode}})
   }
 }
+let settingsSeen={}
 function syncChrome(){
   dark=resolveDark()
   const page=homePage(),home=!!page && active===page
@@ -700,7 +704,12 @@ function syncChrome(){
   rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended,
     terminalAllowed:!!page && !page.expired && !connection.ended && !connection.unavailable})
   syncWorkbenchChrome()
-  settingsPage?.sync({reason:'preferences'})
+  // D-106. This runs each time a task reports something, and Settings draws its open tab anew. Only what the tab depends
+  // on is a reason to, or what is being typed there would be lost and a press would miss its button.
+  const seen={page,themeMode,dark,ended:!!connection.ended,away:!!connection.unavailable}
+  const same=Object.keys(seen).every(k=>seen[k]===settingsSeen[k])
+  settingsSeen=seen
+  settingsPage?.sync(same ? {} : {reason:'preferences'})
   if (snapshot && !isDetachedWindow) deskband.update()
 }
 function setThemeMode(mode){
@@ -1217,7 +1226,16 @@ function refreshSurfaceBoard(detail) {
   }
 }
 const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,report,theme:()=>dark,
-  delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})}})
+  delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})},
+  review(preview,bundle,source,note){
+    if (outstanding().has(preview.key)) { close(); return report(failure('PENDING')) }
+    expectedKey = null
+    showReview(preview,bundle,source,note)
+  },
+  openApp(key){
+    const live = snapshot?.applications.find(a => a.key === key)
+    if (live) activeEntry(live) ? openApp(live).catch(report) : detail(live)
+  }})
 changes.addEventListener('message',({data})=>{if(data?.surfaceDelivered)refreshSurfaceBoard(data.surfaceDelivered)})
 const deskband = createDeskband({
   openKept:surfaceCopies.list,
@@ -2452,11 +2470,18 @@ async function scoped(target,payload,data) {
   const clear=()=> {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
   }
+  const asked=target.asked=(target.asked || 0)+1
   try {
     const result=await request('service',op,input)
     if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
+        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
+          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
+        }
+        // Answers can overtake each other. The rail only ever moves on to a newer list.
+        if (asked<(target.listed || 0)) return result
+        target.listed=asked
         target.sessions=result.sessions
         restoreSessionReference(target)
         target.projectTree=result.projectTree
@@ -2465,9 +2490,6 @@ async function scoped(target,payload,data) {
           organizationBroken:!!result.organizationBroken,
           tags:result.tags||[],
           groups:result.groups||[]
-        }
-        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
-          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
         }
         renderNavigation()
         wakeAdopt?.()
@@ -2479,13 +2501,18 @@ async function scoped(target,payload,data) {
         if (op==='taskBoard' && input?.action==='snapshot') return result
         changes.postMessage('sessions')
       } else if (op==='snapshot') {
-        target.tutorial=!!result.tutorial
-        target.layoutSelection = { session, workspace: result.workspace || '', folder: result.folder }
-        if (target.selected!==session) {
-          delete target.pendingDraft
-          target.selected=session
-          renderNavigation()
-          syncChrome()
+        // D-33. The conversation read last is the one on show. An answer that was asked for before the page moved on
+        // must not take the rail, the side panel and the terminal back to the one it left.
+        if (target.selected===session || asked>(target.moved || 0)) {
+          target.tutorial=!!result.tutorial
+          target.layoutSelection = { session, workspace: result.workspace || '', folder: result.folder }
+          if (target.selected!==session) {
+            delete target.pendingDraft
+            target.selected=session
+            target.moved=target.asked
+            renderNavigation()
+            syncChrome()
+          }
         }
         finishLayoutRestore(target)
         wakeAdopt?.()
@@ -2638,6 +2665,10 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         typesetManuscript:manuscriptId=>call('typesetManuscript',{manuscriptId}),
         revokeTypesetConsent:manuscriptId=>call('revokeTypesetConsent',{manuscriptId}),
         openTypesetSetup:(manuscriptId,mode='all')=>call('typesetSetup',{manuscriptId,mode}),
+        // D-145, Shiye S-33 / S-34 / R-25 / R-26. One-click Agent Suban typesetting & global Agent cache.
+        noteSubanAgents:()=>call('noteSubanAgents',{}),
+        saveNoteSubanAgent:patch=>call('saveNoteSubanAgent',patch),
+        typesetNoteSuban:payload=>call('typesetNoteSuban',payload),
         // M15 #340. Host-trusted external publish confirmation, unknown-outcome reconcile, group change & withdraw (never exposed to Agent).
         publishManuscript:(manuscriptId,action='submit_and_publish')=>call('publishManuscript',{manuscriptId,action}),
         reconcilePublish:manuscriptId=>call('reconcilePublish',{manuscriptId}),
@@ -3325,13 +3356,14 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         delete target.pendingDraft
         target.tutorial = false
         target.panelSummary = null
-        target.panelTrace = null
         target.panelLiupei = null
         rightPanel.setSummary(null)
         rightPanel.setTrace(null)
         rightPanel.setLiupei(null)
         if (target.selected !== null) {
           target.selected = null
+          // D-33. An answer asked for before the page went blank must not bring back what it left.
+          target.moved = target.asked || 0
           renderNavigation()
         }
         syncChrome()
@@ -3375,8 +3407,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
-      if (data?.panelTrace && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
-        target.panelTrace = data.panelTrace
+      // D-142. An explicit null clears the panel, so the previous conversation never stays on show.
+      if (data && typeof data === 'object' && 'panelTrace' in data && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
         rightPanel.setTrace(data.panelTrace)
         return
       }
@@ -3536,6 +3568,39 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           reply({value:res})
         } catch (e) {
           reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})})
+        }
+        return
+      }
+      if (operation==='noteSubanAgents' || operation==='saveNoteSubanAgent' || operation==='typesetNoteSuban') {
+        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
+        if (operation === 'noteSubanAgents') {
+          try { reply({value:await api('shiye/suban/agents')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')}) }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        try {
+          if (operation === 'saveNoteSubanAgent') {
+            const p = data.text && typeof data.text === 'object' ? data.text : {}
+            const body = {}
+            if (typeof p.selectAgentId === 'string' && p.selectAgentId.trim()) body.selectAgentId = p.selectAgentId.trim()
+            if (p.clearRecent === true) body.clearRecent = true
+            if (typeof p.autoRunOnPick === 'boolean') body.autoRunOnPick = p.autoRunOnPick
+            reply({value:await api('shiye/suban/agent-preference', body)})
+          } else {
+            const p = data.text && typeof data.text === 'object' ? data.text : {}
+            const bookId = typeof p.bookId === 'string' ? p.bookId.trim() : ''
+            const noteId = typeof p.noteId === 'string' ? p.noteId.trim() : ''
+            if (!/^[A-Za-z0-9_-]{1,80}$/.test(bookId) || !/^[A-Za-z0-9_-]{1,80}$/.test(noteId))
+              return reply({error:'BAD_INPUT'})
+            const body = { bookId, noteId }
+            if (typeof p.agentId === 'string' && p.agentId.trim()) body.agentId = p.agentId.trim()
+            if (typeof p.profileHint === 'string' && p.profileHint.trim()) body.profileHint = p.profileHint.trim()
+            reply({value:await api('shiye/suban/typeset', body)})
+          }
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')})
         }
         return
       }

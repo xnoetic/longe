@@ -10,7 +10,7 @@ internal sealed record LiupeiCheck(string Command,string Cwd,string Scope,int Se
 internal sealed record LiupeiCheckResult(string Command,string Scope,string Gauge,int? ExitCode=null,bool FailedBefore=false,string Note="");
 internal sealed record LiupeiFinding(string Id,string Path,int Start,int End,string Category,string Severity,string Quote,
     string Trigger,string Outcome,int Round,string Status,string? Evidence=null,string? Verdict=null,string? At=null);
-// D-145 (#456). Read-only runtime skill trigger record for the right-sidebar panel (longe.panel.liupei).
+// D-148 (#456). Read-only runtime skill trigger record for the right-sidebar panel (longe.panel.liupei).
 // Emitted only when a real boundary fires; never pre-enumerated to spoil un-triggered skills.
 internal sealed record LiupeiSkillEvent(
     string Id,

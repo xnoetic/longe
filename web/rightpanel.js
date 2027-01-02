@@ -33,7 +33,7 @@ const closedRows = {
 }
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-// D-72 point 2, D-142 (#459), D-145 (#456): prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
+// D-72 point 2, D-142 (#459), D-148 (#456): prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
 const DEFAULT_SLOTS = [
   [SLOTS.panelLiupei, { kind: 'liupei', label: '六辔', icon: 'reins', desc: '双轨展示本局已触发的诸子驭法与留痕', singleton: true, requiresLiupei: true }],
   [SLOTS.panelTerminal, { kind: 'terminal', label: '终端', icon: 'terminal', desc: '在当前项目根目录打开交互式终端', shortcut: 'Ctrl+`', singleton: false, requiresTerminalAuth: true }],
@@ -1328,7 +1328,7 @@ export function createRightPanel({
         if (!slotId || !slotRegistry.has(slotId)) continue
         // Never auto-spawn or replay a terminal during layout restore (S-11, R-23).
         if (slotId === SLOTS.panelTerminal) continue
-        // 六辔 panel is contextual to active 六辔 sessions (D-145); do not orphan onto Longe sessions.
+        // 六辔 panel is contextual to active 六辔 sessions (D-148); do not orphan onto Longe sessions.
         if (slotId === SLOTS.panelLiupei && !liupeiActive) continue
         const kind = slotKind(slotId)
         if (!b.tabs.some(t => t.id === kind || t.slotId === slotId)) b.tabs.push({ id: kind, kind, slotId })
@@ -1361,7 +1361,7 @@ export function createRightPanel({
     setTrace(next) {
       tracePanel.setData(next)
     },
-    // D-145 (#456). Auto-open right-sidebar 六辔 tab on 六辔 sessions, respect manual hide, show unread dot,
+    // D-148 (#456). Auto-open right-sidebar 六辔 tab on 六辔 sessions, respect manual hide, show unread dot,
     // and auto-hide the tab when switching back to Longe Agent.
     setLiupei(next) {
       if (!next || !next.active) {

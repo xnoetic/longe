@@ -370,7 +370,7 @@ public sealed class LiupeiGateTests
         Assert.False(LiupeiGateText.SameAnchor(F("src/A.cs",10,12,"crash"),F("src/A.cs",10,12,"loss")));
     }
 
-    // D-145 (#456). V4 default: Dao-process (NoNag) + Fa-ledger + Principle 4 all-green backup review.
+    // D-148 (#456). V4 default: Dao-process (NoNag) + Fa-ledger + Principle 4 all-green backup review.
     [Fact]
     public async Task V4_AllGreenBlindspot_RunsBackupReviewAndDeliversFactsWithoutNagging()
     {

@@ -134,10 +134,13 @@ public partial class DurableTasksTests
             Producer = "test",
         });
 
-        // 等它进入 waiting{time}。
+        // Check the record that was waiting. The scheduler can wake the task before another read.
+        DurableTaskRecord? waiting = null;
         await SpinAsync(async () =>
-            (await host.Tasks.GetAsync(created.Id))?.State == DurableTaskStateKind.Waiting);
-        var waiting = await host.Tasks.GetAsync(created.Id);
+        {
+            waiting = await host.Tasks.GetAsync(created.Id);
+            return waiting?.State == DurableTaskStateKind.Waiting;
+        });
         Assert.Equal(DurableTaskWaitOn.Time, waiting!.Wait?.On);
 
         var settled = await WaitTerminalAsync(host, created.Id);

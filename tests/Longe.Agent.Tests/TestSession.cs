@@ -85,8 +85,9 @@ internal sealed class TestSession : IAsyncDisposable
         Assert.Equal("accepted",Call("submit",request).GetProperty("state").GetString());
         return request;
     }
-    internal async Task<JsonElement> Wait(string? pending=null,int seconds=12)
+    internal async Task<JsonElement> Wait(string? pending=null,int seconds=60)
     {
+        // Only a turn that never ends should get here. A busy computer can hold up a healthy one for many seconds.
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         while (true)
         {

@@ -97,6 +97,7 @@ import Formal.WorkbenchModulesVectors
 import Formal.MaterialCard
 import Formal.GeneratedUi
 import Formal.SurfaceCopy
+import Formal.SurfaceApp
 import Formal.ManuscriptTypeset
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublish

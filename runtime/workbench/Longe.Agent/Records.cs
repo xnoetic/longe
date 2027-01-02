@@ -197,7 +197,7 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     RemoteTurnStamp? RemoteTurn=null,
     // R-44 to R-49 (#418). Snapshot of the 六辔 Agent work ledger: names, commands, locations and digests only.
     LiupeiJobRecord? LiupeiJob=null,
-    // D-145 (#456). Read-only skill trigger event for the right-sidebar panel (longe.panel.liupei).
+    // D-148 (#456). Read-only skill trigger event for the right-sidebar panel (longe.panel.liupei).
     LiupeiSkillEvent? LiupeiSkill=null);
 
 public sealed record RemoteTurnStamp(

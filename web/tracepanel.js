@@ -22,45 +22,118 @@ const MISSING_OUTPUT_REASONS = {
 }
 
 const CAUSES = {
-  NO_TURN: '当前会话还没有已结束的轮次。', WORKSPACE: '项目与当前会话不一致，请在对应项目下新建会话。',
-  BAD_INPUT: '请核对输入。', DRAFT_CHANGED: '另一个窗口已修改草稿，已保留当前输入。', BUSY: '会话正在执行任务。',
-  CHANGED: '材料或目标文件已变化。请重新选择并核对版本。', CAPACITY: '可用容量不足。请缩小材料范围或选择可用的模型。',
-  LIMIT: '内容超出可用范围。', NO_EDITOR: '当前无法写入目标文档。', DENIED: '当前操作未获授权或会话状态已变化，请核对项目目录与权限后再试。',
-  OFFLINE: '暂时连不上 Longe，已保留输入。', NO_ROUTE: '请在输入框旁重新选择模型，确认发送范围。',
-  NO_SOURCE: '这条智能路由现在没有可用的来源。请核对来源或另选模型。', SUSPENDED: '这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
-  NO_SAVING: '目前没有可进一步压缩的内容。原记录已保留。', TOOL_OPEN: '还有工具结果待核对。',
+  NO_TURN: '当前会话还没有已结束的轮次。',
+  WORKSPACE: '项目与当前会话不一致，请在对应项目下新建会话。',
+  BAD_INPUT: '请核对输入。',
+  DRAFT_CHANGED: '另一个窗口已修改草稿，已保留当前输入。',
+  BUSY: '会话正在执行任务。',
+  CHANGED: '材料或目标文件已变化。请重新选择并核对版本。',
+  CAPACITY: '可用容量不足。请缩小材料范围或选择可用的模型。',
+  LIMIT: '内容超出可用范围。',
+  NO_EDITOR: '当前无法写入目标文档。',
+  DENIED: '当前操作未获授权或会话状态已变化，请核对项目目录与权限后再试。',
+  OFFLINE: '暂时连不上 Longe，已保留输入。',
+  NO_ROUTE: '请在输入框旁重新选择模型，确认发送范围。',
+  NO_SOURCE: '这条智能路由现在没有可用的来源。请核对来源或另选模型。',
+  SUSPENDED: '这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
+  NO_SAVING: '目前没有可进一步压缩的内容。原记录已保留。',
+  TOOL_OPEN: '还有工具结果待核对。',
   NO_PROPOSAL: '模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
-  NO_EVIDENCE: '模型没有读取所需材料或运行六辔编排，已停止。', NO_TABLE: '六辔需要编排表或依赖表，请点击「+」附上文本文件或粘贴到消息里。',
-  ROLLBACK_UNVERIFIED: '撤回未验，已停在只读建议，未进入提案或写入。', SCOPE_VIOLATED: '循名验实发现超出允许范围的动作，已拒收，未写入文件。',
-  RESEARCH_ONLY: '所选传统术式仅作研究，程序默认拒绝执行。', UNWIRED_KERNEL: '所选候选内核尚未接入运行态，按规停手。',
-  NO_CREDENTIAL: '请先在模型提供方里保存密钥。', UNSETTLED: '还有用量待核对，在线请求已暂停。',
-  UNKNOWN_USAGE: '未收到最终用量，已暂停在线请求并保留额度预留。', SERVER: '模型服务暂不可用。未确认用量前不会再次调用。',
-  AUTH: '请在模型连接中核对凭据。', BAD_STREAM: '收到不完整或乱序的数据，未继续执行。',
-  TRUNCATED: '回复不完整，已停止。请先核对用量。', REFUSAL: '模型未接受这项任务。', EMPTY_RESPONSE: '模型未返回可用内容。',
-  BILLING: '计量与已确认的套餐不符，已暂停。', BUDGET: '已达到本次限额。', RATE_LIMIT: '服务限制了本次调用。',
-  USAGE_LIMIT: '套餐可用额度不足。', CHECK_ACCOUNT: '请先在「模型提供方 → OpenCode Go 计量验收」里检查并批准这项任务。',
-  NO_SESSION: '会话不存在。', READ_ONLY: '历史只读，无法保存新内容。',
-  RESULT_UNKNOWN: '写入结果待核对。请按原操作号查看，切勿重新写入。', EXPIRED: '本次决定已过期，文件未写入。',
+  NO_EVIDENCE: '模型没有读取所需材料或运行六辔编排，已停止。',
+  NO_TABLE: '六辔需要编排表或依赖表，请点击「+」附上文本文件或粘贴到消息里。',
+  ROLLBACK_UNVERIFIED: '撤回未验，已停在只读建议，未进入提案或写入。',
+  SCOPE_VIOLATED: '循名验实发现超出允许范围的动作，已拒收，未写入文件。',
+  RESEARCH_ONLY: '所选传统术式仅作研究，程序默认拒绝执行。',
+  UNWIRED_KERNEL: '所选候选内核尚未接入运行态，按规停手。',
+  NO_CREDENTIAL: '请先在模型提供方里保存密钥。',
+  UNSETTLED: '还有用量待核对，在线请求已暂停。',
+  UNKNOWN_USAGE: '未收到最终用量，已暂停在线请求并保留额度预留。',
+  SERVER: '模型服务暂不可用。未确认用量前不会再次调用。',
+  AUTH: '请在模型连接中核对凭据。',
+  BAD_STREAM: '收到不完整或乱序的数据，未继续执行。',
+  TRUNCATED: '回复不完整，已停止。请先核对用量。',
+  REFUSAL: '模型未接受这项任务。',
+  EMPTY_RESPONSE: '模型未返回可用内容。',
+  BILLING: '计量与已确认的套餐不符，已暂停。',
+  BUDGET: '已达到本次限额。',
+  RATE_LIMIT: '服务限制了本次调用。',
+  USAGE_LIMIT: '套餐可用额度不足。',
+  CHECK_ACCOUNT: '请先在「模型提供方 → OpenCode Go 计量验收」里检查并批准这项任务。',
+  NO_SESSION: '会话不存在。',
+  READ_ONLY: '历史只读，无法保存新内容。',
+  RESULT_UNKNOWN: '写入结果待核对。请按原操作号查看，切勿重新写入。',
+  EXPIRED: '本次决定已过期，文件未写入。',
   STORAGE_PAUSED: '本机存储空间不足，已暂停新的写入。这次操作没有执行，输入仍保留在这里。',
-  STORAGE: '无法确认本机保存结果，已保留输入。', STALE: '会话或授权已更新，请核对后再试。', CONFLICT: '请求号与原内容不一致。',
-  TOOL_FAILED: '工具没有完成这次操作。', DECISION_FAILED: '本次决定未能完成，请核对原操作。',
-  CANCELLED: '已停止本次请求。', MODEL_NOT_STARTED: '请求尚未发送。', MODEL_OUTCOME_UNKNOWN: '请求已发出，结果未知。',
-  INTERRUPTED: '执行已中断。', SOURCE_SWITCH: '自动换来源', OVERFLOW_COMPACT_RETRY: '上下文超限，已本地压缩后重发一次。',
-  STEP_LIMIT: '连续执行已达步数上限，请核对进展后再发新请求。', CANCELLATION_UNPROVEN: '停止请求已发出，缺少终止证据，状态待核对。',
-  UNSUPPORTED: '当前模型暂不支持这项操作。', MODEL_ERROR: '模型服务拒绝了这次请求。请另选模型，或在模型提供方里核对设置。',
-  FORBIDDEN: '账户无权使用这个模型。请另选模型，或核对提供方账户。', MODEL: '这个模型当前不可用，请在输入框旁重新选择。',
-  TIMEOUT: '等待模型服务超时，请稍后再试。', TRANSPORT: '连不上模型服务，请检查网络后再试。',
+  STORAGE: '无法确认本机保存结果，已保留输入。',
+  STALE: '会话或授权已更新，请核对后再试。',
+  CONFLICT: '请求号与原内容不一致。',
+  ATTACHMENT: '附件内容已损坏或丢失，请移除后重新添加。',
+  ATTACHMENT_TYPE: '只支持 PNG、JPEG、WebP、GIF 图片和 UTF-8 文本文件。',
+  ERASED: '附件内容已由用户删除。',
+  ATTACHMENT_BROKEN: '内容为空或不完整，无法读取。',
+  NO_IMAGES: '当前模型不支持图片，请换用支持图片的模型或移除图片。',
+  IMAGE_DIMENSION_LIMIT: '图片尺寸超出当前模型的单边像素上限。请先裁剪/缩小图片后再添加，或切换至支持更高分辨率上限的模型。',
+  ATTACHMENT_LIMIT: '超出上限。图片 20 MB，文本 256 KB，每条消息最多 10 个附件，合计 16 MB。',
+  FOLDER: '项目文件夹已移动或改变。请重新选择文件夹后再发送。',
+  WORKTREE_CLEANED: '原隔离工作树已清理。为避免误写父项目主目录，请选择重建隔离工作树或确认切换目录。',
+  WORKTREE_REBUILD_FAILED: '未能从保留分支重建隔离工作树，请确认父项目和保留分支仍在。',
+  TOOL_FAILED: '工具没有完成这次操作。',
+  DECISION_FAILED: '本次决定未能完成，请核对原操作。',
+  CANCELLED: '已停止本次请求。',
+  MODEL_NOT_STARTED: '请求尚未发送。',
+  MODEL_OUTCOME_UNKNOWN: '请求已发出，结果未知。',
+  INTERRUPTED: '执行已中断。',
+  SOURCE_SWITCH: '自动换来源',
+  OVERFLOW_COMPACT_RETRY: '上下文超限，已本地压缩后重发一次。',
+  STEP_LIMIT: '连续执行已达步数上限，请核对进展后再发新请求。',
+  CANCELLATION_UNPROVEN: '停止请求已发出，缺少终止证据，状态待核对。',
+  UNSUPPORTED: '当前模型暂不支持这项操作。',
+  AGENT_AWAY: '这位 Agent 现在不在案头上。请先把它装上或启用，或者换一位。',
+  AGENT_MISSING: '这台电脑上还没有找到它的程序。装好后再发，或者换一位 Agent。',
+  AGENT_LOGIN: '它在这台电脑上还没有登录。请在终端里打开它登录一次，再回来发送。',
+  AGENT_VERSION: '这台电脑上的版本不认识 Longe 用来保证它只看不写的参数，所以没有启动它。请先更新它，或者换一位 Agent。',
+  AGENT_FAILED: '它这次没有做完，也没有留下答复。可以再发一次，或者换一位 Agent。',
+  AGENT_SLOW: '它做了十五分钟还没有结束，已经停下。可以把事情拆小一点再交代。',
+  MODEL_ERROR: '模型服务拒绝了这次请求。请另选模型，或在模型提供方里核对设置。',
+  FORBIDDEN: '账户无权使用这个模型。请另选模型，或核对提供方账户。',
+  MODEL: '这个模型当前不可用，请在输入框旁重新选择。',
+  TIMEOUT: '等待模型服务超时，请稍后再试。',
+  TRANSPORT: '连不上模型服务，请检查网络后再试。',
   STREAM_IDLE: '等待模型输出超时，已停下。请稍后再试，或在高级设置里调整流式静默阈值。',
   UNREACHABLE: '连不上这个地址，请核对「模型提供方」中的服务地址，或确认本机服务已启动。',
   QUOTA: '额度已用尽。请在「用量与额度」查看配额与恢复时间，或切换其他模型。',
   LOOP_REPEATED_CALL: '模型连续多次用同样的参数调用同一工具并得到同样的结果，已停下。可以换个说法、换模型，或直接点继续。',
   LOOP_REASONING: '模型在思考中反复逐字复读同一段话，已停下。可以重试，或换一个模型。',
   LOOP_TOOL_INPUT: '模型生成的工具参数陷入重复循环，已停下。可以换个说法、换模型，或直接点继续。',
-  REDIRECT: '模型服务要求跳转到其他地址，已拒绝。请核对提供方地址。', UNEXPECTED_ROUTE: '返回结果的模型与所选不符，已停止。',
-  INVALID_TOOL_ARGUMENTS: '模型给出的工具参数有误，没有执行。请重试或另选模型。', DUPLICATE_CALL: '模型重复提交了同一个工具请求，已停止。',
+  REDIRECT: '模型服务要求跳转到其他地址，已拒绝。请核对提供方地址。',
+  UNEXPECTED_ROUTE: '返回结果的模型与所选不符，已停止。',
+  INVALID_TOOL_ARGUMENTS: '模型给出的工具参数有误，没有执行。请重试或另选模型。',
+  DUPLICATE_CALL: '模型重复提交了同一个工具请求，已停止。',
   LEAKED_TOOL_CALL: '模型将工具调用以正文形式输出，未执行。请重试或另选模型。',
   ANNOUNCED_NOT_DONE: '模型说接下来要继续处理，但这一步没有动手。',
-  REVOKED: '原有授权已变更或撤回，请重新确认模型和材料后再发送。', CREDENTIAL_CHANGED: '密钥已变更，原授权已撤回。请重新选择模型。'
+  REVOKED: '原有授权已变更或撤回，请重新确认模型和材料后再发送。',
+  CREDENTIAL_CHANGED: '密钥已变更，原授权已撤回。请重新选择模型。',
+  KEYCHAIN: '无法读取设备安全存储里的密钥。请解锁后再试。',
+  NO_KEYCHAIN: '当前设备没有可用的安全存储。',
+  BAD_CREDENTIAL: '保存的密钥格式有误，请在模型提供方里重新保存。',
+  SAME_ORIGIN: '所选复核模型与作者同源，请先在受信确认页明确勾选确认。',
+  CROSS_PROJECT: '不能把不同项目的会话放进同一个会话组。请先移出冲突项目会话，或单独建组。',
+  DUPLICATE_NAME: '已存在同名标签（忽略大小写），请换一个名称。',
+  CAPTURE_TOO_LARGE: '单条内容超过 64 KiB 上限，已拒绝收进拾页笔记，未做截断。',
+  CONFIRM_REQUIRED: '收进笔记需先在受信确认框中确认。',
+  WIRING_MISSING: '工作台与拾页笔记尚未接线，请在确认框中点击「接上并收进」。',
+  WIRING_RECONFIRM: '收进笔记接线需要重新确认，请在确认框中确认。',
+  PROVIDER_STOPPED: '拾页后台程序暂不可用，请到应用管理检查或重试。',
+  PROVIDER_FAILED: '拾页笔记未能完成答复，请重试。',
+  PAYLOAD_TOO_LARGE: '单条写入内容超过 64 KiB 上限，未提交。',
+  PENDING_LIMIT_EXCEEDED: '单轮待决差异卡已达 10 张上限，请先处理已有差异卡。',
+  DELETE_FORBIDDEN: '本接口仅支持修改和新增，禁止删除条目。',
+  DIGEST_MISMATCH: '原条目已发生变化，原差异卡已作废，请让 Agent 重读后再提议。',
+  CONTENT_MISMATCH: '落盘内容与所接受的文本不一致，已按失败处理，请核对最新内容。',
+  OUTCOME_UNKNOWN: '写入结果不明（工作进程中断或超时），未自动重试，请核对最新摘要。',
+  STEER_QUEUE_FULL: '排队的插话最多 4 条，合计不能超过一份草稿。请等送达后再发。',
+  STEER_WAITING_PLAN: '当前正在等待你确认计划，请先在受信确认页处理计划或填写修改意见，不作为插话排队。',
+  STEER_WAITING_DECISION: '当前正在等待你的决定，请先完成当前确认后再发送。'
 }
 
 const NOTE_LABELS = {
@@ -429,6 +502,8 @@ export function createTracePanel({
   let traceKey = ''
   let traceModel = buildTrace([], {})
   let dirty = true
+  let stale = false // the recorded events moved on while the panel was out of sight
+  let inspected = ''
   let outputReqSeq = 0
   const outputCache = new Map()
   const loadingOutputs = new WeakMap()
@@ -890,21 +965,23 @@ export function createTracePanel({
     if (row.parent) traceUI.foldedCalls.delete(row.parent.key)
   }
 
+  // Several records (a tool call, a request without an answer) have no message of their own. Offer the closest
+  // candidates in order and let the transcript take the first one it actually shows.
+  const linkedSeqs = row => [row.response?.seq, ...row.events.map(e => e.seq), row.turn?.seq].filter(Boolean)
   function linkConversation(row) {
-    const seq = row?.response?.seq || row?.turn?.seq
-    if (seq) panelAction({ kind: 'scrollMessage', seq })
+    panelAction({ kind: 'scrollMessage', seq: linkedSeqs(row) })
   }
 
   function locateRow(row, section = '概述', { focus = true, syncChat = false } = {}) {
     if (!row) return
     pickTrace(row, section)
-    if (searchInput.value && !traceUI.hits.includes(row)) searchInput.value = ''
+    if (searchInput.value && !traceUI.hits.some(hit => hit.key === row.key)) searchInput.value = ''
     renderTrace()
     const target = rowsEl.querySelector('[aria-selected=true]')
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (syncChat) linkConversation(row)
     if (focus) {
-      if (pane.clientWidth && pane.clientWidth <= 760) closeInspectBtn.focus({ preventScroll: true })
+      if (getComputedStyle(inspectEl).position === 'absolute') closeInspectBtn.focus({ preventScroll: true })
       else target?.focus({ preventScroll: true })
     }
   }
@@ -913,6 +990,7 @@ export function createTracePanel({
     const last = rowsEl.querySelector('[aria-selected=true]')
     traceUI.selected = traceUI.detail = null
     inspectEl.hidden = true
+    inspected = ''
     detailBodyEl.replaceChildren()
     for (const item of ledgerEl.querySelectorAll('[aria-selected=true]')) item.setAttribute('aria-selected', 'false')
     for (const item of blocksEl.querySelectorAll('[aria-pressed=true]')) item.setAttribute('aria-pressed', 'false')
@@ -1100,6 +1178,7 @@ export function createTracePanel({
   }
 
   function inspectRow(row) {
+    inspected = inspectSignature(row)
     const parent = row.parent || row, options = parent.options
     const at = row.turn ? '第 ' + row.turn.number + ' 轮' : '会话'
     detailKindEl.className = 'tpTag tag ' + row.kind
@@ -1223,7 +1302,7 @@ export function createTracePanel({
     if (row.turn) {
       summary.push(button('在对话中查看', () => {
         if (isOverlay?.()) unmaximizeOrCollapse?.()
-        panelAction({ kind: 'goMessage', seq: row.response?.seq || row.turn.seq, focus: true })
+        panelAction({ kind: 'goMessage', seq: linkedSeqs(row), focus: true })
       }, 'secondary tpSmallBtn'))
     }
     if (!sections.has(traceUI.detail)) traceUI.detail = '概述'
@@ -1251,8 +1330,20 @@ export function createTracePanel({
     if (oldFocus) detailTabsEl.querySelector('[aria-selected=true]')?.focus({ preventScroll: true })
   }
 
+  function inspectSignature(row) {
+    return JSON.stringify([row.key, row.phase, row.text, row.code, row.retry, row.end, row.events.length,
+      row.tools?.map(t => t.phase), row.index ? traceModel.totals : '', schemas.length, meta.erased, meta.sources])
+  }
+
+  function refreshModel() {
+    if (!stale) return
+    stale = false
+    traceModel = buildTrace(events, meta)
+  }
+
   function renderTrace() {
     dirty = false
+    refreshModel()
     const { rows, turns, requests } = traceModel
     const empty = !rows.length
     emptyEl.hidden = !empty
@@ -1291,7 +1382,13 @@ export function createTracePanel({
       b.disabled = disabled
     }
     inspectEl.hidden = !selected
-    if (selected) inspectRow(selected)
+    // A running task re-renders on every poll. Rebuild the detail only when this record changed, so opened
+    // output, expanded fields and a text selection survive.
+    if (selected) {
+      if (inspectSignature(selected) !== inspected || detailTabsEl.querySelector('[aria-selected=true]')?.textContent !== traceUI.detail) {
+        inspectRow(selected)
+      }
+    }
   }
 
   function navigateHit(dir) {
@@ -1370,6 +1467,7 @@ export function createTracePanel({
     traceUI.hits = []
     searchInput.value = ''
     inspectEl.hidden = true
+    inspected = ''
     outputCache.clear()
     thumbCache.clear()
     blocksEl.replaceChildren()
@@ -1388,6 +1486,7 @@ export function createTracePanel({
         meta = {}
         traceKey = ''
         traceModel = buildTrace([], {})
+        stale = false
         resetState()
         if (had || dirty) {
           if (isVisible?.()) renderTrace()
@@ -1419,7 +1518,7 @@ export function createTracePanel({
         meta.stream?.length || 0, meta.attempt || '', meta.revision || 0, erasedSig, sourcesSig, schemas.length].join('|')
       if (nextKey === traceKey && !switched) return
       traceKey = nextKey
-      traceModel = buildTrace(events, meta)
+      stale = true
       if (isVisible?.()) renderTrace()
       else dirty = true
     },

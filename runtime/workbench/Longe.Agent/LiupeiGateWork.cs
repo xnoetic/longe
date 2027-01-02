@@ -24,7 +24,7 @@ public sealed partial class AgentDesk
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)]
     private static partial Regex IrreversibleWords();
 
-    // R-44, D-145 (#418, #456). One piece of work per conversation: an open ledger carries over, otherwise a new one starts.
+    // R-44, D-148 (#418, #456). One piece of work per conversation: an open ledger carries over, otherwise a new one starts.
     private void StartGate(Job job)
     {
         var last=LatestGate(job.Session);
@@ -51,7 +51,7 @@ public sealed partial class AgentDesk
         log.Append(job.Session,new Note(kind,brief,job.Id,Generation:binding.Generation,LiupeiJob:job.Gate));
     }
 
-    // D-145 (#456). Emit a read-only skill trigger record strictly when a real boundary fires.
+    // D-148 (#456). Emit a read-only skill trigger record strictly when a real boundary fires.
     private void EmitSkill(Job job,string skillName,string effect,bool alert=false,long? stepSeq=null)
     {
         var anchor=stepSeq ?? job.Session.Events.LastOrDefault(e=>e.Item.Kind is "tool" or "toolResult" or "accepted" or "answer" or "liupeiDelivery" or "hostVerifyResult")?.Seq ?? job.Session.Seq;
@@ -160,7 +160,7 @@ public sealed partial class AgentDesk
         return null;
     }
 
-    // R-45, D-145 (#418, #456). Called when the executor finishes without tool calls. Returns true when sent back to work.
+    // R-45, D-148 (#418, #456). Called when the executor finishes without tool calls. Returns true when sent back to work.
     private async Task<bool> GateAsync(Job job,Completion reply,bool lastStep)
     {
         await DrainCommandsAsync(job).ConfigureAwait(false);
@@ -178,7 +178,7 @@ public sealed partial class AgentDesk
                 var changed=gate.Files.Length>0;
                 if (job.Project!.Mode==AccessMode.Plan && changed && gate.Stuck==null)
                     gate=gate with { Stuck="现在是计划模式，不能量也不能改。" };
-                // D-145 (#456). Dao-process no-nag mode silently adopts a default yardstick instead of reminding.
+                // D-148 (#456). Dao-process no-nag mode silently adopts a default yardstick instead of reminding.
                 if (liupeiSwitches.NoNag && changed && !job.GateAnswer && gate.Stuck==null && !job.GateDirect && !gate.HasYardstick)
                     gate=DefaultYardstick(job,gate);
                 var stuck=gate.Stuck!=null || job.GateDirect;

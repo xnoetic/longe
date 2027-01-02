@@ -725,6 +725,8 @@ test('D-142 #459 / trajectory right-sidebar panel side-by-side linking, turn-che
   record('dispatch','t2','1/1/r3')
   record('settled','t2','1/1/r3',{code:'PROVIDER',timing:{elapsedMs:240,firstTextMs:70},
     usage:{input:260,output:48,reasoning:0,cacheRead:40,write5m:0,write1h:0}})
+  record('steerAccepted','t2',null,{request:'steer-459',text:'补一句：注意日期。'})
+  const steerSeq=history.length
   record('answer','t2','1/1/r3',{phase:'completed',text:'第二轮回答：补充说明已写明。'})
   // Unbound pure-chat session (workspace empty, bound false) with a turnCheck card.
   const summary={
@@ -788,6 +790,24 @@ test('D-142 #459 / trajectory right-sidebar panel side-by-side linking, turn-che
   await shot(page,'trace-459-1024-dark')
   await setTheme(page,false)
 
+  // 4b. A record links to its own message when the transcript shows one, otherwise to the question of its turn.
+  await trace.locator(`#evidence tr[data-key="user-${steerSeq}"]`).click()
+  await desk.locator(`#event-${steerSeq}.traceLinked`).waitFor()
+  await trace.locator('#evidence tr').filter({hasText:'read_file'}).first().click()
+  await desk.locator('#event-1.traceLinked').waitFor()
+
+  // 4c. More records arrive for the running task. The open detail keeps its nodes, so nothing the reader opened is lost.
+  await trace.locator('#detailTabs [role=tab]').last().click()
+  const tab=await trace.locator('#detailTabs [aria-selected=true]').textContent()
+  await trace.locator('#detailBody').evaluate(el=>{el.firstElementChild.dataset.kept='yes'})
+  const before=await trace.locator('#evidence tr').count()
+  record('accepted','t3',null,{text:'第三轮：继续。'})
+  summary.seq=summary.through=history.length
+  await desk.locator('body').evaluate(()=>window.fresh())
+  await trace.locator('#evidence tr').nth(before).waitFor()
+  assert.equal(await trace.locator('#detailBody [data-kept=yes]').count(),1)
+  assert.equal(await trace.locator('#detailTabs [aria-selected=true]').textContent(),tab)
+
   // 5. Collapse right sidebar restores single-column conversation; turnCheck card「查看轨迹」reopens & locates turn.
   await page.locator('#collapseProjectPanel').click()
   assert.equal(await page.locator('#projectPanel').isVisible(),false)
@@ -813,8 +833,36 @@ test('D-142 #459 / trajectory right-sidebar panel side-by-side linking, turn-che
   await page.locator('#collapseProjectPanel').click()
   assert.equal(await page.locator('#projectPanel').isVisible(),false)
   assert.equal(await desk.locator('#reading').isVisible(),true)
-
   assert.equal(unexpected,0)
+
+  // 7. In the side pane the Host sidebar is out of reach, so the workbench opens its own drawer and takes focus back.
+  await checkGeometry(page,1440,900)
+  if(await page.locator('#deskband').getAttribute('data-open')==='false')await page.locator('#deskToggle').press('Enter')
+  await page.locator('#deskTop').getByRole('button',{name:'打开日历',exact:true}).click()
+  await page.locator('#opened .place.selected').filter({hasText:'日历'}).waitFor()
+  await page.locator('#toggleSide').click()
+  const choice=page.locator('.uiPopup [role=menuitem]').filter({hasText:appName})
+  await choice.click()
+  const side=page.frameLocator('#surface .appPane[data-slot="side"]:not([hidden]) iframe')
+  const link=side.locator('#record .turnCheck .tcLink').filter({hasText:'查看轨迹'}).first()
+  await link.click()
+  await side.locator('#trace').waitFor()
+  await side.locator('#evidence .turnStart').first().waitFor()
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  await shot(page,'trace-459-side-pane')
+  await side.locator('#closeTraceDrawer').click()
+  await side.locator('#trace').waitFor({state:'hidden'})
+  // Moved back to the main pane with the drawer open, the sidebar takes over at the same record.
+  await link.click()
+  await side.locator('#inspect').waitFor()
+  await page.locator('#promote').click()
+  await page.locator('#tracePane #inspect').waitFor()
+  await page.locator('#tracePane #detailBody').getByText('req-459-alpha').waitFor()
+  assert.equal(await desk.locator('#trace').isVisible(),false)
+  await page.locator('#collapseProjectPanel').click()
+  await desk.locator('#record .turnCheck .tcLink').filter({hasText:'查看轨迹'}).first().click()
+  await page.locator('#tracePane #inspect').waitFor()
+
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

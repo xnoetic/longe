@@ -306,7 +306,7 @@
 .tpNoHits { color: var(--muted); text-align: center; padding: 30px 12px; font-size: var(--text-sm) }
 .tpLoadRows { display: flex; margin: 12px auto; min-height: 32px; padding: 0 12px; font-size: var(--text-xs) }
 
-/* Detail inspector: side-by-side when wide (maximized), clean drawer over ledger when compact */
+/* Detail inspector: side-by-side when wide (maximized), below the records when narrow, over them when also short */
 .tpInspect {
   display: flex;
   flex-direction: column;
@@ -713,6 +713,15 @@
     z-index: 2;
   }
   .tpTools button { padding-inline: 5px }
+  /* With enough height the records stay in reach, so stepping through them keeps the conversation following. */
+  @media (min-height: 700px) {
+    .tpLedger { flex-direction: column }
+    .tpInspect {
+      position: static;
+      height: 58%;
+      border-top: 1px solid var(--line);
+    }
+  }
 }
 @container tracepane (max-width: 440px) {
   .tpTools button svg { display: none }

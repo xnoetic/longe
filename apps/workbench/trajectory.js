@@ -4,9 +4,21 @@
 const traceUI={duration:false,wrap:true,folded:new Set(),foldedCalls:new Set(),limit:180,hits:[],index:0}
 let events=[],traceModel=buildTrace([],{}),schemas=[],traceKey='',view='chat'
 let hostTraceKey='',hostTraceSession=null,hostTraceEventCount=0,hostTraceSchemaCount=0
-const useHostTrace=()=>typeof window!=='undefined'&&!!window.Longe?.hasRightPanel
+// The workbench can also sit in the side pane, where the Host sidebar is out of reach. The drawer covers that case.
+let hostSidebar=true,drawerOpener=null
+const hasHostTrace=()=>typeof window!=='undefined'&&!!window.Longe?.hasRightPanel
+const useHostTrace=()=>hasHostTrace()&&hostSidebar
+function setHostSidebar(next){
+  hostSidebar=!!next
+  if(!useHostTrace()||view!=='trace')return
+  // Whoever was reading the drawer keeps reading the same record in the sidebar.
+  const row=traceModel.rows.find(r=>r.key===traceUI.selected),section=traceUI.detail||'概述'
+  showView('chat',false)
+  if(row)locateTrace(row,section,false)
+  else showView('trace',false)
+}
 function syncHostTrace(force=false){
-  if(!useHostTrace()||typeof window.Longe?.panelTrace!=='function')return
+  if(!hasHostTrace()||typeof window.Longe?.panelTrace!=='function')return
   const curSession=typeof session==='string'?session:''
   if(!curSession||!state){
     if(force||hostTraceSession!==''){
@@ -65,10 +77,17 @@ function showView(next,focus=true){
     window.Longe.panel?.('trace',{focus})
     return
   }
-  const open=next==='trace'&&!!state?.hasTurns
+  const open=next==='trace'&&!!state?.hasTurns,was=view
+  if(open&&was!=='trace')drawerOpener=document.activeElement
   view=open?'trace':'chat'
   $('trace').hidden=!open
-  if(open)renderTrace()
+  if(open){
+    renderTrace()
+    if(focus)$('rows').focus({preventScroll:true})
+  }else if(was==='trace'){
+    if(focus)(drawerOpener?.isConnected?drawerOpener:input).focus({preventScroll:true})
+    drawerOpener=null
+  }
 }
 function pickTrace(row,section='概述'){
   if(!row)return
@@ -90,11 +109,16 @@ function locateTrace(row,section='概述',focus=true,syncChat=false){
   else renderTrace()
   const target=$('rows').querySelector('[aria-selected=true]')
   target?.scrollIntoView({block:'nearest',inline:'nearest'})
-  if(syncChat&&typeof scrollMessageTo==='function')scrollMessageTo(row.response?.seq||row.turn?.seq)
+  if(syncChat&&typeof scrollMessageTo==='function')scrollMessageTo(linkedSeqs(row))
   if(focus){
-    if(matchMedia('(max-width:760px)').matches)$('closeInspect').focus({preventScroll:true})
+    if(getComputedStyle($('inspect')).position==='absolute')$('closeInspect').focus({preventScroll:true})
     else target?.focus({preventScroll:true})
   }
+}
+// Several records (a tool call, a request without an answer) have no message of their own. Offer the closest
+// candidates in order and let the transcript take the first one it actually shows.
+function linkedSeqs(row){
+  return [row.response?.seq,...row.events.map(e=>e.seq),row.turn?.seq].filter(Boolean)
 }
 function collapseDetail(){
   const last=$('rows').querySelector('[aria-selected=true]')
@@ -273,7 +297,15 @@ function renderTrace(){
     b.disabled=disabled
   }
   $('inspect').hidden=!selected
-  if(selected)inspectRow(selected)
+  // A running task re-renders on every poll. Rebuild the detail only when this record changed, so opened
+  // output, expanded fields and a text selection survive.
+  if(selected&&(inspectSignature(selected)!==inspected||
+    $('detailTabs').querySelector('[aria-selected=true]')?.textContent!==traceUI.detail))inspectRow(selected)
+}
+let inspected=''
+function inspectSignature(row){
+  return JSON.stringify([row.key,row.phase,row.text,row.code,row.retry,row.end,row.events.length,
+    row.tools?.map(t=>t.phase),row.index?traceModel.totals:'',schemas.length,state?.erased,state?.sources])
 }
 // D-28. Only present the serialized public object. Omitted optional fields
 // must appear in neither view. Bound the DOM even if an old log contains long arrays.
@@ -321,6 +353,7 @@ function inspectValue(value,label){
   return box
 }
 function inspectRow(row){
+  inspected=inspectSignature(row)
   const parent=row.parent||row,options=parent.options
   const at=row.turn?'第 '+row.turn.number+' 轮':'会话'
   const tabsBox=$('detailTabs'),content=$('detailBody')
@@ -428,7 +461,10 @@ function inspectRow(row){
     pair('#'+e.seq+' · '+(stepLabels[e.item.kind]||noteLabels[e.item.kind]||e.item.kind),localTime(e.time,true)),
     codeBlock(pretty(e.item),'本机记录')
   ]))
-  if(row.turn)summary.push(button('在对话中查看',()=>goMessage(row.response?.seq||row.turn.seq),'outline'))
+  if(row.turn)summary.push(button('在对话中查看',()=>{
+    if(matchMedia('(max-width:760px)').matches)showView('chat',false)
+    goMessage(linkedSeqs(row))
+  },'outline'))
   if(!sections.has(traceUI.detail))traceUI.detail='概述'
   const open=label=>{
     traceUI.detail=label
@@ -452,7 +488,7 @@ function inspectRow(row){
   if(oldFocus)tabsBox.querySelector('[aria-selected=true]').focus({preventScroll:true})
 }
 function initTrace(){
-  if($('closeTraceDrawer'))click('closeTraceDrawer',()=>showView('chat',false))
+  if($('closeTraceDrawer'))click('closeTraceDrawer',()=>showView('chat'))
   click('closeInspect',collapseDetail)
   click('duration',()=>{traceUI.duration=!traceUI.duration;renderTrace()})
   for(const [id,group,collection,key] of [['turns','folded','turns','id'],['calls','foldedCalls','requests','key']]){

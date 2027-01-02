@@ -300,7 +300,7 @@ function actions(){
   $('send').hidden=!!state.busy&&!steering
   $('stop').hidden=!state.busy
   $('stop').disabled=!stoppable()
-  $('send').disabled=locked||materialCards.some(c=>c.invalid||c.changed)||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly||steerQueueFull()||steering&&materialCards.length>0
+  $('send').disabled=locked||selectingAgent||materialCards.some(c=>c.invalid||c.changed)||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly||steerQueueFull()||steering&&materialCards.length>0
   syncSendHint()
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
@@ -650,8 +650,11 @@ function queueSave(){
   dirty=true
   edits++
   resize();actions()
+  scheduleSave()
+}
+function scheduleSave(){
   clearTimeout(saveTimer)
-  if(!sending&&!pending&&!composing)saveTimer=setTimeout(guard(flush),280)
+  if(!sending&&!pending&&!composing&&!selectingAgent)saveTimer=setTimeout(guard(flush),280)
 }
 input.addEventListener('input',queueSave)
 input.addEventListener('compositionstart',()=>{composing=true})
@@ -877,7 +880,7 @@ async function continueAnnounced(){
 }
 async function send(){
   const steeringMode=canSteerNow()
-  if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||(state.busy&&!steeringMode)||steerQueueFull()||steeringMode&&materialCards.length||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||oversizeImages().length>0||aborted||composing)return
+  if(selectingAgent||sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||(state.busy&&!steeringMode)||steerQueueFull()||steeringMode&&materialCards.length||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||oversizeImages().length>0||aborted||composing)return
   sending=true
   hide();actions()
   let delegatedToModelPicker=false
@@ -1130,8 +1133,13 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     }
   }
 }
-async function resumeWork() {
-  const sessions=await list()
+// D-27. The rail shows what was archived as soon as the list is read, and the next click may already be on its way.
+// Whoever has just read the list passes it on. Reading it once more would leave a moment in which that click is taken
+// and then overruled by the conversation chosen here.
+async function resumeWork(rows) {
+  const sessions=rows||await list()
+  // A new conversation was asked for meanwhile and is about to open.
+  if(starting)return
   const recent=sessions.find(s=>!s.broken&&!s.tutorial&&!s.archived)
   await choose(recent?.session,{empty:!recent})
 }
@@ -1145,7 +1153,7 @@ async function fill(){
   await flush()
   await fresh()
 }
-click('backToWork',resumeWork)
+click('backToWork',()=>resumeWork())
 let cancelPendingFocus=null
 function cancelFocusWait(){cancelPendingFocus?.();cancelPendingFocus=null}
 window.addEventListener('pointerdown',cancelFocusWait,true)
@@ -1173,6 +1181,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
   if(preferences){
     if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
+    if(preferences.sidebar!=null)setHostSidebar(preferences.sidebar)
     if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
     if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
     if(preferences.steward&&preferences.steward!==steward)await list()

@@ -1,6 +1,6 @@
 namespace Longe.Agent;
 
-// R-45 to R-47, D-98, D-144, D-145 (#418, #456). Pure decision core mirrored 1-to-1 by formal/Formal/LiupeiGate.lean.
+// R-45 to R-47, D-98, D-147, D-148 (#418, #456). Pure decision core mirrored 1-to-1 by formal/Formal/LiupeiGate.lean.
 // Step 1 leaves out cells 3 and 11: freshness is not checked and irreversible actions are never released.
 internal enum GateGauge { NotMeasured, Pass, NewFail, NoResult }
 internal enum GateReview { NotReviewed, Reviewed, Unavailable }
@@ -20,7 +20,7 @@ internal enum GateMove
     DeliverMissing
 }
 
-// D-145 (#456). Per-principle toggleable switches for v4 Dao-process / Fa-ledger vs #442 control baseline.
+// D-148 (#456). Per-principle toggleable switches for v4 Dao-process / Fa-ledger vs #442 control baseline.
 internal sealed record LiupeiPolicySwitches(
     bool NoNag=true,
     bool AlwaysReviewGreen=true,
@@ -70,7 +70,7 @@ internal static class LiupeiGateDecisions
         return GateMove.DeliverMissing;
     }
 
-    // D-145 (#456). Dao-process quiet branch (noNag = true): never issues pushback/reminder moves;
+    // D-148 (#456). Dao-process quiet branch (noNag = true): never issues pushback/reminder moves;
     // measures and runs backup review, then writes the factual ledger verdict.
     internal static GateMove DecideQuiet(bool alwaysReviewGreen,bool changed,bool irreversible,bool answerOnly,bool stuck,
         bool hasYardstick,bool needsReview,bool allMet,GateGaugeClass quick,GateGaugeClass full)
@@ -85,7 +85,7 @@ internal static class LiupeiGateDecisions
         return GateMove.DeliverMissing;
     }
 
-    // D-145 (#456). Toggleable v4 verdict table; (noNag=false, alwaysReviewGreen=true) equals Decide identically.
+    // D-148 (#456). Toggleable v4 verdict table; (noNag=false, alwaysReviewGreen=true) equals Decide identically.
     internal static GateMove DecideV4(bool noNag,bool alwaysReviewGreen,bool changed,bool irreversible,bool answerOnly,
         bool stuck,bool hasYardstick,bool openHeavy,bool needsReview,bool allMet,GateGaugeClass quick,GateGaugeClass full)=>
         noNag
@@ -102,6 +102,6 @@ internal static class LiupeiGateDecisions
 
     internal static int NextRound(int rounds)=>Math.Min(MaxRounds,rounds+1);
 
-    // #418, D-144. From the second round on, a heavy finding still there unchanged without a rebuttal stops the job.
+    // #418, D-147. From the second round on, a heavy finding still there unchanged without a rebuttal stops the job.
     internal static bool RepeatStuck(int round,bool sameHeavyStillThere,bool rebutted)=>round>=2 && sameHeavyStillThere && !rebutted;
 }

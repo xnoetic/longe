@@ -281,7 +281,7 @@ theorem review_progress (s : State) (got : Bool) (h : needsReview s.review s.rou
   have hn : s.review = .notReviewed := by simp [needsReview] at h; exact h.1
   cases got <;> simp [pending, afterReview, nextRound, needsReview, hn] <;> omega
 
-/-! ## 第四版扩展（#456、D-145）：道管过程、法管核账与「全绿不免审」 -/
+/-! ## 第四版扩展（#456、D-148）：道管过程、法管核账与「全绿不免审」 -/
 
 /-- 会向执行者发催促提醒或强制打回的走法。第四版「不言」（`noNag = true`）绝不产出这些走法。 -/
 def isNagMove : Move → Bool
