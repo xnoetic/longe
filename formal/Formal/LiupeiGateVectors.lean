@@ -106,9 +106,24 @@ def repeatVectors : List String :=
       [("round", natJson n), ("sameHeavyStillThere", boolJson same), ("rebutted", boolJson rebutted)]
       (boolJson (repeatStuck n same rebutted))
 
+def decideQuietVectors : List String :=
+  exhaustiveVectors (α := ((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool)) × (GaugeClass × GaugeClass))
+    fun (((ag, c), (i, a)), ((st, y), (w, m)), (q, f)) =>
+      vec "decideQuiet"
+        (String.intercalate "-" ([ag, c, i, a, st, y, w, m].map boolJson ++ [className q, className f]))
+        [("alwaysReviewGreen", boolJson ag), ("changed", boolJson c), ("irreversible", boolJson i),
+         ("answerOnly", boolJson a), ("stuck", boolJson st), ("hasYardstick", boolJson y),
+         ("needsReview", boolJson w), ("allMet", boolJson m),
+         ("quick", strJson (className q)), ("full", strJson (className f))]
+        (strJson (moveName (decideQuiet ag c i a st y w m q f)))
+
+example : decideQuietVectors.length =
+    exhaustiveCard (((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool)) × (GaugeClass × GaugeClass)) :=
+  exhaustiveVectors_length _
+
 def vectorFile : VectorFile :=
   { fileName := "liupei-gate-vectors.json"
-    vectors := decideVectors ++ allMetVectors ++ classVectors ++ needsReviewVectors ++ afterChangeVectors ++
-      acceptVectors ++ nextRoundVectors ++ repeatVectors }
+    vectors := decideVectors ++ decideQuietVectors ++ allMetVectors ++ classVectors ++ needsReviewVectors ++
+      afterChangeVectors ++ acceptVectors ++ nextRoundVectors ++ repeatVectors }
 
 end Formal.LiupeiGate

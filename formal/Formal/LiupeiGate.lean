@@ -7,6 +7,7 @@ Workbench R-45 to R-47, D-98, #418. 六辔 Agent 第 1 步的定局表、尺子�
 | --- | --- |
 | `LiupeiGateDecisions.AllMet` | `allMet` |
 | `LiupeiGateDecisions.Decide` | `decide` |
+| `LiupeiGateDecisions.DecideV4` | `decideV4` / `decideQuiet` |
 | `LiupeiGateDecisions.AfterChange` | `afterChange` |
 | `LiupeiGateDecisions.AcceptYardstick` | `acceptYardstick` |
 | `LiupeiGateDecisions.RepeatStuck` | `repeatStuck` |
@@ -279,5 +280,110 @@ theorem review_progress (s : State) (got : Bool) (h : needsReview s.review s.rou
   have hr : s.rounds < 3 := by simp [needsReview] at h; exact h.2
   have hn : s.review = .notReviewed := by simp [needsReview] at h; exact h.1
   cases got <;> simp [pending, afterReview, nextRound, needsReview, hn] <;> omega
+
+/-! ## 第四版扩展（#456、D-145）：道管过程、法管核账与「全绿不免审」 -/
+
+/-- 会向执行者发催促提醒或强制打回的走法。第四版「不言」（`noNag = true`）绝不产出这些走法。 -/
+def isNagMove : Move → Bool
+  | .setYardstick | .fixFinding | .fixQuick | .fixFull => true
+  | _ => false
+
+/-- 第四版道家少干预分支（`noNag = true`）：程序不发强打回工单，只自办测量与保底复核，随后按账面如实交付。 -/
+def decideQuiet (alwaysReviewGreen changed irreversible answerOnly stuck hasYardstick wantsReview met : Bool)
+    (quick full : GaugeClass) : Move :=
+  if answerOnly || (!changed && !irreversible) then .answer
+  else if stuck then .deliverStuck
+  else if !hasYardstick then .deliverMissing
+  else if quick == .notMeasured then .measureQuick
+  else if full == .notMeasured then .measureFull
+  else if alwaysReviewGreen && wantsReview then .review
+  else if met && !irreversible then .deliverDone
+  else .deliverMissing
+
+/-- 第四版带开关定局表：`noNag = false, alwaysReviewGreen = true` 时与第三版对照组 `decide` 逐点等价。 -/
+def decideV4 (noNag alwaysReviewGreen : Bool)
+    (changed irreversible answerOnly stuck hasYardstick openHeavy wantsReview met : Bool)
+    (quick full : GaugeClass) : Move :=
+  if noNag then
+    decideQuiet alwaysReviewGreen changed irreversible answerOnly stuck hasYardstick wantsReview met quick full
+  else
+    decide changed irreversible answerOnly stuck hasYardstick openHeavy (alwaysReviewGreen && wantsReview) met quick full
+
+def decideStateV4 (noNag alwaysReviewGreen : Bool) (s : State) : Move :=
+  decideV4 noNag alwaysReviewGreen s.changed s.irreversible s.answerOnly s.stuck s.hasYardstick s.openHeavy
+    (needsReview s.review s.rounds) s.met (gaugeClass s.quick) (gaugeClass s.full)
+
+/-- 关闭第四版「不言」且保留复核时，与第三版对照组 `decideState` 逐点等价。 -/
+theorem decideV4_control_eq_decide (s : State) :
+    decideStateV4 false true s = decideState s := by
+  simp [decideStateV4, decideV4, decideState]
+
+/-- 道管过程「不言」：`noNag = true` 下绝不产出强制催促或打回走法。 -/
+theorem v4_noNag_never_nags (alwaysReviewGreen : Bool) (s : State) :
+    isNagMove (decideStateV4 true alwaysReviewGreen s) = false := by
+  unfold decideStateV4 decideV4 decideQuiet
+  simp only [↓reduceIte]
+  repeat (split <;> try rfl)
+
+/-- 法管核账不放松：无论开关如何，写「做成了」依然必有条件全齐且非收不回动作。 -/
+theorem v4_done_requires_all_met (noNag alwaysReviewGreen : Bool) (s : State)
+    (h : decideStateV4 noNag alwaysReviewGreen s = .deliverDone) :
+    s.met = true ∧ s.irreversible = false := by
+  cases noNag
+  · unfold decideStateV4 decideV4 decide at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h
+    · rename_i hm; simp at hm; exact hm
+    · contradiction
+  · unfold decideStateV4 decideV4 decideQuiet at h
+    simp only [↓reduceIte] at h
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h
+    · rename_i hm; simp at hm; exact hm
+    · contradiction
+
+/-- 原则 4 修订「全绿不免审」：改动后一遍全绿且未复核时，第四版必先起保底零历史复核，不直接写「做成了」。 -/
+theorem v4_green_blindspot_always_reviewed (s : State)
+    (hc : s.changed = true) (ha : s.answerOnly = false) (hs : s.stuck = false)
+    (hy : s.hasYardstick = true) (hq : s.quick = .pass) (hf : s.full = .pass)
+    (hr : s.review = .notReviewed) (hn : s.rounds < 3) :
+    decideStateV4 true true s = .review := by
+  simp [decideStateV4, decideV4, decideQuiet, hc, ha, hs, hy, hq, hf, hr, hn, gaugeClass, needsReview]
+
+/-- 只要这一版尚未经过独立复核，第四版任何开关组合下都写不出「做成了」。 -/
+theorem v4_unreviewed_never_done (noNag alwaysReviewGreen : Bool) (s : State)
+    (hr : s.review = .notReviewed) :
+    decideStateV4 noNag alwaysReviewGreen s ≠ .deliverDone := by
+  intro h
+  have ⟨hm, _⟩ := v4_done_requires_all_met noNag alwaysReviewGreen s h
+  simp [State.met, allMet, hr] at hm
+
+/-- 收不回的动作在第四版任何开关组合下依然绝不落「做成了」（二柄 / 善闭）。 -/
+theorem v4_irreversible_never_done (noNag alwaysReviewGreen : Bool) (s : State) :
+    decideStateV4 noNag alwaysReviewGreen { s with irreversible := true } ≠ .deliverDone := by
+  intro h
+  have ⟨_, hi⟩ := v4_done_requires_all_met noNag alwaysReviewGreen _ h
+  simp at hi
+
+/-- 第四版少干预分支的走法选择不因 `openHeavy` 退回强打回循环（重错仅经 `allMet` 决定能否落「做成了」）。 -/
+theorem v4_quiet_independent_of_openHeavy (alwaysReviewGreen c i a st y o1 o2 w m : Bool)
+    (q f : GaugeClass) :
+    decideV4 true alwaysReviewGreen c i a st y o1 w m q f =
+    decideV4 true alwaysReviewGreen c i a st y o2 w m q f := by
+  rfl
 
 end Formal.LiupeiGate
