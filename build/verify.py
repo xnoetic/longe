@@ -333,7 +333,7 @@ def formal():
                                 ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208),
-                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 2836)):
+                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 3012)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.

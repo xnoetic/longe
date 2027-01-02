@@ -133,6 +133,8 @@ internal static class ServiceProtocol
             [(true, "stopBackground")] = "agent@1",
             [(true, "hostVerifyPreview")] = "agent@1",
             [(true, "hostVerify")] = "agent@1",
+            [(true, "liupeiIrreversiblePreview")] = "agent@1",
+            [(true, "liupeiIrreversibleConfirm")] = "agent@1",
             [(true, "leadConfigure")] = "agent@1",
             [(true, "leadDispatch")] = "agent@1",
             [(true, "leadStop")] = "agent@1",

@@ -6,6 +6,7 @@ export const SLOTS = Object.freeze({
   panelTerminal: 'longe.panel.terminal',
   panelFiles: 'longe.panel.files',
   panelTrace: 'longe.panel.trace',
+  panelLiupei: 'longe.panel.liupei',
   panelInfo: 'longe.panel.info',
   panelResults: 'longe.panel.results',
   windowMain: 'longe.window.main',
@@ -22,6 +23,7 @@ const LEGACY_PANEL_MAP = Object.freeze({
   terminal: SLOTS.panelTerminal,
   files: SLOTS.panelFiles,
   trace: SLOTS.panelTrace,
+  liupei: SLOTS.panelLiupei,
   info: SLOTS.panelInfo,
   results: SLOTS.panelResults
 })
@@ -30,6 +32,7 @@ const BARE_PANEL_MAP = Object.freeze({
   [SLOTS.panelTerminal]: 'terminal',
   [SLOTS.panelFiles]: 'files',
   [SLOTS.panelTrace]: 'trace',
+  [SLOTS.panelLiupei]: 'liupei',
   [SLOTS.panelInfo]: 'info',
   [SLOTS.panelResults]: 'results'
 })

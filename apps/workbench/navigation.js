@@ -839,6 +839,7 @@ function sessionOptions(){
     session&&['下载会话日志',()=>present('export')],
     can&&['反馈',feedback],
     sent&&!state.tutorial&&['归档会话',()=>change('archive')],
+    ...(typeof activeAgentId==='function'&&activeAgentId()==='liupei'?[['六辔',()=>openPanel('liupei')]]:[]),
     ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['轨迹',()=>openPanel('trace')],['交付物',()=>openPanel('results')],
     ['快捷键',()=>runCommand('help')]
   ])

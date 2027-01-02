@@ -267,6 +267,8 @@ internal static class LocalServer
             ("/rightpanel.css", "rightpanel.css", "text/css; charset=utf-8"),
             ("/tracepanel.js", "tracepanel.js", "text/javascript; charset=utf-8"),
             ("/tracepanel.css", "tracepanel.css", "text/css; charset=utf-8"),
+            ("/liupeipanel.js", "liupeipanel.js", "text/javascript; charset=utf-8"),
+            ("/liupeipanel.css", "liupeipanel.css", "text/css; charset=utf-8"),
             ("/team-thread-state-ledger.js", "team-thread-state-ledger.js", "text/javascript; charset=utf-8"),
             ("/team", "team.html", "text/html; charset=utf-8"),
             ("/team.css", "team.css", "text/css; charset=utf-8"),

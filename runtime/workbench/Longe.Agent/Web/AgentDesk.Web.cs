@@ -158,6 +158,7 @@ public sealed partial class AgentDesk
         // D-108. Record the result before stopping, including denied or failed calls.
         void FinishWeb(ToolOutcome outcome)
         {
+            if (input.Tool==WebTools.Fetch) ObserveGateWebFetch(job,input.Value,!outcome.Failed,outcome.Brief);
             if (Finish(job, call, key, outcome, null) is { } hit)
                 throw RepeatedCallError(hit);
         }

@@ -2377,7 +2377,7 @@ async function scoped(target,payload,data) {
       return true
     }
     if ((!valid && op!=='taskBoardAuth') || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['externalAgUi','agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
+        !['externalAgUi','agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','liupeiIrreversible','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       openModelsCentre:({focus,register})=>settingsPage.openModelsAuthority({focus,register}),
@@ -2796,6 +2796,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
         panel:(name,options)=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name,...(options?{panelOptions:options}:{}) }) }) },
         panelTrace:data=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelTrace:data }) }) },
+        panelLiupei:data=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelLiupei:data }) }) },
         // S-52. Asks the Host window to offer the agent shells. This page cannot install one or see the outcome.
         desk:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ desk:name }) }) },
         // M6 #229. Explicitly opens an already-installed provider app side pane on user click (never silently).
@@ -3783,8 +3784,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         delete target.pendingDraft
         target.tutorial = false
         target.panelSummary = null
+        target.panelLiupei = null
         rightPanel.setSummary(null)
         rightPanel.setTrace(null)
+        rightPanel.setLiupei(null)
         if (target.selected !== null) {
           target.selected = null
           // D-33. An answer asked for before the page went blank must not bring back what it left.
@@ -3835,6 +3838,11 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       // D-142. An explicit null clears the panel, so the previous conversation never stays on show.
       if (data && typeof data === 'object' && 'panelTrace' in data && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
         rightPanel.setTrace(data.panelTrace)
+        return
+      }
+      if ('panelLiupei' in (data || {}) && target === homePage() && !target.expired) {
+        target.panelLiupei = data.panelLiupei && typeof data.panelLiupei === 'object' ? data.panelLiupei : null
+        rightPanel.setLiupei(target.panelLiupei)
         return
       }
       if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {
@@ -5538,7 +5546,7 @@ async function restoreBundledLayout() {
     const res = await api('layout/restore', {
       scope: 'bundled',
       displays: currentDisplays(),
-      availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelTrace, SLOTS.panelInfo, SLOTS.panelResults]
+      availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelTrace, SLOTS.panelLiupei, SLOTS.panelInfo, SLOTS.panelResults]
     })
     layoutSaveRev = Number.isInteger(res?.revision) ? res.revision : 0
     layoutWritable = !!res && !res.corrupted && !res.skippedCount && res.entries.every(e => e.slotId === SLOTS.windowMain)

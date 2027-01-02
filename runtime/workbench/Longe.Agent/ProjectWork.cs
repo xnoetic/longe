@@ -771,6 +771,7 @@ public sealed partial class AgentDesk
         job.ToolMeta[line]=new ToolMessageMeta(call.Name,targetPath,outcome.Failed,++job.ToolSeq);
         if (storedArtifact!=null) job.ToolArtifacts[line]=storedArtifact;
         job.Messages.Add(line);
+        ObserveGateTool(job,call,outcome);
         // R-9, D-108 (#273): hash output without volatile elapsed-seconds prefix from brief.
         var outputForHash=call.Name==ProjectTools.Run
             ? (outcome.Brief.StartsWith("超过 ",StringComparison.Ordinal) ? "timeout\0" : "")+(outcome.FullCapture ?? outcome.Detail ?? "")
@@ -807,13 +808,19 @@ public sealed partial class AgentDesk
                     job.Commands.Count>=BackgroundLimit)
                     return (CommandFailure("本轮最多启动四条后台命令。当前不能再启动。"),asked);
                 action=project.Prepare(call,liveMode);
-                // R-48, design §8 step 1 (#418). 六辔 Agent never runs a recognised action that cannot be taken back.
-                if (project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
+                // R-48, D-148 (#418, #456). 六辔 Agent never runs a recognised irreversible action mid-turn;
+                // it records it on the ledger so cell 11 can verify conditions + user authorization (or trusted override).
+                if (liupeiSwitches.IrreversibleSplit && project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
                     Irreversible(action.Command ?? "",WorkspaceAudit.Branch(project.Root)) is { } what)
                 {
-                    lock (sync) { Check(job);job.Gate=job.Gate with { Irreversible=true };SaveGate(job,"拦下收不回的动作："+what); }
-                    return (new($"失败：这是收不回的动作（{what}），六辔 Agent 这一步不做。交付时会写明要用户自己做。",
-                        "收不回的动作，未执行",Failed:true),asked);
+                    var runCwd=Contracts.Parse<ProjectTools.RunArgs>(call).Workdir;
+                    lock (sync)
+                    {
+                        Check(job);
+                        RegisterIrreversibleFromCommand(job,what,action.Command ?? "",runCwd);
+                    }
+                    return (new($"已登记收不回的动作（{what}：`{action.Command}`），当前尚未执行。程序将在收尾核账、确认条件齐且有用户明确准许后于第 11 格统一放行并核对，或交由用户在受信界面决定；请勿重复调用，直接收尾即可。",
+                        "收不回的动作，待第 11 格核验",Failed:true),asked);
                 }
             }
             catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException)

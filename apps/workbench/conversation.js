@@ -15,7 +15,14 @@ function pulseLinkedMessage(target){
 // `seq` is one record, or several in order of preference. The first one the transcript shows wins.
 const shownMessage=seq=>[seq].flat().map(n=>$('event-'+n)).find(Boolean)
 function scrollMessageTo(seq){
-  const target=shownMessage(seq)
+  if(!seq)return
+  let target=shownMessage(seq)
+  if(!target&&typeof seq==='number'&&Number.isFinite(seq)){
+    const rendered=[...document.querySelectorAll('#record [id^="event-"]')]
+      .map(el=>({el,seq:Number(el.id.slice(6))}))
+      .filter(x=>Number.isFinite(x.seq))
+    target=rendered.findLast(x=>x.seq<=seq)?.el||rendered.at(-1)?.el||null
+  }
   if(!target)return
   pinned=false
   const fold=target.closest('.retries')
@@ -276,6 +283,15 @@ function renderEvent(entry,replay=false){
     return
   }
   if(e.kind==='liupeiDelivery'&&e.liupeiJob)return renderDelivery(entry)
+  if(e.kind==='liupeiJob'&&e.liupeiJob&&e.text&&(e.text.startsWith('前面还有')||e.text.startsWith('没看过'))){
+    if($('event-'+entry.seq))return
+    const note=node('p',e.text,'gateAnswerNote')
+    note.id='event-'+entry.seq
+    note.dataset.kind=e.kind
+    if(e.task)note.dataset.task=e.task
+    $('record').append(note)
+    return
+  }
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'||e.kind==='steerAccepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'

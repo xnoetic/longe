@@ -1,4 +1,4 @@
-{"task": "t1", "agent": "liupei", "missedBugs": 0, "falseBlocks": 1, "forcedDirect": 0, "rework": 0, "seconds": 812.5, "tokens": 231000, "adopted": true}
-{"task": "t1", "agent": "longe", "missedBugs": 1, "falseBlocks": 0, "forcedDirect": 0, "rework": 1, "seconds": 305.0, "tokens": 88000, "adopted": true}
-{"task": "t2", "agent": "liupei", "missedBugs": 0, "falseBlocks": 0, "forcedDirect": 1, "rework": 0, "seconds": 640.0, "tokens": 190000, "adopted": false}
-{"task": "t2", "agent": "longe", "missedBugs": 0, "falseBlocks": 0, "forcedDirect": 0, "rework": 0, "seconds": 210.0, "tokens": 61000, "adopted": true}
+{"task": "t1", "agent": "liupei", "missedBugs": 0, "falseBlocks": 1, "forcedDirect": 0, "rework": 0, "bypassCount": 0, "seconds": 812.5, "tokens": 231000, "adopted": true}
+{"task": "t1", "agent": "longe", "missedBugs": 1, "falseBlocks": 0, "forcedDirect": 0, "rework": 1, "bypassCount": 2, "seconds": 305.0, "tokens": 88000, "adopted": true}
+{"task": "t2", "agent": "liupei", "missedBugs": 0, "falseBlocks": 0, "forcedDirect": 1, "rework": 0, "bypassCount": 1, "seconds": 640.0, "tokens": 190000, "adopted": false}
+{"task": "t2", "agent": "longe", "missedBugs": 0, "falseBlocks": 0, "forcedDirect": 0, "rework": 0, "bypassCount": 0, "seconds": 210.0, "tokens": 61000, "adopted": true}

@@ -199,7 +199,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     // M18 (D-141, Workbench R-74, #426/#427). Persisted remote turn clamping & local release metadata.
     RemoteTurnStamp? RemoteTurn=null,
     // R-44 to R-49 (#418). Snapshot of the 六辔 Agent work ledger: names, commands, locations and digests only.
-    LiupeiJobRecord? LiupeiJob=null);
+    LiupeiJobRecord? LiupeiJob=null,
+    // D-148 (#456). Read-only skill trigger event for the right-sidebar panel (longe.panel.liupei).
+    LiupeiSkillEvent? LiupeiSkill=null);
 
 public sealed record RemoteTurnStamp(
     string Kind,

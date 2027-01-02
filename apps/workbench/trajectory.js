@@ -10,6 +10,7 @@ const hasHostTrace=()=>typeof window!=='undefined'&&!!window.Longe?.hasRightPane
 const useHostTrace=()=>hasHostTrace()&&hostSidebar
 function setHostSidebar(next){
   hostSidebar=!!next
+  if(typeof syncLiupeiSidebarHandoff==='function')syncLiupeiSidebarHandoff()
   if(!useHostTrace()||view!=='trace')return
   // Whoever was reading the drawer keeps reading the same record in the sidebar.
   const row=traceModel.rows.find(r=>r.key===traceUI.selected),section=traceUI.detail||'概述'
@@ -69,6 +70,7 @@ function clearTrace(){
   for(const key of ['blocks','evidence','detailBody','detailTabs','detailKind','detailName'])$(key).replaceChildren()
   showView('chat',false)
   syncHostTrace(true)
+  if(typeof syncHostLiupei==='function')syncHostLiupei(true)
 }
 function showView(next,focus=true){
   if(next==='trace'&&useHostTrace()){
@@ -81,6 +83,7 @@ function showView(next,focus=true){
   view=open?'trace':'chat'
   $('trace').hidden=!open
   if(open){
+    if(typeof closeLiupeiDrawer==='function')closeLiupeiDrawer(false,false)
     renderTrace()
     if(focus)$('rows').focus({preventScroll:true})
   }else if(was==='trace'){
@@ -139,6 +142,7 @@ function updateTrace(){
     if(view==='trace')renderTrace()
   }
   syncHostTrace()
+  if(typeof syncHostLiupei==='function')syncHostLiupei()
   return changed
 }
 function barRow(row){

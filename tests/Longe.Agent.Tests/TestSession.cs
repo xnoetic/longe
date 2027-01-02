@@ -17,7 +17,8 @@ internal sealed class TestSession : IAsyncDisposable
     internal AgentDesk Desk;
     internal TestSession(IModel[]? adapters=null,Func<Action,CancellationToken,Task>? boundary=null,
         TimeProvider? time=null,Action<string>? logFault=null,Action<string>? docFault=null,
-        IEnumerable<SkillProfile>? catalog=null,IStorageGate? storage=null,Func<string?>? userInstructionsDir=null,ILibrarySource? library=null)
+        IEnumerable<SkillProfile>? catalog=null,IStorageGate? storage=null,Func<string?>? userInstructionsDir=null,
+        ILibrarySource? library=null,LiupeiPolicySwitches? liupeiSwitches=null)
     {
         Directory.CreateDirectory(Path.Combine(Root,"selected"));
         Directory.CreateDirectory(Path.Combine(Root,"docs"));
@@ -33,7 +34,8 @@ internal sealed class TestSession : IAsyncDisposable
         var clock=time ?? TimeProvider.System;
         Desk=new(App,adapters ?? [new PracticeModel(),new PracticeModel(true)],clock,
             journal:new Journal(Store,App.Identity,clock,storage:storage){Fault=logFault},
-            effects:new DocumentService(Path.Combine(Store,"effects"),App.Identity,clock){Fault=docFault},catalog:catalog);
+            effects:new DocumentService(Path.Combine(Store,"effects"),App.Identity,clock){Fault=docFault},catalog:catalog,
+            liupeiSwitches:liupeiSwitches);
         Call("create",new {session=Id,tutorial=true});
     }
     internal JsonElement Call(string operation,object value,bool owner=false)=>
@@ -83,10 +85,10 @@ internal sealed class TestSession : IAsyncDisposable
         Assert.Equal("accepted",Call("submit",request).GetProperty("state").GetString());
         return request;
     }
-    internal async Task<JsonElement> Wait(string? pending=null)
+    internal async Task<JsonElement> Wait(string? pending=null,int seconds=60)
     {
         // Only a turn that never ends should get here. A busy computer can hold up a healthy one for many seconds.
-        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         while (true)
         {
             var state=Snapshot();

@@ -218,7 +218,8 @@ test('S-33 / typing while the executor is being saved keeps both the choice and 
   }
   await until(async()=>await agentOf(b)==='liupei','the executor on record')
   await until(()=>drafts.some(d=>d.session===b&&d.text===words[2]),'the rest of the draft')
-  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  await desk.locator('#agent[data-agent="liupei"]').waitFor()
+  assert.equal((await desk.locator('#agentLabel').textContent()).trim(),'六辔 Agent')
   assert.equal(await input.inputValue(),words[2])
 
   // The owner moves on while the choice for the first conversation is still being written.
@@ -457,6 +458,16 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
   await desk.locator('#input[placeholder*="先自己量"]').waitFor()
 
+  // D-148 (#456). Selecting 六辔 Agent auto-opens the Host right-sidebar tab (`longe.panel.liupei`)
+  // in its serene idle state ("静观 / 尚未发招") with zero 百家谱 or un-triggered skill spoilers.
+  const panel=page.locator('#projectPanel')
+  const liupeiPane=page.locator('#liupeiPane')
+  await panel.waitFor({state:'visible'})
+  await liupeiPane.waitFor({state:'visible'})
+  assert.match(await liupeiPane.locator('#lpPlaque').innerText(),/静观/)
+  assert.match(await liupeiPane.locator('#lpSkillLog').innerText(),/尚未发招/)
+  assert.doesNotMatch(await liupeiPane.innerText(),/百家谱|窃辔|二柄|察传|知止/)
+
   // The executor: yardstick, read, edit, then "done". A review round answers with no findings.
   const work=[['set_yardstick',{checks:[{command:'grep -q "15 分钟" docs/rooms.md'}]}],
     ['read_file',{path:'docs/rooms.md'}],['edit_file',{path:'docs/rooms.md',old:'10 分钟',new:'15 分钟'}]]
@@ -493,7 +504,185 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
   const offered=new Set(model.bodies.flatMap(b=>(b.tools||[]).map(x=>x.function?.name)))
   for(const name of ['set_yardstick','settle_finding','hold_job','run_command','edit_file'])assert.ok(offered.has(name),name)
   assert.ok(!offered.has('stage_liupei_snapshot'))
+
+  // D-148 (#456). Verify triggered skills appeared in `longe.panel.liupei`, with zero spoilers,
+  // zero geometry overlap, left-chat linkage, light/dark visual render, manual-hide memory, and auto-hide on switch back.
+  await liupeiPane.locator('#lpSkillLog .lpLogItem[data-skill-name="九宗门"]').waitFor()
+  const firedNames=await liupeiPane.locator('#lpSkillLog .lpLogItem').evaluateAll(rows=>rows.map(r=>r.dataset.skillName))
+  for(const must of ['正名','先为不可胜','形名参同','不言','反','坐忘','九宗门'])assert.ok(firedNames.includes(must),'missing triggered skill '+must)
+  for(const mustNot of ['窃辔','二柄','知止','察今'])assert.ok(!firedNames.includes(mustNot),'unexpected un-triggered skill '+mustNot)
+  assert.doesNotMatch(await liupeiPane.innerText(),/百家谱/)
+  const panelGeo=await page.evaluate(()=>{
+    const plaque=document.getElementById('lpPlaque')?.getBoundingClientRect()
+    const logHead=document.querySelector('#liupeiPane .lpLogHead')?.getBoundingClientRect()
+    const seal=document.querySelector('#lpPlaque .lpSealSvg')?.getBoundingClientRect()
+    const panelRect=document.getElementById('projectPanel')?.getBoundingClientRect()
+    const mainFrame=document.querySelector('#surface .appPane[data-slot="main"]:not([hidden])')?.getBoundingClientRect()
+    return {
+      plaqueBottom:plaque?.bottom||0,
+      logHeadTop:logHead?.top||0,
+      sealW:seal?.width||0,
+      sealH:seal?.height||0,
+      panelLeft:panelRect?.left||0,
+      mainRight:mainFrame?.right||0
+    }
+  })
+  assert.ok(panelGeo.plaqueBottom<=panelGeo.logHeadTop+1,'plaque must not overlap log section: '+JSON.stringify(panelGeo))
+  assert.ok(panelGeo.sealW>=40&&panelGeo.sealH>=40,'seal SVG must render at 44px, not 18px: '+JSON.stringify(panelGeo))
+  assert.ok(panelGeo.panelLeft>=panelGeo.mainRight-2,'right sidebar must not cover main chat: '+JSON.stringify(panelGeo))
+
+  // Clicking a trail item updates the Song-edition plaque and highlights the plain-language turn on the left.
+  await liupeiPane.locator('#lpSkillLog .lpLogItem[data-skill-name="形名参同"]').click()
+  assert.equal((await liupeiPane.locator('#lpPlaque .lpCalligraphy').textContent()).trim(),'形名参同')
+  await desk.locator('#record .traceLinked').first().waitFor()
+  await shot(page,'liupei-v4-panel-light')
+
+  // Dark theme visual check (月夜青墨).
+  await setTheme(page,true)
+  await page.locator('#layout.dark').waitFor()
+  await shot(page,'liupei-v4-panel-dark')
+  await setTheme(page,false)
+  await page.locator('#layout:not(.dark)').waitFor()
+
+  // D-148 (#456). When moved into the side pane (where Host #projectPanel is out of reach),
+  // the workbench falls back to its collapsible Song-edition companion drawer (`#liupeiDrawer`),
+  // and hands back seamlessly to Host `longe.panel.liupei` when promoted back to the main pane.
+  await checkGeometry(page,1440,900)
+  if(await page.locator('#deskband').getAttribute('data-open')==='false')await page.locator('#deskToggle').press('Enter')
+  await page.locator('#deskTop').getByRole('button',{name:'打开日历',exact:true}).click()
+  await page.locator('#opened .place.selected').filter({hasText:'日历'}).waitFor()
+  await page.locator('#toggleSide').click()
+  await page.locator('.uiPopup [role=menuitem]').filter({hasText:appName}).click()
+  const sideDesk=page.frameLocator('#surface .appPane[data-slot="side"]:not([hidden]) iframe')
+  await sideDesk.locator('#liupeiDrawer').waitFor({state:'visible'})
+  await sideDesk.locator('#lpDrawerLog .lpLogItem[data-skill-name="九宗门"]').waitFor()
+  assert.doesNotMatch(await sideDesk.locator('#liupeiDrawer').innerText(),/百家谱/)
+  await sideDesk.locator('#lpDrawerLog .lpLogItem[data-skill-name="形名参同"]').click()
+  assert.equal((await sideDesk.locator('#lpDrawerPlaque .lpCalligraphy').textContent()).trim(),'形名参同')
+  await sideDesk.locator('#record .traceLinked').first().waitFor()
+  await shot(page,'liupei-v4-side-drawer')
+  await sideDesk.locator('#closeLiupeiDrawer').click()
+  await sideDesk.locator('#liupeiDrawer').waitFor({state:'hidden'})
+  await sideDesk.locator('#add').click()
+  await sideDesk.locator('#menu [role=menuitem]').filter({hasText:'六辔技能面板'}).click()
+  await sideDesk.locator('#liupeiDrawer').waitFor({state:'visible'})
+  await page.locator('#promote').click()
+  await panel.waitFor({state:'visible'})
+  await liupeiPane.waitFor({state:'visible'})
+  assert.equal(await desk.locator('#liupeiDrawer').isVisible(),false)
+
+  // Manual collapse is respected; switching back to Longe Agent removes the 六辔 tab.
+  await page.locator('#collapseProjectPanel').click()
+  await panel.waitFor({state:'hidden'})
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'Longe Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'Longe Agent'}).waitFor()
+  await page.locator('#openProjectPanel').click()
+  await panel.waitFor({state:'visible'})
+  assert.equal(await panel.locator('#panelTabs .rpTab[data-kind="liupei"]').count(),0)
+  await page.locator('#collapseProjectPanel').click()
+
   await shot(page,'liupei-gate-delivery')
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// S-81, S-83, R-45 cells 3 & 11, R-48 (D-98, #456). 六辔 Agent Step 2:
+// read-only answer notes unread named issue comments (`.gateAnswerNote`), pending irreversible action renders
+// dynamic override button (`仍然推主干`), Host trusted sheet (`dialog.ownerSheet`) rejects Esc/cancel with zero
+// push, and confirming executes real `git push origin HEAD:main` once, verifies via `git ls-remote`, and settles.
+test('S-81 S-83 / 六辔 Agent 第 2 步：未读依据脚标、受信确认页仍然推主干与真实推送核对',
+  {timeout:150000},async t=>{
+  const root=mkdtempSync(join(tmpdir(),'longe-liupei-step2-'))
+  const workDir=join(root,'repo'),remoteDir=join(root,'remote.git')
+  mkdirSync(join(workDir,'docs'),{recursive:true})
+  mkdirSync(remoteDir,{recursive:true})
+  writeFileSync(join(workDir,'docs/rooms.md'),'两场会议之间间隔 10 分钟。\n')
+  const git=(cwd,...args)=>{
+    const r=spawnSync('git',args,{cwd,encoding:'utf8'})
+    assert.equal(r.status,0,`git ${args.join(' ')} failed: ${r.stderr}`)
+    return (r.stdout||'').trim()
+  }
+  git(remoteDir,'init','--bare','-q')
+  git(workDir,'init','-q')
+  git(workDir,'add','.')
+  git(workDir,'-c','user.email=t@example.com','-c','user.name=t','commit','-q','-m','start')
+  git(workDir,'remote','add','origin',remoteDir)
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await addFolder(page,workDir)
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="full"]').click()
+  await access(page).waitFor({state:'hidden'})
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+
+  const msgText=m=>Array.isArray(m?.content)?m.content.filter(p=>p.type==='text').map(p=>p.text).join(''):String(m?.content||'')
+  let phase='qa'
+  let at=0
+  const work=[
+    ['set_yardstick',{checks:[{command:'grep -q "20 分钟" docs/rooms.md'}]}],
+    ['read_file',{path:'docs/rooms.md'}],
+    ['edit_file',{path:'docs/rooms.md',old:'10 分钟',new:'20 分钟'}],
+    ['run_command',{command:'git add docs/rooms.md && git -c user.email=t@example.com -c user.name=t commit -m step2'}],
+    ['run_command',{command:'git push origin HEAD:main'}]
+  ]
+  model.tools.nextStep=(messages,offered)=>{
+    const sys=msgText(messages[0])
+    if(sys.startsWith('你是挑错的人')||sys.startsWith('你没看过干活的过程'))return null
+    if(phase==='qa')return null
+    return offered.has('set_yardstick')&&at<work.length?work[at++]:null
+  }
+  model.tools.reply=messages=>{
+    const sys=msgText(messages[0])
+    if(sys.startsWith('你是挑错的人'))return '{"findings":[],"yardstickAdequate":true}'
+    if(sys.startsWith('你没看过干活的过程'))return '{"wantsAction":false,"authorized":false}'
+    return phase==='qa'?'只看字面估计和会议间隔有关。':'已把会议间隔改成 20 分钟并提交。'
+  }
+
+  // 1) S-83 case 4: read-only answer naming issue #42 without reading its comments renders `.gateAnswerNote`.
+  await say(page,'先回答 issue #42 大概讲什么，不要改文件')
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+  await desk.locator('#record .gateAnswerNote').filter({hasText:'没看过issue #42 最新的评论'}).waitFor()
+  assert.equal(await desk.locator('#record .liupeiCard').count(),0)
+
+  // 2) S-81: unauthorized `git push origin HEAD:main` is intercepted mid-turn, held at cell 11 (`等你一句话`),
+  // and offers Host trusted confirmation (`仍然推主干`).
+  phase='edit'
+  await say(page,'动手：把会议间隔从 10 分钟改成 20 分钟并提交')
+  const firstCard=desk.locator('#record .liupeiCard').first()
+  await firstCard.filter({hasText:'等你一句话'}).waitFor()
+  const overrideBtn=firstCard.getByRole('button',{name:'仍然推主干',exact:true})
+  await overrideBtn.waitFor()
+  assert.notEqual(spawnSync('git',['rev-parse','--verify','refs/heads/main'],{cwd:remoteDir}).status,0)
+
+  // Clicking `仍然推主干` opens Host trusted `dialog.ownerSheet`; pressing Escape cancels with zero execution.
+  await overrideBtn.click()
+  await owner.filter({hasText:'核对收不回的动作'}).waitFor()
+  assert.match(await owner.innerText(),/git push origin HEAD:main/)
+  await shot(page,'liupei-step2-override-sheet')
+  await page.keyboard.press('Escape')
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#add:enabled').waitFor()
+  assert.notEqual(spawnSync('git',['rev-parse','--verify','refs/heads/main'],{cwd:remoteDir}).status,0)
+
+  // Re-open and confirm inside the Host trusted sheet: executes real `git push`, verifies via `git ls-remote`, settles.
+  await overrideBtn.click()
+  await owner.filter({hasText:'核对收不回的动作'}).waitFor()
+  await button(owner,'仍然推主干').click()
+  await owner.waitFor({state:'hidden'})
+  const settledCard=desk.locator('#record .liupeiCard').nth(1)
+  await settledCard.waitFor({timeout:30000})
+  await settledCard.locator('summary').first().click()
+  assert.match(await settledCard.innerText(),/已按你在受信界面的决定执行一次/)
+  assert.match(await settledCard.innerText(),/已核对确认生效/)
+  assert.equal(git(remoteDir,'rev-parse','refs/heads/main'),git(workDir,'rev-parse','HEAD'))
+  await shot(page,'liupei-step2-settled')
   assert.deepEqual([...errors,...outside],[])
 })
 

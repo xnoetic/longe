@@ -116,16 +116,23 @@ internal sealed partial class ProjectTools
 
     // R-46 item 4 (#418). The yardstick runs restricted, with pipefail, its own time limit (up to four hours)
     // and its own folder. Stop, plan mode, revocation and disabling all cancel the token.
-    internal async Task<ToolOutcome> MeasureCommandAsync(string command, int seconds, string? workdir, CancellationToken token)
+    internal Task<ToolOutcome> MeasureCommandAsync(string command, int seconds, string? workdir, CancellationToken token) =>
+        RunGateCommandAsync(command, seconds, workdir, allowFullScope: false, token);
+
+    // R-46, R-48. Runs a gate command (yardstick, freshness re-check, or released irreversible command).
+    // Yardsticks stay workspace-sandboxed; released irreversible commands follow Full scope when in Full mode.
+    internal async Task<ToolOutcome> RunGateCommandAsync(string command, int seconds, string? workdir, bool allowFullScope, CancellationToken token)
     {
         try
         {
             Check();
-            var spec = ResolveCommand(new("set -o pipefail\n" + command, 600, workdir is null or "." ? null : workdir), AccessMode.Ask)
+            var mode = allowFullScope && Mode == AccessMode.Full ? AccessMode.Full : AccessMode.Ask;
+            var scope = mode == AccessMode.Full ? CommandScope.Full : CommandScope.Workspace;
+            var spec = ResolveCommand(new("set -o pipefail\n" + command, 600, workdir is null or "." ? null : workdir), mode)
                 with { Seconds = Math.Clamp(seconds, 1, LiupeiGateText.MaxSeconds) };
             token.ThrowIfCancellationRequested();
             if (storage?.AllowsChange == false) throw new ToolRefusal("本机存储已暂停保护，未运行命令。");
-            var run = CommandRun.Start(spec, CommandScope.Workspace, token);
+            var run = CommandRun.Start(spec, scope, token);
             try { return await run.Result.WaitAsync(TimeSpan.FromSeconds(spec.Seconds), token).ConfigureAwait(false); }
             catch (TimeoutException) { return await run.StopAsync(timedOut:true).ConfigureAwait(false); }
             finally { await run.StopAsync().ConfigureAwait(false); }

@@ -41,7 +41,7 @@
     <Content Include="../../web/lesson-core.js;../../web/m3-panels.js;../../web/m3-panels.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help-detail/index.js" Link="web/help-detail/index.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/brand/*.svg;../../web/brand/LICENSE*" Link="web/brand/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/terminal.js;../../web/terminal.css;../../web/rightpanel.js;../../web/rightpanel.css;../../web/tracepanel.js;../../web/tracepanel.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/terminal.js;../../web/terminal.css;../../web/rightpanel.js;../../web/rightpanel.css;../../web/tracepanel.js;../../web/tracepanel.css;../../web/liupeipanel.js;../../web/liupeipanel.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../apps/workbench/thread-state-ledger.js" Link="web/team-thread-state-ledger.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/team.html;../../web/team.css;../../web/team.js;../../web/team-ledger.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/vendor/xterm/*" Link="web/vendor/xterm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

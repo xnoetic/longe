@@ -417,6 +417,10 @@ function renderGateLine(host){
   if(stamp===renderGateLine.stamp&&host.firstChild)return
   renderGateLine.stamp=stamp
   const box=node('div',null,'gateLine')
+  if(job&&job.job&&job.state!=='open'){
+    for(const el of document.querySelectorAll('#record .liupeiCard .gateButtons'))
+      if(el.closest('.liupeiCard')?.dataset?.job===job.job)el.remove()
+  }
   if(line){
     const text=node('button',line,'gateYardstick')
     text.type='button'
@@ -454,6 +458,7 @@ function renderDelivery(entry){
   card.id='event-'+entry.seq
   card.dataset.kind=e.kind
   if(e.task)card.dataset.task=e.task
+  card.dataset.job=job.job||''
   card.dataset.title=job.title||''
   const head=node('div',null,'row deliveryHead')
   const counts='量了 '+job.results.length+' 条 · 挑出 '+job.findings.length+' 处 · 改了 '+
@@ -472,6 +477,10 @@ function renderDelivery(entry){
   if(live){
     const row=node('div',null,'row gateButtons')
     if(job.title==='等你看')row.append(button('看过了',()=>gateAction('look'),'tcLink'))
+    if(job.outAction&&job.outAction.state==='pending'&&job.outAction.command){
+      const label=({合并:'仍然合并',推主干:'仍然推主干','关掉 issue 或合并请求':'仍然关闭',发布:'仍然发布',部署:'仍然部署',删远端分支:'仍然删远端分支'})[job.outAction.kind]||'仍然执行'
+      row.append(button(label,()=>present('liupeiIrreversible'),'tcLink'))
+    }
     for(const f of job.findings.filter(x=>x.status==='disputed')){
       const pick=node('div',null,'row gateDispute')
       pick.append(node('small',f.path+':'+f.start+'　'+f.trigger,'tcMuted'),
@@ -484,12 +493,262 @@ function renderDelivery(entry){
   $('record').append(card)
 }
 
+// D-148 (#456). Sync read-only triggered skill events to Host right-sidebar tab (`longe.panel.liupei`),
+// or render the matching Song-edition companion drawer (`#liupeiDrawer`) inside detached windows / side panes.
+// Never sends or shows un-triggered skills or a skill catalog; idle state stays serene ("静观").
+let hostLiupeiSig='',liupeiDrawerSig='',liupeiDrawerActiveIdx=-1,liupeiDrawerSession='',liupeiDrawerOpener=null
+const liupeiDrawerHiddenSessions=new Set()
+const hasHostLiupei=()=>typeof window!=='undefined'&&!!window.Longe?.hasRightPanel&&typeof window.Longe?.panelLiupei==='function'
+const useHostLiupei=()=>hasHostLiupei()&&(typeof hostSidebar==='undefined'||hostSidebar)
+const lpTones={
+  道:{color:'var(--lp-celadon)',soft:'var(--lp-celadon-soft)',sealBg:'var(--lp-seal-dao)',school:'道家'},
+  法:{color:'var(--lp-cinnabar)',soft:'var(--lp-cinnabar-soft)',sealBg:'var(--lp-seal-fa)',school:'法家'},
+  吕:{color:'var(--lp-moss)',soft:'var(--lp-moss-soft)',sealBg:'var(--lp-seal-lv)',school:'吕览'},
+  医:{color:'var(--lp-celadon)',soft:'var(--lp-celadon-soft)',sealBg:'var(--lp-seal-dao)',school:'医家'},
+  墨:{color:'var(--lp-slate)',soft:'var(--lp-slate-soft)',sealBg:'var(--lp-seal-mo)',school:'墨家'},
+  兵:{color:'var(--lp-ochre)',soft:'var(--lp-ochre-soft)',sealBg:'var(--lp-seal-bing)',school:'兵家'},
+  术:{color:'var(--lp-bronze)',soft:'var(--lp-bronze-soft)',sealBg:'var(--lp-seal-shu)',school:'大六壬'}
+}
+const lpCnNum=['一','二','三','四','五','六','七','八']
+function lpToneFor(ev){
+  const base=lpTones[ev?.seal]||lpTones['道']
+  return {color:ev?.alert?'var(--lp-danger)':base.color,soft:ev?.alert?'var(--lp-danger-soft)':base.soft,
+    sealBg:ev?.alert?'var(--lp-seal-danger)':base.sealBg,school:ev?.school||base.school}
+}
+function lpSvg(tag,attrs={}){
+  const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v))
+  return el
+}
+function lpIdleSvg(){
+  const svg=lpSvg('svg',{class:'lpIdleReins',viewBox:'0 0 68 32',fill:'none',stroke:'currentColor','stroke-width':'1.25','stroke-linecap':'round','aria-hidden':'true'})
+  for(const d of ['M4 5C22 5 38 12 58 16','M4 9.5C22 9.5 38 13.5 58 16','M4 14C22 14 38 15 58 16','M4 18.5C22 18.5 38 16.5 58 16','M4 23C22 23 38 18 58 16','M4 27.5C22 27.5 38 20 58 16'])
+    svg.append(lpSvg('path',{d}))
+  svg.append(lpSvg('circle',{cx:'60.5',cy:'16',r:'2.6'}))
+  return svg
+}
+function lpSealSvg(char,fillExpr){
+  const svg=lpSvg('svg',{class:'lpSealSvg',viewBox:'0 0 48 48','aria-hidden':'true'})
+  svg.append(lpSvg('rect',{x:'2.5',y:'2.5',width:'43',height:'43',rx:'6',fill:fillExpr,stroke:'none',opacity:'0.94'}))
+  svg.append(lpSvg('rect',{x:'6',y:'6',width:'36',height:'36',rx:'3.5',fill:'none',stroke:'rgba(255,250,242,0.48)','stroke-width':'1.15','stroke-dasharray':'14 2 22 1.5 18 2'}))
+  const t=lpSvg('text',{x:'24',y:'31.5','text-anchor':'middle',fill:'#fffaf2',stroke:'none','font-family':'"Songti SC","STSong","Noto Serif CJK SC",serif','font-size':'22','font-weight':'600'})
+  t.textContent=char||'道'
+  svg.append(t)
+  return svg
+}
+function collectLiupeiPayload(){
+  const active=activeAgentId()==='liupei'&&!!state
+  const curSession=typeof session==='string'&&session?session:'__new__'
+  if(!active)return null
+  const skills=(Array.isArray(events)?events:[])
+    .filter(e=>e?.item?.kind==='liupeiSkill'&&e.item.liupeiSkill)
+    .map(e=>{
+      const sk=e.item.liupeiSkill
+      return {
+        id:sk.id||String(e.seq),
+        name:sk.name||'',
+        seal:sk.seal||'道',
+        school:sk.school||'道家',
+        quote:sk.quote||'',
+        source:sk.source||'',
+        effect:sk.effect||'',
+        alert:!!sk.alert,
+        stepSeq:resolveSkillAnchor(e),
+        at:sk.at||e.time||''
+      }
+    })
+  const step=String(state.liupeiStep||'')
+  return {active:true,session:curSession,stepText:step||(state.busy?'静观中':'候命'),skills}
+}
+function renderLiupeiDrawer(payload,forceIdx){
+  const body=$('liupeiDrawerBody')
+  if(!body)return
+  if(!payload){body.replaceChildren();liupeiDrawerSig='';liupeiDrawerActiveIdx=-1;return}
+  const skills=payload.skills||[]
+  if(payload.session!==liupeiDrawerSession){
+    if(liupeiDrawerSession==='__new__'&&payload.session!=='__new__'&&liupeiDrawerHiddenSessions.has('__new__')){
+      liupeiDrawerHiddenSessions.delete('__new__')
+      liupeiDrawerHiddenSessions.add(payload.session)
+    }
+    liupeiDrawerSession=payload.session
+    liupeiDrawerActiveIdx=skills.length?skills.length-1:-1
+  }
+  if(typeof forceIdx==='number')liupeiDrawerActiveIdx=forceIdx
+  else if(!skills.length)liupeiDrawerActiveIdx=-1
+  else if(liupeiDrawerActiveIdx<0||liupeiDrawerActiveIdx>=skills.length)liupeiDrawerActiveIdx=skills.length-1
+  const sig=[payload.session,payload.stepText,liupeiDrawerActiveIdx,skills.length,skills.at(-1)?.id||''].join('|')
+  if(sig===liupeiDrawerSig&&body.childElementCount)return
+  liupeiDrawerSig=sig
+  const ev=liupeiDrawerActiveIdx>=0&&liupeiDrawerActiveIdx<skills.length?skills[liupeiDrawerActiveIdx]:null
+  const plaque=node('div',null,'lpPlaque'+(ev?' active':'')+(ev?.alert?' alert':''))
+  plaque.id='lpDrawerPlaque'
+  const wash=node('div',null,'lpWash')
+  const rule=node('div',null,'lpInnerRule')
+  const pBody=node('div',null,'lpBody')
+  const footer=node('div',null,'lpFooter')
+  footer.hidden=!ev
+  if(!ev){
+    plaque.style.setProperty('--tone','var(--lp-celadon)')
+    plaque.style.setProperty('--tone-soft','var(--lp-celadon-soft)')
+    const idle=node('div',null,'lpIdle')
+    idle.append(lpIdleSvg(),node('div','静观','lpIdleWord'),node('div',payload.stepText||'候命','lpIdleSub'))
+    pBody.append(idle)
+  }else{
+    const tone=lpToneFor(ev)
+    plaque.style.setProperty('--tone',tone.color)
+    plaque.style.setProperty('--tone-soft',tone.soft)
+    const scene=node('div',null,'lpCast'),hero=node('div',null,'lpCastHero'),tb=node('div',null,'lpCastTitleBlock')
+    const callig=node('button',null,'lpCalligraphy')
+    callig.type='button'
+    callig.title='点击重演'
+    ;[...(ev.name||'')].forEach(c=>callig.append(node('i',c)))
+    callig.onclick=()=>{liupeiDrawerSig='';renderLiupeiDrawer(payload,liupeiDrawerActiveIdx)}
+    const classic=node('div',null,'lpClassic')
+    if(ev.quote)classic.append(node('span',`「${ev.quote}」`,'lpQuote'))
+    if(ev.source)classic.append(node('span',ev.source,'lpSource'))
+    tb.append(callig,classic)
+    hero.append(tb,lpSealSvg(ev.seal,tone.sealBg))
+    scene.append(hero,node('div',ev.effect||'','lpFact'))
+    pBody.append(scene)
+    const pips=node('div',null,'lpComboPips')
+    const sibs=ev.stepSeq?skills.map((item,i)=>({item,i})).filter(x=>x.item.stepSeq===ev.stepSeq):[]
+    if(sibs.length>1){
+      sibs.forEach((x,k)=>{
+        const b=node('button',lpCnNum[k]||String(k+1),'lpComboNum'+(x.i===liupeiDrawerActiveIdx?' active':''))
+        b.type='button'
+        b.onclick=()=>renderLiupeiDrawer(payload,x.i)
+        pips.append(b)
+      })
+    }else pips.append(node('span',`${tone.school} · 第 ${liupeiDrawerActiveIdx+1} 招`,'lpPlaqueMeta'))
+    const ops=node('div',null,'lpOps')
+    const locate=node('button','定位对话','lpOpBtn')
+    locate.type='button'
+    locate.hidden=!(Number.isInteger(ev.stepSeq)&&ev.stepSeq>0)
+    locate.onclick=()=>scrollMessageTo(ev.stepSeq)
+    ops.append(locate)
+    footer.append(pips,ops)
+  }
+  plaque.append(wash,rule,pBody,footer)
+  const logSec=node('div',null,'lpLogSection')
+  const head=node('div',null,'lpLogHead')
+  head.append(node('span','此局留痕'),node('span',skills.length?`${skills.length} 招`:'','lpLogCount'))
+  const list=node('div',null,'lpLogList')
+  list.id='lpDrawerLog'
+  list.setAttribute('role','list')
+  if(!skills.length)list.append(node('div','尚未发招','lpLogEmpty'))
+  else skills.forEach((item,i)=>{
+    const tone=lpToneFor(item)
+    const row=node('button',null,'lpLogItem'+(i===liupeiDrawerActiveIdx?' selected':''))
+    row.type='button'
+    row.setAttribute('role','listitem')
+    row.dataset.skillName=item.name||''
+    row.style.setProperty('--tone',tone.color)
+    row.style.setProperty('--tone-soft',tone.soft)
+    const b=node('div',null,'lpLogBody')
+    const tr=node('div',null,'lpLogTitleRow')
+    tr.append(node('span',item.name||'','lpLogName'),node('span',tone.school,'lpLogSchool'))
+    b.append(tr,node('div',item.effect||'','lpLogBrief'))
+    row.append(node('span',null,'lpLogMark'),b,node('span',String(i+1).padStart(2,'0'),'lpLogStep'))
+    row.onclick=()=>{renderLiupeiDrawer(payload,i);scrollMessageTo(item.stepSeq)}
+    list.append(row)
+  })
+  logSec.append(head,list)
+  body.replaceChildren(plaque,logSec)
+}
+function closeLiupeiDrawer(remember=true,restoreFocus=true){
+  const drawer=$('liupeiDrawer')
+  if(!drawer)return
+  const wasOpen=!drawer.hidden
+  if(remember&&liupeiDrawerSession)liupeiDrawerHiddenSessions.add(liupeiDrawerSession)
+  drawer.hidden=true
+  if(wasOpen&&restoreFocus)(liupeiDrawerOpener?.isConnected?liupeiDrawerOpener:input)?.focus({preventScroll:true})
+  if(wasOpen)liupeiDrawerOpener=null
+}
+function openLiupeiDrawer(force=false){
+  const drawer=$('liupeiDrawer')
+  if(!drawer)return
+  const payload=collectLiupeiPayload()
+  if(!payload){closeLiupeiDrawer(false,false);return}
+  if(force)liupeiDrawerHiddenSessions.delete(payload.session)
+  if(liupeiDrawerHiddenSessions.has(payload.session))return
+  if(typeof view!=='undefined'&&view==='trace'&&typeof showView==='function'){
+    if(!force)return
+    showView('chat',false)
+  }
+  if(drawer.hidden)liupeiDrawerOpener=document.activeElement
+  renderLiupeiDrawer(payload)
+  drawer.hidden=false
+}
+function syncLiupeiSidebarHandoff(){
+  const drawer=$('liupeiDrawer')
+  if(useHostLiupei()){
+    const wasOpen=drawer&&!drawer.hidden
+    if(wasOpen)closeLiupeiDrawer(false,false)
+    syncHostLiupei(true)
+    if(wasOpen&&activeAgentId()==='liupei')window.Longe.panel?.('liupei',{force:true})
+  }else{
+    syncHostLiupei(true)
+  }
+}
+const closeLiupeiDrawerBtn=document.getElementById('closeLiupeiDrawer')
+if(closeLiupeiDrawerBtn)closeLiupeiDrawerBtn.onclick=()=>closeLiupeiDrawer(true,true)
+function resolveSkillAnchor(entry){
+  const sk=entry?.item?.liupeiSkill
+  const task=entry?.item?.task
+  const list=Array.isArray(events)?events:[]
+  if(task){
+    if(sk?.name==='九宗门'){
+      const delivery=list.findLast(x=>x?.item?.task===task&&x.item.kind==='liupeiDelivery')
+      if(delivery)return delivery.seq
+    }
+    const prior=list.findLast(x=>x?.item?.task===task&&x.seq<=entry.seq&&(x.item.kind==='liupeiDelivery'||x.item.kind==='answer'||x.item.kind==='accepted'))
+    if(prior)return prior.seq
+    const anyTask=list.find(x=>x?.item?.task===task&&(x.item.kind==='accepted'||x.item.kind==='answer'||x.item.kind==='liupeiDelivery'))
+    if(anyTask)return anyTask.seq
+  }
+  return sk?.stepSeq||entry?.seq||0
+}
+function syncHostLiupei(force=false){
+  const payload=collectLiupeiPayload()
+  if(useHostLiupei()){
+    closeLiupeiDrawer(false,false)
+    if(!payload){
+      if(force||hostLiupeiSig!=='off'){
+        hostLiupeiSig='off'
+        window.Longe.panelLiupei(null)
+      }
+      return
+    }
+    const sig=[payload.session,state.busy?1:0,payload.stepText,payload.skills.length,payload.skills.at(-1)?.id||''].join('|')
+    if(!force&&sig===hostLiupeiSig)return
+    hostLiupeiSig=sig
+    window.Longe.panelLiupei(payload)
+    return
+  }
+  if(hasHostLiupei()&&hostLiupeiSig!=='off'){
+    hostLiupeiSig='off'
+    window.Longe.panelLiupei(null)
+  }
+  if(!payload){
+    liupeiDrawerHiddenSessions.delete('__new__')
+    liupeiDrawerSession=''
+    renderLiupeiDrawer(null)
+    closeLiupeiDrawer(false,false)
+    return
+  }
+  const prevCount=liupeiDrawerSession===payload.session&&liupeiDrawerSig?Number(liupeiDrawerSig.split('|')[3]||0):0
+  const nextIdx=payload.skills.length>prevCount?payload.skills.length-1:undefined
+  renderLiupeiDrawer(payload,nextIdx)
+  openLiupeiDrawer(false)
+}
+
 function renderLiupeiBar(){
   const host=$('liupeiBar')
   if(!host)return
   const show=activeAgentId()==='liupei'&&!!state&&!state.readOnly
   host.hidden=!show
   syncActiveTags()
+  syncHostLiupei()
   if(!show){renderLiupeiBar.stamp='';return}
   if(state.bound){renderLiupeiBar.stamp='';renderGateLine(host);return}
   renderGateLine.stamp=''
@@ -536,6 +795,7 @@ function renderAgent(){
   b.setAttribute('aria-label','执行者，当前 '+current.label)
   b.title='切换执行者（当前：'+current.label+'）'
   renderLiupeiBar()
+  syncHostLiupei()
 }
 let selectingAgent=false,nextAgent=null
 async function selectAgent(nextId){

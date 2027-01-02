@@ -122,6 +122,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly int? inlineToolOutputBytes;
     private readonly int? inlineToolOutputLines;
     private readonly Func<Conversation,string,string,CancellationToken,Task<string>>? checkpointSummarizer;
+    private readonly LiupeiPolicySwitches liupeiSwitches;
+    internal Func<string,string?,CancellationToken,Task<ToolOutcome>?>? TestGateCommandHook { get; set; }
     private readonly Dictionary<string,Access> access=[];
     // D-66: admission applies to a newly selected group until its first accepted task, not to resumed sessions.
     private readonly HashSet<string> freshGroups=[];
@@ -145,17 +147,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // R-13, R-22. The Host grants these independently. ProjectFor still checks the live directory and model.
     public AgentDesk(DeskBinding app,bool useBundledSkills=false,bool useWorkspaceTools=false)
-        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools) { }
-    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools)
+        : this(app,useBundledSkills,useWorkspaceTools,null) { }
+    internal AgentDesk(DeskBinding app,bool useBundledSkills,bool useWorkspaceTools,LiupeiPolicySwitches? liupeiSwitches)
+        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools,liupeiSwitches) { }
+    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools,LiupeiPolicySwitches? liupeiSwitches)
         : this(app,[new PracticeModel(),new PracticeModel(true),..LocalAgents.All.Select(k=>new LocalAgent(k,app.RunningApps))],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
-            directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null) { }
+            directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null,liupeiSwitches:liupeiSwitches) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
         int? inlineToolBytes=null,int? inlineToolLines=null,
         Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null,
         UsageService? usageService=null,
-        Action<string>? orgFault=null,WebService? webService=null)
+        Action<string>? orgFault=null,WebService? webService=null,
+        LiupeiPolicySwitches? liupeiSwitches=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
@@ -165,6 +170,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         web=workspaceTools && app.Services.Contains("models@1") ? webService ?? new WebService(app) : null;
         usage=usageService;
         projectTools=workspaceTools;
+        this.liupeiSwitches=liupeiSwitches ?? LiupeiPolicySwitches.V4Default;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         IReadOnlyList<string> owners=app.Owners is null ? new[]{app.Identity} :
             [..app.Owners.Append(app.Identity).Distinct(StringComparer.Ordinal)];
@@ -288,6 +294,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"coldReviewStart")=>StartColdReview(input.Input<ColdReviewStartInput>()),
                     (true,"hostVerifyPreview")=>PreviewHostVerify(input.Input<StopInput>()),
                     (true,"hostVerify")=>StartHostVerify(input.Input<HostVerifyInput>()),
+                    (true,"liupeiIrreversiblePreview")=>PreviewLiupeiIrreversible(input.Input<LiupeiIrreversiblePreviewInput>()),
+                    (true,"liupeiIrreversibleConfirm")=>ConfirmLiupeiIrreversible(input.Input<LiupeiIrreversibleConfirmInput>()),
                     (true,"normsCheckupPreview")=>PreviewNormsCheckup(input.Input<NormsCheckupPreviewInput>()),
                     (true,"normsCheckupStart")=>StartNormsCheckup(input.Input<NormsCheckupStartInput>()),
                     (true,"resourceProviders")=>ResourceProviders(input.Input<ResourceProvidersInput>()),
@@ -446,6 +454,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 Cancel(job,"MODULE_CHANGED");
             CancelAllColdReviews();
             CancelAllHostVerifies();
+            CancelAllLiupeiOverrides();
             foreach (var id in log.List())
             {
                 try
@@ -815,7 +824,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             history.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(UiForDisplay).ToArray(),history.LastOrDefault()?.Seq ?? input.After,
             ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq).ToArray(),
             // R-44, 05-ui (#418). The yardstick line, the current step and the ledger behind the delivery card.
-            s.Executor=="liupei" ? job?.Gate ?? LatestGate(s) : null,job?.GateStepText,job?.GateStepText==null ? null : job.GateStepSince);
+            s.Executor=="liupei" ? job?.Gate ?? LatestGate(s) : null,
+            job?.GateStepText ?? (activeLiupeiOverrides.TryGetValue(s.Id,out var ovRun) ? ovRun.StepText : null),
+            job?.GateStepText!=null ? job.GateStepSince : activeLiupeiOverrides.TryGetValue(s.Id,out var ovRun2) ? ovRun2.Since : null);
     }
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
@@ -1228,7 +1239,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ReferencedUris:referencedUris.Length==0 ? null : referencedUris,
             ProjectInput:pinnedInstructions is { PinnedBlock.Length:>0 } ? true : null,
             ReferenceWatermark:raisedWatermark,Watermark:raisedWatermark,
-            RemoteTurn:submitRemoteStamp is { } rs ? rs with { Seq=s.Seq+1 } : null,LiupeiJob:job.Gate));
+            RemoteTurn:submitRemoteStamp is { } rs ? rs with { Seq=s.Seq+1 } : null,
+            LiupeiJob:job.Gate));
         job.AcceptedUserSeq=acceptedEntry.Seq;
         TagCurrentTurnUserMessage(job);
         freshGroups.Remove(s.Id);
@@ -1385,6 +1397,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             CancelAllColdReviews();
             foreach (var run in consolidations.Values.ToArray()) run.Revoke();
             CancelAllHostVerifies();
+            CancelAllLiupeiOverrides();
             uploads.Clear();
             tasks=workers.ToArray();
             gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

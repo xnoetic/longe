@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 272 |
-| 已配 `// route:` 契约注解 | 272 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 274 |
+| 已配 `// route:` 契约注解 | 274 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -250,6 +250,8 @@
 | `GET` | `/landscape.js` | Static Asset | `covered` |
 | `GET` | `/layout-recovery.js` | Static Asset | `covered` |
 | `GET` | `/lesson-core.js` | Static Asset | `covered` |
+| `GET` | `/liupeipanel.css` | Static Asset | `covered` |
+| `GET` | `/liupeipanel.js` | Static Asset | `covered` |
 | `GET` | `/m3-panels.css` | Static Asset | `covered` |
 | `GET` | `/m3-panels.js` | Static Asset | `covered` |
 | `GET` | `/mark.svg` | Static Asset | `covered` |

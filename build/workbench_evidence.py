@@ -60,7 +60,7 @@ def tools():
 
 
 WORKBENCH_TEST_FILES = (
-    ("workbench-skills-liupei.test.mjs", 7),
+    ("workbench-skills-liupei.test.mjs", 8),
     ("workbench-lifecycle.test.mjs", 6),
     ("workbench-flow.test.mjs", 6),
     ("workbench-generated-ui.test.mjs", 1),
@@ -94,7 +94,7 @@ ADDITIONAL_CASES = {
 
 def browser_scopes(names, *, additional=None):
     # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35; 六辔 Agent S-58 to S-62;
-    # token usage S-63 to S-65; 六辔 Agent plain-language tasks S-66 to S-76).
+    # token usage S-63 to S-65; 六辔 Agent plain-language tasks S-66 to S-76; 六辔 Agent v3/v4 gate S-77 to S-84).
     # S-36 to S-57 (未发送会话, 智能路由, D-33 tools, project tools, terminal, project files, attachments) joined after M2 closed.
     m2, m3 = [], Counter()
     entry = {"S-20", "S-21"}
@@ -108,7 +108,7 @@ def browser_scopes(names, *, additional=None):
         later = {s for s in scenarios if int(s[2:]) >= 20}
         if not later:
             m2.append(name)
-        elif later == scenarios and all(int(s[2:]) <= 76 for s in later):
+        elif later == scenarios and all(int(s[2:]) <= 84 for s in later):
             m3.update(scenarios)
         else:
             raise ValueError("Mixed or unknown semantic design scenarios: " + name)
