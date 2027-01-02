@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M15 #339 Part 1, M15-11 / M15-12 / M15-14, Shiye S-23..S-25, R-16..R-18, A-49..A-53.
@@ -44,15 +45,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 async function createLoopbackModel(t) {
   const plan = { nextTools: null, reply: '已完成。' }

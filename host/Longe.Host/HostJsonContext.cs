@@ -301,6 +301,7 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(SurfaceInfo))]
 [JsonSerializable(typeof(SurfaceSummary))]
 [JsonSerializable(typeof(SurfaceDetail))]
+[JsonSerializable(typeof(SurfacePacked))]
 [JsonSerializable(typeof(SurfaceList))]
 [JsonSerializable(typeof(SurfaceBoard[]))]
 [JsonSerializable(typeof(SurfaceTargets))]

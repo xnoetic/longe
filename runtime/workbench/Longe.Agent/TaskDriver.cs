@@ -663,6 +663,7 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job);
+                    job.Visible.Clear();
                     var unresolved=reply.NeedsInput || reply.Text.TrimStart().StartsWith("需要确认",StringComparison.Ordinal);
                     if (job.Executor=="liupei")
                     {
@@ -869,6 +870,8 @@ public sealed partial class AgentDesk
             await DrainCommandsAsync(job).ConfigureAwait(false);
             lock (sync)
             {
+                // S-9. A stop or a failed final check can invalidate the words held during command cleanup.
+                job.Visible.Clear();
                 var s=job.Session;
                 try
                 {
@@ -1574,7 +1577,9 @@ public sealed partial class AgentDesk
                         ProviderRequestId:reqId,ProviderTraceId:traceId));
                     binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Ok);
                     phase=AttemptPhase.Settled;
-                    job.Visible.Clear();
+                    // S-9. Words alone end the turn, and its background commands are stopped first. Until they are on
+                    // record they stay in view: a snapshot in between would show no answer at all.
+                    if (isolatedTurn!=null || reply.Calls.Length>0) job.Visible.Clear();
                     return new GenerateOutcome(turn!,reply,callErrors);
                 }
             }
