@@ -196,6 +196,13 @@ test('M19 #443 / GitHub 05-ui: porcelain GitHub UI renders cleanly with 0 horizo
         ready() {},
         async accountStatus() { return { available: true, displayName: '@octocat', scopes: [] } },
         async githubPending() { return { unknownOutcomes: [] } },
+        async githubMergeCheck(target) {
+          return { ghInstalled: true, ghAuthenticated: true, ghLogin: 'work', appLogin: 'octocat', accountMismatch: true,
+            suggestedCommand: `gh pr merge ${target.number} --repo ${target.owner}/${target.repo} --match-head-commit ${target.headSha}`,
+            accountNotice: '注意账号不同：本机 gh 当前登录为 @work，而 GitHub 应用当前登录为 @octocat', installPrompt: null }
+        },
+        offers: [],
+        async call(_name, _op, offer) { this.offers.push(offer); return { accepted: true } },
         async worker(op) {
           if (op === 'getInbox') return { fetchedAt: '2027-01-02T06:00:00Z', items: [sampleItem] }
           if (op === 'state') return { prefs: { mergeHintDismissed: false } }
@@ -239,6 +246,20 @@ test('M19 #443 / GitHub 05-ui: porcelain GitHub UI renders cleanly with 0 horizo
     await page.locator('#mergeHintFooter:not([hidden])').waitFor()
     const reviewOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     assert.ok(reviewOverflow <= 1, `Review horizontal overflow at ${cfg.theme} ${cfg.width}px: ${reviewOverflow}px`)
+
+    // Q3. The card names both accounts and the reviewed commit, is only offered, and one file can go by itself.
+    await page.locator('#mergeAskAgentBtn').click()
+    await page.locator('#mergeInstallBox:not([hidden])').waitFor()
+    await page.locator('.ghDiffFile summary').first().click()
+    await page.locator('.ghDiffFile button').first().click()
+    await page.waitForFunction(() => window.Longe.offers.length === 2)
+    const offers = await page.evaluate(() => window.Longe.offers)
+    assert.match(offers[0].text, /@octocat[\s\S]*@work[\s\S]*--match-head-commit deadbeef44300001/)
+    assert.doesNotMatch(offers[0].text, /--repo [^\n]*--admin/)
+    assert.match(offers[1].label, /GitHubActionCenter\.cs/)
+    assert.ok(offers.every(o => [...o.text].length <= 1500 && o.pointer === 'longe://github/xnoetic/longe/pull/433'))
+    const offeredOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    assert.ok(offeredOverflow <= 1, `Merge hint overflow at ${cfg.theme} ${cfg.width}px: ${offeredOverflow}px`)
 
     if (cfg.shot) {
       await page.screenshot({ path: join(report, cfg.shot), fullPage: false })
@@ -583,6 +604,26 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   await ghFrame.locator('#accountBadge.active').waitFor({ timeout: 20000 })
   await ghFrame.locator('#refreshBtn').click()
   await ghFrame.locator('#inboxList .ghListItem').first().waitFor({ timeout: 20000 })
+
+  // Workbench R-77. The shell's pointer opens that very item in the page it came with.
+  const ghPage = await (await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').elementHandle()).contentFrame()
+  await ghFrame.locator('#navActivity').click()
+  const jumped = await ghPage.evaluate(() => window.Longe.openReference('longe://github/xnoetic/longe/pull/433'))
+  assert.equal(jumped?.ok, true, `Pointer did not open: ${JSON.stringify(jumped)}`)
+  await ghFrame.locator('#reviewShell:not([hidden])').waitFor()
+
+  // R-114. A review goes out only after the whole text was shown by Longe itself; Escape sends nothing.
+  const writesBefore = mock.counters.writeRequests
+  await ghFrame.locator('#revDraftInput').fill('E2E 评审意见全文')
+  await ghFrame.locator('#reviewRequestChangesBtn').click()
+  const confirmBox = page.locator('dialog[open]')
+  await confirmBox.waitFor()
+  assert.match(await confirmBox.innerText(), /E2E 评审意见全文/)
+  await page.screenshot({ path: join(report, 'github-host-confirm.png') })
+  await page.keyboard.press('Escape')
+  await confirmBox.waitFor({ state: 'hidden' })
+  await new Promise(r => setTimeout(r, 1500))
+  assert.equal(mock.counters.writeRequests, writesBefore, 'Cancelling the confirmation must not write')
 
   const partitionsDir = join(devHome, 'bundled-ai.longe.github-v1', 'private', 'partitions')
   assert.ok(existsSync(partitionsDir) && readdirSync(partitionsDir).length >= 1, 'Worker must persist inbox under opaque partition')

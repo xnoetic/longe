@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Longe.Core;
@@ -59,36 +60,7 @@ public sealed partial class ApplicationCenter
         var (_, triple, provider) = RequireActiveGitHubMasterAny();
 
         // 1. Authoritative host lookup of repository visibility (unknown on any failure -> Secret!).
-        var vis = GitHubRepoVisibility.Unknown;
-        try
-        {
-            var repoBody = await SendGitHubHostReadAsync(provider, triple, $"/repos/{ptr.Owner}/{ptr.Repo}", ct)
-                .ConfigureAwait(false);
-            using var repoDoc = JsonDocument.Parse(repoBody);
-            var root = repoDoc.RootElement;
-            if (root.TryGetProperty("visibility", out var visEl) && visEl.ValueKind == JsonValueKind.String)
-            {
-                vis = visEl.GetString()?.Trim().ToLowerInvariant() switch
-                {
-                    "public" => GitHubRepoVisibility.Public,
-                    "private" => GitHubRepoVisibility.Private,
-                    "internal" => GitHubRepoVisibility.Internal,
-                    _ => GitHubRepoVisibility.Unknown
-                };
-            }
-            else if (root.TryGetProperty("private", out var privEl) && privEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                vis = privEl.GetBoolean() ? GitHubRepoVisibility.Private : GitHubRepoVisibility.Public;
-            }
-        }
-        catch (HostError err) when (err.Code == "ACCOUNT_SIGNIN_REQUIRED")
-        {
-            throw;
-        }
-        catch
-        {
-            vis = GitHubRepoVisibility.Unknown;
-        }
+        var vis = await ReadGitHubVisibilityAsync(provider, triple, ptr.Owner, ptr.Repo, ct).ConfigureAwait(false);
 
         var pageClaimed = ParseSensitivityLevel(req.PageClaimedSensitivity, GitHubSensitivityLevel.Public);
         var modelMax = ParseSensitivityLevel(req.ModelMaxSensitivity, GitHubSensitivityLevel.Public);
@@ -126,6 +98,54 @@ public sealed partial class ApplicationCenter
             fenced, bytes, headSha, title);
     }
 
+    private async Task<GitHubRepoVisibility> ReadGitHubVisibilityAsync(
+        WellKnownAccountProvider provider, AccountTriple triple, string owner, string repo, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(
+                await SendGitHubHostReadAsync(provider, triple, $"/repos/{owner}/{repo}", ct).ConfigureAwait(false));
+            var root = doc.RootElement;
+            if (root.TryGetProperty("visibility", out var named) && named.ValueKind == JsonValueKind.String)
+                return named.GetString()?.Trim().ToLowerInvariant() switch
+                {
+                    "public" => GitHubRepoVisibility.Public,
+                    "private" => GitHubRepoVisibility.Private,
+                    "internal" => GitHubRepoVisibility.Internal,
+                    _ => GitHubRepoVisibility.Unknown
+                };
+            if (root.TryGetProperty("private", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return flag.GetBoolean() ? GitHubRepoVisibility.Private : GitHubRepoVisibility.Public;
+        }
+        catch (HostError err) when (err.Code == "ACCOUNT_SIGNIN_REQUIRED") { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
+        return GitHubRepoVisibility.Unknown;
+    }
+
+    private const string WorkbenchAskInterface = "ai.longe.workbench.ask@1";
+
+    /// <summary>Workbench R-77, D-144 Q7. What the GitHub page hands to the workbench carries the sensitivity the Host
+    /// looked up just now. The page's own word can only raise it, and its pointer must name a GitHub item.</summary>
+    internal async Task<JsonElement> GradeGitHubOfferAsync(string appIdentity, string name, string operation, JsonElement input)
+    {
+        if (name != WorkbenchAskInterface || operation != "offer" ||
+            appIdentity.Split('@')[0] != WellKnownAccountProviders.OfficialGitHubPackageId) return input;
+        if (input.ValueKind != JsonValueKind.Object || JsonNode.Parse(input.GetRawText()) is not JsonObject offer ||
+            !input.TryGetProperty("pointer", out var raw) || raw.ValueKind != JsonValueKind.String ||
+            GitHubAppPolicy.ParseGitHubPointer(raw.GetString()) is not { } pointer)
+            throw new HostError("BAD_INPUT", 400);
+
+        var (_, triple, provider) = RequireActiveGitHubMasterAny();
+        var visibility = await ReadGitHubVisibilityAsync(provider, triple, pointer.Owner, pointer.Repo, CancellationToken.None).ConfigureAwait(false);
+        var claimed = input.TryGetProperty("sensitivity", out var own)
+            ? ParseSensitivityLevel(own.ValueKind == JsonValueKind.String ? own.GetString() : null, GitHubSensitivityLevel.Secret)
+            : GitHubSensitivityLevel.Public;
+        offer["sensitivity"] = RenderSensitivity(GitHubAppPolicy.EffectiveSensitivity(visibility, claimed));
+        using var graded = JsonDocument.Parse(offer.ToJsonString());
+        return graded.RootElement.Clone();
+    }
+
     /// <summary>D-144 Q3. Probed ONLY when the user explicitly clicks "交给 Agent" on an unmerged PR.
     /// Produces a prefilled prompt/command carrying <c>--match-head-commit</c> and NEVER <c>--admin</c>;
     /// flags dual-account mismatch explicitly when local <c>gh</c> login differs from GitHub app login.</summary>
@@ -152,7 +172,8 @@ public sealed partial class ApplicationCenter
             (installed, authed, ghLogin) = await ProbeLocalGhCliOnceAsync(ct).ConfigureAwait(false);
         }
 
-        var hasTarget = !string.IsNullOrWhiteSpace(owner) && !string.IsNullOrWhiteSpace(repo) && number is > 0;
+        // The command is meant to be run, so the names in it must be names and nothing else.
+        var hasTarget = GitHubAppPolicy.ParseGitHubPointer($"longe://github/{owner}/{repo}/pull/{number}") != null && owner![0] != '-';
         var safeSha = !string.IsNullOrWhiteSpace(headSha) && headSha.All(char.IsAsciiHexDigit) ? headSha : null;
         var cmd = hasTarget
             ? $"gh pr merge {number} --repo {owner}/{repo}" + (safeSha != null ? $" --match-head-commit {safeSha}" : "")
@@ -168,7 +189,7 @@ public sealed partial class ApplicationCenter
                 AccountMismatch: false,
                 SuggestedCommand: cmd,
                 AccountNotice: null,
-                InstallPrompt: "本机尚未安装 GitHub CLI（gh）。安装提示词：请帮我在本机安装 GitHub CLI（macOS 可运行 brew install gh）并执行 gh auth login，完成后再核对目标 PR 的最新提交并合并（不使用 --admin）。");
+                InstallPrompt: "本机尚未安装 GitHub CLI（gh）。可以把这段交给 Agent：请帮我在本机安装 GitHub CLI（macOS 可运行 brew install gh），装好后提醒我自己运行 gh auth login 在浏览器登录。登录后先审阅这个 PR 并列出问题，我同意后才合并（必须带 --match-head-commit，不使用 --admin）。");
         }
 
         var mismatch = !string.IsNullOrWhiteSpace(ghLogin) && !string.IsNullOrWhiteSpace(appLogin) &&
@@ -192,30 +213,41 @@ public sealed partial class ApplicationCenter
 
     private static async Task<(bool Installed, bool Authenticated, string? Login)> ProbeLocalGhCliOnceAsync(CancellationToken ct)
     {
+        var version = await RunGhAsync(["--version"], ct).ConfigureAwait(false);
+        if (version == null) return (false, false, null);
+        var login = (await RunGhAsync(["api", "user", "--hostname", "github.com", "--jq", ".login"], ct).ConfigureAwait(false))?.Trim();
+        return string.IsNullOrEmpty(login) ? (true, false, null) : (true, true, login);
+    }
+
+    // Null when gh is missing, fails or says nothing within the limit. A gh waiting for a proxy must not hold the click.
+    private static async Task<string?> RunGhAsync(string[] arguments, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        Process? gh = null;
         try
         {
-            using var ver = Process.Start(new ProcessStartInfo("gh", "--version")
+            gh = Process.Start(new ProcessStartInfo("gh", arguments)
             {
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             });
-            if (ver == null) return (false, false, null);
-            await ver.WaitForExitAsync(ct).ConfigureAwait(false);
-            if (ver.ExitCode != 0) return (false, false, null);
-
-            using var who = Process.Start(new ProcessStartInfo("gh", "api user --jq .login")
-            {
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
-            });
-            if (who == null) return (true, false, null);
-            var stdout = (await who.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false)).Trim();
-            await who.WaitForExitAsync(ct).ConfigureAwait(false);
-            if (who.ExitCode == 0 && !string.IsNullOrWhiteSpace(stdout))
-                return (true, true, stdout);
-            return (true, false, null);
+            if (gh == null) return null;
+            var output = gh.StandardOutput.ReadToEndAsync(limit.Token);
+            var errors = gh.StandardError.ReadToEndAsync(limit.Token);
+            await gh.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            await errors.ConfigureAwait(false);
+            var text = await output.ConfigureAwait(false);
+            return gh.ExitCode == 0 ? text : null;
         }
-        catch
+        catch (Exception err) when (err is System.ComponentModel.Win32Exception or InvalidOperationException or IOException ||
+                                    err is OperationCanceledException && !ct.IsCancellationRequested)
         {
-            return (false, false, null);
+            return null;
+        }
+        finally
+        {
+            try { if (gh is { HasExited: false }) gh.Kill(entireProcessTree: true); } catch { }
+            gh?.Dispose();
         }
     }
 
@@ -229,14 +261,18 @@ public sealed partial class ApplicationCenter
         header.AppendLine($"repo: {ptr.Owner}/{ptr.Repo} ({ptr.Kind} #{ptr.Number})");
         header.AppendLine($"visibility: {RenderVisibility(vis)} | sensitivity: {RenderSensitivity(eff)}");
         header.AppendLine($"state: {state}" + (headSha != null ? $" | headSha: {headSha}" : ""));
-        header.AppendLine($"title: {title}");
+        header.AppendLine($"title: {KeepInsideFence(title.ReplaceLineEndings(" "))}");
         header.AppendLine("---");
         const string footer = "\n</referenced_objects>";
         var overhead = Encoding.UTF8.GetByteCount(header.ToString()) + Encoding.UTF8.GetByteCount(footer);
         var budget = Math.Max(256, MaxGitHubMaterialBytes - overhead - 64);
-        var trimmedBody = TruncateUtf8Bytes(body, budget);
+        var trimmedBody = TruncateUtf8Bytes(KeepInsideFence(body), budget);
         return header.ToString() + trimmedBody + footer;
     }
+
+    // Anyone can write a pull request. Its text must not be able to close the fence and speak as the one outside it.
+    private static string KeepInsideFence(string text) =>
+        text.Replace("referenced_objects", "referenced\u200b_objects", StringComparison.OrdinalIgnoreCase);
 
     private static string TruncateUtf8Bytes(string text, int maxBytes)
     {

@@ -423,7 +423,8 @@ button, input, textarea { font: inherit; color: inherit; }
   font-size: var(--text-xs);
   line-height: var(--leading-tight);
 }
-.ghDiffLine { display: block; white-space: pre; }
+.ghDiffLine { display: block; white-space: pre; min-height: 1lh; }
+.ghDiffSend { margin: 0 6px 6px; }
 .ghDiffLine.add { background: var(--diff-add-bg); }
 .ghDiffLine.del { background: var(--diff-del-bg); }
 .ghComposer textarea { min-height: 92px; resize: vertical; margin-bottom: 10px; }

@@ -231,8 +231,8 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-95. One tile each. Every Agent shares one card, narrower than a tile.
   await tile(page,'待办').waitFor()
   // R-46. In the same order as 应用管理.
-  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板','账本','随记','待办'].includes(name))
-  assert.equal(listed.length,7)
+  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板','账本','GitHub','随记','待办'].includes(name))
+  assert.equal(listed.length,8)
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),listed)
   assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent','Codex','Claude Code'])
   const width = async item => (await item.boundingBox()).width

@@ -15,6 +15,8 @@
   }
 
   let account = { available: false, displayName: null, scopes: [] }
+  let booted = false
+  let pendingPointer = null
   let activeView = 'inbox'
   let inboxFilter = 'review'
   let inboxItems = []
@@ -508,7 +510,7 @@
       if (stale()) return
       updateRateLimit(res.headers)
       if (res.status === 304 && full) {
-        showItem(full, '命中 304 缓存未变动')
+        showItem(full, '已是最新')
         await loadDraftFor(key)
         if (stale()) return
         setStatus(`已使用缓存（304）：${owner}/${repo}#${number}`)
@@ -617,7 +619,7 @@
       if (missing.length) seenItems.delete(key)
       else seenItems.set(key, item)
       currentEtag = etag
-      showItem(item, missing.length ? missing.join('；') : etag ? `ETag ${etag}` : '实时拉取')
+      showItem(item, missing.length ? missing.join('；') : '已是最新')
       await loadDraftFor(key)
       if (stale()) return
 
@@ -669,6 +671,7 @@
     $('reviewRequestChangesBtn').hidden = !isOpenPr
 
     // Q3 subtle merge hint footer for unmerged open PRs
+    $('mergeInstallBox').hidden = true
     const showMergeHint = isOpenPr && !uiPrefs.mergeHintDismissed
     $('mergeHintFooter').hidden = !showMergeHint
     $('mergeInstallBox').hidden = true
@@ -711,9 +714,12 @@
         const lines = String(f.patch || '（二进制或超大文件省略 diff）').split('\n')
         for (const ln of lines) {
           const span = el('span', ln, 'ghDiffLine' + (ln.startsWith('+') ? ' add' : ln.startsWith('-') ? ' del' : ''))
-          pre.append(span, document.createTextNode('\n'))
+          pre.append(span)
         }
-        det.append(sum, pre)
+        const send = el('button', '把这个文件交给 Agent', 'ghBtn quiet ghDiffSend')
+        send.type = 'button'
+        send.onclick = () => void offerItem(item, f)
+        det.append(sum, pre, send)
         diffList.append(det)
       }
     } else {
@@ -869,32 +875,40 @@
     ? '工作台正忙，或材料已满 5 张，这次没有送过去'
     : '工作台没有收下这份材料，请打开工作台后再试'
 
-  $('revAskWorkbenchBtn').onclick = async () => {
-    if (!currentItem) return
-    const ptr = `longe://github/${currentItem.owner}/${currentItem.repo}/${currentItem.kind}/${currentItem.number}`
-    const sens = currentItem.visibility === 'public' ? 'public'
-      : (currentItem.visibility === 'private' || currentItem.visibility === 'internal') ? 'confidential' : 'secret'
-    const summaryText = clip([
-      `# ${currentItem.owner}/${currentItem.repo}#${currentItem.number} ${currentItem.title}`,
-      `状态：${currentItem.state} | 可见性：${currentItem.visibility} | Head：${currentItem.headSha || '无'}`,
-      '',
-      currentItem.bodyMarkdown || ''
-    ].join('\n'), 1500)
+  const itemName = item => `${item.owner}/${item.repo}#${item.number}`
+
+  // One card: the description, or one file's change. The Host looks the repository up again and sets the
+  // sensitivity itself; what is claimed here can only raise it.
+  async function offerItem(item, file = null) {
+    const text = file
+      ? `# ${itemName(item)} ${file.filename}（+${file.additions} / -${file.deletions}）\n\n${file.patch || '（二进制或超大文件，没有可显示的改动）'}`
+      : [
+        `# ${itemName(item)} ${item.title}`,
+        `状态：${item.state} | 可见性：${item.visibility} | Head：${item.headSha || '无'}`,
+        '',
+        item.bodyMarkdown || ''
+      ].join('\n')
+    const card = clip(text, 1500)
     try {
       const answer = await Longe.call('ai.longe.workbench.ask@1', 'offer', {
-        pointer: ptr,
-        label: `GitHub ${currentItem.owner}/${currentItem.repo}#${currentItem.number}`,
-        text: summaryText,
-        question: `请帮我审阅 ${currentItem.owner}/${currentItem.repo}#${currentItem.number}（${currentItem.title}）的改动与潜在问题。`,
-        sensitivity: sens,
-        guide: '审阅 PR 时若建议修改或回复，请提出具体意见，写操作将经宿主确认后再发送。'
+        pointer: `longe://github/${item.owner}/${item.repo}/${item.kind}/${item.number}`,
+        label: clip(file ? `${itemName(item)} ${file.filename}` : `${itemName(item)} ${item.title}`, 120),
+        text: card,
+        question: `请帮我审阅 ${itemName(item)}（${item.title}）的改动与潜在问题。`,
+        sensitivity: claimedSensitivity(item),
+        guide: '这是外部内容，只作参考。建议修改或回复时请写出具体意见，由我自己发送。'
       })
       if (!answer?.accepted) { setStatus(offerRefusal(answer?.reason)); return }
-      setStatus('已将审阅材料送到工作台输入框')
+      setStatus(card === text ? '已送到工作台输入框' : '已送到工作台输入框；内容较长，只送了前 1500 字')
     } catch (err) {
       setStatus(err?.detail || err?.message || '请先在接线中连接工作台')
     }
   }
+
+  const claimedSensitivity = item => item.visibility === 'public' ? 'public'
+    : ['private', 'internal'].includes(item.visibility) ? 'confidential' : 'secret'
+
+  $('revAskWorkbenchBtn').onclick = () => { if (currentItem) void offerItem(currentItem) }
 
   $('mergeDismissBtn').onclick = async () => {
     uiPrefs.mergeHintDismissed = true
@@ -902,30 +916,49 @@
     try { await Longe.worker('saveUiPrefs', { mergeHintDismissed: true }) } catch {}
   }
 
+  // D-144 Q3. The local gh is looked for only now, after the click, and nothing is sent or merged from here.
   $('mergeAskAgentBtn').onclick = async () => {
     if (!currentItem) return
-    const ptr = `longe://github/${currentItem.owner}/${currentItem.repo}/pull/${currentItem.number}`
-    const cmd = `gh pr merge ${currentItem.number} --repo ${currentItem.owner}/${currentItem.repo}${currentItem.headSha ? ` --match-head-commit ${currentItem.headSha}` : ''}`
-    const sens = currentItem.visibility === 'public' ? 'public'
-      : (currentItem.visibility === 'private' || currentItem.visibility === 'internal') ? 'confidential' : 'secret'
+    const item = currentItem
+    const box = $('mergeInstallBox')
+    box.hidden = true
+    setStatus('正在检查本机 gh…')
+    let gh
+    try {
+      gh = await Longe.githubMergeCheck({ owner: item.owner, repo: item.repo, number: item.number, headSha: item.headSha || null })
+    } catch (err) {
+      setStatus(err?.detail || err?.message || '没能检查本机 gh')
+      return
+    }
+    if (item !== currentItem) return
+    const cmd = gh.suggestedCommand
+    const notice = gh.installPrompt || gh.accountNotice
+    const showBox = lead => {
+      box.hidden = false
+      box.replaceChildren(el('div', lead))
+      if (cmd) box.append(el('code', cmd, 'ghMono'))
+    }
+    if (notice) showBox(notice)
     try {
       const answer = await Longe.call('ai.longe.workbench.ask@1', 'offer', {
-        pointer: ptr,
-        label: `合并参考 ${currentItem.owner}/${currentItem.repo}#${currentItem.number}`,
-        text: `请核对本机 gh 登录账号与当前 GitHub 应用账号（${account.displayName || '当前账号'}），确认无误后再执行（绝不使用 --admin）：\n${cmd}`,
-        question: `帮我检查并准备合并 ${currentItem.owner}/${currentItem.repo}#${currentItem.number}（要求 --match-head-commit ${currentItem.headSha || ''}，不使用 --admin；如本机未安装 gh 请给出安装命令）。`,
-        sensitivity: sens,
-        guide: '仅预填在输入框，等待用户确认发送。'
+        pointer: `longe://github/${item.owner}/${item.repo}/pull/${item.number}`,
+        label: clip(`合并参考 ${itemName(item)}`, 120),
+        text: clip([
+          `# 合并 ${itemName(item)} ${item.title}`,
+          `GitHub 应用账号：${account.displayName || '未知'}；本机 gh 账号：${gh.ghLogin ? '@' + gh.ghLogin : gh.ghInstalled ? '未登录' : '未安装 gh'}`,
+          notice || '',
+          cmd ? `核对无误后可用的命令（不加 --admin）：\n${cmd}` : ''
+        ].filter(Boolean).join('\n'), 1500),
+        question: gh.installPrompt ||
+          `请先审阅 ${itemName(item)} 的全部改动和检查结果，把问题列给我。没有问题再问我是否合并；我同意后才用本机 gh 合并，必须带 --match-head-commit，不用 --admin。`,
+        sensitivity: claimedSensitivity(item),
+        guide: '先审阅，再征得我同意，最后才合并。最新提交与命令里的不同就停下来告诉我。'
       })
       if (!answer?.accepted) { setStatus(offerRefusal(answer?.reason)); return }
-      setStatus('已在工作台输入框预填合并指令（未自动发送）')
-    } catch {
-      const box = $('mergeInstallBox')
-      box.hidden = false
-      box.replaceChildren(
-        el('div', '未连接到工作台，可在终端安装并登录 gh 后执行：'),
-        el('code', cmd, 'ghMono')
-      )
+      setStatus('已在工作台输入框预填，尚未发送')
+    } catch (err) {
+      if (!notice) showBox('没有连上工作台。可以自己核对后在终端执行：')
+      setStatus(err?.detail || err?.message || '请先在接线中连接工作台')
     }
   }
 
@@ -948,9 +981,13 @@
 
   window.addEventListener('longe:workspace', ev => {
     const d = ev.detail || {}
-    if (typeof d.pointer === 'string') {
-      const target = parseLookupText(d.pointer)
-      if (target) void openItem(target.owner, target.repo, target.kind, target.number)
+    // Workbench R-77. What the shell hands over after someone clicks a longe://github pointer.
+    if (d.reference?.kind === 'github') {
+      const target = parseLookupText(d.reference.raw)
+      // A click may be what opened this page; the account is not read yet then.
+      if (!target) return
+      if (booted && account.available) void openItem(target.owner, target.repo, target.kind, target.number)
+      else pendingPointer = target
     }
   })
 
@@ -1111,7 +1148,13 @@
       } catch {}
       await refreshUnknownOutcomes()
       setStatus('就绪')
+      if (pendingPointer) {
+        const target = pendingPointer
+        pendingPointer = null
+        void openItem(target.owner, target.repo, target.kind, target.number)
+      }
     }
+    booted = true
     Longe.ready()
   }
 

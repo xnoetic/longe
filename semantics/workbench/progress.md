@@ -26,7 +26,7 @@
 | F-19 | 验收通过 | #394、D-135　桌面 Longe Agent 按需取本地白瓷画法、目录和样例，一次修正、文字回退、按钮草稿与工具轨迹已接入；已在 macOS arm64 通过 Lean 32 向量回放与公理审计、`Longe.Agent.Tests` 白瓷专项、`workbench-generated-ui.test.mjs` 真实 Chromium 验收及本机完整门禁验证（真实在线模型与 Linux/Windows 实机未验证）。 |
 | F-21 | 已实现 | #421　由用户决定把交互界面留在案头或送到现有白板。真实桌面入口配本机模拟模型，未使用线上业务数据。 |
 | F-22 | 已实现 | M18、#422–#430　D-141 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 333 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。 |
-| F-23 | 已实现 | M19、#433、#435、#436、#441、#443　D-144 落地：宿主现查公私仓可见性与 D-107 密级水位门、≤ 64 KiB `<referenced_objects authoritative="false">` 围栏材料、Agent 写提议百分百受信确认与点击按需探测的 Q3 低调合并提示均已在 macOS arm64 通过 Lean 回放、`GitHubEcosystemTests`、`GitHubAppAndActionsTests` 与 `github.test.mjs`；完整 `build/verify.sh` 与线上真账号联调未验证。 |
+| F-23 | 语义定稿 | M19、#433、#435、#436、#441、#443　D-144：GitHub 页交来的材料卡由宿主现查仓库定密级，可选单个文件；合并提示点击后才检查本机 `gh`，只预填不发送。会话级只读检索与 Agent 写提议只有宿主接口，还没有接到 Agent 工具（#441 未完成）。 |
 
 ## 场景
 
@@ -131,6 +131,6 @@
 | S-110 | 进行中 | #423、#426、#427、#430　远端回合有效档位钳制、本机改档立即放行与远端确认升档已在 macOS arm64 实测（计数 4 `= 0`）；待完整 `build/verify.sh` 终验。 |
 | S-111 | 进行中 | #423、#427、#430　远端绑定摘要逐次审批、双设备并发仲裁与双账本审计已在 macOS arm64 实测；待完整 `build/verify.sh` 终验。 |
 | S-112 | 进行中 | #423、#428、#430　无桌面信封加密盲金库、Seatbelt 命令沙箱拒读与 R-8 红线已在 macOS arm64 实测；Landlock 拒读已在启用该模块的 Linux 7.0 虚拟机验证，物理 Linux 与 `systemd --user` 未实机验证。 |
-| S-120 | 进行中 | #441、#443　宿主现查公私仓可见性（绝不信页面降级）与 D-107 `WATERMARK_EXCEEDED` 水位硬拒及 ≤ 64 KiB 围栏已在 macOS arm64 通过 Lean 回放、`GitHubEcosystemTests` 与 `github.test.mjs`（计数 5 = 0）；待完整 `build/verify.sh` 终验。 |
-| S-121 | 进行中 | #440、#441、#443　Agent 写提议百分百宿主绑定摘要确认已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 3 = 0）；待完整 `build/verify.sh` 与真实在线模型验证。 |
-| S-122 | 进行中 | #441、#443　未合并 PR 低调 Q3 合并提示与点击按需 `gh` 探测（含 `--match-head-commit`、禁 `--admin`、异号明示与未装引导）已在 macOS arm64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 终验。 |
+| S-120 | 进行中 | #441、#443　宿主现查公私仓可见性、页面只能往上调，已在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`。经工作台发往真实模型的完整链路未验证；在设置里把私有仓上调为 `Secret` 未实现。 |
+| S-121 | 未开始 | #441　宿主的写提议接口与确认票据已有测试（`GitHubAppAndActionsTests`），但 Agent 没有可调用的检索和提议工具，用户还用不到这条场景。 |
+| S-122 | 进行中 | #441、#443　点击后才检查本机 `gh`，两个账号都写明，命令带 `--match-head-commit`、不带 `--admin`，未安装时给出提示词；已在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`。真实合并被旧提交拒绝的情形未验证。 |

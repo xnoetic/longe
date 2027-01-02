@@ -914,14 +914,14 @@
 
 ### github/F-4　活动流、日历双源共存与工作台审 PR 协同
 
-**已实现**　D-144、#435、#436、#441、#443　多号活动快照、`ai.longe.github.activity@1` 日历双源去重共存、工作台公私仓权威可见性密级水位门、Agent 写提议百分百确认与低调 Q3 合并提示均已在 macOS arm64 通过 Lean 回放、`GitHubEcosystemTests`、`references.test.mjs` 与回环 E2E；待完整 `build/verify.sh` 与线上真账号验证。
+**语义定稿**　D-144、#435、#436、#441、#443　活动快照供日历使用、材料卡由宿主定密级、合并提示已接通并在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`；Agent 写提议没有接到 Agent 工具（#441 未完成），线上真账号未验证。
 
 [场景](../semantics/github/02-scenarios.md) · [规则](../semantics/github/03-rules.md) · [进度原文](../semantics/github/progress.md)
 
 | 场景 | 状态 | 当前说明 |
 | --- | --- | --- |
 | S-7 多号只读活动流与日历双源去重共存 | 进行中 | #441、#443　多号活动流与日历双源去重共存已在 macOS arm64 通过 `GitHubEcosystemTests`；待完整 `build/verify.sh` 终验。 |
-| S-8 交给 Agent 审 PR、密级水位拦截与低调合并提示 | 进行中 | #441、#443　工作台交材料密级水位门、Agent 写提议确认与低调 Q3 合并提示已在 macOS arm64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`（计数 3、5 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-8 交给 Agent 审 PR、密级水位拦截与低调合并提示 | 进行中 | #441、#443　交材料（正文或单个文件）与合并提示已接通；Agent 写提议只有宿主接口，还没有 Agent 工具调用它（#441 未完成）。 |
 
 ### host/F-30　设备流账户、只读 GraphQL 与 GitHub 动作通道
 
@@ -939,15 +939,15 @@
 
 ### workbench/F-23　GitHub 审 PR 交材料、密级水位门与受控写提议
 
-**已实现**　M19、#433、#435、#436、#441、#443　D-144 落地：宿主现查公私仓可见性与 D-107 密级水位门、≤ 64 KiB `<referenced_objects authoritative="false">` 围栏材料、Agent 写提议百分百受信确认与点击按需探测的 Q3 低调合并提示均已在 macOS arm64 通过 Lean 回放、`GitHubEcosystemTests`、`GitHubAppAndActionsTests` 与 `github.test.mjs`；完整 `build/verify.sh` 与线上真账号联调未验证。
+**语义定稿**　M19、#433、#435、#436、#441、#443　D-144：GitHub 页交来的材料卡由宿主现查仓库定密级，可选单个文件；合并提示点击后才检查本机 `gh`，只预填不发送。会话级只读检索与 Agent 写提议只有宿主接口，还没有接到 Agent 工具（#441 未完成）。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 
 | 场景 | 状态 | 当前说明 |
 | --- | --- | --- |
-| S-120 公私仓出域密级现查与材料卡水位拦截 | 进行中 | #441、#443　宿主现查公私仓可见性（绝不信页面降级）与 D-107 `WATERMARK_EXCEEDED` 水位硬拒及 ≤ 64 KiB 围栏已在 macOS arm64 通过 Lean 回放、`GitHubEcosystemTests` 与 `github.test.mjs`（计数 5 = 0）；待完整 `build/verify.sh` 终验。 |
-| S-121 会话级只读仓库检索与 Agent 写提议百分百受信确认 | 进行中 | #440、#441、#443　Agent 写提议百分百宿主绑定摘要确认已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 3 = 0）；待完整 `build/verify.sh` 与真实在线模型验证。 |
-| S-122 合并 PR 交由 Agent 先审后合的低调提示词预填 | 进行中 | #441、#443　未合并 PR 低调 Q3 合并提示与点击按需 `gh` 探测（含 `--match-head-commit`、禁 `--admin`、异号明示与未装引导）已在 macOS arm64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 终验。 |
+| S-120 公私仓出域密级现查与材料卡水位拦截 | 进行中 | #441、#443　宿主现查公私仓可见性、页面只能往上调，已在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`。经工作台发往真实模型的完整链路未验证；在设置里把私有仓上调为 `Secret` 未实现。 |
+| S-121 会话级只读仓库检索与 Agent 写提议百分百受信确认 | 未开始 | #441　宿主的写提议接口与确认票据已有测试（`GitHubAppAndActionsTests`），但 Agent 没有可调用的检索和提议工具，用户还用不到这条场景。 |
+| S-122 合并 PR 交由 Agent 先审后合的低调提示词预填 | 进行中 | #441、#443　点击后才检查本机 `gh`，两个账号都写明，命令带 `--match-head-commit`、不带 `--admin`，未安装时给出提示词；已在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`。真实合并被旧提交拒绝的情形未验证。 |
 
 ## M1 的 GitHub 任务
 

@@ -101,7 +101,7 @@ export function inspectorReader(snapshot) {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, runGitHubActionBridge, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -1025,7 +1025,7 @@ export async function startDetachedWindow({
         }
         return
       }
-      if (['githubAction', 'githubReconcile', 'githubPending'].includes(operation)) {
+      if (['githubAction', 'githubReconcile', 'githubPending', 'githubMergeCheck'].includes(operation)) {
         // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
         let owner = null
         try {
@@ -1055,6 +1055,11 @@ export async function startDetachedWindow({
         } catch (error) {
           if (phase === 'active') reply({ error: error.code || 'BAD_INPUT', detail: message(error.code || 'BAD_INPUT') })
         }
+        return
+      }
+      if (operation === 'githubMergeCheck') {
+        try { reply({ value: await githubMergeCheck(data.text) }) }
+        catch (error) { reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') }) }
         return
       }
       if (operation === 'githubPending') {
