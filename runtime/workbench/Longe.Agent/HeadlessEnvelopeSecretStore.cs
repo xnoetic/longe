@@ -340,7 +340,7 @@ internal sealed class HeadlessEnvelopeSecretStore : IDeviceSecret
         if (!isSystemdCred)
             ValidateMasterKeyLocation(keyPath, env);
 
-        if (!LocalPathProbe.TryInspectRegularFile(keyPath, out var ownedByCurrentUser, out var entryMode))
+        if (!LocalFileOwnership.TryInspectRegularFile(keyPath, out var ownedByCurrentUser, out var entryMode))
             throw new DeskError("KEYCHAIN", "主密钥必须是常规文件且不能是符号链接。");
 
         if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())

@@ -72,22 +72,6 @@ public static class LocalPathProbe
     public static void RequireOwnerControlledDirectoryChain(string path)
         => PathSecurity.RequireOwnerControlledDirectoryChain(path);
 
-    /// <summary>
-    /// M18 (#428). 单次 no-follow 校验目标是否为常规文件（非符号链接），并报告是否归属当前进程用户及其 Unix 权限位。
-    /// </summary>
-    public static bool TryInspectRegularFile(string path, out bool ownedByCurrentUser, out UnixFileMode? unixMode)
-    {
-        var entry = PathSecurity.Inspect(path);
-        ownedByCurrentUser = false;
-        unixMode = entry.UnixMode;
-        if (entry.Kind != LocalEntryKind.RegularFile)
-            return false;
-        ownedByCurrentUser = OperatingSystem.IsWindows()
-            ? string.Equals(entry.Owner, WindowsPathSecurity.CurrentOwner, StringComparison.Ordinal)
-            : string.Equals(entry.Owner, UnixPathSecurity.CurrentOwner, StringComparison.Ordinal);
-        return true;
-    }
-
     private static bool IsTrustedDirectory(LocalEntry entry)
     {
         if (entry.Kind != LocalEntryKind.Directory)
