@@ -1,6 +1,6 @@
 # Longe 应用架构 v2：应用间调用、运行方式、钩子与里程碑
 
-[全局规划](global-plan.md) · [应用管理](host.md) · [开放分发](apps.md) · [应用商店与开放生态](app-market.md) · [构建顺序](build-order.md) · [里程碑](../semantics/milestones.md) · [裁定记录](../semantics/decisions.md)
+[全局规划](global-plan.md) · [应用管理](host.md) · [开放分发](apps.md) · [应用商店与开放生态](app-market.md) · [受管 Harness 方案](managed-harnesses.md) · [构建顺序](build-order.md) · [里程碑](../semantics/milestones.md) · [裁定记录](../semantics/decisions.md)
 
 > **文档性质**　本文记录 [D-50](../semantics/decisions.md) 的方向经 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 讨论后定下的应用架构，依据是 D-51 至 D-53、D-56、D-61 至 D-65、D-68 至 D-74、D-78 和 D-92。本文与裁定不一致时以裁定为准。哪些是所有者选定的、哪些是 agent 受委托代定而所有者尚未逐条确认，裁定行里逐条写明。还没定的列在第 8 节，各自写明等什么时候定。M1 至 M3 照常收尾。
 
@@ -253,7 +253,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | M4 | 应用清单与应用间调用 | 清单准入与契约版本、依赖、本机打包、接口与接线 | M1 已有的应用身份、代次和单一写入者。不用等 M1、M2 整个验收完，前三条主线已放行（D-65） |
 | M5 | 可替换的工作台模块 | 工作台的模型配置、用量、终端挂到接口后面，可以被提供同一接口的应用接替 | M4 |
 | M6 | 开放安装与单本笔记 | 拾页的本地单本只读授权与双链指针授权解析闭环（[#136](https://github.com/xnoetic/longe/issues/136)、[#229](https://github.com/xnoetic/longe/issues/229) 已完成）；外部作者签名、换钥证明、GitHub 链接安装与应用商店升级归入 M20 | M4，M2 的 [#62](https://github.com/xnoetic/longe/issues/62)、[#63](https://github.com/xnoetic/longe/issues/63)。和 M5 谁先都行 |
-| M7 | 用户本机 Agent | 执行者接口，Longe Agent 的引擎和本机 Codex 等并列 | M4，M2 的 #62、#63 |
+| M7 | 用户本机 Agent | 执行者接口，Longe Agent 的引擎和本机 Codex 等并列；专属受管副本、双轨版本自助切换、`127.0.0.1` 模型兼容网关与四档权限审批统一升级归入 M21 | M4，M2 的 #62、#63 |
 | M8 | 旧模式独立应用 | 带工作进程的应用已经可用，边界用搬来的会议代码核对过；接着做技能库（D-78、D-99），再做会议、写作、远征、命理 | M4；要调模型的应用还要 M5 的模型接口 |
 | M9 | Agent 协作与狗粮闭环 | 任务所有权、可执行宪章的语义包与模型、只读回放现在就能做；看门狗的视图和异构对照等 M7 | M2 的 #60 至 #64；一部分等 M7 |
 | M10 | Longe Worker 服务端运行时 | 抽离 `Longe.Agent` 6 个端口部署多账户服务端运行时，提供独立会话（支持管理员开关跨端只读）与程序校验自动保存的个人记忆、统一 Prompt/Skills/模型池、服务端冷复核、企业 MCP 确认卡、停用/离职双态清理及二期例行/自助 MCP/嵌入工作台（D-88、D-90，[Longe Worker 设计](longe-worker.md)） | M2 的 `Longe.Agent` 与 `HarnessProtocol`，可与 M4 至 M9 并行推进 |
@@ -263,6 +263,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | M14 | 选择性对齐 DeepSeek Harness v0.4 | 围绕项目工具边界、受限命令沙箱、命令进程生命周期、上下文计量与压缩、稳定提示前缀及受控网页抓取的选择性对齐（[#305](https://github.com/xnoetic/longe/issues/305)，D-115） | M2 工作台核心引擎与四档权限 |
 | M15 | 灯下联动：读书、笔记与书稿发布 | 声明式应用联网、远端账户槽位、拾页工作进程与书稿容器、收进笔记、交材料、搜索与分段读、划线自动收、差异写入、按文件代发试排、随附「灯下排版」技能及通用对外发布受信确认（[#328](https://github.com/xnoetic/longe/issues/328)，D-116 至 D-119，[灯下联动规划](dengxia-linkage.md)） | M4 接线与准入、M6 拾页单本授权、M8 工作进程与技能库 |
 | M20 | 应用商店、GitHub 一键安装与独立应用生态 | 外部发布者签名（TOFU 锁指纹 + D-15 换钥证明）与拆开另存零凭据继承分支版、独立打包签名 CLI、契约 `1.1.0` `window.Longe.kv` 16 MiB 配额存储、GitHub Repo URL 双轨一键/AI 安装（`propose_app_install`），以及随附白瓷应用商店（`ai.longe.market`）经 `longe.host.market@1` 接替左上角入口（[#471](https://github.com/xnoetic/longe/issues/471)，[应用商店与开放生态方案](app-market.md)） | M4 准入与接线、M5 接口接替、M15 应用联网底座 |
+| M21 | 受管 Harness 副本、本机模型兼容网关与四档权限统一 | 由 Longe 独立维护并安装专属的 Codex、Claude Code、pi 受管副本与私有运行目录（与系统 `$PATH` 及家目录配置零混用），提供「官方验过推荐版 + 用户自选上游版本（风险自担、1 秒预检探针与 0 秒回退）」双轨版本管理、`127.0.0.1` 单回合令牌多协议模型兼容网关、可选隔离官方订阅登录，以及常驻会话与四档权限审批桥统一（[#481](https://github.com/xnoetic/longe/issues/481)，[受管 Harness 方案](managed-harnesses.md)） | M2 四档权限与模型提供方、M7 执行者契约 |
 
 ```mermaid
 flowchart LR
