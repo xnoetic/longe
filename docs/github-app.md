@@ -181,14 +181,14 @@
 
 ### 5.1 日历 Vibe Coding 痕迹：GitHub App 与本机 `gh` CLI 共存
 
-本机 `gh` 采集在 PR [#446](https://github.com/xnoetic/longe/pull/446)，**截至 2027-01-02 尚未合入，前端页面也还没有接**。日历这一段以它合入为前提；没合入时 M19 只交付下面的接口，不去改日历。`ai.longe.github` 开放只读接口 `ai.longe.github.activity@1`（操作：`status`、`queryDailyActivity`，均为 `effect: "read"`）：
+本机 `gh` 采集与日历「Vibe 痕迹」页由 PR [#446](https://github.com/xnoetic/longe/pull/446) 交付。`ai.longe.github` 开放只读接口 `ai.longe.github.activity@1`（操作：`status`、`queryDailyActivity`，均为 `effect: "read"`）：
 
 - **零网络工作进程保障关窗可用**：`ai.longe.github` 同步到的自然日提交、PR、Issue 汇总按 `(issuer, subject, date, tzOffset)` 写入自身 `Longe.GitHub.Worker` 私有存储（严守 R-39/R-79，工作进程不联网）。即使白瓷 GitHub 窗口已关闭，日历打开时也能经接线从 `Longe.GitHub.Worker` 读到最近缓存的活动足迹（附 `fetchedAt`）。要更新就点「打开 GitHub 应用刷新」。
 - **双源自动路由与去重**：
   1. 某个账号在本机 `gh` 可用时，用 `gh`。它能看到该账号有权访问的全部仓库，也能查别人的账号；GitHub App 只看得到装过 App 的仓库，优先用它会让足迹变少；
   2. `gh` 没装、没登录或该账号不可用，而 GitHub 应用里有这个账号时，用 GitHub App，并标明「只含已授权仓库」；
   3. 两个来源同时出现时，提交按 `(host, 仓库, sha)`、PR 与 Issue 按 `(host, 仓库, 编号)` 去重，同日多个动作合成一条。
-- **统计口径与 #446 一致**：本机自然日；新建与关闭的 Issue、新建与合并的 PR、默认分支提交加活跃 PR 分支提交；不含评审与评论。每类最多 300 条，超出标 `truncated`；失败或限流照实标出，不当作 0 条。
+- **统计口径与 #446 一致**：本机自然日；新建与关闭的 Issue、新建与合并的 PR、默认分支提交加活跃 PR 分支提交；不含评审与评论。Issue/PR 每类最多 300 条、提交最多 1000 条，超出标 `truncated`；失败或限流照实标出，不当作 0 条。
 - **私有仓会露名字**：活动里有私有仓名和标题，接线授权界面要写明「日历能看到私有仓的名称和标题」。
 
 ### 5.2 Agent 工作台：按公私仓密级交材料与受控审 PR
