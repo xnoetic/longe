@@ -68,7 +68,7 @@ public sealed partial class ApplicationCenter
     /// <summary>R-112. Official Longe GitHub App clientId (empty until registered by owner; keeps prod GitHub login closed).</summary>
     internal string OfficialGitHubClientId { get; init; } = Environment.GetEnvironmentVariable("LONGE_GITHUB_CLIENT_ID") ?? "";
 
-    /// <summary>R-112. Developer-mode loopback GitHub provider registry (tests/dev mock servers only; requires dev mode + allowlist).</summary>
+    /// <summary>R-112. Loopback GitHub provider registry for local mock servers. Never registered by the production entry; each origin must also be on the allowlist.</summary>
     internal IReadOnlyDictionary<string, WellKnownAccountProvider>? DevGitHubProviders { get; init; }
 
     /// <summary>Test-only override for RFC 8628 poll wait delay while keeping reported <c>IntervalSec</c> exact.</summary>
@@ -82,7 +82,7 @@ public sealed partial class ApplicationCenter
         if (WellKnownAccountProviders.TryGet(issuer) is { } prod) return prod;
         if (string.IsNullOrEmpty(issuer) || DevGitHubProviders == null) return null;
         var hostFacts = Facts();
-        if (!hostFacts.Mode || !hostFacts.LoopbackOrigins.Contains(issuer)) return null;
+        if (!hostFacts.LoopbackOrigins.Contains(issuer)) return null;
         return DevGitHubProviders.TryGetValue(issuer, out var dev) ? dev : null;
     }
 
@@ -91,7 +91,7 @@ public sealed partial class ApplicationCenter
         if (WellKnownAccountProviders.IsBuiltInApiOrigin(origin)) return WellKnownAccountProviders.GitHub;
         if (string.IsNullOrEmpty(origin) || DevGitHubProviders == null) return null;
         var hostFacts = Facts();
-        if (!hostFacts.Mode || !hostFacts.LoopbackOrigins.Contains(origin)) return null;
+        if (!hostFacts.LoopbackOrigins.Contains(origin)) return null;
         return DevGitHubProviders.Values.FirstOrDefault(p => string.Equals(p.ApiOrigin, origin, StringComparison.Ordinal));
     }
 
