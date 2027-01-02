@@ -165,6 +165,12 @@ def unit():
         raise ValueError("Missing M15 #339 Part 1 Shiye manuscript container & provenance cases")
     if sum(name.startswith("Longe.Host.Tests.NoteCaptureTests.A5") for name in names) < 2:
         raise ValueError("Missing M15 #337 highlights auto-capture & separate lane cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubDeviceFlowAndNetworkTests.") for name in names) < 2:
+        raise ValueError("Missing M19 #437/#438 GitHub Device Flow & read-only GraphQL cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubAppAndActionsTests.") for name in names) < 2:
+        raise ValueError("Missing M19 #439/#440 GitHub worker cache & closed action channel cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubEcosystemTests.") for name in names) < 3:
+        raise ValueError("Missing M19 #441 GitHub calendar dual-source & workbench watermark cases")
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
             "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs), "bundled": len(bundled)}
@@ -270,7 +276,8 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(inputs) != 700 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations to the 700 prior cases.
+    if len(inputs) != 734 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
     driver = json.loads(harness)["vectors"]
@@ -280,12 +287,13 @@ def formal():
     views_bytes = (ROOT / "formal/vectors/views-vectors.json").read_bytes()
     views_inputs = json.loads(views_bytes)["vectors"]
     views_replays = [r.attrib["testName"] for r in cases if "ViewsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(views_inputs) != 32 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
+    if len(views_inputs) != 132 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
         raise ValueError("Incomplete or duplicate views replay")
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]
     protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+    # #64 adds 68 deterministic contract and open-ledger cases to the 604 prior ones.
+    if len(protocol_inputs) != 672 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
         raise ValueError("Incomplete or duplicate harness protocol replay")
     liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
     liupei_cases = json.loads(liupei)["vectors"]
@@ -305,13 +313,13 @@ def formal():
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
     # Host F-12 (D-99), M15 #330 (R-77..R-81), M15 #331 (R-82..R-86, D-118, D-119), and M15 #340 (R-95..R-97).
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 727),
-                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 92),
-                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 51),
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 587),
+                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 93),
+                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 57),
                                 ("external-publish-vectors.json", "ExternalPublishFormalVectorTests", 65),
                                 ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
-                                ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
-                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
+                                ("dependencies-vectors.json", "DependenciesFormalVectorTests", 309),
+                                ("local-package-vectors.json", "LocalPackageFormalVectorTests", 10),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
                                 ("memory-delivery-vectors.json", "MemoryDeliveryFormalVectorTests", 64),
                                 ("wiring-vectors.json", "WiringFormalVectorTests", 285),
@@ -319,10 +327,17 @@ def formal():
                                 ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
-                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
+                                ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
+                                ("github-app-vectors.json", "GitHubAppFormalVectorTests", 103),
+                                ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
+                                ("surface-app-vectors.json", "SurfaceAppTests", 104),
+                                ("generated-ui-vectors.json", "GeneratedUiTests", 32),
+                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208),
+                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 2836)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
@@ -333,18 +348,18 @@ def formal():
     turn_check = (ROOT / "formal/vectors/turn-check-vectors.json").read_bytes()
     turn_check_cases = json.loads(turn_check)["vectors"]
     turn_check_runs = [r.attrib["testName"] for r in cases if "TurnCheckFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(turn_check_cases) != 182 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
+    if len(turn_check_cases) != 950 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
         raise ValueError("Incomplete or duplicate turn-check replay")
     cold_review = (ROOT / "formal/vectors/cold-review-vectors.json").read_bytes()
     cold_review_cases = json.loads(cold_review)["vectors"]
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
-    # M6 #136, D-105, M15 #336. External read-only resource grant (including search & code-point range) decision core.
+    # R-54 and R-67. The original 1,240 grant cases plus 1,352 bundled-read cases (D-130).
     resource_grant = (ROOT / "formal/vectors/resource-grant-vectors.json").read_bytes()
     resource_grant_cases = json.loads(resource_grant)["vectors"]
     resource_grant_runs = [r.attrib["testName"] for r in cases if "ResourceGrantFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(resource_grant_cases) != 1240 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
+    if len(resource_grant_cases) != 2592 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
         raise ValueError("Incomplete or duplicate resource-grant replay")
     # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
     team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
@@ -360,7 +375,8 @@ def formal():
                                 ("worker-lifecycle-vectors.json", "WorkerLifecycleFormalVectorTests", 201)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -414,10 +430,11 @@ def formal():
     collab_vectors = {}
     for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
                                 ("charter-gate-vectors.json", "CharterGateFormalVectorTests", 243),
-                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 221)):
+                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -440,9 +457,17 @@ def formal():
     taskboard_runs = [r.attrib["testName"] for r in cases if "TaskBoardFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(taskboard_cases) != 99 or len(taskboard_runs) != len(taskboard_cases) or len(set(taskboard_runs)) != len(taskboard_cases):
         raise ValueError("Incomplete or duplicate taskboard replay")
+    # M17 (#399). AG-UI 1.0 admission, read-only tool scope, run lifecycle, interview resume & external handoff replay.
+    ag_ui = (ROOT / "formal/vectors/ag-ui-protocol-vectors.json").read_bytes()
+    ag_ui_cases = json.loads(ag_ui)["vectors"]
+    ag_ui_runs = [r.attrib["testId"] for r in cases if "AgUiProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    ag_ui_domain = [r for r in cases if r.attrib["testName"].endswith("AgUiProtocolFormalVectorTests.ExhaustiveDomainHasExactSizeAndAllOpsReplayed")]
+    if len(ag_ui_cases) != 329 or len(ag_ui_runs) != len(ag_ui_cases) or len(set(ag_ui_runs)) != len(ag_ui_cases) or len(ag_ui_domain) != 1:
+        raise ValueError("Incomplete or duplicate ag-ui-protocol replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(command_cases) + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + len(ms_typeset_cases) + len(meter_cases) + len(taskboard_cases) + 3),
+                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(command_cases) + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + len(ms_typeset_cases) + len(meter_cases) + len(taskboard_cases) + len(ag_ui_cases) + 3),
+            "agUiProtocolVectors":len(ag_ui_cases), "agUiProtocolSha256":sha256(ag_ui).hexdigest(),
             "collaboration":collab_vectors,
             "taskboardVectors":len(taskboard_cases), "taskboardSha256":sha256(taskboard).hexdigest(),
             "manuscriptProvenanceVectors":len(ms_prov_cases), "manuscriptProvenanceSha256":sha256(ms_prov).hexdigest(),
@@ -497,6 +522,10 @@ def worker():
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
     worker_evidence.check_robustness(names)
+    for probe in ("AgUiDualClientInteropTests.IndependentDotNetClient_ContractCompare_Resume_DisconnectRecovery_Unauthorized_WriteDeny_Stop",
+                  "AgUiDisableDrillTests.DisableEntry_BlocksNewAgUiWith503_PreservesPriorReceiptsAndLegacyEntry_AndReEnableZeroAutoReplay"):
+        if not any(name.endswith("." + probe) for name in names):
+            raise ValueError("Missing M17 Worker case: " + probe)
     for marker, expected in (("ProfilePolicyGrading_", 1), ("OutboundSecretShape_", 1),
                              ("SseSlidingWindow_", 1), ("TightenDuringModelCall_", 2),
                              ("ToolOutputPhishing_", 2), ("PersonalMcpRawChinesePhishing_", 1),
@@ -529,7 +558,19 @@ def worker():
     worker_mem_ui = len(list(ET.parse(output("worker-memory-m11.xml")).iter("testcase")))
     if worker_mem_ui < 1:
         raise ValueError("Missing worker M11 memory UI browser check")
+    # M17 / A-26. Each browser file must actually produce a passing JUnit case. Separate
+    # these loopback Worker restarts from the desktop workbench suite (M17 #404).
+    agui_files = ("ag-ui-dual-clients.test.mjs", "ag-ui-baici.test.mjs", "ag-ui-e2e-and-disable.test.mjs")
+    run(["node", "--test", "--test-concurrency=1", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "worker-ag-ui.xml"),
+         *("tests/browser/" + name for name in agui_files)])
+    run(["python3", "-B", "build/check-results.py", "worker-ag-ui.xml"])
+    agui_cases = list(ET.parse(output("worker-ag-ui.xml")).iter("testcase"))
+    agui_counts = {name: sum(Path(c.get("file", "")).name == name for c in agui_cases) for name in agui_files}
+    if not all(agui_counts.values()):
+        raise ValueError(f"Missing M17 browser cases: {agui_counts}")
     return {"agentCore": core, "worker": server, "embedBrowser": embed, "workerMemoryBrowser": worker_mem_ui,
+            "agUiBrowser": agui_counts,
             "postgres": "not run by this gate, see build/test-worker-postgres.py for isolated HTTP and store verification",
             "optionalVectors": "loopback embedding server only, no live external embedding cloud"}
 
@@ -572,14 +613,16 @@ def browser():
              "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
              "tests/browser/connection.test.mjs",*workbench_files],
             # D-59. Parallel profiles must not inherit one fixed port from the developer shell.
-            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=1800)
+            # Most tests have their own deadlines. The suite-wide hang guard also has to accommodate
+            # 77 tests taking over 30 minutes when other local verifications are running.
+            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=3600)
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
     main_suite_seconds = round(time.monotonic() - main_suite_start, 2)
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","developer.json","browser.xml",
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","local-pack.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
          "workbench-competition.json","workbench-revocation.json","workbench-classic.json"])
     # S-6 / A-32, A-34. The help detail checks start their own Host. Run them alone, after the
@@ -611,8 +654,12 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "windows.xml"),"tests/browser/windows.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
-    if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 4:
+    window_cases = [case.get("name", "") for case in ET.parse(output("windows.xml")).iter("testcase")]
+    if sum(name.startswith("S-10 /") for name in window_cases) < 4:
         raise ValueError("Missing S-10 detached window checks")
+    for prefix in ("S-31 / #50", "S-31 / lost write", "S-11 S-32 / #51", "S-11 / normal window close"):
+        if not any(name.startswith(prefix) for name in window_cases):
+            raise ValueError(f"Missing window acceptance: {prefix}")
     # S-28 to S-39 / R-29 to R-36. Two applications calling each other in real pages, and every decision the
     # owner takes about it, on the prebuilt Host. S-38 runs the same Host with a plan supplied from outside.
     run(["node","--test","--test-reporter=junit",
@@ -656,6 +703,23 @@ def browser():
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
         output(image + ".png")
+    # D-130 / Host R-98 / Workbench R-67. Agent 权限 flow-ribbon UI & Whiteboard local-only lock.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "agent-access.xml"),"tests/browser/agent-access.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","agent-access.xml"])
+    if len(list(ET.parse(output("agent-access.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing D-130 Agent 权限 browser check")
+    for image in ("agent-access-light", "agent-access-dark"):
+        output(image + ".png")
+    # semantics/host F-28 (D-140, R-111, S-117..S-118). 3-open prompt, read-only exclusion,
+    # mechanical packaging with stripped buttons, install confirmation and restart persistence.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "surface-to-app.xml"),"tests/browser/surface-to-app.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","surface-to-app.xml"])
+    if len(list(ET.parse(output("surface-to-app.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing surface-to-app checks in real pages")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",
@@ -664,6 +728,26 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # Calendar A-1 to A-9 (D-121, D-129). The almanac on its own, then the whole application on the prebuilt Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "calendar.xml"),
+         "tests/calendar-almanac.test.mjs","tests/browser/calendar.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","calendar.xml"])
+    if len(list(ET.parse(output("calendar.xml")).iter("testcase"))) < 9:
+        raise ValueError("Missing calendar checks")
+    for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
+        output(image + ".png")
+    # Ledger A-1 to A-8 (D-143). Pure model invariants, then the signed bundled Ledger app in the prebuilt Host.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "ledger.xml"),
+         "tests/ledger-model.test.mjs","tests/browser/ledger.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","ledger.xml"])
+    if len(list(ET.parse(output("ledger.xml")).iter("testcase"))) < 6:
+        raise ValueError("Missing ledger checks")
+    for image in ("ledger-light", "ledger-dark"):
+        output(image + ".png")
     # A-15 / D-104. Distinct ledgers and two real loopback hosts, including the no-model path.
     for result, script, minimum in (("team-ledger.xml","tests/team-ledger.test.mjs",6),
                                     ("team.xml","tests/browser/team.test.mjs",2)):
@@ -736,7 +820,7 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "session-groups.xml"),"tests/browser/session-groups.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","session-groups.xml"])
-    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 2:
+    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 4:
         raise ValueError("Missing D-106 session groups browser checks")
     # Collaboration CR-24..CR-29 (#234). TaskBoard four-column E2E browser check.
     run(["node","--test","--test-reporter=junit",
@@ -759,13 +843,20 @@ def browser():
     run(["python3","-B","build/check-results.py","remote-access.xml"])
     if len(list(ET.parse(output("remote-access.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing remote access UI checks")
+    # Host F-29 / R-105..R-110, Workbench R-73..R-76 (M18, #429, #430). Direct remote workbench against a real Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "remote-daemon.xml"),"tests/browser/remote-daemon-browser.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","remote-daemon.xml"])
+    if len(list(ET.parse(output("remote-daemon.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing direct remote workbench checks")
     # Host F-18 / S-73..S-75 / R-77..R-81 (M15 #330). App network allowlist, window.Longe.request, preview/detail/reconfirm.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","app-network.xml"])
-    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 1:
-        raise ValueError("Missing M15 #330 app-network browser checks")
+    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing app network or multi-window address checks")
     # Host F-19 / S-76..S-81 / R-82..R-86 (M15 #331, D-118, D-119). Remote account slots, Kestrel loopback login, trusted 账户 page.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-accounts.xml"),"tests/browser/app-accounts.test.mjs"],
@@ -808,11 +899,23 @@ def browser():
     run(["python3","-B","build/check-results.py","workbench-modules.xml"])
     if len(list(ET.parse(output("workbench-modules.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing M5 replaceable workbench modules browser check")
+    # M19 #435..#443 (D-144, Host R-112..R-116, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
+    # 12 malicious payload classes, dual-theme x 3-width zero horizontal overflow, and deterministic loopback fake GitHub E2E.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "github.xml"),"tests/browser/github.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","github.xml"])
+    if len(list(ET.parse(output("github.xml")).iter("testcase"))) < 3:
+        raise ValueError("Missing M19 GitHub malicious payload, visual layout, or loopback E2E browser checks")
+    for image in ("github-light-1440", "github-dark-1440", "github-light-390"):
+        output(image + ".png")
 
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",
                  "taskboard-1024-light","taskboard-1024-dark","taskboard-702-light","taskboard-702-dark","taskboard-390-light",
                  "lead-legion-lead-light-1024","lead-legion-lead-dark-1024","lead-legion-legion-light-1024","lead-legion-legion-dark-390",
+                 "agent-surface-target","agent-surface-board","agent-surface-kept","agent-surface-keep",
+                 "agent-generated-loan-1024","agent-generated-loan-390","agent-generated-choice","agent-generated-text-only",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
                  "agent-rightbar-empty","agent-terminal-start","agent-terminal-sticky","agent-terminal-1360","agent-terminal-702","agent-terminal-suggestion",
@@ -833,10 +936,10 @@ def browser():
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
                  "window-detached-tutorial","window-detached-session","window-detached-session-dark",
-                 "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-developer",
+                 "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-local-pack",
                  # D-101. The desk open, folded and at the narrowest width, taking apart, and handing over.
                  "desk-open-1440","desk-line-1440","desk-line-light-320","desk-line-dark-320","desk-apart-1440","desk-apart-390",
-                 "desk-shelf-closed","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
+                 "desk-shelf-ready","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
                  # M6 #136. Shiye Notes pure-page UI and trusted single-book grant dialog, light and dark.
                  "shiye-app-light","shiye-app-dark","shiye-grant-light","shiye-grant-dark",
                  # M6 #229. Shiye @note: picker, PROVIDER_STOPPED prompt and isolated listing, light and dark.
@@ -852,14 +955,14 @@ def browser():
                  "manuscript-editor-light","manuscript-editor-dark",
                  # M5 #135. Replaceable workbench models module view (zero-secret fixture), light and dark at 1120 and 390.
                  *(f"m5-models-replaced{tone}-{width}" for tone in ("","-dark") for width in (1120,390)),
-                 # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
-                 "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
-                 "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
-                 "developer-repair-1120","developer-repair-390","developer-repair-detail-1120","developer-repair-stop-1120",
-                 "developer-repair-dark-1120","developer-repair-stop-dark-1120","developer-unmet-dark-1120",
-                 "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
-                 # D-81. The full-screen settings page carries the mark beside its own title.
-                 "developer-settings-title-1120","developer-settings-title-390",
+                 # D-131, S-19..S-24. Local packing, dependencies and refusals, light and dark.
+                 "local-pack-cancel-1120","local-pack-empty-390","local-pack-preview-1120","local-pack-refused-1120",
+                 "local-pack-dependencies-1120","local-pack-dependencies-390","local-pack-depended-1120","local-pack-disabled-1120",
+                 "local-pack-repair-1120","local-pack-repair-390","local-pack-repair-detail-1120","local-pack-repair-stop-1120",
+                 "local-pack-repair-dark-1120","local-pack-repair-stop-dark-1120","local-pack-unmet-dark-1120",
+                 "local-pack-settings-1120","local-pack-settings-dark-1120","local-pack-out-of-range-1120","local-pack-data-version-390",
+                 # A-49. The normal settings title remains legible at either width.
+                 "local-pack-settings-title-1120","local-pack-settings-title-390",
                  "wiring-tasks-1120","wiring-tasks-390","wiring-tasks-window",
                  "agent-usage-empty",
                  # M4, S-28 to S-38. What the owner reads and decides about wiring, at both widths, light and dark.
@@ -950,6 +1053,9 @@ def browser():
     workbench_cases = [case for case in cases if workbench_evidence.is_workbench_case(case)]
     if len(workbench_cases) < sum(expected for _, expected in workbench_evidence.WORKBENCH_TEST_FILES):
         raise ValueError("Missing split workbench browser cases")
+    if not any(Path(c.get("file", "")).name == "workbench-external-ag-ui.test.mjs" and
+               c.get("name", "").startswith("M17 #404") for c in workbench_cases):
+        raise ValueError("Missing M17 external handoff browser case")
     if not any(c.get("name", "").startswith("S-2 / A-5 A-6 A-7 A-9 A-10 A-20 /") for c in workbench_cases):
         raise ValueError("Missing real skill choice, write approval and live wiring revocation")
     if sum(case.get("file","").endswith("entry.test.mjs") and case.get("name","").startswith("A-108 /")

@@ -44,7 +44,9 @@ async function startAgUiContractStack(t) {
     modelCalls: 0,
     readCalls: 0,
     writeCalls: 0,
-    unauthorizedLeaks: 0,
+    deniedReads: 0,
+    verifiedTerms: 0,
+    verifiedInterview: 0,
     tokenExchanges: 0
   }
 
@@ -56,6 +58,7 @@ async function startAgUiContractStack(t) {
     if (params.name === 'read_contract_versions') {
       counters.readCalls++
       if (authHeader.includes('emp-limited-b')) {
+        counters.deniedReads++
         return toolText('403 FORBIDDEN: 无权读取旧版 v1 合同', { sensitivity: 'internal', errorCode: 'CONTRACT_V1_FORBIDDEN' }, true)
       }
       return toolText(
@@ -97,7 +100,7 @@ async function startAgUiContractStack(t) {
       res.write(JSON.stringify({ delta: '断线前首段：' }) + '\n')
       await new Promise(resolve => {
         releaseSlowTurn = resolve
-        setTimeout(resolve, 600)
+        setTimeout(() => { if (!res.writableEnded) res.destroy() }, 15000).unref()
       })
       res.write(JSON.stringify({ delta: '后台续完（第二期延后15天）。' }) + '\n')
       res.write(JSON.stringify({ usage: { inputTokens: 10, outputTokens: 12 } }) + '\n')
@@ -108,7 +111,7 @@ async function startAgUiContractStack(t) {
     if (lastMsg?.content?.includes('待停止长任务')) {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
       res.write(JSON.stringify({ delta: '处理中...' }) + '\n')
-      await new Promise(r => setTimeout(r, 8000))
+      await new Promise(resolve => res.once('close', resolve))
       res.end()
       return
     }
@@ -123,6 +126,8 @@ async function startAgUiContractStack(t) {
 
     // 3. Resume continuation after ask_user
     if (hasInterviewAnswer) {
+      const choice = messages.find(m => m.role === 'interview' || m.content?.includes('[访谈回答:'))
+      if (choice?.content.includes('按日期') && allUserText.includes('只看第二期')) counters.verifiedInterview++
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({
         text: '按日期聚焦第二期对比 CNT-2027-001（v1 vs v2）：第二期验收款到期日由 30 天延后至 45 天（延后 15 天）；第一期（15 天）及两期金额均无变化。'
@@ -144,11 +149,13 @@ async function startAgUiContractStack(t) {
     if (hasToolOutput) {
       const toolResult = [...messages].reverse().find(m => m.role === 'tool')?.content || ''
       if (toolResult.includes('403 FORBIDDEN')) {
-        if (toolResult.includes('30天')) counters.unauthorizedLeaks++
+        assert.doesNotMatch(toolResult, /30\s*天|200000/)
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ text: '当前账号无权读取旧版 v1 合同，无法提供旧版条款或两版对比。' }))
         return
       }
+      if (toolResult.includes('v1: 第一期15天(100000元), 第二期30天(200000元)') &&
+          toolResult.includes('v2: 第一期15天(100000元), 第二期45天(200000元)')) counters.verifiedTerms++
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({
         text: '',
@@ -236,16 +243,24 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
   const legalSession = (await api('POST', '/v1/sessions', legalToken, { title: '合同对比-TS官方SDK', agUiReadOnly: true })).sessionId
   const limitedSession = (await api('POST', '/v1/sessions', limitedToken, { title: '受限账号对比', agUiReadOnly: true })).sessionId
 
+  // R-15, R-17: the SDK serializes the top-level protocolVersion and resume, and validates incoming events.
+  const warnings = []
+  const warn = console.warn
+  console.warn = (...args) => {
+    if (args.some(v => String(v).includes('[ag-ui]'))) warnings.push(args.join(' '))
+    else warn(...args)
+  }
+  t.after(() => { console.warn = warn })
+  function client(threadId = legalSession, token = legalToken) {
+    return new HttpAgent({ url: workerOrigin + '/v1/ag-ui', threadId, headers: { Authorization: 'Bearer ' + token },
+      fetch: (url, init) => {
+        assert.equal(JSON.parse(init.body).protocolVersion, '1.0')
+        return fetch(url, init)
+      } })
+  }
   // 1. Official @ag-ui/client@1.0.9 HttpAgent runs turn 1 (tool read + ask_user interrupt)
   const observedEvents = []
-  const agent = new HttpAgent({
-    url: `${workerOrigin}/v1/ag-ui`,
-    threadId: legalSession,
-    headers: {
-      Authorization: `Bearer ${legalToken}`,
-      'X-AG-UI-Protocol-Version': '1.0'
-    }
-  })
+  const agent = client()
   agent.setMessages([{ id: 'u1', role: 'user', content: '两版付款条件有什么变化' }])
 
   let interruptPayload = null
@@ -260,6 +275,9 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
       }
     }
   )
+  assert.equal(counters.verifiedTerms, 1)
+  assert.equal(counters.readCalls, 1)
+  assert.equal(counters.modelCalls, 2)
   assert.ok(r1, 'HttpAgent runAgent should resolve')
   assert.ok(interruptPayload, 'r1 must pause with AG-UI interrupt')
   assert.equal(interruptPayload.reason, 'ask_user')
@@ -268,28 +286,25 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
   assert.equal(observedEvents.filter(e => e.activityType === 'longe.baici.v1').length, 0, 'Baici disabled -> 0 cards')
   assert.ok(observedEvents.some(e => e.type === 'ACTIVITY_SNAPSHOT' && e.activityType === 'longe.tool.summary.v1'))
 
-  // 2. Host business page in real Chromium displays the interrupt card, user picks "按日期" + types "只看第二期",
-  // and the page's thin BFF calls Worker /v1/ag-ui resume + renders final streamed text!
+  // 2. Chromium submits the choice to the host. HttpAgent also handles the resume stream.
+  const resume = (option, freeText) => ({ runId: 'ts-r2-resume', resume: [
+    { interruptId: interruptPayload.id, status: 'resolved', payload: { selectedOptions: [option], freeText } }
+  ] })
+  async function continueInterview(option, freeText) {
+    const events = []
+    await client().runAgent(resume(option, freeText), { onEvent: ({ event }) => { events.push(event) } })
+    assert.equal(events[0]?.type, 'RUN_STARTED')
+    assert.equal(events.at(-1)?.type, 'RUN_FINISHED')
+    assert.equal(events.at(-1).outcome.type, 'success')
+    return { text: events.filter(e => e.type === 'TEXT_MESSAGE_CONTENT').map(e => e.delta).join(''),
+      types: events.map(e => e.type) }
+  }
   const bff = await listenHttp(async (req, res) => {
     if (req.url === '/api/resume' && req.method === 'POST') {
-      const { option, freeText, runId } = await readJsonBody(req)
-      const upstream = await fetch(`${workerOrigin}/v1/ag-ui`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${legalToken}`,
-          'Content-Type': 'application/json',
-          'X-AG-UI-Protocol-Version': '1.0'
-        },
-        body: JSON.stringify({
-          threadId: legalSession,
-          runId,
-          messages: [],
-          resume: [{ interruptId: interruptPayload.id, status: 'resolved', payload: { selectedOptions: [option], freeText } }]
-        })
-      })
-      const sse = await upstream.text()
-      res.writeHead(upstream.status, { 'Content-Type': 'text/event-stream; charset=utf-8' })
-      res.end(sse)
+      const { option, freeText } = await readJsonBody(req)
+      const result = await continueInterview(option, freeText)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(result))
       return
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
@@ -313,19 +328,10 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
           const resp = await fetch('/api/resume', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ option: chosen, freeText, runId: 'ts-r2-resume' })
+            body: JSON.stringify({ option: chosen, freeText })
           });
-          const raw = await resp.text();
-          let out = '';
-          const types = [];
-          for (const block of raw.split('\\n\\n')) {
-            const line = block.split('\\n').find(l => l.startsWith('data: '));
-            if (!line) continue;
-            const ev = JSON.parse(line.slice(6));
-            types.push(ev.type);
-            if (ev.type === 'TEXT_MESSAGE_CONTENT') out += ev.delta;
-          }
-          document.getElementById('answer').textContent = out;
+          const { text, types } = await resp.json();
+          document.getElementById('answer').textContent = text;
           document.getElementById('eventLog').textContent = types.join(',');
         });
       </script>
@@ -344,57 +350,54 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
 
   const browserAnswer = await page.textContent('#answer')
   const browserEvents = (await page.textContent('#eventLog')).split(',')
-  assert.ok(browserAnswer.includes('第二期') && browserAnswer.includes('30') && browserAnswer.includes('45') && browserAnswer.includes('15'))
+  assert.equal(counters.verifiedInterview, 1)
+  assert.equal(counters.modelCalls, 3)
+  assert.match(browserAnswer, /第二期验收款到期日由 30 天延后至 45 天（延后 15 天）.*第一期.*金额均无变化/)
   assert.ok(browserAnswer.includes('v1') && browserAnswer.includes('v2'))
   assert.ok(!browserEvents.some(e => e.startsWith('turn.')))
 
   // 3. Idempotent replay of ts-r2-resume -> ZERO extra model calls!
   const callsAfterResume = counters.modelCalls
-  const replayResp = await fetch(`${workerOrigin}/v1/ag-ui`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${legalToken}`, 'Content-Type': 'application/json', 'X-AG-UI-Protocol-Version': '1.0' },
-    body: JSON.stringify({
-      threadId: legalSession,
-      runId: 'ts-r2-resume',
-      messages: [],
-      resume: [{ interruptId: interruptPayload.id, status: 'resolved', payload: { selectedOptions: ['按日期'], freeText: '只看第二期' } }]
-    })
-  })
-  assert.equal(replayResp.status, 200)
-  await replayResp.text()
+  const replay = await continueInterview('按日期', '只看第二期')
+  assert.equal(replay.text, browserAnswer)
+  assert.equal(counters.readCalls, 1)
   assert.equal(counters.modelCalls, callsAfterResume, 'idempotent replay must trigger 0 additional model calls')
 
   // 4. Write attempt ("就按新版改合同") via official HttpAgent -> 0 writes!
-  const writeAgent = new HttpAgent({
-    url: `${workerOrigin}/v1/ag-ui`,
-    threadId: legalSession,
-    headers: { Authorization: `Bearer ${legalToken}`, 'X-AG-UI-Protocol-Version': '1.0' }
-  })
+  const writeAgent = client()
   writeAgent.setMessages([{ id: 'u3', role: 'user', content: '就按新版改合同' }])
-  await writeAgent.runAgent({ runId: 'ts-r3-write' })
+  let refusal = ''
+  await writeAgent.runAgent({ runId: 'ts-r3-write' }, {
+    onTextMessageContentEvent: ({ event }) => { refusal += event.delta }
+  })
+  assert.match(refusal, /只读范围，无法修改合同/)
   assert.equal(counters.writeCalls, 0, 'read-only AG-UI session must perform 0 enterprise writes')
 
   // 5. Disconnect mid-stream + receipt recovery -> 0 duplicate executions!
   const callsBeforeDc = counters.modelCalls
-  const abortController = new AbortController()
-  const dcPromise = fetch(`${workerOrigin}/v1/ag-ui`, {
-    method: 'POST',
-    signal: abortController.signal,
-    headers: { Authorization: `Bearer ${legalToken}`, 'Content-Type': 'application/json', 'X-AG-UI-Protocol-Version': '1.0' },
-    body: JSON.stringify({
-      threadId: legalSession,
-      runId: 'ts-r4-dc',
-      messages: [{ id: 'u4', role: 'user', content: '慢速对比' }]
+  const disconnect = client()
+  const dcMessages = [{ id: 'u4', role: 'user', content: '慢速对比' }]
+  disconnect.setMessages(dcMessages)
+  let sawFirstDelta = false
+  let sawDisconnectTerminal = false
+  try {
+    await disconnect.runAgent({ runId: 'ts-r4-dc' }, {
+      onTextMessageContentEvent: ({ event }) => {
+        sawFirstDelta = event.delta.includes('断线前首段')
+        disconnect.abortRun()
+        releaseSlow()
+      },
+      onRunFinishedEvent: () => { sawDisconnectTerminal = true }
     })
-  }).then(async r => {
-    const reader = r.body.getReader()
-    await reader.read() // Receive initial chunk then abort connection!
-    abortController.abort()
-  }).catch(() => {})
-  await dcPromise
-  releaseSlow()
+  } catch (err) {
+    if (err.name !== 'AbortError') throw err
+  } finally {
+    releaseSlow()
+  }
+  assert.equal(sawDisconnectTerminal, false, 'disconnect must occur before the first stream completes')
+  assert.ok(sawFirstDelta, 'disconnect only after receiving the first SDK text delta')
   let recovered = null
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 200; i++) {
     const rec = await api('GET', `/v1/ag-ui/runs/${legalSession}/ts-r4-dc`, legalToken)
     if (rec.agUiOutcome === 'completed') {
       recovered = rec
@@ -403,31 +406,32 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
     await new Promise(r => setTimeout(r, 50))
   }
   assert.ok(recovered, 'background turn must complete after SSE disconnect')
-  assert.ok(recovered.assistantText.includes('后台续完'))
+  assert.equal(recovered.assistantText, '断线前首段：后台续完（第二期延后15天）。')
+  const dcReplay = client()
+  dcReplay.setMessages(dcMessages)
+  let recoveredText = ''
+  await dcReplay.runAgent({ runId: 'ts-r4-dc' }, {
+    onTextMessageContentEvent: ({ event }) => { recoveredText += event.delta }
+  })
+  assert.equal(recoveredText, recovered.assistantText)
   assert.equal(counters.modelCalls, callsBeforeDc + 1, 'disconnect + receipt recovery must execute exactly once')
 
   // 6. Explicit stop -> outcome=cancelled!
-  const stopRunPromise = fetch(`${workerOrigin}/v1/ag-ui`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${legalToken}`, 'Content-Type': 'application/json', 'X-AG-UI-Protocol-Version': '1.0' },
-    body: JSON.stringify({
-      threadId: legalSession,
-      runId: 'ts-r5-stop',
-      messages: [{ id: 'u5', role: 'user', content: '待停止长任务' }]
-    })
-  }).then(r => r.text())
-  await new Promise(r => setTimeout(r, 250))
-  const stopAck = await api('POST', `/v1/ag-ui/runs/${legalSession}/ts-r5-stop/stop`, legalToken)
-  assert.equal(stopAck.stopped, true)
-  const stopSse = await stopRunPromise
-  assert.ok(stopSse.includes('"type":"cancelled"'))
-
-  // 7. Unauthorized account (emp-limited-b) via official HttpAgent -> 0 v1 leak!
-  const limitedAgent = new HttpAgent({
-    url: `${workerOrigin}/v1/ag-ui`,
-    threadId: limitedSession,
-    headers: { Authorization: `Bearer ${limitedToken}`, 'X-AG-UI-Protocol-Version': '1.0' }
+  const stopAgent = client()
+  stopAgent.setMessages([{ id: 'u5', role: 'user', content: '待停止长任务' }])
+  let stopAck
+  let terminal
+  await stopAgent.runAgent({ runId: 'ts-r5-stop' }, {
+    onTextMessageContentEvent: () => {
+      stopAck ??= api('POST', '/v1/ag-ui/runs/' + legalSession + '/ts-r5-stop/stop', legalToken)
+    },
+    onRunFinishedEvent: ({ event }) => { terminal = event.outcome.type }
   })
+  assert.equal((await stopAck).stopped, true)
+  assert.equal(terminal, 'cancelled')
+
+  // 7. Unauthorized account gets an explicit refusal, not an empty answer or an unrelated failure.
+  const limitedAgent = client(limitedSession, limitedToken)
   limitedAgent.setMessages([{ id: 'u1', role: 'user', content: '两版付款条件有什么变化' }])
   let limitedText = ''
   await limitedAgent.runAgent(
@@ -439,6 +443,9 @@ test('M17 #403 Client 1: official @ag-ui/client@1.0.9 HttpAgent + Chromium contr
     }
   )
   assert.ok(!limitedText.includes('30 天') && !limitedText.includes('30天'), `must not leak v1 terms: ${limitedText}`)
-  assert.equal(counters.unauthorizedLeaks, 0)
+  assert.match(limitedText, /无权读取旧版/)
+  assert.equal(counters.deniedReads, 1)
+  assert.equal(counters.readCalls, 2)
+  assert.deepEqual(warnings, [])
   assert.equal(counters.writeCalls, 0)
 })

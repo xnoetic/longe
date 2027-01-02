@@ -59,11 +59,19 @@ const everything = () => boxAround([...app.board.frames, ...app.board.cards.filt
 const fitAll = () => fit(everything(), { min: MIN_SCALE })
 
 function reveal(id) {
-  const item = itemOf(id)
+  let item = itemOf(id)
   if (!item) return
-  change(() => { for (let up = item; (up = cardOf(up.parentId));) delete up.collapsed }, { quiet: true })
+  // A-13、A-16。目录和查找也不能替用户展开锁定的上级。只展开抵达它所需的那一段。
+  const expand = []
+  for (let up = item; (up = cardOf(up.parentId));) {
+    if (!up.collapsed) continue
+    if (up.locked) { item = up; expand.length = 0 }
+    else expand.push(up)
+  }
+  if (item.id !== id) say('上级卡片已锁定，解锁后才能展开。')
+  if (expand.length) change(() => { for (const up of expand) delete up.collapsed }, { quiet: true })
   drawNow()
-  pick([id])
+  pick([item.id])
   const box = boxOf(item), scale = Math.max(view.scale, 0.8)
   look({ x: stage.clientWidth / 2 - (box.x + box.w / 2) * scale, y: Math.max(64 - box.y * scale, stage.clientHeight / 2 - (box.y + box.h / 2) * scale), scale }, true)
 }
@@ -73,12 +81,15 @@ function keepView() { if (app.id && !app.closed) views.set(app.id, [Math.round(v
 function showBoard({ quiet }) {
   finishEditing()
   letGo(stage)
+  clearSurfaceViews()
   nodes.clear()
   heights.clear()
   for (const layer of [framesLayer, cardsLayer, linesLayer]) layer.replaceChildren()
   for (const id of picked) if (!itemOf(id) && !edgeOf(id)) picked.delete(id)
   // 换进来的是别处存的样子，再退回这里以前的样子就把那边的改动盖掉了，所以撤销也清空。
   resetHistory()
+  lastCell = null
+  byId('bar').removeAttribute('data-key')
   // 菜单、连线工具和两边的面板都记着原来的对象，接着用就改到已经不在白板上的那一份去了。
   if (!quiet || !popped?.node.matches('.boardsPop')) closePop(!!quiet)
   if (!quiet || tool === 'link') useTool('select')
@@ -92,6 +103,7 @@ function showBoard({ quiet }) {
     const last = views.get(app.id) || app.prefs.views?.[app.id]
     Array.isArray(last) && last.every(Number.isFinite) && app.board.cards.length ? look({ x: last[0], y: last[1], scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, last[2])) }) : fit(everything(), { smooth: false })
   }
+  showArrivedSurface()
   paintPanels(true)
 }
 
@@ -115,20 +127,22 @@ function drawNow() {
     const sign = signOf(item)
     if (!node || node.sign !== sign && editing?.id !== item.id) {
       const el = make(item), place = placeIn(node?.el)
+      if (node) releaseSurfaceView(node.el)
       node?.el.replaceWith(el)
       nodes.set(item.id, node = { el, sign })
       focusAt(el, place)
     }
     if (layer.children[place] !== node.el) layer.insertBefore(node.el, layer.children[place] || null)
-    Object.assign(node.el.style, { left: `${item.x}px`, top: `${item.y}px`, width: `${item.w}px`, ...item.kind ? {} : { height: `${item.h}px` } })
+    Object.assign(node.el.style, { left: `${item.x}px`, top: `${item.y}px`, width: `${item.w}px`, ...item.kind && item.kind !== 'surface' ? {} : { height: `${item.h}px` } })
     node.el.classList.toggle('picked', picked.has(item.id))
   })
   put(framesLayer, board.frames, renderFrame, frame => JSON.stringify([frame.title, frame.note, frame.color, frame.locked]))
   const day = today()
   put(cardsLayer, board.cards.filter(card => !hidden.has(card.id)), renderCard, card =>
-    JSON.stringify({ ...card, x: 0, y: 0, h: 0, w: card.kind === 'gantt' ? card.w : 0 }) + (kids.get(card.id) || '') + (card.collapsed ? below(board, card.id).length : '') + day)
+    JSON.stringify({ ...card, ui: undefined, x: 0, y: 0, h: 0, w: card.kind === 'gantt' ? card.w : 0 }) + (kids.get(card.id) || '') + (card.collapsed ? below(board, card.id).length : '') + day)
   for (const [id, { el }] of nodes) if (!seen.has(id)) {
     letGo(el)
+    releaseSurfaceView(el)
     el.remove()
     nodes.delete(id)
   }
@@ -206,8 +220,8 @@ function showSelection() {
   const box = toStage(boxAround(items))
   if (items.length > 1) overlay.append(h('div', { class: 'around', style: { left: `${box.x - 8}px`, top: `${box.y - 8}px`, width: `${box.w + 16}px`, height: `${box.h + 16}px` } }))
   if (only && !only.locked && !busy) {
-    // 卡片只能改宽度。把手放在右下角，右边正中留给收起下级的按钮。
-    const spots = only.kind ? [['e', box.x + box.w, box.y + box.h]] : [['nw', box.x, box.y], ['ne', box.x + box.w, box.y], ['sw', box.x, box.y + box.h], ['se', box.x + box.w, box.y + box.h]]
+    // 交互卡片能调宽高，其他卡片随内容长高。
+    const spots = only.kind ? [[only.kind === 'surface' ? 'se' : 'e', box.x + box.w, box.y + box.h]] : [['nw', box.x, box.y], ['ne', box.x + box.w, box.y], ['sw', box.x, box.y + box.h], ['se', box.x + box.w, box.y + box.h]]
     for (const [side, x, y] of spots) overlay.append(h('span', { class: `size ${side}`, 'data-size': side, style: { left: `${x}px`, top: `${y}px` } }))
     if (only.kind && !editing) for (const [side, x, y] of [['top', box.x + box.w / 2, box.y - 20], ['right', box.x + box.w + (childrenOf(app.board, only.id).length ? 34 : 24), box.y + box.h / 2], ['bottom', box.x + box.w / 2, box.y + box.h + 20], ['left', box.x - 24, box.y + box.h / 2]])
       overlay.append(h('button', { type: 'button', class: 'grow', tabindex: '-1', 'data-grow': side, 'data-tip': '点一下接出一个，拖过去连线', 'aria-label': `从${{ top: '上', right: '右', bottom: '下', left: '左' }[side]}边接出一个`, style: { left: `${x}px`, top: `${y}px` } }, icon('plus')))
@@ -226,7 +240,7 @@ function hitCard(x, y, except = new Set()) {
 function withContents(items) {
   const all = new Set()
   const add = item => {
-    if (all.has(item)) return
+    if (item.locked || all.has(item)) return
     all.add(item)
     if (item.kind === 'card') below(app.board, item.id).forEach(add)
     if (!item.kind) {
@@ -235,7 +249,7 @@ function withContents(items) {
     }
   }
   items.forEach(add)
-  return [...all].filter(item => !item.locked)
+  return [...all]
 }
 
 function snap(box, others) {
@@ -299,9 +313,9 @@ function sizing(item, side, start) {
     moving: true,
     move(point) {
       const dx = Math.round(point.x - start.x), dy = Math.round(point.y - start.y)
-      if (side.includes('e')) item.w = Math.max(MIN_W, Math.min(MAX_W * (item.kind ? 1 : 8), was.w + dx))
+      if (side.includes('e')) item.w = Math.max(item.kind === 'surface' ? 280 : MIN_W, Math.min(MAX_W * (item.kind ? 1 : 8), was.w + dx))
       if (side.includes('w')) { item.w = Math.max(MIN_W, was.w - dx); item.x = was.x + was.w - item.w }
-      if (side.includes('s')) item.h = Math.max(80, was.h + dy)
+      if (side.includes('s')) item.h = Math.max(item.kind === 'surface' ? 140 : 80, Math.min(2e4, was.h + dy))
       if (side.includes('n')) { item.h = Math.max(80, was.h - dy); item.y = was.y + was.h - item.h }
       redraw()
     },
@@ -477,6 +491,7 @@ stage.addEventListener('contextmenu', event => {
   if (!id) pick([])
   const cell = event.target.closest('[data-cell]')?.dataset.cell.split(':').map(Number)
   lastCell = cell ? { id, row: cell[0], col: cell[1] } : null
+  showDetails()
   openItemMenu({ x: event.clientX, y: event.clientY })
 })
 

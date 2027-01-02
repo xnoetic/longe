@@ -29,10 +29,13 @@ internal sealed record M9MeetingCase(int Item1, int Item2, int Item3, bool Item4
 internal sealed record M9Observations(string SessionId, ReproFinding[] Observations);
 internal sealed record M9MeetingResult(bool Reproduced, string WrongDigest, bool WrongRejected, string CandidateSha,
     bool FixedPassed, bool Recovered);
+internal sealed record M9ShadowReceiptPayload(long Seq, string EntryId, string TaskId, decimal QuotedShadowCost,
+    decimal EstimatedSavings, decimal ActualSpend, decimal RealRevenue, string PreviousDigest);
 internal sealed class LeaseStateJson() : JsonStringEnumConverter<LeaseState>(JsonNamingPolicy.CamelCase, false);
 internal sealed class FindingCategoryJson() : JsonStringEnumConverter<FindingCategory>(JsonNamingPolicy.CamelCase, false);
 
 internal sealed record WorkspaceScopePayload(string Root, string Identity);
+internal sealed record CommandBindingPayload(string Command, string Directory, string Identity);
 internal sealed record FileKeyPayload(string Parent, string Name);
 internal sealed record FileVersionPayload(string RootIdentity, string Parent, string Identity, string Digest, long Modified);
 internal sealed record ProposalStampPayload(
@@ -192,6 +195,7 @@ internal sealed record HandoffPreviewView(
     SeatPreviewView[] Seats, HistoryItem[] History, long[]? Kept, SourceStamp[] Sources);
 internal sealed record RouteResultView(long Seq, string Revision, CapabilityStamp Snapshot);
 internal sealed record CriteriaCountsView(int Total, int Command, int ColdReview, int Manual);
+internal sealed record ReviewUsageHint(int Count, long Input, long Output);
 internal sealed record ReviewView(
     string Kind, string Decision, string Text, DateTimeOffset Until, string Model,
     LiupeiCovenantView? Card = null, SourceStamp[]? Sources = null,
@@ -206,7 +210,8 @@ internal sealed record ReviewView(
     PlanDiffSummary? Diff = null, CriteriaCountsView? CriteriaCounts = null,
     InstructionHealthView? Instructions = null,
     string? Original = null, string? Proposed = null, int? Bytes = null, DocumentFact? Fact = null,
-    AuthorizationProvenance? Provenance = null);
+    AuthorizationProvenance? Provenance = null,
+    string? Workspace = null, string? Project = null, ReviewUsageHint? UsageHint = null);
 internal sealed record DecideResultView(
     long Seq, JobState? Phase, DocumentFact? Document, bool Replayed,
     AuthorizationProvenance? Provenance, string? ExecutionRequestId = null,
@@ -261,7 +266,8 @@ internal sealed record SnapshotView(
     MemorySnapshotView Memory, ExecutionResourceSnapshot[] Resources, TurnCheckpointRecord[] Checkpoints,
     string? Project, string Workspace, bool Bound, string Revision,
     JsonObject[]? ToolSchemas, ExecutorView[]? Executors, SourceStamp[] Sources, string? Target,
-    AgentDesk.EditorState Editor, bool CanWrite, Entry[] History, long Through, long[] Available);
+    AgentDesk.EditorState Editor, bool CanWrite, Entry[] History, long Through, long[] Available,
+    LiupeiJobRecord? LiupeiJob=null, string? LiupeiStep=null, DateTimeOffset? LiupeiSince=null);
 // S-9, R-22. Return only the user-visible command and status, never the process or its environment.
 internal sealed record BackgroundCommandView(string ResourceId, string Command, DateTimeOffset Started,
     string Status, string Scope, bool Running);
@@ -420,6 +426,11 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(LegionConfirmReply))]
 [JsonSerializable(typeof(LegionVerifyReply))]
 [JsonSerializable(typeof(Core.ActiveWorkSnapshot))]
+[JsonSerializable(typeof(Core.ContractLedgerSnapshot))]
+[JsonSerializable(typeof(Core.ContractVerifyItem))]
+[JsonSerializable(typeof(Core.UnresolvedDefectAnchor))]
+[JsonSerializable(typeof(Core.ContractVerifyStatus))]
+[JsonSerializable(typeof(Core.ContractProjectionVerdict))]
 [JsonSerializable(typeof(MemoryListInput))]
 [JsonSerializable(typeof(MemorySaveInput))]
 [JsonSerializable(typeof(MemoryDeleteInput))]
@@ -484,6 +495,8 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ArtifactInput))]
 [JsonSerializable(typeof(HostVerifyInput))]
 [JsonSerializable(typeof(DeviationAttributionInput))]
+[JsonSerializable(typeof(LiupeiJobInput))]
+[JsonSerializable(typeof(LiupeiJobView))]
 [JsonSerializable(typeof(ColdReviewTriageInput))]
 [JsonSerializable(typeof(ColdReviewPreviewInput))]
 [JsonSerializable(typeof(ColdReviewStartInput))]
@@ -587,6 +600,18 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(JsonElement))]
 // Digest payloads
 [JsonSerializable(typeof(WorkspaceScopePayload))]
+[JsonSerializable(typeof(CommandBindingPayload))]
+[JsonSerializable(typeof(LiupeiJobRecord))]
+[JsonSerializable(typeof(LiupeiCheck))]
+[JsonSerializable(typeof(LiupeiCheckResult))]
+[JsonSerializable(typeof(LiupeiFinding))]
+[JsonSerializable(typeof(LiupeiGateText.YardstickArgs))]
+[JsonSerializable(typeof(LiupeiGateText.CheckArgs))]
+[JsonSerializable(typeof(LiupeiGateText.SettleArgs))]
+[JsonSerializable(typeof(LiupeiGateText.HoldArgs))]
+[JsonSerializable(typeof(LiupeiReviewAnswer))]
+[JsonSerializable(typeof(LiupeiReviewItem))]
+[JsonSerializable(typeof(LiupeiDisputeAnswer))]
 [JsonSerializable(typeof(FileKeyPayload))]
 [JsonSerializable(typeof(FileVersionPayload))]
 [JsonSerializable(typeof(ProposalStampPayload))]
@@ -779,6 +804,67 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ExternalAgUiSendInput))]
 [JsonSerializable(typeof(ExternalAgUiStopInput))]
 [JsonSerializable(typeof(ExternalAgUiListReply))]
+[JsonSerializable(typeof(ListAppContainersArgs))]
+[JsonSerializable(typeof(ReadAppContainerArgs))]
+[JsonSerializable(typeof(SearchAppContainerArgs))]
+[JsonSerializable(typeof(ReadAppItemArgs))]
+[JsonSerializable(typeof(BundledAppContainerRow))]
+[JsonSerializable(typeof(BundledAppListSuccess))]
+[JsonSerializable(typeof(BundledAppReadSource))]
+[JsonSerializable(typeof(BundledAppReadSuccess))]
+[JsonSerializable(typeof(BundledAppSearchSuccess))]
+[JsonSerializable(typeof(BundledAppReadItemSuccess))]
+// #70. Capability economy, bidirectional error-rate comparison, emergence sandbox & shadow economy ledger.
+[JsonSerializable(typeof(HeteroRecordVerdict))]
+[JsonSerializable(typeof(EmergenceVerdict))]
+[JsonSerializable(typeof(ShadowEconomyVerdict))]
+[JsonSerializable(typeof(M9ShadowReceiptPayload))]
+[JsonSerializable(typeof(CapabilityAuthoritativeSnapshot))]
+[JsonSerializable(typeof(ShadowCostEntry))]
+[JsonSerializable(typeof(ArmCostSummary))]
+[JsonSerializable(typeof(HeterogeneousBenchmarkCase))]
+[JsonSerializable(typeof(HeterogeneousArmSpec))]
+[JsonSerializable(typeof(HeterogeneousCaseOutcome))]
+[JsonSerializable(typeof(HeterogeneousComparisonReport))]
+[JsonSerializable(typeof(EmergenceRoleAssignment))]
+[JsonSerializable(typeof(EmergenceDivisionSpec))]
+[JsonSerializable(typeof(EmergenceSandboxReport))]
+[JsonSerializable(typeof(ShadowBudgetCap))]
+[JsonSerializable(typeof(ShadowEconomyEntry))]
+[JsonSerializable(typeof(ShadowEconomyReceipt))]
+[JsonSerializable(typeof(ShadowEconomySummary))]
+// #232 / #233. Lead 5-tool contracts, dependency/rework invalidation & Legion version-bound lanes.
+[JsonSerializable(typeof(DependencyVerdict))]
+[JsonSerializable(typeof(LeadFollowUpResult))]
+[JsonSerializable(typeof(LeadDecomposeSubtask))]
+[JsonSerializable(typeof(LeadDecomposeArgs))]
+[JsonSerializable(typeof(LeadDispatchToolArgs))]
+[JsonSerializable(typeof(LeadReadChildStatusArgs))]
+[JsonSerializable(typeof(LeadFollowUpToolArgs))]
+[JsonSerializable(typeof(LeadSummarizeToolArgs))]
+[JsonSerializable(typeof(LeadToolDecomposeResult))]
+[JsonSerializable(typeof(LeadToolDispatchResult))]
+[JsonSerializable(typeof(LeadToolStatusResult))]
+[JsonSerializable(typeof(LeadToolFollowUpResult))]
+[JsonSerializable(typeof(LeadToolSummarizeResult))]
+[JsonSerializable(typeof(LegionFormationLane))]
+[JsonSerializable(typeof(RemoteTurnStamp))]
+[JsonSerializable(typeof(RemoteCreateSessionInput))]
+[JsonSerializable(typeof(RemoteProjectSummary))]
+[JsonSerializable(typeof(RemoteProjectSummary[]))]
+[JsonSerializable(typeof(RemoteDeltaChunk))]
+[JsonSerializable(typeof(RemoteDeltaChunk[]))]
+[JsonSerializable(typeof(RemoteCommittedEvent))]
+[JsonSerializable(typeof(RemoteCommittedEvent[]))]
+[JsonSerializable(typeof(RemoteStreamCatchup))]
+[JsonSerializable(typeof(RemoteTurnClampView))]
+[JsonSerializable(typeof(RemoteApproveInput))]
+[JsonSerializable(typeof(RemotePendingApprovalView))]
+[JsonSerializable(typeof(RemoteApproveResultView))]
+[JsonSerializable(typeof(RemoteRevokeImpactView))]
+[JsonSerializable(typeof(HeadlessVaultConfigRecord))]
+[JsonSerializable(typeof(HeadlessVaultBlobRecord))]
+[JsonSerializable(typeof(SecretBackendStateRecord))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
     private static AgentJsonContext? strictInstance;

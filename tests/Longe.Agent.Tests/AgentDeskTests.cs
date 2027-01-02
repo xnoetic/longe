@@ -238,18 +238,26 @@ public sealed class AgentDeskTests
         Assert.Equal("enabled",t.Snapshot().GetProperty("editor").GetString());
     }
 
-    [Fact]
-    public async Task T03_WriterFailureBeforeIntentNeverPublishes()
+    // S-31 / R-6. A recovered writer can persist a clean stop on shutdown. If
+    // storage is still unavailable the next process must reconcile the orphan.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T03_WriterFailureBeforeIntentNeverPublishes(bool stillUnavailable)
     {
-        await using var t=new TestSession(logFault:p=>{if (p=="before:approved") throw new IOException();});
+        await using var t=new TestSession(logFault:p=>
+        {
+            if (p=="before:approved" || (stillUnavailable && p=="before:stopping")) throw new IOException();
+        });
         t.Editor("install"); t.Editor("enable"); t.Grant();
         t.Send(write:true);
         t.Decide(await t.Wait("plan"),true);
         var review=await t.Wait("document");
         Assert.Throws<DeskError>(()=>t.Decide(review,true));
         await t.Restart();
-        Assert.True(t.Snapshot().GetProperty("orphan").GetBoolean());
-        t.Call("reconcile",new {session=t.Id,expected=t.Seq});
+        Assert.Equal(stillUnavailable,t.Snapshot().GetProperty("orphan").GetBoolean());
+        if (stillUnavailable) t.Call("reconcile",new {session=t.Id,expected=t.Seq});
+        Assert.Equal(stillUnavailable ? "interrupted" : "stopped",t.Snapshot().GetProperty("phase").GetString());
         Assert.False(File.Exists(t.FilePath));
         Assert.Empty(t.Notes("issuing"));
         Assert.Throws<DeskError>(()=>t.Decide(review,true));

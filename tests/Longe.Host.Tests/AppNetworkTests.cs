@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -31,7 +32,6 @@ public sealed class AppNetworkTests : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()
@@ -130,10 +130,12 @@ public sealed class AppNetworkTests : IDisposable
         ]);
         Assert.Equal("BAD_PACKAGE", Assert.Throws<HostError>(() => center.Inspect(dupIdPkg)).Code);
 
-        // Bundled signer with loopback origin is ALWAYS refused, even when developer mode is on and origin allowlisted.
+        // Bundled signer with loopback origin is ALWAYS refused, even when the origin is allowlisted.
         var lbOrigin = "http://127.0.0.1:17399";
-        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, true));
-        var bundledFacts = new HostFacts(true, Admission.Registered, Admission.Registry) { LoopbackOrigins = [lbOrigin] };
+        var listedLb = MakeApp("lblisted", network: [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]);
+        Assert.Equal("NETWORK_LOOPBACK_NOT_ALLOWED", Assert.Throws<HostError>(() => center.Inspect(listedLb)).Code);
+        Assert.Equal([lbOrigin], (await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, true))).Origins);
+        var bundledFacts = new HostFacts(Admission.Registered, Admission.Registry) { LoopbackOrigins = [lbOrigin] };
         var bundledPkg = new PackageFacts(true, Signer.Bundled, [], false, true, ">=1.0.0 <2.0.0", ["data.read"], [])
         {
             Network = [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]
@@ -147,9 +149,11 @@ public sealed class AppNetworkTests : IDisposable
         Assert.Equal(["http://127.0.0.1:17400"], Assert.IsType<string[]>(lbErr.Detail));
 
         // Local-key package with allowlisted loopback origin is admitted.
-        var listedLb = MakeApp("lblisted", network: [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]);
         var preview = center.Inspect(listedLb);
         Assert.Single(preview.Application.Network!);
+        Assert.Empty((await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, false))).Origins);
+        Assert.Equal("NETWORK_LOOPBACK_NOT_ALLOWED", Assert.Throws<HostError>(() => center.Inspect(listedLb)).Code);
+        Assert.Empty(center.State().Applications);
         Assert.Equal(lbOrigin, preview.Application.Network![0].Origin);
     }
 
@@ -261,7 +265,10 @@ public sealed class AppNetworkTests : IDisposable
             [IPAddress.Parse("172.16.0.1")],
             [IPAddress.Parse("169.254.169.254")],
             [IPAddress.Parse("100.64.0.1")],
+            [IPAddress.Parse("198.18.0.57")],
+            [IPAddress.Parse("2001:2::45")],
             [IPAddress.Parse("fc00::1")],
+            [IPAddress.Parse("fd7a:115c:a1e0::1")],
             [IPAddress.Parse("fe80::1")],
             // Mixed public + private MUST still be rejected before connecting.
             [IPAddress.Parse("93.184.216.34"), IPAddress.Parse("10.0.0.1")]
@@ -290,6 +297,197 @@ public sealed class AppNetworkTests : IDisposable
             Assert.Equal("NETWORK_ADDRESS_REFUSED", err.Code);
             Assert.Equal(0, net.ConnectAttempts);
         }
+    }
+
+    [Fact]
+    public void A124_TunFakeIpPolicy_AdmitsActiveVirtualTunAndRejectsPhysicalLocalAndNonFakeRanges()
+    {
+        // AppPublicAddress.IsPublic MUST remain strictly false for Fake-IP pools.
+        Assert.False(AppPublicAddress.IsPublic(IPAddress.Parse("198.18.0.57")));
+        Assert.False(AppPublicAddress.IsPublic(IPAddress.Parse("2001:2::45")));
+        Assert.False(AppPublicAddress.IsPublic(IPAddress.Parse("fc00::1")));
+
+        // Candidate range boundaries (R-80).
+        Assert.True(AppPublicAddress.IsTunFakeIpCandidate(IPAddress.Parse("198.18.0.57")));
+        Assert.True(AppPublicAddress.IsTunFakeIpCandidate(IPAddress.Parse("198.19.255.254")));
+        Assert.True(AppPublicAddress.IsTunFakeIpCandidate(IPAddress.Parse("2001:2::45")));
+        Assert.True(AppPublicAddress.IsTunFakeIpCandidate(IPAddress.Parse("fc00::1")));
+        Assert.True(AppPublicAddress.IsTunFakeIpCandidate(IPAddress.Parse("fc00:3fff::1")));
+
+        foreach (var nonCandidate in new[]
+        {
+            "198.18.0.0", "198.19.255.255", "198.20.0.1", "2001:2::", "2001:3::1",
+            "fc00::", "fc00:4000::1", "fd00::1", "fd7a:115c:a1e0::1",
+            "::ffff:198.18.0.57", "127.0.0.1", "::1", "10.0.0.1",
+            "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "fe80::1",
+        })
+        {
+            Assert.False(AppPublicAddress.IsTunFakeIpCandidate(IPAddress.Parse(nonCandidate)));
+        }
+        var scopedFakeV6 = IPAddress.Parse("2001:2::45");
+        scopedFakeV6.ScopeId = 5;
+        Assert.False(AppPublicAddress.IsTunFakeIpCandidate(scopedFakeV6));
+
+        var macClashUtun = new LocalInterfaceInfo(
+            NetworkInterfaceType.Unknown,
+            OperationalStatus.Up,
+            [],
+            [IPAddress.Parse("198.18.0.1"), IPAddress.Parse("fdfe:dcba:9876::1"), IPAddress.Parse("fe80::1")]);
+        var linuxSingBoxTun = new LocalInterfaceInfo(
+            NetworkInterfaceType.Unknown,
+            OperationalStatus.Unknown, // Linux IFF_TUN operstate="unknown"
+            [],
+            [IPAddress.Parse("172.19.0.1"), IPAddress.Parse("fdfe:dcba:9876::2")]);
+        var windowsWintun = new LocalInterfaceInfo(
+            (NetworkInterfaceType)53, // IF_TYPE_PROP_VIRTUAL
+            OperationalStatus.Up,
+            [],
+            [IPAddress.Parse("198.18.0.2")]);
+        var physicalWifi = new LocalInterfaceInfo(
+            NetworkInterfaceType.Wireless80211,
+            OperationalStatus.Up,
+            [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+            [IPAddress.Parse("192.168.31.207"), IPAddress.Parse("240e:346::1")]);
+        var downTun = new LocalInterfaceInfo(
+            NetworkInterfaceType.Tunnel,
+            OperationalStatus.Down,
+            [],
+            [IPAddress.Parse("198.18.0.3")]);
+        var loopback = new LocalInterfaceInfo(
+            NetworkInterfaceType.Loopback,
+            OperationalStatus.Up,
+            [],
+            [IPAddress.Loopback, IPAddress.IPv6Loopback]);
+
+        LocalInterfaceInfo[] allNics = [macClashUtun, linuxSingBoxTun, windowsWintun, physicalWifi, downTun, loopback];
+
+        // Active virtual TUN adapters admit Fake-IPv4 and Fake-IPv6.
+        Assert.True(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.57"), IPAddress.Parse("198.18.0.1"), allNics));
+        Assert.True(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("2001:2::45"), IPAddress.Parse("fdfe:dcba:9876::1"), allNics));
+        Assert.True(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.57"), IPAddress.Parse("172.19.0.1"), allNics));
+        Assert.True(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("fc00::45"), IPAddress.Parse("fdfe:dcba:9876::2"), allNics));
+        Assert.True(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.57"), IPAddress.Parse("198.18.0.2"), allNics));
+
+        // Targeting any local interface's own IP (e.g. TUN gateway 198.18.0.1) is ALWAYS refused.
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.1"), IPAddress.Parse("198.18.0.1"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.2"), IPAddress.Parse("198.18.0.1"), allNics));
+
+        // Physical adapter, down TUN, loopback source, link-local source, or non-Fake-IP ranges are ALWAYS refused.
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.57"), IPAddress.Parse("192.168.31.207"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("2001:2::45"), IPAddress.Parse("240e:346::1"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.57"), IPAddress.Parse("198.18.0.3"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("198.18.0.57"), IPAddress.Loopback, allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("2001:2::45"), IPAddress.Parse("fe80::1"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("100.64.0.1"), IPAddress.Parse("198.18.0.1"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("10.0.0.5"), IPAddress.Parse("198.18.0.1"), allNics));
+        Assert.False(TunFakeIpPolicy.IsAdmittedTunFakeIp(IPAddress.Parse("fd7a:115c:a1e0::1"), IPAddress.Parse("fdfe:dcba:9876::1"), allNics));
+    }
+
+    [Fact]
+    public async Task A124_TunFakeIpDirectHttps_ValidCertPassesAndInvalidCertMixedPrivateLoopbackRefused()
+    {
+        using var ca = TestTlsCerts.CreateCa("Longe TUN Fake-IP Test CA");
+        using var goodCert = TestTlsCerts.CreateServerCert(ca, "api.github.test");
+        using var issuerCert = TestTlsCerts.CreateServerCert(ca, "github.test");
+        using var wrongCert = TestTlsCerts.CreateServerCert(ca, "other.example.test");
+
+        await using var goodServer = await LocalMockServer.StartAsync(goodCert);
+        await using var issuerServer = await LocalMockServer.StartAsync(issuerCert);
+        await using var wrongServer = await LocalMockServer.StartAsync(wrongCert);
+
+        var trustStore = new X509Certificate2Collection { ca };
+        var fakeV4 = IPAddress.Parse("198.18.0.57");
+        var fakeV6 = IPAddress.Parse("2001:2::45");
+        var inactiveFakeV4 = IPAddress.Parse("198.18.0.99");
+        var tunNet = new StubTunFakeIpNetwork(
+            trustStore,
+            dnsMap: new Dictionary<string, IPAddress[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["api.github.test"] = [fakeV4, fakeV6],
+                ["github.test"] = [fakeV4, fakeV6],
+                ["badcert.github.test"] = [fakeV4],
+                ["mixed-private.github.test"] = [fakeV4, IPAddress.Parse("10.0.0.1")],
+                ["mixed-inactive.github.test"] = [fakeV4, inactiveFakeV4],
+                ["localhost"] = [fakeV4],
+            },
+            activeFakeIps: [fakeV4, fakeV6],
+            backendPortByHost: new Dictionary<IPAddress, int>
+            {
+                [fakeV4] = goodServer.Port,
+                [fakeV6] = goodServer.Port,
+            });
+
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime)
+        {
+            NetworkEgressPolicy = AppEgressPolicy.DirectOnly(),
+            NetworkEgressNetwork = tunNet
+        };
+        await center.StartAsync();
+        var loopbackOrigin = $"https://localhost:{goodServer.Port}";
+        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(loopbackOrigin, true));
+
+        var pkg = MakeApp("tunfakeipapp", network:
+        [
+            new("api", "https://api.github.test", ["/open/v1/"], ["GET"]),
+            new("badcert", "https://badcert.github.test", ["/open/v1/"], ["GET"]),
+            new("mixedpriv", "https://mixed-private.github.test", ["/open/v1/"], ["GET"]),
+            new("mixedinactive", "https://mixed-inactive.github.test", ["/open/v1/"], ["GET"]),
+            new("loopback", loopbackOrigin, ["/open/v1/"], ["GET"]),
+        ]);
+        var key = await InstallOrUpgradeAsync(center, pkg);
+        var open = await center.OpenAsync(key);
+
+        // 1. Valid HTTPS domain resolving to active dual-stack TUN Fake-IPs succeeds with strict TLS verification.
+        var ok = await center.ProxyNetworkRequestAsync(
+            new AppNetworkRequest(key, open.Generation, open.Token, "api", "/open/v1/repos", Method: "GET"),
+            CancellationToken.None);
+        Assert.Equal(200, ok.Status);
+        Assert.Equal(1, tunNet.ConnectAttempts);
+
+        // 2. Wrong TLS cert over TUN Fake-IP is STILL rejected with NETWORK_CERT_INVALID.
+        tunNet.SetBackendPort(fakeV4, wrongServer.Port);
+        var badCertErr = await Assert.ThrowsAsync<HostError>(() => center.ProxyNetworkRequestAsync(
+            new AppNetworkRequest(key, open.Generation, open.Token, "badcert", "/open/v1/repos", Method: "GET"),
+            CancellationToken.None));
+        Assert.Equal("NETWORK_CERT_INVALID", badCertErr.Code);
+
+        // 3. Mixed [active TUN Fake-IP, private IP] is refused with zero connect attempts.
+        var beforeMixed = tunNet.ConnectAttempts;
+        var mixedPrivErr = await Assert.ThrowsAsync<HostError>(() => center.ProxyNetworkRequestAsync(
+            new AppNetworkRequest(key, open.Generation, open.Token, "mixedpriv", "/open/v1/repos", Method: "GET"),
+            CancellationToken.None));
+        Assert.Equal("NETWORK_ADDRESS_REFUSED", mixedPrivErr.Code);
+        Assert.Equal(beforeMixed, tunNet.ConnectAttempts);
+
+        // 4. Mixed [active TUN Fake-IP, unrouted/inactive Fake-IP] is refused with zero connect attempts.
+        var mixedInactiveErr = await Assert.ThrowsAsync<HostError>(() => center.ProxyNetworkRequestAsync(
+            new AppNetworkRequest(key, open.Generation, open.Token, "mixedinactive", "/open/v1/repos", Method: "GET"),
+            CancellationToken.None));
+        Assert.Equal("NETWORK_ADDRESS_REFUSED", mixedInactiveErr.Code);
+        Assert.Equal(beforeMixed, tunNet.ConnectAttempts);
+
+        // 5. Loopback origin resolving to a TUN Fake-IP is ALWAYS refused with zero connect attempts.
+        var loopbackErr = await Assert.ThrowsAsync<HostError>(() => center.ProxyNetworkRequestAsync(
+            new AppNetworkRequest(key, open.Generation, open.Token, "loopback", "/open/v1/repos", Method: "GET"),
+            CancellationToken.None));
+        Assert.Equal("NETWORK_ADDRESS_REFUSED", loopbackErr.Code);
+        Assert.Equal(beforeMixed, tunNet.ConnectAttempts);
+
+        // 6. Trusted issuer flow (Device Flow / token exchange path) succeeds over TUN Fake-IPs with TLS check.
+        tunNet.SetBackendPort(fakeV4, issuerServer.Port);
+        tunNet.SetBackendPort(fakeV6, issuerServer.Port);
+        var client = new AppNetworkClient(AppEgressPolicy.DirectOnly(), tunNet);
+        var issuerRes = await client.SendIssuerHttpAsync(
+            new Uri("https://github.test/login/device/code"),
+            isLoopback: false,
+            HttpMethod.Post,
+            [new KeyValuePair<string, string>("client_id", "Iv23liTest")],
+            bearerToken: null,
+            TimeSpan.FromSeconds(10),
+            CancellationToken.None);
+        Assert.Equal(200, issuerRes.Status);
     }
 
     [Fact]
@@ -456,15 +654,17 @@ public sealed class AppNetworkTests : IDisposable
         Assert.False(r1.Headers.ContainsKey("set-cookie2"));
         Assert.False(r1.Headers.ContainsKey("x-secret-server"));
 
-        // Second call verifies server receives NO Cookie, NO User-Agent, NO Authorization, NO X-Longe-*!
+        // Second call verifies server receives NO Cookie, NO Authorization, NO X-Longe-*, NO GitHub headers,
+        // and ONLY the fixed fingerprint-free proxy User-Agent (R-80, R-114).
         var r2 = await center.ProxyNetworkRequestAsync(
             new AppNetworkRequest(key, open.Generation, open.Token, "mock", "/open/v1/books", Method: "GET"),
             CancellationToken.None);
         Assert.Equal(200, r2.Status);
         var lowerKeys = mock.LastRequest!.Headers.Keys.Select(k => k.ToLowerInvariant()).ToArray();
         Assert.DoesNotContain("cookie", lowerKeys);
-        Assert.DoesNotContain("user-agent", lowerKeys);
+        Assert.Equal(AppNetworkClient.FixedUserAgent, mock.LastRequest!.Headers["User-Agent"]);
         Assert.DoesNotContain("authorization", lowerKeys);
+        Assert.DoesNotContain("x-github-api-version", lowerKeys);
         Assert.DoesNotContain(lowerKeys, k => k.StartsWith("x-longe", StringComparison.Ordinal));
     }
 
@@ -643,6 +843,73 @@ public sealed class AppNetworkTests : IDisposable
         var previewV3 = center.Inspect(providerV3);
         Assert.Null(previewV3.NetworkWidened);
         await InstallOrUpgradeAsync(center, providerV3, confirmWidening: false);
+    }
+
+    // R-81. A request can be between taking the policy snapshot and joining the in-flight list.
+    [Fact]
+    public async Task A126_RevokeBeforeRegistrationPreventsSending()
+    {
+        await using var mock = await LocalMockServer.StartAsync();
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        var clock = new TestTimeProvider(DateTimeOffset.UnixEpoch);
+        await using var center = new ApplicationCenter(home, runtime)
+        {
+            NetworkEgressPolicy = AppEgressPolicy.DirectOnly(), NetworkClock = clock
+        };
+        await center.StartAsync();
+        await center.SetLoopbackOriginAsync(new(mock.Origin, true));
+        var key = await InstallOrUpgradeAsync(center, MakeApp("revoked", network:
+            [new("mock", mock.Origin, ["/open/v1/"], ["GET"])]));
+        var open = await center.OpenAsync(key);
+
+        // The rate clock is read after taking the allowlist snapshot. Pause this one read, not the server.
+        var snapshotTaken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        clock.OnNextRead = () =>
+        {
+            snapshotTaken.SetResult();
+            if (!resume.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Revoke did not finish");
+        };
+        var request = Task.Run(() => center.ProxyNetworkRequestAsync(
+            new(key, open.Generation, open.Token, "mock", "/open/v1/books"), CancellationToken.None));
+        try
+        {
+            await snapshotTaken.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await center.SetLoopbackOriginAsync(new(mock.Origin, false));
+        }
+        finally { resume.Set(); }
+        var error = await Assert.ThrowsAsync<HostError>(() => request);
+        Assert.Equal(0, mock.Hits);
+        Assert.Equal("NETWORK_CANCELLED", error.Code);
+    }
+
+    // R-81. Revoking and granting again cannot revive a request or cancel a different origin's flight.
+    [Fact]
+    public async Task A126_RevokeCancelsOnlyTheMatchingOrigin()
+    {
+        await using var first = await LocalMockServer.StartAsync();
+        await using var second = await LocalMockServer.StartAsync();
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime) { NetworkEgressPolicy = AppEgressPolicy.DirectOnly() };
+        await center.StartAsync();
+        await center.SetLoopbackOriginAsync(new(first.Origin, true));
+        await center.SetLoopbackOriginAsync(new(second.Origin, true));
+        var key = await InstallOrUpgradeAsync(center, MakeApp("twoorigins", network:
+            [new("one", first.Origin, ["/open/v1/"], ["GET"]), new("two", second.Origin, ["/open/v1/"], ["GET"])]));
+        var open = await center.OpenAsync(key);
+        Task<AppNetworkResponse> Hold(string id) => center.ProxyNetworkRequestAsync(
+            new(key, open.Generation, open.Token, id, "/open/v1/hold"), CancellationToken.None);
+        var revoked = Hold("one");
+        var other = Hold("two");
+        await Task.WhenAll(first.HoldArrived, second.HoldArrived).WaitAsync(TimeSpan.FromSeconds(10));
+        await center.SetLoopbackOriginAsync(new(first.Origin, false));
+        await center.SetLoopbackOriginAsync(new(first.Origin, true));
+        first.ReleaseHold();
+        second.ReleaseHold();
+        Assert.Equal("NETWORK_CANCELLED", (await Assert.ThrowsAsync<HostError>(() => revoked)).Code);
+        Assert.Equal(200, (await other).Status);
     }
 
     [Fact]
@@ -881,19 +1148,60 @@ public sealed class AppNetworkTests : IDisposable
     private sealed class TestTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _now = start;
-        public override DateTimeOffset GetUtcNow() => _now;
+        public Action? OnNextRead;
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref OnNextRead, null)?.Invoke();
+            return _now;
+        }
         public void Advance(TimeSpan delta) => _now += delta;
     }
 
     private sealed class StubDnsNetwork(IPAddress[] resolved) : AppEgressNetwork
     {
         public int ConnectAttempts { get; private set; }
+        internal override bool IsActiveTunFakeIp(IPAddress address) => false;
         internal override ValueTask<IPAddress[]> ResolveAsync(string host, CancellationToken cancellation) =>
             ValueTask.FromResult(resolved);
         internal override ValueTask<AppEgressConnection> ConnectAsync(IPEndPoint endpoint, CancellationToken cancellation)
         {
             ConnectAttempts++;
             throw new InvalidOperationException("ConnectAsync should not have been reached.");
+        }
+    }
+
+    private sealed class StubTunFakeIpNetwork(
+        X509Certificate2Collection trustRoots,
+        Dictionary<string, IPAddress[]> dnsMap,
+        IPAddress[] activeFakeIps,
+        Dictionary<IPAddress, int> backendPortByHost) : AppEgressNetwork
+    {
+        public int ConnectAttempts { get; private set; }
+        internal override X509Certificate2Collection? AdditionalTestTrustRoots => trustRoots;
+        internal override bool IsActiveTunFakeIp(IPAddress address) =>
+            AppPublicAddress.IsTunFakeIpCandidate(address) && activeFakeIps.Any(a => AppPublicAddress.SameAddressBytes(a, address));
+        internal override ValueTask<IPAddress[]> ResolveAsync(string host, CancellationToken cancellation) =>
+            ValueTask.FromResult(dnsMap.TryGetValue(host, out var ips) ? ips : []);
+
+        public void SetBackendPort(IPAddress fakeIp, int port) => backendPortByHost[fakeIp] = port;
+
+        internal override async ValueTask<AppEgressConnection> ConnectAsync(IPEndPoint endpoint, CancellationToken cancellation)
+        {
+            ConnectAttempts++;
+            if (!backendPortByHost.TryGetValue(endpoint.Address, out var port))
+                throw new SocketException((int)SocketError.HostUnreachable);
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                await socket.ConnectAsync(IPAddress.Loopback, port, cancellation).ConfigureAwait(false);
+                // Preserve the pinned Fake-IP as peer endpoint, matching kernel TUN forwarding semantics.
+                return new AppEgressConnection(new NetworkStream(socket, ownsSocket: true), endpoint);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
     }
 

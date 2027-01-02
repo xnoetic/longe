@@ -31,6 +31,22 @@ structure AccountTriple where
   clientId : String
   deriving DecidableEq, Repr
 
+/-- S-81, R-84. One issuer/client group. Empty active means signed out.
+Only a recorded account verified in this operation can replace the selection. -/
+def selectedAccount (active target : String) (saved : List String) (verified : Bool) : String :=
+  if verified && saved.contains target then target else active
+
+theorem failed_selection_keeps_current (current target : String) (saved : List String) :
+    selectedAccount current target saved false = current := by
+  simp [selectedAccount]
+
+theorem unknown_account_cannot_replace_current (current target : String) (saved : List String)
+    (verified : Bool) (missing : saved.contains target = false) :
+    selectedAccount current target saved verified = current := by
+  unfold selectedAccount
+  rw [missing]
+  simp
+
 /-- T-91：按三元组存放在系统安全存储里的主凭据（刷新令牌）。 -/
 structure MasterCred where
   triple : AccountTriple

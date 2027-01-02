@@ -126,9 +126,7 @@ internal sealed class UsageService : IAsyncDisposable
         IDeviceSecret MakeVault(string accountId)
         {
             var partition = Place(app, _folder, accountId);
-            return OperatingSystem.IsLinux()
-                ? new LinuxSecretService(partition, VaultServiceName, VaultItemLabel, VaultMaxBytes)
-                : new DeviceKeychain(partition, VaultServiceName, VaultMaxBytes);
+            return DeviceSecretFactory.Create(partition, VaultServiceName, VaultItemLabel, VaultMaxBytes, profileHome: app.Store);
         }
         _vault = secrets ?? MakeVault;
         _vaultAvailable = secrets is not null ? secrets("probe").Available : MakeVault("probe").Available;

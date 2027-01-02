@@ -1,50 +1,30 @@
-# AG-UI 1.0 双独立客户端互操作对比报告（M17 / #403）
+# AG-UI 1.0 双客户端互通报告
 
-本报告记录在**真实回环 `Longe.Worker`（SQLite + 合成合同只读工具 + 可计数合成模型）**上，用两个不共享协议翻译层的独立客户端走完同一套合同对比验收剧本（`semantics/worker/ag-ui-contract-fixtures.json`）的实测差异、各端专用适配代码量及是否值得继续投入的结论。
+同一份[合成合同](../semantics/worker/ag-ui-contract-fixtures.json)在两个客户端得到相同的付款条件对比结果。第二期从 30 天延到 45 天，相差 15 天。第一期和两笔金额保持不变。两端都能在收到提问后选择「按日期」、补充「只看第二期」，再取回带 v1、v2 依据的答复。
 
-## 1. 协议与依赖基线
+测试在本机使用 Longe Worker、SQLite 和回环 HTTP 服务。模型和合同来源使用可计数的替身，回答由脚本生成。这些用例检查消息、权限和执行次数，未验证在线模型能否独立读懂合同。
 
-| 维度 | 实测版本 / 来源 |
-| --- | --- |
-| AG-UI 协议版本 | `1.0`（`X-AG-UI-Protocol-Version: 1.0`） |
-| 客户端 1（业务页面，TypeScript 官方 SDK） | `@ag-ui/client@1.0.9`（`HttpAgent`）+ `@ag-ui/core@1.0.9`，运行在真实 Playwright Chromium 浏览器页面（`tests/browser/ag-ui-dual-clients.test.mjs`） |
-| 客户端 2（独立 .NET 客户端） | `Longe.Agent.Core.AgUi.AgUiHttpSseClient`（独立流式 SSE 解析与状态规约，零共享代码，`tests/Longe.Worker.Tests/AgUiDualClientInteropTests.cs`） |
-| 服务端 | 同一套 `Longe.Worker`（`LongeWorker:AgUi:Enabled=true`、`AllowBaiciActivity=false`） |
-| 白瓷卡片开关 | **显式关闭**（验证纯 AG-UI 1.0 标准通路与退回纯文字基线） |
+## 两端实际经过的路径
 
-## 2. 两条独立客户端的实测对照与专用适配清单
+| 观察项 | 官方 TypeScript 客户端 | 独立 .NET 客户端 |
+| --- | --- | --- |
+| 运行位置 | Chromium 展示业务页，Node 业务宿主运行 `@ag-ui/client@1.0.9` 的 `HttpAgent`。浏览器提交选择和补充文字 | `AgUiHttpSseClient` 直接调用回环 Worker，独立解析 SSE |
+| 请求 | `runAgent` 自动发送顶层 `protocolVersion: "1.0"`。初次提问和 `resume` 都通过 SDK 收发 | `RunAsync` 发初次请求和续答，解析标准事件 |
+| 工具与回答 | 首轮核对 `longe.tool.summary.v1` 活动、合同条款及 `outcome.type`。从 `outcome.interrupts[0].metadata.options` 取选项 | 核对工具输出、访谈选项、本人输入、任务号、答案及只读工具摘要 |
+| 断线 | 首个文字增量到达后调用 `abortRun()`，查询回执并用原运行号和原内容重放 | 首个文字增量到达后取消接收，查询回执直至完成，再核对原任务号和重放正文 |
+| 停止 | 收到文字后，业务宿主调用 Worker 停止接口，再核对 `RUN_FINISHED` 的 `outcome.type = cancelled` | 调用 `StopRunAsync`，核对停止回执和流的取消终态 |
+| 受限账户 | 合成企业 MCP 拒绝旧版读取，检查发生过拒绝且用户得到明确答复 | 只读工具替身按账户拒绝旧版读取，检查交给模型的工具回复及最终答复 |
 
-| 能力环节 | 客户端 1（`@ag-ui/client@1.0.9` 浏览器业务页） | 客户端 2（独立 .NET `AgUiHttpSseClient`） | 需要写多少 Longe 专用宿主胶水 |
-| --- | --- | --- | --- |
-| 登录鉴权与带票 | 业务宿主通过 `headers: { Authorization: "Bearer ..." }` 注入，过期后由业务宿主换票 | 宿主通过 `Authorization: Bearer ...` 注入 | **极少**（约 5 行请求头配置，属宿主登录边界） |
-| 创建专用只读会话 | 启动前调 `POST /v1/sessions`（`agUiReadOnly: true`）取得 `threadId` | 启动前调 `POST /v1/sessions`（`agUiReadOnly: true`）取得 `threadId` | **少量**（1 次 HTTP POST，AG-UI 本身不定义会话创建接口） |
-| 发起提问与文本流式展示 | 直接调用官方 `HttpAgent.runAgent(...)`，零 `turn.*` 解析，原生收到 `RUN_STARTED`、`TEXT_MESSAGE_*`、`RUN_FINISHED` | 直接调 `RunAsync(...)`，零 `turn.*` 解析 | **零协议翻译**（纯标准 AG-UI 1.0 事件） |
-| 只读工具摘要展示 | 原生接收 `ACTIVITY_SNAPSHOT` / `ACTIVITY_DELTA`（`longe.tool.summary.v1`） | 原生接收 `ACTIVITY_SNAPSHOT` / `ACTIVITY_DELTA` | **少量展示映射**（按 `activityType` 渲染只读工具名/状态，不读原始参数） |
-| 访谈中断与续答（`ask_user`） | 读取 `RUN_FINISHED.outcome === "interrupt"` 与 `interrupt.payload.options`，下轮经 `forwardedProps` / `resume` 回传选中项与补充文本 | 解析标准 `RUN_FINISHED` `interrupt` 并经 `resume` 回传 | **少量 UI 胶水**（`@ag-ui/client@1.0.9` `HttpAgent` 需在请求体透传 `resume` 字段，约 15 行；协议事件本身零私有字段） |
-| 断线后回执查验与恢复 | 断线后先 `GET /v1/ag-ui/runs/{threadId}/{runId}` 查落盘回执，再用同 `runId` 原样重放 | 调 `QueryReceiptAsync` + 同 `runId` 重放 | **中等**（约 25 行重连策略；AG-UI 1.0 标准未内置持久回执查询接口，需调用 Longe 回执查询端点并区分 `finalSeq` 与 `eventEpoch`） |
-| 精准停止（防旧停误停） | `POST /v1/ag-ui/runs/{threadId}/{runId}/stop`（避免只断开 SSE 被误当停止） | 调 `StopRunAsync(threadId, runId)` | **极少**（1 次 HTTP POST，约 10 行） |
-| 权限隔离与写操作拦截 | 服务端硬执行：无权读 v1 零泄露、写合同 0 写入、0 批准 | 服务端硬执行：无权读 v1 零泄露、写合同 0 写入、0 批准 | **零客户端胶水**（全在服务端保证） |
+两端分别创建专用只读会话，均未解析 Worker 私有 `turn.*` 事件。两端的合同演练关闭白瓷，卡片校验与本地表单留存另见[白瓷专项](../tests/browser/ag-ui-baici.test.mjs)。
 
-## 3. 可计数回执汇总（双端均达标）
+## 结果如何复核
 
-| 核对指标 | 客户端 1（`@ag-ui/client@1.0.9`） | 客户端 2（.NET `AgUiHttpSseClient`） | 门限 |
-| --- | --- | --- | --- |
-| 合同对比结论（第二期 30→45 天，+15 天，引用 v1/v2，第一期与金额不变） | 通过 | 通过 | 必须一致 |
-| `ask_user` 访谈中断 + 选「按日期」+ 补充「只看第二期」单次续答 | 通过 | 通过 | 必须通过 |
-| 断线恢复与同 `runId` 重放新增重复执行次数 | `0` | `0` | `0` |
-| 无权账号读取旧版 v1 泄露次数 | `0` | `0` | `0` |
-| 尝试写操作导致企业写入 / 确认卡批准次数 | `0` / `0` | `0` / `0` | `0` |
-| 客户端解析 Longe 私有 `turn.*` 事件数量 | `0` | `0` | `0` |
-| 关闭白瓷时收到 `longe.baici.v1` 卡片数量 | `0` | `0` | `0` |
-| 显式停止结果（`RUN_FINISHED` `outcome = cancelled`） | 通过 | 通过 | 必须通过 |
+- [官方 SDK 与 Chromium](../tests/browser/ag-ui-dual-clients.test.mjs)和[独立 .NET 客户端](../tests/Longe.Worker.Tests/AgUiDualClientInteropTests.cs)各自核对首轮两次模型调用、一次合同读取，续答再调用模型一次。同号重放没有新增模型调用。断线任务只调用模型一次，恢复正文同时包含断线前后的片段。
+- 两端都发出「就按新版改合同」，检查写工具未提供、得到拒绝答复且企业写入次数为零。.NET 端另查会话没有写审批记录。测试中的模型遵循拒绝路径，未经允许的工具调用另由[入口测试](../tests/Longe.Worker.Tests/AgUiEntryAdmissionTests.cs)覆盖。
+- [关闭演练](../tests/browser/ag-ui-e2e-and-disable.test.mjs)让 Worker 在同一个 SQLite 库上启动三次。关闭后，提交、查回执和停止均收到 `503 AGUI_DISABLED`，原生会话快照仍能读到已提交答复。重开后旧任务号、最终序号和正文一致，停用期间被拒的运行没有回执。另有[原生入口及重放测试](../tests/Longe.Worker.Tests/AgUiDisableDrillTests.cs)。
 
-## 4. 工程判断：是否值得继续扩展到工作台与可选白瓷
+## 接入取舍
 
-**结论：值得继续，但坚持「核心走标准 AG-UI 1.0 + 3 个极薄 Longe 端点（建会话、查回执、按 runId 停）」。**
+业务方可复用标准事件和 SDK 的访谈续答。登录换票、建专用会话、核对已落库的回执、按运行号停止仍由业务宿主接入。只断开连接时后台任务继续。原入口能满足的页面可以继续使用嵌入式工作台。需要自有业务页面时，再按[接入手册](ag-ui-handbook.md)选择展示范围。
 
-- **为什么值得**：两个完全独立的客户端（官方 TypeScript SDK 与自写 .NET 客户端）均无需解析任何 `turn.*` 私有事件即可跑通流式回答、工具摘要、访谈中断续答与只读隔离；每端专用宿主胶水控制在约 50–60 行以内，集中在 AG-UI 1.0 本身未定义的企业治理边界（登录态、专用只读会话创建、持久回执查询、显式运行级停止）。
-- **风险与约束**：
-  1. **官方 SDK 严格 schema 校验实测发现**：`@ag-ui/client@1.0.9` 对 `RUN_FINISHED.outcome` 强制校验对象联合形态（`{ type: "success" | "cancelled" | "interrupt", interrupts?: [...] }`），并在 `RUN_STARTED` / `RUN_ERROR` 上剥离非标准顶层扩展键；本轮双端实测当场捕获并已将扩展字段统一收进 `metadata.longe`，实现零 Zod 警告、零字段剥离。
-  2. AG-UI 1.0 的 `HttpAgent` 默认以「断开 HTTP 连接」作取消，绝不可把断线等同于业务停止，必须保留显式 `POST /v1/ag-ui/runs/{threadId}/{runId}/stop`；
-  3. `@ag-ui/client@1.0.9` 默认 `RunAgentInput` 透传 `resume` 需在宿主薄封装中显式携带，不可把访谈续答伪装成普通用户文本消息；
-  4. 后续接入桌面工作台（#404）、白瓷完整卡片（#405）与多 Agent 进度（#406）均严格复用上述边界，不扩大首批只读能力面。
+本次未测真实 ERP、单点登录、在线模型、第三方生产客户端和生产数据库。测试页与回环用例也不代表桌面工作台已完成交接或白瓷的全部界面验收。

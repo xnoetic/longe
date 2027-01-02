@@ -801,6 +801,8 @@ public sealed partial class AgentDesk
                             true, "pending_user_acceptance", false, existingPending.CardId, args.ContainerId, itemId,
                             args.Mode, beforeDigest, mergedDigest,
                             $"已将本卷修改合并进同一张待决差异卡（共合并 {existingPending.MergedEdits} 次提议），等待用户在宿主受信界面点击「接受并写入」。尚未落盘，不得声称已修改。"));
+                        if (!job.Session.Incognito)
+                            bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, args.ContainerId);
                         return (mergedPayload, [mergedStamp], false);
                     }
                 }
@@ -865,6 +867,8 @@ public sealed partial class AgentDesk
                     true, "pending_user_acceptance", false, cardId, args.ContainerId, itemId,
                     args.Mode, beforeDigest, proposedDigest,
                     "已生成待决差异卡，等待用户在宿主受信界面逐次点击「接受并写入」。尚未落盘，不得声称已修改。"));
+                if (!job.Session.Incognito)
+                    bridge.RecordAppTouch(candidate.Meta.AppIdentity, candidate.Meta.InterfaceId, args.ContainerId);
                 return (payload, [stamp], false);
             }
         }

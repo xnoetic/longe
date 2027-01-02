@@ -31,8 +31,6 @@ public static class AgUiBaiciContract
     public const string CanonicalCatalogId = "https://longe.io/ui/baici/1.0";
     public const string UpstreamCatalogId = "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json";
     public const int MaxPayloadBytes = 32 * 1024;
-    public const string InlineBlockOpen = "<!--longe-baici-v1:";
-    public const string InlineBlockClose = "-->";
 
     /// <summary>Exact 27-component allowlist from xnoetic/longe-ui@992aaaf (aligned with PR #394).</summary>
     public static readonly IReadOnlySet<string> AllowedComponents = new[]
@@ -56,26 +54,80 @@ public static class AgUiBaiciContract
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Extracts an optional inline Baici card envelope from a completed Worker assistant answer,
-    /// always preserving the readable plain-text portion verbatim.
+    /// Validates the `content` object of an AG-UI `ACTIVITY_SNAPSHOT` (`activityType = "longe.baici.v1"`).
+    /// Supports both the canonical Longe Worker envelope (`{ catalogId, catalogCommit, surface, fallbackText }`)
+    /// and a bare A2UI 1.0 surface payload (`{ version, createSurface }`) from a trusted Longe source.
     /// </summary>
-    public static (string PlainText, string? CardJson) SplitInlineCard(string rawAnswer)
+    public static AgUiBaiciValidationResult ValidateActivityContent(
+        bool sourceTrusted,
+        bool isCompletedTurn,
+        string? contentJson,
+        bool isDelta = false)
     {
-        if (string.IsNullOrEmpty(rawAnswer))
-            return (string.Empty, null);
+        if (!sourceTrusted)
+            return new(false, "BAICI_UNTRUSTED_SOURCE", "非受信来源自称白瓷卡片，已退回纯文字显示（R-18、R-70）。");
 
-        var start = rawAnswer.IndexOf(InlineBlockOpen, StringComparison.Ordinal);
-        if (start < 0)
-            return (rawAnswer, null);
+        if (!isCompletedTurn)
+            return new(false, "BAICI_INCOMPLETE_TURN", "仅在回答完成时才渲染白瓷完整卡片，半成品消息不挂载（R-18、R-70）。");
 
-        var jsonStart = start + InlineBlockOpen.Length;
-        var end = rawAnswer.IndexOf(InlineBlockClose, jsonStart, StringComparison.Ordinal);
-        if (end < 0)
-            return (rawAnswer, null);
+        if (isDelta)
+            return new(false, "BAICI_DELTA_FORBIDDEN", "白瓷卡片仅允许随 ACTIVITY_SNAPSHOT 整张交付，不接受局部补丁（R-18）。");
 
-        var cardJson = rawAnswer[jsonStart..end].Trim();
-        var plain = (rawAnswer[..start] + rawAnswer[(end + InlineBlockClose.Length)..]).Trim();
-        return (plain, cardJson);
+        if (string.IsNullOrWhiteSpace(contentJson))
+            return new(false, "BAICI_EMPTY_PAYLOAD", "白瓷卡片载荷为空。");
+
+        if (System.Text.Encoding.UTF8.GetByteCount(contentJson) > MaxPayloadBytes * 2)
+            return new(false, "BAICI_PAYLOAD_TOO_LARGE", "白瓷活动载荷超过大小上限。");
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(contentJson);
+        }
+        catch (JsonException)
+        {
+            return new(false, "BAICI_INVALID_JSON", "白瓷卡片 JSON 格式非法。");
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new(false, "BAICI_NOT_OBJECT", "白瓷卡片根元素必须为对象。");
+
+            if (!root.TryGetProperty("surface", out var surfaceEl))
+                return ValidateCard(sourceTrusted, isCompletedTurn, contentJson, isDelta);
+
+            if (!root.TryGetProperty("catalogCommit", out var commitEl) || commitEl.ValueKind != JsonValueKind.String ||
+                !string.Equals(commitEl.GetString(), PinnedCatalogCommit, StringComparison.Ordinal))
+            {
+                return new(false, "BAICI_UNPINNED_COMMIT", "白瓷活动包声明的 catalogCommit 与锁定基线不一致。");
+            }
+
+            if (!root.TryGetProperty("catalogId", out var catEl) || catEl.ValueKind != JsonValueKind.String ||
+                !AllowedCatalogIds.Contains(catEl.GetString()!))
+            {
+                return new(false, "BAICI_WRONG_CATALOG", "白瓷活动包声明的目录标识不在锁定白名单内。");
+            }
+
+            if (!root.TryGetProperty("fallbackText", out var fbEl) || fbEl.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(fbEl.GetString()))
+            {
+                return new(false, "BAICI_MISSING_FALLBACK_TEXT", "白瓷活动包必须附带独立可读的纯文字回退（R-18、R-70）。");
+            }
+
+            if (surfaceEl.ValueKind != JsonValueKind.Object)
+                return new(false, "BAICI_MISSING_SURFACE", "白瓷活动包缺少完整的 surface 对象。");
+
+            var inner = ValidateCard(sourceTrusted, isCompletedTurn, surfaceEl.GetRawText(), isDelta, declaredCommit: commitEl.GetString());
+            if (!inner.Valid)
+                return inner;
+
+            if (!string.Equals(inner.CatalogId, catEl.GetString(), StringComparison.Ordinal))
+                return new(false, "BAICI_CATALOG_MISMATCH", "白瓷活动包外层与内层目录标识不一致。");
+
+            return inner;
+        }
     }
 
     /// <summary>
@@ -133,8 +185,8 @@ public static class AgUiBaiciContract
                 return new(false, "BAICI_UNSUPPORTED_VERSION", "白瓷卡片版本必须为 1.0。");
             }
 
-            if (root.TryGetProperty("catalogCommit", out var commitEl) && commitEl.ValueKind == JsonValueKind.String &&
-                !string.Equals(commitEl.GetString(), PinnedCatalogCommit, StringComparison.Ordinal))
+            if (root.TryGetProperty("catalogCommit", out var commitEl) &&
+                (commitEl.ValueKind != JsonValueKind.String || commitEl.GetString() != PinnedCatalogCommit))
             {
                 return new(false, "BAICI_UNPINNED_COMMIT", "白瓷卡片声明的 catalogCommit 与锁定基线不一致。");
             }
@@ -179,6 +231,10 @@ public static class AgUiBaiciContract
                 }
             }
 
+            // R-18: use the same complete shape, reference, binding and expression checks
+            // as the desktop renderer. The catalog is embedded and never resolved via HTTP.
+            if (!GeneratedUiValidator.TryValidate(root, out _, out var issue))
+                return new(false, "BAICI_INVALID_SURFACE", issue);
             return new(true, null, null, surfaceId, catalogId, count);
         }
     }

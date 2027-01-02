@@ -2,10 +2,11 @@
 // Organizes general, appearance & layout, model providers, usage & quota, terminal,
 // shortcuts, application management, built-in help, and runtime/about into one searchable hub
 // without ever unmounting active application iframes or running terminals.
-import { closePopup, node, picker, searchBox, switcher } from './controls.js'
+import { closePopup, confirmSheet, node, picker, searchBox, switcher } from './controls.js'
 import { handleEmbeddedEscape, isEmbeddedHelpOpen, mountEmbeddedHelp, syncHelpPractice, unmountEmbeddedHelp } from './help.js'
 import { mountCentre } from './models.js'
 import { openUsage } from './usage.js'
+import { mountAgentAccess } from './agent-access.js'
 import { extractReferencedUris } from './references.js'
 import { LEVELS, RESUMED, cause, checkedAt, detailedSize, explain, size } from './storage.js'
 
@@ -22,6 +23,7 @@ const TABS = [
   { id: 'usage', label: '用量与额度', icon: 'usage', group: 1, wide: true, fill: true },
   { id: 'terminal', label: '终端', icon: 'terminal', group: 1 },
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
+  { id: 'agent-access', label: 'Agent 权限', icon: 'shield', group: 2, wide: true, fill: true },
   { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
   { id: 'accounts', label: '账户', icon: 'account', group: 2 },
   { id: 'help', label: '帮助与教程', icon: 'help', group: 2, wide: true, fill: true, flush: true },
@@ -49,7 +51,7 @@ const SEARCH_CATALOG = [
   { id: 'desk-hints', tab: 'appearance', title: '常做的事，提醒我留下来', section: '案头', keywords: '案头 提醒 常做 重复 留下 应用' },
   { id: 'chat-width', tab: 'appearance', title: '对话内容宽度', section: '工作区布局', keywords: '宽屏 标准 栏宽 居中 阅读 宽度 chat width' },
   { id: 'nav-position', tab: 'appearance', title: '项目与会话栏位置', section: '工作区布局', keywords: '侧栏 左侧 右侧 停靠 导航' },
-  { id: 'side-position', tab: 'appearance', title: '辅助栏位置', section: '工作区布局', keywords: '辅助栏 并排 左侧 右侧 停靠' },
+  { id: 'side-position', tab: 'appearance', title: '并排栏位置', section: '工作区布局', keywords: '并排 并排栏 辅助栏 左侧 右侧 停靠' },
   { id: 'toggle-pages', tab: 'appearance', title: '显示顶栏页面标签', section: '工作区布局', keywords: '标签 页签 顶栏 tabs' },
   { id: 'focus-mode', tab: 'appearance', title: '专注模式（只看主区）', section: '工作区布局', keywords: '专注 只看主区 隐藏侧栏 focus' },
   { id: 'reset-layout', tab: 'appearance', title: '重置布局', section: '工作区布局', keywords: '重置 恢复默认 布局 宽度 reset' },
@@ -62,11 +64,11 @@ const SEARCH_CATALOG = [
   { id: 'terminal-completion', tab: 'terminal', title: '命令与路径补全', section: '行内自动补全', keywords: '终端 自动补全 路径 文件名' },
   { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
-  { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
-  { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
+  { id: 'tab-agent-access', tab: 'agent-access', title: 'Agent 应用访问权限与流向', section: 'Agent 权限', keywords: 'agent 权限 访问 白板 拾页 日历 仅本机 默认读取 开关 关闭未用 permission access whiteboard' },
+  { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 打包 随附 app package pack' },
+  { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 切换账户 添加账户 移除 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
   { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
-  { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
-  { id: 'developer-loopback', tab: 'apps', title: '本机假服务回环来源', section: '应用管理', keywords: '联网 回环 loopback localhost 127.0.0.1 假服务 开发者模式 network' },
+  { id: 'app-loopback', tab: 'apps', title: '本机地址', section: '应用管理', keywords: '联网 回环 loopback localhost 127.0.0.1 假服务 network' },
   { id: 'remote-access', tab: 'apps', title: '个人远端接入', section: '应用管理', keywords: '远端 远程 隧道 配对 吊销 紧急断开 relay remote' },
   { id: 'help-cover', tab: 'help', helpTopic: 'cover', title: '帮助与教程简介', section: '帮助与教程', keywords: '帮助 教程 文档 说明书 指南 help tutorial manual' },
   { id: 'help-start', tab: 'help', helpTopic: 'start', title: '第一次使用 Longe', section: '帮助与教程', keywords: '入门 新手 安装 签名包 添加应用 start' },
@@ -195,9 +197,39 @@ function actionBtn(label, onclick, cls = 'secondary', glyph = null, id = null) {
   b.type = 'button'
   if (id) b.id = id
   if (glyph) b.append(svgUse(glyph))
-  b.append(node('span', label))
+  if (cls === 'icon') b.title = label
+  else b.append(node('span', label))
   b.onclick = onclick
   return b
+}
+
+// Bring `parent` to exactly `children`. Those already in it, in the same order, are never taken out: even
+// a brief absence costs an element its keyboard focus, caret, scroll and an unfinished IME composition.
+function arrange(parent, children) {
+  for (const old of [...parent.childNodes]) if (!children.includes(old)) old.remove()
+  let at = parent.firstChild
+  for (const child of children) {
+    if (child === at) at = at.nextSibling
+    else parent.insertBefore(child, at)
+  }
+}
+
+// Esc that only puts the candidates away, Enter that only commits the letters. WebKit may already have
+// ended the composition when it reports such a key, which then still carries keyCode 229.
+const forInputMethod = e => e.isComposing || e.keyCode === 229
+
+function tagNameBox(label, commitBtn) {
+  const input = node('input', null, 'spTagInput')
+  input.type = 'text'
+  input.maxLength = 24
+  input.setAttribute('aria-label', label)
+  input.onkeydown = e => {
+    if (e.key !== 'Enter' || forInputMethod(e)) return
+    // The default Enter action would also activate the newly focused confirmation button.
+    e.preventDefault()
+    if (!e.repeat && input.value.trim() && !commitBtn.disabled) commitBtn.click()
+  }
+  return input
 }
 
 function themeThumbnail(mode) {
@@ -249,13 +281,9 @@ export function createSettingsPage(ctx) {
   let prefMessage = ''
   let prefMessageBad = false
   let savingPref = false
-  let advancedOpen = false
-  let advancedNotice = ''
-  let advancedNoticeBad = false
   let orgTagMessage = ''
   let orgTagMessageBad = false
   let orgTagBusy = false
-  let editingTagId = ''
   let confirmingDeleteTagId = ''
   let highlightTimer = 0
   let jumpRaf = 0
@@ -266,6 +294,7 @@ export function createSettingsPage(ctx) {
   let pendingModelsSession = null // { resolve, focus } when opened from composer authority picker
   let usageHandle = null
   let usageLeaseKey = ''
+  let agentAccessHandle = null
   let activeModuleView = null
   let moduleViewEpoch = 0
   let renderedProvidersModKey = ''
@@ -300,15 +329,6 @@ export function createSettingsPage(ctx) {
   const heading = node('h1', '设置')
   heading.id = 'settingsHeading'
   heading.tabIndex = -1
-  // S-19, D-81. The full-screen page covers the 横栏, so it carries the developer-mode words itself,
-  // beside its own title, at every width and in every category, and with the 横栏 shows and hides.
-  const developerBadge = node('span', '开发者模式', 'modeBadge')
-  developerBadge.id = 'settingsDeveloper'
-  const syncDeveloperBadge = () => {
-    developerBadge.hidden = !ctx.developerState().enabled
-  }
-  syncDeveloperBadge()
-
   const mobileNavBtn = node('button', null, 'spMobileNavBtn')
   mobileNavBtn.type = 'button'
   mobileNavBtn.setAttribute('aria-expanded', 'false')
@@ -331,7 +351,7 @@ export function createSettingsPage(ctx) {
     searchWidget.item.focus({ preventScroll: true })
   }
 
-  sidebarHead.append(backBtn, heading, developerBadge, mobileNavBtn, mobileSearchBtn)
+  sidebarHead.append(backBtn, heading, mobileNavBtn, mobileSearchBtn)
 
   const sidebarBody = node('div', null, 'spSidebarBody')
 
@@ -453,6 +473,7 @@ export function createSettingsPage(ctx) {
     highlightTimer = 0
     cancelAnimationFrame(jumpRaf)
     jumpRaf = 0
+    contentEl.querySelector('.spHighlight')?.classList.remove('spHighlight')
   }
 
   function jumpToSearchResult(entry) {
@@ -471,10 +492,7 @@ export function createSettingsPage(ctx) {
       const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
       if (!target) return
       const fold = target.closest('details')
-      if (fold) {
-        fold.open = true
-        if (fold.classList.contains('spAdvancedFold')) advancedOpen = true
-      }
+      if (fold) fold.open = true
       target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       target.classList.add('spHighlight')
       clearTimeout(highlightTimer)
@@ -607,6 +625,11 @@ export function createSettingsPage(ctx) {
       usageHandle = null
       usageLeaseKey = ''
       renderedUsageModKey = ''
+      h.close()
+    }
+    if (keepTab !== 'agent-access' && agentAccessHandle) {
+      const h = agentAccessHandle
+      agentAccessHandle = null
       h.close()
     }
     if (activeModuleView && (keepTab !== (activeModuleView.kind === 'models' ? 'providers' : 'usage'))) {
@@ -770,15 +793,22 @@ export function createSettingsPage(ctx) {
     ))
 
     // 4. D-106 / #261. Global custom session tags management (create, rename, reorder, delete).
-    const orgState = ctx.getOrganizationState?.()
-    const orgBridge = ctx.getOrganizationBridge?.()
-    const tagsCard = buildSessionTagsCard(orgState, orgBridge)
-    const tagsSection = section('会话标签', tagsCard, {
-      desc: '给同一件事里不同执行者的会话打上阶段或角色标签；拆散会话组后标签保留。',
-      count: orgState?.tags?.length ?? 0
-    })
+    paintSessionTags()
 
-    // 5. D-108 (#273, #274). Advanced settings: turn degeneration guards (raise-only, never disableable) + stream watchdog.
+    arrange(contentEl, [
+      pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
+      inputSection,
+      railSection,
+      tagsSection,
+      instrSection,
+      updateAdvanced(prefs)
+    ])
+  }
+
+  // D-108. Keep the fields mounted: replacing the next input while the previous save finishes
+  // would blur it, commit a partial number and interrupt keyboard navigation.
+  const updateAdvanced = createAdvancedSettings()
+  function createAdvancedSettings() {
     const GUARD_DEFAULTS = {
       repeatedCallThreshold: 20,
       reasoningLoopMinSpan: 4000,
@@ -786,14 +816,17 @@ export function createSettingsPage(ctx) {
       streamIdleTimeoutSeconds: 60,
       streamAbsoluteTimeoutMinutes: 60
     }
-    const curRepeated = Math.max(GUARD_DEFAULTS.repeatedCallThreshold, Number(prefs.repeatedCallThreshold) || GUARD_DEFAULTS.repeatedCallThreshold)
-    const curReasoning = Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, Number(prefs.reasoningLoopMinSpan) || GUARD_DEFAULTS.reasoningLoopMinSpan)
-    const curRunaway = Math.max(GUARD_DEFAULTS.runawayArgsWindow, Number(prefs.runawayArgsWindow) || GUARD_DEFAULTS.runawayArgsWindow)
-    const curIdle = Number(prefs.streamIdleTimeoutSeconds) || GUARD_DEFAULTS.streamIdleTimeoutSeconds
-    const curAbsolute = Number(prefs.streamAbsoluteTimeoutMinutes) || GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
-    const keepaliveSecs = Math.max(10, Math.min(Math.max(10, curIdle - 5), Math.floor(curIdle / 2)))
+    const fields = new Map()
+    const note = node('p', null, 'spStatusNote bad')
+    note.id = 'advancedSettingsNotice'
+    note.setAttribute('role', 'alert')
+    function showError(message) {
+      note.textContent = message
+      note.hidden = !message
+    }
+    showError('')
 
-    function numField({ id, label, value, min, max, step = 1, unit, floorOnly = false, onCommit }) {
+    function numField({ id, label, key, min, max, step = 1, unit, floorOnly = false, saved }) {
       const wrap = node('div', null, 'spNumField')
       const input = node('input', null, 'uiInput spNumInput')
       input.type = 'text'
@@ -801,42 +834,37 @@ export function createSettingsPage(ctx) {
       input.inputMode = 'numeric'
       input.pattern = '[0-9]*'
       input.autocomplete = 'off'
-      input.value = String(value)
       input.setAttribute('role', 'spinbutton')
       input.setAttribute('aria-label', label)
       input.setAttribute('aria-valuemin', String(min))
       input.setAttribute('aria-valuemax', String(max))
-      input.setAttribute('aria-valuenow', String(value))
-      let arrowDirty = false
-      const commit = () => {
-        arrowDirty = false
+      let value, dirty = false
+      function display(number) {
+        input.value = String(number)
+        input.setAttribute('aria-valuenow', String(number))
+      }
+      fields.set(key, next => {
+        value = floorOnly ? Math.max(min, next) : next
+        if (!dirty) display(value)
+        return value
+      })
+      input.addEventListener('input', () => { dirty = true })
+      input.addEventListener('blur', () => {
+        if (!dirty) return
+        dirty = false
         const text = input.value.trim()
         const raw = /^\d+$/.test(text) ? Number(text) : NaN
-        if (!Number.isInteger(raw)) {
-          input.value = String(value)
-          input.setAttribute('aria-valuenow', String(value))
-          advancedNotice = `${label}须填写整数。`
-          advancedNoticeBad = true
-          if (isOpen && activeTab === 'general') renderActiveTab()
-          return
-        }
-        if (raw < min || raw > max) {
-          input.value = String(value)
-          input.setAttribute('aria-valuenow', String(value))
-          advancedNotice = floorOnly
+        if (!Number.isInteger(raw) || raw < min || raw > max) {
+          display(value)
+          showError(!Number.isInteger(raw) ? `${label}须填写整数。` : floorOnly
             ? `${label}不可低于默认值 ${min}（最大 ${max}），且不可关闭。`
-            : `${label}须在 ${min} 至 ${max} ${unit}之间。`
-          advancedNoticeBad = true
-          if (isOpen && activeTab === 'general') renderActiveTab()
+            : `${label}须在 ${min} 至 ${max} ${unit}之间。`)
           return
         }
-        if (raw === value) return
-        advancedNotice = ''
-        advancedNoticeBad = false
-        onCommit(raw)
-      }
-      input.addEventListener('change', commit)
-      input.addEventListener('blur', () => { if (arrowDirty) commit() })
+        showError('')
+        display(raw)
+        if (raw !== value) savePref({ [key]: raw }, saved)
+      })
       input.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.isComposing) {
           e.preventDefault()
@@ -845,37 +873,21 @@ export function createSettingsPage(ctx) {
           e.preventDefault()
           const cur = /^\d+$/.test(input.value.trim()) ? Number(input.value.trim()) : value
           const next = Math.max(min, Math.min(max, cur + (e.key === 'ArrowUp' ? step : -step)))
-          input.value = String(next)
-          input.setAttribute('aria-valuenow', String(next))
-          arrowDirty = next !== value
+          display(next)
+          dirty = true
         }
       })
       wrap.append(input, node('span', unit, 'spNumUnit'))
       return wrap
     }
 
-    const atGuardDefaults =
-      curRepeated === GUARD_DEFAULTS.repeatedCallThreshold &&
-      curReasoning === GUARD_DEFAULTS.reasoningLoopMinSpan &&
-      curRunaway === GUARD_DEFAULTS.runawayArgsWindow &&
-      curIdle === GUARD_DEFAULTS.streamIdleTimeoutSeconds &&
-      curAbsolute === GUARD_DEFAULTS.streamAbsoluteTimeoutMinutes
-
     const resetAdvBtn = actionBtn('恢复默认', () => {
-      advancedNotice = ''
-      advancedNoticeBad = false
+      showError('')
       savePref({ ...GUARD_DEFAULTS }, '已恢复高级设置的默认阈值。')
     }, 'secondary', null, 'resetAdvancedGuards')
-    resetAdvBtn.disabled = atGuardDefaults
 
     const advFold = node('details', null, 'spAdvancedFold')
     advFold.id = 'advancedSettingsFold'
-    // A host refresh can replace the fold before its asynchronous toggle event.
-    advancedOpen = contentEl.querySelector('#advancedSettingsFold')?.open ?? advancedOpen
-    advFold.open = advancedOpen
-    advFold.addEventListener('toggle', () => {
-      if (advFold.isConnected) advancedOpen = advFold.open
-    })
 
     const advSummary = node('summary', null, 'spAdvancedSummary')
     const advSumText = node('div', null, 'spRowText')
@@ -895,13 +907,13 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'guardRepeatedCallInput',
           label: '同调用同结果次数阈值',
-          value: curRepeated,
+          key: 'repeatedCallThreshold',
           min: GUARD_DEFAULTS.repeatedCallThreshold,
           max: 200,
           step: 1,
           unit: '次',
           floorOnly: true,
-          onCommit: v => savePref({ repeatedCallThreshold: Math.max(GUARD_DEFAULTS.repeatedCallThreshold, v) }, '已保存同调用同结果阈值。')
+          saved: '已保存同调用同结果阈值。'
         })
       }),
       row({
@@ -911,13 +923,13 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'guardReasoningSpanInput',
           label: '推理逐字复读最小跨度',
-          value: curReasoning,
+          key: 'reasoningLoopMinSpan',
           min: GUARD_DEFAULTS.reasoningLoopMinSpan,
           max: 32000,
           step: 500,
           unit: '字符',
           floorOnly: true,
-          onCommit: v => savePref({ reasoningLoopMinSpan: Math.max(GUARD_DEFAULTS.reasoningLoopMinSpan, v) }, '已保存推理复读跨度阈值。')
+          saved: '已保存推理复读跨度阈值。'
         })
       }),
       row({
@@ -927,29 +939,29 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'guardRunawayArgsInput',
           label: '工具参数失控尾部窗口',
-          value: curRunaway,
+          key: 'runawayArgsWindow',
           min: GUARD_DEFAULTS.runawayArgsWindow,
           max: 131072,
           step: 1024,
           unit: '字符',
           floorOnly: true,
-          onCommit: v => savePref({ runawayArgsWindow: Math.max(GUARD_DEFAULTS.runawayArgsWindow, v) }, '已保存参数失控窗口阈值。')
+          saved: '已保存参数失控窗口阈值。'
         })
       }),
       node('div', '流式静默看门狗', 'spAdvSubhead'),
       row({
         id: 'stream-idle-timeout',
         title: '基础分片静默阈值',
-        hint: `默认 60 秒（安全范围 15–600 秒）。开启推理自动 4 倍（当前 ${curIdle * 4} 秒）；见过保活后全静默按 ${keepaliveSecs} 秒判死连接。`,
+        hint: '默认 60 秒。',
         control: numField({
           id: 'streamIdleTimeoutInput',
           label: '基础分片静默阈值',
-          value: curIdle,
+          key: 'streamIdleTimeoutSeconds',
           min: 15,
           max: 600,
           step: 5,
           unit: '秒',
-          onCommit: v => savePref({ streamIdleTimeoutSeconds: v }, '已保存流式基础静默阈值。')
+          saved: '已保存流式基础静默阈值。'
         })
       }),
       row({
@@ -959,21 +971,17 @@ export function createSettingsPage(ctx) {
         control: numField({
           id: 'streamAbsoluteTimeoutInput',
           label: '单次流式后备上限',
-          value: curAbsolute,
+          key: 'streamAbsoluteTimeoutMinutes',
           min: 15,
           max: 240,
           step: 5,
           unit: '分钟',
-          onCommit: v => savePref({ streamAbsoluteTimeoutMinutes: v }, '已保存单次流式后备上限。')
+          saved: '已保存单次流式后备上限。'
         })
       })
     )
-    if (advancedNotice) {
-      const note = node('p', advancedNotice, 'spStatusNote' + (advancedNoticeBad ? ' bad' : ''))
-      note.id = 'advancedSettingsNotice'
-      note.setAttribute('role', advancedNoticeBad ? 'alert' : 'status')
-      advBody.append(note)
-    }
+    const idleHint = advBody.querySelector('[data-setting-id="stream-idle-timeout"] .spRowHint')
+    advBody.append(note)
     const advFoot = node('div', null, 'spAdvFoot')
     advFoot.append(
       node('span', '修改将在下一轮请求生效。', 'spRowHint'),
@@ -983,50 +991,104 @@ export function createSettingsPage(ctx) {
     advFold.append(advSummary, advBody)
     const advSection = section('', card(advFold))
 
-    contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入、会话列表、会话标签、用户级指令与高级护栏偏好。所有改动立即保存到本机配置。'),
-      inputSection,
-      railSection,
-      tagsSection,
-      instrSection,
-      advSection
-    )
+    return prefs => {
+      const values = {}
+      for (const [key, sync] of fields) {
+        const value = Number(prefs[key]) || GUARD_DEFAULTS[key]
+        values[key] = sync(value)
+      }
+      resetAdvBtn.disabled = Object.keys(values).every(key => values[key] === GUARD_DEFAULTS[key])
+      const idle = values.streamIdleTimeoutSeconds
+      const keepalive = Math.max(10, Math.min(idle - 5, Math.floor(idle / 2)))
+      idleHint.textContent = `默认 60 秒（安全范围 15–600 秒）。开启推理自动 4 倍（当前 ${idle * 4} 秒）；见过保活后全静默按 ${keepalive} 秒判死连接。`
+      return advSection
+    }
   }
 
-  function buildSessionTagsCard(orgState, orgBridge) {
-    const wrap = card()
-    wrap.dataset.settingId = 'session-tags'
+  // D-106. The shell redraws this page whenever anything refreshes. The tag section and its two name
+  // boxes are made once and stay in the page while the rest is rebuilt around them, so a half-typed
+  // name and the caret in it outlive every refresh.
+  const tagsCard = card()
+  tagsCard.dataset.settingId = 'session-tags'
+  const tagsSection = section('会话标签', tagsCard, {
+    desc: '给同一件事里不同执行者的会话打上阶段或角色标签；拆散会话组后标签保留。',
+    count: 0
+  })
+  const newTagBtn = actionBtn('新建标签', null, 'secondary', 'plus', 'addSessionTagBtn')
+  const newTagInput = tagNameBox('新建会话标签名称', newTagBtn)
+  newTagInput.id = 'newSessionTagInput'
+  newTagInput.placeholder = '输入新标签名（1–24 字）'
+  const newTagRow = node('div', null, 'spTagAddRow')
+  newTagRow.append(newTagInput, newTagBtn)
+  let renaming = null
+
+  function startRenaming(tag) {
+    const saveBtn = actionBtn('保存', null, 'primary')
+    const cancelBtn = actionBtn('取消', () => { renaming = null; paintSessionTags() }, 'secondary')
+    const input = tagNameBox('重命名标签', saveBtn)
+    input.value = tag.name
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !forInputMethod(e)) { e.stopPropagation(); cancelBtn.click() }
+    })
+    const box = node('div', null, 'spTagEditBar')
+    box.append(input, saveBtn, cancelBtn)
+    const item = node('div', null, 'spRow spTagRow')
+    item.dataset.tagId = tag.id
+    const notice = node('p', null, 'spRowHint')
+    notice.id = 'tagRenameNotice'
+    notice.setAttribute('role', 'status')
+    notice.hidden = true
+    input.setAttribute('aria-describedby', notice.id)
+    item.append(box, notice)
+    renaming = { id: tag.id, name: tag.name, item, input, saveBtn, cancelBtn, notice }
+    orgTagMessage = ''
+    confirmingDeleteTagId = ''
+    paintSessionTags()
+    input.focus()
+    input.select()
+  }
+
+  function paintSessionTags() {
+    const orgState = ctx.getOrganizationState?.()
+    const orgBridge = ctx.getOrganizationBridge?.()
+    tagsSection.querySelector('.spCountBadge').textContent = String(orgState?.tags?.length ?? 0)
     if (!orgBridge || !orgState) {
-      wrap.append(row({
+      return arrange(tagsCard, [row({
         title: '自定义会话标签',
         hint: '打开 Agent 工作台后，可在这里创建、重命名、调序或删除全局会话标签。'
-      }))
-      return wrap
+      })])
     }
     if (orgState.organizationBroken) {
-      wrap.append(row({
+      return arrange(tagsCard, [row({
         title: '自定义会话标签（只读）',
         hint: '会话组与标签元数据损坏，已切为只读展示，暂不能增删改标签。'
-      }))
-      return wrap
+      })])
     }
 
     const tags = orgState.tags || []
     const sessions = orgState.sessions || []
     const usageCount = tagId => sessions.filter(s => !s.tutorial && Array.isArray(s.tagIds) && s.tagIds.includes(tagId)).length
 
-    const runOrgMutation = async (payload, okMsg) => {
+    if (renaming && !tags.some(t => t.id === renaming.id)) renaming = null
+    const runOrgMutation = async (payload, okMsg, input = null) => {
       if (orgTagBusy) return
       orgTagBusy = true
       orgTagMessage = ''
       orgTagMessageBad = false
-      renderActiveTab()
+      // Lock only the submitted draft. A disabled input drops focus, and a late refocus steals it.
+      if (input) {
+        input.focus({ preventScroll: true })
+        input.readOnly = true
+      }
+      paintSessionTags()
       try {
         // Confirm the version the user saw. An intervening window must cause a fresh review.
         await orgBridge.call({ expectedOrgRevision: orgState.orgRevision ?? 0, ...payload })
         orgTagMessage = okMsg
         orgTagMessageBad = false
-        editingTagId = ''
+        // Only a name that was used leaves its box.
+        if (input === newTagInput) input.value = ''
+        if (input === renaming?.input) renaming = null
         confirmingDeleteTagId = ''
         ctx.onOrganizationChanged?.()
       } catch (e) {
@@ -1038,35 +1100,28 @@ export function createSettingsPage(ctx) {
             : code === 'STORAGE_PAUSED'
               ? '本机存储空间不足，已暂停写入。'
               : code === 'STALE'
-                ? '标签列表已被其他窗口更新，已重新核对，请再试一次。'
+                ? '其他窗口更新了标签列表，请核对后再试。'
                 : '未能保存标签变更，请核对输入后再试。'
         orgTagMessageBad = true
         ctx.onOrganizationChanged?.()
       } finally {
+        if (input) input.readOnly = false
         orgTagBusy = false
-        if (isOpen && activeTab === 'general') renderActiveTab()
+        if (isOpen && activeTab === 'general') paintSessionTags()
       }
     }
 
-    const addBar = node('div', null, 'spTagAddRow')
-    const nameInput = node('input', null, 'spTagInput')
-    nameInput.id = 'newSessionTagInput'
-    nameInput.type = 'text'
-    nameInput.maxLength = 24
-    nameInput.placeholder = '输入新标签名（1–24 字，如 设计 / 实现 / Review）'
-    nameInput.setAttribute('aria-label', '新建会话标签名称')
-    nameInput.disabled = orgTagBusy || tags.length >= 64
-    const addBtn = actionBtn('新建标签', () => {
-      const clean = nameInput.value.trim()
+    const full = tags.length >= 64
+    // Reaching the limit in another window must not interrupt a composition in progress.
+    newTagInput.disabled = full && !newTagInput.value && document.activeElement !== newTagInput
+    newTagBtn.disabled = orgTagBusy || full
+    newTagBtn.onclick = () => {
+      const clean = newTagInput.value.trim()
       if (!clean) return
-      runOrgMutation({ action: 'createTag', name: clean }, `已新建标签「${clean}」。`)
-    }, 'secondary', 'plus', 'addSessionTagBtn')
-    addBtn.disabled = orgTagBusy || tags.length >= 64
-    nameInput.onkeydown = e => {
-      if (e.key === 'Enter' && !e.isComposing && nameInput.value.trim() && !addBtn.disabled) addBtn.click()
+      runOrgMutation({ action: 'createTag', name: clean }, `已新建标签「${clean}」。`, newTagInput)
     }
-    addBar.append(nameInput, addBtn)
-    wrap.append(addBar)
+    const items = [newTagRow]
+    if (full) items.push(node('p', '已有 64 枚标签，删除一枚后可继续新建。', 'spStatusNote'))
 
     if (!tags.length) {
       const suggest = node('div', null, 'spTagSuggest')
@@ -1078,35 +1133,36 @@ export function createSettingsPage(ctx) {
         chip.disabled = orgTagBusy
         suggest.append(chip)
       }
-      wrap.append(suggest)
+      items.push(suggest)
     } else {
       for (let i = 0; i < tags.length; i++) {
         const t = tags[i]
-        const used = usageCount(t.id)
-        const item = node('div', null, 'spRow spTagRow')
-        item.dataset.tagId = t.id
-
-        if (editingTagId === t.id) {
-          const editInput = node('input', null, 'spTagInput')
-          editInput.type = 'text'
-          editInput.maxLength = 24
-          editInput.value = t.name
-          editInput.setAttribute('aria-label', '重命名标签')
-          const saveBtn = actionBtn('保存', () => {
-            const clean = editInput.value.trim()
-            if (!clean) return
-            runOrgMutation({ action: 'renameTag', tagId: t.id, name: clean }, `已将标签重命名为「${clean}」。`)
-          }, 'primary')
-          const cancelBtn = actionBtn('取消', () => { editingTagId = ''; renderActiveTab() }, 'secondary')
-          editInput.onkeydown = e => {
-            if (e.key === 'Enter' && !e.isComposing && editInput.value.trim()) saveBtn.click()
-            else if (e.key === 'Escape') { e.stopPropagation(); cancelBtn.click() }
+        if (renaming?.id === t.id) {
+          const { input, item, saveBtn, cancelBtn, notice } = renaming
+          if (renaming.name !== t.name) {
+            renaming.name = t.name
+            notice.textContent = `另一扇窗口已改为「${t.name}」。你的输入已保留。`
+            notice.hidden = false
           }
-          const box = node('div', null, 'spTagEditBar')
-          box.append(editInput, saveBtn, cancelBtn)
-          item.append(box)
-          requestAnimationFrame(() => { editInput.focus(); editInput.select() })
+          saveBtn.disabled = orgTagBusy
+          cancelBtn.disabled = input.readOnly
+          saveBtn.onclick = async () => {
+            const clean = input.value.trim()
+            if (!clean) return
+            if (!notice.hidden) {
+              input.focus({ preventScroll: true })
+              const confirmed = await confirmSheet('标签名已更改', `要把「${t.name}」改为「${clean}」吗？`, '确认保存', false)
+              // This click confirms only the name shown in the dialog. The Host also checks the
+              // revision captured by this handler, including changes this window hasn't seen yet.
+              if (!confirmed || !isOpen || !input.isConnected || renaming?.input !== input || renaming.name !== t.name) return
+            }
+            runOrgMutation({ action: 'renameTag', tagId: t.id, name: clean }, `已将标签重命名为「${clean}」。`, input)
+          }
+          items.push(item)
         } else {
+          const used = usageCount(t.id)
+          const item = node('div', null, 'spRow spTagRow')
+          item.dataset.tagId = t.id
           const text = node('div', null, 'spRowText')
           text.append(node('span', t.name, 'spRowTitle'), node('span', used ? `已用于 ${used} 条会话` : '尚未贴在会话上', 'spRowHint'))
           const controls = node('div', null, 'spRowControl spTagActions')
@@ -1126,12 +1182,8 @@ export function createSettingsPage(ctx) {
           downBtn.setAttribute('aria-label', `下移标签「${t.name}」`)
           downBtn.disabled = orgTagBusy || i === tags.length - 1
 
-          const renameBtn = actionBtn('重命名', () => {
-            editingTagId = t.id
-            confirmingDeleteTagId = ''
-            renderActiveTab()
-          }, 'secondary')
-          renameBtn.disabled = orgTagBusy
+          const renameBtn = actionBtn('重命名', () => startRenaming(t), 'secondary')
+          renameBtn.disabled = orgTagBusy || !!renaming
 
           controls.append(upBtn, downBtn, renameBtn)
           if (confirmingDeleteTagId === t.id) {
@@ -1139,29 +1191,28 @@ export function createSettingsPage(ctx) {
               runOrgMutation({ action: 'deleteTag', tagId: t.id }, `已删除标签「${t.name}」。`)
             }, 'danger')
             confirmBtn.disabled = orgTagBusy
-            const cancelDel = actionBtn('取消', () => { confirmingDeleteTagId = ''; renderActiveTab() }, 'secondary')
+            const cancelDel = actionBtn('取消', () => { confirmingDeleteTagId = ''; paintSessionTags() }, 'secondary')
             controls.append(confirmBtn, cancelDel)
           } else {
             const delBtn = actionBtn('删除', () => {
               confirmingDeleteTagId = t.id
-              editingTagId = ''
-              renderActiveTab()
+              paintSessionTags()
             }, 'secondary')
             delBtn.disabled = orgTagBusy
             controls.append(delBtn)
           }
           item.append(text, controls)
+          items.push(item)
         }
-        wrap.append(item)
       }
     }
 
     if (orgTagMessage) {
       const note = node('p', orgTagMessage, 'spStatusNote' + (orgTagMessageBad ? ' bad' : ''))
       note.setAttribute('role', 'status')
-      wrap.append(note)
+      items.push(note)
     }
-    return wrap
+    arrange(tagsCard, items)
   }
 
   function renderAppearance() {
@@ -1265,9 +1316,9 @@ export function createSettingsPage(ctx) {
       { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将项目与会话放在右侧' }
     ], layout.nav, v => ctx.setDock('nav', v), 'navPosition')
 
-    const sidePosCtrl = segmented('辅助栏位置', [
-      { value: 'left', label: '左侧', icon: 'left', dataDock: 'left', ariaLabel: '将辅助栏放在左侧' },
-      { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将辅助栏放在右侧' }
+    const sidePosCtrl = segmented('并排栏位置', [
+      { value: 'left', label: '左侧', icon: 'left', dataDock: 'left', ariaLabel: '将并排栏放在左侧' },
+      { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将并排栏放在右侧' }
     ], layout.side, v => ctx.setDock('side', v), 'sidePosition')
 
     const tabsSwitch = switcher('显示顶栏页面标签', !!layout.tabs, next => ctx.setTabs(next))
@@ -1311,8 +1362,8 @@ export function createSettingsPage(ctx) {
     if (layout.sideAvailable || !layout.stack) {
       layoutRows.push(row({
         id: 'side-position',
-        title: '辅助栏位置',
-        hint: layout.stack ? '窄屏时，辅助栏在主区下方。' : '并排打开另一应用时，辅助栏停靠的位置。',
+        title: '并排栏位置',
+        hint: layout.stack ? '窄屏时，并排栏在主区下方。' : '并排打开另一应用时，并排栏停靠的位置。',
         control: sidePosCtrl,
         wrap: true
       }))
@@ -1663,6 +1714,23 @@ export function createSettingsPage(ctx) {
     })
   }
 
+  function renderAgentAccess() {
+    if (agentAccessHandle) return
+    unmountHeavyTabs(null)
+    contentEl.replaceChildren()
+    const host = node('div', null, 'spModuleBuiltinHost')
+    contentEl.append(host)
+    agentAccessHandle = mountAgentAccess({
+      container: host,
+      getSnapshot: days => ctx.getAgentAccess(days),
+      setMode: body => ctx.setAgentAccessMode(body),
+      setContainer: body => ctx.setAgentContainerAccess(body),
+      turnOffUnused: body => ctx.turnOffUnusedAgentAccess(body),
+      onChanged: () => ctx.onAgentAccessChanged?.(),
+      openApps: () => selectTab('apps')
+    })
+  }
+
   // Terminal settings are written one after another. A second change waits for its turn instead of being
   // dropped, and the page is drawn again once the last one has settled.
   function changeTerminal(job, problem) {
@@ -1870,6 +1938,7 @@ export function createSettingsPage(ctx) {
     )
   }
 
+  const loopbackSection = createLoopbackSection()
   function renderApps() {
     const snap = ctx.getSnapshot()
     const apps = snap?.applications || []
@@ -1882,7 +1951,17 @@ export function createSettingsPage(ctx) {
       ctx.openLibrary()
     }, 'secondary', null, 'settingsOpenLibrary')
 
-    const headerActions = [openMainBtn]
+    const openAccessBtn = actionBtn('Agent 权限', () => {
+      selectTab('agent-access')
+    }, 'secondary', 'shield', 'settingsOpenAgentAccess')
+
+    const headerActions = [openAccessBtn, openMainBtn]
+    // S-19, R-24. Use the same trusted folder picker and preview as the main window.
+    if (ctx.packable() && snap?.view !== 'diagnostics') {
+      const pack = actionBtn('打包', () => ctx.packFolder(), 'secondary', null, 'settingsPack')
+      pack.disabled = ctx.isBusy()
+      headerActions.push(pack)
+    }
     if (ctx.canInstallBundled()) {
       headerActions.push(actionBtn(snap?.home?.action === 'prepare' ? '打开工作台' : '随附应用', () => {
         ctx.openBundled()
@@ -1894,10 +1973,11 @@ export function createSettingsPage(ctx) {
       }, 'primary', 'plus', 'settingsAddApp'))
     }
 
-    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
+    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用。', headerActions)
 
     paintAppsNotice()
     const blocks = [head, appsNoticeEl]
+    const addresses = loopbackSection()
     const s = ctx.getStorage()
     if (s?.admissionPaused) {
       const note = node('div', null, 'spStorageNote')
@@ -1907,15 +1987,6 @@ export function createSettingsPage(ctx) {
       blocks.push(note)
       for (const b of headerActions.slice(1)) b.disabled = true
     }
-    // S-19, S-23 (R-22, R-24). The mode's mark in words and 「打包」 beside it, as in the main 应用管理.
-    if (ctx.developerState().enabled) {
-      const strip = node('div', null, 'spDevStrip')
-      const packBtn = actionBtn('打包', () => ctx.packFolder(), 'secondary')
-      if (s?.admissionPaused) packBtn.disabled = true
-      strip.append(node('span', '开发者模式', 'modeBadge'), packBtn)
-      blocks.push(strip)
-    }
-
     if (!apps.length) {
       const empty = node('div', null, 'spEmptyState')
       const ic = node('div', null, 'spEmptyIcon')
@@ -1930,8 +2001,8 @@ export function createSettingsPage(ctx) {
         acts
       )
       if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
-      blocks.push(empty, developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
-      contentEl.replaceChildren(...blocks)
+      blocks.push(empty, addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
+      arrange(contentEl, blocks)
       return
     }
 
@@ -2028,12 +2099,12 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }
       : null
-    contentEl.replaceChildren(...blocks)
+    arrange(contentEl, blocks)
     if (activeSearch) {
       const input = contentEl.querySelector('#settingsAppsSearch')
       input?.focus({ preventScroll: true })
@@ -2051,65 +2122,75 @@ export function createSettingsPage(ctx) {
     return [section('接线', body, { desc: '哪款应用用哪款应用的接口。在这里确认过，才能互相调用。' })]
   }
 
-  // S-19, R-22, R-77. The owner's switch for developer mode and per-origin loopback allowlist.
-  function developerSection() {
-    const mode = ctx.developerState()
-    const paused = ctx.isBusy() || !!ctx.getStorage()?.admissionPaused
-    const toggle = node('button', null, 'uiSwitch')
-    toggle.type = 'button'
-    toggle.setAttribute('role', 'switch')
-    toggle.setAttribute('aria-checked', String(mode.enabled))
-    toggle.setAttribute('aria-label', '开发者模式')
-    toggle.append(node('span'))
-    toggle.disabled = paused
-    toggle.onclick = () => ctx.toggleDeveloper()
-    const items = [row({ id: 'developer-mode', title: '开发者模式', hint: ctx.developerHint(), control: toggle })]
-    if (mode.enabled && ctx.loopbackState && ctx.setLoopbackOrigin) {
-      const lb = ctx.loopbackState()
-      const origins = lb?.origins || []
-      const controls = node('div', null, 'spLoopbackBox')
-      const input = node('input', null, 'spLoopbackInput mono')
-      input.type = 'text'
-      input.placeholder = 'http://127.0.0.1:17399'
-      input.setAttribute('aria-label', '本机回环来源')
-      input.disabled = paused
-      const addBtn = actionBtn('允许', async () => {
-        const val = input.value.trim()
-        if (!val) return
-        try {
-          await ctx.setLoopbackOrigin(val, true)
-          input.value = ''
-        } catch (err) {
-          appsNotice = err?.message || '来源格式有误，需为 http(s)://127.0.0.1:端口 或 localhost:端口。'
-          appsNoticeBad = true
-          paintAppsNotice()
-        }
-      }, 'secondary')
-      addBtn.disabled = paused
-      const form = node('div', null, 'spLoopbackForm')
-      form.append(input, addBtn)
-      controls.append(form)
-      if (origins.length) {
-        const list = node('ul', null, 'relations')
-        for (const origin of origins) {
-          const li = node('li', null, 'relation')
-          li.append(node('span', origin, 'mono'))
-          const rm = actionBtn('移除', () => ctx.setLoopbackOrigin(origin, false).catch(() => {}), 'secondary')
-          rm.disabled = paused
-          li.append(rm)
-          list.append(li)
-        }
-        controls.append(list)
-      }
-      items.push(row({
-        id: 'developer-loopback',
-        title: '本机假服务回环来源',
-        hint: '仅本机开发密钥签名的包可访问这里逐个允许的回环地址；不经系统代理，正式发布包一律拒绝。',
-        control: controls,
-        wrap: true
-      }))
+  // R-77, R-81. These addresses are per-profile and apply only to locally packed apps.
+  function createLoopbackSection() {
+    let pending = false, shown = null
+    const controls = node('div', null, 'spLoopbackBox')
+    const input = node('input', null, 'spLoopbackInput mono')
+    input.type = 'text'
+    input.placeholder = 'http://127.0.0.1:80'
+    input.setAttribute('aria-label', '本机地址')
+    const problem = node('p', null, 'warning')
+    problem.setAttribute('role', 'alert')
+    problem.hidden = true
+    function syncDisabled() {
+      const disabled = pending || ctx.isBusy() || !ctx.packable() || !!ctx.getStorage()?.admissionPaused
+      for (const control of controls.querySelectorAll('input,button')) control.disabled = disabled
     }
-    return section('', card(...items))
+    async function update(origin, allowed) {
+      if (pending || addBtn.disabled) return
+      if (!origin) {
+        input.focus()
+        return
+      }
+      problem.hidden = true
+      pending = true
+      syncDisabled()
+      try {
+        await ctx.setLoopbackOrigin(origin, allowed)
+        if (allowed) input.value = ''
+      } catch (err) {
+        problem.textContent = err?.code === 'BAD_INPUT'
+          ? '请填写完整的本机地址和端口，例如 ' + input.placeholder + '。最多允许 32 个地址。'
+          : err?.message || '未能更改本机地址，请核对地址和端口后重试。'
+        problem.hidden = false
+      } finally {
+        pending = false
+        syncDisabled()
+        if (document.activeElement === document.body) input.focus({ preventScroll: true })
+      }
+    }
+    const addBtn = actionBtn('允许', () => update(input.value.trim(), true), 'secondary')
+    input.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBtn.click() }
+    }
+    const form = node('div', null, 'spLoopbackForm')
+    form.append(input, addBtn)
+    controls.append(form, problem)
+    const panel = section('', card(row({
+      id: 'app-loopback', title: '本机地址',
+      hint: '只有本机打包的应用能访问这里逐个允许的地址。移除后，正在发往该地址的请求会取消。',
+      control: controls, wrap: true
+    })))
+    // A-122. Refresh the list around the edit, including while the Host is answering.
+    const list = node('ul', null, 'relations')
+    return () => {
+      const origins = ctx.loopbackState().origins
+      if (shown !== origins) {
+        shown = origins
+        list.replaceChildren(...origins.map(origin => {
+          const li = node('li', null, 'relation')
+          const remove = actionBtn('移除', () => update(origin, false), 'secondary')
+          remove.setAttribute('aria-label', '移除 ' + origin)
+          li.append(node('span', origin, 'mono'), remove)
+          return li
+        }))
+        if (origins.length) controls.append(list)
+        else list.remove()
+      }
+      syncDisabled()
+      return panel
+    }
   }
 
   // R-83..R-86, D-118, D-119. Trusted 「账户」 page grouped by (issuer, clientId).
@@ -2135,6 +2216,7 @@ export function createSettingsPage(ctx) {
     accountsPollTimer = setInterval(async () => {
       if (ctx.isEnded()) { stopAccountsPolling(); return }
       let anyTerminal = false
+      let anyUpdated = false
       for (const loginId of [...accountsActiveLogins.keys()]) {
         try {
           const st = await ctx.pollAccountLogin(loginId)
@@ -2155,6 +2237,8 @@ export function createSettingsPage(ctx) {
               accountsNotice = ctx.message?.(st.errorCode || 'ACCOUNT_LOGIN_FAILED') || '登录未完成，请重试。'
               accountsNoticeBad = true
             }
+          } else if (st.authFlow === 'github_device_code') {
+            anyUpdated = true
           }
         } catch {
           accountsActiveLogins.delete(loginId)
@@ -2162,20 +2246,20 @@ export function createSettingsPage(ctx) {
         }
       }
       if (!accountsActiveLogins.size) stopAccountsPolling()
-      if (anyTerminal) {
+      if (anyTerminal || anyUpdated) {
         await ctx.readAccounts?.().catch(() => {})
         if (isOpen && activeTab === 'accounts') renderAccounts()
       }
     }, 350)
   }
 
-  async function openAccountConsentModal(appKey, slotId) {
+  async function openAccountConsentModal(appKey, slotId, chooseAccount = false) {
     if (accountsBusy || ctx.isEnded()) return
     accountsBusy = true
     accountsNotice = ''
     accountsNoticeBad = false
     try {
-      const preview = await ctx.previewAccountConsent(appKey, slotId)
+      const preview = await ctx.previewAccountConsent(appKey, slotId, chooseAccount)
       const body = []
       if (preview.borrowingExistingLogin) {
         const banner = node('div', null, 'flagNote')
@@ -2190,7 +2274,9 @@ export function createSettingsPage(ctx) {
         banner.append(svgUse('info'), copy)
         body.push(banner)
       } else {
-        body.push(node('p', '确认后将在系统默认浏览器打开身份提供方的登录页面，Longe 仅在登录期间临时监听本机随机回环端口。'))
+        body.push(node('p', chooseAccount
+          ? '在浏览器里选择账户。登录成功后切换，原账户留在本机。取消时保留当前账户。'
+          : '在系统浏览器里选择账户。登录凭据由系统安全存储保管。'))
       }
       const dl = node('dl')
       const rowsData = [
@@ -2207,27 +2293,33 @@ export function createSettingsPage(ctx) {
         dl.append(node('dt', k), node('dd', v, ['身份提供方', '客户端标识', '槽位与目的地', '申请范围', '允许路径', '允许方法'].includes(k) ? 'mono' : ''))
       }
       body.push(dl)
+      if (preview.scopesNotice) {
+        body.push(node('p', preview.scopesNotice, 'note'))
+      }
       if (preview.borrowingExistingLogin && preview.needsBrowserConsent) {
         body.push(node('p', '该应用需要的受众或范围尚未全部同意，确认后将在系统浏览器打开免密增量同意页面。', 'note'))
       }
+      const isDeviceFlow = preview.authFlow === 'github_device_code'
       const confirmText = !preview.borrowingExistingLogin
-        ? '确认并打开浏览器登录'
+        ? (isDeviceFlow ? '确认并获取 GitHub 验证码' : '确认并打开浏览器登录')
         : preview.needsBrowserConsent
-          ? '确认并打开浏览器补充同意'
+          ? (isDeviceFlow ? '确认并获取 GitHub 验证码' : '确认并打开浏览器补充同意')
           : '确认授权使用'
       const cancelBtn = actionBtn('取消', () => ctx.closeModal?.(), 'secondary')
       const okBtn = actionBtn(confirmText, async () => {
         ctx.closeModal?.()
         try {
-          const started = await ctx.connectAccount(appKey, slotId)
+          const started = await ctx.connectAccount(appKey, slotId, chooseAccount)
           if (started.phase === 'completed') {
             accountsNotice = `已授权「${preview.appName}」使用该账户槽位。`
             accountsNoticeBad = false
           } else if (started.loginId) {
             accountsActiveLogins.set(started.loginId, { appKey, slotId })
-            accountsNotice = preview.borrowingExistingLogin
-              ? '已在系统浏览器打开增量同意页面，请在浏览器中完成确认。'
-              : '已在系统浏览器打开登录页面，请在浏览器中完成登录。'
+            accountsNotice = started.authFlow === 'github_device_code'
+              ? `已获取 GitHub 验证码 ${started.userCode || ''}，请在浏览器输入验证码完成授权。`
+              : preview.borrowingExistingLogin
+                ? '已在系统浏览器打开增量同意页面，请在浏览器中完成确认。'
+                : '已在系统浏览器打开登录页面，请在浏览器中完成登录。'
             accountsNoticeBad = false
             ensureAccountsPolling()
           }
@@ -2247,20 +2339,91 @@ export function createSettingsPage(ctx) {
     }
   }
 
-  function confirmSignOutGroup(group) {
-    const label = group.showClientId ? `${group.issuer}（clientId: ${group.clientId}）` : group.issuer
-    const body = [
-      node('p', `确定退出「${label}」的登录状态吗？`),
-      node('p', 'Longe 会先清除本机保存的主刷新令牌与全部派生的受众访问令牌，再通知远端身份提供方吊销；不影响同一身份提供方下的其他客户端标识。')
-    ]
+  // S-81. Only the trusted settings page sees saved account labels. The host validates a saved
+  // refresh credential before it changes selection, leaving the current account intact on failure.
+  function openAccountSelector(group) {
+    const apps = group.apps || []
+    const body = []
+    const list = node('div', null, 'spAccountChoices')
+    for (const saved of group.savedAccounts || []) {
+      const info = node('div', null, 'spAccountAppInfo')
+      info.append(node('b', saved.displayName || saved.subject || '已保存账户'))
+      if (saved.subject && saved.displayName) info.append(node('small', saved.subject))
+      const actions = node('div', null, 'spAppActions')
+      if (saved.current) actions.append(node('span', '当前账户', 'spPill ok'))
+      else {
+        const use = actionBtn('切换', async () => {
+          if (accountsBusy) return
+          accountsBusy = true
+          ctx.closeModal?.()
+          accountsNotice = '正在确认账户…'
+          accountsNoticeBad = false
+          if (isOpen && activeTab === 'accounts') renderAccounts()
+          try {
+            await ctx.connectAccount(apps[0].appKey, apps[0].slotId, false, saved.id)
+            accountsNotice = '已切换账户。'
+          } catch (err) {
+            await ctx.readAccounts?.().catch(() => {})
+            accountsNotice = err?.code === 'ACCOUNT_SIGNIN_REQUIRED'
+              ? '该账户的登录已失效，请重新添加。' : '未能切换账户，请检查网络后重试。'
+            accountsNoticeBad = true
+          } finally {
+            accountsBusy = false
+            if (isOpen && activeTab === 'accounts') renderAccounts()
+          }
+        }, 'primary')
+        use.dataset.accountUse = saved.id
+        use.disabled = !apps.length
+        const remove = actionBtn('移除', () => {
+          ctx.closeModal?.()
+          confirmSignOutGroup(group, saved)
+        }, 'secondary')
+        remove.dataset.accountForget = saved.id
+        actions.append(use, remove)
+      }
+      const entry = node('div', null, 'spAccountAppRow')
+      entry.append(info, actions)
+      list.append(entry)
+    }
+    body.push(list)
+    const add = app => {
+      ctx.closeModal?.()
+      void openAccountConsentModal(app.appKey, app.slotId, true)
+    }
+    const buttons = [actionBtn('取消', () => ctx.closeModal?.(), 'secondary')]
+    if (apps.length === 1) {
+      buttons.push(actionBtn('添加账户', () => add(apps[0]), 'primary', null, 'addSavedAccount'))
+    } else if (apps.length > 1) {
+      body.push(node('p', '添加账户时，选择要授权的应用。', 'note'))
+      const choices = node('div', null, 'spAppActions')
+      for (const app of apps) {
+        const button = actionBtn('添加账户 · ' + app.appName + ' · ' + app.slotId, () => add(app), 'secondary')
+        button.dataset.accountAdd = app.appId + ':' + app.slotId
+        choices.append(button)
+      }
+      body.push(choices)
+    }
+    ctx.modal?.('切换账户', body, buttons)
+  }
+
+  async function confirmSignOutGroup(group, saved = group.savedAccounts?.find(account => account.current)) {
+    const removing = saved && !saved.current
+    const label = [saved?.displayName, saved?.subject].filter(Boolean).join(' · ') || group.issuer
+    const body = [node('p', '将从本机移除「' + label + '」的登录凭据、本地分区缓存和应用授权，不影响其他账户。')]
+    const draftInfo = await ctx.getGitHubDraftCount?.(group.issuer, group.clientId, saved?.id).catch(() => null)
+    if (draftInfo && draftInfo.draftCount > 0) {
+      body.push(node('p', `该账户本地还有 ${draftInfo.draftCount} 份未发出的 GitHub 草稿，退出后将随分区缓存一并清除。`, 'note'))
+    }
     const cancelBtn = actionBtn('取消', () => ctx.closeModal?.(), 'secondary')
-    const okBtn = actionBtn('确认退出登录', async () => {
+    const okBtn = actionBtn(removing ? '确认移除' : '确认退出登录', async () => {
       ctx.closeModal?.()
       try {
-        const res = await ctx.signOutAccount(group.issuer, group.clientId)
+        const res = await ctx.signOutAccount(group.issuer, group.clientId, saved?.id)
         accountsNotice = res.remoteRevoked
-          ? `已退出「${label}」，本机凭据已清除且远端已吊销。`
-          : `已退出「${label}」，本机凭据已清除；远端未能应答吊销请求，远端会话可能仍有效。`
+          ? '已从本机移除「' + label + '」。'
+          : res.revokeUrl
+            ? (res.remoteNote || '已清除本机凭据，GitHub 需手动撤销远端授权。') + ' 授权页：' + res.revokeUrl
+            : (res.remoteNote || '已清除本机凭据，远端未确认退出。')
         accountsNoticeBad = false
       } catch (err) {
         accountsNotice = ctx.message?.(err?.code || 'UNAVAILABLE') || '退出登录失败。'
@@ -2268,7 +2431,7 @@ export function createSettingsPage(ctx) {
       }
       if (isOpen && activeTab === 'accounts') renderAccounts()
     }, 'danger', null, 'confirmAccountSignOut')
-    ctx.modal?.('退出远端账户？', body, [cancelBtn, okBtn])
+    ctx.modal?.(removing ? '移除账户？' : '退出远端账户？', body, [cancelBtn, okBtn])
   }
 
   function renderAccounts() {
@@ -2279,7 +2442,7 @@ export function createSettingsPage(ctx) {
     const refreshBtn = actionBtn('刷新', () => {
       ctx.readAccounts?.().catch(() => {})
     }, 'secondary', 'refresh', 'settingsAccountsRefresh')
-    const head = pageHeader('账户', '统一管理应用声明的远端账户槽位与主凭据。访问令牌仅由宿主代发注入，应用无法读取。', [refreshBtn])
+    const head = pageHeader('账户', '切换账户、管理应用授权。登录凭据由系统安全存储保管。', [refreshBtn])
     const blocks = [head]
 
     if (accountsNotice) {
@@ -2327,6 +2490,13 @@ export function createSettingsPage(ctx) {
       gTitle.append(node('span', g.signedIn ? '已登录' : '未登录', 'spPill ' + (g.signedIn ? 'ok' : '')))
 
       const gActions = node('div', null, 'spAppActions')
+      if (g.savedAccounts?.length) {
+        const select = actionBtn('切换账户', () => openAccountSelector(g), 'secondary')
+        select.dataset.accountSwitch = g.issuer + '|' + g.clientId
+        select.disabled = unavailable || accountsBusy || !state.readable || !state.vaultAvailable ||
+          (state.pendingLogins || []).some(p => p.phase === 'pending' && p.issuer === g.issuer && p.clientId === g.clientId)
+        gActions.append(select)
+      }
       if (g.signedIn) {
         const signOutBtn = actionBtn('退出登录', () => confirmSignOutGroup(g), 'secondary')
         signOutBtn.dataset.accountSignout = g.issuer + '|' + g.clientId
@@ -2370,14 +2540,57 @@ export function createSettingsPage(ctx) {
             p.phase === 'pending' && p.appKey === app.appKey && p.slotId === app.slotId)
           const acts = node('div', null, 'spAppActions')
           if (pendingLogin) {
-            acts.append(node('span', '等待浏览器授权…', 'spAccountWaiting'))
-            const cancelBtn = actionBtn('取消', async () => {
-              await ctx.cancelAccountLogin(pendingLogin.loginId)
-              accountsActiveLogins.delete(pendingLogin.loginId)
-              if (isOpen && activeTab === 'accounts') renderAccounts()
-            }, 'secondary')
-            cancelBtn.dataset.accountCancel = pendingLogin.loginId
-            acts.append(cancelBtn)
+            if (pendingLogin.authFlow === 'github_device_code' && pendingLogin.userCode) {
+              const deviceBox = node('div', null, 'spDeviceFlowBox')
+              deviceBox.dataset.deviceLoginId = pendingLogin.loginId
+              const codeEl = node('code', pendingLogin.userCode, 'spDeviceUserCode mono')
+              codeEl.dataset.deviceUserCode = pendingLogin.userCode
+              const remSec = pendingLogin.expiresAt
+                ? Math.max(0, Math.ceil((Date.parse(pendingLogin.expiresAt) - Date.now()) / 1000))
+                : null
+              const remLabel = remSec !== null
+                ? `剩余 ${Math.floor(remSec / 60)} 分 ${String(remSec % 60).padStart(2, '0')} 秒`
+                : '等待授权…'
+              const metaText = pendingLogin.slowedDown
+                ? `${remLabel} · 已按远端要求放慢轮询（每 ${pendingLogin.intervalSec || 10} 秒）`
+                : remLabel
+              deviceBox.append(codeEl, node('span', metaText, 'spAccountWaiting'))
+              const copyBtn = actionBtn('复制验证码', async () => {
+                try {
+                  await navigator.clipboard?.writeText(pendingLogin.userCode)
+                  accountsNotice = `已复制验证码 ${pendingLogin.userCode}`
+                  accountsNoticeBad = false
+                  if (isOpen && activeTab === 'accounts') renderAccounts()
+                } catch {}
+              }, 'secondary')
+              copyBtn.dataset.deviceCopy = pendingLogin.loginId
+              const openBtn = actionBtn('打开 GitHub 输入验证码', async () => {
+                try {
+                  await ctx.openAccountLoginBrowser?.(pendingLogin.loginId)
+                } catch (err) {
+                  accountsNotice = ctx.message?.(err?.code || 'ACCOUNT_LOGIN_FAILED') || '无法打开系统浏览器。'
+                  accountsNoticeBad = true
+                  if (isOpen && activeTab === 'accounts') renderAccounts()
+                }
+              }, 'primary')
+              openBtn.dataset.deviceOpen = pendingLogin.loginId
+              const cancelBtn = actionBtn('取消', async () => {
+                await ctx.cancelAccountLogin(pendingLogin.loginId)
+                accountsActiveLogins.delete(pendingLogin.loginId)
+                if (isOpen && activeTab === 'accounts') renderAccounts()
+              }, 'secondary')
+              cancelBtn.dataset.accountCancel = pendingLogin.loginId
+              acts.append(deviceBox, copyBtn, openBtn, cancelBtn)
+            } else {
+              acts.append(node('span', '等待浏览器授权…', 'spAccountWaiting'))
+              const cancelBtn = actionBtn('取消', async () => {
+                await ctx.cancelAccountLogin(pendingLogin.loginId)
+                accountsActiveLogins.delete(pendingLogin.loginId)
+                if (isOpen && activeTab === 'accounts') renderAccounts()
+              }, 'secondary')
+              cancelBtn.dataset.accountCancel = pendingLogin.loginId
+              acts.append(cancelBtn)
+            }
           } else {
             if (!app.consented || !g.signedIn || app.needsIncrementalConsent) {
               const btnLabel = !g.signedIn ? '登录并授权'
@@ -3472,18 +3685,10 @@ export function createSettingsPage(ctx) {
       blocks.push(section('宿主服务', card(...svcRows), { desc: '以下宿主服务随本机进程就绪并隔离提供。' }))
     }
 
-    if (!mounted) {
-      contentEl.replaceChildren(...blocks)
-      return
-    }
     // Health checks, a bundled worker starting and a manual runtime refresh can
-    // all finish while the owner is reviewing a frozen snapshot. Detaching it
-    // even briefly would lose keyboard focus, selection and the text scroll.
-    const index = blocks.indexOf(mounted)
-    for (const child of [...contentEl.children]) if (child !== mounted) child.remove()
-    mounted.before(...blocks.slice(0, index))
-    mounted.after(...blocks.slice(index + 1))
-    updateRearview(mounted)
+    // all finish while the owner is reviewing a frozen snapshot, which stays in place.
+    arrange(contentEl, blocks)
+    if (mounted) updateRearview(mounted)
   }
 
   function renderActiveTab(opts = {}) {
@@ -3511,12 +3716,13 @@ export function createSettingsPage(ctx) {
       case 'usage': renderUsage(); break
       case 'terminal': renderTerminal(); break
       case 'shortcuts': renderShortcuts(); break
+      case 'agent-access': renderAgentAccess(); break
       case 'apps': renderApps(); break
       case 'accounts': renderAccounts(); break
       case 'help': renderHelp(opts); break
       case 'about': renderAbout(); break
     }
-    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help') {
+    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help' && activeTab !== 'agent-access') {
       mainEl.scrollTop = prevTop
       if (wireFocus) {
         const box = contentEl.querySelector('.spWirings')
@@ -3655,7 +3861,7 @@ export function createSettingsPage(ctx) {
       return
     }
     if (!isOpen) return
-    if (e.key === 'Escape' && !e.defaultPrevented) {
+    if (e.key === 'Escape' && !e.defaultPrevented && !forInputMethod(e)) {
       if (document.querySelector('dialog[open]:not(.embeddedHelp), :popover-open, .uiPopup')) return
       if (searchQuery) {
         e.preventDefault()
@@ -3702,7 +3908,6 @@ export function createSettingsPage(ctx) {
     },
     sync({ reason = '', resumed = false } = {}) {
       updateNavBadges()
-      syncDeveloperBadge()
       if (!isOpen) return
       if (reason === 'storage') {
         if (resumed) storageMessage = RESUMED
@@ -3730,18 +3935,20 @@ export function createSettingsPage(ctx) {
         syncHelpPractice(helpPracticeBridge())
         return
       }
-      // D-108. A background refresh must not replace an uncommitted numeric edit.
-      if (activeTab === 'general' && document.activeElement?.matches('#advancedSettingsFold input')) return
+      if (activeTab === 'general' && reason === 'sessions') {
+        paintSessionTags()
+        return
+      }
       if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts'].includes(activeTab)) {
         renderActiveTab()
       } else if (reason === 'layout' && activeTab === 'appearance') {
         renderActiveTab()
       } else if (reason === 'rail' && activeTab === 'general') {
         renderActiveTab()
-      } else if (reason === 'sessions' && activeTab === 'general') {
-        if (!contentEl.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') renderActiveTab()
       } else if (reason === 'state' && ['apps', 'accounts', 'about'].includes(activeTab)) {
         renderActiveTab()
+      } else if (reason === 'state' && activeTab === 'agent-access') {
+        agentAccessHandle?.reload?.()
       } else if (reason === 'accounts' && activeTab === 'accounts') {
         renderActiveTab()
       }

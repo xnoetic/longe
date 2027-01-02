@@ -5,7 +5,7 @@ import { root } from './client.mjs'
 import { pack } from './local.mjs'
 
 // Host S-49 to S-53, workbench S-85 to S-88 (D-101). Synthetic samples in a fresh temp folder, never installed.
-// Signing needs developer mode, like lg pack (R-24).
+// Signed with the same key as lg pack (R-24).
 
 // A stand-in for a local Agent program. It answers here: no account, no network. What it was given is kept
 // beside it, and a file named <program>.mode sets how its next start goes:

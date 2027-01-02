@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M15 #339 Part 1, M15-11 / M15-12 / M15-14, Shiye S-23..S-25, R-16..R-18, A-49..A-53.
@@ -44,15 +45,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 async function createLoopbackModel(t) {
   const plan = { nextTools: null, reply: '已完成。' }
@@ -155,7 +147,7 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)
@@ -241,13 +233,26 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   await press(page, shFrame.locator('#saveBtn'))
   await shFrame.locator('#status').getByText('已保存').waitFor()
 
-  // Click 「整理成书稿」 -> creates independent manuscript copy!
+  // D-130 / R-4, R-16. Copying a locked notebook must not make its contents public.
+  await press(page, shFrame.locator('#bookSensitivityBtn'))
+  await shFrame.locator('#bookSensitivityBtn[aria-pressed="true"]').waitFor()
   await press(page, shFrame.locator('#copyBookToManuscriptBtn'))
   await shFrame.locator('#msIdTag').waitFor({ state: 'visible' })
   const msId = (await shFrame.locator('#msIdTag').innerText()).trim()
   assert.ok(msId.startsWith('ms_'))
   const vol1Id = (await shFrame.locator('#volumeIdTag').innerText()).trim()
   assert.ok(vol1Id.startsWith('vol_'))
+  const manuscriptLock = shFrame.locator('#msSensitivityBtn')
+  assert.equal(readDiskJson(msId + '.json').sensitivity, 'secret')
+  assert.equal(await manuscriptLock.getAttribute('aria-pressed'), 'true')
+  await press(page, shFrame.locator('#tabBooks'))
+  await shFrame.locator('#bookSensitivityBtn[aria-pressed="true"]').waitFor()
+  await press(page, shFrame.locator('#tabManuscripts'))
+  await shFrame.locator('#volumeIdTag').waitFor()
+  assert.equal(await manuscriptLock.getAttribute('aria-pressed'), 'true')
+  await press(page, manuscriptLock)
+  await shFrame.locator('#msSensitivityBtn[aria-pressed="false"]').waitFor()
+  assert.equal(readDiskJson(bookId + '.json').sensitivity, 'secret', 'unlocking the copy leaves the source locked')
 
   // Verify provenance-by-operation notice & zero-network/zero-model guard notice are visible!
   await shFrame.locator('#provenanceNotice').getByText('来源按操作记').waitFor()
@@ -277,7 +282,7 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   // 2. Open Workbench, wire loopback model, authorize READ & WRITE on the manuscript `msId`.
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   const desk = appFrame(page)
@@ -322,6 +327,28 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
     }
     assert.fail('Turn did not settle for: ' + text)
   }
+
+  // D-130, R-67. Exercise the actual Host / worker boundary before any manual grant.
+  const app = 'ai.longe.shiye'
+  const scope = { app, containerId: msId }
+  mockModel.plan.nextTools = [
+    { name: 'list_app_containers', args: { app } },
+    { name: 'read_app_container', args: scope },
+    { name: 'search_app_container', args: { ...scope, query: '春山' } },
+    { name: 'read_app_item', args: { ...scope, itemId: vol1Id, start: 0, end: 12 } }
+  ]
+  let bundled = []
+  mockModel.plan.reply = messages => {
+    bundled = messages.map(m => JSON.parse(m.content))
+    return '春山出现在第一卷。'
+  }
+  await sendMessage('我在拾页写的山居新编里哪一卷提到了春山？')
+  assert.equal(bundled.length, 4)
+  assert.ok(bundled[0].containers.some(c => c.id === msId))
+  assert.ok(bundled[1].items.some(i => i.id === vol1Id))
+  assert.ok(bundled[2].hits.some(h => h.itemId === vol1Id))
+  assert.equal(bundled[3].itemId, vol1Id)
+  assert.match(bundled[3].body, /春山/)
 
   // Grant read-only on manuscript to fetch volume digest via Agent.
   await press(page, desk.locator('#add'))
@@ -396,10 +423,10 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   await card2.locator('.rwState-applied').waitFor()
 
   // 5. Switch back to Shiye -> verify live provenance badges, 1-char user edit -> model_edited, split -> both non-human, merge -> non-human!
-  await page.locator('#openApps').click().catch(() => {})
+  await page.locator('#barBrand').click().catch(() => {})
   const shOpenBtn = page.locator(`#list article[data-key="${shiyeKey}"]`).getByRole('button', { name: '打开', exact: true })
   if (await shOpenBtn.isVisible().catch(() => false)) await shOpenBtn.click()
-  else await page.locator('#navApps button', { hasText: '拾页笔记' }).first().click()
+  else await page.locator('#navApps button', { hasText: '笔记' }).first().click()
   const shFrame2 = appFrame(page)
   await shFrame2.locator('#paragraphList .paraCard').nth(2).waitFor({ timeout: 15000 })
 

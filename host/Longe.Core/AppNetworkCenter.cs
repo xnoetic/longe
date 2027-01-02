@@ -1,9 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Longe.Core;
 
-// R-77..R-81. Application proxied network requests, developer-mode loopback allowlist,
+// R-77..R-81. Application proxied network requests, per-profile loopback allowlist,
 // per-app rate limiting, in-flight lifecycle/generation cancellation, and sanitized diagnostics.
 public sealed partial class ApplicationCenter
 {
@@ -41,37 +42,44 @@ public sealed partial class ApplicationCenter
         Volatile.Write(ref loopbackOrigins, AppNetworkLoopbackStore.Read(home));
     }
 
+    private readonly SemaphoreSlim loopbackGate = new(1,1);
+
     private string[] CurrentLoopbackOrigins() => Volatile.Read(ref loopbackOrigins);
 
-    /// <summary>R-77. Current developer-mode loopback origin allowlist.</summary>
+    /// <summary>R-77. Current per-profile loopback origin allowlist.</summary>
     public LoopbackAllowlistView LoopbackOriginsState()
     {
         if (unavailable) throw new HostError("READ_ONLY");
-        return new LoopbackAllowlistView(Facts().Mode, CurrentLoopbackOrigins());
+        return new LoopbackAllowlistView(CurrentLoopbackOrigins());
     }
 
     /// <summary>R-77. Trusted UI only. Adds or removes one exact loopback origin.
-    /// Adding requires developer mode on; removing cancels any in-flight requests to that origin.</summary>
+    /// Removing an origin cancels any in-flight requests to that origin.</summary>
     public async Task<LoopbackAllowlistView> SetLoopbackOriginAsync(LoopbackAllowlistChange input)
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
         if (input == null || !AppNetworkPolicy.IsLoopbackOrigin(input.Origin))
             throw new HostError("BAD_INPUT", 400);
         storage?.Require(StorageWork.Change);
-        await modeGate.WaitAsync().ConfigureAwait(false);
+        string[] updated;
+        List<Task> cancellations = [];
+        await loopbackGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var devOn = Facts().Mode;
-            if (input.Allowed && !devOn) throw new HostError("DENIED", 403);
             var existing = CurrentLoopbackOrigins().ToHashSet(StringComparer.Ordinal);
             if (input.Allowed) existing.Add(input.Origin);
             else existing.Remove(input.Origin);
-            var updated = AppNetworkLoopbackStore.Write(home, existing, storage);
-            Volatile.Write(ref loopbackOrigins, updated);
-            if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin);
-            return new LoopbackAllowlistView(devOn, updated);
+            updated = AppNetworkLoopbackStore.Write(home, existing, storage);
+            lock (networkGate)
+            {
+                Volatile.Write(ref loopbackOrigins, updated);
+                if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin, cancellations);
+            }
         }
-        finally { modeGate.Release(); }
+        finally { loopbackGate.Release(); }
+        // CancelAsync marks each token before a new grant can arrive. Callbacks may reenter the host.
+        await Task.WhenAll(cancellations).ConfigureAwait(false);
+        return new LoopbackAllowlistView(updated);
     }
 
     /// <summary>R-6. Recent sanitized network diagnostics for <c>lg why request</c>.</summary>
@@ -124,28 +132,18 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    private void CancelNetworkFlightsByOrigin(string origin)
+    // R-81. Called with networkGate held, in the same update as the allowlist change.
+    private void CancelNetworkFlightsByOrigin(string origin, List<Task> cancellations)
     {
-        List<CancellationTokenSource> toCancel = [];
-        lock (networkGate)
+        foreach (var (key, list) in networkFlights.ToArray())
         {
-            foreach (var (key, list) in networkFlights.ToArray())
+            for (var i = list.Count - 1; i >= 0; i--)
             {
-                for (var i = list.Count - 1; i >= 0; i--)
-                {
-                    if (string.Equals(list[i].Origin, origin, StringComparison.Ordinal))
-                    {
-                        toCancel.Add(list[i].Cts);
-                        list.RemoveAt(i);
-                    }
-                }
-                if (list.Count == 0) networkFlights.Remove(key);
+                if (list[i].Origin != origin) continue;
+                cancellations.Add(list[i].Cts.CancelAsync());
+                list.RemoveAt(i);
             }
-        }
-        foreach (var cts in toCancel)
-        {
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
+            if (list.Count == 0) networkFlights.Remove(key);
         }
     }
 
@@ -196,11 +194,20 @@ public sealed partial class ApplicationCenter
         var appId = slot.Label.Identity.Split('@')[0];
         var appName = slot.Label.Name;
 
-        // Validate structured query & optional body content-type before admitting.
+        // Validate structured query, controlled If-None-Match, & optional body content-type before admitting.
+        string method = input.Method ?? "GET";
         if (!AppNetworkPolicy.TryBuildQueryString(input.Query, out var encodedQuery))
         {
-            RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, input.Method,
+            RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
                 "BAD_INPUT", "none", "invalid_query");
+            throw new HostError("BAD_INPUT", 400);
+        }
+
+        // R-114: Controlled If-None-Match (GET/HEAD only, strict RFC 9110 ETag, zero CRLF/control/space).
+        if (!AppNetworkPolicy.AdmitIfNoneMatch(method, input.IfNoneMatch))
+        {
+            RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
+                "BAD_INPUT", "none", "invalid_if_none_match");
             throw new HostError("BAD_INPUT", 400);
         }
 
@@ -208,9 +215,9 @@ public sealed partial class ApplicationCenter
         byte[]? bodyBytes = null;
         if (input.Body != null)
         {
-            if (input.Method is "GET" or "HEAD")
+            if (method is "GET" or "HEAD")
             {
-                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, input.Method,
+                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
                     "BAD_INPUT", "none", "body_not_allowed_for_method");
                 throw new HostError("BAD_INPUT", 400);
             }
@@ -219,7 +226,7 @@ public sealed partial class ApplicationCenter
                 : AppNetworkPolicy.NormalizeMediaType(input.ContentType);
             if (normalizedReqType is not ("application/json" or "text/plain"))
             {
-                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, input.Method,
+                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
                     "BAD_INPUT", "none", "unsupported_request_content_type");
                 throw new HostError("BAD_INPUT", 400);
             }
@@ -233,9 +240,9 @@ public sealed partial class ApplicationCenter
         NetworkFlight flight;
         CancellationTokenSource linkedCts;
         string rawPath = input.Path;
-        string method = input.Method ?? "GET";
         AccountTriple? authTriple = null;
         PersistedAccountConsent? authConsent = null;
+        bool isGitHubApiDest = false;
 
         await slot.Gate.WaitAsync(callerToken).ConfigureAwait(false);
         try
@@ -287,7 +294,6 @@ public sealed partial class ApplicationCenter
                 input.Generation,
                 IsWorker: false,
                 IsTrial: false,
-                hostFacts.Mode,
                 lease.Signer,
                 hostFacts.LoopbackOrigins,
                 lease.Network,
@@ -306,6 +312,61 @@ public sealed partial class ApplicationCenter
                 throw new HostError(verdict.Code, StatusForNetworkError(verdict.Code));
             }
             dest = admitted;
+            isGitHubApiDest = WellKnownAccountProviders.IsBuiltInApiOrigin(dest.Origin) ||
+                              ResolveBuiltInProviderByApiOrigin(dest.Origin) != null;
+
+            // R-114: a page may only read GitHub. The one non-GET shape it gets is a declared read-only query on
+            // /graphql; every REST write has to go through the Host action channel with its own confirmation.
+            if (isGitHubApiDest && method is not ("GET" or "HEAD") &&
+                !string.Equals(rawPath, "/graphql", StringComparison.Ordinal))
+            {
+                RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                    "NETWORK_CONFIRMATION_REQUIRED", "none", "github_page_write_forbidden");
+                throw new HostError("NETWORK_CONFIRMATION_REQUIRED", 403);
+            }
+
+            // R-114: Manifest read-only GraphQL query registry enforcement.
+            // Any request supplying queryId/variables OR posting to a destination with declared GraphQL queries
+            // on /graphql MUST resolve a declared SingleQuery by queryId and assemble the JSON body in Host.
+            var hasDeclaredQueries = dest.Queries is { Length: > 0 };
+            var isGraphQlCall = input.QueryId != null || input.Variables != null ||
+                                ((hasDeclaredQueries || isGitHubApiDest) && string.Equals(method, "POST", StringComparison.Ordinal) &&
+                                 string.Equals(rawPath, "/graphql", StringComparison.Ordinal));
+            if (isGraphQlCall)
+            {
+                if (!hasDeclaredQueries ||
+                    !string.Equals(method, "POST", StringComparison.Ordinal) ||
+                    !string.Equals(rawPath, "/graphql", StringComparison.Ordinal) ||
+                    input.Body != null ||
+                    string.IsNullOrEmpty(input.QueryId))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "GRAPHQL_QUERY_UNDECLARED", "none", "graphql_query_required_or_raw_body_forbidden");
+                    throw new HostError("GRAPHQL_QUERY_UNDECLARED", 400);
+                }
+                if (input.Variables is { } vars && vars.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null or JsonValueKind.Undefined))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "BAD_INPUT", "none", "graphql_variables_not_object");
+                    throw new HostError("BAD_INPUT", 400);
+                }
+                var declaredKinds = dest.Queries!.Select(q => (q.Id, GraphQlPolicy.ClassifyDocument(q.Document))).ToArray();
+                if (!GraphQlPolicy.AdmitRuntimeRequest(declaredKinds, input.QueryId, hasRawQueryText: false, hasRawPostBody: input.Body != null))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "GRAPHQL_QUERY_UNDECLARED", "none", "graphql_query_id_not_declared");
+                    throw new HostError("GRAPHQL_QUERY_UNDECLARED", 400);
+                }
+                var matchedQuery = dest.Queries!.First(q => string.Equals(q.Id, input.QueryId, StringComparison.Ordinal));
+                bodyBytes = BuildGraphQlBody(matchedQuery.Document, input.Variables);
+                bodyContentType = "application/json";
+                if (bodyBytes.Length > NetworkCaps.MaxRequestBytes)
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "NETWORK_REQUEST_TOO_LARGE", "none", "graphql_body_too_large");
+                    throw new HostError("NETWORK_REQUEST_TOO_LARGE", 413);
+                }
+            }
 
             // R-85: When `account` slot is specified, verify consent, audience==dest.origin, and slot path/method subset BEFORE rate-limit/send.
             if (!string.IsNullOrEmpty(input.Account))
@@ -327,20 +388,26 @@ public sealed partial class ApplicationCenter
             }
 
             // Reserve rate-limit slot and register in-flight request bound to exact (key, generation, lease.Stopping).
-            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, lease.Stopping);
-            flight = new NetworkFlight(lease.Info.Generation, dest.Origin, linkedCts);
             lock (networkGate)
             {
+                // R-81. A revoke either sees this flight or has already removed its origin.
+                if (AppNetworkPolicy.IsLoopbackOrigin(dest.Origin) && !CurrentLoopbackOrigins().Contains(dest.Origin))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "NETWORK_CANCELLED", "none", "origin_revoked");
+                    throw new HostError("NETWORK_CANCELLED", 409);
+                }
                 var q = networkRates[input.Key];
                 var cutoff = now - TimeSpan.FromMinutes(1);
                 while (q.Count > 0 && q.Peek() <= cutoff) q.Dequeue();
                 if (q.Count >= NetworkCaps.MaxRequestsPerMinute)
                 {
-                    linkedCts.Dispose();
                     RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
                         "NETWORK_RATE_LIMITED", "none", "rate_limit_exceeded");
                     throw new HostError("NETWORK_RATE_LIMITED", 429);
                 }
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, lease.Stopping);
+                flight = new NetworkFlight(lease.Info.Generation, dest.Origin, linkedCts);
                 q.Enqueue(now);
                 if (!networkFlights.TryGetValue(input.Key, out var list))
                 {
@@ -373,16 +440,19 @@ public sealed partial class ApplicationCenter
                     throw new HostError(code, StatusForNetworkError(code));
                 }
 
+                RequireCurrentConsent(consent);
                 var currentToken = acquired.AccessToken;
                 sent = await client.SendAsync(
                     dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
                     NetworkCaps, NetworkTimeout, linkedCts.Token,
                     authorizationBearer: currentToken,
                     echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, currentToken, body, rawHeaders),
-                    intercept401ForRefresh: true)
+                    intercept401ForRefresh: true,
+                    ifNoneMatch: input.IfNoneMatch,
+                    isGitHubApiDestination: isGitHubApiDest)
                     .ConfigureAwait(false);
 
-                // R-86: On business 401, perform one single-flight refresh and distinguish invalid_target/invalid_scope/invalid_grant/networkError!
+                // R-86, R-113: On business 401, perform one single-flight refresh and distinguish invalid_target/invalid_scope/invalid_grant/networkError!
                 if (sent.Response.Status == 401)
                 {
                     var refreshed = await exchange.AcquireAccessTokenAsync(
@@ -397,12 +467,15 @@ public sealed partial class ApplicationCenter
                         throw new HostError(code, StatusForNetworkError(code));
                     }
 
+                    RequireCurrentConsent(consent);
                     var retryToken = refreshed.AccessToken;
                     sent = await client.SendAsync(
                         dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
                         NetworkCaps, NetworkTimeout, linkedCts.Token,
                         authorizationBearer: retryToken,
-                        echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, retryToken, body, rawHeaders))
+                        echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, retryToken, body, rawHeaders),
+                        ifNoneMatch: input.IfNoneMatch,
+                        isGitHubApiDestination: isGitHubApiDest)
                         .ConfigureAwait(false);
                 }
             }
@@ -410,9 +483,12 @@ public sealed partial class ApplicationCenter
             {
                 sent = await client.SendAsync(
                     dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
-                    NetworkCaps, NetworkTimeout, linkedCts.Token).ConfigureAwait(false);
+                    NetworkCaps, NetworkTimeout, linkedCts.Token,
+                    ifNoneMatch: input.IfNoneMatch,
+                    isGitHubApiDestination: isGitHubApiDest).ConfigureAwait(false);
             }
 
+            if (authConsent != null) RequireCurrentConsent(authConsent);
             // R-81: re-verify app is still active on the EXACT same generation and flight wasn't cancelled before delivering!
             if (IsUnavailable || linkedCts.IsCancellationRequested || !StillLiveForDelivery(input.Key, slot, input.Generation, dest.Origin))
             {
@@ -456,7 +532,7 @@ public sealed partial class ApplicationCenter
             if (AppNetworkPolicy.IsLoopbackOrigin(origin))
             {
                 var f = Facts();
-                if (!f.Mode || lease.Signer != Signer.Local || !f.LoopbackOrigins.Contains(origin))
+                if (lease.Signer != Signer.Local || !f.LoopbackOrigins.Contains(origin))
                     return false;
             }
             return true;
@@ -467,22 +543,41 @@ public sealed partial class ApplicationCenter
         }
     }
 
+    private static byte[] BuildGraphQlBody(string document, JsonElement? variables)
+    {
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("query", document);
+            if (variables is { ValueKind: JsonValueKind.Object } obj)
+            {
+                writer.WritePropertyName("variables");
+                obj.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        return ms.ToArray();
+    }
+
     private static int StatusForNetworkError(string code) => code switch
     {
         "DENIED" => 403,
         "NETWORK_DESTINATION_UNDECLARED" or "NETWORK_PATH_REFUSED" or "NETWORK_METHOD_REFUSED"
             or "NETWORK_CONFIRMATION_REQUIRED" or "NETWORK_ADDRESS_REFUSED"
             or "ACCOUNT_SLOT_UNDECLARED" or "ACCOUNT_AUDIENCE_MISMATCH"
-            or "ACCOUNT_CONSENT_REQUIRED" => 403,
+            or "ACCOUNT_CONSENT_REQUIRED" or "ACCOUNT_PROVIDER_APP_FORBIDDEN"
+            or "GITHUB_CONFIRMATION_REQUIRED" => 403,
         "ACCOUNT_SIGNIN_REQUIRED" => 401,
         "NETWORK_REQUEST_TOO_LARGE" => 413,
         "NETWORK_RATE_LIMITED" => 429,
         "NETWORK_TIMEOUT" => 504,
-        "NETWORK_CANCELLED" => 409,
+        "NETWORK_CANCELLED" or "GITHUB_CONFIRMATION_INVALID" or "GITHUB_CACHE_ERASING" => 409,
         "NETWORK_REDIRECT_REFUSED" or "NETWORK_CONTENT_TYPE_REFUSED" or "NETWORK_RESPONSE_TOO_LARGE"
             or "NETWORK_CERT_INVALID" or "NETWORK_PROXY_FAILED" or "NETWORK_UNREACHABLE"
-            or "ACCOUNT_TOKEN_ECHO_REFUSED" or "ACCOUNT_DISCOVERY_INVALID" or "ACCOUNT_LOGIN_FAILED" => 502,
-        "ACCOUNT_VAULT_UNAVAILABLE" => 503,
+            or "ACCOUNT_TOKEN_ECHO_REFUSED" or "ACCOUNT_DISCOVERY_INVALID" or "ACCOUNT_LOGIN_FAILED"
+            or "GITHUB_WRITE_OUTCOME_UNKNOWN" => 502,
+        "ACCOUNT_VAULT_UNAVAILABLE" or "GITHUB_APP_UNCONFIGURED" => 503,
         _ => 400
     };
 }

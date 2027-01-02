@@ -177,6 +177,25 @@ public sealed class AgUiSubagentProgressTests
     }
 
     [Fact]
+    public void R71_SameApprovalIdInAnotherThreadOrRunSurvivesAndLatePlainProgressIsIgnored()
+    {
+        var tracker = new AgUiSubagentProgressTracker();
+        var waiting = new AgUiSubagentEvent("A", "run1", "child", AgUiSubagentStatus.NeedsYou, 1, ApprovalId: "approval-1");
+        Assert.True(tracker.Apply(waiting).Accepted);
+        tracker.CascadeParentStop("A", "run1");
+        Assert.True(tracker.Apply(waiting with { ThreadId = "B" }).Accepted);
+        Assert.Empty(tracker.GetThreadView("B").VoidedApprovalIds);
+        Assert.Equal(["approval-1"], tracker.GetThreadView("B").ActiveApprovalIds);
+        Assert.True(tracker.Apply(waiting with { RunId = "run2" }).Accepted);
+        Assert.False(tracker.Apply(waiting with { SubagentRunId = null, EventSeq = 2, ApprovalId = null }).Accepted);
+        Assert.Empty(tracker.GetThreadView("A").UnattributedPlainProgress);
+        var hidden = waiting with { ThreadId = "C", CallerAuthorizedForSubthread = false, AgentName = "保密成员" };
+        Assert.True(tracker.Apply(hidden).Accepted);
+        Assert.Empty(tracker.GetThreadView("C").ActiveApprovalIds);
+        Assert.DoesNotContain("approval-1", tracker.BuildActivitySnapshotJson("C", "run1"));
+    }
+
+    [Fact]
     public void MissingSubagentIdOrUnsupportedServer_FallsBackToPlainProgressWithoutGuessing()
     {
         var tracker = new AgUiSubagentProgressTracker();
