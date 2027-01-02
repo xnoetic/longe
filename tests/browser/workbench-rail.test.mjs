@@ -18,7 +18,7 @@ import {
 } from './workbench-harness.mjs'
 import { solarTerm } from '../../web/season.js'
 
-// D-29 / S-1. The calendar uses local dates. No network or system clock edits.
+// D-29, D-146 / S-1. The calendar uses local dates. No network or system clock edits.
 // The reference days are from https://www.hko.gov.hk/en/gts/time/calendar/text/files/T2026e.txt
 test('D-29 / local term boundaries, including spring rain and the previous winter solstice',()=>{
   const starts=[5,20,4,18,5,20,5,20,5,21,5,21,7,23,7,23,7,23,8,23,7,22,7,22]
@@ -30,10 +30,47 @@ test('D-29 / local term boundaries, including spring rain and the previous winte
   assert.equal(solarTerm(new Date(2027,0,1)).dates,'2026.12.22 – 2027.01.04')
   assert.equal(solarTerm(new Date(2026,1,18)).name,'雨水')
   assert.equal(solarTerm(new Date(2024,1,29)).name,'雨水')
+  // D-146. Between-terms progress, day counts, next term and 72-pentad metadata.
+  const startDay=solarTerm(new Date(2026,11,22))
+  assert.equal(startDay.offset,0)
+  assert.equal(startDay.dayOfTerm,1)
+  assert.equal(startDay.daysLeft,14)
+  assert.equal(startDay.progress,0)
+  assert.equal(startDay.nextName,'小寒')
+  assert.equal(startDay.pentadLabel,'初候')
+  assert.equal(startDay.pentadName,'蚯蚓结')
+  const midTerm=solarTerm(new Date(2027,0,2))
+  assert.equal(midTerm.name,'冬至')
+  assert.equal(midTerm.nextName,'小寒')
+  assert.equal(midTerm.startShort,'12.22')
+  assert.equal(midTerm.nextShort,'01.05')
+  assert.equal(midTerm.totalDays,14)
+  assert.equal(midTerm.offset,11)
+  assert.equal(midTerm.dayOfTerm,12)
+  assert.equal(midTerm.daysLeft,3)
+  assert.ok(Math.abs(midTerm.progress-11/14)<1e-9)
+  assert.equal(midTerm.pentadLabel,'三候')
+  assert.equal(midTerm.pentadName,'水泉动')
+  assert.equal(midTerm.dateShort,'01.02')
+  const lastDay=solarTerm(new Date(2027,0,4))
+  assert.equal(lastDay.dayOfTerm,14)
+  assert.equal(lastDay.daysLeft,1)
+  const nextStart=solarTerm(new Date(2027,0,5))
+  assert.equal(nextStart.name,'小寒')
+  assert.equal(nextStart.offset,0)
+  assert.equal(nextStart.progress,0)
+  // Invariant across an entire calendar year: valid offsets, complementary counts, bounded progress.
+  for (let d=0;d<365;d++) {
+    const t=solarTerm(new Date(2027,0,1+d))
+    assert.ok(t.totalDays>=14 && t.totalDays<=16)
+    assert.ok(t.offset>=0 && t.offset<t.totalDays)
+    assert.equal(t.dayOfTerm+t.daysLeft,t.totalDays+1)
+    assert.ok(t.progress>=0 && t.progress<1)
+  }
 })
 
 test('D-29 / the seasons yield to work and navigation keeps the same signed document',
-  {timeout:90000},async t=>{
+  {timeout:150000},async t=>{
   // The prints below are compared byte for byte. On a GPU canvas the same strokes can round
   // differently, depending on where Chrome cuts them into submissions. A CPU canvas has one result.
   const {launch,errors,outside}=await entry(t,{},['--disable-accelerated-2d-canvas'])
@@ -172,6 +209,8 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   const spot=(degrees,reach=.42)=>[disc.x+disc.width*reach*Math.sin(degrees*Math.PI/180),
     disc.y-disc.width*reach*Math.cos(degrees*Math.PI/180)]
   await trigger.click()
+  // D-146. The disc glides in from the corner. Its rim is not at its resting place in the first frames.
+  await wheel.evaluate(el=>Promise.allSettled(el.getAnimations().map(a=>a.finished)))
   await page.mouse.move(...spot(60))
   await page.mouse.down()
   for(let at=55;at>=-30;at-=5) await page.mouse.move(...spot(at))
@@ -208,6 +247,116 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await date(2026,4,5),'清明')
   await dial.waitFor({state:'hidden'})
   assert.equal(await trigger.textContent(),'清明')
+  // D-146. Mid-term date shows between-terms micro progress on #termTop and curved sundial timeline on the dial.
+  assert.equal(await date(2027,1,2),'冬至')
+  assert.equal(await trigger.evaluate(el=>el.style.getPropertyValue('--term-progress')),'78.6%')
+  assert.match(await trigger.getAttribute('title'),/距小寒 3 天/)
+  await trigger.click()
+  await page.locator('#layout[data-term="冬至"]').waitFor()
+  const midRingAngle=await page.locator('#termRing').evaluate(el=>el.style.transform)
+  const angleMatch=/rotate\((-?\d+(?:\.\d+)?)deg\)/.exec(midRingAngle)
+  assert.ok(angleMatch && Math.abs(Number(angleMatch[1])-(-(23+11/14)*15))<0.1,midRingAngle)
+  assert.equal(await page.locator('#dialArc .arcFill').count(),1)
+  assert.equal(await page.locator('#dialArc .arcGnomon').count(),1)
+  assert.equal(await page.locator('#dialArc .arcTodayLabel').textContent(),'今 01.02')
+  assert.equal(await page.locator('#dialProgress').textContent(),'第 12/14 天 · 距小寒 3 天')
+  assert.equal(await page.locator('#dialBackToday').isVisible(),false)
+  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+  await shot(page,'season-today-timeline')
+  // The lettering keeps its size while the disc shrinks with the window. No line may cross the arc,
+  // on today, while pointing at the day with the longest pentad, or on a preview.
+  const crossings=()=>page.evaluate(()=>{
+    const dots=[...document.querySelectorAll('#dialArc .arcHit')].map(el=>el.getBoundingClientRect())
+      .map(b=>[b.x+b.width/2,b.y+b.height/2])
+    return ['#dialDates','#dialProgress','#dialBackToday'].filter(id=>{
+      const range=document.createRange()
+      range.selectNodeContents(document.querySelector(id))
+      const box=range.getBoundingClientRect()
+      return box.width && dots.some(([x,y])=>x>box.left-1 && x<box.right+1 && y>box.top && y<box.bottom)
+    })
+  })
+  await page.keyboard.press('Escape')
+  await date(2026,11,29)
+  for (const [width,height] of [[1536,960],[1536,560],[1536,420],[1536,360]]) {
+    await page.setViewportSize({width,height})
+    await trigger.click()
+    assert.deepEqual(await crossings(),[],'today '+height)
+    await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+    await page.locator('#dialArc .arcHit').nth(8).hover()
+    assert.equal(await page.locator('#dialDates').textContent(),'11.30 · 二候 天气上升地气下降')
+    assert.equal(await page.locator('#dialProgress').textContent(),'第 9/15 天')
+    assert.deepEqual(await crossings(),[],'pointing '+height)
+    await page.mouse.move(5,height-5)
+    assert.equal(await page.locator('#dialDates').textContent(),'2026.11.22 – 12.06')
+    await page.keyboard.press('ArrowRight')
+    assert.deepEqual(await crossings(),[],'preview '+height)
+    await page.keyboard.press('Escape')
+    await dial.waitFor({state:'hidden'})
+  }
+  await page.setViewportSize({width:1536,height:960})
+  // Following the system is the one way the theme can change under an open dial.
+  await page.locator('#arrange').click()
+  await page.locator('#themeSystem').click()
+  await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
+  await date(2027,1,2)
+  await trigger.click()
+  await page.locator('#layout[data-term="冬至"]').waitFor()
+  // Clicking the next-term label on the curved arc advances to 小寒 and reveals the return-to-today chip.
+  await page.locator('#dialArc .arcEndLabel.arcInteractive').click()
+  await page.locator('#layout[data-term="小寒"]').waitFor()
+  assert.equal(await page.locator('#dialName').textContent(),'小寒')
+  assert.equal(await page.locator('#dialArc .arcFill').count(),0)
+  assert.equal(await page.locator('#dialBackToday').isVisible(),true)
+  assert.equal(await page.locator('#dialBackToday').textContent(),'回今日 · 冬至')
+  // A previewed term is shown from its first day, so its first pentad carries the first rank.
+  assert.equal(await page.locator('#dialPentad').textContent(),'初候雁北乡')
+  await page.locator('#dialBackToday').click()
+  await page.locator('#layout[data-term="冬至"]').waitFor()
+  assert.equal(await page.locator('#dialArc .arcFill').count(),1)
+  assert.equal(await page.locator('#dialBackToday').isVisible(),false)
+  // The button hides under the focus it held. The dial keeps the keys.
+  assert.equal(await wheel.evaluate(el=>el===document.activeElement),true)
+  await page.keyboard.press('ArrowRight')
+  await page.locator('#layout[data-term="小寒"]').waitFor()
+  // A new day or a new theme inside the same term leaves the dial open on the previewed term.
+  const view=await picture(horizon)
+  assert.equal(await date(2027,1,3),'冬至')
+  assert.equal(await dial.evaluate(el=>el.open),true)
+  assert.equal(await page.locator('#dialName').textContent(),'小寒')
+  await page.emulateMedia({colorScheme:'dark'})
+  await page.locator('#layout.dark').waitFor()
+  assert.equal(await page.locator('#layout').getAttribute('data-term'),'小寒')
+  assert.equal(await page.locator('#dialName').textContent(),'小寒')
+  assert.notEqual(await picture(horizon),view)
+  await page.emulateMedia({colorScheme:'light'})
+  await page.locator('#layout:not(.dark)').waitFor()
+  await page.keyboard.press('ArrowLeft')
+  await page.locator('#layout[data-term="冬至"]').waitFor()
+  assert.equal(await page.locator('#dialProgress').textContent(),'第 13/14 天 · 距小寒 2 天')
+  // Resting on today, the needle, the cursor and the spoken value follow midnight.
+  const angle=()=>page.locator('#termRing').evaluate(el=>Number(/rotate\((-?[\d.]+)deg\)/.exec(el.style.transform)[1]))
+  assert.equal(await date(2027,1,4),'冬至')
+  assert.ok(Math.abs(await angle()+(23+13/14)*15)<.1)
+  assert.equal(await page.locator('#dialArc .arcTodayLabel').textContent(),'今 01.04')
+  assert.match(await wheel.getAttribute('aria-valuetext'),/第 14\/14 天/)
+  // Letting go of a drag lands on the term shown during the drag, on both sides of today.
+  await date(2027,1,2)
+  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+  for (const [turned,name] of [[1,'冬至'],[4,'小寒'],[-10,'冬至'],[-15,'大雪']]) {
+    await page.mouse.move(...spot(90))
+    await page.mouse.down()
+    await page.mouse.move(...spot(90-turned),{steps:4})
+    assert.equal(await page.locator('#dialName').textContent(),name,'during '+turned)
+    await page.mouse.up()
+    assert.equal(await page.locator('#dialName').textContent(),name,'after '+turned)
+    const rest={大雪:22,冬至:23+11/14,小寒:24}[name]
+    assert.ok(Math.abs(await angle()+rest*15)<.1,name)
+    if (name!=='冬至') await page.locator('#dialBackToday').click()
+    await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+  }
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
   assert.equal(await date(2026,2,18),'雨水')
   assert.equal(await picture(horizon),original)
   await setTheme(page,true)
