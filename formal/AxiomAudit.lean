@@ -1077,3 +1077,24 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+
+-- M18 (#422, #424) Personal Remote Daemon & Direct-Connect Workbench (D-138, Host R-105..R-110, Workbench R-73..R-75)
+#print axioms Formal.RemoteDaemon.viewer_never_mutates
+#print axioms Formal.RemoteDaemon.unauthenticated_hello_is_inert
+#print axioms Formal.RemoteDaemon.clamped_mode_bounded
+#print axioms Formal.RemoteDaemon.missing_max_mode_defaults_to_ask
+#print axioms Formal.RemoteDaemon.release_requires_later_local_action
+#print axioms Formal.RemoteDaemon.remote_raise_bounded
+#print axioms Formal.RemoteDaemon.local_release_takes_effect
+#print axioms Formal.RemoteDaemon.local_plan_always_tightens
+#print axioms Formal.RemoteDaemon.remote_instruction_reclamps
+#print axioms Formal.RemoteDaemon.remote_approve_kinds_closed
+#print axioms Formal.RemoteDaemon.remote_reject_allows_all_kinds
+#print axioms Formal.RemoteDaemon.forbidden_host_caps_never_allowed
+#print axioms Formal.RemoteDaemon.pairing_single_use
+#print axioms Formal.RemoteDaemon.challenge_single_use
+#print axioms Formal.RemoteDaemon.pairing_and_challenge_single_use
+#print axioms Formal.RemoteDaemon.revoke_isolates_target_and_cuts_old_gen
+#print axioms Formal.RemoteDaemon.revoked_device_never_reactivates
+#print axioms Formal.RemoteDaemon.revoked_source_not_released_by_local_change
+#print axioms Formal.RemoteDaemon.bound_approval_at_most_once

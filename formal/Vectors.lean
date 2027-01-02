@@ -39,6 +39,7 @@ import Formal.TurnSteeringVectors
 import Formal.TaskBoardVectors
 import Formal.LibrarySkillVectors
 import Formal.RemoteAccessVectors
+import Formal.RemoteDaemonVectors
 import Formal.ContextBudgetVectors
 import Formal.SessionDeletionVectors
 import Formal.AppNetworkVectors
@@ -64,7 +65,7 @@ def manifest : List Formal.VectorFile :=
     Formal.MemoryPolicy.vectorFile, Formal.WorkOwnership.vectorFile, Formal.CharterGate.vectorFile,
     Formal.Rearview.vectorFile, Formal.WebPermission.vectorFile, Formal.ResourceGrant.vectorFile, Formal.ResourceWrite.vectorFile, Formal.References.vectorFile,
     Formal.SessionOrganization.vectorFile, Formal.TeamHost.vectorFile, Formal.LeadLegion.vectorFile, Formal.TurnSteering.vectorFile, Formal.LibrarySkill.vectorFile,
-    Formal.RemoteAccess.vectorFile, Formal.ContextBudget.vectorFile, Formal.SessionDeletion.vectorFile,
+    Formal.RemoteAccess.vectorFile, Formal.RemoteDaemon.vectorFile, Formal.ContextBudget.vectorFile, Formal.SessionDeletion.vectorFile,
     Formal.AppNetwork.vectorFile, Formal.AppAccounts.vectorFile,
     Formal.ManuscriptProvenance.vectorFile, Formal.Workbench.MaterialCard.vectorFile, Formal.Workbench.GeneratedUi.vectorFile, Formal.TaskBoard.vectorFile,
     Formal.WorkbenchModules.vectorFile, Formal.ManuscriptTypeset.vectorFile,
