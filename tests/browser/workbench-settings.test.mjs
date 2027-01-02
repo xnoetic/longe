@@ -16,6 +16,7 @@ import {
   openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
+import { until } from './apps-harness.mjs'
 
 test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted countdown, linking and revocation',
   {timeout:120000},async t=>{
@@ -808,7 +809,9 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.doesNotMatch(await details.innerText(),new RegExp(temp.split('/').at(-1)))
   await shot(held,'storage-settings-dark')
   await checkGeometry(held,390,760,heldSettings)
-  await details.scrollIntoViewIfNeeded()
+  // Settings draws its parts again when something behind it changes. A trial click scrolls there without pressing, and starts
+  // over on the new part; a plain scroll stays tied to the one it found.
+  await details.click({trial:true})
   await shot(held,'storage-settings-390')
   await checkGeometry(held,1280,800)
 
@@ -963,7 +966,8 @@ test('S-26 / #225 settings about page previews and exports 4-column rearview fre
   await rv.waitFor()
   await sp.locator('[data-setting-id="storage-cleanup"]').getByText('倒后镜足迹',{exact:false}).waitFor()
   assert.match(await rv.innerText(),/不会自动上传/)
-  assert.match(await rv.innerText(),/4\.2 MB|4 MB/)
+  // The figures arrive in a request of their own; until then the card says 正在读取….
+  await rv.getByText(/4\.2 MB|4 MB/).waitFor()
 
   const save=rv.locator('#settingsRearviewExport')
   assert.equal(await save.isDisabled(),true)
@@ -1315,8 +1319,33 @@ test('D-108 / Advanced settings guard bounds, keyboard adjustment and reset',
   assert.deepEqual(errors,[])
   await shot(page,'settings-advanced-light')
   await page.setViewportSize({width:390,height:844})
-  await idle.scrollIntoViewIfNeeded()
+  await idle.click({trial:true})
   await shot(page,'settings-advanced-mobile')
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+// A running task reports something all the time. That is no reason to draw the tab anew under the owner's hands.
+test('D-106 / what is being typed in Settings stays there while a task goes on',{timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  await say(page,'慢慢整理',false)
+  const running=page.locator('#rail').getByText('执行中').first()
+  await running.waitFor()
+  await page.locator('#openSettings').click()
+  const name=page.locator('#newSessionTagInput'),tag=page.locator('.spTagRow').filter({hasText:'实现'})
+  await name.fill('实现')
+  await until(()=>model.waiting(),'the answer in progress')
+  model.release()
+  await running.waitFor({state:'detached'})
+  assert.equal(await name.inputValue(),'实现')
+  await name.press('Enter')
+  await tag.waitFor()
+  // The card itself still follows what changes the tags.
+  assert.match(await tag.innerText(),/尚未贴在会话上/)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
