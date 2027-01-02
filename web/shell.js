@@ -107,6 +107,8 @@ async function api(path, body, raw = false, started = null) {
     signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
       ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
+      path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
       // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
       path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
@@ -1037,7 +1039,8 @@ const remote = createRemoteController({
       remoteSettingsRef.sync({ reason: 'state' })
     }
   },
-  onChange: () => changes.postMessage('remote')
+  onChange: () => changes.postMessage('remote'),
+  lendSession: give => { if (token && !connection.ended) give(token) }
 })
 function applyDeveloper(view) {
   if (typeof view?.enabled !== 'boolean') return
