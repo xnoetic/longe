@@ -24,6 +24,7 @@
 
 ### Workbench / Web
 
+- [461-trace-side-by-side.md](461-trace-side-by-side.md) — 轨迹并排后，运行中详情反复重置、点记录跳错消息、并排栏里打不开（PR #461）
 - [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
 
 ### Host / Windows
@@ -32,6 +33,7 @@
 
 ### 拾页笔记
 
+- [462-shiye-suban-rules-not-delivered.md](462-shiye-suban-rules-not-delivered.md) — 本机 Agent 收不到排版规则，界面却标「正文一字不改」（PR #462）
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
 - [355-shiye-twin-editor.md](355-shiye-twin-editor.md) — 双窗口验收切换同名笔记时重复读到同一份正文（#320 集成验收）
 
@@ -48,6 +50,7 @@
 
 ### 案头
 
+- [451-surface-app-saving.md](451-surface-app-saving.md) — 做成应用后最后一次修改会丢，太大的界面装得上却存不了（PR #451）
 - [421-surface-copy-edits.md](421-surface-copy-edits.md) — 留着的界面丢掉没保存的改动，白板卡片存进校验不认的值（PR #421）
 - [008-desk-style-popover-dismiss.md](008-desk-style-popover-dismiss.md) — 切换案头样式后点击应用页面或调色盘按钮无法关闭样式弹窗
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）

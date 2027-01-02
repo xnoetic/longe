@@ -236,7 +236,7 @@
   #deskband .deskLeft { padding:0 4px }
 }
 
-/* 左上角的节气，点了出转盘（D-34、D-101、D-143）。字下用 ::before 绘极细朱砂微进度丝，保持无底框与纯字节点。 */
+/* 左上角的节气，点了出转盘（D-34、D-101、D-146）。字下用 ::before 绘极细朱砂微进度丝，保持无底框与纯字节点。 */
 #termTop::after { content:"";position:absolute;inset:-7px 0 }
 #termTop::before {
   content:"";position:absolute;left:50%;bottom:2px;width:24px;height:1.5px;border-radius:99px;pointer-events:none;
