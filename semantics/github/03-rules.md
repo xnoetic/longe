@@ -7,7 +7,7 @@
 ## R-1 随附预装身份、只读清单网络与零网络工作进程
 
 1. `ai.longe.github` 作为 Longe 第一方签名随附应用（配独立零网络工作进程 `Longe.GitHub.Worker` 与私有目录 `bundled-ai.longe.github-v1/private/`），遵守宿主 R-37 至 R-45：工作台首次就绪后安静自动安装一次，用户停用或卸载后绝不自动装回。
-2. 清单 `network` 仅声明 `https://api.github.com`（开发者模式允许回环假服务），只开放 `GET` 路径与带封闭 `queries` 的只读 `POST /graphql`，不含任何 `PATCH`、`PUT`、`DELETE` 或 `/user` 路径；所有写操作走宿主封闭 `githubAction` 通道（宿主 R-115）。
+2. 清单 `network` 仅声明 `https://api.github.com`（调试版允许回环假服务），只开放 `GET` 路径与带封闭 `queries` 的只读 `POST /graphql`，不含任何 `PATCH`、`PUT`、`DELETE` 或 `/user` 路径；所有写操作走宿主封闭 `githubAction` 通道（宿主 R-115）。
 3. `Longe.GitHub.Worker` 严守零外部联网权限（宿主 R-39、R-79），仅负责本机分区缓存读写与跨应用只读接口 `ai.longe.github.activity@1`、`ai.longe.github.pr@1` 缓存快照答复，绝不后台拉网。
 
 ## R-2 跨仓收件箱与专注审阅数据契约
