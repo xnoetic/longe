@@ -26,8 +26,9 @@ internal static class LoopbackHttpFixture
                     listener.Start();
                     return (listener, address);
                 }
-                catch (HttpListenerException ex) when (attempt < 7 &&
-                    ex.NativeErrorCode is 48 or 98 or 10048 or 183)
+                catch (HttpListenerException ex) when (attempt < 16 &&
+                    (ex.NativeErrorCode is 48 or 98 or 10048 or 183 ||
+                     ex.Message.Contains("in use", StringComparison.OrdinalIgnoreCase)))
                 {
                     // EADDRINUSE on Darwin/Linux, WSAEADDRINUSE or duplicate prefix on Windows.
                     listener.Close();

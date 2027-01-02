@@ -12,9 +12,12 @@ anti-tamper diff verification, deterministic remote git push blocking).
 | `LeadLegionDecisions.LeadToolAllowed` | `leadToolAllowed` |
 | `LeadLegionDecisions.ParallelWriteAllowed` | `parallelWriteAllowed` |
 | `LeadLegionDecisions.EvaluateDispatch` | `evaluateDispatch` |
+| `LeadLegionDecisions.EvaluateDependencyDispatch` | `evaluateDependencyDispatch` |
+| `LeadLegionDecisions.InvalidateDownstream` | `invalidateDownstream` |
 | `LeadLegionDecisions.CascadeChild` | `cascadeChild` |
 | `LeadLegionDecisions.EvaluateRaceStart` | `evaluateRaceStart` |
 | `LeadLegionDecisions.EvaluateGateDiff` | `evaluateGateDiff` |
+| `LeadLegionDecisions.EvaluateVersionBoundVerify` | `evaluateVersionBoundVerify` |
 | `LeadLegionDecisions.EvaluateRemotePush` | `evaluateRemotePush` |
 | `LeadLegionDecisions.LegionRoleCanRead` | `legionRoleCanRead` |
 
@@ -101,11 +104,35 @@ inductive ChildState where
   | stopped
   | missing
   | cascadeCancelled
+  | staleUpstream
   deriving DecidableEq
 
 def isInFlight : ChildState → Bool
   | .starting | .working | .needsYou => true
-  | .done | .idle | .error | .stopped | .missing | .cascadeCancelled => false
+  | .done | .idle | .error | .stopped | .missing | .cascadeCancelled | .staleUpstream => false
+
+inductive DependencyVerdict where
+  | allow
+  | denyMissingUpstream
+  | denyCycle
+  | denyUpstreamNotDone
+  deriving DecidableEq
+
+/-- CR-31 (#232). Anti-speculation gate on explicit `DependsOnChildIds` information-contract edges:
+refuses unknown upstreams, dependency cycles, or any upstream without verified `done` evidence. -/
+def evaluateDependencyDispatch
+    (hasDependencies allUpstreamsExist hasCycle allUpstreamsDoneVerified : Bool)
+    : DependencyVerdict :=
+  if !hasDependencies then .allow
+  else if !allUpstreamsExist then .denyMissingUpstream
+  else if hasCycle then .denyCycle
+  else if !allUpstreamsDoneVerified then .denyUpstreamNotDone
+  else .allow
+
+/-- CR-32 (#232). Return-path incremental invalidation: when an upstream child is reworked,
+only dependent `done` children degrade to `staleUpstream`; independent `done` branches stay `done`. -/
+def invalidateDownstream (dependsOnReworkedUpstream : Bool) (current : ChildState) : ChildState :=
+  if dependsOnReworkedUpstream && current == .done then .staleUpstream else current
 
 inductive CascadeTrigger where
   | leadStop
@@ -162,6 +189,7 @@ inductive GateVerifyVerdict where
   | objectivePass
   | objectiveFail
   | gateModifiedManualReview
+  | staleVersion
   deriving DecidableEq
 
 /-- CR-37 (#233, #67, #68, D-89). Anti-tamper gate diff verification. Model self-report is ignored. -/
@@ -170,6 +198,19 @@ def evaluateGateDiff
     : GateVerifyVerdict :=
   if touchedGateScript || touchedTestExpectation || touchedStandingOrders then
     .gateModifiedManualReview
+  else if hostExitZero then .objectivePass
+  else .objectiveFail
+
+/-- CR-37 (#233). Version-bound review & host verification: stale candidate SHA or drifted upstream
+input versions invalidate prior green checks; gate tampering still escalates to manual review. -/
+def evaluateVersionBoundVerify
+    (touchedGateScript touchedTestExpectation touchedStandingOrders
+     candidateShaMatches upstreamVersionsMatch hostExitZero _modelClaimedPass : Bool)
+    : GateVerifyVerdict :=
+  if touchedGateScript || touchedTestExpectation || touchedStandingOrders then
+    .gateModifiedManualReview
+  else if !candidateShaMatches || !upstreamVersionsMatch then
+    .staleVersion
   else if hostExitZero then .objectivePass
   else .objectiveFail
 
@@ -389,5 +430,47 @@ theorem rev_strips_history_and_differs_from_blind_tester :
     legionRoleCanRead .blindTester .executorHistory = false ∧
     legionRoleCanRead .blindTester .executorJustification = false := by
   simp [legionRoleCanRead]
+
+theorem dependency_cycle_always_denied (allExist doneVer : Bool) :
+    evaluateDependencyDispatch true allExist true doneVer ≠ .allow := by
+  cases allExist <;> cases doneVer <;> decide
+
+theorem speculative_dispatch_before_upstream_done_denied (allExist hasCycle : Bool) :
+    evaluateDependencyDispatch true allExist hasCycle false ≠ .allow := by
+  cases allExist <;> cases hasCycle <;> decide
+
+theorem dependency_dispatch_allow_iff (hd ae hc adv : Bool) :
+    evaluateDependencyDispatch hd ae hc adv = .allow ↔
+      hd = false ∨ (ae = true ∧ hc = false ∧ adv = true) := by
+  cases hd <;> cases ae <;> cases hc <;> cases adv <;> decide
+
+theorem rework_invalidates_dependent_done_child :
+    invalidateDownstream true .done = .staleUpstream := rfl
+
+theorem rework_preserves_independent_done_branch :
+    invalidateDownstream false .done = .done := rfl
+
+theorem stale_upstream_is_not_done_and_not_inflight :
+    ChildState.staleUpstream ≠ .done ∧ isInFlight .staleUpstream = false := by
+  decide
+
+theorem stale_candidate_or_upstream_never_passes
+    (gs te so csha uver hz mc : Bool) (h : csha = false ∨ uver = false) :
+    evaluateVersionBoundVerify gs te so csha uver hz mc ≠ .objectivePass := by
+  cases gs <;> cases te <;> cases so <;> cases csha <;> cases uver <;> cases hz <;> cases mc <;>
+    simp_all [evaluateVersionBoundVerify]
+
+theorem version_bound_tamper_always_manual_review
+    (gs te so csha uver hz mc : Bool) (h : gs = true ∨ te = true ∨ so = true) :
+    evaluateVersionBoundVerify gs te so csha uver hz mc = .gateModifiedManualReview := by
+  rcases h with rfl | rfl | rfl <;> simp [evaluateVersionBoundVerify]
+
+theorem version_bound_pass_requires_fresh_and_clean_host_zero
+    (gs te so csha uver hz mc : Bool)
+    (h : evaluateVersionBoundVerify gs te so csha uver hz mc = .objectivePass) :
+    gs = false ∧ te = false ∧ so = false ∧ csha = true ∧ uver = true ∧ hz = true := by
+  cases gs <;> cases te <;> cases so <;> cases csha <;> cases uver <;> cases hz <;> cases mc <;>
+    simp [evaluateVersionBoundVerify] at h
+  all_goals exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Formal.LeadLegion

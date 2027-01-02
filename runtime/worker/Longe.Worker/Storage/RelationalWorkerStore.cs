@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Longe.Agent.Core.AgUi;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Core.Security;
@@ -913,10 +914,11 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         SensitivityLevel? raiseWatermark,
         Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt,
         bool newReceipt,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        WorkerAgUiTransition? agUi = null)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        return CommitEntriesAsync(sessionId, expectedRevision, entries, raiseWatermark, receipt, newReceipt, ct);
+        return CommitEntriesAsync(sessionId, expectedRevision, entries, raiseWatermark, receipt, newReceipt, ct, agUi: agUi);
     }
 
     // Entries, session head and (for a turn) its receipt are committed together or not at all (R-2 §1).
@@ -928,7 +930,8 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord>? receipt,
         bool newReceipt,
         CancellationToken ct,
-        CompactionInput? compaction = null)
+        CompactionInput? compaction = null,
+        WorkerAgUiTransition? agUi = null)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -964,6 +967,16 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             if (expectedRevision.HasValue && expectedRevision.Value != session.Revision)
                 return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "STALE_REVISION");
 
+            // R-1/R-15: re-check the owner and generation under the same lock as the acceptance.
+            if (agUi?.Owner is { } owner)
+            {
+                var account = await ReadAccountByConnAsync(conn, session.TenantId, session.AccountId, ct, tx).ConfigureAwait(false);
+                if (!session.AgUiReadOnly || session.Archived || owner.TenantId != session.TenantId ||
+                    owner.ClientAppId != session.OriginClientAppId || owner.AccountId != session.AccountId ||
+                    account is not { Status: WorkerAccountStatus.Active } || account.AuthGeneration != owner.AuthGeneration)
+                    return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "AGUI_OWNER_CHANGED");
+            }
+
             if (compaction is { } input)
             {
                 var account = await ReadAccountByConnAsync(conn, session.TenantId, session.AccountId, ct, tx).ConfigureAwait(false);
@@ -989,6 +1002,8 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             }
 
             var now = clock.GetUtcNow();
+            var previousSeq = lastSeq;
+            var previousHash = prevHash;
             var committed = new List<WorkerSessionEntryRecord>(drafts.Count);
             foreach (var draft in drafts)
             {
@@ -1037,7 +1052,20 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             if (compaction is not null && !session.Incognito)
                 await WriteActiveWorkAsync(conn, tx, session, compaction, nextWatermark, now, ct).ConfigureAwait(false);
             if (receipt is not null)
-                await WriteReceiptAsync(conn, tx, receipt(committed), newReceipt, ct).ConfigureAwait(false);
+            {
+                var next = receipt(committed);
+                // R-16/R-17: questions, claims, entries and receipts share a transaction. A failed
+                // claim or duplicate terminal rolls back the provisional entries and session head.
+                if (!await WriteReceiptAsync(conn, tx, next, newReceipt, ct).ConfigureAwait(false))
+                    return new WorkerTurnCommitResult(false, [], previousSeq, previousHash, session.Revision, session.WatermarkLevel,
+                        newReceipt ? "REQUEST_CONFLICT" : "TURN_ALREADY_SETTLED");
+                if (agUi?.Publish is { } question)
+                    await InsertInterruptAsync(conn, tx, question, ct).ConfigureAwait(false);
+                if (session.AgUiReadOnly && newReceipt &&
+                    !await AdvanceInterruptAsync(conn, tx, next, agUi?.AnswerTo, clock.GetUtcNow(), ct).ConfigureAwait(false))
+                    return new WorkerTurnCommitResult(false, [], previousSeq, previousHash, session.Revision, session.WatermarkLevel,
+                        "AGUI_INTERRUPT_STALE");
+            }
 
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return new WorkerTurnCommitResult(true, committed, lastSeq, prevHash, nextRevision, nextWatermark);
@@ -1135,7 +1163,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
     }
 
     // A new request must not replace an existing receipt: the primary key makes that insert, and its transaction, fail.
-    private static async Task WriteReceiptAsync(
+    private static async Task<bool> WriteReceiptAsync(
         DbConnection conn, DbTransaction? tx, WorkerRequestReceiptRecord receipt, bool newReceipt, CancellationToken ct)
     {
         const string insert = """
@@ -1151,7 +1179,13 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             """;
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = newReceipt ? insert : upsert;
+        // Only an active receipt of this exact task may be settled, including restart recovery.
+        // Standalone upserts are used by the existing maintenance and import paths.
+        cmd.CommandText = newReceipt ? insert + " ON CONFLICT (session_id, request_id) DO NOTHING" : tx is null ? upsert : """
+            UPDATE session_requests SET status = @status, result_json = @res
+            WHERE session_id = @sid AND request_id = @reqId AND task_id = @taskId
+              AND fingerprint = @fp AND status IN ('running', 'accepted')
+            """;
         cmd.Bind("@sid", receipt.SessionId);
         cmd.Bind("@reqId", receipt.RequestId);
         cmd.Bind("@fp", receipt.Fingerprint);
@@ -1160,7 +1194,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         cmd.Bind("@status", receipt.Status);
         cmd.Bind("@res", (object?)receipt.ResultJson ?? DBNull.Value);
         cmd.Bind("@created", receipt.CreatedAtUtc);
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     /// <inheritdoc />
@@ -1870,46 +1904,36 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         }
     }
 
-    public async Task SaveAgUiInterruptAsync(WorkerAgUiInterruptRecord record, CancellationToken ct = default)
+    private static async Task InsertInterruptAsync(DbConnection conn, DbTransaction tx,
+        WorkerAgUiInterruptRecord record, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO agui_interrupts (
-                    session_id, interrupt_id, source_task_id, question, options_json,
-                    multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
-                    internal_request_id, expires_at_utc, created_at_utc, updated_at_utc)
-                VALUES (
-                    @sid, @iid, @tid, @q, @opts,
-                    @ms, @aft, @status, @rrid, @rfp,
-                    @ireq, @exp, @created, @updated)
-                ON CONFLICT (session_id, interrupt_id) DO NOTHING
-                """;
-            cmd.Bind("@sid", record.SessionId);
-            cmd.Bind("@iid", record.InterruptId);
-            cmd.Bind("@tid", record.SourceTaskId);
-            cmd.Bind("@q", record.Question);
-            cmd.Bind("@opts", JsonSerializer.Serialize(record.Options, CoreDigest.Json));
-            cmd.Bind("@ms", record.MultiSelect);
-            cmd.Bind("@aft", record.AllowFreeText);
-            cmd.Bind("@status", record.Status);
-            cmd.Bind("@rrid", (object?)record.ResumeRunId ?? DBNull.Value);
-            cmd.Bind("@rfp", (object?)record.ResumeFingerprint ?? DBNull.Value);
-            cmd.Bind("@ireq", (object?)record.InternalRequestId ?? DBNull.Value);
-            cmd.Bind("@exp", record.ExpiresAtUtc);
-            cmd.Bind("@created", record.CreatedAtUtc);
-            cmd.Bind("@updated", record.UpdatedAtUtc);
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            writeGate.Release();
-        }
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO agui_interrupts (
+                session_id, interrupt_id, source_task_id, question, options_json,
+                multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
+                internal_request_id, expires_at_utc, created_at_utc, updated_at_utc)
+            VALUES (
+                @sid, @iid, @tid, @q, @opts,
+                @ms, @aft, @status, @rrid, @rfp,
+                @ireq, @exp, @created, @updated)
+            """;
+        cmd.Bind("@sid", record.SessionId);
+        cmd.Bind("@iid", record.InterruptId);
+        cmd.Bind("@tid", record.SourceTaskId);
+        cmd.Bind("@q", record.Question);
+        cmd.Bind("@opts", JsonSerializer.Serialize(record.Options, CoreDigest.Json));
+        cmd.Bind("@ms", record.MultiSelect);
+        cmd.Bind("@aft", record.AllowFreeText);
+        cmd.Bind("@status", record.Status);
+        cmd.Bind("@rrid", (object?)record.ResumeRunId ?? DBNull.Value);
+        cmd.Bind("@rfp", (object?)record.ResumeFingerprint ?? DBNull.Value);
+        cmd.Bind("@ireq", (object?)record.InternalRequestId ?? DBNull.Value);
+        cmd.Bind("@exp", record.ExpiresAtUtc);
+        cmd.Bind("@created", record.CreatedAtUtc);
+        cmd.Bind("@updated", record.UpdatedAtUtc);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     public async Task<WorkerAgUiInterruptRecord?> GetAgUiInterruptAsync(
@@ -1931,99 +1955,37 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadAgUiInterrupt(reader) : null;
     }
 
-    public async Task<WorkerAgUiInterruptRecord?> GetLatestAgUiInterruptAsync(
-        string sessionId, CancellationToken ct = default)
+    // Every accepted turn supersedes the preceding question. The order is the ledger order,
+    // independent of clock resolution and model-supplied labels. Rejected turns leave it pending.
+    private static async Task<bool> AdvanceInterruptAsync(DbConnection conn, DbTransaction tx,
+        WorkerRequestReceiptRecord next, string? answerTo, DateTimeOffset now, CancellationToken ct)
     {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT session_id, interrupt_id, source_task_id, question, options_json,
-                   multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
-                   internal_request_id, expires_at_utc, created_at_utc, updated_at_utc
-            FROM agui_interrupts
-            WHERE session_id = @sid
-            ORDER BY created_at_utc DESC, interrupt_id DESC
-            LIMIT 1
-            """;
-        cmd.Bind("@sid", sessionId);
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadAgUiInterrupt(reader) : null;
-    }
-
-    public async Task<bool> TryClaimAgUiInterruptAsync(
-        string sessionId,
-        string interruptId,
-        string newStatus,
-        string? resumeRunId,
-        string? resumeFingerprint,
-        string? internalRequestId,
-        DateTimeOffset nowUtc,
-        CancellationToken ct = default)
-    {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
+        cmd.Transaction = tx;
+        cmd.Bind("@sid", next.SessionId);
+        cmd.Bind("@now", now);
+        if (answerTo is not null)
         {
-            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var tx = await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.Transaction = tx;
             cmd.CommandText = """
                 UPDATE agui_interrupts
-                SET status = @newStatus,
-                    resume_run_id = @rrid,
-                    resume_fingerprint = @rfp,
-                    internal_request_id = @ireq,
-                    updated_at_utc = @now
-                WHERE session_id = @sid
-                  AND interrupt_id = @iid
-                  AND status = 'pending'
-                  AND expires_at_utc > @now
+                SET status = @state, resume_run_id = @run, resume_fingerprint = @fp,
+                    internal_request_id = @rid, updated_at_utc = @now
+                WHERE session_id = @sid AND interrupt_id = @iid AND status = 'pending' AND expires_at_utc > @now
                 """;
-            cmd.Bind("@newStatus", newStatus);
-            cmd.Bind("@rrid", (object?)resumeRunId ?? DBNull.Value);
-            cmd.Bind("@rfp", (object?)resumeFingerprint ?? DBNull.Value);
-            cmd.Bind("@ireq", (object?)internalRequestId ?? DBNull.Value);
-            cmd.Bind("@now", nowUtc);
-            cmd.Bind("@sid", sessionId);
-            cmd.Bind("@iid", interruptId);
-            var changed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            await tx.CommitAsync(ct).ConfigureAwait(false);
-            return changed == 1;
-        }
-        finally
-        {
-            writeGate.Release();
-        }
-    }
-
-    public async Task<bool> MarkAgUiInterruptExpiredAsync(
-        string sessionId,
-        string interruptId,
-        DateTimeOffset nowUtc,
-        CancellationToken ct = default)
-    {
-        await InitializeAsync(ct).ConfigureAwait(false);
-        await writeGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                UPDATE agui_interrupts
-                SET status = 'expired', updated_at_utc = @now
-                WHERE session_id = @sid AND interrupt_id = @iid AND status = 'pending' AND expires_at_utc <= @now
-                """;
-            cmd.Bind("@now", nowUtc);
-            cmd.Bind("@sid", sessionId);
-            cmd.Bind("@iid", interruptId);
+            cmd.Bind("@state", next.Status == "cancelled" ? "cancelled" : "consumed");
+            cmd.Bind("@run", next.RequestId[AgUiProtocolConstants.TurnRequestIdPrefix.Length..]);
+            cmd.Bind("@fp", next.Fingerprint);
+            cmd.Bind("@rid", next.RequestId);
+            cmd.Bind("@iid", answerTo);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
         }
-        finally
-        {
-            writeGate.Release();
-        }
+
+        cmd.CommandText = """
+            UPDATE agui_interrupts SET status = 'superseded', updated_at_utc = @now
+            WHERE session_id = @sid AND status = 'pending'
+            """;
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        return true;
     }
 
     private static WorkerAgUiInterruptRecord ReadAgUiInterrupt(DbDataReader reader)

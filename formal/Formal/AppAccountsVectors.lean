@@ -221,8 +221,19 @@ def lifecycleVectors : List String :=
        ("events", listJson eventJson evs)]
       expected
 
+def accountSelectionVectors : List String :=
+  let cases : List (String × String × String × Bool) :=
+    [ ("switch", "a", "b", true), ("stay", "a", "a", true),
+      ("rejected", "a", "b", false), ("removed", "a", "c", true),
+      ("signed-out", "", "b", false), ("resume", "", "b", true) ]
+  let saved := ["a", "b"]
+  cases.map fun (name, active, target, verified) =>
+    vec "selectAccount" name
+      [("active", strJson active), ("target", strJson target), ("saved", strs saved), ("verified", boolJson verified)]
+      (strJson (selectedAccount active target saved verified))
+
 def vectorFile : VectorFile :=
   { fileName := "app-accounts-vectors.json"
-    vectors := canSendVectors ++ echoVectors ++ statusVectors ++ injectVectors ++ exchangeVectors ++ lifecycleVectors }
+    vectors := canSendVectors ++ echoVectors ++ statusVectors ++ injectVectors ++ exchangeVectors ++ lifecycleVectors ++ accountSelectionVectors }
 
 end Formal.AppAccounts

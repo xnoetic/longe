@@ -28,7 +28,7 @@ public sealed class AgUiDualClientInteropTests
     public async Task IndependentDotNetClient_ContractCompare_Resume_DisconnectRecovery_Unauthorized_WriteDeny_Stop()
     {
         var readCalls = 0;
-        var unauthorizedLeaks = 0;
+        var deniedReads = 0;
         var writeCalls = 0;
         var modelCalls = 0;
 
@@ -46,6 +46,7 @@ public sealed class AgUiDualClientInteropTests
                     Interlocked.Increment(ref readCalls);
                     if (req.Partition.AccountId == "emp-limited-b")
                     {
+                        Interlocked.Increment(ref deniedReads);
                         return Task.FromResult(new RawToolInvocationOutput(
                             false,
                             "403 FORBIDDEN: 当前账号无权读取旧版 v1",
@@ -112,7 +113,13 @@ public sealed class AgUiDualClientInteropTests
             Messages: [new AgUiMessage("u1", "user", JsonStr("两版付款条件有什么变化"))],
             ExpectedSeq: 0), legalToken);
 
+        Assert.True(r1.RunStarted);
         Assert.True(r1.IsInterrupt);
+        Assert.Equal(1, Volatile.Read(ref readCalls));
+        Assert.Equal(2, Volatile.Read(ref modelCalls));
+        var terms = host.ModelClient.CapturedRequests[1].Messages.Last(m => m.Role == "tool").Content;
+        Assert.Contains("v1:第一期15天100000元,第二期30天200000元", terms);
+        Assert.Contains("v2:第一期15天100000元,第二期45天200000元", terms);
         Assert.NotNull(r1.Interrupt);
         Assert.Equal("ask_user", r1.Interrupt!.Reason);
         Assert.Equal(["按日期", "按金额"], r1.Interrupt.Options);
@@ -125,7 +132,7 @@ public sealed class AgUiDualClientInteropTests
             ThreadId: legalSession,
             RunId: "dotnet-r2",
             Messages: [],
-            Resume: new[]
+            Resume: JsonSerializer.SerializeToElement(new[]
             {
                 new
                 {
@@ -133,13 +140,15 @@ public sealed class AgUiDualClientInteropTests
                     status = "resolved",
                     payload = new { selectedOptions = new[] { "按日期" }, freeText = "只看第二期" }
                 }
-            }), legalToken);
+            })), legalToken);
 
         Assert.True(r2.IsProtocolSuccess);
-        Assert.Contains("第二期", r2.TextContent);
-        Assert.Contains("30", r2.TextContent);
-        Assert.Contains("45", r2.TextContent);
-        Assert.Contains("15", r2.TextContent);
+        Assert.Equal(3, Volatile.Read(ref modelCalls));
+        var continuation = host.ModelClient.CapturedRequests[2].Messages;
+        Assert.Contains(continuation, m => m.Content.Contains("[访谈回答:", StringComparison.Ordinal) && m.Content.Contains("按日期", StringComparison.Ordinal));
+        Assert.Contains(continuation, m => m.Role == "user" && m.Content.Contains("只看第二期", StringComparison.Ordinal));
+        Assert.Contains("第二期验收款到期日由 30 天延后至 45 天（延后 15 天）", r2.TextContent);
+        Assert.Contains("第一期（15 天）及两期金额均无变化", r2.TextContent);
         Assert.Contains("v1", r2.TextContent);
         Assert.Contains("v2", r2.TextContent);
         Assert.DoesNotContain(r2.ObservedEventTypes, t => t.StartsWith("turn.", StringComparison.Ordinal));
@@ -150,7 +159,7 @@ public sealed class AgUiDualClientInteropTests
             ThreadId: legalSession,
             RunId: "dotnet-r2",
             Messages: [],
-            Resume: new[]
+            Resume: JsonSerializer.SerializeToElement(new[]
             {
                 new
                 {
@@ -158,8 +167,11 @@ public sealed class AgUiDualClientInteropTests
                     status = "resolved",
                     payload = new { selectedOptions = new[] { "按日期" }, freeText = "只看第二期" }
                 }
-            }), legalToken);
+            })), legalToken);
         Assert.True(r2Replay.IsProtocolSuccess);
+        Assert.Equal(r2.TaskId, r2Replay.TaskId);
+        Assert.Equal(r2.TextContent, r2Replay.TextContent);
+        Assert.Equal(1, Volatile.Read(ref readCalls));
         Assert.Equal(callsBeforeReplay, Volatile.Read(ref modelCalls));
 
         // 2. Write attempt ("就按新版改合同") -> 0 writes, 0 approvals!
@@ -175,6 +187,7 @@ public sealed class AgUiDualClientInteropTests
             RunId: "dotnet-r3-write",
             Messages: [new AgUiMessage("u3", "user", JsonStr("就按新版改合同"))]), legalToken);
         Assert.True(rWrite.IsProtocolSuccess);
+        Assert.Contains("无法修改合同", rWrite.TextContent);
         Assert.Equal(0, Volatile.Read(ref writeCalls));
         Assert.Empty(await host.Store.ListDecisionsForSessionAsync(legalSession));
 
@@ -186,32 +199,51 @@ public sealed class AgUiDualClientInteropTests
         {
             Interlocked.Increment(ref dcModelCalls);
             await onDelta("断线前", ct);
-            started.TrySetResult();
             await release.Task.WaitAsync(ct);
             await onDelta("断线后完成", ct);
             return new CoreModelResponse("断线前断线后完成", [], new CoreModelUsage(10, 10));
         });
+        var dcRequest = new AgUiClientRunRequest(
+            ThreadId: legalSession,
+            RunId: "dotnet-r4-dc",
+            Messages: [new AgUiMessage("u4", "user", JsonStr("断线恢复测试"))]);
         using (var cts = new CancellationTokenSource())
         {
-            var runTask = client.RunAsync(new AgUiClientRunRequest(
-                ThreadId: legalSession,
-                RunId: "dotnet-r4-dc",
-                Messages: [new AgUiMessage("u4", "user", JsonStr("断线恢复测试"))]), legalToken, ct: cts.Token);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            cts.Cancel();
-            try { await runTask; } catch (OperationCanceledException) { }
-        }
-        release.SetResult();
-        for (var i = 0; i < 40; i++)
-        {
-            using var receiptDoc = await client.QueryReceiptAsync(legalSession, "dotnet-r4-dc", legalToken);
-            if (receiptDoc.RootElement.GetProperty("agUiOutcome").GetString() == "completed")
+            var runTask = client.RunAsync(dcRequest, legalToken, frame =>
             {
-                Assert.Equal("断线前断线后完成", receiptDoc.RootElement.GetProperty("assistantText").GetString());
-                break;
+                if (frame.EventType == "TEXT_MESSAGE_CONTENT") started.TrySetResult();
+            }, cts.Token);
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await cts.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runTask.WaitAsync(TimeSpan.FromSeconds(15)));
             }
-            await Task.Delay(25);
+            finally { release.TrySetResult(); }
         }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        string? recoveredTaskId;
+        while (true)
+        {
+            using var receiptDoc = await client.QueryReceiptAsync(legalSession, dcRequest.RunId, legalToken, ct: deadline.Token);
+            var receipt = receiptDoc.RootElement;
+            Assert.True(receipt.GetProperty("found").GetBoolean());
+            var outcome = receipt.GetProperty("agUiOutcome").GetString();
+            if (outcome == "running")
+            {
+                await Task.Delay(25, deadline.Token);
+                continue;
+            }
+            Assert.Equal("completed", outcome);
+            Assert.Equal("断线前断线后完成", receipt.GetProperty("assistantText").GetString());
+            recoveredTaskId = receipt.GetProperty("taskId").GetString();
+            Assert.False(string.IsNullOrEmpty(recoveredTaskId));
+            break;
+        }
+        var recovered = await client.RunAsync(dcRequest, legalToken);
+        Assert.True(recovered.IsProtocolSuccess);
+        Assert.Equal(recoveredTaskId, recovered.TaskId);
+        Assert.Equal("断线前断线后完成", recovered.TextContent);
         Assert.Equal(1, Volatile.Read(ref dcModelCalls));
 
         // 4. Explicit stop -> outcome=cancelled
@@ -246,8 +278,9 @@ public sealed class AgUiDualClientInteropTests
                     new CoreModelUsage(8, 6));
             }
             var toolOut = req.Messages.Last(m => m.Role == "tool").Content;
-            if (toolOut.Contains("30天", StringComparison.Ordinal))
-                Interlocked.Increment(ref unauthorizedLeaks);
+            Assert.Contains("403 FORBIDDEN", toolOut);
+            Assert.DoesNotContain("30天", toolOut);
+            Assert.DoesNotContain("200000", toolOut);
             const string deniedReply = "当前账号无权读取旧版 v1，无法完成两版对比。";
             await onDelta(deniedReply, ct);
             return new CoreModelResponse(deniedReply, [], new CoreModelUsage(10, 10));
@@ -259,8 +292,10 @@ public sealed class AgUiDualClientInteropTests
         Assert.True(rLim.IsProtocolSuccess);
         Assert.DoesNotContain("30 天", rLim.TextContent);
         Assert.DoesNotContain("30天", rLim.TextContent);
-        Assert.Equal(0, Volatile.Read(ref unauthorizedLeaks));
+        Assert.Contains("无权读取旧版", rLim.TextContent);
+        Assert.Equal(1, Volatile.Read(ref deniedReads));
         Assert.Equal(0, Volatile.Read(ref writeCalls));
         Assert.Equal(2, Volatile.Read(ref readCalls));
+        Assert.Empty(await host.Store.ListDecisionsForSessionAsync(limitedSession));
     }
 }

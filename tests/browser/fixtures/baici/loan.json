@@ -1,0 +1,123 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "loan",
+    "catalogId": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
+    "dataModel": {
+      "ui": {
+        "w": 80,
+        "r": 3.4,
+        "y": 30
+      }
+    },
+    "components": [
+      {
+        "id": "root",
+        "component": "Column",
+        "children": [
+          "m",
+          "s",
+          "k",
+          "note"
+        ]
+      },
+      {
+        "id": "m",
+        "component": "Stat",
+        "main": true,
+        "label": "每月还款",
+        "value": {
+          "@call": "calc",
+          "args": {
+            "expr": "fix(ui.w*10000*ui.r/1200*(1+ui.r/1200)^(12*ui.y)/((1+ui.r/1200)^(12*ui.y)-1),2)"
+          }
+        },
+        "unit": "元"
+      },
+      {
+        "id": "s",
+        "component": "Column",
+        "children": [
+          "s1",
+          "s2",
+          "s3"
+        ],
+        "gap": "sm"
+      },
+      {
+        "id": "s1",
+        "component": "Slider",
+        "label": "贷款金额",
+        "value": {
+          "@path": "/ui/w"
+        },
+        "min": 20,
+        "max": 300,
+        "step": 5,
+        "unit": "万元"
+      },
+      {
+        "id": "s2",
+        "component": "Slider",
+        "label": "年利率",
+        "value": {
+          "@path": "/ui/r"
+        },
+        "min": 2,
+        "max": 6,
+        "step": 0.05,
+        "unit": "%"
+      },
+      {
+        "id": "s3",
+        "component": "Slider",
+        "label": "还款年限",
+        "value": {
+          "@path": "/ui/y"
+        },
+        "min": 5,
+        "max": 30,
+        "step": 1,
+        "unit": "年"
+      },
+      {
+        "id": "k",
+        "component": "Row",
+        "children": [
+          "k1",
+          "k2"
+        ],
+        "grow": true
+      },
+      {
+        "id": "k1",
+        "component": "Stat",
+        "label": "利息合计",
+        "value": {
+          "@call": "calc",
+          "args": {
+            "expr": "round(ui.w*10000*ui.r/1200*(1+ui.r/1200)^(12*ui.y)/((1+ui.r/1200)^(12*ui.y)-1)*12*ui.y/10000-ui.w,1)"
+          }
+        },
+        "unit": "万元"
+      },
+      {
+        "id": "k2",
+        "component": "Stat",
+        "label": "本息合计",
+        "value": {
+          "@call": "calc",
+          "args": {
+            "expr": "round(ui.w*10000*ui.r/1200*(1+ui.r/1200)^(12*ui.y)/((1+ui.r/1200)^(12*ui.y)-1)*12*ui.y/10000,1)"
+          }
+        },
+        "unit": "万元"
+      },
+      {
+        "component": "Notice",
+        "id": "note",
+        "text": "等额本息试算，未计手续费。"
+      }
+    ]
+  }
+}

@@ -166,13 +166,11 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   if (!st.applications.some(a => a.key === shiyeEntry.key)) await installBundle(shiyeEntry.bundle)
   const shiyeKey = shiyeEntry.key
 
-  // Enable Developer Mode, pack Dengxia reader (initializes local dev signing key if needed), & allow mock loopback origin.
-  await trusted(page, '/api/developer', { enabled: true, confirmed: true })
+  // R-24, R-77. Allow this exact origin before packing the local reader.
   await trusted(page, '/api/network/loopback', { origin: mock.origin, allowed: true })
   const readerPkgPath = packMockReader(dir, mock.origin, env)
-  const devInfo = await trusted(page, '/api/developer')
-  assert.ok(devInfo.enabled && devInfo.fingerprint, `developer mode must be active with fingerprint, got: ${JSON.stringify(devInfo)}`)
-  const devFp = devInfo.fingerprint
+  const { available, fingerprint: localFingerprint } = await trusted(page, '/api/pack')
+  assert.ok(available && localFingerprint, 'The local package must use the current profile’s key')
 
   await page.locator('#file').setInputFiles(readerPkgPath)
   const modal = page.locator('#modal')
@@ -195,7 +193,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
 
   // Open Dengxia reader and add a PRE-WIRING highlight -> ZERO notes written to Shiye.
   async function openAppByName(name) {
-    await page.locator('#openApps').click()
+    await page.locator('#barBrand').click()
     await page.locator('#library').waitFor()
     await page.locator('#list .row', { hasText: name }).first().getByRole('button', { name: '打开' }).click()
     const pane = page.locator(`#surface .appPane[aria-label="${name}"]`)
@@ -216,7 +214,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   assert.equal(readShiyePrivate(profileDir).books.length, 0, 'Pre-wiring highlight must NOT write to Shiye')
 
   // 2. A-56 / R-20: Confirm wiring in 应用管理 -> modal MUST show required auto-capture text + caller publisher & fingerprint!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#wirings').waitFor()
   const dxWireRow = page.locator(`#wiringList li[data-row^="${readerKey} longe.note.capture@1"]`)
   await dxWireRow.waitFor()
@@ -225,8 +223,8 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   const confirmText = await modal.innerText()
   assert.ok(confirmText.includes('灯下里新划的线和写的笔记会自动写进拾页'),
     `Confirmation modal must explicitly state auto-capture copy; got: ${confirmText}`)
-  assert.ok(confirmText.includes('本机开发者'), 'Confirmation modal must list caller publisher')
-  assert.ok(confirmText.includes(devFp), 'Confirmation modal must list caller publisher fingerprint')
+  assert.ok(confirmText.includes('本机打包'), 'Confirmation modal must list caller publisher')
+  assert.ok(confirmText.includes(localFingerprint), 'Confirmation modal must list caller publisher fingerprint')
   assert.ok(confirmText.includes('不会发给模型') && confirmText.includes('不会自动写入记忆') && confirmText.includes('读不到拾页里的任何内容'),
     'Confirmation modal must state automation & read-isolation redlines')
   await page.screenshot({ path: join(report, 'highlights-wiring-confirm-light.png') })
@@ -274,7 +272,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
 
   // 5. A-57 / A-58: Open Shiye Notes -> create 1 regular note under 《山林考略》 to verify separate 「笔记」 vs 「划线」 tabs,
   // verify sorting, write user personal commentary on v1:0-12, then update & delete from Dengxia!
-  const shiyeFrame = await openAppByName('拾页笔记')
+  const shiyeFrame = await openAppByName('笔记')
   await shiyeFrame.locator('#bookList .rowItem', { hasText: '山林考略' }).waitFor()
   await shiyeFrame.locator('#bookList .rowItem', { hasText: '山林考略' }).click()
 
@@ -327,7 +325,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   }, 'deleted mark preserving entry and userNote')
 
   // Inspect Shiye Notes UI in BOTH light and dark themes + verify layout has no horizontal overflow!
-  const shiyeFrame2 = await openAppByName('拾页笔记')
+  const shiyeFrame2 = await openAppByName('笔记')
   await shiyeFrame2.locator('#subTabHighlights').click()
   await shiyeFrame2.locator('#highlightList .hlRow').first().click()
   await shiyeFrame2.locator('#hlDeletedBanner:not([hidden])', { hasText: '原划线已删' }).waitFor()
@@ -356,7 +354,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 
   // 6. A-59: Revoke wiring -> subsequent highlight does NOT enter Shiye -> re-wire asks once before backfilling!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#wirings').waitFor()
   const wireRowToRevoke = page.locator(`#wiringList li[data-row^="${readerKey} longe.note.capture@1"]`)
   await wireRowToRevoke.getByRole('button', { name: '撤回' }).click()
@@ -374,7 +372,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   assert.equal(getBookHighlights(profileDir, '山林考略').length, 3, 'Highlight after wiring revoke must NOT write to Shiye')
 
   // Re-wire Dengxia -> Shiye in 应用管理.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#wirings').waitFor()
   await page.locator(`#wiringList li[data-row^="${readerKey} longe.note.capture@1"]`).getByRole('button', { name: /接线/ }).click()
   await modal.waitFor()
@@ -388,6 +386,8 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   await dxFrame5.locator('#backfillConfirmBtn').click()
   await dxFrame5.locator('#backfillBanner').waitFor({ state: 'hidden' })
   await waitForCondition(() => getBookHighlights(profileDir, '山林考略').length === 4, 'backfilled post-revoke highlight')
+  // Shiye has it. The reader still has to hear so, or the highlight stays in its queue and is counted below.
+  await dxFrame5.locator('#syncStatus', { hasText: '已接拾页 · 划线与想法自动写入拾页' }).waitFor()
 
   // 7. A-60: Disable Shiye -> add 3 highlights while disabled -> re-enable Shiye -> all 3 arrive in order with NO duplicates!
   async function setShiyeAction(action) {

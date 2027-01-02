@@ -201,7 +201,7 @@ test('m3 seed reproduces all six complete scenarios through lg', t => {
   assert.deepEqual(readdirSync(dir),[])
 })
 
-// S-12 to S-25. The M4 samples sign with the profile's key, so writing needs a profile with developer mode on.
+// S-12 to S-25. The M4 samples sign with the profile's key, so writing needs an initialized debug profile.
 test('m4 seed previews by default and needs a profile to write', t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-m4-test-'))
   t.after(() => rmSync(dir,{recursive:true,force:true}))
@@ -744,4 +744,77 @@ test('M15 #341 / seedShiyeDemo creates 2 sourceKey notebooks + 1 manuscript once
     symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.shiye-v1'))
     assert.throws(() => seedShiyeDemo(evilProfile, pub), { code: 'INVALID_TARGET' })
   }
+})
+
+// R-68 / S-100..102. A sample is not authority to add a message to any session.
+test('ui seed previews by default and writes only three standalone synthetic cases', t => {
+  const base = mkdtempSync(join(tmpdir(),'longe-ui-cli-'))
+  t.after(()=>rmSync(base,{recursive:true,force:true}))
+  assert.equal(cli(base,['data','seed','ui'],0).status,'preview')
+  assert.equal(cli(base,['data','seed','ui','extra','--write'],2).code,'USAGE')
+  const samples = cli(base,['data','seed','ui','--write'],0).result
+  t.after(()=>rmSync(samples.directory,{recursive:true,force:true}))
+  assert.equal(samples.submitted,false)
+  assert.deepEqual(readdirSync(samples.directory).sort(),['choices.json','invalid.json','loan.json','readonly.json'])
+  const surface = key => JSON.parse(readFileSync(samples[key],'utf8')).ui.createSurface
+  assert.equal(surface('loan').dataModel.amount,80)
+  assert.equal(samples.copies.kept.amount,85)
+  assert.equal(samples.copies.board.amount,90)
+  assert.equal(surface('choices').components.at(-1).action.event.name,'choose')
+  assert.equal(surface('readonly').dataModel.total,4280)
+  assert.deepEqual(surface('invalid').components[0].children,['missing'])
+})
+
+test('M17 #407. lg data seed agui previews by default, writes synthetic fixtures on --write, and lg why agui explains offline', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-lg-agui-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const preview = cli(dir, ['data', 'seed', 'agui'], 0)
+  assert.equal(preview.status, 'preview')
+  assert.equal(preview.result.changed, false)
+
+  const seeded = cli(dir, ['data', 'seed', 'agui', '--write'], 0)
+  assert.equal(seeded.status, 'ok')
+  assert.equal(seeded.result.syntheticOnly, true)
+  t.after(() => rmSync(seeded.result.directory, { recursive: true, force: true }))
+  assert.ok(existsSync(seeded.result.files.contractFixtures))
+  assert.ok(existsSync(seeded.result.files.baiciSamples))
+  assert.ok(existsSync(seeded.result.files.subagentMatrix))
+
+  const why = cli(dir, ['why', 'agui', 'disable'], 0)
+  assert.equal(why.status, 'ok')
+  assert.equal(why.result.defaultEnabled, false)
+  assert.equal(why.result.enableConfigKey, 'LongeWorker:AgUi:Enabled')
+  assert.equal(why.result.handbook, 'docs/ag-ui-handbook.md')
+})
+
+// M18 (#430): remote-daemon seed, why & doctor diagnostics are read-only / secret-free.
+test('M18 remote-daemon seed previews by default, writes sanitized fixtures, and why/doctor stay read-only', t => {
+  const base = mkdtempSync(join(tmpdir(),'longe-m18-lg-'))
+  t.after(()=>rmSync(base,{recursive:true,force:true}))
+  assert.equal(cli(base,['data','seed','remote-daemon'],0).status,'preview')
+  assert.equal(cli(base,['data','seed','remote-daemon','extra','--write'],2).code,'USAGE')
+  const seeded = cli(base,['data','seed','remote-daemon','--write'],0).result
+  t.after(()=>rmSync(seeded.directory,{recursive:true,force:true}))
+  assert.equal(seeded.started,false)
+  assert.equal(seeded.secretsWritten,false)
+  assert.deepEqual(readdirSync(seeded.directory).sort(),[
+    'host-identity-sample.json',
+    'pairing-paths-sample.json',
+    'remote-devices-sample.json'
+  ])
+  const whyRes = cli(base,['why','remote-daemon'],0)
+  assert.equal(whyRes.status,'ok')
+  assert.equal(whyRes.result.enabled,false)
+  assert.equal(whyRes.result.source,'profile-offline')
+  const docProc = spawnSync('./lg', ['doctor'], {
+    cwd: root,
+    env: { ...process.env, LONGE_DEV_HOME: join(base, 'profile') },
+    encoding: 'utf8',
+    timeout: 15000,
+  })
+  assert.ok(docProc.status === 0 || docProc.status === 3, docProc.stderr)
+  const docRes = JSON.parse(docProc.stdout)
+  assert.ok('remoteDaemon' in docRes.result)
+  assert.equal(docRes.result.remoteDaemon.daemonEnabled, false)
 })

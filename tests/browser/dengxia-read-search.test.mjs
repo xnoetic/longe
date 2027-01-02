@@ -8,8 +8,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { choose as chooseModel, models as modelsDialog } from './workbench-harness.mjs'
 import { LONG_VOLUME_HIT_COUNT, LONG_VOLUME_NEEDLE, sha256Hex } from '../applications/dengxia-mock/corpus.mjs'
 import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
+import { press } from './apps-harness.mjs'
 
 // M15 #336 Part 2 (S-22, host/S-54, workbench/S-89, A-47).
 // Full real-Chromium E2E covering Dengxia minimal reader + local mock service on longe.resource.read@1:
@@ -37,7 +39,6 @@ const randToken = p => p + '_' + randomBytes(12).toString('hex')
 
 const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const ownerDialog = page => page.locator('dialog.ownerSheet[open]')
-const modelsDialog = page => page.locator('dialog.modelPicker[open]')
 const centre = page => page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const uiSheet = page => page.locator('dialog.uiDialog[open]').last()
 const btn = (scope, name) => scope.getByRole('button', { name, exact: true })
@@ -57,15 +58,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 function assertValidSurrogates(str, label) {
   for (let i = 0; i < str.length; i++) {
@@ -317,15 +309,15 @@ async function runReader(t, ask) {
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
   await page.locator('#library').waitFor()
 
-  // Allow mock Dengxia + mock OIDC loopback origins in Developer Mode.
+  // Allow mock Dengxia + mock OIDC loopback origins in Settings.
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage button[data-tab="apps"]').click()
-  const lbInput = page.locator('[data-setting-id="developer-loopback"] input.spLoopbackInput')
+  const lbInput = page.locator('[data-setting-id="app-loopback"] input.spLoopbackInput')
   await lbInput.waitFor()
   for (const orig of [mock.origin, oidc.origin]) {
     await lbInput.fill(orig)
-    await page.locator('[data-setting-id="developer-loopback"] button', { hasText: '允许' }).click()
-    await page.locator('[data-setting-id="developer-loopback"] .relations', { hasText: orig }).waitFor()
+    await page.locator('[data-setting-id="app-loopback"] button', { hasText: '允许' }).click()
+    await page.locator('[data-setting-id="app-loopback"] .relations', { hasText: orig }).waitFor()
   }
   await page.keyboard.press('Escape')
 
@@ -388,7 +380,9 @@ async function runReader(t, ask) {
     await tab.locator(`#list article[data-key="${mainKey || readerKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
     if (mainKey) {
       await tab.locator('#toggleSide').click()
-      await tab.locator('#sideChoices').getByRole('button',{name:'选择灯下并排打开'}).click()
+      if (await tab.locator('.uiMenu:popover-open').isVisible().catch(() => false)) {
+        await tab.locator('.uiMenu:popover-open').getByRole('menuitem',{name:'灯下',exact:true}).click()
+      }
     }
     const rf = tab.frameLocator('#surface .appPane[aria-label="灯下"] iframe')
     await rf.locator('#fragment', { hasText: 'SHANLIN-JIA-V1' }).waitFor()
@@ -483,9 +477,7 @@ async function runReader(t, ask) {
   else await btn(view, '关闭模型提供方').click()
   await view.waitFor({ state: 'hidden' })
   await press(page, desk.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '灯下回环模型' }).waitFor()
-  await page.waitForTimeout(200)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '灯下回环模型' }).click()
+  await chooseModel(page, '灯下回环模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   async function grantDengxiaBook(bookId, expectedVisibleIds = null) {
@@ -601,10 +593,7 @@ async function runReader(t, ask) {
     await desk.locator('#incognitoBadge').waitFor()
     await desk.locator('#model:enabled').waitFor()
     await press(page,desk.locator('#model'))
-    const localRow=modelsDialog(page).locator('.mpRow').filter({hasText:'灯下回环模型'})
-    await localRow.waitFor()
-    await page.waitForTimeout(250)
-    await localRow.click()
+    await chooseModel(page, '灯下回环模型')
     await modelsDialog(page).waitFor({state:'hidden'})
     readerSession = {frame:side}
     const privateGuide = '仅供本次阅读 PRIVATE_GUIDE_335'
@@ -1036,7 +1025,7 @@ async function runReader(t, ask) {
 
   const stBeforeDisable = await trusted(page, '/api/state')
   const rBefore = stBeforeDisable.applications.find(a => a.key === readerKey)
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.getByRole('button', { name: '管理灯下', exact: true }).click()
   await modal.waitFor()
   await modal.getByRole('button', { name: '停用', exact: true }).click()

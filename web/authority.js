@@ -62,6 +62,7 @@ const errors={
   RECEIPT_SPENT:'本次写入回执已使用，不能重复落盘。',
   NOT_FOUND:'未找到对应的条目或差异卡。',
   LEGION_RUN_TARGET_CONFLICT:'此行动已有其他工作树或目标不明的验收回执。请换一个行动标识。',
+  UNSAFE_ENDPOINT_URL:'请填写本机的回环地址，不要附带凭据、查询参数或片段。',
   CONFLICT:'目标状态冲突，请刷新后重试。'
 }
 export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
@@ -234,6 +235,63 @@ export async function present(request) {
   }finally{
     if(sessions.get(owner)===controller)sessions.delete(owner)
   }
+}
+
+const githubActions={
+  comment:'发表评论',reviewComment:'发表行内评审意见',submitReview:'提交评审',
+  createIssue:'新建 Issue',setIssueState:'更改打开状态',addLabels:'添加标签',removeLabel:'移除标签'
+}
+const githubReviews={APPROVE:'批准',REQUEST_CHANGES:'要求修改',COMMENT:'只评论'}
+// Host R-115. Shown outside the application's frame, in either kind of window, with everything that will be sent:
+// a shortened body would have the owner approve words they never saw. Any way of leaving it counts as a refusal.
+export function confirmGitHubWrite(ticket,signal=null){
+  return new Promise(resolve=>{
+    if(signal?.aborted){resolve(false);return}
+    const input=ticket.input||{}
+    const dialog=node('dialog',null,'spConfirmDialog ghConfirm')
+    dialog.setAttribute('aria-label','确认发送到 GitHub')
+    const list=node('dl')
+    const row=(name,value,cls)=>{if(value!=null&&value!=='')list.append(node('dt',name),node('dd',String(value),cls))}
+    row('执行账户',`${ticket.accountDisplayName}（ID ${ticket.accountSubject}）`)
+    row('目标',ticket.targetLabel,'mono')
+    row('动作',githubActions[ticket.action]||ticket.action)
+    row('评审结论',input.reviewEvent&&(githubReviews[input.reviewEvent]||input.reviewEvent))
+    row('改为',input.state&&({open:'打开',closed:'关闭'}[input.state]||input.state))
+    row('标签',Array.isArray(input.labels)?input.labels.join('、'):input.label)
+    row('标题',input.title)
+    row('位置',input.path&&`${input.path}${input.line?` 第 ${input.line} 行`:''}${input.side?`（${input.side}）`:''}`,'mono')
+    row('提交（headSha）',ticket.headSha,'mono')
+    dialog.append(node('h3','确认发送到 GitHub'),node('p',ticket.summaryText||'请核对即将发往 GitHub 的操作。'),list)
+    if(input.body){
+      const body=node('pre',input.body,'ghConfirmBody')
+      body.tabIndex=0
+      body.setAttribute('role','region')
+      body.setAttribute('aria-label','将要发送的全文')
+      dialog.append(node('h4','正文全文'),body)
+    }
+    const foot=node('div',null,'spConfirmFoot')
+    const cancel=node('button','取消','secondary'),send=node('button','确认发送','primary')
+    cancel.type=send.type='button'
+    foot.append(cancel,send)
+    dialog.append(foot)
+    let settled=false
+    const finish=accepted=>{
+      if(settled)return
+      settled=true
+      signal?.removeEventListener('abort',refuse)
+      if(dialog.open)dialog.close()
+      dialog.remove()
+      resolve(accepted)
+    }
+    const refuse=()=>finish(false)
+    cancel.onclick=refuse
+    send.onclick=e=>{if(e.isTrusted)finish(true)}
+    dialog.addEventListener('close',refuse)
+    signal?.addEventListener('abort',refuse,{once:true})
+    document.body.append(dialog)
+    dialog.showModal()
+    cancel.focus({preventScroll:true})
+  })
 }
 
 // R-55 (#230). Explicit two-choice prompt before unarchived writes may run on a cleaned managed worktree.
@@ -513,11 +571,12 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
   body.addEventListener('scroll',syncScroll,{passive:true})
   const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(syncScroll):null
   resizeObserver?.observe(body)
-  let waiting=false,reading=false,done,closed=false
+  let waiting=false,reading=false,done,closed=false,stopExternal
   const result=new Promise(resolve=>{done=resolve})
   function finish(value=false){
     if(closed)return
     closed=true
+    stopExternal?.()
     resizeObserver?.disconnect()
     closePopup()
     register?.(null)
@@ -583,8 +642,22 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     return b
   }
   const commit=(title,method,args,cls='primary')=>button(title,async()=>{
-    await call(method,typeof args==='function'?args():args)
-    finish(true)
+    const request = typeof args==='function' ? args() : args
+    try {
+      await call(method,request)
+      finish(true)
+    } catch (err) {
+      // S-31 / R-7 / D-25: once a write reply is lost, forbid accidental re-submission in this sheet.
+      const lostApproval = method === 'decide' && request?.approve === true && err?.code === 'OFFLINE' && err.status == null
+      if (err?.code === 'RESULT_UNKNOWN' || lostApproval) {
+        for (const b of footer.querySelectorAll('[data-confirm]')) b.disabled = true
+        const hint = node('p', lostApproval
+          ? '尚未收到批准回信。请关闭后核对原操作的状态，不要重复批准。'
+          : '写入结果未知，请关闭后按原操作号核对，切勿换号或重试写入。', 'ownerWarning')
+        body.prepend(hint)
+      }
+      throw err
+    }
   },cls,true)
   // Workbench R-51, S-85. Content leaves its present destination here, so only the owner does this.
   async function agent(){
@@ -603,6 +676,84 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       node('p','Longe 拦得住它改文件，拦不住它读这个文件夹以外的文件。它读到的也会交过去。','ownerNote'),
       !seat.ready&&node('p','这台电脑上还没有找到 '+seat.label+'。可以先交给它，装好之后才能发送。','ownerWarning')
     ],[back(),commit('交给 '+seat.label,'route',{session,expected:data.seq,model:id,external:true,references:[],all:data.history.length>0})])
+  }
+  // R-69 / S-103. The app may suggest a text selection. Only the Host owns the recipient,
+  // immutable review step and per-run send. Response text never enters the conversation log.
+  async function externalAgUi(){
+    const state=await snapshot()
+    if(state.tutorial||state.readOnly||state.archived)throw {code:'DENIED'}
+    const text=field('本次交出的文字','输入或粘贴要交给外部 Agent 的文字','textarea')
+    text.item.maxLength=32768
+    text.item.value=typeof material==='string'?material:''
+    const note=node('p','只交出下面的文字。会话记录、附件和项目文件留在本机。','ownerNote')
+    const id=()=>crypto.randomUUID().replaceAll('-','')
+    const recipient=ep=>[info('接收方',ep.name),info('服务地址',ep.endpointUrl)]
+    const status=r=>r.remoteStopConfirmed?'远端已确认停止':({
+      completed:'回答已完成',interrupt:'外部服务等待补充信息',denied:'未发送，请重新核对',
+      stopped_local:'已停止本机接收，远端结果未知',timeout:'接收超时，远端结果未知',
+      disconnected:'连接中断，远端结果未知',error:'未能核实完成结果'
+    }[r.outcome]||'远端结果未知')
+    async function choose(){
+      const {endpoints,transcripts}=await call('externalAgUiList',{session})
+      const available=endpoints.filter(ep=>ep.enabled&&!ep.revoked)
+      if(!available.length)return registerEndpoint()
+      const previous=transcripts.at(-1)
+      page('交给外部 Agent',[
+        note,text.box,
+        ...available.map(ep=>group(button(ep.name,()=>review(ep)),button('撤回登记',async()=>{
+          await call('externalAgUiRegister',{action:'revoke',id:ep.id})
+          await choose()
+        },'remove',true))),
+        previous&&details('上一次回答 · '+previous.sourceName,info('状态',status(previous)),node('pre',previous.textContent))
+      ],[back(),button('登记新服务',registerEndpoint)])
+    }
+    function registerEndpoint(){
+      const name=field('服务名称','如：合同复核')
+      const url=field('服务地址','本机 AG-UI 服务地址','url')
+      page('登记外部 Agent',[
+        node('p','只支持本机回环服务。登记在工作台关闭后失效。','ownerNote'),name.box,url.box,
+        info('可用操作','接收 AG-UI 1.0 文字回答、停止本机接收'),
+        node('p','不开放本机工具、文件或审批。暂不支持续答、断线恢复和远端停止。','ownerNote')
+      ],[back(),button('登记服务',async()=>{
+        const endpointUrl=url.item.value.trim()
+        if(!name.item.value.trim()||!endpointUrl)throw {code:'BAD_INPUT'}
+        await call('externalAgUiRegister',{action:'register',id:id(),name:name.item.value.trim(),endpointUrl,protocolVersion:'1.0',streaming:true})
+        await choose()
+      },'primary',true)])
+    }
+    function review(ep){
+      const selectedText=text.item.value
+      if(!selectedText.trim()){text.item.focus();throw {code:'BAD_INPUT'}}
+      page('核对外发内容',[
+        ...recipient(ep),info('可用操作','接收文字回答、停止本机接收'),note,node('pre',selectedText,'ownerCmd')
+      ],[button('返回修改',choose),button('确认发送',async()=>{
+        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(selectedText))
+        if(closed)return
+        const runId=id()
+        const confirmedTextSha256=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
+        let stopping=false
+        const stop=button('停止接收',async()=>{
+          stopping=true
+          stop.disabled=true
+          const result=await call('externalAgUiStop',{session,runId})
+          page('外部 Agent', [...recipient(ep),node('p',result.message)], [button('关闭',()=>finish())])
+        })
+        stopExternal=async()=>{
+          if(stopping)return
+          try{await call('externalAgUiStop',{session,runId})}catch{/* The page may already have lost its lease. */}
+        }
+        page('等待外部回答',[...recipient(ep),node('p','已发出请求。停止接收后，外部服务可能仍在运行。','ownerNote')],[stop])
+        // Keep the stop button responsive while this request awaits SSE completion.
+        void call('externalAgUiSend',{session,endpointId:ep.id,runId,selectedText,ownerConfirmed:true,
+          confirmedEndpointId:ep.id,confirmedEndpointUrl:ep.endpointUrl,confirmedTextSha256}).then(r=>{
+          if(!stopping)page('外部 Agent 的回答',[...recipient(ep),info('状态',status(r)),node('pre',r.textContent)],
+            [button('关闭',()=>finish()),button('再问一次',choose)])
+        }).catch(()=>{
+          if(!stopping)page('外部 Agent',[...recipient(ep),node('p','未能核实结果，未自动重发。','ownerWarning')],[back()])
+        }).finally(()=>{stopExternal=null})
+      },'primary',true)])
+    }
+    await choose()
   }
   async function editor(){
     resetViewClass()
@@ -1008,13 +1159,22 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     if(data.kind==='projectPlan')return projectPlan(data)
     if(data.kind==='projectPlanAmend')return projectPlanAmend(data)
     const plan=data.kind==='plan'
+    const usageText=data.usageHint?`已结算 ${data.usageHint.count} 次 · 输入 ${data.usageHint.input} / 输出 ${data.usageHint.output}`:'暂无用量记录'
+    const contextRow=details('受信审阅上下文（来源、工作区与用量）',
+      info('来源',pageName+' · '+data.model),
+      info('工作区',data.project||(data.workspace?'工作区 '+data.workspace.slice(0,6):'未关联项目')),
+      info('任务编号',task),
+      info('操作编号',data.fact?.id||data.decision),
+      info('工具状态',plan?'等待确认计划':'等待批准写入'),
+      info('用量提示',usageText))
     const rows=[]
     if(plan){
-      rows.push(info('目标',data.target),info('模型',data.model),node('pre',data.text),
+      rows.push(contextRow,info('目标',data.target),info('模型',data.model),node('pre',data.text),
         node('p','接受后继续起草，写入前还会请你核对完整内容。','ownerNote'))
     } else {
       dialog.classList.add('ownerReview')
       rows.push(
+        contextRow,
         fileHeader({target:data.target,detail:data.model+' · '+data.fact.format+' · '+data.bytes+' 字节',
           change:data.create?null:data.change}),
         ...comparison(data,data.original,data.proposed,'拟替换的全文'),
@@ -1296,14 +1456,14 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     confirmBtn.disabled=true
     function renderContainers(){
       containerArea.textContent=''
-      containerArea.append(node('h3','选择一本笔记，只读一次'))
+      containerArea.append(node('h3','选择一份资料，只读一次'))
       if(loadError){
         containerArea.append(node('p',loadError,'ownerWarning'))
         confirmBtn.disabled=true
         return
       }
       if(!containers.length){
-        containerArea.append(node('p','该应用中目前没有已保存的容器或笔记本。未保存草稿不会出现在此处。','ownerNote'))
+        containerArea.append(node('p','该应用中目前没有已保存的容器、白板或笔记本。未保存草稿不会出现在此处。','ownerNote'))
         confirmBtn.disabled=true
         return
       }
@@ -1887,6 +2047,6 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     renderCard(data)
   }
   // Not awaited: a view closed during its first read is over at once, however long that read takes.
-  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,background,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview,taskBoardAuth,leadConfig,leadStop,legionConfig,legionVerify,legionAdopt})[view],true)
+  run(({agent,externalAgUi,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,background,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview,taskBoardAuth,leadConfig,leadStop,legionConfig,legionVerify,legionAdopt})[view],true)
   return result
 }

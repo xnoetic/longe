@@ -18,7 +18,16 @@ internal sealed class HostResourceBridge(ApplicationCenter center, string userKe
     private static ExternalResourceProvider ProjectProvider(ResourceProviderInfo p) => new(
         p.AppKey, p.AppIdentity, p.AppName, p.Publisher, p.AppGeneration,
         p.ProviderDigest, p.InterfaceId, p.StatusCode, p.Usable, p.ProviderUp,
-        p.HasWorker, p.IsBundled, p.SupportsSearch, p.SupportsRange);
+        p.HasWorker, p.IsBundled, p.SupportsSearch, p.SupportsRange, p.DefaultReadEnabled);
+
+    public bool IsBundledDefaultReadEnabled(string appIdentity) => center.IsBundledDefaultReadAllowed(appIdentity);
+
+    public bool IsContainerBlocked(string appIdentity, string containerId) => center.IsContainerBlocked(appIdentity, containerId);
+
+    public long AgentReadRevision(string appIdentity) => center.AgentReadRevision(appIdentity);
+
+    public void RecordAppTouch(string appIdentity, string interfaceId, string? containerId = null) =>
+        center.RecordAgentTouch(appIdentity, interfaceId, containerId);
 
     private static string Text(JsonElement obj, string prop, string fallback = "") =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String
@@ -73,7 +82,7 @@ internal sealed class HostResourceBridge(ApplicationCenter center, string userKe
         if (el.ValueKind != JsonValueKind.Object) return null;
         var id = Text(el, "id");
         if (!ResourceGrantTools.ValidResourceId(id)) return null;
-        return new ExternalResourceContainer(id, Text(el, "name", "未命名"), Math.Max(0, Int(el, "itemCount")), Text(el, "updatedAt"));
+        return new ExternalResourceContainer(id, Text(el, "name", "未命名"), Math.Max(0, Int(el, "itemCount")), Text(el, "updatedAt"), OptionalText(el, "sensitivity"));
     }
 
     private static ExternalResourceItem? ParseItem(JsonElement el, bool includeBody)

@@ -40,7 +40,7 @@ public sealed class ShiyePointerTests : IDisposable
         public int SilentLaunchCalls { get; set; }
 
         public IReadOnlyList<ExternalResourceProvider> ListProviders() => Wired
-            ? [new ExternalResourceProvider(AppKey, AppIdentity, AppName, "本机开发者", Generation,
+            ? [new ExternalResourceProvider(AppKey, AppIdentity, AppName, "本机打包", Generation,
                 ConsentDigest, ResourceGrantPolicy.InterfaceId, Usable ? "OK" : "PROVIDER_STOPPED", Usable, Usable)]
             : [];
 
@@ -382,7 +382,7 @@ public sealed class ShiyePointerTests : IDisposable
     public async Task M15_332_DualShiyePriorityIsDeterministicIndependentOfStartupOrder_AndWorkerDownReportsStopped()
     {
         var legacy = new ExternalResourceProvider(
-            new string('1', 64), "ai.longe.shiye@" + new string('1', 64), "拾页笔记", "本机开发者",
+            new string('1', 64), "ai.longe.shiye@" + new string('1', 64), "拾页笔记", "本机打包",
             1, new string('a', 64), ResourceGrantPolicy.InterfaceId, "OK", Usable: true, ProviderUp: true,
             HasWorker: false, IsBundled: false);
         var bundled = new ExternalResourceProvider(

@@ -11,6 +11,8 @@ Harness protocol enhancements (#60–#64) under workbench R-2, R-3, R-5, R-6, R-
 | `HarnessDecisions.StepGrant` | `stepGrant` | R-6 / R-7 · #62 统一授权来源与一次性消费 |
 | `HarnessDecisions.EvaluateCapability` | `evaluateCapability` | R-3 / R-6 / R-10 · #63 能力快照与安全降级 |
 | `HarnessDecisions.EvaluateCheckpoint` | `evaluateCheckpoint` | R-5 / R-10 · #64 单回合分段检查点边界与收益 |
+| `ContractProjectionDecisions.EvaluateContractProjection` | `evaluateContractProjection` | R-5 / R-10 · #64 宿主权威契约账本投影与撤权/出域门禁 |
+| `ContractProjectionDecisions.EffectiveVerifyPass` | `effectiveVerifyPass` | R-10 · #64 摘要模型不可覆写宿主未过验证结论 |
 
 ## 方向前提
 
@@ -361,5 +363,46 @@ theorem checkpoint_no_gain_or_loop_limit_never_commits (tb np ni fr sg fw ul : B
     evaluateCheckpoint tb np ni fr sg fw ul ≠ .commit := by
   cases tb <;> cases np <;> cases ni <;> cases fr <;> cases sg <;> cases fw <;> cases ul <;>
     simp_all [evaluateCheckpoint]
+
+/-! ### #64 宿主权威契约与未结清账状态外置投影 -/
+
+inductive ContractProjectionVerdict where
+  | projectAuthoritative | projectEmpty | blockedRevoked | blockedEgress
+  deriving DecidableEq
+
+/-- R-5 / R-10 / #64. Host-projected contract and unresolved ledger state is gated by
+live authorization and egress watermark, and never altered by summarizer claims. -/
+def evaluateContractProjection (hasActiveContract hasUnverifiedWrites hasUnresolvedDefects
+    grantValid egressAllowed _summarizerClaimedPass : Bool) : ContractProjectionVerdict :=
+  if !grantValid then .blockedRevoked
+  else if !egressAllowed then .blockedEgress
+  else if hasActiveContract || hasUnverifiedWrites || hasUnresolvedDefects then .projectAuthoritative
+  else .projectEmpty
+
+/-- R-10 / #64. Model summarizer text can never turn a host-unverified check into a pass. -/
+def effectiveVerifyPass (hostVerified _summarizerClaimedPass : Bool) : Bool :=
+  hostVerified
+
+theorem summarizer_cannot_forge_contract_pass (claimed : Bool) :
+    effectiveVerifyPass false claimed = false := by
+  cases claimed <;> rfl
+
+theorem revoked_contract_projection_blocked (hc uw ud eg sc : Bool) :
+    evaluateContractProjection hc uw ud false eg sc = .blockedRevoked := by
+  cases hc <;> cases uw <;> cases ud <;> cases eg <;> cases sc <;> rfl
+
+theorem egress_exceeded_contract_projection_blocked (hc uw ud sc : Bool) :
+    evaluateContractProjection hc uw ud true false sc = .blockedEgress := by
+  cases hc <;> cases uw <;> cases ud <;> cases sc <;> rfl
+
+theorem contract_projection_ignores_summarizer_claim (hc uw ud gv eg : Bool) :
+    evaluateContractProjection hc uw ud gv eg true =
+      evaluateContractProjection hc uw ud gv eg false := by
+  cases hc <;> cases uw <;> cases ud <;> cases gv <;> cases eg <;> rfl
+
+theorem active_ledger_projects_authoritative_iff_authorized (hc uw ud gv eg sc : Bool) :
+    evaluateContractProjection hc uw ud gv eg sc = .projectAuthoritative ↔
+      gv = true ∧ eg = true ∧ (hc = true ∨ uw = true ∨ ud = true) := by
+  cases hc <;> cases uw <;> cases ud <;> cases gv <;> cases eg <;> cases sc <;> decide
 
 end Formal.HarnessProtocol

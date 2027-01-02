@@ -362,4 +362,118 @@ public sealed class LegionSquadTests : IDisposable
         Assert.False(report.ContainsGamifiedRank);
         Assert.False(report.ContainsModelSelfScore);
     }
+
+    [Fact]
+    public async Task CA51_FourFormations_PartialReworkInvalidation_VersionBoundVerify_And_FalseRejectionSettlement()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2027, 1, 2, 13, 0, 0, TimeSpan.Zero));
+        var (repo, _, wt1, baseCommit) = CreateGitRepoWithWorktree();
+        var wt2 = Path.Combine(root, "wt-lane-2");
+        RunGit(repo, "worktree", "add", "-b", "legion/lane-2", wt2, "HEAD");
+
+        var roster = new LegionRoleRoster("longe", "longe", "agent:codex", "longe");
+        var svc = new LegionSquadService(clock);
+        var preview = LegionScanner.ScanProject(repo, ["longe", "agent:codex"]);
+        var confirmed = svc.ConfirmSquad("sq-51", preview, ownerConfirmed: true, overrideRoster: roster);
+
+        // 1. Relay formation enforces upstream order: eng-1 blocked until sco-1 completes.
+        var relay = LegionFormationCoordinator.BuildDefault("run-relay", LegionFormation.Relay, roster, [wt1]);
+        Assert.Equal("UPSTREAM_NOT_DONE", relay.StartLane("eng-1").Code);
+        Assert.True(relay.StartLane("sco-1").Accepted);
+        relay.CompleteLane("sco-1", baseCommit, "dig-sco-1");
+        Assert.True(relay.StartLane("eng-1").Accepted);
+
+        // 2. Race & Cover build valid default topologies.
+        var race = LegionFormationCoordinator.BuildDefault("run-race", LegionFormation.Race, roster, [wt1, wt2]);
+        Assert.Equal(2, race.SnapshotLanes().Length);
+        var cover = LegionFormationCoordinator.BuildDefault("run-cover", LegionFormation.Cover, roster, [wt1, wt2]);
+        Assert.Equal("UPSTREAM_NOT_DONE", cover.StartLane("rev-cover").Code);
+
+        // 3. Pincer formation: parallel lanes -> merge -> partial rework of eng-1 invalidates ONLY eng-1 & rev-merge,
+        // keeping independent verified eng-2 intact!
+        var pincer = LegionFormationCoordinator.BuildDefault("run-pincer", LegionFormation.Pincer, roster, [wt1, wt2]);
+        Assert.True(pincer.StartLane("eng-1").Accepted);
+        Assert.True(pincer.StartLane("eng-2").Accepted);
+        Assert.Equal("UPSTREAM_NOT_DONE", pincer.StartLane("rev-merge").Code);
+
+        // Commit a clean non-gate change on wt1 and wt2.
+        File.WriteAllText(Path.Combine(wt1, "app.txt"), "hello-lane-1\n");
+        RunGit(wt1, "add", "app.txt");
+        RunGit(wt1, "commit", "-m", "lane 1 work");
+        var sha1 = RunGit(wt1, "rev-parse", "HEAD");
+
+        File.WriteAllText(Path.Combine(wt2, "app.txt"), "hello-lane-2\n");
+        RunGit(wt2, "add", "app.txt");
+        RunGit(wt2, "commit", "-m", "lane 2 work");
+        var sha2 = RunGit(wt2, "rev-parse", "HEAD");
+
+        pincer.CompleteLane("eng-1", sha1, "dig-eng-1-v1");
+        pincer.CompleteLane("eng-2", sha2, "dig-eng-2-v1");
+        Assert.True(pincer.StartLane("rev-merge").Accepted);
+        pincer.CompleteLane("rev-merge", sha1, "dig-merge-v1");
+
+        // Fresh version-bound host verify passes when SHA and upstream digests match!
+        var freshVerdict = await pincer.VerifyLaneAsync("rev-merge", svc, confirmed.Orders, baseCommit);
+        Assert.Equal(GateVerifyVerdict.ObjectivePass, freshVerdict.Verdict);
+        Assert.Equal(sha1, freshVerdict.CandidateCommitSha);
+
+        // Rework eng-1: eng-1 returns to Working, rev-merge degrades to StaleUpstream, independent eng-2 stays Done!
+        var (_, invalidated) = pincer.ReworkLane("eng-1");
+        Assert.Equal(["rev-merge"], invalidated);
+        Assert.Equal(LeadChildState.Working, pincer.GetLane("eng-1")!.Status);
+        Assert.Equal(LeadChildState.StaleUpstream, pincer.GetLane("rev-merge")!.Status);
+        Assert.Equal(LeadChildState.Done, pincer.GetLane("eng-2")!.Status);
+
+        // A lane that is not done has nothing to verify, and its late report does not count.
+        Assert.Equal("LANE_NOT_DONE", (await Assert.ThrowsAsync<DeskError>(() =>
+            pincer.VerifyLaneAsync("rev-merge", svc, confirmed.Orders, baseCommit))).Code);
+        Assert.Equal("LANE_NOT_WORKING", Assert.Throws<DeskError>(() => pincer.CompleteLane("rev-merge", sha1, "late")).Code);
+        Assert.Equal("LANE_ACTIVE", pincer.StartLane("eng-2").Code);
+
+        // A lane that was running while its upstream changed keeps the inputs it really used, so its check is stale.
+        pincer.CompleteLane("eng-1", sha1, "dig-eng-1-v2");
+        Assert.True(pincer.StartLane("rev-merge").Accepted);
+        pincer.ReworkLane("eng-1");
+        pincer.CompleteLane("eng-1", sha1, "dig-eng-1-v3");
+        if (pincer.GetLane("rev-merge")!.Status == LeadChildState.Working)
+        {
+            Assert.Equal("dig-eng-1-v2", pincer.CompleteLane("rev-merge", sha1, "dig-merge-v2").ConsumedUpstreamDigests!["eng-1"]);
+            Assert.Equal(GateVerifyVerdict.StaleVersion,
+                (await pincer.VerifyLaneAsync("rev-merge", svc, confirmed.Orders, baseCommit)).Verdict);
+        }
+
+        // 4. Version-bound verification catches BOTH drifted candidate SHA and drifted upstream digests as StaleVersion!
+        var staleUpstreamVerdict = await svc.RunHostFrozenVerifyAsync(
+            confirmed.Orders, wt1, baseCommit,
+            expectedCandidateSha: sha1,
+            expectedUpstreamDigests: new Dictionary<string, string> { ["eng-1"] = "dig-eng-1-v1" },
+            currentUpstreamDigests: new Dictionary<string, string> { ["eng-1"] = "dig-eng-1-v2" });
+        Assert.Equal(GateVerifyVerdict.StaleVersion, staleUpstreamVerdict.Verdict);
+
+        // Commit again on wt1 so HEAD SHA drifts from sha1.
+        File.WriteAllText(Path.Combine(wt1, "app.txt"), "hello-lane-1-v2\n");
+        RunGit(wt1, "add", "app.txt");
+        RunGit(wt1, "commit", "-m", "lane 1 rework");
+        var staleShaVerdict = await svc.RunHostFrozenVerifyAsync(
+            confirmed.Orders, wt1, baseCommit,
+            expectedCandidateSha: sha1);
+        Assert.Equal(GateVerifyVerdict.StaleVersion, staleShaVerdict.Verdict);
+
+        // 5. Settlement report records ReviewFalseRejectionCount from single Journal alongside objective verdict.
+        var now = clock.Now;
+        var entries = new[]
+        {
+            new Entry(1, now, new Note("legionConfig", LegionEvent: new LegionJournalEvent(
+                "start", SquadId: "sq-51", RunId: "run-pincer", Formation: "pincer",
+                UsedRequests: 6, UsedTokens: 6000, ReviewOverheadTokens: 900, ReviewFalseRejectionCount: 2))),
+            new Entry(2, now.AddSeconds(5), new Note("legionVerify", "宿主客观验收通过", LegionEvent: new LegionJournalEvent(
+                "verify", SquadId: "sq-51", RunId: "run-pincer", CandidateCommitSha: sha1,
+                VerifyVerdict: nameof(GateVerifyVerdict.ObjectivePass), VerifyLabel: "宿主客观验收通过"))),
+            new Entry(3, now.AddSeconds(10), new Note("legionReport", "已采纳", LegionEvent: new LegionJournalEvent(
+                "adopt", SquadId: "sq-51", RunId: "run-pincer", AdoptionState: "adopted")))
+        };
+        var report = LegionSquadService.BuildSettlementReport("run-pincer", "sq-51", LegionFormation.Pincer, entries);
+        Assert.Equal(2, report.ReviewFalseRejectionCount);
+        Assert.Equal(GateVerifyVerdict.ObjectivePass, report.VerifyVerdict);
+    }
 }

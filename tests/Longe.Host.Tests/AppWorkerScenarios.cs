@@ -677,11 +677,7 @@ public sealed partial class CenterScenarios
         Assert.Equal("WORKER_NOT_ALLOWED",Refused(() => host.Center.Inspect(package)).Code);
         Assert.Equal("WORKER_NOT_ALLOWED",(await Assert.ThrowsAsync<HostError>(() =>
             host.Center.PackAsync(new PackRequest(source)))).Code);
-        Assert.False(File.Exists(Path.Combine(home,"author.p8")));
-        await Close(host);
-        Mode(false);
-        host = await Host(shelf);
-        Assert.Equal("BAD_SIGNATURE",Refused(() => host.Center.Inspect(package)).Code);
+        Assert.False(File.Exists(Path.Combine(home,LocalKey.PrivateFile)));
         Assert.Empty(Written());
         await Close(host);
     }
