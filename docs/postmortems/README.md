@@ -112,6 +112,7 @@
 
 ### Workbench / UI
 
+- [017-accounts-device-flow-ux-and-layout.md](017-accounts-device-flow-ux-and-layout.md) — 账户页设备流抢先弹浏览器遮挡验证码，且页面布局挤压错乱
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交
 - [009-session-switch-after-archive.md](009-session-switch-after-archive.md) — 归档后立即新建会话，自动切换覆盖了用户的选择
 - [011-workbench-redraw.md](011-workbench-redraw.md) — 任务进度刷新时，设置输入被清空，会话组按钮漏掉点击
