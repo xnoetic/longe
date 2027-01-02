@@ -18,7 +18,7 @@ import {
 } from './workbench-harness.mjs'
 import { solarTerm } from '../../web/season.js'
 
-// D-29 / S-1. The calendar uses local dates. No network or system clock edits.
+// D-29, D-141 / S-1. The calendar uses local dates. No network or system clock edits.
 // The reference days are from https://www.hko.gov.hk/en/gts/time/calendar/text/files/T2026e.txt
 test('D-29 / local term boundaries, including spring rain and the previous winter solstice',()=>{
   const starts=[5,20,4,18,5,20,5,20,5,21,5,21,7,23,7,23,7,23,8,23,7,22,7,22]
@@ -30,6 +30,43 @@ test('D-29 / local term boundaries, including spring rain and the previous winte
   assert.equal(solarTerm(new Date(2027,0,1)).dates,'2026.12.22 – 2027.01.04')
   assert.equal(solarTerm(new Date(2026,1,18)).name,'雨水')
   assert.equal(solarTerm(new Date(2024,1,29)).name,'雨水')
+  // D-141. Between-terms progress, day counts, next term and 72-pentad metadata.
+  const startDay=solarTerm(new Date(2026,11,22))
+  assert.equal(startDay.offset,0)
+  assert.equal(startDay.dayOfTerm,1)
+  assert.equal(startDay.daysLeft,14)
+  assert.equal(startDay.progress,0)
+  assert.equal(startDay.nextName,'小寒')
+  assert.equal(startDay.pentadLabel,'初候')
+  assert.equal(startDay.pentadName,'蚯蚓结')
+  const midTerm=solarTerm(new Date(2027,0,2))
+  assert.equal(midTerm.name,'冬至')
+  assert.equal(midTerm.nextName,'小寒')
+  assert.equal(midTerm.startShort,'12.22')
+  assert.equal(midTerm.nextShort,'01.05')
+  assert.equal(midTerm.totalDays,14)
+  assert.equal(midTerm.offset,11)
+  assert.equal(midTerm.dayOfTerm,12)
+  assert.equal(midTerm.daysLeft,3)
+  assert.ok(Math.abs(midTerm.progress-11/14)<1e-9)
+  assert.equal(midTerm.pentadLabel,'三候')
+  assert.equal(midTerm.pentadName,'水泉动')
+  assert.equal(midTerm.dateShort,'01.02')
+  const lastDay=solarTerm(new Date(2027,0,4))
+  assert.equal(lastDay.dayOfTerm,14)
+  assert.equal(lastDay.daysLeft,1)
+  const nextStart=solarTerm(new Date(2027,0,5))
+  assert.equal(nextStart.name,'小寒')
+  assert.equal(nextStart.offset,0)
+  assert.equal(nextStart.progress,0)
+  // Invariant across an entire calendar year: valid offsets, complementary counts, bounded progress.
+  for (let d=0;d<365;d++) {
+    const t=solarTerm(new Date(2027,0,1+d))
+    assert.ok(t.totalDays>=14 && t.totalDays<=16)
+    assert.ok(t.offset>=0 && t.offset<t.totalDays)
+    assert.equal(t.dayOfTerm+t.daysLeft,t.totalDays+1)
+    assert.ok(t.progress>=0 && t.progress<1)
+  }
 })
 
 test('D-29 / the seasons yield to work and navigation keeps the same signed document',
@@ -208,6 +245,35 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await date(2026,4,5),'清明')
   await dial.waitFor({state:'hidden'})
   assert.equal(await trigger.textContent(),'清明')
+  // D-141. Mid-term date shows between-terms micro progress on #termTop and curved sundial timeline on the dial.
+  assert.equal(await date(2027,1,2),'冬至')
+  assert.equal(await trigger.evaluate(el=>el.style.getPropertyValue('--term-progress')),'78.6%')
+  assert.match(await trigger.getAttribute('title'),/距小寒 3 天/)
+  await trigger.click()
+  await page.locator('#layout[data-term="冬至"]').waitFor()
+  const midRingAngle=await page.locator('#termRing').evaluate(el=>el.style.transform)
+  const angleMatch=/rotate\((-?\d+(?:\.\d+)?)deg\)/.exec(midRingAngle)
+  assert.ok(angleMatch && Math.abs(Number(angleMatch[1])-(-(23+11/14)*15))<0.1,midRingAngle)
+  assert.equal(await page.locator('#dialArc .arcFill').count(),1)
+  assert.equal(await page.locator('#dialArc .arcGnomon').count(),1)
+  assert.equal(await page.locator('#dialArc .arcTodayLabel').textContent(),'今 01.02')
+  assert.equal(await page.locator('#dialProgress').textContent(),'第 12/14 天 · 距小寒 3 天')
+  assert.equal(await page.locator('#dialBackToday').isVisible(),false)
+  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+  await shot(page,'season-today-timeline')
+  // Clicking the next-term label on the curved arc advances to 小寒 and reveals the return-to-today chip.
+  await page.locator('#dialArc .arcEndLabel.arcInteractive').click()
+  await page.locator('#layout[data-term="小寒"]').waitFor()
+  assert.equal(await page.locator('#dialName').textContent(),'小寒')
+  assert.equal(await page.locator('#dialArc .arcFill').count(),0)
+  assert.equal(await page.locator('#dialBackToday').isVisible(),true)
+  assert.equal(await page.locator('#dialBackToday').textContent(),'回今日 · 冬至')
+  await page.locator('#dialBackToday').click()
+  await page.locator('#layout[data-term="冬至"]').waitFor()
+  assert.equal(await page.locator('#dialArc .arcFill').count(),1)
+  assert.equal(await page.locator('#dialBackToday').isVisible(),false)
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
   assert.equal(await date(2026,2,18),'雨水')
   assert.equal(await picture(horizon),original)
   await setTheme(page,true)
