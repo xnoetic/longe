@@ -29,6 +29,7 @@
 | Terminal、Terminal.Local、Terminal.Autosuggest(.Llm)、Cli.Commands 的 ShellIntegration、ui-sidebar-terminal | R-23 用户终端与补全 | 已改写。标签改名、Windows、终端内链接和给 Agent 的终端工具未搬 |
 | ui-workspace、ui-session、ui-chat、ui-conversation、ui-trajectory、ui-tool、ui-approval、ui-plan、ui-user-questions、ui-model-selection、ui-message-feedback、ui-sidebar-files、ui-sidebar-documentpreview、ui-attachment、ui-reference、ui-commands、ui-shortcuts、client-classic-details、client-harness-facts、api/session-controller；Feedback、Attachment | D-28、D-33、D-39 的经典工作台 | 新仓已有对应界面，差别见[经典工作台](workbench-classic.md)。Office 预览未搬 |
 | Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用。技能库的引擎按 D-78 另行迁入，见本表技能库一行；其余部件仍归入「不能」 |
+| ui-layout（WindowViews）、ui-dockkit 的反例与观察点 | Host S-10、S-11 多窗口与布局恢复（#48、#51） | 已沿用，见 [M3 来源清单](m3-reference.md)。按 D-72 第二点由宿主自研实现，不引入旧 React 组件 |
 | Storage、Storage.Json、Protocols、DurableTasks，以及 longe-plugin-durable-tasks 的引擎、调度器和存储 | M7、M8 的底层 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M7 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M8 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
@@ -43,7 +44,6 @@
 
 | 旧模块 | 里程碑 | 依据 | 取哪些 |
 | --- | --- | --- | --- |
-| ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
 | PluginRegistry、PluginPublishing.Local | M6 | [逐应用迁移依赖](legacy-apps.md)第 4 步 | 签名身份建在旧账号保险库和 EVM 账户上，拆掉账号后剩下的不多；发布者信任要按 D-15 的轮换证明重做，再看能复用哪些清单与暂存检查 |
 | longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M7 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
 | 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M8 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |

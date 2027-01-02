@@ -497,27 +497,12 @@ public sealed partial class AgentDesk
             Fresh(s,expectedSeq);
 
             // Step 2: Full precondition gate (archived, idle, no unresolved Issuing/Unknown op, no pending decision).
-            var busy=s.Busy || IsSessionBusy(s.Id);
-            var hasUnresolvedOp=s.Document?.State is OperationState.Issuing or OperationState.Unknown ||
-                s.UnresolvedFor(null).Length>0;
-            var hasPendingDecision=
-                (active.TryGetValue(s.Id,out var activeJob) && activeJob.Pending!=null) ||
-                s.Phase==JobState.Waiting ||
-                s.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared;
-            var outcome=SessionDeletionCore.DecideReserve(
-                SessionDeletionLife.Present,
-                new SessionDeletionReserveRequest(
-                    TrustedEntry:true,
-                    Archived:s.Archived,
-                    StoragePaused:!binding.Space.AllowsChange,
-                    Busy:busy,
-                    HasUnresolvedOp:hasUnresolvedOp,
-                    HasPendingDecision:hasPendingDecision));
-            if (outcome!=SessionDeletionReserveOutcome.Allow)
-                throw new DeskError(SessionDeletionCore.ErrorCodeFor(outcome)!);
+            Journal.RequireDeletable(s,!binding.Space.AllowsChange,
+                liveBusy:IsSessionBusy(s.Id),
+                livePending:active.TryGetValue(s.Id,out var activeJob) && activeJob.Pending!=null);
 
             // Step 3: Reserve deletion in Journal (writes durable <id>.deleting; auto-releases on throw before Commit).
-            using var reservation=log.ReserveDeletion(s.Id);
+            using var reservation=log.ReserveDeletion(s.Id,s.Head);
 
             // Step 4: Collect all attachment/artifact refs of this session and all surviving sessions under lock.
             var deletedAttachments=s.DraftFiles.Select(f=>f.Id)
@@ -704,23 +689,8 @@ public sealed partial class AgentDesk
         var s=journal.Read(sessionId);
         Fresh(s,expectedSeq);
 
-        var hasUnresolvedOp=s.Document?.State is OperationState.Issuing or OperationState.Unknown ||
-            s.UnresolvedFor(null).Length>0;
-        var hasPendingDecision=s.Phase==JobState.Waiting ||
-            s.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared;
-        var outcome=SessionDeletionCore.DecideReserve(
-            SessionDeletionLife.Present,
-            new SessionDeletionReserveRequest(
-                TrustedEntry:true,
-                Archived:s.Archived,
-                StoragePaused:!gate.AllowsChange,
-                Busy:s.Busy,
-                HasUnresolvedOp:hasUnresolvedOp,
-                HasPendingDecision:hasPendingDecision));
-        if (outcome!=SessionDeletionReserveOutcome.Allow)
-            throw new DeskError(SessionDeletionCore.ErrorCodeFor(outcome)!);
-
-        using var reservation=journal.ReserveDeletion(s.Id);
+        Journal.RequireDeletable(s,!gate.AllowsChange);
+        using var reservation=journal.ReserveDeletion(s.Id,s.Head);
         var artStore=new ArtifactStore(Path.Combine(storeDirectory,"artifacts"),identity,owners);
         var orgStore=new SessionOrganization(journal.DirectoryPath,journal.Own,gate,TimeProvider.System);
 

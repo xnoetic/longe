@@ -234,6 +234,7 @@ internal static class LocalServer
             ("/references.js", "references.js", "text/javascript; charset=utf-8"),
             ("/fragment-sanitizer.js", "fragment-sanitizer.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
+            ("/layout-recovery.js", "layout-recovery.js", "text/javascript; charset=utf-8"),
             ("/storage.js", "storage.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
             ("/settings.js", "settings.js", "text/javascript; charset=utf-8"),

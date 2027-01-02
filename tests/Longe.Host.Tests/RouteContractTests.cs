@@ -57,6 +57,7 @@ namespace Longe.Host.Tests;
 // route: GET /connection.js
 // route: GET /wiring.js
 // route: GET /wirings.js
+// route: GET /layout-recovery.js
 // route: GET /detached.js
 // route: GET /storage.js
 // route: GET /shell.js
@@ -144,6 +145,14 @@ namespace Longe.Host.Tests;
 // route: POST /api/call
 // route: GET /api/export/{key}
 // route: GET /api/previous
+// route: GET /api/layout
+// route: POST /api/layout
+// route: GET /api/layout/apps/{key}
+// route: POST /api/layout/apps/{key}
+// route: POST /api/layout/restore
+// route: POST /api/windows/register
+// route: POST /api/windows/close
+// route: GET /api/windows/leave-summary
 // route: GET /api/views
 // route: GET /api/views/{viewId}
 // route: POST /api/views
@@ -293,6 +302,8 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
         "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",
         var p when p.StartsWith("/api/developer", StringComparison.Ordinal) => "Developer Mode (R-22..R-24)",
+        var p when p.StartsWith("/api/layout", StringComparison.Ordinal) => "Window Layout (S-11)",
+        var p when p.StartsWith("/api/windows/", StringComparison.Ordinal) => "Window Presence (S-32)",
         var p when p.StartsWith("/api/views", StringComparison.Ordinal) => "System Views (S-10)",
         var p when p.StartsWith("/api/accounts", StringComparison.Ordinal) => "Remote Accounts (R-82..R-86)",
         var p when p.StartsWith("/api/network", StringComparison.Ordinal) => "App Network (R-77..R-81)",

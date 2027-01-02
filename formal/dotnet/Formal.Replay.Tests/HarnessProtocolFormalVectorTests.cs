@@ -1,11 +1,12 @@
 using System.Text.Json;
 using Formal.Vectors;
 using Longe.Agent;
+using Longe.Agent.Core;
 using Xunit;
 
 namespace Formal.Replay.Tests;
 
-// Harness protocol enhancements (#60–#64): exhaustive replay over all 604 Lean vectors.
+// Harness protocol enhancements (#60–#64): exhaustive replay over all 672 Lean vectors.
 public sealed class HarnessProtocolFormalVectorTests
 {
     private const string FileName = "harness-protocol-vectors.json";
@@ -62,22 +63,34 @@ public sealed class HarnessProtocolFormalVectorTests
                 v.GetBoolean("noActiveIssuing"), v.GetBoolean("freshState"),
                 v.GetBoolean("sufficientGain"), v.GetBoolean("fitsWindow"),
                 v.GetBoolean("underLoopLimit"))),
+            "contractProjection" => Label(ContractProjectionDecisions.EvaluateContractProjection(
+                v.GetBoolean("hasActiveContract"), v.GetBoolean("hasUnverifiedWrites"),
+                v.GetBoolean("hasUnresolvedDefects"), v.GetBoolean("grantValid"),
+                v.GetBoolean("egressAllowed"), v.GetBoolean("summarizerClaimedPass"))),
+            "effectiveVerify" => ContractProjectionDecisions.EffectiveVerifyPass(
+                v.GetBoolean("hostVerified"), v.GetBoolean("summarizerClaimedPass")) ? "true" : "false",
             _ => throw new InvalidDataException("Unknown harness protocol op: " + op),
         };
-        Assert.Equal(v.GetString("expected"), actual);
+        var expected = op == "effectiveVerify"
+            ? (v.GetBoolean("expected") ? "true" : "false")
+            : v.GetString("expected");
+        Assert.Equal(expected, actual);
     }
 
     [Fact]
     public void EntireDomainsIncludingInvalidInputsAreReplayed()
     {
         var cases = FormalVectors.All(FileName);
-        Assert.Equal(604, cases.Count);
+        Assert.Equal(672, cases.Count);
         Assert.Equal(72, cases.Count(v => v.Op == "turnEvent"));
         Assert.Equal(224, cases.Count(v => v.Op == "resource"));
         Assert.Equal(12, cases.Count(v => v.Op == "attach"));
         Assert.Equal(60, cases.Count(v => v.Op == "grant"));
         Assert.Equal(108, cases.Count(v => v.Op == "capability"));
         Assert.Equal(128, cases.Count(v => v.Op == "checkpoint"));
+        Assert.Equal(64, cases.Count(v => v.Op == "contractProjection"));
+        Assert.Equal(4, cases.Count(v => v.Op == "effectiveVerify"));
+        Assert.Equal(4, Enum.GetValues<ContractProjectionVerdict>().Length);
         Assert.Equal(6, Enum.GetValues<TurnStage>().Length);
         Assert.Equal(6, Enum.GetValues<TurnEventKind>().Length);
         Assert.Equal(8, Enum.GetValues<ResourceState>().Length);
