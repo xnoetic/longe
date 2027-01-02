@@ -6,7 +6,7 @@ namespace Longe.Core;
 // worker proxy. The Host resolves both signed identities; the caller cannot pick an application.
 public sealed partial class ApplicationCenter
 {
-    private const string SurfaceBoardPackage = "ai.longe.whiteboard";
+    private const string SurfaceBoardPackage = "ai.longe.baiban";
 
     private string SurfaceWorkbench(string? source, long? generation)
     {

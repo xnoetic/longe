@@ -188,13 +188,18 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         Assert.NotNull(preview.ScopesNotice);
         Assert.Contains("不会作为 OAuth 范围发送给 GitHub", preview.ScopesNotice);
 
-        // Start Device Flow
+        // Start Device Flow: must NOT hijack window focus by auto-launching the OS browser before UI shows user_code
         var started = await center.StartAccountConnectAsync(new AccountTargetRequest(key, "github"));
         Assert.Equal("pending", started.Phase);
         Assert.Equal("github_device_code", started.AuthFlow);
         Assert.Equal("WDJB-MJHT", started.UserCode);
         Assert.Equal(mock.Origin + "/login/device", started.VerificationUri);
         Assert.Equal(5, started.IntervalSec);
+        Assert.False(started.BrowserOpened);
+        Assert.Empty(browser.Launched);
+
+        // Explicit trusted UI action ("复制验证码并打开 GitHub") launches the host-validated verification_uri
+        await center.OpenAccountLoginBrowserAsync(started.LoginId!);
         Assert.Single(browser.Launched);
         Assert.Equal(mock.Origin + "/login/device", browser.Launched[0].AbsoluteUri);
 
@@ -232,6 +237,8 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         Assert.Equal(0, installs0.InstallationCount);
         Assert.Empty(installs0.Installations);
         Assert.False(installs0.SamlSsoRequired);
+        Assert.Equal(WellKnownAccountProviders.GitHubInstallUrl, installs0.InstallUrl);
+        Assert.Equal("https://github.com/apps/xnoetic-longe/installations/new", installs0.InstallUrl);
 
         mock.InstallationsSso403 = "required; url=https://github.com/orgs/xnoetic/sso?authorization_request=abc";
         var installsSso = await center.GetGitHubInstallationsAsync(new AccountTargetRequest(key, "github"));

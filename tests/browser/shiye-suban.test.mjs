@@ -112,7 +112,7 @@ test('D-145 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Han
   }
 
   const cat = await trusted(page, '/api/catalogue')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(shiyeEntry, 'Catalogue must include bundled Shiye')
   const st0 = await trusted(page, '/api/state')
   if (!st0.applications.some(a => a.key === shiyeEntry.key)) await installBundle(shiyeEntry.bundle)

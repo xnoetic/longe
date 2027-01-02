@@ -79,7 +79,7 @@ public sealed class ShiyeNoteSubanTests : IDisposable
     private static async Task<string> InstallBundledShiyeAsync(ApplicationCenter center, BuiltinServices services)
     {
         var shiye = services.Included.First(b =>
-            VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId == "ai.longe.shiye");
+            VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId == "ai.longe.biji");
         var preview = center.Inspect(shiye.Bundle);
         var change = new Command(Guid.NewGuid().ToString("N"), preview.Action, preview.Revision, preview.Generation, preview.Digest);
         var trial = center.PrepareTrial(new Decision(preview.Key, change, shiye.Bundle, preview.Seal));

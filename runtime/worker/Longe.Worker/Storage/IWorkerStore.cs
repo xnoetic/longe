@@ -137,7 +137,8 @@ public interface IWorkerStore
         SensitivityLevel? raiseWatermark,
         Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt,
         bool newReceipt,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        WorkerAgUiTransition? agUi = null);
     Task VerifySessionHashChainAsync(string sessionId, CancellationToken ct = default);
 
     // Idempotent request receipts (R-2)
@@ -150,6 +151,9 @@ public interface IWorkerStore
         CancellationToken ct = default);
     /// <summary>R-2 §1: Every receipt still `running`, across tenants; used only while the process starts.</summary>
     Task<IReadOnlyList<WorkerRequestReceiptRecord>> ListRunningRequestReceiptsAsync(CancellationToken ct = default);
+
+    // M17 (#402, R-17): Atomic single-consumption `ask_user` interview interrupt persistence
+    Task<WorkerAgUiInterruptRecord?> GetAgUiInterruptAsync(string sessionId, string interruptId, CancellationToken ct = default);
 
     // Attachments (R-1, R-7)
     Task<WorkerAttachmentRecord> PutAttachmentAsync(WorkerAttachmentRecord attachment, CancellationToken ct = default);

@@ -806,7 +806,7 @@ async function workspaceAction(selection){
   if(selection.action==='createSkill'){
     if(unsettled()){queuedOpen=selection;return}
     if(presenting||composing){toast('请先完成当前操作，再点「创建技能」。');return}
-    if(/^ai[.]longe[.]skills@[a-f0-9]{64}$/.test(selection.provider))return startSession({creatorProvider:selection.provider})
+    if(/^ai[.]longe[.]jineng@[a-f0-9]{64}$/.test(selection.provider))return startSession({creatorProvider:selection.provider})
     return alertBox('技能库身份已变，请重新打开技能库。')
   }
   if(selection.action==='new'){

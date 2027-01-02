@@ -158,7 +158,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
   // Install bundled Workbench and bundled Shiye (default-wired for both read & write!).
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(wbEntry && shiyeEntry)
   const state0 = await trusted(page, '/api/state')
   if (!state0.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)

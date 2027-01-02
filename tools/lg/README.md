@@ -17,6 +17,7 @@
 | 一款应用调用另一款为什么被拒 | `./lg why call` 或 `./lg why call dev.longe.wired.tasks`。只读，不能确认或撤回接线。 |
 | 一款应用的后台程序为什么不答复 | `./lg why worker` 或 `./lg why worker <应用 ID>`。只读，不会拉起它，也不能重试。 |
 | 一次应用联网代发请求为何被拒 | `./lg why request`、`./lg why request <应用 ID>` 或 `./lg why request <应用 ID> <目的地编号>`。只读，返回脱敏诊断与清单声明的目的地，不重发请求。 |
+| 核对 AG-UI 1.0 入口条件与停用检查项 | `./lg why agui`（可选主题：`entry`、`disable`、`baici`、`subagent`、`external`）。离线只读，说明默认关闭、专用只读会话与停用核对项。 |
 | 查看个人远程守护诊断状态 | `./lg why remote-daemon`。只读，检查远程守护开关、监听状态、无头密库与 Linux `systemd --user` Linger，不改配置、不开端口、不发配对码。 |
 | 解释包错误 | `./lg code BAD_PACKAGE` 或 `./lg code NETWORK_REDIRECT_REFUSED` 等联网错误码 |
 | 预览或一键幂等生成基础与 M15 联调合成数据，不安装 | `./lg data seed` 或 `./lg data seed --write`。一条命令在当前开发档案下造出基础测试包（`notebook.longe`、`tasks.longe`）、假灯下服务说明（三部纯合成书：两部同名《山林考略》、一部仅分组开放《分组秘录》）、最小灯下阅读应用（`ai.dengxia.reader`），并在拾页私有目录写入两本带不同来源书目键的笔记本与一份两卷合成书稿；再次运行严格幂等、不重复建项也不覆盖已有修改。 |
@@ -34,6 +35,7 @@
 | 生成灯下最小阅读应用与假服务样例 | 先预览 `./lg data seed dengxia`，确认后加 `--write`。在当前开发档案的 `samples/dengxia/` 下**幂等**写出最小灯下阅读包 `dengxia-reader-1.0.0.longe`（包 ID `ai.dengxia.reader`，不进随附目录，含联网目的地、账户槽位、开放与使用接口）、冒名对照包 `dengxia-imposter-1.0.0.longe`（`dev.fake.dengxia`）及对接 `http://127.0.0.1:17420` 本机假服务的目录 `dengxia-reader-mock/`；重复执行不产生重复副本，并给出本机假服务命令 `node tests/applications/dengxia-mock/server.mjs 17420`。不安装、不启动、不发外网请求。 |
 | 生成技能库样例 | 先预览 `./lg data seed skills`，确认后加 `--write`。在全新临时目录写出能导入的「写周报」、改过以后的同一份、另一份同名的和「评审清单」，再加十一份各有一处毛病、应当拒收的文件夹。把 `samples` 里的路径粘贴进技能库的「发现」，页面应出现同一项的 `says`。试更新时先导入 `update.of`，再把它的内容换成 `update.with` 的，然后点「检查更新」。`review.home` 是临时用户目录，`review.sources` 是两个 Agent 下内容相同的会议技能，`review.draft` 里是精简草稿，可对照审查与另存流程。不读写 `~/.claude/skills` 这类用户目录，不安装、不启动、不发模型请求。 |
 | 生成思维白板样例 | 先预览 `./lg data seed whiteboard`，确认后加 `--write`。在全新临时目录写出 Word、Excel、PowerPoint、CSV 和网页各一份，三份应当拒收的，再加一份别处来的白板。把 `samples` 里的文件拖进思维白板：带 `shows` 的点「打开看看」能看到那句话，带 `refused` 的不收并写明原因，带 `opens` 的开出一块叫这个名字的新白板。不安装、不启动、不联网。 |
+| 生成 M17 AG-UI 1.0 合成样例 | 先预览 `./lg data seed agui`，确认后加 `--write`。在全新临时目录写出合成合同对比夹具（`contract-fixtures.json`）、白瓷 `compare`/`signup` 零回传样例（`baici-samples.json`）与多 Agent 并发归属矩阵（`subagent-matrix.json`），返回本机验证命令与接入手册路径。不安装、不启动、不发网络请求。 |
 | 生成个人远程守护合成样例 | 先预览 `./lg data seed remote-daemon`，确认后加 `--write`。在全新临时目录写出脱敏的 `host-identity-sample.json`、`remote-devices-sample.json`（含 `viewer` / `operator` / `revoked` 角色样例）与三路径配对链接格式演示 `pairing-paths-sample.json`，不含任何真实私钥、API Key 或活跃会话令牌，不启动监听也不改动当前档案。 |
 | 生成白瓷 GitHub 回环合成样例 | 先预览 `./lg data seed github`，确认后加 `--write`。在当前开发档案的 `samples/github/` 下幂等写出确定性回环假 GitHub 服务 `mock-github-server.mjs`（覆盖 RFC 8628 设备流、ETag 304、只读 GraphQL 与公私仓样例）及合成数据集 `dataset.json`，零真实凭据、零外网请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。仅在调试档案签名，与同一档案应用管理的打包用同一把本机打包密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |

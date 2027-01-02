@@ -1,6 +1,6 @@
 // Skills S-9, R-13. The visible request is sent through the ordinary composer. Neither
 // user drafts nor model-provided strings can select a different document or issue a write.
-const skillLibraryUri='longe://app/ai.longe.skills'
+const skillLibraryUri='longe://app/ai.longe.jineng'
 const skillProviderNames={Universal:'通用目录',Claude:'Claude Code',Codex:'Codex',OpenCode:'OpenCode',Longe:'旧版 Longe',Cindy:'Cindy',CindyGlobal:'Cindy Global',Gemini:'Gemini CLI',Cursor:'Cursor',Copilot:'GitHub Copilot'}
 let startingSkillReview=false
 function reviewAllowed(){

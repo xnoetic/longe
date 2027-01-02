@@ -27,7 +27,7 @@ public sealed class LedgerTests : IDisposable
         try { if (Directory.Exists(home)) Directory.Delete(home, true); } catch { }
     }
 
-    private string PrivateDir => Path.Combine(home, "bundled-ai.longe.ledger-v1", "private");
+    private string PrivateDir => Path.Combine(home, "bundled-ai.longe.zhangben-v1", "private");
 
     // R-1, R-2, R-5, A-6.
     [Fact]
@@ -233,7 +233,7 @@ public sealed class LedgerTests : IDisposable
         {
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var ledgerKey = AppKey(host.Center, "ai.longe.ledger");
+            var ledgerKey = AppKey(host.Center, "ai.longe.zhangben");
 
             var page = await OpenLedgerPageAsync(host.Center);
             var payload = SamplePayload(balance: 1486240, entryName: "云溪书店购书", amount: -4800, date: "2027-01-12");
@@ -306,7 +306,7 @@ public sealed class LedgerTests : IDisposable
         var byId = services.Included.ToDictionary(
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
-        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.ledger" } : new[] { "ai.longe.ledger" };
+        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.zhangben" } : new[] { "ai.longe.zhangben" };
         foreach (var id in wanted)
         {
             if (center.State().Applications.All(a => a.Id != id))
@@ -333,7 +333,7 @@ public sealed class LedgerTests : IDisposable
 
     private static async Task<WiringPage> OpenLedgerPageAsync(ApplicationCenter center)
     {
-        var key = AppKey(center, "ai.longe.ledger");
+        var key = AppKey(center, "ai.longe.zhangben");
         var opened = await center.OpenAsync(key);
         return center.AttendWiring(key, opened.Generation, opened.Token, _ => { });
     }

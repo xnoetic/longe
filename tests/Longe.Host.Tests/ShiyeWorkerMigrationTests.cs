@@ -206,16 +206,16 @@ public sealed class ShiyeWorkerMigrationTests : IDisposable
         var oldHost = await StartHostAsync(includeShiye: false);
         var initialInstalled = await LaunchBundledAsync(oldHost.Center, oldHost.Services);
         Assert.Equal(2, initialInstalled.Length);
-        Assert.DoesNotContain(oldHost.Center.State().Applications, a => a.Id == "ai.longe.shiye");
+        Assert.DoesNotContain(oldHost.Center.State().Applications, a => a.Id == "ai.longe.biji");
         await CloseHostAsync(oldHost);
 
         // Now upgrade to new Longe WITH bundled Shiye -> auto-installs Shiye ONCE and default-wires longe.resource.read@1!
         var upgraded = await StartHostAsync(includeShiye: true);
         var added = await LaunchBundledAsync(upgraded.Center, upgraded.Services);
-        var shiyeApp = upgraded.Center.State().Applications.Single(a => a.Id == "ai.longe.shiye");
+        var shiyeApp = upgraded.Center.State().Applications.Single(a => a.Id == "ai.longe.biji");
         var shiyeKey = shiyeApp.Key;
         Assert.Contains(shiyeKey, added);
-        Assert.Equal("ai.longe.shiye", shiyeApp.Id);
+        Assert.Equal("ai.longe.biji", shiyeApp.Id);
         Assert.True(shiyeApp.Running);
         var wbKey = upgraded.Center.State().Applications.Single(a => a.Id == "ai.longe.workbench").Key;
         var wbOpen = await upgraded.Center.OpenAsync(wbKey);
@@ -247,7 +247,7 @@ public sealed class ShiyeWorkerMigrationTests : IDisposable
         var host = await StartHostAsync(includeShiye: true);
         await LaunchBundledAsync(host.Center, host.Services);
         var wbKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.workbench").Key;
-        var bundledShiyeKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key;
+        var bundledShiyeKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.biji").Key;
 
         // Pack & install legacy pure-page external Shiye (different publisher key -> different identity!).
         var legacyBundle = await PackLegacyAsync(host.Center);
@@ -391,7 +391,7 @@ public sealed class ShiyeWorkerMigrationTests : IDisposable
         var host = await StartHostAsync(includeShiye: true);
         await LaunchBundledAsync(host.Center, host.Services);
         var wbKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.workbench").Key;
-        var shiyeKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key;
+        var shiyeKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.biji").Key;
 
         // Seed bundled Shiye with two same-name books + a 300,000-char long note via chunked saveNote (each round-trip <= 64 KiB!).
         var shiyeOpen = await host.Center.OpenAsync(shiyeKey);
@@ -577,7 +577,7 @@ public sealed class ShiyeWorkerMigrationTests : IDisposable
         }
         // Reinstall from bundled catalogue.
         var bundledShiyeBundle = host.Services.Included.Single(b =>
-            VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId == "ai.longe.shiye").Bundle;
+            VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId == "ai.longe.biji").Bundle;
         await InstallBundleAsync(host.Center, bundledShiyeBundle);
         // Old wiring consent is voided (D-8 / Host R-33)!
         Assert.DoesNotContain(host.Center.ResourceProviders(wbKey), p => p.AppKey == shiyeKey);
@@ -604,7 +604,7 @@ public sealed class ShiyeWorkerMigrationTests : IDisposable
     {
         var host = await StartHostAsync(includeShiye: true);
         await LaunchBundledAsync(host.Center, host.Services);
-        var bundledShiyeKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key;
+        var bundledShiyeKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.biji").Key;
         var legacyBundle = await PackLegacyAsync(host.Center);
         var legacyKey = await InstallBundleAsync(host.Center, legacyBundle);
         var legOpen = await host.Center.OpenAsync(legacyKey);

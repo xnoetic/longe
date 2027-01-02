@@ -17,7 +17,7 @@ import { act, begin, bench, chrome, fitWindow, manage, modal, press as meet, rep
 const lib = page => page.frameLocator('#surface .appPane:not([hidden]) iframe[title="技能"]')
 const under = folder => readdirSync(folder,{ recursive:true,withFileTypes:true }).filter(f => f.isFile()).map(f => join(f.parentPath,f.name)).sort()
 const digest = folder => createHash('sha256').update(under(folder).map(f => f + '\0' + readFileSync(f,'hex')).join('\n')).digest('hex')
-const kept = own => join(own.env.LONGE_DEV_HOME,'bundled-ai.longe.skills-v1/private/library/revisions')
+const kept = own => join(own.env.LONGE_DEV_HOME,'bundled-ai.longe.jineng-v1/private/library/revisions')
 const versions = own => existsSync(kept(own)) ? readdirSync(kept(own)) : []
 
 /** Longe as it comes, on a computer whose home folder holds what `fill` puts there, with the library's page open. */

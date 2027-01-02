@@ -264,6 +264,8 @@ function addOptions(){
   pop($('add'),[
     {label:'添加图片或文件…',icon:'paperclip',action:()=>$('pickFiles').click()},
     {label:'引用文件或对话 (@)',icon:'file',action:()=>beginTrigger('@')},
+    ...(state?.tutorial ? [] : [{label:'交给外部 Agent…',icon:'agent',
+      action:()=>present('externalAgUi',input.value.slice(input.selectionStart,input.selectionEnd))}]),
     {label:'授权外部资料…',icon:'shield',action:()=>present('resourceGrant')},
     {label:'授权外部资料写入…',icon:'edit',action:()=>present('resourceWriteGrant')},
     {label:'使用技能或指令 (/)',icon:'sparkle',action:()=>beginTrigger('/')},

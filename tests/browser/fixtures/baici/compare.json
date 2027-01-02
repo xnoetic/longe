@@ -1,0 +1,147 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "compare",
+    "catalogId": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
+    "dataModel": {
+      "plans": [
+        {
+          "n": "A",
+          "price": 59,
+          "gb": 30,
+          "min": 100,
+          "lock": "没有合约"
+        },
+        {
+          "n": "B",
+          "price": 89,
+          "gb": 80,
+          "min": 300,
+          "lock": "合约 12 个月"
+        },
+        {
+          "n": "C",
+          "price": 129,
+          "gb": 150,
+          "min": "不限",
+          "lock": "合约 24 个月"
+        }
+      ],
+      "ui": {
+        "pick": "B"
+      }
+    },
+    "components": [
+      {
+        "id": "root",
+        "component": "Column",
+        "children": [
+          "t",
+          "tb",
+          "pk",
+          "go"
+        ]
+      },
+      {
+        "id": "t",
+        "component": "Text",
+        "variant": "title",
+        "text": "B 每月 89 元，含 80 GB 流量"
+      },
+      {
+        "id": "tb",
+        "component": "Table",
+        "rows": {
+          "@path": "/plans"
+        },
+        "columns": [
+          {
+            "field": "n",
+            "title": "套餐"
+          },
+          {
+            "field": "price",
+            "title": "每月（元）",
+            "kind": "bar",
+            "best": "min"
+          },
+          {
+            "field": "gb",
+            "title": "流量（GB）",
+            "kind": "bar",
+            "best": "max"
+          },
+          {
+            "field": "min",
+            "title": "通话（分钟）",
+            "kind": "number"
+          },
+          {
+            "field": "lock",
+            "title": "合约"
+          }
+        ]
+      },
+      {
+        "id": "pk",
+        "component": "Choice",
+        "label": "选哪个",
+        "value": {
+          "@path": "/ui/pick"
+        },
+        "options": [
+          {
+            "label": "A 每月 59 元",
+            "value": "A",
+            "text": "没有合约"
+          },
+          {
+            "label": "B 每月 89 元",
+            "value": "B",
+            "text": "合约 12 个月"
+          },
+          {
+            "label": "C 每月 129 元",
+            "value": "C",
+            "text": "合约 24 个月"
+          }
+        ]
+      },
+      {
+        "id": "go",
+        "component": "Button",
+        "variant": "primary",
+        "label": "选好套餐",
+        "action": {
+          "event": {
+            "name": "pick",
+            "userMessage": {
+              "@call": "formatString",
+              "args": {
+                "value": "我选套餐 ${ui.pick}"
+              }
+            },
+            "context": {
+              "plan": {
+                "@path": "/ui/pick"
+              }
+            }
+          }
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "required",
+              "args": {
+                "value": {
+                  "@path": "/ui/pick"
+                }
+              }
+            },
+            "message": "先选一个"
+          }
+        ]
+      }
+    ]
+  }
+}

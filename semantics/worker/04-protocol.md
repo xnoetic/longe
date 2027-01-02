@@ -48,3 +48,14 @@
 ## 顺序、幂等与故障恢复
 
 沿用 [工作台执行者接口](../workbench/04-agent.md) 的顺序与重放原则：先写意图与受理事件，再向企业侧实时换票并发起外部模型或 MCP 调用；每次外发前重核实时边界与实际来源出域级别；重启或停用/离职瞬间对已发出写入（`Issuing`）记为 `Unknown` 并单列对账项，绝不静默重发写操作。重启时仍为「运行中」的回合记为失败终态并补全回执，不重放。
+
+## AG-UI 1.0 数据面契约与能力边界（M17）
+
+完整输入字段、事件映射、SDK 兼容矩阵与未支持项见[AG-UI 1.0 协议能力表](../../docs/ag-ui-capabilities.md)，合成验收夹具见 [ag-ui-contract-fixtures.json](ag-ui-contract-fixtures.json)。
+
+| 动作 | 协议路径与机制 | 严禁混用 |
+| --- | --- | --- |
+| 普通消息 | 业务宿主已建专用只读会话后，发 `POST /v1/ag-ui`（带 `threadId`、新 `runId`、`protocolVersion = "1.0"` 与末尾一条新用户消息） | 不能在普通非专用会话或他端会话发起；不能靠客户端传入 `system` / `state` / `tools` 改写规则或扩权 |
+| 回答访谈 | `RUN_FINISHED` 返回 `outcome.type = interrupt` 后，在同一 `threadId` 发新 `runId` 并仅携带 `resume`（`interruptId`、`status`、`payload` 分开传选项与手输） | 不能同时夹带新用户消息；不能重试消费同一 `interruptId` 两次；选项文字不能算用户原话 |
+| 批准操作 | 首批 AG-UI 入口**不提供**业务写入与批准通道；需写业务记录时回原嵌入工作台或原业务入口走结构化确认卡 | 严禁把访谈回答、`resume` 或白瓷按钮点击解释为写操作批准 |
+| 网络恢复 | AG-UI 默认 HTTP/SSE 不支持 `Last-Event-ID` 续流；刷新或断网后先查本端原请求回执，再走 `/v1/sessions/{id}/events` 或快照对齐重建视图 | 不能把断网当停止；不能用重连或递增 `expectedSeq` 发起另一次运行 |

@@ -128,7 +128,7 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
   await report.locator('.reviewImprove:enabled').waitFor()
   await shot(page,'skill-review')
   assert.match(await report.innerText(),/已读完正文 1 份/)
-  assert.equal(await report.getByRole('link').getAttribute('href'),'longe://app/ai.longe.skills')
+  assert.equal(await report.getByRole('link').getAttribute('href'),'longe://app/ai.longe.jineng')
   await press(page,button(report,'建议改进 1'))
   assert.equal(await button(report,'建议改进 1').getAttribute('aria-pressed'),'true')
   assert.equal(await report.locator('li:visible').count(),1)

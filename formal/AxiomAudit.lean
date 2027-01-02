@@ -1105,6 +1105,32 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+-- M17 (#399) AG-UI 1.0 Admission, Read-Only Tool Scope, Run Lifecycle, Interview Single-Consumption & External Handoff (Worker R-15..R-17, Workbench R-69)
+#print axioms Formal.AgUiProtocol.disabled_entry_never_accepts
+#print axioms Formal.AgUiProtocol.unsupported_version_never_accepts
+#print axioms Formal.AgUiProtocol.unauthorized_never_accepts_or_replays
+#print axioms Formal.AgUiProtocol.cross_client_never_owner_write
+#print axioms Formal.AgUiProtocol.non_dedicated_session_never_accepts
+#print axioms Formal.AgUiProtocol.same_run_same_content_replays_zero_exec
+#print axioms Formal.AgUiProtocol.same_run_diff_content_always_conflict
+#print axioms Formal.AgUiProtocol.accept_new_iff
+#print axioms Formal.AgUiProtocol.readonly_session_never_allows_side_effects
+#print axioms Formal.AgUiProtocol.readonly_scope_uniform_across_turn_channels
+#print axioms Formal.AgUiProtocol.legacy_decision_endpoint_always_denied
+#print axioms Formal.AgUiProtocol.stream_disconnect_never_stops_running_task
+#print axioms Formal.AgUiProtocol.stale_stop_never_stops_other_task
+#print axioms Formal.AgUiProtocol.unauthorized_stop_never_stops_task
+#print axioms Formal.AgUiProtocol.terminal_phase_monotonic
+#print axioms Formal.AgUiProtocol.revoked_or_expired_stream_never_delivers
+#print axioms Formal.AgUiProtocol.interview_resume_never_approves_write
+#print axioms Formal.AgUiProtocol.resume_continuation_le_one
+#print axioms Formal.AgUiProtocol.consumed_interview_never_continues_again
+#print axioms Formal.AgUiProtocol.resume_continue_implies_consumed
+#print axioms Formal.AgUiProtocol.two_resumes_at_most_one_continuation
+#print axioms Formal.AgUiProtocol.invalid_resume_never_continues
+#print axioms Formal.AgUiProtocol.external_handoff_allow_iff
+#print axioms Formal.AgUiProtocol.denied_external_handoff_sends_zero
+#print axioms Formal.AgUiProtocol.external_event_zero_local_side_effects
 
 -- M9 06 (#70) Capability Ledger, Zero-Real-Spend Heterogeneous Admission, Emergence Sandbox & Shadow Economy (CR-21..CR-23)
 #print axioms Formal.CapabilityEconomy.graph_edge_never_grants_authority

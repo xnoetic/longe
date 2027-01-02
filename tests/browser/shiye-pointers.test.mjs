@@ -93,7 +93,7 @@ test('M6 #229 + M15 #332 / Shiye longe://note pointers: legacy PROVIDER_STOPPED 
   let st = await trusted(page, '/api/state')
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const bundledShiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const bundledShiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   if (!st.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)
   const wbKey = wbEntry.key
   const legacyKey = await installBundle(legacyShiyePkg)

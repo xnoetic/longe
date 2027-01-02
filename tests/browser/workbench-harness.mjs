@@ -292,15 +292,13 @@ async function management(page){
 }
 async function checkGeometry(page,width,height,owner=false){
   await page.setViewportSize({width,height})
-  // CDP can size the outer headless window to the emulated viewport on macOS.
-  // Leave room for the title bar so bottom-row pointer events reach the iframe.
-  if(process.platform==='darwin'){
-    const session=await page.context().newCDPSession(page)
-    try{
-      const {windowId}=await session.send('Browser.getWindowForTarget')
-      await session.send('Browser.setWindowBounds',{windowId,bounds:{width,height:height+140}})
-    }finally{await session.detach()}
-  }
+  // Pages share one outer headless window, and CDP sizes it to the last emulated viewport. A click past
+  // its edge never reaches the iframe, on macOS and Linux alike. Leave room for the title bar too.
+  const session=await page.context().newCDPSession(page)
+  try{
+    const {windowId}=await session.send('Browser.getWindowForTarget')
+    await session.send('Browser.setWindowBounds',{windowId,bounds:{width,height:height+140}})
+  }finally{await session.detach()}
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height])
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   const values=await (owner===true?dialog(page):owner||app(page).locator('body')).evaluate(async root=>{
@@ -340,10 +338,11 @@ async function select(page,task,write){
 async function propose(page,question,replace=false){
   const desk=app(page), owner=dialog(page)
   await desk.locator('#input').fill(question)
-  await desk.locator('#send').click()
+  // A Host sheet may only just have closed. A click can land before the frame takes the pointer back.
+  await press(page,desk.locator('#send:enabled'))
   await button(desk,'查看计划').click()
   await button(owner,'接受计划').click()
-  await button(desk,'审阅文档').click()
+  await press(page,button(desk,'审阅文档'))
   await owner.getByText(replace?'核对文档修改':'核对新文档').waitFor()
   return owner.locator('.after pre').textContent()
 }

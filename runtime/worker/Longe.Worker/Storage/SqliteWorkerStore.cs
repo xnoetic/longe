@@ -89,7 +89,8 @@ public sealed class SqliteWorkerStore : RelationalWorkerStore
                 parent_session_id TEXT NULL,
                 forked_through_seq INTEGER NULL,
                 created_at_utc TEXT NOT NULL,
-                updated_at_utc TEXT NOT NULL
+                updated_at_utc TEXT NOT NULL,
+                agui_read_only INTEGER NOT NULL DEFAULT 0
             );
 
             -- #236: include the stable tiebreaker, including on upgrades from the shorter index.
@@ -124,6 +125,27 @@ public sealed class SqliteWorkerStore : RelationalWorkerStore
                 created_at_utc TEXT NOT NULL,
                 PRIMARY KEY (session_id, request_id)
             );
+
+            CREATE TABLE IF NOT EXISTS agui_interrupts (
+                session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                interrupt_id TEXT NOT NULL,
+                source_task_id TEXT NOT NULL,
+                question TEXT NOT NULL,
+                options_json TEXT NOT NULL,
+                multi_select INTEGER NOT NULL DEFAULT 0,
+                allow_free_text INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'pending',
+                resume_run_id TEXT NULL,
+                resume_fingerprint TEXT NULL,
+                internal_request_id TEXT NULL,
+                expires_at_utc TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                PRIMARY KEY (session_id, interrupt_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS ix_agui_interrupts_session_created
+                ON agui_interrupts (session_id, created_at_utc DESC, interrupt_id DESC);
 
             CREATE TABLE IF NOT EXISTS session_active_work (
                 tenant_id TEXT NOT NULL,
@@ -466,6 +488,7 @@ public sealed class SqliteWorkerStore : RelationalWorkerStore
         await UpgradeEnterpriseMcpToolsAsync(conn, ct).ConfigureAwait(false);
         await UpgradeMemoryV2TablesAsync(conn, ct).ConfigureAwait(false);
         await UpgradeAgentProfilesAsync(conn, ct).ConfigureAwait(false);
+        await UpgradeAgUiSessionsAsync(conn, ct).ConfigureAwait(false);
     }
 
     private protected override async Task<DbConnection> OpenConnectionAsync(CancellationToken ct)

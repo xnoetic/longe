@@ -288,6 +288,7 @@ function startFakeGitHubLoopback() {
     privatePullFetched: 0
   }
   const comments = []
+  const control = { holdDeviceAuth: false, zeroInstallations: false }
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
@@ -316,6 +317,9 @@ function startFakeGitHubLoopback() {
       })
     }
     if (req.method === 'POST' && url.pathname === '/login/oauth/access_token') {
+      if (control.holdDeviceAuth) {
+        return sendJson(200, { error: 'authorization_pending' })
+      }
       return sendJson(200, {
         access_token: 'ghu_e2e_secret_token_never_leak',
         refresh_token: 'ghr_e2e_secret_refresh_never_leak',
@@ -329,6 +333,9 @@ function startFakeGitHubLoopback() {
       return sendJson(200, { id: 17485381, login: 'e2e-octocat', name: 'E2E Octocat' })
     }
     if (req.method === 'GET' && url.pathname === '/user/installations') {
+      if (control.zeroInstallations) {
+        return sendJson(200, { total_count: 0, installations: [] })
+      }
       return sendJson(200, { total_count: 1, installations: [{ id: 9001, account: { login: 'xnoetic' } }] })
     }
     if (req.method === 'GET' && url.pathname === '/repos/xnoetic/longe') {
@@ -359,6 +366,9 @@ function startFakeGitHubLoopback() {
     }
     if (req.method === 'POST' && url.pathname === '/graphql') {
       if (/\bmutation\b/i.test(rawBody)) counters.graphqlMutationReceived++
+      if (control.zeroInstallations) {
+        return sendJson(200, { data: { search: { nodes: [] } } })
+      }
       return sendJson(200, {
         data: {
           search: {
@@ -390,6 +400,7 @@ function startFakeGitHubLoopback() {
         origin: `http://127.0.0.1:${port}`,
         counters,
         comments,
+        control,
         close: () => new Promise(r => server.close(r))
       })
     })
@@ -483,23 +494,93 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   assert.equal(ghApp.installation.state, 'active')
   const ghKey = ghApp.key
 
-  // 2. Allow mock loopback origin & run RFC 8628 Device Flow sign-in
+  // 2. Allow mock loopback origin & drive RFC 8628 Device Flow through the real trusted Settings -> 「账户」 UI
   const allowRes = await uiApi('network/loopback', { origin: mock.origin, allowed: true })
   assert.equal(allowRes.status, 200)
 
-  const connectStart = await uiApi('accounts/connect', { appKey: ghKey, slotId: 'github' })
-  assert.equal(connectStart.status, 200, `connect failed: ${connectStart.text}`)
-  assert.equal(connectStart.json.userCode, 'E2E0-4430')
-  const loginId = connectStart.json.loginId
+  mock.control.holdDeviceAuth = true
+  await page.locator('#openSettings').click()
+  await page.locator('#settingsPage button[data-tab="accounts"]').click()
+  const ghCard = page.locator('.spAccountGroup[data-account-issuer="https://github.com"]')
+  await ghCard.waitFor()
+  const ghRow = ghCard.locator('[data-account-app="ai.longe.github"][data-account-slot="github"]')
+  await ghRow.waitFor()
 
-  // Poll until completed
-  let loginPhase = connectStart.json.phase
-  for (let i = 0; i < 60 && loginPhase !== 'completed'; i++) {
-    await new Promise(r => setTimeout(r, 200))
-    const poll = await uiApi(`accounts/login/${encodeURIComponent(loginId)}`)
-    loginPhase = poll.json?.phase
-  }
-  assert.equal(loginPhase, 'completed', 'Device Flow sign-in must complete against loopback fake GitHub')
+  // Technical permission details start collapsed so the primary row stays calm and scannable
+  const permsPanel = ghRow.locator('[data-account-perms-panel="ai.longe.github:github"]')
+  assert.equal(await permsPanel.isVisible(), false, 'Permission details must be collapsed by default')
+
+  // Start Device Flow from trusted UI consent modal
+  await ghRow.locator('button[data-account-connect="ai.longe.github:github"]').click()
+  const modal = page.locator('#modal')
+  await modal.waitFor()
+  await modal.locator('#confirmAccountConsent').click()
+  await modal.waitFor({ state: 'hidden' })
+
+  const devicePanel = ghRow.locator('.spDevicePanel')
+  await devicePanel.waitFor()
+  assert.equal(await devicePanel.locator('[data-device-user-code]').textContent(), 'E2E0-4430')
+
+  // Starting Device Flow must NOT prematurely hijack window focus by opening the OS browser before user sees the code
+  assert.equal(existsSync(ticket), false, 'Starting Device Flow must not auto-launch OS browser before showing code')
+
+  // Verify layout geometry at desktop viewport: header gap intact, app info not squished, full-width panel below row
+  const geomDesktop = await page.evaluate(() => {
+    const header = document.querySelector('#settingsPage .spPageHeader').getBoundingClientRect()
+    const list = document.querySelector('#settingsPage .spAccountList').getBoundingClientRect()
+    const row = document.querySelector('.spAccountAppRow[data-account-app="ai.longe.github"]').getBoundingClientRect()
+    const top = document.querySelector('.spAccountAppRow[data-account-app="ai.longe.github"] .spAccountAppTop').getBoundingClientRect()
+    const info = document.querySelector('.spAccountAppRow[data-account-app="ai.longe.github"] .spAccountAppInfo').getBoundingClientRect()
+    const panel = document.querySelector('.spAccountAppRow[data-account-app="ai.longe.github"] .spDevicePanel').getBoundingClientRect()
+    const main = document.querySelector('#settingsPage .spMain')
+    return {
+      headerGap: list.top - header.bottom,
+      infoWidth: info.width,
+      infoHeight: info.height,
+      panelBelowTop: panel.top >= top.bottom - 1,
+      panelWidthRatio: panel.width / Math.max(1, row.width - 40),
+      overflowX: main.scrollWidth - main.clientWidth
+    }
+  })
+  assert.ok(geomDesktop.headerGap >= 16, `Expected vertical rhythm between header and card, got ${geomDesktop.headerGap}`)
+  assert.ok(geomDesktop.infoWidth >= 200, `App info column must not be squished, got width=${geomDesktop.infoWidth}`)
+  assert.ok(geomDesktop.infoHeight <= 96, `App info column must stay compact, got height=${geomDesktop.infoHeight}`)
+  assert.ok(geomDesktop.panelBelowTop, 'Device Flow panel must sit cleanly below app top row without overlap')
+  assert.ok(geomDesktop.panelWidthRatio >= 0.85, `Device Flow panel must span card width, got ratio=${geomDesktop.panelWidthRatio}`)
+  assert.ok(geomDesktop.overflowX <= 1, `Accounts tab must have zero horizontal overflow, got ${geomDesktop.overflowX}`)
+
+  // Toggle permissions drawer & confirm steady polling does NOT destroy DOM or collapse user state
+  await ghRow.locator('[data-account-perms-toggle="ai.longe.github:github"]').click()
+  assert.equal(await permsPanel.isVisible(), true)
+  await page.evaluate(() => { window.__savedDevicePanel = document.querySelector('.spDevicePanel') })
+  await page.waitForTimeout(1200)
+  assert.equal(await permsPanel.isVisible(), true, 'Polling must preserve open permissions drawer')
+  assert.equal(
+    await page.evaluate(() => document.querySelector('.spDevicePanel') === window.__savedDevicePanel),
+    true,
+    'Steady Device Flow polling must not tear down and recreate DOM nodes'
+  )
+
+  // Inline copy gives local feedback without spawning a page-shifting top gray banner
+  await devicePanel.locator('[data-device-copy]').click()
+  await devicePanel.locator('[data-device-status]').waitFor()
+  assert.equal(await page.locator('#settingsAccountsNotice').count(), 0, 'Copying code must not spawn top banner')
+
+  // Explicit primary CTA ("复制验证码并打开 GitHub") opens the host-validated /login/device URL
+  await devicePanel.locator('[data-device-open]').click()
+  for (let i = 0; i < 40 && !existsSync(ticket); i++) await new Promise(r => setTimeout(r, 100))
+  assert.equal(existsSync(ticket), true, 'Explicit open button must launch OS browser')
+  const openedDeviceUrl = readFileSync(ticket, 'utf8')
+  unlinkSync(ticket)
+  assert.equal(openedDeviceUrl, mock.origin + '/login/device', `Expected pinned device URL, got ${openedDeviceUrl}`)
+
+  // Release mock GitHub authorization and verify trusted UI auto-updates to signed-in & authorized state
+  mock.control.holdDeviceAuth = false
+  await ghCard.locator('.spAccountHead .spPill.ok', { hasText: '已登录' }).waitFor({ timeout: 20000 })
+  await ghRow.locator('.spPill.ok', { hasText: '已授权' }).waitFor({ timeout: 20000 })
+  await ghCard.locator('.spAccountMeta', { hasText: '@e2e-octocat' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 
   // Counter 1 (= 0): Tokens NEVER appear in UI account summary or any file under devHome!
   const acctList = await uiApi('accounts')
@@ -598,16 +679,46 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   assert.equal(privMat.json.code, 'WATERMARK_EXCEEDED')
   assert.equal(mock.counters.privatePullFetched, 0, 'Counter 5: private PR content fetched despite watermark refusal')
 
-  // 6. Open real bundled GitHub app in desk, save a draft through real zero-network Longe.GitHub.Worker,
-  //    then sign out and verify partition directory is completely erased (Counter 7 = 0)
+  // 6. Open real bundled GitHub app in desk, verify 0-installation onboarding card with clickable trusted URL,
+  //    then save a draft through real zero-network Longe.GitHub.Worker, sign out and verify partition is erased (Counter 7 = 0)
+  mock.control.zeroInstallations = true
   await page.locator('#deskband .deskTile').filter({ hasText: 'GitHub' }).locator('.deskOpen').click()
   const ghFrame = page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
   await ghFrame.locator('#accountBadge.active').waitFor({ timeout: 20000 })
   await press(page, ghFrame.locator('#refreshBtn'))
+
+  // 0-installation onboarding card shows @login, visible official install URL, hides redundant empty box,
+  // and its primary CTA opens https://github.com/apps/xnoetic-longe/installations/new via Host OS browser launcher.
+  await ghFrame.locator('#zeroInstallBanner:not([hidden])').waitFor({ timeout: 20000 })
+  assert.match(await ghFrame.locator('#zeroInstallTitle').textContent(), /@e2e-octocat/)
+  assert.equal(
+    (await ghFrame.locator('#zeroInstallUrl').textContent()).trim(),
+    'https://github.com/apps/xnoetic-longe/installations/new'
+  )
+  assert.equal(await ghFrame.locator('#inboxEmpty').isVisible(), false, 'Redundant empty box must stay hidden when zero-install card is shown')
+  await press(page, ghFrame.locator('#openInstallUrlBtn'))
+  for (let i = 0; i < 40 && !existsSync(ticket); i++) await new Promise(r => setTimeout(r, 100))
+  assert.equal(existsSync(ticket), true, 'Clicking install CTA must launch OS browser')
+  const launchedInstallUrl = readFileSync(ticket, 'utf8')
+  unlinkSync(ticket)
+  assert.equal(launchedInstallUrl, 'https://github.com/apps/xnoetic-longe/installations/new')
+
+  // Non-GitHub URLs are refused by githubOpenUrl bridge with zero browser launch.
+  const ghPage = await (await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').elementHandle()).contentFrame()
+  const evilOpen = await ghPage.evaluate(async () => {
+    try { await window.Longe.githubOpenUrl('https://evil.example/install'); return 'allowed' }
+    catch (err) { return err?.code || 'rejected' }
+  })
+  assert.notEqual(evilOpen, 'allowed', 'Non-GitHub URL must be refused by githubOpenUrl')
+  assert.equal(existsSync(ticket), false, 'Refused URL must never launch OS browser')
+
+  // Once user authorizes repositories and clicks "我已授权，立即刷新", onboarding card disappears and inbox loads.
+  mock.control.zeroInstallations = false
+  await press(page, ghFrame.locator('#refreshAfterInstallBtn'))
+  await ghFrame.locator('#zeroInstallBanner').waitFor({ state: 'hidden', timeout: 20000 })
   await ghFrame.locator('#inboxList .ghListItem').first().waitFor({ timeout: 20000 })
 
   // Workbench R-77. The shell's pointer opens that very item in the page it came with.
-  const ghPage = await (await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').elementHandle()).contentFrame()
   await ghFrame.locator('#navActivity').click()
   const jumped = await ghPage.evaluate(() => window.Longe.openReference('longe://github/xnoetic/longe/pull/433'))
   assert.equal(jumped?.ok, true, `Pointer did not open: ${JSON.stringify(jumped)}`)

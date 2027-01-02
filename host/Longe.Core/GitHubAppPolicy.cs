@@ -37,6 +37,8 @@ public static class WellKnownAccountProviders
     public const string GitHubApiOrigin = "https://api.github.com";
     public const string OfficialGitHubPackageId = "ai.longe.github";
     public const string OfficialGitHubClientId = "Iv23liZtvDgGwAjyKjFC";
+    public const string OfficialGitHubAppSlug = "xnoetic-longe";
+    public const string GitHubInstallUrl = "https://github.com/apps/xnoetic-longe/installations/new";
     public const string GitHubDeviceAuthEndpoint = "https://github.com/login/device/code";
     public const string GitHubVerificationUri = "https://github.com/login/device";
     public const string GitHubTokenEndpoint = "https://github.com/login/oauth/access_token";

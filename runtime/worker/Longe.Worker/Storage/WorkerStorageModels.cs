@@ -67,7 +67,8 @@ public sealed record WorkerSessionRecord(
     string? ParentSessionId,
     long? ForkedThroughSeq,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    bool AgUiReadOnly = false);
 
 public sealed record WorkerSessionEntryRecord(
     string SessionId,
@@ -93,6 +94,29 @@ public sealed record WorkerRequestReceiptRecord(
     string Status,
     string? ResultJson,
     DateTimeOffset CreatedAtUtc);
+
+/// <summary>M17 (#402, R-17): Durable single-consumption state for an AG-UI / Worker `ask_user` interview interrupt.</summary>
+public sealed record WorkerAgUiInterruptRecord(
+    string SessionId,
+    string InterruptId,
+    string SourceTaskId,
+    string Question,
+    IReadOnlyList<string> Options,
+    bool MultiSelect,
+    bool AllowFreeText,
+    string Status,
+    string? ResumeRunId,
+    string? ResumeFingerprint,
+    string? InternalRequestId,
+    DateTimeOffset ExpiresAtUtc,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+/// <summary>R-15/R-17: the turn commit also publishes a question or claims one under the same session lock.</summary>
+public sealed record WorkerAgUiTransition(
+    WorkerPrincipal? Owner = null,
+    WorkerAgUiInterruptRecord? Publish = null,
+    string? AnswerTo = null);
 
 public sealed record WorkerAttachmentRecord(
     string AttachmentId,

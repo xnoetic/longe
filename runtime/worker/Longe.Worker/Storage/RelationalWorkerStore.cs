@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Longe.Agent.Core.AgUi;
 using Longe.Agent.Core.Memory;
 using Longe.Agent.Core.Ports;
 using Longe.Agent.Core.Security;
@@ -398,11 +399,11 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                 INSERT INTO sessions (
                     session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                     watermark_level, incognito, revision, archived, draft_text, draft_version,
-                    draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc)
+                    draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only)
                 VALUES (
                     @sid, @tid, @cid, @aid, @pid, @title,
                     @wm, @incog, @rev, @arch, @draft, @dver,
-                    @datts, @parent, @fseq, @created, @updated)
+                    @datts, @parent, @fseq, @created, @updated, @aguiRo)
                 """;
             cmd.Bind("@sid", session.SessionId);
             cmd.Bind("@tid", session.TenantId);
@@ -421,6 +422,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             cmd.Bind("@fseq", (object?)session.ForkedThroughSeq ?? DBNull.Value);
             cmd.Bind("@created", session.CreatedAtUtc);
             cmd.Bind("@updated", session.UpdatedAtUtc);
+            cmd.Bind("@aguiRo", session.AgUiReadOnly);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return session;
@@ -452,7 +454,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             cmd.CommandText = """
                 SELECT session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                        watermark_level, incognito, revision, archived, draft_text, draft_version,
-                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc
+                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only
                 FROM sessions
                 WHERE tenant_id = @tid AND account_id = @aid
                 ORDER BY updated_at_utc DESC, session_id ASC
@@ -463,7 +465,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             cmd.CommandText = """
                 SELECT session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                        watermark_level, incognito, revision, archived, draft_text, draft_version,
-                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc
+                       draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only
                 FROM sessions
                 WHERE tenant_id = @tid AND account_id = @aid AND origin_client_app_id = @cid
                 ORDER BY updated_at_utc DESC, session_id ASC
@@ -503,7 +505,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = $"""
             SELECT s.session_id, s.tenant_id, s.origin_client_app_id, s.account_id, s.profile_id, s.title,
                    s.watermark_level, s.incognito, s.revision, s.archived, s.draft_text, s.draft_version,
-                   s.draft_attachments_json, s.parent_session_id, s.forked_through_seq, s.created_at_utc, s.updated_at_utc
+                   s.draft_attachments_json, s.parent_session_id, s.forked_through_seq, s.created_at_utc, s.updated_at_utc, s.agui_read_only
             FROM sessions s
             WHERE s.tenant_id = @tid AND s.account_id = @aid {clientClause}
               AND (
@@ -702,7 +704,8 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                 ParentSessionId: sourceSessionId,
                 ForkedThroughSeq: effectiveThroughSeq,
                 CreatedAtUtc: now,
-                UpdatedAtUtc: now);
+                UpdatedAtUtc: now,
+                AgUiReadOnly: source.AgUiReadOnly);
 
             await using (var insertSession = conn.CreateCommand())
             {
@@ -711,11 +714,11 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                     INSERT INTO sessions (
                         session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                         watermark_level, incognito, revision, archived, draft_text, draft_version,
-                        draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc)
+                        draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only)
                     VALUES (
                         @sid, @tid, @cid, @aid, @pid, @title,
                         @wm, @incog, @rev, @arch, @draft, @dver,
-                        @datts, @parent, @fseq, @created, @updated)
+                        @datts, @parent, @fseq, @created, @updated, @aguiRo)
                     """;
                 insertSession.Bind("@sid", forked.SessionId);
                 insertSession.Bind("@tid", forked.TenantId);
@@ -728,6 +731,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
                 insertSession.Bind("@rev", forked.Revision);
                 insertSession.Bind("@arch", false);
                 insertSession.Bind("@draft", string.Empty);
+                insertSession.Bind("@aguiRo", forked.AgUiReadOnly);
                 insertSession.Bind("@dver", 0);
                 insertSession.Bind("@datts", "[]");
                 insertSession.Bind("@parent", sourceSessionId);
@@ -910,10 +914,11 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         SensitivityLevel? raiseWatermark,
         Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt,
         bool newReceipt,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        WorkerAgUiTransition? agUi = null)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        return CommitEntriesAsync(sessionId, expectedRevision, entries, raiseWatermark, receipt, newReceipt, ct);
+        return CommitEntriesAsync(sessionId, expectedRevision, entries, raiseWatermark, receipt, newReceipt, ct, agUi: agUi);
     }
 
     // Entries, session head and (for a turn) its receipt are committed together or not at all (R-2 §1).
@@ -925,7 +930,8 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord>? receipt,
         bool newReceipt,
         CancellationToken ct,
-        CompactionInput? compaction = null)
+        CompactionInput? compaction = null,
+        WorkerAgUiTransition? agUi = null)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -961,6 +967,16 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             if (expectedRevision.HasValue && expectedRevision.Value != session.Revision)
                 return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "STALE_REVISION");
 
+            // R-1/R-15: re-check the owner and generation under the same lock as the acceptance.
+            if (agUi?.Owner is { } owner)
+            {
+                var account = await ReadAccountByConnAsync(conn, session.TenantId, session.AccountId, ct, tx).ConfigureAwait(false);
+                if (!session.AgUiReadOnly || session.Archived || owner.TenantId != session.TenantId ||
+                    owner.ClientAppId != session.OriginClientAppId || owner.AccountId != session.AccountId ||
+                    account is not { Status: WorkerAccountStatus.Active } || account.AuthGeneration != owner.AuthGeneration)
+                    return new WorkerTurnCommitResult(false, [], lastSeq, prevHash, session.Revision, session.WatermarkLevel, "AGUI_OWNER_CHANGED");
+            }
+
             if (compaction is { } input)
             {
                 var account = await ReadAccountByConnAsync(conn, session.TenantId, session.AccountId, ct, tx).ConfigureAwait(false);
@@ -986,6 +1002,8 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             }
 
             var now = clock.GetUtcNow();
+            var previousSeq = lastSeq;
+            var previousHash = prevHash;
             var committed = new List<WorkerSessionEntryRecord>(drafts.Count);
             foreach (var draft in drafts)
             {
@@ -1034,7 +1052,20 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             if (compaction is not null && !session.Incognito)
                 await WriteActiveWorkAsync(conn, tx, session, compaction, nextWatermark, now, ct).ConfigureAwait(false);
             if (receipt is not null)
-                await WriteReceiptAsync(conn, tx, receipt(committed), newReceipt, ct).ConfigureAwait(false);
+            {
+                var next = receipt(committed);
+                // R-16/R-17: questions, claims, entries and receipts share a transaction. A failed
+                // claim or duplicate terminal rolls back the provisional entries and session head.
+                if (!await WriteReceiptAsync(conn, tx, next, newReceipt, ct).ConfigureAwait(false))
+                    return new WorkerTurnCommitResult(false, [], previousSeq, previousHash, session.Revision, session.WatermarkLevel,
+                        newReceipt ? "REQUEST_CONFLICT" : "TURN_ALREADY_SETTLED");
+                if (agUi?.Publish is { } question)
+                    await InsertInterruptAsync(conn, tx, question, ct).ConfigureAwait(false);
+                if (session.AgUiReadOnly && newReceipt &&
+                    !await AdvanceInterruptAsync(conn, tx, next, agUi?.AnswerTo, clock.GetUtcNow(), ct).ConfigureAwait(false))
+                    return new WorkerTurnCommitResult(false, [], previousSeq, previousHash, session.Revision, session.WatermarkLevel,
+                        "AGUI_INTERRUPT_STALE");
+            }
 
             await tx.CommitAsync(ct).ConfigureAwait(false);
             return new WorkerTurnCommitResult(true, committed, lastSeq, prevHash, nextRevision, nextWatermark);
@@ -1132,7 +1163,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
     }
 
     // A new request must not replace an existing receipt: the primary key makes that insert, and its transaction, fail.
-    private static async Task WriteReceiptAsync(
+    private static async Task<bool> WriteReceiptAsync(
         DbConnection conn, DbTransaction? tx, WorkerRequestReceiptRecord receipt, bool newReceipt, CancellationToken ct)
     {
         const string insert = """
@@ -1148,7 +1179,13 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             """;
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = newReceipt ? insert : upsert;
+        // Only an active receipt of this exact task may be settled, including restart recovery.
+        // Standalone upserts are used by the existing maintenance and import paths.
+        cmd.CommandText = newReceipt ? insert + " ON CONFLICT (session_id, request_id) DO NOTHING" : tx is null ? upsert : """
+            UPDATE session_requests SET status = @status, result_json = @res
+            WHERE session_id = @sid AND request_id = @reqId AND task_id = @taskId
+              AND fingerprint = @fp AND status IN ('running', 'accepted')
+            """;
         cmd.Bind("@sid", receipt.SessionId);
         cmd.Bind("@reqId", receipt.RequestId);
         cmd.Bind("@fp", receipt.Fingerprint);
@@ -1157,7 +1194,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         cmd.Bind("@status", receipt.Status);
         cmd.Bind("@res", (object?)receipt.ResultJson ?? DBNull.Value);
         cmd.Bind("@created", receipt.CreatedAtUtc);
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
     /// <inheritdoc />
@@ -1777,7 +1814,7 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = """
             SELECT session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
                    watermark_level, incognito, revision, archived, draft_text, draft_version,
-                   draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc
+                   draft_attachments_json, parent_session_id, forked_through_seq, created_at_utc, updated_at_utc, agui_read_only
             FROM sessions WHERE session_id = @sid
             """;
         if (tx is not null && conn is not SqliteConnection)
@@ -1851,7 +1888,125 @@ public abstract partial class RelationalWorkerStore : IWorkerStore, IDisposable
             ParentSessionId: reader.IsDBNull(13) ? null : reader.GetString(13),
             ForkedThroughSeq: reader.IsDBNull(14) ? null : reader.GetInt64(14),
             CreatedAtUtc: ReadUtc(reader, 15),
-            UpdatedAtUtc: ReadUtc(reader, 16));
+            UpdatedAtUtc: ReadUtc(reader, 16),
+            AgUiReadOnly: reader.FieldCount > 17 && reader.GetBoolean(17));
+    }
+
+    private protected static async Task UpgradeAgUiSessionsAsync(DbConnection conn, CancellationToken ct)
+    {
+        await using var probe = conn.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'agui_read_only'";
+        if ((long)(await probe.ExecuteScalarAsync(ct).ConfigureAwait(false))! == 0)
+        {
+            await using var alter = conn.CreateCommand();
+            alter.CommandText = "ALTER TABLE sessions ADD COLUMN agui_read_only INTEGER NOT NULL DEFAULT 0";
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task InsertInterruptAsync(DbConnection conn, DbTransaction tx,
+        WorkerAgUiInterruptRecord record, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO agui_interrupts (
+                session_id, interrupt_id, source_task_id, question, options_json,
+                multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
+                internal_request_id, expires_at_utc, created_at_utc, updated_at_utc)
+            VALUES (
+                @sid, @iid, @tid, @q, @opts,
+                @ms, @aft, @status, @rrid, @rfp,
+                @ireq, @exp, @created, @updated)
+            """;
+        cmd.Bind("@sid", record.SessionId);
+        cmd.Bind("@iid", record.InterruptId);
+        cmd.Bind("@tid", record.SourceTaskId);
+        cmd.Bind("@q", record.Question);
+        cmd.Bind("@opts", JsonSerializer.Serialize(record.Options, CoreDigest.Json));
+        cmd.Bind("@ms", record.MultiSelect);
+        cmd.Bind("@aft", record.AllowFreeText);
+        cmd.Bind("@status", record.Status);
+        cmd.Bind("@rrid", (object?)record.ResumeRunId ?? DBNull.Value);
+        cmd.Bind("@rfp", (object?)record.ResumeFingerprint ?? DBNull.Value);
+        cmd.Bind("@ireq", (object?)record.InternalRequestId ?? DBNull.Value);
+        cmd.Bind("@exp", record.ExpiresAtUtc);
+        cmd.Bind("@created", record.CreatedAtUtc);
+        cmd.Bind("@updated", record.UpdatedAtUtc);
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<WorkerAgUiInterruptRecord?> GetAgUiInterruptAsync(
+        string sessionId, string interruptId, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT session_id, interrupt_id, source_task_id, question, options_json,
+                   multi_select, allow_free_text, status, resume_run_id, resume_fingerprint,
+                   internal_request_id, expires_at_utc, created_at_utc, updated_at_utc
+            FROM agui_interrupts
+            WHERE session_id = @sid AND interrupt_id = @iid
+            """;
+        cmd.Bind("@sid", sessionId);
+        cmd.Bind("@iid", interruptId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadAgUiInterrupt(reader) : null;
+    }
+
+    // Every accepted turn supersedes the preceding question. The order is the ledger order,
+    // independent of clock resolution and model-supplied labels. Rejected turns leave it pending.
+    private static async Task<bool> AdvanceInterruptAsync(DbConnection conn, DbTransaction tx,
+        WorkerRequestReceiptRecord next, string? answerTo, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Bind("@sid", next.SessionId);
+        cmd.Bind("@now", now);
+        if (answerTo is not null)
+        {
+            cmd.CommandText = """
+                UPDATE agui_interrupts
+                SET status = @state, resume_run_id = @run, resume_fingerprint = @fp,
+                    internal_request_id = @rid, updated_at_utc = @now
+                WHERE session_id = @sid AND interrupt_id = @iid AND status = 'pending' AND expires_at_utc > @now
+                """;
+            cmd.Bind("@state", next.Status == "cancelled" ? "cancelled" : "consumed");
+            cmd.Bind("@run", next.RequestId[AgUiProtocolConstants.TurnRequestIdPrefix.Length..]);
+            cmd.Bind("@fp", next.Fingerprint);
+            cmd.Bind("@rid", next.RequestId);
+            cmd.Bind("@iid", answerTo);
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        }
+
+        cmd.CommandText = """
+            UPDATE agui_interrupts SET status = 'superseded', updated_at_utc = @now
+            WHERE session_id = @sid AND status = 'pending'
+            """;
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private static WorkerAgUiInterruptRecord ReadAgUiInterrupt(DbDataReader reader)
+    {
+        var optsJson = reader.GetString(4);
+        var opts = JsonSerializer.Deserialize<string[]>(optsJson, CoreDigest.Json) ?? [];
+        return new WorkerAgUiInterruptRecord(
+            SessionId: reader.GetString(0),
+            InterruptId: reader.GetString(1),
+            SourceTaskId: reader.GetString(2),
+            Question: reader.GetString(3),
+            Options: opts,
+            MultiSelect: reader.GetBoolean(5),
+            AllowFreeText: reader.GetBoolean(6),
+            Status: reader.GetString(7),
+            ResumeRunId: reader.IsDBNull(8) ? null : reader.GetString(8),
+            ResumeFingerprint: reader.IsDBNull(9) ? null : reader.GetString(9),
+            InternalRequestId: reader.IsDBNull(10) ? null : reader.GetString(10),
+            ExpiresAtUtc: ReadUtc(reader, 11),
+            CreatedAtUtc: ReadUtc(reader, 12),
+            UpdatedAtUtc: ReadUtc(reader, 13));
     }
 
     private static WorkerSessionEntryRecord ReadEntry(DbDataReader reader) =>

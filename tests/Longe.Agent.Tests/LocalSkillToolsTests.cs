@@ -12,7 +12,7 @@ public sealed class LocalSkillToolsTests
 
     internal sealed class Library : ILibrarySource
     {
-        internal volatile LibraryLink? Connected=new("ai.longe.skills@fixture",1,2,3,true);
+        internal volatile LibraryLink? Connected=new("ai.longe.jineng@fixture",1,2,3,true);
         internal bool Changed,Disconnect,InvalidOffset,ChangeAfterListing,TwoPages,ChangeBetweenPages;
         internal readonly List<(string Name,JsonElement Input)> Requests=[];
         public LibraryLink? Current()=>Connected;

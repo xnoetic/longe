@@ -127,7 +127,7 @@ test('M6 #136 + M15 #332 / Bundled Shiye worker, legacy migration, 300k note, cl
   // Install bundled Workbench and bundled Shiye (which gets default wiring longe.resource.read@1 via R-35).
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(wbEntry && shiyeEntry, 'Catalogue must include bundled workbench and bundled Shiye')
   let state1 = await trusted(page, '/api/state')
   if (!state1.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)
