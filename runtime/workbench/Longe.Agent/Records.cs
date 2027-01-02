@@ -192,7 +192,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     // Skills R-10. User-visible draft only. Never a skill selection, a library write or a grant.
     SkillProposal? SkillProposal=null,
     // Skills R-13. Only report findings confirmed against the job's local catalogue.
-    SkillReviewReport? SkillReview=null);
+    SkillReviewReport? SkillReview=null,
+    // R-68. Validated rendering data belongs to a completed answer, separate from its shareable text.
+    string? Ui=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,

@@ -652,6 +652,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
             orgSnap.Tags, orgSnap.Groups);
     }
 
+    // R-68. Only the current bundled workbench receives both bindings from BuiltinServices.Bind.
+    // A previous signature may share stored history, but cannot claim support for these tools.
+    private bool DesktopUi=>projectTools && binding.RunningApps!=null;
+
     private object Snapshot(PageInput input)
     {
         var s=log.Read(input.Session);
@@ -669,7 +673,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var live=!s.Archived;
         var resolvedCapability=job?.Snapshot.ToStamp() ??
             (chosen is { } liveAdapter ?
-                ResolveSnapshot(liveAdapter,grant,false,editor,executor:s.Executor).ToStamp() : null);
+                ResolveSnapshot(liveAdapter,grant,false,editor,executor:s.Executor,uiSession:s).ToStamp() : null);
         var activeTurn=s.Task!=null && s.Turns.TryGetValue(s.Task,out var turnLedger) ? new TurnView(
             turnLedger.TaskId,turnLedger.AcceptedSeq,turnLedger.StartedSeq,turnLedger.StoppingSeq,
             turnLedger.TerminalSeq,turnLedger.Phase,turnLedger.TerminalCode,
@@ -730,6 +734,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose),
                 GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),GoModel.Tool(ProjectPlan.Tool),
                 GoModel.Tool(ProjectPlan.AmendTool),
+                ..chosen!=null && GeneratedUiTools.Offered(DesktopUi,chosen,s,s.Executor,false,null)
+                    ? new[]{GoModel.Tool(GeneratedUiTools.Guide),GoModel.Tool(GeneratedUiTools.Draw)} : [],
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SaveMemory),
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory),
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions),
@@ -740,7 +746,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ] : null,
             live ? grant.Materials.Select(m=>m.Source).ToArray() : [],live ? grant.Target?.Name : null,
             editor.State,live && editor.State==EditorState.Enabled && grant.TargetId!=null,
-            history.Where(e=>e.Item.Kind is not ("draft" or "omitted")).ToArray(),history.LastOrDefault()?.Seq ?? input.After,
+            history.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(UiForDisplay).ToArray(),history.LastOrDefault()?.Seq ?? input.After,
             ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq).ToArray());
     }
 
@@ -748,13 +754,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
         MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",
         bool loading=false,bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false,SkillReviewIntent? review=null)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false,SkillReviewIntent? review=null,
+        Conversation? uiSession=null)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
+        var generatedUi=review==null && uiSession!=null && GeneratedUiTools.Offered(DesktopUi,model,uiSession,executor,write,method,project);
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,localSkillTools,review);
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,localSkillTools,review,generatedUi);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         var baseSnap=RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -1037,7 +1045,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var extResources=executor=="longe" && input.SkillReview==null ? ResourceCapabilitiesFor(s,executor) : [];
         var webSession=input.SkillReview==null ? WebFor(s,model,executor,method) : null;
         bool offersWeb=webSession!=null && s.Mode!=AccessMode.Plan;
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources,webTools:offersWeb,calendarReminderTool:calendarReminderEnabled,calendarJournalTool:calendarJournalEnabled,localSkillTools:skillLink!=null,review:input.SkillReview);
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources,webTools:offersWeb,calendarReminderTool:calendarReminderEnabled,calendarJournalTool:calendarJournalEnabled,localSkillTools:skillLink!=null,review:input.SkillReview,uiSession:s);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         // Skills R-13. A review is a dialogue with only the audit tools, never a pending edit or a skill invocation.
         SkillReviewFinding? improve=null;
@@ -1064,7 +1072,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ProjectFor(s,model,grant,input.Write || method!=null || input.SkillReview!=null);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview);
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,s);
         RuntimeStamp? groupClock=null;
         if (model is GroupModel group)
         {
@@ -1072,13 +1080,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
+            var generatedUi=input.SkillReview==null && GeneratedUiTools.Offered(DesktopUi,group,s,executor,input.Write,method,activeProject);
             var estimate=AdmissionMeter(s,group,
-                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview),
-                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview),
+                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,generatedUi),
+                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,generatedUi),
                 History(s,view),input.Text,out groupClock,memoryToolsEnabled);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 0,s.Effort,MaxDraftImageDimension(files),estimate);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,s);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
@@ -1097,7 +1106,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled)
         {
-            Web=webSession, Clock=groupClock, Notes=notes, SkillLink=skillLink,
+            Web=webSession, Clock=groupClock, Notes=notes, DesktopUi=DesktopUi, SkillLink=skillLink,
             ReviewIntent=input.SkillReview, ImprovementTarget=improve,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
         };

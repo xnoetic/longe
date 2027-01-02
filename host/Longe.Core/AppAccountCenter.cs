@@ -16,6 +16,8 @@ public sealed partial class ApplicationCenter
     private readonly Lock accountLedgerGate = new();
     private readonly ConcurrentDictionary<string, PendingAccountLogin> pendingLogins = new(StringComparer.Ordinal);
     private bool accountsReadable = true;
+    // The formerly authorized slot should be prompted to sign in again, without keeping its grant.
+    private readonly HashSet<(string Key, string Slot, string Fingerprint, string Issuer, string ClientId)> signedOutSlots = [];
     private AccountLedgerRecord accountLedger = AccountLedgerRecord.Empty;
     private TokenExchangeClient? tokenExchangeClient;
     private readonly Lock tokenExchangeInitGate = new();
@@ -59,7 +61,25 @@ public sealed partial class ApplicationCenter
 
     internal string ProfileId => VerifiedPackage.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(home)));
 
-    private AccountTriple TripleFor(string issuer, string clientId) => new(ProfileId, issuer, clientId);
+    private AccountTriple TripleFor(string issuer, string clientId, string? credentialId) => new(ProfileId, issuer, clientId, credentialId);
+
+    private static PersistedAccountMaster? ActiveMaster(AccountLedgerRecord ledger, string issuer, string clientId) =>
+        ledger.Masters.FirstOrDefault(m => !m.Dormant && m.InGroup(issuer, clientId));
+
+    private static bool Owns(PersistedAccountMaster master, PersistedAccountConsent consent) =>
+        master.InGroup(consent.Issuer, consent.ClientId) && master.CredentialId == consent.CredentialId;
+
+    // S-81. An in-flight request is bound to the exact consent object that started it.
+    // A late reply, including one arriving after A → B → A, cannot be delivered to a new selection.
+    private void RequireCurrentConsent(PersistedAccountConsent consent)
+    {
+        lock (accountLedgerGate)
+        {
+            var current = ActiveMaster(accountLedger, consent.Issuer, consent.ClientId);
+            if (current == null || !Owns(current, consent) || !accountLedger.Consents.Any(c => ReferenceEquals(c, consent)))
+                throw new HostError("NETWORK_CANCELLED", 409);
+        }
+    }
 
     internal TokenExchangeClient TokenExchange()
     {
@@ -103,6 +123,7 @@ public sealed partial class ApplicationCenter
         var bumped = next with { Revision = next.Revision + 1 };
         AccountLedgerStore.Write(home, bumped, storage);
         accountLedger = bumped;
+        foreach (var c in bumped.Consents) signedOutSlots.Remove((c.AppKey, c.SlotId, c.AppKeyFingerprint, c.Issuer, c.ClientId));
     }
 
     // R-82. Computes account widening for upgrade / replace previews and verifies confirmation digest on commit.
@@ -170,10 +191,8 @@ public sealed partial class ApplicationCenter
         var groups = new List<AccountGroupView>();
         foreach (var (issuer, clientId) in groupKeys.OrderBy(k => k.Issuer, StringComparer.Ordinal).ThenBy(k => k.ClientId, StringComparer.Ordinal))
         {
-            var triple = TripleFor(issuer, clientId);
-            var master = ledger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, clientId, StringComparison.Ordinal));
+            var master = ActiveMaster(ledger, issuer, clientId);
+            var triple = TripleFor(issuer, clientId, master?.CredentialId);
             var signedIn = master != null && exchange.HasMasterSecret(triple);
             var approvedAudiences = signedIn ? master!.ApprovedAudiences : [];
             var approvedScopes = signedIn ? master!.ApprovedScopes : [];
@@ -183,7 +202,7 @@ public sealed partial class ApplicationCenter
                 string.Equals(x.Slot.Issuer, issuer, StringComparison.Ordinal) &&
                 string.Equals(x.Slot.ClientId, clientId, StringComparison.Ordinal)))
             {
-                var consent = ledger.Consents.FirstOrDefault(c =>
+                var consent = ledger.Consents.FirstOrDefault(c => signedIn && Owns(master!, c) &&
                     string.Equals(c.AppKey, d.AppKey, StringComparison.Ordinal) &&
                     string.Equals(c.SlotId, d.Slot.Id, StringComparison.Ordinal) &&
                     string.Equals(c.AppKeyFingerprint, d.Fingerprint, StringComparison.Ordinal) &&
@@ -217,7 +236,9 @@ public sealed partial class ApplicationCenter
                 ApprovedAudiences: approvedAudiences,
                 ApprovedScopes: approvedScopes,
                 SignedInAt: signedIn ? master!.SignedInAt : null,
-                Apps: appGrants.ToArray()));
+                Apps: appGrants.ToArray(),
+                SavedAccounts: ledger.Masters.Where(m => m.InGroup(issuer, clientId))
+                    .Select(m => new SavedAccountView(m.LocalId, m.Subject, m.DisplayName, !m.Dormant && signedIn)).ToArray()));
         }
 
         var pending = pendingLogins.Values
@@ -239,18 +260,16 @@ public sealed partial class ApplicationCenter
 
         var (appId, appName, publisher, fp, _, declaredSlot) = ResolveDeclaredAccountSlot(input.AppKey, input.SlotId);
         var exchange = TokenExchange();
-        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId);
 
         PersistedAccountMaster? master;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            master = accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, declaredSlot.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, declaredSlot.ClientId, StringComparison.Ordinal));
+            master = ActiveMaster(accountLedger, declaredSlot.Issuer, declaredSlot.ClientId);
         }
 
-        var borrowing = master != null && exchange.HasMasterSecret(triple);
+        var borrowing = !input.ChooseAccount && master != null &&
+            exchange.HasMasterSecret(TripleFor(master.Issuer, master.ClientId, master.CredentialId));
         var missingAud = borrowing && master!.ApprovedAudiences.Contains(declaredSlot.Audience, StringComparer.Ordinal)
             ? Array.Empty<string>()
             : [declaredSlot.Audience];
@@ -285,7 +304,6 @@ public sealed partial class ApplicationCenter
 
         var (appId, _, _, fp, signer, declaredSlot) = ResolveDeclaredAccountSlot(input.AppKey, input.SlotId);
         var appIdentity = Resolve(input.AppKey).Label.Identity;
-        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId);
         var exchange = TokenExchange();
         if (!exchange.VaultAvailable) throw new HostError("ACCOUNT_VAULT_UNAVAILABLE", 503);
 
@@ -301,12 +319,17 @@ public sealed partial class ApplicationCenter
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            existingMaster = accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, declaredSlot.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, declaredSlot.ClientId, StringComparison.Ordinal));
+            existingMaster = ActiveMaster(accountLedger, declaredSlot.Issuer, declaredSlot.ClientId);
         }
 
-        var hasMaster = existingMaster != null && exchange.HasMasterSecret(triple);
+        if (input.SavedAccountId != null)
+        {
+            if (input.ChooseAccount) throw new HostError("BAD_INPUT", 400);
+            await SelectSavedAccountAsync(declaredSlot, input.SavedAccountId, existingMaster, cancellationToken).ConfigureAwait(false);
+            return new AccountLoginStartResponse(null, "completed", ReusedSession: true, BrowserOpened: false);
+        }
+        var hasMaster = !input.ChooseAccount && existingMaster != null &&
+            exchange.HasMasterSecret(TripleFor(existingMaster.Issuer, existingMaster.ClientId, existingMaster.CredentialId));
         var coveredByMaster = hasMaster &&
             existingMaster!.ApprovedAudiences.Contains(declaredSlot.Audience, StringComparer.Ordinal) &&
             declaredSlot.Scopes.All(sc => existingMaster.ApprovedScopes.Contains(sc, StringComparer.Ordinal));
@@ -314,7 +337,7 @@ public sealed partial class ApplicationCenter
         if (coveredByMaster)
         {
             // Case A: Same (issuer, clientId) already signed in & covers audience + scopes -> local trusted confirmation suffices!
-            RecordAppConsent(input.AppKey, appIdentity, fp, declaredSlot);
+            RecordAppConsent(input.AppKey, appIdentity, fp, declaredSlot, existingMaster!);
             OnAccountStateChanged?.Invoke(declaredSlot.Issuer, declaredSlot.ClientId);
             return new AccountLoginStartResponse(null, "completed", ReusedSession: true, BrowserOpened: false);
         }
@@ -349,6 +372,7 @@ public sealed partial class ApplicationCenter
             unionAudiences,
             isIncremental: hasMaster);
 
+        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId, Guid.NewGuid().ToString("N"));
         var loginId = Guid.NewGuid().ToString("N");
         var loginCts = new CancellationTokenSource();
         var pending = new PendingAccountLogin(loginId, declaredSlot.Issuer, declaredSlot.ClientId,
@@ -407,13 +431,26 @@ public sealed partial class ApplicationCenter
                     appIdentity, declaredSlot.Id, declaredSlot.Audience, declaredSlot.Scopes, unionAudiences,
                     loginCts.Token).ConfigureAwait(false);
 
-                RecordMasterAndConsent(
-                    triple,
-                    exchanged.Subject,
-                    exchanged.DisplayName,
-                    unionAudiences.Concat(exchanged.ApprovedAudiences).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
-                    unionScopes.Concat(exchanged.ApprovedScopes).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
-                    input.AppKey, appIdentity, fp, declaredSlot);
+                PersistedAccountMaster? replaced;
+                try
+                {
+                    loginCts.Token.ThrowIfCancellationRequested();
+                    replaced = RecordMasterAndConsent(triple, existingMaster, hasMaster, exchanged,
+                        unionAudiences, unionScopes, input.AppKey, appIdentity, fp, declaredSlot);
+                }
+                catch
+                {
+                    await exchange.DiscardCredentialAsync(triple).ConfigureAwait(false);
+                    throw;
+                }
+                if (replaced != null)
+                    await exchange.DiscardCredentialAsync(TripleFor(replaced.Issuer, replaced.ClientId, replaced.CredentialId)).ConfigureAwait(false);
+                if (existingMaster != null)
+                {
+                    exchange.ClearTripleCache(TripleFor(existingMaster.Issuer, existingMaster.ClientId, existingMaster.CredentialId));
+                    if (existingMaster != replaced)
+                        InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
+                }
 
                 pending.Phase = "completed";
                 pending.ErrorCode = null;
@@ -508,6 +545,7 @@ public sealed partial class ApplicationCenter
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
             var existing = accountLedger.Consents.FirstOrDefault(c =>
+                ActiveMaster(accountLedger, c.Issuer, c.ClientId) is { } current && Owns(current, c) &&
                 string.Equals(c.AppKey, input.AppKey, StringComparison.Ordinal) &&
                 string.Equals(c.SlotId, input.SlotId, StringComparison.Ordinal));
             if (existing != null)
@@ -516,8 +554,7 @@ public sealed partial class ApplicationCenter
                 affectedIssuer = existing.Issuer;
                 affectedClientId = existing.ClientId;
                 var nextConsents = accountLedger.Consents
-                    .Where(c => !(string.Equals(c.AppKey, input.AppKey, StringComparison.Ordinal) &&
-                                  string.Equals(c.SlotId, input.SlotId, StringComparison.Ordinal)))
+                    .Where(c => !ReferenceEquals(c, existing))
                     .ToArray();
                 SaveAccountLedgerLocked(accountLedger with { Consents = nextConsents });
             }
@@ -548,14 +585,25 @@ public sealed partial class ApplicationCenter
             throw new HostError("BAD_INPUT", 400);
         storage?.Require(StorageWork.Change);
 
-        var triple = TripleFor(input.Issuer, input.ClientId);
-        RemoveMasterFromLedger(input.Issuer, input.ClientId);
-        AccountSignOutResult result;
-        // Credentials go first: a typeset consent file that cannot be saved must not keep them on this device.
-        try { result = await TokenExchange().RevokeAndClearTripleAsync(triple, cancellationToken).ConfigureAwait(false); }
-        finally { InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId); }
-        OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
-        return result;
+        PersistedAccountMaster? removed;
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable) throw new HostError("READ_ONLY");
+            removed = accountLedger.Masters.FirstOrDefault(m => m.InGroup(input.Issuer, input.ClientId) &&
+                (input.AccountId == null ? !m.Dormant : m.LocalId == input.AccountId));
+            if (removed == null) return new AccountSignOutResult(true, true);
+            RemoveMasterLocked(removed);
+        }
+        var triple = TripleFor(input.Issuer, input.ClientId, removed.CredentialId);
+        try
+        {
+            return await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!removed.Dormant) InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId);
+            OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
+        }
     }
 
     /// <summary>R-85. Minimal slot status exposed to an active application page.
@@ -587,13 +635,11 @@ public sealed partial class ApplicationCenter
         {
             if (!accountsReadable) return new AccountStatusView(false, null, []);
             consent = FindValidConsentLocked(input.Key, slot.Label.Identity, lease.KeyFingerprint, declared);
-            master = consent == null ? null : accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, consent.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, consent.ClientId, StringComparison.Ordinal));
+            master = consent == null ? null : ActiveMaster(accountLedger, consent.Issuer, consent.ClientId);
         }
 
         if (consent == null || master == null) return new AccountStatusView(false, null, []);
-        var triple = TripleFor(consent.Issuer, consent.ClientId);
+        var triple = TripleFor(consent.Issuer, consent.ClientId, consent.CredentialId);
         if (!TokenExchange().HasMasterSecret(triple)) return new AccountStatusView(false, null, []);
 
         var hasProfile = consent.Scopes.Contains("profile", StringComparer.Ordinal);
@@ -652,6 +698,7 @@ public sealed partial class ApplicationCenter
         IReadOnlyList<NormalizedAccountSlot> previousAccounts)
     {
         await CancelPendingLoginsAsync(appKey).ConfigureAwait(false);
+        lock (accountLedgerGate) signedOutSlots.RemoveWhere(s => s.Key == appKey);
         lock (accountLedgerGate)
         {
             if (accountsReadable)
@@ -700,9 +747,16 @@ public sealed partial class ApplicationCenter
 
         foreach (var (issuer, clientId) in orphaned)
         {
-            RemoveMasterFromLedger(issuer, clientId);
-            await TokenExchange().RevokeAndClearTripleAsync(TripleFor(issuer, clientId), CancellationToken.None)
-                .ConfigureAwait(false);
+            PersistedAccountMaster[] removed;
+            lock (accountLedgerGate)
+            {
+                if (!accountsReadable) continue;
+                removed = accountLedger.Masters.Where(m => m.InGroup(issuer, clientId)).ToArray();
+                foreach (var m in removed) RemoveMasterLocked(m);
+            }
+            foreach (var m in removed)
+                await TokenExchange().RevokeAndClearTripleAsync(TripleFor(issuer, clientId, m.CredentialId), CancellationToken.None)
+                    .ConfigureAwait(false);
             OnAccountStateChanged?.Invoke(issuer, clientId);
         }
     }
@@ -755,9 +809,9 @@ public sealed partial class ApplicationCenter
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
             consent = FindValidConsentLocked(appKey, appIdentity, keyFingerprint, declared);
-            master = consent == null ? null : accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, consent.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, consent.ClientId, StringComparison.Ordinal));
+            if (consent == null && signedOutSlots.Contains((appKey, slotId, keyFingerprint, declared.Issuer, declared.ClientId)))
+                throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+            master = consent == null ? null : ActiveMaster(accountLedger, consent.Issuer, consent.ClientId);
         }
 
         if (consent == null)
@@ -769,7 +823,7 @@ public sealed partial class ApplicationCenter
         if (!consent.Methods.Contains(method, StringComparer.Ordinal))
             throw new HostError("NETWORK_METHOD_REFUSED", 403);
 
-        var triple = TripleFor(consent.Issuer, consent.ClientId);
+        var triple = TripleFor(consent.Issuer, consent.ClientId, consent.CredentialId);
         if (master == null || !TokenExchange().HasMasterSecret(triple))
             throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
 
@@ -778,93 +832,135 @@ public sealed partial class ApplicationCenter
 
     internal void HandleTripleSignedOutFromInvalidGrant(AccountTriple triple)
     {
-        RemoveMasterFromLedger(triple.Issuer, triple.ClientId);
-        InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
-        OnAccountStateChanged?.Invoke(triple.Issuer, triple.ClientId);
-    }
-
-    private void RemoveMasterFromLedger(string issuer, string clientId)
-    {
+        PersistedAccountMaster? removed;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) return;
-            var nextMasters = accountLedger.Masters
-                .Where(m => !(string.Equals(m.Issuer, issuer, StringComparison.Ordinal) &&
-                              string.Equals(m.ClientId, clientId, StringComparison.Ordinal)))
-                .ToArray();
-            if (nextMasters.Length != accountLedger.Masters.Length)
-                SaveAccountLedgerLocked(accountLedger with { Masters = nextMasters });
+            removed = accountLedger.Masters.FirstOrDefault(m => m.InGroup(triple.Issuer, triple.ClientId) &&
+                m.CredentialId == triple.CredentialId);
+            if (removed == null) return;
+            RemoveMasterLocked(removed);
         }
+        if (!removed.Dormant) InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
+        OnAccountStateChanged?.Invoke(triple.Issuer, triple.ClientId);
     }
 
-    private void RecordAppConsent(string appKey, string appIdentity, string keyFp, NormalizedAccountSlot slot)
+    private void RemoveMasterLocked(PersistedAccountMaster removed)
+    {
+        var prior = accountLedger.Consents.Where(c => Owns(removed, c)).ToArray();
+        SaveAccountLedgerLocked(accountLedger with
+        {
+            Masters = accountLedger.Masters.Where(m => m != removed).ToArray(),
+            Consents = accountLedger.Consents.Where(c => !Owns(removed, c)).ToArray()
+        });
+        if (!removed.Dormant)
+            foreach (var c in prior) signedOutSlots.Add((c.AppKey, c.SlotId, c.AppKeyFingerprint, c.Issuer, c.ClientId));
+    }
+
+    // R-84, S-81. A saved login is only a candidate. Refresh it against the issuer before changing
+    // the active account; a transient failure leaves the previous selection and its grants intact.
+    private async Task SelectSavedAccountAsync(NormalizedAccountSlot slot, string id,
+        PersistedAccountMaster? previous, CancellationToken cancellationToken)
+    {
+        PersistedAccountMaster selected;
+        PersistedAccountConsent? grant;
+        lock (accountLedgerGate)
+        {
+            selected = accountLedger.Masters.FirstOrDefault(m => m.InGroup(slot.Issuer, slot.ClientId) && m.LocalId == id)
+                ?? throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+            if (!selected.Dormant) return;
+            grant = accountLedger.Consents.FirstOrDefault(c => Owns(selected, c));
+        }
+        // Refresh only a single previously granted resource and its scopes, never combine scopes
+        // from several services into one request. If no local grant remains, use only the master.
+        var audience = grant?.Audience ?? selected.ApprovedAudiences.FirstOrDefault()
+            ?? throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+        var triple = TripleFor(selected.Issuer, selected.ClientId, selected.CredentialId);
+        var exchange = TokenExchange();
+        var check = await exchange.AcquireAccessTokenAsync(triple, "", "", audience, grant?.Scopes ?? selected.ApprovedScopes,
+            forceRefresh: true, cancellationToken).ConfigureAwait(false);
+        exchange.ClearTripleCache(triple);
+        if (check.SignedOutTriple)
+        {
+            HandleTripleSignedOutFromInvalidGrant(triple);
+            throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable) throw new HostError("READ_ONLY");
+            var current = ActiveMaster(accountLedger, slot.Issuer, slot.ClientId);
+            if (!ReferenceEquals(current, previous) || !accountLedger.Masters.Any(m => ReferenceEquals(m, selected)))
+                throw new HostError("NETWORK_CANCELLED", 409);
+            var group = accountLedger.Masters.Where(m => m.InGroup(slot.Issuer, slot.ClientId));
+            var choice = AppAccountPolicy.SelectedAccount(current?.LocalId ?? "", id, group.Select(m => m.LocalId),
+                check.AccessToken != null);
+            if (choice != selected.LocalId) throw new HostError(check.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED", 409);
+            SaveAccountLedgerLocked(accountLedger with
+            {
+                Masters = accountLedger.Masters.Select(m => m.InGroup(slot.Issuer, slot.ClientId)
+                    ? m with { Dormant = m.LocalId != choice } : m).ToArray(),
+                Consents = accountLedger.Consents.Select(c => Owns(selected, c) ? c with { } : c).ToArray()
+            });
+        }
+        if (previous != null) exchange.ClearTripleCache(TripleFor(previous.Issuer, previous.ClientId, previous.CredentialId));
+        InvalidateManuscriptTypesetConsentsByAccount(slot.Issuer, slot.ClientId);
+        OnAccountStateChanged?.Invoke(slot.Issuer, slot.ClientId);
+    }
+
+    private void RecordAppConsent(string appKey, string appIdentity, string keyFp, NormalizedAccountSlot slot,
+        PersistedAccountMaster expected)
     {
         var now = NetworkClock.GetUtcNow().ToString("O");
         var entry = new PersistedAccountConsent(
             appKey, appIdentity, keyFp, slot.Id, slot.Issuer, slot.ClientId,
-            slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now);
+            slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now, expected.CredentialId);
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            var rest = accountLedger.Consents
-                .Where(c => !(string.Equals(c.AppKey, appKey, StringComparison.Ordinal) &&
-                              string.Equals(c.SlotId, slot.Id, StringComparison.Ordinal)))
-                .ToArray();
+            if (!ReferenceEquals(ActiveMaster(accountLedger, slot.Issuer, slot.ClientId), expected))
+                throw new HostError("NETWORK_CANCELLED", 409);
+            var rest = accountLedger.Consents.Where(c => !(Owns(expected, c) && c.AppKey == appKey && c.SlotId == slot.Id));
             SaveAccountLedgerLocked(accountLedger with { Consents = [.. rest, entry] });
         }
     }
 
-    private void RecordMasterAndConsent(
-        AccountTriple triple,
-        string? subject,
-        string? displayName,
-        string[] approvedAudiences,
-        string[] approvedScopes,
-        string appKey,
-        string appIdentity,
-        string keyFp,
-        NormalizedAccountSlot slot)
+    private PersistedAccountMaster? RecordMasterAndConsent(AccountTriple triple, PersistedAccountMaster? expected,
+        bool incremental, CodeExchangeOutcome outcome, string[] requestedAudiences, string[] requestedScopes,
+        string appKey, string appIdentity, string keyFp, NormalizedAccountSlot slot)
     {
         var now = NetworkClock.GetUtcNow().ToString("O");
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            var prevMaster = accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, triple.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, triple.ClientId, StringComparison.Ordinal));
-            var nextMaster = new PersistedAccountMaster(
-                triple.Issuer,
-                triple.ClientId,
-                subject ?? prevMaster?.Subject,
-                displayName ?? prevMaster?.DisplayName,
-                approvedAudiences,
-                approvedScopes,
-                prevMaster?.SignedInAt ?? now);
-            var restMasters = accountLedger.Masters
-                .Where(m => !(string.Equals(m.Issuer, triple.Issuer, StringComparison.Ordinal) &&
-                              string.Equals(m.ClientId, triple.ClientId, StringComparison.Ordinal)))
-                .ToArray();
-
-            var consent = new PersistedAccountConsent(
-                appKey, appIdentity, keyFp, slot.Id, slot.Issuer, slot.ClientId,
-                slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now);
-            var restConsents = accountLedger.Consents
-                .Where(c => !(string.Equals(c.AppKey, appKey, StringComparison.Ordinal) &&
-                              string.Equals(c.SlotId, slot.Id, StringComparison.Ordinal)))
-                .ToArray();
-
-            SaveAccountLedgerLocked(accountLedger with
-            {
-                Masters = [.. restMasters, nextMaster],
-                Consents = [.. restConsents, consent]
-            });
+            var previous = ActiveMaster(accountLedger, triple.Issuer, triple.ClientId);
+            if (!ReferenceEquals(previous, expected)) throw new HostError("NETWORK_CANCELLED", 409);
+            if (incremental && (previous == null || previous.Subject != outcome.Subject))
+                throw new HostError("ACCOUNT_LOGIN_FAILED", 409);
+            var same = incremental ? previous : accountLedger.Masters.FirstOrDefault(m =>
+                m.InGroup(triple.Issuer, triple.ClientId) && outcome.Subject is { Length: > 0 } && m.Subject == outcome.Subject);
+            var next = new PersistedAccountMaster(triple.Issuer, triple.ClientId, outcome.Subject,
+                outcome.DisplayName ?? same?.DisplayName, requestedAudiences, requestedScopes, same?.SignedInAt ?? now,
+                triple.CredentialId);
+            var masters = accountLedger.Masters.Where(m => m != same)
+                .Select(m => m == previous ? m with { Dormant = true } : m);
+            var consent = new PersistedAccountConsent(appKey, appIdentity, keyFp, slot.Id, slot.Issuer, slot.ClientId,
+                slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now, next.CredentialId);
+            // A login without an identity must never inherit an unrelated user's grants.
+            var rest = accountLedger.Consents
+                .Where(c => same == null || !Owns(same, c) || (incremental && (c.AppKey != appKey || c.SlotId != slot.Id)))
+                .Select(c => same != null && Owns(same, c) ? c with { CredentialId = next.CredentialId } : c);
+            SaveAccountLedgerLocked(accountLedger with { Masters = [.. masters, next], Consents = [.. rest, consent] });
+            return same;
         }
     }
 
     private PersistedAccountConsent? FindValidConsentLocked(
         string appKey, string appIdentity, string keyFp, NormalizedAccountSlot declared)
     {
-        return accountLedger.Consents.FirstOrDefault(c =>
+        var master = ActiveMaster(accountLedger, declared.Issuer, declared.ClientId);
+        if (master == null) return null;
+        return accountLedger.Consents.FirstOrDefault(c => Owns(master, c) &&
             string.Equals(c.AppKey, appKey, StringComparison.Ordinal) &&
             string.Equals(c.AppIdentity, appIdentity, StringComparison.Ordinal) &&
             string.Equals(c.AppKeyFingerprint, keyFp, StringComparison.Ordinal) &&
@@ -961,8 +1057,7 @@ public sealed partial class ApplicationCenter
         };
         foreach (var res in resources)
             parts.Add("resource=" + Uri.EscapeDataString(res));
-        if (isIncremental)
-            parts.Add("prompt=consent");
+        parts.Add(isIncremental ? "prompt=consent" : "prompt=select_account");
         var sep = authorizationEndpoint.Contains('?') ? '&' : '?';
         return new Uri(authorizationEndpoint + sep + string.Join('&', parts));
     }

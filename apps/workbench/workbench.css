@@ -754,3 +754,10 @@ dialog textarea{min-height:130px}
 .materialCard p{margin:4px 0}
 .materialCard>button:first-child{float:right}
 #buttons #send.reopen{width:auto;padding:0 10px;gap:6px}
+
+/* R-68. This caption stays outside the model's data and the renderer's style scope. */
+.generatedUi{margin:16px 0 6px;max-width:640px;isolation:isolate;min-width:0}
+.generatedUiCaption{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-tight);margin:0 0 9px 2px}
+.generatedUiCaption svg{width:15px;height:15px}
+.generatedUiSurface{display:block;min-width:0;color-scheme:inherit}
+.generatedUiStatus{font-size:var(--text-sm);line-height:var(--leading-ui);color:var(--muted);margin:8px 3px 0}

@@ -34,7 +34,7 @@ async Task WorkbenchAsync()
 {
     const string file = "apps/development-catalog.json";
     var (snapshot,manifest) = await AssembleAsync("apps/workbench",["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","taskboard.css","collaboration.css","thread-state-ledger.js","render.js","projection.js","trajectory.js",
-    "conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","skill-review.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
+    "baici.generated.js","generated-ui.js","conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","skill-review.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
     var editor = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
     var descriptor = Encoding.UTF8.GetBytes("documents@1/" + editor);
     if (write)

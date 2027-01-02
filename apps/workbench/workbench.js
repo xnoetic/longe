@@ -703,6 +703,9 @@ async function settled(result){
   const matched=pending
   pending=null
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
+  if(result.state==='accepted'){
+    clearGeneratedUiStatus()
+  }
   if(result.state==='accepted'&&matched.cards){
     materialCards.length=0
     drawMaterials()
@@ -1115,6 +1118,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     closeTransientOverlays()
     sideVersion=''
     ledger.applySnapshot([],{reason:'reset'})
+    clearGeneratedUi()
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()

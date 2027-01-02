@@ -522,6 +522,7 @@ function renderEvent(entry,replay=false){
   const host=$('record')
   if(e.kind==='accepted'&&e.request)block.dataset.sendKey=e.request
   host.append(block)
+  if(type==='answer'&&e.ui)attachGeneratedUi(block,entry)
   if(type==='user'){
     const actions=node('div',null,'row messageButtons userMeta')
     actions.append(node('time',localTime(entry.time)),button('复制',()=>copyValue(e.text),null,'copy'))

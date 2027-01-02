@@ -44,6 +44,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
                     ["parameters"]=parameters
                 }
             };
+        if (name is GeneratedUiTools.Guide or GeneratedUiTools.Draw) return GeneratedUiTools.Schema(name);
         if (name==ProjectPlan.Tool) return ProjectPlan.Schema();
         if (name==ProjectPlan.AmendTool) return ProjectPlan.AmendSchema();
         if (name==ResourceGrantPolicy.ToolName) return ResourceGrantTools.Schema();

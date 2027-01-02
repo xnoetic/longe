@@ -17,8 +17,8 @@
 | 技能库 | 随附签名包和它的后台程序（`apps/skills-program.zip`），本机用户级技能目录 | 随工作台自动装一次（宿主 R-44）。用户可从本机或工作台草稿预览并导入，指定位置添加、删除或恢复。后台程序不联网。工作台通过 `ai.longe.skills.library@1` 选用已启用的技能，经宿主受信调用 `localList` 和 `localRead` 查阅本机技能。草稿经用户确认才写入。工作台使用同一条接线审查本机技能，汇总估算和建议，报告链接仅用于导航。 |
 | 日历 | 随附签名包和它的后台程序（`apps/calendar-program.zip`），本机私有目录与桌面记忆库桥接 | 工作台打开以后由 Longe 安静地装上一次，停用、卸载后不自动恢复（宿主 R-44、D-121）。完全离线提供公农历/节气/节假日与宣纸画景、每日日志与闪念、提醒及 `.ics` 导出；通过默认接线提供 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1`，支持经宿主受信弹窗将日志存入桌面记忆及由用户确认 Agent 提议的提醒。 |
 | 思维白板 | 随附签名包和它的后台程序（`apps/whiteboard-program.zip`），本机私有目录 | 工作台打开以后由 Longe 安静地装上一次，停用、卸载后不自动恢复（宿主 R-44、D-128）。白板、每日副本、图片和文件只存在自己的私有目录里，不联网，也不读别处的文件。默认只接 `longe.resource.read@1`，Agent 只能读，密级一律按秘密算（白板 R-10）。 |
-| Agent 工作台 | 随附签名包、受限消息通道、按安装身份分隔的会话与材料授权 | Longe 入口预装，使用与其他应用相同的核验与运行机制。停用、卸载后不自动恢复。管理页可启用或确认重装。 |
-| Longe Agent | 工作台装配的本机任务循环、模型适配器、文档服务与用量账本 | 登录后通过 `/api/service` 请求任务。受信窗口通过 `/api/authority` 作出决定，`/api/picker` 只打开系统选择器（macOS 的 osascript 或 Linux 的 Zenity）。 |
+| Agent 工作台 | 随附签名包、受限消息通道、按安装身份分隔的会话与材料授权、随包白瓷绘制器 | Longe 入口预装，使用与其他应用相同的核验与运行机制。停用、卸载后不自动恢复。管理页可启用或确认重装。 |
+| Longe Agent | 工作台装配的本机任务循环、模型适配器、文档服务与用量账本，桌面回答按需提供 `ui_guide`、`draw_ui`（R-68） | 登录后通过 `/api/service` 请求任务。受信窗口通过 `/api/authority` 作出决定，`/api/picker` 只打开系统选择器（macOS 的 osascript 或 Linux 的 Zenity）。 |
 | 项目命令 | 与当前宿主同架构的 `longe-command`、系统 bash，受限命令使用 macOS Seatbelt 或 Linux Landlock | 宿主启动时锁定搜索路径。受信设置页只读查询 `/api/command-environment`，受信窗口经 `agent@1` 查看和停止本轮后台命令。缺少本机管理程序时不提供命令，缺少沙箱时不提供受限命令。 |
 | 搜索与取页 | 桌面随附工作台，受信设置经 `models@1` 的 `webSettings` 和 `webSettingsChange` 访问，设备密钥库，AngleSharp 1.8.0（MIT）离线解析 | 用户自配兼容 Brave Search API 的 HTTPS 服务。搜索词和公开网页地址另行授权，不经 Longe 转发。没有配置时不提供工具。 |
 | 语义设计 | `agent@1` 的 `skills` 操作与运行时内嵌的三份技能 | 宿主核对随附工作台的包摘要和技能目录签名。查看目录无需创建会话。选择技能只影响下一次受理，不授予读写和外发权限。 |

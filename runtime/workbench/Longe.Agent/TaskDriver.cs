@@ -223,7 +223,8 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent);
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,OffersUi && Correction==null);
+            if (Correction!=null) baseText+="\n这一步只允许单独调用 draw_ui 修正上一次的界面，或直接用文字作答。";
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
         }
@@ -239,12 +240,12 @@ public sealed partial class AgentDesk
             return sent.Contains(section,StringComparison.Ordinal) ? sent.Replace(section,receipt,StringComparison.Ordinal) : receipt;
         }
         private Turn BuildTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
-            new(Session.Id,Id,Step,Stage,Question,
+            ForCorrection(new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent),
-            Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources);
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,OffersUi),
+            Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources));
 
         // R-40. Only the tools of the move the program allows this round.
         private Turn LoadingTurn(LiupeiCase c,Line[]? overrideMessages)
@@ -484,7 +485,7 @@ public sealed partial class AgentDesk
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
         DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null,
         ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null,string? announcedAction=null,
-        string? detail=null,DateTimeOffset? resetAt=null)
+        string? detail=null,DateTimeOffset? resetAt=null,string? ui=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
@@ -505,7 +506,7 @@ public sealed partial class AgentDesk
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
             Generation:binding.Generation,Provenance:provenance,Liupei:liupei,
             ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan,AnnouncedAction:announcedAction,
-            Detail:detail,ResetAt:resetAt));
+            Detail:detail,ResetAt:resetAt,Ui:ui));
         // CR-26 (#234). Drive TaskBoard single-writer transitions strictly from authoritative journal phases.
         // A completed job may still append workspaceDiff before releasing its slot.
         if (next != JobState.Completed)
@@ -543,6 +544,14 @@ public sealed partial class AgentDesk
             for (var round=1;round<=rounds && left-->0;round++)
             {
                 var (turn,reply,callErrors,leakedToolCall)=await GenerateAsync(job,round).ConfigureAwait(false);
+                string? ui=null;
+                if (job.Correction!=null || GeneratedUiTools.Handles(turn,reply))
+                {
+                    lock (sync)
+                    {
+                        if (HandleUi(job,turn,ref reply,round<rounds && left>0,out ui)) continue;
+                    }
+                }
                 // R-3, #276 Step 1. Leaked tool call in plain text: never parse arguments or execute tools;
                 // feed explicit correction message back to the model (shares ConsecutiveToolErrors limit).
                 if (leakedToolCall!=null)
@@ -732,7 +741,7 @@ public sealed partial class AgentDesk
                             {
                                 // D-109. This answer is complete. Record it before the next request, so a later
                                 // failure, stop or restart cannot take it back from the user or from history.
-                                log.Append(job.Session,new Note("answer",reply.Text,job.Id,Step:job.Step,
+                                log.Append(job.Session,new Note("answer",reply.Text,job.Id,Step:job.Step,Ui:ui,
                                     Generation:binding.Generation));
                                 continue;
                             }
@@ -750,7 +759,7 @@ public sealed partial class AgentDesk
                         // without calling any tool; never trigger automatic follow-up requests.
                         string? answerCode=unresolved ? "NEEDS_INPUT" : null;
                         string? announcedAction=null;
-                        if (answerCode==null &&
+                        if (ui==null && answerCode==null &&
                             job.Executor=="longe" &&
                             job.Case==null &&
                             job.Stage==Stage.Answer &&
@@ -767,7 +776,7 @@ public sealed partial class AgentDesk
                             }
                         }
                         binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Ok);
-                        Move(job,JobSignal.Finish,"answer",reply.Text,answerCode,announcedAction:announcedAction);
+                        Move(job,JobSignal.Finish,"answer",reply.Text,answerCode,announcedAction:announcedAction,ui:ui);
                         return;
                     }
                     job.Pending=decision;
@@ -1068,7 +1077,7 @@ public sealed partial class AgentDesk
     private RuntimeCapabilitySnapshot RefreshSnapshot(Job job)=>
         ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
-            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent);
+            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent,job.Session);
 
     private bool ApplyHandover(Job job)
     {
@@ -1269,7 +1278,7 @@ public sealed partial class AgentDesk
                 if (isolatedTurn==null) RefreshClock(job);
                 Turn probe;
                 List<Line>? steerCandidate=null;
-                if (isolatedTurn==null && job.SteerQueue.Count>0)
+                if (isolatedTurn==null && job.Correction==null && job.SteerQueue.Count>0)
                 {
                     try
                     {
@@ -1294,6 +1303,7 @@ public sealed partial class AgentDesk
             Task<Completion>? pending=null;
             Turn? turn=null;
             Completion? reply=null;
+            GenerateOutcome? earlyCorrection=null;
             Exception? failure=null;
             TimeSpan? delay=null;
             var attemptWasClamped=false;
@@ -1379,7 +1389,7 @@ public sealed partial class AgentDesk
                         // safe boundary and ONLY after R-25 materialization, capacity fit, and model preflight pass.
                         List<Line>? steerProposedMessages=null;
                         QueuedSteer[]? steerBatch=null;
-                        if (isolatedTurn==null && job.SteerQueue.Count>0)
+                        if (isolatedTurn==null && job.Correction==null && job.SteerQueue.Count>0)
                         {
                             var slot=TurnSteeringCore.SlotOf(TurnPhaseOf(job.Session.Phase),WaitKindOf(job));
                             var safe=TurnSteeringCore.IsSafeBoundary(slot,BoundaryFactsOf(job));
@@ -1409,7 +1419,16 @@ public sealed partial class AgentDesk
                         }
                         var estimatedInput=measurement.Reading.Input;
                         var budget=EvaluateBudget(job.Snapshot,estimatedInput);
-                        if (!budget.Fits) throw new DeskError("CAPACITY");
+                        if (!budget.Fits)
+                        {
+                            if (job.Correction is { } corr)
+                            {
+                                earlyCorrection=new GenerateOutcome(turn,new Completion(corr.Text ?? GeneratedUiTools.NotDrawn,[],
+                                    new Usage(0,0,BillingSource:"unreported")));
+                                return;
+                            }
+                            throw new DeskError("CAPACITY");
+                        }
                         attemptWasClamped=budget.WasClamped;
                         // R-9, D-111 (#299). Bind the optional retry watermark and dynamic max_tokens to this exact payload.
                         var prior=job.Executor=="longe" && job.Messages.Count<=job.HistoryPrefixCount
@@ -1475,6 +1494,7 @@ public sealed partial class AgentDesk
                         }
                     }
                 },token).ConfigureAwait(false);
+                if (earlyCorrection is { } fallbackOutcome) return fallbackOutcome;
                 reply=await (pending ?? throw new DeskError("DENIED")).ConfigureAwait(false);
                 lock (sync)
                 {
@@ -1484,7 +1504,14 @@ public sealed partial class AgentDesk
                     ObserveReply();
                     CheckReferences(job);
                     Dictionary<string,string>? callErrors=null;
-                    if (job.Executor=="longe" && job.Stage!=Stage.Propose && job.Model.Profile.Dialogue &&
+                    if (job.Correction!=null || GeneratedUiTools.Handles(turn!,reply))
+                    {
+                        // R-68. Settle this attempt once. The exclusive handler in DriveAsync owns
+                        // the single correction, never the generic three invalid-tool attempts.
+                        Contracts.VerifyEnvelope(reply,turn!);
+                        job.ConsecutiveToolErrors=0;
+                    }
+                    else if (job.Executor=="longe" && job.Stage!=Stage.Propose && job.Model.Profile.Dialogue &&
                         turn!.Tools.Length>0 && reply.Calls.Length>0)
                     {
                         Contracts.VerifyEnvelope(reply,turn!);
@@ -1531,7 +1558,7 @@ public sealed partial class AgentDesk
                     // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
                     // Host R-27, D-82. No retry that nobody asked for while space is severe or paused.
                     // R-3, #276 Step 1. LEAKED_TOOL_CALL never triggers R-9 automatic retry or D-35 source switching.
-                    var automatic=binding.Space.AllowsAutomatic;
+                    var automatic=job.Correction==null && binding.Space.AllowsAutomatic;
                     var moved=!isLeaked && automatic && attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
                         job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
                     delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
@@ -1549,6 +1576,16 @@ public sealed partial class AgentDesk
                     binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Failed);
                     phase=AttemptPhase.Failed;
                     job.Visible.Clear();
+                    if (job.Correction is { } correction)
+                    {
+                        // Exhausted the single correction. Preserve the prior caption without another
+                        // request, including where the provider rejects the corrected turn for size.
+                        if (turn!=null && err.Code is "EMPTY_RESPONSE" or "INVALID_TOOL_ARGUMENTS" or "LEAKED_TOOL_CALL" or
+                            "TRUNCATED" or "CAPACITY" or "DUPLICATE_CALL" or "LIMIT" or "LOOP_TOOL_INPUT" or "LOOP_REASONING")
+                            return new GenerateOutcome(turn,new Completion(correction.Text ?? GeneratedUiTools.NotDrawn,[],
+                                reply?.Usage ?? err.Usage ?? new Usage(0,0,BillingSource:"unreported")));
+                        throw;
+                    }
                     if (isLeaked && CanSelfCorrectLeakedToolCall(job,turn))
                     {
                         // Shares the 3-strikes (4th stops) circuit breaker with INVALID_TOOL_ARGUMENTS.
