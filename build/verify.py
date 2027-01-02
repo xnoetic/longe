@@ -286,7 +286,7 @@ def formal():
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]
     protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+    if len(protocol_inputs) != 672 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
         raise ValueError("Incomplete or duplicate harness protocol replay")
     liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
     liupei_cases = json.loads(liupei)["vectors"]
@@ -417,7 +417,7 @@ def formal():
     collab_vectors = {}
     for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
                                 ("charter-gate-vectors.json", "CharterGateFormalVectorTests", 243),
-                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 221)):
+                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
