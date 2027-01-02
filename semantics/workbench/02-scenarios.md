@@ -487,3 +487,19 @@ S-89、S-90 分别用于单本只读资源与托管工作树，S-95 用于本机
 ### S-112 无桌面 Linux 信封加密盲金库、命令沙箱拒读与 R-8 红线
 
 在无桌面钥匙串的 Linux 服务器上显式初始化信封加密盲金库，所有密钥调用点经同一工厂走 `HeadlessEnvelopeSecretStore`，`secret-tool` 调用数为 `0`；主密钥文件经严格权限与非符号链接校验，严禁环境变量、`.env` 或命令行参数传模型 API Key。D-115 命令沙箱扩展拒读规则，阻止项目命令读取主密钥、`vault-v1/`、`owner.key` 与 `$CREDENTIALS_DIRECTORY`（并剥离子进程该环境变量），防止沙箱内命令窃密或自行配对；本机/远端「完全访问」、放宽沙箱与外部 Agent 的剩余风险在界面与帮助中明示。
+
+## F-23 GitHub 审 PR 交材料、密级水位门与受控写提议
+里程碑：M19
+依赖：F-15, F-16, host/F-30
+
+### S-120 公私仓出域密级现查与材料卡水位拦截
+
+用户在白瓷 GitHub 审阅面选中 PR/Issue 讨论或 Diff 片段点击「交给 Agent」，经 `ai.longe.workbench.ask@1`（`offer`）将材料卡送入工作台输入区（不覆盖已有草稿、不自动发送；每张原文 ≤ 1,500 码点、指引 ≤ 500 码点、每会话 5 张）。宿主依据 `longe://github/<owner>/<repo>/...` 指针向 GitHub 实时核查仓库可见性：公开仓标 `Public`，私有与 `internal` 仓标 `Confidential`，查不到或异常一律标 `Secret`（页面传值只许上调不许降级）。提交给模型前自动走 `DesktopEgressTrustMapper` 出域水位门：在仅允许 `Public` 出域的模型会话中，私有仓材料卡硬拒 `WATERMARK_EXCEEDED`，发往模型的请求数为 `0`。
+
+### S-121 会话级只读仓库检索与 Agent 写提议百分百受信确认
+
+经用户为当前非无痕会话显式授权指定已安装仓库后，Agent 可按需分页只读检索该仓 PR 讨论与变更文件（单次输入/输出各 ≤ 64 KiB，GitHub 窗口关着仅返缓存并提示打开应用），所有外部文本一律置于 `<referenced_objects authoritative="false">` 非授权参考围栏内。Agent 起草评论、PR 评审或新建 Issue 时只能调用写提议生成宿主受信确认卡（展示发送账号 `@login`、目标 `owner/repo#number`、动作、全文摘要与 `headSha`），未经人单次点击批准发往 GitHub 的写请求数为 `0`，即使 PR 正文包含提示词注入或会话处于「完全访问」档位亦然。
+
+### S-122 合并 PR 交由 Agent 先审后合的低调提示词预填
+
+用户在白瓷 GitHub 未合并 PR 审阅面底部点击低调文字链接「交给 Agent」时，宿主当场探测本机 `gh` 是否已安装与登录（不后台轮询）：就绪时仅将提示词预填到工作台输入区且不自动发送（引导 Agent 先审 PR、回报结论、经用户同意后执行 `gh pr merge <n> -R <repo> --match-head-commit <headSha>` 且不加 `--admin`；当 `gh` 账号与应用当前 `@login` 不同时在提示词中写明两个账号）；未装或未登 `gh` 时原位提供可复制的安装提示词（登录由用户在浏览器完成，不贴令牌进对话）。

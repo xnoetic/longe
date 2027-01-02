@@ -53,3 +53,7 @@
 ### S-10 本机 `gh` 按需拉取多账号当日 GitHub 流水账、人物别名聚合与多维筛选
 
 用户打开日历的「Vibe Coding 痕迹」视图查看某一自然日：默认自动使用本机 `gh` CLI 当前激活账号拉取当日新建 Issue/PR、关闭 Issue、合并 PR 以及默认分支与活跃 PR 分支上的 Commits（覆盖 `gh` 有权访问的公有仓与私有仓）。用户可将自己的多个 GitHub 账号（如 `eanzhao` 与 `Yiqi`）统一命名为 `yiqi`，也可添加其他人的 GitHub 账号并按人物、单个账号、类型、仓库、公私可见性、是否隐藏合并提交与关键词筛选流水账，查看各人物产出与 24 小时活跃分布；换签后人物分组保留，历史日期命中宿主磁盘缓存可离线回看，单账号拼错或限流时仅标明该账号问题而不影响其他账号正常展示。
+
+### S-11 无本机 `gh` 时经 GitHub 应用缓存查看 Vibe 痕迹与双源去重
+
+按 [D-144](../decisions.md) Q4，未安装或未登录本机 `gh` CLI 的用户在 Longe 登录白瓷 GitHub 应用后，即使关闭 GitHub 应用窗口，打开日历「Vibe 痕迹」仍能经 `ai.longe.github.activity@1` 从 `Longe.GitHub.Worker` 读到当日及历史自然日缓存活动快照（标明「只含已授权仓库」与 `fetchedAt`，附「打开 GitHub 应用刷新」）；账号在本机 `gh` 可用时优先采用 `gh`（覆盖全部有权限仓库），两源同时出现时提交按 `(host, repo, sha)`、PR 与 Issue 按 `(host, repo, number)` 合并去重。

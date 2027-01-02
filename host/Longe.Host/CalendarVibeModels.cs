@@ -15,7 +15,11 @@ public sealed record CalendarVibeStatusView(
     string? ActiveLogin,
     CalendarVibeAccountInfo[] Accounts,
     string? RateLimitResetAt,
-    string? Detail);
+    string? Detail,
+    string Source = "unavailable",
+    bool GitHubAppAvailable = false,
+    string? GitHubAppFetchedAt = null,
+    string? SourceNotice = null);
 
 public sealed record CalendarVibePersonInput(
     string? Id = null,
@@ -125,7 +129,9 @@ public sealed record CalendarVibeQueryResult(
     string[] Warnings,
     CalendarVibeAccountStatus[] AccountStatuses,
     CalendarVibeSummary Summary,
-    CalendarVibeItem[] Items);
+    CalendarVibeItem[] Items,
+    string Source = "gh_cli",
+    string? SourceNotice = null);
 
 internal sealed record CalendarVibeRawItem(
     string Id,
