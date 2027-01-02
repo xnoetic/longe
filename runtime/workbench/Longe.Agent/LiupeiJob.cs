@@ -7,7 +7,8 @@ namespace Longe.Agent;
 // R-44 to R-49, D-98, #418. The ledger of one piece of work (T-99). Every change appends a full snapshot
 // note of kind "liupeiJob"; the latest one wins after a restart. No file contents, only names and digests.
 internal sealed record LiupeiCheck(string Command,string Cwd,string Scope,int Seconds);
-internal sealed record LiupeiCheckResult(string Command,string Scope,string Gauge,int? ExitCode=null,bool FailedBefore=false,string Note="");
+internal sealed record LiupeiCheckResult(string Command,string Scope,string Gauge,int? ExitCode=null,bool FailedBefore=false,string Note="",
+    string? Baseline=null);
 internal sealed record LiupeiFinding(string Id,string Path,int Start,int End,string Category,string Severity,string Quote,
     string Trigger,string Outcome,int Round,string Status,string? Evidence=null,string? Verdict=null,string? At=null);
 internal sealed record LiupeiJobRecord(
@@ -37,7 +38,8 @@ internal sealed record LiupeiJobRecord(
     bool Direct=false,
     string? Title=null,
     string[]? Card=null,
-    string? YardstickNote=null)
+    string? YardstickNote=null,
+    int Commands=0)
 {
     internal static LiupeiJobRecord Open(string job)=>new(job,[],[],[],[],[],[]);
 
@@ -99,7 +101,8 @@ internal static partial class LiupeiGateText
     {
         if (string.IsNullOrWhiteSpace(check.Command) || check.Command.Length>2000 || check.Command.Contains('\0'))
             return "命令为空或过长。";
-        if (HidesFailure().IsMatch(Unquoted(check.Command)))
+        if (check.Command.Contains('\n') || check.Command.Contains('\r')) return "一条检查只写一行，换行会把前一行的失败盖过去。";
+        if (HidesFailure().IsMatch(Unquoted(check.Command)) || NestsShell(check.Command) && HidesFailure().IsMatch(check.Command))
             return "命令带 ||、; 或 &，会把失败盖过去，不收。请拆成几条检查分别写。";
         if (check.Scope is not ("quick" or "full")) return "scope 只能写 quick 或 full。";
         if (check.Seconds is <1 or >MaxSeconds) return $"seconds 要在 1 至 {MaxSeconds} 之间。";
@@ -108,12 +111,20 @@ internal static partial class LiupeiGateText
         return null;
     }
 
+    // `sh -c "…"` and `eval "…"` run what is inside the quotes, so the quotes hide nothing there.
+    [GeneratedRegex(@"\b(ba|z|da|k)?sh\s+(-\S+\s+)*-[A-Za-z]*c\b|\beval\b",RegexOptions.CultureInvariant)]
+    private static partial Regex NestedShell();
+    internal static bool NestsShell(string command)=>NestedShell().IsMatch(command);
+
     private static string Unquoted(string command)
     {
         var text=new StringBuilder();
         char quote='\0';
-        foreach (var c in command)
+        for (int i=0;i<command.Length;i++)
         {
+            var c=command[i];
+            // A backslash takes the next character as it is, except inside single quotes.
+            if (c=='\\' && quote!='\'') { i++;continue; }
             if (quote!='\0') { if (c==quote) quote='\0';continue; }
             if (c is '\'' or '"') { quote=c;continue; }
             text.Append(c);
@@ -124,6 +135,10 @@ internal static partial class LiupeiGateText
     internal static LiupeiCheck Normalize(CheckArgs args)=>new(args.Command.Trim(),
         string.IsNullOrWhiteSpace(args.Cwd) || args.Cwd.Trim() is "." or "./" ? "." : args.Cwd.Trim().TrimEnd('/'),
         string.IsNullOrWhiteSpace(args.Scope) ? "full" : args.Scope.Trim(),args.Seconds ?? DefaultSeconds);
+
+    internal const string YardstickPath="（成没成看）",SaidPath="（用户原话）";
+    internal static string YardstickMark(LiupeiJobRecord job)=>
+        Wire.Hash(Wire.Utf8.GetBytes(string.Join("\n",job.Checks.Select(Key).Concat(job.Manual))));
 
     internal static string Key(LiupeiCheck check)=>check.Cwd+"\n"+check.Command;
 
@@ -138,6 +153,8 @@ internal static partial class LiupeiGateText
     internal static bool SameAnchor(LiupeiFinding a,LiupeiFinding b)=>
         NormalizePath(a.Path)==NormalizePath(b.Path) &&
         a.Start<=b.End+3 && b.Start<=a.End+3 &&
+        // What is missing has no line to point at; there the quoted words tell two findings apart.
+        (!a.Path.StartsWith('（') || Regex.Replace(a.Quote,@"\s+","")==Regex.Replace(b.Quote,@"\s+","")) &&
         string.Equals(Category(a.Category),Category(b.Category),StringComparison.Ordinal);
     internal static string Category(string text)=>text.Trim().ToLowerInvariant() switch
     {
@@ -208,7 +225,7 @@ internal static partial class LiupeiGateText
                     "open" when f.Severity!="heavy"=>"轻的，没改",
                     _=>"没了结"
                 }))
-            +(job.ReviewedVersion!=null && job.ReviewedVersion!=job.Version ? "\n最后这一版没人挑过。" : "");
+            +(job.ReviewState!=GateReview.Reviewed ? "\n最后这一版没人挑过。" : "");
         var missing=new List<string>();
         if (job.Stuck!=null) missing.Add("走不动了："+job.Stuck);
         if (job.MustLook) missing.Add("要你亲自看："+string.Join("；",job.Manual));

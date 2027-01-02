@@ -247,6 +247,11 @@ public sealed partial class AgentDesk
         internal bool GateAnswer;
         internal volatile bool GateDirect;
         internal string? GateBase;
+        internal string? GateHead;
+        internal DateTimeOffset GateSince;
+        internal int GateCommands;
+        // The approval of the yardstick this work is waiting for, if any. "直接交" ends it.
+        internal Decision? GateApproval;
         internal CancellationTokenSource GateStop=new();
         internal string? GateStepText;
         internal DateTimeOffset GateStepSince;
@@ -561,6 +566,11 @@ public sealed partial class AgentDesk
             {
                 try { job.WorkspaceBefore=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
+                if (job.Gate!=null)
+                {
+                    job.GateSince=DateTimeOffset.UtcNow;
+                    job.GateHead=await Task.Run(()=>WorkspaceAudit.Head(job.Project.Root)).ConfigureAwait(false);
+                }
                 // R-46 item 6. Remember the version before this work's first change, for the one comparison run.
                 if (job.Gate is {BaseRef:null})
                 {
