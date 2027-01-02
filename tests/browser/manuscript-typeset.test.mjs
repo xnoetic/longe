@@ -185,9 +185,9 @@ test('M15-11 (#339 Part 2) / Manuscript typeset, sanitized preview, bundled ÁÅØ‰
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
-  // Allowlist local mock loopback origin in developer mode.
+  // Allowlist local mock loopback origin in Settings.
   await trusted(page, '/api/network/loopback', { origin: mock.origin, allowed: true })
 
   async function installBundle(bundle) {

@@ -1,6 +1,6 @@
 using Longe.Core;
 
-// S-9. Only this explicit development command can create a local author key or sign a bundle.
+// S-9, R-24. Development-only CLI. Production packaging belongs to the trusted management UI.
 try
 {
     var home = DevelopmentProfile.Home();

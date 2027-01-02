@@ -375,7 +375,7 @@ public sealed class RemoteDaemonIntegrationTests
                 // Verify macOS completes TLS 1.2 handshake (and Linux >= 1.2)
                 Assert.True(negotiated is SslProtocols.Tls12 or SslProtocols.Tls13, $"Unexpected TLS protocol: {negotiated}");
 
-                foreach (var forbiddenPath in new[] { "/api/ticket", "/api/terminal", "/api/developer", "/api/daemon", "/api/state" })
+                foreach (var forbiddenPath in new[] { "/api/ticket", "/api/terminal", "/api/pack", "/api/daemon", "/api/state" })
                 {
                     using var probe = await remoteHttp.GetAsync(remoteBase + forbiddenPath);
                     Assert.Equal(HttpStatusCode.NotFound, probe.StatusCode);

@@ -31,7 +31,6 @@ public sealed class AppNetworkTests : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()
@@ -130,10 +129,12 @@ public sealed class AppNetworkTests : IDisposable
         ]);
         Assert.Equal("BAD_PACKAGE", Assert.Throws<HostError>(() => center.Inspect(dupIdPkg)).Code);
 
-        // Bundled signer with loopback origin is ALWAYS refused, even when developer mode is on and origin allowlisted.
+        // Bundled signer with loopback origin is ALWAYS refused, even when the origin is allowlisted.
         var lbOrigin = "http://127.0.0.1:17399";
-        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, true));
-        var bundledFacts = new HostFacts(true, Admission.Registered, Admission.Registry) { LoopbackOrigins = [lbOrigin] };
+        var listedLb = MakeApp("lblisted", network: [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]);
+        Assert.Equal("NETWORK_LOOPBACK_NOT_ALLOWED", Assert.Throws<HostError>(() => center.Inspect(listedLb)).Code);
+        Assert.Equal([lbOrigin], (await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, true))).Origins);
+        var bundledFacts = new HostFacts(Admission.Registered, Admission.Registry) { LoopbackOrigins = [lbOrigin] };
         var bundledPkg = new PackageFacts(true, Signer.Bundled, [], false, true, ">=1.0.0 <2.0.0", ["data.read"], [])
         {
             Network = [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]
@@ -147,9 +148,11 @@ public sealed class AppNetworkTests : IDisposable
         Assert.Equal(["http://127.0.0.1:17400"], Assert.IsType<string[]>(lbErr.Detail));
 
         // Local-key package with allowlisted loopback origin is admitted.
-        var listedLb = MakeApp("lblisted", network: [new("mock", lbOrigin, ["/open/v1/"], ["GET"])]);
         var preview = center.Inspect(listedLb);
         Assert.Single(preview.Application.Network!);
+        Assert.Empty((await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(lbOrigin, false))).Origins);
+        Assert.Equal("NETWORK_LOOPBACK_NOT_ALLOWED", Assert.Throws<HostError>(() => center.Inspect(listedLb)).Code);
+        Assert.Empty(center.State().Applications);
         Assert.Equal(lbOrigin, preview.Application.Network![0].Origin);
     }
 
@@ -647,6 +650,73 @@ public sealed class AppNetworkTests : IDisposable
         await InstallOrUpgradeAsync(center, providerV3, confirmWidening: false);
     }
 
+    // R-81. A request can be between taking the policy snapshot and joining the in-flight list.
+    [Fact]
+    public async Task A126_RevokeBeforeRegistrationPreventsSending()
+    {
+        await using var mock = await LocalMockServer.StartAsync();
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        var clock = new TestTimeProvider(DateTimeOffset.UnixEpoch);
+        await using var center = new ApplicationCenter(home, runtime)
+        {
+            NetworkEgressPolicy = AppEgressPolicy.DirectOnly(), NetworkClock = clock
+        };
+        await center.StartAsync();
+        await center.SetLoopbackOriginAsync(new(mock.Origin, true));
+        var key = await InstallOrUpgradeAsync(center, MakeApp("revoked", network:
+            [new("mock", mock.Origin, ["/open/v1/"], ["GET"])]));
+        var open = await center.OpenAsync(key);
+
+        // The rate clock is read after taking the allowlist snapshot. Pause this one read, not the server.
+        var snapshotTaken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        clock.OnNextRead = () =>
+        {
+            snapshotTaken.SetResult();
+            if (!resume.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Revoke did not finish");
+        };
+        var request = Task.Run(() => center.ProxyNetworkRequestAsync(
+            new(key, open.Generation, open.Token, "mock", "/open/v1/books"), CancellationToken.None));
+        try
+        {
+            await snapshotTaken.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await center.SetLoopbackOriginAsync(new(mock.Origin, false));
+        }
+        finally { resume.Set(); }
+        var error = await Assert.ThrowsAsync<HostError>(() => request);
+        Assert.Equal(0, mock.Hits);
+        Assert.Equal("NETWORK_CANCELLED", error.Code);
+    }
+
+    // R-81. Revoking and granting again cannot revive a request or cancel a different origin's flight.
+    [Fact]
+    public async Task A126_RevokeCancelsOnlyTheMatchingOrigin()
+    {
+        await using var first = await LocalMockServer.StartAsync();
+        await using var second = await LocalMockServer.StartAsync();
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime) { NetworkEgressPolicy = AppEgressPolicy.DirectOnly() };
+        await center.StartAsync();
+        await center.SetLoopbackOriginAsync(new(first.Origin, true));
+        await center.SetLoopbackOriginAsync(new(second.Origin, true));
+        var key = await InstallOrUpgradeAsync(center, MakeApp("twoorigins", network:
+            [new("one", first.Origin, ["/open/v1/"], ["GET"]), new("two", second.Origin, ["/open/v1/"], ["GET"])]));
+        var open = await center.OpenAsync(key);
+        Task<AppNetworkResponse> Hold(string id) => center.ProxyNetworkRequestAsync(
+            new(key, open.Generation, open.Token, id, "/open/v1/hold"), CancellationToken.None);
+        var revoked = Hold("one");
+        var other = Hold("two");
+        await Task.WhenAll(first.HoldArrived, second.HoldArrived).WaitAsync(TimeSpan.FromSeconds(10));
+        await center.SetLoopbackOriginAsync(new(first.Origin, false));
+        await center.SetLoopbackOriginAsync(new(first.Origin, true));
+        first.ReleaseHold();
+        second.ReleaseHold();
+        Assert.Equal("NETWORK_CANCELLED", (await Assert.ThrowsAsync<HostError>(() => revoked)).Code);
+        Assert.Equal(200, (await other).Status);
+    }
+
     [Fact]
     public async Task A128_LifecycleAndGenerationChangeCancelInFlightAndDropLateResponse()
     {
@@ -883,7 +953,12 @@ public sealed class AppNetworkTests : IDisposable
     private sealed class TestTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _now = start;
-        public override DateTimeOffset GetUtcNow() => _now;
+        public Action? OnNextRead;
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Exchange(ref OnNextRead, null)?.Invoke();
+            return _now;
+        }
         public void Advance(TimeSpan delta) => _now += delta;
     }
 

@@ -8,7 +8,7 @@
 node tests/applications/dengxia-mock/server.mjs 17420
 ```
 
-在 Longe 开发者模式下将 `http://127.0.0.1:17420` 加入回环白名单后，配合 `./lg data seed dengxia --write` 造出的最小阅读应用即可全链路联调。
+在「设置 → 应用管理 → 本机地址」中将 `http://127.0.0.1:17420` 加入回环白名单后，配合 `./lg data seed dengxia --write` 造出的最小阅读应用即可全链路联调。
 
 ## 合成书目（3 部）
 
@@ -52,7 +52,7 @@ node tests/applications/dengxia-mock/server.mjs 17420
 
 | 项目 | 本机假服务（`dengxia-mock`） | 灯下真接口（`dengxia.ai/open/v1/`） |
 | --- | --- | --- |
-| 协议与域名 | `http://127.0.0.1:<port>`（需开发者回环白名单） | `https://dengxia.ai`（HTTPS 正式白名单） |
+| 协议与域名 | `http://127.0.0.1:<port>`（需逐个允许本机地址） | `https://dengxia.ai`（HTTPS 正式白名单） |
 | 登录与令牌 | 固定本机样例令牌 `mock-dengxia-token`，不走 OIDC/PKCE | `https://id.xnoetic.com` OAuth2 + PKCE 签发短期 JWT，由 Longe 账户层盲注 |
 | 分组可见性 | 仅单分组 `yanxi`，按请求是否携带样例令牌判定 | 按账号真实所属分组与书库授权实时鉴权，并随远端变更回收 |
 | 片段返回格式 | 返回 JSON `{ bookId, volumeId, visibility, contentVersion, contentDigest, codePointLength, html }` | `GET /open/v1/books/{book}/{volume}` 按内容协商/真实字段结构返回排好片段与版本标识；联调时按真实字段名适配 |

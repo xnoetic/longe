@@ -150,23 +150,17 @@ internal static class HostRoutes
             Results.Json(center.Find(key, requestId), HostJsonContext.Strict.Receipt));
         app.MapPost("/api/preview", (SignedBundle package) =>
             Results.Json(center.Inspect(package), HostJsonContext.Strict.Preview));
-        // R-22..R-24. Developer mode and packing belong to the owner's trusted management UI only: never lg,
-        // an application page, an Agent or an executor. The confirmation itself is the UI's dialog.
-        app.MapGet("/api/developer", () => Results.Json(center.DeveloperState(), HostJsonContext.Strict.DeveloperModeView));
-        app.MapPost("/api/developer", async (DeveloperSwitch input, HttpRequest request) =>
+        // R-22, R-24. Only the trusted, local UI may pick and sign. Neither step installs a package.
+        app.MapGet("/api/pack", () => Results.Json(center.PackState(), HostJsonContext.Strict.PackView));
+        app.MapPost("/api/pack/folder", async (HttpRequest request, CancellationToken token) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
-            return Results.Json(await center.SwitchDeveloperModeAsync(input), HostJsonContext.Strict.DeveloperModeView);
-        });
-        app.MapPost("/api/developer/folder", async (HttpRequest request, CancellationToken token) =>
-        {
-            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
-            if (!center.DeveloperState().Enabled) throw new HostError("DENIED", 403);
+            if (!center.PackState().Available) throw new HostError("READ_ONLY", 403);
             return Results.Json(
                 new FolderPayload(await ProjectPicker.RunAsync(ProjectPicker.PackPrompt, token)),
                 HostJsonContext.Strict.FolderPayload);
         });
-        app.MapPost("/api/developer/pack", async (PackRequest input, HttpRequest request) =>
+        app.MapPost("/api/pack", async (PackRequest input, HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             return Results.Json(await center.PackAsync(input), HostJsonContext.Strict.Packed);

@@ -678,10 +678,8 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
   flex-wrap:wrap;
 }
 .spAppActions button.secondary { min-height:36px;padding-inline:12px;font-size:var(--text-sm) }
-/* M4, T-32, T-37. Marks sit beside the name; the developer-mode strip mirrors the main 应用管理. */
+/* M4, T-32. Dependency hints sit beside the name. */
 .spAppName { display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0 }
-.spDevStrip { display:flex;align-items:center;justify-content:space-between;gap:12px }
-.spDevStrip button.secondary { min-height:36px;padding-inline:14px;font-size:var(--text-sm) }
 .spWirings { padding:0 18px }
 .spCard.spWirings > :not(:first-child)::before { display:none }
 .spWirings .relations { margin:0;border-top:0 }
@@ -1002,7 +1000,7 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .remoteInputError:empty { display:none }
 [data-setting-id="remote-pairing"] .spRowControl { flex-wrap:wrap }
 
-/* M15 R-77. Developer-mode per-origin loopback allowlist controls. */
+/* M15 R-77. Per-origin loopback allowlist controls. */
 .spLoopbackBox { display:flex;flex-direction:column;gap:8px;width:100%;max-width:440px }
 .spLoopbackForm { display:flex;align-items:center;gap:8px;width:100% }
 .spLoopbackInput {
@@ -1012,6 +1010,8 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 }
 .spLoopbackInput:focus { outline:2px solid var(--focus);outline-offset:1px }
 .spLoopbackBox .relations { margin:0 }
+.spLoopbackBox .relation .mono { min-width:0;flex:1;overflow-wrap:anywhere }
+.spLoopbackBox button { flex:none }
 
 /* M15 R-83..R-86, D-119. Trusted remote account slots management page. */
 .spAccountChoices { max-height: min(44vh, 360px); overflow:auto; }
