@@ -681,6 +681,16 @@ def browser():
         raise ValueError("Missing calendar checks")
     for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
         output(image + ".png")
+    # Ledger A-1 to A-8 (D-141). Pure model invariants, then the signed bundled Ledger app in the prebuilt Host.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "ledger.xml"),
+         "tests/ledger-model.test.mjs","tests/browser/ledger.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","ledger.xml"])
+    if len(list(ET.parse(output("ledger.xml")).iter("testcase"))) < 6:
+        raise ValueError("Missing ledger checks")
+    for image in ("ledger-light", "ledger-dark"):
+        output(image + ".png")
     # A-15 / D-104. Distinct ledgers and two real loopback hosts, including the no-model path.
     for result, script, minimum in (("team-ledger.xml","tests/team-ledger.test.mjs",6),
                                     ("team.xml","tests/browser/team.test.mjs",2)):

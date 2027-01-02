@@ -42,7 +42,9 @@ internal sealed class BuiltinServices : IApplicationServices
         // longe.resource.read@1, longe.resource.write@1 and longe.calendar.reminder@1 (R-35, R-44).
         new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
         // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
-        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface)
+        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
+        // D-141. Bundled desktop Ledger (账本) with worker & private directory. The Agent may only read it (ledger R-8).
+        new(()=>Resource("Longe.LedgerCatalog"),()=>Resource("Longe.LedgerProgram"),()=>Resource("Longe.RetiredLedgerIdentities"),Longe.Core.Admission.ResourceReadInterface)
     ];
 
     private readonly string homeDir;

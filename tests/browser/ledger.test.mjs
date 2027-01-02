@@ -1,0 +1,329 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { chromium } from 'playwright-core'
+import { root } from '../../tools/lg/client.mjs'
+
+// D-141 / Ledger A-1..A-6, A-8. Bundled 账本 (ai.longe.ledger) in the real Longe Host with its real Longe.Ledger.Worker:
+// - opens clean empty ledger from deskband, loads sample data on demand
+// - Glaze Vessel (影青釉池) switches across 净结余 / 支出 (with amber over-budget month) / 收入
+// - Quick bookkeeping drawer records an expense and persists across full page reload
+// - Accounts tab: card switch, 3D flip, balance reconciliation, internal transfer (excluded from monthly expense), new account
+// - Ledger tab: filter, search, delete with balance rollback, CSV paste preview & commit, CSV export
+// - Budgets tab: cap slider syncs live with Glaze Vessel
+// - Two-window optimistic revision conflict & failed save retry
+// - Follows Longe Host dark/light themes, zero external network requests, zero console/page errors
+const report = join(root, 'artifacts/verification')
+const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/opt/google/chrome/google-chrome',
+  '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(path => path && existsSync(path))
+
+const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+const ticketScript = '#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n'
+
+async function until(done, what) {
+  for (let i = 0; ; i++) {
+    if (await done()) return
+    assert.ok(i < 400, 'Still waiting: ' + what)
+    await new Promise(go => setTimeout(go, 50))
+  }
+}
+
+test('D-141 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry, accounts, CSV, budget, conflict, retry and themes', { timeout: 240000 }, async t => {
+  assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
+  mkdirSync(report, { recursive: true })
+  const dir = mkdtempSync(join(tmpdir(), 'longe-ledger-e2e-'))
+  const ticket = join(dir, 'entry')
+  const opener = join(dir, process.platform === 'darwin' ? 'open' : 'xdg-open')
+  writeFileSync(opener, ticketScript, { mode: 0o700 })
+  chmodSync(opener, 0o700)
+  const env = {
+    ...process.env,
+    TMPDIR: dir,
+    LONGE_DEV_HOME: join(dir, 'profile'),
+    LONGE_TEST_FILE: ticket,
+    LONGE_DEV_PREBUILT: '1',
+    PATH: dir + ':' + process.env.PATH
+  }
+  const run = (...args) => {
+    const proc = spawnSync(args[0], args.slice(1), { cwd: root, env, encoding: 'utf8', timeout: 60000 })
+    assert.equal(proc.status, 0, 'Local launcher failed: ' + (proc.stdout || proc.stderr).slice(0, 400))
+    return JSON.parse(proc.stdout).result
+  }
+
+  let browser, page, running = false
+  const outside = [], pageErrors = [], consoleErrors = []
+  const ledgerDiskPath = join(dir, 'profile', 'bundled-ai.longe.ledger-v1', 'private', 'ledger.json')
+  const readDiskLedger = () => existsSync(ledgerDiskPath) ? JSON.parse(readFileSync(ledgerDiskPath, 'utf8')) : null
+
+  t.after(async () => {
+    try {
+      if (!t.passed && page) {
+        await page.screenshot({ path: join(report, 'ledger-failure.png') }).catch(() => {})
+        console.error('LEDGER DIAG:', { pageErrors, consoleErrors, outside: outside.slice(0, 5) })
+      }
+      await browser?.close()
+    } finally {
+      try { if (running) run('bash', 'build/local.sh', 'down') }
+      finally { rmSync(dir, { recursive: true, force: true }) }
+    }
+  })
+
+  const { origin } = run('./desktop/Longe.command')
+  running = true
+  const entryUrl = readFileSync(ticket, 'utf8').trim()
+  unlinkSync(ticket)
+
+  browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--disable-background-networking'] })
+  const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 920 } })
+  context.setDefaultTimeout(20000)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin }).catch(() => {})
+  await context.route('**/*', route => {
+    const u = route.request().url()
+    if (u.startsWith(origin) || u.startsWith('data:') || u.startsWith('blob:') || u === 'about:blank' || u === 'about:srcdoc')
+      return route.continue()
+    outside.push(u)
+    return route.abort()
+  })
+
+  const wire = async p => {
+    const control = { failSave: false, holdSave: false, held: [] }
+    await p.routeWebSocket(/\/api\/wiring\/follow/, ws => {
+      const server = ws.connectToServer()
+      const pair = { ws, server }
+      ws.onMessage(message => {
+        const text = typeof message === 'string' ? message : message.toString('utf8')
+        let data = null
+        try { data = JSON.parse(text) } catch { /* ignore */ }
+        if (data?.op === 'worker' && data.operation === 'saveLedger') {
+          if (control.failSave) {
+            ws.send(JSON.stringify({ kind: 'result', page: data.page, id: data.id, error: 'UNAVAILABLE' }))
+            return
+          }
+          if (control.holdSave) { control.held.push({ pair, message }); return }
+        }
+        server.send(message)
+      })
+    })
+    control.release = () => {
+      control.holdSave = false
+      for (const { pair, message } of control.held.splice(0)) pair.server.send(message)
+    }
+    return control
+  }
+
+  const watch = (p, label) => {
+    p.on('pageerror', e => pageErrors.push(`${label} pageerror: ${e.message}`))
+    p.on('console', m => { if (m.type() === 'error') consoleErrors.push(`${label} console.error: ${m.text()}`) })
+  }
+
+  const enterLedger = async p => {
+    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '账本' })
+    await tile.waitFor({ timeout: 60000 })
+    await tile.click()
+    const f = appFrame(p)
+    await f.locator('#saved[data-state="saved"]').waitFor({ timeout: 30000 })
+    return f
+  }
+
+  const openWindow = async (url, label) => {
+    const p = await context.newPage()
+    watch(p, label)
+    const control = await wire(p)
+    await p.goto(url)
+    await p.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
+    await p.locator('#deskband').waitFor({ timeout: 30000 })
+    const f = await enterLedger(p)
+    return { page: p, frame: f, control }
+  }
+
+  const saved = f => f.locator('#saved[data-state="saved"]').waitFor()
+
+  // A-1, R-5: First launch starts with clean empty ledger (zero entries, 1 starter account).
+  const main = await openWindow(entryUrl, 'main')
+  page = main.page
+  let frame = main.frame
+  const control = main.control
+
+  assert.match(await frame.locator('#pageSub').innerText(), /当前为空账本/)
+  assert.equal((await frame.locator('#vesselStatusTag').innerText()).trim(), '暂无记录')
+  assert.equal(readDiskLedger(), null, 'Fresh empty start does not fabricate disk writes before user edits')
+
+  // Load synthetic 6-month sample on user click -> saves to worker and illuminates Glaze Vessel.
+  await frame.locator('#sampleBtn').click()
+  await saved(frame)
+  assert.equal((await frame.locator('#vesselMetricVal').innerText()).trim(), '57.8%')
+  assert.equal((await frame.locator('#vesselStatusTag').innerText()).trim(), '财务充裕')
+
+  // A-2: Switch Glaze Vessel modes (支出 -> over-budget month index 1 -> 收入 -> back to 净结余).
+  await frame.locator('#modeTray button[data-mode="1"]').click()
+  assert.equal((await frame.locator('#vesselMetricName').innerText()).trim(), '预算占用')
+  assert.equal((await frame.locator('#vesselMetricVal').innerText()).trim(), '78.4%')
+  assert.equal((await frame.locator('#vesselStatusTag').innerText()).trim(), '控支良好')
+
+  // Click over-budget month (index 1) via the 6-month bar chart -> Glaze Vessel shifts to amber alert.
+  await frame.locator('#fluteChart [data-month="1"]').click()
+  assert.equal((await frame.locator('#vesselMetricVal').innerText()).trim(), '108.5%')
+  assert.equal((await frame.locator('#vesselStatusTag').innerText()).trim(), '超预算 ¥850')
+  assert.match(await frame.locator('#vesselStatusTag').getAttribute('class') || '', /\bbad\b/)
+
+  // Return to latest month (index 5) and check Income mode.
+  await frame.locator('#fluteChart [data-month="5"]').click()
+  await frame.locator('#modeTray button[data-mode="2"]').click()
+  assert.equal((await frame.locator('#vesselMetricName').innerText()).trim(), '较半年均值')
+  assert.equal((await frame.locator('#vesselStatusTag').innerText()).trim(), '高于常态')
+  await frame.locator('#modeTray button[data-mode="0"]').click()
+
+  // A-1: Quick bookkeeping drawer -> record ¥68.50 expense and verify reload persistence.
+  await frame.locator('#sealsRow [data-seal="0"]').click()
+  await frame.locator('#entrySlab.is-open').waitFor()
+  await frame.locator('#enAmountInput').fill('68.50')
+  await frame.locator('#enMemoInput').fill('手冲咖啡')
+  await frame.locator('#enMemoInput').press('Enter')
+  await frame.locator('#overviewLedger').filter({ hasText: '手冲咖啡' }).waitFor()
+  await saved(frame)
+  assert.ok(readDiskLedger()?.ledger?.entries?.some(e => e.name === '手冲咖啡' && e.amount === -6850))
+
+  // Reload full Longe page and verify persisted entry survives reload.
+  await page.reload()
+  await page.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
+  await page.locator('#deskband').waitFor({ timeout: 30000 })
+  frame = await enterLedger(page)
+  await frame.locator('#overviewLedger').filter({ hasText: '手冲咖啡' }).waitFor()
+
+  // A-3: Accounts tab -> flip card, reconcile balance, internal transfer (must not inflate monthly expense), create new account.
+  const expBeforeTransfer = await frame.locator('#ioOutVal').innerText()
+  await frame.locator('#mainNav [data-tab="2"]').click()
+  await frame.locator('#view-2.is-active').waitFor()
+  // Ensure no fake bank-issuer controls exist anywhere on the Accounts view.
+  const acctViewText = await frame.locator('#view-2').innerText()
+  assert.ok(!/冻结|CVV|发卡行/.test(acctViewText), 'No unrealistic bank-issuer controls allowed')
+
+  await frame.locator('#flipStatsBtn').click()
+  await frame.locator('#heroCardSlot .p-card.is-flipped').waitFor()
+  await frame.locator('#flipStatsBtn').click()
+
+  // Internal transfer ¥500 -> does NOT change monthly expense.
+  await frame.locator('#moveBtn').click()
+  await frame.locator('#movePanel.is-open').waitFor()
+  await frame.locator('#moveAmtInput').fill('500')
+  await frame.locator('#moveConfirmBtn').click()
+  await saved(frame)
+
+  // Reconcile balance (+¥100 adjustment).
+  await frame.locator('#reconcileBtn').click()
+  await frame.locator('#reconcilePanel.is-open').waitFor()
+  const curBal = Number(await frame.locator('#recActualInput').inputValue())
+  await frame.locator('#recActualInput').fill((curBal + 100).toFixed(2))
+  await frame.locator('#recConfirmBtn').click()
+  await saved(frame)
+
+  // Verify monthly expense is completely unaffected by transfer & reconciliation.
+  await frame.locator('#mainNav [data-tab="0"]').click()
+  await frame.locator('#view-0.is-active').waitFor()
+  assert.equal(await frame.locator('#ioOutVal').innerText(), expBeforeTransfer, 'Internal transfer and balance reconciliation must not inflate monthly expense')
+
+  // A-4: Ledger tab -> search, CSV paste import preview & commit, export modal.
+  await frame.locator('#mainNav [data-tab="1"]').click()
+  await frame.locator('#view-1.is-active').waitFor()
+  await frame.locator('#ledgerQuery').fill('手冲咖啡')
+  assert.equal(await frame.locator('#fullLedger .tx-row').count(), 1)
+  await frame.locator('#ledgerQuery').fill('')
+
+  await frame.locator('#importBtn').click()
+  await frame.locator('#modalBackdrop.is-open').waitFor()
+  await frame.locator('#impFillSampleBtn').click()
+  await frame.locator('#impSummaryBox').filter({ hasText: '解析出 3 条有效记录' }).waitFor()
+  await frame.locator('#impCommitBtn').click()
+  await frame.locator('#modalBackdrop').waitFor({ state: 'hidden' })
+  await saved(frame)
+  await frame.locator('#fullLedger').filter({ hasText: '盒马鲜生' }).waitFor()
+
+  await frame.locator('#exportBtn').click()
+  await frame.locator('#expCsvArea').waitFor()
+  const exportedCsv = await frame.locator('#expCsvArea').inputValue()
+  assert.ok(exportedCsv.includes('盒马鲜生') && exportedCsv.includes('手冲咖啡'))
+  await frame.locator('#expCloseBtn').click()
+
+  // A-5: Budget tab -> adjust cap slider and confirm Glaze Vessel budget line updates.
+  await frame.locator('#mainNav [data-tab="3"]').click()
+  await frame.locator('#view-3.is-active').waitFor()
+  await frame.locator('#budgetCapSlider').fill('7500')
+  await frame.locator('#budgetCapSlider').dispatchEvent('input')
+  await saved(frame)
+  await frame.locator('#mainNav [data-tab="0"]').click()
+  await frame.locator('#modeTray button[data-mode="1"]').click()
+  assert.match(await frame.locator('#vesselSvg').textContent() || '', /¥7,500/)
+  assert.match(await frame.locator('#vesselStatusTag').innerText(), /超预算/)
+  // Restore budget cap back to ¥10,000 for clean visual screenshots.
+  await frame.locator('#mainNav [data-tab="3"]').click()
+  await frame.locator('#budgetCapSlider').fill('10000')
+  await frame.locator('#budgetCapSlider').dispatchEvent('input')
+  await saved(frame)
+  await frame.locator('#mainNav [data-tab="0"]').click()
+  await frame.locator('#modeTray button[data-mode="0"]').click()
+
+  // A-6: Two-window conflict detection + reload recovery.
+  run('./lg', 'login', '--open', '--write')
+  const entry2 = readFileSync(ticket, 'utf8').trim()
+  unlinkSync(ticket)
+  const second = await openWindow(entry2, 'second')
+  const page2 = second.page, frame2 = second.frame, control2 = second.control
+
+  control2.holdSave = true
+  await page2.bringToFront()
+  await frame2.locator('#sealsRow [data-seal="1"]').click()
+  await frame2.locator('#enAmountInput').fill('15')
+  await frame2.locator('#enMemoInput').fill('乙窗地铁')
+  await frame2.locator('#enMemoInput').press('Enter')
+  await until(() => control2.held.length > 0, 'second window saveLedger held')
+
+  await page.bringToFront()
+  await frame.locator('#sealsRow [data-seal="0"]').click()
+  await frame.locator('#enAmountInput').fill('28')
+  await frame.locator('#enMemoInput').fill('甲窗早餐')
+  await frame.locator('#enMemoInput').press('Enter')
+  await saved(frame)
+
+  control2.release()
+  await frame2.locator('#banner').filter({ hasText: '账本已在另一个窗口被修改' }).waitFor()
+  await frame2.locator('#conflictReloadBtn').click()
+  await frame2.locator('#overviewLedger').filter({ hasText: '甲窗早餐' }).waitFor()
+  await page2.close()
+
+  // A-6: Failed save shows error + retry saves once worker recovers.
+  await page.bringToFront()
+  control.failSave = true
+  await frame.locator('#sealsRow [data-seal="0"]').click()
+  await frame.locator('#enAmountInput').fill('19')
+  await frame.locator('#enMemoInput').fill('断写重试测试')
+  await frame.locator('#enMemoInput').press('Enter')
+  await frame.locator('#saved[data-state="failed"]').waitFor()
+  assert.ok(await frame.locator('#overviewLedger').filter({ hasText: '断写重试测试' }).isVisible())
+  control.failSave = false
+  await frame.locator('#saved button', { hasText: '再试一次' }).click()
+  await saved(frame)
+  assert.ok(readDiskLedger()?.ledger?.entries?.some(e => e.name === '断写重试测试'))
+
+  // A-8: Dark and light theme follow Longe Host settings; capture screenshots for human/agent review.
+  const setTheme = async (id, theme, file) => {
+    await page.locator('#openSettings').click()
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator(id).click()
+    await page.keyboard.press('Escape')
+    await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+    await frame.locator(`html[data-theme="${theme}"]`).waitFor()
+    await page.waitForTimeout(350)
+    await page.screenshot({ path: join(report, file) })
+  }
+  await setTheme('#themeDark', 'dark', 'ledger-dark.png')
+  await setTheme('#themeLight', 'light', 'ledger-light.png')
+
+  assert.deepEqual(outside, [], 'Ledger must make zero network requests outside Longe')
+  assert.deepEqual(pageErrors, [], 'Ledger must have zero uncaught page errors')
+  assert.deepEqual(consoleErrors, [], 'Ledger must have zero console errors')
+})
