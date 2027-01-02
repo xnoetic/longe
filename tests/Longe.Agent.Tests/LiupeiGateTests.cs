@@ -1132,7 +1132,7 @@ public sealed class LiupeiGateTests
             Use(Settle("f1","fixed")),
             Use(Look("登录页","注册页")),Use(Settle("f1","fixed")),Say("补上了。"));
         model.Review=(_,n)=>Reply(n==1 ? "{\"findings\":[],\"yardstickAdequate\":false,\"gap\":\"没看注册页\"}" : "{\"findings\":[],\"yardstickAdequate\":true}");
-        await using var w=new Work(model);
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("错误提示改成中文。");
         await w.T.Wait();
         Assert.Contains(w.T.Notes("toolResult"),n=>n.GetProperty("text").GetString()!.StartsWith("失败：报出之后"));
@@ -1149,7 +1149,7 @@ public sealed class LiupeiGateTests
             Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("做完了。"),
             Use(Read("register.js")),Use(Edit("register.js","Invalid password","密码无效")),Use(Settle("f1","fixed")),Say("改好了。"));
         model.Review=(_,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "看完了");
-        await using var w=new Work(model);
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("错误提示改成中文。");
         await w.T.Wait();
         Assert.Equal("fixed",w.Delivery.GetProperty("findings")[0].GetProperty("status").GetString());
@@ -1164,7 +1164,7 @@ public sealed class LiupeiGateTests
             Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("做完了。"),
             Use(Settle("f1","rebut","用户只说了登录页")),Use(Read("login.js")),Use(Edit("login.js","密码错误","密码不对")),Say("这条不成立。"));
         model.Review=(_,_)=>Reply(Finding("register.js",1,"show('Invalid password')"));
-        await using var w=new Work(model);
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("登录页的错误提示改成中文。");
         await w.T.Wait();
         Assert.Equal(2,model.Reviews.Count);
