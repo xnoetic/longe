@@ -457,7 +457,7 @@ public sealed class AppNetworkTests : IDisposable
         Assert.False(r1.Headers.ContainsKey("x-secret-server"));
 
         // Second call verifies server receives NO Cookie, NO Authorization, NO X-Longe-*, NO GitHub headers,
-        // and ONLY the fixed fingerprint-free proxy User-Agent (R-80, R-113).
+        // and ONLY the fixed fingerprint-free proxy User-Agent (R-80, R-114).
         var r2 = await center.ProxyNetworkRequestAsync(
             new AppNetworkRequest(key, open.Generation, open.Token, "mock", "/open/v1/books", Method: "GET"),
             CancellationToken.None);

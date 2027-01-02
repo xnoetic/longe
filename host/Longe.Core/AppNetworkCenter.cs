@@ -206,7 +206,7 @@ public sealed partial class ApplicationCenter
             throw new HostError("BAD_INPUT", 400);
         }
 
-        // R-113: Controlled If-None-Match (GET/HEAD only, strict RFC 9110 ETag, zero CRLF/control/space).
+        // R-114: Controlled If-None-Match (GET/HEAD only, strict RFC 9110 ETag, zero CRLF/control/space).
         if (!AppNetworkPolicy.AdmitIfNoneMatch(method, input.IfNoneMatch))
         {
             RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
@@ -319,7 +319,7 @@ public sealed partial class ApplicationCenter
             isGitHubApiDest = WellKnownAccountProviders.IsBuiltInApiOrigin(dest.Origin) ||
                               ResolveBuiltInProviderByApiOrigin(dest.Origin) != null;
 
-            // R-113: Manifest read-only GraphQL query registry enforcement.
+            // R-114: Manifest read-only GraphQL query registry enforcement.
             // Any request supplying queryId/variables OR posting to a destination with declared GraphQL queries
             // on /graphql MUST resolve a declared SingleQuery by queryId and assemble the JSON body in Host.
             var hasDeclaredQueries = dest.Queries is { Length: > 0 };
@@ -439,7 +439,7 @@ public sealed partial class ApplicationCenter
                     isGitHubApiDestination: isGitHubApiDest)
                     .ConfigureAwait(false);
 
-                // R-86, R-112: On business 401, perform one single-flight refresh and distinguish invalid_target/invalid_scope/invalid_grant/networkError!
+                // R-86, R-113: On business 401, perform one single-flight refresh and distinguish invalid_target/invalid_scope/invalid_grant/networkError!
                 if (sent.Response.Status == 401)
                 {
                     var refreshed = await exchange.AcquireAccessTokenAsync(

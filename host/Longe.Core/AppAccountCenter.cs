@@ -35,7 +35,7 @@ public sealed partial class ApplicationCenter
         internal CancellationTokenSource Cts { get; } = cts;
         internal string AuthFlow { get; } = authFlow;
         internal IOAuthLoopbackSession? Listener { get; set; }
-        // R-111: RFC 8628 device_code stays strictly in Host memory; NEVER exported by View().
+        // R-112: RFC 8628 device_code stays strictly in Host memory; NEVER exported by View().
         internal string? DeviceCode { get; set; }
         internal string? UserCode { get; set; }
         internal string? VerificationUri { get; set; }
@@ -65,10 +65,10 @@ public sealed partial class ApplicationCenter
     /// <summary>R-83. Login callback timeout (5 minutes in production; configurable in tests).</summary>
     internal TimeSpan AccountLoginTimeout { get; init; } = DefaultAccountLoginTimeout;
 
-    /// <summary>R-111. Official Longe GitHub App clientId (empty until registered by owner; keeps prod GitHub login closed).</summary>
+    /// <summary>R-112. Official Longe GitHub App clientId (empty until registered by owner; keeps prod GitHub login closed).</summary>
     internal string OfficialGitHubClientId { get; init; } = Environment.GetEnvironmentVariable("LONGE_GITHUB_CLIENT_ID") ?? "";
 
-    /// <summary>R-111. Developer-mode loopback GitHub provider registry (tests/dev mock servers only; requires dev mode + allowlist).</summary>
+    /// <summary>R-112. Developer-mode loopback GitHub provider registry (tests/dev mock servers only; requires dev mode + allowlist).</summary>
     internal IReadOnlyDictionary<string, WellKnownAccountProvider>? DevGitHubProviders { get; init; }
 
     /// <summary>Test-only override for RFC 8628 poll wait delay while keeping reported <c>IntervalSec</c> exact.</summary>
@@ -390,7 +390,7 @@ public sealed partial class ApplicationCenter
             return new AccountLoginStartResponse(null, "completed", ReusedSession: true, BrowserOpened: false);
         }
 
-        // Case A2 (R-111): Built-in GitHub provider uses RFC 8628 Device Flow (no ephemeral callback port, no OIDC discovery).
+        // Case A2 (R-112): Built-in GitHub provider uses RFC 8628 Device Flow (no ephemeral callback port, no OIDC discovery).
         if (ResolveBuiltInProvider(declaredSlot.Issuer) is { Flow: AccountAuthFlow.GitHubDeviceCode } builtInGitHub)
         {
             return await StartGitHubDeviceFlowAsync(
@@ -543,7 +543,7 @@ public sealed partial class ApplicationCenter
         return new AccountLoginStartResponse(loginId, "pending", ReusedSession: hasMaster, BrowserOpened: true);
     }
 
-    /// <summary>R-111, D-144 Q5. Starts an RFC 8628 device authorization flow for the built-in GitHub provider.</summary>
+    /// <summary>R-112, D-144 Q5. Starts an RFC 8628 device authorization flow for the built-in GitHub provider.</summary>
     private async Task<AccountLoginStartResponse> StartGitHubDeviceFlowAsync(
         WellKnownAccountProvider provider,
         AccountTargetRequest input,
@@ -734,7 +734,7 @@ public sealed partial class ApplicationCenter
             IntervalSec: device.IntervalSec);
     }
 
-    /// <summary>R-111. Trusted UI button "打开 GitHub 输入验证码": re-opens the already-validated pinned
+    /// <summary>R-112. Trusted UI button "打开 GitHub 输入验证码": re-opens the already-validated pinned
     /// verification URI in the OS browser without ever accepting a URL from the page.</summary>
     public async Task OpenAccountLoginBrowserAsync(string loginId, CancellationToken cancellationToken = default)
     {
@@ -752,7 +752,7 @@ public sealed partial class ApplicationCenter
             .ConfigureAwait(false);
     }
 
-    /// <summary>R-111. Trusted UI / onboarding helper: inspects GitHub App installations for the active account.</summary>
+    /// <summary>R-112. Trusted UI / onboarding helper: inspects GitHub App installations for the active account.</summary>
     public async Task<GitHubInstallationsView> GetGitHubInstallationsAsync(
         AccountTargetRequest input, CancellationToken cancellationToken = default)
     {
@@ -1178,7 +1178,7 @@ public sealed partial class ApplicationCenter
         var isBuiltInGitHub = ResolveBuiltInProvider(selected.Issuer)?.Flow == AccountAuthFlow.GitHubDeviceCode;
         var check = await exchange.AcquireAccessTokenAsync(triple, "", "", audience, grant?.Scopes ?? selected.ApprovedScopes,
             forceRefresh: true, cancellationToken).ConfigureAwait(false);
-        // R-112: Built-in GitHub shares a single ghu_ across account switch and subsequent API requests;
+        // R-113: Built-in GitHub shares a single ghu_ across account switch and subsequent API requests;
         // do not discard the freshly rotated ghu_ for the newly selected GitHub account.
         if (!isBuiltInGitHub) exchange.ClearTripleCache(triple);
         if (check.SignedOutTriple)

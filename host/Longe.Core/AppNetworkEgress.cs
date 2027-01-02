@@ -124,7 +124,7 @@ internal sealed record AppNetworkSendResult(AppNetworkResponse Response, string 
 
 internal sealed record IssuerHttpResult(int Status, string Body, string Route, string? SsoHeader = null);
 
-/// <summary>R-79, R-80, R-113. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
+/// <summary>R-79, R-80, R-114. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
 /// application requests and trusted issuer token exchange.</summary>
 internal sealed class AppNetworkClient(
     AppEgressPolicy policy,
@@ -196,7 +196,7 @@ internal sealed class AppNetworkClient(
                 Version = HttpVersion.Version11,
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact,
             };
-            // R-80, R-113: isolated, cookieless, identity-free outbound request with fixed User-Agent; no custom app headers.
+            // R-80, R-114: isolated, cookieless, identity-free outbound request with fixed User-Agent; no custom app headers.
             // R-85: when an account slot is active, Longe blind-injects ONLY the audience-scoped access token.
             outbound.Headers.Clear();
             outbound.Headers.TryAddWithoutValidation("User-Agent", FixedUserAgent);
@@ -248,7 +248,7 @@ internal sealed class AppNetworkClient(
             var hadIfNoneMatch = !string.IsNullOrEmpty(ifNoneMatch);
             var rawContentType = response.Content.Headers.ContentType?.ToString();
             var mediaType = AppNetworkPolicy.NormalizeMediaType(rawContentType);
-            // R-80, R-113: Reject disallowed non-204 media types before streaming body bytes; allow 304 pre-check
+            // R-80, R-114: Reject disallowed non-204 media types before streaming body bytes; allow 304 pre-check
             // ONLY when the request actually sent If-None-Match (non-empty 304 is still rejected below).
             if (status != 204 && !(status == 304 && hadIfNoneMatch) &&
                 !AppNetworkPolicy.AllowedContentType(status, 1, mediaType, hadIfNoneMatch))
@@ -272,7 +272,7 @@ internal sealed class AppNetworkClient(
 
             var rawHeaders = CollectRawHeaders(response);
             var text = Encoding.UTF8.GetString(responseBytes);
-            // R-85, R-113: discard entire response (including 304) if current access token or master refresh token echoes in body OR ANY response header!
+            // R-85, R-114: discard entire response (including 304) if current access token or master refresh token echoes in body OR ANY response header!
             if (echoGuard != null && echoGuard(text, rawHeaders))
             {
                 throw new AppNetworkTransportException("ACCOUNT_TOKEN_ECHO_REFUSED", route.Name, "token_echo_detected");
@@ -421,7 +421,7 @@ internal sealed class AppNetworkClient(
         }
     }
 
-    /// <summary>R-83, R-84, R-111. Single-hop, non-redirecting, pinned-DNS / fixed-proxy HTTP client strictly
+    /// <summary>R-83, R-84, R-112. Single-hop, non-redirecting, pinned-DNS / fixed-proxy HTTP client strictly
     /// for <see cref="TokenExchangeClient"/> calls to an <c>issuer</c> (discovery, device auth, token, userinfo, revocation).</summary>
     internal async Task<IssuerHttpResult> SendIssuerHttpAsync(
         Uri uri,

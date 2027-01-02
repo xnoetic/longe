@@ -17,13 +17,13 @@ public sealed class LocalAgentTests
         internal bool Has(string name)=>File.Exists(At(name));
 
         // A script that first writes down how it was started.
-        internal LocalAgent Agent(string id,string body,TimeSpan? limit=null,string? folder=null)
+        internal LocalAgent Agent(string id,string body,TimeSpan? limit=null,string? folder=null,string? textOnly=null)
         {
             var kind=LocalAgents.Named(id)!;
             File.WriteAllText(At(id),"#!/bin/sh\n: >'"+At("args")+"'\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >>'"+At("args")+"'; done\n"+
                 "pwd >'"+At("cwd")+"'\nenv >'"+At("env")+"'\n"+body+"\n");
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(At(id),(UnixFileMode)0b111_000_000);
-            return new(kind,()=>[kind.Package],_=>File.Exists(At(id)) ? At(id) : null,folder,limit);
+            return new(kind,()=>[kind.Package],_=>File.Exists(At(id)) ? At(id) : null,folder,limit,textOnly);
         }
         public void Dispose()=>Directory.Delete(Root,true);
     }
@@ -54,6 +54,29 @@ public sealed class LocalAgentTests
         Assert.Equal(expected.Split(' '),bench.Read("args").TrimEnd('\n').Split('\n'));
         // S-86. The card shows the owner the same line.
         Assert.Contains("<code>"+id+" "+expected+"</code>",Card(id));
+    }
+
+    // Shiye R-25. Pasted material must not reach a file through the Agent that typesets it.
+    [Theory]
+    [InlineData("codex","exec --json --ephemeral --skip-git-repo-check -s read-only --ignore-user-config --ignore-rules "+
+        "--disable apps --disable plugins --disable hooks --disable browser_use --disable computer_use "+
+        "--disable shell_tool --disable unified_exec --disable view_image --disable multi_agent --disable goals "+
+        "--disable image_generation -c web_search=\"disabled\" -")]
+    [InlineData("claude","-p --output-format stream-json --verbose --include-partial-messages --no-session-persistence "+
+        "--restricted --safe-mode --permission-prompts none --strict-mcp-config --tools ")]
+    [InlineData("pi","--mode json --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files "+
+        "--no-mcp --no-approve --no-tools --print")]
+    public async Task ShiyeR25_TextOnlyRunTurnsToolsOffAndStillCarriesItsRules(string id,string expected)
+    {
+        using var bench=new Bench();
+        await Run(bench.Agent(id,"cat >'"+bench.At("asked")+"'",textOnly:"排版规则甲"),
+            Ask(new("system","排版规则甲"),new("user","笔记正文")));
+        Assert.Equal(expected.Split(' '),bench.Read("args")[..^1].Split('\n'));
+        var asked=bench.Read("asked");
+        Assert.Contains("排版规则甲",asked);
+        Assert.Contains("不要使用任何工具",asked);
+        Assert.DoesNotContain("可以读当前文件夹",asked);
+        Assert.EndsWith("笔记正文\n",asked);
     }
 
     [Fact]

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Host R-111..R-115, Workbench R-77, Calendar R-8, D-144.
+/// <summary>Host R-112..R-116, Workbench R-77, Calendar R-8, D-144.
 /// Replays ALL 103 deterministic vectors from Formal.GitHubApp on shipped Longe.Core implementations.</summary>
 public sealed class GitHubAppFormalVectorTests
 {

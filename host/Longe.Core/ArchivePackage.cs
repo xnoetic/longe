@@ -294,7 +294,7 @@ public sealed partial class VerifiedPackage
                     if (confirmNotice == null) return null;
                 }
 
-                // R-113. Optional manifest-pinned read-only GraphQL query table.
+                // R-114. Optional manifest-pinned read-only GraphQL query table.
                 ManifestGraphQlQuery[]? queries = null;
                 if (item.TryGetProperty("queries", out var qElem) && qElem.ValueKind != JsonValueKind.Null)
                 {

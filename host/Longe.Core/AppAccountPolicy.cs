@@ -76,7 +76,7 @@ public sealed record AccountStatusView(bool Available, string? DisplayName, stri
 /// <summary>R-85. Application page query for one declared account slot's minimal status.</summary>
 public sealed record AccountStatusRequest(string Key, long Generation, string Token, string Slot);
 
-/// <summary>R-83, R-111, D-119 #5. Trusted UI consent preview before connecting an app to an account slot.
+/// <summary>R-83, R-112, D-119 #5. Trusted UI consent preview before connecting an app to an account slot.
 /// Explicitly discloses when borrowing an already signed-in <c>(issuer, clientId)</c> master credential.</summary>
 public sealed record AccountConsentPromptView(
     string AppKey,
@@ -181,21 +181,21 @@ public sealed record AccountLoginStartResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExpiresAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? IntervalSec = null);
 
-/// <summary>R-86, R-112. Result of signing out one <c>(issuer, clientId)</c> triple.</summary>
+/// <summary>R-86, R-113. Result of signing out one <c>(issuer, clientId)</c> triple.</summary>
 public sealed record AccountSignOutResult(
     bool LocalCleared,
     bool RemoteRevoked,
     string? RemoteNote = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RevokeUrl = null);
 
-/// <summary>R-111. Read-only GitHub App installation summary for the active GitHub account.</summary>
+/// <summary>R-112. Read-only GitHub App installation summary for the active GitHub account.</summary>
 public sealed record GitHubInstallationSummary(
     long Id,
     string AccountLogin,
     string RepositorySelection,
     Dictionary<string, string> Permissions);
 
-/// <summary>R-111. Result of checking <c>/user/installations</c> for an active GitHub account.</summary>
+/// <summary>R-112. Result of checking <c>/user/installations</c> for an active GitHub account.</summary>
 public sealed record GitHubInstallationsView(
     bool Available,
     int InstallationCount,
