@@ -146,3 +146,4 @@
 ### Relay / E2E
 
 - [006-relay-concurrent-frame-order-and-close-boundary.md](006-relay-concurrent-frame-order-and-close-boundary.md) — 并发加密帧乱序破坏单调帧序、关闭后仍有在途交付，以及双端配对码与凭据压缩边界漂移（#244 / PR #254）
+- [469-linux-browser-gate.md](469-linux-browser-gate.md) — Linux 上终端用比例字体绘制，两条浏览器用例只按 macOS 写（修主干门禁时发现）
