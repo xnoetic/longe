@@ -327,12 +327,12 @@ test('M15 #331 / browser E2E: trusted 账户 page, Kestrel loopback login, share
   // 1. Allowlist mock IdP + Service A + Service B loopback origins via trusted Settings UI.
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage button[data-tab="apps"]').click()
-  const lbInput = page.locator('[data-setting-id="developer-loopback"] input.spLoopbackInput')
+  const lbInput = page.locator('[data-setting-id="app-loopback"] input.spLoopbackInput')
   await lbInput.waitFor()
   for (const orig of [suite.idpOrigin, suite.svcAOrigin, suite.svcBOrigin]) {
     await lbInput.fill(orig)
-    await page.locator('[data-setting-id="developer-loopback"] button', { hasText: '允许' }).click()
-    await page.locator('[data-setting-id="developer-loopback"] .relations', { hasText: orig }).waitFor()
+    await page.locator('[data-setting-id="app-loopback"] button', { hasText: '允许' }).click()
+    await page.locator('[data-setting-id="app-loopback"] .relations', { hasText: orig }).waitFor()
   }
   await page.keyboard.press('Escape')
 

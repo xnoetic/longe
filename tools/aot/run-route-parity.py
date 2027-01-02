@@ -52,7 +52,7 @@ POST_SAMPLES = {
     200: ("layout", "layout/restore", "windows/register", "windows/close",
           "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void"),
-    400: ("developer", "developer/pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
+    400: ("pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
@@ -60,7 +60,7 @@ POST_SAMPLES = {
           "calendar/memory", "calendar/reminder/resolve", "calendar/vibe/query", "calendar/vibe/open",
           "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
     401: ("session",),
-    403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",
+    403: ("shutdown", "authority", "pack/folder", "preferences/instructions-folder",
           "remote/cards/{cardId}/confirm", "remote/cards/{cardId}/reject", "remote/devices/{deviceId}/revoke",
           "remote/emergency-disconnect", "remote/enabled", "remote/pair", "remote/pair/{id}/cancel",
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
@@ -499,8 +499,7 @@ def sample_body(path: str) -> bytes:
         "/api/authority": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "operation": "picker", "input": {}},
         "/api/picker": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "operation": "picker", "input": {}},
         "/api/preview": {"manifest": "{}", "signature": ""},
-        "/api/developer": {"enabled": True, "confirmed": False},
-        "/api/developer/pack": {"folder": "/nonexistent"},
+        "/api/pack": {"folder": "/nonexistent"},
         "/api/trial": {"key": "0" * 64, "change": {"requestId": "0" * 32, "action": "install", "revision": 0, "generation": 0, "digest": None}},
         "/api/actions": {"key": "0" * 64, "change": {"requestId": "0" * 32, "action": "install", "revision": 0, "generation": 0, "digest": None}},
         "/api/void": {"key": "0" * 64, "change": {"requestId": "0" * 32, "action": "install", "revision": 0, "generation": 0, "digest": None}},
@@ -646,7 +645,7 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
         if path == "/api/shutdown":
             # Negative auth check only here; real shutdown runs in stop_host.
             st, hdrs, body = http_call(port, method, actual_path, ui_headers, b"{}")
-        elif path in ("/api/developer/folder", "/api/preferences/instructions-folder"):
+        elif path in ("/api/pack/folder", "/api/preferences/instructions-folder"):
             # Native macOS osascript folder picker cannot run headless; verify UI-only auth guard (403).
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, b"{}")
         elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")) and path != "/api/remote/enabled":
@@ -762,7 +761,7 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
                 and data["instance"] == "<INSTANCE>", check + " health")
     elif path == "/api/terminal/follow":
         require(status == 200 and bool(entry.get("ndjsonFirstFrameKeys")), check + " stream")
-    elif path in ("/api/developer/folder", "/api/preferences/instructions-folder", "/api/shutdown"):
+    elif path in ("/api/pack/folder", "/api/preferences/instructions-folder", "/api/shutdown"):
         require(status == 403, check + " refuses wrong client")
     elif path == "/api/session":
         require(status == 401, check + " invalid ticket")

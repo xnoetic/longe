@@ -41,7 +41,7 @@ internal static class SurfaceRoutes
     {
         var interactive = GeneratedUiValidator.HasEditableControls(item.Ui);
         var installedKey = center.FindInstalledPackageKey(SurfaceAppPacker.PackageIdFor(item.Id));
-        // R-111. Never suggest what this machine would refuse: with developer mode off the reminder waits.
+        // R-111. Never suggest what this profile cannot pack (e.g. a read-only profile).
         var packAvailable = center.CanLocalPack();
         var shouldPrompt = packAvailable &&
             SurfaceAppPolicy.ShouldPrompt(interactive, item.OpenCount, item.PromptDismissed, installedKey != null);
@@ -99,7 +99,7 @@ internal static class SurfaceRoutes
                 {
                     if (!interactive) throw new HostError("BAD_INPUT",400);
                     if (!store.Writable) throw new HostError("STORAGE_PAUSED");
-                    throw new HostError("DENIED",403,new DeveloperModeRefusalDetail(false));
+                    throw new HostError("READ_ONLY");
                 }
                 if (input.Title != null && !SurfaceStore.ValidTitle(input.Title))
                     throw new HostError("BAD_INPUT",400);

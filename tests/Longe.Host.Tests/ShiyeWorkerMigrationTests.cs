@@ -117,8 +117,6 @@ public sealed class ShiyeWorkerMigrationTests : IDisposable
 
     private async Task<SignedBundle> PackLegacyAsync(ApplicationCenter center)
     {
-        if (!center.DeveloperState().Enabled)
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
         return (await center.PackAsync(new PackRequest(legacyDir))).Package;
     }
 

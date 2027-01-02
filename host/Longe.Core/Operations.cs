@@ -67,7 +67,7 @@ public sealed partial class HostService
         var operation = new Receipt(actor,requestId,fingerprint,action,phase,"PENDING",
             package?.Version,package?.Digest,r.Generation,r.Revision,Data:data);
         var intent = new Intent(operation,r.State,Registry.HashCopy(r.Active),Hash(draft),
-            package == null ? null : Requirements(package.Requires),package?.ReliesOnMode ?? false);
+            package == null ? null : Requirements(package.Requires));
         Publish(r with { Pending=intent });
         return intent;
     }
@@ -251,20 +251,6 @@ public sealed partial class HostService
         }
     }
 
-    // R-23. Closing developer mode disables this application with the user's own disable receipt,
-    // inside the caller's cross-application update. Nothing to do unless it is enabled.
-    internal Receipt? DisableForClose()
-    {
-        lock (gate)
-        {
-            var r = Required();
-            if (r.Pending != null) throw new HostError("PENDING");
-            if (r.State != "active") return null;
-            var draft = ReadDraft();
-            var command = new Command(Guid.NewGuid().ToString("N"),"disable",r.Revision,r.Generation,null);
-            return Finish(Begin(r,draft,"user","disable",command.RequestId,Hash(command),null),null,true,"OK");
-        }
-    }
 
     // S-1. Called only by process startup under an exclusive profile lease, before accepting
     // any HTTP request. No constructor or GET handler attempts startup or reconciliation.

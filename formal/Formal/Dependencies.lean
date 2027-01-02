@@ -43,7 +43,6 @@ structure App where
   pending : Bool
   ver : Ver
   deps : List Dep
-  dev : Bool
   deriving DecidableEq, Repr
 
 abbrev World := List App
@@ -61,17 +60,9 @@ def awaitingRepair (w : World) (d : Dep) : Bool :=
 
 def held (w : World) (d : Dep) : Bool := present w d || awaitingRepair w d
 
-/-- R-21：被依赖的应用靠开发者模式安装且在启用。 -/
-def devTarget (w : World) (d : Dep) : Bool :=
-  w.any fun b => b.id == d.target && b.enabled && b.dev
-
 /-- 每个启用中的应用，每项依赖都在场或在等被依赖的应用修复。 -/
 def depsHeld (w : World) : Prop :=
   ∀ a ∈ w, a.enabled = true → ∀ d ∈ a.deps, held w d = true
-
-/-- 没有启用中的普通应用依赖启用中的、靠开发者模式安装的应用。 -/
-def devRule (w : World) : Prop :=
-  ∀ a ∈ w, a.enabled = true → a.dev = false → ∀ d ∈ a.deps, devTarget w d = false
 
 /-- 依赖边：两端都在启用，前者有一项依赖指向后者。 -/
 def edge (w : World) (a b : String) : Bool :=
@@ -89,14 +80,13 @@ def onCycle (w : World) : List String :=
 
 def acyclic (w : World) : Prop := onCycle w = []
 
-/-- 不变式：依赖都在、没有环、普通应用不依赖靠开发者模式安装的应用。 -/
-def Inv (w : World) : Prop := depsHeld w ∧ devRule w ∧ acyclic w
+/-- D-131、R-21：依赖都在且没有环。用发布者和包 ID 认身份，打包来源不参与判定。 -/
+def Inv (w : World) : Prop := depsHeld w ∧ acyclic w
 
-/-- 让某款应用处于启用的包：版本、依赖、是否靠开发者模式安装。 -/
+/-- 让某款应用处于启用的包。 -/
 structure Pkg where
   ver : Ver
   deps : List Dep
-  dev : Bool
   deriving DecidableEq, Repr
 
 /-- 安装、升级、启用、恢复、重装同一版本都让 `x` 以包 `p` 启用（R-17）；停用、卸载让它不再启用（R-18）。 -/
@@ -109,7 +99,7 @@ def setApp (w : World) (x : String) (f : App → App) : World :=
   w.map fun a => if a.id == x then f a else a
 
 def turnOn (p : Pkg) (a : App) : App :=
-  { a with st := .active, pending := false, ver := p.ver, deps := p.deps, dev := p.dev }
+  { a with st := .active, pending := false, ver := p.ver, deps := p.deps }
 
 def turnOff (removed : Bool) (a : App) : App :=
   { a with st := if removed then .absent else .disabled, pending := false }
@@ -131,18 +121,18 @@ def Out.code : Out → String
   | .dependedOn _ => "DEPENDED_ON"
   | .cycle _ => "DEPENDENCY_CYCLE"
 
-/-- R-17、R-21：`x` 以 `p` 启用时不满足的依赖。依赖自己、不在场，或普通应用依赖靠开发者模式安装的应用。 -/
+/-- R-17、R-21：依赖自己或不在场。 -/
 def unmet (w : World) (x : String) (p : Pkg) : List Dep :=
-  p.deps.filter fun d => d.target == x || !present w d || (!p.dev && devTarget w d)
+  p.deps.filter fun d => d.target == x || !present w d
 
 /-- R-18：启用中（含待核对）且有一项依赖指向 `x` 的应用。 -/
 def dependents (w : World) (x : String) : List App :=
   w.filter fun a => a.id != x && a.enabled && a.deps.any (·.target == x)
 
-/-- R-19、R-21：`x` 改用 `p` 后不接受它的、依赖它的应用：范围不含新版本，或普通应用遇上靠开发者模式安装的包。 -/
+/-- R-19、R-21：依赖 `x` 而不接受新版本的应用。 -/
 def refusing (w : World) (x : String) (p : Pkg) : List String :=
   ((dependents w x).filter fun a =>
-    a.deps.any fun d => d.target == x && (!d.range.has p.ver || (p.dev && !a.dev))).map (·.id)
+    a.deps.any fun d => d.target == x && !d.range.has p.ver).map (·.id)
 
 /-- R-17 至 R-21 的跨应用复核。同时不满足几项时先答复本应用的依赖，再答复依赖它的应用，最后答复成环。 -/
 def judge (w : World) : Act → Out
@@ -205,12 +195,6 @@ theorem held_other (w : World) (x : String) (f : App → App) (d : Dep)
     (hf : ∀ a, (f a).id = a.id) (ht : d.target ≠ x) : held (setApp w x f) d = held w d := by
   simp [held, present_other w x f d hf ht, awaiting_other w x f d hf ht]
 
-theorem devTarget_other (w : World) (x : String) (f : App → App) (d : Dep)
-    (hf : ∀ a, (f a).id = a.id) (ht : d.target ≠ x) : devTarget (setApp w x f) d = devTarget w d := by
-  unfold devTarget
-  have := setApp_any_other w x d.target f (fun b => b.enabled && b.dev) hf ht
-  simpa [Bool.and_assoc] using this
-
 theorem mem_setApp (w : World) (x : String) (f : App → App) (a' : App) :
     a' ∈ setApp w x f ↔ ∃ a ∈ w, (if a.id == x then f a else a) = a' := by
   simp [setApp, List.mem_map]
@@ -226,29 +210,24 @@ theorem turnOff_disabled (r : Bool) (a : App) : (turnOff r a).enabled = false :=
 /-! ## R-17 至 R-21：判定通过的动作保持不变式 -/
 
 theorem unmet_nil (w : World) (x : String) (p : Pkg) (h : unmet w x p = []) (d : Dep)
-    (hd : d ∈ p.deps) : d.target ≠ x ∧ present w d = true ∧ (p.dev = false → devTarget w d = false) := by
+    (hd : d ∈ p.deps) : d.target ≠ x ∧ present w d = true := by
   have : d ∉ unmet w x p := by simp [h]
-  simp only [unmet, List.mem_filter, not_and, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true',
-    Bool.and_eq_true] at this
+  simp only [unmet, List.mem_filter, not_and, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at this
   have := this hd
-  refine ⟨fun e => this (Or.inl (Or.inl e)), ?_, ?_⟩
+  refine ⟨fun e => this (Or.inl e), ?_⟩
   · cases hp : present w d
-    · exact absurd (Or.inl (Or.inr hp)) this
+    · exact absurd (Or.inr hp) this
     · rfl
-  · intro hdev
-    cases hdt : devTarget w d
-    · rfl
-    · exact absurd (Or.inr ⟨hdev, hdt⟩) this
 
 theorem refusing_nil (w : World) (x : String) (p : Pkg) (h : refusing w x p = []) (a : App)
     (ha : a ∈ w) (hid : a.id ≠ x) (hen : a.enabled = true) (d : Dep) (hd : d ∈ a.deps)
-    (ht : d.target = x) : d.range.has p.ver = true ∧ (p.dev = true → a.dev = true) := by
+    (ht : d.target = x) : d.range.has p.ver = true := by
   have hdep : a ∈ dependents w x := by
     simp only [dependents, List.mem_filter, Bool.and_eq_true, bne_iff_ne, ne_eq, List.any_eq_true,
       beq_iff_eq]
     exact ⟨ha, ⟨hid, hen⟩, d, hd, ht⟩
-  have key : (a.deps.any fun d => d.target == x && (!d.range.has p.ver || (p.dev && !a.dev))) = false := by
-    cases hk : (a.deps.any fun d => d.target == x && (!d.range.has p.ver || (p.dev && !a.dev)))
+  have key : (a.deps.any fun d => d.target == x && !d.range.has p.ver) = false := by
+    cases hk : (a.deps.any fun d => d.target == x && !d.range.has p.ver)
     · rfl
     · exfalso
       have : a.id ∈ refusing w x p := by
@@ -257,14 +236,9 @@ theorem refusing_nil (w : World) (x : String) (p : Pkg) (h : refusing w x p = []
       simp [h] at this
   rw [List.any_eq_false] at key
   have hk := key d hd
-  constructor
-  · cases hr : d.range.has p.ver
-    · exfalso; apply hk; simp [ht, hr]
-    · rfl
-  · intro hp
-    cases hdv : a.dev
-    · exfalso; apply hk; simp [ht, hp, hdv]
-    · rfl
+  cases hr : d.range.has p.ver
+  · exfalso; apply hk; simp [ht, hr]
+  · rfl
 
 theorem activate_ok (w : World) (x : String) (p : Pkg) (e : judge w (.activate x p) = .ok) :
     unmet w x p = [] ∧ refusing w x p = [] ∧ onCycle (apply w (.activate x p)) = [] := by
@@ -313,12 +287,12 @@ theorem activation_holds_deps (w : World) (x : String) (p : Pkg) (hw : depsHeld 
   obtain ⟨a, ha, rfl⟩ := (mem_setApp w x (turnOn p) a').mp ha'
   by_cases hx : a.id = x
   · simp only [hx, beq_self_eq_true, ↓reduceIte] at hd
-    obtain ⟨hne, hp, _⟩ := unmet_nil w x p hu d hd
+    obtain ⟨hne, hp⟩ := unmet_nil w x p hu d hd
     simp [held, present_other w x (turnOn p) d (turnOn_id p) hne, hp]
   · have hax : (a.id == x) = false := by simpa using hx
     simp only [hax, Bool.false_eq_true, ↓reduceIte] at hen hd
     by_cases ht : d.target = x
-    · obtain ⟨hrange, _⟩ := refusing_nil w x p hr a ha hx hen d hd ht
+    · have hrange := refusing_nil w x p hr a ha hx hen d hd ht
       obtain ⟨b, hb, hbid⟩ := held_target_exists w d (hw a ha hen d hd)
       have hmem := mem_setApp_target w x (turnOn p) b hb (hbid.trans ht)
       simp only [held, present, Bool.or_eq_true, List.any_eq_true]
@@ -341,51 +315,6 @@ theorem deactivation_holds_deps (w : World) (x : String) (r : Bool) (hw : depsHe
     have ht := not_dependent w x hd0 a ha hx hen d hd
     rw [held_other w x (turnOff r) d (turnOff_id r) ht]
     exact hw a ha hen d hd
-
-theorem activation_keeps_dev_rule (w : World) (x : String) (p : Pkg) (hw : devRule w)
-    (e : judge w (.activate x p) = .ok) : devRule (apply w (.activate x p)) := by
-  obtain ⟨hu, hr, _⟩ := activate_ok w x p e
-  intro a' ha' hen hdev d hd
-  simp only [apply] at ha' ⊢
-  obtain ⟨a, ha, rfl⟩ := (mem_setApp w x (turnOn p) a').mp ha'
-  by_cases hx : a.id = x
-  · simp only [hx, beq_self_eq_true, ↓reduceIte] at hd hdev
-    obtain ⟨hne, _, hdt⟩ := unmet_nil w x p hu d hd
-    rw [devTarget_other w x (turnOn p) d (turnOn_id p) hne]
-    exact hdt hdev
-  · have hax : (a.id == x) = false := by simpa using hx
-    simp only [hax, Bool.false_eq_true, ↓reduceIte] at hen hd hdev
-    by_cases ht : d.target = x
-    · obtain ⟨_, hp⟩ := refusing_nil w x p hr a ha hx hen d hd ht
-      have hpdev : p.dev = false := by
-        cases hq : p.dev
-        · rfl
-        · simp [hp hq] at hdev
-      cases hdt : devTarget (setApp w x (turnOn p)) d
-      · rfl
-      · exfalso
-        simp only [devTarget, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hdt
-        obtain ⟨b', hb', ⟨hid, _⟩, hbd⟩ := hdt
-        obtain ⟨b, _, rfl⟩ := (mem_setApp w x (turnOn p) b').mp hb'
-        by_cases hbx : b.id = x
-        · simp [hbx, turnOn, hpdev] at hbd
-        · simp [hbx] at hid
-          exact hbx (hid.trans ht)
-    · rw [devTarget_other w x (turnOn p) d (turnOn_id p) ht]
-      exact hw a ha hen hdev d hd
-
-theorem deactivation_keeps_dev_rule (w : World) (x : String) (r : Bool) (hw : devRule w)
-    (e : judge w (.deactivate x r) = .ok) : devRule (apply w (.deactivate x r)) := by
-  have hd0 := deactivate_ok w x r e
-  intro a' ha' hen hdev d hd
-  simp only [apply] at ha' ⊢
-  obtain ⟨a, ha, rfl⟩ := (mem_setApp w x (turnOff r) a').mp ha'
-  by_cases hx : a.id = x
-  · simp [hx, turnOff_disabled] at hen
-  · have hax : (a.id == x) = false := by simpa using hx
-    simp only [hax, Bool.false_eq_true, ↓reduceIte] at hen hd hdev
-    rw [devTarget_other w x (turnOff r) d (turnOff_id r) (not_dependent w x hd0 a ha hx hen d hd)]
-    exact hw a ha hen hdev d hd
 
 /-! ## 只关不开的改写不会造出环 -/
 
@@ -450,21 +379,21 @@ theorem activation_acyclic (w : World) (x : String) (p : Pkg) (e : judge w (.act
   (activate_ok w x p e).2.2
 
 -- R-17 至 R-21. 单一写入者的每一步都保持不变式：所列动作不会让任何启用中的应用失去依赖，
--- 启用中的应用之间没有环，没有启用中的普通应用依赖靠开发者模式安装的应用。
+-- 启用中的应用之间没有环。
 theorem step_preserves (w : World) (act : Act) (h : Inv w) : Inv (step w act) := by
-  obtain ⟨hd, hv, hc⟩ := h
+  obtain ⟨hd, hc⟩ := h
   unfold step
   by_cases e : judge w act = .ok
   · simp only [e, ↓reduceIte]
     cases act with
     | activate x p =>
-      exact ⟨activation_holds_deps w x p hd e, activation_keeps_dev_rule w x p hv e,
+      exact ⟨activation_holds_deps w x p hd e,
         activation_acyclic w x p e⟩
     | deactivate x r =>
-      exact ⟨deactivation_holds_deps w x r hd e, deactivation_keeps_dev_rule w x r hv e,
+      exact ⟨deactivation_holds_deps w x r hd e,
         deactivation_keeps_acyclic w x r hc⟩
   · simp only [e, ↓reduceIte]
-    exact ⟨hd, hv, hc⟩
+    exact ⟨hd, hc⟩
 
 /-! ## R-21：冲突的两个动作至多一方生效 -/
 
@@ -486,7 +415,7 @@ theorem deactivate_then_install (w : World) (x y : String) (p : Pkg) (r : Bool) 
     judge (apply w (.deactivate y r)) (.activate x p) ≠ .ok := by
   intro e2
   obtain ⟨hu, _, _⟩ := activate_ok _ x p e2
-  obtain ⟨_, hp, _⟩ := unmet_nil _ x p hu d hd
+  obtain ⟨_, hp⟩ := unmet_nil _ x p hu d hd
   simp only [apply, present, setApp, List.any_map, Function.comp, List.any_eq_true,
     Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hp
   obtain ⟨b, _, ⟨⟨hid, hst⟩, _⟩, _⟩ := hp
@@ -506,7 +435,7 @@ theorem install_then_leave_range (w : World) (x y : String) (p q : Pkg) (d : Dep
   have := refusing_nil _ y q hr (turnOn p a) hmem (by simp [turnOn, hid, hxy])
     (by simp [turnOn, App.enabled]) d (by simpa [turnOn] using hd) ht
   rw [hout] at this
-  exact Bool.false_ne_true this.1
+  exact Bool.false_ne_true this
 
 -- 先把 y 升级、恢复到范围以外，再装依赖 y 的 x：依赖不在场，被拦下。
 theorem leave_range_then_install (w : World) (x y : String) (p q : Pkg) (d : Dep)
@@ -514,7 +443,7 @@ theorem leave_range_then_install (w : World) (x y : String) (p q : Pkg) (d : Dep
     judge (apply w (.activate y q)) (.activate x p) ≠ .ok := by
   intro e2
   obtain ⟨hu, _, _⟩ := activate_ok _ x p e2
-  obtain ⟨_, hp, _⟩ := unmet_nil _ x p hu d hd
+  obtain ⟨_, hp⟩ := unmet_nil _ x p hu d hd
   simp only [apply, present, setApp, List.any_map, Function.comp, List.any_eq_true,
     Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hp
   obtain ⟨b, _, ⟨⟨hid, _⟩, _⟩, hin⟩ := hp
@@ -587,35 +516,11 @@ theorem recheck_holds_deps (pass : App → Bool) (w : World) (hw : depsHeld w) :
     refine ⟨b, hb, ?_⟩
     simp [recheckOne, hst, hid]
 
-theorem recheck_keeps_dev_rule (pass : App → Bool) (w : World) (hw : devRule w) :
-    devRule (recheck pass w) := by
-  intro a' ha' hen hdev d hd
-  simp only [recheck, List.mem_map] at ha'
-  obtain ⟨a, ha, rfl⟩ := ha'
-  have hs := recheckOne_shrinking pass
-  have hen0 := hs.enabled_le a hen
-  rw [hs.deps_eq a] at hd
-  have hdevEq : ∀ b, (recheckOne pass b).dev = b.dev := by
-    intro b; unfold recheckOne; split <;> rfl
-  have h0 := hw a ha hen0 (by rw [← hdevEq a]; exact hdev) d hd
-  cases hdt : devTarget (recheck pass w) d
-  · rfl
-  · exfalso
-    have : devTarget w d = true := by
-      simp only [devTarget, recheck, List.any_map, Function.comp, List.any_eq_true, Bool.and_eq_true,
-        beq_iff_eq] at hdt ⊢
-      obtain ⟨b, hb, ⟨hid, hbe⟩, hbd⟩ := hdt
-      refine ⟨b, hb, ⟨?_, hs.enabled_le b hbe⟩, ?_⟩
-      · rw [← hs.id_eq b]; exact hid
-      · rw [← hdevEq b]; exact hbd
-    rw [h0] at this
-    exact Bool.false_ne_true this
-
 theorem recheck_keeps_acyclic (pass : App → Bool) (w : World) (h : acyclic w) :
     acyclic (recheck pass w) :=
   acyclic_shrink w _ (recheckOne_shrinking pass) h
 
 theorem recheck_preserves (pass : App → Bool) (w : World) (h : Inv w) : Inv (recheck pass w) :=
-  ⟨recheck_holds_deps pass w h.1, recheck_keeps_dev_rule pass w h.2.1, recheck_keeps_acyclic pass w h.2.2⟩
+  ⟨recheck_holds_deps pass w h.1, recheck_keeps_acyclic pass w h.2⟩
 
 end Formal.Dependencies
