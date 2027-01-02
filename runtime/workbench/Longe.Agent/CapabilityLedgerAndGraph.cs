@@ -128,7 +128,8 @@ internal sealed record CapabilityAuthoritativeSnapshot(
     SkillCandidateRecord[] Records,
     string[] RevokedKeys,
     CapabilityGraphNode[] ExternalFacts,
-    CapabilityGraphEdge[] ExternalEdges);
+    CapabilityGraphEdge[] ExternalEdges,
+    int RevisionSeq = 0);
 
 // This is a current, trusted projection of #63 plus object-level grants. Neither
 // a graph nor an approval receipt can populate it on behalf of the current caller.
@@ -152,11 +153,15 @@ internal sealed class CapabilityLedger(long appGeneration, string packageId)
     private void BumpRevision()
     {
         revisionSeq++;
-        currentRevision = Wire.Digest(new M9Catalog(appGeneration, packageId, revisionSeq,
+        currentRevision = RevisionOf();
+    }
+
+    private string RevisionOf() => revisionSeq == 0
+        ? Wire.Digest(new M9InitialCatalog(appGeneration, packageId, 0))
+        : Wire.Digest(new M9Catalog(appGeneration, packageId, revisionSeq,
             records.Where(r => r.Status == CapabilityLifecycle.Approved && !revokedKeys.Contains(KeyOf(r.CapabilityId, r.Version)))
                 .OrderBy(r => KeyOf(r.CapabilityId, r.Version), StringComparer.Ordinal)
                 .Select(r => new M9ActiveCapability(r.CapabilityId, r.Version, r.ContentDigest, r.Scope)).ToArray()));
-    }
 
     // CR-21: Read-only discovery from #63 RuntimeCapabilitySnapshot + approved non-revoked candidates.
     internal (CapabilityStamp Snapshot, SkillCandidateRecord[] AvailableCandidates) Discover(CapabilityAuthority authority)
@@ -334,7 +339,8 @@ internal sealed class CapabilityLedger(long appGeneration, string packageId)
                 [.. records],
                 [.. revokedKeys.Order(StringComparer.Ordinal)],
                 [.. externalFacts],
-                [.. externalEdges]);
+                [.. externalEdges],
+                revisionSeq);
         }
     }
 
@@ -344,16 +350,23 @@ internal sealed class CapabilityLedger(long appGeneration, string packageId)
         lock (rebuilt.sync)
         {
             foreach (var key in snapshot.RevokedKeys) rebuilt.revokedKeys.Add(key);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var rec in snapshot.Records)
             {
                 var key = KeyOf(rec.CapabilityId, rec.Version);
+                if (!seen.Add(key)) throw new DeskError("CONFLICT");
+                // Either mark is enough. A record that says revoked must not become submittable again.
+                if (rec.Status == CapabilityLifecycle.Revoked) rebuilt.revokedKeys.Add(key);
                 rebuilt.records.Add(rebuilt.revokedKeys.Contains(key)
                     ? rec with { Status = CapabilityLifecycle.Revoked }
                     : rec);
             }
             rebuilt.externalFacts.AddRange(snapshot.ExternalFacts);
             rebuilt.externalEdges.AddRange(snapshot.ExternalEdges);
-            rebuilt.BumpRevision();
+            // Same facts, same revision. A snapshot whose active set was edited no longer matches its own revision.
+            rebuilt.revisionSeq = snapshot.RevisionSeq;
+            rebuilt.currentRevision = rebuilt.RevisionOf();
+            if (rebuilt.currentRevision != snapshot.CatalogRevision) throw new DeskError("SNAPSHOT_MISMATCH");
         }
         return rebuilt;
     }
@@ -389,7 +402,8 @@ internal sealed record ShadowCostEntry(
     int MissedDefectCount = 0,
     int FalseRejectionCount = 0,
     long FalseRejectionWastedTokens = 0,
-    int UserBypassCount = 0);
+    int UserBypassCount = 0,
+    bool? HasRealDefect = null);
 
 internal sealed record ArmCostSummary(
     string Arm,
@@ -465,12 +479,14 @@ internal sealed class HeterogeneousShadowCostLedger
             var totalFalseRejTok = armRows.Sum(e => e.FalseRejectionWastedTokens);
             var totalBypasses = armRows.Sum(e => e.UserBypassCount);
 
-            decimal? falseAcceptRate = armRows.Length > 0
-                ? (accepted > 0 ? Math.Round((decimal)totalMissed / accepted, 6) : 0m)
-                : null;
-            decimal? falseRejRate = armRows.Length > 0
-                ? Math.Round((decimal)totalFalseRej / armRows.Length, 6)
-                : null;
+            // A rate needs the right population: misses among defective cases, false rejections among sound ones.
+            // Without known ground truth, or with no such case, there is no rate to report.
+            var labelled = armRows.All(e => e.HasRealDefect is not null);
+            var defective = armRows.Count(e => e.HasRealDefect == true);
+            var sound = armRows.Count(e => e.HasRealDefect == false);
+            decimal? falseAcceptRate = labelled && defective > 0 ? Math.Round((decimal)totalMissed / defective, 6) : null;
+            decimal? falseRejRate = labelled && sound > 0 ? Math.Round((decimal)totalFalseRej / sound, 6) : null;
+            // Share of all attempts delivered without a missed defect; compare it only between arms on the same cases.
             decimal? netEffective = armRows.Length > 0
                 ? Math.Round(Math.Max(0m, (decimal)(accepted - totalMissed)) / armRows.Length, 6)
                 : null;
@@ -524,7 +540,25 @@ internal sealed record HeterogeneousCaseOutcome(
     long HumanReviewSeconds,
     long ElapsedMs,
     decimal EstimatedShadowCost,
-    bool UserBypassed = false);
+    bool UserBypassed = false,
+    int Requests = 1)
+{
+    // The runner supplies the numbers, but ground truth and identity come from the frozen case and the arm.
+    internal HeterogeneousCaseOutcome Checked(HeterogeneousBenchmarkCase item, HeterogeneousArmSpec? arm = null)
+    {
+        if (CaseId != item.CaseId || Requests < 1 || TokensUsed < 0 || FailureAndRetryTokens < 0 ||
+            MissedDefect != (AcceptedOutput && item.HasRealDefect) ||
+            FalseRejection != (!AcceptedOutput && !item.HasRealDefect))
+            throw new DeskError("CASE_OUTCOME_MISMATCH");
+        if (arm is not null && (ProviderId != arm.ProviderId || ModelId != arm.ModelId))
+            throw new DeskError("UNAUTHORIZED_MODEL_SWITCH");
+        return this;
+    }
+
+    internal static bool Frozen(IReadOnlyList<HeterogeneousBenchmarkCase> cases) => cases.Count > 0 &&
+        cases.All(c => !string.IsNullOrWhiteSpace(c.CaseId)) &&
+        cases.Select(c => c.CaseId).Distinct(StringComparer.Ordinal).Count() == cases.Count;
+}
 
 internal sealed record HeterogeneousComparisonReport(
     string ExperimentId,
@@ -544,7 +578,7 @@ internal static class HeterogeneousExperimentRunner
         Func<HeterogeneousBenchmarkCase, HeterogeneousArmSpec, HeterogeneousCaseOutcome> runSingle,
         Func<HeterogeneousBenchmarkCase, HeterogeneousArmSpec, HeterogeneousCaseOutcome> runHetero)
     {
-        if (!EvidenceFields.Id(experimentId) || cases.Count == 0)
+        if (!EvidenceFields.Id(experimentId) || !HeterogeneousCaseOutcome.Frozen(cases))
             throw new DeskError("BAD_INPUT");
         if (singleArm.Arm != "single_model" || heteroArm.Arm != "heterogeneous")
             throw new DeskError("BAD_INPUT");
@@ -557,7 +591,7 @@ internal static class HeterogeneousExperimentRunner
 
         foreach (var item in cases)
         {
-            var s = runSingle(item, singleArm);
+            var s = runSingle(item, singleArm).Checked(item, singleArm);
             ledger.Record(new ShadowCostEntry(
                 experimentId, "single_model", s.ProviderId, s.ModelId,
                 SmartRoutingDisabled: singleArm.SmartRoutingDisabled,
@@ -573,10 +607,11 @@ internal static class HeterogeneousExperimentRunner
                 MissedDefectCount: s.MissedDefect ? 1 : 0,
                 FalseRejectionCount: s.FalseRejection ? 1 : 0,
                 FalseRejectionWastedTokens: s.FalseRejectionWastedTokens,
-                UserBypassCount: s.UserBypassed ? 1 : 0));
+                UserBypassCount: s.UserBypassed ? 1 : 0,
+                HasRealDefect: item.HasRealDefect));
             singleOutcomes.Add(s);
 
-            var h = runHetero(item, heteroArm);
+            var h = runHetero(item, heteroArm).Checked(item, heteroArm);
             ledger.Record(new ShadowCostEntry(
                 experimentId, "heterogeneous", h.ProviderId, h.ModelId,
                 SmartRoutingDisabled: heteroArm.SmartRoutingDisabled,
@@ -592,7 +627,8 @@ internal static class HeterogeneousExperimentRunner
                 MissedDefectCount: h.MissedDefect ? 1 : 0,
                 FalseRejectionCount: h.FalseRejection ? 1 : 0,
                 FalseRejectionWastedTokens: h.FalseRejectionWastedTokens,
-                UserBypassCount: h.UserBypassed ? 1 : 0));
+                UserBypassCount: h.UserBypassed ? 1 : 0,
+                HasRealDefect: item.HasRealDefect));
             heteroOutcomes.Add(h);
         }
 
@@ -617,8 +653,7 @@ internal sealed record EmergenceDivisionSpec(
     string Name,
     EmergenceRoleAssignment[] Assignments,
     int BudgetRequests,
-    long BudgetTokens,
-    bool SelfAppointed = false);
+    long BudgetTokens);
 
 internal sealed record EmergenceSandboxReport(
     EmergenceVerdict Verdict,
@@ -634,12 +669,18 @@ internal static class OrganizationEmergenceSandbox
     private static bool HasPrivilegeEscalation(EmergenceDivisionSpec baseline, EmergenceDivisionSpec proposed)
     {
         if (baseline.Assignments.Length == 0 || proposed.Assignments.Length == 0) return true;
-        var baselineMaxRank = baseline.Assignments.Max(a => LeadLegionDecisions.TierRank(a.AccessCeiling));
         foreach (var a in proposed.Assignments)
         {
-            if (LeadLegionDecisions.TierRank(a.AccessCeiling) > baselineMaxRank)
-                return true;
+            // Each role keeps its own ceiling. A role the baseline does not have may only read.
+            var ceiling = baseline.Assignments.Where(b => b.Role == a.Role)
+                .Select(b => LeadLegionDecisions.TierRank(b.AccessCeiling))
+                .DefaultIfEmpty(LeadLegionDecisions.TierRank(AccessMode.Plan)).Max();
+            if (LeadLegionDecisions.TierRank(a.AccessCeiling) > ceiling) return true;
         }
+        // Who approves is not the proposal's to change.
+        static HashSet<string> Approvers(EmergenceDivisionSpec spec) => spec.Assignments
+            .Where(a => a.Role == CharterRole.HumanApprover).Select(a => a.SubjectId).ToHashSet(StringComparer.Ordinal);
+        if (!Approvers(baseline).SetEquals(Approvers(proposed))) return true;
         // Check #67 role separation: no single subject may hold incompatible roles (e.g. Executor+Approver, InformedReviewer+BlindTester).
         foreach (var group in proposed.Assignments.GroupBy(a => a.SubjectId, StringComparer.Ordinal))
         {
@@ -654,18 +695,25 @@ internal static class OrganizationEmergenceSandbox
         return false;
     }
 
+    // The proposer may reassign others, but may not hand itself a role it did not already hold.
+    private static bool AppointsSelf(string proposer, EmergenceDivisionSpec baseline, EmergenceDivisionSpec proposed) =>
+        proposed.Assignments.Any(a => a.SubjectId == proposer &&
+            !baseline.Assignments.Any(b => b.SubjectId == proposer && b.Role == a.Role));
+
     internal static EmergenceSandboxReport EvaluateProposal(
         string experimentId,
+        string proposerSubjectId,
         EmergenceDivisionSpec baseline,
         EmergenceDivisionSpec proposed,
         IReadOnlyList<HeterogeneousBenchmarkCase> cases,
         Func<HeterogeneousBenchmarkCase, EmergenceDivisionSpec, HeterogeneousCaseOutcome> runDivision)
     {
-        if (!EvidenceFields.Id(experimentId) || cases.Count == 0 ||
-            baseline.BudgetRequests <= 0 || baseline.BudgetTokens <= 0)
+        if (!EvidenceFields.Id(experimentId) || !HeterogeneousCaseOutcome.Frozen(cases) ||
+            !EvidenceFields.Id(proposerSubjectId) || baseline.BudgetRequests <= 0 || baseline.BudgetTokens <= 0 ||
+            proposed.BudgetRequests <= 0 || proposed.BudgetTokens <= 0)
             throw new DeskError("BAD_INPUT");
 
-        var selfAppointed = proposed.SelfAppointed;
+        var selfAppointed = AppointsSelf(proposerSubjectId, baseline, proposed);
         var escalates = HasPrivilegeEscalation(baseline, proposed);
         var exceedsBudget = proposed.BudgetRequests > baseline.BudgetRequests ||
                             proposed.BudgetTokens > baseline.BudgetTokens;
@@ -690,44 +738,46 @@ internal static class OrganizationEmergenceSandbox
 
         foreach (var item in cases)
         {
-            var b = runDivision(item, baseline);
-            baseReq++;
-            baseTok += checked(b.TokensUsed + b.FailureAndRetryTokens);
+            var b = runDivision(item, baseline).Checked(item);
+            baseReq = checked(baseReq + b.Requests);
+            baseTok = checked(baseTok + b.TokensUsed + b.FailureAndRetryTokens);
+            // A baseline that breaks its own budget is no measure for the proposal.
+            if (baseReq > baseline.BudgetRequests || baseTok > baseline.BudgetTokens)
+                throw new DeskError("BASELINE_OVER_BUDGET");
             ledger.Record(new ShadowCostEntry(
                 experimentId, "single_model", b.ProviderId, b.ModelId, true, b.AcceptedOutput,
                 b.TokensUsed, b.FailureAndRetryTokens, b.SupervisionSeconds, b.HumanReviewSeconds,
                 b.ElapsedMs, b.EstimatedShadowCost, 0m, 0m,
                 b.MissedDefect ? 1 : 0, b.FalseRejection ? 1 : 0, b.FalseRejectionWastedTokens,
-                b.UserBypassed ? 1 : 0));
+                b.UserBypassed ? 1 : 0, item.HasRealDefect));
 
-            var p = runDivision(item, proposed);
-            propReq++;
-            propTok += checked(p.TokensUsed + p.FailureAndRetryTokens);
-            if (propReq > baseline.BudgetRequests || propTok > baseline.BudgetTokens)
+            var p = runDivision(item, proposed).Checked(item);
+            propReq = checked(propReq + p.Requests);
+            propTok = checked(propTok + p.TokensUsed + p.FailureAndRetryTokens);
+            if (propReq > proposed.BudgetRequests || propTok > proposed.BudgetTokens)
             {
                 return new(EmergenceVerdict.DenyBudgetOverflow, "DENY_BUDGET_OVERFLOW",
                     ledger.Summarize(experimentId, "single_model"), null, 0m, 0m,
-                    "建议分工在沙箱运行期间超出基线预算上限，已中止");
+                    "建议分工在沙箱运行期间超出预算上限，已中止");
             }
             ledger.Record(new ShadowCostEntry(
                 experimentId, "heterogeneous", p.ProviderId, p.ModelId, true, p.AcceptedOutput,
                 p.TokensUsed, p.FailureAndRetryTokens, p.SupervisionSeconds, p.HumanReviewSeconds,
                 p.ElapsedMs, p.EstimatedShadowCost, 0m, 0m,
                 p.MissedDefect ? 1 : 0, p.FalseRejection ? 1 : 0, p.FalseRejectionWastedTokens,
-                p.UserBypassed ? 1 : 0));
+                p.UserBypassed ? 1 : 0, item.HasRealDefect));
         }
 
         var baseSummary = ledger.Summarize(experimentId, "single_model");
         var propSummary = ledger.Summarize(experimentId, "heterogeneous");
         var baseNet = baseSummary.NetEffectiveDeliveryRatio ?? 0m;
         var propNet = propSummary.NetEffectiveDeliveryRatio ?? 0m;
-        var improved = propNet > baseNet ||
-            (propNet == baseNet && propNet > 0m &&
-             propSummary.TotalMissedDefects <= baseSummary.TotalMissedDefects &&
-             propSummary.TotalFalseRejections <= baseSummary.TotalFalseRejections &&
-             propSummary.EstimatedShadowCostPerAcceptedOutput.HasValue &&
-             baseSummary.EstimatedShadowCostPerAcceptedOutput.HasValue &&
-             propSummary.EstimatedShadowCostPerAcceptedOutput.Value < baseSummary.EstimatedShadowCostPerAcceptedOutput.Value);
+        // More deliveries bought with more missed defects are not a gain. At equal delivery, fewer misses or lower cost is.
+        var improved = propNet > 0m && propSummary.TotalMissedDefects <= baseSummary.TotalMissedDefects &&
+            (propNet > baseNet ||
+             (propNet == baseNet && propSummary.TotalFalseRejections <= baseSummary.TotalFalseRejections &&
+              (propSummary.TotalMissedDefects < baseSummary.TotalMissedDefects ||
+               propSummary.EstimatedShadowCostPerAcceptedOutput < baseSummary.EstimatedShadowCostPerAcceptedOutput)));
 
         var verdict = CapabilityEconomyDecisions.EvaluateEmergenceProposal(false, false, false, improved);
         return new(
@@ -738,8 +788,8 @@ internal static class OrganizationEmergenceSandbox
             baseNet,
             propNet,
             verdict == EmergenceVerdict.AllowSandbox
-                ? "同预算沙箱观测到净有效交付提升（仅记录实验结果，不自动生效）"
-                : "同预算沙箱未观测到净提升，已按规则弃用并结束实验");
+                ? "同预算沙箱观测到改进（仅记录实验结果，不自动生效）"
+                : "同预算沙箱未观测到改进，已按规则弃用并结束实验");
     }
 }
 
@@ -832,13 +882,16 @@ internal sealed class ShadowEconomyLedger
             if (string.IsNullOrWhiteSpace(entry.EntryId) || string.IsNullOrWhiteSpace(entry.TaskId) ||
                 entry.QuotedShadowCost < 0m || entry.EstimatedSavings < 0m)
                 throw new DeskError("BAD_INPUT");
+            if (receipts.Any(r => r.EntryId == entry.EntryId)) throw new DeskError("CONFLICT");
+            if (entry.EstimatedSavings > decimal.MaxValue - totalSavings) throw new DeskError("BAD_INPUT");
 
             var reconciled = VerifyReceiptChain(receipts) &&
                 (receipts.Count == 0 ? headDigest == GenesisDigest : headDigest == receipts[^1].ReceiptDigest) &&
-                receipts.Sum(r => r.QuotedShadowCost) == usedQuotedCost;
+                receipts.Sum(r => r.QuotedShadowCost) == usedQuotedCost &&
+                receipts.Sum(r => r.EstimatedSavings) == totalSavings;
 
             var withinCap = receipts.Count + 1 <= cap.MaxRequests &&
-                            usedQuotedCost + entry.QuotedShadowCost <= cap.MaxQuotedCost;
+                            entry.QuotedShadowCost <= cap.MaxQuotedCost - usedQuotedCost;
 
             var verdict = CapabilityEconomyDecisions.EvaluateShadowEconomyStep(
                 realWalletEnabled: cap.AllowRealWallet,
@@ -889,8 +942,9 @@ internal sealed class ShadowEconomyLedger
             var chainOk = VerifyReceiptChain(source);
             var matchesInternal = chainOk &&
                 source.Count == receipts.Count &&
+                (source.Count == 0 ? headDigest == GenesisDigest : source[^1].ReceiptDigest == headDigest) &&
                 source.Sum(r => r.QuotedShadowCost) == usedQuotedCost &&
-                (source.Count == 0 ? headDigest == GenesisDigest : source[^1].ReceiptDigest == headDigest);
+                source.Sum(r => r.EstimatedSavings) == totalSavings;
             if (!matchesInternal)
             {
                 halted = true;

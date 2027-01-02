@@ -14,7 +14,7 @@ internal static partial class BoardText
     private static readonly Dictionary<string, string> Kinds = new()
     {
         ["card"] = "卡片", ["note"] = "便签", ["text"] = "标题", ["flow"] = "流程节点", ["table"] = "表格", ["todo"] = "待办清单",
-        ["timeline"] = "时间线", ["gantt"] = "甘特图", ["image"] = "图片", ["file"] = "文件"
+        ["timeline"] = "时间线", ["gantt"] = "甘特图", ["image"] = "图片", ["file"] = "文件", ["surface"] = "交互卡片"
     };
     private static readonly Dictionary<string, string> Statuses = new()
     {
@@ -36,11 +36,13 @@ internal static partial class BoardText
             x >= X && x <= X + W && y >= Y && y <= Y + H;
     }
 
-    internal static List<BoardItem> Items(ReadOnlyMemory<byte> content)
+    internal static List<BoardItem> Items(ReadOnlyMemory<byte> content, bool forAgent = false)
     {
         using var document = JsonDocument.Parse(content);
         var sections = Boxes(document.RootElement, "frames");
         var cards = Boxes(document.RootElement, "cards");
+        // R-14. Remove independent surfaces before building names, links, summaries or search hits.
+        if (forAgent) cards.RemoveAll(card => Text(card.Data, "kind") == "surface");
         foreach (var section in sections) section.Name = Line(section.Data, "title") is { Length: > 0 } title ? Short(title) : "没有题目的分区";
         foreach (var card in cards) card.Name = Name(card.Data);
         var byId = cards.ToDictionary(card => card.Id);

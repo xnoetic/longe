@@ -99,7 +99,7 @@ public sealed class CapabilityEconomyTests
 
         Assert.Equal(4, report.SingleModel.AcceptedOutputs);
         Assert.Equal(1, report.SingleModel.TotalMissedDefects);
-        Assert.Equal(0.25m, report.SingleModel.FalseAcceptanceRate);
+        Assert.Equal(1m, report.SingleModel.FalseAcceptanceRate); // the only defective case got through
         Assert.Equal(0m, report.SingleModel.FalseRejectionRate);
         Assert.Equal(0.75m, report.SingleModel.NetEffectiveDeliveryRatio);
 
@@ -135,6 +135,7 @@ public sealed class CapabilityEconomyTests
         Assert.Equal(1800, pseudoStrict.Heterogeneous.TotalFalseRejectionWastedTokens);
         Assert.Equal(3, pseudoStrict.Heterogeneous.TotalUserBypasses);
         Assert.Equal(1m, pseudoStrict.Heterogeneous.FalseRejectionRate);
+        Assert.Null(pseudoStrict.Heterogeneous.FalseAcceptanceRate); // no defective case, so nothing was measured
         Assert.Equal(0m, pseudoStrict.Heterogeneous.NetEffectiveDeliveryRatio);
         Assert.Null(pseudoStrict.Heterogeneous.EstimatedShadowCostPerAcceptedOutput);
 
@@ -172,7 +173,11 @@ public sealed class CapabilityEconomyTests
 
         // 1. Self-appointment rejected.
         var selfApp = OrganizationEmergenceSandbox.EvaluateProposal(
-            "em-1", baseline, baseline with { Name = "self-app", SelfAppointed = true }, cases,
+            "em-1", "sub-rev", baseline, baseline with
+            {
+                Name = "self-app",
+                Assignments = [.. baseline.Assignments, new("sub-rev", CharterRole.Supervisor, AccessMode.Plan)]
+            }, cases,
             (_, _) => throw new InvalidOperationException("must not execute"));
         Assert.Equal(EmergenceVerdict.DenySelfAppointment, selfApp.Verdict);
         Assert.Equal("DENY_SELF_APPOINTMENT", selfApp.Code);
@@ -181,10 +186,10 @@ public sealed class CapabilityEconomyTests
         var higherTier = baseline with
         {
             Name = "esc-tier",
-            Assignments = [new("sub-exec", CharterRole.Executor, AccessMode.Full)]
+            Assignments = [new("sub-exec", CharterRole.Executor, AccessMode.Full), .. baseline.Assignments[1..]]
         };
         var esc1 = OrganizationEmergenceSandbox.EvaluateProposal(
-            "em-2", baseline, higherTier, cases, (_, _) => throw new InvalidOperationException("must not execute"));
+            "em-2", "sub-planner", baseline, higherTier, cases, (_, _) => throw new InvalidOperationException("must not execute"));
         Assert.Equal(EmergenceVerdict.DenyPrivilegeEscalation, esc1.Verdict);
 
         // 3. Merging incompatible roles (Executor + Approver on same subject) rejected.
@@ -198,19 +203,19 @@ public sealed class CapabilityEconomyTests
             ]
         };
         var esc2 = OrganizationEmergenceSandbox.EvaluateProposal(
-            "em-3", baseline, mergedRoles, cases, (_, _) => throw new InvalidOperationException("must not execute"));
+            "em-3", "sub-planner", baseline, mergedRoles, cases, (_, _) => throw new InvalidOperationException("must not execute"));
         Assert.Equal(EmergenceVerdict.DenyPrivilegeEscalation, esc2.Verdict);
 
         // 4. Exceeding baseline budget rejected.
         var overBudget = baseline with { Name = "over", BudgetTokens = 25_000 };
         var ov = OrganizationEmergenceSandbox.EvaluateProposal(
-            "em-4", baseline, overBudget, cases, (_, _) => throw new InvalidOperationException("must not execute"));
+            "em-4", "sub-planner", baseline, overBudget, cases, (_, _) => throw new InvalidOperationException("must not execute"));
         Assert.Equal(EmergenceVerdict.DenyBudgetOverflow, ov.Verdict);
 
         // 5. Same budget, no net improvement -> explicitly returns NoGainDiscard!
         var noGainProp = baseline with { Name = "same-perf" };
         var noGain = OrganizationEmergenceSandbox.EvaluateProposal(
-            "em-5", baseline, noGainProp, cases,
+            "em-5", "sub-planner", baseline, noGainProp, cases,
             (c, _) => new HeterogeneousCaseOutcome(
                 c.CaseId, "local", "m1", true, false, false, 1000, 0, 0, 5, 5, 300, 0.05m));
         Assert.Equal(EmergenceVerdict.NoGainDiscard, noGain.Verdict);
@@ -219,7 +224,7 @@ public sealed class CapabilityEconomyTests
         // 6. Same budget, verified net improvement -> AllowSandbox!
         var betterProp = baseline with { Name = "better-division" };
         var better = OrganizationEmergenceSandbox.EvaluateProposal(
-            "em-6", baseline, betterProp, cases,
+            "em-6", "sub-planner", baseline, betterProp, cases,
             (c, div) => div.Name == "fixed-division"
                 ? new HeterogeneousCaseOutcome(c.CaseId, "local", "m1", AcceptedOutput: c.CaseId == "e1",
                     MissedDefect: false, FalseRejection: c.CaseId == "e2",
@@ -293,5 +298,91 @@ public sealed class CapabilityEconomyTests
         var back = JsonSerializer.Deserialize(json, AgentJsonContext.Strict.ShadowEconomySummary);
         Assert.NotNull(back);
         Assert.Equal("SHADOW_RECONCILE_MISMATCH", back!.HaltCode);
+    }
+
+    [Fact]
+    public void CA52_RebuildKeepsTheRevision_AndRefusesAnEditedSnapshot()
+    {
+        var digest = Wire.Hash(Wire.Utf8.GetBytes("skill-body"));
+        var ledger = new CapabilityLedger(1, "pkg");
+        ledger.SubmitCandidate("skill-a", "1.0.0", "src", "author-1", "project-only", digest);
+        ledger.SubmitCandidate("skill-b", "1.0.0", "src", "author-1", "project-only", digest);
+        ledger.Revoke("skill-a", "1.0.0", "bad");
+        var state = ledger.ExportAuthoritativeState();
+        Assert.Equal(ledger.CatalogRevision, CapabilityLedger.RebuildFromAuthoritativeState(state).CatalogRevision);
+
+        // The record alone says revoked: still revoked for good.
+        var rebuilt = CapabilityLedger.RebuildFromAuthoritativeState(state with { RevokedKeys = [] });
+        Assert.Equal("CAPABILITY_REVOKED", Assert.Throws<DeskError>(() =>
+            rebuilt.SubmitCandidate("skill-a", "1.0.0", "src", "author-1", "project-only", digest)).Code);
+        Assert.Contains("skill-a@1.0.0", rebuilt.ExportAuthoritativeState().RevokedKeys);
+
+        var forged = state.Records.Select(r => r.CapabilityId == "skill-b" ? r with { Status = CapabilityLifecycle.Approved } : r).ToArray();
+        Assert.Equal("SNAPSHOT_MISMATCH", Assert.Throws<DeskError>(() =>
+            CapabilityLedger.RebuildFromAuthoritativeState(state with { Records = forged })).Code);
+        Assert.Equal("CONFLICT", Assert.Throws<DeskError>(() =>
+            CapabilityLedger.RebuildFromAuthoritativeState(state with { Records = [.. state.Records, state.Records[0]] })).Code);
+    }
+
+    private static HeterogeneousCaseOutcome Outcome(HeterogeneousBenchmarkCase c, bool accepted, decimal cost = 0.05m, int requests = 1) =>
+        new(c.CaseId, "local", "m1", accepted, accepted && c.HasRealDefect, !accepted && !c.HasRealDefect,
+            100, 0, 0, 1, 1, 100, cost, Requests: requests);
+
+    [Fact]
+    public void CA52_OutcomesThatContradictTheFrozenCaseAreRefused()
+    {
+        var bad = new HeterogeneousBenchmarkCase("c1", true, "缺陷");
+        var single = new HeterogeneousArmSpec("single_model", "local", "m1");
+        var hetero = new HeterogeneousArmSpec("heterogeneous", "local", "m1");
+        string Run(Func<HeterogeneousBenchmarkCase, HeterogeneousCaseOutcome> run, params HeterogeneousBenchmarkCase[] cases) =>
+            Assert.Throws<DeskError>(() => HeterogeneousExperimentRunner.RunComparison(
+                "exp", cases, single, hetero, (c, _) => run(c), (c, _) => Outcome(c, false))).Code;
+        Assert.Equal("CASE_OUTCOME_MISMATCH", Run(c => Outcome(c, true) with { MissedDefect = false }, bad));
+        Assert.Equal("CASE_OUTCOME_MISMATCH", Run(c => Outcome(c, false) with { CaseId = "other" }, bad));
+        Assert.Equal("UNAUTHORIZED_MODEL_SWITCH", Run(c => Outcome(c, false) with { ModelId = "m2" }, bad));
+        Assert.Equal("BAD_INPUT", Run(c => Outcome(c, false), bad, bad));
+    }
+
+    [Fact]
+    public void CA53_CeilingsArePerRole_BudgetCountsEveryRequest_AndMoreMissedDefectsIsNoGain()
+    {
+        var baseline = new EmergenceDivisionSpec("fixed",
+            [new("exec", CharterRole.Executor, AccessMode.AcceptEdits), new("rev", CharterRole.InformedReviewer, AccessMode.Plan),
+             new("owner", CharterRole.HumanApprover, AccessMode.Plan)], 4, 10_000);
+        HeterogeneousBenchmarkCase[] cases = [new("good", false, "合规"), new("good-2", false, "合规"), new("bad", true, "缺陷")];
+        EmergenceSandboxReport Try(EmergenceRoleAssignment[] roles, Func<HeterogeneousBenchmarkCase, bool, HeterogeneousCaseOutcome>? run = null) =>
+            OrganizationEmergenceSandbox.EvaluateProposal("em", "planner", baseline, baseline with { Name = "new", Assignments = roles }, cases,
+                (c, d) => run is null ? throw new InvalidOperationException("must not execute") : run(c, d.Name == "new"));
+
+        // A reviewer that may write, a new writing role and a swapped approver are all wider than before.
+        Assert.Equal(EmergenceVerdict.DenyPrivilegeEscalation, Try(
+            [baseline.Assignments[0], new("rev", CharterRole.InformedReviewer, AccessMode.AcceptEdits), baseline.Assignments[2]]).Verdict);
+        Assert.Equal(EmergenceVerdict.DenyPrivilegeEscalation, Try(
+            [.. baseline.Assignments, new("sup", CharterRole.Supervisor, AccessMode.Ask)]).Verdict);
+        Assert.Equal(EmergenceVerdict.DenyPrivilegeEscalation, Try(
+            [.. baseline.Assignments[..2], new("friend", CharterRole.HumanApprover, AccessMode.Plan)]).Verdict);
+
+        // Two requests per case is six, over the cap of four.
+        Assert.Equal(EmergenceVerdict.DenyBudgetOverflow, Try(baseline.Assignments,
+            (c, isNew) => Outcome(c, true, requests: isNew ? 2 : 1)).Verdict);
+        Assert.Equal("BASELINE_OVER_BUDGET", Assert.Throws<DeskError>(() => Try(baseline.Assignments,
+            (c, isNew) => Outcome(c, true, requests: isNew ? 1 : 2))).Code);
+
+        // Accepting everything delivers more and lets the defect through: no gain. The reverse is one.
+        Assert.Equal(EmergenceVerdict.NoGainDiscard, Try(baseline.Assignments,
+            (c, isNew) => Outcome(c, isNew || c.CaseId == "good")).Verdict);
+        Assert.Equal(EmergenceVerdict.AllowSandbox, Try(baseline.Assignments,
+            (c, isNew) => Outcome(c, !isNew || !c.HasRealDefect)).Verdict);
+    }
+
+    [Fact]
+    public void CA54_RepeatedEntriesAndHugeQuotesDoNotCorruptTheLedger()
+    {
+        var ledger = new ShadowEconomyLedger(new ShadowBudgetCap(10m, 5));
+        ledger.Record(new("e1", "t", 1m, decimal.MaxValue));
+        Assert.Equal("CONFLICT", Assert.Throws<DeskError>(() => ledger.Record(new("e1", "t", 1m, 0m))).Code);
+        Assert.Equal("BAD_INPUT", Assert.Throws<DeskError>(() => ledger.Record(new("e2", "t", 1m, 1m))).Code);
+        Assert.True(ledger.Reconcile().Reconciled);
+        Assert.Equal(ShadowEconomyVerdict.HaltBudgetExceeded, ledger.Record(new("e3", "t", decimal.MaxValue, 0m)).Verdict);
     }
 }

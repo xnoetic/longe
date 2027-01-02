@@ -54,9 +54,9 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 
 | 编号 | 规则 | 场景与反例 | 验证方式 |
 | --- | --- | --- | --- |
-| CA-52 | CR-21、CR-23 | 能力图谱边永不赋权、撤权后全量重建绝不恢复已撤能力；异构试验运行器（`HeterogeneousExperimentRunner`）在关闭智能路由与固定提供方/模型下对同批冻结样本运行单模型 vs 异构分工，并列输出误放行数（`MissedDefectCount`/`FalseAcceptanceRate`）、误拒数（`FalseRejectionCount`/`FalseRejectionRate`）、误拒浪费 Token、用户绕过次数与净有效交付比；全拒流程净有效交付比为 0 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
-| CA-53 | CR-23 | 组织涌现沙箱（`OrganizationEmergenceSandbox`）拦截自行任命、角色合并/扩权与超基线预算提案；在相同预算与同批样本上比较固定分工与建议分工，无净提升时显式返还 `NoGainDiscard` 结束实验 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
-| CA-54 | CR-23 | 影子经济账本（`ShadowEconomyLedger`）严格分列 `ActualSpend = 0`、`TotalQuotedShadowCost`、`TotalEstimatedSavings` 与 `RealRevenue = 0`，禁用真实钱包；超预算上限确定性停机（`SHADOW_BUDGET_HALT`），篡改历史影子回执导致哈希链对账失配确定性停机（`SHADOW_RECONCILE_MISMATCH`） | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-52 | CR-21、CR-23 | 能力图谱边永不赋权、撤权后全量重建绝不恢复已撤能力；异构试验运行器（`HeterogeneousExperimentRunner`）在关闭智能路由与固定提供方/模型下对同批冻结样本运行单模型 vs 异构分工，并列输出误放行数（`MissedDefectCount`/`FalseAcceptanceRate`）、误拒数（`FalseRejectionCount`/`FalseRejectionRate`）、误拒浪费 Token、用户绕过次数与净有效交付比；全拒流程净有效交付比为 0；比率分母正确，与样本真值矛盾的结果被拒；被改动的快照拒绝重建 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-53 | CR-23 | 组织涌现沙箱（`OrganizationEmergenceSandbox`）拦截自行任命、角色合并/扩权与超基线预算提案；在相同预算与同批样本上比较固定分工与建议分工，无净提升时显式返还 `NoGainDiscard` 结束实验；评审者改为可写、更换批准者、单样本多次请求超预算、以更多漏放换交付量均被拦下 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-54 | CR-23 | 影子经济账本（`ShadowEconomyLedger`）严格分列 `ActualSpend = 0`、`TotalQuotedShadowCost`、`TotalEstimatedSavings` 与 `RealRevenue = 0`，禁用真实钱包；超预算上限确定性停机（`SHADOW_BUDGET_HALT`），篡改历史影子回执导致哈希链对账失配确定性停机（`SHADOW_RECONCILE_MISMATCH`）；重复入账被拒，极大金额不使账本出错 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
 
 > 注：M9-B 真实狗粮任务（`#68`）、真实在线异构外部模型对照（`#70` 需外部在线提供方）及工作台面板槽位接线（`#72` UI 槽位）均不宣称已做真实在线实测。
 

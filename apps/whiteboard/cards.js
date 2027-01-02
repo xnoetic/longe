@@ -8,7 +8,7 @@ const fresh = new Set()
 function edit(item, run, merge = null) { change(() => run(item), { merge }) }
 
 function renderCard(card) {
-  const body = { card: cardBody, note: noteBody, text: titleBody, flow: flowBody, table: tableBody, todo: todoBody, timeline: timelineBody, gantt: ganttBody, image: imageBody, file: fileBody }[card.kind](card)
+  const body = { surface: surfaceBody, card: cardBody, note: noteBody, text: titleBody, flow: flowBody, table: tableBody, todo: todoBody, timeline: timelineBody, gantt: ganttBody, image: imageBody, file: fileBody }[card.kind](card)
   return h('article', { class: `item ${card.kind}${card.style ? ` ${card.style} size-${card.size}` : ''}${card.shape ? ` ${card.shape}` : ''}`, 'data-id': card.id, 'data-color': card.color || null,
     'data-status': card.status || null, 'aria-label': `${KINDS[card.kind].name}：${nameOf(card)}`, tabindex: '-1' }, body,
   card.locked && h('span', { class: 'locked', title: '已锁定' }, icon('lock')))
@@ -301,7 +301,7 @@ function editItem(item) {
   if (!item || item.locked || app.closed || showing) return
   if (item.kind === 'table') return editCell(item, item.rows.length ? 0 : -1, 0)
   if (item.kind === 'todo') return item.items.length ? editTodo(item, item.items.at(-1)) : addTodo(item)
-  if (['timeline', 'gantt'].includes(item.kind)) return openDetails(true)
+  if (['timeline', 'gantt', 'surface'].includes(item.kind)) return openDetails(true)
   if (item.kind === 'file' || item.kind === 'image') return item.asset ? openViewer(item) : null
   finishEditing()
   drawNow()

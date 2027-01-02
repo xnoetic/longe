@@ -4,6 +4,7 @@
 // R-23: Terminal tabs live exclusively in this trusted Host page; the sandboxed workbench
 // iframe can request 'files', 'info', or 'results' panels, never 'terminal'.
 import { commandMenu, closePopup } from './controls.js'
+import { SLOTS, normalizePanelSlot, barePanelKind, isValidSlotId } from './layout-recovery.js'
 
 let rpInstrOpen = true
 const OPEN_KEY = 'longe:right-panel-open'
@@ -30,12 +31,13 @@ const closedRows = {
 }
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-const KIND_META = {
-  terminal: { label: '终端', icon: 'terminal', desc: '在当前项目根目录打开交互式终端', shortcut: 'Ctrl+`', singleton: false },
-  files: { label: '文件', icon: 'folder', desc: '浏览、按名搜索并预览当前项目目录', singleton: true },
-  info: { label: '会话详情', icon: 'info', desc: '查看模型、权限、运行统计与异常', singleton: true },
-  results: { label: '交付物', icon: 'check-circle', desc: '查看计划与已发布文档回执', singleton: true }
-}
+// D-72 point 2: prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
+const DEFAULT_SLOTS = [
+  [SLOTS.panelTerminal, { kind: 'terminal', label: '终端', icon: 'terminal', desc: '在当前项目根目录打开交互式终端', shortcut: 'Ctrl+`', singleton: false, requiresTerminalAuth: true }],
+  [SLOTS.panelFiles, { kind: 'files', label: '文件', icon: 'folder', desc: '浏览、按名搜索并预览当前项目目录', singleton: true }],
+  [SLOTS.panelInfo, { kind: 'info', label: '会话详情', icon: 'info', desc: '查看模型、权限、运行统计与异常', singleton: true }],
+  [SLOTS.panelResults, { kind: 'results', label: '交付物', icon: 'check-circle', desc: '查看计划与已发布文档回执', singleton: true }]
+]
 
 export function createRightPanel({
   panel, triggers, openBtn, termBtn, layout,
@@ -95,16 +97,30 @@ export function createRightPanel({
   body.append(emptyPane, terminalPane, filesPane, infoPane, resultsPane)
   panel.replaceChildren(grip, bar, body)
 
+  // Prefixed slot registry (D-72 rule 2). Apps may register app.<packageId>.<slot> without modifying Host enums.
+  const slotRegistry = new Map(DEFAULT_SLOTS)
+  const slotMeta = kindOrSlot => {
+    const slotId = normalizePanelSlot(kindOrSlot)
+    return slotId ? slotRegistry.get(slotId) || null : null
+  }
+  const slotKind = kindOrSlot => {
+    const slotId = normalizePanelSlot(kindOrSlot)
+    return slotId ? (barePanelKind(slotId) || slotId) : kindOrSlot
+  }
+  const visibleSlots = () => [...slotRegistry.entries()].filter(([, meta]) => !meta.requiresTerminalAuth || terminalAuthorized)
+
   // State: explicit panelMode ('closed' | 'open' | 'maximized')
-  const buckets = new Map() // workspaceKey -> { tabs: [{ id, kind, terminalId? }], activeId }
+  const buckets = new Map() // workspaceKey -> { tabs: [{ id, kind, slotId, terminalId? }], activeId }
   const closingTerminals = new Set()
   let terminals = null
   let panelMode = 'closed'
   const isOpenPanel = () => panelMode !== 'closed'
   const isMaxPanel = () => panelMode === 'maximized'
   let available = false
+  let terminalAuthorized = true
   let homeActive = false
   let restored = false
+  let reopenInThisWindow = false
   let width = 0, drag = null
   let summary = null // latest read-only panelSummary from workbench
   let addMenuPopup = null
@@ -220,15 +236,21 @@ export function createRightPanel({
     }
   }
 
-  async function openKind(kind, options = {}) {
+  async function openKind(kindOrSlot, options = {}) {
     if (!homeActive || !available) return
+    const slotId = normalizePanelSlot(kindOrSlot)
+    const meta = slotId ? slotRegistry.get(slotId) : null
+    if (!slotId || !meta) return
+    const kind = barePanelKind(slotId) || slotId
+    // S-11 / R-23: without terminal authorization, never show or open a runnable terminal entry.
+    if (meta.requiresTerminalAuth && !terminalAuthorized) return
     const epoch = ++openEpoch
     if (settling()) {
       setOpen(true)
       await settling()
       if (epoch !== openEpoch || !homeActive || !available) return
     }
-    if (kind === 'terminal') {
+    if (slotId === SLOTS.panelTerminal) {
       setOpen(true)
       if (!options.forceNew) {
         await terminals?.ensureFollowed?.()
@@ -249,18 +271,17 @@ export function createRightPanel({
       finally { opening = false }
       return
     }
-    if (!['files', 'info', 'results'].includes(kind)) return
     setOpen(true)
     const b = bucketFor()
-    let tab = b.tabs.find(t => t.id === kind)
+    let tab = b.tabs.find(t => t.id === kind || t.slotId === slotId)
     if (!tab) {
-      tab = { id: kind, kind }
+      tab = { id: kind, kind, slotId }
       b.tabs.push(tab)
     }
     b.activeId = tab.id
-    if (kind === 'files') staleFiles()
+    if (slotId === SLOTS.panelFiles) staleFiles()
     render()
-    if (kind === 'files') ensureFilesLoaded()
+    if (slotId === SLOTS.panelFiles) ensureFilesLoaded()
   }
 
   async function closeTerminalTab(terminalId) {
@@ -317,7 +338,7 @@ export function createRightPanel({
     const b = bucketFor(key)
     const tabId = 'term:' + created.id
     if (!b.tabs.some(t => t.id === tabId)) {
-      b.tabs.push({ id: tabId, kind: 'terminal', terminalId: created.id })
+      b.tabs.push({ id: tabId, kind: 'terminal', slotId: SLOTS.panelTerminal, terminalId: created.id })
     }
     b.activeId = tabId
     if (key === scopeKey()) {
@@ -345,7 +366,7 @@ export function createRightPanel({
       const b = bucketFor(key)
       const tabId = 'term:' + v.id
       if (!b.tabs.some(t => t.id === tabId)) {
-        b.tabs.push({ id: tabId, kind: 'terminal', terminalId: v.id })
+        b.tabs.push({ id: tabId, kind: 'terminal', slotId: SLOTS.panelTerminal, terminalId: v.id })
         if (!b.activeId) b.activeId = tabId
       }
     }
@@ -373,21 +394,22 @@ export function createRightPanel({
     if (addMenuPopup) { closeAddMenu(true); return }
     closePopup()
     const b = bucketFor()
-    const existingKinds = new Set(b.tabs.map(t => t.kind))
+    const existingSlots = new Set(b.tabs.map(t => t.slotId || normalizePanelSlot(t.kind)).filter(Boolean))
     const popup = node('div', null, 'uiPopup rpAddMenu')
     popup.popover = 'manual'
     popup.setAttribute('role', 'menu')
     popup.setAttribute('aria-label', '添加标签')
     popup.append(node('div', '添加到右侧栏', 'rpMenuHeading'))
-    for (const kind of ['terminal', 'files', 'info', 'results']) {
-      const meta = KIND_META[kind]
-      const opened = meta.singleton && existingKinds.has(kind)
+    for (const [slotId, meta] of visibleSlots()) {
+      const kind = slotKind(slotId)
+      const opened = meta.singleton && existingSlots.has(slotId)
       const item = button(null, () => {
         closeAddMenu()
-        return openKind(kind, { forceNew: kind === 'terminal' })
+        return openKind(slotId, { forceNew: slotId === SLOTS.panelTerminal })
       }, 'rpMenuItem')
       item.setAttribute('role', 'menuitem')
       item.dataset.addKind = kind
+      item.dataset.addSlot = slotId
       item.append(icon(meta.icon), node('span', meta.label, 'rpMenuItemLabel'))
       if (opened) item.append(node('span', '已打开', 'rpMenuMeta'))
       else if (meta.shortcut) item.append(node('kbd', meta.shortcut, 'rpMenuKbd'))
@@ -420,20 +442,25 @@ export function createRightPanel({
   }, true)
   addEventListener('resize', () => { closeAddMenu(); place() })
 
-  // Render Cindy-style EmptyState
+  // Render Cindy-style EmptyState (reflects live prefixed slot registry and terminal authorization)
+  let emptyAuthSig = null
   function renderEmpty() {
-    if (emptyPane.childElementCount) return
+    const entries = visibleSlots()
+    const sig = entries.map(([id]) => id).join('|')
+    if (emptyPane.childElementCount && sig === emptyAuthSig) return
+    emptyAuthSig = sig
     const head = node('div', null, 'rpEmptyHead')
     head.append(
       node('span', '工作区面板', 'rpEmptyEyebrow'),
       node('span', '打开工具开始工作', 'rpEmptyTitle'),
-      node('span', '终端、项目文件与会话信息都收纳在这里，随当前项目切换。', 'rpEmptyDesc')
+      node('span', terminalAuthorized ? '终端、项目文件与会话信息都收纳在这里，随当前项目切换。' : '项目文件与会话信息都收纳在这里。当前未获终端授权。', 'rpEmptyDesc')
     )
     const list = node('div', null, 'rpEmptyList')
-    for (const kind of ['terminal', 'files', 'info', 'results']) {
-      const meta = KIND_META[kind]
-      const row = button(null, () => openKind(kind, { forceNew: kind === 'terminal' }), 'rpEmptyRow')
+    for (const [slotId, meta] of entries) {
+      const kind = slotKind(slotId)
+      const row = button(null, () => openKind(slotId, { forceNew: slotId === SLOTS.panelTerminal }), 'rpEmptyRow')
       row.dataset.emptyKind = kind
+      row.dataset.emptySlot = slotId
       const text = node('span', null, 'rpEmptyText')
       text.append(node('strong', meta.label), node('small', meta.desc))
       row.append(icon(meta.icon), text)
@@ -992,27 +1019,31 @@ export function createRightPanel({
     const termMap = new Map(termList.map(v => [v.id, v]))
 
     const rows = b.tabs.map(t => {
+      const slotId = t.slotId || normalizePanelSlot(t.kind) || t.kind
+      const meta = slotMeta(slotId)
       if (t.kind === 'terminal') {
         const tv = termMap.get(t.terminalId)
-        return [t.id, t.kind, tv?.label || '终端', tv?.fullTitle || '', tv?.dotState || 'running', t === active]
+        return [t.id, t.kind, slotId, tv?.label || '终端', tv?.fullTitle || '', tv?.dotState || 'running', t === active]
       }
-      return [t.id, t.kind, KIND_META[t.kind].label, KIND_META[t.kind].label, '', t === active]
+      return [t.id, t.kind, slotId, meta?.label || t.kind, meta?.label || t.kind, '', t === active]
     })
     const sig = JSON.stringify(rows)
     if (sig !== tabSig) {
       tabSig = sig
       const held = tabList.contains(document.activeElement) && document.activeElement.dataset.tabKey
-      tabList.replaceChildren(...rows.map(([id, kind, label, titleText, dotState, selected]) => {
+      tabList.replaceChildren(...rows.map(([id, kind, slotId, label, titleText, dotState, selected]) => {
+        const meta = slotMeta(slotId)
         const pill = node('div', null, 'rpTab' + (selected ? ' selected' : ''))
         pill.dataset.tabId = id
         pill.dataset.kind = kind
+        pill.dataset.slot = slotId
         const selectBtn = button(null, () => activateTab(id, true), 'rpTabSelect')
         selectBtn.setAttribute('role', 'tab')
         selectBtn.setAttribute('aria-selected', String(selected))
         selectBtn.tabIndex = selected ? 0 : -1
         selectBtn.dataset.tabKey = 'sel:' + id
         selectBtn.title = titleText || label
-        selectBtn.append(icon(KIND_META[kind].icon), node('span', label, 'rpTabLabel'))
+        selectBtn.append(icon(meta?.icon || 'info'), node('span', label, 'rpTabLabel'))
         if (kind === 'terminal' && dotState) {
           const dot = node('span', null, 'rpTabDot')
           dot.dataset.state = dotState
@@ -1110,16 +1141,17 @@ export function createRightPanel({
 
   // Triggers & global shortcuts
   openBtn.onclick = () => setOpen(true)
-  termBtn.onclick = () => openKind('terminal')
+  termBtn.onclick = () => { if (terminalAuthorized) openKind(SLOTS.panelTerminal) }
 
   const isToggleTerminal = e => e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote'
   document.addEventListener('keydown', e => {
     if (!homeActive || !available || document.querySelector('dialog[open]')) return
     if (isToggleTerminal(e)) {
+      if (!terminalAuthorized) return
       e.preventDefault()
       const cur = activeTab()
       if (isOpenPanel() && cur?.kind === 'terminal') setOpen(false, 'return')
-      else openKind('terminal')
+      else openKind(SLOTS.panelTerminal)
       return
     }
     if (e.key === 'Escape' && isMaxPanel() && !layout.classList.contains('focus') && !e.defaultPrevented && !document.querySelector(':popover-open')) {
@@ -1144,6 +1176,12 @@ export function createRightPanel({
   return {
     terminalContainer: terminalPane,
     attachTerminals(api) { terminals = api },
+    registerSlot(slotId, meta) {
+      if (!isValidSlotId(slotId) || !meta?.label) return false
+      slotRegistry.set(slotId, { kind: slotKind(slotId), singleton: true, icon: 'info', desc: '', ...meta })
+      emptyAuthSig = null
+      return true
+    },
     setWidth(next) {
       if (drag) return
       const clean = Number.isInteger(next) && next >= 240 && next <= 820 ? next : 0
@@ -1155,7 +1193,48 @@ export function createRightPanel({
     activateCreatedTerminal,
     closeMenus() { closeAddMenu(false) },
     openKind,
-    openTerminal(options = {}) { return openKind('terminal', { forceNew: true, ...options }) },
+    openTerminal(options = {}) { return openKind(SLOTS.panelTerminal, { forceNew: true, ...options }) },
+    getLayoutState() {
+      const b = bucketFor()
+      const openSlots = [...new Set(b.tabs.map(t => t.slotId || normalizePanelSlot(t.kind)).filter(Boolean))]
+      const active = activeTab(b)
+      return {
+        mode: panelMode,
+        width: width || 0,
+        activeSlot: active ? (active.slotId || normalizePanelSlot(active.kind)) : null,
+        openSlots
+      }
+    },
+    restoreLayout(panelState, { terminalAllowed = terminalAuthorized } = {}) {
+      if (!panelState || !['closed', 'open', 'maximized'].includes(panelState.mode)) return
+      terminalAuthorized = !!terminalAllowed
+      if (Number.isInteger(panelState.width) && panelState.width >= 0) width = panelState.width
+      const b = bucketFor()
+      const openSlots = Array.isArray(panelState.openSlots) ? panelState.openSlots : []
+      for (const raw of openSlots) {
+        const slotId = normalizePanelSlot(raw)
+        if (!slotId || !slotRegistry.has(slotId)) continue
+        // Never auto-spawn or replay a terminal during layout restore (S-11, R-23).
+        if (slotId === SLOTS.panelTerminal) continue
+        const kind = slotKind(slotId)
+        if (!b.tabs.some(t => t.id === kind || t.slotId === slotId)) b.tabs.push({ id: kind, kind, slotId })
+      }
+      const activeSlot = normalizePanelSlot(panelState.activeSlot)
+      if (activeSlot && activeSlot !== SLOTS.panelTerminal && slotRegistry.has(activeSlot)) {
+        const match = b.tabs.find(t => t.slotId === activeSlot || t.id === slotKind(activeSlot))
+        if (match) b.activeId = match.id
+      }
+      if (!b.tabs.some(t => t.id === b.activeId)) b.activeId = b.tabs[0]?.id || null
+      // R-23, S-11. A terminal-only panel has nothing to show after the
+      // instance is gone. Keep the explicit new-terminal trigger reachable.
+      // On reload sync() may still be awaiting the live terminal list.
+      // The window-local flag keeps the existing connection visible until it arrives.
+      const missingTerminal = !reopenInThisWindow && openSlots.includes(SLOTS.panelTerminal) && !b.tabs.length
+      panelMode = missingTerminal ? 'closed' : panelState.mode
+      emptyAuthSig = null
+      place()
+      if (isOpenPanel() && homeActive) render()
+    },
     setSummary(next) {
       summary = next
       if (isOpenPanel() && homeActive) {
@@ -1169,16 +1248,26 @@ export function createRightPanel({
       staleFiles()
       if (isOpenPanel() && homeActive && activeTab()?.kind === 'files') ensureFilesLoaded()
     },
-    sync({ isHome, usable, connected, isDark, stopped }) {
+    sync({ isHome, usable, connected, isDark, stopped, terminalAllowed }) {
       homeActive = !!isHome
       available = !!usable
+      if (typeof terminalAllowed === 'boolean') {
+        const nextAllowed = terminalAllowed && !stopped
+        if (nextAllowed !== terminalAuthorized) {
+          terminalAuthorized = nextAllowed
+          emptyAuthSig = null
+        }
+      } else if (stopped && terminalAuthorized) {
+        terminalAuthorized = false
+        emptyAuthSig = null
+      }
+      termBtn.hidden = !terminalAuthorized
       if (!homeActive || !available) closeAddMenu()
-      terminals?.sync({ usable, connected, isDark, stopped })
+      terminals?.sync({ usable: usable && terminalAuthorized, connected, isDark, stopped })
       if (usable && homeActive && !restored) {
         restored = true
-        let wasOpen = false
-        try { wasOpen = sessionStorage.getItem(OPEN_KEY) === '1' } catch {}
-        if (wasOpen) {
+        try { reopenInThisWindow = sessionStorage.getItem(OPEN_KEY) === '1' } catch {}
+        if (reopenInThisWindow) {
           panelMode = 'open'
           terminals?.ensureFollowed?.()
         }

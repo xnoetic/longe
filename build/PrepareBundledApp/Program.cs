@@ -98,8 +98,9 @@ async Task WhiteboardAsync()
     const string project = "runtime/app-worker/Longe.Whiteboard.Worker/Longe.Whiteboard.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Whiteboard.Worker.dll"];
     await WorkerBundledAsync("whiteboard","apps/whiteboard",["whiteboard.css","dom.js","markdown.js","board.js","office.js","store.js",
-        "cards.js","canvas.js","panels.js","whiteboard.js"],
-        file,archive,"apps/retired-whiteboard-identities.json",project,wanted);
+        "surface.js","cards.js","canvas.js","panels.js","whiteboard.js"],
+        file,archive,"apps/retired-whiteboard-identities.json",project,wanted,
+        [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
 }
 
 static string WrapFragmentSanitizer(string esmSource)

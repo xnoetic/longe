@@ -169,7 +169,7 @@ public sealed partial class VerifiedPackage
         return found;
     }
 
-    private static bool PackageId(string? value) =>
+    internal static bool PackageId(string? value) =>
         value is { Length: > 0 and <= 128 } && value.Split('.') is { Length: >= 2 } labels &&
         labels.All(l => l.Length > 0 && l[0] != '-' && l[^1] != '-' && l.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'));
 
