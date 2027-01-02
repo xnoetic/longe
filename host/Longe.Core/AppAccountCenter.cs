@@ -311,7 +311,7 @@ public sealed partial class ApplicationCenter
         if (isLoopbackIssuer)
         {
             var hostFacts = Facts();
-            if (!hostFacts.Mode || signer != Signer.Local || !hostFacts.LoopbackOrigins.Contains(declaredSlot.Issuer))
+            if (signer != Signer.Local || !hostFacts.LoopbackOrigins.Contains(declaredSlot.Issuer))
                 throw new HostError("NETWORK_LOOPBACK_NOT_ALLOWED", 403, new[] { declaredSlot.Issuer });
         }
 

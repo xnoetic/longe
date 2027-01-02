@@ -141,14 +141,14 @@ test('M15 #334 / S-82 S-83 S-84 / A-142..A-148: Dengxia minimal reader, precheck
   await modal.getByRole('button', { name: '取消' }).click()
   await modal.waitFor({ state: 'hidden' })
 
-  // 3. Allow mock loopback origin in Developer Mode, pack mock-bound reader + pointer caller, install reader, imposter, and caller.
+  // 3. Allow mock loopback origin in Settings, pack mock-bound reader + pointer caller, install reader, imposter, and caller.
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage button[data-tab="apps"]').click()
-  const lbInput = page.locator('[data-setting-id="developer-loopback"] input.spLoopbackInput')
+  const lbInput = page.locator('[data-setting-id="app-loopback"] input.spLoopbackInput')
   await lbInput.waitFor()
   await lbInput.fill(mock.origin)
-  await page.locator('[data-setting-id="developer-loopback"] button', { hasText: '允许' }).click()
-  await page.locator('[data-setting-id="developer-loopback"] .relations', { hasText: mock.origin }).waitFor()
+  await page.locator('[data-setting-id="app-loopback"] button', { hasText: '允许' }).click()
+  await page.locator('[data-setting-id="app-loopback"] .relations', { hasText: mock.origin }).waitFor()
   await page.keyboard.press('Escape')
 
   const mockReaderPkg = packMockReader(dir, mock.origin, env)

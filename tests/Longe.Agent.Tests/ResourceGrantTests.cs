@@ -57,7 +57,7 @@ public sealed class ResourceGrantTests : IDisposable
         public TaskCompletionSource? ReadEntered { get; set; }
 
         public IReadOnlyList<ExternalResourceProvider> ListProviders() => Wired
-            ? [new ExternalResourceProvider(AppKey, AppIdentity, AppName, "本机开发者", Generation,
+            ? [new ExternalResourceProvider(AppKey, AppIdentity, AppName, "本机打包", Generation,
                 ConsentDigest, ResourceGrantPolicy.InterfaceId, StatusCode, Usable, Usable,
                 SupportsSearch: SupportsSearch, SupportsRange: SupportsRange)]
             : [];

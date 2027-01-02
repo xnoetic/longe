@@ -2,11 +2,40 @@
 // and `./lg doctor` remote-daemon / Linux systemd Linger diagnostics.
 // Strictly read-only on `why` and `doctor`; `seed` writes only synthetic sanitized files in a fresh temp dir
 // and never stores plaintext secrets, opens ports, or mutates any running profile.
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkSystemdLinger } from '../longe/service.mjs'
 import { home, root } from './client.mjs'
+
+function checkSystemdLinger() {
+  const user = process.env.USER || process.env.LOGNAME || ''
+  if (process.platform !== 'linux') {
+    return { supported: false, enabled: true, user, hint: null }
+  }
+  const targetUser = String(user || '').trim()
+  if (!targetUser || !/^[a-zA-Z0-9._-]+$/.test(targetUser)) {
+    return {
+      supported: true,
+      enabled: false,
+      user: targetUser,
+      hint: '无法识别当前用户名；如需退出 SSH 后保持守护进程常驻，请手动执行：sudo loginctl enable-linger $USER',
+    }
+  }
+  try {
+    const res = spawnSync('loginctl', ['show-user', targetUser, '-p', 'Linger', '--value'], { encoding: 'utf8', timeout: 5000 })
+    const val = String(res?.stdout || '').trim().toLowerCase()
+    if (res?.status === 0 && val === 'yes') {
+      return { supported: true, enabled: true, user: targetUser, hint: null }
+    }
+  } catch { /* fall through to hint */ }
+  return {
+    supported: true,
+    enabled: false,
+    user: targetUser,
+    hint: `当前未开启 systemd Linger（退出 SSH 后常驻服务可能被系统终止）；如需后台常驻，请手动运行：\n  sudo loginctl enable-linger ${targetUser}`,
+  }
+}
 
 export function remoteDaemonSeed() {
   const dir = mkdtempSync(join(tmpdir(), 'longe-seed-remote-daemon-'))
