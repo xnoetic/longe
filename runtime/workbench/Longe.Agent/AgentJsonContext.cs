@@ -192,6 +192,7 @@ internal sealed record HandoffPreviewView(
     SeatPreviewView[] Seats, HistoryItem[] History, long[]? Kept, SourceStamp[] Sources);
 internal sealed record RouteResultView(long Seq, string Revision, CapabilityStamp Snapshot);
 internal sealed record CriteriaCountsView(int Total, int Command, int ColdReview, int Manual);
+internal sealed record ReviewUsageHint(int Count, long Input, long Output);
 internal sealed record ReviewView(
     string Kind, string Decision, string Text, DateTimeOffset Until, string Model,
     LiupeiCovenantView? Card = null, SourceStamp[]? Sources = null,
@@ -206,7 +207,8 @@ internal sealed record ReviewView(
     PlanDiffSummary? Diff = null, CriteriaCountsView? CriteriaCounts = null,
     InstructionHealthView? Instructions = null,
     string? Original = null, string? Proposed = null, int? Bytes = null, DocumentFact? Fact = null,
-    AuthorizationProvenance? Provenance = null);
+    AuthorizationProvenance? Provenance = null,
+    string? Workspace = null, string? Project = null, ReviewUsageHint? UsageHint = null);
 internal sealed record DecideResultView(
     long Seq, JobState? Phase, DocumentFact? Document, bool Replayed,
     AuthorizationProvenance? Provenance, string? ExecutionRequestId = null,
@@ -420,6 +422,11 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(LegionConfirmReply))]
 [JsonSerializable(typeof(LegionVerifyReply))]
 [JsonSerializable(typeof(Core.ActiveWorkSnapshot))]
+[JsonSerializable(typeof(Core.ContractLedgerSnapshot))]
+[JsonSerializable(typeof(Core.ContractVerifyItem))]
+[JsonSerializable(typeof(Core.UnresolvedDefectAnchor))]
+[JsonSerializable(typeof(Core.ContractVerifyStatus))]
+[JsonSerializable(typeof(Core.ContractProjectionVerdict))]
 [JsonSerializable(typeof(MemoryListInput))]
 [JsonSerializable(typeof(MemorySaveInput))]
 [JsonSerializable(typeof(MemoryDeleteInput))]
@@ -782,6 +789,21 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ManuscriptTypesetArgs))]
 [JsonSerializable(typeof(ManuscriptTypesetToolSuccess))]
 [JsonSerializable(typeof(ManuscriptTypesetToolFailure))]
+// #232 / #233. Lead 5-tool contracts, dependency/rework invalidation & Legion version-bound lanes.
+[JsonSerializable(typeof(DependencyVerdict))]
+[JsonSerializable(typeof(LeadFollowUpResult))]
+[JsonSerializable(typeof(LeadDecomposeSubtask))]
+[JsonSerializable(typeof(LeadDecomposeArgs))]
+[JsonSerializable(typeof(LeadDispatchToolArgs))]
+[JsonSerializable(typeof(LeadReadChildStatusArgs))]
+[JsonSerializable(typeof(LeadFollowUpToolArgs))]
+[JsonSerializable(typeof(LeadSummarizeToolArgs))]
+[JsonSerializable(typeof(LeadToolDecomposeResult))]
+[JsonSerializable(typeof(LeadToolDispatchResult))]
+[JsonSerializable(typeof(LeadToolStatusResult))]
+[JsonSerializable(typeof(LeadToolFollowUpResult))]
+[JsonSerializable(typeof(LeadToolSummarizeResult))]
+[JsonSerializable(typeof(LegionFormationLane))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
     private static AgentJsonContext? strictInstance;

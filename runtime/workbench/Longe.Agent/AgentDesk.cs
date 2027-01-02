@@ -97,6 +97,8 @@ internal sealed class Access(string workspace,string model,long from)
 
 // W04, W05, W08. All transitions occur under this scope's lock. The lifecycle gate is only
 // reacquired in generation -> scope order. Long I/O and waiting for a decision never hold it.
+public sealed record LeaveTaskSummary(string Session, string Title, string Workspace, bool Busy,
+    string? Pending, string[] Unresolved, string? Task = null, bool Stopping = false);
 public sealed record ActiveTaskSummary(string SessionId,string TaskId,string Title,string? PendingKind);
 
 public sealed partial class AgentDesk : IAsyncDisposable
@@ -588,6 +590,33 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return facts;
     }
 
+    // D-77. Reading a leave summary must not consume list notices or change session state.
+    public IReadOnlyList<LeaveTaskSummary> LeaveTasks()
+    {
+        var rows = new List<LeaveTaskSummary>();
+        lock (sync)
+        {
+            foreach (var id in log.List())
+            {
+                try
+                {
+                    var s = log.Read(id);
+                    var busy = active.TryGetValue(id, out var job);
+                    var unresolved = s.UnresolvedFor(null);
+                    if (busy || unresolved.Length != 0)
+                        rows.Add(new(id, s.ListTitle, s.Workspace, busy, job?.Pending?.Kind,
+                            unresolved.Select(d => d.Id).ToArray(), job?.Id, s.Phase == JobState.Stopping));
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
+                {
+                    // As in ListSessions, a damaged record must not hide other sessions.
+                    rows.Add(new(id, "会话记录损坏", "", false, "damaged", []));
+                }
+            }
+        }
+        return rows;
+    }
+
     private object ListSessions()
     {
         var entries=new List<(string Id,DateTimeOffset Updated,Conversation? Conv,Note? Naming,DateTimeOffset? NamingTime,
@@ -678,8 +707,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var history=s.Events.Skip((int)input.After).Take(240).ToArray();
         var grant=view.Grant;
         var editor=ReadEditor();
-        var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
-            .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
+        var unresolved=s.UnresolvedFor(null);
         var chosen=Resolve(s);
         var model=chosen?.Profile;
         var live=!s.Archived;
@@ -767,14 +795,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
         MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",
         bool loading=false,bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
         bool calendarReminderTool=false,bool calendarJournalTool=false,bool localSkillTools=false,SkillReviewIntent? review=null,
-        Conversation? uiSession=null)
+        Conversation? uiSession=null,bool leadMode=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
-        var generatedUi=review==null && uiSession!=null && GeneratedUiTools.Offered(DesktopUi,model,uiSession,executor,write,method,project);
+        var generatedUi=!leadMode && review==null && uiSession!=null && GeneratedUiTools.Offered(DesktopUi,model,uiSession,executor,write,method,project);
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,localSkillTools,review,generatedUi);
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,localSkillTools,review,generatedUi,leadMode);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         var baseSnap=RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -1080,11 +1108,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
             model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
             !grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text));
         // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
-        var project=executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
+        var leadMode=executor=="longe" && IsLeadSession(s);
+        if (leadMode && input.SkillReview!=null) throw new DeskError("SKILL_REVIEW_UNAVAILABLE");
+        var project=leadMode ? null : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null || input.SkillReview!=null);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,s);
+        if (project!=null || loading || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,s,leadMode);
         RuntimeStamp? groupClock=null;
         if (model is GroupModel group)
         {
@@ -1092,14 +1122,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var generatedUi=input.SkillReview==null && GeneratedUiTools.Offered(DesktopUi,group,s,executor,input.Write,method,activeProject);
+            var generatedUi=!leadMode && input.SkillReview==null && GeneratedUiTools.Offered(DesktopUi,group,s,executor,input.Write,method,activeProject);
             var estimate=AdmissionMeter(s,group,
-                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,generatedUi),
-                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,generatedUi),
+                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,generatedUi,leadMode),
+                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,generatedUi,leadMode),
                 History(s,view),input.Text,out groupClock,memoryToolsEnabled);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 0,s.Effort,MaxDraftImageDimension(files),estimate);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,s);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,skillLink!=null,input.SkillReview,s,leadMode);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
@@ -1118,8 +1148,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled)
         {
-            Web=webSession, Clock=groupClock, Notes=notes, DesktopUi=DesktopUi, SkillLink=skillLink,
-            ReviewIntent=input.SkillReview, ImprovementTarget=improve,
+            Web=webSession, Clock=groupClock, Notes=notes, DesktopUi=DesktopUi, LeadMode=leadMode,
+            SkillLink=skillLink, ReviewIntent=input.SkillReview, ImprovementTarget=improve,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
         };
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;

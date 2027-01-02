@@ -136,7 +136,7 @@ public sealed partial class AgentDesk
     private sealed partial class Job
     {
         internal bool DesktopUi { get; init; }
-        internal bool OffersUi=>UsesDialogue && Stage==Stage.Answer && ReviewIntent==null &&
+        internal bool OffersUi=>UsesDialogue && Stage==Stage.Answer && !LeadMode && ReviewIntent==null &&
             GeneratedUiTools.Offered(DesktopUi,Model,Session,Executor,Write,Method,Project);
         internal bool UiRetried;
         internal UiCorrection? Correction;
