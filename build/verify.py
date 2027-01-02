@@ -601,7 +601,9 @@ def browser():
              "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
              "tests/browser/connection.test.mjs",*workbench_files],
             # D-59. Parallel profiles must not inherit one fixed port from the developer shell.
-            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=1800)
+            # Most tests have their own deadlines. The suite-wide hang guard also has to accommodate
+            # 77 tests taking over 30 minutes when other local verifications are running.
+            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=3600)
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         log = output("browser.xml").read_text()
