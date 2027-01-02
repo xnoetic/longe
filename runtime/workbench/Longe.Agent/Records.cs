@@ -198,7 +198,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     // S-12. An opaque binding only. No key, address, prompt, file or pending operation.
     ChatChoice? ChatReceipt=null, bool? EffortOnly=null,
     // M18 (D-141, Workbench R-74, #426/#427). Persisted remote turn clamping & local release metadata.
-    RemoteTurnStamp? RemoteTurn=null);
+    RemoteTurnStamp? RemoteTurn=null,
+    // R-44 to R-49 (#418). Snapshot of the 六辔 Agent work ledger: names, commands, locations and digests only.
+    LiupeiJobRecord? LiupeiJob=null);
 
 public sealed record RemoteTurnStamp(
     string Kind,

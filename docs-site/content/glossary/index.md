@@ -47,6 +47,7 @@ order: 1
 | T-10 | 那年今日 | 打开某一日（`MM-DD`）时，自动列出其他年份同一公历月日的历史日志摘要。 | 只读本机已存日志，无历史年份时留静默空态。 | 展示其他用户档案数据或跨日期错配。 |
 | T-11 | Vibe Coding 痕迹 | 日历按本机自然日（`YYYY-MM-DD`）向宿主受信接口按需查询指定 GitHub 账号当日产出（新建 Issue/PR、关闭 Issue、合并 PR 与 Commits）汇总而成的可筛选流水账与勤奋度统计（D-138）。 | 由宿主复用本机 `gh` CLI 当前激活凭证采集并做独立缓存，绝不自动写入每日日志，不混入 `journal.txt` 或 Agent 日志检索，也不在后台静默轮询。 | 在用户未打开该视图时后台静默连网，或把拉取到的第三方 GitHub 记录静默塞进每日日志与记忆库。 |
 | T-12 | 追踪人物 | 将一个或多个 GitHub 账号归并到同一自定义名称（如将 `eanzhao` 与 `Yiqi` 统一命名为 `yiqi`）的配置实体，存于日历私有目录 `vibe-config.json`，用于统一筛选自己或查看他人当日流水账。 | 跨人物的 GitHub 账号按忽略大小写唯一，防止聚合统计重复计数；未配置时自动以本机 `gh` 当前激活账号作为默认「我」。 | 同一 GitHub 账号被重复挂在两个人物下导致统计翻倍，或将敏感凭据存进配置文件。 |
+| T-13 | GitHub 应用活动源（`ai.longe.github.activity@1`） | 随附白瓷 GitHub 应用经零网络 `Longe.GitHub.Worker` 对外开放的只读自然日活动快照接口（`status`、`queryDailyActivity`），供日历在无本机 `gh` 时直接读取缓存足迹或与 `gh` 共存去重（D-144 Q4）。 | 只返回已授权给官方 GitHub App 的仓库本地缓存（附 `fetchedAt`），窗口关闭仍可读但绝不后台拉网；接线授权页须明示日历能看到私有仓名称与标题。 | 在已装 `gh` 且账号可用时反而丢弃未装 App 的仓库，或把两个来源的同一条提交/PR 重复计两次。 |
 
 ## 协作底座：词表
 
@@ -85,6 +86,27 @@ M9 · 场景 · 规则 · 验收 · 待裁定 · 进度
 | C-T25 | 四种显式协作阵型（`#233`） | `relay`（串行接力，做完核验一项再下一项）、`pincer`（按模块并行独立 Worktree + `rev` 验接缝）、`race`（同题多路独立 Worktree 试做，开工前向 `#71` 预留 N 倍预算，落选工作树交 `#230` 安全清理）、`cover`（步进式每步即审）。 | 必须显式选定并写入小队行动记录，不支持暗中切换阵型或无预算预留的并发赛马。 | `race` 3 路并行却只按 1 份预算放行，或赛马结束直接 `git worktree remove --force` 强删脏目录。 |
 | C-T26 | 常备军令与冻结客观验收（`#233`） | 经用户确认生效的行动硬约束：单次预算上限、单步超时、强制隔离托管 Worktree、受保护分支与执行期默认禁止一切远端 `git push`、受保护门禁路径清单及冻结验收命令列表。最终裁决由宿主受信层直接以 `set -o pipefail` 在目标隔离 Worktree 独立执行。 | 绝不采信工兵或审查官自跑 `run_command`（可能带 `|| true` 或过滤参数）的口头回执；结算前机械比对基线 diff，凡触碰门禁脚本、测试预期或军令配置者强制标「门禁被修改，需人工单审」，绝不自动放行。 | 只用命令字符串黑名单拦 `git push origin main`（被 `HEAD:main` 或子脚本绕过），或允许工兵改弱测试断言后自证通过。 |
 | C-T27 | 客观战绩与有效交付比（`#233`） | 直接从权威 `Journal` 核算的小队结算指标：宿主客观验证结论、总成本（含失败重试与监督/评审开销）与用户采纳状态并列呈现。 | 不引入游戏化军衔、徽章等级或模型自评分作为交付指标。 | 用发言条数、模型打分或自勾待办数充当小队战绩。 |
+
+## 白瓷 GitHub 应用：词表
+
+来源：`semantics/github/01-glossary.md`
+
+场景 · 规则 · 界面 · 验收 · 待裁定 · 进度
+
+按 D-144 与白瓷 GitHub 应用方案立项（M19，[#433](https://github.com/xnoetic/longe/issues/433)）。宿主设备流账户、只读 GraphQL 与动作通道词条见宿主词表。
+
+| 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
+| --- | --- | --- | --- | --- |
+| T-1 | 白瓷 GitHub 应用（`ai.longe.github`） | 随 Longe 附带的第一方签名桌面 GitHub 工作面，以柔雕白瓷风格承载跨仓收件箱、专注审阅与 Vibe 活动流，配零网络本地工作进程 `Longe.GitHub.Worker`。 | 不是照搬 `github.com` 网页的套壳浏览器，不含仓库设置、Actions 实时终端或在线源码编辑器。 | 申请 `Contents: write` 直接在应用内改文件或合并 PR，或允许工作进程直连公网。 |
+| T-2 | 跨仓收件箱 | 单页聚合当前唯一激活 GitHub 账号下「待我审阅」「我发起的（含 CI 与评审汇总）」「提及与参与」三栏的只读工作列表，经随包固定的只读 GraphQL 查询单次拉取。 | 「提及与参与」走搜索查询，不调用不支持 GitHub App 令牌的 `/notifications`；多账号不混显于收件箱。 | 按仓库逐个轮询 REST 触发宿主 `60 rpm` 限流，或把 GraphQL 部分错误吞成空列表。 |
+| T-3 | 专注审阅面 | 单条 PR 或 Issue 的低噪音瓷面视图，聚焦标题、分支流向、清洗后的讨论时间线与分页折叠 Diff，将标签、评审人与 CI 明细收进按需展开侧抽屉。 | 正文采用 GraphQL `bodyHTML` 经 GitHub 专用白名单从零重建 DOM，不自带 Markdown 解析器；Diff 按纯文本渲染。 | 直接 `innerHTML` 渲染未清洗 HTML 触发脚本，或自动加载外链跟踪图片泄露阅读者 IP。 |
+| T-4 | 零安装授权引导 | 已完成设备流认人但 `/user/installations` 返回 0 个仓库时展示的明确引导卡，指引用户前往官方 GitHub App 安装页勾选组织与仓库。 | 认人（Authentication）不等于已把 GitHub App 安装到目标仓库；清单 `scopes` 仅表 Longe 内许可。 | 0 安装时只显示空白收件箱，或界面误写成「GitHub 已批准全部私有仓」。 |
+| T-5 | 账户分区缓存 | `Longe.GitHub.Worker` 按宿主下发的不透明账户分区目录保存的收件箱摘要、最近审阅元信息与自然日活动快照（附 `fetchedAt`），供离线与关窗浏览。 | 私有、`internal` 与未知可见性仓库仅存标题、状态、编号与活动汇总，正文、评论与 Diff 仅留内存（D-144 Q8）；退登或撤权由宿主先记待擦除并物理删除该分区。 | 把私有仓 PR 正文与 Diff 明文写进磁盘或进入宿主 R-43 导出压缩包，或页面跨分区读取他人缓存。 |
+| T-6 | 轻量日常写与高影响写 | 按 D-144 Q1 划分的两级写操作：应用内亲手发评论、行评、新建 Issue、开关自己发起的 Issue、增删标签经宿主动作通道显式点击直发；提交正式 PR 评审（含 `COMMENT`、`APPROVE`、`REQUEST_CHANGES`）、关他人 Issue 或任何 PR、以及全部 Agent 写提议必经宿主受信确认框单次批准。 | 所有写操作均走封闭 `githubAction` 通道并锁定当前唯一激活 `@login`，通用 `window.Longe.request` 对 GitHub 始终只读。 | 伪报「这是我的 Issue」绕过确认关掉他人 Issue，或页面绕过动作通道发 `POST` 写请求。 |
+| T-7 | 抗刷新草稿与结果不明 | 按 `(分区, repo, kind, number)` 落盘保存的未发送评论/评审草稿（不受 Q8 私有仓正文禁落盘限制），以及写请求在途断网/超时/5xx 后的 `GITHUB_WRITE_OUTCOME_UNKNOWN` 状态。 | 结果不明时宿主禁止自动重发、保留草稿、恢复后用当时账户只读核对一次；未查到绝不宣称「没有发出」，仅说明可能仍会出现。 | 断网超时自动重试刷出两条重复评论，或把迟到写入误报为「发送失败未发出」。 |
+| T-8 | 活动流与多号本地汇总 | 按自然日、仓库展示提交数、开合 PR 与开合 Issue 的本地视图，口径与日历 D-138 一致（增删行数仅按 PR 显示），并允许本地合并展示已登录多个个人 GitHub 账号已同步的只读活动摘要。 | 多账号合并仅限本地只读活动流；收件箱与一切写操作始终绑定当前唯一激活账户。 | 把已保存的非激活账号令牌注入写请求，或退出账号 A 后活动流仍残留账号 A 私有仓记录。 |
+| T-9 | 仓库出域密级现查 | 将 PR/Issue/Diff 经 `ai.longe.workbench.ask@1` 交工作台或供 Agent 检索前，由宿主实时向 GitHub 核验仓库可见性后赋予的密级：公开仓 `Public`、私有与 `internal` 仓 `Confidential`、查不到 `Secret`（页面只能上调，不可降级）。 | 接入工作台 D-107 水位门，不信任应用页面自报公私属性。 | 恶意页面把私有仓伪报为 `public` 绕过 D-107 水位门发往低信任公网模型。 |
+| T-10 | 低调合并提示 | 未合并 PR 审阅面底部的一行可永久收起的次要文字提示「合并前建议先让 Agent 审一遍」，提供「交给 Agent」（仅预填工作台输入框不自动发送，指引先审后按 `--match-head-commit` 用本机 `gh` 合并、不加 `--admin`；缺 `gh` 时改为可复制安装提示词）与「在 GitHub 打开」。 | 不弹窗、不用横幅或警示色，不占主按钮位；走工作台会话本机 `gh` 权限，不经 GitHub App 动作通道，也不替用户自动执行合并。 | 点击后直接自动发送并执行 `gh pr merge --admin`，或后台静默轮询 `gh` 登录态。 |
 
 ## 宿主：词表
 
@@ -329,6 +351,20 @@ M1 定稿 D-19 · 场景 · 规则 · 界面 · 验收
 | T-121 | 设备账本 v2 墓碑（`remote-devices-v2.json`） | 以 `0600` 原子落盘的远程守护设备账本，保留 `role`、`maxMode`、`allowedWorkspaces`、`tlsMode` 与单调代次 `generation`；吊销时将 `state` 置为 `Revoked` 并递增 `generation` 而保留墓碑，禁止 `Revoked → Active`。 | 保留现有 `remote-access-v1.json` 兼容不破坏旧版回退；磁盘故障（`STORAGE_PAUSED`）时内存即刻熔断全部远端授权。 | 吊销设备时直接删行导致重连无法确定性返回 `REMOTE_DEVICE_REVOKED`，或允许把已吊销记录重新激活。 |
 | T-122 | 主机 CLI 管理身份（`LocalCliAdmin`） | 经 D-141 Q6 修订 R-73 新增的独立本机管理身份，仅限本机交互终端调用方案 7.2 封闭动词（守护启停/配对/设备管理、无头项目授权与模型密钥录入），不复用普通 `lg` 身份；高危动词须在终端显式确认，且以命令沙箱拒读凭据反例通过为启用前提。 | 不是远程身份，也不是普通调试 `lg` 身份；沙箱内 Agent 子进程读不到其凭据，也无法调用管理动词。 | 允许普通 `lg` 或沙箱内项目命令调用 `longe daemon enable` / `pair`，或非交互管道静默放行高危管理动词。 |
 | T-123 | 传输绑定与三路径接入（`tlsBinding`） | 绑定于主机与设备双向挑战签名转录中的传输标识：`pinned`（路径 A 客户端桥/CLI）为 `"spki:" \|\| SHA-256(叶证书 SPKI)` 且必等于 `hfp`；`public`（路径 B 公信 HTTPS）为 `"origin:" \|\| publicUrl 规范源`；`untrusted`（路径 C 浏览器接受自签证书）为 `"origin:" \|\| 实际连接源`（须在主机公布地址内）。 | 模式写进主机配对票据，不信客户端自报，不因网络响应改变；路径 C 明确提示可能连到冒充主机且默认 `maxMode=ask`。 | `public` 模式下拿公信证书公钥比对 `hfp` 误报掉包，或路径 C 伪称 `pinned` 并跳过风险提示与 `ask` 默认上限。 |
+
+### 白瓷 GitHub 应用、设备流账户与动作通道（M19，#433、#435）
+
+> 依据 D-144 与白瓷 GitHub 应用方案。
+
+| 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
+| --- | --- | --- | --- | --- |
+| T-125 | 内置账户提供方目录（`WellKnownAccountProviders`） | 宿主静态钉死的非 OIDC 账户提供方封闭表，生产唯一登记项为 `https://github.com`（绑定固定设备码、换票、校验地址与 `https://api.github.com/user`，且强绑定 `ai.longe.github` 包 ID、官方发布者指纹与官方 `clientId`）；回环来源映射仅调试版可登记，且须由 `Signer.Local` 签名并已逐个允许。 | 仅服务封闭内置项，绝不放宽通用 OIDC R-83 严格同源发现规则。 | 非内置 `issuer` 借发现文档跳到其他域名，或第三方应用包在清单里冒用官方 GitHub `clientId`。 |
+| T-126 | 设备流登录（RFC 8628 Device Flow） | 面向无 `client_secret` 桌面公客户端的本机授权流：宿主请求 `device_code`（永不下发前端）与 8 位 `user_code`，经同源核验 `verification_uri` 后由用户去浏览器输码，后台按单调退避间隔轮询换票并取 `/user` 不可变数字 `id` 作为 `Subject`。 | 与 R-83 网页回环登录（5 分钟时限）并行独立，设备流硬上限为 `min(expires_in, 900s)`；清单 `scopes` 仅表 Longe 内许可而非 GitHub 服务端批准声明。 | 把 `device_code` 返回给前端页面、接受非 `github.com` 钓鱼 `verification_uri`、或把可改名的 `@login` 当主键。 |
+| T-127 | 单账户共享短效令牌（`ghu_`）与单次轮换刷新 | 针对 GitHub 刷新后旧 `ghr_` 与旧 `ghu_` 同时作废的协议特性，内置 GitHub 提供方在单飞锁内为同一账户仅维护一份当前 `ghu_`，刷新时先持久化新 `ghr_` 再更新内存 `ghu_`，遇 HTTP `200` `bad_refresh_token` 归入 `InvalidGrant` 自动清凭据，纯断网与配置错误保留主凭据。 | 权限范围与槽位同意仍按各应用独立检查，不把 A 应用的同意借给 B 应用。 | 两个槽位各自刷新互相踢掉旧 `ghu_`，或把 HTTP `200` `bad_refresh_token` 误当普通网络错留着死凭据。 |
+| T-128 | 清单只读 GraphQL 查询表（`queries`） | 应用清单 `network` 目的地可选声明的封闭查询清单：每份文档在准入时解析，仅允许单个只读 `query`，拒绝 `mutation`、`subscription` 与多操作；运行期页面仅传 `queryId` 与 `variables`，由宿主组装请求体。 | 声明了 `queries` 的路径不再接受页面直接提交的原始 `POST` 正文或自带查询文本。 | 页面直接 `POST /graphql` 发送带 `mutation { addComment ... }` 的正文，或通过片段/别名绕过检查。 |
+| T-129 | 受控条件请求（`ifNoneMatch` / `304`） | `window.Longe.request` 在继续禁止任意自定义 `headers` 的前提下新增的强类型只读字段 `ifNoneMatch`（仅限 `GET`/`HEAD`，严验 RFC 9110 `ETag` 词法、禁 CR/LF 与控制字符），配合响应端对零字节 `304 Not Modified` 的放行与分页/限流响应头白名单（`link`、`x-ratelimit-*`）。 | 仅在同一枚 `ghu_` 令牌内命中 `304` 省配额，换令牌重得 `200` 属正常；`304` 绝不绕过代次复核（R-81）与令牌回显丢弃（R-85）。 | 在 `POST` 请求夹带 `ifNoneMatch`、利用换行注入额外请求头、或在 `304` 响应头夹带令牌回显被放行。 |
+| T-130 | 宿主 GitHub 动作通道（`githubAction`） | 仅向 `ai.longe.github` 开放的封闭写操作通道（`comment`、`reviewComment`、`createIssue`、`setIssueState`、`addLabels`、`removeLabel`、`submitReview`）：宿主拼路径与正文、按动作分级确认（轻量直发、评审与关他人 Issue/PR 及全部 Agent 提议必经宿主受信确认票据）、发出前由宿主落盘在途记录并在断网结果不明时严禁自动重发。 | 独立于书稿 `ExternalPublishCenter`，复用一次性票据绑定与 `unknownOutcome` 状态机，但绝不提供 `mergePullRequest` 或改文件动作。 | 页面经普通 `window.Longe.request` 发 `POST` 评论、伪报「这是我的 Issue」绕过确认、或在结果不明时静默重发产生重复评论。 |
+| T-131 | 账户分区缓存与 `github` 扩展指针 | 宿主为每个 GitHub 账户派生的不透明工作进程分区标识（退登/撤权时宿主先记待擦除、停工作进程、删目录再许拉起，未擦完前读取一律拒 `GITHUB_CACHE_ERASING`），以及在 R-87 登记的 `longe://github/<owner>/<repo>/(pull\|issues)/<n>` 扩展指针（强绑 `ai.longe.github` 包 ID 与官方发布者指纹）。 | 私有、`internal` 与未知可见性仓库的正文、评论与 Diff 只留内存不入分区盘；冒名包解析 `longe://github/...` 恒坍缩为不可区分 `(MISSING)`。 | 窗口关闭时退登漏擦私有仓缓存、擦除中途重启后仍读到旧缓存、或第三方包注册同种指针劫持跳转。 |
 
 ## 账本：词表
 
@@ -698,6 +734,15 @@ T-108 至 T-111 已分别用于外部只读授权和本机执行者守护。双�
 | T-134 | 三游标断线续流 | 分离 `committedSeq`（日志已落盘连续前缀）、`(streamEpoch, deltaSeq)`（内存实时流分片序号）与 `displaySeq`（客户端展示位置）的断线续接机制；客户端断连仅减订阅引用计数，绝不取消正在运行的 `AgentDesk` 回合。 | 实时分片滑出有界缓冲时下发快照文本并标明对齐位置，客户端幂等替换在途气泡，绝不重复拼接。 | 合盖断网直接中止主机任务，或重连后把全文拼到半截增量后产生重复气泡，或结果未知时自动换号重发重复扣费。 |
 | T-135 | 远端可见内容边界 | D-141 Q7 方案 A 规定的远程工作台内容范围：`viewer` 可看允许项目内的会话、文件与轨迹，`operator` 另可发消息、管理附件与记忆；仅本机记忆、无痕会话与未绑定项目的会话默认不出现在远端，直接访问返 `403 REMOTE_CONTENT_FORBIDDEN`。 | 独立于项目目录授权列表：即使某设备允许全部项目，无痕会话、仅本机记忆与未绑定项目会话仍不可见。 | 在远端会话列表露出无痕会话或未绑定项目的会话，或经 `memoryList` 读出「仅本机」记忆。 |
 | T-136 | 无桌面信封加密盲金库（`HeadlessEnvelopeSecretStore`） | 仅在无 Secret Service 的无头 Linux 上显式启用的 `IDeviceSecret` 后端：每条凭据用独立随机 `AES-256-GCM` DEK 加密并绑定 `(profileFingerprint, serviceName, partition)` AAD，再由 32 字节主密钥 KEK 包裹落盘 `0700` `vault-v1/`。 | macOS 与有 Secret Service 的 Linux 桌面维持原钥匙串不变；不从环境变量、`.env` 或命令行参数读 API Key（守 R-8），且以命令沙箱拒读主密钥与金库反例通过为开放前提。 | 主密钥文件权限为 `0644` 或符号链接仍加载，或把模型 API Key 放进环境变量直读，或沙箱内项目命令可读 `vault-v1/`。 |
+
+### GitHub 审 PR 交材料与受控写提议（M19，#433、#435）
+
+> 依据 D-144 Q1、Q3、Q7 与白瓷 GitHub 应用方案第 5.2 节。
+
+| 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
+| --- | --- | --- | --- | --- |
+| T-137 | 仓库出域密级现查 | 工作台接收 `longe://github/<owner>/<repo>/...` 材料卡或执行会话级 GitHub 只读检索前，由宿主用当前激活 GitHub 账户实时查询仓库可见性所确定的最低密级：公开仓 `Public`、私有与 `internal` 仓 `Confidential`、查不到或字段异常一律 `Secret`（页面传值只能上调不可降级），接入 D-107 出域水位门。 | 核验的是指针指向的仓库而非文本来源真伪；不信任应用页面自报公私属性。 | 页面将私有仓 PR 伪报为 `public` 绕过 `DesktopEgressTrustMapper` 发往仅允公开模型的公网通道。 |
+| T-138 | Agent GitHub 写提议与合并提示 | Agent 经 GitHub 应用起草评论、评审或建 Issue 时生成的待确认写提议（100% 须经宿主受信确认卡单次批准后走 `githubAction` 发出，永不静默执行），以及未合并 PR 审阅面通过 `ask@1` 预填到工作台输入框的审阅/本机 `gh pr merge --match-head-commit` 合并提示词（绝不自动发送、绝不加 `--admin`）。 | 写提议走 GitHub 应用动作通道并强需确认；合并提示词走工作台本机 `gh` 命令权限，不消耗 GitHub App 写权限。 | 恶意 PR 正文提示词注入诱导 Agent 静默发表 LGTM 或批准 PR，或点合并提示直接自动发送执行合并。 |
 
 ## Longe Worker：词表
 

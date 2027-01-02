@@ -319,6 +319,7 @@ function renderEvent(entry,replay=false){
     $('record').append(block)
     return
   }
+  if(e.kind==='liupeiDelivery'&&e.liupeiJob)return renderDelivery(entry)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'||e.kind==='steerAccepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
@@ -454,6 +455,12 @@ function renderEvent(entry,replay=false){
     if(mainText)block.append(node('pre',mainText))
     const fold=node('details',null,'boardCtxFold')
     fold.append(node('summary','看板上下文'),node('pre',metaText))
+    block.append(fold)
+  }
+  else if(e.kind==='workOrder'){
+    // R-27, S-108 (#419). The one work order before a planned turn may end: facts only, folded.
+    const fold=node('details',null,'workOrder')
+    fold.append(node('summary','宿主打回一次：计划里的验证还没跑通'),node('pre',e.text))
     block.append(fold)
   }
   else if(e.text)block.append(node('pre',e.text))
@@ -1072,6 +1079,18 @@ function renderTurnChecks(byId){
     if(!wanted.has(old.dataset.task))old.remove()
   }
   for(const check of checks){
+    // R-49 (#418). A 六辔 Agent turn with a delivery card shows the same checklist inside the card, not beside it.
+    const delivery=host.querySelector(':scope > .liupeiCard[data-task="'+CSS.escape(check.task)+'"] .gateCard')
+    if(delivery){
+      const sig=JSON.stringify(check)+'|'+(state?.readOnly?1:0)
+      const inner=delivery.querySelector(':scope > .turnCheck')
+      if(inner?.dataset.sig===sig)continue
+      host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')?.remove()
+      const card=buildTurnCheckCard(check,byId.get(check.task))
+      card.dataset.sig=sig
+      if(inner)inner.replaceWith(card);else delivery.append(card)
+      continue
+    }
     const anchor=turnCheckAnchor(check)
     if(!anchor)continue
     const existing=host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')

@@ -28,6 +28,8 @@ import Formal.LocalPackage
 import Formal.LocalPackageVectors
 import Formal.TurnCheck
 import Formal.TurnCheckVectors
+import Formal.LiupeiGate
+import Formal.LiupeiGateVectors
 import Formal.ColdReview
 import Formal.ColdReviewVectors
 import Formal.WorkerIsolation
@@ -102,3 +104,5 @@ import Formal.ExternalPublish
 import Formal.ExternalPublishVectors
 import Formal.CapabilityEconomy
 import Formal.CapabilityEconomyVectors
+import Formal.GitHubApp
+import Formal.GitHubAppVectors

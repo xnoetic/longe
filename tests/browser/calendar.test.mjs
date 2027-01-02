@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 
 // D-121, Calendar A-1..A-9. Real Chromium E2E against the real Longe Host and real Longe.Calendar.Worker:
 // - Launching Longe auto-installs bundled Calendar beside Workbench once and exposes it on Deskband.
@@ -835,7 +836,7 @@ process.exit(1)
   await page.locator('#deskband .deskTile .deskOpen').filter({ hasText: '日历' }).click()
   const frameAfter = appFrame(page)
   await frameAfter.locator('#tabVibe').waitFor({ timeout: 20000 })
-  await frameAfter.locator('#tabVibe').click()
+  await press(page, frameAfter.locator('#tabVibe'))
   await frameAfter.locator('#vibePersonList .vibePersonBtn').filter({ hasText: 'yiqi' }).filter({ hasText: 'EanCuznaivy · Yiqi' }).waitFor()
   await frameAfter.locator('#vibePersonList .vibePersonBtn').filter({ hasText: '同事A' }).filter({ hasText: 'peer-dev' }).waitFor()
 

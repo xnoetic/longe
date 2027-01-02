@@ -19,6 +19,10 @@
 - [389-shared-skill-removal.md](389-shared-skill-removal.md) — 扫描中断时共用技能可能被误删，恢复前上级目录的用途也可能改变（PR #389）
 - [013-skill-review-result.md](013-skill-review-result.md) — 审查缺少报告或改进草稿时误报完成（PR #389）
 
+### GitHub 应用
+
+- [464-github-app-review.md](464-github-app-review.md) — 应用页面能绕过确认直接写 GitHub，专项测试却全绿（PR #464 至 #468）
+
 ### 远程守护
 
 - [460-remote-daemon-gate-gaps.md](460-remote-daemon-gate-gaps.md) — 空档案窗口读取失败，本地启动验收和 AOT 对拍还没开始检查就报错（PR #460 评审时发现）
@@ -75,6 +79,7 @@
 
 ### Host / Lifecycle
 
+- [015-longe-update-missing-submodules.md](015-longe-update-missing-submodules.md) — `longe update` 拉取主干及自举切换未同步 `git submodule`，导致发布 `Longe.Host` 缺少 `vendor/suban`
 - [291-lifecycle-route.md](291-lifecycle-route.md) — 生命周期查询遗漏路由对拍与所有者鉴权（#280 / PR #291）
 
 ### Host / 应用管理

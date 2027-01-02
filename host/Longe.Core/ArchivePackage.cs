@@ -145,6 +145,8 @@ public sealed partial class VerifiedPackage
         {
             "UNSUPPORTED_DECLARATION" => new HostError(verdict.Code,400,verdict.Detail.ToArray()),
             "TERMINAL_TAKEOVER_FORBIDDEN" => new HostError(verdict.Code,409,verdict.Detail.ToArray()),
+            "ACCOUNT_PROVIDER_APP_FORBIDDEN" => new HostError(verdict.Code,403),
+            "GRAPHQL_MUTATION_FORBIDDEN" => new HostError(verdict.Code,400),
             "NETWORK_LOOPBACK_NOT_ALLOWED" => new HostError(verdict.Code,400,verdict.Detail.ToArray()),
             "INCOMPATIBLE" => new HostError(verdict.Code,400,new IncompatibleContractDetail(
                 app?.Contract,
@@ -249,7 +251,7 @@ public sealed partial class VerifiedPackage
         if (root.TryGetProperty("network", out var netElem))
         {
             if (netElem.ValueKind != JsonValueKind.Array) return null;
-            var allowedNetKeys = new HashSet<string>(["id", "origin", "paths", "methods", "requiresConfirmation", "confirmNotice"], StringComparer.Ordinal);
+            var allowedNetKeys = new HashSet<string>(["id", "origin", "paths", "methods", "requiresConfirmation", "confirmNotice", "queries"], StringComparer.Ordinal);
             var requiredNetKeys = new[] { "id", "origin", "paths", "methods" };
             var parsedNet = new List<NetworkDestination>();
             foreach (var item in netElem.EnumerateArray())
@@ -292,7 +294,27 @@ public sealed partial class VerifiedPackage
                     if (confirmNotice == null) return null;
                 }
 
-                parsedNet.Add(new NetworkDestination(id, origin, paths, methods, reqConfirm, confirmNotice));
+                // R-114. Optional manifest-pinned read-only GraphQL query table.
+                ManifestGraphQlQuery[]? queries = null;
+                if (item.TryGetProperty("queries", out var qElem) && qElem.ValueKind != JsonValueKind.Null)
+                {
+                    if (qElem.ValueKind != JsonValueKind.Array) return null;
+                    var parsedQueries = new List<ManifestGraphQlQuery>();
+                    foreach (var qObj in qElem.EnumerateArray())
+                    {
+                        if (qObj.ValueKind != JsonValueKind.Object) return null;
+                        var qKeys = qObj.EnumerateObject().Select(p => p.Name).ToArray();
+                        if (qKeys.Length != 2 || !qKeys.OrderBy(k => k, StringComparer.Ordinal)
+                                .SequenceEqual(["document", "id"], StringComparer.Ordinal)) return null;
+                        var qId = qObj.GetProperty("id") is { ValueKind: JsonValueKind.String } idv ? idv.GetString() : null;
+                        var qDoc = qObj.GetProperty("document") is { ValueKind: JsonValueKind.String } docv ? docv.GetString() : null;
+                        if (qId == null || qDoc == null) return null;
+                        parsedQueries.Add(new ManifestGraphQlQuery(qId, qDoc));
+                    }
+                    queries = parsedQueries.ToArray();
+                }
+
+                parsedNet.Add(new NetworkDestination(id, origin, paths, methods, reqConfirm, confirmNotice, queries));
             }
             network = parsedNet.ToArray();
         }
@@ -390,6 +412,7 @@ public sealed partial class VerifiedPackage
             return new Examined(new PackageFacts(true,Signer.Unknown,declarations,outdated,fields,contract,
                     app?.Capabilities ?? [],app?.Experimental ?? [])
                 {
+                    PackageId=app?.PackageId ?? "",
                     Provides=(app?.Provides ?? []).Select(x => x.Interface).ToArray(),
                     Consumes=(app?.Consumes ?? []).Select(x => x.Interface).ToArray(),
                     Supersedes=app?.Supersedes ?? [],

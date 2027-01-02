@@ -165,6 +165,12 @@ def unit():
         raise ValueError("Missing M15 #339 Part 1 Shiye manuscript container & provenance cases")
     if sum(name.startswith("Longe.Host.Tests.NoteCaptureTests.A5") for name in names) < 2:
         raise ValueError("Missing M15 #337 highlights auto-capture & separate lane cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubDeviceFlowAndNetworkTests.") for name in names) < 2:
+        raise ValueError("Missing M19 #437/#438 GitHub Device Flow & read-only GraphQL cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubAppAndActionsTests.") for name in names) < 2:
+        raise ValueError("Missing M19 #439/#440 GitHub worker cache & closed action channel cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubEcosystemTests.") for name in names) < 3:
+        raise ValueError("Missing M19 #441 GitHub calendar dual-source & workbench watermark cases")
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
             "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs), "bundled": len(bundled)}
@@ -322,10 +328,12 @@ def formal():
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
                                 ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
+                                ("github-app-vectors.json", "GitHubAppFormalVectorTests", 103),
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
-                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208)):
+                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208),
+                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 2836)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -339,7 +347,7 @@ def formal():
     turn_check = (ROOT / "formal/vectors/turn-check-vectors.json").read_bytes()
     turn_check_cases = json.loads(turn_check)["vectors"]
     turn_check_runs = [r.attrib["testName"] for r in cases if "TurnCheckFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(turn_check_cases) != 182 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
+    if len(turn_check_cases) != 950 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
         raise ValueError("Incomplete or duplicate turn-check replay")
     cold_review = (ROOT / "formal/vectors/cold-review-vectors.json").read_bytes()
     cold_review_cases = json.loads(cold_review)["vectors"]
@@ -858,6 +866,16 @@ def browser():
     run(["python3","-B","build/check-results.py","workbench-modules.xml"])
     if len(list(ET.parse(output("workbench-modules.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing M5 replaceable workbench modules browser check")
+    # M19 #435..#443 (D-144, Host R-112..R-116, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
+    # 12 malicious payload classes, dual-theme x 3-width zero horizontal overflow, and deterministic loopback fake GitHub E2E.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "github.xml"),"tests/browser/github.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","github.xml"])
+    if len(list(ET.parse(output("github.xml")).iter("testcase"))) < 3:
+        raise ValueError("Missing M19 GitHub malicious payload, visual layout, or loopback E2E browser checks")
+    for image in ("github-light-1440", "github-dark-1440", "github-light-390"):
+        output(image + ".png")
 
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",

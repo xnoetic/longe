@@ -163,7 +163,7 @@ public sealed partial class CenterScenarios
         {
             (true, "sessions@1", "resolveReference"),
             (false, "sessions@1", "list create snapshot draft attach detach attachment erase lookup search organize organization fork reference"),
-            (false, "agent@1", "submit steer void stop answer output compress reconcile skills reattach materialCard resourceState resourceWriteState noteReferences coldReviewStop attributeDeviation triageColdReview memoryList memorySave memoryDelete memoryMaintain taskBoard leadState legionState"),
+            (false, "agent@1", "submit steer void stop answer output compress reconcile skills reattach materialCard resourceState resourceWriteState noteReferences coldReviewStop attributeDeviation triageColdReview memoryList memorySave memoryDelete memoryMaintain taskBoard leadState legionState liupeiJob"),
             (false, "materials@1", "files find"),
             (true, "agent@1", "review decide access coldReviewPreview coldReviewStart background stopBackground hostVerifyPreview hostVerify normsCheckupPreview normsCheckupStart resourceProviders resourceContainers resourceGrant resourceRevoke resourceStatus resourceWriteProviders resourceWriteContainers resourceWriteGrant resourceWriteRevoke resourceWriteStatus resourceWriteCard resourceWriteDecide resourceWriteReconcile taskBoardAuth leadConfigure leadDispatch leadStop legionScan legionConfirm legionVerify legionAdopt"),
             (true, "materials@1", "select grant revoke picker practice project folder worktreePreview worktreeChoice material artifact preview"),
