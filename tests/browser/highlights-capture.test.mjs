@@ -399,6 +399,8 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   await dxFrame5.locator('#backfillConfirmBtn').click()
   await dxFrame5.locator('#backfillBanner').waitFor({ state: 'hidden' })
   await waitForCondition(() => getBookHighlights(profileDir, '山林考略').length === 4, 'backfilled post-revoke highlight')
+  // Shiye has it. The reader still has to hear so, or the highlight stays in its queue and is counted below.
+  await dxFrame5.locator('#syncStatus', { hasText: '已接拾页 · 划线与想法自动写入拾页' }).waitFor()
 
   // 7. A-60: Disable Shiye -> add 3 highlights while disabled -> re-enable Shiye -> all 3 arrive in order with NO duplicates!
   async function setShiyeAction(action) {
