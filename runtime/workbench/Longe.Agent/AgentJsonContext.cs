@@ -776,6 +776,21 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ManuscriptTypesetArgs))]
 [JsonSerializable(typeof(ManuscriptTypesetToolSuccess))]
 [JsonSerializable(typeof(ManuscriptTypesetToolFailure))]
+// #232 / #233. Lead 5-tool contracts, dependency/rework invalidation & Legion version-bound lanes.
+[JsonSerializable(typeof(DependencyVerdict))]
+[JsonSerializable(typeof(LeadFollowUpResult))]
+[JsonSerializable(typeof(LeadDecomposeSubtask))]
+[JsonSerializable(typeof(LeadDecomposeArgs))]
+[JsonSerializable(typeof(LeadDispatchToolArgs))]
+[JsonSerializable(typeof(LeadReadChildStatusArgs))]
+[JsonSerializable(typeof(LeadFollowUpToolArgs))]
+[JsonSerializable(typeof(LeadSummarizeToolArgs))]
+[JsonSerializable(typeof(LeadToolDecomposeResult))]
+[JsonSerializable(typeof(LeadToolDispatchResult))]
+[JsonSerializable(typeof(LeadToolStatusResult))]
+[JsonSerializable(typeof(LeadToolFollowUpResult))]
+[JsonSerializable(typeof(LeadToolSummarizeResult))]
+[JsonSerializable(typeof(LegionFormationLane))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
     private static AgentJsonContext? strictInstance;

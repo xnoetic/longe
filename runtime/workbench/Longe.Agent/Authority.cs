@@ -884,6 +884,7 @@ public sealed partial class AgentDesk
     {
         if (!active.TryGetValue(input.Session,out var job) || job.Id!=input.Task) throw new DeskError("STALE");
         Cancel(job,"USER_STOP");
+        StopLeadWithTurnLocked(job.Session);
         return new PhaseView(job.Session.Phase);
     }
 
