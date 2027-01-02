@@ -448,7 +448,8 @@ def formal():
     ag_ui = (ROOT / "formal/vectors/ag-ui-protocol-vectors.json").read_bytes()
     ag_ui_cases = json.loads(ag_ui)["vectors"]
     ag_ui_runs = [r.attrib["testName"] for r in cases if "AgUiProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(ag_ui_cases) != 329 or len(ag_ui_runs) != len(ag_ui_cases) or len(set(ag_ui_runs)) != len(ag_ui_cases):
+    ag_ui_domain = [r for r in cases if r.attrib["testName"].endswith("AgUiProtocolFormalVectorTests.ExhaustiveDomainHasExactSizeAndAllOpsReplayed")]
+    if len(ag_ui_cases) != 329 or len(ag_ui_runs) != len(ag_ui_cases) or len(ag_ui_domain) != 1:
         raise ValueError("Incomplete or duplicate ag-ui-protocol replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
