@@ -132,7 +132,7 @@ export async function install(own,name,heading,page = own.page) {
   await row(page,heading).getByText('运行中').waitFor()
 }
 export async function manage(page) {
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#list').waitFor()
 }
 export async function visit(page,name) {

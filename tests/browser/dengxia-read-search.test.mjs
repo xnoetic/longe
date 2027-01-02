@@ -380,7 +380,9 @@ async function runReader(t, ask) {
     await tab.locator(`#list article[data-key="${mainKey || readerKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
     if (mainKey) {
       await tab.locator('#toggleSide').click()
-      await tab.locator('#sideChoices').getByRole('button',{name:'选择灯下并排打开'}).click()
+      if (await tab.locator('.uiMenu:popover-open').isVisible().catch(() => false)) {
+        await tab.locator('.uiMenu:popover-open').getByRole('menuitem',{name:'灯下',exact:true}).click()
+      }
     }
     const rf = tab.frameLocator('#surface .appPane[aria-label="灯下"] iframe')
     await rf.locator('#fragment', { hasText: 'SHANLIN-JIA-V1' }).waitFor()
@@ -1023,7 +1025,7 @@ async function runReader(t, ask) {
 
   const stBeforeDisable = await trusted(page, '/api/state')
   const rBefore = stBeforeDisable.applications.find(a => a.key === readerKey)
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.getByRole('button', { name: '管理灯下', exact: true }).click()
   await modal.waitFor()
   await modal.getByRole('button', { name: '停用', exact: true }).click()

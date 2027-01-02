@@ -82,12 +82,15 @@ async function currentVersion(){
   await fresh()
   return state.seq
 }
+// True once the change is on record. A change belongs to the conversation it was asked for, never to one opened meanwhile.
 async function editSession(action,fields={}){
   if(spacePaused())throw Error('STORAGE_PAUSED')
+  const own=session
   const expected=await currentVersion()
-  if(expected==null||state.readOnly)return
+  if(expected==null||own&&session!==own||state.readOnly)return false
   await call('organize',{session,expected,action,...fields})
   await fresh();await list()
+  return true
 }
 // R-12, D-33, D-106. One unsent conversation per (workspace, agent, pendingGroupId) is enough.
 // Different groups and standalone sessions never share or bleed unsent drafts.
@@ -676,7 +679,8 @@ async function archiveGroupDialog(groupId){
     catch(e){if(e?.message==='BUSY'&&showBusy())return;throw e}
     const versions=new Map(payloadMembers.map(m=>[m.session,m.expected+1]))
     const archived=res.archived||[],failed=res.failed||[],remaining=res.remaining||[]
-    if(session&&archived.includes(session))await resumeWork()
+    // D-33. saveOrg has just read the list. Reading it again would leave time for a click that this would then undo.
+    if(session&&archived.includes(session))await resumeWork(directory)
     else if(session)await fresh()
     if(failed.length||res.stopped||remaining.length){
       const reason=msg(res.stopped||failed[0]?.code||'STORAGE')

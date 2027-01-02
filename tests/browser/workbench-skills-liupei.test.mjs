@@ -16,6 +16,7 @@ import {
   openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
+import { until } from './apps-harness.mjs'
 import { weekly } from '../../tools/lg/skills.mjs'
 
 // M3 S-20/S-21, D-40. New-session skills recommendations + / grouped palette + one-shot chip.
@@ -171,6 +172,68 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   await button(desk,'查看计划').waitFor()
   assert.equal(existsSync(target),false)
   assert.deepEqual([...errors,...outside],[])
+})
+
+// D-40, R-16. The choice of an executor is written in several steps. What is typed on the way must neither undo it nor
+// stay behind unsaved, also when it is typed into another conversation.
+test('S-33 / typing while the executor is being saved keeps both the choice and every draft',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  const input=desk.locator('#input'),rail=page.locator('#projects')
+  const drafts=[]
+  page.on('response',async r=>{
+    if(new URL(r.url()).pathname!=='/api/service'||!r.ok())return
+    const {operation,input:sent}=r.request().postDataJSON()
+    if(operation==='draft')drafts.push(sent)
+  })
+  const pickAgent=async()=>{
+    await desk.locator('#agent').click()
+    await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  }
+  await say(page,'甲的交接安排')
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await say(page,'乙的核对清单')
+  const first=rail.locator('.sessionRow').filter({hasText:'甲的交接安排'}).locator('.session')
+  const second=rail.locator('.sessionRow').filter({hasText:'乙的核对清单'}).locator('.session')
+  const [a,b]=[await first.getAttribute('data-session'),await second.getAttribute('data-session')]
+  const agentOf=id=>desk.locator('body').evaluate(async(_,id)=>{
+    const s=await window.Longe.service('snapshot',{session:id,after:0})
+    return s.executor||s.agent
+  },id)
+
+  // Words typed while the draft from before the choice is still on its way to disk.
+  const saving=await hold(page,'service',r=>r.operation==='draft')
+  await input.fill('先写半句')
+  await pickAgent()
+  await saving.held
+  await input.fill('先写半句，再补半句')
+  saving.release()
+  await until(async()=>await agentOf(b)==='liupei','the executor on record')
+  await until(()=>drafts.some(d=>d.session===b&&d.text==='先写半句，再补半句'),'the rest of the draft')
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  assert.equal(await input.inputValue(),'先写半句，再补半句')
+
+  // The owner moves on while the choice for the first conversation is still being written.
+  await first.click()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  await desk.locator('#agent:enabled').waitFor()
+  const switching=await hold(page,'service',r=>r.operation==='organize'&&r.input.action==='agent')
+  await pickAgent()
+  await switching.held
+  await second.click()
+  await desk.locator('#title').filter({hasText:'乙的核对清单'}).waitFor({state:'attached'})
+  await desk.locator('#input:not([readonly])').waitFor()
+  await input.fill('在另一段会话里接着写')
+  await page.waitForTimeout(450)
+  switching.release()
+  await until(()=>drafts.some(d=>d.session===b&&d.text==='在另一段会话里接着写'),'the draft of the other conversation')
+  assert.equal(await agentOf(a),'liupei')
+  assert.equal(await input.inputValue(),'在另一段会话里接着写')
+  assert.deepEqual([errors,outside],[[],[]])
 })
 
 // F-9, R-18 to R-20, D-38, D-40. Agent selector switches to 六辔 Agent (LiuPei Agent): free dialogue
@@ -525,7 +588,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   await answers.nth(2).waitFor()
   assert.ok(model.bodies.some(b=>instructions(b).includes('每节只写四句')))
   await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.1'}).waitFor()
-  await management.locator('#openApps').click()
+  await management.locator('#barBrand').click()
   const manageLibrary=row(management,'技能库')
   const modal=management.locator('#modal')
   const draft='草稿不丢 📝  本周继续'

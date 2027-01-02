@@ -580,6 +580,37 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   await desk.locator('#toast button').filter({ hasText: '撤销' }).click()
   await page.locator('#projects .sessionGroupHead').filter({ hasText: '协作组' }).waitFor()
 
+  // D-27. Once the rail has dropped the group, 新会话 counts. Choosing where to go next must not overrule it.
+  await sgHead.locator('.sgToggle[aria-expanded=false]').click()
+  await page.locator(`#projects .session[data-session="${sidA}"]`).click()
+  await desk.locator('#groupBar').waitFor()
+  await desk.locator('#input:not([readonly])').waitFor()
+  await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
+  await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
+  await orgDlg.waitFor()
+  // The list read after the one that drops the group answers late, with what it read before the click.
+  let lists = -1
+  const slowly = async route => {
+    const { operation, input } = route.request().postDataJSON()
+    if (operation === 'organization' && input.action === 'archiveGroup') lists = 0
+    if (lists < 0 || operation !== 'list' || ++lists !== 2) return route.fallback()
+    const response = await route.fetch()
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    await route.fulfill({ response })
+  }
+  await page.route(url => url.pathname === '/api/service', slowly)
+  await button(orgDlg, '归档整组').click()
+  await page.locator(`#projects .session[data-session="${sidA}"]`).waitFor({ state: 'hidden' })
+  await page.locator('#newSession').click()
+  await page.locator('#projects .blankSession[aria-current=page]').waitFor()
+  await desk.locator('#toast').filter({ hasText: '已归档整组' }).waitFor()
+  await page.waitForTimeout(3000)
+  assert.equal(await page.locator('#projects .blankSession[aria-current=page]').count(), 1)
+  assert.equal(await desk.locator('#input').inputValue(), '')
+  await page.unrouteAll({ behavior: 'wait' })
+  await desk.locator('#toast button').filter({ hasText: '撤销' }).click()
+  await page.locator('#projects .sessionGroupHead').filter({ hasText: '协作组' }).waitFor()
+
   // 5. Concurrent two-window STALE check (two tabs reading same orgRevision; 2nd write gets STALE)
   const page2 = await secondWindow(host, page)
   const desk2 = app(page2)

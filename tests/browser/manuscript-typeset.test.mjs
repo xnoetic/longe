@@ -383,7 +383,7 @@ test('M15-11 (#339 Part 2) / Manuscript typeset, sanitized preview, bundled 灯�
   //    run Agent turn -> 3 diff cards -> user accepts -> Agent auto re-typesets & passes with 0 issues!
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   const desk = appFrame(page)

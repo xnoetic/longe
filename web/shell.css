@@ -85,18 +85,18 @@ code { padding:8px 12px;border-radius:6px;background:var(--soft) }
   grid-template-rows:var(--bar) auto minmax(0,1fr) var(--side-head) var(--side-height);
 }
 #page,#surface { display:contents }
-#rail,#workbar,#sideHead,#sideChoices,#desk,.appPane,#messages { min-width:0;min-height:0 }
+#rail,#workbar,#sideHead,#desk,.appPane,#messages { min-width:0;min-height:0 }
 #workbar,#messages,#desk,#leaveFocus,.appPane[data-slot=main] { grid-column:main }
 #workbar,#sideHead,#leaveFocus { grid-row:1 }
 #messages { grid-row:2;max-height:36dvh;overflow:auto;overscroll-behavior:contain }
 #desk,.appPane[data-slot=main] { grid-row:3 }
-#sideHead,#sideChoices,.appPane[data-slot=side] { grid-column:side }
-#sideChoices,.appPane[data-slot=side] { grid-row:2/4 }
-.stack #sideHead,.stack #sideChoices,.stack .appPane[data-slot=side] { grid-column:main }
+#sideHead,.appPane[data-slot=side] { grid-column:side }
+.appPane[data-slot=side] { grid-row:2/4 }
+.stack #sideHead,.stack .appPane[data-slot=side] { grid-column:main }
 .stack #sideHead { grid-row:4 }
-.stack #sideChoices,.stack .appPane[data-slot=side] { grid-row:5 }
+.stack .appPane[data-slot=side] { grid-row:5 }
 .stack.show-side #messages { max-height:16dvh }
-.focus#layout :is(#sideHead,#sideChoices,.appPane[data-slot=side]) { display:none }
+.focus#layout :is(#sideHead,.appPane[data-slot=side]) { display:none }
 #leaveFocus { justify-self:end;margin-right:8px;padding:0 12px;font-size:var(--text-xs);color:var(--muted) }
 #leaveFocus svg { width:17px;height:17px }
 #desk { overflow:auto;container-type:inline-size;overscroll-behavior:contain }
@@ -246,8 +246,6 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
   #rail #projects .blankSession { gap:3px }
   #rail #projects .navBatch button { padding-inline:3px }
 }
-#openApps { color:var(--muted);gap:7px;min-width:44px;padding:0 10px;font-size:var(--text-sm) }
-#openApps[aria-current=page] { background:var(--soft);color:var(--ink) }
 #retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
 #retained button { padding:0 12px }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--text-base) }
@@ -295,13 +293,32 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #workbar { container:toolbar / inline-size }
 #workbar h1,#sideTitle { min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
 #workbar h1 { margin:0 8px;font-weight:var(--weight-semibold) }
-#sideTitle { font-size:var(--text-base);flex:1;gap:8px;margin-left:4px }
-#sideHead { gap:0 }
-#promote,#pickSide { color:var(--muted);font-size:var(--text-xs);min-width:44px;padding:0 8px;flex:none }
+#sideTitle { font-size:var(--text-base);flex:1;gap:8px;margin-left:0 }
+#sideHead { padding:0 10px 0 12px;gap:6px;container:side-header / inline-size }
+#sideTitle:focus-visible { outline:2px solid var(--focus);outline-offset:-2px;border-radius:var(--r) }
+.sideActions { display:flex;align-items:center;gap:0;flex:none }
+#promote,#pickSide { color:var(--muted);font-size:var(--text-xs);min-width:44px;padding:0 8px;gap:3px;flex:none }
+/* Keep short names legible at the 304px pane minimum without shrinking the exit button. */
+@container side-header (max-width:320px) {
+  #sideTitle { gap:4px }
+  #sideHead #sideTitle .glyph { width:20px;height:20px;border-radius:5px }
+  #promote,#pickSide { padding-inline:4px }
+}
+#pickSide[aria-expanded=true] { color:var(--ink);background:var(--soft) }
 .utility { margin-left:auto;gap:0;flex:none }
-/* Only collapsed panels need an opening control in the main toolbar. */
-#toggleSide[aria-expanded=true] { display:none }
+/* D-124. Keep the split-view toggle persistent and clearly highlighted when active. */
+#toggleSide[aria-pressed=true] { color:var(--red);background:var(--rose) }
+#toggleSide[aria-expanded=true],
 #arrange[aria-expanded=true] { color:var(--ink);background:var(--soft) }
+@keyframes sideFocusPulse {
+  from { background-color:var(--rose) }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #sideHead.sidePulse { animation:sideFocusPulse .24s var(--ease-standard) }
+}
+@media(prefers-reduced-motion:reduce) {
+  #sideHead.sidePulse #sideTitle { color:var(--red) }
+}
 #opened,.place,.placeName { display:flex;align-items:center;gap:4px;min-width:0 }
 #opened { overflow:hidden;flex:1 }
 #opened .place { flex:0 0 auto;max-width:min(200px,100%) }
@@ -326,13 +343,8 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
   #workbar h1 { flex:1;margin:0 2px;font-size:var(--text-md) }
 }
 @container toolbar (max-width:355px) {
-  #workbar #openApps span { display:none }
   #workbar h1 { font-size:var(--text-base) }
 }
-#sideChoices { padding:20px 16px;overflow:auto }
-#sideChoices p { padding:0 8px 12px }
-#sideChoices .appLink { gap:12px;min-height:52px }
-#sideChoices .secondary { margin:12px 8px }
 
 #library { max-width:1280px;margin-inline:auto;padding:24px var(--pad) 48px }
 #library:has(#empty:not([hidden])) { min-height:100%;display:flex;flex-direction:column;padding-block:20px }
@@ -670,10 +682,9 @@ footer:empty { display:none }
 @media(max-width:759px) {
   #layout { --nav-width:0px !important;--side-width:0px !important }
   #layout:not(.drawer) #rail,#navGrip { display:none }
-  #layout:not(.stack) :is(#sideGrip,#sideHead,#sideChoices,.appPane[data-slot=side]) { display:none }
+  #layout:not(.stack) :is(#sideGrip,#sideHead,.appPane[data-slot=side]) { display:none }
   #workbar,#sideHead { padding:0 8px;gap:0 }
   #messages>div,#messages>section { margin:8px 12px 0 }
-  #sideChoices { padding:12px }
   dialog { padding:20px }
   dl { gap:12px }
 }
@@ -685,12 +696,13 @@ footer:empty { display:none }
   button { transition:background-color .12s var(--ease-standard),color .12s var(--ease-standard),box-shadow .12s var(--ease-standard),border-color .12s var(--ease-standard) }
 }
 
-/* D-29 + DESIGN.md (宣纸清琉 × 一体无框). One seamless hairline top bar with a persistent Host destination. */
+/* D-29 + D-124 + DESIGN.md (宣纸清琉 × 一体无框). One seamless hairline top bar with a single Host destination. */
 .brandName { display:flex;align-items:center;gap:8px;white-space:nowrap }
 svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;fill:initial }
-#barBrand { display:none;position:relative;flex:none;font-weight:var(--weight-semibold);letter-spacing:0;font-size:var(--text-base);padding-inline:8px 14px }
+#barBrand { display:flex;position:relative;flex:none;font-weight:var(--weight-semibold);letter-spacing:0;font-size:var(--text-base);padding-inline:8px 14px }
 #barBrand::after { content:"";width:1px;height:16px;background:var(--line);position:absolute;right:0 }
-#workbar :is(#toggleNav,#toggleSide,#arrange,#openApps) svg,#rail #hideRail svg,#sideHead svg { width:16px;height:16px }
+#workbar :is(#toggleNav,#toggleSide,#arrange) svg,#rail #hideRail svg,#sideHead svg { width:16px;height:16px }
+#sideHead #pickSide svg { width:13px;height:13px }
 .utility #arrange span,.railHeading { display:none }
 #opened { gap:4px;align-self:stretch }
 #opened .place { position:relative;align-self:stretch;border-radius:0;isolation:isolate }
@@ -698,6 +710,14 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
 #opened .place:hover:not(.selected)::before { background:var(--hover) }
 #opened .place.selected { background:transparent;color:var(--ink) }
 #opened .place.selected::before { background:color-mix(in srgb,var(--card,var(--paper)) 72%,transparent);box-shadow:inset 0 1px 0 var(--glassRim,transparent) }
+#opened .place.inSide::before { box-shadow:inset 0 0 0 1px var(--line) }
+.place .sideTag {
+  display:inline-flex;align-items:center;gap:3px;flex:none;
+  padding:1px 6px;border-radius:999px;
+  font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-tight);
+  background:var(--soft);color:var(--muted)
+}
+.place .sideTag svg { width:12px;height:12px }
 #opened .place .placeName { font-size:var(--text-sm);font-weight:var(--weight-medium);min-height:44px;padding:0 0 0 10px;gap:8px;border-radius:var(--r) }
 #opened .place .placeName:hover { background:transparent }
 #opened .place .glyph {
@@ -717,11 +737,25 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
 #layout { --head:48px;--bar:48px }
 #workbar { gap:8px;position:relative;padding:0 10px }
 #workbar .utility { margin-left:auto;gap:2px }
+.barNotices { display:contents }
+/* D-124. Keep both controls and the remote-access indicator reachable when notices arrive. */
+#workbar #calendarAlert { max-width:200px }
+@media(min-width:760px) and (max-width:1023px) {
+  #workbar #calendarAlert { width:44px;padding:0 }
+  #calendarAlertText { display:none }
+}
+@media(max-width:759px) {
+  #layout:not(.focus,.detachedWindow):has(.barNotices > :not([hidden])) { --bar:92px }
+  #workbar:has(.barNotices > :not([hidden])) { padding-bottom:44px }
+  .barNotices:has(> :not([hidden])) { position:absolute;inset:auto 10px 0;display:flex;align-items:center;height:44px;gap:4px }
+  #workbar #calendarAlert { flex:0 1 auto;min-width:44px;margin:0 }
+  #workbar #remoteBadge { margin:0 0 0 auto }
+}
 #workbar :is(#opened,#barBrand) { align-self:stretch }
-#workbar #openApps { min-height:44px;height:44px;padding:0 10px;gap:6px;font-size:var(--text-sm);font-weight:var(--weight-medium) }
 /* S-19. At the narrowest bar the mark keeps its words; only the spacing around it gives way. */
 @container toolbar (max-width:355px) {
   #workbar .utility { gap:0 }
+  #workbar #showPages { padding-inline:4px;gap:4px }
   #workbar .modeBadge { margin-right:0;padding-inline:6px }
 }
 #workbar .place .icon { color:var(--muted) }
@@ -754,10 +788,9 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
   #layout:not(.stack):not(.focus) #workbar { grid-column:1/-1;grid-row:1 }
   #layout:not(.stack):not(.focus) :is(#rail,#navGrip,#sideGrip) { grid-row:2/-1 }
   #layout:not(.stack):not(.focus) #sideHead { grid-row:2/4;align-self:start;height:var(--head) }
-  #layout:not(.stack):not(.focus) :is(#sideChoices,.appPane[data-slot=side]) { grid-row:2/4;margin-top:var(--head) }
+  #layout:not(.stack):not(.focus) .appPane[data-slot=side] { grid-row:2/4;margin-top:var(--head) }
   #layout:not(.stack) #barBrand { display:flex;order:-1;margin-right:4px }
   #layout[data-nav=left] #toggleNav { order:-3 }
-  #layout[data-side=left] #toggleSide { order:-2 }
   #layout:not(.drawer) .brand .brandName { display:none }
   #layout:not(.drawer) .railHeading { display:block;font-weight:var(--weight-medium);font-size:var(--text-sm);letter-spacing:0;color:var(--muted);padding-inline:8px }
   /* The brand names the library. Its reserved spot keeps open tabs stationary. */
@@ -771,10 +804,10 @@ svg.brandMark { width:22px;height:22px;border-radius:6px;flex:none;stroke:none;f
 @media(max-width:759px) {
   #workbar { gap:0 }
   #layout { --bar:48px }
-}
-@media(max-width:480px) {
-  #workbar #openApps span { display:none }
-  #openApps { padding-inline:8px }
+  /* D-124. Keep top-left Longe icon reachable on narrow viewports without crowding the title. */
+  #barBrand { width:44px;min-width:44px;padding:0;justify-content:center;margin-right:2px }
+  #barBrand>span:not(.locationLine),#barBrand::after { display:none }
+  #workbar #barBrand .locationLine { left:10px;right:10px }
 }
 @media(max-height:520px) { #layout:not(.focus) { --bar:44px;--head:44px } }
 #layout.focus { --bar:44px }
@@ -822,7 +855,7 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
 /* The window itself is dark too, not only the workbench surface: 应用管理 opened on its own
    would otherwise show the light page behind dark text. */
 #layout.dark { background:var(--paper) }
-.withWorkbench :is(#desk,#sideHead,#sideChoices) { background:var(--paper) }
+.withWorkbench :is(#desk,#sideHead) { background:var(--paper) }
 .withWorkbench #rail { background:var(--rail) }
 .withWorkbench #rail button[aria-current=page] { color:var(--ink) }
 .withWorkbench #workbar { background:var(--paper) }
@@ -894,9 +927,9 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
         margin:0;border-radius:0;box-shadow:none
       }
       /* When both sidebars share a side, keep a crisp 2px hairline gutter centered on the drag handle. */
-      .withWorkbench:not(.focus)[data-nav=left][data-side=left] :is(#sideHead,#sideChoices,.appPane[data-slot=side]) { margin-left:2px }
+      .withWorkbench:not(.focus)[data-nav=left][data-side=left] :is(#sideHead,.appPane[data-slot=side]) { margin-left:2px }
       .withWorkbench:not(.focus)[data-nav=left][data-side=left] #navGrip { transform:translateX(calc(50% + 1px)) }
-      .withWorkbench:not(.focus)[data-nav=right][data-side=right] :is(#sideHead,#sideChoices,.appPane[data-slot=side]) { margin-right:2px }
+      .withWorkbench:not(.focus)[data-nav=right][data-side=right] :is(#sideHead,.appPane[data-slot=side]) { margin-right:2px }
       .withWorkbench:not(.focus)[data-nav=right][data-side=right] #navGrip { transform:translateX(calc(-50% - 1px)) }
       #layout.withWorkbench:not(.focus) #sideHead {
         margin-top:0;border-radius:0;border-bottom:1px solid var(--line);
@@ -906,10 +939,10 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
       #layout.withWorkbench:not(.focus)[data-side=left] #sideHead {
         box-shadow:inset -1px 0 0 var(--line),inset 0 1px 0 var(--glassRim)
       }
-      #layout.withWorkbench:not(.focus) :is(#sideChoices,.appPane[data-slot=side]) {
+      #layout.withWorkbench:not(.focus) .appPane[data-slot=side] {
         margin-block:var(--head) 0;border-radius:0;box-shadow:inset 1px 0 0 var(--line)
       }
-      #layout.withWorkbench:not(.focus)[data-side=left] :is(#sideChoices,.appPane[data-slot=side]) {
+      #layout.withWorkbench:not(.focus)[data-side=left] .appPane[data-slot=side] {
         box-shadow:inset -1px 0 0 var(--line)
       }
       .homeSurface:not(.focus):not(.stack) #horizon {
