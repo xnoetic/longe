@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M15 #338, Shiye R-3 / R-14 / R-15, Workbench R-60.
@@ -40,15 +41,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 async function createLoopbackModel(t) {
   const plan = { nextTool: null, reply: '已完成。' }
@@ -225,7 +217,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
   // Open Workbench and connect loopback mock OpenAI-compatible model.
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   const desk = appFrame(page)
@@ -432,10 +424,10 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
 
   // User edits the same note directly in the real Shiye UI BEFORE clicking Accept!
   const userEditedBody = '用户抢先保存的亲笔内容，绝不可被旧差异卡覆盖！'
-  await page.locator('#openApps').click().catch(() => {})
+  await page.locator('#barBrand').click().catch(() => {})
   const shOpenBtn = page.locator(`#list article[data-key="${shiyeKey}"]`).getByRole('button', { name: '打开', exact: true })
   if (await shOpenBtn.isVisible().catch(() => false)) await shOpenBtn.click()
-  else await page.locator('#navApps button', { hasText: '拾页笔记' }).first().click()
+  else await page.locator('#navApps button', { hasText: '笔记' }).first().click()
   const shFrame2 = appFrame(page)
   await shFrame2.locator('#noteBody').waitFor()
   // Confirm Shiye automatically refreshed to show the Agent's accepted edit & latest revision!
@@ -453,7 +445,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
   // Switch back to Workbench!
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   await desk.locator('#input').waitFor()

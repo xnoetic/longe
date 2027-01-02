@@ -16,6 +16,7 @@ import {
   openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
+import { until } from './apps-harness.mjs'
 import { weekly } from '../../tools/lg/skills.mjs'
 
 // M3 S-20/S-21, D-40. New-session skills recommendations + / grouped palette + one-shot chip.
@@ -173,6 +174,72 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   assert.deepEqual([...errors,...outside],[])
 })
 
+// D-40, R-16. The choice of an executor is written in several steps. What is typed on the way must neither undo it nor
+// stay behind unsaved, also when it is typed into another conversation.
+test('S-33 / typing while the executor is being saved keeps both the choice and every draft',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  const input=desk.locator('#input'),rail=page.locator('#projects')
+  const drafts=[]
+  page.on('response',async r=>{
+    if(new URL(r.url()).pathname!=='/api/service'||!r.ok())return
+    const {operation,input:sent}=r.request().postDataJSON()
+    if(operation==='draft')drafts.push(sent)
+  })
+  const pickAgent=async()=>{
+    await desk.locator('#agent').click()
+    await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  }
+  await say(page,'甲的交接安排')
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await say(page,'乙的核对清单')
+  const first=rail.locator('.sessionRow').filter({hasText:'甲的交接安排'}).locator('.session')
+  const second=rail.locator('.sessionRow').filter({hasText:'乙的核对清单'}).locator('.session')
+  const [a,b]=[await first.getAttribute('data-session'),await second.getAttribute('data-session')]
+  const agentOf=id=>desk.locator('body').evaluate(async(_,id)=>{
+    const s=await window.Longe.service('snapshot',{session:id,after:0})
+    return s.executor||s.agent
+  },id)
+
+  // The choice saves the draft first. Words typed during that very save leave it unsaved again, twice over.
+  const words=['先写半句','先写半句，再补半句','先写半句，再补半句，最后写完']
+  const saves=[]
+  for(const text of words.slice(0,2))saves.push(await hold(page,'service',r=>r.operation==='draft'&&r.input.text===text))
+  await input.fill(words[0])
+  await pickAgent()
+  for(const [i,save] of saves.entries()){
+    await save.held
+    await input.fill(words[i+1])
+    save.release()
+  }
+  await until(async()=>await agentOf(b)==='liupei','the executor on record')
+  await until(()=>drafts.some(d=>d.session===b&&d.text===words[2]),'the rest of the draft')
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  assert.equal(await input.inputValue(),words[2])
+
+  // The owner moves on while the choice for the first conversation is still being written.
+  await first.click()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  await desk.locator('#agent:enabled').waitFor()
+  const switching=await hold(page,'service',r=>r.operation==='organize'&&r.input.action==='agent')
+  await pickAgent()
+  await switching.held
+  await second.click()
+  await desk.locator('#title').filter({hasText:'乙的核对清单'}).waitFor({state:'attached'})
+  await desk.locator('#input:not([readonly])').waitFor()
+  await input.fill('在另一段会话里接着写')
+  await page.waitForTimeout(450)
+  switching.release()
+  await until(()=>drafts.some(d=>d.session===b&&d.text==='在另一段会话里接着写'),'the draft of the other conversation')
+  assert.equal(await agentOf(a),'liupei')
+  assert.equal(await input.inputValue(),'在另一段会话里接着写')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 // F-9, R-18 to R-20, D-38, D-40. Agent selector switches to 六辔 Agent (LiuPei Agent): free dialogue
 // without a table, deterministic kernel on an attached dependency table, and backdrop-closing termCard.
 test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only where a rule acted',
@@ -182,11 +249,25 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
   const page=await launch(),desk=await openApp(page)
   await practice(desk)
+  // D-40. A new label can be painted before the choice is saved. Typing must be safe during that gap.
+  const switching=await hold(page,'service',r=>r.operation==='organize'&&r.input.action==='agent')
   await desk.locator('#agent').click()
   await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  const message='先聊聊怎么把关系整理成依赖表'
+  const input=desk.locator('#input')
+  try{
+    await switching.held
+    await input.fill(message)
+    assert.equal(await desk.locator('#send').isDisabled(),true)
+    await input.press('Enter')
+    // Let the normal draft debounce elapse while the executor change is still in flight.
+    await page.waitForTimeout(450)
+    assert.equal(await input.inputValue(),message)
+  }finally{switching.release()}
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
   // D-40. Without a dependency table, 六辔 Agent still converses and guides table preparation.
-  await desk.locator('#input').fill('先聊聊怎么把关系整理成依赖表')
+  await desk.locator('#send:enabled').waitFor()
+  assert.equal(await input.inputValue(),message)
   assert.equal(await desk.locator('#send').isDisabled(),false)
   await desk.locator('#send').click()
   await desk.locator('#record [data-kind=answer]').first().filter({hasText:/liupei-graph/}).waitFor()
@@ -240,14 +321,15 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   assert.match(await desk.locator('#termCard').innerText(),/改完之后反过来损坏/)
   await clickBackdrop(page,desk.locator('#termCard'))
   // Trajectory shows run_liupei_harness (not read_material) with its wire schema.
-  await desk.locator('#traceTab').click()
-  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await openRightTab(page,'trace')
+  const trace=page.locator('#tracePane')
+  const toolRow=trace.locator('#evidence tr.toolRow').first()
   await toolRow.waitFor()
   assert.match(await toolRow.innerText(),/run_liupei_harness/)
   await toolRow.click()
-  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
-  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
-  await desk.locator('#chatTab').click()
+  await trace.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await trace.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await page.locator('#collapseProjectPanel').click()
   // S-34. Decided by the plain criterion: no term lights.
   const plain=await askWithTable('ordinary')
   assert.equal(await plain.getAttribute('data-route'),'ordinary')
@@ -319,14 +401,15 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   await clickBackdrop(page,desk.locator('#termCard'))
 
   // Trajectory projects run_liupei_harness with its wire schema.
-  await desk.locator('#traceTab').click()
-  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await openRightTab(page,'trace')
+  const trace=page.locator('#tracePane')
+  const toolRow=trace.locator('#evidence tr.toolRow').first()
   await toolRow.waitFor()
   assert.match(await toolRow.innerText(),/run_liupei_harness/)
   await toolRow.click()
-  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
-  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
-  await desk.locator('#chatTab').click()
+  await trace.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await trace.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await page.locator('#collapseProjectPanel').click()
 
   // S-59 & S-62: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
   const tieOn=await runHarness('contrast-tie','请比较这组对照格，选出先查项。')
@@ -436,7 +519,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   const desk=await openApp(page),owner=dialog(page),input=desk.locator('#input')
   const controls=await launch('应用管理')
   const openLibrary=async()=>{
-    await button(row(controls,'技能库'),'打开').click({timeout:30000})
+    await button(row(controls,'技能'),'打开').click({timeout:30000})
     const lib=app(controls)
     await lib.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
     await lib.locator('#sheet h2').filter({hasText:'写周报'}).waitFor()
@@ -499,7 +582,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   assert.doesNotMatch(instructions(ordinary),/按项目分节/)
   // The owner updates from a separate window. A fresh slash command must see the new revision.
   const management=await launch('应用管理')
-  await button(row(management,'技能库'),'打开').click()
+  await button(row(management,'技能'),'打开').click()
   const updated=app(management)
   await updated.locator('#rows .pick b').filter({hasText:'写周报'}).first().click()
   writeFileSync(document,weekly('1.1').replace('每节只写三句','每节只写四句'))
@@ -511,8 +594,8 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   await answers.nth(2).waitFor()
   assert.ok(model.bodies.some(b=>instructions(b).includes('每节只写四句')))
   await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.1'}).waitFor()
-  await management.locator('#openApps').click()
-  const manageLibrary=row(management,'技能库')
+  await management.locator('#barBrand').click()
+  const manageLibrary=row(management,'技能')
   const modal=management.locator('#modal')
   const draft='草稿不丢 📝  本周继续'
   const stale=async()=>{
@@ -525,14 +608,14 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   }
   await select('1.1')
   for(const action of ['停用','启用']){
-    if(action==='停用')await button(manageLibrary,'管理技能库').click()
+    if(action==='停用')await button(manageLibrary,'管理技能').click()
     await button(action==='停用'?modal:manageLibrary,action).click()
     await modal.locator('#actions .primary').click()
     await modal.waitFor({state:'hidden'})
   }
   await stale()
   await select('1.1')
-  await management.getByRole('button',{name:/^撤回，Agent 工作台用技能库/}).click()
+  await management.getByRole('button',{name:/^撤回，Agent 工作台用技能/}).click()
   await management.locator('#note').filter({hasText:'已撤回'}).waitFor()
   await stale()
   await input.fill('/')

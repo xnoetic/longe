@@ -49,14 +49,15 @@ SECURITY_HEADERS = (
 # Expected outcomes for the synthetic profile and requests below. Agreement
 # between two runtimes alone must not admit two missing or overly permissive handlers.
 POST_SAMPLES = {
-    200: ("ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
+    200: ("layout", "layout/restore", "windows/register", "windows/close",
+          "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void"),
-    400: ("developer", "developer/pack", "preview", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
+    400: ("developer", "developer/pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",
-          "calendar/memory", "calendar/reminder/resolve",
+          "calendar/memory", "calendar/reminder/resolve", "calendar/vibe/query", "calendar/vibe/open",
           "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
     401: ("session",),
     403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",
@@ -65,7 +66,7 @@ POST_SAMPLES = {
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
           "team/policy", "team/preview", "team/private", "team/quote", "team/revoke",
           "m3/transfer/preview"),
-    404: ("wiring/revoke", "usage", "call", "picker", "service", "shelf", "views",
+    404: ("layout/apps/{key}", "wiring/revoke", "usage", "call", "picker", "service", "shelf", "views",
           "views/{viewId}/attach", "views/{viewId}/close", "worker/retry",
           "network/request", "accounts/consent-preview", "accounts/connect",
           "accounts/login/{loginId}/cancel", "accounts/status"),
@@ -75,7 +76,7 @@ POST_SAMPLES = {
           *(f"m3/transfer/{step}" for step in
             ("meaning", "plan", "approve", "reject", "recompute", "verify", "revoke", "cancel"))),
 }
-MISSING_GET = ("export/{key}", "files/{key}", "history/{key}", "open/{key}",
+MISSING_GET = ("layout/apps/{key}", "export/{key}", "files/{key}", "history/{key}", "open/{key}",
                "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}")
 STALE_GET = ("m3/transfer/{transferId}",)
 EXPECTED_STATUS = {("POST", "/api/" + path): status
@@ -301,6 +302,9 @@ def norm_json(obj, route_path: str = ""):
             elif k in ("ticket", "session") and route_path in ("/api/session", "/api/ticket"):
                 require(is_key(v), "short-lived credential shape")
                 out[k] = "<KEY>"
+            elif k == "windowId" and route_path == "/api/windows/register":
+                require(isinstance(v, str) and re.fullmatch("[0-9a-f]{32}", v), "window identity")
+                out[k] = "<WINDOW>"
             elif k == "context" and route_path == "/api/team/status":
                 require(isinstance(v, str) and re.fullmatch("[0-9a-f]{48}", v), "Team generation")
                 out[k] = "<CONTEXT>"
@@ -468,6 +472,9 @@ def sample_body(path: str) -> bytes:
     bodies = {
         "/api/session": {"ticket": "0" * 64},
         "/api/storage/scan": {},
+        "/api/windows/close": {"windowId": "0" * 32},
+        "/api/layout": {"revision": 0, "entries": []},
+        "/api/layout/apps/{key}": {"revision": 0, "entries": []},
         "/api/rail/groups": {"revision": 0, "collapsedGroups": []},
         "/api/references/resolve": {"key": "f" * 64, "generation": 1, "token": "e" * 64,
                                     "session": "d" * 32, "uri": "longe://note/missing"},
@@ -512,6 +519,7 @@ def sample_body(path: str) -> bytes:
         "/api/wiring/confirm": {"user": "0" * 64, "provider": "1" * 64, "interface": "a.b.c@1", "userRevision": 0, "providerRevision": 0},
         "/api/wiring/revoke": {"user": "0" * 64, "provider": "1" * 64, "interface": "a.b.c@1", "userRevision": 0, "providerRevision": 0},
         "/api/shelf": {"id": "missing"},
+        "/api/surfaces": {"action": "invalid"},
         "/api/source/{key}": {"text": "", "name": "x", "version": "1.0.0"},
         "/api/network/loopback": {"origin": "https://not-loopback.invalid", "allowed": False},
         "/api/network/request": {"key": "0" * 64, "generation": 1, "token": "0" * 64,

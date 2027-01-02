@@ -1,4 +1,4 @@
-// S-9, R-22 (#308). Adapted from Longe.Subprocess.Local's longe-spawn-group
+// S-9, R-22 (#308), M18 D-115 (#428). Adapted from Longe.Subprocess.Local's longe-spawn-group
 // at 3e2810d3. Noninteractive commands need no socket or inherited control fd.
 // stdin belongs to the host, stdout carries both command streams, stderr carries
 // only the supervisor's startup and teardown records. The child never owns it.
@@ -63,7 +63,12 @@ static int reset_signals(void)
     return 1;
 }
 
-static void launch(int status_fd, char **argv, const sigset_t *unblocked)
+static void launch(
+    int status_fd,
+    char **base_argv,
+    const char *const *deny_reads,
+    size_t deny_count,
+    const sigset_t *unblocked)
 {
     int input = open("/dev/null", O_RDONLY);
     int error = 0;
@@ -72,8 +77,13 @@ static void launch(int status_fd, char **argv, const sigset_t *unblocked)
         reset_signals() && sigprocmask(SIG_SETMASK, unblocked, NULL) == 0) {
         close(input);
         char tmp[PATH_MAX];
-        if (*argv[2] && (!temporary_directory(tmp) || !restrict_writes(argv[2], argv[3], tmp))) error = -1;
-        else execv(argv[4], argv + 4);
+        int need_sandbox = (*base_argv[1] != '\0') || deny_count > 0;
+        if (need_sandbox && (!temporary_directory(tmp) ||
+            !restrict_sandbox(base_argv[1], base_argv[2], tmp, deny_reads, deny_count))) {
+            error = -1;
+        } else {
+            execv(base_argv[3], base_argv + 3);
+        }
     }
     if (!error) error = errno;
     while (write(status_fd, &error, sizeof(error)) < 0 && errno == EINTR) { }
@@ -147,8 +157,21 @@ static int monitor(pid_t child, const sigset_t *unblocked)
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--probe")) return probe_sandbox();
-    if (argc < 5 || argv[4][0] != '/') return failure(EINVAL);
-    if (!matches_directory(argv[1], argv[2], argv[3])) {
+    if (argc == 3 && !strcmp(argv[1], "--probe-read-deny")) return probe_read_deny(argv[2]);
+
+    const char *deny_reads[MAX_DENY_READS];
+    size_t deny_count = 0;
+    int idx = 1;
+    while (idx + 1 < argc && !strcmp(argv[idx], "--deny-read")) {
+        if (deny_count >= MAX_DENY_READS || argv[idx + 1][0] != '/') return failure(EINVAL);
+        deny_reads[deny_count++] = argv[idx + 1];
+        idx += 2;
+    }
+
+    int rem = argc - idx;
+    char **base = argv + idx;
+    if (rem < 4 || base[3][0] != '/') return failure(EINVAL);
+    if (!matches_directory(base[0], base[1], base[2])) {
         dprintf(STDERR_FILENO, "cwd\n");
         return 125;
     }
@@ -173,7 +196,7 @@ int main(int argc, char **argv)
     if (child < 0) return failure(errno);
     if (child == 0) {
         close(pipefd[0]);
-        launch(pipefd[1], argv, &unblocked);
+        launch(pipefd[1], base, deny_reads, deny_count, &unblocked);
     }
     close(pipefd[1]);
     close(STDOUT_FILENO);

@@ -142,7 +142,7 @@ Host 按包、签名者和版本识别应用，确认安装、装配服务、收
 
 压缩只生成派生视图，保留完整工具对、来源、决定和未决事项。容量未知或没有节省时停下。换模按 [D-35](../decisions.md) 与 [D-40](../decisions.md)，用户在输入框旁的受信选择器里点选一个模型即确认并立即生效，默认自动带上本会话全部可见历史（超出目标模型窗口时先做必要的本地压缩），不再弹窗要求勾选是否带历史。没有历史的新会话沿用默认选择。只改推理强度不算换模。不复用旧模型私有状态或外发授权，失败保留草稿和原会话。
 
-同一执行身份的工具调用只能登记一次，且要有且仅有一个在后的结果或中断记录。按身份分别核对，允许不同调用按相反次序结束。缺项、重复、先返回后登记都拒绝压缩与分叉。单个回合在多步工具读取后超出目标模型输入预算时，仅在工具全部闭合、无待决审批与提交中操作、且历史版本、权限版本与运行代次未变的安全边界，才可生成包含目标、约束、已完成工作、进展、阻塞与未知项、关键决定、下一步和关键引用的分段检查点；收益不足、压缩后仍超限或达到连续无效上限时拒绝候选并安全停下，不覆盖原日志，不自动换模型，冷恢复后不自动发起付费续跑。分段检查点的原始目标按有效输入窗口比例保留，超出上限时保留首尾并显式标注省略字节数与原序号，不静默裁掉末尾约束；已完成工作与阻塞未知项直接由权威日志回执汇总，模型填写的待办清单按 R-27 单独分节；未来接入模型摘要器时不得覆写程序生成的权威事实区。跨轮历史摘录截断普通用户消息时维持 144 字长度，并在末尾显式标注原字数与原序号。按 [#224](https://github.com/xnoetic/longe/issues/224)，压缩核下沉至 `Longe.Agent.Core` 的无宿主依赖纯函数 `ActiveWorkCompactor`（兼容桌面零模型 `LOCAL_BYTES` 摘录与服务端可选上游摘要双模式），固定顶置 `## Active work` 结构（空栏折叠、紧凑预算上限，短会话不因模板膨胀误抛 `NO_SAVING` / `CAPACITY`）；多源机械回填按「侧边快照 → 上份摘要 → 待办清单 → 最新用户原话」优先级补全并提取硬事实（支持去重与退休），回填前逐条按 `(max(Origin.RedactedThrough, lastRevokeSeq), throughSeq]` 与 D-39 未擦除附件状态硬过滤（零越界复活），且严禁纳入 D-85/D-89 冷复核、分诊、偏差归因、规范检查或六辔冷读。会话侧边快照遵守 `IStorageGate`（`STORAGE_PAUSED` 时停写退化为内存 `Journal` 投影，不阻断只读与停止），登记为会话从属文件并在 `#160` 盘点中不被误判为第 1 层孤儿，随会话删除同步清理。仅回合内自动压缩续跑向出站请求附加仅模型可见续跑提示（不落盘 `Journal`、不渲染气泡）；空闲态手动整理后发新话题不注入强行续跑指令。重启后文件授权失效，已绑定的项目目录按 [D-87](../decisions.md) 保留（R-22）。纯本机历史最多从最后一次撤回之后恢复。原历史仍可在工作台查阅。
+同一执行身份的工具调用只能登记一次，且要有且仅有一个在后的结果或中断记录。按身份分别核对，允许不同调用按相反次序结束。缺项、重复、先返回后登记都拒绝压缩与分叉。单个回合在多步工具读取后超出目标模型输入预算时，仅在工具全部闭合、无待决审批与提交中操作、且历史版本、权限版本与运行代次未变的安全边界，才可生成包含目标、约束、已完成工作、进展、阻塞与未知项、关键决定、下一步和关键引用的分段检查点；收益不足、压缩后仍超限或达到连续无效上限时拒绝候选并安全停下，不覆盖原日志，不自动换模型，冷恢复后不自动发起付费续跑。分段检查点的原始目标按有效输入窗口比例保留，超出上限时保留首尾并显式标注省略字节数与原序号，不静默裁掉末尾约束；已完成工作与阻塞未知项直接由权威日志回执汇总，模型填写的待办清单按 R-27 单独分节；未来接入模型摘要器时不得覆写程序生成的权威事实区。按 [#64](https://github.com/xnoetic/longe/issues/64)，状态外置的**宿主权威契约与未结清账（`ContractLedgerSnapshot`）**下沉至 `Longe.Agent.Core`，由宿主在安全边界零模型成本从 `Journal` 与 `TurnCheck` 直接投影基底修订、当前冻结计划契约（`#PlanSeq` 及各 `command` 验证命令末次写入后通过/未跑/失败/绕过状态、`outOfScopePaths` 触碰记录）、已改未验文件清单、未决操作与未消重错锚点，写入 `TurnCheckpointRecord` 与 `ActiveWorkSnapshot`。会话压缩把它放在 `## Active work` 之后，随摘要文本进入换模续聊与 `R-59` 外部执行者预算重放，不另传一份。每次都从 `Journal` 重新投影，不采用侧边快照里的旧账；命令只有实际核对过才记为通过。未消重错锚点的字段已定，来源尚未接入。未通过项排在通过项之前，按预算截断时必须留下标记；渲染文本强制转义围栏尖括号并折叠换行，摘要模型任何声明均不可将未过检查改写为已通过，撤权或出域敏感水位超限时同步失效阻断（形式化模型见 `Formal.HarnessProtocol.evaluateContractProjection` / `effectiveVerifyPass`）。跨轮历史摘录截断普通用户消息时维持 144 字长度，并在末尾显式标注原字数与原序号。按 [#224](https://github.com/xnoetic/longe/issues/224)，压缩核下沉至 `Longe.Agent.Core` 的无宿主依赖纯函数 `ActiveWorkCompactor`（兼容桌面零模型 `LOCAL_BYTES` 摘录与服务端可选上游摘要双模式），固定顶置 `## Active work` 结构（空栏折叠、紧凑预算上限，短会话不因模板膨胀误抛 `NO_SAVING` / `CAPACITY`）；多源机械回填按「侧边快照 → 上份摘要 → 待办清单 → 最新用户原话」优先级补全并提取硬事实（支持去重与退休），回填前逐条按 `(max(Origin.RedactedThrough, lastRevokeSeq), throughSeq]` 与 D-39 未擦除附件状态硬过滤（零越界复活），且严禁纳入 D-85/D-89 冷复核、分诊、偏差归因、规范检查或六辔冷读。会话侧边快照遵守 `IStorageGate`（`STORAGE_PAUSED` 时停写退化为内存 `Journal` 投影，不阻断只读与停止），登记为会话从属文件并在 `#160` 盘点中不被误判为第 1 层孤儿，随会话删除同步清理。仅回合内自动压缩续跑向出站请求附加仅模型可见续跑提示（不落盘 `Journal`、不渲染气泡）；空闲态手动整理后发新话题不注入强行续跑指令。重启后文件授权失效，已绑定的项目目录按 [D-87](../decisions.md) 保留（R-22）。纯本机历史最多从最后一次撤回之后恢复。原历史仍可在工作台查阅。
 
 **重启后续聊（[D-136](../decisions.md)，S-12）。** 重启不撤回会话已选在线模型的外发同意。新会话采用已设置的默认模型、用户主动点选模型或智能路由时，随这段会话记住同意的范围。只改推理强度不扩大范围。重启后核对工作台身份、原会话和选择、连接及凭据的变更记录。智能路由核对全部可达来源，包含分时来源。只减少来源、加入同一提供方的其他模型或原样保存连接时，仍在原同意范围内。选材料时明确允许外发的，只延续同一模型的聊天同意。相符时直接续聊，不改变新会话的默认选择，不因打开会话自动发送、重试或续跑。只带上原来允许交接的文字和此后本会话可交接的内容。仍遵守摘要、撤回和擦除边界，旧附件只带名称（R-25），不恢复材料、文档操作、工具批准、联网或本机 Agent 的权限。
 
@@ -807,3 +807,36 @@ XP 公开教程能否随包分发（#40）仍受[待裁定 8](open-questions.md#
 5. **交互**　随工作台签名的固定绘制代码在受隔离的工作台应用页内运行，样式和数据各自独立。控件的改变只影响当前界面。按钮显式点击时仅取可见的 `userMessage` 原话，必须属于当前会话且仍在显示。草稿不为空或无法输入时保留原稿，提示用户。按钮不提交消息、不执行工具、不发起授权或写入，不带未显示的 `context`。只有用户自己发送才按 R-2 进入正常对话。安装、付款、删除、批准均走原来各自的流程。
 
 形式化只覆盖是否提供工具，以及合格、首次退回、再次失败、预算不足与停止时的分支。组件形状、协议解析、输入与界面隔离、归档回放另用样例和集成测试核对。
+
+## R-72 在回答里复制界面（D-137）
+
+只在 R-68 的合格界面旁显示两个由工作台绘制的按钮。由用户选择目的地，转交时只带会话、回答序号及当前数据交给宿主复核。未确认、已失效或正在提交中不能再写。留存执行宿主 R-104，原回答不改写，无痕时先说明会在本机留下副本。不新增任何模型工具。
+
+## 远程直连工作台与无头金库（M18，D-141，#422、#423）
+
+依据 [D-141](../decisions.md) 与[远程守护进程方案](../../docs/remote-daemon.md)第 4 至 7 节，新词见[词表](01-glossary.md#远程直连工作台有效档位钳制与无头金库m18422423) T-132 至 T-136，场景见 F-22（S-109 至 S-112）。跳过 PR #408 与 #421 在用的 R-69 至 R-72。
+
+## R-73 远端可见内容边界、双角色派发与三游标断线续流（要形式化）
+
+1. **传输无关派发与内容过滤（D-141 Q7 方案 A）。** `RemoteWorkbenchDispatcher` 直接对接 `AgentDesk`，不经回环 HTTP 转发，不借用本地 UI 票据。`DesktopOperationPolicy` 增加 `RemoteViewer` 与 `RemoteOperator` 默认拒绝白名单，并按设备 `allowedWorkspaces` 过滤项目（越界返 `403 REMOTE_WORKSPACE_FORBIDDEN`）。仅本机记忆、无痕会话与未绑定项目的会话绝不在远端列表出现，直接查询或操作返 `403 REMOTE_CONTENT_FORBIDDEN`。`viewer` 调用任何写、控、改档或审批动词均返 `403 REMOTE_ROLE_FORBIDDEN` 且零副作用。
+2. **只读白名单与读不落账。** `POST /remote/v1/workbench/query` 仅接受 `list`、`snapshot`、`lookup`、`search`、`files`、`attachment`、`materialCard`、`memoryList`、`output`，调用前后日志行数、回执数、一次性凭证消费数与模型请求数增量恒为 `0`。
+3. **幂等提交、作废与三游标断线续流。** `submit`/`steer`/`answer` 以 `(sessionId, requestId)` 幂等去重（`create` 以 `(deviceId, requestId)`）；载荷摘要与设备作为比对项，全同回放原结果，任一不同返 `409 CONFLICT`。断网进入 `OutcomeUnknown` 先调只读 `lookup`，查无时同内容重发沿用原 `requestId`，改内容须先 `void` 原号得到确定结果再换新号，严禁自动换号重发。WebSocket `/remote/v1/stream` 与 HTTPS 分块流 `/remote/v1/events` 采用引用计数订阅（断连绝不取消在途任务），逐帧复核 `(deviceId, sessionGen)`，分离 `committedSeq` 与 `(streamEpoch, deltaSeq)`，为单帧、单附件与单连接待发队列设硬上限（慢客户端超限断开重连，不阻塞模型流与其他订阅者）。
+
+## R-74 远端回合状态 `RemoteTurnState`、设备档位上限与本机改档放开（要形式化）
+
+1. **三态机与有效档位。** 每个回合持持久状态 `RemoteTurnState`：`LocalOnly`（纯本机）、`Clamped(deviceId, gen, cap, seq)`（远端受理 `submit`/`steer`/`answer` 或计划批准即进入，有效档位 `min(StoredMode, cap)`，严格序 `plan < ask < acceptEdits < full`，多台设备先后介入取最严 `cap`，缺失 `maxMode` 按 `ask`，派生子任务与重启续跑继承，不改主人落盘档位）与 `Released(accessSeq)`（有效档位恢复会话存储档位）。查看、停止、拒绝与批准单个文件/命令/联网项不触发钳制。
+2. **本机改档立即放行（D-141 Q8，维持 D-45）。** 从 `Clamped` 出发，只有日志序号严格晚于最近一次远端指令的本机受信界面选 `acceptEdits` / `full` 才能进入 `Released`，并立即放行新档位覆盖的待审项（切换前须列出待放行项与来源设备）；主人修改设备上限时，降低立即作用于进行中的回合，升高只作用于之后的回合；会话原本已是 `full` 不构成放开，须在 `Clamped` 下再选一次同档（改变原有 `ChangeAccess` 同档直接返回的逻辑）并写日志；放开请求带所见 `seq`，其后又有新远端指令返 `STALE`；改 `plan` 恒立即收紧；下一条远端指令到来重新进入 `Clamped`。
+3. **远端确认升档与吊销收尾（D-141 Q1）。** 远端 `operator` 可切到不超过 `maxMode` 的任一档（写入会话档位）；升到 `acceptEdits` 或 `full` 须由主机校验 `confirmed: true` 与 `expectedSeq`（缺项返 `400 REMOTE_CONFIRMATION_REQUIRED`，超上限返 `403 REMOTE_CAPABILITY_FORBIDDEN`）。吊销设备时作废其未执行排队消息，停止最近一条指令来自它的回合，其待审项转 `Superseded(DeviceRevoked)`，之后本机改档不得放行；已启动命令不强杀，界面列出。
+
+## R-75 远端结构化审批封闭种类、载荷绑定、单次生效与双账本审计（要形式化）
+
+1. **封闭种类表与沙箱/执行者边界。** 远端 `operator` 仅可批准 `fileWrite`、`fileCreate`、`command`、`projectPlan`、`projectPlanAmend` 与仅限本次的联网（`AskOnce`）；整段会话联网、外部资源写入、六辔、任务板仅限本机批准，远端批准返 `403 REMOTE_CAPABILITY_FORBIDDEN`。远端可拒绝任意待审项（含带 `EscalationReason` 的越界申请）以防任务卡死。改动内容超过 256K 字符时远端只得到截断内容并带 `contentTruncated`，此项只能在本机批准。有效档位低于 `full` 时命令在 D-115 沙箱内运行；单次沙箱放宽与越界写入仅限 `maxMode=full` 设备批准（其余返 `403 REMOTE_SANDBOX_RELAX_FORBIDDEN`），命令转后台仅限 `maxMode=full` 设备批准（其余返 `403 REMOTE_CAPABILITY_FORBIDDEN`）；无法接入逐次确认卡的 M7 外部本机 CLI 执行者（R-51）在远端触发写操作返 `403 REMOTE_EXECUTOR_RESTRICTED`；由外部本机 Agent 执行的会话，远端也不能新建、发送、插话或答复。
+2. **独立输入类型、载荷绑定与单次原子 CAS。** `POST /remote/v1/workbench/approve` 使用独立输入类型，不直接反序列化成本机 `ReviewInput`；批准 `projectPlan` 必带不超过上限的 `mode`，批准文件/命令可选带 `mode`（升档须 `confirmed: true`），其他种类带 `mode` 或任意请求带 `revise` 一律返 `403 REMOTE_CAPABILITY_FORBIDDEN`。服务端恒定时间比对 `(requestId, sessionId, taskId, decisionId, expectedKind, expectedSeq, payloadSha256)` 与 `(deviceId, sessionGen)` 活性（缺字段返 `400 REMOTE_CONFIRMATION_REQUIRED`，失配或已决议返 `409 STALE_DECISION`），以 `Pending` 为前态原子 CAS，多设备并发批准至多执行 1 次并向订阅连接广播 `decisionResolved`。
+3. **双账本溯源。** 每次远端批准/拒绝同步写入会话 `Journal` 与宿主 `RearviewLedger`（含 `actor="remote"`、`deviceId`、`deviceName`、`sessionGen`、`decisionId`、`payloadSha256`），可供 `./lg` 诊断核查。
+
+## R-76 无桌面 Linux 信封加密盲金库与命令沙箱拒读凭据（扩展 R-8 与 D-115）
+
+1. **R-8 无损扩展（D-141 Q3）。** macOS 维持 `DeviceKeychain`，有可用 Secret Service 的 Linux 桌面维持 `LinuxSecretService`；仅无 Secret Service 的无头 Linux 允许显式启用 `HeadlessEnvelopeSecretStore`（每条目独立 `AES-256-GCM` DEK 绑定 `(profileFingerprint, serviceName, partition)` AAD，由 32 字节 KEK 包裹落入 `0700` `vault-v1/`）。各处密钥存储统一经同一工厂选后端，切换后端不自动搬迁旧密钥并列出需重录项。KEK 文件须经 `LocalPathProbe` 核验为常规文件、非符号链接、属主 `== geteuid()`、权限 `0400`/`0600`、不在仓库或全局可写临时目录；`systemd` `LoadCredentialEncrypted` 仅在实测可用时提供、不可用时报错不降级。严禁从环境变量、`.env` 或命令行参数直读模型 API Key，录入关回显或走 `--stdin` 并清零缓冲。
+2. **D-115 命令沙箱拒读扩展（D-141 Q3、Q6）。** 在 D-115 原有写保护之上，项目命令沙箱须对主密钥文件、`vault-v1/`、`owner.key` 与凭据目录拒读，子进程环境剥离 `CREDENTIALS_DIRECTORY`，并阻止沙箱内命令以 CLI 身份发起守护管理动作；Linux Landlock 读规则按允许集设计：放行受保护路径之外的各级目录，受保护文件的内容读不到，但文件名仍可列出；Linux 上完全访问或单次放宽的命令不装规则；系统不支持时无头金库与 CLI 管理保持关闭。本机/远端「完全访问」、单次放宽沙箱与外部 Agent 不在此保护内的剩余风险须在界面与帮助明示。
+
+R-73 至 R-75 的离散授权、钳制放开与并发审批不变量在 `formal/Formal/RemoteDaemon.lean` 中先证（零 `sorry`、仅标准公理）并生成确定性向量供 `Formal.Replay.Tests` 逐条回放。

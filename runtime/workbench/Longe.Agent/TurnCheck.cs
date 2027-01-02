@@ -268,13 +268,14 @@ internal static partial class TurnCheck
     [GeneratedRegex(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant)]
     private static partial Regex ExitCodeRegex();
 
-    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null,string? activeColdReviewId=null,
+    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null,string? activeColdReviewId=null,bool includeRunning=false,long? throughSeq=null,
         string? provisional=null)
     {
         var turns=new List<TurnAccumulator>();
         var byTask=new Dictionary<string,TurnAccumulator>(StringComparer.Ordinal);
         foreach (var entry in conversation.Events)
         {
+            if (throughSeq.HasValue && entry.Seq > throughSeq.Value) break;
             var item=entry.Item;
             if (item.Kind=="accepted" && !string.IsNullOrEmpty(item.Task))
             {
@@ -407,7 +408,13 @@ internal static partial class TurnCheck
         var results=new List<TurnCheckSummary>();
         foreach (var turn in turns)
         {
-            if (turn.IsLiupei || turn.EndPhase==null) continue;
+            if (turn.IsLiupei) continue;
+            if (turn.EndPhase==null)
+            {
+                if (!includeRunning) continue;
+                turn.BoundarySeq ??= throughSeq ?? conversation.Seq;
+                turn.EndPhase = JobState.Running;
+            }
             var hasUnregistered=turn.WorkspaceDiff is { GitAvailable:true, ChangedPaths.Length:>0 };
             if (turn.Tools.Count==0 && !hasUnregistered && turn.HostVerifies.Count==0 && !turn.AnnouncedNotDone)
                 continue;

@@ -100,11 +100,11 @@ public sealed partial class AgentDesk
 
     // #151, #175. Snapshot() runs on every poll: the projection only changes when the journal, bound root, or live cold review changes.
     private readonly Dictionary<string,(long Seq,bool Orphan,string? Root,string? LiveColdReviewId,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
+    private string? PresentRoot(Conversation s)=>
+        s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var root) ? root : null;
     private TurnCheckSummary[] TurnChecksFor(Conversation s,bool orphan)
     {
-        string? projectRoot=null;
-        if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
-            projectRoot=presentRoot;
+        var projectRoot=PresentRoot(s);
         var liveColdReviewId=activeColdReviews.GetValueOrDefault(s.Id)?.ReviewId;
         if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan &&
             c.Root==projectRoot && c.LiveColdReviewId==liveColdReviewId)
@@ -387,14 +387,37 @@ public sealed partial class AgentDesk
         if (NeedsWorktreeChoice(s)!=null && input.Mode is AccessMode.AcceptEdits or AccessMode.Full)
             throw new DeskError("WORKTREE_CLEANED");
         if (input.Expected<0 || input.Expected>s.Seq ||
-            s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive"))
+            s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive" ||
+                e.Item.RemoteTurn?.Kind=="clamped"))
             throw new DeskError("STALE");
-        if (input.Mode==s.Mode) return new SeqView(s.Seq);
+        var wasClamped=s.IsRemoteTurnClamped;
+        if (input.Mode==s.Mode && !wasClamped) return new SeqView(s.Seq);
         var view=View(s);
         var (code,label)=ProjectTools.AccessMeta(input.Mode);
-        log.Append(s,new Note("access","访问权限改为"+label,Code:code));
+        RemoteTurnStamp? releaseStamp=null;
+        var canRelease=true;
+        if (wasClamped && input.Mode is AccessMode.AcceptEdits or AccessMode.Full)
+        {
+            var srcId=s.RemoteTurn!.DeviceId;
+            var sourceRevoked=!string.IsNullOrEmpty(srcId) && (IsRemoteDeviceRevoked?.Invoke(srcId) ?? false);
+            if (sourceRevoked)
+            {
+                canRelease=false;
+            }
+            else
+            {
+                releaseStamp=new RemoteTurnStamp("released",srcId,s.RemoteTurn.DeviceName,s.RemoteTurn.Gen,s.RemoteTurn.Cap,s.Seq+1);
+            }
+        }
+        var accessNoteText=wasClamped && input.Mode==s.Mode && releaseStamp!=null
+            ? $"本机确认恢复{label}并放行待审项（来源设备：{s.RemoteTurn!.DeviceName ?? s.RemoteTurn.DeviceId}）"
+            : "访问权限改为"+label;
+        log.Append(s,new Note("access",accessNoteText,Code:code,RemoteTurn:releaseStamp));
         if (active.TryGetValue(s.Id,out var job))
-            ApplyLiveAccess(job,input.Mode,label);
+        {
+            if (canRelease || input.Mode is AccessMode.Plan or AccessMode.Ask)
+                ApplyLiveAccess(job,input.Mode,label);
+        }
         else
             // A request prepared under the old mode while idle is stale.
             view.BumpRevision();
@@ -471,7 +494,7 @@ public sealed partial class AgentDesk
             }
             effectiveWorkspace=s.Workspace;
         }
-        var tools=new ProjectTools(root,effectiveWorkspace,modeOverride ?? s.Mode,
+        var tools=new ProjectTools(root,effectiveWorkspace,modeOverride ?? EffectiveModeForSession(s),
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
