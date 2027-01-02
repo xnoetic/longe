@@ -13,7 +13,7 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29、R-37 的单�
   formed、known               → Admission.Formed、Admission.Known（三个接口字段的写法，本机登记过的接口）
   trusted、experimentalOk     → Admission.Trusted、Admission.ExperimentalAllowed
   workerOk                   → Admission.WorkerAllowed（R-37：带工作进程的只能由 Longe 签名）
-  networkFormed、loopbackOk   → AppNetworkPolicy.NetworkFormed、Admission.LoopbackAllowed（R-77：清单 `network` 字段与开发者模式回环例外）
+  networkFormed、loopbackOk   → AppNetworkPolicy.NetworkFormed、Admission.LoopbackAllowed（R-77：清单 `network` 字段与本机打包的回环例外）
   networkWidened、updateNetwork → AppNetworkPolicy.IsWidened、Admission.UpdateNetwork（R-78：升级变宽重确认）
   inspect                    → Admission.Inspect（预检、提交、试运行、启动复核、启用、随附目录和打包共用）
   sameData、update            → Admission.SameData、Admission.Update（升级、恢复不改数据版本）
@@ -30,7 +30,7 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24、R-29、R-37 的单�
   * 本机支持的契约版本登记表每个主版本至多一项，且形如 X.0.0（`selection_unique` 的前提）。
   * 应用的能力在 1.0.0 下取原 api 1 的读写集合，在 2.0.0 下取原 api 2 的版本化服务集合（R-14 末句）。
   * 零写入（拒绝时不建目录、不留回执）、入口一致（各入口调用同一个 `inspect`）、
-    两个打包入口共用同一把本机开发密钥，在实现的集成测试里核对。
+    同一调试档案的两个打包入口共用一把密钥，正式档案与调试档案彼此独立，在实现的集成测试里核对。
 -/
 namespace Formal.Admission
 
@@ -202,7 +202,7 @@ def loopbackAuthority (auth : String) : Bool :=
   else if auth.startsWith "[::1]:" then validPort (auth.drop 6)
   else false
 
-/-- R-77：开发者模式给假服务用的回环来源（带显式端口）。 -/
+/-- R-77：本机打包的应用联调假服务用的回环来源（带显式端口）。 -/
 def isLoopbackOrigin (s : String) : Bool :=
   if s.startsWith "http://" then loopbackAuthority (s.drop 7)
   else if s.startsWith "https://" then loopbackAuthority (s.drop 8)
@@ -372,15 +372,14 @@ def accountCoveredBy (oldA newA : AccountSlot) : Bool :=
 def accountsWidened (current candidate : List AccountSlot) : Bool :=
   !(candidate.all fun newA => current.any fun oldA => accountCoveredBy oldA newA)
 
-/-- 签名验证的结果：随附的信任根、本机开发密钥、都不是。 -/
+/-- 签名验证的结果：随附的信任根、本机打包密钥、都不是。 -/
 inductive Signer where
   | bundled | localKey | unknown
   deriving DecidableEq, Repr
 
-/-- 本机 Longe 的事实（R-11）：开发者模式、登记的试验接口、支持的契约版本、登记的 `longe.` 接口、
-开发者模式逐个允许的回环来源。不看其他应用。 -/
+/-- 本机 Longe 的事实（R-11、D-131）。只看登记的试验接口、支持的契约版本、
+登记的 `longe.` 接口和本机用户逐个允许的回环来源，不看其他应用。 -/
 structure HostFacts where
-  mode : Bool
   registered : List String
   contracts : List Contract
   interfaces : List String := []
@@ -437,22 +436,21 @@ inductive Verdict where
   | reject (r : Reason)
   deriving DecidableEq, Repr
 
-/-- R-22：本机开发密钥只在开发者模式打开时受信。 -/
-def trusted (h : HostFacts) : Signer → Bool
-  | .bundled => true
-  | .localKey => h.mode
+/-- R-22、D-131。签名经核验后，只信任随附目录和当前用户档案的本机打包密钥。 -/
+def trusted : Signer → Bool
+  | .bundled | .localKey => true
   | .unknown => false
 
-/-- R-22：`experimental` 只在开发者模式打开时可以列登记过的试验接口。 -/
+/-- R-22。`experimental` 只可列出已经登记的试验接口。 -/
 def experimentalOk (h : HostFacts) (xs : List String) : Bool :=
-  xs.isEmpty || (h.mode && xs.all (h.registered.contains ·))
+  xs.all (h.registered.contains ·)
 
-/-- R-37。带工作进程的包，签名者必须是随附目录的信任根。不看开发者模式。 -/
+/-- R-37。带工作进程的包，签名者必须是随附目录的信任根。 -/
 def workerOk (p : Facts) : Bool := !p.worker || p.signer == .bundled
 
-/-- R-77、R-82。回环来源只允许本机开发密钥包在开发者模式打开且该来源已逐个允许时通过。 -/
+/-- R-77、R-82。回环来源只允许本机打包、且该来源已逐个允许时通过。 -/
 def loopbackOriginOk (h : HostFacts) (signer : Signer) (origin : String) : Bool :=
-  !isLoopbackOrigin origin || (h.mode && signer == .localKey && h.loopbackOrigins.contains origin)
+  !isLoopbackOrigin origin || (signer == .localKey && h.loopbackOrigins.contains origin)
 
 /-- R-77、R-82。联网目的地与账户槽位身份提供方的回环来源均须满足回环例外约束。 -/
 def loopbackOk (h : HostFacts) (p : Facts) : Bool :=
@@ -467,7 +465,7 @@ def written (p : Facts) : Bool :=
 def permitted (v : Ver) (interfaces : List String) (p : Facts) : Bool :=
   allowed v p.capabilities && known interfaces p
 
-/-- R-11 的中段：不支持的声明、写法、契约版本范围、字段、能力和接口。不看开发者模式，也不看试验接口。 -/
+/-- R-11 的中段只看声明、写法、契约版本范围、字段、能力和正式接口。 -/
 def formalCheck (contracts : List Contract) (interfaces : List String) (p : Facts) : Verdict :=
   if !p.declarations.isEmpty then .reject (.unsupported (listed p.declarations))
   else if p.outdated then .reject .outdated
@@ -482,7 +480,7 @@ def formalCheck (contracts : List Contract) (interfaces : List String) (p : Fact
 /-- R-11：依次检查外层、签名、中段、试验接口、工作进程与回环目的地，答复第一项不过的原因。 -/
 def inspect (h : HostFacts) (p : Facts) : Verdict :=
   if !p.envelope then .reject .badPackage
-  else if !trusted h p.signer then .reject .badSignature
+  else if !trusted p.signer then .reject .badSignature
   else match formalCheck h.contracts h.interfaces p with
     | .reject r => .reject r
     | .accept c =>
@@ -544,12 +542,12 @@ inductive PackResult where
   | refused
   deriving DecidableEq, Repr
 
-/-- 打包签出的包：外层是 Longe 安装包，签名者是本机开发密钥。 -/
+/-- 打包签出的包：外层是 Longe 安装包，签名者是本机打包密钥。 -/
 def signedBy (folder : Facts) : Facts := { folder with envelope := true, signer := .localKey }
 
-/-- R-24：模式打开时由本机用户发起，按同一判定，签名者视为本机开发密钥；不过就不签。 -/
+/-- R-24。只有本机用户能发起打包，按本机签名包的准入规则判定，不过就不签。 -/
 def pack (h : HostFacts) (who : Actor) (folder : Facts) : PackResult :=
-  if who != .owner || !h.mode then .refused
+  if who != .owner then .refused
   else match inspect h (signedBy folder) with
     | .accept c => .signed c
     | .reject r => .rejected r
@@ -585,11 +583,11 @@ theorem formalCheck_accept (contracts : List Contract) (interfaces : List String
 -- R-11. 准入当且仅当各项都通过。
 theorem accepted_iff (h : HostFacts) (p : Facts) (c : Contract) :
     inspect h p = .accept c ↔
-      p.envelope = true ∧ trusted h p.signer = true ∧ formalCheck h.contracts h.interfaces p = .accept c ∧
+      p.envelope = true ∧ trusted p.signer = true ∧ formalCheck h.contracts h.interfaces p = .accept c ∧
       experimentalOk h p.experimental = true ∧ workerOk p = true ∧ loopbackOk h p = true := by
   unfold inspect
   cases he : p.envelope <;> simp
-  cases ht : trusted h p.signer <;> simp
+  cases ht : trusted p.signer <;> simp
   cases hm : formalCheck h.contracts h.interfaces p with
   | reject r => simp
   | accept c' =>
@@ -597,7 +595,7 @@ theorem accepted_iff (h : HostFacts) (p : Facts) (c : Contract) :
 
 -- R-12. 签名可信、含不支持声明的包，不论还有什么问题，都答复不支持的声明，逐项列出。
 theorem declarations_dominate (h : HostFacts) (p : Facts)
-    (he : p.envelope = true) (ht : trusted h p.signer = true) (hd : p.declarations ≠ []) :
+    (he : p.envelope = true) (ht : trusted p.signer = true) (hd : p.declarations ≠ []) :
     inspect h p = .reject (.unsupported (listed p.declarations)) := by
   have hm : formalCheck h.contracts h.interfaces p = .reject (.unsupported (listed p.declarations)) := by
     unfold formalCheck
@@ -606,7 +604,7 @@ theorem declarations_dominate (h : HostFacts) (p : Facts)
     | cons _ _ => simp
   simp [inspect, he, ht, hm]
 
--- R-12. 含任一类声明的包，在任何开发者模式状态下都不能准入。
+-- R-12. 含任一类不支持声明的包，任何签名者都不能准入。
 theorem declarations_never_accepted (h : HostFacts) (p : Facts) (c : Contract)
     (hd : p.declarations ≠ []) : inspect h p ≠ .accept c := by
   intro e
@@ -620,72 +618,27 @@ theorem listed_exact (present : List Decl) (k : Decl) : k ∈ listed present ↔
 theorem listed_in_order (present : List Decl) : (listed present).Sublist declOrder :=
   List.filter_sublist
 
-/-- 中段与开发者模式、登记的试验接口都无关。 -/
-theorem formalCheck_ignores_mode (h : HostFacts) (m : Bool) (xs : List String) (p : Facts) :
-    formalCheck { h with mode := m, registered := xs }.contracts { h with mode := m, registered := xs }.interfaces p =
-      formalCheck h.contracts h.interfaces p := rfl
+-- R-22、D-131。信任来源严格限定为随附目录或当前档案的本机打包密钥。
+theorem trusted_iff (s : Signer) : trusted s = true ↔ s = .bundled ∨ s = .localKey := by
+  cases s <;> simp [trusted]
 
--- R-22. 开发者模式只放宽，不收紧：模式关闭时准入的包，打开后照样准入，推出同一契约版本。
-theorem mode_monotone (h : HostFacts) (p : Facts) (c : Contract)
-    (e : inspect { h with mode := false } p = .accept c) :
-    inspect { h with mode := true } p = .accept c := by
-  obtain ⟨he, ht, hm, hx, hw, hl⟩ := (accepted_iff _ p c).mp e
-  apply (accepted_iff _ p c).mpr
-  refine ⟨he, ?_, hm, ?_, hw, ?_⟩
-  · cases hs : p.signer <;> simp_all [trusted]
-  · simp_all [experimentalOk]
-  · simp only [loopbackOk, loopbackOriginOk, Bool.and_eq_true, List.all_eq_true] at hl ⊢
-    constructor
-    · intro d hd
-      have := hl.1 d hd
-      cases hlb : isLoopbackOrigin d.origin <;> simp_all
-    · intro a ha
-      have := hl.2 a ha
-      cases hlb : isLoopbackOrigin a.issuer <;> simp_all
-
--- R-22. 模式关闭时因其他原因被拒的包，打开后仍以同一原因被拒：只放宽受信签名者和试验接口
--- （第三项同版本重装在 DeveloperMode 里；回环例外只给本机开发密钥，模式关闭时先被签名拒绝）。
-theorem mode_relaxes_only_signer_and_experimental (h : HostFacts) (p : Facts) (r : Reason)
-    (e : inspect { h with mode := false } p = .reject r)
-    (hs : r ≠ .badSignature) (hx : r ≠ .experimental) :
-    inspect { h with mode := true } p = .reject r := by
-  revert e
-  unfold inspect
-  cases he : p.envelope
-  · simp
-  · cases hsg : p.signer
-    all_goals
-      simp only [trusted, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
-    · cases hm : formalCheck h.contracts h.interfaces p with
-      | reject r' => simp
-      | accept c =>
-        simp only
-        cases hxo : experimentalOk { h with mode := false } p.experimental
-        · simp; intro e; exact absurd e.symm hx
-        · have hxt : experimentalOk { h with mode := true } p.experimental = true := by
-            simp_all [experimentalOk]
-          have hlb : loopbackOk { h with mode := true } p = loopbackOk { h with mode := false } p := by
-            have hne : (Signer.bundled == Signer.localKey) = false := rfl
-            simp [loopbackOk, loopbackOriginOk, hsg, hne]
-          simp [hxt, workerOk, hsg, hlb]
-    · intro e; simp at e; exact absurd e.symm hs
-    · intro e; exact e
-
--- R-22. 模式关闭时本机开发密钥签的包不受信，答复 BAD_SIGNATURE，不往下解析。
-theorem closed_mode_rejects_local_key (h : HostFacts) (p : Facts)
-    (he : p.envelope = true) (hs : p.signer = .localKey) :
-    inspect { h with mode := false } p = .reject .badSignature := by
+-- R-11、R-22。外层合规后，未知签名必在检查声明、版本或能力之前拒绝。
+theorem unknown_signature_rejected (h : HostFacts) (p : Facts)
+    (he : p.envelope = true) (hs : p.signer = .unknown) :
+    inspect h p = .reject .badSignature := by
   simp [inspect, he, hs, trusted]
 
--- R-22、R-23. 模式关闭时准入的包既不靠本机开发密钥，也不列试验接口：
--- 这样启用的应用都不是靠开发者模式安装的。
-theorem closed_mode_accepts_only_formal (h : HostFacts) (p : Facts) (c : Contract)
-    (hm : h.mode = false) (e : inspect h p = .accept c) :
-    p.signer ≠ .localKey ∧ p.experimental = [] := by
-  obtain ⟨_, ht, _, hx, _⟩ := (accepted_iff h p c).mp e
-  constructor
-  · intro hs; simp [hs, trusted, hm] at ht
-  · simp [experimentalOk, hm] at hx; exact hx
+-- R-22。每一项试验接口都要在本机登记，有一项登记不代表其余项也可用。
+theorem accepted_experimental_registered (h : HostFacts) (p : Facts) (c : Contract)
+    (e : inspect h p = .accept c) : ∀ i ∈ p.experimental, i ∈ h.registered := by
+  simpa [experimentalOk, List.all_eq_true] using ((accepted_iff h p c).mp e).2.2.2.1
+
+-- R-22。对本机打包的应用，准入仍恰好要求清单与能力合规、试验接口全部登记、
+-- 不带工作进程，并且每个回环来源都获准。不能凭本机签名略过其中任何一项。
+theorem local_key_accepted_iff (h : HostFacts) (p : Facts) (c : Contract) (hs : p.signer = .localKey) :
+    inspect h p = .accept c ↔ p.envelope = true ∧ formalCheck h.contracts h.interfaces p = .accept c ∧
+      (∀ i ∈ p.experimental, i ∈ h.registered) ∧ p.worker = false ∧ loopbackOk h p = true := by
+  simp [accepted_iff, hs, trusted, experimentalOk, workerOk, List.all_eq_true]
 
 -- R-29. 准入的包，三个接口字段写法都对，接替的都是自己开放的，写到的 `longe.` 接口都登记过。
 theorem accepted_interfaces (h : HostFacts) (p : Facts) (c : Contract) (e : inspect h p = .accept c) :
@@ -784,14 +737,13 @@ theorem reinstall_known_is_update (h : HostFacts) (current : Contract) (saved : 
 theorem packed_passes_install (h : HostFacts) (who : Actor) (folder : Facts) (c : Contract)
     (e : pack h who folder = .signed c) : inspect h (signedBy folder) = .accept c := by
   unfold pack at e
-  cases hw : (who != .owner || !h.mode) <;> simp_all
+  cases hw : (who != .owner) <;> simp_all
   cases hi : inspect h (signedBy folder) <;> simp_all
 
--- R-24. 没有本机用户在模式打开时发起，不会签出任何包；判定不过也不签。
-theorem pack_needs_owner_and_mode (h : HostFacts) (who : Actor) (folder : Facts) (c : Contract)
-    (e : pack h who folder = .signed c) : who = .owner ∧ h.mode = true := by
-  unfold pack at e
-  cases hw : who <;> cases hm : h.mode <;> simp_all
+-- R-24。只有本机用户能发起打包。
+theorem pack_needs_owner (h : HostFacts) (who : Actor) (folder : Facts) (c : Contract)
+    (e : pack h who folder = .signed c) : who = .owner := by
+  cases who <;> simp [pack] at *
 
 -- R-37. 带工作进程的包能准入，当且仅当其余各项都过，而且签名者是随附目录的信任根。
 theorem worker_accepted_iff (h : HostFacts) (p : Facts) (c : Contract) (hw : p.worker = true) :
@@ -803,24 +755,16 @@ theorem worker_accepted_iff (h : HostFacts) (p : Facts) (c : Contract) (hw : p.w
   · rintro ⟨⟨he, ht, hm, hx, -, hl⟩, hs⟩
     exact ⟨he, ht, hm, hx, by simp [workerOk, hs], hl⟩
 
--- R-37. 带工作进程的包能不能准入，与开发者模式是否打开无关。没有列试验接口时才这样说，那一项另由 R-22 管。
-theorem worker_ignores_mode (h : HostFacts) (a b : Bool) (p : Facts) (c : Contract) (hw : p.worker = true)
-    (hx : p.experimental = []) (e : inspect { h with mode := a } p = .accept c) :
-    inspect { h with mode := b } p = .accept c := by
-  obtain ⟨he, _, hm, _, hk, hl⟩ := (accepted_iff _ p c).mp e
-  have hs : p.signer = .bundled := by simpa [workerOk, hw] using hk
-  exact (accepted_iff _ p c).mpr ⟨he, by simp [trusted, hs], hm, by simp [experimentalOk, hx], hk, by simpa [loopbackOk, loopbackOriginOk, hs] using hl⟩
-
 -- R-37. 不带工作进程的包，判定和原来一样。
 theorem without_worker_unchanged (h : HostFacts) (p : Facts) (hw : p.worker = false) :
     inspect h p = match (if !p.envelope then Verdict.reject .badPackage
-      else if !trusted h p.signer then .reject .badSignature else formalCheck h.contracts h.interfaces p) with
+      else if !trusted p.signer then .reject .badSignature else formalCheck h.contracts h.interfaces p) with
       | .reject r => .reject r
       | .accept c => if !experimentalOk h p.experimental then .reject .experimental
           else if loopbackOk h p then .accept c else .reject .networkLoopback := by
   unfold inspect
   cases he : p.envelope <;> simp
-  cases ht : trusted h p.signer <;> simp
+  cases ht : trusted p.signer <;> simp
   cases hm : formalCheck h.contracts h.interfaces p with
   | reject r => simp
   | accept c => cases hx : experimentalOk h p.experimental <;> cases hl : loopbackOk h p <;> simp [workerOk, hw]
@@ -833,9 +777,9 @@ theorem pack_never_worker (h : HostFacts) (who : Actor) (folder : Facts) (c : Co
   simp [workerOk, signedBy, hw] at hk
 
 theorem pack_rejects_what_install_rejects (h : HostFacts) (folder : Facts) (r : Reason)
-    (hm : h.mode = true) (e : inspect h (signedBy folder) = .reject r) :
+    (e : inspect h (signedBy folder) = .reject r) :
     pack h .owner folder = .rejected r := by
-  simp [pack, hm, e]
+  simp [pack, e]
 
 -- R-77. 准入的包，清单 `network` 字段写法必然规范。
 theorem accepted_network_formed (h : HostFacts) (p : Facts) (c : Contract) (e : inspect h p = .accept c) :
@@ -844,7 +788,7 @@ theorem accepted_network_formed (h : HostFacts) (p : Facts) (c : Contract) (e : 
   simp only [written, Bool.and_eq_true] at hf
   exact hf.1.2
 
--- R-77. 随附信任根签名的包声明任何回环目的地，无论开发者模式和白名单怎样，一律不准入。
+-- R-77. 随附信任根签名的包声明任何回环目的地，即使来源已获允许，一律不准入。
 theorem bundled_never_loopback (h : HostFacts) (p : Facts) (c : Contract) (d : NetworkDest)
     (hs : p.signer = .bundled) (hd : d ∈ p.network) (hlb : isLoopbackOrigin d.origin = true) :
     inspect h p ≠ .accept c := by
@@ -854,15 +798,15 @@ theorem bundled_never_loopback (h : HostFacts) (p : Facts) (c : Contract) (d : N
   have hcheck := hl.1 d hd
   simp [hlb, hs] at hcheck
 
--- R-77. 回环目的地能准入，必须同时满足开发者模式打开、本机开发密钥签名且来源在逐个允许清单里。
-theorem loopback_requires_dev_local_allowlist (h : HostFacts) (p : Facts) (c : Contract) (d : NetworkDest)
+-- R-77. 回环目的地能准入，必须由本机打包密钥签名且来源在逐个允许清单里。
+theorem loopback_requires_local_allowlist (h : HostFacts) (p : Facts) (c : Contract) (d : NetworkDest)
     (e : inspect h p = .accept c) (hd : d ∈ p.network) (hlb : isLoopbackOrigin d.origin = true) :
-    h.mode = true ∧ p.signer = .localKey ∧ d.origin ∈ h.loopbackOrigins := by
+    p.signer = .localKey ∧ d.origin ∈ h.loopbackOrigins := by
   have hl := ((accepted_iff h p c).mp e).2.2.2.2.2
   simp only [loopbackOk, loopbackOriginOk, Bool.and_eq_true, List.all_eq_true] at hl
   have hcheck := hl.1 d hd
   simp only [hlb, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq, List.contains_eq_mem, decide_eq_true_eq] at hcheck
-  exact ⟨hcheck.1.1, hcheck.1.2, hcheck.2⟩
+  exact hcheck
 
 -- R-78. 升级时联网范围变宽且未经显式重确认，一律答复 `NETWORK_RECONFIRM`，绝不生效。
 theorem widened_network_requires_reconfirm (h : HostFacts) (current : Contract) (curNet : List NetworkDest)
@@ -985,7 +929,7 @@ theorem accepted_account_audience_matches_dest (h : HostFacts) (p : Facts) (c : 
       simpa using this
     exact ⟨dest, hmem, hid, hmatch.1.1⟩
 
--- R-82. 随附信任根签名的包在账户槽位声明回环身份提供方，无论开发者模式和白名单怎样，一律不准入。
+-- R-82. 随附信任根签名的包在账户槽位声明回环身份提供方，即使来源已获允许，一律不准入。
 theorem bundled_never_account_loopback (h : HostFacts) (p : Facts) (c : Contract) (a : AccountSlot)
     (hs : p.signer = .bundled) (ha : a ∈ p.accounts) (hlb : isLoopbackOrigin a.issuer = true) :
     inspect h p ≠ .accept c := by
@@ -995,15 +939,15 @@ theorem bundled_never_account_loopback (h : HostFacts) (p : Facts) (c : Contract
   have hcheck := hl.2 a ha
   simp [hlb, hs] at hcheck
 
--- R-82. 账户槽位回环身份提供方能准入，必须同时满足开发者模式开、本机开发密钥签名且来源在逐个允许清单里。
-theorem account_loopback_requires_dev_local_allowlist (h : HostFacts) (p : Facts) (c : Contract) (a : AccountSlot)
+-- R-82. 账户槽位回环身份提供方能准入，必须由本机打包密钥签名且来源在逐个允许清单里。
+theorem account_loopback_requires_local_allowlist (h : HostFacts) (p : Facts) (c : Contract) (a : AccountSlot)
     (e : inspect h p = .accept c) (ha : a ∈ p.accounts) (hlb : isLoopbackOrigin a.issuer = true) :
-    h.mode = true ∧ p.signer = .localKey ∧ a.issuer ∈ h.loopbackOrigins := by
+    p.signer = .localKey ∧ a.issuer ∈ h.loopbackOrigins := by
   have hl := ((accepted_iff h p c).mp e).2.2.2.2.2
   simp only [loopbackOk, loopbackOriginOk, Bool.and_eq_true, List.all_eq_true] at hl
   have hcheck := hl.2 a ha
   simp only [hlb, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq, List.contains_eq_mem, decide_eq_true_eq] at hcheck
-  exact ⟨hcheck.1.1, hcheck.1.2, hcheck.2⟩
+  exact hcheck
 
 -- R-82、D-119. 升级时账户范围变宽或变更 `clientId` 且未经显式重确认，一律答复 `ACCOUNT_RECONFIRM`，绝不生效。
 theorem widened_accounts_requires_reconfirm (h : HostFacts) (current : Contract) (curNet : List NetworkDest)

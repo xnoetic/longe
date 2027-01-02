@@ -23,7 +23,8 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     const group=node('label',null,'surfaceField');group.append(node('span',label),widget);return group
   }
   const packErrors={
-    DENIED:'请先在「设置 → 应用管理」里打开开发者模式，再做成应用。',
+    READ_ONLY:'当前档案只读，无法在本机打包做成应用。',
+    DENIED:'当前无法在本机打包做成应用。',
     CAPTURE_TOO_LARGE:'内容太多，做成应用后会存不下，请继续在案头使用。'
   }
   function errorIn(target,error,special={}){target.textContent=special[error.code]||errorText(error);target.hidden=false}

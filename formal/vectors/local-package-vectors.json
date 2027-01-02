@@ -1,0 +1,10 @@
+{"vectors":[{"op":"version","name":"1.0.0-1.0.1-other","current":"1.0.0","candidate":"1.0.1","sameDigest":false,"expected":"upgrade"},
+{"op":"version","name":"1.0.0-1.0.1-same","current":"1.0.0","candidate":"1.0.1","sameDigest":true,"expected":"upgrade"},
+{"op":"version","name":"1.0.0-1.0.0-other","current":"1.0.0","candidate":"1.0.0","sameDigest":false,"expected":"replace"},
+{"op":"version","name":"1.0.0-1.0.0-same","current":"1.0.0","candidate":"1.0.0","sameDigest":true,"expected":"VERSION_CONFLICT"},
+{"op":"version","name":"1.2.0-1.1.9-other","current":"1.2.0","candidate":"1.1.9","sameDigest":false,"expected":"VERSION_CONFLICT"},
+{"op":"version","name":"1.2.0-1.1.9-same","current":"1.2.0","candidate":"1.1.9","sameDigest":true,"expected":"VERSION_CONFLICT"},
+{"op":"version","name":"1.0.0-2.0.0-other","current":"1.0.0","candidate":"2.0.0","sameDigest":false,"expected":"upgrade"},
+{"op":"version","name":"1.0.0-2.0.0-same","current":"1.0.0","candidate":"2.0.0","sameDigest":true,"expected":"upgrade"},
+{"op":"version","name":"1.9.9-1.10.0-other","current":"1.9.9","candidate":"1.10.0","sameDigest":false,"expected":"upgrade"},
+{"op":"version","name":"1.9.9-1.10.0-same","current":"1.9.9","candidate":"1.10.0","sameDigest":true,"expected":"upgrade"}]}

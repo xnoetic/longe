@@ -33,7 +33,7 @@ public sealed record RemoteDeltaChunk(
     long StreamEpoch,
     long DeltaSeq,
     string Delta,
-    string AccumulatedText,
+    string? AccumulatedText,
     bool IsSnapshotResync = false);
 
 public sealed record RemoteCommittedEvent(
@@ -132,13 +132,15 @@ public sealed partial class AgentDesk
         }
         var handler = OnRemoteDelta;
         if (handler is null) return;
+        // R-73 (D-141, #426): Incremental deltas omit AccumulatedText to avoid O(n^2) string copies under sync;
+        // full accumulated text is materialized only for snapshot resync in ReadStreamCatchup.
         handler.Invoke(new RemoteDeltaChunk(
             SessionId: job.Session.Id,
             TaskId: job.Id,
             StreamEpoch: job.StreamEpoch,
             DeltaSeq: job.DeltaSeq,
             Delta: delta,
-            AccumulatedText: job.Visible.ToString(),
+            AccumulatedText: null,
             IsSnapshotResync: false));
     }
 
@@ -340,23 +342,24 @@ public sealed partial class AgentDesk
             {
                 activeEpoch = job.StreamEpoch;
                 activeDeltaSeq = job.DeltaSeq;
-                var fullText = job.Visible.ToString();
                 if (lastStreamEpoch == job.StreamEpoch &&
                     lastDeltaSeq >= job.FirstBufferedDeltaSeq - 1 &&
                     lastDeltaSeq <= job.DeltaSeq)
                 {
+                    // R-73 (D-141, #426): In-window catchup replays only incremental deltas without copying full Visible text.
                     foreach (var (dSeq, chunk) in job.DeltaRing)
                     {
                         if (dSeq > lastDeltaSeq)
                         {
                             deltas.Add(new RemoteDeltaChunk(
-                                s.Id, job.Id, job.StreamEpoch, dSeq, chunk, fullText, IsSnapshotResync: false));
+                                s.Id, job.Id, job.StreamEpoch, dSeq, chunk, AccumulatedText: null, IsSnapshotResync: false));
                         }
                     }
                 }
-                else if (fullText.Length > 0)
+                else if (job.Visible.Length > 0)
                 {
                     // Ring window slid past client cursor or new streamEpoch -> emit snapshot alignment chunk.
+                    var fullText = job.Visible.ToString();
                     deltas.Add(new RemoteDeltaChunk(
                         s.Id, job.Id, job.StreamEpoch, job.DeltaSeq, fullText, fullText, IsSnapshotResync: true));
                 }
