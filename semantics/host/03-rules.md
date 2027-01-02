@@ -280,9 +280,9 @@ R-56 至 R-60 的安全、隔离、水位单调与单写者槽位性质在 [`Ref
 
 | 编号 | 判定与拒绝 | 待证明的性质 | 形式化 |
 | --- | --- | --- | --- |
-| R-73 显式开关与回环基线 | 个人桌面远端接入默认关闭，仅可由本机受信界面（`X-Longe-Client: ui`）显式确认开启或关闭；`lg` 与 `RemoteTunnel` 一律无权修改。开启前后 `LocalServer` 仍只监听 `127.0.0.1`，继续硬拒所有非 `127.0.0.1` 的 `Host`、`RemoteIpAddress` 或非法 `Origin` 请求（`403 INVALID_TARGET`）。 | 开关关闭时，任意 `RemoteTunnel` 请求一律被拒（`REMOTE_ACCESS_DISABLED`）。 | 是 |
+| R-73 显式开关与回环基线 | 个人桌面远端接入默认关闭，仅可由本机受信界面（`X-Longe-Client: ui`）显式确认开启或关闭（M18 个人远程守护端口另按 [D-141](../decisions.md) Q6 允许经独立本机 CLI 管理身份 `LocalCliAdmin` 交互确认管理，见 R-108）；普通 `lg` 与 `RemoteTunnel` / `RemoteDirect` 一律无权修改。开启前后 `LocalServer` 仍只监听 `127.0.0.1`，继续硬拒所有非 `127.0.0.1` 的 `Host`、`RemoteIpAddress` 或非法 `Origin` 请求（`403 INVALID_TARGET`）。 | 开关关闭时，任意 `RemoteTunnel` 请求一律被拒（`REMOTE_ACCESS_DISABLED`）。 | 是 |
 | R-74 独立调用源与默认能力天花板 | 经由外连 `relayE2E/v1` 隧道进入的请求显式标记 `RemoteTunnel(deviceId, sessionGen)`，经由独立的内部派发门处理，绝不复用 `ui`/`lg` 凭据。以下高危能力对 `RemoteTunnel` 一律确定性返回 `403 REMOTE_CAPABILITY_FORBIDDEN`：`TerminalHub` 交互终端、开发者模式打包、安装应用、卸载/停用应用、修改模型密钥（R-8）、新增本机目录授权及远端设置管理接口。 | 任意被放行的 `RemoteTunnel` 请求均不落在禁用高危能力集合内，能力上界单调不扩权。 | 是 |
-| R-75 禁完全访问与逐次确认卡 | `RemoteTunnel` 会话的有效访问档位上限锁定为逐次询问（`ask`），禁止自动进入 `fullAccess`（完全访问）。状态读取只暴露受限模式和应用数量，禁止披露名称、路径、模型配置、接线和业务内容。涉及本机文件修改或外部副作用的远端请求必须携带绑定设备、代次、方法、路径、目标版本与原始载荷 SHA-256 哈希且由本机单独确认的一次性结构化确认卡。卡号置于独立请求头 X-Longe-Confirmation，不计入载荷。当前只确认授权条件，回执声明 applied=false，未接通任何通用文件写入、模型、终端或外部执行入口，否则返回 `403 REMOTE_CONFIRMATION_REQUIRED`。 | `effectiveMode .remoteTunnel m ≠ .fullAccess`；无匹配版本与载荷哈希确认卡的副作用请求永不放行。 | 是 |
+| R-75 禁完全访问与逐次确认卡 | M13 `RemoteTunnel` 会话在另行裁定前（[D-141](../decisions.md) Q5）继续锁定有效访问档位上限为逐次询问（`ask`），禁止自动进入 `fullAccess`（完全访问）；状态读取只暴露受限模式和应用数量，禁止披露名称、路径、模型配置、接线和业务内容；涉及本机文件修改或外部副作用的远端请求必须携带绑定设备、代次、方法、路径、目标版本与原始载荷 SHA-256 哈希且由本机单独确认的一次性结构化确认卡，当前只确认授权条件，回执声明 `applied=false`，否则返回 `403 REMOTE_CONFIRMATION_REQUIRED`。M18 独立端口直连（`RemoteDirect`）的内容可见范围与设备档位上限按 D-141 Q1、Q7 由 R-105 至 R-110 与工作台 R-73 至 R-75 单独规定。 | `effectiveMode .remoteTunnel m ≠ .fullAccess`；无匹配版本与载荷哈希确认卡的副作用请求永不放行。 | 是 |
 | R-76 设备账本与即时吊销 | 本机显式填入中继地址并确认。仅接受不含凭据、查询和片段的 wss 地址，纯本机验收允许 ws://127.0.0.1。禁止跟随重定向。中继连接建立且仍在本次申请的有效期内才交给本机界面配对码，连接失败、用户取消或超时都收回名额。紧急断开优先于等待中的配对请求，旧响应不得恢复开关、配对码或活跃设备。仅保留一个待配对名额，十分钟到期，双向握手后按本机代次再验一次。配对使用 `relayE2E/v1` 规定的 `≥ 128-bit` CSPRNG 随机码，完成后 Host 仅落盘设备记录（设备名、公钥指纹、单调配对代次、最近活跃时间、吊销标志），不保留明文配对码。单设备吊销或全局紧急断开立刻将 `revoked := true` 且 `gen := gen + 1`，通过绑定存活会话 `n_r` 的一次性 `MSG_CONTROL_NOTICE` 切断对应活跃隧道，在途与后续请求一律返回 `403 REMOTE_DEVICE_REVOKED`。 | 吊销设备后旧代次及更早代次的活跃隧道与在途请求即刻全部拒收；全局紧急断开使所有远端会话与请求失效；吊销单设备不影响其他未吊销设备的代次与状态。 | 是 |
 
 R-73 至 R-76 在 [`RemoteAccess.lean`](../../formal/Formal/RemoteAccess.lean) 里证明（仅标准公理、零 `sorry`），并通过穷尽向量在 `Longe.Core.RemoteAccessPolicy` 上逐条回放。拒绝代码：`REMOTE_ACCESS_DISABLED`、`REMOTE_CAPABILITY_FORBIDDEN`、`REMOTE_DEVICE_REVOKED`、`REMOTE_CONFIRMATION_REQUIRED`。
@@ -430,3 +430,37 @@ R-95 至 R-97 在 [`Admission.lean`](../../formal/Formal/Admission.lean)、[`App
 2. 本机档案单独保存案头副本。只有用户明确选择才新增，展示不计安装、不调用模型。再次打开可以改值、保存。没保存的改动在本窗口里留到保存或移除为止，取消移除、返回列表和关闭弹窗都不丢。别处已更新这份副本时放弃旧改动，并说明原因。更新和移除都核对原修订，过期时保留现有记录。移除只去掉案头副本。坏记录不能当成空列表覆盖。存储暂停时不得发起新写入。
 3. 送到白板只能由用户在受信窗口选择已安装并启用的随附思维白板中的目标。选择时显示将复制当前值。取消不写。携带本人选择的白板编号和修订，写入前再核对，绝不退到其他白板。白板不存在、停用、目标过期、工作进程不可用或无法保存时要明确说明。交付成功以白板写入完成为准。同一投递重试不能重复插入。
 4. 应用不能直接调用宿主写入，模型和外部执行者没有这两个工具。复制品只保留本地计算和输入，不发送或批准。真实身份、数据有效性、修订比对、写入原子性和选板入口在实现中核对，模型仅证明提交要求有效来源、本人意愿、可写以及送到白板时有目标。
+
+## 个人远程守护进程与直连工作台（M18，#422、#423）
+
+依据 [D-141](../decisions.md) 与[远程守护进程方案](../../docs/remote-daemon.md)。新词取自[词表](01-glossary.md#个人远程守护进程与直连工作台m18422423) T-117 至 T-123，场景见 F-29（S-112 至 S-116）。跳过 PR #383 与 #421 在用的 R-98 至 R-104。
+
+| 编号 | 判定与拒绝 | 待证明的性质 | 形式化 |
+| --- | --- | --- | --- |
+| R-105 独立远程端口物理隔离与 TLS 模式绑定 | `RemoteDaemonServer` 默认关闭，显式启用后在独立端口（默认 `17311`）使用独立 Kestrel 管道与独立 `EndpointDataSource`，仅挂载 `/remote/v1/*` 封闭路由（及浏览器最小远程工作台静态壳），物理不挂载 `LocalServer` 任何 `/api/*` 路由。`LocalServer`（`127.0.0.1:17310`）回环绑定与非回环拒收（R-73）零退化。TLS 最低 1.2 且仅允许 ECDHE + AEAD；启用 `--behind-tls-proxy --public-url` 时强制仅限回环监听，非回环明文后端启动即拒；不信任 `X-Forwarded-For` 等转发头。`tls` 模式（`pinned`、`public`、`untrusted`）由主机配对票据记下，不信客户端自报，不可被网络响应改变；`untrusted` 仅接受主机公布的源、不发 HSTS、可用 `--browser-untrusted off` 关闭、新设备 `maxMode` 默认 `ask`；`0.0.0.0` 不得写入配对链接。M13 `relayE2E` 隧道维持 R-74、R-75 不接入。 | 远程端口物理不可达高危宿主管理路由；`pinned` / `public` / `untrusted` 的 `tlsBinding` 不符恒拒。 | 是（`RemoteDaemon.lean` + 端口隔离集成测试） |
+| R-106 单槽 256-bit 一次性配对与 `finish` 幂等 | 配对使用 256-bit CSPRNG 随机码（10 分钟有效、永不写盘、仅置于 `#pair=` 片段）；URL Query 含 `pair=` 立即返 `400 PAIR_QUERY_FORBIDDEN`。同一时刻至多 1 个非终态配对槽位（`Pending → Handshaking → AwaitingConfirm → Completed \| Cancelled \| Expired \| FailedClosed`）；`hello` 先验 `helloMac`，不合格仅限流并统一返回 `PAIR_UNAVAILABLE`，不占槽、不计次、不泄露槽位状态；通过后累计 3 次确认/签名失败即 `FailedClosed` 并清零内存配对码。设备记录原子落盘成功后槽位才转 `Completed`；同一 `finish` 原样重发返回同一 `deviceId` 或 `AwaitingConfirm`（不新建重复设备，响应不含会话令牌），异字节重发一律拒绝；终态永不重开。 | 同一配对槽位至多成功登记一台设备；无配对码的 `hello` 不改变槽位与失败计数；终态不可重开。 | 是（`RemoteDaemon.lean`） |
+| R-107 P-256 长期身份、单次挑战登录、代次吊销与失窃处理 | 主机持长期 `ECDSA P-256` 身份（`host-identity-v1.json` + `IDeviceSecret` `ai.longe.host.daemon`）；客户端按 `(本机档案, hostId)` 独立生成设备密钥对。`auth/challenge` 签发 60s 单次随机挑战并附当前 `sessionGen` 与带长度前缀规范编码的 `hostSig`（含 `tlsBinding`）；`auth/verify` 在同一临界区单次原子核销 `challengeId` 并验 `Active && gen == sessionGen && deviceSig`，签发 15 分钟纯内存 `Bearer` 会话（零 `Set-Cookie`）。设备账本 `remote-devices-v2.json`（`0600`）记录 `role`、`maxMode`（只取 `ask`、`acceptEdits`、`full`，传 `plan` 返 `BAD_INPUT`；配对请求不写时按 `full`，路径 C 按 `ask`，账本缺失按 `ask`；本机面板与 CLI 总是显式写出，预选 `ask`）、`allowedWorkspaces`、`tlsMode` 与单调 `generation`；修改角色/上限/项目递增 `generation` 且保持 `Active`，旧会话返 `401 REMOTE_SESSION_STALE`，设备免重配按新代次重登；吊销转 `Revoked(gen+1)` 留墓碑（禁 `Revoked → Active`），服务端 `<100ms` 切断活跃连接返 `403 REMOTE_DEVICE_REVOKED`，不影响其他设备；`STORAGE_PAUSED` 时内存即刻熔断全部远端授权。`disable` 仅关监听保留设备；`disconnect-all` 经确认吊销全部设备。新配对与连入产生不阻塞的本机提示并附「吊销」（新配对与放宽上限另通知其他在线 `operator`）；吊销上限曾为 `full` 的设备时列出其后配对设备，并提供「按失窃处理」（吊销全量设备、作废 CLI 管理凭据、更换主机身份、提示更换模型密钥并明示无法清除已植入程序）。 | 挑战号至多核销一次；吊销后 `<= oldGen` 恒拒且其他未吊销设备不受影响；改角色/上限后旧代次失效、新代次可登；`Revoked` 永不复活。 | 是（`RemoteDaemon.lean`） |
+| R-108 远程高危禁行边界与独立 CLI 管理身份 | 所有远程设备（含上限为 `full` 的 `operator`）调用 `TerminalHub`、模型密钥读写/修改、新增本机目录授权、应用安装/卸载/停用/打包与远程设备管理接口一律确定性返回 `403 REMOTE_CAPABILITY_FORBIDDEN`。本机守护管理路由仅接受 `127.0.0.1:17310` `X-Longe-Client: ui` 与经 D-141 Q6 新增的独立本机 CLI 管理身份 `LocalCliAdmin`（仅限本机交互终端及方案 7.2 封闭动词，高危动词须终端输入确认，沙箱拒读反例通过前不启用）；应用页、工作进程、Agent 与普通 `lg` 一律拒绝。 | 高危宿主管理能力对所有远端角色恒被拒；普通 `lg` 与沙箱内命令恒不能调用管理动词。 | 是（`RemoteDaemon.lean` + 沙箱与端口集成测试） |
+| R-109 读不落账与客户端钉扎桥边界 | `GET /remote/v1/ping`、`GET /remote/v1/host`、`GET /remote/v1/projects` 与 `POST /remote/v1/workbench/query` 严守「读不落账」：调用前后会话日志行数、回执数、一次性凭证消费数与外发模型请求数增量为零。本机客户端桥路由仅认 `127.0.0.1:17310` `X-Longe-Client: ui`，应用页、工作进程、Agent 与 `lg` 一律拒绝；仅连 `known-hosts-v1.json` 已配对主机，仅转发 `/remote/v1/*` 封闭动词，不接受页面传入任意地址/路径/请求头；设备私钥与 `sessionToken` 不交给页面；检测到主机公钥/SPKI 与已存记录不符时立即硬阻断 `HOST_IDENTITY_MISMATCH`，零设备签名与零业务请求发出。 | 只读查询零副作用；主机身份失配零设备签名发出；客户端桥拒收未配对目标与非 UI 调用方。 | 是（协议/单测与桥接集成测试） |
+| R-110 `/remote/v1/*` 封闭能力清单 | `RemoteDaemonServer` 仅开放下述 13 个契约端点并纳入 `EndpointDataSource` 路由契约门禁：`GET /remote/v1/ping`、`POST /remote/v1/pair/hello`、`POST /remote/v1/pair/finish`、`POST /remote/v1/auth/challenge`、`POST /remote/v1/auth/verify`、`POST /remote/v1/auth/logout`、`GET /remote/v1/host`、`GET /remote/v1/projects`、`POST /remote/v1/workbench/query`、`POST /remote/v1/workbench/command`、`POST /remote/v1/workbench/approve`、`GET /remote/v1/stream`、`POST /remote/v1/events`；裁定之外的接口保持关闭，不在规则中默认放开。 | 未在封闭清单内的路径在远程端口物理返回 `404`。 | 否，按 `RouteContractTests` 契约门禁验收 |
+
+M18 稳定错误码（登记于 [`contracts/errors.json`](../../contracts/errors.json)）：
+
+| 代码 | HTTP 状态 | 可否重试 | 何时答复 |
+| --- | :---: | :---: | --- |
+| `REMOTE_ACCESS_DISABLED` | 403 | 否（须主机开启） | R-105，远程守护端口关闭或被禁用 |
+| `PAIR_QUERY_FORBIDDEN` | 400 | 否（改用 `#pair=`） | R-106，任意请求 URL Query 携带 `pair=` |
+| `PAIR_UNAVAILABLE` | 409 / 429 | 否（须重新出码） | R-106，无活跃配对槽位、`helloMac` 不符、过期、已消费或连续 3 次失败关闭 |
+| `HOST_IDENTITY_MISMATCH` | 502 / 客户端硬阻断 | 否（须人工核对重配） | R-109，远程主机 `hfp` 或 `hostSig` 公钥与客户端已钉扎记录不符 |
+| `REMOTE_DEVICE_REVOKED` | 403 | 否（须重新配对） | R-107，设备已吊销或全局紧急断开，墓碑生效 |
+| `REMOTE_SESSION_STALE` | 401 | 是（重新挑战） | R-107，设备角色/上限/允许项目变更致 `sessionGen` 递增，或短期会话过期 |
+| `REMOTE_ROLE_FORBIDDEN` | 403 | 否 | R-107 / 工作台 R-73，`viewer` 尝试写、控、改档或审批 |
+| `REMOTE_WORKSPACE_FORBIDDEN` | 403 | 否 | 工作台 R-73，设备访问不在 `allowedWorkspaces` 内的项目 |
+| `REMOTE_CONTENT_FORBIDDEN` | 403 | 否 | 工作台 R-73，远端访问仅本机记忆、无痕会话或未绑定项目的会话 |
+| `REMOTE_CAPABILITY_FORBIDDEN` | 403 | 否 | R-108 / 工作台 R-75，调用远程高危禁行能力、超设备 `maxMode` 升档、批准封闭表外种类或违规夹带 `mode`/`revise` |
+| `REMOTE_SANDBOX_RELAX_FORBIDDEN` | 403 | 否 | 工作台 R-75，上限低于 `full` 的设备尝试批准单次沙箱放宽或越界写入 |
+| `REMOTE_EXECUTOR_RESTRICTED` | 403 | 否 | 工作台 R-75，远端对 M7 外部本机 CLI 执行者发起写请求 |
+| `REMOTE_CONFIRMATION_REQUIRED` | 400 | 否（补齐字段） | 工作台 R-74 / R-75，缺审批绑定字段或远端升档缺 `confirmed: true` / `expectedSeq` |
+| `STALE_DECISION` | 409 | 否（刷新重核） | 工作台 R-75，待审项已被决议/作废，或 `expectedSeq`、`expectedKind`、`payloadSha256` 失配 |
+
+R-105 至 R-108 及工作台 R-73 至 R-75 的离散授权与状态机不变量在 `formal/Formal/RemoteDaemon.lean` 中先证（零 `sorry`、仅标准公理）并生成回放向量，由 `Formal.Replay.Tests` 在 `Longe.Core` 逐条回放。

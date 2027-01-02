@@ -2012,7 +2012,7 @@ export function createSettingsPage(ctx) {
         acts
       )
       if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
-      blocks.push(empty, developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+      blocks.push(empty, developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
       contentEl.replaceChildren(...blocks)
       return
     }
@@ -2110,7 +2110,7 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }

@@ -30,7 +30,7 @@ function buildZoom() {
 
 function showName() {
   const name = byId('boardName')
-  name.firstChild.textContent = app.name || (app.closed ? '思维白板' : '没有名字')
+  name.firstChild.textContent = app.name || (app.closed ? '白板' : '没有名字')
   name.setAttribute('aria-label', `白板：${app.name}。换一块、新建和管理`)
   const lock = byId('boardSensitivity')
   if (lock) {
@@ -422,7 +422,7 @@ function keysPanel(body) {
 }
 
 function exportPanel(body) {
-  addTo(body, ...['应用不能自己往电脑里写文件，要整份带走，从 Longe 里导出。', '打开「应用管理」，在「思维白板」那一行选「导出数据」，存下一个压缩包。'].map(text => h('p', null, text)),
+  addTo(body, ...['应用不能自己往电脑里写文件，要整份带走，从 Longe 里导出。', '打开「应用管理」，在「白板」那一行选「导出数据」，存下一个压缩包。'].map(text => h('p', null, text)),
     h('ul', { class: 'plainList' }, h('li', null, h('code', null, 'files/text'), ' 里每块白板有一份 Markdown，能直接读'), h('li', null, h('code', null, 'files/assets'), ' 里是图片和文件的原件'), h('li', null, h('code', null, 'files/boards'), ' 里是白板本身。把其中一份拖进来，就成了一块新白板')),
     h('p', null, '只要一部分的话，选中以后复制，或者在「更多」里选「整块复制为 Markdown」。'))
 }

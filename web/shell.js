@@ -18,7 +18,7 @@ import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
 import { createSurfaceCopies } from './kept-ui.js'
-import { agentMark } from './deskart.js'
+import { agentMark, appMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
 import { createStandardRegistry, matchesReferenceOwner, parseReferenceUri } from './references.js'
@@ -107,6 +107,8 @@ async function api(path, body, raw = false, started = null) {
     signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
       ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
+      path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
       // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
       path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
@@ -272,6 +274,10 @@ function glyph(app) {
   const id = app.id || snapshot?.applications?.find(a => a.key === app.key)?.id || ''
   const agent = ['codex','claude','pi'].find(name => id === 'ai.longe.agent.'+name)
   if (agent) { item.replaceChildren(agentMark(agent));item.classList.add('ofAgent') }
+  else {
+    const art = appMark(id)
+    if (art) { item.replaceChildren(art);item.classList.add('ofApp') }
+  }
   return item
 }
 function pageTitle(title) {
@@ -1029,7 +1035,8 @@ const remote = createRemoteController({
       remoteSettingsRef.sync({ reason: 'state' })
     }
   },
-  onChange: () => changes.postMessage('remote')
+  onChange: () => changes.postMessage('remote'),
+  lendSession: give => { if (token && !connection.ended) give(token) }
 })
 function applyDeveloper(view) {
   if (typeof view?.enabled !== 'boolean') return
@@ -3695,7 +3702,7 @@ async function handleOpenReference(uri,sourcePage) {
       matchesReferenceOwner(spec,a.id,a.installation?.fingerprint || ''))
   } else if (ref.kind === 'note') {
     requiredPkg = 'ai.longe.shiye'
-    requiredName = '拾页笔记'
+    requiredName = '笔记'
     // Shiye R-8. The bundled notes application comes first, whatever order the list arrives in.
     const named = apps.filter(a => a.id === 'ai.longe.shiye')
     const bundled = a => snapshot?.bundled?.some(item => item.key === a.key) === true
@@ -3831,14 +3838,14 @@ function confirmNoteCaptureDialog(prep, { needInstall, needEnable, needWire, nee
       content.push(ul)
     }
     if (needInstall) {
-      content.push(node('p', `拾页笔记当前未安装。确认后将安装随附的「${prep.shiyeName || '拾页笔记'}」，建立 Agent 工作台到拾页的收进笔记接线（longe.note.capture@1），并立即收进这一条。`))
+      content.push(node('p', `拾页笔记当前未安装。确认后将安装随附的「${prep.shiyeName || '笔记'}」，建立 Agent 工作台到拾页的收进笔记接线（longe.note.capture@1），并立即收进这一条。`))
     } else if (needEnable) {
-      content.push(node('p', `拾页笔记当前已停用。确认后将启用「${prep.shiyeName || '拾页笔记'}」，确认收进笔记接线，并立即收进这一条。`))
+      content.push(node('p', `拾页笔记当前已停用。确认后将启用「${prep.shiyeName || '笔记'}」，确认收进笔记接线，并立即收进这一条。`))
     } else if (needWire) {
-      content.push(node('p', `Agent 工作台与「${prep.shiyeName || '拾页笔记'}」的收进笔记接线（longe.note.capture@1）尚未接上或已撤回。确认之前不会向拾页写入任何内容；点「接上并收进」后将建立接线并完成本次收取。`))
+      content.push(node('p', `Agent 工作台与「${prep.shiyeName || '笔记'}」的收进笔记接线（longe.note.capture@1）尚未接上或已撤回。确认之前不会向拾页写入任何内容；点「接上并收进」后将建立接线并完成本次收取。`))
     }
     const metaRows = [
-      ['目标应用', `${prep.shiyeName || '拾页笔记'}${prep.shiyePublisher ? ' · ' + prep.shiyePublisher : ''}`],
+      ['目标应用', `${prep.shiyeName || '笔记'}${prep.shiyePublisher ? ' · ' + prep.shiyePublisher : ''}`],
       ['归类笔记本', prep.targetBookLabel || '未归类']
     ]
     if (prep.sourceKey) metaRows.push(['来源书目键', prep.sourceKey])

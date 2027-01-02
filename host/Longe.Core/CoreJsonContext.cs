@@ -218,6 +218,13 @@ internal sealed record TrialStampPayload(string Key, Command Change, Draft Copy)
 [JsonSerializable(typeof(WhiteboardSensitivityWire))]
 [JsonSerializable(typeof(ShiyeBookSensitivityWire))]
 [JsonSerializable(typeof(ShiyeManuscriptSensitivityWire))]
+[JsonSerializable(typeof(RemoteHostIdentityRecord))]
+[JsonSerializable(typeof(RemoteDaemonConfigRecord))]
+[JsonSerializable(typeof(RemoteDaemonDeviceRecord))]
+[JsonSerializable(typeof(RemoteDaemonDeviceRecord[]))]
+[JsonSerializable(typeof(RemoteDaemonLedgerState))]
+[JsonSerializable(typeof(RemoteDaemonNotice))]
+[JsonSerializable(typeof(RemoteDaemonNotice[]))]
 internal sealed partial class CoreJsonContext : JsonSerializerContext
 {
     private static CoreJsonContext? strictInstance;
