@@ -17,7 +17,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// M18 (#430, D-138). Full dual-isolated-profile end-to-end acceptance test &amp;
+/// M18 (#430, D-141). Full dual-isolated-profile end-to-end acceptance test &amp;
 /// all SIX zero-tolerance milestone failure counters (docs/remote-daemon.md §10):
 ///   1) Non-loopback / foreign-origin requests allowed by LocalServer (17310) == 0;
 ///   2) Privileged/host-admin endpoints (TerminalHub, model keys, app install/pack, project add, daemon admin)

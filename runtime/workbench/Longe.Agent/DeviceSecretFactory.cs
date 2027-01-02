@@ -10,7 +10,7 @@ public sealed record SecretBackendStateRecord(
     string[]? NeedsReentryServices = null);
 
 /// <summary>
-/// M18 (#428, D-138, R-8). Unified device-secret backend factory shared across all 6 workbench/host credential
+/// M18 (#428, D-141, R-8). Unified device-secret backend factory shared across all 6 workbench/host credential
 /// call sites plus RemoteHostIdentityManager:
 /// - Explicit headless envelope vault (vault-v1/headless-config.json) when configured and sandbox read-deny is verified;
 /// - macOS Keychain (DeviceKeychain) on macOS desktop;

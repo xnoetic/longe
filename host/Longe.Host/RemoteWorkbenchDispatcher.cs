@@ -16,7 +16,7 @@ internal sealed record RemoteProjectsReply(RemoteProjectSummary[] Projects);
 internal sealed record RemotePendingReply(RemotePendingApprovalView? Pending);
 
 /// <summary>
-/// M18 (D-138, Host R-108, Workbench R-73..R-75, #426, #427).
+/// M18 (D-141, Host R-108, Workbench R-73..R-75, #426, #427).
 /// Transport-independent remote workbench dispatcher.
 /// Invokes <see cref="AgentDesk"/> directly in-process (never via loopback HTTP or LocalAccess tickets),
 /// enforces closed read/write verb allowlists, Q7 content filtering, allowedWorkspaces filtering,

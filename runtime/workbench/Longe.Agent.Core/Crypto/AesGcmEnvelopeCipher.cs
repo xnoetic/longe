@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 namespace Longe.Agent.Core.Crypto;
 
 /// <summary>
-/// M18 (#428, D-138, R-8). Pure AES-256-GCM envelope blob (per-entry random 32-byte DEK wrapped by 32-byte KEK).
+/// M18 (#428, D-141, R-8). Pure AES-256-GCM envelope blob (per-entry random 32-byte DEK wrapped by 32-byte KEK).
 /// Shared between Longe.Worker.Secrets.EnvelopeSecretVault and Longe.Agent.HeadlessEnvelopeSecretStore.
 /// </summary>
 public sealed record AesGcmEnvelopeBlob(

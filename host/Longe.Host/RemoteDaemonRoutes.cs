@@ -12,7 +12,7 @@ internal sealed record LocalModelKeySetInput(string Route, string Key);
 internal sealed record LocalModelKeyClearInput(string Route);
 
 /// <summary>
-/// R-105..R-108 (D-138, #425, #428). Local trusted owner &amp; LocalCliAdmin management routes for the M18 remote daemon,
+/// R-105..R-108 (D-141, #425, #428). Local trusted owner &amp; LocalCliAdmin management routes for the M18 remote daemon,
 /// projects, and model API keys, mounted strictly on LocalServer (127.0.0.1:17310).
 /// Accepts ONLY X-Longe-Client: ui or verified X-Longe-Client: cli-admin (independent cli-admin.key, gated on sandbox
 /// read-deny verification). App frames, workers, agents and ordinary lg are denied with 403.

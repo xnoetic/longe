@@ -4,7 +4,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// R-105..R-110, Workbench R-73..R-75 (D-138, #425).
+/// R-105..R-110, Workbench R-73..R-75 (D-141, #425).
 /// Pure state-machine matrix &amp; ledger unit tests (zero network/process side effects).
 /// </summary>
 public sealed class RemoteDaemonPolicyTests

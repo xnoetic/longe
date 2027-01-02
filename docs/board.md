@@ -852,7 +852,7 @@
 
 ### host/F-29　个人远程守护进程与直连工作台
 
-**已实现**　M18、#422–#430　D-138 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、334 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。
+**已实现**　M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、334 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 
@@ -866,7 +866,7 @@
 
 ### workbench/F-22　远程工作台直连、有效档位钳制与无头金库
 
-**已实现**　M18、#422–#430　D-138 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 334 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。
+**已实现**　M18、#422–#430　D-141 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 334 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 

@@ -193,7 +193,7 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     string? Ui=null,
     // S-12. An opaque binding only. No key, address, prompt, file or pending operation.
     ChatChoice? ChatReceipt=null, bool? EffortOnly=null,
-    // M18 (D-138, Workbench R-74, #426/#427). Persisted remote turn clamping & local release metadata.
+    // M18 (D-141, Workbench R-74, #426/#427). Persisted remote turn clamping & local release metadata.
     RemoteTurnStamp? RemoteTurn=null);
 
 public sealed record RemoteTurnStamp(
@@ -289,7 +289,7 @@ internal sealed class Conversation(string id)
     internal long ClockCutoff { get; private set; }
     // R-22, D-36, D-40. The owner's choice for this conversation (default: ask). A branch keeps it.
     internal AccessMode Mode { get; private set; }=AccessMode.Ask;
-    // M18 (D-138, Workbench R-74, #426/#427). Persisted remote turn clamping/release state.
+    // M18 (D-141, Workbench R-74, #426/#427). Persisted remote turn clamping/release state.
     internal RemoteTurnStamp? RemoteTurn { get; private set; }
     internal bool IsRemoteTurnClamped => RemoteTurn?.Kind == "clamped";
     internal long LatestRemoteSeq => RemoteTurn?.Kind == "clamped" ? RemoteTurn.Seq : 0;

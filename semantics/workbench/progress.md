@@ -24,7 +24,7 @@
 | F-17 | 验收通过 | M15、#339 第 2 部分：工作台 `typeset_manuscript` 工具（复用 Host 按文件代发链）、双重授权门禁（书稿写入授权 + 每份书稿试排同意）、一轮 20 次上限与频率限制尊重、轨迹逐次可见且可随时停止、待决差异卡接受后自动唤醒复试、缺登录/缺同意原处受信按钮与依据仅记格式版本号不写正文；已通过 Lean 328 向量回放、`ManuscriptTypesetAgentTests` 与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 与真实在线模型未验证）。 |
 | F-18 | 验收通过 | M15、#340、#341：书稿发布红线（M15-13），Agent 绝无对外发布工具也无一次性发布许可，即便完全访问档位叠加读写授权与试排同意、已通过试排的书稿同样发不出去，回执仅存拾页不写会话轨迹；已通过 `ExternalPublish.lean` 形式化证明、`ManuscriptTypesetAgentTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`，macOS arm64；真实在线模型、线上 `dengxia.ai` 与 Linux/Windows 实机未验证）。 |
 | F-19 | 验收通过 | #394、D-135　桌面 Longe Agent 按需取本地白瓷画法、目录和样例，一次修正、文字回退、按钮草稿与工具轨迹已接入；已在 macOS arm64 通过 Lean 32 向量回放与公理审计、`Longe.Agent.Tests` 白瓷专项、`workbench-generated-ui.test.mjs` 真实 Chromium 验收及本机完整门禁验证（真实在线模型与 Linux/Windows 实机未验证）。 |
-| F-22 | 已实现 | M18、#422–#430　D-138 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 334 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。 |
+| F-22 | 已实现 | M18、#422–#430　D-141 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 334 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。 |
 
 ## 场景
 

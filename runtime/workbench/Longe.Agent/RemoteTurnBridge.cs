@@ -5,7 +5,7 @@ using Longe.Agent.Ports;
 
 namespace Longe.Agent;
 
-/// <summary>M18 (D-138, #426). Explicit contract limits for remote streaming, attachments and slow-client isolation.</summary>
+/// <summary>M18 (D-141, #426). Explicit contract limits for remote streaming, attachments and slow-client isolation.</summary>
 public static class RemoteStreamLimits
 {
     public const int MaxFrameBytes = 256 * 1024;          // 256 KiB per WS/NDJSON frame

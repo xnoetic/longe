@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace Longe.Core;
 
-/// <summary>R-105, R-107 (D-138). Host long-term public identity stored in host-identity-v1.json (0600); private key lives in IDeviceSecret.</summary>
+/// <summary>R-105, R-107 (D-141). Host long-term public identity stored in host-identity-v1.json (0600); private key lives in IDeviceSecret.</summary>
 public sealed record RemoteHostIdentityRecord(
     string HostId,
     string HostName,
@@ -10,7 +10,7 @@ public sealed record RemoteHostIdentityRecord(
     string Fingerprint,
     DateTimeOffset CreatedAtUtc);
 
-/// <summary>R-105 (D-138). Persisted daemon listener configuration.</summary>
+/// <summary>R-105 (D-141). Persisted daemon listener configuration.</summary>
 public sealed record RemoteDaemonConfigRecord(
     bool Enabled,
     string HostName,
@@ -41,7 +41,7 @@ public sealed record RemoteDaemonConfigRecord(
     }
 }
 
-/// <summary>R-107 (D-138). Persistent paired device entry in remote-devices-v2.json (tombstones never physically deleted).</summary>
+/// <summary>R-107 (D-141). Persistent paired device entry in remote-devices-v2.json (tombstones never physically deleted).</summary>
 public sealed record RemoteDaemonDeviceRecord(
     string DeviceId,
     string DeviceName,
@@ -83,7 +83,7 @@ public sealed record RemoteDaemonDeviceRecord(
         ParsedState);
 }
 
-/// <summary>R-107 (D-138). On-disk ledger root stored atomically at remote-devices-v2.json (0600).</summary>
+/// <summary>R-107 (D-141). On-disk ledger root stored atomically at remote-devices-v2.json (0600).</summary>
 public sealed record RemoteDaemonLedgerState(
     long SchemaVersion,
     RemoteDaemonConfigRecord Config,
@@ -118,7 +118,7 @@ public sealed record RemoteDaemonConfigPatch(
     bool ClearTlsFiles = false);
 
 /// <summary>
-/// R-105..R-107 (D-138, #425). Thread-safe profile-backed atomic ledger for M18 personal remote daemon.
+/// R-105..R-107 (D-141, #425). Thread-safe profile-backed atomic ledger for M18 personal remote daemon.
 /// Preserves remote-access-v1.json (read-only tombstone import on first boot), supports disable without
 /// revoking devices, tracks everHadFullMaxMode for compromised follow-up revocation, and trips an immediate
 /// in-memory circuit breaker on STORAGE_PAUSED.

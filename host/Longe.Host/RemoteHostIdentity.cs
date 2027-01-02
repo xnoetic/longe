@@ -8,7 +8,7 @@ using Longe.Core;
 namespace Longe.Host;
 
 /// <summary>
-/// R-105, R-107 (D-138, #425). Manages the host's long-term ECDSA P-256 identity:
+/// R-105, R-107 (D-141, #425). Manages the host's long-term ECDSA P-256 identity:
 /// public metadata (hostId, SPKI, hfp) stored in <c>host-identity-v1.json</c> (0600),
 /// private key stored strictly in <see cref="IDeviceSecret"/> under service <c>ai.longe.host.daemon</c>.
 /// Also issues self-signed P-256 TLS certificates bound to the same hostIdentityKey (SAN + serverAuth, &lt;= 825 days).

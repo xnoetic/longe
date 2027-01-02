@@ -6,7 +6,7 @@ using Longe.Agent.Core;
 
 namespace Longe.Agent;
 
-/// <summary>M18 (#427, D-138, Workbench R-75). Dedicated remote approval payload — never deserializes ReviewInput directly.</summary>
+/// <summary>M18 (#427, D-141, Workbench R-75). Dedicated remote approval payload — never deserializes ReviewInput directly.</summary>
 public sealed record RemoteApproveInput(
     string RequestId,
     string SessionId,
@@ -216,7 +216,7 @@ public sealed partial class AgentDesk
     }
 
     /// <summary>
-    /// M18 (#427, D-138, Workbench R-75).
+    /// M18 (#427, D-141, Workbench R-75).
     /// Dedicated remote approval entry point with strict field binding, closed approval kinds,
     /// constant-time payloadSha256 verification, atomic CAS against local/concurrent remote decisions,
     /// projectPlan clamping inheritance, and full audit trail.

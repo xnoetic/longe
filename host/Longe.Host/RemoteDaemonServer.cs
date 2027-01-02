@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.Routing;
 namespace Longe.Host;
 
 /// <summary>
-/// R-105..R-108 (D-138, #425). Physically isolated Kestrel HTTP/TLS pipeline &amp; EndpointDataSource
+/// R-105..R-108 (D-141, #425). Physically isolated Kestrel HTTP/TLS pipeline &amp; EndpointDataSource
 /// for the personal remote daemon (default port 17311).
 /// Strictly mounts ONLY the closed /remote/v1/* contract (and browser workbench shell in #429);
 /// LocalServer's /api/* routes physically do not exist on this pipeline.
@@ -192,7 +192,7 @@ internal sealed class RemoteDaemonServer : IAsyncDisposable
                 }
             });
 
-            // M18 (#429, D-138): Minimal zero-install browser workbench shell for Path B (Public HTTPS) & Path C (Untrusted Self-Signed).
+            // M18 (#429, D-141): Minimal zero-install browser workbench shell for Path B (Public HTTPS) & Path C (Untrusted Self-Signed).
             // Strictly closed 4-file static allowlist; zero inline scripts/styles, zero Set-Cookie, zero /api/* exposure.
             var webRoot = Path.Combine(AppContext.BaseDirectory, "web");
             foreach (var (route, file, mime) in new[]

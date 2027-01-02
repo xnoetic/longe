@@ -314,11 +314,11 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/preferences", StringComparison.Ordinal) ||
             p is "/api/rail" or "/api/rail/groups" => "Preferences & Rail",
         var p when p.StartsWith("/api/team/", StringComparison.Ordinal) => "Team (D-104)",
-        var p when p.StartsWith("/api/remote-bridge/", StringComparison.Ordinal) => "Remote Client Bridge (D-138)",
+        var p when p.StartsWith("/api/remote-bridge/", StringComparison.Ordinal) => "Remote Client Bridge (D-141)",
         var p when p.StartsWith("/api/remote", StringComparison.Ordinal) => "Remote Access (D-104)",
         var p when p.StartsWith("/api/daemon", StringComparison.Ordinal) ||
             p.StartsWith("/api/projects", StringComparison.Ordinal) ||
-            p.StartsWith("/api/models/", StringComparison.Ordinal) => "Remote Daemon (D-138)",
+            p.StartsWith("/api/models/", StringComparison.Ordinal) => "Remote Daemon (D-141)",
         "/api/references/resolve" => "Explicit References",
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
         "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",

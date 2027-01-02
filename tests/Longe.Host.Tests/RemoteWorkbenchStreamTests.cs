@@ -19,7 +19,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// M18 (#426, D-138, Host R-108, Workbench R-73..R-75).
+/// M18 (#426, D-141, Host R-108, Workbench R-73..R-75).
 /// Full verification of transport-independent remote workbench operations, Q7 content boundaries,
 /// pure-read side-effect invariance, WebSocket (/remote/v1/stream) &amp; HTTPS chunked NDJSON (/remote/v1/events)
 /// 3-cursor streaming, all 6 fault injections, and #426 ask-cap clamping + Q8 local same-mode release.

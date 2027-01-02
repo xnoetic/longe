@@ -364,7 +364,7 @@ internal static class DesktopOperationPolicy
     }
 
     /// <summary>
-    /// M18 (D-138, Workbench R-73..R-75, #426): Explicit default-deny operation mapping for remote direct callers.
+    /// M18 (D-141, Workbench R-73..R-75, #426): Explicit default-deny operation mapping for remote direct callers.
     /// Includes <c>void</c> in the remote whitelist; strictly excludes host-only verbs (picker, project, providers,
     /// credential, connection, webSettings, editor, background, suggest, etc.).
     /// </summary>

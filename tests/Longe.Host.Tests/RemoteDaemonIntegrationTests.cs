@@ -20,7 +20,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// R-105..R-110 (D-138, #425).
+/// R-105..R-110 (D-141, #425).
 /// End-to-end integration tests covering all 10 acceptance criteria of M18 #425:
 /// 1) Dual-port isolation (LocalServer loopback/origin/Host guard intact; RemoteDaemonServer physically mounts only /remote/v1/*);
 /// 2) 256-bit single-use pairing code, 10m expiry, 3-failure fail-closed, ?pair= 400 PAIR_QUERY_FORBIDDEN, zero Set-Cookie;

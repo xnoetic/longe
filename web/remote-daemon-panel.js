@@ -1,4 +1,4 @@
-// M18 (#429, D-138). Local Host UI controller for:
+// M18 (#429, D-141). Local Host UI controller for:
 // 1) Personal Remote Daemon management (/api/daemon/*): enable/disable, pairing tickets,
 //    paired devices (role / maxMode / workspace / revoke / compromised reset), and incoming notices;
 // 2) Path A Multi-Host Client Switcher (/api/remote-bridge/*): add remote host via pairing link,

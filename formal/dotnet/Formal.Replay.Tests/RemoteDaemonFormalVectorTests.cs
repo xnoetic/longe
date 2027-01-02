@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Host R-105..R-110, Workbench R-73..R-75 (D-138, #424, #425). Replay Formal.RemoteDaemon on Longe.Core.RemoteDaemonPolicy.</summary>
+/// <summary>Host R-105..R-110, Workbench R-73..R-75 (D-141, #424, #425). Replay Formal.RemoteDaemon on Longe.Core.RemoteDaemonPolicy.</summary>
 public sealed class RemoteDaemonFormalVectorTests
 {
     private const string FileName = "remote-daemon-vectors.json";

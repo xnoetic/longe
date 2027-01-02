@@ -4,7 +4,7 @@ using Longe.Core;
 namespace Longe.Host;
 
 /// <summary>
-/// M18 (#429, D-138). Local-only client bridge routes mounted strictly on LocalServer (127.0.0.1:17310).
+/// M18 (#429, D-141). Local-only client bridge routes mounted strictly on LocalServer (127.0.0.1:17310).
 /// - Workbench forwarding &amp; event streaming accept ONLY X-Longe-Client: ui;
 /// - Host registry management (list/pair/address/remove) accepts ui and verified LocalCliAdmin (for `longe connect/hosts`);
 /// - Ordinary lg, app frames, workers and agents are strictly denied (403);

@@ -44,7 +44,7 @@ internal sealed record RemoteStreamServerFrame(
     RemoteDaemonNotice? Notice = null);
 
 /// <summary>
-/// M18 (D-138, #426). Reference-counted multiplex stream hub serving BOTH:
+/// M18 (D-141, #426). Reference-counted multiplex stream hub serving BOTH:
 /// 1) <c>GET /remote/v1/stream</c> (WebSocket with 5s hello, seamless reauth, 3-cursor catchup);
 /// 2) <c>POST /remote/v1/events</c> (HTTPS chunked NDJSON fallback with identical frames, cursors &amp; limits).
 /// Disconnecting any subscriber only decrements its reference count and NEVER cancels running AgentDesk turns.

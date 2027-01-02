@@ -141,7 +141,7 @@ public sealed class DefaultOperationWhitelistAuthorizer : IOperationAuthorizer
         })
         .ToFrozenSet();
 
-    // M18 (D-138, Workbench R-73): RemoteViewer is strictly read-only.
+    // M18 (D-141, Workbench R-73): RemoteViewer is strictly read-only.
     private static readonly FrozenSet<AgentOperationKind> RemoteViewerAllowed = new[]
     {
         AgentOperationKind.SessionList,
@@ -151,7 +151,7 @@ public sealed class DefaultOperationWhitelistAuthorizer : IOperationAuthorizer
         AgentOperationKind.MemoryList
     }.ToFrozenSet();
 
-    // M18 (D-138, Workbench R-73..R-75): RemoteOperator may drive workbench conversations & bound approvals,
+    // M18 (D-141, Workbench R-73..R-75): RemoteOperator may drive workbench conversations & bound approvals,
     // never DesktopHostOnly controls (terminal, provider/secret edit, folder grant, local storage) or TenantAdmin.
     private static readonly FrozenSet<AgentOperationKind> RemoteOperatorAllowed = RemoteViewerAllowed
         .Concat(new[]

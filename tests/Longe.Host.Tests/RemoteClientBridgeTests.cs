@@ -17,7 +17,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// M18 (#429, D-138, Host R-105..R-109).
+/// M18 (#429, D-141, Host R-105..R-109).
 /// Integration tests for:
 /// 1) Path A RemoteClientBridge: pairing via longe:// URI, 0600 known-hosts-v1.json with ZERO private keys/tokens,
 ///    device private key stored strictly in IDeviceSecret, workbench forwarding &amp; NDJSON event relay;

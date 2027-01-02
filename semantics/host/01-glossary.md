@@ -220,14 +220,14 @@
 
 ## 个人远程守护进程与直连工作台（M18，#422、#423）
 
-> 依据 [D-138](../decisions.md) 与[远程守护进程方案](../../docs/remote-daemon.md)第 1 至 5、7、9 节。跳过 PR #421 与 #383 在用的 T-107 至 T-116。
+> 依据 [D-141](../decisions.md) 与[远程守护进程方案](../../docs/remote-daemon.md)第 1 至 5、7、9 节。跳过 PR #421 与 #383 在用的 T-107 至 T-116。
 
 | 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
 | --- | --- | --- | --- | --- |
 | T-117 | 主机长期身份（`hostId` / `hfp`） | 远程守护主机首次初始化时生成的稳定主机编号（`host-` + 32 位小写十六进制）与 `ECDSA P-256` 长期身份密钥对；公钥 SPKI 与指纹 `hfp = SHA-256(SPKI)` 存于 `host-identity-v1.json`（`0600`），私钥存于 `IDeviceSecret`（`ai.longe.host.daemon`）。 | 独立于 TLS 证书续期（`public` 模式下公信证书公钥不是主机公钥）；仅按失窃处理或主人显式轮换时更换。 | 用公信证书公钥替代 `hfp` 做比对导致误报主机掉包，或在检测到主机身份变化时静默覆盖旧指纹。 |
 | T-118 | 远程直连调用源（`RemoteDirect`） | 经由独立远程守护端口 `RemoteDaemonServer`（默认 `17311`）验证 P-256 设备身份与 15 分钟短期内存会话后进入工作台派发层的强类型调用源 `RemoteDirect(hostId, deviceId, sessionGen, role, maxMode, allowedWorkspaces)`。 | 与本机回环 `LocalUi`/`LocalLg` 及 M13 外连中继 `RemoteTunnel` 严格正交，绝不借用或构造本地 UI 票据、`owner.key` 或 Cookie。 | 将远端请求转发给 `127.0.0.1:17310` 并附上本地 UI 票据，或开放 `/api/*` 管理路由到远程端口。 |
 | T-119 | 查看设备与操作设备（`viewer` / `operator`） | 已配对远程设备的两档绑定角色：`viewer` 仅可只读查看允许项目内的会话、文件、轨迹与实时流；`operator` 另可发消息、插话、停止、管理附件与记忆、切换不超过设备上限的档位并审批封闭表内的待审项。 | 角色由主机在创建配对票据或本机管理时决定，不由客户端自报；改角色递增设备代次 `gen`，设备无需重配。 | `viewer` 设备成功调用 `submit`/`approve`/`draft`，或客户端在配对报文里自称 `operator` 覆盖主机票据。 |
-| T-120 | 设备档位上限（`maxMode`） | 主机为每台 `operator` 设备记录的最高允许工作台访问档位（`ask`、`acceptEdits`、`full`）。新配对 `operator` 默认 `full`，路径 C 浏览器设备默认 `ask`，账本缺失该字段按 `ask`。 | 不等同于会话落盘档位：远端介入回合的有效档位取会话档位与 `maxMode` 中较严者（D-138 Q1）；新会话仍默认 `ask`。 | 上限为 `ask` 的设备在本地 `full` 会话上发消息后静默写盘，或远端无确认把上限拉到 `full`。 |
+| T-120 | 设备档位上限（`maxMode`） | 主机为每台 `operator` 设备记录的最高允许工作台访问档位（`ask`、`acceptEdits`、`full`）。新配对 `operator` 默认 `full`，路径 C 浏览器设备默认 `ask`，账本缺失该字段按 `ask`。 | 不等同于会话落盘档位：远端介入回合的有效档位取会话档位与 `maxMode` 中较严者（D-141 Q1）；新会话仍默认 `ask`。 | 上限为 `ask` 的设备在本地 `full` 会话上发消息后静默写盘，或远端无确认把上限拉到 `full`。 |
 | T-121 | 设备账本 v2 墓碑（`remote-devices-v2.json`） | 以 `0600` 原子落盘的远程守护设备账本，保留 `role`、`maxMode`、`allowedWorkspaces`、`tlsMode` 与单调代次 `generation`；吊销时将 `state` 置为 `Revoked` 并递增 `generation` 而保留墓碑，禁止 `Revoked → Active`。 | 保留现有 `remote-access-v1.json` 兼容不破坏旧版回退；磁盘故障（`STORAGE_PAUSED`）时内存即刻熔断全部远端授权。 | 吊销设备时直接删行导致重连无法确定性返回 `REMOTE_DEVICE_REVOKED`，或允许把已吊销记录重新激活。 |
-| T-122 | 主机 CLI 管理身份（`LocalCliAdmin`） | 经 D-138 Q6 修订 R-73 新增的独立本机管理身份，仅限本机交互终端调用方案 7.2 封闭动词（守护启停/配对/设备管理、无头项目授权与模型密钥录入），不复用普通 `lg` 身份；高危动词须在终端显式确认，且以命令沙箱拒读凭据反例通过为启用前提。 | 不是远程身份，也不是普通调试 `lg` 身份；沙箱内 Agent 子进程读不到其凭据，也无法调用管理动词。 | 允许普通 `lg` 或沙箱内项目命令调用 `longe daemon enable` / `pair`，或非交互管道静默放行高危管理动词。 |
+| T-122 | 主机 CLI 管理身份（`LocalCliAdmin`） | 经 D-141 Q6 修订 R-73 新增的独立本机管理身份，仅限本机交互终端调用方案 7.2 封闭动词（守护启停/配对/设备管理、无头项目授权与模型密钥录入），不复用普通 `lg` 身份；高危动词须在终端显式确认，且以命令沙箱拒读凭据反例通过为启用前提。 | 不是远程身份，也不是普通调试 `lg` 身份；沙箱内 Agent 子进程读不到其凭据，也无法调用管理动词。 | 允许普通 `lg` 或沙箱内项目命令调用 `longe daemon enable` / `pair`，或非交互管道静默放行高危管理动词。 |
 | T-123 | 传输绑定与三路径接入（`tlsBinding`） | 绑定于主机与设备双向挑战签名转录中的传输标识：`pinned`（路径 A 客户端桥/CLI）为 `"spki:" \|\| SHA-256(叶证书 SPKI)` 且必等于 `hfp`；`public`（路径 B 公信 HTTPS）为 `"origin:" \|\| publicUrl 规范源`；`untrusted`（路径 C 浏览器接受自签证书）为 `"origin:" \|\| 实际连接源`（须在主机公布地址内）。 | 模式写进主机配对票据，不信客户端自报，不因网络响应改变；路径 C 明确提示可能连到冒充主机且默认 `maxMode=ask`。 | `public` 模式下拿公信证书公钥比对 `hfp` 误报掉包，或路径 C 伪称 `pinned` 并跳过风险提示与 `ask` 默认上限。 |

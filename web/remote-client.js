@@ -1,4 +1,4 @@
-// M18 (#429, D-138, Host R-105..R-109, Workbench R-73..R-75).
+// M18 (#429, D-141, Host R-105..R-109, Workbench R-73..R-75).
 // Zero-install browser workbench client for Path B (Public HTTPS) and Path C (Untrusted Self-Signed).
 // Security invariants enforced strictly in browser:
 // 1) Requires window.isSecureContext && crypto.subtle && indexedDB (refuses downgrade);

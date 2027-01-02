@@ -6,7 +6,7 @@ using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-/// <summary>M18 (#428, D-138, R-8). Persisted explicit headless vault configuration (never enabled implicitly).</summary>
+/// <summary>M18 (#428, D-141, R-8). Persisted explicit headless vault configuration (never enabled implicitly).</summary>
 public sealed record HeadlessVaultConfigRecord(
     int Version,
     bool Enabled,
@@ -26,7 +26,7 @@ internal sealed record HeadlessVaultBlobRecord(
     string PayloadTag);
 
 /// <summary>
-/// M18 (#428, D-138, R-8, Host R-105).
+/// M18 (#428, D-141, R-8, Host R-105).
 /// Headless AES-256-GCM envelope secret store implementing <see cref="IDeviceSecret"/>:
 /// - Explicit opt-in only via <c>vault-v1/headless-config.json</c> (never silent fallback from desktop keychain);
 /// - Requires verified sandbox read-deny capability (<see cref="CommandSandbox.ReadDenyAvailable"/>);

@@ -19,7 +19,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// M18 (#428, D-138, D-115, R-8, Host R-105..R-108).
+/// M18 (#428, D-141, D-115, R-8, Host R-105..R-108).
 /// Verifies:
 /// 1) Shared AesGcmEnvelopeCipher &amp; HeadlessEnvelopeSecretStore (independent DEK, AAD isolation, strict KEK path/mode/symlink/temp/repo checks, systemd CREDENTIALS_DIRECTORY without silent fallback, sandbox read-deny precondition, backend switch no-auto-migration);
 /// 2) Real OS command sandbox read-deny hardening (macOS Seatbelt): commands in both Workspace and Full modes cannot read master key, vault-v1/, owner.key, cli-admin.key, or receive stripped CREDENTIALS_DIRECTORY / LONGE_CLI_ADMIN_* env vars;

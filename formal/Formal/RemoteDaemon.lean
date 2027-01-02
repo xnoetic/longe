@@ -1,6 +1,6 @@
 /-
 Longe Host & Workbench · M18 个人远程守护进程与直连工作台：
-宿主 R-105 至 R-110、工作台 R-73 至 R-75（D-138，#422、#424）。
+宿主 R-105 至 R-110、工作台 R-73 至 R-75（D-141，#422、#424）。
 先于实现写成，照语义包写。只用标准公理，零 `sorry`，零 `native_decide`。
 
 保持 `Formal.RemoteAccess`（M13 R-73..R-76）独立零退化。
@@ -66,7 +66,7 @@ def modeLe (a b : AccessMode) : Bool :=
 def modeMin (a b : AccessMode) : AccessMode :=
   if modeRank a ≤ modeRank b then a else b
 
-/-- D-138：设备档位上限缺省或非法值一律按 `ask` 处理。 -/
+/-- D-141：设备档位上限缺省或非法值一律按 `ask` 处理。 -/
 def normalizeCap : Option AccessMode → AccessMode
   | none => .ask
   | some .plan => .ask
@@ -554,7 +554,7 @@ theorem clamped_mode_bounded (stored cap : AccessMode) (dev : String) (gen seq :
     (normalizeCap (some cap) ≠ .full → effectiveTurnMode stored (.clamped dev gen cap seq) ≠ .full) := by
   cases stored <;> cases cap <;> simp [effectiveTurnMode, normalizeCap, modeMin, modeRank]
 
--- T4 (D-138): 账本缺失 maxMode 时按 ask 计算上限，绝不放行 full 或 acceptEdits。
+-- T4 (D-141): 账本缺失 maxMode 时按 ask 计算上限，绝不放行 full 或 acceptEdits。
 theorem missing_max_mode_defaults_to_ask :
     normalizeCap none = .ask ∧ modeLe .acceptEdits (normalizeCap none) = false ∧ modeLe .full (normalizeCap none) = false := by
   decide

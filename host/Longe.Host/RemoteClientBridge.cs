@@ -61,7 +61,7 @@ internal sealed record RemoteClientPairInput(
 internal sealed record RemoteClientAddressUpdateInput(string Address);
 
 /// <summary>
-/// M18 (#429, D-138, Host R-105..R-109).
+/// M18 (#429, D-141, Host R-105..R-109).
 /// Path A client-side outbound direct-connection bridge managed exclusively inside local Longe.Host:
 /// - Persists public host metadata in <c>known-hosts-v1.json</c> (0600, zero private keys or session tokens);
 /// - Persists per-(profileFingerprint, hostId) ECDSA P-256 device private key in <see cref="IDeviceSecret"/>

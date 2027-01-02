@@ -17,7 +17,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 /// <summary>
-/// M18 (#427, D-138, Workbench R-73..R-75, Host R-108).
+/// M18 (#427, D-141, Workbench R-73..R-75, Host R-108).
 /// End-to-end verification of remote maxMode clamping (including multi-device strictest cap),
 /// dedicated POST /remote/v1/workbench/approve with canonical payloadSha256 &amp; closed kinds,
 /// concurrent dual-device atomic barrier approval (real sandbox command launched strictly once),

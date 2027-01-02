@@ -5,7 +5,7 @@ using System.Text;
 
 namespace Longe.Core;
 
-/// <summary>R-105..R-110, D-138 (#422, #425). Distinct caller origin matching Formal.RemoteDaemon.CallerKind.</summary>
+/// <summary>R-105..R-110, D-141 (#422, #425). Distinct caller origin matching Formal.RemoteDaemon.CallerKind.</summary>
 public enum RemoteDaemonCallerKind
 {
     LocalUi,
@@ -14,14 +14,14 @@ public enum RemoteDaemonCallerKind
     RemoteDirect
 }
 
-/// <summary>T-119, T-120, R-107 (D-138). Paired device role matching Formal.RemoteDaemon.DeviceRole.</summary>
+/// <summary>T-119, T-120, R-107 (D-141). Paired device role matching Formal.RemoteDaemon.DeviceRole.</summary>
 public enum RemoteDeviceRole
 {
     Viewer,
     Operator
 }
 
-/// <summary>T-121, Workbench R-74 (D-138). Access mode ordered strictly plan &lt; ask &lt; acceptEdits &lt; full.</summary>
+/// <summary>T-121, Workbench R-74 (D-141). Access mode ordered strictly plan &lt; ask &lt; acceptEdits &lt; full.</summary>
 public enum RemoteDaemonAccessMode
 {
     Plan,
@@ -30,7 +30,7 @@ public enum RemoteDaemonAccessMode
     Full
 }
 
-/// <summary>R-105 (D-138). Explicit single-enum listener lifecycle state machine.</summary>
+/// <summary>R-105 (D-141). Explicit single-enum listener lifecycle state machine.</summary>
 public enum RemoteDaemonListenerState
 {
     Disabled,
@@ -40,7 +40,7 @@ public enum RemoteDaemonListenerState
     Faulted
 }
 
-/// <summary>R-106 (D-138). Explicit single-enum pairing slot state machine matching Formal.RemoteDaemon.PairingSlotState.</summary>
+/// <summary>R-106 (D-141). Explicit single-enum pairing slot state machine matching Formal.RemoteDaemon.PairingSlotState.</summary>
 public enum RemotePairingSlotState
 {
     Pending,
@@ -70,21 +70,21 @@ public sealed record RemotePairingSlotModel(
     string? DeviceId,
     int CreatedCount);
 
-/// <summary>R-107 (D-138). Device ledger state matching Formal.RemoteDaemon.DeviceState.</summary>
+/// <summary>R-107 (D-141). Device ledger state matching Formal.RemoteDaemon.DeviceState.</summary>
 public enum RemoteDeviceLedgerState
 {
     Active,
     Revoked
 }
 
-/// <summary>R-107 (D-138). Closed revocation reason enum.</summary>
+/// <summary>R-107 (D-141). Closed revocation reason enum.</summary>
 public enum RemoteRevokeReason
 {
     OwnerRevoked,
     EmergencyDisconnect
 }
 
-/// <summary>R-105 (D-138 Q4). TLS verification mode persisted per device from the pairing ticket.</summary>
+/// <summary>R-105 (D-141 Q4). TLS verification mode persisted per device from the pairing ticket.</summary>
 public enum RemoteTlsMode
 {
     Pinned,
@@ -119,7 +119,7 @@ public sealed record RemoteChallengeModel(
     long ExpiresAt,
     RemoteChallengeState State);
 
-/// <summary>Workbench T-134, R-74 (D-138 Q8). Explicit remote turn clamping state.</summary>
+/// <summary>Workbench T-134, R-74 (D-141 Q8). Explicit remote turn clamping state.</summary>
 public enum RemoteTurnStateKind
 {
     LocalOnly,
@@ -141,7 +141,7 @@ public sealed record RemoteTurnState(
         new(RemoteTurnStateKind.Released, Seq: accessSeq);
 }
 
-/// <summary>R-108, Workbench R-73..R-75 (D-138). Capability classification matching Formal.RemoteDaemon.Capability.</summary>
+/// <summary>R-108, Workbench R-73..R-75 (D-141). Capability classification matching Formal.RemoteDaemon.Capability.</summary>
 public enum RemoteDaemonCapability
 {
     ReadHost,
@@ -167,7 +167,7 @@ public enum RemoteDaemonCapability
     RemoteSettingsAdmin
 }
 
-/// <summary>Workbench R-75 (D-138). Closed approval kind enum matching Formal.RemoteDaemon.ApprovalKind.</summary>
+/// <summary>Workbench R-75 (D-141). Closed approval kind enum matching Formal.RemoteDaemon.ApprovalKind.</summary>
 public enum RemoteApprovalKind
 {
     FileWrite,
@@ -248,7 +248,7 @@ public sealed record RemoteDaemonAuthRequest(
     IReadOnlyList<RemoteDaemonDeviceModel> Devices);
 
 /// <summary>
-/// Host R-105..R-110, Workbench R-73..R-75 (D-138, #422, #424, #425).
+/// Host R-105..R-110, Workbench R-73..R-75 (D-141, #422, #424, #425).
 /// Pure policy core matching <c>formal/Formal/RemoteDaemon.lean</c> 1-to-1.
 /// Single authorization gate shared by routes, dispatcher, capability projection, and tests.
 /// </summary>
@@ -276,7 +276,7 @@ public static class RemoteDaemonPolicy
     public static RemoteDaemonAccessMode ModeMin(RemoteDaemonAccessMode a, RemoteDaemonAccessMode b) =>
         ModeRank(a) <= ModeRank(b) ? a : b;
 
-    /// <summary>D-138: missing or invalid device maxMode defaults fail-closed to ask.</summary>
+    /// <summary>D-141: missing or invalid device maxMode defaults fail-closed to ask.</summary>
     public static RemoteDaemonAccessMode NormalizeCap(RemoteDaemonAccessMode? cap) => cap switch
     {
         RemoteDaemonAccessMode.AcceptEdits => RemoteDaemonAccessMode.AcceptEdits,

@@ -1,4 +1,4 @@
-// M18 (#429, D-138). Real Chromium (Google Chrome) verification for the zero-install remote browser
+// M18 (#429, D-141). Real Chromium (Google Chrome) verification for the zero-install remote browser
 // workbench hosted on RemoteDaemonServer:
 // - Opens browser pairing URI (#pair=...&hfp=...&tls=untrusted);
 // - Verifies immediate #pair= fragment scrub via history.replaceState;

@@ -1,4 +1,4 @@
-// M18 (#430, D-138). Debug CLI helpers for `./lg data seed remote-daemon`, `./lg why remote-daemon`,
+// M18 (#430, D-141). Debug CLI helpers for `./lg data seed remote-daemon`, `./lg why remote-daemon`,
 // and `./lg doctor` remote-daemon / Linux systemd Linger diagnostics.
 // Strictly read-only on `why` and `doctor`; `seed` writes only synthetic sanitized files in a fresh temp dir
 // and never stores plaintext secrets, opens ports, or mutates any running profile.
