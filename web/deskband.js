@@ -167,6 +167,7 @@ export function createDeskband(ctx) {
     const names = line.querySelector('.deskNames'), left = names?.querySelector('.deskLeft')
     if (!names) return
     left?.remove()
+    names.classList.remove('tight')
     const count = names.querySelector(':scope>.deskTally')
     if (count) for (const el of count.children) { el.hidden = false;if (el.dataset.full) el.textContent = el.dataset.full }
     const all = [...names.querySelectorAll('.deskAgent:not(.lead),.deskName')], gap = names.querySelector('.deskGap')
@@ -189,6 +190,8 @@ export function createDeskband(ctx) {
       if (asks && works) works.hidden = true
       for (const el of count.children) if (el.dataset.short) el.textContent = el.dataset.short
     }
+    // 还放不下，就让管案头的名字末尾省略。
+    names.classList.toggle('tight',names.scrollWidth > names.clientWidth)
   }
   // 已经在主区或辅助栏里的，在案头上标出来。
   function shown(b,holder,app) {
@@ -385,7 +388,13 @@ export function createDeskband(ctx) {
     place.setAttribute('aria-haspopup','dialog')
     place.setAttribute('aria-controls','deskStyles')
     place.setAttribute('aria-expanded',String(panel.matches(':popover-open')))
-    line.replaceChildren(names,place)
+    const kept = button(null,ctx.openKept,'icon deskKept')
+    kept.id = 'keptSurfaces'
+    kept.append(icon('surface'),node('span','留着的界面'))
+    kept.title = '留着的界面'
+    kept.setAttribute('aria-label',kept.title)
+    kept.setAttribute('aria-haspopup','dialog')
+    line.replaceChildren(names,kept,place)
     fit()
     const list = node('ul',null,'deskTiles')
     list.append(...apps.map(tile))

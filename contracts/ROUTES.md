@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 204 |
-| 已配 `// route:` 契约注解 | 204 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 216 |
+| 已配 `// route:` 契约注解 | 216 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -68,6 +68,11 @@
 | `GET` | `/api/export/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/files/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/history/{key}` | Host & Apps | `covered` |
+| `GET` | `/api/layout` | Window Layout (S-11) | `covered` |
+| `POST` | `/api/layout` | Window Layout (S-11) | `covered` |
+| `GET` | `/api/layout/apps/{key}` | Window Layout (S-11) | `covered` |
+| `POST` | `/api/layout/apps/{key}` | Window Layout (S-11) | `covered` |
+| `POST` | `/api/layout/restore` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/m3/transfer/approve` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/cancel` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/meaning` | Lesson Transfer (R-63) | `covered` |
@@ -135,6 +140,7 @@
 | `POST` | `/api/storage/scan` | Storage (R-26..R-28) | `covered` |
 | `POST` | `/api/storage/sessions/delete` | Storage (R-26..R-28) | `covered` |
 | `GET` | `/api/storage/worktrees/preview` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/surfaces` | Desk (D-101) | `covered` |
 | `POST` | `/api/team/connect` | Team (D-104) | `covered` |
 | `POST` | `/api/team/decision` | Team (D-104) | `covered` |
 | `POST` | `/api/team/disconnect` | Team (D-104) | `covered` |
@@ -155,12 +161,16 @@
 | `POST` | `/api/views/{viewId}/attach` | System Views (S-10) | `covered` |
 | `POST` | `/api/views/{viewId}/close` | System Views (S-10) | `covered` |
 | `POST` | `/api/void` | Host & Apps | `covered` |
+| `POST` | `/api/windows/close` | Window Presence (S-32) | `covered` |
+| `GET` | `/api/windows/leave-summary` | Window Presence (S-32) | `covered` |
+| `POST` | `/api/windows/register` | Window Presence (S-32) | `covered` |
 | `GET` | `/api/workbench/modules` | Workbench Modules (R-90..R-93) | `covered` |
 | `POST` | `/api/worker/retry` | Host & Apps | `covered` |
 | `GET` | `/apps` | Static Asset | `covered` |
 | `GET` | `/appworker.js` | Static Asset | `covered` |
 | `GET` | `/authority.css` | Static Asset | `covered` |
 | `GET` | `/authority.js` | Static Asset | `covered` |
+| `GET` | `/baici.generated.js` | Static Asset | `covered` |
 | `GET` | `/brand/day-clouds.svg` | Static Asset | `covered` |
 | `GET` | `/brand/day-far.svg` | Static Asset | `covered` |
 | `GET` | `/brand/day-mid.svg` | Static Asset | `covered` |
@@ -186,7 +196,9 @@
 | `GET` | `/help.css` | Static Asset | `covered` |
 | `GET` | `/help.js` | Static Asset | `covered` |
 | `GET` | `/highlight.js` | Static Asset | `covered` |
+| `GET` | `/kept-ui.js` | Static Asset | `covered` |
 | `GET` | `/landscape.js` | Static Asset | `covered` |
+| `GET` | `/layout-recovery.js` | Static Asset | `covered` |
 | `GET` | `/lesson-core.js` | Static Asset | `covered` |
 | `GET` | `/m3-panels.css` | Static Asset | `covered` |
 | `GET` | `/m3-panels.js` | Static Asset | `covered` |

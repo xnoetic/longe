@@ -12,6 +12,8 @@ internal sealed record ErrorPayload(string Code);
 internal sealed record ErrorDetailPayload(string Code, JsonElement Detail);
 internal sealed record HealthPayload(bool Ok, string Environment, string Instance, string? Version, string Revision, string? Proof);
 internal sealed record WhoAmIPayload(string Subject, string Environment, string Instance, string Client);
+internal sealed record WindowRegistration(string WindowId, int WindowCount);
+internal sealed record WindowClosed(int WindowCount);
 internal sealed record TicketPayload(string Ticket);
 internal sealed record FreezePayload(string Text, int Lines, int Bytes);
 internal sealed record PickerPayload(string Prompt);
@@ -245,6 +247,16 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(UsageErrorPayload))]
 [JsonSerializable(typeof(WiringMessage))]
 [JsonSerializable(typeof(WiringFrame))]
+[JsonSerializable(typeof(SurfaceRequest))]
+[JsonSerializable(typeof(SurfaceInfo))]
+[JsonSerializable(typeof(SurfaceSummary))]
+[JsonSerializable(typeof(SurfaceDetail))]
+[JsonSerializable(typeof(SurfaceList))]
+[JsonSerializable(typeof(SurfaceBoard[]))]
+[JsonSerializable(typeof(SurfaceTargets))]
+[JsonSerializable(typeof(SurfaceDelivery))]
+[JsonSerializable(typeof(SurfaceDelivered))]
+[JsonSerializable(typeof(KeptSurfaces))]
 [JsonSerializable(typeof(NoteCapturePrepareInput))]
 [JsonSerializable(typeof(NoteCaptureSourceAppView))]
 [JsonSerializable(typeof(NoteCapturePrepareResponse))]
@@ -275,6 +287,15 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(AppCall))]
 [JsonSerializable(typeof(ViewsSnapshot))]
 [JsonSerializable(typeof(ViewSummary))]
+[JsonSerializable(typeof(LayoutDocument))]
+[JsonSerializable(typeof(WorkspaceLayoutSettings.LayoutDocumentWire))]
+[JsonSerializable(typeof(LayoutSaveRequest))]
+[JsonSerializable(typeof(LayoutRestoreRequest))]
+[JsonSerializable(typeof(LayoutRestoreResult))]
+[JsonSerializable(typeof(WindowRegistration))]
+[JsonSerializable(typeof(WindowClosed))]
+[JsonSerializable(typeof(WindowPresenceCloseRequest))]
+[JsonSerializable(typeof(WindowLeaveSummary))]
 [JsonSerializable(typeof(ViewOpenRequest))]
 [JsonSerializable(typeof(ViewCloseRequest))]
 [JsonSerializable(typeof(WiringView))]
