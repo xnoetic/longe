@@ -37,6 +37,7 @@
 
 ### 拾页笔记
 
+- [462-shiye-suban-rules-not-delivered.md](462-shiye-suban-rules-not-delivered.md) — 本机 Agent 收不到排版规则，界面却标「正文一字不改」（PR #462）
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
 - [355-shiye-twin-editor.md](355-shiye-twin-editor.md) — 双窗口验收切换同名笔记时重复读到同一份正文（#320 集成验收）
 
