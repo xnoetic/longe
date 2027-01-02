@@ -72,7 +72,7 @@ const isDelayedOp = (key, id) => { const op = pendingOps.get(key); return !!op &
 // S-6/7. Hold each document in its original iframe. Reparenting it would reload unsaved work.
 const pages = new Set()
 const activeTrials = new Set()
-let companion, choosing = false, sideRequest = 0
+let companion = null, sideRequest = 0, sidePulseTimer = 0
 const isDetachedWindow = new URLSearchParams(location.search).has('view')
 if (isDetachedWindow) el('layout').classList.add('detachedWindow')
 let onUnauthorized = null
@@ -106,7 +106,9 @@ async function api(path, body, raw = false, started = null) {
     redirect:'error', headers, cache:'no-store',
     signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
-      ['usage','actions','worker/retry'].includes(path) ? 50000 : 15000) }
+      ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
+      path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -472,7 +474,7 @@ function renderConnection() {
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null,
-  layoutNav:'left',layoutSide:'right',layoutNavWidth:null,layoutSideWidth:360,layoutSideHeight:330,layoutRail:true,layoutTabs:true,rightPanelWidth:0,
+  layoutNav:'left',layoutSide:'right',layoutNavWidth:null,layoutSideWidth:null,layoutSideHeight:330,layoutRail:true,layoutTabs:true,rightPanelWidth:0,
   deskStyle:'shore',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe',
   repeatedCallThreshold:20,reasoningLoopMinSpan:4000,runawayArgsWindow:16384,streamIdleTimeoutSeconds:60,streamAbsoluteTimeoutMinutes:60}
 // R-63. Paint immediately, but only a Host acknowledgement can replace this fallback.
@@ -859,6 +861,7 @@ const rightPanel=createRightPanel({
     }
     homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
   },
+  mainWidth:workspace.mainWidth, exitSide,
   onLayoutChange() { syncWorkbenchChrome() },
   onPersistWidth(next) { saveLayout({rightPanelWidth:next}) }
 })
@@ -892,7 +895,7 @@ function applyPreferences(value) {
     layoutNav:value.layoutNav==='right'?'right':'left',
     layoutSide:value.layoutSide==='left'?'left':'right',
     layoutNavWidth:Number.isInteger(value.layoutNavWidth)?value.layoutNavWidth:null,
-    layoutSideWidth:Number.isInteger(value.layoutSideWidth)?value.layoutSideWidth:360,
+    layoutSideWidth:Number.isInteger(value.layoutSideWidth)?value.layoutSideWidth:null,
     layoutSideHeight:Number.isInteger(value.layoutSideHeight)?value.layoutSideHeight:330,
     layoutRail:value.layoutRail!==false,
     layoutTabs:value.layoutTabs!==false,
@@ -942,6 +945,7 @@ function saveLayout(patch) {
 function optimisticPreferences(patch) {
   const next = { ...preferences, ...patch, revision: preferences.revision }
   if (patch.clearLayoutNavWidth) next.layoutNavWidth = null
+  if (patch.clearLayoutSideWidth) next.layoutSideWidth = null
   if (patch.deskPass && !preferences.deskPassed.includes(patch.deskPass))
     next.deskPassed = [...preferences.deskPassed.slice(-59), patch.deskPass]
   applyPreferences(next)
@@ -1227,7 +1231,7 @@ const deskband = createDeskband({
   // 应用管理里已经是完整的一份，案头让开，同一屏不列两遍。
   managing:() => current === 'library',
   showing:app => active?.key === app.key && !active.expired ? 'main' :
-    workspace.side && !choosing && companion?.key === app.key && !companion.expired ? 'side' : '',
+    workspace.side && companion?.key === app.key && !companion.expired ? 'side' : '',
   review(preview,bundle,source) {
     if (outstanding().has(preview.key)) return report(failure('PENDING'))
     expectedKey = null
@@ -1629,7 +1633,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
+    for (const id of ['desk','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderStorage()
@@ -1645,7 +1649,6 @@ function draw() {
   el('layout').hidden = false
   const apps = snapshot.applications
   const isList = current === 'library'
-  mark(el('openApps'),isList)
   mark(el('barBrand'),isList)
   el('page').classList.toggle('app',!!active)
   // The companion may stay open alongside management.
@@ -1802,7 +1805,6 @@ function closeRuntimeDialog(restoreFocus = true) {
 function navigate(view) {
   navigationId++
   workspace.dismissDrawer()
-  if (!workspace.side) choosing = false
   active = null
   notice()
   current = view
@@ -2839,8 +2841,11 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
         copyGeneratedUi:(action,session,answerSeq,state)=>call('surfaceCopy',{action,session,answerSeq,state}),
-        // D-121. Host-trusted Calendar <-> Memory, Footprint, Session & Reminder confirmation bridges.
+        // D-121, D-138. Host-trusted Calendar <-> Memory, Footprint, Vibe Coding Traces, Session & Reminder confirmation bridges.
         calendarFootprint:date=>call('calendarFootprint',{date}),
+        calendarVibeStatus:()=>call('calendarVibeStatus',{}),
+        calendarVibeQuery:payload=>call('calendarVibeQuery',payload),
+        calendarOpenGithubUrl:url=>call('calendarOpenGithubUrl',{url}),
         calendarSaveToMemory:payload=>call('calendarSaveToMemory',payload),
         calendarDistillWithAgent:payload=>call('calendarDistillWithAgent',payload),
         calendarOpenSession:sessionId=>call('calendarOpenSession',{sessionId}),
@@ -3363,7 +3368,6 @@ function closePageNow(page) {
   if (page===companion) {
     sideRequest++
     companion = null
-    choosing = false
     workspace.showSide(false)
   }
   releasePage(page)
@@ -3478,23 +3482,30 @@ function detachPage(page) {
 function tabFor(page, showDetach = false) {
   const tab = node('div',null,'place')
   const name = pageName(page)
+  const inSide = workspace.side && companion===page
   tab.classList.toggle('selected',active===page)
+  tab.classList.toggle('inSide',inSide)
   const select = button(null,() => activate(page),'placeName')
-  select.title = name
+  select.title = inSide ? name+'，在并排栏' : name
   select.append(glyph(page),node('span',name,'truncate'))
   mark(select,active===page)
-  // The outline offers the side panel, the filled half says a page is already there.
-  if (workspace.side && !choosing && companion===page) {
-    select.append(icon('beside'))
-    select.setAttribute('aria-label',name+'，在辅助栏')
+  // D-124. Clearly badge the page currently visible in the side pane.
+  if (inSide) {
+    const tag = node('span',null,'sideTag')
+    tag.append(icon('beside'),node('span','并排'))
+    select.append(tag)
+    select.setAttribute('aria-label',name+'，在并排栏')
   }
   tab.append(select)
-  if (showDetach && !page.expired && !connection.ended)
+  const canSide = !page.expired && !connection.ended && page!==active && !inSide
+  if (showDetach && !page.expired && !connection.ended) {
+    if (canSide) tab.append(namedIcon('pair','并排打开'+page.name,() => activate(page,true)))
     tab.append(namedIcon('detach','在新窗口打开'+page.name,() => detachPage(page)))
-  else if (!showDetach) {
+  } else if (!showDetach) {
     tab.oncontextmenu = e => {
       e.preventDefault()
       commandMenu(select, [
+        ...(canSide ? [['并排打开', () => activate(page, true)]] : []),
         ...(!page.expired && !connection.ended ? [['在新窗口打开', () => detachPage(page)]] : []),
         ['关闭页面', () => requestClose(page)]
       ], 'start')
@@ -3503,24 +3514,52 @@ function tabFor(page, showDetach = false) {
   tab.append(namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
   return tab
 }
-function railButton(app,side=false) {
-  const b = button(null,() => {
-    return openApp(app,side)
-  },'appLink')
-  b.title = app.name
-  b.append(glyph(app),node('span',app.name,'truncate'))
-  if (side) b.setAttribute('aria-label','选择'+app.name+'并排打开')
-  else mark(b,active?.key===app.key && !active.expired)
-  return b
-}
 let pageSignature, documentNumber = 0
+const displaysPage = (page,app) => page?.key===app.key && !page.expired
+function sideCandidates(usable) {
+  return usable.filter(app => !displaysPage(active,app) && !displaysPage(companion,app))
+}
+function focusSide(pulse = false) {
+  const head = el('sideHead')
+  el('sideTitle').focus({preventScroll:true})
+  if (!pulse) return
+  head.classList.remove('sidePulse')
+  void head.offsetWidth
+  head.classList.add('sidePulse')
+  clearTimeout(sidePulseTimer)
+  sidePulseTimer = setTimeout(() => head.classList.remove('sidePulse'), 600)
+}
+function exitSide() {
+  // A newer user choice also cancels an in-flight first open, before a pane exists.
+  sideRequest++
+  if (!workspace.side && !companion) return
+  companion = null
+  workspace.showSide(false)
+  renderPages()
+}
+function swapSideWithMain() {
+  if (!companion || !pages.has(companion)) return
+  const target = companion
+  navigationId++
+  sideRequest++
+  if (active && pages.has(active)) {
+    companion = active
+  } else {
+    companion = null
+    workspace.showSide(false)
+  }
+  active = target
+  current = 'surface'
+  notice()
+  draw()
+  el('title').focus({preventScroll:true})
+}
 function renderPages() {
   if (!snapshot) return
   renderNavigation()
   const usable = connection.ended ? [] : snapshot.applications.filter(activeEntry)
-  const side = workspace.side && !choosing ? companion : null
-  const displays = (page,app) => page?.key===app.key && !page.expired
-  const choices = usable.filter(app=>!displays(active,app) && !displays(companion,app))
+  const side = workspace.side ? companion : null
+  const choices = sideCandidates(usable)
   const hasPages = pages.size>0
   const opened = el('opened')
   const tabs = workspace.tabs && hasPages
@@ -3528,9 +3567,12 @@ function renderPages() {
   el('pageCount').textContent = pages.size
   el('showPages').title = '已打开的页面，'+pages.size+' 个'
   el('showPages').setAttribute('aria-label',el('showPages').title)
-  el('toggleSide').hidden = !workspace.side && !companion && !choices.length
-  el('sideHead').hidden = !workspace.side
-  el('sideChoices').hidden = !workspace.side || !!side
+  const toggleBtn = el('toggleSide')
+  toggleBtn.hidden = !side && connection.ended
+  toggleBtn.disabled = !side && !choices.length
+  if (!side && choices.length > 1) toggleBtn.setAttribute('aria-haspopup','menu')
+  else toggleBtn.removeAttribute('aria-haspopup')
+  el('sideHead').hidden = !side
   el('pickSide').hidden = !side || !choices.length
   el('detachSide').hidden = !side || side.expired || connection.ended
   el('promote').hidden = !side
@@ -3545,7 +3587,7 @@ function renderPages() {
     page.pane.dataset.slot = page===side?'side':'main'
   }
   // A background status refresh must not replace focused controls or scroll a tab list.
-  const signature = JSON.stringify([current,workspace.side,choosing,workspace.tabs,
+  const signature = JSON.stringify([current,workspace.side,workspace.tabs,
     usable.map(a=>[a.key,a.name,a.installation.generation]),
     [...pages].map(p=>[p.key,p.generation,p.expired,p===active,p===side])])
   syncChrome()
@@ -3558,27 +3600,27 @@ function renderPages() {
   syncChrome()
   transitions.show(active?.pane || el(current),side?.pane,previous)
   for (const id of ['toggleSide','sideGrip','hideSide'])
-    el(id).setAttribute('aria-controls','sideHead '+(side?.pane.id || 'sideChoices'))
+    el(id).setAttribute('aria-controls',side ? 'sideHead '+side.pane.id : 'sideHead')
   const title = el('sideTitle')
+  title.title = side ? pageName(side) : ''
   if (side) title.replaceChildren(glyph(side),node('span',pageName(side),'truncate'))
-  else title.textContent = '并排打开'
-  if (workspace.side && !side) {
-    const heading = node('p',choices.length?'选择一个应用，与主区一起使用。':'没有其他可并排打开的应用。')
-    el('sideChoices').replaceChildren(heading,...choices.map(app=>railButton(app,true)))
-    if (companion && choosing) el('sideChoices').append(button('取消',() => {
-      sideRequest++
-      choosing = false
-      renderPages()
-      el('sideTitle').focus()
-    },'secondary'))
-  }
+  else title.textContent = '并排栏'
 }
 function toggleSide(visible) {
-  sideRequest++
-  choosing = false
-  workspace.showSide(visible)
-  renderPages()
-  if (visible) el('sideTitle').focus({preventScroll:true})
+  if (!visible) {
+    exitSide()
+    return
+  }
+  pickSide(el('toggleSide'))
+}
+// D-124. A single candidate opens immediately only when starting a split.
+function pickSide(trigger) {
+  if (!snapshot || connection.ended) return
+  const choices = sideCandidates(snapshot.applications.filter(activeEntry))
+  const open = app => openApp(app,true).catch(report)
+  if (!choices.length) return
+  if (!companion && choices.length===1) return open(choices[0])
+  commandMenu(trigger,choices.map(app => [app.name,() => open(app)]),'end')
 }
 function activate(page,side=false,keepRailFocus=false) {
   if (!pages.has(page)) return
@@ -3588,21 +3630,22 @@ function activate(page,side=false,keepRailFocus=false) {
     if (active===page) return
     sideRequest++
     companion = page
-    choosing = false
     workspace.showSide(true)
   } else {
-    navigationId++
-    if (companion===page) {
+    // D-124 (1A). Clicking an app already open in the side pane focuses & highlights it in place instead of swapping.
+    if (workspace.side && companion===page) {
+      // A click on the current document supersedes a pending replacement.
       sideRequest++
-      companion = workspace.side && !choosing ? active : null
-      if (!companion && !choosing) workspace.showSide(false)
+      focusSide(true)
+      return
     }
+    navigationId++
     active = page
     current = 'surface'
     notice()
   }
   draw()
-  if (side) el('sideTitle').focus({preventScroll:true})
+  if (side) focusSide(false)
   else if (!keepRailFocus) el('title').focus({preventScroll:true})
 }
 // D-117 / S-97. Resolve both endpoints from Host state, then relay the original offer exactly once.
@@ -3839,7 +3882,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
         return
       }
-      if (operation==='calendarFootprint' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
+      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
         const isBundledCalendar = app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
@@ -3849,7 +3892,29 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
           return
         }
+        if (operation === 'calendarVibeStatus') {
+          if (target !== active && target !== companion) return reply({error:'DENIED'})
+          try { reply({value:await api('calendar/vibe/status')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
+        if (operation === 'calendarVibeQuery') {
+          if (target !== active && target !== companion) return reply({error:'DENIED'})
+          const payload = data.text && typeof data.text === 'object' ? data.text : null
+          const date = typeof payload?.date === 'string' ? payload.date.trim() : ''
+          if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/vibe/query', payload)}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+          return
+        }
         if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        if (operation === 'calendarOpenGithubUrl') {
+          const url = typeof data.text?.url === 'string' ? data.text.url.trim() : ''
+          if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/vibe/open', { url })}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
         if (operation === 'calendarExportIcs') {
           const text = typeof data.text?.text === 'string' ? data.text.text : ''
           if (!text || text.length > 2 * 1024 * 1024 || !text.startsWith('BEGIN:VCALENDAR')) return reply({error:'BAD_INPUT'})
@@ -4119,13 +4184,8 @@ async function handleOpenReference(uri,sourcePage) {
   deliverReference(dest,refPayload)
   return { ok:true, opened:matched.id, reference:refPayload }
 }
-el('pickSide').onclick = () => {
-  sideRequest++
-  choosing = true
-  renderPages()
-  el('sideChoices').querySelector('button')?.focus()
-}
-el('promote').onclick = () => { if (companion) activate(companion) }
+el('pickSide').onclick = () => pickSide(el('pickSide'))
+el('promote').onclick = () => swapSideWithMain()
 el('detachSide').onclick = () => { if (companion && !companion.expired) detachPage(companion).catch(report) }
 window.addEventListener('longe:detach-help', event => {
   const { topic = 'cover', gap = null, done } = event.detail || {}
@@ -5313,7 +5373,7 @@ function restoreSessionReference(page) {
     (row.workspace || '') === entry.workspace && !row.broken && !row.archived && !row.tutorial)
   if (!match) {
     pendingLayoutSession = null
-    el('openApps')?.focus({ preventScroll: true })
+    el('barBrand')?.focus({ preventScroll: true })
     notice('上次的会话已不可用，请重新选择会话或前往应用管理。')
     return
   }
@@ -5329,13 +5389,13 @@ function finishLayoutRestore(page) {
   pendingLayoutSession = null
   if (page.expired || selected.workspace !== entry.workspace ||
       (entry.workspace && !selected.folder) || workbenchContext()?.workspace !== entry.workspace) {
-    el('openApps')?.focus({ preventScroll: true })
+    el('barBrand')?.focus({ preventScroll: true })
     notice('上次的工作区不可用，请重新选择目录或前往应用管理。', true)
     return
   }
   if (entry.panel) rightPanel.restoreLayout(entry.panel)
   if (page !== active || document.querySelector('dialog[open]')) return
-  if (entry.focusTarget === SLOTS.focusManagement) el('openApps')?.focus({ preventScroll: true })
+  if (entry.focusTarget === SLOTS.focusManagement) el('barBrand')?.focus({ preventScroll: true })
   else if (entry.focusTarget === SLOTS.focusComposer) page.port.postMessage({ selection: { action: 'compose' } })
   else if (rightPanel.open) el('projectPanel')?.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true })
 }
@@ -5370,7 +5430,7 @@ async function restoreBundledLayout() {
       }
       if (mainEntry.outcome === 'fallbackFocus') {
         const target = resolveFocusTarget(mainEntry.focusTarget, res.availableFocusTargets || [SLOTS.focusManagement])
-        if (target === SLOTS.focusManagement) el('openApps')?.focus({ preventScroll: true })
+        if (target === SLOTS.focusManagement) el('barBrand')?.focus({ preventScroll: true })
         else el('title')?.focus({ preventScroll: true })
         if (mainEntry.reason === 'workspace_revoked' || mainEntry.reason === 'workspace_missing') {
           notice('上次的工作区已失效或已撤回授权，请重新选择目录或前往应用管理；未重新授权或覆盖文件。', true)
@@ -5390,7 +5450,7 @@ function saveMainLayoutSnapshot() {
   if (!row || row.tutorial || row.archived || row.broken) return
   const ws = row.workspace || ''
   const panel = rightPanel?.getLayoutState?.() || null
-  const focusTarget = document.activeElement === el('openApps') ? SLOTS.focusManagement
+  const focusTarget = document.activeElement === el('barBrand') ? SLOTS.focusManagement
     : el('projectPanel')?.contains(document.activeElement) && panel?.activeSlot ? panel.activeSlot : SLOTS.focusComposer
   const entry = buildLayoutEntry({
     appIdentity: 'ai.longe.workbench',
@@ -5536,12 +5596,13 @@ async function openWindow(home) {
   if (hasLocalPending()) query().catch(report)
   await restoreBundledLayout()
 }
-// R-46. Opening an application is the desk's work. This entry goes to application management.
-el('barBrand').onclick = el('openApps').onclick = () => {
+// R-46, D-124. Top-left Longe brand is the single top-bar entry to application management.
+function openManagement() {
   history.replaceState(null,'','/apps')
   navigate('library')
   refresh().catch(report)
 }
+el('barBrand').onclick = openManagement
 el('storageCleanup').onclick = e => openStorage(e.currentTarget,true)
 el('storageCheck').onclick = () => recheckStorage().catch(report)
 el('storageDetails').onclick = e => openStorage(e.currentTarget,false)
@@ -5657,7 +5718,7 @@ window.addEventListener('longe:shell-event', async event => {
     return
   }
   if (capability === 'menu' && action === 'apps') {
-    if (!connection.ended && !isDetachedWindow) el('openApps')?.click()
+    if (!connection.ended && !isDetachedWindow) openManagement()
     return
   }
   if (capability === 'menu' && action === 'settings') {

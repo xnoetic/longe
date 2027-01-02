@@ -195,7 +195,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
 
   // Open Dengxia reader and add a PRE-WIRING highlight -> ZERO notes written to Shiye.
   async function openAppByName(name) {
-    await page.locator('#openApps').click()
+    await page.locator('#barBrand').click()
     await page.locator('#library').waitFor()
     await page.locator('#list .row', { hasText: name }).first().getByRole('button', { name: '打开' }).click()
     const pane = page.locator(`#surface .appPane[aria-label="${name}"]`)
@@ -216,7 +216,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   assert.equal(readShiyePrivate(profileDir).books.length, 0, 'Pre-wiring highlight must NOT write to Shiye')
 
   // 2. A-56 / R-20: Confirm wiring in 应用管理 -> modal MUST show required auto-capture text + caller publisher & fingerprint!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#wirings').waitFor()
   const dxWireRow = page.locator(`#wiringList li[data-row^="${readerKey} longe.note.capture@1"]`)
   await dxWireRow.waitFor()
@@ -367,7 +367,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 
   // 6. A-59: Revoke wiring -> subsequent highlight does NOT enter Shiye -> re-wire asks once before backfilling!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#wirings').waitFor()
   const wireRowToRevoke = page.locator(`#wiringList li[data-row^="${readerKey} longe.note.capture@1"]`)
   await wireRowToRevoke.getByRole('button', { name: '撤回' }).click()
@@ -385,7 +385,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   assert.equal(getBookHighlights(profileDir, '山林考略').length, 3, 'Highlight after wiring revoke must NOT write to Shiye')
 
   // Re-wire Dengxia -> Shiye in 应用管理.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#wirings').waitFor()
   await page.locator(`#wiringList li[data-row^="${readerKey} longe.note.capture@1"]`).getByRole('button', { name: /接线/ }).click()
   await modal.waitFor()

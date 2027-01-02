@@ -182,7 +182,7 @@ async function openNote(page,name = '随记') {
 }
 async function library(page) {
   if (await page.locator('#rail[aria-modal=true]').isVisible()) await page.keyboard.press('Escape')
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
 }
 // The band opens applications. In 应用管理 it steps aside and the list opens them. A small window folds
 // the band to one line of names. A name that does not fit there is one unfold away.
@@ -905,7 +905,7 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   await frame(expired).locator('#input[readonly]').waitFor()
   assert.equal(await draft.inputValue(),unsent)
   assert.equal(await expired.locator('#reconnect').isVisible(),false)
-  assert.equal(await expired.locator('#openApps').isVisible(),false)
+  assert.equal(await expired.locator('#openApps').count(),0)
   assert.equal(await expired.locator('#barBrand').isVisible(),false)
   assert.match(await expired.locator('#connectionMessage').innerText(),/复制.*「Longe」/)
   await noCommand(expired)
@@ -1581,12 +1581,17 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   }
   const panelEdges = async (nav,aux) => {
     await edge('#rail','#hideRail',nav==='right')
-    await edge('#sideHead','#hideSide',aux==='right')
-    assert.ok(!await at('#toggleNav').isVisible() && !await at('#toggleSide').isVisible())
+    // D-124. Side header always places title left and exit button flush right regardless of dock side.
+    await edge('#sideHead','#hideSide',false)
+    assert.ok(!await at('#toggleNav').isVisible())
+    assert.ok(await at('#toggleSide').isVisible())
+    assert.equal(await at('#toggleSide').getAttribute('aria-pressed'),'true')
     const a = await at('#hideRail').boundingBox(), b = await at('#hideSide').boundingBox()
     assert.ok(Math.abs(a.y-b.y)<1)
   }
   await developerMode(page)
+  // D-124. With no candidates the button keeps its place but cannot open an empty menu.
+  assert.ok(await at('#toggleSide').isVisible() && await at('#toggleSide').isDisabled())
   const [notes,tasks] = run('./lg','data','seed','--write').files
   await install(page,notes,'随记',true)
   await install(page,tasks,'待办')
@@ -1607,10 +1612,12 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await frame(page).locator('style[data-longe-home]').count(),0)
   await saveNote(page)
   await frame(page).getByLabel('正文').fill(draft)
+  // D-124. Only one other app (待办) is enabled: clicking #toggleSide opens it side-by-side in one click.
   await click('#toggleSide')
-  await at('#sideChoices').getByRole('button',{name:'选择待办并排打开'}).click()
   const todo = beside(page).getByLabel('新待办')
   await beside(page).getByText('已打开',{exact:true}).waitFor()
+  // D-124. Default side width is ~1:1 equal split (not 360px).
+  assert.equal(Number(await at('#sideGrip').getAttribute('aria-valuenow')),608)
   for (const name of ['整理邀请名单','准备试用包','汇总访谈记录']) {
     await todo.fill(name)
     await todo.press('Enter')
@@ -1628,9 +1635,13 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   }
   await pair()
   assert.ok(!await at('#pickSide').isVisible())
-  // UI item 4. A filled half marks the page in the side panel. An outline offers the panel.
+  // D-124. A filled half marks the page in the side panel on both deskband and top tabs.
   for (const list of ['#deskband','#opened'])
-    assert.equal(await at(list+' [aria-label="待办，在辅助栏"] use').getAttribute('href'),'#i-beside')
+    assert.equal(await at(list+' [aria-label="待办，在并排栏"] use').getAttribute('href'),'#i-beside')
+  // D-124 (1A). Clicking the tab of the app already in the side pane focuses it in place instead of swapping.
+  await at('#opened [aria-label="待办，在并排栏"]').click()
+  await pair()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'sideTitle')
   // S-49 / R-46. No Agent is installed here: no empty card on the desk, and no divider in front of the names.
   assert.equal(await at('#deskTop .deskCrew').count(),0)
   await click('#deskToggle')
@@ -1660,9 +1671,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await beside(page).getByLabel('正文').inputValue(),draft)
   await click('#promote')
   await click('#hideSide')
-  assert.equal(await at('#toggleSide').getAttribute('aria-expanded'),'false')
-  // D-42. 应用管理 sits flush at the far top-right; #toggleSide sits left of #arrange; no #detachWindow/#openTerminal/#theme/#reload in topbar.
-  await edge('#workbar','#openApps',false)
+  assert.equal(await at('#toggleSide').getAttribute('aria-pressed'),'false')
+  // D-124. Duplicate top-right #openApps is removed; #arrange sits flush right; #barBrand is the sole top-bar management entry.
+  assert.equal(await at('#openApps').count(),0)
+  await edge('#workbar','#arrange',false)
   assert.equal(await at('#workbar #reload, #workbar #detachWindow, #workbar #openTerminal, #workbar #theme').count(),0)
   assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleSide')
   assert.equal(await at(side).count(),0)
@@ -1672,9 +1684,9 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   assert.ok(await at('#pickSide').isVisible())
   assert.equal((await at('#pickSide').innerText()).trim(),'更换')
-  // D-27, D-67. The apps icon only marks the way into 应用管理 and Settings → 应用管理.
+  // D-67, D-124. The apps icon only lives in Settings → 应用管理; top bar uses Longe brand mark.
   assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps','settingsTab-apps'])
+    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['settingsTab-apps'])
   assert.equal(await at('#rail .appLink').count(),0)
   await click('#runtime')
   await at('#runtimeDialog').waitFor()
@@ -1685,9 +1697,21 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await fromBand(page,'随记')
   await pair()
   assert.equal(opens,2)
+  // D-124. #pickSide opens an inline dropdown menu without hiding the current side pane.
   await click('#pickSide')
-  await at('#sideChoices').getByRole('button',{name:'选择资料摘录并排打开'}).click()
+  assert.ok(await at(side).isVisible())
+  await at('.uiMenu:popover-open').getByRole('menuitem',{name:'资料摘录',exact:true}).click()
   await beside(page).getByLabel('正文').fill('另一份摘录')
+  // D-124. Exiting side does not remember the old app; reopening with 2+ candidates shows the picker menu.
+  await click('#toggleSide')
+  assert.equal(await at(side).count(),0)
+  await click('#toggleSide')
+  await at('.uiMenu:popover-open').getByRole('menuitem',{name:'待办',exact:true}).click()
+  await pair()
+  // D-124. Top-bar tab context menu also offers 并排打开.
+  await at('#opened .placeName').filter({hasText:'资料摘录'}).click({button:'right'})
+  await at('.uiMenu:popover-open').getByRole('menuitem',{name:'并排打开',exact:true}).click()
+  assert.equal(await beside(page).getByLabel('正文').inputValue(),'另一份摘录')
   await fromBand(page,'待办',true)
   await pair()
   assert.equal(await at('#surface iframe').count(),3)
@@ -1723,11 +1747,20 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await page.keyboard.press('Escape')
   await at('#settingsPage').waitFor({state:'hidden'})
   await drag('nav',32,0,32)
+  // After nav grows to 256, auto 1:1 side width is Math.round((1440-256)/2) = 592.
+  assert.equal(await measure('side'),592)
   await drag('side',-36,0,36)
   await at('#navGrip').press('ArrowRight')
   await at('#sideGrip').press('ArrowLeft')
   assert.equal(await measure('nav'),268)
-  assert.equal(await measure('side'),408)
+  assert.equal(await measure('side'),640)
+  // D-124. Side pane can exceed the old 760px cap (maxSide = 1440 - 392 - 268 = 780) and double-click resets to 1:1.
+  await at('#sideGrip').press('End')
+  assert.equal(await measure('side'),780)
+  await at('#sideGrip').dblclick()
+  assert.equal(await measure('side'),586)
+  await drag('side',-54,0,54)
+  assert.equal(await measure('side'),640)
   await click('#arrange')
   await at('#settingsPage').waitFor()
   const anchored = async (trigger,popup) => {
@@ -1744,8 +1777,9 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await click('#hideRail')
   await click('#hideSide')
   await edge('#workbar','#toggleNav',false)
-  assert.ok(await left('#toggleSide')<await left('#arrange') && await left('#arrange')<await left('#openApps') && await left('#openApps')<await left('#toggleNav'))
+  assert.ok(await left('#toggleSide')<await left('#arrange') && await left('#arrange')<await left('#toggleNav'))
   await click('#toggleSide')
+  await at('.uiMenu:popover-open').getByRole('menuitem',{name:'待办',exact:true}).click()
   await click('#toggleNav')
   await pair()
   await click('#arrange')
@@ -1764,10 +1798,11 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await click('#hideRail')
   await click('#hideSide')
   await edge('#workbar','#toggleNav',true)
-  assert.ok(await left('#toggleNav')<await left('#toggleSide') && await left('#toggleSide')<await left('#arrange') && await left('#arrange')<await left('#openApps'))
+  // D-124. Even when side is docked left, #toggleSide stays in the right utility group (never before #barBrand).
+  assert.ok(await left('#toggleNav')<await left('#barBrand') && await left('#barBrand')<await left('#toggleSide') && await left('#toggleSide')<await left('#arrange'))
   await click('#toggleNav')
-  await edge('#workbar','#toggleSide',true)
   await click('#toggleSide')
+  await at('.uiMenu:popover-open').getByRole('menuitem',{name:'待办',exact:true}).click()
   await pair()
   await click('#arrange')
   await at('#settingsPage').waitFor()
@@ -1777,6 +1812,15 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await at('#settingsPage').waitFor({state:'hidden'})
   await panelEdges('right','left')
   assert.ok(!await at('#opened').isVisible() && await at('#showPages').isVisible())
+  await click('#showPages')
+  // D-124. Open a parked page from the list. Its original draft survives both switches.
+  await at('#pageList').getByRole('button',{name:'并排打开资料摘录'}).click()
+  assert.equal(await at('#pagesMenu').isVisible(),false)
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'sideTitle')
+  assert.equal(await beside(page).getByLabel('正文').inputValue(),'另一份摘录')
+  await click('#showPages')
+  await at('#pageList').getByRole('button',{name:'并排打开待办'}).click()
+  await pair()
   await click('#showPages')
   await at('#pageList').getByRole('button',{name:'关闭随记的页面'}).waitFor()
   await page.keyboard.press('Escape')
@@ -1824,6 +1868,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     } else assert.ok(a.width>=392 && b.width>=304 && b.x+b.width<=a.x,JSON.stringify({width,a,b}))
     if ([1120,390].includes(width)) await image('pair-'+width)
     if (width===390) {
+      // D-124. Top-left Longe icon stays visible and reachable on 390px narrow viewports.
+      assert.ok(await at('#barBrand').isVisible())
       await drag('side',0,-30,30)
       // R-63. The optimistic resize can precede the queued Host write.
       const [resize] = await Promise.all([
@@ -1849,7 +1895,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await at('#navGrip').waitFor()
   await pair()
   assert.equal(await measure('nav'),268)
-  assert.equal(await measure('side'),408)
+  assert.equal(await measure('side'),640)
   assert.equal(actions,managementChanges)
   assert.equal(opens,3)
   // R-63. Layout preferences persist in Host profile; browser localStorage remains empty.
@@ -1861,7 +1907,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(storedLayout.layoutNav,'right')
   assert.equal(storedLayout.layoutSide,'left')
   assert.equal(storedLayout.layoutNavWidth,268)
-  assert.equal(storedLayout.layoutSideWidth,408)
+  assert.equal(storedLayout.layoutSideWidth,640)
   assert.equal(storedLayout.layoutSideHeight,372)
   assert.equal(storedLayout.layoutRail,true)
   assert.equal(storedLayout.layoutTabs,true)

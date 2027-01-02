@@ -1,8 +1,8 @@
-// D-121, Calendar R-1..R-7. Bundled Longe Calendar app backed by Longe.Calendar.Worker.
-// Strictly offline, zero external network requests, every worker round-trip <= 64 KiB UTF-8 JSON.
+// D-121, D-129, D-138, Calendar R-1..R-8. Bundled Longe Calendar app backed by Longe.Calendar.Worker.
 const Almanac = globalThis.LongeAlmanac
 const Scenes = globalThis.LongeCalendarScenes
 const Controls = globalThis.LongeCalendarControls
+const Vibe = globalThis.LongeCalendarVibe
 const CHUNK_BUDGET = 32 * 1024
 
 const MOODS = [
@@ -110,7 +110,11 @@ function explainError(err) {
     INBOX_FULL: '待收提醒已满 50 条，请先处理已有条目。',
     PROVIDER_STOPPED: '日历后台程序未就绪，请稍后重试。',
     DENIED: '当前操作未获授权。',
-    BAD_INPUT: '输入格式有误，请检查后重试。'
+    BAD_INPUT: '输入格式有误，请检查后重试。',
+    UNAVAILABLE: '服务暂时不可用，请稍后重试。',
+    duplicate_login: '该 GitHub 账号已绑定到其他人物。',
+    duplicate_name: '人物名称已存在。',
+    limit_exceeded: '已达到数量上限。'
   }
   return map[code] || err?.detail || '操作未完成，请稍后重试。'
 }
@@ -741,8 +745,14 @@ function paintTerms() {
   requestAnimationFrame(step)
 }
 
-const TABS = [['calendar', 'tabCalendar', 'viewCalendar'], ['reminders', 'tabReminders', 'viewReminders'], ['year', 'tabYear', 'viewYear']]
+const TABS = [
+  ['calendar', 'tabCalendar', 'viewCalendar'],
+  ['reminders', 'tabReminders', 'viewReminders'],
+  ['year', 'tabYear', 'viewYear'],
+  ['vibe', 'tabVibe', 'viewVibe']
+]
 function switchTab(tab) {
+  const prev = activeTab
   activeTab = tab
   for (const [name, tabId, viewId] of TABS) {
     const on = name === tab
@@ -753,9 +763,11 @@ function switchTab(tab) {
   }
   $('exportIcsBtn').hidden = tab !== 'reminders'
   placeTabs()
+  if (prev === 'vibe' && tab !== 'vibe') Vibe?.deactivate()
   if (tab === 'calendar') paintHead()
   if (tab === 'reminders') renderRemindersHub()
   if (tab === 'year') renderYearView()
+  if (tab === 'vibe') Vibe?.activate()
 }
 
 // ---- Worker Data Loading & Saving ----
@@ -910,7 +922,10 @@ async function selectDate(date) {
     const y = +date.slice(0, 4), m = +date.slice(5, 7)
     if (y !== viewYear || m !== viewMonth) await loadState(y, m)
     else renderMonthGrid(true)
-    if (nav === navSeq) await loadDay(date)
+    if (nav === navSeq) {
+      await loadDay(date)
+      Vibe?.syncDate(date)
+    }
   } catch (err) {
     if (nav !== navSeq) return
     if (loadedDate) selectedDate = loadedDate
@@ -1276,8 +1291,8 @@ async function exportIcsFile() {
 const placeTabs = Controls.glide($('viewTabs'), () => $('viewTabs').querySelector('[aria-selected="true"]'))
 for (const [name, tabId] of TABS) $(tabId).onclick = () => switchTab(name)
 $('viewTabs').addEventListener('keydown', e => {
-  const i = TABS.findIndex(([name]) => name === activeTab)
-  const to = { ArrowRight: (i + 1) % 3, ArrowLeft: (i + 2) % 3, Home: 0, End: 2 }[e.key]
+  const i = TABS.findIndex(([name]) => name === activeTab), n = TABS.length
+  const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key]
   if (to == null) return
   e.preventDefault()
   switchTab(TABS[to][0])
@@ -1505,7 +1520,10 @@ async function syncExternalChanges() {
   void loadFootprint(selectedDate)
   try {
     const res = await ask('state', { year: viewYear, month: viewMonth })
-    if (!busy && !window.Longe.signal.aborted && (res.revision !== revision || locked())) await refreshAll()
+    if (!busy && !window.Longe.signal.aborted && (res.revision !== revision || locked())) {
+      await refreshAll()
+      Vibe?.onExternalRevision()
+    }
   } catch { /* Non-fatal background sync */ }
 }
 window.addEventListener('focus', () => void syncExternalChanges())
@@ -1665,6 +1683,25 @@ setSpan(narrow.matches ? 'week' : 'month', true)
 renderBanner()
 renderMonthGrid()
 renderMoodAndTags()
+Vibe?.init({
+  ask,
+  getRevision: () => revision,
+  setRevision: r => { if (typeof r === 'number') revision = Math.max(revision, r) },
+  getSelectedDate: () => selectedDate,
+  setStatus,
+  explainError,
+  appendToDraft: async (date, text) => {
+    switchTab('calendar')
+    if (date !== selectedDate) await selectDate(date)
+    if (selectedDate !== date || loadedDate !== date || locked()) return
+    const area = $('journalBody')
+    area.value = area.value.trim() ? area.value.trimEnd() + '\n\n' + text : text
+    updateSaveBtn()
+    markCalScratchDirty()
+    area.focus()
+    setStatus('已将 Vibe Coding 痕迹填入当日日志草稿，确认后点击保存。', 'ok')
+  }
+})
 placeTabs()
 window.Longe.draft?.onFlush(flushCalScratchNow)
 window.Longe.ready()

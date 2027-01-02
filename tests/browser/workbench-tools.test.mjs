@@ -561,6 +561,38 @@ async function command(page,text){
 }
 
 
+test('D-124 / S-45 a terminal finishing startup stays parked behind a newer split',async t=>{
+  const {launch,errors,outside}=await entry(t,shellHome(t))
+  const page=await launch()
+  await openApp(page)
+  await page.setViewportSize({width:1440,height:900})
+  const split=page.locator('#toggleSide[aria-haspopup=menu]')
+  await split.waitFor()
+  const gate=await hold(page,'terminal/open',()=>true)
+  const ack=page.waitForResponse('**/api/terminal/open')
+  try {
+    await page.locator('#openProjectTerminal').click()
+    await gate.held
+    await split.click()
+    await page.getByRole('menuitem',{name:'技能库',exact:true}).click()
+    await page.locator('#sideHead').waitFor()
+  } finally { gate.release() }
+  assert.equal((await ack).status(),200)
+  const tab=termTabs(page)
+  await tab.waitFor({state:'attached'})
+  const identity=await tab.getAttribute('data-tab-id')
+  assert.ok(identity)
+  assert.equal(await dock(page).isVisible(),false)
+  assert.ok(await page.locator('#sideHead').isVisible())
+  await page.locator('#openProjectPanel').click()
+  await tab.waitFor()
+  assert.equal(await tab.getAttribute('data-tab-id'),identity)
+  await sees(page,/^>/)
+  await command(page,'echo split-resumed')
+  await sees(page,'split-resumed')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('S-45 S-46 S-49 / Otty terminal inside Cindy project right sidebar opens directly to root, tracks blocks & cwd, and stays closed to apps',
   {timeout:150000},async t=>{
   const shell=shellHome(t),{launch,down,errors,outside,temp}=await entry(t,shell)

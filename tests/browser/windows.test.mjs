@@ -1123,7 +1123,8 @@ test('S-11 S-32 / #51 D-72 layout recovery, monitor shrink, corrupt file, and D-
   track(reopened)
   await reopened.goto(freshUrl)
   await reopened.locator('#note').filter({ hasText: /布局记录已损坏/ }).waitFor()
-  assert.equal(await reopened.locator('#openApps').isVisible(), true)
+  assert.equal(await reopened.locator('#barBrand').isVisible(), true)
+  assert.equal(await reopened.locator('#openApps').count(), 0)
   assert.equal(readFileSync(layoutPath, 'utf8'), corrupt)
   await reopened.close()
 

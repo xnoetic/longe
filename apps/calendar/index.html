@@ -15,6 +15,7 @@
       <button type="button" id="tabCalendar" role="tab" aria-selected="true" aria-controls="viewCalendar">日历</button>
       <button type="button" id="tabReminders" role="tab" aria-selected="false" aria-controls="viewReminders" tabindex="-1">提醒<span class="count" id="remTabBadge" hidden></span></button>
       <button type="button" id="tabYear" role="tab" aria-selected="false" aria-controls="viewYear" tabindex="-1">岁时足迹</button>
+      <button type="button" id="tabVibe" role="tab" aria-selected="false" aria-controls="viewVibe" tabindex="-1">Vibe 痕迹</button>
     </div>
     <p id="statusLine" class="statusLine" role="status" aria-live="polite"></p>
     <div class="tools">
@@ -211,6 +212,122 @@
         <div id="termsGallery" class="termsGallery"></div>
       </section>
     </section>
+
+    <!-- Vibe Coding 痕迹：按自然日读取本机 gh CLI 汇总多账号 GitHub 产出流水账（D-138） -->
+    <section id="viewVibe" class="calView hub vibeHub" role="tabpanel" aria-labelledby="tabVibe" hidden>
+      <aside class="hubSide vibeSide" aria-label="日期与追踪人物">
+        <section class="vibeDateSec" aria-labelledby="vibeDateHead">
+          <h2 id="vibeDateHead">查看日期</h2>
+          <div class="vibeDateBar">
+            <button type="button" id="vibeDateBtn" class="chooser vibeDateBtn" aria-label="选择查看日期"><svg class="i" data-i="calendar"></svg><span data-label></span><svg class="i caret" data-i="down"></svg></button>
+            <button type="button" id="vibeTodayBtn" class="textBtn" hidden>今天</button>
+            <button type="button" id="vibePrevDayBtn" class="mini" aria-label="前一天" data-tip="前一天"><svg class="i" data-i="prev"></svg></button>
+            <button type="button" id="vibeNextDayBtn" class="mini" aria-label="后一天" data-tip="后一天"><svg class="i" data-i="next"></svg></button>
+          </div>
+          <p id="vibeDateSub" class="vibeSub"></p>
+          <p id="vibeGhLine" class="vibeGhLine"></p>
+        </section>
+
+        <section aria-labelledby="vibePeopleHead">
+          <div class="vibeSecHead">
+            <h2 id="vibePeopleHead">追踪人物</h2>
+            <button type="button" id="vibeAddPersonBtn" class="textBtn">添加人物</button>
+          </div>
+          <div id="vibePersonList" class="vibePeople" role="group" aria-label="按人物筛选流水账"></div>
+
+          <div id="vibePersonEditor" class="vibeEditor" hidden>
+            <div class="vibeEditorHead">
+              <b id="vibeEditorTitle">添加追踪人物</b>
+              <button type="button" id="vibeEditorCloseBtn" class="mini" aria-label="收起"><svg class="i" data-i="close"></svg></button>
+            </div>
+            <label class="vibeField">
+              <span>统一命名</span>
+              <input id="vibePersonNameInput" type="text" maxlength="40" placeholder="例如 yiqi 或同事名，留空取首个账号" autocomplete="off" spellcheck="false">
+            </label>
+            <div class="vibeField">
+              <span>GitHub 账号（可绑多个）</span>
+              <div class="vibeLoginBox" id="vibeLoginBox">
+                <span id="vibeLoginChips" class="vibeLoginChips"></span>
+                <input id="vibeLoginInput" type="text" maxlength="80" placeholder="输入 GitHub ID 后按回车" aria-label="添加 GitHub 账号" autocomplete="off" spellcheck="false">
+              </div>
+              <div id="vibeLocalSuggestions" class="vibeSuggest" hidden></div>
+            </div>
+            <label class="vibeCheck" id="vibeSelfCheckWrap">
+              <input id="vibePersonSelfCheck" type="checkbox">
+              <span>标记为本人（默认选中）</span>
+            </label>
+            <p id="vibeEditorErr" class="vibeFieldErr" role="alert" hidden></p>
+            <div class="vibeEditorActs">
+              <button type="button" id="vibeEditorDeleteBtn" class="btn quiet dangerText" hidden>删除</button>
+              <span class="vibeSpacer"></span>
+              <button type="button" id="vibeEditorCancelBtn" class="btn quiet">取消</button>
+              <button type="button" id="vibeEditorSaveBtn" class="btn primary">保存</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="vibeReposSec" aria-labelledby="vibeReposHead" hidden>
+          <div class="vibeSecHead">
+            <h2 id="vibeReposHead">涉及仓库</h2>
+            <button type="button" id="vibeClearRepoBtn" class="textBtn" hidden>全部</button>
+          </div>
+          <div id="vibeRepoList" class="vibeRepos"></div>
+        </section>
+      </aside>
+
+      <section class="slab vibeSlab" aria-label="Vibe Coding 流水账">
+        <header class="vibeHead">
+          <div class="vibeHeadText">
+            <h2 id="vibeHeading" class="vibeHeading">Vibe Coding 痕迹</h2>
+            <p id="vibeMeta" class="vibeMeta"></p>
+          </div>
+          <div class="vibeHeadActs">
+            <button type="button" id="vibeToDraftBtn" class="btn quiet" hidden>填入当日日志</button>
+            <button type="button" id="vibeRefreshBtn" class="tool" aria-label="刷新流水账" data-tip="强制刷新（跳过缓存）"><svg class="i" data-i="refresh"></svg></button>
+          </div>
+        </header>
+
+        <div id="vibePulse" class="vibePulse" hidden>
+          <dl class="vibeStats" aria-label="当日产出统计">
+            <div><dt>提交</dt><dd><b id="vibeStatCommits" class="num">0</b></dd></div>
+            <div><dt>PR</dt><dd><b id="vibeStatPrs" class="num">0</b><span id="vibeStatPrSub" class="vibeStatSub num"></span></dd></div>
+            <div><dt>Issue</dt><dd><b id="vibeStatIssues" class="num">0</b><span id="vibeStatIssueSub" class="vibeStatSub num"></span></dd></div>
+            <div><dt>仓库</dt><dd><b id="vibeStatRepos" class="num">0</b></dd></div>
+          </dl>
+          <div class="vibeHoursWrap" aria-label="24 小时活跃分布">
+            <div id="vibeHours" class="vibeHours"></div>
+            <div class="vibeHourAxis num" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+          </div>
+          <div id="vibeCompare" class="vibeCompare" hidden></div>
+        </div>
+
+        <div id="vibeFilters" class="vibeFilters" hidden>
+          <div class="seg vibeKinds" id="vibeKindSeg" role="group" aria-label="按类型筛选">
+            <button type="button" data-kind="all" aria-pressed="true">全部</button>
+            <button type="button" data-kind="commit" aria-pressed="false">提交</button>
+            <button type="button" data-kind="pr" aria-pressed="false">PR</button>
+            <button type="button" data-kind="issue" aria-pressed="false">Issue</button>
+          </div>
+          <button type="button" id="vibeAccountFilter" class="chooser vibeChooser" value="" aria-label="按 GitHub 账号筛选" hidden><svg class="i" data-i="user"></svg><span data-label></span><svg class="i caret" data-i="down"></svg></button>
+          <button type="button" id="vibeVisFilter" class="chooser vibeChooser" value="all" aria-label="按仓库可见性筛选"><svg class="i" data-i="lock"></svg><span data-label></span><svg class="i caret" data-i="down"></svg></button>
+          <label class="vibeMergeToggle">
+            <input id="vibeHideMerges" type="checkbox">
+            <span>隐藏合并</span>
+          </label>
+          <div class="vibeSearchBox">
+            <svg class="i" data-i="search"></svg>
+            <input id="vibeFilterInput" type="text" maxlength="80" placeholder="筛选标题、仓库、#编号" aria-label="筛选流水账关键词" autocomplete="off" spellcheck="false">
+            <button type="button" id="vibeFilterClearBtn" class="mini" aria-label="清空筛选词" hidden><svg class="i" data-i="close"></svg></button>
+          </div>
+        </div>
+
+        <div id="vibeWarnings" class="vibeWarnings" role="status" hidden></div>
+
+        <div id="vibeFeedScroll" class="vibeFeedScroll">
+          <div id="vibeFeed" class="vibeFeed"></div>
+        </div>
+      </section>
+    </section>
   </main>
 </div>
 <script>
@@ -218,6 +335,7 @@
 /* @almanac.js */
 /* @scenes.js */
 /* @controls.js */
+/* @vibe.js */
 /* @calendar.js */
 </script>
 </body>

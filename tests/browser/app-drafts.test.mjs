@@ -244,7 +244,7 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   assert.ok(writes.every(payload => !payload.includes('不该暂存的内容')))
 
   // A-188. Use the same export action and file a user receives.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   const notesRow = page.locator('#list .row').filter({ hasText: '随记' })
   await notesRow.getByRole('button', { name: '管理随记' }).click()
   const download = page.waitForEvent('download')
@@ -299,7 +299,7 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await notesFrame.getByLabel('正文').fill('停用前已暂存草稿')
   assert.ok((await storedBeforeStop).ok())
   // Disable via management without closing the open Notes page
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await notesRow.getByRole('button', { name: '管理随记' }).click()
   await page.locator('#modal').getByRole('button', { name: '停用' }).click()
   await page.locator('#modal').getByRole('button', { name: '确认停用' }).click()
@@ -326,7 +326,7 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="随记"]').length === 0)
 
   // Re-enable Notes -> pre-disable scratchpad ('停用前已暂存草稿') is recovered!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#list .row').filter({ hasText: '随记' }).getByRole('button', { name: '管理随记' }).click()
   await page.locator('#modal').getByRole('button', { name: '启用' }).click()
   await page.locator('#modal').getByRole('button', { name: '确认启用' }).click()

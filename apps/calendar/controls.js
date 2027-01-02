@@ -21,7 +21,11 @@ const LongeCalendarControls = (() => {
     repeat: 'M16.5 3 20 6.5 16.5 10M4 11.5v-1a4 4 0 0 1 4-4h12M7.5 21 4 17.5 7.5 14M20 12.5v1a4 4 0 0 1-4 4H4',
     calendar: 'M6 4.5h12A2.5 2.5 0 0 1 20.5 7v11a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 18V7A2.5 2.5 0 0 1 6 4.5zM3.5 9.5h17M8 2.5v4M16 2.5v4',
     jump: 'M7.5 7.5h9v9M16.5 7.5l-9 9',
-    warn: 'M10.3 4.6 3.4 16.7A2 2 0 0 0 5.1 19.7h13.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0zM12 9v4.5M12 16.6v.1'
+    warn: 'M10.3 4.6 3.4 16.7A2 2 0 0 0 5.1 19.7h13.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0zM12 9v4.5M12 16.6v.1',
+    refresh: 'M20 12a8 8 0 1 1-2.35-5.65M20 4.5v4.5h-4.5',
+    edit: 'M16.5 4.5 19.5 7.5 8.5 18.5 4.5 19.5 5.5 15.5zM14 7l3 3',
+    user: 'M12 12a3.75 3.75 0 1 0 0-7.5 3.75 3.75 0 0 0 0 7.5zM5 19.5a7 7 0 0 1 14 0',
+    repo: 'M5.5 4.5h11A2 2 0 0 1 18.5 6.5v13l-3.5-2.2-3.5 2.2-6 0v-13a2 2 0 0 1 2-2zM8 8.5h7M8 12h5'
   }
   const SVG = 'http://www.w3.org/2000/svg'
   const draw = svg => {
@@ -342,16 +346,16 @@ const LongeCalendarControls = (() => {
     return { head, title }
   }
 
-  /** 日期：展开是一只小月盘。按钮自己存值（button.value = YYYY-MM-DD）。 */
-  function dateField(button) {
+  /** 日期：展开是一只小月盘。按钮自己存值（button.value = YYYY-MM-DD）；给了 onPick，选好后回调。 */
+  function dateField(button, onPick, { compact = false } = {}) {
     const label = button.querySelector('[data-label]'), name = button.getAttribute('aria-label')
     const set = ds => {
       const info = Almanac.dayInfo(ds)
       if (!info || info.year < 2000 || info.year > 2050) return
       button.value = ds
-      const text = `${info.year} 年 ${info.month} 月 ${info.day} 日 ${info.weekdayText}`
-      label.textContent = text
-      button.setAttribute('aria-label', `${name}：${text}`)
+      const full = `${info.year} 年 ${info.month} 月 ${info.day} 日 ${info.weekdayText}`
+      label.textContent = compact ? `${info.year} 年 ${info.month} 月 ${info.day} 日` : full
+      button.setAttribute('aria-label', `${name}：${full}`)
     }
     button.setAttribute('aria-haspopup', 'dialog')
     button.setAttribute('aria-expanded', 'false')
@@ -382,7 +386,7 @@ const LongeCalendarControls = (() => {
           b.tabIndex = -1
           b.setAttribute('aria-label', `${c.month} 月 ${c.day} 日 ${c.cellLabel}`)
           b.setAttribute('aria-pressed', String(c.date === button.value))
-          b.onclick = () => { set(c.date); hidePop(true); button.dispatchEvent(new Event('change', { bubbles: true })) }
+          b.onclick = () => { set(c.date); hidePop(true); button.dispatchEvent(new Event('change', { bubbles: true })); onPick?.(c.date) }
           return b
         })
         grid.replaceChildren(...items)
