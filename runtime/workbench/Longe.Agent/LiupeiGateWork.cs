@@ -362,6 +362,9 @@ public sealed partial class AgentDesk
             results=results.Select(r=>r with { Gauge="noResult",Note="量的时候这件活改过的文件又变了：这条检查会改文件，或有别处在改" }).ToList();
             break;
         }
+        // R-46 item 6. When every check of the full yardstick failed before and still fails, nothing shows the work was done.
+        if ((both || scope=="full") && results.Count>0 && results.All(r=>r.FailedBefore))
+            results=results.Select(r=>r with { Gauge="noResult",Note="没有一条检查真的过了，量不出这次成没成" }).ToList();
         gauge=results.Any(r=>r.Gauge=="newFail") ? GateGauge.NewFail : results.Any(r=>r.Gauge=="noResult") ? GateGauge.NoResult : GateGauge.Pass;
         lock (sync)
         {

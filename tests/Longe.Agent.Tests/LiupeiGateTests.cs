@@ -310,6 +310,22 @@ public sealed class LiupeiGateTests
         Assert.Contains("改之前就不过",delivery.GetProperty("card")[0].GetString());
     }
 
+    // R-46 item 6. "It failed before" excuses an old failure, but a yardstick where nothing passes proves nothing.
+    [Fact]
+    public async Task S79_AYardstickWhereNothingPassesDoesNotSettleTheWork()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("register.js")),
+            Use(Edit("register.js","Invalid password","密码无效")),
+            Say("做完了。"));
+        await using var w=new Work(model);
+        w.T.Send("登录页的错误提示改成中文。");
+        await w.T.Wait();
+        Assert.Equal("没量成",w.Delivery.GetProperty("title").GetString());
+        Assert.Contains("没有一条检查真的过了",w.Delivery.GetProperty("card")[0].GetString());
+    }
+
     [Fact]
     public async Task S82_AReadOnlyQuestionAfterAChangeAnswersAndLeavesTheWorkOpen()
     {

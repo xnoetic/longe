@@ -462,13 +462,15 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
     ['read_file',{path:'docs/rooms.md'}],['edit_file',{path:'docs/rooms.md',old:'10 分钟',new:'15 分钟'}]]
   let at=0
   const reviews=[]
+  // A system prompt may arrive as content blocks, for prompt caching.
+  const said=m=>Array.isArray(m?.content)?m.content.map(x=>x.text||'').join(''):String(m?.content||'')
   model.tools.nextStep=(messages,offered)=>{
-    if(String(messages[0]?.content).startsWith('你是挑错的人'))return null
+    if(said(messages[0]).startsWith('你是挑错的人'))return null
     return offered.has('set_yardstick')&&at<work.length?work[at++]:null
   }
   model.tools.reply=messages=>{
-    if(String(messages[0]?.content).startsWith('你是挑错的人')){
-      reviews.push(messages.map(m=>String(m.content)).join('\n'))
+    if(said(messages[0]).startsWith('你是挑错的人')){
+      reviews.push(messages.map(said).join('\n'))
       return '{"findings":[],"yardstickAdequate":true}'
     }
     return '全部改好了，测试都过了。'

@@ -205,6 +205,7 @@ internal static partial class LiupeiGateText
         var measured=job.Results.Length==0 ? "没量。" :
             string.Join("；",job.Results.Select(r=>$"`{r.Command}`（{(r.Scope=="quick" ? "小尺" : "全尺")}）"+r.Gauge switch
             {
+                "pass" when r.FailedBefore=>"不过",
                 "pass"=>"通过",
                 "newFail"=>"不过",
                 "noResult"=>"没有结果："+r.Note,
