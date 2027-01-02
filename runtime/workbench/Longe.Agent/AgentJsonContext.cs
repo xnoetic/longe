@@ -769,6 +769,16 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ManuscriptTypesetArgs))]
 [JsonSerializable(typeof(ManuscriptTypesetToolSuccess))]
 [JsonSerializable(typeof(ManuscriptTypesetToolFailure))]
+[JsonSerializable(typeof(RemoteTurnStamp))]
+[JsonSerializable(typeof(RemoteCreateSessionInput))]
+[JsonSerializable(typeof(RemoteProjectSummary))]
+[JsonSerializable(typeof(RemoteProjectSummary[]))]
+[JsonSerializable(typeof(RemoteDeltaChunk))]
+[JsonSerializable(typeof(RemoteDeltaChunk[]))]
+[JsonSerializable(typeof(RemoteCommittedEvent))]
+[JsonSerializable(typeof(RemoteCommittedEvent[]))]
+[JsonSerializable(typeof(RemoteStreamCatchup))]
+[JsonSerializable(typeof(RemoteTurnClampView))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
     private static AgentJsonContext? strictInstance;

@@ -190,6 +190,10 @@ public sealed partial class AgentDesk
         internal string? RearviewId;
         internal readonly StringBuilder Visible=new();
         internal int Frame;
+        internal long StreamEpoch;
+        internal long DeltaSeq;
+        internal long FirstBufferedDeltaSeq=1;
+        internal readonly Queue<(long DeltaSeq,string Delta)> DeltaRing=new();
         internal string Step="";
         internal Decision? Pending;
         internal bool ReceivedEvidence;
@@ -478,7 +482,7 @@ public sealed partial class AgentDesk
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
         DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null,
         ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null,string? announcedAction=null,
-        string? detail=null,DateTimeOffset? resetAt=null,string? ui=null)
+        string? detail=null,DateTimeOffset? resetAt=null,string? ui=null,RemoteTurnStamp? remoteTurn=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
@@ -499,7 +503,7 @@ public sealed partial class AgentDesk
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
             Generation:binding.Generation,Provenance:provenance,Liupei:liupei,
             ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan,AnnouncedAction:announcedAction,
-            Detail:detail,ResetAt:resetAt,Ui:ui));
+            Detail:detail,ResetAt:resetAt,Ui:ui,RemoteTurn:remoteTurn));
         // CR-26 (#234). Drive TaskBoard single-writer transitions strictly from authoritative journal phases.
         // A completed job may still append workspaceDiff before releasing its slot.
         if (next != JobState.Completed)
@@ -1333,6 +1337,7 @@ public sealed partial class AgentDesk
                     }
                     job.Visible.Append(text);
                     job.Frame++;
+                    RecordStreamDeltaLocked(job,text);
                 }
             }
             try
@@ -1393,6 +1398,7 @@ public sealed partial class AgentDesk
                         job.Step=step;
                         job.Visible.Clear();
                         job.Frame=0;
+                        ResetStreamEpochLocked(job);
                         turn=steerProposedMessages!=null
                             ? job.NextTurn(steerProposedMessages.ToArray())
                             : isolatedTurn?.Invoke() ?? job.NextTurn();

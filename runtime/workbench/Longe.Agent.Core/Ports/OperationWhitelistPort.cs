@@ -10,7 +10,9 @@ public enum OperationActorKind
 {
     AccountDataPlane = 0,
     TenantAdminPlane = 1,
-    DesktopHostOnly = 2
+    DesktopHostOnly = 2,
+    RemoteViewer = 3,
+    RemoteOperator = 4
 }
 
 public enum AgentOperationKind
@@ -139,6 +141,37 @@ public sealed class DefaultOperationWhitelistAuthorizer : IOperationAuthorizer
         })
         .ToFrozenSet();
 
+    // M18 (D-138, Workbench R-73): RemoteViewer is strictly read-only.
+    private static readonly FrozenSet<AgentOperationKind> RemoteViewerAllowed = new[]
+    {
+        AgentOperationKind.SessionList,
+        AgentOperationKind.SessionSearch,
+        AgentOperationKind.SessionRead,
+        AgentOperationKind.AttachmentRead,
+        AgentOperationKind.MemoryList
+    }.ToFrozenSet();
+
+    // M18 (D-138, Workbench R-73..R-75): RemoteOperator may drive workbench conversations & bound approvals,
+    // never DesktopHostOnly controls (terminal, provider/secret edit, folder grant, local storage) or TenantAdmin.
+    private static readonly FrozenSet<AgentOperationKind> RemoteOperatorAllowed = RemoteViewerAllowed
+        .Concat(new[]
+        {
+            AgentOperationKind.SessionCreate,
+            AgentOperationKind.SessionFork,
+            AgentOperationKind.SessionArchive,
+            AgentOperationKind.SessionSaveDraft,
+            AgentOperationKind.AttachmentUpload,
+            AgentOperationKind.AttachmentErase,
+            AgentOperationKind.SessionSubmitTurn,
+            AgentOperationKind.SessionStop,
+            AgentOperationKind.InterviewAnswer,
+            AgentOperationKind.SelectLogicalModelAlias,
+            AgentOperationKind.MemoryWrite,
+            AgentOperationKind.MemoryDelete,
+            AgentOperationKind.DecisionApproveOrReject
+        })
+        .ToFrozenSet();
+
     private static readonly FrozenSet<AgentOperationKind> EmptySet = FrozenSet<AgentOperationKind>.Empty;
 
     public IReadOnlySet<AgentOperationKind> AllowedOperationsFor(OperationActorKind actor) => actor switch
@@ -146,6 +179,8 @@ public sealed class DefaultOperationWhitelistAuthorizer : IOperationAuthorizer
         OperationActorKind.AccountDataPlane => AccountDataPlaneAllowed,
         OperationActorKind.TenantAdminPlane => TenantAdminPlaneAllowed,
         OperationActorKind.DesktopHostOnly => DesktopHostOnlyAllowed,
+        OperationActorKind.RemoteViewer => RemoteViewerAllowed,
+        OperationActorKind.RemoteOperator => RemoteOperatorAllowed,
         _ => EmptySet
     };
 

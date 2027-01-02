@@ -166,6 +166,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         IReadOnlyList<string> owners=app.Owners is null ? new[]{app.Identity} :
             [..app.Owners.Append(app.Identity).Distinct(StringComparer.Ordinal)];
         log=journal ?? new Journal(app.Store,app.Identity,time,owners,app.Storage);
+        log.OnAppended=OnJournalAppended;
         org=new SessionOrganization(log.DirectoryPath,log.Own,binding.Space,time){ Fault=orgFault };
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
         artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity,owners);
@@ -960,10 +961,16 @@ public sealed partial class AgentDesk : IAsyncDisposable
         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,s.Id,job.Id);
 
         var order=++job.SteerOrder;
+        var remoteStamp=currentRemoteCaller is { } steerRemote
+            ? ComputeClampedStamp(s,steerRemote,s.Seq+1)
+            : null;
         var entry=log.Append(s,new Note("steerAccepted",input.Text,job.Id,
             Request:input.Request,Fingerprint:fingerprint,DraftVersion:input.DraftVersion,
             Step:order.ToString(CultureInfo.InvariantCulture),
-            Attachments:files.Length==0 ? null : files,Generation:binding.Generation));
+            Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
+            RemoteTurn:remoteStamp));
+        if (remoteStamp!=null)
+            job.Project?.SetMode(EffectiveModeFor(s.Mode,remoteStamp));
         job.SteerQueue.Add(new QueuedSteer(input.Request,fingerprint,input.Text,files,entry.Seq));
         ClearUploadsForSession(s.Id);
         return Lookup(new(s.Id,input.Request));
@@ -1068,8 +1075,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
             model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
             !grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text));
         // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
+        var submitRemoteStamp=currentRemoteCaller is { } submitRemote
+            ? ComputeClampedStamp(s,submitRemote,s.Seq+1)
+            : null;
+        AccessMode? submitModeOverride=submitRemoteStamp!=null
+            ? EffectiveModeFor(s.Mode,submitRemoteStamp)
+            : null;
         var project=executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
-            ProjectFor(s,model,grant,input.Write || method!=null);
+            ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
         if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s);
@@ -1143,7 +1156,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             MaterialSources:notes?.Segments?.Select(x => x.Source).ToArray(),
             ReferencedUris:referencedUris.Length==0 ? null : referencedUris,
             ProjectInput:pinnedInstructions is { PinnedBlock.Length:>0 } ? true : null,
-            ReferenceWatermark:raisedWatermark,Watermark:raisedWatermark));
+            ReferenceWatermark:raisedWatermark,Watermark:raisedWatermark,
+            RemoteTurn:submitRemoteStamp is { } rs ? rs with { Seq=s.Seq+1 } : null));
         job.AcceptedUserSeq=acceptedEntry.Seq;
         TagCurrentTurnUserMessage(job);
         freshGroups.Remove(s.Id);

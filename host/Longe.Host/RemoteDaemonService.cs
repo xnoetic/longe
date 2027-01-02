@@ -497,6 +497,8 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     private readonly Func<string[]>? availableModelsProvider;
     private readonly Func<ActiveTaskSummary[]>? activeTasksProvider;
     private readonly Action<WebApplication, RemoteDaemonService>? extraRouteMapper;
+    private readonly RemoteWorkbenchDispatcher? workbenchDispatcher;
+    private readonly RemoteStreamHub? streamHub;
     private readonly Lock sync = new();
     private readonly Dictionary<string, ActiveChallenge> challenges = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LiveRemoteSession> sessions = new(StringComparer.Ordinal);
@@ -518,6 +520,9 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         Func<string[]>? availableModelsProvider = null,
         Func<ActiveTaskSummary[]>? activeTasksProvider = null,
         Action<WebApplication, RemoteDaemonService>? extraRouteMapper = null,
+        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
+        bool enforceAskOnlyCap = true,
+        int streamQueueCapacity = RemoteStreamLimits.MaxPendingQueueFrames,
         int maxGlobalPerMinute = 2000,
         int maxPerDevicePerMinute = 300,
         int maxPerIpPerMinute = 600)
@@ -528,6 +533,11 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         this.availableModelsProvider = availableModelsProvider;
         this.activeTasksProvider = activeTasksProvider;
         this.extraRouteMapper = extraRouteMapper;
+        if (borrowDesk is not null)
+        {
+            workbenchDispatcher = new RemoteWorkbenchDispatcher(borrowDesk, this, enforceAskOnlyCap);
+            streamHub = new RemoteStreamHub(this, workbenchDispatcher, borrowDesk, streamQueueCapacity);
+        }
         globalLimiter = new(this.clock, maxGlobalPerMinute);
         deviceLimiter = new(this.clock, maxPerDevicePerMinute);
         directIpLimiter = new(this.clock, maxPerIpPerMinute);
@@ -539,6 +549,8 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     public RemoteDaemonStore Store => store;
     public RemoteHostIdentityManager Identity => identity;
     public TimeProvider Clock => clock;
+    internal RemoteWorkbenchDispatcher? WorkbenchDispatcher => workbenchDispatcher;
+    internal RemoteStreamHub? StreamHub => streamHub;
     public int? BoundPort { get { lock (sync) return server?.BoundPort; } }
     public string? ActiveCertSpkiSha256 { get { lock (sync) return server?.CertSpkiSha256; } }
     public long CliAdminEpoch { get { lock (sync) return cliAdminEpoch; } }
@@ -1713,6 +1725,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     {
         store.OnCircuitTripped -= HandleCircuitTripped;
         store.OnOperatorNotice -= HandleOperatorNotice;
+        streamHub?.Dispose();
         await StopListenerAsync(revokeSessions: true, CancellationToken.None);
         identity.Dispose();
     }

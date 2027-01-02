@@ -468,7 +468,12 @@ public sealed partial class AgentDesk
         try
         {
             Check(job);
-            Move(job,JobSignal.Resume,"answered",text);
+            var remoteStamp=currentRemoteCaller is { } answerRemote
+                ? ComputeClampedStamp(job.Session,answerRemote,job.Session.Seq+1)
+                : null;
+            Move(job,JobSignal.Resume,"answered",text,remoteTurn:remoteStamp);
+            if (remoteStamp!=null)
+                job.Project?.SetMode(EffectiveModeFor(job.Session.Mode,remoteStamp));
             wait.Answer.TrySetResult(new(Course.Answered,text,input.Answers));
             return new SeqPhaseView(job.Session.Seq,job.Session.Phase);
         }

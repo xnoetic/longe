@@ -210,6 +210,35 @@ internal sealed class RemoteDaemonServer : IAsyncDisposable
                 return Results.Json(service.GetHostView(session), HostJsonContext.Strict.RemoteHostView);
             });
 
+            // M18 (#426): Transport-independent remote workbench & three-cursor streaming endpoints.
+            if (service.WorkbenchDispatcher is { } dispatcher && service.StreamHub is { } streamHub)
+            {
+                app.MapGet("/remote/v1/projects", (HttpRequest req) =>
+                {
+                    var session = service.AuthenticateRequest(req, RemoteDaemonCapability.ReadProjects);
+                    return Results.Json(
+                        new RemoteProjectsReply(dispatcher.ListProjects(session)),
+                        HostJsonContext.Strict.RemoteProjectsReply);
+                });
+
+                app.MapPost("/remote/v1/workbench/query", (RemoteWorkbenchRequest input, HttpRequest req) =>
+                {
+                    var session = service.AuthenticateRequest(req, RemoteDaemonCapability.ReadWorkbench);
+                    return Results.Json(dispatcher.Query(session, input), HostJsonContext.Strict.JsonElement);
+                });
+
+                app.MapPost("/remote/v1/workbench/command", (RemoteWorkbenchRequest input, HttpRequest req) =>
+                {
+                    var session = service.AuthenticateRequest(req, RemoteDaemonCapability.MutateSession);
+                    return Results.Json(dispatcher.Command(session, input), HostJsonContext.Strict.JsonElement);
+                });
+
+                app.MapGet("/remote/v1/stream", (HttpContext ctx) => streamHub.HandleWebSocketAsync(ctx));
+
+                app.MapPost("/remote/v1/events", (RemoteEventsRequest input, HttpContext ctx) =>
+                    streamHub.HandleEventsAsync(ctx, input));
+            }
+
             extraRouteMapper?.Invoke(app, service);
 
             return new RemoteDaemonServer(app, cert, certSpkiHex);
