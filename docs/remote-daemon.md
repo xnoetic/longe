@@ -1,6 +1,6 @@
 # M18 · 个人远程守护进程与直连工作台
 
-[全局规划](global-plan.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker](longe-worker.md) · [宿主规则](../semantics/host/03-rules.md) · [中继语义包](../semantics/relay/01-glossary.md) · [工作台规则](../semantics/workbench/03-rules.md) · [裁定记录](../semantics/decisions.md)
+[里程碑 M18](https://github.com/xnoetic/longe/milestone/17) · [任务索引 #422](https://github.com/xnoetic/longe/issues/422) · [全局规划](global-plan.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker](longe-worker.md) · [宿主规则](../semantics/host/03-rules.md) · [中继语义包](../semantics/relay/01-glossary.md) · [工作台规则](../semantics/workbench/03-rules.md) · [裁定记录](../semantics/decisions.md)
 
 **把 Longe 部署在你自己的另一台机器上，配对一次，只要网络能访问对应端口，就能随时连上去使用那台机器上的完整工作台。** 不需要注册云账号，不依赖中心化中继服务器，也不改变本机 `127.0.0.1:17310` 的回环隔离基线。
 
@@ -336,7 +336,7 @@ longe host remove DevPC                         # 移除本地保存的远程主
 
 ## 9. 需要负责人裁定的五项取舍
 
-实施首票（`01`）将下表带入 [`semantics/host/open-questions.md`](../semantics/host/open-questions.md) 与 [`semantics/workbench/open-questions.md`](../semantics/workbench/open-questions.md)，由负责人拍板记入 [`semantics/decisions.md`](../semantics/decisions.md) 后再落地对应规则与代码：
+实施首票（[#423](https://github.com/xnoetic/longe/issues/423)）将下表带入 [`semantics/host/open-questions.md`](../semantics/host/open-questions.md) 与 [`semantics/workbench/open-questions.md`](../semantics/workbench/open-questions.md)，由负责人拍板记入 [`semantics/decisions.md`](../semantics/decisions.md) 后再落地对应规则与代码：
 
 | 编号 | 待裁定问题 | 推荐方案与代价 | 备选方案与反例 |
 | --- | --- | --- | --- |
@@ -350,22 +350,22 @@ longe host remove DevPC                         # 移除本地保存的远程主
 
 ## 10. 实施顺序、任务拆分与验收判据
 
-按「语义裁定 → Lean 形式化先行 → 独立端口与身份 → 远程工作台与断线续流 → 远程逐次审批 → 无头 Linux 部署 → 多主机客户端与浏览器体验 → 双实例全链路验收」拆为八批，挂于里程碑 **M18 · 个人远程守护进程与直连工作台**：
+按「语义裁定 → Lean 形式化先行 → 独立端口与身份 → 远程工作台与断线续流 → 远程逐次审批 → 无头 Linux 部署 → 多主机客户端与浏览器体验 → 双实例全链路验收」拆为八批，挂于里程碑 [**M18 · 个人远程守护进程与直连工作台**](https://github.com/xnoetic/longe/milestone/17)（[任务索引 #422](https://github.com/xnoetic/longe/issues/422)）：
 
 | 顺序 | 实施任务 | 前置 | 过关证据与硬指标 |
 | --- | --- | --- | --- |
-| **01** | 裁定五项边界，修订宿主与工作台语义包及协议错误码表 | 可立即开始 | `decisions.md` 记入 `D-xx`；`semantics/host/` 与 `semantics/workbench/` 补齐词表、场景、规则与正反验收例；未裁定项不提前开放 |
-| **02** | Lean 4 证明双档角色、有效权限钳制、单次配对/挑战消费与代次吊销并生成向量 | 01 | `formal/Formal/RemoteDaemon.lean` 零 `sorry`、过公理审计；生成覆盖并发、重放、越权、本地 `FullAccess` 钳制与旧代次断流的 JSON 向量 |
-| **03** | 主机长期身份、独立远程端口（`17311`）与 P-256 配对及挑战重连认证 | 01、02 | `LocalServer`（`17310`）非回环拒收回归 100% 通过；远程端口路由表物理隔离；向量在 `Longe.Core` 100% 对拍；单设备吊销 <100ms 切断活跃连接 |
-| **04** | 传输无关的远程工作台派发层：项目、会话、幂等提交与三游标断线续流 | 03 | 远程看项目、建会话、流式问答、插话、停止与访谈续答跑通；客户端断网任务不停，重连补齐零漏字、零重复气泡、零重复模型扣费；`viewer` 写调用生效数为 0 |
-| **05** | 远程 `operator` 逐次审批：本地 `FullAccess` 钳制、绑定摘要单次生效与双账本审计 | 04 | 本地处于 `FullAccess` 的会话由远端发消息时强制落 `Ask`；篡改载荷哈希、带升档 `mode`、越界沙箱放宽或审批中途吊销设备均 `403` 拒执行；双设备并发点批准至多执行 1 次并广播决议 |
-| **06** | 无桌面 Linux 守护支持：信封加密盲金库、CLI 目录/模型/守护管理与常驻自检 | 03 | 无 `zenity`、无 `secret-tool` / D-Bus 环境下完成目录授权、stdin 录密钥、开启守护、配对与重启恢复；非 `0400`/`0600` 密钥文件与环境变量传 API Key 确定性拒绝 |
-| **07** | 客户端多主机桥接与公信 HTTPS 浏览器直连：主机切换器、钥匙串/WebCrypto 与防主机掉包 | 04、05 | 本机 Longe 添加/切换远程主机无自签证书警告；主机密钥变更立即触发 `HOST_IDENTITY_MISMATCH` 硬阻断；公信 HTTPS 下浏览器使用 `extractable: false` WebCrypto 密钥完成配对与重连 |
-| **08** | 双实例端到端验收、故障注入、`longe update` 无损升级、流转页与门禁收口 | 05、06、07 | 同机双隔离档案实例模拟「随身客户端 ↔ 远程无头主机」及独立浏览器客户端跑通全链路；更新 `docs-site/` 流转页与 `./lg data seed`；`bash build/verify.sh` 全绿 |
+| **01** | [裁定五项边界，修订宿主与工作台语义包及协议错误码表 #423](https://github.com/xnoetic/longe/issues/423) | 可立即开始 | `decisions.md` 记入 `D-xx`；`semantics/host/` 与 `semantics/workbench/` 补齐词表、场景、规则与正反验收例；未裁定项不提前开放 |
+| **02** | [Lean 4 证明双档角色、有效权限钳制、单次配对/挑战消费与代次吊销并生成向量 #424](https://github.com/xnoetic/longe/issues/424) | [#423](https://github.com/xnoetic/longe/issues/423) | `formal/Formal/RemoteDaemon.lean` 零 `sorry`、过公理审计；生成覆盖并发、重放、越权、本地 `FullAccess` 钳制与旧代次断流的 JSON 向量 |
+| **03** | [主机长期身份、独立远程端口（`17311`）与 P-256 配对及挑战重连认证 #425](https://github.com/xnoetic/longe/issues/425) | [#423](https://github.com/xnoetic/longe/issues/423)、[#424](https://github.com/xnoetic/longe/issues/424) | `LocalServer`（`17310`）非回环拒收回归 100% 通过；远程端口路由表物理隔离；向量在 `Longe.Core` 100% 对拍；单设备吊销 <100ms 切断活跃连接 |
+| **04** | [传输无关的远程工作台派发层：项目、会话、幂等提交与三游标断线续流 #426](https://github.com/xnoetic/longe/issues/426) | [#425](https://github.com/xnoetic/longe/issues/425) | 远程看项目、建会话、流式问答、插话、停止与访谈续答跑通；客户端断网任务不停，重连补齐零漏字、零重复气泡、零重复模型扣费；`viewer` 写调用生效数为 0 |
+| **05** | [远程 `operator` 逐次审批：本地 `FullAccess` 钳制、绑定摘要单次生效与双账本审计 #427](https://github.com/xnoetic/longe/issues/427) | [#426](https://github.com/xnoetic/longe/issues/426) | 本地处于 `FullAccess` 的会话由远端发消息时强制落 `Ask`；篡改载荷哈希、带升档 `mode`、越界沙箱放宽或审批中途吊销设备均 `403` 拒执行；双设备并发点批准至多执行 1 次并广播决议 |
+| **06** | [无桌面 Linux 守护支持：信封加密盲金库、CLI 目录/模型/守护管理与常驻自检 #428](https://github.com/xnoetic/longe/issues/428) | [#425](https://github.com/xnoetic/longe/issues/425) | 无 `zenity`、无 `secret-tool` / D-Bus 环境下完成目录授权、stdin 录密钥、开启守护、配对与重启恢复；非 `0400`/`0600` 密钥文件与环境变量传 API Key 确定性拒绝 |
+| **07** | [客户端多主机桥接与公信 HTTPS 浏览器直连：主机切换器、钥匙串/WebCrypto 与防主机掉包 #429](https://github.com/xnoetic/longe/issues/429) | [#426](https://github.com/xnoetic/longe/issues/426)、[#427](https://github.com/xnoetic/longe/issues/427) | 本机 Longe 添加/切换远程主机无自签证书警告；主机密钥变更立即触发 `HOST_IDENTITY_MISMATCH` 硬阻断；公信 HTTPS 下浏览器使用 `extractable: false` WebCrypto 密钥完成配对与重连 |
+| **08** | [双实例端到端验收、故障注入、`longe update` 无损升级、流转页与门禁收口 #430](https://github.com/xnoetic/longe/issues/430) | [#427](https://github.com/xnoetic/longe/issues/427)、[#428](https://github.com/xnoetic/longe/issues/428)、[#429](https://github.com/xnoetic/longe/issues/429) | 同机双隔离档案实例模拟「随身客户端 ↔ 远程无头主机」及独立浏览器客户端跑通全链路；更新 `docs-site/` 流转页与 `./lg data seed`；`bash build/verify.sh` 全绿 |
 
 ### 里程碑总体验收红线（零容忍计数）
 
-在 `08` 终验报告中，除正向功能跑通外，必须实测并记录以下六项反例计数，**全部必须等于 `0`**：
+在 [#430](https://github.com/xnoetic/longe/issues/430) 终验报告中，除正向功能跑通外，必须实测并记录以下六项反例计数，**全部必须等于 `0`**：
 
 1. 开启远程守护前后，`LocalServer`（`127.0.0.1:17310`）放行的非回环请求数 `= 0`；
 2. 远程端口（`17311`）暴露的 `TerminalHub`、密钥读取/修改、应用安装/打包、目录新增、设备管理成功调用数 `= 0`；
