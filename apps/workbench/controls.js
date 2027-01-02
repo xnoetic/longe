@@ -16,8 +16,12 @@ function openPanel(which='info',options){
     return
   }
   if(which==='liupei'){
-    if(typeof syncHostLiupei==='function')syncHostLiupei(true)
-    Longe.panel?.('liupei',{force:true,...(options||{})})
+    if(typeof useHostLiupei==='function'&&useHostLiupei()){
+      if(typeof syncHostLiupei==='function')syncHostLiupei(true)
+      Longe.panel?.('liupei',{force:true,...(options||{})})
+    }else if(typeof openLiupeiDrawer==='function'){
+      openLiupeiDrawer(true)
+    }
     return
   }
   sideVersion=''

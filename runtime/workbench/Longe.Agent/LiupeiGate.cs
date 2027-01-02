@@ -31,6 +31,39 @@ internal sealed record LiupeiPolicySwitches(
     internal static readonly LiupeiPolicySwitches V4Default=new();
     internal static readonly LiupeiPolicySwitches ControlBaseline=new(NoNag:false);
     internal string ModeName=>NoNag ? "v4" : "control";
+
+    // D-148 (#456). Local development ablation resolver for comparing v4 vs #442 control baseline.
+    // Safety and accounting guards (IrreversibleSplit, AntiBypassAccounting) are never relaxed via runtime config.
+    internal static LiupeiPolicySwitches Resolve(string? mode,string? overrides=null)
+    {
+        var current=(mode ?? "").Trim().ToLowerInvariant() switch
+        {
+            "control" or "v3" or "442"=>ControlBaseline,
+            _=>V4Default
+        };
+        if (string.IsNullOrWhiteSpace(overrides)) return current;
+        foreach (var raw in overrides.Split([',',';'],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+        {
+            var eq=raw.IndexOf('=');
+            if (eq<=0 || eq>=raw.Length-1) continue;
+            var key=raw[..eq].Trim().ToLowerInvariant();
+            var val=raw[(eq+1)..].Trim().ToLowerInvariant();
+            bool? flag=val switch { "1" or "true" or "on"=>true, "0" or "false" or "off"=>false, _=>null };
+            if (flag is not bool b) continue;
+            current=key switch
+            {
+                "nonag" or "no_nag"=>current with { NoNag=b },
+                "alwaysreviewgreen" or "always_review_green"=>current with { AlwaysReviewGreen=b },
+                "repeatstop" or "repeat_stop" or "repeatstoponsecond"=>current with { RepeatStopOnSecond=b },
+                _=>current
+            };
+        }
+        return current with { AntiBypassAccounting=true,IrreversibleSplit=true };
+    }
+
+    internal static LiupeiPolicySwitches FromEnvironment()=>
+        Resolve(Environment.GetEnvironmentVariable("LONGE_LIUPEI_MODE"),
+            Environment.GetEnvironmentVariable("LONGE_LIUPEI_SWITCHES"));
 }
 
 internal static class LiupeiGateDecisions

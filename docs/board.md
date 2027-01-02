@@ -280,7 +280,7 @@
 
 ### workbench/F-12　用六辔 Agent 把一件活做到成
 
-**已实现**　D-98、D-147、D-148（#418、#456）：第三版第 1 步底座（定局表、后台尺子、换人挑错、同错复发停手）与第四版「道管过程、法管核账」开关化少干预、全绿不免审保底复核、五列对照账单及统一右侧栏双轨技能面板（`longe.panel.liupei`，无百家谱无提前剧透）已在 `darwin-arm64` 通过 Lean 形式化门禁（含 5,140 条六辔穷举向量、总计 24,937 条回放与公理审计）、`LiupeiGateTests`/`LiupeiLoadingTests`（34/34）、`LayoutAndLeaveTests`/`RouteContractTests`（16/16）、`test_liupei_compare.py`（5/5）、`check-workspace.sh` 及 Chromium 端到端与日夜双主题截图目检（`workbench-skills-liupei.test.mjs` 6/6、`workbench-replay.test.mjs` 7/7）。本草稿分支已合入含 #461 的最新主干，仍叠于草稿 PR #442 之上，完整 `build/verify.sh`、真实在线模型、Linux/Windows 与独立拆窗抽屉降级未验证。F-11（第二版，S-66 至 S-76）按 D-98 撤回或暂缓；未绑定项目或附表会话照旧兼容。
+**已实现**　D-98、D-147、D-148（#418、#456）：第三版第 1 步底座（定局表、后台尺子、换人挑错、同错复发停手）与第四版「道管过程、法管核账」开关化少干预（支持本地开发经环境变量消融切换、生产锁定默认且不放宽安全守卫）、全绿不免审保底复核、五列对照账单、统一右侧栏双轨技能面板（`longe.panel.liupei`，无百家谱无提前剧透）及独立窗/并排栏伴随抽屉（`#liupeiDrawer`）已在 `darwin-arm64` 通过 Lean 形式化门禁（含 5,140 条六辔穷举向量与公理审计）、`LiupeiGateTests`/`LiupeiLoadingTests`（35/35）、`LayoutAndLeaveTests`/`RouteContractTests`（16/16）、`test_liupei_compare.py`（5/5）、`projection-request-ids.test.mjs`（5/5）、`check-workspace.sh` 及 Chromium 端到端与日夜双主题及伴随抽屉截图目检（`workbench-skills-liupei.test.mjs` 全部六辔与并排抽屉用例 6/6 通过，无关 `S-20 S-21` 在负载 396 下超 90s 阈值；`workbench-replay.test.mjs` 7/7 通过）。本草稿分支已合入含 #461 的最新主干，仍叠于草稿 PR #442 之上；完整 `build/verify.sh`、真实在线模型十题对照、§8 第 2/3 步、Linux/Windows 与原生外壳未验证。F-11（第二版，S-66 至 S-76）按 D-98 撤回或暂缓；未绑定项目或附表会话照旧兼容。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 

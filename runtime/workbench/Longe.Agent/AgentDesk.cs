@@ -145,10 +145,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // R-13, R-22. The Host grants these independently. ProjectFor still checks the live directory and model.
     public AgentDesk(DeskBinding app,bool useBundledSkills=false,bool useWorkspaceTools=false)
-        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools) { }
-    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools)
+        : this(app,useBundledSkills,useWorkspaceTools,null) { }
+    internal AgentDesk(DeskBinding app,bool useBundledSkills,bool useWorkspaceTools,LiupeiPolicySwitches? liupeiSwitches)
+        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools,liupeiSwitches) { }
+    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools,LiupeiPolicySwitches? liupeiSwitches)
         : this(app,[new PracticeModel(),new PracticeModel(true),..LocalAgents.All.Select(k=>new LocalAgent(k,app.RunningApps))],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
-            directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null) { }
+            directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null,liupeiSwitches:liupeiSwitches) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,

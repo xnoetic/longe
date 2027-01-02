@@ -1,8 +1,8 @@
-# 六辔 Agent 设计总览（第三版）
+# 六辔 Agent 设计总览（第四版）
 
-[默认 Agent](agent.md) · [第一版原文](liupei-first-draft.md) · [第二版原文](https://github.com/xnoetic/longe/blob/74145c0/docs/liupei-agent.md) · [项目裁定](../semantics/decisions.md) D-31、D-38、D-98 · [工作台规则](../semantics/workbench/03-rules.md) R-18、R-22、R-28、R-44 至 R-49 · [工作台界面](../semantics/workbench/05-ui.md) · [第 1 步把关与对照 #418](https://github.com/xnoetic/longe/issues/418) · [研究草案 #75](https://github.com/xnoetic/longe/issues/75)
+[默认 Agent](agent.md) · [第一版原文](liupei-first-draft.md) · [第二版原文](https://github.com/xnoetic/longe/blob/74145c0/docs/liupei-agent.md) · [第三版原文](liupei-third-draft.md) · [项目裁定](../semantics/decisions.md) D-31、D-38、D-98、D-147、D-148 · [工作台规则](../semantics/workbench/03-rules.md) R-18、R-22、R-28、R-44 至 R-49 · [工作台界面](../semantics/workbench/05-ui.md) · [第 1 步把关 #418](https://github.com/xnoetic/longe/issues/418) · [第四版演进 #456](https://github.com/xnoetic/longe/issues/456) · [研究草案 #75](https://github.com/xnoetic/longe/issues/75)
 
-> **现在到哪了**　2026-12-23 由 D-98 定稿。能不能改文件跑命令、要不要约定卡这两项是所有者定的，其余由 agent 代定，尚未逐条确认。第三版还没有写代码，也没有用真实模型跑过；桌面上跑的仍是第二版的只读办事。D-46、D-47 里引到的「设计总览」小节号指第二版，本机可用 `git show 74145c0:docs/liupei-agent.md` 查看。
+> **现在到哪了**　2027-01-02 由所有者在 [#456](https://github.com/xnoetic/longe/issues/456)（D-148）拍板第四版方向：**道管过程、法管核账**，诸子共治、术按需准入。第三版第 1 步底座（#418）与第四版少干预开关（`LiupeiPolicySwitches`）、5,140 条 Lean 形式化向量、五列对照账单（`tools/liupei/compare.py`）及双轨技能右侧栏（`longe.panel.liupei` 与独立窗/并排栏伴随抽屉）均已在代码与浏览器回放中落地；本地调试版支持经 `LONGE_LIUPEI_MODE=v4|control` 与 `LONGE_LIUPEI_SWITCHES` 做开关消融对照（生产版锁定第四版默认且永不放宽安全与核账守卫）。定局表第 3、11 格（第 8 节第 2 步）、桌面第二版拆旧（第 8 节第 3 步）与真实付费模型十题对照（第 9 节，须另行授权）留待后续推进。D-46、D-47 里引到的「设计总览」小节号指第二版，本机可用 `git show 74145c0:docs/liupei-agent.md` 查看。
 
 ## 1　一句话
 
@@ -131,5 +131,5 @@
 2. **回测修订与开关化**：
    - 原则 4 修订为**「全绿不免审（绿色盲区保底复核）」**（`AlwaysReviewGreen`，即使测试一遍全绿仍起零历史保底独立复核，不直接写「做成了」）。
    - 原则 1 暂不设门禁总量硬上限，保留确定性防吞码核账并在 `LiupeiJobRecord.BypassCount` 与 `tools/liupei/compare.py` 第五列「绕过行为数」中累计，待含弱模型同题对照实测。
-   - 全部原则开关收进 `LiupeiPolicySwitches`，关闭「不言」即逐点等价于第三版对照组（由 `formal/Formal/LiupeiGate.lean` `decideV4_control_eq_decide` 证明并向量回放）。
-3. **双轨右侧栏（`longe.panel.liupei`）**：与 D-142「轨迹」并入工作台统一右侧栏。左侧对话始终保持纯白话；选中六辔 Agent 时右侧自动展开「六辔」标签页（可手动收起，隐藏态有新招式亮红点，切回 Longe Agent 自动隐藏）。上段为独立占位、零遮挡的宋版「技能画框」，下段为古籍细线「此局留痕」并支持点击双向定位左侧对应白话消息。**严禁提前剧透技能（无「百家谱」目录与锁定技预告槽）**——未触发前仅呈「静观」，技能只在真实命中边界时由确定性宿主 `liupeiSkill` 事件现身。
+   - 全部原则开关收进 `LiupeiPolicySwitches`，关闭「不言」即逐点等价于第三版对照组（由 `formal/Formal/LiupeiGate.lean` `decideV4_control_eq_decide` 证明并向量回放）。本地开发对照时可通过 `LONGE_LIUPEI_MODE=control` 或 `LONGE_LIUPEI_SWITCHES=noNag=0,alwaysReviewGreen=1,repeatStop=1` 切换（生产版恒走 `V4Default`，且任何开关都不放宽 `IrreversibleSplit` 与 `AntiBypassAccounting`）。
+3. **双轨右侧栏（`longe.panel.liupei`）与独立窗伴随抽屉**：与 D-142「轨迹」并入工作台统一右侧栏；工作台处于独立拆出会话窗或并排副栏时自动降级为窗口内可收起伴随抽屉（`#liupeiDrawer`），移回主区后无缝交接回宿主右侧栏。左侧对话始终保持纯白话；选中六辔 Agent 时右侧自动展开「六辔」标签页（可手动收起，隐藏态有新招式亮红点，切回 Longe Agent 自动隐藏）。上段为独立占位、零遮挡的宋版「技能画框」，下段为古籍细线「此局留痕」并支持点击双向定位左侧对应白话消息。**严禁提前剧透技能（无「百家谱」目录与锁定技预告槽）**——未触发前仅呈「静观」，技能只在真实命中边界时由确定性宿主 `liupeiSkill` 事件现身。

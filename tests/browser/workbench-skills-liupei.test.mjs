@@ -218,7 +218,8 @@ test('S-33 / typing while the executor is being saved keeps both the choice and 
   }
   await until(async()=>await agentOf(b)==='liupei','the executor on record')
   await until(()=>drafts.some(d=>d.session===b&&d.text===words[2]),'the rest of the draft')
-  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  await desk.locator('#agent[data-agent="liupei"]').waitFor()
+  assert.equal((await desk.locator('#agentLabel').textContent()).trim(),'六辔 Agent')
   assert.equal(await input.inputValue(),words[2])
 
   // The owner moves on while the choice for the first conversation is still being written.
@@ -541,6 +542,33 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
   await shot(page,'liupei-v4-panel-dark')
   await setTheme(page,false)
   await page.locator('#layout:not(.dark)').waitFor()
+
+  // D-148 (#456). When moved into the side pane (where Host #projectPanel is out of reach),
+  // the workbench falls back to its collapsible Song-edition companion drawer (`#liupeiDrawer`),
+  // and hands back seamlessly to Host `longe.panel.liupei` when promoted back to the main pane.
+  await checkGeometry(page,1440,900)
+  if(await page.locator('#deskband').getAttribute('data-open')==='false')await page.locator('#deskToggle').press('Enter')
+  await page.locator('#deskTop').getByRole('button',{name:'打开日历',exact:true}).click()
+  await page.locator('#opened .place.selected').filter({hasText:'日历'}).waitFor()
+  await page.locator('#toggleSide').click()
+  await page.locator('.uiPopup [role=menuitem]').filter({hasText:appName}).click()
+  const sideDesk=page.frameLocator('#surface .appPane[data-slot="side"]:not([hidden]) iframe')
+  await sideDesk.locator('#liupeiDrawer').waitFor({state:'visible'})
+  await sideDesk.locator('#lpDrawerLog .lpLogItem[data-skill-name="九宗门"]').waitFor()
+  assert.doesNotMatch(await sideDesk.locator('#liupeiDrawer').innerText(),/百家谱/)
+  await sideDesk.locator('#lpDrawerLog .lpLogItem[data-skill-name="形名参同"]').click()
+  assert.equal((await sideDesk.locator('#lpDrawerPlaque .lpCalligraphy').textContent()).trim(),'形名参同')
+  await sideDesk.locator('#record .traceLinked').first().waitFor()
+  await shot(page,'liupei-v4-side-drawer')
+  await sideDesk.locator('#closeLiupeiDrawer').click()
+  await sideDesk.locator('#liupeiDrawer').waitFor({state:'hidden'})
+  await sideDesk.locator('#add').click()
+  await sideDesk.locator('#menu [role=menuitem]').filter({hasText:'六辔技能面板'}).click()
+  await sideDesk.locator('#liupeiDrawer').waitFor({state:'visible'})
+  await page.locator('#promote').click()
+  await panel.waitFor({state:'visible'})
+  await liupeiPane.waitFor({state:'visible'})
+  assert.equal(await desk.locator('#liupeiDrawer').isVisible(),false)
 
   // Manual collapse is respected; switching back to Longe Agent removes the 六辔 tab.
   await page.locator('#collapseProjectPanel').click()

@@ -507,4 +507,22 @@ public sealed class LiupeiGateTests
         // Legalist ledger never calls an unreviewed version "做成了".
         Assert.Equal("最后这一版没人挑过",w.Delivery.GetProperty("title").GetString());
     }
+
+    [Fact]
+    public void V4_PolicySwitchesResolve_TogglesProcessWithoutRelaxingSafety()
+    {
+        Assert.Equal(LiupeiPolicySwitches.V4Default,LiupeiPolicySwitches.Resolve(null));
+        Assert.Equal("v4",LiupeiPolicySwitches.Resolve("v4").ModeName);
+        var ctrl=LiupeiPolicySwitches.Resolve("control");
+        Assert.Equal("control",ctrl.ModeName);
+        Assert.False(ctrl.NoNag);
+        Assert.True(ctrl.AlwaysReviewGreen);
+        var ablated=LiupeiPolicySwitches.Resolve("v4","alwaysReviewGreen=0,repeatStop=0,irreversibleSplit=0,antiBypass=0");
+        Assert.True(ablated.NoNag);
+        Assert.False(ablated.AlwaysReviewGreen);
+        Assert.False(ablated.RepeatStopOnSecond);
+        // Safety and accounting guards stay locked true regardless of runtime env overrides.
+        Assert.True(ablated.IrreversibleSplit);
+        Assert.True(ablated.AntiBypassAccounting);
+    }
 }

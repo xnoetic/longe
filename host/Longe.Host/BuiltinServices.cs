@@ -174,19 +174,22 @@ internal sealed class BuiltinServices : IApplicationServices
     private const UnixFileMode PrivateDirectoryMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
+    private readonly bool productionMode;
+
     // D-89 (#179). Production composition root must supply a live StorageHealth rather than falling back to OpenStorage.
     internal static BuiltinServices ForProduction(string home,StorageHealth health,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
     {
         ArgumentNullException.ThrowIfNull(health);
-        return new BuiltinServices(home,health,userInstructionsDir,rearview);
+        return new BuiltinServices(home,()=>Resource("Longe.BundledCatalog"),health,userInstructionsDir,rearview,isProduction:true);
     }
 
     internal BuiltinServices(string home,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null)
         : this(home,()=>Resource("Longe.BundledCatalog"),health,userInstructionsDir,rearview) { }
 
     internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null,RearviewLedger? rearview=null,
-        IReadOnlyList<Supply>? supplies=null)
+        IReadOnlyList<Supply>? supplies=null,bool isProduction=false)
     {
+        productionMode=isProduction;
         homeDir=home;
         storage=health;
         this.rearview=rearview;
@@ -495,7 +498,8 @@ internal sealed class BuiltinServices : IApplicationServices
              ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null,
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
              GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
-            useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
+            useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench,
+            liupeiSwitches:productionMode ? LiupeiPolicySwitches.V4Default : LiupeiPolicySwitches.FromEnvironment());
         // Unknown counts as revoked: a local mode change then keeps the turn limited instead of releasing it.
         if (bundled) desk.IsRemoteDeviceRevoked=id=>IsRemoteDeviceRevoked?.Invoke(id) ?? true;
         var bound=new BoundDesk(desk);
