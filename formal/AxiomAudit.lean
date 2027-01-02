@@ -941,6 +941,7 @@ import Formal
 #print axioms Formal.AppNetwork.loopback_never_uses_proxy
 #print axioms Formal.AppNetwork.proxy_failure_never_downgrades
 #print axioms Formal.AppNetwork.direct_nonpublic_never_sends
+#print axioms Formal.AppNetwork.loopback_rejects_tun_fake_ip
 #print axioms Formal.AppNetwork.invalid_cert_never_sends_https
 #print axioms Formal.AppNetwork.redirect_never_followed
 #print axioms Formal.AppNetwork.redirect_rejects_with_code

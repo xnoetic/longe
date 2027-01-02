@@ -79,6 +79,7 @@
 
 ### Host / 应用管理
 
+- [016-tun-fake-ip-refused.md](016-tun-fake-ip-refused.md) — 本机启用 TUN Fake-IP 透明代理时，直连 HTTPS 登录与代发请求误报 `NETWORK_ADDRESS_REFUSED`
 - [388-production-pack.md](388-production-pack.md) — 正式档案要求排除调试标记，但打包只认调试标记（PR #388）
 - [359-wiring-late-refresh.md](359-wiring-late-refresh.md) — 旧查询覆盖确认或撤回后的接线列表（PR #359）
 
