@@ -28,8 +28,9 @@ public sealed class ProjectToolsNearPathTests : IDisposable
         File.WriteAllText(path,text);
     }
 
-    private ProjectTools Tools(AccessMode mode=AccessMode.Ask,int scan=10_000)=>
-        new(Project,"workspace",mode,[Reserved],[]) { NearScan=scan };
+    // These cases are about which paths are found, so a busy computer must not use up the 50 ms first.
+    private ProjectTools Tools(AccessMode mode=AccessMode.Ask,int scan=10_000,int seconds=60)=>
+        new(Project,"workspace",mode,[Reserved],[]) { NearScan=scan,NearTime=TimeSpan.FromSeconds(seconds) };
 
     private static ToolCall Call(string name,object args)=>new("c1",name,JsonSerializer.Serialize(args,TestWire.Json));
 
@@ -121,6 +122,12 @@ public sealed class ProjectToolsNearPathTests : IDisposable
         Assert.True(clock.Elapsed<TimeSpan.FromSeconds(5));
         Assert.Equal("失败：文件不存在：src/target.cs。请先用 find_files 按文件名模式定位。",text);
         Assert.Contains("zz/deep/target.cs",Read(Tools(),"src/target.cs"));
+    }
+
+    [Fact]
+    public void S107_NoTimeLeftSuggestsFindFiles()
+    {
+        Assert.Equal("失败：文件不存在：src/TaskDriver.cs。请先用 find_files 按文件名模式定位。",Read(Tools(seconds:0),"src/TaskDriver.cs"));
     }
 
     // R-22. The budget also holds inside one folder: a huge one is not read into memory first.
