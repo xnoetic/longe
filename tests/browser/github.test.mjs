@@ -482,7 +482,7 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   assert.equal(ghApp.installation.state, 'active')
   const ghKey = ghApp.key
 
-  // 2. Allow mock loopback origin in developer mode & run RFC 8628 Device Flow sign-in
+  // 2. Allow mock loopback origin & run RFC 8628 Device Flow sign-in
   const allowRes = await uiApi('network/loopback', { origin: mock.origin, allowed: true })
   assert.equal(allowRes.status, 200)
 
