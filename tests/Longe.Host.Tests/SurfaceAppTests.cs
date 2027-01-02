@@ -198,4 +198,48 @@ public sealed class SurfaceAppTests : IDisposable
         }
         finally { await app.StopAsync(); }
     }
+
+    private static KeptSurface Kept(string ui) => new(Guid.NewGuid().ToString("N"), "方案与待办", 1, ui, "r-1", 3);
+
+    // A-207. The page bridge refuses more than 24000 characters, so such an application could never save.
+    [Fact]
+    public void A207_PackingRefusesValuesTheApplicationCouldNeverSave()
+    {
+        string With(int length) => InteractiveWithButtonUi.Replace("\"btnText\":",
+            "\"filler\":\"" + new string('a', length) + "\",\"btnText\":", StringComparison.Ordinal);
+        Assert.NotEmpty(SurfaceAppPacker.Build(Kept(With(20000)), null, null).RemovedButtons);
+        Assert.Equal("CAPTURE_TOO_LARGE", Assert.Throws<HostError>(() =>
+            SurfaceAppPacker.Build(Kept(With(24000)), null, null)).Code);
+    }
+
+    [Fact]
+    public void A205_ComputedButtonCaptionNeverShowsTheInternalId()
+    {
+        var ui = InteractiveWithButtonUi.Replace("\"label\":{\"@path\":\"/btnText\"}",
+            "\"label\":{\"@call\":\"formatString\",\"args\":{\"value\":\"选 ${/pick}\"}}", StringComparison.Ordinal);
+        Assert.NotEqual(InteractiveWithButtonUi, ui);
+        Assert.Equal(["名称随内容变化的按钮", "立即办理"], GeneratedUiValidator.StripConversationButtons(ui).RemovedButtons);
+    }
+
+    [Fact]
+    public async Task A206_ReminderWaitsWhilePackingIsUnavailable()
+    {
+        await using var health = new StorageHealth(home, new CenterScenarios.FakeVolume());
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home, runtime);
+        await center.StartAsync();
+        var store = new SurfaceStore(home, health);
+        var kept = store.Keep(new("keep", Title: "方案与待办", Confirmed: true, RequestId: "off-1"), InteractiveWithButtonUi);
+        for (int i = 0; i < 3; i++) store.OpenRecord(kept.Id);
+        async Task<bool> Prompts() => Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<SurfaceDetail>>(
+            await SurfaceRoutes.Handle(new("read", Id: kept.Id), store, center, null, default)).Value!.ShouldPrompt;
+        Assert.True(await Prompts());
+        await center.SwitchDeveloperModeAsync(new(false, true));
+        Assert.False(await Prompts());
+        Assert.Equal("DENIED", (await Assert.ThrowsAsync<HostError>(() =>
+            SurfaceRoutes.Handle(new("pack", Id: kept.Id), store, center, null, default))).Code);
+        await center.SwitchDeveloperModeAsync(new(true, true));
+        Assert.True(await Prompts());
+    }
 }

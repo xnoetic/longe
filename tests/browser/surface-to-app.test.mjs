@@ -148,6 +148,22 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
     await modal.waitFor({state:'detached'})
   }
 
+  // Unsaved edits go into the package, and cancelling the review leaves them on the desk copy.
+  {
+    const {modal,frame}=await openKeptItem(page,'方案与待办')
+    await frame.locator('label').filter({hasText:'进阶方案'}).locator('input').press('Space')
+    await waitText(modal.locator('.surfaceNote'),'有改动尚未保存')
+    await control(modal.locator('.surfacePrompt'),'做成应用').click()
+    await control(modal,'确认安装').waitFor()
+    await control(modal,'取消').click()
+    await modal.waitFor({state:'detached'})
+    const again=await openKeptItem(page,'方案与待办')
+    await waitText(again.modal.locator('.surfaceNote'),'有改动尚未保存')
+    assert.equal(await again.frame.locator('label').filter({hasText:'进阶方案'}).locator('input').isChecked(),true)
+    await control(again.modal,'关闭').click()
+    await again.modal.waitFor({state:'detached'})
+  }
+
   // Verify nothing was installed after cancel, then return to workbench and confirm installation.
   await page.locator('#openApps').click()
   await page.locator('#list').waitFor()
@@ -191,6 +207,10 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
     await modal.waitFor({state:'detached'})
   }
 
+  // A-207: the last edit is not lost when the whole window goes away right after it.
+  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
+  await installedFrame.locator('main#v .slab').waitFor()
+  await installedFrame.locator('.chk label').filter({hasText:'预约办理'}).click()
   // Cold restart Host and reopen installed app to verify persisted state.
   await page.close()
   down()
@@ -200,8 +220,46 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   const againFrame=app(reopened)
   await againFrame.locator('main#v .slab').waitFor({timeout:20000})
   assert.equal(await againFrame.locator('.chk input').first().isChecked(),true,'checklist edit must persist across cold restart')
+  assert.equal(await againFrame.locator('.chk input').nth(1).isChecked(),true,'the edit made just before closing must persist')
   assert.equal(await againFrame.locator('label').filter({hasText:'进阶方案'}).locator('input').isChecked(),true,'choice edit must persist across cold restart')
   assert.equal(await againFrame.locator('button.btn').count(),0)
   assert.deepEqual(outside,[])
   assert.deepEqual(errors,[])
+})
+
+test('A-207: saved content that cannot be drawn opens with the packed values and is never overwritten',async t=>{
+  const {launch}=await entry(t)
+  const page=await launch(),desk=await openApp(page),model=await loopbackModel(t)
+  await desk.locator('#model[aria-label^="选择模型"]:enabled').waitFor()
+  await model.connect(page)
+  let script=[draw('可以试算。',loanTool)]
+  model.tools.nextStep=(_,offered)=>offered.has('draw_ui')?script.shift():null
+  model.tools.reply='完成。'
+  await say(page,'试算。',false)
+  await answer(desk,'可以试算。').waitFor({timeout:30000})
+  await keepSurface(page,generated(desk,'可以试算。'),'月供')
+  const {modal}=await openKeptItem(page,'月供')
+  await control(modal,'做成应用').click()
+  await control(modal,'确认安装').click()
+  await modal.waitFor({state:'detached',timeout:30000})
+  await page.locator('#openApps').click()
+  await page.locator('#list .row',{hasText:'月供'}).waitFor({timeout:20000})
+  // Serve the page content the Host would after another writer stored a different shape.
+  const writes=[]
+  await page.route('**/api/call',async route=>{
+    const body=route.request().postDataJSON()
+    if(body.operation==='data.write'){writes.push(body);return route.continue()}
+    const reply=await route.fetch(),value=await reply.json()
+    await route.fulfill({response:reply,json:{...value,text:'{"other":1}',revision:1}})
+  })
+  await page.locator('#opened button',{hasText:'Agent 工作台'}).click()
+  await expandDesk(page)
+  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'月供'}).click()
+  const frame=app(page)
+  await frame.locator('main#v .slab input[type=range]').waitFor()
+  await waitText(frame.locator('#s'),'改动不会保存')
+  await frame.locator('input[type=range]').press('ArrowRight')
+  await frame.locator('input[type=range]').blur()
+  await page.waitForTimeout(600)
+  assert.deepEqual(writes,[])
 })

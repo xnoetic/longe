@@ -63,7 +63,7 @@ internal static partial class GeneratedUiValidator
                 if (c.GetProperty("component").GetString() != "Button") continue;
                 var id = c.GetProperty("id").GetString()!;
                 removed.Add(id);
-                labels.Add(ButtonLabel(c, model, id));
+                labels.Add(ButtonLabel(c, model));
             }
             if (removed.Count == 0)
             {
@@ -199,7 +199,7 @@ internal static partial class GeneratedUiValidator
         { throw new DeskError("BAD_INPUT"); }
     }
 
-    private static string ButtonLabel(JsonElement button, Row model, string fallbackId)
+    private static string ButtonLabel(JsonElement button, Row model)
     {
         if (button.TryGetProperty("label", out var label))
         {
@@ -218,7 +218,8 @@ internal static partial class GeneratedUiValidator
                 if (cur is string s && !string.IsNullOrWhiteSpace(s)) return s.Trim();
             }
         }
-        return fallbackId;
+        // Computed or row-bound captions have no single text. Never show the internal component id.
+        return "名称随内容变化的按钮";
     }
 
     // S-109..S-111. Compare the complete structured state with the original model. We mark

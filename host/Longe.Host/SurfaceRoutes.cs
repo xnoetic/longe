@@ -41,9 +41,12 @@ internal static class SurfaceRoutes
     {
         var interactive = GeneratedUiValidator.HasEditableControls(item.Ui);
         var installedKey = center.FindInstalledPackageKey(SurfaceAppPacker.PackageIdFor(item.Id));
-        var shouldPrompt = SurfaceAppPolicy.ShouldPrompt(interactive, item.OpenCount, item.PromptDismissed, installedKey != null);
+        // R-111. Never suggest what this machine would refuse: with developer mode off the reminder waits.
+        var packAvailable = center.CanLocalPack();
+        var shouldPrompt = packAvailable &&
+            SurfaceAppPolicy.ShouldPrompt(interactive, item.OpenCount, item.PromptDismissed, installedKey != null);
         return new SurfaceDetail(item.Id, item.Title, item.Revision, item.Ui,
-            item.OpenCount, interactive, item.PromptDismissed, installedKey, shouldPrompt, center.CanLocalPack());
+            item.OpenCount, interactive, item.PromptDismissed, installedKey, shouldPrompt, packAvailable);
     }
 
     private static string TitleOf(string ui)

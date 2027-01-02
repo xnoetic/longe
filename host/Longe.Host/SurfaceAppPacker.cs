@@ -25,6 +25,9 @@ internal static class SurfaceAppPacker
         return reader.ReadToEnd();
     });
 
+    // The page bridge refuses longer text. An application that could never save must not be offered.
+    internal const int MaxSavedText = 24000;
+
     internal static string PackageIdFor(string keptId) =>
         keptId is { Length: >= 16 } && keptId.All(char.IsAsciiHexDigitLower)
             ? "local.surface." + keptId[..16]
@@ -57,7 +60,10 @@ internal static class SurfaceAppPacker
         var name = AppNameFor(customTitle ?? item.Title);
 
         using var doc = JsonDocument.Parse(strippedUi);
-        var surfaceJson = doc.RootElement.GetProperty("createSurface").GetRawText();
+        var surface = doc.RootElement.GetProperty("createSurface");
+        if (surface.TryGetProperty("dataModel", out var model) && model.GetRawText().Length > MaxSavedText)
+            throw new HostError("CAPTURE_TOO_LARGE", 400);
+        var surfaceJson = surface.GetRawText();
         var safeSurfaceJson = surfaceJson
             .Replace("<", "\\u003c", StringComparison.Ordinal)
             .Replace("\u2028", "\\u2028", StringComparison.Ordinal)
@@ -127,7 +133,8 @@ const setTheme=t=>{const dark=t==='dark';document.documentElement.dataset.theme=
 setTheme(L.theme);
 addEventListener('longe:workspace',e=>{if(e.detail?.preferences?.theme)setTheme(e.detail.preferences.theme)});
 const tell=(text,err=false)=>{say.textContent=text;say.classList.toggle('err',err)};
-let rev=0,timer=null,busy=false,again=false,last=null;
+const initial=spec.dataModel;
+let rev=0,timer=null,busy=false,again=false,last=null,frozen=false;
 try{
   const saved=await L.read();
   rev=saved.revision||0;
@@ -137,15 +144,16 @@ try{
   }
 }catch{tell('未能读取上次保存的内容，已按初始值打开。',true)}
 const save=async()=>{
-  if(L.checking||last===null)return;
+  clearTimeout(timer);timer=null;
+  if(L.checking||frozen||last===null)return;
   if(busy){again=true;return}
   busy=true;
   const payload=JSON.stringify(last);
-  if(payload.length>24000){tell('内容超过单应用保存上限，请精简后再试。',true);busy=false;return}
+  if(payload.length>{{MaxSavedText}}){tell('内容超过单应用保存上限，请精简后再试。',true);busy=false;return}
   try{
     const res=await L.save(payload,rev);
     rev=res.revision;
-    if(!again)tell('已保存');
+    if(!again&&timer===null)tell('已保存');
   }catch(err){
     const msg=err?.message==='DRAFT_CONFLICT'||err?.message==='STALE'
       ?'内容刚在别处改过，请重新打开。'
@@ -162,12 +170,25 @@ style.textContent=baiciRenderer.style;
 const panel=document.createElement('div');
 panel.className='slab';
 tree.append(style,panel);
-baiciRenderer.mount(panel,spec,{
+const mount=()=>baiciRenderer.mount(panel,spec,{
   onChange:next=>{
     last=next;
-    if(!L.checking){tell('正在保存…');clearTimeout(timer);timer=setTimeout(save,300)}
+    if(L.checking||frozen)return;
+    tell('正在保存…');clearTimeout(timer);timer=setTimeout(save,300);
   }
 });
+try{mount()}catch(error){
+  if(spec.dataModel===initial)throw error;
+  // Keep what was saved: show the original values and write nothing over it.
+  frozen=true;spec.dataModel=initial;panel.replaceChildren();mount();
+  tell('上次保存的内容暂时无法显示，已按初始值打开，改动不会保存。',true);
+}
+// The delay only thins out a drag. Finishing an edit or leaving the page writes at once.
+const flush=()=>{if(timer!==null)save()};
+tree.addEventListener('change',flush);
+addEventListener('blur',flush);
+addEventListener('pagehide',flush);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flush()});
 L.ready();
 })();
 </script>

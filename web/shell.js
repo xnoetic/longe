@@ -1202,7 +1202,7 @@ function refreshSurfaceBoard(detail) {
 const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,report,theme:()=>dark,
   delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})},
   review(preview,bundle,source,note){
-    if (outstanding().has(preview.key)) return report(failure('PENDING'))
+    if (outstanding().has(preview.key)) { close(); return report(failure('PENDING')) }
     expectedKey = null
     showReview(preview,bundle,source,note)
   },
