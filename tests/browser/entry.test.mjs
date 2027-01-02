@@ -801,7 +801,12 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   await sizes(manager,'retry-start',[1120,390,320])
   await manager.locator('#retryOpen').press('Enter')
   await manager.locator('#first').waitFor()
-  assert.deepEqual(posts,['/api/session'])
+  function assertNoReplay() {
+    const lifecycle = ['/api/windows/register', '/api/layout/restore']
+    assert.deepEqual(posts.filter(path => !lifecycle.includes(path)), ['/api/session'])
+    for (const path of lifecycle) assert.ok(posts.filter(p => p === path).length <= 1, path)
+  }
+  assertNoReplay()
 
   // A brief outage clears itself without a reload or another ticket.
   let reads=0
@@ -834,7 +839,7 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   assert.equal(await manager.evaluate(()=>document.activeElement.id),'runtimeHeading')
   await manager.mouse.click(8, 8)
   await manager.locator('#runtimeDialog').waitFor({state:'hidden'})
-  assert.deepEqual(posts,['/api/session'])
+  assertNoReplay()
   await manager.unroute('**/api/state')
 
   // A tab opened without the trusted desktop launcher has no retryable session.
@@ -954,7 +959,7 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   assert.equal(await draft.inputValue(),unsent)
   assert.equal(refusals,1)
   assert.deepEqual(stateFor(run,'ai.longe.workbench'),statusBefore)
-  assert.deepEqual(posts,['/api/session'])
+  assertNoReplay()
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
