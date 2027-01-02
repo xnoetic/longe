@@ -21,6 +21,7 @@
 
 ### 远程守护
 
+- [460-remote-daemon-gate-gaps.md](460-remote-daemon-gate-gaps.md) — 空档案窗口读取失败，本地启动验收和 AOT 对拍还没开始检查就报错（PR #460 评审时发现）
 - [458-remote-daemon-review.md](458-remote-daemon-review.md) — Linux 沙箱未拒读凭据、远端越权缺口与远程页面不可用，专项测试却全绿（PR #444 至 #458）
 
 ### 日历
