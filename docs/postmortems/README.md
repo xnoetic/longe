@@ -21,6 +21,8 @@
 
 ### 日历
 
+- [386-calendar-interactions.md](386-calendar-interactions.md) — 冲突后的记忆操作误覆盖日志，延迟回包清掉新输入，周历焦点和提醒日期不一致（PR #386）
+
 - [382-calendar-draft-loss.md](382-calendar-draft-loss.md) — 记闪念或版本过期后的刷新覆盖了未保存的日志草稿（PR #382）
 
 ### 思维白板
@@ -65,6 +67,7 @@
 ### Workbench / Agent
 
 - [414-agui-handoff.md](414-agui-handoff.md) — 工作台外部交接没有接通真实宿主
+- [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
 
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 

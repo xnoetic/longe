@@ -71,12 +71,28 @@ internal static class ContextView
         return selected;
     }
 
-    // The grant object and the set of selected historical rows are ephemeral. A cold start
-    // can display the old history but requires explicit handoff before sending it again.
+    // D-136, R-10. Missing records never match each other (including on upgrades).
+    internal static bool ResumeChat(bool current,string? saved,string? live) =>
+        current && !string.IsNullOrEmpty(saved) && saved==live;
+
+    // R-21. Turning off a fallback is fine. Adding an unconfirmed source is not.
+    internal static bool CoveredSources(string[]? saved,string[]? live)=>
+        saved is {Length:>0} && live is {Length:>0} && live.ToHashSet(StringComparer.Ordinal).IsSubsetOf(saved);
+
+    // S-12, R-25. Rebuild just the authorized text. Keep the live suffix after the cold
+    // boundary, so sending a new message never reopens an old attachment.
+    internal static long[] ResumeReferences(Conversation session,Entry selected)
+    {
+        var allowed=(selected.Item.References ?? []).ToHashSet();
+        return Candidates(session).Where(row=>row.Seq>selected.Seq || allowed.Contains(row.Seq))
+            .Select(row=>row.Seq).ToArray();
+    }
+
     internal static HistoryItem[] Authorized(Conversation s,long from,long[] handoff,
         IReadOnlySet<string>? erasedIds=null)
     {
-        var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq))
+        var shared=handoff.ToHashSet();
+        var rows=Candidates(s).Where(x=>x.Seq>from || shared.Contains(x.Seq))
             // The same model still holds the attachments of messages the user sent to it directly.
             .Select(x=>x.Seq>from && s.Events[checked((int)x.Seq-1)].Item is {Attachments:{} files} own ?
                 x with {Text=own.Text,Files=files} : x).ToArray();

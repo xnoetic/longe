@@ -337,13 +337,25 @@ public sealed partial class AgentDesk : IAsyncDisposable
     {
         if (!access.TryGetValue(s.Id,out var view))
         {
-            // A purely local conversation can reconstruct its derived context. A file-backed
-            // or external session needs a fresh selection before any old text is transferred.
-            var boundary=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
-            var external=Resolve(s) is not { } m || m.Profile.External;
+            // S-12. Only an actual model choice in this conversation can renew chat access.
+            // Changes to effort preserve the original selection and its history boundary.
+            var boundary=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "archive" ||
+                e.Item.Kind=="route" && e.Item.EffortOnly!=true);
+            var model=Resolve(s);
+            var external=model==null || model.Profile.External;
             var start=ContextView.RecoverFrom(s.Seq,boundary?.Seq ?? 0,external,
                 boundary?.Item.Kind is "grant" or "route");
-            access[s.Id]=view=new Access(s.Workspace,s.Model,Math.Max(start,s.Origin?.Through ?? 0));
+            view=new Access(s.Workspace,s.Model,Math.Max(start,s.Origin?.Through ?? 0));
+            if (boundary is {Item.Kind:"route" or "grant",Item.ChatReceipt:{ } saved} &&
+                model is RouteModel or GroupModel && !s.ReadOnly && !s.Archived && !s.Tutorial &&
+                providers?.ChatReceipt(s.Id,model,create:false) is { } live &&
+                ContextView.ResumeChat(boundary.Item.Model==s.Model,saved.Binding,live.Binding) &&
+                ContextView.CoveredSources(saved.Sources,live.Sources))
+            {
+                var grant=AccessGrant.Empty(s.Workspace,s.Model) with {External=true};
+                view.ApplyRoute(grant,s.Seq,ContextView.ResumeReferences(s,boundary));
+            }
+            access[s.Id]=view;
         }
         return view;
     }
@@ -514,7 +526,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         catch (DeskError) { return; }
         if (model is GroupModel) freshGroups.Add(s.Id);
         log.Append(s,new Note("route","已使用"+model.Profile.Label,Model:preferred.Id,References:[],
-            Effort:preferred.ReasoningEffort ?? ""));
+            Effort:preferred.ReasoningEffort ?? "",ChatReceipt:providers.ChatReceipt(s.Id,model,create:true)));
         var view=new Access(s.Workspace,s.Model,s.Seq);
         view.BeginRoute(s.Workspace,s.Model,model.Profile.External,s.Seq);
         access[s.Id]=view;
