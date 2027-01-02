@@ -192,7 +192,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     // R-68. Validated rendering data belongs to a completed answer, separate from its shareable text.
     string? Ui=null,
     // S-12. An opaque binding only. No key, address, prompt, file or pending operation.
-    ChatChoice? ChatReceipt=null, bool? EffortOnly=null);
+    ChatChoice? ChatReceipt=null, bool? EffortOnly=null,
+    // R-44 to R-49 (#418). Snapshot of the 六辔 Agent work ledger: names, commands, locations and digests only.
+    LiupeiJobRecord? LiupeiJob=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,

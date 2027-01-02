@@ -251,6 +251,7 @@ function renderEvent(entry,replay=false){
     $('record').append(block)
     return
   }
+  if(e.kind==='liupeiDelivery'&&e.liupeiJob)return renderDelivery(entry)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'||e.kind==='steerAccepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'

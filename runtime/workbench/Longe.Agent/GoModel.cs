@@ -56,6 +56,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
         if (CalendarTools.Schema(name) is { } calTool) return calTool;
         if (WebTools.Known(name)) return WebTools.Schema(name);
         if (ProjectTools.Schema(name) is { } project) return project;
+        if (LiupeiGateText.Schema(name) is { } gate) return gate;
         if (name==Contracts.Snapshot) return new JsonObject
         {
             ["type"]="function",

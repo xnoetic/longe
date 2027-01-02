@@ -449,7 +449,7 @@ public sealed partial class AgentDesk
     // D-49, D-87. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
     // A bound project whose folder is missing, moved or explicitly revoked fails fast with FOLDER instead
     // of silently downgrading the agent to tool-less read-only chat.
-    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false,AccessMode? modeOverride=null)
+    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false,AccessMode? modeOverride=null,bool gate=false)
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0) return null;
@@ -476,7 +476,8 @@ public sealed partial class AgentDesk
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
         {
-            Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal
+            Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal,
+            Gate=gate && !probesOnly
         };
         try { tools.Check(); }
         catch (DeskError)
@@ -783,6 +784,14 @@ public sealed partial class AgentDesk
                     job.Commands.Count>=BackgroundLimit)
                     return (CommandFailure("本轮最多启动四条后台命令。当前不能再启动。"),asked);
                 action=project.Prepare(call,liveMode);
+                // R-48, design §8 step 1 (#418). 六辔 Agent never runs a recognised action that cannot be taken back.
+                if (project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
+                    Irreversible(action.Command ?? "",WorkspaceAudit.Branch(project.Root)) is { } what)
+                {
+                    lock (sync) { Check(job);job.Gate=job.Gate with { Irreversible=true };SaveGate(job,"拦下收不回的动作："+what); }
+                    return (new($"失败：这是收不回的动作（{what}），六辔 Agent 这一步不做。交付时会写明要用户自己做。",
+                        "收不回的动作，未执行",Failed:true),asked);
+                }
             }
             catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException)
             { return (ProjectTools.Refused(e),asked); }

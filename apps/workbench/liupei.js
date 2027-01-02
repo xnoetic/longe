@@ -403,6 +403,87 @@ function renderFinding(entry,replay=false){
   if(!replay&&Date.now()-Date.parse(entry.time)<20000)shown.forEach((b,i)=>burstTerm(b,120+i*140))
 }
 
+// 05-ui items 1 and 2 (R-44, R-46, #418). In a bound project the bar shows the yardstick line and the step.
+function renderGateLine(host){
+  const job=state?.liupeiJob
+  const open=job&&job.state==='open'
+  const line=open&&(job.checks.length||job.manual.length)?'成没成看：'+[...job.checks.map(c=>c.command),...job.manual.map(m=>'你看：'+m)].join('；')+
+    (job.checks.length?'':'（这件只能你看）'):''
+  const step=state.liupeiStep
+  const since=state.liupeiSince?Math.max(0,Math.floor((Date.now()-Date.parse(state.liupeiSince))/60000)):0
+  const stepText=step?step.replace(/^在量：.*/,'在量')+(step.startsWith('在量')?'，已跑 '+since+' 分钟':''):''
+  const idle=open&&!state.busy&&job.files.length>0&&!job.title
+  const stamp=[line,stepText,idle,state.busy,job?.job].join('|')
+  if(stamp===renderGateLine.stamp&&host.firstChild)return
+  renderGateLine.stamp=stamp
+  const box=node('div',null,'gateLine')
+  if(line){
+    const text=node('button',line,'gateYardstick')
+    text.type='button'
+    text.title='点开可以直接改，改了立刻生效，先前量过的不算'
+    text.onclick=guard(()=>editYardstick(job))
+    box.append(text)
+  }
+  if(stepText||idle){
+    const row=node('div',null,'row gateStep')
+    row.append(node('small',stepText||'前面还有 '+job.files.length+' 个文件没验过','gateStepText'))
+    if(idle){
+      row.append(button('接着验',async()=>{const box=$('input');box.value='继续';box.dispatchEvent(new Event('input'));await send()},'tcLink'))
+    }
+    if(state.busy||idle)row.append(button('直接交',()=>gateAction('deliver'),'tcLink'))
+    box.append(row)
+  }
+  host.replaceChildren(box)
+}
+async function gateAction(action,extra={}){
+  await call('liupeiJob',{session,action,...extra})
+  await fresh()
+}
+function editYardstick(job){
+  const area=node('textarea',[...job.checks.map(c=>c.command),...job.manual.map(m=>'你看：'+m)].join('\n'),'gateEdit')
+  area.rows=4
+  area.setAttribute('aria-label','成没成看，每行一条；要你亲自看的写「你看：」开头')
+  modal('成没成看',[node('p','每行一条检查命令；要你亲自看的，以「你看：」开头。改了以后先前量过的不算。','tcNote'),area],
+    '保存',()=>gateAction('yardstick',{text:area.value}))
+}
+// R-49. The delivery card under the answer: the title and paragraphs 2 to 4 come from the ledger.
+function renderDelivery(entry){
+  const e=entry.item,job=e.liupeiJob
+  if($('event-'+entry.seq))return
+  const card=node('article',null,'liupeiCard')
+  card.id='event-'+entry.seq
+  card.dataset.kind=e.kind
+  if(e.task)card.dataset.task=e.task
+  card.dataset.title=job.title||''
+  const head=node('div',null,'row deliveryHead')
+  const counts='量了 '+job.results.length+' 条 · 挑出 '+job.findings.length+' 处 · 改了 '+
+    job.findings.filter(f=>f.status==='fixed'||f.status==='verified').length+' 处'
+  head.append(node('strong',job.title||'交付','gateTitle'),node('small',counts,'methodNote'))
+  const more=node('details',null,'gateCard')
+  more.append(node('summary','展开'))
+  for(const [label,text] of [['怎么量的',job.card?.[0]],['挑错',job.card?.[1]],['还缺什么',job.card?.[2]]]){
+    if(!text)continue
+    const sec=node('div',null,'gateSection')
+    sec.append(node('strong',label),node('p',text,'gateText'))
+    more.append(sec)
+  }
+  card.append(head,more)
+  const live=state?.liupeiJob?.job===job.job&&state.liupeiJob.state==='open'&&!state.readOnly
+  if(live){
+    const row=node('div',null,'row gateButtons')
+    if(job.title==='等你看')row.append(button('看过了',()=>gateAction('look'),'tcLink'))
+    for(const f of job.findings.filter(x=>x.status==='disputed')){
+      const pick=node('div',null,'row gateDispute')
+      pick.append(node('small',f.path+':'+f.start+'　'+f.trigger,'tcMuted'),
+        button('要改',()=>gateAction('choose',{finding:f.id,choice:'fix'}),'tcLink'),
+        button('不用改',()=>gateAction('choose',{finding:f.id,choice:'keep'}),'tcLink'))
+      row.append(pick)
+    }
+    if(row.childElementCount)card.append(row)
+  }
+  $('record').append(card)
+}
+
 function renderLiupeiBar(){
   const host=$('liupeiBar')
   if(!host)return
@@ -410,6 +491,8 @@ function renderLiupeiBar(){
   host.hidden=!show
   syncActiveTags()
   if(!show){renderLiupeiBar.stamp='';return}
+  if(state.bound){renderLiupeiBar.stamp='';renderGateLine(host);return}
+  renderGateLine.stamp=''
   const stamp=session||'blank'
   if(stamp===renderLiupeiBar.stamp&&$('liupeiControls'))return
   const wasOpen=$('liupeiControls')?.open||false

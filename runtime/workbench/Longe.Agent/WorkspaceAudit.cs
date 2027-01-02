@@ -82,6 +82,69 @@ internal static class WorkspaceAudit
         return new(true,repoTop,map);
     }
 
+    // R-45 (#418). The base commit under this job's change: HEAD, or the tracked working tree when it is dirty.
+    // `git stash create` only writes unreferenced objects; it never touches the working tree, the index or refs.
+    internal static string? BaseRef(string? projectRoot)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return null;
+        var head=Head(projectRoot);
+        if (head==null) return null;
+        var stash=RunGit(projectRoot,[..SafeConfig,"-c","core.hooksPath=/dev/null","stash","create"]);
+        var hash=stash?.Trim();
+        return hash is {Length:40} ? hash : head;
+    }
+
+    internal static string? Branch(string? projectRoot)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return null;
+        return RunGit(projectRoot,[..SafeConfig,"rev-parse","--abbrev-ref","HEAD"])?.Trim();
+    }
+
+    internal static string? Head(string? projectRoot)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot) || !Directory.Exists(projectRoot)) return null;
+        var head=RunGit(projectRoot,[..SafeConfig,"rev-parse","HEAD"])?.Trim();
+        return head is {Length:40} ? head : null;
+    }
+
+    // R-47 item 2. The job's change as a bounded unified diff against its base. No external diff or text conversion.
+    internal static string? Patch(string projectRoot,string baseRef,string[] files,int maxChars=40_000)
+    {
+        if (files.Length==0) return "";
+        var text=RunGit(projectRoot,["--no-optional-locks",..SafeConfig,"diff","--no-ext-diff","--no-textconv","--no-color",
+            baseRef,"--",..files.Take(200)]);
+        if (text==null) return null;
+        return text.Length<=maxChars ? text : Longe.Core.SurrogateSafeClip.KeepHead(text,maxChars)+"\n…（改动过长，已截断）";
+    }
+
+    // R-46 item 6. Extract the tracked files of the base into a fresh folder for the one comparison run.
+    internal static bool Extract(string projectRoot,string baseRef,string destination)
+    {
+        try
+        {
+            var psi=new ProcessStartInfo("git")
+            {
+                WorkingDirectory=projectRoot,
+                UseShellExecute=false,
+                RedirectStandardInput=true,
+                RedirectStandardOutput=true,
+                RedirectStandardError=true
+            };
+            psi.Environment["GIT_OPTIONAL_LOCKS"]="0";
+            psi.Environment["GIT_TERMINAL_PROMPT"]="0";
+            foreach (var a in (string[])[..SafeConfig,"archive","--format=tar",baseRef]) psi.ArgumentList.Add(a);
+            using var proc=Process.Start(psi);
+            if (proc==null) return false;
+            proc.StandardInput.Close();
+            var error=proc.StandardError.ReadToEndAsync();
+            System.Formats.Tar.TarFile.ExtractToDirectory(proc.StandardOutput.BaseStream,destination,false);
+            if (!proc.WaitForExit(60_000)) { try { proc.Kill(true); } catch { } return false; }
+            _=error.GetAwaiter().GetResult();
+            return proc.ExitCode==0;
+        }
+        catch { return false; }
+    }
+
     internal static WorkspaceDiffSummary Diff(WorkspaceSnapshot before,WorkspaceSnapshot after)
     {
         if (!before.GitAvailable || !after.GitAvailable)

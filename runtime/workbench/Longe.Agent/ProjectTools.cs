@@ -83,6 +83,8 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
     // Normal uses live AccessMode; LiupeiProbes and ColdReview are strictly read-only project probes
     // (find_files / search_text / read_file inside project, never read_tool_output or writes).
     internal ToolProfile Profile { get; init; } = ToolProfile.Normal;
+    // R-44 (#418). This project belongs to a 六辔 Agent turn whose finish is judged by the verdict table.
+    internal bool Gate { get; init; }
     internal bool ProbesOnly => Profile == ToolProfile.LiupeiProbes;
     internal bool ColdReview => Profile == ToolProfile.ColdReview;
     internal string[] Offered => Profile != ToolProfile.Normal ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers :
@@ -368,6 +370,20 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
             return text.Contains('\0') ? null : text;
         }
         catch (DecoderFallbackException) { return null; }
+    }
+
+    // R-47 (#418). The review rounds read the same project with the cold review identity: three probes, read only.
+    internal ProjectTools ForReview()=>new(root,workspace,AccessMode.Plan,reserved,fixedFiles,storage) { Profile=ToolProfile.ColdReview };
+
+    // R-47 item 3. The current lines of a project file, for the quote check. Null when it cannot be read.
+    internal string[]? Lines(string name)
+    {
+        try
+        {
+            var text=Text(Bytes(Resolve(name,AccessMode.Plan)));
+            return text?.Replace("\r\n","\n",StringComparison.Ordinal).Split('\n');
+        }
+        catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return null; }
     }
 
     internal ToolOutcome Read(ToolCall call,CancellationToken token)
