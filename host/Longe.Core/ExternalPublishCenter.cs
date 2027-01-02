@@ -573,6 +573,7 @@ public sealed partial class ApplicationCenter
                 throw new HostError(code, StatusForNetworkError(code));
             }
 
+            RequireCurrentConsent(authConsent);
             var currentToken = acquired.AccessToken;
             var contentType = bodyBytes != null ? "application/json" : null;
             var sent = await client.SendAsync(
@@ -593,6 +594,7 @@ public sealed partial class ApplicationCenter
                     var code = refreshed.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED";
                     throw new HostError(code, StatusForNetworkError(code));
                 }
+                RequireCurrentConsent(authConsent);
                 currentToken = refreshed.AccessToken;
                 sent = await client.SendAsync(
                     target.Destination, path, "", method, bodyBytes, contentType,
@@ -602,6 +604,7 @@ public sealed partial class ApplicationCenter
                     .ConfigureAwait(false);
             }
 
+            RequireCurrentConsent(authConsent);
             if (IsUnavailable || linkedCts.IsCancellationRequested ||
                 !StillLiveForDelivery(target.AppKey, target.Slot, target.Generation, target.Destination.Origin))
             {

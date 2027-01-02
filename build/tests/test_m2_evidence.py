@@ -20,7 +20,8 @@ class ScopeTests(unittest.TestCase):
         actual = {}
         original = browser_scopes(earlier)
         self.assertEqual(original, browser_scopes(earlier + extras, additional=actual))
-        self.assertEqual(actual, {"host/S-56": 1, "workbench/S-90": 1, "skills/S-2": 1})
+        self.assertEqual(actual, {"host/S-56": 1, "workbench/S-90": 1, "skills/S-2": 1,
+                                  "workbench/S-100..S-102": 1})
         self.assertEqual(original, browser_scopes(earlier + extras))
         for invalid in (extras[1:], extras[:-1], extras * 2, extras + ["S-90 / unexpected"],
                         extras + ["S-90 S-18 / mixed"], extras + ["S-91 / new"]):

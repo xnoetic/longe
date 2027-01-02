@@ -104,6 +104,11 @@ public sealed class AppAccountsFormalVectorTests
         var v = FormalVectors.Load(FileName, op).Single(x => x.Name == name);
         switch (op)
         {
+            case "selectAccount":
+                Assert.Equal(v.GetString("expected"), AppAccountPolicy.SelectedAccount(
+                    v.GetString("active"), v.GetString("target"), Strings(v.Get("saved")), v.GetBoolean("verified")));
+                break;
+
             case "canSend":
                 Assert.Equal(v.GetBoolean("expected"),
                     AppAccountPolicy.CanSendToken(ParseRecipient(v.Get("recipient")), ParseOutbound(v.Get("token"))));
@@ -173,6 +178,6 @@ public sealed class AppAccountsFormalVectorTests
     public void EveryOpIsReplayed()
     {
         var ops = FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray();
-        Assert.Equal(new[] { "canSend", "echo", "status", "inject", "exchange", "lifecycle" }, ops);
+        Assert.Equal(new[] { "canSend", "echo", "status", "inject", "exchange", "lifecycle", "selectAccount" }, ops);
     }
 }

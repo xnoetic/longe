@@ -88,10 +88,11 @@ public sealed class ChunkedAccountSecretStore(Func<string, IAccountSecretEntry> 
         catch { return false; }
     }
 
-    /// <summary>D-119. Deterministic 64-hex partition key for <c>(profile, issuer, clientId)</c>
+    /// <summary>D-119. Deterministic 64-hex key for a credential in <c>(profile, issuer, clientId)</c>
     /// (satisfies <c>LinuxSecretService</c>'s 64 lowercase hex partition requirement).</summary>
     public static string PartitionKey(AccountTriple triple) =>
-        VerifiedPackage.Hash(Encoding.UTF8.GetBytes($"{triple.Profile}\0{triple.Issuer}\0{triple.ClientId}"));
+        VerifiedPackage.Hash(Encoding.UTF8.GetBytes($"{triple.Profile}\0{triple.Issuer}\0{triple.ClientId}" +
+            (triple.CredentialId is { } id ? "\0" + id : "")));
 
     private static string ChunkPartitionKey(string basePartition, int index) =>
         VerifiedPackage.Hash(Encoding.UTF8.GetBytes($"{basePartition}:chunk:{index}"));
@@ -264,7 +265,13 @@ public sealed record PersistedAccountMaster(
     string? DisplayName,
     string[] ApprovedAudiences,
     string[] ApprovedScopes,
-    string SignedInAt);
+    string SignedInAt,
+    string? CredentialId = null,
+    bool Dormant = false)
+{
+    internal string LocalId => CredentialId ?? "legacy";
+    internal bool InGroup(string issuer, string clientId) => Issuer == issuer && ClientId == clientId;
+}
 
 /// <summary>Non-secret persisted user consent binding one app slot to one <c>(issuer, clientId)</c> triple.
 /// NEVER stores any refresh token or access token.</summary>
@@ -280,7 +287,8 @@ public sealed record PersistedAccountConsent(
     string[] Scopes,
     string[] Paths,
     string[] Methods,
-    string GrantedAt);
+    string GrantedAt,
+    string? CredentialId = null);
 
 /// <summary>On-disk non-secret account ledger stored in <c>app-accounts.json</c>. Strictly contains
 /// metadata and consents only; refresh tokens live exclusively in <see cref="ChunkedAccountSecretStore"/>,
@@ -297,7 +305,10 @@ public sealed record AccountLedgerRecord(
     internal bool Valid() =>
         Schema == 1 && Revision >= 0 && Masters != null && Consents != null &&
         Masters.All(m => m != null && AppNetworkPolicy.IsValidOrigin(m.Issuer) &&
-            AppAccountPolicy.IsValidClientId(m.ClientId) && m.ApprovedAudiences != null && m.ApprovedScopes != null) &&
+            AppAccountPolicy.IsValidClientId(m.ClientId) && m.ApprovedAudiences != null && m.ApprovedScopes != null &&
+            (m.CredentialId == null || Guid.TryParseExact(m.CredentialId, "N", out _))) &&
+        Masters.GroupBy(m => (m.Issuer, m.ClientId)).All(g => g.Count(m => !m.Dormant) <= 1 &&
+            g.DistinctBy(m => m.LocalId).Count() == g.Count()) &&
         Consents.All(c => c != null && c.AppKey is { Length: 64 } && !string.IsNullOrEmpty(c.AppIdentity) &&
             c.AppKeyFingerprint is { Length: 64 } && AppNetworkPolicy.IsValidDestId(c.SlotId) &&
             AppNetworkPolicy.IsValidOrigin(c.Issuer) && AppAccountPolicy.IsValidClientId(c.ClientId) &&

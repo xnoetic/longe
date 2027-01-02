@@ -190,8 +190,11 @@ async function loopbackModel(t){
       const messages=payload.messages||[],asked=messages.findLastIndex(m=>m.role==='user')
       const offered=new Set((payload.tools||[]).map(x=>x.function?.name))
       // D-45. A step runs only while its tool is offered.
-      const work=tools.steps[(messages.length-asked-1)/2]
-      if(String(messages[asked]?.content).includes('动手')&&work&&offered.has(work[0])){
+      // R-68. A correction can add its own reminder. Script that test by request rather than
+      // assuming the provider sees exactly two new messages after every tool result.
+      const work=tools.nextStep ? tools.nextStep(messages,offered) :
+        String(messages[asked]?.content).includes('动手') && tools.steps[(messages.length-asked-1)/2]
+      if(work&&offered.has(work[0])){
         if(work[2])part({choices:[{index:0,delta:{content:work[2]}}]})
         part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
           function:{name:work[0],arguments:JSON.stringify(work[1])}}]}}]})

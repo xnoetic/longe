@@ -63,6 +63,7 @@ WORKBENCH_TEST_FILES = (
     ("workbench-skills-liupei.test.mjs", 6),
     ("workbench-lifecycle.test.mjs", 5),
     ("workbench-flow.test.mjs", 6),
+    ("workbench-generated-ui.test.mjs", 1),
     ("workbench-rail.test.mjs", 6),
     ("workbench-composer.test.mjs", 8),
     ("workbench-tools.test.mjs", 8),
@@ -83,6 +84,7 @@ def is_workbench_case(case):
 # Only the named scenarios belong to these suites. A typo, mixed milestone or
 # future case must still fail until an owner for its evidence is registered.
 ADDITIONAL_CASES = {
+    "S-100 S-101 S-102 / generated answers, one correction, draft-only buttons and cold replay": "workbench/S-100..S-102",
     "S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring without bringing permission": "skills/S-2",
     "S-56 / explicit public trail pointer uses the active signed workbench and leaves the draft intact": "host/S-56",
     "S-90 / retained branch, ignored files and per-session recovery after paused cleanup": "workbench/S-90",
@@ -112,7 +114,7 @@ def browser_scopes(names, *, additional=None):
     if not entry <= set(m3):
         raise ValueError("Missing S-20 or S-21 browser evidence")
     if additional is not None and additional != {key: 1 for key in ADDITIONAL_CASES.values()}:
-        raise ValueError("Missing or repeated Host pointer, worktree or skill library evidence")
+        raise ValueError("Missing or repeated additional browser evidence")
     return m2, dict(sorted(m3.items()))
 
 
