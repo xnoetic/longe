@@ -419,7 +419,7 @@ public sealed class ShiyeResourceTests : IDisposable
             return InstallActiveAsync(center, entry.Bundle, pkgId).GetAwaiter().GetResult();
         }
         var wbKey = InstallKey("ai.longe.workbench");
-        var shiyeKey = InstallKey("ai.longe.shiye");
+        var shiyeKey = InstallKey("ai.longe.biji");
 
         var provInfo = Assert.Single(center.ResourceProviders(wbKey), p => p.AppKey == shiyeKey);
         Assert.True(provInfo.SupportsSearch);

@@ -163,7 +163,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             await Assert.ThrowsAsync<HostError>(() => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey,
                 "readContainer", new { containerId = brokenId }));
             var goodContainer = await ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey,
@@ -600,7 +600,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             Task<JsonElement> Read(string operation, object input) => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey, operation, input);
 
             var containers = await Read("listContainers", new { });
@@ -721,7 +721,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             Task<JsonElement> Read(string operation, object input) => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey, operation, input);
 
             var range = await Read("readItem", new { containerId = boardId, itemId = "c1", start = prefix + 400, end = prefix + 404 });
@@ -980,7 +980,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             Task<JsonElement> Read(string operation, object input) => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey, operation, input);
 
             var tail = Assert.Single((await Read("search", new { containerId = boardId, query = "尾巴上的词" })).GetProperty("hits").EnumerateArray());
@@ -1010,7 +1010,7 @@ public sealed class WhiteboardTests : IDisposable
         }
     }
 
-    private string PrivateDir => Path.Combine(home, "bundled-ai.longe.whiteboard-v1", "private");
+    private string PrivateDir => Path.Combine(home, "bundled-ai.longe.baiban-v1", "private");
 
     private sealed class Host(HostRuntime runtime, BuiltinServices services, ApplicationCenter center) : IAsyncDisposable
     {
@@ -1045,7 +1045,7 @@ public sealed class WhiteboardTests : IDisposable
         var byId = services.Included.ToDictionary(
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
-        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.whiteboard" } : new[] { "ai.longe.whiteboard" };
+        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.baiban" } : new[] { "ai.longe.baiban" };
         foreach (var id in wanted)
             if (center.State().Applications.All(a => a.Id != id))
                 await InstallBundleAsync(center, byId[id]);
@@ -1078,7 +1078,7 @@ public sealed class WhiteboardTests : IDisposable
 
     private static async Task<WiringPage> OpenBoardPageAsync(ApplicationCenter center)
     {
-        var key = AppKey(center, "ai.longe.whiteboard");
+        var key = AppKey(center, "ai.longe.baiban");
         var opened = await center.OpenAsync(key);
         return center.AttendWiring(key, opened.Generation, opened.Token, _ => { });
     }

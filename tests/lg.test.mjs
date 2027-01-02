@@ -741,7 +741,7 @@ test('M15 #341 / seedShiyeDemo creates 2 sourceKey notebooks + 1 manuscript once
   if (process.platform !== 'win32') {
     const evilProfile = join(dir, 'evil')
     mkdirSync(evilProfile, { mode: 0o700 })
-    symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.shiye-v1'))
+    symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.biji-v1'))
     assert.throws(() => seedShiyeDemo(evilProfile, pub), { code: 'INVALID_TARGET' })
   }
 })

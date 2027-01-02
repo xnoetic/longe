@@ -289,16 +289,16 @@ internal static class ResourceGrantPolicy
 
     /// <summary>M15 #332, Shiye T-11 / R-8. Deterministic priority when multiple <c>longe.resource.read@1</c>
     /// providers coexist (e.g. bundled new Shiye and legacy external Shiye). Never depends on startup or wiring order:
-    /// bundled <c>ai.longe.shiye</c> first, then other bundled providers, then external <c>ai.longe.shiye</c>,
+    /// bundled <c>ai.longe.biji</c> first, then other bundled providers, then external <c>ai.longe.biji</c> / legacy <c>ai.longe.shiye</c>,
     /// then other external providers, tie-broken by ordinal <c>AppIdentity</c>.</summary>
     internal static int CompareProviders(ExternalResourceProvider a, ExternalResourceProvider b)
     {
         static int Rank(ExternalResourceProvider p)
         {
             var pkg = p.AppIdentity.Split('@')[0];
-            if (p.IsBundled && pkg == "ai.longe.shiye") return 0;
+            if (p.IsBundled && pkg == "ai.longe.biji") return 0;
             if (p.IsBundled) return 1;
-            if (pkg == "ai.longe.shiye") return 2;
+            if (pkg is "ai.longe.biji" or "ai.longe.shiye") return 2;
             return 3;
         }
         var cmp = Rank(a).CompareTo(Rank(b));
@@ -385,7 +385,7 @@ public static class ResourceGrantTools
     {
         var kind = registry.All.FirstOrDefault(spec =>
             spec.UsesResourceGrant && spec.Owner != null && spec.MatchesProvider(appIdentity));
-        if (kind == null && (appIdentity ?? "").Split('@')[0] == "ai.longe.shiye")
+        if (kind == null && (appIdentity ?? "").Split('@')[0] is "ai.longe.biji" or "ai.longe.shiye")
             registry.TryGet("note", out kind);
         return kind == null ? null : BuildPointer(kind.Kind, authorizedContainerId, itemId, start, end);
     }
@@ -744,7 +744,7 @@ internal static class BundledAppTools
             ["function"] = new JsonObject
             {
                 ["name"] = ListContainersTool,
-                ["description"] = "列出指定随附 Longe 应用（如思维白板 ai.longe.whiteboard、拾页笔记 ai.longe.shiye、日历 ai.longe.calendar）中当前可读的容器清单（白板、笔记本、书稿或日程）。标为「仅本机」的容器在云端模型下会自动跳过且不返回标题与编号。",
+                ["description"] = "列出指定随附 Longe 应用（如白板 ai.longe.baiban、笔记 ai.longe.biji、日历 ai.longe.rili）中当前可读的容器清单（白板、笔记本、书稿或日程）。标为「仅本机」的容器在云端模型下会自动跳过且不返回标题与编号。",
                 ["parameters"] = new JsonObject
                 {
                     ["type"] = "object",
@@ -752,7 +752,7 @@ internal static class BundledAppTools
                     ["required"] = new JsonArray("app"),
                     ["properties"] = new JsonObject
                     {
-                        ["app"] = new JsonObject { ["type"] = "string", ["description"] = "随附应用的包标识（如 ai.longe.whiteboard、ai.longe.shiye、ai.longe.calendar）或展示名（如 思维白板）" }
+                        ["app"] = new JsonObject { ["type"] = "string", ["description"] = "随附应用的包标识（如 ai.longe.baiban、ai.longe.biji、ai.longe.rili）或展示名（如 白板）" }
                     }
                 }
             }

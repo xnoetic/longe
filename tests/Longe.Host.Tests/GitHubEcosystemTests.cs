@@ -405,7 +405,7 @@ public sealed class GitHubEcosystemTests : IDisposable
         var stray = JsonSerializer.SerializeToElement(new { pointer = "longe://note/1", sensitivity = "public" });
         Assert.Equal("BAD_INPUT", (await Assert.ThrowsAsync<HostError>(() =>
             center.GradeGitHubOfferAsync(page, "ai.longe.workbench.ask@1", "offer", stray))).Code);
-        Assert.Equal("public", (await center.GradeGitHubOfferAsync("ai.longe.shiye@x", "ai.longe.workbench.ask@1", "offer", stray))
+        Assert.Equal("public", (await center.GradeGitHubOfferAsync("ai.longe.biji@x", "ai.longe.workbench.ask@1", "offer", stray))
             .GetProperty("sensitivity").GetString());
 
         // A pull request cannot close the fence its own text is put in.

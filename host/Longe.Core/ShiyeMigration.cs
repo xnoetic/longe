@@ -251,8 +251,13 @@ public static class LegacyShiyeParser
 
 public sealed partial class ApplicationCenter
 {
-    public const string ShiyePackageId = "ai.longe.shiye";
+    public const string ShiyePackageId = "ai.longe.biji";
+    public const string LegacyShiyePackageId = "ai.longe.shiye";
     private const int MigrateChunkBudget = 36 * 1024;
+
+    private static bool IsLegacyShiyeIdentity(string id) =>
+        id.StartsWith(LegacyShiyePackageId + "@", StringComparison.Ordinal) ||
+        id.StartsWith(ShiyePackageId + "@", StringComparison.Ordinal);
 
     private string? BundledShiyeIdentity()
     {
@@ -291,7 +296,7 @@ public sealed partial class ApplicationCenter
         {
             var slot = pair.Value;
             var id = slot.Label.Identity;
-            if (!id.StartsWith(ShiyePackageId + "@", StringComparison.Ordinal)) continue;
+            if (!IsLegacyShiyeIdentity(id)) continue;
             if (bundledId != null && id == bundledId) continue;
             if (extensions?.Retired(id) == true) continue;
             if (Included(id) != null) continue;
@@ -345,7 +350,7 @@ public sealed partial class ApplicationCenter
         if (Key(bundledId) != request.TargetKey) throw new HostError("DENIED", 403);
 
         var sourceSlot = Resolve(request.SourceKey);
-        if (!sourceSlot.Label.Identity.StartsWith(ShiyePackageId + "@", StringComparison.Ordinal) ||
+        if (!IsLegacyShiyeIdentity(sourceSlot.Label.Identity) ||
             sourceSlot.Label.Identity == bundledId || Included(sourceSlot.Label.Identity) != null)
             throw new HostError("DENIED", 403);
 

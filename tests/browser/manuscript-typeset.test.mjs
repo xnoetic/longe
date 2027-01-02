@@ -209,8 +209,8 @@ test('M15-11 (#339 Part 2) / Manuscript typeset, sanitized preview, bundled ç¯ä
 
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
-  const skillsEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.skills')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
+  const skillsEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.jineng')
   assert.ok(wbEntry && shiyeEntry && skillsEntry)
   const state0 = await trusted(page, '/api/state')
   for (const entry of [wbEntry, shiyeEntry, skillsEntry]) {

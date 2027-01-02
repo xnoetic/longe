@@ -320,10 +320,10 @@ public sealed partial class ApplicationCenter
         // Deterministic ordering: bundled apps first (whiteboard, shiye, calendar, skills), then others; read before write/remind.
         static int AppRank(CandidateRow r) => (r.IsBundled, r.PackageId) switch
         {
-            (true, "ai.longe.whiteboard") => 0,
-            (true, "ai.longe.shiye") => 1,
-            (true, "ai.longe.calendar") => 2,
-            (true, "ai.longe.skills") => 3,
+            (true, "ai.longe.baiban") => 0,
+            (true, "ai.longe.biji") => 1,
+            (true, "ai.longe.rili") => 2,
+            (true, "ai.longe.jineng") => 3,
             (true, _) => 4,
             _ => 5
         };
@@ -451,7 +451,7 @@ public sealed partial class ApplicationCenter
             if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("containers", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return [];
 
-            var supportsSens = c.IsBundled && c.PackageId is ("ai.longe.whiteboard" or "ai.longe.shiye");
+            var supportsSens = c.IsBundled && c.PackageId is ("ai.longe.baiban" or "ai.longe.biji");
             var list = new List<AgentAccessContainerView>();
             foreach (var el in arr.EnumerateArray())
             {
@@ -583,7 +583,7 @@ public sealed partial class ApplicationCenter
             if (slot.Service.Provided(Admission.ResourceReadInterface) == null)
                 throw new HostError("INTERFACE_NOT_DECLARED", 400);
         }
-        var supportsSensitivity = Included(provider.Id) != null && pkg is ("ai.longe.whiteboard" or "ai.longe.shiye");
+        var supportsSensitivity = Included(provider.Id) != null && pkg is ("ai.longe.baiban" or "ai.longe.biji");
         if (access == "secret" && !supportsSensitivity) throw new HostError("BAD_INPUT", 400);
         var key = ContainerBlockKey(AgentPolicyId(provider.Id), containerId);
         long revision;
@@ -615,7 +615,7 @@ public sealed partial class ApplicationCenter
     {
         var appKey = Key(provider.Id);
         var gen = provider.Generation;
-        if (packageId == "ai.longe.whiteboard")
+        if (packageId == "ai.longe.baiban")
         {
             var payload = JsonSerializer.SerializeToElement(
                 new WhiteboardSensitivityWire(containerId, sensitivity),
@@ -626,7 +626,7 @@ public sealed partial class ApplicationCenter
             return;
         }
 
-        if (packageId == "ai.longe.shiye")
+        if (packageId == "ai.longe.biji")
         {
             if (containerId.StartsWith("ms_", StringComparison.Ordinal))
             {

@@ -56,7 +56,7 @@ public sealed class BundledAppReadTests : IDisposable
             {
                 new(
                     AppKey: new('1', 64),
-                    AppIdentity: "ai.longe.whiteboard@" + new string('a', 64),
+                    AppIdentity: "ai.longe.baiban@" + new string('a', 64),
                     AppName: "思维白板",
                     Publisher: "Longe",
                     AppGeneration: 1,
@@ -94,7 +94,7 @@ public sealed class BundledAppReadTests : IDisposable
         }
 
         public bool IsBundledDefaultReadEnabled(string appIdentity) =>
-            appIdentity.StartsWith("ai.longe.whiteboard@", StringComparison.Ordinal) && WhiteboardBundled && WhiteboardDefaultRead;
+            appIdentity.StartsWith("ai.longe.baiban@", StringComparison.Ordinal) && WhiteboardBundled && WhiteboardDefaultRead;
 
         public bool IsContainerBlocked(string appIdentity, string containerId) =>
             BlockedContainers.Contains(containerId);
@@ -317,7 +317,7 @@ public sealed class BundledAppReadTests : IDisposable
         bridge.ContainerSensitivity["wb_open"] = "secret";
         var call = manual
             ? new ToolCall("i1", "read_resource_item", """{"resourceId":"wb_open","itemId":"c1","expectedDigest":"old"}""")
-            : new ToolCall("i1", "read_app_item", """{"app":"ai.longe.whiteboard","containerId":"wb_open","itemId":"c1","expectedDigest":"old"}""");
+            : new ToolCall("i1", "read_app_item", """{"app":"ai.longe.baiban","containerId":"wb_open","itemId":"c1","expectedDigest":"old"}""");
         var model = new ScriptedModel(Cloud, t => t.Messages.Any(m => m.Role == "tool")
             ? new Completion("没有可读内容。", [], new(10, 5)) : new Completion("", [call], new(10, 5)));
         await using var desk = CreateDesk(bridge, model);
@@ -345,7 +345,7 @@ public sealed class BundledAppReadTests : IDisposable
         };
         var call = manual
             ? new ToolCall("r1", "read_resource", """{"resourceId":"wb_open"}""")
-            : new ToolCall("r1", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open"}""");
+            : new ToolCall("r1", "read_app_container", """{"app":"ai.longe.baiban","containerId":"wb_open"}""");
         var model = new ScriptedModel(Cloud, t => t.Messages.Any(m => m.Role == "tool")
             ? new Completion("已终止。", [], new(10, 5)) : new Completion("", [call], new(10, 5)));
         await using var desk = CreateDesk(bridge, model);
@@ -384,9 +384,9 @@ public sealed class BundledAppReadTests : IDisposable
     }
 
     [Theory]
-    [InlineData("list_app_containers", """{"app":"ai.longe.whiteboard"}""")]
-    [InlineData("search_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open","query":"默认"}""")]
-    [InlineData("read_app_item", """{"app":"ai.longe.whiteboard","containerId":"wb_open","itemId":"c1"}""")]
+    [InlineData("list_app_containers", """{"app":"ai.longe.baiban"}""")]
+    [InlineData("search_app_container", """{"app":"ai.longe.baiban","containerId":"wb_open","query":"默认"}""")]
+    [InlineData("read_app_item", """{"app":"ai.longe.baiban","containerId":"wb_open","itemId":"c1"}""")]
     public async Task RevocationWhileAnotherCallIsPendingStopsEarlierResultsBeforeModelDispatch(string tool, string args)
     {
         var bridge = new FakeBundledBridge
@@ -397,7 +397,7 @@ public sealed class BundledAppReadTests : IDisposable
         var model = new ScriptedModel(Cloud, t => t.Messages.Any(m => m.Role == "tool")
             ? new Completion("完成。", [], new(10, 5))
             : new Completion("", [new ToolCall("c1", tool, args),
-                new ToolCall("c2", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"other"}""")], new(10, 5)));
+                new ToolCall("c2", "read_app_container", """{"app":"ai.longe.baiban","containerId":"other"}""")], new(10, 5)));
         await using var desk = CreateDesk(bridge, model);
         var sid = CreateAndRouteSession(desk, Cloud);
         Submit(desk, sid, Cloud.Id, "读白板");
@@ -418,11 +418,11 @@ public sealed class BundledAppReadTests : IDisposable
         {
             var toolMsgs = turn.Messages.Where(m => m.Role == "tool").ToArray();
             if (toolMsgs.Length == 0)
-                return new Completion("", [new ToolCall("c1", "list_app_containers", """{"app":"ai.longe.whiteboard"}""")], new Usage(10, 5));
+                return new Completion("", [new ToolCall("c1", "list_app_containers", """{"app":"ai.longe.baiban"}""")], new Usage(10, 5));
             if (toolMsgs.Length == 1)
                 return new Completion("", [
-                    new ToolCall("c2", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open"}"""),
-                    new ToolCall("c3", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_secret"}"""),
+                    new ToolCall("c2", "read_app_container", """{"app":"ai.longe.baiban","containerId":"wb_open"}"""),
+                    new ToolCall("c3", "read_app_container", """{"app":"ai.longe.baiban","containerId":"wb_secret"}"""),
                     new ToolCall("c4", "list_app_containers", """{"app":"com.thirdparty.notes"}""")
                 ], new Usage(20, 10));
             return new Completion("已读取产品路线白板内容。", [], new Usage(30, 15));
@@ -442,7 +442,7 @@ public sealed class BundledAppReadTests : IDisposable
         Assert.Contains("read_app_item", t0.Tools);
         var sys = t0.Messages[0].Content;
         Assert.Contains("思维白板", sys);
-        Assert.Contains("ai.longe.whiteboard", sys);
+        Assert.Contains("ai.longe.baiban", sys);
         Assert.DoesNotContain("com.thirdparty.notes", sys);
 
         // Step 2: Tool outputs verified: list hides secret board without leaking title/id; public board reads cleanly;
@@ -469,7 +469,7 @@ public sealed class BundledAppReadTests : IDisposable
         Assert.Equal(0, bridge.ThirdPartyCalls);
 
         // Non-incognito touches recorded for list (null container) and wb_open only — never for denied wb_secret.
-        Assert.Contains(bridge.Touches, t => t.Container == null && t.App.StartsWith("ai.longe.whiteboard@"));
+        Assert.Contains(bridge.Touches, t => t.Container == null && t.App.StartsWith("ai.longe.baiban@"));
         Assert.Contains(bridge.Touches, t => t.Container == "wb_open");
         Assert.DoesNotContain(bridge.Touches, t => t.Container == "wb_secret");
 
@@ -553,8 +553,8 @@ public sealed class BundledAppReadTests : IDisposable
             var toolMsgs = turn.Messages.Where(m => m.Role == "tool").ToArray();
             if (toolMsgs.Length == 0)
                 return new Completion("", [
-                    new ToolCall("c1", "list_app_containers", """{"app":"ai.longe.whiteboard"}"""),
-                    new ToolCall("c2", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open"}""")
+                    new ToolCall("c1", "list_app_containers", """{"app":"ai.longe.baiban"}"""),
+                    new ToolCall("c2", "read_app_container", """{"app":"ai.longe.baiban","containerId":"wb_open"}""")
                 ], new Usage(10, 5));
             return new Completion("看不到已关闭的白板。", [], new Usage(10, 5));
         });
@@ -578,7 +578,7 @@ public sealed class BundledAppReadTests : IDisposable
         {
             var toolMsgs = turn.Messages.Where(m => m.Role == "tool").ToArray();
             if (toolMsgs.Length == 0)
-                return new Completion("", [new ToolCall("c1", "read_app_container", """{"app":"ai.longe.whiteboard","containerId":"wb_open"}""")], new Usage(10, 5));
+                return new Completion("", [new ToolCall("c1", "read_app_container", """{"app":"ai.longe.baiban","containerId":"wb_open"}""")], new Usage(10, 5));
             return new Completion("读取已中止。", [], new Usage(10, 5));
         });
         await using (var desk = CreateDesk(bridge, m2))
@@ -597,7 +597,7 @@ public sealed class BundledAppReadTests : IDisposable
             Assert.Contains("WIRING_ENDED", toolOut);
             Assert.DoesNotContain("LATE_DATA_MUST_NOT_DELIVER", toolOut);
             Assert.DoesNotContain("list_app_containers", m2.Turns[^1].Tools);
-            Assert.DoesNotContain("ai.longe.whiteboard", m2.Turns[^1].Messages[0].Content);
+            Assert.DoesNotContain("ai.longe.baiban", m2.Turns[^1].Messages[0].Content);
             Assert.DoesNotContain(bridge.Touches, t => t.Container == "wb_open");
         }
     }
