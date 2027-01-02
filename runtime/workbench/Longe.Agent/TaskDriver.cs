@@ -248,6 +248,7 @@ public sealed partial class AgentDesk
         internal LiupeiJobRecord? Gate;
         internal bool GateAnswer;
         internal volatile bool GateDirect;
+        internal long GateAuthCheckedForSeq;
         internal string? GateBase;
         internal CancellationTokenSource GateStop=new();
         internal string? GateStepText;

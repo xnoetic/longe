@@ -1134,13 +1134,35 @@ import Formal
 #print axioms Formal.RemoteDaemon.revoked_source_not_released_by_local_change
 #print axioms Formal.RemoteDaemon.bound_approval_at_most_once
 
+#print axioms Formal.LiupeiGate.outClass_eq_none
+#print axioms Formal.LiupeiGate.outClass_eq_verified
+#print axioms Formal.LiupeiGate.outClass_eq_pendingOverride
+#print axioms Formal.LiupeiGate.outClass_eq_pendingReady
+#print axioms Formal.LiupeiGate.toWorkOut_eq_none
+#print axioms Formal.LiupeiGate.toWorkOut_eq_pendingReady
+#print axioms Formal.LiupeiGate.decideTop_eq_done
+#print axioms Formal.LiupeiGate.decideTop_eq_runIrreversible
+#print axioms Formal.LiupeiGate.decideTop_not_review
+#print axioms Formal.LiupeiGate.decideTop_not_nag
+#print axioms Formal.LiupeiGate.decideWork_eq_done
+#print axioms Formal.LiupeiGate.decideQuietWork_eq_done
+#print axioms Formal.LiupeiGate.decideWork_eq_runIrreversible
+#print axioms Formal.LiupeiGate.decideQuietWork_eq_runIrreversible
+#print axioms Formal.LiupeiGate.decideWork_eq_review
+#print axioms Formal.LiupeiGate.decideTop_none_no_hold
+#print axioms Formal.LiupeiGate.decideV4_control_eq_decide
+#print axioms Formal.LiupeiGate.v4_done_requires_all_met
 #print axioms Formal.LiupeiGate.done_requires_all_met
 #print axioms Formal.LiupeiGate.done_means_measured_and_reviewed
+#print axioms Formal.LiupeiGate.stale_never_done
+#print axioms Formal.LiupeiGate.pending_or_unverified_never_done
+#print axioms Formal.LiupeiGate.release_requires_met_and_auth_or_override
+#print axioms Formal.LiupeiGate.change_voids_release
+#print axioms Formal.LiupeiGate.irreversible_change_preserves_checks
 #print axioms Formal.LiupeiGate.answer_only_never_done
 #print axioms Formal.LiupeiGate.stuck_never_done
 #print axioms Formal.LiupeiGate.done_requires_no_hold
 #print axioms Formal.LiupeiGate.executor_cannot_strengthen
-#print axioms Formal.LiupeiGate.irreversible_never_done
 #print axioms Formal.LiupeiGate.change_resets_gauges
 #print axioms Formal.LiupeiGate.own_change_resets_review
 #print axioms Formal.LiupeiGate.change_never_done
@@ -1151,6 +1173,11 @@ import Formal
 #print axioms Formal.LiupeiGate.repeat_stops_before_third_round
 #print axioms Formal.LiupeiGate.repeat_needs_all_three
 #print axioms Formal.LiupeiGate.repeat_stuck_delivers
+#print axioms Formal.LiupeiGate.v4_noNag_never_nags
+#print axioms Formal.LiupeiGate.v4_green_blindspot_always_reviewed
+#print axioms Formal.LiupeiGate.v4_unreviewed_never_done
+#print axioms Formal.LiupeiGate.v4_quiet_independent_of_openHeavy_and_stale
+#print axioms Formal.LiupeiGate.reread_progress
 #print axioms Formal.LiupeiGate.measure_quick_progress
 #print axioms Formal.LiupeiGate.measure_full_progress
 #print axioms Formal.LiupeiGate.review_progress
@@ -1161,6 +1188,8 @@ import Formal
 #print axioms Formal.LiupeiGate.v4_unreviewed_never_done
 #print axioms Formal.LiupeiGate.v4_irreversible_never_done
 #print axioms Formal.LiupeiGate.v4_quiet_independent_of_openHeavy
+#print axioms Formal.LiupeiGate.run_irreversible_progress
+#print axioms Formal.LiupeiGate.verify_irreversible_progress
 
 -- M19 (#433, #436) Porcelain GitHub App, Device Flow Accounts, Read-only GraphQL, Action Channel & Ecosystem Wiring (D-144)
 #print axioms Formal.GitHubApp.non_builtin_requires_same_origin

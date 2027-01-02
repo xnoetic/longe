@@ -333,7 +333,7 @@ def formal():
                                 ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208),
-                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 5140)):
+                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 3012)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]

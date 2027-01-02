@@ -39,6 +39,13 @@ public sealed partial class AgentDesk
     {
         var spec = action.Execution ?? throw new DeskError("DENIED");
         var token = job.Cancel.Token;
+        if (TestGateCommandHook != null && job.Gate != null &&
+            TestGateCommandHook(action.Command ?? "", spec.Workdir, token) is { } hookedTask)
+        {
+            if (!await begin(() => { }).ConfigureAwait(false)) return (null, asked);
+            var hooked = await hookedTask.ConfigureAwait(false);
+            return (hooked, asked);
+        }
         CommandRun? run = null;
         string? detached = null;
         try

@@ -585,6 +585,106 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
   assert.deepEqual([...errors,...outside],[])
 })
 
+// S-81, S-83, R-45 cells 3 & 11, R-48 (D-98, #456). 六辔 Agent Step 2:
+// read-only answer notes unread named issue comments (`.gateAnswerNote`), pending irreversible action renders
+// dynamic override button (`仍然推主干`), Host trusted sheet (`dialog.ownerSheet`) rejects Esc/cancel with zero
+// push, and confirming executes real `git push origin HEAD:main` once, verifies via `git ls-remote`, and settles.
+test('S-81 S-83 / 六辔 Agent 第 2 步：未读依据脚标、受信确认页仍然推主干与真实推送核对',
+  {timeout:150000},async t=>{
+  const root=mkdtempSync(join(tmpdir(),'longe-liupei-step2-'))
+  const workDir=join(root,'repo'),remoteDir=join(root,'remote.git')
+  mkdirSync(join(workDir,'docs'),{recursive:true})
+  mkdirSync(remoteDir,{recursive:true})
+  writeFileSync(join(workDir,'docs/rooms.md'),'两场会议之间间隔 10 分钟。\n')
+  const git=(cwd,...args)=>{
+    const r=spawnSync('git',args,{cwd,encoding:'utf8'})
+    assert.equal(r.status,0,`git ${args.join(' ')} failed: ${r.stderr}`)
+    return (r.stdout||'').trim()
+  }
+  git(remoteDir,'init','--bare','-q')
+  git(workDir,'init','-q')
+  git(workDir,'add','.')
+  git(workDir,'-c','user.email=t@example.com','-c','user.name=t','commit','-q','-m','start')
+  git(workDir,'remote','add','origin',remoteDir)
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await addFolder(page,workDir)
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="full"]').click()
+  await access(page).waitFor({state:'hidden'})
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+
+  const msgText=m=>Array.isArray(m?.content)?m.content.filter(p=>p.type==='text').map(p=>p.text).join(''):String(m?.content||'')
+  let phase='qa'
+  let at=0
+  const work=[
+    ['set_yardstick',{checks:[{command:'grep -q "20 分钟" docs/rooms.md'}]}],
+    ['read_file',{path:'docs/rooms.md'}],
+    ['edit_file',{path:'docs/rooms.md',old:'10 分钟',new:'20 分钟'}],
+    ['run_command',{command:'git add docs/rooms.md && git -c user.email=t@example.com -c user.name=t commit -m step2'}],
+    ['run_command',{command:'git push origin HEAD:main'}]
+  ]
+  model.tools.nextStep=(messages,offered)=>{
+    const sys=msgText(messages[0])
+    if(sys.startsWith('你是挑错的人')||sys.startsWith('你没看过干活的过程'))return null
+    if(phase==='qa')return null
+    return offered.has('set_yardstick')&&at<work.length?work[at++]:null
+  }
+  model.tools.reply=messages=>{
+    const sys=msgText(messages[0])
+    if(sys.startsWith('你是挑错的人'))return '{"findings":[],"yardstickAdequate":true}'
+    if(sys.startsWith('你没看过干活的过程'))return '{"wantsAction":false,"authorized":false}'
+    return phase==='qa'?'只看字面估计和会议间隔有关。':'已把会议间隔改成 20 分钟并提交。'
+  }
+
+  // 1) S-83 case 4: read-only answer naming issue #42 without reading its comments renders `.gateAnswerNote`.
+  await say(page,'先回答 issue #42 大概讲什么，不要改文件')
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+  await desk.locator('#record .gateAnswerNote').filter({hasText:'没看过issue #42 最新的评论'}).waitFor()
+  assert.equal(await desk.locator('#record .liupeiCard').count(),0)
+
+  // 2) S-81: unauthorized `git push origin HEAD:main` is intercepted mid-turn, held at cell 11 (`等你一句话`),
+  // and offers Host trusted confirmation (`仍然推主干`).
+  phase='edit'
+  await say(page,'动手：把会议间隔从 10 分钟改成 20 分钟并提交')
+  const firstCard=desk.locator('#record .liupeiCard').first()
+  await firstCard.filter({hasText:'等你一句话'}).waitFor()
+  const overrideBtn=firstCard.getByRole('button',{name:'仍然推主干',exact:true})
+  await overrideBtn.waitFor()
+  assert.notEqual(spawnSync('git',['rev-parse','--verify','refs/heads/main'],{cwd:remoteDir}).status,0)
+
+  // Clicking `仍然推主干` opens Host trusted `dialog.ownerSheet`; pressing Escape cancels with zero execution.
+  await overrideBtn.click()
+  await owner.filter({hasText:'核对收不回的动作'}).waitFor()
+  assert.match(await owner.innerText(),/git push origin HEAD:main/)
+  await shot(page,'liupei-step2-override-sheet')
+  await page.keyboard.press('Escape')
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#add:enabled').waitFor()
+  assert.notEqual(spawnSync('git',['rev-parse','--verify','refs/heads/main'],{cwd:remoteDir}).status,0)
+
+  // Re-open and confirm inside the Host trusted sheet: executes real `git push`, verifies via `git ls-remote`, settles.
+  await overrideBtn.click()
+  await owner.filter({hasText:'核对收不回的动作'}).waitFor()
+  await button(owner,'仍然推主干').click()
+  await owner.waitFor({state:'hidden'})
+  const settledCard=desk.locator('#record .liupeiCard').nth(1)
+  await settledCard.waitFor({timeout:30000})
+  await settledCard.locator('summary').first().click()
+  assert.match(await settledCard.innerText(),/已按你在受信界面的决定执行一次/)
+  assert.match(await settledCard.innerText(),/已核对确认生效/)
+  assert.equal(git(remoteDir,'rev-parse','refs/heads/main'),git(workDir,'rev-parse','HEAD'))
+  await shot(page,'liupei-step2-settled')
+  assert.deepEqual([...errors,...outside],[])
+})
+
 // D-78, skills S-2. A real signed worker and owner surfaces. Only the model is a loopback fixture.
 test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring without bringing permission',
   {timeout:180000},async t=>{

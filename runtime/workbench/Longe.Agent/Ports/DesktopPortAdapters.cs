@@ -304,6 +304,8 @@ internal static class DesktopOperationPolicy
             (true, "background" or "stopBackground") => AgentOperationKind.DesktopTerminalAccess,
             (true, "hostVerifyPreview") => AgentOperationKind.DesktopTerminalAccess,
             (true, "hostVerify") => AgentOperationKind.DesktopTerminalAccess,
+            (true, "liupeiIrreversiblePreview") => AgentOperationKind.DecisionApproveOrReject,
+            (true, "liupeiIrreversibleConfirm") => AgentOperationKind.DecisionApproveOrReject,
             (true, "leadConfigure") => AgentOperationKind.DecisionApproveOrReject,
             (true, "leadDispatch") => AgentOperationKind.DecisionApproveOrReject,
             (true, "leadStop") => AgentOperationKind.SessionStop,
