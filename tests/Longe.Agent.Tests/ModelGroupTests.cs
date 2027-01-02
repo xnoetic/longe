@@ -416,6 +416,144 @@ public sealed class ModelGroupTests
         Assert.Empty(two.Seen);
     }
 
+    // D-149, S-12, R-10. Upgrading the Host-vouched bundled workbench (dev key rotation,
+    // generation bump or package digest change) preserves the session's chat model selection.
+    [Theory]
+    [InlineData("one/m")]
+    [InlineData("group:g1")]
+    public async Task BundledWorkbenchUpgradeKeepsChatModelConsent(string model)
+    {
+        await using var one=new Endpoint("reply-one");
+        await using var two=new Endpoint("reply-two");
+        await using var t=new TestSession();
+        var sharedProviders=new ProviderStore(Path.Combine(t.Root,"shared-providers"),[]);
+        var bundled=t.App with {Providers=sharedProviders,BundledWorkbench=true};
+        await Reopen(t,bundled);
+        foreach (var (route,endpoint) in new[]{("one",one),("two",two)})
+            t.Call("provider",new {action="save",route,profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+                models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}},true);
+        t.Call("provider",new {action="group",group=new {id="g1",name="日常",strategy="order",effort="high",
+            sources=new[]{new {provider="one",model="m"},new {provider="two",model="m"}}}},true);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Route("two/m",[],true);
+        t.Send("private-to-two");
+        await t.Wait();
+        t.Route(model,[],true);
+        t.Send("first-on-one");
+        await t.Wait();
+        t.Call("route",new {session=t.Id,expected=t.Seq,model,references=Array.Empty<long>(),
+            external=true,setReasoningEffort=true,reasoningEffort="low"},true);
+        t.Save("after-upgrade");
+
+        var upgrades=new[]
+        {
+            bundled with {Identity="ai.longe.workbench@rotated-key",Owners=[bundled.Identity]},
+            bundled with {Generation=bundled.Generation+1},
+            bundled with {PackageHash="upgraded-package-hash"},
+            bundled with {Identity="ai.longe.workbench@next-key",Generation=bundled.Generation+2,
+                PackageHash="next-package-hash",Owners=[bundled.Identity,"ai.longe.workbench@rotated-key"]}
+        };
+        foreach (var nextApp in upgrades)
+        {
+            await Reopen(t,nextApp);
+            var state=t.Snapshot();
+            Assert.True(state.GetProperty("authorized").GetBoolean());
+            Assert.Equal("low",state.GetProperty("naming").GetProperty("effort").GetString());
+            Assert.Equal("after-upgrade",state.GetProperty("draft").GetString());
+            Assert.Single(one.Seen);
+            Assert.Single(two.Seen);
+        }
+        t.Send("after-upgrade");
+        await t.Wait();
+        Assert.Equal(2,one.Seen.Count);
+        var payload=one.Seen.Last();
+        Assert.Contains("first-on-one",payload);
+        Assert.Contains("after-upgrade",payload);
+        Assert.DoesNotContain("private-to-two",payload);
+        Assert.DoesNotContain("reply-two",payload);
+    }
+
+    // D-149, R-10, R-21, R-22. Bundled workbench upgrades never override revocations, widened
+    // destinations, unverified packages, or pre-D-149 non-bundled receipts.
+    [Theory]
+    [InlineData("revoke")]
+    [InlineData("archive")]
+    [InlineData("key")]
+    [InlineData("suspend")]
+    [InlineData("address")]
+    [InlineData("group")]
+    [InlineData("hours")]
+    [InlineData("unverified-package")]
+    [InlineData("legacy-non-bundled")]
+    public async Task BundledWorkbenchUpgradeStillHonorsRevocationsAndIsolatesUnverifiedPackages(string change)
+    {
+        await using var one=new Endpoint("one");
+        await using var two=new Endpoint("two");
+        await using var t=new TestSession();
+        var sharedProviders=new ProviderStore(Path.Combine(t.Root,"shared-providers"),[]);
+        var initialBundled=change!="legacy-non-bundled";
+        var initial=t.App with {Providers=sharedProviders,BundledWorkbench=initialBundled};
+        await Reopen(t,initial);
+        void Provider(object input)=>t.Call("provider",input,true);
+        void Save(Endpoint endpoint)=>Provider(new {action="save",route="one",profile=new {kind="openai-compatible",
+            baseURL=endpoint.Base+"v1",models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}});
+        void Group(params string[] ids)=>Provider(new {action="group",group=new {id="g1",name="日常",strategy="order",effort="high",
+            sources=ids.Select(provider=>new {provider,model="m"})}});
+        void Night(string provider)=>Provider(new {action="group",group=new {id="g2",name="夜间",
+            sources=new[]{new {provider,model="m"}}}});
+        Save(one);
+        Provider(new {action="save",route="two",profile=new {kind="openai-compatible",baseURL=two.Base+"v1",
+            models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}});
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        if (change=="group") Group("one");
+        if (change=="hours")
+        {
+            Night("one");
+            Provider(new {action="group",group=new {id="g1",name="日常",sources=new[]{new {provider="one",model="m"}},
+                hours=new[]{new {from=0,to=1,days=new[]{0},group="g2"}}}});
+        }
+        t.Route(change is "group" or "hours" ? "group:g1" : "one/m",[],true);
+        await Reopen(t,initial);
+        switch (change)
+        {
+            case "revoke": t.Call("revoke",new {session=t.Id},true); break;
+            case "archive":
+                foreach (var action in new[]{"archive","restore"}) t.Call("organize",new {session=t.Id,expected=t.Seq,action});
+                break;
+            case "suspend":
+                foreach (var enabled in new[]{false,true}) Provider(new {action="suspend",route="one",enabled});
+                break;
+            case "key":
+                Provider(new {action="key",route="one",secret=Wire.Id()});
+                Provider(new {action="clearKey",route="one"});
+                break;
+            case "address": Save(two); Save(one); break;
+            case "group": Group("one","two"); Group("one"); break;
+            case "hours": Night("two"); Night("one"); break;
+        }
+        var upgraded=change=="unverified-package"
+            ? initial with {BundledWorkbench=false}
+            : initial with {Identity="ai.longe.workbench@upgraded",Generation=initial.Generation+1,
+                PackageHash="upgraded-hash",Owners=[initial.Identity],BundledWorkbench=true};
+        await Reopen(t,upgraded);
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Send("blocked")).Code);
+        Assert.Equal("blocked",t.Snapshot().GetProperty("draft").GetString());
+        Assert.Empty(one.Seen);
+        Assert.Empty(two.Seen);
+        if (change=="legacy-non-bundled")
+        {
+            // One re-selection under BundledWorkbench=true writes the bundled receipt, surviving later upgrades.
+            t.Route("one/m",[],true);
+            await Reopen(t,upgraded with {Identity="ai.longe.workbench@later",Generation=upgraded.Generation+1,
+                PackageHash="later-hash",Owners=[initial.Identity,upgraded.Identity],BundledWorkbench=true});
+            Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+            Assert.Equal("blocked",t.Snapshot().GetProperty("draft").GetString());
+        }
+    }
+
     [Fact]
     public async Task AGroupMovesToItsNextSourceAndRecordsWhereEachRequestWent()
     {

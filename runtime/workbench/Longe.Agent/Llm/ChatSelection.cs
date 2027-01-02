@@ -34,6 +34,20 @@ internal sealed partial class ProviderHub
             ? (profile.Fingerprint,profile.Suspended) : null;
     }
 
+    // D-136, D-149, R-10. Host-vouched current bundled workbench uses its own binding domain so
+    // bundled workbench upgrades keep chat model consent without sharing a domain with other apps.
+    internal static string ChatBinding(bool bundledWorkbench,string identity,long generation,string packageHash,
+        string session,string modelId,string? groupVersion=null)
+    {
+        var parts=bundledWorkbench
+            ? new List<string>{"chat-selection-bundled-v1",session,modelId}
+            : new List<string>{"chat-selection-v1",identity,
+                generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                packageHash,session,modelId};
+        if (groupVersion!=null) parts.Add(groupVersion);
+        return Wire.Digest(parts.ToArray());
+    }
+
     internal ChatChoice? ChatReceipt(string session,IModel model,bool create)
     {
         lock (gate)
@@ -63,14 +77,13 @@ internal sealed partial class ProviderHub
                 foreach (var id in missing) versions.Add(id,Wire.Id());
                 SaveChatVersions(versions);
             }
-            var parts=new List<string>{"chat-selection-v1",app.Identity,app.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                app.PackageHash,session,model.Profile.Id};
-            if (model is GroupModel g) parts.Add(versions[g.Group.ModelId]);
+            var binding=ChatBinding(app.BundledWorkbench,app.Identity,app.Generation,app.PackageHash,
+                session,model.Profile.Id,model is GroupModel g ? versions[g.Group.ModelId] : null);
             // R-21. Consent covers destinations. A single model is pinned by Profile.Id above. Another model
             // of a provider the group already reached is not a new destination, matching Widened in this run.
             var destinations=sources.DistinctBy(source=>source.Route).Select(source=>Wire.Digest(new[]{source.Route,source.Profile.Destination,
                 source.RouteFingerprint,versions[source.Route],source.KeyState,source.RouteProfile.Suspended ? "off" : "on"}));
-            return new(Wire.Digest(parts.ToArray()),destinations.Order(StringComparer.Ordinal).ToArray());
+            return new(binding,destinations.Order(StringComparer.Ordinal).ToArray());
         }
     }
 
