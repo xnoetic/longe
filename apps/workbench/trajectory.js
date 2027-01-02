@@ -57,6 +57,7 @@ function clearTrace(){
   for(const key of ['blocks','evidence','detailBody','detailTabs','detailKind','detailName'])$(key).replaceChildren()
   showView('chat',false)
   syncHostTrace(true)
+  if(typeof syncHostLiupei==='function')syncHostLiupei(true)
 }
 function showView(next,focus=true){
   if(next==='trace'&&useHostTrace()){
@@ -115,6 +116,7 @@ function updateTrace(){
     if(view==='trace')renderTrace()
   }
   syncHostTrace()
+  if(typeof syncHostLiupei==='function')syncHostLiupei()
   return changed
 }
 function barRow(row){

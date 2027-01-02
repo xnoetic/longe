@@ -5,7 +5,7 @@
 // pushes read-only summary and trace snapshots for the active session.
 let sideVersion='',stopPress
 function openPanel(which='info',options){
-  if(!['files','trace','info','results'].includes(which))which='info'
+  if(!['files','trace','liupei','info','results'].includes(which))which='info'
   if(which==='trace'){
     if(useHostTrace()){
       syncHostTrace(true)
@@ -13,6 +13,11 @@ function openPanel(which='info',options){
     }else{
       showView('trace',options?.focus!==false)
     }
+    return
+  }
+  if(which==='liupei'){
+    if(typeof syncHostLiupei==='function')syncHostLiupei(true)
+    Longe.panel?.('liupei',{force:true,...(options||{})})
     return
   }
   sideVersion=''
@@ -268,6 +273,7 @@ function addOptions(){
     {label:'授权外部资料写入…',icon:'edit',action:()=>present('resourceWriteGrant')},
     {label:'使用技能或指令 (/)',icon:'sparkle',action:()=>beginTrigger('/')},
     null,
+    ...(typeof activeAgentId==='function'&&activeAgentId()==='liupei'?[{label:'六辔技能面板',icon:'reins',action:()=>openPanel('liupei')}]:[]),
     {label:'会话详情',icon:'panel',action:()=>openPanel()},
     {label:'查看文件',icon:'folder',action:()=>openPanel('files')},
     {label:'查看轨迹',icon:'trace',action:()=>openPanel('trace')},

@@ -14,7 +14,13 @@ function pulseLinkedMessage(target){
 }
 function scrollMessageTo(seq){
   if(!seq)return
-  const target=$('event-'+seq)
+  let target=$('event-'+seq)
+  if(!target){
+    const rendered=[...document.querySelectorAll('#record [id^="event-"]')]
+      .map(el=>({el,seq:Number(el.id.slice(6))}))
+      .filter(x=>Number.isFinite(x.seq))
+    target=rendered.findLast(x=>x.seq<=seq)?.el||rendered.at(-1)?.el||null
+  }
   if(!target)return
   pinned=false
   const fold=target.closest('.retries')

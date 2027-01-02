@@ -268,9 +268,14 @@ export function createRightPanel({
     render()
     if (isOpenPanel()) {
       terminals?.ensureFollowed?.()
+      const active = activeTab()
       if (focusTarget === 'terminal') {
-        const active = activeTab()
         if (active?.kind === 'terminal') terminals?.select(active.terminalId, true)
+      } else if (active?.kind === 'liupei') {
+        liupeiUnread = false
+        if (liupeiSession) liupeiHiddenSessions.delete(liupeiSession)
+        syncLiupeiUnreadIndicator()
+        liupeiPanel.activate()
       }
     } else if (focusTarget === 'return') {
       openBtn.focus({ preventScroll: true })
@@ -1323,6 +1328,8 @@ export function createRightPanel({
         if (!slotId || !slotRegistry.has(slotId)) continue
         // Never auto-spawn or replay a terminal during layout restore (S-11, R-23).
         if (slotId === SLOTS.panelTerminal) continue
+        // 六辔 panel is contextual to active 六辔 sessions (D-145); do not orphan onto Longe sessions.
+        if (slotId === SLOTS.panelLiupei && !liupeiActive) continue
         const kind = slotKind(slotId)
         if (!b.tabs.some(t => t.id === kind || t.slotId === slotId)) b.tabs.push({ id: kind, kind, slotId })
       }
@@ -1359,6 +1366,7 @@ export function createRightPanel({
     setLiupei(next) {
       if (!next || !next.active) {
         const wasActive = liupeiActive
+        liupeiHiddenSessions.delete('__new__')
         liupeiActive = false
         liupeiSession = ''
         liupeiUnread = false
@@ -1381,19 +1389,25 @@ export function createRightPanel({
         }
         return
       }
+      const prevSession = liupeiSession
       const nextSession = String(next.session || '__new__')
-      const justActivated = !liupeiActive || nextSession !== liupeiSession
+      if (prevSession === '__new__' && nextSession !== '__new__' && liupeiHiddenSessions.has('__new__')) {
+        liupeiHiddenSessions.delete('__new__')
+        liupeiHiddenSessions.add(nextSession)
+      }
+      const justActivated = !liupeiActive || nextSession !== prevSession
       liupeiActive = true
       liupeiSession = nextSession
       emptyAuthSig = null
       const { added } = liupeiPanel.setData(next)
+      const hiddenForSession = liupeiHiddenSessions.has(nextSession)
       const viewing = isOpenPanel() && homeActive && !layout.classList.contains('focus') && activeTab()?.kind === 'liupei'
       const b = bucketFor()
-      if (!b.tabs.some(t => t.kind === 'liupei')) {
+      if (!hiddenForSession && !b.tabs.some(t => t.kind === 'liupei')) {
         b.tabs.unshift({ id: 'liupei', kind: 'liupei', slotId: SLOTS.panelLiupei })
       }
       if (justActivated) {
-        if (!liupeiHiddenSessions.has(nextSession) && homeActive && available && !sideConflict() && !layout.classList.contains('focus')) {
+        if (!hiddenForSession && homeActive && available && !sideConflict() && !layout.classList.contains('focus')) {
           b.activeId = 'liupei'
           liupeiUnread = false
           if (!isOpenPanel()) { changeOpen(true); place() }

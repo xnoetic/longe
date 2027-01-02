@@ -33,13 +33,17 @@
 
   --lp-plaque-bg: linear-gradient(165deg, #fffdfa 0%, #f8f4ec 100%);
   --lp-plaque-shadow: 0 1px 2px rgb(34 28 20 / 0.04), 0 10px 28px -14px rgb(34 28 20 / 0.12);
-  --lp-line: var(--hair, #e7e2d9);
-  --lp-line-strong: var(--line, #d5cfc3);
-  --lp-faint: color-mix(in srgb, var(--muted, #6f6a61) 76%, transparent);
-  --lp-ink-soft: color-mix(in srgb, var(--ink, #22201d) 82%, transparent);
+  --lp-line: color-mix(in srgb, var(--line, #dfdcd7) 78%, transparent);
+  --lp-line-strong: var(--line, #dfdcd7);
+  --lp-faint: color-mix(in srgb, var(--muted, #5b5852) 76%, transparent);
+  --lp-ink-soft: color-mix(in srgb, var(--ink, #1a1813) 82%, transparent);
+  background: var(--paper);
+  color: var(--ink);
 }
 
-html[data-theme="dark"] #liupeiPane {
+#liupeiPane[hidden] { display: none; }
+
+#layout.dark #liupeiPane {
   --lp-cinnabar: #d96b59;
   --lp-cinnabar-soft: rgb(217 107 89 / 0.14);
   --lp-celadon: #7eb0ab;
@@ -99,7 +103,7 @@ html[data-theme="dark"] #liupeiPane {
   background-image: radial-gradient(color-mix(in srgb, var(--ink, #22201d) 4%, transparent) 0.6px, transparent 0.6px);
   background-size: 9px 9px;
 }
-html[data-theme="dark"] .lpPaper { opacity: 0.16; }
+#layout.dark .lpPaper { opacity: 0.16; }
 
 .lpWash {
   position: absolute;
@@ -209,22 +213,30 @@ html[data-theme="dark"] .lpPaper { opacity: 0.16; }
   flex: 1;
 }
 /* >= 24px pure Chinese cultural plaque title (DESIGN.md) */
-.lpCalligraphy {
+#liupeiPane .lpCalligraphy {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.06em;
+  min-height: 0;
   background: none;
   border: 0;
   padding: 0;
   margin: 0;
+  border-radius: 4px;
   cursor: pointer;
   font-family: var(--font-serif, "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif);
   font-size: 30px;
   font-weight: var(--weight-semibold, 600);
   line-height: 1.18;
   letter-spacing: 0.1em;
-  color: var(--ink, #22201d);
+  color: var(--ink, #1a1813);
   text-align: left;
+  white-space: normal;
+}
+#liupeiPane .lpCalligraphy:hover,
+#liupeiPane .lpCalligraphy:active {
+  background: transparent;
 }
 .lpCalligraphy:focus-visible {
   outline: 2px solid var(--lp-cinnabar);
@@ -320,9 +332,10 @@ html[data-theme="dark"] .lpPaper { opacity: 0.16; }
   align-items: center;
   gap: 6px;
 }
-.lpComboNum {
+#liupeiPane .lpComboNum {
   width: 22px;
   height: 22px;
+  min-height: 0;
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
@@ -331,15 +344,19 @@ html[data-theme="dark"] .lpPaper { opacity: 0.16; }
   cursor: pointer;
   font-family: var(--font-serif, "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif);
   font-size: var(--text-xs, 0.75rem);
-  color: var(--muted, #6f6a61);
+  font-weight: var(--weight-regular, 400);
+  line-height: 1;
+  color: var(--muted, #5b5852);
   border: 1px solid var(--lp-line);
   transition: border-color .15s, color .15s, background-color .15s;
 }
-.lpComboNum:hover {
+#liupeiPane .lpComboNum:hover {
   border-color: var(--lp-line-strong);
-  color: var(--ink, #22201d);
+  color: var(--ink, #1a1813);
+  background: var(--hover);
 }
-.lpComboNum.active {
+#liupeiPane .lpComboNum.active,
+#liupeiPane .lpComboNum.active:hover {
   border-color: var(--tone);
   color: var(--tone);
   background: var(--tone-soft);
@@ -359,18 +376,25 @@ html[data-theme="dark"] .lpPaper { opacity: 0.16; }
 }
 .lpPlaque:hover .lpOps,
 .lpPlaque:focus-within .lpOps { opacity: 1; }
-.lpOpBtn {
+#liupeiPane .lpOpBtn {
+  min-height: 0;
   background: none;
   border: 0;
-  padding: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
   cursor: pointer;
   font: inherit;
   font-size: var(--text-xs, 0.75rem);
-  color: var(--muted, #6f6a61);
+  font-weight: var(--weight-regular, 400);
+  color: var(--muted, #5b5852);
   transition: color .14s;
 }
-.lpOpBtn:hover { color: var(--ink, #22201d); }
-.lpOpBtn[hidden] { display: none; }
+#liupeiPane .lpOpBtn:hover,
+#liupeiPane .lpOpBtn:active {
+  color: var(--ink, #1a1813);
+  background: transparent;
+}
+#liupeiPane .lpOpBtn[hidden] { display: none; }
 
 /* 2. Lower frameless hairline trail (此局留痕) */
 .lpLogSection {
@@ -405,30 +429,36 @@ html[data-theme="dark"] .lpPaper { opacity: 0.16; }
   color: var(--lp-faint);
 }
 
-.lpLogItem {
+#liupeiPane .lpLogItem {
   --tone: var(--lp-celadon);
   --tone-soft: var(--lp-celadon-soft);
   position: relative;
   width: 100%;
+  min-height: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   cursor: pointer;
   text-align: left;
   font: inherit;
+  font-weight: var(--weight-regular, 400);
   color: inherit;
+  white-space: normal;
   display: grid;
   grid-template-columns: 16px 1fr auto;
   gap: 10px;
   align-items: start;
+  justify-content: initial;
   padding: 9px 8px 9px 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--lp-line) 65%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--lp-line) 75%, transparent);
   transition: background-color .14s;
 }
-.lpLogItem:hover {
-  background: color-mix(in srgb, var(--sunken, #f3f0e8) 65%, transparent);
+#liupeiPane .lpLogItem:hover {
+  background: color-mix(in srgb, var(--hover, #eeebe7) 75%, transparent);
   border-radius: 6px;
 }
-.lpLogItem.selected {
+#liupeiPane .lpLogItem.selected,
+#liupeiPane .lpLogItem.selected:hover {
   background: color-mix(in srgb, var(--tone-soft) 55%, transparent);
   border-radius: 6px;
 }
@@ -503,7 +533,7 @@ html[data-theme="dark"] .lpPaper { opacity: 0.16; }
   background: #a63426;
   flex: none;
 }
-html[data-theme="dark"] .rpTabUnread { background: #d96b59; }
+#layout.dark .rpTabUnread { background: #d96b59; }
 #openProjectPanel[data-unread="1"] { position: relative; }
 #openProjectPanel[data-unread="1"]::after {
   content: "";
@@ -515,7 +545,7 @@ html[data-theme="dark"] .rpTabUnread { background: #d96b59; }
   border-radius: 50%;
   background: #a63426;
 }
-html[data-theme="dark"] #openProjectPanel[data-unread="1"]::after { background: #d96b59; }
+#layout.dark #openProjectPanel[data-unread="1"]::after { background: #d96b59; }
 
 @media (prefers-reduced-motion: reduce) {
   .lpPlaque, .lpPlaque * {

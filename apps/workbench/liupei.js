@@ -484,12 +484,73 @@ function renderDelivery(entry){
   $('record').append(card)
 }
 
+// D-145 (#456). Sync read-only triggered skill events to Host right-sidebar tab (`longe.panel.liupei`).
+// Never sends un-triggered skills or a skill catalog; idle state stays serene ("静观").
+let hostLiupeiSig=''
+const useHostLiupei=()=>typeof window!=='undefined'&&!!window.Longe?.hasRightPanel&&typeof window.Longe?.panelLiupei==='function'
+function resolveSkillAnchor(entry){
+  const sk=entry?.item?.liupeiSkill
+  const task=entry?.item?.task
+  const list=Array.isArray(events)?events:[]
+  if(task){
+    if(sk?.name==='九宗门'){
+      const delivery=list.findLast(x=>x?.item?.task===task&&x.item.kind==='liupeiDelivery')
+      if(delivery)return delivery.seq
+    }
+    const prior=list.findLast(x=>x?.item?.task===task&&x.seq<=entry.seq&&(x.item.kind==='liupeiDelivery'||x.item.kind==='answer'||x.item.kind==='accepted'))
+    if(prior)return prior.seq
+    const anyTask=list.find(x=>x?.item?.task===task&&(x.item.kind==='accepted'||x.item.kind==='answer'||x.item.kind==='liupeiDelivery'))
+    if(anyTask)return anyTask.seq
+  }
+  return sk?.stepSeq||entry?.seq||0
+}
+function syncHostLiupei(force=false){
+  if(!useHostLiupei())return
+  const active=activeAgentId()==='liupei'&&!!state
+  const curSession=typeof session==='string'&&session?session:'__new__'
+  if(!active){
+    if(force||hostLiupeiSig!=='off'){
+      hostLiupeiSig='off'
+      window.Longe.panelLiupei(null)
+    }
+    return
+  }
+  const skills=(Array.isArray(events)?events:[])
+    .filter(e=>e?.item?.kind==='liupeiSkill'&&e.item.liupeiSkill)
+    .map(e=>{
+      const sk=e.item.liupeiSkill
+      return {
+        id:sk.id||String(e.seq),
+        name:sk.name||'',
+        seal:sk.seal||'道',
+        school:sk.school||'道家',
+        quote:sk.quote||'',
+        source:sk.source||'',
+        effect:sk.effect||'',
+        alert:!!sk.alert,
+        stepSeq:resolveSkillAnchor(e),
+        at:sk.at||e.time||''
+      }
+    })
+  const step=String(state.liupeiStep||'')
+  const sig=[curSession,state.busy?1:0,step,skills.length,skills.at(-1)?.id||''].join('|')
+  if(!force&&sig===hostLiupeiSig)return
+  hostLiupeiSig=sig
+  window.Longe.panelLiupei({
+    active:true,
+    session:curSession,
+    stepText:step||(state.busy?'静观中':'候命'),
+    skills
+  })
+}
+
 function renderLiupeiBar(){
   const host=$('liupeiBar')
   if(!host)return
   const show=activeAgentId()==='liupei'&&!!state&&!state.readOnly
   host.hidden=!show
   syncActiveTags()
+  syncHostLiupei()
   if(!show){renderLiupeiBar.stamp='';return}
   if(state.bound){renderLiupeiBar.stamp='';renderGateLine(host);return}
   renderGateLine.stamp=''
@@ -536,6 +597,7 @@ function renderAgent(){
   b.setAttribute('aria-label','执行者，当前 '+current.label)
   b.title='切换执行者（当前：'+current.label+'）'
   renderLiupeiBar()
+  syncHostLiupei()
 }
 let selectingAgent=false,nextAgent=null
 async function selectAgent(nextId){

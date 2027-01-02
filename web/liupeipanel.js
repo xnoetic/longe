@@ -23,7 +23,7 @@ function svgEl(tag, attrs = {}) {
 
 function buildIdleReinsSvg() {
   const svg = svgEl('svg', {
-    class: 'lpIdleReins',
+    class: 'lpIdleReins drawing',
     viewBox: '0 0 68 32',
     fill: 'none',
     stroke: 'currentColor',
@@ -44,7 +44,7 @@ function buildIdleReinsSvg() {
 }
 
 function buildSealSvg(char, fillExpr) {
-  const svg = svgEl('svg', { class: 'lpSealSvg', viewBox: '0 0 48 48', 'aria-hidden': 'true' })
+  const svg = svgEl('svg', { class: 'lpSealSvg drawing', viewBox: '0 0 48 48', 'aria-hidden': 'true' })
   svg.append(svgEl('rect', { x: '2.5', y: '2.5', width: '43', height: '43', rx: '6', fill: fillExpr, opacity: '0.94' }))
   svg.append(svgEl('rect', {
     x: '6', y: '6', width: '36', height: '36', rx: '3.5',
