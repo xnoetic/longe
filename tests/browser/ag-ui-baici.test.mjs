@@ -259,9 +259,15 @@ test('M17 #405 real white porcelain cards: local recompute, draft ownership and 
   await name.fill(typed.name)
   await part('NumberField').locator('input').fill(String(typed.n))
   await part('DateField').locator('button.pull').click()
+  await part('DateField').locator('button.pull[aria-expanded="true"]').waitFor()
   await part('DateField').locator('button[aria-label="1 月 16 日"]').click()
+  // DateField closes and returns focus to its pull button after a 180ms timer; wait for it to
+  // settle so its focus change does not collapse the Select drawer opened next.
+  await part('DateField').locator('button.pull[aria-expanded="false"]').waitFor()
   await part('Select').locator('button.pull').click()
+  await part('Select').locator('button.pull[aria-expanded="true"]').waitFor()
   await part('Select').getByText(typed.from, { exact: true }).click()
+  await part('Select').locator('button.pull[aria-expanded="false"]').waitFor()
   for (const label of ['不吃辣', '海鲜过敏']) await part('Choice').locator('label').filter({ hasText: label }).click()
   await part('Switch').locator('input').click()
   const actual = await page.evaluate(() => handle.state.ui)
