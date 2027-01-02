@@ -20,7 +20,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-// M19 #439 & #440 (R-114, R-115, D-144 Q1/Q7/Q8, A-209..A-210).
+// M19 #439 & #440 (R-115, R-116, D-144 Q1/Q7/Q8, A-213..A-214).
 // Covers zero-network Longe.GitHub.Worker (partition isolation, Q8 private/internal/unknown body refusal,
 // visibility downgrade purge, drafts persistence, 403/404 repo purge, closed-window activity@1 & pr@1),
 // Host crash-safe partition erase (GITHUB_CACHE_ERASING), and Host closed 7-action write channel
@@ -334,7 +334,7 @@ public sealed class GitHubAppAndActionsTests : IDisposable
             Assert.Equal("https://github.com/xnoetic/longe/issues/433#issuecomment-777", recFound.HtmlUrl);
             Assert.Equal(writesBeforeRec, mock.WriteCalls);
 
-            // R-115: Host partition erase with crash-restart simulation + pre-sign-out draft count!
+            // R-116: Host partition erase with crash-restart simulation + pre-sign-out draft count!
             var pid = ApplicationCenter.ComputeGitHubPartitionId(restarted.ProfileId, WellKnownAccountProviders.GitHubIssuer, "unconfigured-official-longe-github-app", "17485381");
             var ghSlotDir = Path.Combine(home, "bundled-ai.longe.github-v1", "private", "partitions", pid, "drafts");
             Directory.CreateDirectory(ghSlotDir);

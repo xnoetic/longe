@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- M19 #439 (D-99, D-144 Q8, R-39, R-41, R-115). Zero-network background cache & draft worker. -->
+    <!-- M19 #439 (D-99, D-144 Q8, R-39, R-41, R-116). Zero-network background cache & draft worker. -->
     <UseAppHost>false</UseAppHost>
     <DebugType>none</DebugType>
   </PropertyGroup>

@@ -2692,7 +2692,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // with optional account slot ID for Host-side blind token injection, plus minimal slot status query.
         request:(destination,options={})=>call('network',destination,options),
         accountStatus:slot=>call('accountStatus',slot),
-        // M19 #440 (R-114). Closed Host GitHub write action channel (only admitted for ai.longe.github).
+        // M19 #440 (R-115). Closed Host GitHub write action channel (only admitted for ai.longe.github).
         githubAction:(action,input={})=>call('githubAction',action,input),
         githubReconcile:recordId=>call('githubReconcile',recordId),
         githubPending:()=>call('githubPending')
@@ -2964,7 +2964,7 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   }
   return value
 }
-// M19 #440 (R-114). Host-owned GitHub write confirmation dialog for high-impact actions and Agent proposals.
+// M19 #440 (R-115). Host-owned GitHub write confirmation dialog for high-impact actions and Agent proposals.
 function confirmGitHubTicketModal(ticket) {
   return new Promise(resolve => {
     const body = []

@@ -6,7 +6,7 @@ using Longe.AppWorker;
 
 namespace Longe.GitHub.Worker;
 
-// M19 #439, #441 (D-144 Q8, R-39, R-41, R-115, GitHub R-1..R-12).
+// M19 #439, #441 (D-144 Q8, R-39, R-41, R-116, GitHub R-1..R-12).
 // Zero-network local cache & draft worker for ai.longe.github:
 // - Strictly isolates every GitHub account under <home>/partitions/<opaquePartitionId>/
 // - Fails closed with GITHUB_CACHE_ERASING whenever <home>/erase-markers/<partitionId>.erasing exists
@@ -83,7 +83,7 @@ public sealed class GitHubCacheStore
         _ => Refused("INTERFACE_NOT_DECLARED", "未知 PR 缓存接口操作。")
     };
 
-    // ---- Partition & Erase Marker Helpers (R-115) ----
+    // ---- Partition & Erase Marker Helpers (R-116) ----
 
     public static bool IsValidPartitionId(string? id) =>
         id is { Length: >= 16 and <= 64 } &&
@@ -225,7 +225,7 @@ public sealed class GitHubCacheStore
         }
     }
 
-    /// <summary>D-144 Q8, R-115. Persists PR/Issue detail cache.
+    /// <summary>D-144 Q8, R-116. Persists PR/Issue detail cache.
     /// ONLY visibility == "public" may persist body/comments/diff; private/internal/unknown strip content
     /// and overwrite any previously cached public body if the repo changed visibility.</summary>
     private JsonElement SavePrCache(JsonElement input)

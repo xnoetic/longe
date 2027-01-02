@@ -104,7 +104,7 @@ async Task WhiteboardAsync()
         [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
 }
 
-// M19 #439 (D-144 Q7, R-37, R-111, R-115). Bundled Porcelain GitHub app with zero-network cache worker
+// M19 #439 (D-144 Q7, R-37, R-112, R-116). Bundled Porcelain GitHub app with zero-network cache worker
 // and strict GitHub DOM fragment sanitizer (`web/fragment-sanitizer.js`).
 async Task GitHubAsync()
 {
