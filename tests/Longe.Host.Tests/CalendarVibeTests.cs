@@ -975,7 +975,7 @@ public sealed class CalendarVibeTests : IDisposable
                 await InstallBundleAsync(center, byKey[first]);
             foreach (var item in center.State().Bundled.Where(b => b.Prepare))
                 await InstallBundleAsync(center, byKey[item.Key]);
-            var calKey = center.State().Applications.Single(a => a.Id == "ai.longe.calendar").Key;
+            var calKey = center.State().Applications.Single(a => a.Id == "ai.longe.rili").Key;
 
             var opened = await center.OpenAsync(calKey);
             var page = center.AttendWiring(calKey, opened.Generation, opened.Token, _ => { });

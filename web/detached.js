@@ -1017,7 +1017,7 @@ export async function startDetachedWindow({
         }
         return
       }
-      if (['githubAction', 'githubReconcile', 'githubPending', 'githubMergeCheck'].includes(operation)) {
+      if (['githubAction', 'githubReconcile', 'githubPending', 'githubMergeCheck', 'githubOpenUrl'].includes(operation)) {
         // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
         let owner = null
         try {
@@ -1026,6 +1026,19 @@ export async function startDetachedWindow({
         } catch {}
         if (phase !== 'active') return
         if (owner?.id !== 'ai.longe.github') return reply({ error: 'DENIED', detail: message('DENIED') })
+      }
+      if (operation === 'githubOpenUrl') {
+        if (!userActed()) return reply({ error: 'DENIED', detail: message('DENIED') })
+        const url = typeof data.text === 'string' ? data.text.trim() : ''
+        if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048)
+          return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const val = await api('calendar/vibe/open', { url })
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'UNAVAILABLE', detail: message(error.code || 'UNAVAILABLE') })
+        }
+        return
       }
       if (operation === 'githubAction') {
         try {

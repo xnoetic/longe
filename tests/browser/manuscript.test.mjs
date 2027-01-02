@@ -168,7 +168,7 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
 
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(wbEntry && shiyeEntry)
   const state0 = await trusted(page, '/api/state')
   if (!state0.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)
@@ -329,7 +329,7 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   }
 
   // D-130, R-67. Exercise the actual Host / worker boundary before any manual grant.
-  const app = 'ai.longe.shiye'
+  const app = 'ai.longe.biji'
   const scope = { app, containerId: msId }
   mockModel.plan.nextTools = [
     { name: 'list_app_containers', args: { app } },

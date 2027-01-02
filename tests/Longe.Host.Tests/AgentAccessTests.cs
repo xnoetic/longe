@@ -83,7 +83,7 @@ public sealed class AgentAccessTests : IDisposable
     {
         var path = Path.Combine(home, "agent-access-v1.json");
         File.WriteAllText(path, contents);
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban");
         var center = host.Center;
         var workbench = center.State().Applications.Single(a => a.Id == "ai.longe.workbench");
         var provider = Assert.Single(center.ResourceProviders(workbench.Key));
@@ -99,10 +99,10 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task R98_FailedPolicyWritesDoNotChangePermissionsOrUsageInMemory()
     {
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban");
         var center = host.Center;
         var board = Assert.Single((await center.SetAgentAccessModeAsync(
-            new("ai.longe.whiteboard", Admission.ResourceReadInterface, "manual"))).Entries);
+            new("ai.longe.baiban", Admission.ResourceReadInterface, "manual"))).Entries);
         var path = Path.Combine(home, "agent-access-v1.json");
         File.Move(path, path + ".backup");
         Directory.CreateDirectory(path); // Fail the final rename, independently of platform permissions.
@@ -118,11 +118,11 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task R98_OffSurvivesRewiringAndUsageRemainsVisibleAfterTurningOff()
     {
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban");
         var center = host.Center;
         var apps = center.State().Applications;
         var workbench = apps.Single(a => a.Id == "ai.longe.workbench");
-        var whiteboard = apps.Single(a => a.Id == "ai.longe.whiteboard");
+        var whiteboard = apps.Single(a => a.Id == "ai.longe.baiban");
         var provider = Assert.Single(center.ResourceProviders(workbench.Key));
         center.RecordAgentTouch(provider.AppIdentity, provider.InterfaceId, "board_a");
         var off = await center.SetAgentAccessModeAsync(new(whiteboard.Id, provider.InterfaceId, "off"));
@@ -140,8 +140,8 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task R98_ContainerCleanupNeverRevokesTheApplicationWhenNoContainersRemain()
     {
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
-        var result = await host.Center.TurnOffUnusedAgentAccessAsync(new(7, "ai.longe.whiteboard"));
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban");
+        var result = await host.Center.TurnOffUnusedAgentAccessAsync(new(7, "ai.longe.baiban"));
         var board = Assert.Single(result.Entries);
         Assert.Empty(board.Containers);
         Assert.True(board.EffectiveEnabled);
@@ -151,12 +151,23 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task SamePackageDifferentPublishersKeepDistinctDecisionsAndUsage()
     {
-        const string package = "ai.longe.shiye";
+        const string package = "ai.longe.biji";
         const string iface = Admission.ResourceReadInterface;
         await using var host = await StartHostAsync("ai.longe.workbench", package);
         var center = host.Center;
-        var directory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+        var sourceDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "tests", "applications", "legacy-shiye"));
+        var directory = Path.Combine(home, "external-biji-source");
+        Directory.CreateDirectory(directory);
+        foreach (var srcFile in Directory.GetFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            var name = Path.GetFileName(srcFile);
+            if (name == "longe-plugin.json")
+                File.WriteAllText(Path.Combine(directory, name),
+                    File.ReadAllText(srcFile).Replace("\"ai.longe.shiye\"", $"\"{package}\"", StringComparison.Ordinal));
+            else
+                File.Copy(srcFile, Path.Combine(directory, name));
+        }
         var bundle = (await center.PackAsync(new PackRequest(directory))).Package;
         var preview = center.Inspect(bundle);
         var command = new Command(Guid.NewGuid().ToString("N"), preview.Action, preview.Revision, preview.Generation, preview.Digest);
@@ -189,7 +200,7 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task R98_PartialCleanupScopeNeverFallsBackToTurningEverythingOff()
     {
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban");
         var center = host.Center;
         var board = Assert.Single((await center.AgentAccessSnapshotAsync()).Entries);
         foreach (var scope in new AgentTurnOffUnusedInput[]
@@ -204,7 +215,7 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task R98_ContainerCleanupBlocksOnlyUnusedBoardsAndCanBeReversed()
     {
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard");
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban");
         var center = host.Center;
         var board = Assert.Single((await center.AgentAccessSnapshotAsync()).Entries);
         var opened = await center.OpenAsync(board.AppKey);
@@ -228,10 +239,10 @@ public sealed class AgentAccessTests : IDisposable
     [Fact]
     public async Task BundledAppsDefaultReadEnabledAndModeAndContainerAccessSyncWithWorkersAndPersist()
     {
-        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard", "ai.longe.shiye");
+        await using var host = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban", "ai.longe.biji");
 
         // Create a real board in Whiteboard worker so container sync is tested against live worker storage.
-        var boardKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.whiteboard").Key;
+        var boardKey = host.Center.State().Applications.Single(a => a.Id == "ai.longe.baiban").Key;
         var opened = await host.Center.OpenAsync(boardKey);
         var page = host.Center.AttendWiring(boardKey, opened.Generation, opened.Token, _ => { });
         var created = await host.Center.CallWorkerAsync(page, "createBoard",
@@ -242,7 +253,7 @@ public sealed class AgentAccessTests : IDisposable
         // 1. Initial snapshot: bundled apps default to "default" read mode and whiteboard board is "public".
         var snap = await host.Center.AgentAccessSnapshotAsync(30);
         Assert.Equal(30, snap.Days);
-        var wbRead = Assert.Single(snap.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var wbRead = Assert.Single(snap.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.Equal("default", wbRead.Mode);
         Assert.True(wbRead.EffectiveEnabled);
         Assert.True(wbRead.SupportsModeChoice);
@@ -253,43 +264,43 @@ public sealed class AgentAccessTests : IDisposable
         Assert.True(boardRow.SupportsSensitivity);
 
         // 2. Toggle container to "secret" (仅本机) -> syncs into Whiteboard worker AND clears block.
-        var afterSecret = await host.Center.SetAgentContainerAccessAsync(new AgentContainerAccessInput("ai.longe.whiteboard", boardId, "secret", 30));
-        var wbAfterSecret = Assert.Single(afterSecret.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var afterSecret = await host.Center.SetAgentContainerAccessAsync(new AgentContainerAccessInput("ai.longe.baiban", boardId, "secret", 30));
+        var wbAfterSecret = Assert.Single(afterSecret.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         var secRow = Assert.Single(wbAfterSecret.Containers, c => c.Id == boardId);
         Assert.Equal("secret", secRow.Sensitivity);
         Assert.False(secRow.Blocked);
         Assert.False(host.Center.IsContainerBlocked(wbRead.AppIdentity, boardId));
 
         // 3. Toggle container to "off" -> blocks Agent access without deleting the board.
-        var afterOff = await host.Center.SetAgentContainerAccessAsync(new AgentContainerAccessInput("ai.longe.whiteboard", boardId, "off", 30));
-        var wbAfterOff = Assert.Single(afterOff.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var afterOff = await host.Center.SetAgentContainerAccessAsync(new AgentContainerAccessInput("ai.longe.baiban", boardId, "off", 30));
+        var wbAfterOff = Assert.Single(afterOff.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         var offRow = Assert.Single(wbAfterOff.Containers, c => c.Id == boardId);
         Assert.True(offRow.Blocked);
         Assert.True(host.Center.IsContainerBlocked(wbRead.AppIdentity, boardId));
 
         // 4. Toggle app mode to "manual", then "off", then back to "default".
-        var afterManual = await host.Center.SetAgentAccessModeAsync(new AgentAccessModeInput("ai.longe.whiteboard", Admission.ResourceReadInterface, "manual", 30));
-        var wbManual = Assert.Single(afterManual.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var afterManual = await host.Center.SetAgentAccessModeAsync(new AgentAccessModeInput("ai.longe.baiban", Admission.ResourceReadInterface, "manual", 30));
+        var wbManual = Assert.Single(afterManual.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.Equal("manual", wbManual.Mode);
         Assert.Equal("per_session", wbManual.GrantSource);
         Assert.False(host.Center.IsBundledDefaultReadAllowed(wbRead.AppIdentity));
 
-        var afterModeOff = await host.Center.SetAgentAccessModeAsync(new AgentAccessModeInput("ai.longe.whiteboard", Admission.ResourceReadInterface, "off", 30));
-        var wbModeOff = Assert.Single(afterModeOff.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var afterModeOff = await host.Center.SetAgentAccessModeAsync(new AgentAccessModeInput("ai.longe.baiban", Admission.ResourceReadInterface, "off", 30));
+        var wbModeOff = Assert.Single(afterModeOff.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.Equal("off", wbModeOff.Mode);
         Assert.False(wbModeOff.EffectiveEnabled);
 
-        var afterRestore = await host.Center.SetAgentAccessModeAsync(new AgentAccessModeInput("ai.longe.whiteboard", Admission.ResourceReadInterface, "default", 30));
-        var wbRestored = Assert.Single(afterRestore.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var afterRestore = await host.Center.SetAgentAccessModeAsync(new AgentAccessModeInput("ai.longe.baiban", Admission.ResourceReadInterface, "default", 30));
+        var wbRestored = Assert.Single(afterRestore.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.Equal("default", wbRestored.Mode);
         Assert.True(wbRestored.EffectiveEnabled);
         Assert.True(host.Center.IsBundledDefaultReadAllowed(wbRead.AppIdentity));
 
         // 5. Record usage touch -> reflected in UsedCount & container LastUsedAt, and survives TurnOffUnused!
-        await host.Center.SetAgentContainerAccessAsync(new AgentContainerAccessInput("ai.longe.whiteboard", boardId, "public", 30));
+        await host.Center.SetAgentContainerAccessAsync(new AgentContainerAccessInput("ai.longe.baiban", boardId, "public", 30));
         host.Center.RecordAgentTouch(wbRead.AppIdentity, Admission.ResourceReadInterface, boardId);
         var withUsage = await host.Center.AgentAccessSnapshotAsync(7);
-        var wbUsed = Assert.Single(withUsage.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
+        var wbUsed = Assert.Single(withUsage.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.Equal(1, wbUsed.UsedCount);
         Assert.NotNull(wbUsed.LastUsedAt);
         var usedRow = Assert.Single(wbUsed.Containers, c => c.Id == boardId);
@@ -298,17 +309,17 @@ public sealed class AgentAccessTests : IDisposable
 
         // TurnOffUnused turns off unused entries (e.g. shiye) while preserving used whiteboard!
         var afterCleanup = await host.Center.TurnOffUnusedAgentAccessAsync(new AgentTurnOffUnusedInput(7));
-        var wbKept = Assert.Single(afterCleanup.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
-        var shiyeOff = Assert.Single(afterCleanup.Entries, e => e.PackageId == "ai.longe.shiye" && e.InterfaceId == Admission.ResourceReadInterface);
+        var wbKept = Assert.Single(afterCleanup.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
+        var shiyeOff = Assert.Single(afterCleanup.Entries, e => e.PackageId == "ai.longe.biji" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.True(wbKept.EffectiveEnabled);
         Assert.False(shiyeOff.EffectiveEnabled);
 
         // 6. Verify policy & usage survive Host restart!
         await host.DisposeAsync();
-        await using var host2 = await StartHostAsync("ai.longe.workbench", "ai.longe.whiteboard", "ai.longe.shiye");
+        await using var host2 = await StartHostAsync("ai.longe.workbench", "ai.longe.baiban", "ai.longe.biji");
         var snap2 = await host2.Center.AgentAccessSnapshotAsync(7);
-        var wb2 = Assert.Single(snap2.Entries, e => e.PackageId == "ai.longe.whiteboard" && e.InterfaceId == Admission.ResourceReadInterface);
-        var shiye2 = Assert.Single(snap2.Entries, e => e.PackageId == "ai.longe.shiye" && e.InterfaceId == Admission.ResourceReadInterface);
+        var wb2 = Assert.Single(snap2.Entries, e => e.PackageId == "ai.longe.baiban" && e.InterfaceId == Admission.ResourceReadInterface);
+        var shiye2 = Assert.Single(snap2.Entries, e => e.PackageId == "ai.longe.biji" && e.InterfaceId == Admission.ResourceReadInterface);
         Assert.Equal(1, wb2.UsedCount);
         Assert.True(wb2.EffectiveEnabled);
         Assert.False(shiye2.EffectiveEnabled);
@@ -370,7 +381,7 @@ public sealed class AgentAccessTests : IDisposable
             // Invalid container id -> 400 BAD_INPUT
             using var badReq = new HttpRequestMessage(HttpMethod.Post, "/api/agent-access/container")
             {
-                Content = JsonContent.Create(new { packageId = "ai.longe.whiteboard", containerId = "../escape", access = "off" })
+                Content = JsonContent.Create(new { packageId = "ai.longe.baiban", containerId = "../escape", access = "off" })
             };
             badReq.Headers.Add("X-Longe-Client", "ui");
             using var bad = await client.SendAsync(badReq);

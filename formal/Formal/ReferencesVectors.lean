@@ -224,7 +224,7 @@ def ownerVectors : List String :=
       ("dengxia_spoof_missing_indistinguishable", dxBind, ⟨"dev.fake.dengxia", fp1⟩, .dengxia, .running, false),
       ("dengxia_unregistered_fp_fail_closed", emptyBind, ⟨"ai.dengxia.reader", fp1⟩, .dengxia, .running, true),
       ("dengxia_unregistered_fp_empty_provider", emptyBind, ⟨"ai.dengxia.reader", ""⟩, .dengxia, .running, true),
-      ("note_unbound_any_provider_ok", none, ⟨"ai.longe.shiye", fp2⟩, .note, .running, true) ]
+      ("note_unbound_any_provider_ok", none, ⟨"ai.longe.biji", fp2⟩, .note, .running, true) ]
   cases.map fun (name, binding, prov, kind, runState, ex) =>
     let ctx : AccessCtx := ⟨1, 10, false, .l2Confidential, .l0Public, true, .active, runState, true⟩
     let obj : TargetObj := ⟨ex, kind, 1, 10, false, .l1Internal, false⟩

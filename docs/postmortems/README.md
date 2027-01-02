@@ -114,6 +114,7 @@
 ### Workbench / UI
 
 - [018-collaboration-review-and-ui.md](018-collaboration-review-and-ui.md) — 协作模式可切本机 Agent 绕过工具剥离、路径租约未接通及界面违背视觉规范
+- [018-github-zero-install-missing-url.md](018-github-zero-install-missing-url.md) — GitHub 应用零仓库授权提示缺少可点击的安装链接
 - [017-accounts-device-flow-ux-and-layout.md](017-accounts-device-flow-ux-and-layout.md) — 账户页设备流抢先弹浏览器遮挡验证码，且页面布局挤压错乱
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交
 - [009-session-switch-after-archive.md](009-session-switch-after-archive.md) — 归档后立即新建会话，自动切换覆盖了用户的选择
@@ -147,3 +148,4 @@
 ### Relay / E2E
 
 - [006-relay-concurrent-frame-order-and-close-boundary.md](006-relay-concurrent-frame-order-and-close-boundary.md) — 并发加密帧乱序破坏单调帧序、关闭后仍有在途交付，以及双端配对码与凭据压缩边界漂移（#244 / PR #254）
+- [469-linux-browser-gate.md](469-linux-browser-gate.md) — Linux 上终端用比例字体绘制，两条浏览器用例只按 macOS 写（修主干门禁时发现）

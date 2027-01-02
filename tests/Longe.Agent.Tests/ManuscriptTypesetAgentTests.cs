@@ -29,7 +29,7 @@ public sealed class ManuscriptTypesetAgentTests : IDisposable
     private sealed class MockBridge : IExternalResourceBridge
     {
         public string AppKey { get; } = new('a', 64);
-        public string AppIdentity { get; } = "ai.longe.shiye@" + new string('b', 64);
+        public string AppIdentity { get; } = "ai.longe.biji@" + new string('b', 64);
         public int TypesetCalls { get; private set; }
         public Func<string, bool, int, CancellationToken, Task<ExternalManuscriptTypesetResult>>? OnTypeset { get; set; }
 

@@ -20,17 +20,17 @@ const CAP_META = [
 ]
 
 const APP_TONES = {
-  'ai.longe.whiteboard': 0,
-  'ai.longe.shiye': 1,
-  'ai.longe.calendar': 3,
-  'ai.longe.skills': 2
+  'ai.longe.baiban': 0,
+  'ai.longe.biji': 1,
+  'ai.longe.rili': 3,
+  'ai.longe.jineng': 2
 }
 
 const APP_GLYPH_CHAR = {
-  'ai.longe.whiteboard': '板',
-  'ai.longe.shiye': '记',
-  'ai.longe.calendar': '历',
-  'ai.longe.skills': '技'
+  'ai.longe.baiban': '板',
+  'ai.longe.biji': '记',
+  'ai.longe.rili': '历',
+  'ai.longe.jineng': '技'
 }
 
 function appTone(pkg) {

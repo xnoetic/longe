@@ -1144,7 +1144,7 @@ async function openAgent(agent,text) {
 function refreshSurfaceBoard(detail) {
   for (const page of pages) {
     if (page.expired || !snapshot?.bundled?.some(item=>item.key===page.key) ||
-        !snapshot.applications.some(app=>app.key===page.key && app.id==='ai.longe.whiteboard')) continue
+        !snapshot.applications.some(app=>app.key===page.key && app.id==='ai.longe.baiban')) continue
     page.port?.postMessage({surfaceDelivered:detail})
   }
 }
@@ -1863,7 +1863,7 @@ function detail(app,note) {
   if (exported) facts.push(exported)
   const options = node('div',null,'split')
   if (exportable(app)) options.append(appWorkers.pressed(button('导出数据',() => exportData(app),'secondary'),app))
-  if (app.id === 'ai.longe.shiye' && app.running && snapshot?.bundled?.some(item => item.key === app.key))
+  if (app.id === 'ai.longe.biji' && app.running && snapshot?.bundled?.some(item => item.key === app.key))
     options.append(button('搬运旧拾页笔记…',() => openShiyeMigrationModal(),'secondary'))
   if (app.hasSessions) options.append(button('导出会话',() => exportData(app,true),'secondary'))
   if (waiting(app)) {
@@ -2657,7 +2657,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         githubAction:(action,input={})=>call('githubAction',action,input),
         githubReconcile:recordId=>call('githubReconcile',recordId),
         githubPending:()=>call('githubPending'),
-        githubMergeCheck:(target={})=>call('githubMergeCheck',target)
+        githubMergeCheck:(target={})=>call('githubMergeCheck',target),
+        githubOpenUrl:url=>call('githubOpenUrl',url)
       })})
     })()</script>`
   // As with the bridge, only Host-owned static markup is added. The signed
@@ -3353,13 +3354,13 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         if (provider) openApp(provider, true).catch(report)
         return
       }
-      if (data?.openShiyeMigration === true && app.id === 'ai.longe.shiye' &&
+      if (data?.openShiyeMigration === true && app.id === 'ai.longe.biji' &&
           snapshot?.bundled?.some(item => item.key === target.key) && target === active && !target.expired) {
         openShiyeMigrationModal(target).catch(report)
         return
       }
       if (data?.calendarChanged === true && !target.expired &&
-          (target === homePage() || (app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)))) {
+          (target === homePage() || (app.id === 'ai.longe.rili' && snapshot?.bundled?.some(item => item.key === target.key)))) {
         refreshCalendarAlert().catch(() => {})
         if (target === homePage()) notifyBundledCalendar({ calendarUpdated: true })
         return
@@ -3397,7 +3398,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result })
         if (data?.operation === 'wiring' && data?.text?.interface === 'longe.note.capture@1' &&
             result?.value && (result.value.status === 'created' || result.value.status === 'updated')) {
-          const shiyeApp = snapshot?.applications?.find(a => a.id === 'ai.longe.shiye' && snapshot?.bundled?.some(b => b.key === a.key))
+          const shiyeApp = snapshot?.applications?.find(a => a.id === 'ai.longe.biji' && snapshot?.bundled?.some(b => b.key === a.key))
           const shiyePage = shiyeApp ? [...pages].find(p => p.key === shiyeApp.key && !p.expired) : null
           shiyePage?.port?.postMessage({ noteCaptured: { pointer: result.value.pointer, passive: true } })
         }
@@ -3461,7 +3462,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
-        const isBundledCalendar = app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledCalendar = app.id === 'ai.longe.rili' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
           const date = typeof data.text?.date === 'string' ? data.text.date.trim() : ''
@@ -3540,7 +3541,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='noteSubanAgents' || operation==='saveNoteSubanAgent' || operation==='typesetNoteSuban') {
-        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledShiye = app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
         if (operation === 'noteSubanAgents') {
           try { reply({value:await api('shiye/suban/agents')}) }
@@ -3573,7 +3574,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='typesetStatus' || operation==='typesetManuscript' || operation==='revokeTypesetConsent' || operation==='typesetSetup') {
-        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledShiye = app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key)
         const isWorkbench = target === homePage()
         if (target.expired || (!isBundledShiye && !isWorkbench)) return reply({error:'DENIED'})
         const manuscriptId = data.text?.manuscriptId
@@ -3600,7 +3601,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='publishManuscript' || operation==='reconcilePublish' || operation==='changePublishGroups' || operation==='withdrawPublish') {
-        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledShiye = app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
         const manuscriptId = data.text?.manuscriptId
         if (typeof manuscriptId !== 'string' || !/^ms_[A-Za-z0-9_-]{1,76}$/.test(manuscriptId))
@@ -3661,9 +3662,24 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
-      if (['githubAction','githubReconcile','githubPending','githubMergeCheck'].includes(operation) &&
+      if (['githubAction','githubReconcile','githubPending','githubMergeCheck','githubOpenUrl'].includes(operation) &&
           !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
         return reply({ error:'DENIED', detail:message('DENIED') })
+      if (operation==='githubOpenUrl') {
+        if ((target !== active && target !== companion) || !userActed())
+          return reply({ error:'DENIED', detail:message('DENIED') })
+        const url = typeof data.text === 'string' ? data.text.trim() : ''
+        if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048)
+          return reply({ error:'BAD_INPUT', detail:message('BAD_INPUT') })
+        try {
+          const value = await api('calendar/vibe/open', { url })
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'UNAVAILABLE'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
       if (operation==='githubAction') {
         try {
           const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision, target.networkAbort.signal)
@@ -3723,7 +3739,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       syncChrome()
       if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences:sandboxPreferences()})
       if (target===homePage() && storage.current) target.port.postMessage({storage:brief(storage.current)})
-      if (app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key))
+      if (app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key))
         syncShiyeMigrationSignal(target).catch(() => {})
       if (target.pendingSelection) {
         const pendingSelection = target.pendingSelection
@@ -3788,11 +3804,11 @@ async function handleOpenReference(uri,sourcePage) {
       a.id === spec.owner.packageId &&
       matchesReferenceOwner(spec,a.id,a.installation?.fingerprint || ''))
   } else if (ref.kind === 'note') {
-    requiredPkg = 'ai.longe.shiye'
+    requiredPkg = 'ai.longe.biji'
     requiredName = '笔记'
     // Shiye R-8. The bundled notes application comes first, whatever order the list arrives in.
-    const named = apps.filter(a => a.id === 'ai.longe.shiye')
-    const bundled = a => snapshot?.bundled?.some(item => item.key === a.key) === true
+    const named = apps.filter(a => a.id === 'ai.longe.biji' || a.id === 'ai.longe.shiye')
+    const bundled = a => a.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === a.key) === true
     matched = named.find(a => bundled(a) && activeEntry(a)) || named.find(activeEntry) || named.find(bundled) || named[0]
   } else {
     const msg = '当前指针类型「' + requiredName + '」不支持直接跳转。'
@@ -3852,7 +3868,7 @@ function notifyAgentAccessChanged() {
   for (const page of pages) {
     if (page.expired || !page.port || !snapshot?.bundled?.some(b => b.key === page.key)) continue
     const id = snapshot.applications.find(a => a.key === page.key)?.id
-    if (id === 'ai.longe.whiteboard' || id === 'ai.longe.shiye') page.port.postMessage({ agentAccessChanged: true })
+    if (id === 'ai.longe.baiban' || id === 'ai.longe.biji') page.port.postMessage({ agentAccessChanged: true })
   }
 }
 changes.addEventListener('message', event => {
@@ -3990,7 +4006,7 @@ async function handleNoteCapture(session, answerSeq) {
 // D-121, Calendar R-4, R-5, S-5, S-6, S-8, S-9.
 // Trusted Host helpers for Calendar <-> Memory, Agent distillation draft, and zero-spawn top-bar alert badge.
 function bundledCalendarApp() {
-  return snapshot?.applications?.find(a => a.id === 'ai.longe.calendar' && snapshot?.bundled?.some(b => b.key === a.key)) || null
+  return snapshot?.applications?.find(a => a.id === 'ai.longe.rili' && snapshot?.bundled?.some(b => b.key === a.key)) || null
 }
 function notifyBundledCalendar(payload) {
   const cal = bundledCalendarApp()

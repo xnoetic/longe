@@ -62,7 +62,7 @@ public sealed class NoteCaptureAgentTests : IDisposable
     public async Task A25_A26_A30_A31_A32_PrepareNoteCaptureProvenanceMultiBookIncognitoAndTooLarge()
     {
         await using var desk = CreateDesk();
-        var shiyeId = "ai.longe.shiye@" + new string('s', 64);
+        var shiyeId = "ai.longe.biji@" + new string('s', 64);
         var dxId = "ai.dengxia.reader@" + new string('d', 64);
 
         // 1. Multi-book session + fake text in model answer -> first book wins sourceKey, all pointers kept, prose ignored.

@@ -64,7 +64,7 @@ public sealed class CalendarHostTests : IDisposable
         foreach (var item in center.State().Bundled.Where(b => b.Prepare))
             await InstallBundleAsync(center, byKey[item.Key]);
         var wbKey = center.State().Applications.Single(a => a.Id == "ai.longe.workbench").Key;
-        var calKey = center.State().Applications.Single(a => a.Id == "ai.longe.calendar").Key;
+        var calKey = center.State().Applications.Single(a => a.Id == "ai.longe.rili").Key;
         return (wbKey, calKey);
     }
 
@@ -209,7 +209,7 @@ public sealed class CalendarHostTests : IDisposable
         try
         {
             var calEntry = Assert.Single(c2.State().Bundled, b =>
-                c2.State().Applications.Any(a => a.Key == b.Key && a.Id == "ai.longe.calendar"));
+                c2.State().Applications.Any(a => a.Key == b.Key && a.Id == "ai.longe.rili"));
             Assert.False(calEntry.Prepare);
             Assert.Equal("reinstall", calEntry.Offer);
         }

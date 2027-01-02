@@ -163,6 +163,8 @@ button, input, textarea { font: inherit; color: inherit; }
   padding: 5px 12px;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .ghBtn:hover:not(:disabled) { background: var(--shell-hover); }
@@ -190,6 +192,58 @@ button, input, textarea { font: inherit; color: inherit; }
 .ghBanner.warn { background: var(--warn-bg); color: var(--warn); }
 .ghBanner.danger { background: var(--danger-bg); color: var(--danger); }
 .ghBanner.info { background: var(--info-bg); color: var(--text); }
+.ghInstallCard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 14px;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.ghInstallHead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ghInstallHead h3 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--text);
+}
+.ghInstallDesc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  color: var(--muted);
+}
+.ghInstallUrlRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.ghInstallUrl {
+  color: var(--text);
+  user-select: all;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.ghInstallActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .ghGate {
   flex: 1;
   display: flex;
@@ -496,7 +550,7 @@ button, input, textarea { font: inherit; color: inherit; }
   bottom: 16px;
   right: 16px;
   left: 16px;
-  max-width: 640px;
+  max-width: 680px;
   margin-left: auto;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -506,8 +560,16 @@ button, input, textarea { font: inherit; color: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   z-index: 50;
+}
+.ghExtToastActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }
 @media (max-width: 960px) {
   .ghReviewShell { grid-template-columns: minmax(0, 1fr); }
@@ -515,4 +577,8 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (max-width: 520px) {
   .ghMain { padding: 10px; }
   .ghTopbar { padding: 8px 10px; }
+  .ghInstallCard { padding: 14px; }
+  .ghInstallActions { width: 100%; }
+  .ghInstallActions .ghBtn.primary { flex: 1 0 100%; }
+  .ghInstallActions .ghBtn:not(.primary) { flex: 1; }
 }

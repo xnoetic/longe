@@ -8,7 +8,7 @@
 
 ### S-1 随附自动安装一次、换签保数据与卸载不自动装回
 
-全新启动或升级 Longe 并打开工作台后，随附日历（`ai.longe.calendar`）按宿主 R-44 自动安装一次，并按宿主 R-35 默认建立与工作台的 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1` 接线。停用或卸载日历后，任意次重启都不会自动装回；开发版换签或重新安装后，私有目录内已写日志与提醒完整保留，并可通过宿主 R-43 导出包含 `journal.txt`、`reminders.txt` 与 `calendar.ics` 的压缩包。
+全新启动或升级 Longe 并打开工作台后，随附日历（`ai.longe.rili`）按宿主 R-44 自动安装一次，并按宿主 R-35 默认建立与工作台的 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1` 接线。停用或卸载日历后，任意次重启都不会自动装回；开发版换签或重新安装后，私有目录内已写日志与提醒完整保留，并可通过宿主 R-43 导出包含 `journal.txt`、`reminders.txt` 与 `calendar.ics` 的压缩包。
 
 ### S-2 离线公农历、节气节假日与日夜画景切换
 

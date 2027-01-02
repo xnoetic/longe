@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 
-// D-143 / Ledger A-1..A-6, A-8. Bundled 账本 (ai.longe.ledger) in the real Longe Host with its real Longe.Ledger.Worker:
+// D-143 / Ledger A-1..A-6, A-8. Bundled 账本 (ai.longe.zhangben) in the real Longe Host with its real Longe.Ledger.Worker:
 // - opens clean empty ledger from deskband, loads sample data on demand
 // - Glaze Vessel (影青釉池) switches across 净结余 / 支出 (with amber over-budget month) / 收入
 // - Quick bookkeeping drawer records an expense and persists across full page reload
@@ -57,7 +57,7 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
 
   let browser, page, running = false
   const outside = [], pageErrors = [], consoleErrors = []
-  const ledgerDiskPath = join(dir, 'profile', 'bundled-ai.longe.ledger-v1', 'private', 'ledger.json')
+  const ledgerDiskPath = join(dir, 'profile', 'bundled-ai.longe.zhangben-v1', 'private', 'ledger.json')
   const readDiskLedger = () => existsSync(ledgerDiskPath) ? JSON.parse(readFileSync(ledgerDiskPath, 'utf8')) : null
 
   t.after(async () => {

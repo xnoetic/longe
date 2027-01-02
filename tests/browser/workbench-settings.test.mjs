@@ -1114,7 +1114,10 @@ test('S-90 / retained branch, ignored files and per-session recovery after pause
   }
   const scope=root=>{
     const {dev,ino}=statSync(root,{bigint:true})
-    const identity=[dev,ino].map(n=>n.toString(16).padStart(16,'0')).join(':')
+    // The Host reads statx on Linux, which reports major and minor apart. st_dev packs them together.
+    const device=process.platform==='linux'
+      ?((dev>>8n&0xfffn|dev>>32n&~0xfffn)<<32n)|(dev&0xffn|dev>>12n&0xffffff00n):dev
+    const identity=[device,ino].map(n=>n.toString(16).padStart(16,'0')).join(':')
     return hash(JSON.stringify({root,identity}))
   }
   mkdirSync(parent)

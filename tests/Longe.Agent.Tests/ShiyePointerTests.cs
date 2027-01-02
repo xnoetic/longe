@@ -27,7 +27,7 @@ public sealed class ShiyePointerTests : IDisposable
     private sealed class MockBridge : IExternalResourceBridge
     {
         public string AppKey { get; set; } = new('a', 64);
-        public string AppIdentity { get; set; } = "ai.longe.shiye@" + new string('b', 64);
+        public string AppIdentity { get; set; } = "ai.longe.biji@" + new string('b', 64);
         public string AppName { get; set; } = "拾页笔记";
         public long Generation { get; set; } = 1;
         public bool Usable { get; set; } = true;
@@ -386,7 +386,7 @@ public sealed class ShiyePointerTests : IDisposable
             1, new string('a', 64), ResourceGrantPolicy.InterfaceId, "OK", Usable: true, ProviderUp: true,
             HasWorker: false, IsBundled: false);
         var bundled = new ExternalResourceProvider(
-            new string('9', 64), "ai.longe.shiye@" + new string('9', 64), "拾页笔记", "Longe · 开发版",
+            new string('9', 64), "ai.longe.biji@" + new string('9', 64), "笔记", "Longe · 开发版",
             1, new string('b', 64), ResourceGrantPolicy.InterfaceId, "OK", Usable: true, ProviderUp: true,
             HasWorker: true, IsBundled: true);
 

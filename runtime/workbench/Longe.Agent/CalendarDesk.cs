@@ -409,7 +409,7 @@ public sealed partial class AgentDesk
 
             // R-67. Track the journal like other app reads until the next model request.
             var reader = job.BundledReadApps.FirstOrDefault(p =>
-                p.AppIdentity.StartsWith("ai.longe.calendar@", StringComparison.Ordinal));
+                p.AppIdentity.StartsWith("ai.longe.rili@", StringComparison.Ordinal));
             var resources = binding.ExternalResources;
             if (reader == null || resources == null || !job.CalendarJournalToolEnabled)
                 return Refuse("REVOKED", "日历日志读取权限已关闭。");

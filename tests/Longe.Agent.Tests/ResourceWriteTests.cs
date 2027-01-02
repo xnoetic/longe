@@ -44,7 +44,7 @@ public sealed class ResourceWriteTests : IDisposable
     private sealed class MockWriteBridge : IExternalResourceBridge
     {
         public string AppKey { get; set; } = new('a', 64);
-        public string AppIdentity { get; set; } = "ai.longe.shiye@" + new string('b', 64);
+        public string AppIdentity { get; set; } = "ai.longe.biji@" + new string('b', 64);
         public string AppName { get; set; } = "拾页笔记";
         public long Generation { get; set; } = 1;
         public string ConsentDigest { get; set; } = new('c', 64);

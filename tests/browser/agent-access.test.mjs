@@ -119,7 +119,7 @@ test('D-130 / Agent 权限 flow-ribbon panel and Whiteboard local-only lock in r
   await panel.getByText('Agent 权限').waitFor()
 
   // Select 白板 read entry and verify 白板 1 is listed as 本机 (secret) synced from Whiteboard!
-  const wbRow = panel.locator('.aaRow[data-entry-id="ai.longe.whiteboard:longe.resource.read@1"]')
+  const wbRow = panel.locator('.aaRow[data-entry-id="ai.longe.baiban:longe.resource.read@1"]')
   await wbRow.waitFor({ state: 'visible' })
   await wbRow.click()
   await panel.locator('.aaDetailCol h3').filter({ hasText: 'Longe Agent 可读取 白板' }).waitFor()
