@@ -26,6 +26,7 @@
 ### 思维白板
 
 - [378-whiteboard-lost-boards.md](378-whiteboard-lost-boards.md) — 长白板读不回来，示例随后盖掉了它（PR #378）
+- [391-whiteboard-table-editing.md](391-whiteboard-table-editing.md) — 编辑中删列后，白板已经存成两列，画面还留着三列（PR #391）
 
 ### 案头
 
@@ -33,6 +34,8 @@
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）
 
 ### Host / Terminal
+
+- [331-account-choice.md](331-account-choice.md) — 退出后再次登录可能选回原账户
 
 - [001-terminal-dispose-lock-deadlock.md](001-terminal-dispose-lock-deadlock.md) — `TerminalHub` 与核心宿主组件在持锁状态下同步进入异步释放并等待 `ContinueWith` 自旋死锁（PR #193）
 - [014-otty-zsh-keymap.md](014-otty-zsh-keymap.md) — 终端验收继承 vi 键位，Esc 后的尺寸查询只输入了 `ze`（S-45）

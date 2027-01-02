@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Longe.Whiteboard.Worker;
 
 /// <summary>One thing on a board as text. The first line of the body says what it is and what it is called.</summary>
-internal sealed record BoardItem(string Id, bool Section, bool Inside, string Title, string Body);
+internal sealed record BoardItem(string Id, bool Section, bool Inside, string Title, string Body, int? SectionTextLength = null);
 
 /// <summary>Whiteboard R-10, R-11. Turns a board into sentences: for the Agent, and for the copy a person can read.</summary>
 internal static partial class BoardText
@@ -55,8 +55,9 @@ internal static partial class BoardText
             var body = new StringBuilder("分区：").AppendLine(section.Name);
             Paragraph(body, Rest(section));
             Paragraph(body, Text(section.Data, "note"));
+            var sectionTextLength = body.Length;
             if (inside.Count > 0) Paragraph(body, "里面有：\n" + string.Join('\n', inside.Select(card => $"- {Label(card)}：{card.Name}")));
-            items.Add(new(section.Id, true, false, section.Name, body.ToString().TrimEnd()));
+            items.Add(new(section.Id, true, false, section.Name, body.ToString().TrimEnd(), inside.Count > 0 ? sectionTextLength : null));
             items.AddRange(inside.Select(Item));
         }
         items.AddRange(InTreeOrder(cards.Where(card => home[card.Id] == null).ToList()).Select(Item));
@@ -77,9 +78,9 @@ internal static partial class BoardText
                 loose = true;
                 text.AppendLine().AppendLine("## 不在分区里的");
             }
-            var rest = item.Body.IndexOf('\n') is var end and >= 0 ? item.Body[(end + 1)..].Trim() : "";
-            // The list of what is inside only repeats the headings that follow.
-            if (item.Section && rest.LastIndexOf("里面有：\n", StringComparison.Ordinal) is var list and >= 0) rest = rest[..list].TrimEnd();
+            // R-11. Omit only the list we generated, even when the note itself contains its heading.
+            var body = item.SectionTextLength is int length ? item.Body[..length] : item.Body;
+            var rest = body.IndexOf('\n') is var end and >= 0 ? body[(end + 1)..].Trim() : "";
             text.AppendLine().Append(item.Section || !sections ? "## " : "### ").AppendLine(item.Title);
             if (rest.Length > 0) text.AppendLine().AppendLine(rest);
         }
