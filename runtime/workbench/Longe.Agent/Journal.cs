@@ -254,14 +254,35 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
 
     internal bool Exists(string id)=>!committingDeletions.Contains(id) && LocalPathProbe.InspectKind(FileAt(id))!=null;
 
-    // D-113, R-12 (#303). Phase 1: write durable same-directory <id>.deleting marker and register reservation.
-    internal SessionDeletionReservation ReserveDeletion(string id)
+    // D-113 / R-12. Both the caller and the final check under the writer lease use the
+    // same persisted facts. Only the trusted desk also knows about in-memory jobs.
+    internal static void RequireDeletable(Conversation session,bool storagePaused,
+        bool liveBusy=false,bool livePending=false)
+    {
+        var outcome=SessionDeletionCore.DecideReserve(SessionDeletionLife.Present,
+            new SessionDeletionReserveRequest(
+                TrustedEntry:true,
+                Archived:session.Archived,
+                StoragePaused:storagePaused,
+                Busy:session.Busy || liveBusy,
+                HasUnresolvedOp:session.Document?.State is OperationState.Issuing or OperationState.Unknown ||
+                    session.UnresolvedFor(null).Length>0,
+                HasPendingDecision:livePending || session.Phase==JobState.Waiting ||
+                    session.Document?.State is OperationState.Review or OperationState.Approved or OperationState.Prepared));
+        if (SessionDeletionCore.ErrorCodeFor(outcome) is { } code) throw new DeskError(code);
+    }
+
+    // D-113, R-12 (#303). Phase 1: bind the durable marker to the exact history checked by the caller.
+    internal SessionDeletionReservation ReserveDeletion(string id,string? expectedHead=null)
     {
         Own();
         Wire.RequireId(id);
         if (storage?.AllowsChange==false) throw new DeskError(StorageRules.Code);
         if (IsDeletionReserved(id)) throw new DeskError("DELETING");
-        if (LocalPathProbe.InspectKind(FileAt(id))==null) throw new DeskError("NO_SESSION");
+        var session=Read(id);
+        if (expectedHead!=null && session.Head!=expectedHead) throw new DeskError("STALE");
+        if (session.ReadOnly) throw new DeskError("READ_ONLY");
+        RequireDeletable(session,storage?.AllowsChange==false);
         var marker=DeletingAt(id);
         try
         {
@@ -413,6 +434,20 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         Append(session,new Note("created",Model:tutorial ? "practice" : "",
             Workspace:project?.Workspace,Project:project?.Project,
             Incognito:incognito ? true : null));
+        return session;
+    }
+
+    internal bool Occupied(string id)=>LocalPathProbe.InspectKind(FileAt(id))!=null || LocalPathProbe.InspectKind(HeadAt(id))!=null;
+
+    // CR-33. A Lead's child is always new. It never adopts a conversation that is already there.
+    internal Conversation CreateChild(string id,string? workspace,string? project,bool incognito)
+    {
+        Own();
+        Wire.RequireId(id);
+        RequireWritableFor(id,SessionDeletionConcurrentOp.Create);
+        if (Occupied(id)) throw new DeskError("CONFLICT");
+        var session=new Conversation(id);
+        Append(session,new Note("created",Model:"",Workspace:workspace,Project:project,Incognito:incognito ? true : null));
         return session;
     }
 

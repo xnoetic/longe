@@ -14,6 +14,18 @@
 
 ## 按模块索引
 
+### 日历
+
+- [446-calendar-vibe-half-day-history.md](446-calendar-vibe-half-day-history.md) — 当天的半天数据次日被当成完整历史，次日再更新的 PR 丢失历史提交，部分失败被缓存（PR #446）
+
+### Workbench / Web
+
+- [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
+
+### Host / Windows
+
+- [316-window-layout.md](316-window-layout.md) — 主窗正常关闭后缺少会话布局引用（PR #316）
+
 ### 拾页笔记
 
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
@@ -32,6 +44,7 @@
 
 ### 案头
 
+- [421-surface-copy-edits.md](421-surface-copy-edits.md) — 留着的界面丢掉没保存的改动，白板卡片存进校验不认的值（PR #421）
 - [008-desk-style-popover-dismiss.md](008-desk-style-popover-dismiss.md) — 切换案头样式后点击应用页面或调色盘按钮无法关闭样式弹窗
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）
 
@@ -44,6 +57,7 @@
 
 ### Host / Browser
 
+- [385-split-layout.md](385-split-layout.md) — 缩窄窗口后项目栏遮住主区，超宽屏调到尽头又回跳（PR #385）
 - [034-note-save-pointer.md](034-note-save-pointer.md) — 多页面验收在随记收到首次点击前就开始等待保存回执（A-34 至 A-36）
 
 ### Host / Lifecycle
@@ -66,8 +80,8 @@
 
 ### Workbench / Agent
 
+- [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
 - [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
-
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）

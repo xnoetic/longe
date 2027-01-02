@@ -1,9 +1,13 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Longe.Agent;
 
 // Collaboration CR-7..CR-11 · D-23 · D-70 §2 · D-105 · #67.
 // Mirrors Formal.CharterGate 1-to-1. Deterministic gate: error or timeout ALWAYS denies.
+internal sealed class CharterRoleJson() : JsonStringEnumConverter<CharterRole>(JsonNamingPolicy.CamelCase, false);
+
+[JsonConverter(typeof(CharterRoleJson))]
 internal enum CharterRole
 {
     Executor,

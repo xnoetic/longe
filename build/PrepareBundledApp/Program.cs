@@ -87,7 +87,7 @@ async Task CalendarAsync()
     const string file = "apps/calendar-catalog.json", archive = "apps/calendar-program.zip";
     const string project = "runtime/app-worker/Longe.Calendar.Worker/Longe.Calendar.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Calendar.Worker.dll"];
-    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","controls.js","calendar.js"],
+    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","controls.js","vibe.js","calendar.js"],
         file,archive,"apps/retired-calendar-identities.json",project,wanted);
 }
 
@@ -98,8 +98,9 @@ async Task WhiteboardAsync()
     const string project = "runtime/app-worker/Longe.Whiteboard.Worker/Longe.Whiteboard.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Whiteboard.Worker.dll"];
     await WorkerBundledAsync("whiteboard","apps/whiteboard",["whiteboard.css","dom.js","markdown.js","board.js","office.js","store.js",
-        "cards.js","canvas.js","panels.js","whiteboard.js"],
-        file,archive,"apps/retired-whiteboard-identities.json",project,wanted);
+        "surface.js","cards.js","canvas.js","panels.js","whiteboard.js"],
+        file,archive,"apps/retired-whiteboard-identities.json",project,wanted,
+        [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
 }
 
 static string WrapFragmentSanitizer(string esmSource)

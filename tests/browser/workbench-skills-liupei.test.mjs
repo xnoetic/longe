@@ -511,7 +511,7 @@ test('S-2 / A-5 A-6 A-7 A-9 A-10 A-20 / library skills cross a live wiring witho
   await answers.nth(2).waitFor()
   assert.ok(model.bodies.some(b=>instructions(b).includes('每节只写四句')))
   await desk.locator('#record .skillNote').filter({hasText:'技能库 · 写周报 1.1'}).waitFor()
-  await management.locator('#openApps').click()
+  await management.locator('#barBrand').click()
   const manageLibrary=row(management,'技能库')
   const modal=management.locator('#modal')
   const draft='草稿不丢 📝  本周继续'
