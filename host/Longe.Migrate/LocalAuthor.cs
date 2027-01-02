@@ -1,19 +1,16 @@
 using Longe.Core;
 using Longe.PluginArtifacts;
 
-// S-9, R-24. The debug build's lg pack: the same local development key and the same decision as
-// packing in the management UI, and only while developer mode is on. It never opens the mode.
+// S-9, R-24. lg pack shares the debug profile’s signing key and admission checks.
 internal static class LocalAuthor
 {
     public static async Task PackAsync(string home, string directory, string destination)
     {
         if (OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(directory) || !Path.IsPathFullyQualified(destination))
             throw new InvalidOperationException();
-        var mode = DeveloperModeRecord.Read(home);
-        // A-53. With the mode off there is no packing; the detail says why for lg.
-        if (!mode.On) throw new HostError("DENIED",403,new { developerMode = false });
+        DevelopmentProfile.ValidateMarker(home);
         var snapshot = await PluginArtifactArchive.ReadDirectoryAsync(directory);
-        var hostFacts = new HostFacts(true,Admission.Registered,Admission.Registry)
+        var hostFacts = HostFacts.Current with
         {
             LoopbackOrigins = AppNetworkLoopbackStore.Read(home)
         };

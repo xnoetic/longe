@@ -53,8 +53,6 @@ public sealed partial class CenterScenarios
         await host.Runtime.DisposeAsync();
     }
 
-    private void Mode(bool on) => DevelopmentProfile.Store(home,DeveloperModeRecord.File,new DeveloperModeRecord(on,[]));
-
     // R-11, D-69. A page may unpack to 1 MiB, but the archive that carries it stays within 512 KiB.
     [Fact]
     public void R11_PageAndArchiveHaveSeparateLimits()
@@ -71,7 +69,7 @@ public sealed partial class CenterScenarios
     }
 
     [Fact]
-    public async Task A40_UnsupportedDeclarationsAreListedInOrderWhateverTheModeOrOtherFaults()
+    public async Task A40_UnsupportedDeclarationsAreListedInOrderForBothPublishers()
     {
         using var publisher = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var cases = new (SignedBundle Package, string[] Expected)[]
@@ -84,7 +82,7 @@ public sealed partial class CenterScenarios
                 ["assembly","blueprintTemplates"]),
             (Raw("""{"packageId":"test.four","entry":"four.dll","patches":[],"name":7}""","four.dll"),["patches","assembly"])
         };
-        // Developer mode on: signed by this profile's development key.
+        // R-22. Signed by this profile's key.
         var (runtime,center) = await Open();
         foreach (var (package,expected) in cases)
         {
@@ -99,8 +97,7 @@ public sealed partial class CenterScenarios
         Assert.Empty(Written());
         await Close((runtime,center));
 
-        // Developer mode off: the same packages from a trusted publisher in the bundled catalogue.
-        Mode(false);
+        // The same packages from a trusted publisher in the bundled catalogue.
         var bundled = cases.Select(c => Raw(c.Package.Manifest,
             JsonDocument.Parse(c.Package.Manifest).RootElement.GetProperty("entry").GetString()!,publisher)).ToArray();
         var provider = new ExampleProvider
@@ -303,21 +300,22 @@ public sealed partial class CenterScenarios
     }
 
     [Fact]
-    public async Task A54_LocallySignedAppsFromAnEarlierDebugBuildWaitForDeveloperMode()
+    public async Task A54_OldLocalManifestNeedsRepairWithoutAChangeOfPublisher()
     {
         var notes = Seed("notes","第一章",disabled:false);
-        Mode(false);
+        var tasks = Seed("tasks","提醒",disabled:false);
         var (runtime,center) = await Open();
-        var state = App(center,notes).Installation;
-        Assert.Equal(("repair","BAD_SIGNATURE"),(state.State,state.Diagnostic));
-        // Not even a new-form package is trusted while the mode is closed, and nothing hints at the mode.
-        Assert.Equal("BAD_SIGNATURE",Refused(() => center.Inspect(Make("notes","1.0.1"))).Code);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,true));
-        var restore = Choose(center,Make("notes","1.0.1"));
-        Assert.Equal(Fp(author),center.Inspect(Make("notes","1.0.2")).Fingerprint);
-        await center.ApplyAsync(restore);
-        Assert.Equal(("active",2L),(App(center,notes).Installation.State,App(center,notes).Installation.Generation!.Value));
-        Assert.Equal("第一章",center.Export(notes).Text);
+        foreach (var (key,id,content) in new[] { (notes,"notes","第一章"), (tasks,"tasks","提醒") })
+        {
+            var state = App(center,key).Installation;
+            Assert.Equal(("repair","OUTDATED_MANIFEST"),(state.State,state.Diagnostic));
+            var restore = Choose(center,Make(id,"1.0.1"));
+            Assert.Equal((key,"restore"),(restore.Key,restore.Change.Action));
+            await center.ApplyAsync(restore);
+            var active = App(center,key).Installation;
+            Assert.Equal(("active",2L,Fp(author)),(active.State,active.Generation!.Value,active.Fingerprint));
+            Assert.Equal(content,center.Export(key).Text);
+        }
         await Close((runtime,center));
     }
 
@@ -338,7 +336,6 @@ public sealed partial class CenterScenarios
         var other = home + "-fresh";
         DevelopmentProfile.InitializeHost(other);
         File.WriteAllBytes(Path.Combine(other,VerifiedPackage.TrustFile),author.ExportSubjectPublicKeyInfo());
-        DevelopmentProfile.Store(other,DeveloperModeRecord.File,new DeveloperModeRecord(true,[]));
         try
         {
             await using var engine = new HostRuntime();
@@ -418,140 +415,122 @@ public sealed partial class CenterScenarios
         await Close((runtime,center));
     }
 
-    [Fact]
-    public async Task A50_SameVersionReinstallOnlyInDeveloperMode()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A50_SameVersionReplacementRequiresNewContentAndReadiness(bool bundled)
     {
         using var publisher = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var first = Make("diary","0.1.0");
-        var (runtime,center) = await Open();
-        var install = Choose(center,first);
-        await center.ApplyAsync(install);
-        var page = await center.OpenAsync(install.Key);
-        var rebuilt = Make("diary","0.1.0",html:"<!doctype html><html><body>diary 2</body></html>");
+        var signer = bundled ? publisher : author;
+        var first = Make("diary","1.0.0",other:signer);
+        var rebuilt = Make("diary","1.0.0",other:signer,html:"<!doctype html><html><body>diary 2</body></html>");
+        var lower = Make("diary","0.9.0",other:signer);
+        var provider = bundled ? new ExampleProvider
+        {
+            Included = new[] { first,rebuilt,lower }.Select(b =>
+                new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",b)).ToArray()
+        } : null;
+        var (runtime,center) = await Open(provider);
+        var key = await Install(center,first);
+        var page = await center.OpenAsync(key);
+        await center.CallAsync(new AppCall(key,page.Generation,page.Token,"data.write",new DraftEdit("第一章",0,page.Generation)));
+        Assert.Equal("VERSION_CONFLICT",Refused(() => center.Inspect(first)).Code);
+        Assert.Equal("VERSION_CONFLICT",Refused(() => center.Inspect(lower)).Code);
+        var before = App(center,key).Installation;
         var replace = Choose(center,rebuilt);
-        Assert.Equal("replace",replace.Change.Action);
+        Assert.Equal((key,"replace"),(replace.Key,replace.Change.Action));
+        var failed = replace with { Trial=new TrialResult(replace.Trial!.Stamp,false) };
+        Assert.Equal("NOT_READY",(await center.ApplyAsync(failed)).Code);
+        var stayed = App(center,key).Installation;
+        Assert.Equal((before.Digest,before.Generation),(stayed.Digest,stayed.Generation));
+        Assert.Equal(page.Token,(await center.OpenAsync(key)).Token);
+        replace = Choose(center,rebuilt);
         var receipt = await center.ApplyAsync(replace);
         Assert.Equal(("replace","applied",2L),(receipt.Action,receipt.Phase,receipt.Generation));
         Assert.Equal(replace.Change.Digest,receipt.Digest);
-        // The old page lost its permission; the same content again is not another package.
-        await Assert.ThrowsAsync<HostError>(() => center.CallAsync(new AppCall(page.Key,page.Generation,page.Token,"data.read")));
-        Assert.Equal("VERSION_CONFLICT",Refused(() => center.Inspect(rebuilt)).Code);
+        Assert.Equal("第一章",center.Export(key).Text);
+        await Assert.ThrowsAsync<HostError>(() => center.CallAsync(new AppCall(key,page.Generation,page.Token,"data.read")));
         await Close((runtime,center));
+    }
 
-        // A trusted publisher's formal-only package: same version refused while the mode is closed,
-        // reinstalled while it is open, and closing the mode leaves it enabled.
-        var v1 = Make("weekly","1.0.0",other:publisher);
-        var v1b = Make("weekly","1.0.0",other:publisher,html:"<!doctype html><html><body>weekly 2</body></html>");
-        var provider = new ExampleProvider
-        {
-            Included = [new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",v1),
-                new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",v1b)]
-        };
-        Mode(false);
-        (runtime,center) = await Open(provider);
-        var weekly = Choose(center,v1);
-        await center.ApplyAsync(weekly);
-        Assert.Equal("VERSION_CONFLICT",Refused(() => center.Inspect(v1b)).Code);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,true));
-        await center.ApplyAsync(Choose(center,v1b));
-        Assert.DoesNotContain(center.DeveloperState().Relying,a => a.Key == weekly.Key);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
-        Assert.Equal("active",App(center,weekly.Key).Installation.State);
+    // R-22. The local profile trusts only its own key, not one from a different installation.
+    [Fact]
+    public async Task A50_UnknownSignerRemainsUntrusted()
+    {
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var (runtime,center) = await Open();
+        Assert.Equal("BAD_SIGNATURE",Refused(() => center.Inspect(Make("diary",other:other))).Code);
+        Assert.Empty(Written());
         await Close((runtime,center));
     }
 
     [Fact]
-    public async Task A51_ExperimentalInterfacesOnlyWhenRegisteredAndInDeveloperMode()
+    public async Task A51_ExperimentalInterfacesOnlyWhenRegistered()
     {
         using var publisher = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var trial = Make("trial",experimental:["longe.test.preview"],other:publisher);
         var unregistered = Make("trial",experimental:["longe.test.unknown"],other:publisher);
+        var formal = Make("trial","1.0.1",other:publisher);
         var provider = new ExampleProvider
         {
             Included = [new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",trial),
-                new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",unregistered)]
+                new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",unregistered),
+                new BundledPackage(publisher.ExportSubjectPublicKeyInfo(),"受信发布者",formal)]
         };
-        Mode(false);
         var (runtime,center) = await Open(provider,["longe.test.preview"]);
-        Assert.Equal("UNSUPPORTED_PERMISSION",Refused(() => center.Inspect(trial)).Code);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,true));
         Assert.Equal("UNSUPPORTED_PERMISSION",Refused(() => center.Inspect(unregistered)).Code);
         var preview = center.Inspect(trial);
         Assert.Equal(new[] { "longe.test.preview" },preview.Experimental!);
         var choice = Choose(center,trial);
         await center.ApplyAsync(choice);
-        Assert.True(App(center,choice.Key).Developer);
+        var page = await center.OpenAsync(choice.Key);
+        await center.CallAsync(new AppCall(page.Key,page.Generation,page.Token,"data.write",new DraftEdit("草稿",0,page.Generation)));
         await Close((runtime,center));
 
         // R-25. The interface is published or withdrawn: the next start moves the app to repair.
         (runtime,center) = await Open(provider,[]);
         var state = App(center,choice.Key).Installation;
         Assert.Equal(("repair","UNSUPPORTED_PERMISSION"),(state.State,state.Diagnostic));
+        var restore = Choose(center,formal);
+        Assert.Equal("restore",restore.Change.Action);
+        Assert.Equal("applied",(await center.ApplyAsync(restore)).Phase);
+        Assert.Equal("草稿",center.Export(choice.Key).Text);
         await Close((runtime,center));
     }
 
+    // R-1, R-22, A-52. Existing per-app records own the state, even after a legacy batch disable.
     [Fact]
-    public async Task A49_A52_DeveloperModeSwitchClosesWhatReliesOnIt()
+    public async Task A52_OnlyTheExplicitlyEnabledApplicationIsRestoredAfterUpgrade()
     {
-        Mode(false);
+        KeepKey();
         var (runtime,center) = await Open();
-        Assert.False(center.DeveloperState().Enabled);
-        Assert.Equal("BAD_SIGNATURE",Refused(() => center.Inspect(Make("diary"))).Code);
-        await Assert.ThrowsAsync<HostError>(() => center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,false)));
-        Assert.False(center.DeveloperState().Enabled);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,true));
+        var diary = await Install(center,Make("diary"));
+        var notes = await Install(center,Make("notes"));
+        var active = await Install(center,Make("weekly"));
+        var page = await center.OpenAsync(diary);
+        await center.CallAsync(new AppCall(diary,page.Generation,page.Token,"data.write",new DraftEdit("保留",0,page.Generation)));
+        foreach (var key in new[] {diary,notes}) await center.ApplyAsync(Request(center,key,"disable"));
+        var before = center.State().Applications.ToDictionary(a => a.Key,a => a.Installation);
         await Close((runtime,center));
-
-        (runtime,center) = await Open();
-        Assert.True(center.DeveloperState().Enabled);
-        var diary = Choose(center,Make("diary"));
-        await center.ApplyAsync(diary);
-        var notes = Choose(center,Make("notes"));
-        await center.ApplyAsync(notes);
-        Assert.Equal(new[] { diary.Key,notes.Key }.Order(StringComparer.Ordinal),
-            center.DeveloperState().Relying.Select(a => a.Key).Order(StringComparer.Ordinal));
-        var page = await center.OpenAsync(diary.Key);
-        var generations = center.State().Applications.ToDictionary(a => a.Key,a => a.Installation.Generation);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
-        foreach (var key in new[] { diary.Key,notes.Key })
-        {
-            var state = App(center,key).Installation;
-            Assert.Equal(("disabled","disable"),(state.State,state.Latest!.Action));
-            Assert.Equal(generations[key],state.Generation);
-        }
-        await Assert.ThrowsAsync<HostError>(() => center.CallAsync(new AppCall(page.Key,page.Generation,page.Token,"data.read")));
-        Assert.NotNull(center.Export(diary.Key));
-        await Close((runtime,center));
-
-        // Restarts and reopening the mode never enable them; enabling is refused while closed.
+        File.WriteAllText(Path.Combine(home,"developer-mode.json"),"""{"enabled":false,"closing":[]}""");
         for (var start = 0; start < 2; start++)
         {
             (runtime,center) = await Open();
-            Assert.Equal("disabled",App(center,diary.Key).Installation.State);
-            Assert.Equal("BAD_SIGNATURE",Assert.Single(App(center,diary.Key).Installation.Actions,a => a.Action == "enable").Code);
-            await Close((runtime,center));
+            foreach (var (key,was) in before)
+            {
+                var now = App(center,key).Installation;
+                Assert.Equal((was.State,was.Generation,was.Revision,was.Latest),(now.State,now.Generation,now.Revision,now.Latest));
+            }
+            Assert.Equal("保留",center.Export(diary).Text);
+            await Assert.ThrowsAsync<HostError>(() => center.CallAsync(new AppCall(diary,page.Generation,page.Token,"data.read")));
+            if (start == 0) await Close((runtime,center));
         }
-        (runtime,center) = await Open();
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,true));
-        Assert.Equal("disabled",App(center,diary.Key).Installation.State);
-        await center.ApplyAsync(Request(center,diary.Key,"enable"));
-        Assert.Equal(("active",2L),(App(center,diary.Key).Installation.State,App(center,diary.Key).Installation.Generation!.Value));
-        await Close((runtime,center));
-    }
-
-    [Fact]
-    public async Task A52_AnInterruptedCloseFinishesAtTheNextStart()
-    {
-        var (runtime,center) = await Open();
-        var diary = Choose(center,Make("diary"));
-        await center.ApplyAsync(diary);
-        await Close((runtime,center));
-        // The journal was written and the process stopped before the application was disabled.
-        DevelopmentProfile.Store(home,DeveloperModeRecord.File,new DeveloperModeRecord(true,[diary.Key]));
-        (runtime,center) = await Open();
-        Assert.False(center.DeveloperState().Enabled);
-        var state = App(center,diary.Key).Installation;
-        Assert.Equal(("disabled","disable","user"),(state.State,state.Latest!.Action,state.Latest.Actor));
+        await center.ApplyAsync(Request(center,diary,"enable"));
+        Assert.Equal(("active",2L),(App(center,diary).Installation.State,App(center,diary).Installation.Generation!.Value));
+        Assert.Equal(("disabled",1L),(App(center,notes).Installation.State,App(center,notes).Installation.Generation!.Value));
+        Assert.Equal(("active",1L),(App(center,active).Installation.State,App(center,active).Installation.Generation!.Value));
+        var packed = await center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes")));
+        Assert.Equal(Fp(author),packed.Preview.Fingerprint);
         await Close((runtime,center));
     }
 
@@ -569,11 +548,9 @@ public sealed partial class CenterScenarios
                 File.WriteAllText(Path.Combine(source,PluginArtifactArchive.ManifestPath),manifest);
                 File.WriteAllText(Path.Combine(source,"diary.html"),html);
             }
-            Mode(false);
             var (runtime,center) = await Open();
-            Folder(Manifest("diary"));
-            Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.PackAsync(new PackRequest(source)))).Code);
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true,true));
+            Assert.True(center.PackState().Available);
+            Assert.Null(center.PackState().Fingerprint);
             foreach (var (manifest,code) in new[]
             {
                 (Manifest("diary",""","api":1"""),"OUTDATED_MANIFEST"),
@@ -587,6 +564,9 @@ public sealed partial class CenterScenarios
                 Assert.False(File.Exists(Path.Combine(home,LocalKey.PrivateFile)));
             }
             Folder(Manifest("diary"));
+            var folder = await PluginArtifactArchive.ReadDirectoryAsync(source);
+            Assert.Equal("DENIED",Refused(() => LocalKey.Pack(home,folder,HostFacts.Current,owner:false)).Code);
+            Assert.False(File.Exists(Path.Combine(home,LocalKey.PrivateFile)));
             var packed = await center.PackAsync(new PackRequest(source));
             Assert.Equal((VerifiedPackage.LocalPublisher,"install",Signer.Local),
                 (packed.Preview.Publisher,packed.Preview.Action,packed.Preview.Signer));
@@ -597,13 +577,69 @@ public sealed partial class CenterScenarios
             Assert.Equal(fingerprint,(await center.PackAsync(new PackRequest(source))).Preview.Fingerprint);
             // lg pack in the debug build: the same key and decision.
             var lg = LocalKey.Pack(home,await PluginArtifactArchive.ReadDirectoryAsync(source),
-                new HostFacts(true,Admission.Registered,Admission.Registry),owner:true);
+                HostFacts.Current,owner:true);
             Assert.Equal(fingerprint,center.Inspect(lg).Fingerprint);
-            // Closing the mode keeps the key.
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
-            Assert.Equal(fingerprint,LocalKey.Fingerprint(home));
+            Assert.Equal(fingerprint,center.PackState().Fingerprint);
+            // A-53. The two profiles live side by side, with independent publishers and leases.
+            var production = Path.Combine(home,"other-profile");
+            ProductionProfile.InitializeIfAbsentForHome(production);
+            using var lease = ProductionProfile.Acquire(production);
+            var prod = LocalKey.Pack(production,folder,HostFacts.Current,owner:true);
+            Assert.NotNull(LocalKey.Fingerprint(production));
+            Assert.NotEqual(fingerprint,LocalKey.Fingerprint(production));
+            Assert.Equal("BAD_SIGNATURE",Refused(() => center.Inspect(prod)).Code);
             await Close((runtime,center));
         }
         finally { Directory.Delete(source,true); }
+    }
+
+    // A-53, R-24, R-61. Validate the actual profile at signing time. Do not fall back to the
+    // other format or silently initialize a new identity when the profile isn't usable.
+    [Theory]
+    [InlineData(false,"mixed")]
+    [InlineData(true,"mixed")]
+    [InlineData(false,"missing")]
+    [InlineData(true,"missing")]
+    [InlineData(false,"invalid")]
+    [InlineData(true,"invalid")]
+    [InlineData(false,"public")]
+    [InlineData(true,"public")]
+    [InlineData(false,"readonly")]
+    [InlineData(true,"readonly")]
+    [InlineData(true,"future")]
+    public async Task A53_DoesNotSignWithAnInvalidProfile(bool production, string fault)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(home,"profile");
+        if (production) ProductionProfile.InitializeIfAbsentForHome(path);
+        else DevelopmentProfile.InitializeHost(path);
+        var folder = await PluginArtifactArchive.ReadDirectoryAsync(Path.Combine(Shelf,"notes"));
+        var marker = Path.Combine(path,production ? ProductionProfile.Marker : DevelopmentProfile.Marker);
+        var permissions = File.GetUnixFileMode(path);
+        try
+        {
+            switch (fault)
+            {
+                case "mixed":
+                    if (production) File.WriteAllText(Path.Combine(path,DevelopmentProfile.Marker),"longe-dev-v1\n");
+                    else ProductionProfile.WriteMarker(path,new(1,ProductionProfile.KindProduction));
+                    break;
+                case "missing": File.Delete(marker); break;
+                case "invalid": File.WriteAllText(marker,"{"); break;
+                case "future": ProductionProfile.WriteMarker(path,new(99,ProductionProfile.KindProduction)); break;
+                case "public": File.SetUnixFileMode(path,permissions | UnixFileMode.GroupRead); break;
+                case "readonly":
+                    // No key creation is necessary here. Even an existing key may not sign in a read-only profile.
+                    LocalKey.Pack(path,folder,HostFacts.Current,owner:true);
+                    File.SetUnixFileMode(path,permissions & ~UnixFileMode.UserWrite);
+                    break;
+                default: throw new ArgumentException(nameof(fault));
+            }
+            var before = LocalKey.Fingerprint(path);
+            Assert.Equal("UNAVAILABLE",Refused(() => LocalKey.Pack(path,folder,HostFacts.Current,owner:true)).Code);
+            Assert.Equal(before,LocalKey.Fingerprint(path));
+            Assert.Equal(fault == "readonly",File.Exists(Path.Combine(path,LocalKey.PrivateFile)));
+        }
+        finally { File.SetUnixFileMode(path,permissions); }
     }
 }

@@ -56,7 +56,7 @@ async function startM5(t) {
   })
   own.page = await own.context.newPage()
   await own.page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await own.page.locator('#developerBadge').waitFor()
+  await own.page.locator('#pack:not([hidden])').waitFor({state:'attached'})
   const seeded = run('./lg', 'data', 'seed', 'm5', '--write')
   t.after(() => rmSync(seeded.folder, { recursive: true, force: true }))
   own.file = name => seeded.packages.find(p => p.name === name).file

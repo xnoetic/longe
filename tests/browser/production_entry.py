@@ -1,4 +1,4 @@
-"""A-106. Open the actual production --apps entry without an existing profile."""
+"""A-106 and A-53. Exercise production management without and with a profile."""
 import json
 import re
 from pathlib import Path
@@ -35,4 +35,7 @@ def check_entry() -> None:
 
 
 if __name__ == "__main__":
+    from production_pack import check_pack
+
     check_entry()
+    check_pack()
