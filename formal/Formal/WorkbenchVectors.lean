@@ -143,6 +143,16 @@ def resumeCases : List String :=
         vec "resumeChat" name [("current", boolJson current), ("saved", strJson (saved.getD "")),
           ("live", strJson (live.getD ""))] (strJson (if resumeChat current saved live then "allow" else "deny"))
 
+def scopeCases : List String :=
+  bits.flatMap fun savedBundled =>
+    bits.flatMap fun liveBundled =>
+      bits.map fun sameApp =>
+        let name := String.intercalate "-" ([savedBundled, liveBundled, sameApp].map boolJson)
+        vec "chatScope" name
+          [("savedBundled", boolJson savedBundled), ("liveBundled", boolJson liveBundled),
+           ("sameApp", boolJson sameApp)]
+          (strJson (if chatScopeMatches savedBundled liveBundled sameApp then "allow" else "deny"))
+
 def destinationCases : List String :=
   let choices : List (List String) := [[], ["a"], ["b"], ["a","b"]]
   choices.flatMap fun saved =>
@@ -185,6 +195,6 @@ def ledgerVectorFile : VectorFile :=
 
 def vectorFile : VectorFile :=
   { fileName := "workbench-vectors.json"
-    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews ++ resumeCases ++ destinationCases ++ sourceCases }
+    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews ++ resumeCases ++ scopeCases ++ destinationCases ++ sourceCases }
 
 end Formal.Workbench

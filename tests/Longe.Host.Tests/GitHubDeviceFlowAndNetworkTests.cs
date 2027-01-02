@@ -589,6 +589,483 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         mock.EchoTokenIn304Header = false;
     }
 
+    // ---- R-45 / A-94 Bundled development-key rotation account consent carryover ----
+
+    private static string FingerprintOf(ECDsa key) => VerifiedPackage.Hash(key.ExportSubjectPublicKeyInfo());
+    private static string KeyOf(string identity) => VerifiedPackage.Hash(Encoding.UTF8.GetBytes(identity));
+    private static Stream JsonStream(object value) => new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(value, TestPackages.FixtureJson));
+
+    private SignedBundle MakeBundledWorkbench(ECDsa deskKey) => MakeApp("ai.longe.workbench", "工作台", "1.0.0", signer: deskKey);
+
+    private SignedBundle MakeBundledGitHub(
+        ECDsa key,
+        string version = "1.0.0",
+        string? clientId = null,
+        string[]? scopes = null,
+        string[]? paths = null,
+        string[]? methods = null)
+    {
+        var cid = clientId ?? WellKnownAccountProviders.OfficialGitHubClientId;
+        var sc = scopes ?? ["profile", "pull_requests:read", "issues:read"];
+        var pa = paths ?? ["/repos/", "/graphql"];
+        var me = methods ?? ["GET", "POST"];
+        return MakeApp(
+            WellKnownAccountProviders.OfficialGitHubPackageId,
+            "GitHub",
+            version,
+            network: [new NetworkDestination("github-api", WellKnownAccountProviders.GitHubApiOrigin, pa, me)],
+            accounts: [new AccountSlot("github", WellKnownAccountProviders.GitHubIssuer, cid, "github-api", WellKnownAccountProviders.GitHubApiOrigin, sc, pa, me)],
+            signer: key);
+    }
+
+    private static BuiltinServices MakeBundledServices(
+        string profileHome,
+        ECDsa deskKey,
+        SignedBundle deskBundle,
+        ECDsa appKey,
+        SignedBundle appBundle,
+        params string[] earlierIdentities) =>
+        new(
+            profileHome,
+            () => JsonStream(new
+            {
+                publicKey = deskKey.ExportSubjectPublicKeyInfo(),
+                bundle = deskBundle,
+                editor = "",
+                editorSignature = Array.Empty<byte>()
+            }),
+            supplies:
+            [
+                new(
+                    () => JsonStream(new { publicKey = appKey.ExportSubjectPublicKeyInfo(), bundle = appBundle }),
+                    null,
+                    () => JsonStream(earlierIdentities))
+            ]);
+
+    private static async Task<ApplicationCenter> StartBundledGitHubCenterAsync(
+        string profileHome,
+        HostRuntime runtime,
+        BuiltinServices services,
+        FakeVault vault,
+        FakeGitHubServer mock,
+        Action<string, string>? onAccountStateChanged = null)
+    {
+        mock.OverrideVerificationUri = "https://github.com/login/device";
+        var center = new ApplicationCenter(profileHome, runtime, services)
+        {
+            NetworkEgressPolicy = AppEgressPolicy.DirectOnly(),
+            AccountSecretEntryFactory = vault.Open,
+            AccountBrowserLauncher = new RecordingBrowser(),
+            DevOriginMap = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [WellKnownAccountProviders.GitHubIssuer] = mock.Origin,
+                [WellKnownAccountProviders.GitHubApiOrigin] = mock.Origin
+            },
+            AccountDeviceFlowPollIntervalOverride = TimeSpan.FromMilliseconds(15),
+            OnAccountStateChanged = onAccountStateChanged
+        };
+        await center.StartAsync();
+        await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(mock.Origin, true));
+        return center;
+    }
+
+    private static AccountLedgerRecord ReadLedgerFromDisk(string profileHome) =>
+        DevelopmentProfile.Load<AccountLedgerRecord>(profileHome, AccountLedgerRecord.File, 2 * 1024 * 1024);
+
+    [Fact]
+    public async Task A94_BundledGitHubKeyRotation_CarriesOverActiveAndDormantConsentsAndPrunesStale()
+    {
+        await using var mock = await FakeGitHubServer.StartAsync();
+        var vault = new FakeVault();
+        using var deskKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var ghKey1 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var ghKey2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var deskBundle = MakeBundledWorkbench(deskKey);
+        var ghBundle1 = MakeBundledGitHub(ghKey1);
+        var ghBundle2 = MakeBundledGitHub(ghKey2);
+        var ghId1 = WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey1);
+        var ghId2 = WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey2);
+        var ghAppKey1 = KeyOf(ghId1);
+        var ghAppKey2 = KeyOf(ghId2);
+
+        // Edition 1: install workbench + bundled GitHub (key1), sign in Account A (octocat) then Account B (hubot).
+        var services1 = MakeBundledServices(home, deskKey, deskBundle, ghKey1, ghBundle1);
+        await using (var rt1 = new HostRuntime())
+        {
+            await rt1.StartAsync();
+            await using var center1 = await StartBundledGitHubCenterAsync(home, rt1, services1, vault, mock);
+            await InstallAsync(center1, deskBundle);
+            var (k1, lease1) = await InstallAndOpenAsync(center1, ghBundle1);
+            Assert.Equal(ghAppKey1, k1);
+
+            // Account A
+            mock.UserId = 101;
+            mock.UserLogin = "octocat";
+            mock.ActiveAccessToken = "ghu_acct_a_1";
+            mock.EnqueueDevicePoll(200, """{"access_token":"ghu_acct_a_1","refresh_token":"ghr_acct_a","expires_in":28800,"token_type":"bearer"}""");
+            var startA = await center1.StartAccountConnectAsync(new AccountTargetRequest(k1, "github"));
+            Assert.Equal("completed", (await center1.WaitAccountLoginAsync(startA.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+
+            // Account B (becomes active; Account A becomes dormant)
+            mock.UserId = 202;
+            mock.UserLogin = "hubot";
+            mock.ActiveAccessToken = "ghu_acct_b_1";
+            mock.EnqueueDevicePoll(200, """{"access_token":"ghu_acct_b_1","refresh_token":"ghr_acct_b","expires_in":28800,"token_type":"bearer"}""");
+            var startB = await center1.StartAccountConnectAsync(new AccountTargetRequest(k1, "github", ChooseAccount: true));
+            Assert.Equal("completed", (await center1.WaitAccountLoginAsync(startB.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+
+            var statusBefore = center1.QueryAppAccountStatus(new AccountStatusRequest(k1, lease1.Generation, lease1.Token, "github"));
+            Assert.True(statusBefore.Available);
+            Assert.Equal("@hubot", statusBefore.DisplayName);
+        }
+
+        // Edition 2 (longe update): bundled GitHub rotated to key2 with ghId1 retired.
+        var services2 = MakeBundledServices(home, deskKey, deskBundle, ghKey2, ghBundle2, ghId1);
+        var stateChangedEvents = new List<(string Issuer, string ClientId)>();
+        await using (var rt2 = new HostRuntime())
+        {
+            await rt2.StartAsync();
+            await using var center2 = await StartBundledGitHubCenterAsync(home, rt2, services2, vault, mock,
+                (iss, cid) => stateChangedEvents.Add((iss, cid)));
+
+            // R-44 auto-install is scheduled for ghKey2, and StartAsync MUST NOT prematurely prune ghKey1's consents!
+            var bundledView = Assert.Single(center2.State().Bundled, b => b.Key == ghAppKey2);
+            Assert.True(bundledView.Prepare);
+            Assert.Equal(2, ReadLedgerFromDisk(home).Consents.Count(c => c.AppKey == ghAppKey1));
+
+            // R-44 installs ghKey2; R-45 immediately carries over consents for BOTH active & dormant accounts and prunes ghKey1.
+            var (k2, lease2) = await InstallAndOpenAsync(center2, ghBundle2);
+            Assert.Equal(ghAppKey2, k2);
+            Assert.Contains((WellKnownAccountProviders.GitHubIssuer, WellKnownAccountProviders.OfficialGitHubClientId), stateChangedEvents);
+
+            // Active account (@hubot) is immediately available without re-login or re-consent!
+            var statusAfter = center2.QueryAppAccountStatus(new AccountStatusRequest(k2, lease2.Generation, lease2.Token, "github"));
+            Assert.True(statusAfter.Available);
+            Assert.Equal("@hubot", statusAfter.DisplayName);
+            Assert.Contains("pull_requests:read", statusAfter.Scopes);
+
+            // Settings view reports Consented=true and both saved accounts intact.
+            var accounts = center2.AccountsState();
+            var group = Assert.Single(accounts.Groups, g => g.Issuer == WellKnownAccountProviders.GitHubIssuer);
+            Assert.True(group.SignedIn);
+            Assert.Equal("@hubot", group.DisplayName);
+            Assert.Equal(2, group.SavedAccounts.Length);
+            var appGrant = Assert.Single(group.Apps, a => a.AppKey == k2);
+            Assert.True(appGrant.Consented);
+
+            // Outbound GitHub API request succeeds transparently by refreshing hubot's master credential.
+            mock.ActiveAccessToken = "ghu_acct_b_2";
+            mock.EnqueueRefresh(200, """{"access_token":"ghu_acct_b_2","refresh_token":"ghr_acct_b_2","expires_in":28800,"token_type":"bearer"}""");
+            var resB = await center2.ProxyNetworkRequestAsync(new AppNetworkRequest(
+                k2, lease2.Generation, lease2.Token, "github-api", "/repos/x/y", Method: "GET", Account: "github"), CancellationToken.None);
+            Assert.Equal(200, resB.Status);
+
+            // On-disk ledger has zero leftover retired ghAppKey1 consents and exactly 2 consents on ghAppKey2.
+            var diskLedger = ReadLedgerFromDisk(home);
+            Assert.DoesNotContain(diskLedger.Consents, c => c.AppKey == ghAppKey1);
+            Assert.Equal(2, diskLedger.Consents.Count(c => c.AppKey == ghAppKey2));
+
+            // Switching to dormant Account A (@octocat) ALSO retains consent under ghAppKey2!
+            var dormantA = Assert.Single(group.SavedAccounts, a => a.DisplayName == "@octocat");
+            mock.ActiveAccessToken = "ghu_acct_a_2";
+            mock.EnqueueRefresh(200, """{"access_token":"ghu_acct_a_2","refresh_token":"ghr_acct_a_2","expires_in":28800,"token_type":"bearer"}""");
+            var switchRes = await center2.StartAccountConnectAsync(new AccountTargetRequest(k2, "github", SavedAccountId: dormantA.Id));
+            Assert.Equal("completed", switchRes.Phase);
+
+            var statusA = center2.QueryAppAccountStatus(new AccountStatusRequest(k2, lease2.Generation, lease2.Token, "github"));
+            Assert.True(statusA.Available);
+            Assert.Equal("@octocat", statusA.DisplayName);
+
+            // Revoking ghAppKey2 removes consent permanently — restarting must NEVER resurrect ghAppKey1's pruned consent.
+            center2.RevokeAppAccount(new AccountTargetRequest(k2, "github"));
+            Assert.False(center2.QueryAppAccountStatus(new AccountStatusRequest(k2, lease2.Generation, lease2.Token, "github")).Available);
+        }
+
+        // Restart Edition 2 after revoke: consent remains revoked.
+        await using (var rt3 = new HostRuntime())
+        {
+            await rt3.StartAsync();
+            await using var center3 = await StartBundledGitHubCenterAsync(home, rt3, services2, vault, mock);
+            var lease3 = await center3.OpenAsync(ghAppKey2);
+            Assert.False(center3.QueryAppAccountStatus(new AccountStatusRequest(ghAppKey2, lease3.Generation, lease3.Token, "github")).Available);
+        }
+    }
+
+    [Theory]
+    [InlineData("narrowed", true)]
+    [InlineData("widened_scope", false)]
+    [InlineData("widened_path", false)]
+    [InlineData("widened_method", false)]
+    [InlineData("changed_client_id", false)]
+    public async Task A94_BundledGitHubKeyRotation_ZeroWideningGuard(string mode, bool shouldCarryOver)
+    {
+        var profile = Path.Combine(Path.GetTempPath(), "longe-gh-r45-widen-" + Guid.NewGuid().ToString("N"));
+        DevelopmentProfile.InitializeHost(profile);
+        File.WriteAllBytes(Path.Combine(profile, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
+        try
+        {
+            await using var mock = await FakeGitHubServer.StartAsync();
+            var vault = new FakeVault();
+            using var deskKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var ghKey1 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var ghKey2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var deskBundle = MakeBundledWorkbench(deskKey);
+            var ghBundle1 = MakeBundledGitHub(ghKey1,
+                scopes: ["profile", "pull_requests:read", "issues:read"],
+                paths: ["/repos/", "/graphql"],
+                methods: ["GET"]);
+            var ghBundle2 = mode switch
+            {
+                "narrowed" => MakeBundledGitHub(ghKey2, scopes: ["profile", "pull_requests:read"], paths: ["/repos/"], methods: ["GET"]),
+                "widened_scope" => MakeBundledGitHub(ghKey2, scopes: ["profile", "pull_requests:read", "issues:write"], paths: ["/repos/", "/graphql"], methods: ["GET"]),
+                "widened_path" => MakeBundledGitHub(ghKey2, scopes: ["profile", "pull_requests:read"], paths: ["/repos/", "/search/"], methods: ["GET"]),
+                "widened_method" => MakeBundledGitHub(ghKey2, scopes: ["profile", "pull_requests:read"], paths: ["/repos/"], methods: ["GET", "POST"]),
+                _ => MakeBundledGitHub(ghKey2, clientId: "Iv23liOtherClientId", scopes: ["profile", "pull_requests:read"], paths: ["/repos/"], methods: ["GET"])
+            };
+            var ghId1 = WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey1);
+            var ghAppKey1 = KeyOf(ghId1);
+            var ghAppKey2 = KeyOf(WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey2));
+
+            await using (var rt1 = new HostRuntime())
+            {
+                await rt1.StartAsync();
+                await using var c1 = await StartBundledGitHubCenterAsync(profile, rt1, MakeBundledServices(profile, deskKey, deskBundle, ghKey1, ghBundle1), vault, mock);
+                await InstallAsync(c1, deskBundle);
+                var k1 = await InstallAsync(c1, ghBundle1);
+                mock.EnqueueDevicePoll(200, """{"access_token":"ghu_w_1","refresh_token":"ghr_w_1","expires_in":28800,"token_type":"bearer"}""");
+                var s1 = await c1.StartAccountConnectAsync(new AccountTargetRequest(k1, "github"));
+                Assert.Equal("completed", (await c1.WaitAccountLoginAsync(s1.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+            }
+
+            await using (var rt2 = new HostRuntime())
+            {
+                await rt2.StartAsync();
+                await using var c2 = await StartBundledGitHubCenterAsync(profile, rt2, MakeBundledServices(profile, deskKey, deskBundle, ghKey2, ghBundle2, ghId1), vault, mock);
+                var (k2, lease2) = await InstallAndOpenAsync(c2, ghBundle2);
+                Assert.Equal(ghAppKey2, k2);
+
+                var status = c2.QueryAppAccountStatus(new AccountStatusRequest(k2, lease2.Generation, lease2.Token, "github"));
+                Assert.Equal(shouldCarryOver, status.Available);
+                if (shouldCarryOver)
+                {
+                    Assert.Equal(["profile", "pull_requests:read"], status.Scopes);
+                }
+
+                // Stale retired consent is always pruned once ghAppKey2 is active.
+                var disk = ReadLedgerFromDisk(profile);
+                Assert.DoesNotContain(disk.Consents, c => c.AppKey == ghAppKey1);
+                Assert.Equal(shouldCarryOver ? 1 : 0, disk.Consents.Count(c => c.AppKey == ghAppKey2));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(profile)) Directory.Delete(profile, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("revoked")]
+    [InlineData("disabled")]
+    [InlineData("uninstalled")]
+    public async Task A94_BundledGitHubKeyRotation_StoppedOrRevokedPredecessorNeverCarriesOver(string action)
+    {
+        var profile = Path.Combine(Path.GetTempPath(), "longe-gh-r45-stop-" + Guid.NewGuid().ToString("N"));
+        DevelopmentProfile.InitializeHost(profile);
+        File.WriteAllBytes(Path.Combine(profile, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
+        try
+        {
+            await using var mock = await FakeGitHubServer.StartAsync();
+            var vault = new FakeVault();
+            using var deskKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var ghKey1 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var ghKey2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var deskBundle = MakeBundledWorkbench(deskKey);
+            var ghBundle1 = MakeBundledGitHub(ghKey1);
+            var ghBundle2 = MakeBundledGitHub(ghKey2);
+            var ghId1 = WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey1);
+            var ghAppKey1 = KeyOf(ghId1);
+            var ghAppKey2 = KeyOf(WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey2));
+
+            await using (var rt1 = new HostRuntime())
+            {
+                await rt1.StartAsync();
+                await using var c1 = await StartBundledGitHubCenterAsync(profile, rt1, MakeBundledServices(profile, deskKey, deskBundle, ghKey1, ghBundle1), vault, mock);
+                await InstallAsync(c1, deskBundle);
+                var k1 = await InstallAsync(c1, ghBundle1);
+                mock.EnqueueDevicePoll(200, """{"access_token":"ghu_s_1","refresh_token":"ghr_s_1","expires_in":28800,"token_type":"bearer"}""");
+                var s1 = await c1.StartAccountConnectAsync(new AccountTargetRequest(k1, "github"));
+                Assert.Equal("completed", (await c1.WaitAccountLoginAsync(s1.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+
+                if (action == "revoked")
+                {
+                    c1.RevokeAppAccount(new AccountTargetRequest(k1, "github"));
+                }
+                else
+                {
+                    var app = c1.State().Applications.Single(a => a.Key == k1);
+                    var target = action == "disabled" ? "disable" : "uninstall";
+                    var offer = app.Installation.Actions.Single(a => a.Allowed && a.Action == target);
+                    var rec = await c1.ApplyAsync(new Decision(k1,
+                        new Command(Guid.NewGuid().ToString("N"), target, app.Installation.Revision!.Value, app.Installation.Generation!.Value, offer.Digest)));
+                    Assert.Equal("applied", rec.Phase);
+                }
+            }
+
+            await using (var rt2 = new HostRuntime())
+            {
+                await rt2.StartAsync();
+                await using var c2 = await StartBundledGitHubCenterAsync(profile, rt2, MakeBundledServices(profile, deskKey, deskBundle, ghKey2, ghBundle2, ghId1), vault, mock);
+
+                if (action is "disabled" or "uninstalled")
+                    Assert.False(Assert.Single(c2.State().Bundled, b => b.Key == ghAppKey2).Prepare);
+
+                // Even after the owner manually installs ghBundle2, consent MUST NOT carry over.
+                var (k2, lease2) = await InstallAndOpenAsync(c2, ghBundle2);
+                Assert.False(c2.QueryAppAccountStatus(new AccountStatusRequest(k2, lease2.Generation, lease2.Token, "github")).Available);
+                Assert.DoesNotContain(ReadLedgerFromDisk(profile).Consents, c => c.AppKey == ghAppKey1 || c.AppKey == ghAppKey2);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(profile)) Directory.Delete(profile, true);
+        }
+    }
+
+    [Fact]
+    public async Task A94_BundledKeyRotation_FileInstalledSamePackageNeverCarriesOver_AndStartupHealsPreExistingUpgrade()
+    {
+        var profile = Path.Combine(Path.GetTempPath(), "longe-gh-r45-heal-" + Guid.NewGuid().ToString("N"));
+        DevelopmentProfile.InitializeHost(profile);
+        File.WriteAllBytes(Path.Combine(profile, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
+        try
+        {
+            await using var mock = await FakeGitHubServer.StartAsync();
+            var vault = new FakeVault();
+            using var deskKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var ghKey1 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var ghKey2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var deskBundle = MakeBundledWorkbench(deskKey);
+            var ghBundle1 = MakeBundledGitHub(ghKey1);
+            var ghBundle2 = MakeBundledGitHub(ghKey2);
+            var ghId1 = WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey1);
+            var ghId2 = WellKnownAccountProviders.OfficialGitHubPackageId + "@" + FingerprintOf(ghKey2);
+            var ghAppKey1 = KeyOf(ghId1);
+            var ghAppKey2 = KeyOf(ghId2);
+
+            // Part 1: Startup self-healing & stale consent pruning (simulating a profile upgraded BEFORE this fix).
+            await using (var rt1 = new HostRuntime())
+            {
+                await rt1.StartAsync();
+                await using var c1 = await StartBundledGitHubCenterAsync(profile, rt1, MakeBundledServices(profile, deskKey, deskBundle, ghKey1, ghBundle1), vault, mock);
+                await InstallAsync(c1, deskBundle);
+                var k1 = await InstallAsync(c1, ghBundle1);
+                mock.EnqueueDevicePoll(200, """{"access_token":"ghu_h_1","refresh_token":"ghr_h_1","expires_in":28800,"token_type":"bearer"}""");
+                var s1 = await c1.StartAccountConnectAsync(new AccountTargetRequest(k1, "github"));
+                Assert.Equal("completed", (await c1.WaitAccountLoginAsync(s1.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+            }
+
+            // Simulate pre-fix upgrade state: ghBundle2 installed while ghBundle1's consent was never migrated on disk.
+            var ledgerBeforeFix = ReadLedgerFromDisk(profile);
+            await using (var rtMid = new HostRuntime())
+            {
+                await rtMid.StartAsync();
+                await using var cMid = await StartBundledGitHubCenterAsync(profile, rtMid, MakeBundledServices(profile, deskKey, deskBundle, ghKey2, ghBundle2, ghId1), vault, mock);
+                await InstallAsync(cMid, ghBundle2);
+            }
+            // Restore the pre-fix ledger (only ghAppKey1 consent present, ghAppKey2 missing consent) and restart Host.
+            DevelopmentProfile.Store(profile, AccountLedgerRecord.File, ledgerBeforeFix);
+
+            await using (var rtHeal = new HostRuntime())
+            {
+                await rtHeal.StartAsync();
+                await using var cHeal = await StartBundledGitHubCenterAsync(profile, rtHeal, MakeBundledServices(profile, deskKey, deskBundle, ghKey2, ghBundle2, ghId1), vault, mock);
+                var lease2 = await cHeal.OpenAsync(ghAppKey2);
+                Assert.True(cHeal.QueryAppAccountStatus(new AccountStatusRequest(ghAppKey2, lease2.Generation, lease2.Token, "github")).Available);
+                var healed = ReadLedgerFromDisk(profile);
+                Assert.DoesNotContain(healed.Consents, c => c.AppKey == ghAppKey1);
+                Assert.Single(healed.Consents, c => c.AppKey == ghAppKey2);
+            }
+
+            // Part 2: Pre-fix state where user ALREADY manually re-consented ghAppKey2 AND stale ghAppKey1 consent remained on disk.
+            var currentLedger = ReadLedgerFromDisk(profile);
+            var existingGrant2 = Assert.Single(currentLedger.Consents, c => c.AppKey == ghAppKey2);
+            var staleGrant1 = Assert.Single(ledgerBeforeFix.Consents, c => c.AppKey == ghAppKey1);
+            DevelopmentProfile.Store(profile, AccountLedgerRecord.File,
+                currentLedger with { Consents = [staleGrant1, existingGrant2] });
+
+            await using (var rtPrune = new HostRuntime())
+            {
+                await rtPrune.StartAsync();
+                await using var cPrune = await StartBundledGitHubCenterAsync(profile, rtPrune, MakeBundledServices(profile, deskKey, deskBundle, ghKey2, ghBundle2, ghId1), vault, mock);
+                var pruned = ReadLedgerFromDisk(profile);
+                Assert.DoesNotContain(pruned.Consents, c => c.AppKey == ghAppKey1);
+                var kept = Assert.Single(pruned.Consents, c => c.AppKey == ghAppKey2);
+                Assert.Equal(existingGrant2.GrantedAt, kept.GrantedAt);
+            }
+
+            // Part 3: File-installed (Signer.Local) package sharing the exact same packageId as a retired bundled app NEVER carries over consent.
+            var localProfile = Path.Combine(Path.GetTempPath(), "longe-r45-local-" + Guid.NewGuid().ToString("N"));
+            DevelopmentProfile.InitializeHost(localProfile);
+            File.WriteAllBytes(Path.Combine(localProfile, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
+            try
+            {
+                using var svcKey1 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                using var svcKey2 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                var net = new[] { new NetworkDestination("api", "https://api.example.com", ["/v1/"], ["GET"]) };
+                var acc = new[] { new AccountSlot("main", "https://id.example.com", "cid-demo", "api", "https://api.example.com", ["profile"], ["/v1/"], ["GET"]) };
+                var bundledV1 = MakeApp("ai.longe.demo.acct", "演示", "1.0.0", net, acc, svcKey1);
+                var bundledV2 = MakeApp("ai.longe.demo.acct", "演示", "1.0.0", net, acc, svcKey2);
+                var localSpoof = MakeApp("ai.longe.demo.acct", "演示", "1.0.0", net, acc, author);
+                var id1 = "ai.longe.demo.acct@" + FingerprintOf(svcKey1);
+                var appKey1 = KeyOf(id1);
+
+                // Install bundledV1 and seed an active master + consent for bundledV1 in app-accounts.json & vault.
+                var localVault = new FakeVault();
+                await using (var rt = new HostRuntime())
+                {
+                    await rt.StartAsync();
+                    await using var c = new ApplicationCenter(localProfile, rt, MakeBundledServices(localProfile, deskKey, deskBundle, svcKey1, bundledV1))
+                    {
+                        AccountSecretEntryFactory = localVault.Open
+                    };
+                    await c.StartAsync();
+                    await InstallAsync(c, deskBundle);
+                    await InstallAsync(c, bundledV1);
+
+                    var credId = Guid.NewGuid().ToString("N");
+                    new ChunkedAccountSecretStore(localVault.Open).Save(
+                        new AccountTriple(c.ProfileId, "https://id.example.com", "cid-demo", credId), "rt_secret_001");
+                    DevelopmentProfile.Store(localProfile, AccountLedgerRecord.File, new AccountLedgerRecord(
+                        1, 1,
+                        [new PersistedAccountMaster("https://id.example.com", "cid-demo", "u1", "Alice", ["https://api.example.com"], ["profile"], "2027-01-01T00:00:00.0000000+00:00", credId)],
+                        [new PersistedAccountConsent(appKey1, id1, FingerprintOf(svcKey1), "main", "https://id.example.com", "cid-demo", "api", "https://api.example.com", ["profile"], ["/v1/"], ["GET"], "2027-01-01T00:00:00.0000000+00:00", credId)]));
+                }
+
+                // Rotate bundled key to svcKey2 (id1 retired), but install the LOCAL file-signed package (author) instead.
+                await using (var rt = new HostRuntime())
+                {
+                    await rt.StartAsync();
+                    await using var c = new ApplicationCenter(localProfile, rt, MakeBundledServices(localProfile, deskKey, deskBundle, svcKey2, bundledV2, id1))
+                    {
+                        AccountSecretEntryFactory = localVault.Open
+                    };
+                    await c.StartAsync();
+                    var (localKey, localLease) = await InstallAndOpenAsync(c, localSpoof);
+                    Assert.False(c.QueryAppAccountStatus(new AccountStatusRequest(localKey, localLease.Generation, localLease.Token, "main")).Available);
+                    Assert.DoesNotContain(ReadLedgerFromDisk(localProfile).Consents, x => x.AppKey == localKey);
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(localProfile)) Directory.Delete(localProfile, true);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(profile)) Directory.Delete(profile, true);
+        }
+    }
+
     // ---- Test fixtures ----
 
     private sealed class RecordingBrowser : ISystemBrowserLauncher

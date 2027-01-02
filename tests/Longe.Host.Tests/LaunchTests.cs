@@ -600,4 +600,101 @@ public sealed partial class CenterScenarios
             Assert.Equal("BAD_INPUT",Assert.Throws<HostError>(()=>rail.Save(bad)).Code);
         Assert.Equal(saved.Revision,rail.Read().Revision);
     }
+
+    // D-149, R-10, R-22. Host-vouched bundled workbench keeps chat model selection across bundled
+    // upgrades (key rotation, generation bump, digest change); unverified packages and file-installed
+    // apps do not.
+    [Fact]
+    public async Task D149_BundledWorkbenchUpgradeKeepsChatModelConsentAndBlocksUnverifiedPackage()
+    {
+        string[] scopes=["sessions@1","agent@1","models@1"];
+        using var key1=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var key2=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var bundle1=Make("workbench-v1",scopes:scopes,api:2,data:2,other:key1,package:"ai.longe.workbench");
+        var bundle2=Make("workbench-v2",scopes:scopes,api:2,data:2,other:key2,package:"ai.longe.workbench");
+        var pkg1=VerifiedPackage.Inspect(bundle1,key1.ExportSubjectPublicKeyInfo());
+        var pkg2=VerifiedPackage.Inspect(bundle2,key2.ExportSubjectPublicKeyInfo());
+        var unverified=VerifiedPackage.Inspect(Make("workbench-tampered",scopes:scopes,api:2,data:2,other:key2,package:"ai.longe.workbench"),
+            key2.ExportSubjectPublicKeyInfo());
+        var webJson=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        MemoryStream Catalog(ECDsa key,SignedBundle bundle)=>new(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            publicKey=key.ExportSubjectPublicKeyInfo(),
+            bundle,
+            editor="",
+            editorSignature=Array.Empty<byte>()
+        },webJson));
+        var session=Guid.NewGuid().ToString("N");
+        var store=Path.Combine(home,"workbench-sessions-v1");
+        static AppOwner OwnerOf(string identity,string storePath)=>new(
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),identity,storePath);
+        static JsonElement Call(IScopedServices scope,string op,object data,bool trusted=false)=>
+            (JsonElement)scope.Invoke(op,JsonSerializer.SerializeToElement(data),trusted);
+
+        var services1=new BuiltinServices(home,()=>Catalog(key1,bundle1));
+        await using (var scope1=services1.Bind(new(OwnerOf(pkg1.Owner,store),1,pkg1.Digest,scopes,(_,_)=>Task.CompletedTask)))
+        {
+            Call(scope1,"provider",new {action="save",route="one",profile=new {kind="openai-compatible",
+                baseURL="http://127.0.0.1:1/v1",models=new object[]{new {id="m"}}}},true);
+            Call(scope1,"create",new {session});
+            var seq=Call(scope1,"snapshot",new {session}).GetProperty("seq").GetInt64();
+            Call(scope1,"route",new {session,expected=seq,model="one/m",references=Array.Empty<long>(),external=true},true);
+            Assert.True(Call(scope1,"snapshot",new {session}).GetProperty("authorized").GetBoolean());
+        }
+
+        // Edition 2: new publisher key, new generation and new package digest, vouched by Host catalogue.
+        var services2=new BuiltinServices(home,()=>Catalog(key2,bundle2));
+        var earlier=new[]{OwnerOf(pkg1.Owner,Path.Combine(home,"applications",OwnerOf(pkg1.Owner,store).Key,"sessions-v1"))};
+        await using (var scope2=services2.Bind(new(OwnerOf(pkg2.Owner,store),2,pkg2.Digest,scopes,(_,_)=>Task.CompletedTask) {Earlier=earlier}))
+        {
+            var snap=Call(scope2,"snapshot",new {session});
+            Assert.True(snap.GetProperty("authorized").GetBoolean());
+            Assert.Equal("one/m",snap.GetProperty("model").GetString());
+        }
+
+        // Same publisher key as Edition 2, but wrong digest (currentWorkbench=false): must NOT inherit consent.
+        await using (var badScope=services2.Bind(new(OwnerOf(pkg2.Owner,store),2,unverified.Digest,scopes,(_,_)=>Task.CompletedTask) {Earlier=earlier}))
+        {
+            var badSnap=Call(badScope,"snapshot",new {session});
+            Assert.False(badSnap.GetProperty("authorized").GetBoolean());
+            Call(badScope,"draft",new {session,version=badSnap.GetProperty("draftVersion").GetInt64(),text="blocked"});
+            badSnap=Call(badScope,"snapshot",new {session});
+            Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>Call(badScope,"submit",new
+            {
+                session,request=Guid.NewGuid().ToString("N"),expected=badSnap.GetProperty("seq").GetInt64(),
+                draftVersion=badSnap.GetProperty("draftVersion").GetInt64(),
+                revision=badSnap.GetProperty("revision").GetString()!,model="one/m",text="blocked",write=false
+            })).Code);
+        }
+
+        // File-installed third-party app still requires re-confirmation on upgrade (generation/digest change).
+        var thirdPartyBundle=Make("third-party-v1",scopes:scopes,api:2,data:2);
+        var thirdPartyV2=Make("third-party-v2",scopes:scopes,api:2,data:2);
+        var tp1=VerifiedPackage.Inspect(thirdPartyBundle,author.ExportSubjectPublicKeyInfo());
+        var tp2=VerifiedPackage.Inspect(thirdPartyV2,author.ExportSubjectPublicKeyInfo());
+        var tpStore=Path.Combine(home,"third-party-sessions");
+        var tpSession=Guid.NewGuid().ToString("N");
+        await using (var tpScope1=services2.Bind(new(OwnerOf(tp1.Owner,tpStore),1,tp1.Digest,scopes,(_,_)=>Task.CompletedTask)))
+        {
+            Call(tpScope1,"provider",new {action="save",route="one",profile=new {kind="openai-compatible",
+                baseURL="http://127.0.0.1:1/v1",models=new object[]{new {id="m"}}}},true);
+            Call(tpScope1,"create",new {session=tpSession});
+            var seq=Call(tpScope1,"snapshot",new {session=tpSession}).GetProperty("seq").GetInt64();
+            Call(tpScope1,"route",new {session=tpSession,expected=seq,model="one/m",references=Array.Empty<long>(),external=true},true);
+            Assert.True(Call(tpScope1,"snapshot",new {session=tpSession}).GetProperty("authorized").GetBoolean());
+        }
+        await using (var tpScope2=services2.Bind(new(OwnerOf(tp1.Owner,tpStore),2,tp2.Digest,scopes,(_,_)=>Task.CompletedTask)))
+        {
+            var tpSnap=Call(tpScope2,"snapshot",new {session=tpSession});
+            Assert.False(tpSnap.GetProperty("authorized").GetBoolean());
+            Call(tpScope2,"draft",new {session=tpSession,version=tpSnap.GetProperty("draftVersion").GetInt64(),text="blocked"});
+            tpSnap=Call(tpScope2,"snapshot",new {session=tpSession});
+            Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>Call(tpScope2,"submit",new
+            {
+                session=tpSession,request=Guid.NewGuid().ToString("N"),expected=tpSnap.GetProperty("seq").GetInt64(),
+                draftVersion=tpSnap.GetProperty("draftVersion").GetInt64(),
+                revision=tpSnap.GetProperty("revision").GetString()!,model="one/m",text="blocked",write=false
+            })).Code);
+        }
+    }
 }

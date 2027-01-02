@@ -1032,6 +1032,150 @@ public sealed partial class ApplicationCenter
         InvalidateManuscriptTypesetConsentsByApp(appKey);
     }
 
+    private bool IsAdmittedBundledIdentity(string identity) =>
+        extensions?.Included.Any(p => Admitted(p)?.Owner is { } owner &&
+            string.Equals(owner, identity, StringComparison.Ordinal)) == true;
+
+    /// <summary>R-45. To its owner, a bundled application with a rotated development signing key is the same
+    /// application. Carries over active account consents (including dormant saved accounts, S-81) from an active
+    /// retired development predecessor to the currently bundled active installation when every declared slot
+    /// permission is equal or narrower (R-82), and atomically prunes the retired predecessor's stale consents.
+    /// Never applies to file-installed packages, disabled/uninstalled/repair/revoked predecessors, or widened slots.</summary>
+    private void CarryOverBundledAccountConsents()
+    {
+        if (unavailable || extensions == null || storage?.Snapshot.AdmissionPaused == true) return;
+        if (!PrivateDirectory(directory)) return;
+
+        // Fast path: skip slot inspection entirely when no consent in the ledger belongs to a retired bundled key.
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable || !accountLedger.Consents.Any(c => extensions.Retired(c.AppIdentity)))
+                return;
+        }
+
+        // Snapshot active, admitted bundled applications outside accountLedgerGate to preserve lock ordering.
+        var activeBundled = new List<(string AppKey, string AppIdentity, string Fingerprint, NormalizedAccountSlot[] Slots)>();
+        foreach (var pair in slots.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            try
+            {
+                var slot = pair.Value;
+                var identity = slot.Label.Identity;
+                if (!IsAdmittedBundledIdentity(identity)) continue;
+                var state = slot.Service.Describe(out var meta);
+                if (state.State != "active" || state.Pending != null || meta == null) continue;
+                var fp = state.Fingerprint ?? "";
+                if (fp.Length != 64) continue;
+                var norm = AppAccountPolicy.NormalizeAll(meta.Network, meta.Accounts);
+                activeBundled.Add((pair.Key, identity, fp, norm));
+            }
+            catch (Exception ex) when (BadFile(ex) || ex is HostError) { }
+        }
+
+        if (activeBundled.Count == 0) return;
+
+        var changedGroups = new HashSet<(string Issuer, string ClientId)>();
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable || accountLedger.Consents.Length == 0) return;
+
+            var consents = accountLedger.Consents;
+            var toRemove = new HashSet<PersistedAccountConsent>(ReferenceEqualityComparer.Instance);
+            var toAdd = new List<PersistedAccountConsent>();
+
+            foreach (var target in activeBundled)
+            {
+                var retiredForPkg = consents
+                    .Where(c => !string.Equals(c.AppKey, target.AppKey, StringComparison.Ordinal) &&
+                                SamePackage(c.AppIdentity, target.AppIdentity) &&
+                                extensions.Retired(c.AppIdentity))
+                    .ToList();
+
+                if (retiredForPkg.Count == 0) continue;
+
+                // Once the new bundled key is active, every retired predecessor consent for this package is obsolete;
+                // prune atomically so stale entries never linger or silently resurrect after a future revoke.
+                foreach (var old in retiredForPkg) toRemove.Add(old);
+
+                // D-8, R-44, R-45: if any retired predecessor of this package was stopped/uninstalled/repair,
+                // never carry over account consents (mirrors Plan()'s auto-install guard).
+                if (retired.Values.Any(r =>
+                        SamePackage(r.Label.Identity, target.AppIdentity) &&
+                        !string.Equals(r.Node.State, "active", StringComparison.Ordinal)))
+                    continue;
+
+                var activeRetired = retiredForPkg
+                    .Where(c => string.Equals(c.AppKey, Key(c.AppIdentity), StringComparison.Ordinal) &&
+                                c.AppIdentity.EndsWith("@" + c.AppKeyFingerprint, StringComparison.Ordinal) &&
+                                retired.TryGetValue(c.AppKey, out var pred) &&
+                                string.Equals(pred.Label.Identity, c.AppIdentity, StringComparison.Ordinal) &&
+                                string.Equals(pred.Node.State, "active", StringComparison.Ordinal))
+                    .ToList();
+
+                if (activeRetired.Count == 0 || target.Slots.Length == 0) continue;
+
+                foreach (var slot in target.Slots)
+                {
+                    foreach (var master in accountLedger.Masters.Where(m => m.InGroup(slot.Issuer, slot.ClientId)))
+                    {
+                        var alreadyExists = consents.Any(c => Owns(master, c) &&
+                                string.Equals(c.AppKey, target.AppKey, StringComparison.Ordinal) &&
+                                string.Equals(c.SlotId, slot.Id, StringComparison.Ordinal)) ||
+                            toAdd.Any(c => Owns(master, c) &&
+                                string.Equals(c.AppKey, target.AppKey, StringComparison.Ordinal) &&
+                                string.Equals(c.SlotId, slot.Id, StringComparison.Ordinal));
+                        if (alreadyExists) continue;
+
+                        // R-82 zero-widening invariant: reuse canonical AppAccountPolicy.AccountCoveredBy.
+                        var source = activeRetired
+                            .Where(c => Owns(master, c) &&
+                                AppAccountPolicy.AccountCoveredBy(
+                                    new NormalizedAccountSlot(
+                                        c.SlotId, c.Issuer, c.ClientId, c.DestinationId, c.Audience,
+                                        c.Scopes, c.Paths, c.Methods),
+                                    slot))
+                            .OrderBy(c => c.GrantedAt, StringComparer.Ordinal)
+                            .LastOrDefault();
+
+                        if (source == null) continue;
+
+                        toAdd.Add(new PersistedAccountConsent(
+                            target.AppKey,
+                            target.AppIdentity,
+                            target.Fingerprint,
+                            slot.Id,
+                            slot.Issuer,
+                            slot.ClientId,
+                            slot.Destination,
+                            slot.Audience,
+                            slot.Scopes,
+                            slot.Paths,
+                            slot.Methods,
+                            source.GrantedAt,
+                            source.CredentialId));
+                        changedGroups.Add((slot.Issuer, slot.ClientId));
+                    }
+                }
+            }
+
+            if (toRemove.Count == 0 && toAdd.Count == 0) return;
+
+            var nextConsents = consents.Where(c => !toRemove.Contains(c)).Concat(toAdd).ToArray();
+            try
+            {
+                SaveAccountLedgerLocked(accountLedger with { Consents = nextConsents });
+            }
+            catch (Exception ex) when (BadFile(ex) || ex is HostError)
+            {
+                // Never block startup or bundled install on a transient storage error; next Start/Resume retries.
+                return;
+            }
+        }
+
+        foreach (var (issuer, clientId) in changedGroups)
+            OnAccountStateChanged?.Invoke(issuer, clientId);
+    }
+
     private async Task CleanupOrphanedTriplesAsync(IReadOnlyList<NormalizedAccountSlot> candidateRemoved)
     {
         var stillDeclared = CollectAllDeclaredTriples();

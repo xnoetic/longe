@@ -83,6 +83,9 @@ import Formal
 #print axioms Formal.Workbench.external_history_requires_consent
 #print axioms Formal.Workbench.resumed_has_current_receipt
 #print axioms Formal.Workbench.resume_unchanged
+#print axioms Formal.Workbench.bundled_upgrade_keeps_chat_scope
+#print axioms Formal.Workbench.non_bundled_change_breaks_chat_scope
+#print axioms Formal.Workbench.bundled_and_non_bundled_scopes_disjoint
 #print axioms Formal.Workbench.resumed_sources_were_chosen
 #print axioms Formal.Workbench.carry_requires_live_source
 #print axioms Formal.Workbench.accepted_never_restores_draft

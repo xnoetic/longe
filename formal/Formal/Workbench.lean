@@ -303,6 +303,29 @@ theorem resumed_has_current_receipt (current : Bool) (saved live : Option String
 theorem resume_unchanged (stamp : String) :
     resumeChat true (some stamp) (some stamp) = true := by simp [resumeChat]
 
+/-- D-149 / R-10. Scope of durable chat selection consent:
+    - Host-vouched current bundled workbench (`bundled = true`) carries consent across
+      bundled workbench upgrades (identity/generation/package changes) under its own domain.
+    - Any other application (`bundled = false`, including unverified packages sharing a
+      publisher key) stays bound to its exact identity, generation and package digest. -/
+def chatScopeMatches (savedBundled liveBundled sameApp : Bool) : Bool :=
+  if liveBundled then savedBundled else !savedBundled && sameApp
+
+/-- Upgrading the Host-vouched bundled workbench preserves chat model scope. -/
+theorem bundled_upgrade_keeps_chat_scope (sameApp : Bool) :
+    chatScopeMatches true true sameApp = true := by rfl
+
+/-- A non-bundled or unverified package with changed identity, generation or digest never matches. -/
+theorem non_bundled_change_breaks_chat_scope (savedBundled : Bool) :
+    chatScopeMatches savedBundled false false = false := by
+  cases savedBundled <;> rfl
+
+/-- Bundled workbench receipts and non-bundled app receipts never cross-match. -/
+theorem bundled_and_non_bundled_scopes_disjoint (savedBundled liveBundled sameApp : Bool)
+    (ok : chatScopeMatches savedBundled liveBundled sameApp = true) :
+    savedBundled = liveBundled := by
+  cases savedBundled <;> cases liveBundled <;> cases sameApp <;> simp_all [chatScopeMatches]
+
 /-- D-136 / R-21. Scheduling or dropping a fallback never adds a destination. -/
 def coveredSources (saved live : List String) : Bool :=
   !live.isEmpty && live.all (fun source => saved.contains source)

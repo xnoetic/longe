@@ -204,7 +204,10 @@ function renderBanner() {
   seal.hidden = !info.scene.isHoliday && !info.term.isTermDay
   seal.textContent = info.scene.badge
   seal.className = 'seal' + (info.scene.isHoliday ? ' holiday' : '')
-  $('sceneLunar').textContent = info.lunar?.fullLabel || ''
+  $('sceneLunar').textContent = info.lunar ? `农历${info.lunar.monthText}${info.lunar.dayText}` : ''
+  $('sceneLunar').hidden = !info.lunar
+  $('sceneGanZhi').textContent = info.ganZhi?.fullLabel || ''
+  $('sceneGanZhi').hidden = !info.ganZhi
   $('sceneTerm').textContent = `${info.term.name}${info.term.pentadLabel} · ${info.term.pentadName}`
   $('sceneNote').textContent = info.scene.note || ''
   if (moved) replay($('inscription'), 'develop')

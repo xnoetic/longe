@@ -299,13 +299,27 @@ process.exit(1)
     await pick.getByRole('button', { name: `${month} 月`, exact: true }).click()
     await title.filter({ hasText: want }).waitFor()
   }
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  await navigateToMonth(2026, 12)
+  await frame.locator('.dayCell[data-date="2026-12-31"]').click()
+  await frame.locator('#sceneDate').filter({ hasText: '2026 年 12 月 31 日' }).waitFor({ state: 'attached' })
+  assert.equal(await frame.locator('#sceneLunar').textContent(), '农历冬月廿三')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丙午年 庚子月 己卯日')
+
   await navigateToMonth(2027, 1)
   await frame.locator('.dayCell[data-date="2027-01-01"]').click()
+  await frame.locator('#sceneDate').filter({ hasText: '2027 年 1 月 1 日' }).waitFor({ state: 'attached' })
 
-  // Verify 2027-01-01 almanac & holiday seal
+  // Verify 2027-01-01 almanac, GanZhi & holiday seal
   await frame.locator('#sceneSeal').filter({ hasText: '元旦' }).waitFor()
   const lunarText = await frame.locator('#sceneLunar').textContent()
-  assert.match(lunarText || '', /丙午年冬月廿四/)
+  assert.equal(lunarText, '农历冬月廿四')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丙午年 庚子月 庚辰日')
+  const headOverflow = await frame.locator('#sceneBanner').evaluate(banner => {
+    const ins = document.getElementById('inscription')
+    return ins.getBoundingClientRect().bottom - banner.getBoundingClientRect().bottom
+  })
+  assert.ok(headOverflow <= 0, `Inscription overflowed dayHead by ${headOverflow}px`)
   const canvasNonEmpty = await frame.locator('#sceneCanvas').evaluate(c => {
     const ctx = c.getContext('2d')
     const data = ctx.getImageData(0, 0, c.width, c.height).data
@@ -350,9 +364,15 @@ process.exit(1)
 
   // Switch to dark theme via Host settings (#arrange -> #themeDark) and capture dark-mode screenshot on 2027-02-06 (春节 岁夜华灯)
   await navigateToMonth(2027, 2)
+  await frame.locator('.dayCell[data-date="2027-02-04"]').click()
+  await frame.locator('#sceneSeal').filter({ hasText: '立春' }).waitFor()
+  assert.equal(await frame.locator('#sceneLunar').textContent(), '农历腊月廿八')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丁未年 壬寅月 甲寅日')
+
   await frame.locator('.dayCell[data-date="2027-02-06"]').click()
   await frame.locator('#sceneSeal').filter({ hasText: '春节' }).waitFor()
-  assert.match((await frame.locator('#sceneLunar').textContent()) || '', /丁未年正月初一/)
+  assert.equal(await frame.locator('#sceneLunar').textContent(), '农历正月初一')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丁未年 壬寅月 丙辰日')
 
   await page.locator('#arrange').click()
   await page.locator('#themeDark').click()
