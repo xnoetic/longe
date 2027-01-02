@@ -1,4 +1,5 @@
 using Longe.Agent.Core;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
@@ -70,6 +71,10 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
     internal const int MaxOutput=32*1024,MaxArtifactCaptureBytes=4*1024*1024;
     private static readonly HashSet<string> Skipped=new(StringComparer.OrdinalIgnoreCase)
         {".git","node_modules","bin","obj",".venv","__pycache__",".lake",".next","dist","target"};
+    // T-122 (S-107, #420). Folders whose contents never show up as a suggested path, even inside the project.
+    private static readonly HashSet<string> Private=new(StringComparer.OrdinalIgnoreCase){".ssh",".gnupg",".aws",".config",".kube"};
+    internal int NearScan { get; init; }=10_000;
+    internal TimeSpan NearTime { get; init; }=TimeSpan.FromMilliseconds(50);
     // A file must be read in this task before it can be replaced. Keyed by the real path.
     private readonly Dictionary<string,string> seen=new(StringComparer.Ordinal);
     private readonly object gate=new();
@@ -258,7 +263,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
         }
 
         if (args.Offset>totalLines)
-            return new($"产物 {artifactId} 共 {totalLines} 行，起始行 {args.Offset} 超出范围。","超出总行数");
+            return new($"产物 {artifactId} 共 {totalLines} 行，起始行 {args.Offset} 超出范围。请把起始行设在 1 至 {totalLines} 之间。","超出总行数");
         var start=args.Offset-1;
         var end=Math.Min(totalLines,start+args.Limit);
         var slice=new StringBuilder();
@@ -350,6 +355,77 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
         return path!=real && Inside(path,real) ? Path.GetRelativePath(real,path) : path;
     }
 
+    // T-122. Same checks as Bytes, with the requested path and a next step in the refusal.
+    private byte[] Load(string path)
+    {
+        if (Directory.Exists(path))
+            throw new ToolRefusal($"这是目录，不是文件：{Label(path)}。请用 {Find} 查看该目录下的文件，或指定具体文件路径。");
+        if (!new FileInfo(path).Exists) throw Missing("文件",path,false);
+        return Bytes(path);
+    }
+
+    private ToolRefusal Missing(string what,string path,bool folders)
+    {
+        var near=Near(path,folders);
+        return new(near.Length>0
+            ? $"{what}不存在：{Label(path)}。项目内近似路径：{string.Join("、",near)}（或改用 {Find} 查找）。"
+            : $"{what}不存在：{Label(path)}。请先用 {Find} 按文件名模式定位。");
+    }
+
+    // T-122. At most three paths inside the project, found within a fixed budget. Links, skipped build folders,
+    // Longe's own folders and private folders such as .ssh are never entered, so nothing outside is ever probed.
+    private string[] Near(string path,bool folders)
+    {
+        var top=Real(root);
+        if (path==top || !Inside(path,top)) return [];
+        var want=Path.GetRelativePath(top,path);
+        var clock=Stopwatch.StartNew();
+        var queue=new Queue<string>([top]);
+        var found=new List<(int Tier,string Path)>();
+        int visited=0;
+        while (queue.TryDequeue(out var folder))
+        {
+            FileSystemInfo[] entries;
+            try { entries=new DirectoryInfo(folder).GetFileSystemInfos(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var entry in entries.OrderBy(e=>e.Name,StringComparer.Ordinal))
+            {
+                if (++visited>NearScan || clock.Elapsed>NearTime) return Best(found);
+                if (entry.LinkTarget!=null || Guarded(entry.FullName)) continue;
+                var isFolder=entry is DirectoryInfo;
+                if (isFolder)
+                {
+                    if (Skipped.Contains(entry.Name) || Private.Contains(entry.Name)) continue;
+                    queue.Enqueue(entry.FullName);
+                    if (!folders) continue;
+                }
+                var rel=Path.GetRelativePath(top,entry.FullName);
+                if (Tier(want,rel) is int tier and >=0) found.Add((tier,rel));
+            }
+        }
+        return Best(found);
+    }
+
+    private static string[] Best(List<(int Tier,string Path)> found)=>found.OrderBy(f=>f.Tier).ThenBy(f=>f.Path.Length)
+        .ThenBy(f=>f.Path,StringComparer.Ordinal).Select(f=>f.Path).Take(3).ToArray();
+
+    // Lower is closer: same path in another case, same name elsewhere, then a sibling with the same stem or prefix.
+    private static int Tier(string want,string have)
+    {
+        var ci=StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(want,have,ci)) return 0;
+        var (wantName,haveName)=(Path.GetFileName(want),Path.GetFileName(have));
+        if (wantName==haveName) return 1;
+        if (string.Equals(wantName,haveName,ci)) return 2;
+        var (wantStem,haveStem)=(Path.GetFileNameWithoutExtension(want),Path.GetFileNameWithoutExtension(have));
+        var sameFolder=string.Equals(Path.GetDirectoryName(want),Path.GetDirectoryName(have),ci);
+        if (sameFolder && string.Equals(wantStem,haveStem,ci)) return 3;
+        if (sameFolder && Math.Min(wantStem.Length,haveStem.Length)>=3 &&
+            (wantStem.StartsWith(haveStem,ci) || haveStem.StartsWith(wantStem,ci))) return 4;
+        if (wantStem.Length>=3 && string.Equals(wantStem,haveStem,ci)) return 5;
+        return -1;
+    }
+
     private static byte[] Bytes(string path)
     {
         var info=new FileInfo(path);
@@ -393,12 +469,13 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
     private ToolOutcome ReadText(ReadArgs args)
     {
         var path=Resolve(args.Path);
-        var data=Bytes(path);
+        var data=Load(path);
         var text=Text(data) ?? throw new ToolRefusal("这不是 UTF-8 文本文件。");
         var digest=Wire.Hash(data);
         lock (gate) seen[path]=digest;
         var lines=text.Split('\n');
-        if (args.Offset>lines.Length) throw new ToolRefusal($"文件只有 {lines.Length} 行。");
+        if (args.Offset>lines.Length)
+            throw new ToolRefusal($"文件只有 {lines.Length} 行，起始行 {args.Offset} 超出范围：{Label(path)}。请把起始行设在 1 至 {lines.Length} 之间。");
         var body=new StringBuilder();
         var shown=new List<LiupeiProbeLine>();
         var name=Label(path);
@@ -500,7 +577,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
         var start=Resolve(string.IsNullOrWhiteSpace(args.Path) ? "." : args.Path);
         var include=string.IsNullOrWhiteSpace(args.Include) ? null : Glob(args.Include);
         var cut=false;
-        var files=File.Exists(start) ? [start] : Directory.Exists(start) ? Walk(start,token,()=>cut=true) : throw new ToolRefusal("路径不存在。");
+        var files=File.Exists(start) ? [start] : Directory.Exists(start) ? Walk(start,token,()=>cut=true) : throw Missing("路径",start,true);
         var body=new StringBuilder();
         var lines=new List<LiupeiProbeLine>();
         var digests=new Dictionary<string,string>(StringComparer.Ordinal);
@@ -555,12 +632,12 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
             if (Wire.Utf8.GetByteCount(write!.Content)>MaxFile) throw new ToolRefusal("内容超过 4 MB。");
             return new(WriteFile,Describe(call),path,After:write.Content);
         }
-        var data=Bytes(path);
+        var data=Load(path);
         var digest=Wire.Hash(data);
         string? known;
         lock (gate) known=seen.GetValueOrDefault(path);
-        if (known==null) throw new ToolRefusal("请先读取这份文件再修改。");
-        if (known!=digest) throw new ToolRefusal("文件在读取之后被改动过，请重新读取。");
+        if (known==null) throw new ToolRefusal($"请先读取这份文件再修改：先用 {ReadFile} 读取 {Label(path)}。");
+        if (known!=digest) throw new ToolRefusal($"文件在读取之后被改动过：请用 {ReadFile} 重新读取 {Label(path)} 再修改。");
         var before=Text(data) ?? throw new ToolRefusal("这不是 UTF-8 文本文件。");
         var after=write?.Content;
         if (edit!=null)
@@ -706,7 +783,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
             lock (head)
             {
                 if (cursor<0 || cursor>full.Length || (cursor<full.Length && char.IsLowSurrogate(full[cursor])))
-                    throw new ToolRefusal("输出游标无效，请从头读取。");
+                    throw new ToolRefusal($"输出游标 {cursor} 无效，有效范围是 0 至 {full.Length}。请从 0 读起，或用上次返回的游标。");
                 var end=Math.Min(full.Length,cursor+MaxOutput);
                 if (end>cursor && char.IsHighSurrogate(full[end-1])) end--;
                 return (full.ToString(cursor,end-cursor).Replace("\0",""),end,end<full.Length);
